@@ -150,6 +150,21 @@ describe("isValidExtraPath", () => {
   });
 });
 
+describe("a read-only group's directories", () => {
+  it("reads the workspace and its write extras, and writes neither", () => {
+    const writable = policy({ extraWrite: [fx.external] });
+    const readOnly = groupPathPolicy({
+      workspaceDir: fx.ws, privateDir: join(fx.ws, "memory", "private"), homeSceneDir: join(fx.ws, "home"), tomoHome: fx.tomoHome,
+      dataDirs: [join(fx.tomoHome, "data")], entry: { extraRead: [], extraWrite: [fx.external] }, userHome: fx.userHome, readOnly: true,
+    });
+    expect(writable.writeDirs).toEqual(expect.arrayContaining([fx.ws, fx.external]));
+    expect(writable.readDirs).not.toContain(fx.ws);
+    expect(readOnly.writeDirs).not.toContain(fx.ws);
+    expect(readOnly.writeDirs).not.toContain(fx.external);
+    expect(readOnly.readDirs.slice(-2)).toEqual([fx.ws, fx.external]);
+  });
+});
+
 describe("the denial text the model reads", () => {
   it("names every workspace directory the policy denies", () => {
     const p = policy();

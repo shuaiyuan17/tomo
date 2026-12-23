@@ -71,6 +71,7 @@ describe("planNextTurn", () => {
     { heldThrough: 0, saidAt: 9, budgetToldAt: 10, approval: undefined },
     { heldThrough: 0, saidAt: 11, budgetToldAt: undefined, approval: undefined },
     { heldThrough: 0, saidAt: 11, budgetToldAt: 10, approval: 1 },
+    { heldThrough: 0, saidAt: undefined, budgetToldAt: 10, approval: 1 },
   ])("checks remote budget approval against the notice and held inputs ($heldThrough, $saidAt, $budgetToldAt)", ({ heldThrough, saidAt, budgetToldAt, approval }) => {
     const record = task({ backend: "managed", heldThrough, remote: { budgetCents: 100, budgetToldAt } });
     const message = formatTomoEvent("subsession-owner-message", "go ahead", { ts: now });

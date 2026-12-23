@@ -9,22 +9,7 @@
       "count": 1
     }
   },
-  "src/agent/bash-sandbox.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/agent/delivery-pipeline.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/agent/force-compactor.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/agent/group-fs-policy.ts": {
     "complexity": {
       "count": 1
     }
@@ -67,17 +52,7 @@
   },
   "src/agent/managed/repos.ts": {
     "complexity": {
-      "count": 4
-    }
-  },
-  "src/agent/memory-store-guard.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/agent/opencode-wiring.ts": {
-    "complexity": {
-      "count": 1
+      "count": 2
     }
   },
   "src/agent/private-memory-guard.ts": {
@@ -93,19 +68,9 @@
       "count": 1
     }
   },
-  "src/agent/running-agents-ledger.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/agent/sdk-options.ts": {
     "complexity": {
       "count": 2
-    }
-  },
-  "src/agent/sdk-signals.ts": {
-    "complexity": {
-      "count": 1
     }
   },
   "src/agent/session-mcp.ts": {
@@ -114,11 +79,6 @@
     }
   },
   "src/agent/subsessions/commands.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/agent/subsessions/pull-request-refs.ts": {
     "complexity": {
       "count": 1
     }
@@ -136,16 +96,6 @@
       "count": 1
     }
   },
-  "src/agent/subsessions/state-machine.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/agent/subsessions/store.ts": {
-    "complexity": {
-      "count": 2
-    }
-  },
   "src/agent/subsessions/table-upkeep.ts": {
     "complexity": {
       "count": 2
@@ -156,21 +106,11 @@
       "count": 1
     }
   },
-  "src/agent/subsessions/turn-plan.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/agent/turn-runner.ts": {
     "complexity": {
-      "count": 3
+      "count": 2
     },
     "max-lines-per-function": {
-      "count": 2
-    }
-  },
-  "src/agent/usage.ts": {
-    "complexity": {
       "count": 1
     }
   },
@@ -253,32 +193,12 @@
       "count": 1
     }
   },
-  "src/lcm/blocks.ts": {
-    "complexity": {
-      "count": 2
-    }
-  },
-  "src/lcm/compact.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/lcm/force-compact.ts": {
     "complexity": {
       "count": 2
     }
   },
-  "src/lcm/prune-tools.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/lcm/runner.ts": {
-    "complexity": {
-      "count": 2
-    }
-  },
-  "src/lcm/stats.ts": {
     "complexity": {
       "count": 1
     }
@@ -351,11 +271,6 @@
       "count": 1
     }
   },
-  "src/runtime/opencode/plugin.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/runtime/opencode/session.ts": {
     "complexity": {
       "count": 1
@@ -364,11 +279,6 @@
       "count": 1
     },
     "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/runtime/opencode/tool-call.ts": {
-    "complexity": {
       "count": 1
     }
   },

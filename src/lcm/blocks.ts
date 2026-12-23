@@ -190,12 +190,14 @@ const WEEKLY_TAG_RE = /^weekly (\d{4})-W(\d{2})$/;
 const MONTHLY_TAG_RE = /^monthly (\d{4})-\d{2}$/;
 
 /** Days still owning raw events in the warm suffix, and the periods above them. */
-function warmSuffixPeriods(events: BlockScanEvent[], tailStart: number): {
+interface WarmPeriods {
   days: Set<string>;
   weeks: Set<string>;
   months: Set<string>;
   years: Set<string>;
-} {
+}
+
+function warmSuffixPeriods(events: BlockScanEvent[], tailStart: number): WarmPeriods {
   const days = new Set<string>();
   const weeks = new Set<string>();
   const months = new Set<string>();
@@ -234,79 +236,27 @@ export function resolveBlockRange(
 /** `resolveBlockRange` over records already read, in file order: what another store builds from its own history. */
 export function resolveBlockRangeIn(events: BlockScanEvent[], level: BlockLevel, period: string | undefined): ResolvedRange | null {
   if (events.length === 0) return null;
-  const convIdxOf = (globalIdx: number): number | null => {
-    let conv = 0;
-    for (const [i, e] of events.entries()) {
-      if (e.type === "user" || e.type === "assistant") {
-        if (i === globalIdx) return conv;
-        conv++;
-      }
-    }
-    return null;
-  };
-
   const resolvedPeriod = period ?? defaultPeriod(level);
   const tag = `${level} ${resolvedPeriod}`;
+  if (config.lcm.globalFreshTail && level !== "daily" && hasWarmChild(events, level, resolvedPeriod)) return null;
 
-  if (config.lcm.globalFreshTail && level !== "daily") {
-    const tailStart = globalFreshTailStartIdx(events, dailyFreshTail());
-    const warmPeriods = warmSuffixPeriods(events, tailStart);
-    if (
-      (level === "weekly" && warmPeriods.weeks.has(resolvedPeriod)) ||
-      (level === "monthly" && warmPeriods.months.has(resolvedPeriod)) ||
-      (level === "yearly" && warmPeriods.years.has(resolvedPeriod))
-    ) {
-      return null;
-    }
-  }
-
-  const matches: { idx: number; e: BlockScanEvent }[] = []; // idx: global index
+  const matches: BlockMatch[] = [];
   for (const [idx, e] of events.entries()) {
     if (matchesLevelPeriod(e, level, resolvedPeriod)) matches.push({ idx, e });
   }
 
   // Without the global flag only today keeps a tail: a small past day could
   // otherwise never be rolled up.
-  let effectiveMatches = matches;
-  if (level === "daily" && config.lcm.globalFreshTail) {
-    // The newest N turns stay warm across days; this day is compacted up to
-    // that boundary, and a later rebuild absorbs the rest.
-    const tailStart = globalFreshTailStartIdx(events, dailyFreshTail());
-    const rawOutsideTail = matches.filter(
-      (m) => !m.e.isCompactSummary && m.idx < tailStart,
-    );
-    if (rawOutsideTail.length === 0) {
-      // All of this day's raw is in the warm tail: only an existing block to rebuild.
-      if (!matches.some((m) => m.e.isCompactSummary)) {
-        return null;
-      }
-      effectiveMatches = matches.filter((m) => m.e.isCompactSummary);
-    } else {
-      effectiveMatches = matches.filter(
-        (m) => m.idx < tailStart || m.e.isCompactSummary,
-      );
-    }
-  } else if (level === "daily" && resolvedPeriod === localDateTag(new Date())) {
-    const tail = dailyFreshTail();
-    const rawOnly = matches.filter((m) => !m.e.isCompactSummary);
-    if (rawOnly.length <= tail) {
-      // All raw is in the fresh tail: only an existing block to rebuild.
-      if (!matches.some((m) => m.e.isCompactSummary)) {
-        return null;
-      }
-      effectiveMatches = matches.filter((m) => m.e.isCompactSummary);
-    } else {
-      // A tail of 0 keeps nothing: the tail starts past the last event.
-      const tailStart = rawOnly[rawOnly.length - tail]?.idx ?? events.length;
-      effectiveMatches = matches.filter((m) => m.idx < tailStart || m.e.isCompactSummary);
-    }
-  }
+  let effectiveMatches: BlockMatch[] | null = matches;
+  if (level === "daily" && config.lcm.globalFreshTail) effectiveMatches = outsideGlobalTail(events, matches);
+  else if (level === "daily" && resolvedPeriod === localDateTag(new Date())) effectiveMatches = outsideTodaysTail(events, matches);
+  if (effectiveMatches === null) return null;
 
   const first = effectiveMatches[0];
   const last = effectiveMatches.at(-1);
   if (first === undefined || last === undefined) return null;
-  const fromConv = convIdxOf(first.idx);
-  const toConv = convIdxOf(last.idx);
+  const fromConv = conversationIndex(events, first.idx);
+  const toConv = conversationIndex(events, last.idx);
   if (fromConv === null || toConv === null) return null;
 
   const existingBlock = events.find(
@@ -327,6 +277,64 @@ export function resolveBlockRangeIn(events: BlockScanEvent[], level: BlockLevel,
     lastUuid: last.e.uuid,
     description,
   };
+}
+
+/** A record a rollup matched, by its index in the file. */
+interface BlockMatch { idx: number; e: BlockScanEvent }
+
+/** The record's index among the conversation records (user and assistant), or null if it is not one. */
+function conversationIndex(events: readonly BlockScanEvent[], globalIdx: number): number | null {
+  let conv = 0;
+  for (const [i, e] of events.entries()) {
+    if (e.type === "user" || e.type === "assistant") {
+      if (i === globalIdx) return conv;
+      conv++;
+    }
+  }
+  return null;
+}
+
+/** Has this week, month or year a day still owning raw in the global fresh tail? */
+function hasWarmChild(events: BlockScanEvent[], level: Exclude<BlockLevel, "daily">, period: string): boolean {
+  const tailStart = globalFreshTailStartIdx(events, dailyFreshTail());
+  const warmPeriods = warmSuffixPeriods(events, tailStart);
+  return (level === "weekly" && warmPeriods.weeks.has(period))
+    || (level === "monthly" && warmPeriods.months.has(period))
+    || (level === "yearly" && warmPeriods.years.has(period));
+}
+
+/** Only the existing block, when all of a day's raw is kept warm; null when there is none. */
+function blockOnly(matches: readonly BlockMatch[]): BlockMatch[] | null {
+  if (!matches.some((m) => m.e.isCompactSummary)) return null;
+  return matches.filter((m) => m.e.isCompactSummary);
+}
+
+/**
+ * A day's records outside the global fresh tail, its block kept: the newest N
+ * turns stay warm across days; this day is compacted up to that boundary, and
+ * a later rebuild absorbs the rest. Null when there is nothing to compact.
+ */
+function outsideGlobalTail(events: BlockScanEvent[], matches: readonly BlockMatch[]): BlockMatch[] | null {
+  const tailStart = globalFreshTailStartIdx(events, dailyFreshTail());
+  const rawOutsideTail = matches.filter(
+    (m) => !m.e.isCompactSummary && m.idx < tailStart,
+  );
+  // All of this day's raw is in the warm tail: only an existing block to rebuild.
+  if (rawOutsideTail.length === 0) return blockOnly(matches);
+  return matches.filter(
+    (m) => m.idx < tailStart || m.e.isCompactSummary,
+  );
+}
+
+/** Today's records but its own fresh tail, its block kept. Null when there is nothing to compact. */
+function outsideTodaysTail(events: readonly BlockScanEvent[], matches: readonly BlockMatch[]): BlockMatch[] | null {
+  const tail = dailyFreshTail();
+  const rawOnly = matches.filter((m) => !m.e.isCompactSummary);
+  // All raw is in the fresh tail: only an existing block to rebuild.
+  if (rawOnly.length <= tail) return blockOnly(matches);
+  // A tail of 0 keeps nothing: the tail starts past the last event.
+  const tailStart = rawOnly[rawOnly.length - tail]?.idx ?? events.length;
+  return matches.filter((m) => m.idx < tailStart || m.e.isCompactSummary);
 }
 
 function defaultPeriod(level: BlockLevel): string {
@@ -460,11 +468,6 @@ export function duePromotionsIn(events: BlockScanEvent[]): DuePromotion[] {
   if (events.length === 0) return [];
 
   const now = new Date();
-  const currentDay = localDateTag(now);
-  const currentWeek = isoWeekTag(now);
-  const currentMonth = localMonthTag(now);
-  const currentYear = String(now.getFullYear());
-
   const haveTags = new Set<string>();
   for (const e of events) {
     if (e.isCompactSummary && e.blockTag) haveTags.add(e.blockTag);
@@ -481,11 +484,29 @@ export function duePromotionsIn(events: BlockScanEvent[]): DuePromotion[] {
   // suffix counts; aged-out leftovers must not block the week, or it
   // deadlocks.
   const warmPeriods = warmSuffixPeriods(events, tailStart);
+  const due = [
+    ...dueParents(childrenByParent(events, warmPeriods, now), haveTags),
+    ...dueDays(rawDayCounts(events, tailStart, localDateTag(now)), haveTags, warmPeriods),
+  ];
+  const promotable = withoutUnsettledChildren(due);
+  // Oldest first, so the agent works chronologically.
+  promotable.sort((a, b) => a.period.localeCompare(b.period));
+  return promotable;
+}
 
-  // Each block's parent period is a candidate.
-  const weeklyChildrenByWeek = new Map<string, number>();
-  const monthlyChildrenByMonth = new Map<string, number>();
-  const yearlyChildrenByYear = new Map<string, number>();
+/** Per parent level, how many child blocks each completed period holds. */
+interface ChildCounts {
+  weekly: Map<string, number>;
+  monthly: Map<string, number>;
+  yearly: Map<string, number>;
+}
+
+/** Each block's parent period is a candidate: not the current one, nor one with a child still warm. */
+function childrenByParent(events: readonly BlockScanEvent[], warmPeriods: WarmPeriods, now: Date): ChildCounts {
+  const currentWeek = isoWeekTag(now);
+  const currentMonth = localMonthTag(now);
+  const currentYear = String(now.getFullYear());
+  const counts: ChildCounts = { weekly: new Map(), monthly: new Map(), yearly: new Map() };
 
   for (const e of events) {
     if (!e.isCompactSummary || !e.blockTag) continue;
@@ -496,7 +517,7 @@ export function duePromotionsIn(events: BlockScanEvent[]): DuePromotion[] {
       const wk = isoWeekTag(new Date(m[1] + "T12:00:00"));
       if (warmPeriods.weeks.has(wk)) continue;
       if (wk !== currentWeek) {
-        weeklyChildrenByWeek.set(wk, (weeklyChildrenByWeek.get(wk) ?? 0) + 1);
+        counts.weekly.set(wk, (counts.weekly.get(wk) ?? 0) + 1);
       }
       continue;
     }
@@ -505,7 +526,7 @@ export function duePromotionsIn(events: BlockScanEvent[]): DuePromotion[] {
       const month = monthOfIsoWeek(Number(m[1]), Number(m[2]));
       if (warmPeriods.months.has(month)) continue;
       if (month !== currentMonth) {
-        monthlyChildrenByMonth.set(month, (monthlyChildrenByMonth.get(month) ?? 0) + 1);
+        counts.monthly.set(month, (counts.monthly.get(month) ?? 0) + 1);
       }
       continue;
     }
@@ -513,38 +534,33 @@ export function duePromotionsIn(events: BlockScanEvent[]): DuePromotion[] {
     if (year !== undefined) {
       if (warmPeriods.years.has(year)) continue;
       if (year !== currentYear) {
-        yearlyChildrenByYear.set(year, (yearlyChildrenByYear.get(year) ?? 0) + 1);
+        counts.yearly.set(year, (counts.yearly.get(year) ?? 0) + 1);
       }
     }
   }
+  return counts;
+}
 
+/** The candidate parents with no block of their own yet, weekly then monthly then yearly. */
+function dueParents(counts: ChildCounts, haveTags: ReadonlySet<string>): DuePromotion[] {
   const due: DuePromotion[] = [];
-
-  for (const [wk, count] of weeklyChildrenByWeek) {
-    if (!haveTags.has(`weekly ${wk}`)) {
-      due.push({ level: "weekly", period: wk, childCount: count, replacesExistingBlock: false });
+  for (const level of ["weekly", "monthly", "yearly"] as const) {
+    for (const [period, count] of counts[level]) {
+      if (!haveTags.has(`${level} ${period}`)) {
+        due.push({ level, period, childCount: count, replacesExistingBlock: false });
+      }
     }
   }
-  for (const [m, count] of monthlyChildrenByMonth) {
-    if (!haveTags.has(`monthly ${m}`)) {
-      due.push({ level: "monthly", period: m, childCount: count, replacesExistingBlock: false });
-    }
-  }
-  for (const [y, count] of yearlyChildrenByYear) {
-    if (!haveTags.has(`yearly ${y}`)) {
-      due.push({ level: "yearly", period: y, childCount: count, replacesExistingBlock: false });
-    }
-  }
+  return due;
+}
 
-  // Due with no block yet, or with raw leftovers beside its block; the floors
-  // skip one or two orphaned metadata records.
-  const FLOOR_WITH_BLOCK = 8;              // block exists — nudge only for meaningful leftover total
-  const CONV_FLOOR_WITHOUT_BLOCK = 1;      // no block — any real conversational turn is due
-  const MACHINERY_ONLY_FLOOR = 12;         // no block — large machinery-only days still get absorbed
-
-  // Raw events inside the warm suffix are kept un-promoted on purpose and must
-  // not make a day due, or it would be nudged forever. Once the boundary moves
-  // past them they count, and the rebuild absorbs them.
+/**
+ * Raw records per past day, and how many of them are conversation. Raw events
+ * inside the warm suffix are kept un-promoted on purpose and must not make a
+ * day due, or it would be nudged forever. Once the boundary moves past them
+ * they count, and the rebuild absorbs them.
+ */
+function rawDayCounts(events: readonly BlockScanEvent[], tailStart: number, currentDay: string): Map<string, { total: number; conversational: number }> {
   const rawDays = new Map<string, { total: number; conversational: number }>();
   for (const [i, e] of events.entries()) {
     if (e.type !== "user" && e.type !== "assistant") continue;
@@ -559,6 +575,17 @@ export function duePromotionsIn(events: BlockScanEvent[]): DuePromotion[] {
       rawDays.set(day, counts);
     }
   }
+  return rawDays;
+}
+
+/** Due with no block yet, or with raw leftovers beside its block; the floors skip one or two orphaned metadata records. */
+function dueDays(
+  rawDays: ReadonlyMap<string, { total: number; conversational: number }>, haveTags: ReadonlySet<string>, warmPeriods: WarmPeriods,
+): DuePromotion[] {
+  const FLOOR_WITH_BLOCK = 8;              // block exists — nudge only for meaningful leftover total
+  const CONV_FLOOR_WITHOUT_BLOCK = 1;      // no block — any real conversational turn is due
+  const MACHINERY_ONLY_FLOOR = 12;         // no block — large machinery-only days still get absorbed
+  const due: DuePromotion[] = [];
   for (const [day, counts] of rawDays) {
     const hasBlock = haveTags.has(`daily ${day}`);
     // Waits until its warm raw has aged out: a rollup now would leave a slice
@@ -577,11 +604,16 @@ export function duePromotionsIn(events: BlockScanEvent[]): DuePromotion[] {
       });
     }
   }
+  return due;
+}
 
-  // A week whose dailies are still due waits: promoting it would consume a
-  // half-finished day that can then never be promoted. Transitive, from daily
-  // up to yearly, or the gap only moves up a level; the runner takes the
-  // lowest level first, so the chain drains bottom-up.
+/**
+ * A week whose dailies are still due waits: promoting it would consume a
+ * half-finished day that can then never be promoted. Transitive, from daily
+ * up to yearly, or the gap only moves up a level; the runner takes the
+ * lowest level first, so the chain drains bottom-up.
+ */
+function withoutUnsettledChildren(due: readonly DuePromotion[]): DuePromotion[] {
   const weeksWithDueDaily = new Set(
     due.filter((d) => d.level === "daily")
       .map((d) => isoWeekTag(new Date(`${d.period}T12:00:00`))),
@@ -603,7 +635,7 @@ export function duePromotionsIn(events: BlockScanEvent[]): DuePromotion[] {
     Array.from(unsettledMonths, (m) => m.slice(0, 4)),
   );
 
-  const promotable = due.filter((d) => {
+  return due.filter((d) => {
     switch (d.level) {
       case "weekly": return !weeksWithDueDaily.has(d.period);
       case "monthly": return !monthsWithUnsettledWeek.has(d.period);
@@ -611,8 +643,4 @@ export function duePromotionsIn(events: BlockScanEvent[]): DuePromotion[] {
       default: return true; // daily: nothing below it to wait for
     }
   });
-
-  // Oldest first, so the agent works chronologically.
-  promotable.sort((a, b) => a.period.localeCompare(b.period));
-  return promotable;
 }

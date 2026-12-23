@@ -97,6 +97,9 @@ interface PlanningContext {
   lastTurnFailed: boolean;
 }
 
+/** What every planned turn says whatever its backend: what it is, what it carries, whether it follows a compaction. */
+type TurnBasics = Pick<PlannedTurn, "kind" | "throughSeq" | "start" | "resume" | "afterCompact" | "autoCompactsSeen">;
+
 export function planNextTurn(record: Readonly<SubsessionRecord>, context: Readonly<PlanningContext>): PlannedTurn | undefined {
   if (record.status === "queued" || TERMINAL_STATUSES.has(record.status)) return;
   // An explicit compact can run alone, even while waiting. An automatic one
@@ -104,52 +107,65 @@ export function planNextTurn(record: Readonly<SubsessionRecord>, context: Readon
   if (context.compactRequested) return compactTurn(record);
   if (record.status === "waiting") return;
 
-  const inputs = record.pendingInput;
   const throughSeq = lastInputSeq(record);
   const active = record.status === "active";
   const held = record.heldThrough ?? 0;
   if (!active && throughSeq <= held) return;
   const start = active && !record.startDelivered;
   const resume = active && record.resumeNeeded;
-  const kind = start || resume || inputs.length > 0 ? "wake" : "continue";
+  const kind = start || resume || record.pendingInput.length > 0 ? "wake" : "continue";
   if (kind === "continue" && !(active && context.continueOwed)) return;
   if (record.compactPending) return compactTurn(record);
 
-  const { now, autoCompactsSeen, lostAnswer } = context;
+  const { now, autoCompactsSeen } = context;
   const afterCompact = record.postCompactReminder || autoCompactsSeen !== undefined;
-  const parts: string[] = [];
-  if (afterCompact) parts.push(formatPostCompactReminder(record, now));
-  const common = {
+  const basics: TurnBasics = {
     kind, throughSeq, start, resume, afterCompact,
     ...(autoCompactsSeen !== undefined ? { autoCompactsSeen } : {}),
-  } as const;
+  };
+  const lead = afterCompact ? [formatPostCompactReminder(record, now)] : [];
   const retry = resume || context.lastTurnFailed;
+  return record.backend === "managed" ? remoteTurn(record, context, basics, lead, retry) : localTurn(record, context, basics, lead, retry);
+}
 
-  if (record.backend === "managed") {
-    // A restart picks up the remote session. Only send what it has not received.
-    const remote = record.remote;
-    const fresh = inputs.filter((i) => i.seq > (remote?.deliveredThrough ?? 0));
-    if (start && !remote?.startSent) parts.push(formatStartEvent(record, now));
-    parts.push(...fresh.map((i) => i.text));
-    if (lostAnswer && fresh.length < inputs.length) parts.push(formatLostAnswerNote(lostAnswer, now));
-    if (kind === "continue") parts.push(formatContinueEvent(now));
+/** A cloud task's turn: a restart picks up the remote session, so only what it has not received is sent. */
+function remoteTurn(
+  record: Readonly<SubsessionRecord>, context: Readonly<PlanningContext>, basics: TurnBasics, lead: readonly string[], retry: boolean,
+): PlannedTurn {
+  const { now, lostAnswer } = context;
+  const inputs = record.pendingInput;
+  const held = record.heldThrough ?? 0;
+  const remote = record.remote;
+  const parts = [...lead];
+  const fresh = inputs.filter((i) => i.seq > (remote?.deliveredThrough ?? 0));
+  if (basics.start && !remote?.startSent) parts.push(formatStartEvent(record, now));
+  parts.push(...fresh.map((i) => i.text));
+  if (lostAnswer && fresh.length < inputs.length) parts.push(formatLostAnswerNote(lostAnswer, now));
+  if (basics.kind === "continue") parts.push(formatContinueEvent(now));
 
-    // An earlier go-ahead cannot raise the cap twice. A delayed relay can
-    // arrive after the budget notice even though the owner spoke before it.
-    const ownerInputs = fresh.filter((i) => i.seq > held && isOwnerInput(i));
-    const toldAt = remote?.budgetToldAt;
-    const approval = toldAt === undefined ? undefined : ownerInputs.filter((i) => (i.saidAt ?? toldAt) >= toldAt).at(-1);
-    return {
-      ...common, prompt: parts.join("\n\n"), retry,
-      fromOwner: ownerInputs.length > 0, ownerMessage: ownerInputs.some(isOwnerMessageInput),
-      ...(approval ? { approvalSeq: approval.seq } : {}),
-      resumeOnly: kind === "wake" && parts.length === 0,
-    };
-  }
+  // An earlier go-ahead cannot raise the cap twice. A delayed relay can
+  // arrive after the budget notice even though the owner spoke before it.
+  const ownerInputs = fresh.filter((i) => i.seq > held && isOwnerInput(i));
+  const toldAt = remote?.budgetToldAt;
+  const approval = toldAt === undefined ? undefined : ownerInputs.filter((i) => (i.saidAt ?? toldAt) >= toldAt).at(-1);
+  return {
+    ...basics, prompt: parts.join("\n\n"), retry,
+    fromOwner: ownerInputs.length > 0, ownerMessage: ownerInputs.some(isOwnerMessageInput),
+    ...(approval ? { approvalSeq: approval.seq } : {}),
+    resumeOnly: basics.kind === "wake" && parts.length === 0,
+  };
+}
 
+/** A local task's turn: the brief, the resume warning and every pending input, those it may have seen marked as such. */
+function localTurn(
+  record: Readonly<SubsessionRecord>, context: Readonly<PlanningContext>, basics: TurnBasics, lead: readonly string[], retry: boolean,
+): PlannedTurn {
+  const { now, lostAnswer } = context;
+  const inputs = record.pendingInput;
+  const parts = [...lead];
   // A first turn cut short needs both the original brief and the resume warning.
-  if (start) parts.push(formatStartEvent(record, now));
-  if (resume) parts.push(formatResumeEvent(record, now));
+  if (basics.start) parts.push(formatStartEvent(record, now));
+  if (basics.resume) parts.push(formatResumeEvent(record, now));
   const seenThrough = Math.max(record.seenThrough, context.unsavedSeen ?? 0);
   const seen = inputs.filter((i) => i.seq <= seenThrough).length;
   if (seen) parts.push(formatRedeliveryNote(seen, now));
@@ -158,9 +174,9 @@ export function planNextTurn(record: Readonly<SubsessionRecord>, context: Readon
     parts.push(input.text);
   }
   if (lostAnswer && seen) parts.push(formatLostAnswerNote(lostAnswer, now));
-  if (kind === "continue") parts.push(formatContinueEvent(now));
+  if (basics.kind === "continue") parts.push(formatContinueEvent(now));
   return {
-    ...common, prompt: parts.join("\n\n"), retry: retry || seen > 0,
+    ...basics, prompt: parts.join("\n\n"), retry: retry || seen > 0,
     fromOwner: inputs.some(isOwnerInput), ownerMessage: inputs.some(isOwnerMessageInput),
   };
 }

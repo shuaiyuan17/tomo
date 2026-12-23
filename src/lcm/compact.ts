@@ -329,40 +329,10 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
  * every block of a rebuilt tag.
  */
 function resolveRemovalRange(req: CompactRequest, allEvents: SdkEntry[]): { start: number; end: number } | CompactResult {
-  const convs: { idx: number; event: SdkEvent }[] = []; // user/assistant, idx into allEvents
-  for (const [idx, event] of allEvents.entries()) {
-    if (isRawJsonlLine(event)) continue;
-    if (event.type === "user" || event.type === "assistant") {
-      convs.push({ idx, event });
-    }
-  }
-
-  let firstConv: { idx: number; event: SdkEvent };
-  let lastConv: { idx: number; event: SdkEvent };
-  if (req.fromUuid && req.toUuid) {
-    const at = (uuid: string) => convs.find((c) => c.event.uuid === uuid);
-    const a = at(req.fromUuid);
-    const b = at(req.toUuid);
-    if (a === undefined || b === undefined || a.idx > b.idx) {
-      return refusedResult(allEvents.length, a === undefined || b === undefined
-        ? "Range anchors moved (file rewritten since range resolution); re-resolve the range and retry"
-        : `Invalid range: ${req.fromUuid} is after ${req.toUuid}`);
-    }
-    firstConv = a;
-    lastConv = b;
-  } else {
-    const a = convs[req.fromIdx];
-    const b = convs[req.toIdx];
-    if (a === undefined || b === undefined || req.fromIdx > req.toIdx) {
-      return refusedResult(allEvents.length, `Invalid range: ${req.fromIdx}-${req.toIdx} (${convs.length} conversation events)`);
-    }
-    firstConv = a;
-    lastConv = b;
-  }
-  let removeStartGlobal = firstConv.idx;
-  let removeEndGlobal = lastConv.idx;
-  const firstAnchor = firstConv.event;
-  const lastAnchor = lastConv.event;
+  const anchors = requestedAnchors(req, conversationAt(allEvents), allEvents.length);
+  if (!("first" in anchors)) return anchors;
+  const firstAnchor = anchors.first.event;
+  const lastAnchor = anchors.last.event;
 
   if (
     (req.expectedFirstUuid && firstAnchor.uuid !== req.expectedFirstUuid) ||
@@ -380,46 +350,86 @@ function resolveRemovalRange(req: CompactRequest, allEvents: SdkEntry[]): { star
     return refusedResult(allEvents.length, "Range anchors moved (file rewritten since range resolution); re-resolve the range and retry");
   }
 
-  const origStartGlobal = removeStartGlobal;
-  const origEndGlobal = removeEndGlobal;
-
+  const origStartGlobal = anchors.first.idx;
+  const origEndGlobal = anchors.last.idx;
   // Rebuild: see CompactRequest.blockTag.
-  if (req.blockTag) {
-    for (const [i, entry] of allEvents.entries()) {
-      if (isRawJsonlLine(entry)) continue;
-      if (entry.isCompactSummary && entry.blockTag === req.blockTag) {
-        if (i < removeStartGlobal) removeStartGlobal = i;
-        if (i > removeEndGlobal) removeEndGlobal = i;
-      }
-    }
-
-    const gapConflict = findUnrelatedSummaryInExpansionGap(
-      allEvents,
-      req.blockTag,
-      removeStartGlobal,
-      removeEndGlobal,
-      origStartGlobal,
-      origEndGlobal,
+  if (!req.blockTag) return { start: origStartGlobal, end: origEndGlobal };
+  const { start: removeStartGlobal, end: removeEndGlobal } = widenedOverTag(allEvents, req.blockTag, origStartGlobal, origEndGlobal);
+  const gapConflict = findUnrelatedSummaryInExpansionGap(
+    allEvents,
+    req.blockTag,
+    removeStartGlobal,
+    removeEndGlobal,
+    origStartGlobal,
+    origEndGlobal,
+  );
+  if (gapConflict) {
+    log.warn({
+      sessionId: req.sdkSessionId,
+      blockTag: req.blockTag,
+      conflictTag: gapConflict.tag,
+      conflictIndex: gapConflict.index,
+      leftGapStart: removeStartGlobal,
+      leftGapEnd: origStartGlobal - 1,
+      rightGapStart: origEndGlobal + 1,
+      rightGapEnd: removeEndGlobal,
+    }, "Compact aborted: blockTag expansion would swallow unrelated summary block");
+    return refusedResult(
+      allEvents.length,
+      `blockTag expansion would swallow unrelated summary block "${gapConflict.tag}" at index ${gapConflict.index}; ` +
+        "adjust the time range to include it explicitly or drop --block-tag",
     );
-    if (gapConflict) {
-      log.warn({
-        sessionId: req.sdkSessionId,
-        blockTag: req.blockTag,
-        conflictTag: gapConflict.tag,
-        conflictIndex: gapConflict.index,
-        leftGapStart: removeStartGlobal,
-        leftGapEnd: origStartGlobal - 1,
-        rightGapStart: origEndGlobal + 1,
-        rightGapEnd: removeEndGlobal,
-      }, "Compact aborted: blockTag expansion would swallow unrelated summary block");
-      return refusedResult(
-        allEvents.length,
-        `blockTag expansion would swallow unrelated summary block "${gapConflict.tag}" at index ${gapConflict.index}; ` +
-          "adjust the time range to include it explicitly or drop --block-tag",
-      );
-    }
   }
   return { start: removeStartGlobal, end: removeEndGlobal };
+}
+
+/** A conversation record (user or assistant) and its index into the whole file. */
+interface ConversationAt { idx: number; event: SdkEvent }
+
+function conversationAt(allEvents: readonly SdkEntry[]): ConversationAt[] {
+  const convs: ConversationAt[] = [];
+  for (const [idx, event] of allEvents.entries()) {
+    if (isRawJsonlLine(event)) continue;
+    if (event.type === "user" || event.type === "assistant") {
+      convs.push({ idx, event });
+    }
+  }
+  return convs;
+}
+
+/** The first and last record of the requested range: by uuid when both are given, else by conversation index. */
+function requestedAnchors(req: CompactRequest, convs: readonly ConversationAt[], total: number): { first: ConversationAt; last: ConversationAt } | CompactResult {
+  if (req.fromUuid && req.toUuid) {
+    const at = (uuid: string) => convs.find((c) => c.event.uuid === uuid);
+    const a = at(req.fromUuid);
+    const b = at(req.toUuid);
+    if (a === undefined || b === undefined || a.idx > b.idx) {
+      return refusedResult(total, a === undefined || b === undefined
+        ? "Range anchors moved (file rewritten since range resolution); re-resolve the range and retry"
+        : `Invalid range: ${req.fromUuid} is after ${req.toUuid}`);
+    }
+    return { first: a, last: b };
+  }
+  const a = convs[req.fromIdx];
+  const b = convs[req.toIdx];
+  if (a === undefined || b === undefined || req.fromIdx > req.toIdx) {
+    return refusedResult(total, `Invalid range: ${req.fromIdx}-${req.toIdx} (${convs.length} conversation events)`);
+  }
+  return { first: a, last: b };
+}
+
+/** `start`..`end` widened over every block of `tag`, wherever it lies. */
+function widenedOverTag(allEvents: readonly SdkEntry[], tag: string, start: number, end: number): { start: number; end: number } {
+  let from = start;
+  let to = end;
+  for (const [i, entry] of allEvents.entries()) {
+    if (isRawJsonlLine(entry)) continue;
+    if (entry.isCompactSummary && entry.blockTag === tag) {
+      if (i < from) from = i;
+      if (i > to) to = i;
+    }
+  }
+  return { start: from, end: to };
 }
 
 /** The loader check sees only the active chain; this covers every record. Roots and already-missing parents not counted. */

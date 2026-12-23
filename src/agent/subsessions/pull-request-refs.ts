@@ -60,116 +60,215 @@ const READS_FILE = "\0<";
  * told apart; scripts, `eval`, `bash -c`, aliases are missed on purpose.
  */
 function simpleCommands(source: string): Words[] {
-  const out: Words[] = [];
-  let i = 0;
+  const line = new ShellLine(source);
+  line.list(undefined, 0);
+  return line.commands;
+}
+
+/** The command one `list` is reading: its words so far, the word in progress, and what is pending for them. */
+class CommandWords {
+  private words: Words = [];
+  private word: string | undefined;
+  /** The next word is a redirection's target, not an argument. */
+  private redirect = false;
+  /** Heredocs this line opened, read from the next line on. */
+  private readonly heredocs: Array<{ tag: string; tabs: boolean; words: Words }> = [];
+  /** The next word is a heredoc's tag. */
+  private heredocTag: { tabs: boolean } | undefined;
+
+  constructor(private readonly out: Words[]) {}
+
+  /** A word is in progress. */
+  inWord(): boolean {
+    return this.word !== undefined;
+  }
+
+  /** The heredocs this line opened, handed over once. */
+  takeHeredocs(): Array<{ tag: string; tabs: boolean; words: Words }> {
+    return this.heredocs.splice(0);
+  }
+
+  /** A word in progress that is only digits is a redirection's descriptor (`2>`), not a word. */
+  dropDescriptor(): void {
+    if (this.word !== undefined && /^\d+$/.test(this.word)) this.word = undefined;
+  }
+
+  /** A process substitution stands as a word of its own. */
+  substituted(): void {
+    this.word = "\0";
+  }
+
+  /** The next word is a heredoc's tag. */
+  expectHeredocTag(tabs: boolean): void {
+    this.heredocTag = { tabs };
+  }
+
+  /** The command reads a file it is not named as an argument. */
+  readsFile(): void {
+    this.words.push(READS_FILE);
+  }
+
+  /** The next word is a redirection's target. */
+  expectRedirectTarget(): void {
+    this.redirect = true;
+  }
+
+  /** Start a word, empty, unless one is in progress (`''` is a word). */
+  startWord(): void {
+    this.word ??= "";
+  }
+
+  append(text: string): void {
+    this.word = (this.word ?? "") + text;
+  }
+
+  endWord(): void {
+    if (this.word === undefined) return;
+    if (this.heredocTag) { this.heredocs.push({ tag: this.word, tabs: this.heredocTag.tabs, words: this.words }); this.heredocTag = undefined; }
+    else if (this.redirect) this.redirect = false;
+    else this.words.push(this.word);
+    this.word = undefined;
+  }
+
+  endCommand(): void {
+    this.endWord();
+    this.redirect = false;
+    if (this.words.length) this.out.push(this.words);
+    this.words = [];
+  }
+}
+
+/** One reading of a shell line: `i` is where it is, `commands` what it found. Substitutions nest at most 20 deep. */
+class ShellLine {
+  readonly commands: Words[] = [];
+  private i = 0;
+
+  constructor(private readonly source: string) {}
 
   /** Reads commands until `end` (or the end of the text). */
-  const list = (end: ")" | "`" | undefined, depth: number): void => {
-    let words: Words = [];
-    let word: string | undefined;
-    /** The next word is a redirection's target, not an argument. */
-    let redirect = false;
-    const heredocs: Array<{ tag: string; tabs: boolean; words: Words }> = [];
-    let heredocTag: { tabs: boolean } | undefined;
-    const endWord = () => {
-      if (word === undefined) return;
-      if (heredocTag) { heredocs.push({ tag: word, tabs: heredocTag.tabs, words }); heredocTag = undefined; }
-      else if (redirect) redirect = false;
-      else words.push(word);
-      word = undefined;
-    };
-    const endCommand = () => {
-      endWord();
-      redirect = false;
-      if (words.length) out.push(words);
-      words = [];
-    };
-    /** `$(`, `${`, `$'…'` or a plain `$`, at i. */
-    const dollar = () => {
-      const next = source[i + 1];
-      if (next === "(" && depth < 20) { i += 2; list(")", depth + 1); word = `${word ?? ""}\0`; return; }
-      if (next === "{") {
-        let open = 0;
-        i++;
-        do { if (source[i] === "{") open++; else if (source[i] === "}") open--; i++; } while (open > 0 && i < source.length);
-        word = `${word ?? ""}\0`;
-        return;
-      }
-      // A variable's value is not known: \0 stands for it, so no word made of one reads as a name or a flag.
-      word = `${word ?? ""}\0`; i++;
-    };
-    while (i < source.length) {
-      const c = source.charAt(i);
-      if (c === end) { i++; endCommand(); return; }
-      if (c === "\\") { if (source[i + 1] !== "\n") word = (word ?? "") + (source[i + 1] ?? ""); i += 2; continue; }
-      if (c === "'") {
-        const close = source.indexOf("'", i + 1);
-        word = (word ?? "") + source.slice(i + 1, close < 0 ? undefined : close);
-        i = close < 0 ? source.length : close + 1;
-        continue;
-      }
-      if (c === "$" && source[i + 1] === "'") {
-        i += 2;
-        word ??= "";
-        while (i < source.length && source[i] !== "'") { if (source[i] === "\\") i++; word += source[i] ?? ""; i++; }
-        i++;
-        continue;
-      }
-      if (c === '"') {
-        i++;
-        word ??= "";
-        while (i < source.length && source[i] !== '"') {
-          if (source[i] === "\\") { word += source[i + 1] ?? ""; i += 2; }
-          else if (source[i] === "$") dollar();
-          else if (source[i] === "`" && end !== "`" && depth < 20) { i++; list("`", depth + 1); word += "\0"; }
-          else { word += source[i]; i++; }
-        }
-        i++;
-        continue;
-      }
-      if (c === "$") { dollar(); continue; }
-      if (c === "`" && depth < 20) { i++; list("`", depth + 1); word = `${word ?? ""}\0`; continue; }
-      if (c === "#" && word === undefined) { while (i < source.length && source[i] !== "\n") i++; continue; }
-      if (c === "\n") {
-        endCommand();
-        i++;
-        for (const { tag, tabs, words: reader } of heredocs.splice(0)) {
-          while (i < source.length) {
-            const eol = source.indexOf("\n", i);
-            const line = source.slice(i, eol < 0 ? undefined : eol);
-            i = eol < 0 ? source.length : eol + 1;
-            if ((tabs ? line.replace(/^\t+/, "") : line) === tag) break;
-            if (/[$`]/.test(line) && !reader.includes(READS_FILE)) reader.push(READS_FILE);
-          }
-        }
-        continue;
-      }
-      if (c === " " || c === "\t" || c === "\r") { endWord(); i++; continue; }
-      if (c === "<" || c === ">" || (c === "&" && source[i + 1] === ">")) {
-        // The descriptor before it (`2>`) belongs to it.
-        if (word !== undefined && /^\d+$/.test(word)) word = undefined;
-        endWord();
-        if (c !== "&" && source[i + 1] === "(" && depth < 20) { i += 2; list(")", depth + 1); word = "\0"; continue; }
-        if (source.startsWith("<<", i) && source[i + 2] !== "<") {
-          const tabs = source[i + 2] === "-";
-          heredocTag = { tabs };
-          i += tabs ? 3 : 2;
-          continue;
-        }
-        if (c === "<") words.push(READS_FILE);
-        while (i < source.length && "<>&|".includes(source.charAt(i))) i++;
-        redirect = true;
-        continue;
-      }
-      if (";&|()".includes(c)) { endCommand(); i++; continue; }
-      word = (word ?? "") + c;
-      i++;
+  list(end: ")" | "`" | undefined, depth: number): void {
+    const source = this.source;
+    const cmd = new CommandWords(this.commands);
+    while (this.i < source.length) {
+      const c = source.charAt(this.i);
+      if (c === end) { this.i++; cmd.endCommand(); return; }
+      if (c === "\\") this.escaped(cmd);
+      else if (c === "'") this.singleQuoted(cmd);
+      else if (c === "$" && source[this.i + 1] === "'") this.ansiQuoted(cmd);
+      else if (c === '"') this.doubleQuoted(cmd, end, depth);
+      else if (c === "$") this.dollar(cmd, depth);
+      else if (c === "`" && depth < 20) this.substitution(cmd, "`", 1, depth);
+      else if (c === "#" && !cmd.inWord()) this.comment();
+      else if (c === "\n") this.newline(cmd);
+      else if (c === " " || c === "\t" || c === "\r") { cmd.endWord(); this.i++; }
+      else if (c === "<" || c === ">" || (c === "&" && source[this.i + 1] === ">")) this.redirection(cmd, c, depth);
+      else if (";&|()".includes(c)) { cmd.endCommand(); this.i++; }
+      else { cmd.append(c); this.i++; }
     }
-    endCommand();
-  };
+    cmd.endCommand();
+  }
 
-  list(undefined, 0);
-  return out;
+  /** `\x` at i: x itself; a backslash before a newline joins the lines. */
+  private escaped(cmd: CommandWords): void {
+    const next = this.source[this.i + 1];
+    if (next !== "\n") cmd.append(next ?? "");
+    this.i += 2;
+  }
+
+  /** `'…'` at i, to its close or the end of the text. */
+  private singleQuoted(cmd: CommandWords): void {
+    const close = this.source.indexOf("'", this.i + 1);
+    cmd.append(this.source.slice(this.i + 1, close < 0 ? undefined : close));
+    this.i = close < 0 ? this.source.length : close + 1;
+  }
+
+  /** `$'…'` at i: a backslash keeps the character after it. */
+  private ansiQuoted(cmd: CommandWords): void {
+    const source = this.source;
+    this.i += 2;
+    cmd.startWord();
+    while (this.i < source.length && source[this.i] !== "'") { if (source[this.i] === "\\") this.i++; cmd.append(source[this.i] ?? ""); this.i++; }
+    this.i++;
+  }
+
+  /** `"…"` at i: escapes, `$` and backticks work inside (a backtick only outside backticks). */
+  private doubleQuoted(cmd: CommandWords, end: ")" | "`" | undefined, depth: number): void {
+    const source = this.source;
+    this.i++;
+    cmd.startWord();
+    while (this.i < source.length && source[this.i] !== '"') {
+      if (source[this.i] === "\\") { cmd.append(source[this.i + 1] ?? ""); this.i += 2; }
+      else if (source[this.i] === "$") this.dollar(cmd, depth);
+      else if (source[this.i] === "`" && end !== "`" && depth < 20) this.substitution(cmd, "`", 1, depth);
+      else { cmd.append(source.charAt(this.i)); this.i++; }
+    }
+    this.i++;
+  }
+
+  /** `$(`, `${`, `$'…'` or a plain `$`, at i. */
+  private dollar(cmd: CommandWords, depth: number): void {
+    const source = this.source;
+    const next = source[this.i + 1];
+    if (next === "(" && depth < 20) { this.substitution(cmd, ")", 2, depth); return; }
+    if (next === "{") {
+      let open = 0;
+      this.i++;
+      do { if (source[this.i] === "{") open++; else if (source[this.i] === "}") open--; this.i++; } while (open > 0 && this.i < source.length);
+      cmd.append("\0");
+      return;
+    }
+    // A variable's value is not known: \0 stands for it, so no word made of one reads as a name or a flag.
+    cmd.append("\0"); this.i++;
+  }
+
+  /** A substitution whose opening is `skip` characters at i: its commands are read, and its value stands as \0 in the word. */
+  private substitution(cmd: CommandWords, close: ")" | "`", skip: number, depth: number): void {
+    this.i += skip;
+    this.list(close, depth + 1);
+    cmd.append("\0");
+  }
+
+  /** `#` starting a word: the rest of the line. */
+  private comment(): void {
+    while (this.i < this.source.length && this.source[this.i] !== "\n") this.i++;
+  }
+
+  /** A newline at i ends the command; the heredocs it opened are read from the next line. */
+  private newline(cmd: CommandWords): void {
+    cmd.endCommand();
+    this.i++;
+    for (const heredoc of cmd.takeHeredocs()) this.heredocBody(heredoc);
+  }
+
+  /** A heredoc's lines, to its tag; one with an expansion in it reads as a file to its command. */
+  private heredocBody({ tag, tabs, words: reader }: { tag: string; tabs: boolean; words: Words }): void {
+    const source = this.source;
+    while (this.i < source.length) {
+      const eol = source.indexOf("\n", this.i);
+      const line = source.slice(this.i, eol < 0 ? undefined : eol);
+      this.i = eol < 0 ? source.length : eol + 1;
+      if ((tabs ? line.replace(/^\t+/, "") : line) === tag) break;
+      if (/[$`]/.test(line) && !reader.includes(READS_FILE)) reader.push(READS_FILE);
+    }
+  }
+
+  /** `<`, `>` or `&>` at i: a process substitution, a heredoc, or a redirection whose target is no argument. */
+  private redirection(cmd: CommandWords, c: string, depth: number): void {
+    const source = this.source;
+    // The descriptor before it (`2>`) belongs to it.
+    cmd.dropDescriptor();
+    cmd.endWord();
+    if (c !== "&" && source[this.i + 1] === "(" && depth < 20) { this.i += 2; this.list(")", depth + 1); cmd.substituted(); return; }
+    if (source.startsWith("<<", this.i) && source[this.i + 2] !== "<") {
+      const tabs = source[this.i + 2] === "-";
+      cmd.expectHeredocTag(tabs);
+      this.i += tabs ? 3 : 2;
+      return;
+    }
+    if (c === "<") cmd.readsFile();
+    while (this.i < source.length && "<>&|".includes(source.charAt(this.i))) this.i++;
+    cmd.expectRedirectTarget();
+  }
 }
 
 /** Words that may stand before a command's name and change nothing about what it is. */

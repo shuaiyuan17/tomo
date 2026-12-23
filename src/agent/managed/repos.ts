@@ -242,18 +242,9 @@ const hidden = (err: unknown) => err instanceof GitHubError && (err.status === 4
  * able to push. Never throws.
  */
 export async function checkRepo(deps: RepoDeps, repo: string, branch?: string): Promise<{ ok: true; repo: RepoSpawn } | { ok: false; error: string }> {
-  const key = repoKey(repo);
-  if (!key) return { ok: false, error: `"${repo}" is not a GitHub repository name (owner/name)` };
-  const entry = deps.repos()[key];
-  if (!entry) {
-    return { ok: false, error: `${key} is not on the cloud tasks' repository list. Add it to managedAgents.repos in the config ({"${key}": {"access": "read"}}, or "write" to let tasks commit to their own branch and open a pull request), and store its tokens` };
-  }
-  if (branch !== undefined && !validBranchName(branch)) return { ok: false, error: `"${branch}" is not a branch name Tomo accepts` };
-  const readCredential = repoCredentialName(key, entry, "read");
-  const writeCredential = entry.access === "write" ? repoCredentialName(key, entry, "write") : undefined;
-  if (!readCredential || (entry.access === "write" && !writeCredential)) {
-    return { ok: false, error: `${key}'s default credential names are too long: set readCredential${entry.access === "write" ? " and writeCredential" : ""} in managedAgents.repos["${key}"]` };
-  }
+  const listed = listedRepo(deps, repo, branch);
+  if (!listed.ok) return listed;
+  const { key, entry, readCredential, writeCredential } = listed;
   try {
     const r = await tokenFor(deps, readCredential);
     if (!r) return { ok: false, error: `there is no read-only GitHub token in the keychain under "${readCredential}". Ask the owner to store ${patHowTo(key, "read")}, with request_credential under that name` };
@@ -268,14 +259,8 @@ export async function checkRepo(deps: RepoDeps, repo: string, branch?: string): 
       return { ok: false, error: `the token under "${readCredential}" can push to ${info.fullName}. It goes to the cloud sandbox's git proxy, so it must be read-only: ask the owner to store ${patHowTo(key, "read")} there` };
     }
     if (entry.access === "write") {
-      if (info.archived) return { ok: false, error: `${info.fullName} is archived: nothing can be pushed to it` };
-      const w = await tokenFor(deps, writeCredential!);
-      if (!w) return { ok: false, error: `there is no read-and-write GitHub token in the keychain under "${writeCredential}". Ask the owner to store ${patHowTo(key, "write")}, with request_credential under that name` };
-      const seen = await w.gh.getRepo(key).catch((err: unknown) => { if (hidden(err)) return undefined; throw err; });
-      if (!seen) return { ok: false, error: `the token under "${writeCredential}" can't see ${key}. Ask the owner to store a new one: ${patHowTo(key, "write")}` };
-      const writePushes = await w.gh.canPush(key);
-      if (writePushes === undefined) return { ok: false, error: `Tomo couldn't tell whether the token under "${writeCredential}" can push to ${info.fullName}. Try again in a minute` };
-      if (!writePushes) return { ok: false, error: `the token under "${writeCredential}" can't push to ${info.fullName} (it needs Contents: Read and write). Ask the owner to store a new one: ${patHowTo(key, "write")}` };
+      const refusal = await writeTokenRefusal(deps, key, info, writeCredential!);
+      if (refusal) return { ok: false, error: refusal };
     }
     return {
       ok: true,
@@ -287,6 +272,46 @@ export async function checkRepo(deps: RepoDeps, repo: string, branch?: string): 
   } catch (err) {
     return { ok: false, error: `Tomo couldn't check ${key} on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}. Try again in a minute` };
   }
+}
+
+/** A repository on the owner's list, with the names its tokens are kept under. */
+interface ListedRepo {
+  ok: true;
+  key: string;
+  entry: ManagedRepoEntry;
+  readCredential: string;
+  /** For a `write` entry only. */
+  writeCredential: string | undefined;
+}
+
+/** What the list says about `repo` and `branch`, before anything is asked of GitHub. */
+function listedRepo(deps: RepoDeps, repo: string, branch: string | undefined): ListedRepo | { ok: false; error: string } {
+  const key = repoKey(repo);
+  if (!key) return { ok: false, error: `"${repo}" is not a GitHub repository name (owner/name)` };
+  const entry = deps.repos()[key];
+  if (!entry) {
+    return { ok: false, error: `${key} is not on the cloud tasks' repository list. Add it to managedAgents.repos in the config ({"${key}": {"access": "read"}}, or "write" to let tasks commit to their own branch and open a pull request), and store its tokens` };
+  }
+  if (branch !== undefined && !validBranchName(branch)) return { ok: false, error: `"${branch}" is not a branch name Tomo accepts` };
+  const readCredential = repoCredentialName(key, entry, "read");
+  const writeCredential = entry.access === "write" ? repoCredentialName(key, entry, "write") : undefined;
+  if (!readCredential || (entry.access === "write" && !writeCredential)) {
+    return { ok: false, error: `${key}'s default credential names are too long: set readCredential${entry.access === "write" ? " and writeCredential" : ""} in managedAgents.repos["${key}"]` };
+  }
+  return { ok: true, key, entry, readCredential, writeCredential };
+}
+
+/** Why a `write` repository's read-and-write token will not do, or undefined when it can push. Throws what GitHub throws. */
+async function writeTokenRefusal(deps: RepoDeps, key: string, info: { fullName: string; archived: boolean }, writeCredential: string): Promise<string | undefined> {
+  if (info.archived) return `${info.fullName} is archived: nothing can be pushed to it`;
+  const w = await tokenFor(deps, writeCredential);
+  if (!w) return `there is no read-and-write GitHub token in the keychain under "${writeCredential}". Ask the owner to store ${patHowTo(key, "write")}, with request_credential under that name`;
+  const seen = await w.gh.getRepo(key).catch((err: unknown) => { if (hidden(err)) return undefined; throw err; });
+  if (!seen) return `the token under "${writeCredential}" can't see ${key}. Ask the owner to store a new one: ${patHowTo(key, "write")}`;
+  const writePushes = await w.gh.canPush(key);
+  if (writePushes === undefined) return `Tomo couldn't tell whether the token under "${writeCredential}" can push to ${info.fullName}. Try again in a minute`;
+  if (!writePushes) return `the token under "${writeCredential}" can't push to ${info.fullName} (it needs Contents: Read and write). Ask the owner to store a new one: ${patHowTo(key, "write")}`;
+  return undefined;
 }
 
 /**
@@ -568,34 +593,44 @@ export async function repoSummary(deps: TaskRepoDeps, key: string, repo: Managed
   if (repo.access !== "write" || !repo.pushBranch) return lines.join("\n");
   const branch = repo.pushBranch;
   const pulls = new Map((repo.pullRequests ?? []).map((p) => [p.number, p]));
+  lines.push(await branchLine(deps, key, repo, branch));
+  // By branch name, so a pull request whose answer was lost is listed even after its branch was deleted.
+  const lookupFailure = await addPullsFromGitHub(deps, repo, branch, pulls);
+  if (lookupFailure) lines.push(lookupFailure);
+  for (const pr of [...pulls.values()].sort((a, b) => a.number - b.number)) lines.push(`- Pull request #${pr.number}: ${pr.url} (${pr.head} → ${pr.base})`);
+  if (pulls.size === 0 && !lookupFailure) lines.push("- Pull requests: none");
+  return lines.join("\n");
+}
+
+/** The report's line on where the task's branch is on GitHub, or what was recorded when GitHub can't be asked. */
+async function branchLine(deps: TaskRepoDeps, key: string, repo: ManagedRepoState, branch: string): Promise<string> {
   try {
     const t = repo.writeCredential ? await tokenFor(deps, repo.writeCredential) : undefined;
     if (!t) throw new Error("its read-and-write token is no longer in the keychain");
     const state = await branchState(deps, key, repo, t.gh);
     const last = deps.repoOf(key)?.pushedSha ?? repo.pushedSha;
     const pending = repo.pushingShas?.at(-1);
-    if (state.kind === "ours") lines.push(`- Branch: ${branch} (last commit ${state.sha.slice(0, 7)})`);
-    else if (state.kind === "foreign") lines.push(`- Branch: ${branch} is at ${state.sha.slice(0, 7)}, which is not a commit this task made${last ? ` (its last was ${last.slice(0, 7)})` : ""}`);
-    else if (last) lines.push(`- Branch: ${branch} no longer exists on GitHub (its last commit was ${last.slice(0, 7)})`);
-    else if (pending) lines.push(`- Branch: ${branch} isn't on GitHub: making it at ${pending.slice(0, 7)} didn't land (or hasn't yet)`);
-    else lines.push(`- Branch: nothing committed (${branch} not made)`);
+    if (state.kind === "ours") return `- Branch: ${branch} (last commit ${state.sha.slice(0, 7)})`;
+    if (state.kind === "foreign") return `- Branch: ${branch} is at ${state.sha.slice(0, 7)}, which is not a commit this task made${last ? ` (its last was ${last.slice(0, 7)})` : ""}`;
+    if (last) return `- Branch: ${branch} no longer exists on GitHub (its last commit was ${last.slice(0, 7)})`;
+    if (pending) return `- Branch: ${branch} isn't on GitHub: making it at ${pending.slice(0, 7)} didn't land (or hasn't yet)`;
+    return `- Branch: nothing committed (${branch} not made)`;
   } catch (err) {
     const recorded = repo.pushedSha ? ` (last commit recorded: ${repo.pushedSha.slice(0, 7)})` : repo.pushingShas?.length ? "" : " (nothing committed, as far as Tomo knows)";
-    lines.push(`- Branch: ${branch}${recorded}. Tomo couldn't check it on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}`);
+    return `- Branch: ${branch}${recorded}. Tomo couldn't check it on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}`;
   }
-  // By branch name, so a pull request whose answer was lost is listed even after its branch was deleted.
-  let lookedUp = false;
+}
+
+/** Add to `pulls` the branch's pull requests GitHub has and it lacks; the report's line when they can't be looked up. */
+async function addPullsFromGitHub(deps: TaskRepoDeps, repo: ManagedRepoState, branch: string, pulls: Map<number, GitHubPull>): Promise<string | undefined> {
   try {
     const t = repo.writeCredential ? await tokenFor(deps, repo.writeCredential) : undefined;
     if (!t) throw new Error("its read-and-write token is no longer in the keychain");
     for (const p of await t.gh.pullsFrom(repo.name, branch)) if (!pulls.has(p.number)) pulls.set(p.number, p);
-    lookedUp = true;
+    return undefined;
   } catch (err) {
-    lines.push(`- Tomo couldn't look up its pull requests on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}`);
+    return `- Tomo couldn't look up its pull requests on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}`;
   }
-  for (const pr of [...pulls.values()].sort((a, b) => a.number - b.number)) lines.push(`- Pull request #${pr.number}: ${pr.url} (${pr.head} → ${pr.base})`);
-  if (pulls.size === 0 && lookedUp) lines.push("- Pull requests: none");
-  return lines.join("\n");
 }
 
 /**

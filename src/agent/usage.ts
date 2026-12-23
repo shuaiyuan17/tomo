@@ -62,7 +62,8 @@ export type UsageResult =
   | { ok: true; data: UsageResponse; subscriptionType?: string }
   /** `message`: English (the web card); `render`: any locale. `rateLimited`: a 429, with its `Retry-After` when given. */
   | { ok: false; reason: UsageFailure; message: string; render: (locale: Locale) => OwnerText; rateLimited?: { retryAfterMs?: number } };
-const fail = (reason: UsageFailure, text: (t: OwnerT<"usage">) => OwnerText): Extract<UsageResult, { ok: false }> =>
+type UsageFailureResult = Extract<UsageResult, { ok: false }>;
+const fail = (reason: UsageFailure, text: (t: OwnerT<"usage">) => OwnerText): UsageFailureResult =>
   ({ ok: false, reason, message: text(ownerT("usage", "en")), render: (locale) => text(ownerT("usage", locale)) });
 /** A failed request (the web card's fallback uses it too). */
 export const requestFailure = (kind: "timeout" | "network"): UsageResult =>
@@ -82,11 +83,7 @@ export async function fetchUsage(deps: UsageDeps = {}): Promise<UsageResult> {
   try {
     creds = await loadCredentials();
   } catch (err) {
-    // Only our own fixed messages reach the chat, never an arbitrary err.message.
-    if (!(err instanceof UsageCredentialError)) return fail("credentials_unreadable", (t: OwnerT<"usage">) => t("failure.credentialsGeneric"));
-    const kind = err.kind;
-    return fail(kind === "keychain_not_found" || kind === "file_missing" ? "no_token" : "credentials_unreadable",
-      (t: OwnerT<"usage">) => credentialFailureText(t, kind));
+    return credentialReadFailure(err);
   }
 
   // A literal `null` parses fine (typeof "object") and would throw on
@@ -95,52 +92,117 @@ export async function fetchUsage(deps: UsageDeps = {}): Promise<UsageResult> {
     return fail("credentials_unreadable", (t: OwnerT<"usage">) => t("failure.malformed"));
   }
 
-  let oauth = creds.claudeAiOauth;
-  const initialToken = oauth?.accessToken;
-  if (!initialToken) {
+  const oauth = creds.claudeAiOauth;
+  if (!hasAccessToken(oauth)) {
     return fail("no_token", (t: OwnerT<"usage">) => t("failure.noToken"));
   }
-  let token: string = initialToken;
+  return new UsageRead(deps, { fetchImpl, now, loadCredentials }, oauth).read();
+}
 
-    // An expired `expiresAt` is normal between turns; Claude Code refreshes on
-    // its next call, so the refresh is delegated and the credentials re-read.
-    // Writing a rotated refresh token here could break the agent.
-  let refreshAttempted = false;
-  let lastOutcome: RefreshOutcome | undefined;
-  if (isExpired(oauth?.expiresAt, now())) {
-    if (!oauth?.refreshToken) {
+/** Why the stored credentials could not be read. Only our own fixed messages reach the chat, never an arbitrary err.message. */
+function credentialReadFailure(err: unknown): UsageFailureResult {
+  if (!(err instanceof UsageCredentialError)) return fail("credentials_unreadable", (t: OwnerT<"usage">) => t("failure.credentialsGeneric"));
+  const kind = err.kind;
+  return fail(kind === "keychain_not_found" || kind === "file_missing" ? "no_token" : "credentials_unreadable",
+    (t: OwnerT<"usage">) => credentialFailureText(t, kind));
+}
+
+/** What a usage read calls out to, as `fetchUsage` resolved it on entry. */
+interface UsageIo {
+  fetchImpl: typeof fetch;
+  now: () => number;
+  loadCredentials: () => Promise<ClaudeCredentials>;
+}
+
+/** Claude Code's stored OAuth credentials. */
+type ClaudeOauth = NonNullable<ClaudeCredentials["claudeAiOauth"]>;
+
+/** Stored credentials with an access token to send (any truthy one: the store's word is taken). */
+function hasAccessToken(oauth: ClaudeOauth | undefined): oauth is ClaudeOauth & { accessToken: string } {
+  return Boolean(oauth?.accessToken);
+}
+
+/** What asking the usage endpoint gave: its response, or the failure to report. */
+type EndpointAnswer = { res: Response } | { failed: UsageResult };
+
+/**
+ * One usage read with a stored token: the credentials it sends, and what
+ * refreshing them has done so far. Claude Code gets one refresh per read.
+ */
+class UsageRead {
+  private refreshAttempted = false;
+  private lastOutcome: RefreshOutcome | undefined;
+  private oauth: ClaudeOauth;
+  private token: string;
+
+  constructor(
+    private readonly deps: UsageDeps,
+    private readonly io: UsageIo,
+    oauth: ClaudeOauth & { accessToken: string },
+  ) {
+    this.oauth = oauth;
+    this.token = oauth.accessToken;
+  }
+
+  async read(): Promise<UsageResult> {
+    const refreshFailure = await this.refreshIfExpired();
+    if (refreshFailure) return refreshFailure;
+    const got = await this.request();
+    if ("failed" in got) return got.failed;
+    const refused = statusFailure(got.res, Boolean(this.oauth.refreshToken), this.lastOutcome, this.io.now);
+    if (refused) return refused;
+    return usageBody(got.res, this.deps, this.oauth.subscriptionType);
+  }
+
+  /**
+   * An expired `expiresAt` is normal between turns; Claude Code refreshes on
+   * its next call, so the refresh is delegated and the credentials re-read.
+   * Writing a rotated refresh token here could break the agent.
+   */
+  private async refreshIfExpired(): Promise<UsageFailureResult | undefined> {
+    if (!isExpired(this.oauth.expiresAt, this.io.now())) return undefined;
+    if (!this.oauth.refreshToken) {
       return fail("token_expired", (t: OwnerT<"usage">) => t("failure.expired"));
     }
-    refreshAttempted = true;
-    const { outcome, oauth: fresh, readFailed } = await refreshAndReload(deps, loadCredentials);
+    this.refreshAttempted = true;
+    const { outcome, oauth: fresh, readFailed } = await refreshAndReload(this.deps, this.io.loadCredentials);
     if (readFailed) return fail("credentials_unreadable", (t: OwnerT<"usage">) => t("failure.rereadFailed"));
-    if (!fresh?.accessToken || isExpired(fresh.expiresAt, now())) {
+    if (!fresh?.accessToken || isExpired(fresh.expiresAt, this.io.now())) {
       return outcome === "completed" ? fail("token_expired", (t: OwnerT<"usage">) => t("failure.refreshFailed")) : fail("refresh_pending", (t: OwnerT<"usage">) => t("failure.refreshPending"));
     }
-    lastOutcome = outcome;
-    oauth = fresh;
-    token = fresh.accessToken;
+    this.lastOutcome = outcome;
+    this.oauth = fresh;
+    this.token = fresh.accessToken;
+    return undefined;
   }
 
-  let res = await requestUsage(fetchImpl, token);
-  if (typeof res === "string") return requestFailure(res);
-
-  // A 401 with a future `expiresAt` usually still means a stale token (another
-  // Claude Code process rotated it after the read). Claude Code gets one chance
-  // to refresh; retried once, only if the token changed.
-  if (res.status === 401 && oauth?.refreshToken && !refreshAttempted) {
-    const { outcome, oauth: fresh, readFailed } = await refreshAndReload(deps, loadCredentials);
-    if (readFailed) return fail("credentials_unreadable", (t: OwnerT<"usage">) => t("failure.rereadFailed"));
-    lastOutcome = outcome;
-    if (fresh?.accessToken && fresh.accessToken !== token && !isExpired(fresh.expiresAt, now())) {
-      oauth = fresh;
-      token = fresh.accessToken;
-      res = await requestUsage(fetchImpl, token);
-      if (typeof res === "string") return requestFailure(res);
+  /**
+   * The endpoint's response, or why there is none. A 401 with a future
+   * `expiresAt` usually still means a stale token (another Claude Code process
+   * rotated it after the read). Claude Code gets one chance to refresh;
+   * retried once, only if the token changed.
+   */
+  private async request(): Promise<EndpointAnswer> {
+    let res = await requestUsage(this.io.fetchImpl, this.token);
+    if (typeof res === "string") return { failed: requestFailure(res) };
+    if (res.status === 401 && this.oauth.refreshToken && !this.refreshAttempted) {
+      const { outcome, oauth: fresh, readFailed } = await refreshAndReload(this.deps, this.io.loadCredentials);
+      if (readFailed) return { failed: fail("credentials_unreadable", (t: OwnerT<"usage">) => t("failure.rereadFailed")) };
+      this.lastOutcome = outcome;
+      if (fresh?.accessToken && fresh.accessToken !== this.token && !isExpired(fresh.expiresAt, this.io.now())) {
+        this.oauth = fresh;
+        this.token = fresh.accessToken;
+        res = await requestUsage(this.io.fetchImpl, this.token);
+        if (typeof res === "string") return { failed: requestFailure(res) };
+      }
     }
+    return { res };
   }
+}
 
-  if (res.status === 401 && oauth?.refreshToken) {
+/** The failure an endpoint's status means, or undefined for a 2xx. */
+function statusFailure(res: Response, hasRefreshToken: boolean, lastOutcome: RefreshOutcome | undefined, now: () => number): UsageResult | undefined {
+  if (res.status === 401 && hasRefreshToken) {
     // "It will refresh next turn" only when Claude Code never got to try.
     return lastOutcome === "completed" ? fail("unauthorized", (t: OwnerT<"usage">) => t("failure.rejectedAfterRefresh")) : fail("refresh_pending", (t: OwnerT<"usage">) => t("failure.refreshPending"));
   }
@@ -154,7 +216,11 @@ export async function fetchUsage(deps: UsageDeps = {}): Promise<UsageResult> {
   if (!res.ok) {
     return fail("http_error", (t: OwnerT<"usage">) => t("failure.http", { status: res.status }));
   }
+  return undefined;
+}
 
+/** A 2xx response's body, shown to `deps.onData`. */
+async function usageBody(res: Response, deps: UsageDeps, subscriptionType: string | undefined): Promise<UsageResult> {
   let data: unknown;
   try {
     data = await res.json();
@@ -166,7 +232,7 @@ export async function fetchUsage(deps: UsageDeps = {}): Promise<UsageResult> {
   // empty report, and the web card as "no usage data".
   const body = (data ?? {}) as UsageResponse;
   try { deps.onData?.(body); } catch { /* an observer never breaks the read */ }
-  return { ok: true, data: body, subscriptionType: oauth?.subscriptionType };
+  return { ok: true, data: body, subscriptionType };
 }
 
 /** A `Retry-After` value (seconds, or an HTTP date) as milliseconds from `nowMs`; undefined when absent or unreadable. */

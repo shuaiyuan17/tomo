@@ -5,7 +5,7 @@ import { deleteMeta, isPlaceholder, metaValue } from "../../db/legacy.js";
 import { log } from "../../logger.js";
 import { taskSessionKey } from "../../sessions/keys.js";
 import { parsePullRequestUrl } from "./pull-request-refs.js";
-import { IllegalTransitionError, nextStatus, type SubsessionEvent } from "./state-machine.js";
+import { IllegalTransitionError, nextStatus, type SubsessionEvent, type TransitionTarget } from "./state-machine.js";
 import {
   type AcpTaskState,
   OWNER_MESSAGE_IDS_KEEP,
@@ -260,43 +260,10 @@ export class SubsessionStore {
         return { ok: false, from, record: clone(record), refused };
       }
       const now = this.now();
-      if (target !== "same") {
-        if (from === "active" && record.activeSince !== undefined) {
-          record.activeMs += Math.max(0, now - record.activeSince);
-          delete record.activeSince;
-          delete record.activeSeenAt;
-        }
-        record.status = target.status;
-        if (target.status === "waiting") {
-          record.waitingOn = target.waitingOn;
-          if (opts.reason) record.waitingReason = opts.reason;
-          else delete record.waitingReason;
-        } else {
-          delete record.waitingOn;
-          delete record.waitingReason;
-        }
-        if (target.status === "active") { record.activeSince = now; record.activeSeenAt = now; }
-        if (target.status === "finished" || target.status === "cancelled" || target.status === "failed" || target.status === "archived") {
-          record.endedAt = now;
-        } else {
-          delete record.endedAt;
-        }
-        // An ended task never changes again, so nothing a backup held about it can be newer.
-        if (TERMINAL_STATUSES.has(target.status)) delete record.restored;
-        record.transitions.push({ at: now, from, to: target.status, event, ...(opts.reason ? { reason: opts.reason } : {}) });
-        log.info({ id, event, from, to: target.status, waitingOn: record.waitingOn, reason: opts.reason }, "Sub-session transition");
-      }
+      if (target !== "same") moveToStatus(record, from, target, event, opts.reason, now);
       record.lastActivityAt = now;
       opts.patch?.(record);
-      // A question handed to the main session stands only while the task
-      // waits for its answer (the patch still sees it: the note that ends the
-      // wait is marked as that answer).
-      if (record.status !== "waiting" || record.waitingOn !== "owner") delete record.askViaMain;
-      // Why a pause was made stands only while that pause does: not once the
-      // task moved on, nor once it waits on a question instead.
-      if (record.status !== "waiting" || record.waitingOn !== "owner" || record.askViaMain) delete record.pausedBy;
-      // A quota go-ahead is for the work in hand, not for whatever a finished task is woken to do later.
-      if (record.status === "finished" || TERMINAL_STATUSES.has(record.status)) delete record.quotaPass;
+      dropOutOfStateFields(record);
       if (record.status !== (target === "same" ? from : target.status)) {
         throw new Error(`Sub-session ${id}: a transition patch may not change the status`);
       }
@@ -545,6 +512,47 @@ export function readSubsessionParents(dbPath: string): Map<string, string> {
   return parents;
 }
 
+/** Move `record` to `target` at `now`: bank its active time, set or clear the fields that belong to each status, log the change. */
+function moveToStatus(record: SubsessionRecord, from: SubsessionStatus, target: TransitionTarget, event: SubsessionEvent, reason: string | undefined, now: number): void {
+  if (from === "active" && record.activeSince !== undefined) {
+    record.activeMs += Math.max(0, now - record.activeSince);
+    delete record.activeSince;
+    delete record.activeSeenAt;
+  }
+  record.status = target.status;
+  if (target.status === "waiting") {
+    record.waitingOn = target.waitingOn;
+    if (reason) record.waitingReason = reason;
+    else delete record.waitingReason;
+  } else {
+    delete record.waitingOn;
+    delete record.waitingReason;
+  }
+  if (target.status === "active") { record.activeSince = now; record.activeSeenAt = now; }
+  if (target.status === "finished" || target.status === "cancelled" || target.status === "failed" || target.status === "archived") {
+    record.endedAt = now;
+  } else {
+    delete record.endedAt;
+  }
+  // An ended task never changes again, so nothing a backup held about it can be newer.
+  if (TERMINAL_STATUSES.has(target.status)) delete record.restored;
+  record.transitions.push({ at: now, from, to: target.status, event, ...(reason ? { reason } : {}) });
+  log.info({ id: record.id, event, from, to: target.status, waitingOn: record.waitingOn, reason }, "Sub-session transition");
+}
+
+/** Drop what belongs to a state the task is no longer in, after a transition and its patch. */
+function dropOutOfStateFields(record: SubsessionRecord): void {
+  // A question handed to the main session stands only while the task
+  // waits for its answer (the patch still sees it: the note that ends the
+  // wait is marked as that answer).
+  if (record.status !== "waiting" || record.waitingOn !== "owner") delete record.askViaMain;
+  // Why a pause was made stands only while that pause does: not once the
+  // task moved on, nor once it waits on a question instead.
+  if (record.status !== "waiting" || record.waitingOn !== "owner" || record.askViaMain) delete record.pausedBy;
+  // A quota go-ahead is for the work in hand, not for whatever a finished task is woken to do later.
+  if (record.status === "finished" || TERMINAL_STATUSES.has(record.status)) delete record.quotaPass;
+}
+
 /**
  * Shape-check a table read from disk. Core fields must be right or the whole
  * read fails (the table is unreadable); fields added later are defaulted.
@@ -610,20 +618,13 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
     reportDelivered: r.reportDelivered === true,
     compactPending: r.compactPending === true,
     postCompactReminder: r.postCompactReminder === true,
-    ...(isTimestamp(r.lastTurnAt) ? { lastTurnAt: r.lastTurnAt } : { lastTurnAt: undefined }),
-    ...(typeof r.lastContextTokens === "number" && Number.isFinite(r.lastContextTokens) && r.lastContextTokens >= 0 ? { lastContextTokens: r.lastContextTokens } : { lastContextTokens: undefined }),
-    ...(typeof r.lastContextMax === "number" && Number.isFinite(r.lastContextMax) && r.lastContextMax > 0 ? { lastContextMax: r.lastContextMax } : { lastContextMax: undefined }),
-    ...(isTimestamp(r.idleNotifiedFor) ? { idleNotifiedFor: r.idleNotifiedFor } : { idleNotifiedFor: undefined }),
-    ...(Array.isArray(r.compactions) ? { compactions: parseCompactions(r.compactions) } : { compactions: undefined }),
+    ...parseContextFacts(r),
     pendingInput,
     nextInputSeq: Math.max(lastSeq + 1, Math.floor(num("nextInputSeq", 1))),
     seenThrough: Math.max(0, Math.floor(num("seenThrough", 0))),
     ...(typeof r.heldThrough === "number" && Number.isFinite(r.heldThrough) ? { heldThrough: Math.max(0, Math.floor(r.heldThrough)) } : { heldThrough: undefined }),
     ownerMessageIds: Array.isArray(r.ownerMessageIds) ? r.ownerMessageIds.filter((p): p is string => typeof p === "string") : [],
-    conversation: Array.isArray(r.conversation)
-      ? r.conversation.filter((e): e is SubsessionRecord["conversation"][number] => typeof e === "object" && e !== null
-        && typeof (e as Record<string, unknown>).seq === "number" && typeof (e as Record<string, unknown>).text === "string")
-      : [],
+    conversation: Array.isArray(r.conversation) ? parseConversation(r.conversation) : [],
     conversationSeq: num("conversationSeq", 0),
     mirrorSeenSeq: num("mirrorSeenSeq", 0),
     // Never on an ended task (an older table could have marked one, which kept it from ever being cleaned up).
@@ -637,27 +638,58 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
     ...(r.handedBack === true ? { handedBack: true } : { handedBack: undefined }),
     ...(typeof r.ownerAction === "string" && r.ownerAction.trim() ? { ownerAction: r.ownerAction } : { ownerAction: undefined }),
     ...(isTimestamp(r.ownerActionAt) ? { ownerActionAt: r.ownerActionAt } : { ownerActionAt: undefined }),
+    ...parseProgressFacts(r),
+    sent: Array.isArray(r.sent) ? r.sent as SubsessionRecord["sent"] : [],
+    ...asked,
+    ...parsePausedBy(r.pausedBy, status, r.waitingOn, asked.askViaMain !== undefined),
+    ...(status !== "finished" && !TERMINAL_STATUSES.has(status) && parseQuotaPass(r.quotaPass) ? { quotaPass: parseQuotaPass(r.quotaPass) } : { quotaPass: undefined }),
+    ...parseBackend(r),
+    transitions: Array.isArray(r.transitions) ? parseTransitions(r.transitions) : [],
+  };
+}
+
+/** The last turn and context readings; each unset when unreadable. */
+function parseContextFacts(r: Record<string, unknown>): Pick<SubsessionRecord, "lastTurnAt" | "lastContextTokens" | "lastContextMax" | "idleNotifiedFor" | "compactions"> {
+  return {
+    ...(isTimestamp(r.lastTurnAt) ? { lastTurnAt: r.lastTurnAt } : { lastTurnAt: undefined }),
+    ...(typeof r.lastContextTokens === "number" && Number.isFinite(r.lastContextTokens) && r.lastContextTokens >= 0 ? { lastContextTokens: r.lastContextTokens } : { lastContextTokens: undefined }),
+    ...(typeof r.lastContextMax === "number" && Number.isFinite(r.lastContextMax) && r.lastContextMax > 0 ? { lastContextMax: r.lastContextMax } : { lastContextMax: undefined }),
+    ...(isTimestamp(r.idleNotifiedFor) ? { idleNotifiedFor: r.idleNotifiedFor } : { idleNotifiedFor: undefined }),
+    ...(Array.isArray(r.compactions) ? { compactions: parseCompactions(r.compactions) } : { compactions: undefined }),
+  };
+}
+
+/** Conversation entries with a seq and a text; anything else is dropped. */
+function parseConversation(value: unknown[]): SubsessionRecord["conversation"] {
+  return value.filter((e): e is SubsessionRecord["conversation"][number] => typeof e === "object" && e !== null
+    && typeof (e as Record<string, unknown>).seq === "number" && typeof (e as Record<string, unknown>).text === "string");
+}
+
+/** The plan, the steps done, the pull requests opened and the updates; each unset when unreadable. */
+function parseProgressFacts(r: Record<string, unknown>): Pick<SubsessionRecord, "plan" | "planRenewed" | "stepsDone" | "doneSteps" | "openedPullRequests" | "updates"> {
+  return {
     ...(Array.isArray(r.plan) ? { plan: parsePlan(r.plan) } : { plan: undefined }),
     planRenewed: r.planRenewed === true ? true : undefined,
     ...(typeof r.stepsDone === "number" && Number.isSafeInteger(r.stepsDone) && r.stepsDone >= 0 ? { stepsDone: r.stepsDone } : { stepsDone: undefined }),
     ...(Array.isArray(r.doneSteps) ? { doneSteps: parseDoneSteps(r.doneSteps) } : { doneSteps: undefined }),
     openedPullRequests: Array.isArray(r.openedPullRequests) ? parseOpenedPullRequests(r.openedPullRequests) : undefined,
     ...(Array.isArray(r.updates) ? { updates: parseUpdates(r.updates) } : { updates: undefined }),
-    sent: Array.isArray(r.sent) ? r.sent as SubsessionRecord["sent"] : [],
-    ...asked,
-    ...parsePausedBy(r.pausedBy, status, r.waitingOn, asked.askViaMain !== undefined),
-    ...(status !== "finished" && !TERMINAL_STATUSES.has(status) && parseQuotaPass(r.quotaPass) ? { quotaPass: parseQuotaPass(r.quotaPass) } : { quotaPass: undefined }),
-    ...(r.backend === "managed" ? { backend: "managed" as const, ...parseRemote(r.remote), acp: undefined }
-      // An acp task stays one even when its state is unreadable: its turns then fail plainly (AcpBackend), never run in a Claude session.
-      : r.backend === "acp" ? { backend: "acp" as const, acp: parseAcp(r.acp), remote: undefined }
-        : { backend: undefined, remote: undefined, acp: undefined }),
-    // An entry not shaped like a transition (or with a time no Date can show) is dropped.
-    transitions: Array.isArray(r.transitions)
-      ? (r.transitions as unknown[]).filter((t): t is SubsessionRecord["transitions"][number] => !!t && typeof t === "object"
-        && isTimestamp((t as Record<string, unknown>).at) && typeof (t as Record<string, unknown>).event === "string"
-        && typeof (t as Record<string, unknown>).to === "string")
-      : [],
   };
+}
+
+/** Which backend runs the task, and its state there. */
+function parseBackend(r: Record<string, unknown>): Pick<SubsessionRecord, "backend" | "remote" | "acp"> {
+  if (r.backend === "managed") return { backend: "managed", ...parseRemote(r.remote), acp: undefined };
+  // An acp task stays one even when its state is unreadable: its turns then fail plainly (AcpBackend), never run in a Claude session.
+  if (r.backend === "acp") return { backend: "acp", acp: parseAcp(r.acp), remote: undefined };
+  return { backend: undefined, remote: undefined, acp: undefined };
+}
+
+/** An entry not shaped like a transition (or with a time no Date can show) is dropped. */
+function parseTransitions(value: unknown[]): SubsessionRecord["transitions"] {
+  return value.filter((t): t is SubsessionRecord["transitions"][number] => !!t && typeof t === "object"
+    && isTimestamp((t as Record<string, unknown>).at) && typeof (t as Record<string, unknown>).event === "string"
+    && typeof (t as Record<string, unknown>).to === "string");
 }
 
 /**

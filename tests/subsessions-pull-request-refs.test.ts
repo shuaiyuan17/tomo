@@ -122,6 +122,43 @@ describe("a call that opened none", () => {
   });
 });
 
+describe("how the shell line is read", () => {
+  const ghOutput = `Creating pull request\n\n${PR}\n`;
+  const sure = [{ url: PR }];
+  const unsure = [{ url: PR, unsure: true }];
+  /** Twenty `$(` deep: the reader goes no deeper. */
+  const deep = (inner: string) => "$(".repeat(20) + inner + ")".repeat(20);
+  it.each<[string, string, Array<{ url: string; unsure?: boolean }>]>([
+    ["an unclosed single quote runs to the end", "gh pr create --title 'unfinished", sure],
+    ["an unclosed single quote hides what follows", "echo 'x; gh pr create -f", []],
+    ["an escaped quote inside $'…'", "gh pr create --title $'a\\'b' -f", sure],
+    ["an escaped quote does not close $'…'", "echo $'it\\'s; gh pr create -f'", []],
+    ["an unclosed $'…' hides what follows", "echo $'unfinished; gh pr create -f", []],
+    ["an escaped quote does not close \"…\"", "echo \"say \\\"hi; gh pr create -f\\\"\"", []],
+    ["an unclosed \"…\" hides what follows", "echo \"unfinished; gh pr create -f", []],
+    ["a backslash ending the line inside $'…'", "gh pr create -f $'a\\", sure],
+    ["a backslash ending the line inside \"…\"", "gh pr create -f \"a\\", sure],
+    ["backticks inside double quotes", "echo \"`gh pr create -f`\"", unsure],
+    ["a backtick in double quotes inside backticks is a character", "U=`gh pr create -f \"x`y\"`", sure],
+    ["a process substitution that reads", "diff <(gh pr create -f) x", unsure],
+    ["a process substitution that writes", "tee >(gh pr create -f)", unsure],
+    ["&> is a redirection, not a substitution", "gh pr create -f &>(cat)", sure],
+    ["output sent to a file then read", "gh pr create -f 2>&1 >log; cat log", unsure],
+    ["twenty substitutions deep", deep("gh pr create -f"), unsure],
+    ["backticks in quotes past the depth", deep("echo \"`gh pr create -f`\""), []],
+    ["a process substitution past the depth", deep("cat <(gh pr create -f)"), unsure],
+    ["a substitution inside ${…} is not read", "echo ${X:-$(gh pr create -f)}", []],
+    ["a tab-indented heredoc with an expansion", "gh pr create -f <<-EOF\n\tbody $X\n\tEOF\ncat", sure],
+    ["a heredoc with an expansion read by another command", "cat <<EOF\n$X\nEOF\ngh pr create -f", unsure],
+    ["a plain heredoc", "gh pr create -f << EOF\nbody\nEOF", sure],
+    ["a comment after the command", "gh pr create -f # comment https://x\n", sure],
+    ["a line joined by a backslash", "a\\\nb; gh pr create -f", unsure],
+    ["a here-string", "gh pr create -f <<<word", sure],
+  ])("%s", (_name, command, expected) => {
+    expect(openedPullRequests(command, ghOutput).map((ref) => ({ url: ref.url, ...(ref.unsure ? { unsure: true } : {}) }))).toEqual(expected);
+  });
+});
+
 describe("on the record", () => {
   const record = (extra: Partial<SubsessionRecord> = {}) => ({ ...extra }) as SubsessionRecord;
   const ref = (n: number) => parsePullRequestUrl(`https://github.com/acme/app/pull/${n}`)!;

@@ -16,6 +16,8 @@ vi.mock("../src/jsonl.js", async (importOriginal) => {
 import {
   resolveBlockRange as resolveBlockRangeImpl,
   findDuePromotions as findDuePromotionsImpl,
+  duePromotionsIn,
+  resolveBlockRangeIn,
   clearDuePromotionCache,
   isWarmTailCandidate,
   globalFreshTailStartIdx,
@@ -1037,5 +1039,97 @@ describe("findDuePromotions — default-off weekly behavior unchanged", () => {
 
     const due = findDuePromotions(sessionId);
     expect(due.find((d) => d.level === "weekly" && d.period === "2026-W15")).toBeDefined();
+  });
+});
+
+describe("duePromotionsIn — every level, with and without the global fresh tail", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    mockedConfig.lcm.dailyFreshTail = 32;
+    mockedConfig.lcm.globalFreshTail = false;
+  });
+
+  let n = 0;
+  const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).toISOString();
+  const block = (tag: string, timestamp: string) =>
+    ({ type: "user", uuid: `b${n++}`, timestamp, isCompactSummary: true, blockTag: tag, message: { role: "user", content: `[${tag}]` } }) as BlockScanEvent;
+  const raw = (timestamp: string | undefined, role: "user" | "assistant" = "user") =>
+    ({ type: role, uuid: `r${n++}`, ...(timestamp ? { timestamp } : {}), message: { role, content: "hello there" } }) as BlockScanEvent;
+
+  // Today is Wed 17 June 2026 (2026-W25).
+  const events = (): BlockScanEvent[] => [
+    // Not a conversation record.
+    { type: "system", uuid: `s${n++}`, timestamp: at(2026, 6, 8, 8) } as BlockScanEvent,
+    // A year with its block already; one without.
+    block("yearly 2025", at(2026, 1, 2)), block("monthly 2025-03", at(2025, 4, 1)), block("monthly 2024-07", at(2024, 8, 1)),
+    // A month of this year, and weeks of a month with its block or of this month.
+    block("monthly 2026-05", at(2026, 6, 1)), block("weekly 2026-W19", at(2026, 5, 11)), block("weekly 2026-W24", at(2026, 6, 14)),
+    block("weekly 2026-W18", at(2026, 5, 4)),
+    // Days of a week with its block, of a week without, and of this week.
+    block("daily 2026-05-04", at(2026, 5, 4, 23)), block("daily 2026-06-01", at(2026, 6, 1, 23)), block("daily 2026-06-02", at(2026, 6, 2, 23)),
+    block("daily 2026-06-16", at(2026, 6, 16, 23)), block("daily 2026-06-03", at(2026, 6, 3, 23)),
+    // Raw: one beside a day's block, a past day without one, one with no time, today's.
+    raw(at(2026, 6, 3, 9)), raw(at(2026, 6, 8, 9)), raw(at(2026, 6, 8, 10), "assistant"), raw(undefined), raw(at(2026, 6, 17, 8)),
+    block("weekly 2026-W22", at(2026, 5, 31)), block("monthly 2026-04", at(2026, 5, 1)),
+    // The newest raw, inside a four-record fresh tail when it is on.
+    raw(at(2026, 5, 29, 9)), raw(at(2026, 5, 29, 10), "assistant"), raw(at(2026, 6, 10, 9)), raw(at(2026, 6, 10, 10), "assistant"),
+  ];
+  const due = (level: string, period: string, childCount: number) => ({ level, period, childCount, replacesExistingBlock: false });
+
+  it.each([
+    [false, [due("yearly", "2024", 1), due("daily", "2026-05-29", 2), due("daily", "2026-06-08", 2), due("daily", "2026-06-10", 2), due("weekly", "2026-W23", 3)]],
+    [true, [due("yearly", "2024", 1), due("daily", "2026-06-08", 2), due("weekly", "2026-W23", 3)]],
+  ])("global fresh tail %s", (globalFreshTail, expected) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 5, 17, 12));
+    mockedConfig.lcm.dailyFreshTail = 4;
+    mockedConfig.lcm.globalFreshTail = globalFreshTail;
+    expect(duePromotionsIn(events())).toEqual(expected);
+  });
+});
+
+describe("resolveBlockRangeIn — with the global fresh tail on", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    mockedConfig.lcm.dailyFreshTail = 32;
+    mockedConfig.lcm.globalFreshTail = false;
+  });
+
+  let n = 0;
+  const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).toISOString();
+  const block = (tag: string, timestamp: string) =>
+    ({ type: "user", uuid: `b${n++}`, timestamp, isCompactSummary: true, blockTag: tag, message: { role: "user", content: `[${tag}]` } }) as BlockScanEvent;
+  const raw = (timestamp: string, role: "user" | "assistant" = "user") =>
+    ({ type: role, uuid: `r${n++}`, timestamp, message: { role, content: "hello there" } }) as BlockScanEvent;
+
+  it.each<[BlockLevel, string, string | null]>([
+    ["weekly", "2026-W19", "create weekly 2026-W19: 2 events"],
+    ["weekly", "2026-W25", null],
+    ["weekly", "2026-W10", null],
+    ["monthly", "2026-06", null],
+    ["monthly", "2025-03", "update monthly 2025-03: 2 events (existing block will be replaced)"],
+    ["yearly", "2026", null],
+    ["yearly", "2025", "create yearly 2025: 1 events"],
+    ["daily", "2026-06-15", "update daily 2026-06-15: 1 events (existing block will be replaced) (4 most-recent events kept raw)"],
+    ["daily", "2026-06-14", null],
+  ])("%s %s", (level, period, description) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 5, 17, 12));
+    mockedConfig.lcm.dailyFreshTail = 4;
+    mockedConfig.lcm.globalFreshTail = true;
+    // Today is Wed 17 June 2026; the four newest records, all of the 15th, are the warm tail.
+    const events = [
+      block("daily 2026-05-04", at(2026, 5, 4, 23)), block("daily 2026-05-05", at(2026, 5, 5, 23)),
+      block("weekly 2025-W10", at(2025, 3, 9)), block("monthly 2025-03", at(2025, 4, 1)),
+      block("daily 2026-06-15", at(2026, 6, 15, 23)),
+      raw(at(2026, 6, 15, 9)), raw(at(2026, 6, 15, 10), "assistant"), raw(at(2026, 6, 15, 11)), raw(at(2026, 6, 15, 12), "assistant"),
+    ];
+    expect(resolveBlockRangeIn(events, level, period)?.description ?? null).toBe(description);
+  });
+
+  it("counts the range by conversation records only: a system record before it is not one", () => {
+    const system = { type: "system", uuid: "s0", timestamp: at(2026, 5, 1), message: { role: "system", content: "note" } } as unknown as BlockScanEvent;
+    const events = [system, block("daily 2026-05-04", at(2026, 5, 4, 23)), block("daily 2026-05-05", at(2026, 5, 5, 23))];
+    expect(resolveBlockRangeIn(events, "weekly", "2026-W19")).toMatchObject({ fromIdx: 0, toIdx: 1, description: "create weekly 2026-W19: 2 events" });
   });
 });

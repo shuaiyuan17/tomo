@@ -13,14 +13,14 @@ import { isTaskSessionKey } from "../sessions/keys.js";
 import type { MessageOrigin } from "../runtime/session.js";
 import { EMPTY_REPLY, STEER_MERGED, TurnInterruptedError } from "./sdk-result.js";
 import { SdkResultError, SharedPromptUnavailableError, SteerDeclinedError } from "./sdk-result.js";
-import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, stripTrailingNoReply } from "./text-utils.js";
+import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, judgeResponse, type JoinedResponse } from "./text-utils.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
-import { isNothingSent, partsSent } from "../channels/types.js";
+import { isNothingSent } from "../channels/types.js";
 import { saidBlocks } from "../sessions/said-blocks.js";
 import type { SaidBlock } from "../sessions/types.js";
 import { type BlockTranscriptSlot, createOrderedBlockTranscript, DELIVERY_FAILED_MARKER, NOT_DELIVERED_MARKER, SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 import { formatInboundStamp } from "./inbound-markers.js";
-import { excerptOf, suppressedAttachmentsNote, unansweredNote, withheldAttachmentsNote } from "./turn-notes.js";
+import { suppressedAttachmentsNote, undeliveredBlockNote, unansweredNote, withheldAttachmentsNote } from "./turn-notes.js";
 import { Doorbell } from "./doorbell.js";
 import type { OwnerText } from "../i18n/index.js";
 import { formatVisibleError, isSafeguardError, type VisibleErrorKind } from "./api-errors.js";
@@ -189,33 +189,6 @@ interface BlockOutcome {
   withheld: boolean;
   /** A later message superseded it: out of the response and the held entries. */
   superseded: boolean;
-}
-
-/**
- * The next turn's note for a block that did not (fully) arrive: NOT delivered
- * (the channel vouched nothing went out), PARTIALLY (the landed pieces named),
- * or UNKNOWN (timeout, dead bridge, abandoned).
- */
-export function undeliveredBlockNote(channelName: string | undefined, block: string, err: unknown): string {
-  const where = channelName ? ` to ${channelName}` : "";
-  const why = err === undefined ? "the send timed out and was abandoned" : shortErrorMessage(err);
-  if (err instanceof PartialDeliveryError && err.segments.some((seg) => seg.delivered)) {
-    const arrived = err.segments.filter((seg) => seg.delivered).map((seg) => excerptOf(seg.text, 80));
-    const missing = err.segments.filter((seg) => !seg.delivered).map((seg) => excerptOf(seg.text, 80));
-    return `[delivery failed — PARTIALLY delivered] A reply block${where} only partly reached the chat (${why}). `
-      + `Arrived: ${arrived.join(", ")}. Not known to have arrived: ${missing.join(", ")}.`;
-  }
-  const parts = partsSent(err);
-  if (parts && parts.sent > 0) {
-    return `[delivery failed — PARTIALLY delivered] A reply block${where} was sent in ${parts.total} parts and only the first ${parts.sent} arrived (${why}). `
-      + `The rest of ${excerptOf(block)} did NOT arrive.`;
-  }
-  if (err !== undefined && isNothingSent(err)) {
-    return `[delivery failed — NOT delivered] A reply block${where} definitely did not reach the chat (${why}). `
-      + `The recipient did NOT receive ${excerptOf(block)}. Do not assume it was seen.`;
-  }
-  return `[delivery failed — UNKNOWN whether delivered] A reply block${where} may or may not have reached the chat (${why}). `
-    + `Not confirmed: ${excerptOf(block)}. Do not assume it was seen, and do not blindly resend it.`;
 }
 
 /**
@@ -437,6 +410,50 @@ export function injectTimestamp(text: string, channelName?: string, senderTimeZo
   return `${formatInboundStamp(channelName, new Date(), senderTimeZone)} ${text}`;
 }
 
+/** A turn's block sink (TurnRunner.makeBlockSink): what it ships while the turn runs, and what it says about that after. */
+interface BlockSink {
+  onBlock: (block: string, outgoing?: string, at?: number) => Promise<void>;
+  onBlockAbandoned: () => void;
+  onBlockRetract: (block: string, outgoing: string, seq: number) => Promise<void>;
+  deliverBlock: (block: string, outgoing?: string) => Promise<boolean>;
+  handledAny: () => boolean;
+  hasShipped: () => boolean;
+  flushBlockTranscript: () => boolean;
+  recordedAny: () => boolean;
+  said: () => Array<{ text: string; at: number }>;
+  withheldAny: () => boolean;
+  deliveryFailed: () => boolean;
+  shownText: () => string | null;
+  spokenAudio: () => readonly string[];
+  end: () => void;
+}
+
+/** The reply context a turn starts with: its id, where it answers, and what it was asked in. */
+function newReplyContext(spec: TurnSpec): ReplyContext {
+  const delivery = spec.delivery;
+  const reply = delivery.kind === "reply" ? delivery : undefined;
+  const channel = delivery.kind === "deferred-send" ? "" : delivery.channel.name;
+  return { turnId: spec.requestId ?? randomUUID(), channel, requestId: spec.requestId,
+    interactive: spec.source === "user" && delivery.kind === "reply", usage: usageAttributionFor(spec),
+    ...(reply?.voiceReply ? { voice: reply.voiceReply.spoken } : {}), ...(reply?.fromApp ? { fromApp: true } : {}) };
+}
+
+/** A steered web request's hooks: it joined a running turn, or its input reached the SDK. */
+function steerJoinHooks(spec: TurnSpec): Pick<RunWithRetryRequest, "onJoined" | "onHandedOff"> {
+  return {
+    onJoined: (parent: ReplyContext | undefined, echoed: boolean) => {
+      spec.joined = true;
+      watchBus.publish({ type: "turn.join", sessionKey: spec.key, requestId: spec.requestId!, turnId: parent?.turnId ?? spec.replyContext!.turnId,
+        ...(echoed ? { echoed: true } : {}) });
+      return parent?.channel !== "web";
+    },
+    onHandedOff: () => {
+      spec.handedOff = true;
+      watchBus.publish({ type: "turn.handoff", sessionKey: spec.key, requestId: spec.requestId! });
+    },
+  };
+}
+
 /**
  * The turn pipeline for every owned-turn ingress: drain notes, stamp, run via
  * runWithRetry, classify, record, deliver, handle errors. Differences live in
@@ -578,55 +595,11 @@ export class TurnRunner {
     const delivery = spec.delivery;
     const reply = delivery.kind === "reply" ? delivery : undefined;
 
-    const channel = delivery.kind === "deferred-send" ? "" : delivery.channel.name;
-    spec.replyContext = { turnId: spec.requestId ?? randomUUID(), channel, requestId: spec.requestId,
-      interactive: spec.source === "user" && delivery.kind === "reply", usage: usageAttributionFor(spec),
-      ...(reply?.voiceReply ? { voice: reply.voiceReply.spoken } : {}), ...(reply?.fromApp ? { fromApp: true } : {}) };
+    spec.replyContext = newReplyContext(spec);
     const sink = this.makeBlockSink(spec);
     let rawResponse: string;
     try {
-      rawResponse = await this.deps.runWithRetry({
-        key: spec.key,
-        prompt,
-        ...(contextNote ? { contextNote } : {}),
-        ...(handoff && this.deps.settleHandoff ? {
-          onHandoff: (ticket: HandoffTicket) => { handoff.ticket = ticket; },
-          ...(spec.transcriptSeqs && spec.transcriptSeqs.length > 0 ? { transcriptSeqs: spec.transcriptSeqs } : {}),
-        } : {}),
-        origin: originForSource(spec.source),
-        silentDelivery: isSuppressed(delivery),
-        onBlock: sink.onBlock,
-        onBlockAbandoned: sink.onBlockAbandoned,
-        onBlockRetract: sink.onBlockRetract,
-        // Handed off counts as shipped: the manager must not re-run (or
-        // re-send) input the SDK may already be acting on.
-        hasShipped: () => spec.joined === true || spec.handedOff === true || sink.hasShipped(),
-        replyContext: spec.replyContext,
-        ...(spec.requestId && reply?.steer ? { onJoined: (parent: ReplyContext | undefined, echoed: boolean) => {
-          spec.joined = true;
-          watchBus.publish({ type: "turn.join", sessionKey: spec.key, requestId: spec.requestId!, turnId: parent?.turnId ?? spec.replyContext!.turnId,
-            ...(echoed ? { echoed: true } : {}) });
-          return parent?.channel !== "web";
-        }, onHandedOff: () => {
-          spec.handedOff = true;
-          watchBus.publish({ type: "turn.handoff", sessionKey: spec.key, requestId: spec.requestId! });
-        } } : {}),
-        onPromptHandedOff: () => { spec.promptTaken = true; spec.onPromptHandedOff?.(); }, onModelHolds: spec.onModelHolds,
-        ...(spec.onRewound ? { onRewound: spec.onRewound } : {}),
-        flushOnShutdown: sink.flushBlockTranscript,
-        onShutdownInterrupted: () => {
-          spec.shutdownInterrupted = true;
-          spec.onShutdown?.("interrupted", spec.replyContext?.initiatedRestart);
-        },
-        ...(reply
-          ? {
-            images: reply.images,
-            documents: reply.documents,
-            steer: reply.steer,
-            steerAudience: reply.steerAudience,
-          }
-          : {}),
-      });
+      rawResponse = await this.deps.runWithRetry(this.runRequest(spec, reply, prompt, sink, contextNote, handoff));
     } catch (err) {
       // The turn died, maybe with blocks shipped: `always` would record
       // nothing on this path, so the sink's blocks are flushed in dispatch
@@ -646,35 +619,12 @@ export class TurnRunner {
     // model never handled the turn: its notes go back, not consumed.
     spec.completed = !isAgentErrorResponse(rawResponse);
 
-    if (reply?.steer && rawResponse === STEER_MERGED) {
-      // Merged into the in-flight turn, whose owner records and delivers the
-      // combined reply.
-      const failed = spec.replyContext?.joinedFailure;
-      if (failed) {
-        // That turn failed, so this message has no answer. Its notes go back,
-        // and the next turn is told. The owning turn's error reaches the chat
-        // only when it was itself answering one; otherwise this turn says it.
-        spec.completed = false;
-        // Not after a safeguard refusal: quoting the message could bring it on again.
-        if (!isSafeguardError(failed.error.message)) {
-          this.deps.queueDeliveryFailureNote?.(spec.key, unansweredNote(spec.prompt), reply.steerAudience?.includes(spec.key) ?? true);
-        }
-        if (!failed.shown) throw failed.error;
-      }
-      await stopTyping({ clear: true });
-      return failed ? "failed" : "merged";
-    }
+    if (reply?.steer && rawResponse === STEER_MERGED) return this.endMerged(spec, reply, stopTyping);
 
     // An empty reply is silent but not a success (EMPTY_REPLY): handled as a
     // NO_REPLY from here on, and the caller is told so cron does not record "ok".
     const empty = rawResponse === EMPTY_REPLY;
-    if (empty) { facts.empty = true; spec.onEmpty?.(); }
-    // Stopped by the owner is not a finished run (see ReplyContext.stopped).
-    if (spec.replyContext?.stopped) {
-      log.info({ key: spec.key, source: spec.source }, "turn was stopped by the owner before it finished");
-      facts.stopped = true;
-      spec.onStopped?.();
-    }
+    this.noteEmptyOrStopped(spec, facts, empty);
 
     // The scaffold-leak filter already ran per block in renderBlock; running it
     // over the joined response would cut every later block at the first leaked
@@ -687,29 +637,11 @@ export class TurnRunner {
     const logChannel = delivery.kind === "deferred-send" ? undefined : delivery.channel.name;
     log.info({ channel: logChannel, session: spec.key }, "Tomo: %s", response);
 
-    // Trailing bare NO_REPLY lines silence the whole response (narrated
-    // housekeeping); one mid-line does not. A real reply ending that way is
-    // lost, accepted. `response` stays unstripped for the error checks.
-    const { visible: deliverText, hadTrailingNoReply } = stripTrailingNoReply(response);
-    const silent = hadTrailingNoReply || deliverText.length === 0 || spec.silentMatcher(deliverText);
-
+    const joined = judgeResponse(response, spec.silentMatcher);
     // "always" records the literal output, shipped or not; "on-delivery" only
     // what reached the chat. Not when the sink already recorded (shutdown):
     // `response` would be the manager's fabricated NO_REPLY.
-    if (spec.transcript === "always" && reply && !sink.recordedAny()) {
-      // A withheld or failed piece makes the clean joined response a false
-      // record: the marked per-block entries go in instead, unless none is left.
-      const recordedPerBlock = (sink.withheldAny() || sink.deliveryFailed()) && sink.flushBlockTranscript();
-      // A trailing NO_REPLY block shipped nothing; recording it after blocks
-      // that did would show the token as text in the web history.
-      const recorded = hadTrailingNoReply && deliverText && sink.handledAny() ? deliverText : response;
-      // Text a strict-delivery turn wrote was never sent: recorded as such, its
-      // tags defused so no history takes them for attachments that went out.
-      // Whatever the turn ended on: notes before a NO_REPLY were not said either.
-      const unsentText = isSuppressed(delivery) && deliverText.length > 0 && !spec.silentMatcher(deliverText)
-        && response !== SHUTDOWN_NOT_PROCESSED && !isAgentErrorResponse(response);
-      if (!recordedPerBlock) this.appendTranscript(spec, unsentText ? `${NOT_DELIVERED_MARKER}${defuseAttachmentTags(deliverText)}` : recorded, reply.channel.name, sink.said());
-    }
+    if (spec.transcript === "always" && reply && !sink.recordedAny()) this.recordWholeResponse(spec, reply, sink, joined);
     // The blocks that went out as voice (makeBlockSink): their audio, after the text.
     this.recordSpokenBlocks(spec, sink.spokenAudio());
 
@@ -721,36 +653,11 @@ export class TurnRunner {
       return "refused-shutdown";
     }
 
-    if (isAgentErrorResponse(response)) {
-      const visibleError = formatVisibleError(spec.errors.visibleError, response);
-      if (!isSafeguardError(response)) this.deps.queuePendingErrorNote(spec.key, formatVisibleError(spec.errors.visibleError, response, "en"));
-      if (spec.errors.response === "note-only") {
-        if (spec.errors.responseSuppressedLog) {
-          log.warn({ sessionKey: spec.key }, spec.errors.responseSuppressedLog);
-        }
-        this.reportSuppressed(spec, response);
-        await stopTyping({ clear: true });
-        return "failed";
-      }
-      const target = this.resolveSendTarget(delivery);
-      // Routed to the app (agent/doorbell.ts), the error is only seen once it
-      // is recorded there; a chat shows it as sent, as before.
-      if (target && await this.sendError(spec, target, visibleError)) {
-        if (Doorbell.isRouted(target.channel)) this.appendTranscript(spec, visibleError, target.channel.name);
-        this.pushReply(spec, visibleError);
-      }
-      await stopTyping({ clear: true });
-      return "failed";
-    }
+    if (isAgentErrorResponse(response)) return this.endOnErrorResponse(spec, response, stopTyping);
 
-    if (isSuppressed(delivery)) {
-      if (delivery.suppressedLog) log.info({ sessionKey: spec.key }, delivery.suppressedLog);
-      if (!silent) delivery.onSuppressedResponse?.(deliverText);
-      await stopTyping({ clear: true });
-      return "suppressed";
-    }
+    if (isSuppressed(delivery)) return this.endSuppressed(spec, joined, stopTyping);
 
-    if (silent) {
+    if (joined.silent) {
       log.info(spec.silentLog ?? "Silent reply (no message sent)");
       await stopTyping({ clear: true });
       // A turn whose only content was a dropped thinking block resolves as a
@@ -762,59 +669,181 @@ export class TurnRunner {
 
     // Blocks already shipped; what lands here the sink never sent (no target
     // when they arrived, retried below, or never handed to onBlock).
+    const target = sink.handledAny() ? undefined : this.resolveSendTarget(delivery);
     // True when the whole response went out in the one send below.
-    let fallbackDelivered = false;
-    if (!sink.handledAny()) {
-      const target = this.resolveSendTarget(delivery);
-      if (target) {
-        // Recorded after the send, never before (the per-block sink's rule):
-        // recorded first, a channel throw would leave a clean transcript entry
-        // for a message that never arrived, which recall would read back as
-        // something the owner was told. The error still propagates.
-        try {
-          const receipt = await this.deps.delivery.deliverResponse(
-            spec.key,
-            target.channel,
-            target.chatId,
-            deliverText,
-            spec.silentMatcher,
-            {
-              ...(reply?.replyToMessageId ? { replyTo: reply.replyToMessageId } : {}),
-              blockPrivateMedia: () => this.deps.isPrivateMemoryBarred(spec.key),
-              attachmentBarred: (p: string) => this.deps.isAttachmentBarred(spec.key, p),
-            },
-          );
-          if (spec.transcript === "on-delivery") {
-            this.appendTranscript(spec, deliveredEntry(deliverText, receipt), target.channel.name);
-          }
-          fallbackDelivered = !receipt;
-        } catch (err) {
-          if (spec.transcript === "on-delivery") {
-            this.appendTranscript(
-              spec,
-              `${DELIVERY_FAILED_MARKER}${deliverText}`,
-              target.channel.name,
-            );
-          }
-          throw err;
-        }
-      }
-    }
+    const wholeDelivered = target ? await this.deliverWholeResponse(spec, reply, target, joined.deliverText) : false;
     await stopTyping({ clear: true });
-    this.pushReply(spec, deliverText);
+    this.pushReply(spec, joined.deliverText);
     // The spoken reply follows the text, made from what the chat shows (not
-    // raw model text); nothing for a stopped turn or a failed or withheld send.
-    // Inside the turn, holding the queue: detached, the voice and its record
-    // could land after the next turn's. Not where voice replaced the text.
-    if (reply?.voiceReply && spec.replyContext?.voice === true && this.deps.voiceReply && !spec.replyContext.stopped && !sink.deliveryFailed()
-      && !sink.spokenAudio().length
-      && !(!reply.voiceReply.group && this.deps.voiceReplyAlone?.({ channel: reply.channel, chatId: reply.chatId, isGroup: false }))) {
-      const spoken = sink.handledAny() ? sink.shownText() : (fallbackDelivered ? deliverText : null);
-      const audio = spoken ? await this.deps.voiceReply({ channel: reply.channel, chatId: reply.chatId, isGroup: reply.voiceReply.group }, spoken) : null;
+    // raw model text). Inside the turn, holding the queue: detached, the voice
+    // and its record could land after the next turn's.
+    const speak = reply ? this.voiceAfterText(spec, reply, sink) : undefined;
+    if (speak) {
+      const spoken = sink.handledAny() ? sink.shownText() : (wholeDelivered ? joined.deliverText : null);
+      const audio = spoken ? await speak(spoken) : null;
       if (audio) this.recordSpokenBlocks(spec, [audio]);
     }
     this.maybeRequestRestate(spec, delivery);
     return "delivered";
+  }
+
+  /** What the turn hands the session: its prompt, and the hooks through which the session reports back to this turn. */
+  private runRequest(
+    spec: TurnSpec,
+    reply: ReplyTurnDelivery | undefined,
+    prompt: string,
+    sink: BlockSink,
+    contextNote: PromptContextTicket | undefined,
+    handoff: { ticket?: HandoffTicket } | undefined,
+  ): RunWithRetryRequest {
+    return {
+      key: spec.key,
+      prompt,
+      ...(contextNote ? { contextNote } : {}),
+      ...(handoff && this.deps.settleHandoff ? {
+        onHandoff: (ticket: HandoffTicket) => { handoff.ticket = ticket; },
+        ...(spec.transcriptSeqs && spec.transcriptSeqs.length > 0 ? { transcriptSeqs: spec.transcriptSeqs } : {}),
+      } : {}),
+      origin: originForSource(spec.source),
+      silentDelivery: isSuppressed(spec.delivery),
+      onBlock: sink.onBlock,
+      onBlockAbandoned: sink.onBlockAbandoned,
+      onBlockRetract: sink.onBlockRetract,
+      // Handed off counts as shipped: the manager must not re-run (or
+      // re-send) input the SDK may already be acting on.
+      hasShipped: () => spec.joined === true || spec.handedOff === true || sink.hasShipped(),
+      replyContext: spec.replyContext,
+      ...(spec.requestId && reply?.steer ? steerJoinHooks(spec) : {}),
+      onPromptHandedOff: () => { spec.promptTaken = true; spec.onPromptHandedOff?.(); }, onModelHolds: spec.onModelHolds,
+      ...(spec.onRewound ? { onRewound: spec.onRewound } : {}),
+      flushOnShutdown: sink.flushBlockTranscript,
+      onShutdownInterrupted: () => {
+        spec.shutdownInterrupted = true;
+        spec.onShutdown?.("interrupted", spec.replyContext?.initiatedRestart);
+      },
+      ...(reply
+        ? {
+          images: reply.images,
+          documents: reply.documents,
+          steer: reply.steer,
+          steerAudience: reply.steerAudience,
+        }
+        : {}),
+    };
+  }
+
+  /** A steer merged into the in-flight turn, whose owner records and delivers the combined reply. */
+  private async endMerged(spec: TurnSpec, reply: ReplyTurnDelivery, stopTyping: StopTyping): Promise<TurnEndKind> {
+    const failed = spec.replyContext?.joinedFailure;
+    if (failed) {
+      // That turn failed, so this message has no answer. Its notes go back,
+      // and the next turn is told. The owning turn's error reaches the chat
+      // only when it was itself answering one; otherwise this turn says it.
+      spec.completed = false;
+      // Not after a safeguard refusal: quoting the message could bring it on again.
+      if (!isSafeguardError(failed.error.message)) {
+        this.deps.queueDeliveryFailureNote?.(spec.key, unansweredNote(spec.prompt), reply.steerAudience?.includes(spec.key) ?? true);
+      }
+      if (!failed.shown) throw failed.error;
+    }
+    await stopTyping({ clear: true });
+    return failed ? "failed" : "merged";
+  }
+
+  /** Mark the turn's facts (and tell its spec) when the reply was empty, or the owner stopped it. */
+  private noteEmptyOrStopped(spec: TurnSpec, facts: Pick<TurnOutcome, "empty" | "stopped">, empty: boolean): void {
+    if (empty) { facts.empty = true; spec.onEmpty?.(); }
+    // Stopped by the owner is not a finished run (see ReplyContext.stopped).
+    if (spec.replyContext?.stopped) {
+      log.info({ key: spec.key, source: spec.source }, "turn was stopped by the owner before it finished");
+      facts.stopped = true;
+      spec.onStopped?.();
+    }
+  }
+
+  /** The `always` transcript's one entry for the joined response, or the sink's marked per-block entries. */
+  private recordWholeResponse(spec: TurnSpec, reply: ReplyTurnDelivery, sink: BlockSink, joined: JoinedResponse): void {
+    const { response, deliverText, hadTrailingNoReply } = joined;
+    // A withheld or failed piece makes the clean joined response a false
+    // record: the marked per-block entries go in instead, unless none is left.
+    const recordedPerBlock = (sink.withheldAny() || sink.deliveryFailed()) && sink.flushBlockTranscript();
+    // A trailing NO_REPLY block shipped nothing; recording it after blocks
+    // that did would show the token as text in the web history.
+    const recorded = hadTrailingNoReply && deliverText && sink.handledAny() ? deliverText : response;
+    // Text a strict-delivery turn wrote was never sent: recorded as such, its
+    // tags defused so no history takes them for attachments that went out.
+    // Whatever the turn ended on: notes before a NO_REPLY were not said either.
+    const unsentText = isSuppressed(reply) && deliverText.length > 0 && !spec.silentMatcher(deliverText)
+      && response !== SHUTDOWN_NOT_PROCESSED && !isAgentErrorResponse(response);
+    if (!recordedPerBlock) this.appendTranscript(spec, unsentText ? `${NOT_DELIVERED_MARKER}${defuseAttachmentTags(deliverText)}` : recorded, reply.channel.name, sink.said());
+  }
+
+  /** An error-shaped response: noted for the next turn, then shown or kept out of the chat by the spec's error policy. */
+  private async endOnErrorResponse(spec: TurnSpec, response: string, stopTyping: StopTyping): Promise<TurnEndKind> {
+    const visibleError = formatVisibleError(spec.errors.visibleError, response);
+    if (!isSafeguardError(response)) this.deps.queuePendingErrorNote(spec.key, formatVisibleError(spec.errors.visibleError, response, "en"));
+    if (spec.errors.response === "note-only") {
+      if (spec.errors.responseSuppressedLog) {
+        log.warn({ sessionKey: spec.key }, spec.errors.responseSuppressedLog);
+      }
+      this.reportSuppressed(spec, response);
+      await stopTyping({ clear: true });
+      return "failed";
+    }
+    const target = this.resolveSendTarget(spec.delivery);
+    // Routed to the app (agent/doorbell.ts), the error is seen only once it
+    // is recorded there, so it is recorded; a chat shows it once sent.
+    if (target && await this.sendError(spec, target, visibleError)) {
+      if (Doorbell.isRouted(target.channel)) this.appendTranscript(spec, visibleError, target.channel.name);
+      this.pushReply(spec, visibleError);
+    }
+    await stopTyping({ clear: true });
+    return "failed";
+  }
+
+  /** A turn whose own text never reaches the chat: what it said goes to the spec's hook instead. */
+  private async endSuppressed(spec: TurnSpec, joined: JoinedResponse, stopTyping: StopTyping): Promise<TurnEndKind> {
+    const delivery = spec.delivery;
+    if (delivery.suppressedLog) log.info({ sessionKey: spec.key }, delivery.suppressedLog);
+    if (!joined.silent) delivery.onSuppressedResponse?.(joined.deliverText);
+    await stopTyping({ clear: true });
+    return "suppressed";
+  }
+
+  /** Send the whole response as one message, for a turn the sink sent nothing for; true when every piece went out. */
+  private async deliverWholeResponse(spec: TurnSpec, reply: ReplyTurnDelivery | undefined, target: { channel: Channel; chatId: string }, deliverText: string): Promise<boolean> {
+    // Recorded after the send, never before (the per-block sink's rule):
+    // recorded first, a channel throw would leave a clean transcript entry
+    // for a message that never arrived, which recall would read back as
+    // something the owner was told. The error still propagates.
+    try {
+      const receipt = await this.deps.delivery.deliverResponse(spec.key, target.channel, target.chatId, deliverText, spec.silentMatcher, {
+        ...(reply?.replyToMessageId ? { replyTo: reply.replyToMessageId } : {}),
+        blockPrivateMedia: () => this.deps.isPrivateMemoryBarred(spec.key),
+        attachmentBarred: (p: string) => this.deps.isAttachmentBarred(spec.key, p),
+      });
+      if (spec.transcript === "on-delivery") {
+        this.appendTranscript(spec, deliveredEntry(deliverText, receipt), target.channel.name);
+      }
+      return !receipt;
+    } catch (err) {
+      if (spec.transcript === "on-delivery") this.appendTranscript(spec, `${DELIVERY_FAILED_MARKER}${deliverText}`, target.channel.name);
+      throw err;
+    }
+  }
+
+  /**
+   * How the reply is spoken after its text, or undefined when it is not: not
+   * for a stopped turn or a failed or withheld send, nor where voice replaced
+   * the text block by block.
+   */
+  private voiceAfterText(spec: TurnSpec, reply: ReplyTurnDelivery, sink: BlockSink): ((spoken: string) => Promise<string | null>) | undefined {
+    const voice = reply.voiceReply;
+    const voiceReply = this.deps.voiceReply;
+    if (!voice || spec.replyContext?.voice !== true || !voiceReply || spec.replyContext.stopped || sink.deliveryFailed()) return undefined;
+    if (sink.spokenAudio().length) return undefined;
+    if (!voice.group && this.deps.voiceReplyAlone?.({ channel: reply.channel, chatId: reply.chatId, isGroup: false })) return undefined;
+    return (spoken) => voiceReply.call(this.deps, { channel: reply.channel, chatId: reply.chatId, isGroup: voice.group }, spoken);
   }
 
   /** Once per turn, by the turn that owns the reply; not one the owner stopped. */
@@ -841,22 +870,7 @@ export class TurnRunner {
    * earlier ones are already out, and holding the last back would delay every
    * turn. Turns that must stay silent use `suppressDelivery`.
    */
-  private makeBlockSink(spec: TurnSpec): {
-    onBlock: (block: string, outgoing?: string, at?: number) => Promise<void>;
-    onBlockAbandoned: () => void;
-    onBlockRetract: (block: string, outgoing: string, seq: number) => Promise<void>;
-    deliverBlock: (block: string, outgoing?: string) => Promise<boolean>;
-    handledAny: () => boolean;
-    hasShipped: () => boolean;
-    flushBlockTranscript: () => boolean;
-    recordedAny: () => boolean;
-    said: () => Array<{ text: string; at: number }>;
-    withheldAny: () => boolean;
-    deliveryFailed: () => boolean;
-    shownText: () => string | null;
-    spokenAudio: () => readonly string[];
-    end: () => void;
-  } {
+  private makeBlockSink(spec: TurnSpec): BlockSink {
     const delivery = spec.delivery;
     const reply = delivery.kind === "reply" ? delivery : undefined;
     const suppressed = isSuppressed(delivery);

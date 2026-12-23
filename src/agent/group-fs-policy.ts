@@ -401,9 +401,8 @@ function endsOf(files: readonly string[]): { ends: string[]; links: string[] } {
   return { ends: ways.map((way) => way.at(-1)!), links: ways.flatMap((way) => way.slice(0, -1)) };
 }
 
-export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
-  const home = input.userHome ?? homedir();
-  const links = protectedLinkTargets(input.tomoHome);
+/** The group's extras of one kind that are kept: valid, outside Tomo's home, and passing the policy's check again. */
+function keptExtras(input: GroupPathPolicyInput, home: string, extras: readonly string[] | undefined, access: "read" | "write"): string[] {
   const keep = (p: string) => {
     if (!isValidExtraPath(p, home)) {
       warnInvalidExtra(input.groupKey, p);
@@ -412,24 +411,69 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     return !reachesTomoHome(expandTilde(p), input.tomoHome, input.workspaceDir);
   };
   // Checked when the configuration was read, and again now: a link may have been moved since.
-  const passes = (access: "read" | "write") => (p: string) => {
+  const passes = (p: string) => {
     const problem = input.checked ? policyPathProblem(p, access, input.checked) : null;
     if (problem) warnInvalidExtra(input.groupKey, p);
     return problem === null;
   };
-  const extraRead = (input.entry?.extraRead ?? []).filter(keep).filter(passes("read")).map(expandTilde);
-  const extraWrite = (input.entry?.extraWrite ?? []).filter(keep).filter(passes("write")).map(expandTilde);
-  const fromClaude = linkedFromClaudeFolder(join(input.workspaceDir, CLAUDE_FOLDER), realOrSpelled(input.workspaceDir));
-  const tempDirs = input.ownTempDir !== undefined ? (input.ownTempDir === null ? [] : [input.ownTempDir]) : input.tempDirs ?? defaultTempDirs();
-  const tempPrefix = input.ownTempDir === undefined ? null : groupTempPrefix(input.ownTempDir);
-  const writeDirs = ["/dev", ...tempDirs, ...(input.readOnly ? [] : [input.workspaceDir, ...extraWrite])];
+  return (extras ?? []).filter(keep).filter(passes).map(expandTilde);
+}
+
+/** The group's own temp directory (none when it could not be made), else the given or shared ones. */
+function groupTempDirs(input: GroupPathPolicyInput): readonly string[] {
+  if (input.ownTempDir !== undefined) return input.ownTempDir === null ? [] : [input.ownTempDir];
+  return input.tempDirs ?? defaultTempDirs();
+}
+
+/**
+ * The folders above the workspace inside a writable directory, from where it
+ * is spelled and from where it really lies: the CLI loads these files from
+ * above its real cwd.
+ */
+function writableDirsAbove(workspaceDir: string, writeDirs: readonly string[]): string[] {
   const above: string[] = [];
-  // From where the workspace really lies too: the CLI loads these files from above its real cwd.
-  for (const from of new Set([input.workspaceDir, realOrSpelled(input.workspaceDir)])) {
+  for (const from of new Set([workspaceDir, realOrSpelled(workspaceDir)])) {
     for (let at = dirname(from); at !== dirname(at); at = dirname(at)) {
       if (writeDirs.some((dir) => isInside(realOrSpelled(at), realOrSpelled(dir)))) above.push(at);
     }
   }
+  return above;
+}
+
+/** The directories a group never reads or writes. Fixed paths, never what `readdir` finds now (it would miss later files). */
+function fixedDenyDirs(input: GroupPathPolicyInput, home: string, linkTargets: readonly string[], signIns: readonly string[]): string[] {
+  return [
+    input.privateDir,
+    join(input.workspaceDir, "secrets"),
+    // The Shelf: a group may neither read it nor put a page there for the owner.
+    join(input.workspaceDir, SHELF_DIR),
+    ...input.dataDirs,
+    ...(input.tomoHome ? [join(input.tomoHome, "logs"), join(input.tomoHome, "data")] : []),
+    join(home, "Library", "Keychains"),
+    join(home, ".ssh"),
+    ...linkTargets,
+    // Closed also inside a directory the owner listed: other conversations' command output.
+    ...(input.ownTempDir === undefined ? [] : sharedCliTempDirs().filter((dir) => !(input.ownTempDir && isInside(input.ownTempDir, realOrSpelled(dir))))),
+    ...signIns,
+    ...(input.entry?.deny ?? []).map(expandTilde),
+  ];
+}
+
+/** What Tomo runs later from inside the workspace (a server's script), the workspace itself aside. */
+function runsLaterInWorkspace(checked: PolicyPlaces): string[] {
+  return checked.runsLater.filter((dir) => pathWithin(dir, checked.workspaceDir) && !pathWithin(checked.workspaceDir, dir));
+}
+
+export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
+  const home = input.userHome ?? homedir();
+  const links = protectedLinkTargets(input.tomoHome);
+  const extraRead = keptExtras(input, home, input.entry?.extraRead, "read");
+  const extraWrite = keptExtras(input, home, input.entry?.extraWrite, "write");
+  const fromClaude = linkedFromClaudeFolder(join(input.workspaceDir, CLAUDE_FOLDER), realOrSpelled(input.workspaceDir));
+  const tempDirs = groupTempDirs(input);
+  const tempPrefix = input.ownTempDir === undefined ? null : groupTempPrefix(input.ownTempDir);
+  const writeDirs = ["/dev", ...tempDirs, ...(input.readOnly ? [] : [input.workspaceDir, ...extraWrite])];
+  const above = writableDirsAbove(input.workspaceDir, writeDirs);
   const loadedFiles = [
     ...[input.workspaceDir, ...above].flatMap((dir) => CLI_LOADED_FILES.map((name) => join(dir, name))),
     ...PROMPT_FILES.map((name) => join(input.workspaceDir, name)),
@@ -444,22 +488,7 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     // with GIT_CONFIG_GLOBAL=/dev/null.
     readFiles: [],
     writeDirs,
-    // Fixed paths, never what `readdir` finds now (it would miss later files).
-    denyDirs: [
-      input.privateDir,
-      join(input.workspaceDir, "secrets"),
-      // The Shelf: a group may neither read it nor put a page there for the owner.
-      join(input.workspaceDir, SHELF_DIR),
-      ...input.dataDirs,
-      ...(input.tomoHome ? [join(input.tomoHome, "logs"), join(input.tomoHome, "data")] : []),
-      join(home, "Library", "Keychains"),
-      join(home, ".ssh"),
-      ...links.targets,
-      // Closed also inside a directory the owner listed: other conversations' command output.
-      ...(input.ownTempDir === undefined ? [] : sharedCliTempDirs().filter((dir) => !(input.ownTempDir && isInside(input.ownTempDir, realOrSpelled(dir))))),
-      ...signIns.paths,
-      ...(input.entry?.deny ?? []).map(expandTilde),
-    ],
+    denyDirs: fixedDenyDirs(input, home, links.targets, signIns.paths),
     denyPrefixes: input.tomoHome ? TOMO_HOME_DENY_PREFIXES.map((name) => join(input.tomoHome!, name)) : [],
     // memory/: its words would reach the owner's prompt (the memory tools
     // write it, in the harness). .git: the CLI runs git here outside the
@@ -467,7 +496,7 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     // also what Tomo runs from the workspace (a server's script).
     writeDenyDirs: [dirname(input.privateDir), input.homeSceneDir, join(input.workspaceDir, ".claude"), join(input.workspaceDir, ".git"),
       ...fromClaude.ends,
-      ...(input.checked ? input.checked.runsLater.filter((dir) => pathWithin(dir, input.checked!.workspaceDir) && !pathWithin(input.checked!.workspaceDir, dir)) : [])],
+      ...(input.checked ? runsLaterInWorkspace(input.checked) : [])],
     writeDenyLinks: [...fromClaude.links, ...loadedEnds.links.filter((link) => !loadedFiles.includes(link))],
     // Read into the owner's sessions with no tool call; `.mcp.json`'s servers run unsandboxed.
     writeDenyFiles: [...loadedFiles, ...loadedEnds.ends],

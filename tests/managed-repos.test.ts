@@ -247,6 +247,36 @@ describe("checkRepo (task_spawn repo)", () => {
   });
 });
 
+describe("checkRepo: every refusal, word for word", () => {
+  const list = (entry: ManagedRepoEntry, key = "owner/repo") => ({ [key]: entry });
+  /** `repoDeps` with one token's view of GitHub changed. */
+  const withView = (gh: FakeGitHub, repos: Record<string, ManagedRepoEntry>, token: string, change: Partial<GitHubApi>): RepoDeps =>
+    ({ ...repoDeps(gh, repos), github: (t) => (t === token ? { ...gh.as(t), ...change } : gh.as(t)) });
+  const longKey = `owner/${"r".repeat(60)}`;
+
+  it.each<[string, () => Promise<unknown>, unknown]>([
+    ["not a repository name", () => checkRepo(repoDeps(new FakeGitHub(), {}), "owner"), '"owner" is not a GitHub repository name (owner/name)'],
+    ["a read repository's default name too long", () => checkRepo(repoDeps(new FakeGitHub(), list({ access: "read" }, longKey)), longKey),
+      `${longKey}'s default credential names are too long: set readCredential in managedAgents.repos["${longKey}"]`],
+    ["a write repository's default names too long", () => checkRepo(repoDeps(new FakeGitHub(), list({ access: "write" }, longKey)), longKey),
+      `${longKey}'s default credential names are too long: set readCredential and writeCredential in managedAgents.repos["${longKey}"]`],
+    ["only the write name too long", () => checkRepo(repoDeps(new FakeGitHub(), list({ access: "write", readCredential: "r" }, longKey)), longKey),
+      `${longKey}'s default credential names are too long: set readCredential and writeCredential in managedAgents.repos["${longKey}"]`],
+    ["the read token's lookup fails", () => checkRepo(withView(new FakeGitHub(), list({ access: "read" }), READ, { getRepo: async () => { throw new GitHubError(500, "Server Error"); } }), "owner/repo"),
+      "Tomo couldn't check owner/repo on GitHub: Server Error. Try again in a minute"],
+    ["something not an Error thrown", () => checkRepo(withView(new FakeGitHub(), list({ access: "read" }), READ, { getBranch: async () => { throw "odd"; } }), "owner/repo"),
+      "Tomo couldn't check owner/repo on GitHub: unknown error. Try again in a minute"],
+    ["the write token sees nothing", () => { const gh = new FakeGitHub(); gh.visible.delete(WRITE); return checkRepo(repoDeps(gh, list({ access: "write" })), "owner/repo"); },
+      expect.stringMatching(/^the token under "github-owner-repo-write" can't see owner\/repo\. Ask the owner to store a new one: \S/)],
+    ["the write token's lookup fails", () => checkRepo(withView(new FakeGitHub(), list({ access: "write" }), WRITE, { getRepo: async () => { throw new GitHubError(502, "Bad Gateway"); } }), "owner/repo"),
+      "Tomo couldn't check owner/repo on GitHub: Bad Gateway. Try again in a minute"],
+    ["the write token's push right unknown", () => { const gh = new FakeGitHub(); gh.push.set(WRITE, undefined); return checkRepo(repoDeps(gh, list({ access: "write" })), "owner/repo"); },
+      `Tomo couldn't tell whether the token under "github-owner-repo-write" can push to Owner/Repo. Try again in a minute`],
+  ])("%s", async (_name, run, error) => {
+    expect(await run()).toEqual({ ok: false, error });
+  });
+});
+
 describe("mountToken (right before the session is made)", () => {
   const repo: ManagedRepoState = { name: "Owner/Repo", access: "read", checkout: "main", baseSha: ROOT, defaultBranch: "main", readCredential: "github-owner-repo-read" };
   it("gives the read-only token, and refuses a replaced one that can push, a changed or removed entry, or an unknown push right", async () => {
@@ -619,6 +649,28 @@ describe("the report's repository lines", () => {
     expect(text).toContain("- Branch: tomo/s3-fix-typo (last commit ccccccc)");
     expect(text).toContain("- Pull request #7: https://github.com/Owner/Repo/pull/7 (tomo/s3-fix-typo → main)");
     expect(text).toContain("- Pull request #9: https://github.com/Owner/Repo/pull/9 (tomo/s3-fix-typo → dev)");
+  });
+
+  it("are one line for a read-only repository, and say what could not be checked, word for word", async () => {
+    const gh = new FakeGitHub();
+    const header = (what: string) => `[Tomo] Repository Owner/Repo (${what}, started from main at ${ROOT.slice(0, 7)}):`;
+    const read = taskRepo(gh, { access: "read", pushBranch: undefined, writeCredential: undefined });
+    expect(await repoSummary(read.deps, "task:s3", read.state)).toBe(header("read-only"));
+
+    const tokenless = taskRepo(gh, { writeCredential: undefined, pushingShas: [sha("in-flight")] });
+    expect(await repoSummary(tokenless.deps, "task:s3", tokenless.state)).toBe([
+      header("commits to its own branch allowed"),
+      "- Branch: tomo/s3-fix-typo. Tomo couldn't check it on GitHub: its read-and-write token is no longer in the keychain",
+      "- Tomo couldn't look up its pull requests on GitHub: its read-and-write token is no longer in the keychain",
+    ].join("\n"));
+
+    const odd = taskRepo(gh);
+    const oddDeps: TaskRepoDeps = { ...odd.deps, github: (token) => ({ ...gh.as(token), getBranch: async () => { throw "odd"; }, pullsFrom: async () => { throw "odd"; } }) };
+    expect(await repoSummary(oddDeps, "task:s3", odd.state)).toBe([
+      header("commits to its own branch allowed"),
+      "- Branch: tomo/s3-fix-typo (nothing committed, as far as Tomo knows). Tomo couldn't check it on GitHub: unknown error",
+      "- Tomo couldn't look up its pull requests on GitHub: unknown error",
+    ].join("\n"));
   });
 
   it("say so when nothing was committed, and when GitHub can't be asked", async () => {

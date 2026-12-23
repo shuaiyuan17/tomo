@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { computeContextStats, estimateTokens, resolveTimeRange } from "../src/lcm/stats.js";
+import { computeContextStats, computeContextStatsFromEvents, estimateTokens, resolveTimeRange } from "../src/lcm/stats.js";
 import { getSdkSessionPath } from "../src/sessions/index.js";
 import { writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -264,5 +264,50 @@ describe("computeContextStats", () => {
       expect(sections([...smallMixed, ...bigMixed]).map((s) => s.type)).toEqual(["mixed"]);
       expect(sections([...smallMixed, uses("Read"), result(BIG)]).map((s) => s.type)).toEqual(["mixed", "tool_ops"]);
     });
+  });
+});
+
+describe("computeContextStatsFromEvents — what one record counts", () => {
+  const a = "a".repeat(40);
+  const records: Record<string, unknown> = {
+    "null": null,
+    "an array": [1],
+    "a system record": { type: "system", message: { content: "x" } },
+    "no message": { type: "user", timestamp: "t" },
+    "user string, no timestamp": { type: "user", message: { content: a } },
+    "assistant string": { type: "assistant", timestamp: "t", message: { content: a } },
+    "content an object": { type: "user", timestamp: "t", message: { content: { a } } },
+    "assistant text, thinking and two tools": { type: "assistant", timestamp: "t", message: { content: [
+      { type: "text", text: a }, { type: "thinking", thinking: a }, { type: "tool_use", name: "Bash", input: { command: a } }, { type: "tool_use", input: null }, "stray", { type: "image" },
+    ] } },
+    "assistant thinking only": { type: "assistant", timestamp: "t", message: { content: [{ type: "thinking", thinking: a }] } },
+    "assistant blank text": { type: "assistant", timestamp: "t", message: { content: [{ type: "text", text: "  " }, { type: "thinking", thinking: 7 }] } },
+    "assistant text not a string": { type: "assistant", timestamp: "t", message: { content: [{ type: "text", text: 3 }, { type: "text", text: a }] } },
+    "user tool results": { type: "user", timestamp: "t", message: { content: [
+      { type: "tool_result", content: a }, { type: "tool_result", content: [{ type: "text", text: a }, { type: "image" }, "x", { type: "text", text: 9 }] }, { type: "tool_result", content: 5 }, { type: "text", text: a },
+    ] } },
+    "user text blocks": { type: "user", timestamp: "t", message: { content: [{ type: "text", text: a }, { type: "image" }, { type: "text" }] } },
+  };
+
+  // [messages, tokens, section type, tools used, tool calls, earliest at]; null: no section.
+  it.each<[string, number, number, [string, string[], number, string] | null]>([
+    ["null", 0, 0, null],
+    ["an array", 0, 0, null],
+    ["a system record", 0, 0, null],
+    ["no message", 0, 0, null],
+    ["user string, no timestamp", 1, 10, ["conversation", [], 0, ""]],
+    ["assistant string", 0, 0, null],
+    ["content an object", 0, 0, null],
+    ["assistant text, thinking and two tools", 1, 35, ["tool_ops", ["Bash:1", "unknown:1"], 2, "t"]],
+    ["assistant thinking only", 1, 10, ["conversation", [], 0, "t"]],
+    ["assistant blank text", 0, 0, null],
+    ["assistant text not a string", 1, 10, ["conversation", [], 0, "t"]],
+    // The text beside the results is not counted.
+    ["user tool results", 1, 20, ["tool_ops", [], 0, "t"]],
+    ["user text blocks", 1, 10, ["conversation", [], 0, "t"]],
+  ])("%s", (name, messages, tokens, section) => {
+    const r = computeContextStatsFromEvents([records[name]] as never);
+    const s = r.sections[0];
+    expect([r.totalMessages, r.totalTokens, s ? [s.type, s.toolsUsed, s.toolCallCount, s.earliestAt] : null]).toEqual([messages, tokens, section]);
   });
 });

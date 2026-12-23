@@ -53,77 +53,86 @@ export function opencodeToolCalls(
 ): OpencodeCalls {
   if (typeof tool !== "string" || tool === "") return refuse("This call names no tool.");
   const hostTool = hostToolName(tool, hostNamespace);
-  if (!BUILT_IN.has(tool) && hostTool === undefined) {
+  if (!isBuiltIn(tool) && hostTool === undefined) {
     return refuse(`The "${tool}" tool is not available in this session.`);
   }
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
     return refuse(`The input of "${tool}" must be a JSON object.`);
   }
   const fields = input as Record<string, unknown>;
-  const call = (kind: ToolCallKind, background = false): ToolCall => ({ name: tool, input, background, ...kind });
-  const one = (kind: ToolCallKind, background = false): OpencodeCalls => ({ calls: [call(kind, background)] });
-
-  switch (tool) {
-    case "shell": {
-      if ("cwd" in fields) {
-        return refuse("`shell` takes no `cwd`. Leave the directory out: commands run in the workspace.");
-      }
-      const workdir = fields.workdir;
-      if (workdir !== undefined && workdir !== null && !isWorkspaceDir(workdir, options.workspaceDir)) {
-        return refuse("`shell` runs in the workspace only. Leave `workdir` out, and `cd` inside the command if you need another directory.");
-      }
-      const background = fields.background;
-      if (background !== undefined && background !== null && typeof background !== "boolean") {
-        return refuse("`background` of `shell` must be true or false.");
-      }
-      return one({ kind: "shell", command: str(fields.command) }, background === true);
-    }
-    case "read": {
-      const path = str(fields.path);
-      if (path?.startsWith("skill://")) return refuse("Reading a `skill://` address is not available in this session.");
-      // The search rules are about `list`; a file's path passes them wherever its read does.
-      return foreignPath(path) ?? { calls: [call({ kind: "read", path }), call({ kind: "list", path })] };
-    }
-    case "write":
-    case "edit": {
-      const path = str(fields.path);
-      return foreignPath(path) ?? one({ kind: "write", path });
-    }
-    case "patch": {
-      const parsed = patchPaths(fields.patchText);
-      if ("refuse" in parsed) return parsed;
-      for (const path of parsed.paths) {
-        const foreign = foreignPath(path);
-        if (foreign) return foreign;
-      }
-      return { calls: parsed.paths.map((path) => call({ kind: "write", path })) };
-    }
-    case "glob": {
-      const path = str(fields.path);
-      // OpenCode reads these two words as "no path" and searches the working
-      // directory, which is not the directory the guards would judge.
-      if (path === "undefined" || path === "null") return refuse("Leave `path` out of `glob` to search the working directory.");
-      // OpenCode searches `path`; the guards would read an absolute pattern as
-      // its own root, as Claude's Glob does, and judge the wrong directory.
-      const pattern = str(fields.pattern);
-      if (pattern !== undefined && /^[/~]/.test(pattern)) {
-        return refuse("`glob` takes a pattern relative to `path`. Give the directory as `path` and the rest as the pattern.");
-      }
-      return foreignPath(path) ?? one({ kind: "glob", pattern, path });
-    }
-    case "grep": {
-      const path = str(fields.path);
-      return foreignPath(path) ?? one({ kind: "grep", path, glob: str(fields.include) });
-    }
-    case "webfetch":
-    case "websearch":
-      return one({ kind: "other" });
-  }
-  return one({ kind: "mcp", server: HOST_TOOL_SERVER, tool: hostTool! });
+  const call: CallOf = (kind, background = false) => ({ name: tool, input, background, ...kind });
+  if (isBuiltIn(tool)) return BUILT_IN_CALLS[tool](fields, call, options);
+  return { calls: [call({ kind: "mcp", server: HOST_TOOL_SERVER, tool: hostTool! })] };
 }
 
+/** This call as one judged `kind` (its name and input kept as they came). */
+type CallOf = (kind: ToolCallKind, background?: boolean) => ToolCall;
+
 /** The OpenCode tools this adapter knows, by `name` in each tool's module (core 2.5.1 `tool/plugin/*.js`). */
-const BUILT_IN: ReadonlySet<string> = new Set(["shell", "read", "write", "edit", "patch", "glob", "grep", "webfetch", "websearch"]);
+type BuiltInTool = "shell" | "read" | "write" | "edit" | "patch" | "glob" | "grep" | "webfetch" | "websearch";
+
+/** How each built-in tool's input is judged. */
+const BUILT_IN_CALLS: Record<BuiltInTool, (fields: Record<string, unknown>, call: CallOf, options: OpencodeToolCallOptions) => OpencodeCalls> = {
+  shell: (fields, call, options) => {
+    if ("cwd" in fields) {
+      return refuse("`shell` takes no `cwd`. Leave the directory out: commands run in the workspace.");
+    }
+    const workdir = fields.workdir;
+    if (workdir !== undefined && workdir !== null && !isWorkspaceDir(workdir, options.workspaceDir)) {
+      return refuse("`shell` runs in the workspace only. Leave `workdir` out, and `cd` inside the command if you need another directory.");
+    }
+    const background = fields.background;
+    if (background !== undefined && background !== null && typeof background !== "boolean") {
+      return refuse("`background` of `shell` must be true or false.");
+    }
+    return { calls: [call({ kind: "shell", command: str(fields.command) }, background === true)] };
+  },
+  read: (fields, call) => {
+    const path = str(fields.path);
+    if (path?.startsWith("skill://")) return refuse("Reading a `skill://` address is not available in this session.");
+    // The search rules are about `list`; a file's path passes them wherever its read does.
+    return foreignPath(path) ?? { calls: [call({ kind: "read", path }), call({ kind: "list", path })] };
+  },
+  write: (fields, call) => writeCall(fields, call),
+  edit: (fields, call) => writeCall(fields, call),
+  patch: (fields, call) => {
+    const parsed = patchPaths(fields.patchText);
+    if ("refuse" in parsed) return parsed;
+    for (const path of parsed.paths) {
+      const foreign = foreignPath(path);
+      if (foreign) return foreign;
+    }
+    return { calls: parsed.paths.map((path) => call({ kind: "write", path })) };
+  },
+  glob: (fields, call) => {
+    const path = str(fields.path);
+    // OpenCode reads these two words as "no path" and searches the working
+    // directory, which is not the directory the guards would judge.
+    if (path === "undefined" || path === "null") return refuse("Leave `path` out of `glob` to search the working directory.");
+    // OpenCode searches `path`; the guards would read an absolute pattern as
+    // its own root, as Claude's Glob does, and judge the wrong directory.
+    const pattern = str(fields.pattern);
+    if (pattern !== undefined && /^[/~]/.test(pattern)) {
+      return refuse("`glob` takes a pattern relative to `path`. Give the directory as `path` and the rest as the pattern.");
+    }
+    return foreignPath(path) ?? { calls: [call({ kind: "glob", pattern, path })] };
+  },
+  grep: (fields, call) => {
+    const path = str(fields.path);
+    return foreignPath(path) ?? { calls: [call({ kind: "grep", path, glob: str(fields.include) })] };
+  },
+  webfetch: (_fields, call) => ({ calls: [call({ kind: "other" })] }),
+  websearch: (_fields, call) => ({ calls: [call({ kind: "other" })] }),
+};
+
+/** `write` and `edit`: a write to `path`. */
+function writeCall(fields: Record<string, unknown>, call: CallOf): OpencodeCalls {
+  const path = str(fields.path);
+  return foreignPath(path) ?? { calls: [call({ kind: "write", path })] };
+}
+
+const BUILT_IN: ReadonlySet<string> = new Set(Object.keys(BUILT_IN_CALLS));
+const isBuiltIn = (tool: string): tool is BuiltInTool => BUILT_IN.has(tool);
 
 /** OpenCode's own rule for a namespace segment and for a tool name (core `tool.ts`). */
 const NAME_PART = /^[A-Za-z0-9_-]+$/;

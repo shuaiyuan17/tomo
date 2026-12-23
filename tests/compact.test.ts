@@ -451,6 +451,37 @@ describe("compactSession", () => {
     expect(out[0].message.content).toContain("[monthly 2026-04");
   });
 
+  it("refuses a range by index that is reversed or runs past the conversation", () => {
+    seedFiveEvents();
+    const original = readFileSync(path, "utf-8");
+    const base = { sdkSessionId: sessionId, sdkSessionsDir, summary: "s", transcriptPath: archivePath };
+    expect(compactSession({ ...base, fromIdx: 3, toIdx: 1 }).error).toBe("Invalid range: 3-1 (5 conversation events)");
+    expect(compactSession({ ...base, fromIdx: 1, toIdx: 9 }).error).toBe("Invalid range: 1-9 (5 conversation events)");
+    expect(readFileSync(path, "utf-8")).toBe(original);
+  });
+
+  it("counts only conversation records by index, and widens over a block of the tag after the range", () => {
+    const u0 = mkUserEvent(null, "2026-04-30T00:00:00.000Z", "msg 0");
+    const system = { type: "system", uuid: randomUUID(), parentUuid: u0.uuid, timestamp: "2026-04-30T00:30:00.000Z", content: "note" };
+    const a1 = mkAssistantEvent(system.uuid, "2026-04-30T01:00:00.000Z", "reply 1");
+    const u2 = mkUserEvent(a1.uuid, "2026-04-30T02:00:00.000Z", "msg 2");
+    const block = mkSummaryEvent(u2.uuid, "2026-04-30T03:00:00.000Z", "old day", "daily 2026-04-30");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, [u0, system, a1, u2].map((e) => JSON.stringify(e)).join("\n") + "\nnot json\n" + JSON.stringify(block) + "\n");
+
+    const result = compactSession({
+      sdkSessionId: sessionId, sdkSessionsDir, fromIdx: 1, toIdx: 2, expectedFirstUuid: a1.uuid, expectedLastUuid: u2.uuid,
+      summary: "rebuilt day", transcriptPath: archivePath, blockTag: "daily 2026-04-30",
+    });
+
+    expect(result.success).toBe(true);
+    const lines = readFileSync(path, "utf-8").trim().split("\n");
+    expect(lines).toHaveLength(4);
+    expect(lines.slice(0, 2).map((l) => JSON.parse(l).uuid)).toEqual([u0.uuid, system.uuid]);
+    expect(JSON.parse(lines[2])).toMatchObject({ isCompactSummary: true, blockTag: "daily 2026-04-30" });
+    expect(lines[3]).toBe("not json");
+  });
+
   it("allows differently tagged summary blocks inside the requested range", () => {
     const daily1 = mkSummaryEvent(null, "2026-05-04T00:00:00.000Z", "Mon", "daily 2026-05-04");
     const daily2 = mkSummaryEvent(daily1.uuid, "2026-05-05T00:00:00.000Z", "Tue", "daily 2026-05-05");

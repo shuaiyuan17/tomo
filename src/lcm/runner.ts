@@ -217,18 +217,7 @@ function buildMemoryPass(p: DuePromotion, sessionKey: string, deps: MemoryPassDe
 function memoryPassFor(p: DuePromotion, sessionKey: string, deps: MemoryPassDeps): MemoryPass | undefined {
   if (sessionKind(sessionKey) !== "owner-dm" || !isMemoryStepLevel(p)) return undefined;
   const today = localDateTag((deps.now ?? (() => new Date()))());
-  let room: number | undefined;
-  try {
-    const usage = deps.contextUsage?.(sessionKey);
-    if (usage && usage.max > 0) {
-      // Forced compaction off (0 or 100): the line is the window itself.
-      const raw = deps.forceCompactAtPct();
-      const pct = raw > 0 && raw < 100 ? raw : 100;
-      room = Math.floor((usage.max * pct) / 100) - usage.used;
-    }
-  } catch (err) {
-    log.warn({ err, sessionKey }, "Rollup memory step: context usage unreadable; assuming room");
-  }
+  const room = contextRoom(sessionKey, deps);
   if (room !== undefined && room < MEMORY_PASS_MIN_ROOM_TOKENS) return { skip: "the context is too full" };
   // The loop closed (memory.verify.act): asked here and nowhere else, so with
   // it off nothing below differs from shadow by a byte.
@@ -236,16 +225,48 @@ function memoryPassFor(p: DuePromotion, sessionKey: string, deps: MemoryPassDeps
   try { act = deps.loop?.act() === true; } catch (err) {
     log.warn({ err, sessionKey }, "Rollup memory step: could not tell whether the memory loop acts; nudging as in shadow");
   }
-  if (p.level === "daily") {
-    if (!act) return { today };
-    try {
-      const openFindings = deps.loop!.openFindings();
-      return openFindings > 0 ? { today, openFindings } : { today };
-    } catch (err) {
-      log.warn({ err, sessionKey }, "Rollup memory step: the open findings could not be read; nudging without them");
-      return { today };
+  if (p.level === "daily") return act ? dailyPassWithFindings(today, sessionKey, deps.loop!) : { today };
+  return weeklyPass(p.period, today, room, act, sessionKey, deps);
+}
+
+/**
+ * Tokens left below the forced-compaction line, or undefined when the usage is
+ * not known. Unreadable usage is logged and counts as unknown: room assumed.
+ */
+function contextRoom(sessionKey: string, deps: MemoryPassDeps): number | undefined {
+  try {
+    const usage = deps.contextUsage?.(sessionKey);
+    if (usage && usage.max > 0) {
+      // Forced compaction off (0 or 100): the line is the window itself.
+      const raw = deps.forceCompactAtPct();
+      const pct = raw > 0 && raw < 100 ? raw : 100;
+      return Math.floor((usage.max * pct) / 100) - usage.used;
     }
+    return undefined;
+  } catch (err) {
+    log.warn({ err, sessionKey }, "Rollup memory step: context usage unreadable; assuming room");
+    return undefined;
   }
+}
+
+/** A daily step with the loop closed: the open findings' count when there are any. */
+function dailyPassWithFindings(today: string, sessionKey: string, loop: MemoryLoop): MemoryPass {
+  try {
+    const openFindings = loop.openFindings();
+    return openFindings > 0 ? { today, openFindings } : { today };
+  } catch (err) {
+    log.warn({ err, sessionKey }, "Rollup memory step: the open findings could not be read; nudging without them");
+    return { today };
+  }
+}
+
+/**
+ * A weekly step: the cores' sizes, then with the loop closed (`act`) the
+ * health line, and the `said` check unless the nightly check makes it
+ * needless or there is no `room` (tokens below the forced-compaction line;
+ * undefined: not known).
+ */
+function weeklyPass(period: string, today: string, room: number | undefined, act: boolean, sessionKey: string, deps: MemoryPassDeps): MemoryPass {
   let memoryDir: string;
   try { memoryDir = deps.memoryDir(); } catch (err) {
     log.warn({ err, sessionKey }, "Rollup memory step: memory root unresolved; nudging without the said check");
@@ -273,9 +294,9 @@ function memoryPassFor(p: DuePromotion, sessionKey: string, deps: MemoryPassDeps
     return { today, coreStatus, ...health, saidSkipped: "the context is too full" };
   }
   try {
-    return { today, coreStatus, ...health, said: collectSaidLines(memoryDir, p.period, { max: SAID_CHECK_MAX_LINES }) };
+    return { today, coreStatus, ...health, said: collectSaidLines(memoryDir, period, { max: SAID_CHECK_MAX_LINES }) };
   } catch (err) {
-    log.warn({ err, sessionKey, period: p.period }, "Rollup memory step: said-line scan failed; nudging without it");
+    log.warn({ err, sessionKey, period }, "Rollup memory step: said-line scan failed; nudging without it");
     return { today, coreStatus, ...health };
   }
 }

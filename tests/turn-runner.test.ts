@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Channel, OutgoingMessage, StopTypingOptions } from "../src/channels/types.js";
-import { DeliveryPipeline } from "../src/agent/delivery-pipeline.js";
+import { DeliveryPipeline, type DeliverOptions, type DeliveryReceipt } from "../src/agent/delivery-pipeline.js";
+import type { ReplyContext } from "../src/agent/turn-request.js";
 import { isSilentReply } from "../src/agent/text-utils.js";
 import { EMPTY_REPLY, STEER_MERGED, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, TurnInterruptedError } from "../src/agent/sdk-result.js";
 import { SHUTDOWN_NOT_PROCESSED } from "../src/agent/block-transcript.js";
@@ -1231,5 +1232,114 @@ describe("superseded blocks", () => {
     (h.channel as Retractable).retractBlock = async (_c, text, occurrence) => { taken.push([text, occurrence]); return true; };
     await h.runner.runTurn(replySpec(h));
     expect(taken).toEqual([["Working on it", 1], ["Working on it", 0]]);
+  });
+});
+
+describe("TurnRunner: what a turn hands the session and does with its answer", () => {
+  const SAFEGUARD_TEXT = "API Error: Example Model's safeguards flagged this message (https://example.invalid).";
+
+  it("publishes a steered request's join under the parent's turn id, or its own when there is no parent", async () => {
+    const joins: WatchEvent[] = [];
+    const answers: boolean[] = [];
+    const unsubscribe = watchBus.subscribe((e) => { if (e.type === "turn.join") joins.push(e); });
+    try {
+      const h = makeHarness(async (req) => {
+        answers.push(req.onJoined!(undefined, false));
+        answers.push(req.onJoined!({ turnId: "parent-1", channel: "web" } as ReplyContext, true));
+        return STEER_MERGED;
+      });
+      await h.runner.runTurn(replySpec(h, { requestId: "req-9", delivery: { kind: "reply", channel: h.channel, chatId: "123", steer: true } }));
+    } finally {
+      unsubscribe();
+    }
+    // A join into a turn answering the web leaves the web's copy as the record.
+    expect(answers).toEqual([true, false]);
+    expect(joins.map(({ ts: _ts, ...e }) => e)).toEqual([
+      { type: "turn.join", sessionKey: "telegram:123", requestId: "req-9", turnId: "req-9" },
+      { type: "turn.join", sessionKey: "telegram:123", requestId: "req-9", turnId: "parent-1", echoed: true },
+    ]);
+  });
+
+  it("offers join and hand-off hooks only to a steered request with a request id", async () => {
+    for (const overrides of [{ requestId: "req-1" }, { delivery: undefined }] as const) {
+      const h = makeHarness(async () => "ok");
+      const spec = replySpec(h, overrides.delivery === undefined ? { delivery: { kind: "reply", channel: h.channel, chatId: "123", steer: true } } : overrides);
+      await h.runner.runTurn(spec);
+      expect("onJoined" in h.prompts[0]!).toBe(false);
+      expect("onHandedOff" in h.prompts[0]!).toBe(false);
+    }
+  });
+
+  it("passes the spec's rewind hook on, and none when the spec has none", async () => {
+    const onRewound = (): void => {};
+    const h = makeHarness(async () => "ok");
+    await h.runner.runTurn(replySpec(h, { onRewound }));
+    await h.runner.runTurn(replySpec(h));
+    expect(h.prompts[0]!.onRewound).toBe(onRewound);
+    expect("onRewound" in h.prompts[1]!).toBe(false);
+  });
+
+  it("a steer merged into a turn the safeguard refused queues no note; without an audience the note is the owner's", async () => {
+    for (const error of [SAFEGUARD_TEXT, "API Error: 529"]) {
+      const told: Array<[string, boolean | undefined]> = [];
+      const h = makeHarness(async (req) => {
+        req.replyContext!.joinedFailure = { error: new Error(error), shown: true };
+        return STEER_MERGED;
+      }, { queueDeliveryFailureNote: (_key, note, owner) => { told.push([note, owner]); } });
+      const outcome = await h.runner.runTurn(replySpec(h, { prompt: "status?", delivery: { kind: "reply", channel: h.channel, chatId: "123", steer: true } }));
+      expect(outcome.end).toBe("failed");
+      expect(told).toEqual(error === SAFEGUARD_TEXT ? [] : [[expect.stringContaining("status?"), true]]);
+      expect(h.channel.sent).toEqual([]);
+    }
+  });
+
+  it("an always-recorded reply whose one send throws keeps its record, and the error follows", async () => {
+    const h = makeHarness(async () => "here you go");
+    let calls = 0;
+    h.channel.send = async (message) => { if (calls++ === 0) throw new Error("channel down"); h.channel.sent.push(message); };
+    const outcome = await h.runner.runTurn(replySpec(h));
+    expect(outcome.end).toBe("failed");
+    expect(h.transcript.map((t) => t.content)).toEqual(["here you go", "[error] channel down"]);
+    expect(h.channel.sent.map((m) => m.text)).toEqual(["[error] channel down"]);
+  });
+
+  /** A pipeline whose whole-response send answers with `receipt` and hands back the options it was given. */
+  class ReceiptPipeline extends DeliveryPipeline {
+    options: Array<DeliverOptions | undefined> = [];
+    constructor(private readonly receipt: DeliveryReceipt | undefined) { super({ queuePendingErrorNote: () => {} }); }
+    override async deliverResponse(...args: Parameters<DeliveryPipeline["deliverResponse"]>): Promise<DeliveryReceipt | void> {
+      this.options.push(args[5]);
+      return this.receipt;
+    }
+  }
+
+  it("the whole-response send asks the turn's own privacy checks", async () => {
+    const barred: string[] = [];
+    const pipeline = new ReceiptPipeline(undefined);
+    const h = makeHarness(async () => "see attached", {
+      delivery: pipeline,
+      isPrivateMemoryBarred: (key) => { barred.push(`memory ${key}`); return true; },
+      isAttachmentBarred: (key, path) => { barred.push(`attachment ${key} ${path}`); return false; },
+    });
+    await h.runner.runTurn(replySpec(h, { delivery: { kind: "reply", channel: h.channel, chatId: "123", replyToMessageId: "m-1" } }));
+    const options = pipeline.options[0]!;
+    expect(options?.replyTo).toBe("m-1");
+    expect([options?.blockPrivateMedia?.(), options?.attachmentBarred?.("/x.png")]).toEqual([true, false]);
+    expect(barred).toEqual(["memory telegram:123", "attachment telegram:123 /x.png"]);
+  });
+
+  it.each<{ name: string; receipt?: DeliveryReceipt; audio: string | null; spoken: string[]; media: string[] }>([
+    { name: "a whole response that went out is spoken; no audio, nothing recorded", audio: null, spoken: ["all done"], media: [] },
+    { name: "a whole response that went out is spoken and its audio recorded", audio: "/v/a.ogg", spoken: ["all done"], media: ["MEDIA:/v/a.ogg"] },
+    { name: "a whole response with a piece withheld is not spoken", receipt: { segments: [], withheld: ["/p.png"] }, audio: "/v/a.ogg", spoken: [], media: [] },
+  ])("$name", async ({ receipt, audio, spoken, media }) => {
+    const said: string[] = [];
+    const h = makeHarness(async () => "all done", {
+      delivery: new ReceiptPipeline(receipt),
+      voiceReply: async (_target, text) => { said.push(text); return audio; },
+    });
+    await h.runner.runTurn(replySpec(h, { delivery: { kind: "reply", channel: h.channel, chatId: "123", voiceReply: { group: true, spoken: true } } }));
+    expect(said).toEqual(spoken);
+    expect(h.transcript.map((t) => t.content).filter((c) => c.startsWith("MEDIA:"))).toEqual(media);
   });
 });

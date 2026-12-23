@@ -380,6 +380,23 @@ describe("buildUsageReport", () => {
       expect(report).toContain("Weekly (7d):   36%");
     });
 
+    it("on a 401, a retry with the new token that cannot reach the endpoint is a network failure", async () => {
+      const valid = { claudeAiOauth: { ...STALE.claudeAiOauth, expiresAt: NOW + 3_600_000 } };
+      const s = store(valid, FRESH);
+      let calls = 0;
+      const result = await fetchUsage({
+        now: () => NOW,
+        loadCredentials: s.loadCredentials,
+        refreshCredentials: s.refreshCredentials,
+        fetchImpl: async () => {
+          if (calls++ === 0) return new Response("", { status: 401 });
+          throw new TypeError("fetch failed");
+        },
+      });
+      expect(calls).toBe(2);
+      expect(result).toMatchObject({ ok: false, reason: "network" });
+    });
+
     it("on a 401 whose token didn't change after a timed-out refresh, doesn't retry and says next turn", async () => {
       const valid = { claudeAiOauth: { ...STALE.claudeAiOauth, expiresAt: NOW + 3_600_000 } };
       const s = store(valid, valid, "timed_out");

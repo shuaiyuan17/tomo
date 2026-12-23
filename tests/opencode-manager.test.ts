@@ -23,7 +23,7 @@ import { makeSessionStore } from "./helpers/session-store-fixtures.js";
 import type { ClaudeOpenRequest, ClaudeSessionRuntime } from "../src/agent/claude-runtime.js";
 import type { HandoffTicket } from "../src/agent/session-links.js";
 import { LiveSessionManager } from "../src/agent/live-session-manager.js";
-import { type LiveSessionManagerDeps, type OpencodeSessionDeps, type OpencodeSessionHooks } from "../src/agent/live-session-manager-deps.js";
+import { type LiveSessionManagerDeps, type OpencodeSessionDeps, type OpencodeSessionHooks, type OpencodeSessionRequest } from "../src/agent/live-session-manager-deps.js";
 import { buildOpencodeRequest, opencodeContextNotice } from "../src/agent/opencode-wiring.js";
 import { PRIVATE_MEMORY_GATE, sessionHookArgs } from "../src/agent/sdk-options.js";
 import { sessionToolGates } from "../src/agent/tool-gates.js";
@@ -1207,6 +1207,15 @@ describe("buildOpencodeRequest", () => {
     expect(withContext.prepare.tools[0]).toBe(note);
     const rollup = withContext.prepare.tools[1]!;
     expect((await rollup.handler({ level: "daily", summary: "x" }, {})).content[0]).toMatchObject({ type: "text", text: expect.stringContaining("no open conversation on OpenCode") });
+  });
+
+  it("hands a resume gate and a sub-session's prompt on to the session", () => {
+    const model = { providerID: "openai", modelID: "gpt-test" };
+    const names = (request: OpencodeSessionRequest) => request.prepare.gates().map((gate) => gate.name);
+    expect(names(build())).not.toContain("resume");
+    expect(names(buildOpencodeRequest(OWNER, model, { ...hooks(), resumeGate: () => null }, { tools: [note], barred: () => false }))).toContain("resume");
+    const task = buildOpencodeRequest("task:s1", model, hooks(), { tools: [note], barred: () => false, subsession: { staticPrompt: "the task's own prompt", groupScope: false } });
+    expect(task.prepare.systemPrompt().join("\n")).toContain("the task's own prompt");
   });
 
   it("withholds tool output only with the credential broker on", () => {

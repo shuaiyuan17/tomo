@@ -30,6 +30,28 @@ export function stripTrailingNoReply(response: string): { visible: string; hadTr
   };
 }
 
+/** The turn's joined response, judged once after it returned. */
+export interface JoinedResponse {
+  /** As logged and checked for errors: `NO_REPLY` for an empty reply. */
+  response: string;
+  /** What the chat would show: trailing bare NO_REPLY lines cut. */
+  deliverText: string;
+  hadTrailingNoReply: boolean;
+  /** Nothing to send: trailing bare NO_REPLY lines silence the whole response, one mid-line does not. */
+  silent: boolean;
+}
+
+/**
+ * Trailing bare NO_REPLY lines silence the whole response (narrated
+ * housekeeping); one mid-line does not. A real reply ending that way is lost,
+ * accepted. `response` stays unstripped for the error checks.
+ */
+export function judgeResponse(response: string, silentMatcher: (response: string) => boolean): JoinedResponse {
+  const { visible: deliverText, hadTrailingNoReply } = stripTrailingNoReply(response);
+  const silent = hadTrailingNoReply || deliverText.length === 0 || silentMatcher(deliverText);
+  return { response, deliverText, hadTrailingNoReply, silent };
+}
+
 /**
  * True iff the text's final non-empty line(s) are bare NO_REPLY: the response
  * is not for the channel and is suppressed whole. False for inline mentions and

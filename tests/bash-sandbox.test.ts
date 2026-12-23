@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { GroupPathPolicy, HiddenMemoryDeny } from "../src/agent/group-fs-policy.js";
 import { OUTER_TMPDIR_ENV } from "./setup/run-temp-root.js";
 
 // The `sandbox-exec` wrap that lets a private-memory-barred turn keep its
@@ -527,6 +528,116 @@ describe("sandboxedBashCommand — fail closed, never to an unsandboxed shell", 
     }
     expect(wrapped).not.toContain(".sb");
     expect(readdirSync(dir)).toEqual([]);
+  });
+});
+
+describe("sandboxedBashCommand — every path the profile names, resolved in order", () => {
+  beforeEach(() => {
+    sandboxPresence.pretend(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
+  });
+
+  /** A policy naming every kind of path, all of them resolvable, under `d`. */
+  function fullPolicy(d: string): GroupPathPolicy {
+    for (const sub of ["private", "groups/own", "memory/notes", "target", "target2", "pt/k", "ws", "tmp"]) mkdirSync(join(d, sub), { recursive: true });
+    return {
+      ...policyFor(join(d, "private")),
+      readDirs: [d, `${d}/x/../gone`],
+      denyPrefixes: [join(d, "ws", "pre")],
+      writeDenyDirs: [join(d, "ws")],
+      writeDenyFiles: [join(d, "ws", "CLAUDE.md")],
+      writeDenyLinks: ["/l"],
+      writeDenyFolder: { name: ".claude", within: [d] },
+      writeDenyAnywhere: ["AGENTS.md"],
+      localhost: { closedPorts: [1] },
+      tempDir: join(d, "tmp"),
+      otherTemps: { prefix: join(d, "tmp-"), own: join(d, "tmp") },
+      otherGroupMemory: { groupsDir: join(d, "groups"), ownDir: join(d, "groups", "own"), linkTargets: [join(d, "target")] },
+      hiddenMemory: { memoryDir: join(d, "memory"), keepDirs: [join(d, "memory", "notes")], keepCore: false, linkTargets: [join(d, "target2")], partLinks: [{ target: join(d, "pt"), keep: [join(d, "pt", "k")] }] },
+    };
+  }
+
+  it("wraps with every path as the kernel sees it, an unresolvable allow left out", () => {
+    const d = scratchDir("tomo-sbx-full-");
+    const policy = fullPolicy(d);
+    expect(sandboxedBashCommand("echo hi", policy)).toBe(wrapWithSandbox("echo hi", sandboxProfileText({
+      readDirs: [d],
+      readFiles: [],
+      writeDirs: policy.writeDirs.map((dir) => kernelRealPath(dir)!),
+      denyDirs: [join(d, "private"), join(d, "target"), join(d, "target2")],
+      denyPrefixes: [join(d, "ws", "pre")],
+      writeDenyDirs: [join(d, "ws")],
+      localhost: { closedPorts: [1] },
+      toolTempFiles: true,
+      denyLinks: ["/l"],
+      writeDenyNames: [join(d, "ws", "CLAUDE.md")],
+      writeDenyFolder: { name: ".claude", within: [d] },
+      writeDenyAnywhere: ["AGENTS.md"],
+      otherGroups: { groupsDir: join(d, "groups"), ownDir: join(d, "groups", "own") },
+      hiddenMemory: { memoryDir: join(d, "memory"), keepDirs: [join(d, "memory", "notes")], keepCore: false, partLinks: [{ target: join(d, "pt"), keep: [join(d, "pt", "k")] }] },
+      otherTemps: { prefix: join(d, "tmp-"), own: join(d, "tmp") },
+    }), join(d, "tmp")));
+  });
+
+  it("all of memory kept, no part links and no own group folder", () => {
+    const d = scratchDir("tomo-sbx-full2-");
+    const full = fullPolicy(d);
+    const policy: GroupPathPolicy = {
+      ...full,
+      otherGroupMemory: { groupsDir: join(d, "groups"), linkTargets: [] },
+      hiddenMemory: { memoryDir: join(d, "memory"), keepDirs: "all", keepCore: true, linkTargets: [] } as unknown as HiddenMemoryDeny,
+    };
+    const wrapped = sandboxedBashCommand("echo hi", policy);
+    expect(wrapped).toBe(wrapWithSandbox("echo hi", sandboxProfileText({
+      readDirs: [d],
+      readFiles: [],
+      writeDirs: policy.writeDirs.map((dir) => kernelRealPath(dir)!),
+      denyDirs: [join(d, "private")],
+      denyPrefixes: [join(d, "ws", "pre")],
+      writeDenyDirs: [join(d, "ws")],
+      localhost: { closedPorts: [1] },
+      toolTempFiles: true,
+      denyLinks: ["/l"],
+      writeDenyNames: [join(d, "ws", "CLAUDE.md")],
+      writeDenyFolder: { name: ".claude", within: [d] },
+      writeDenyAnywhere: ["AGENTS.md"],
+      otherGroups: { groupsDir: join(d, "groups") },
+      hiddenMemory: { memoryDir: join(d, "memory"), keepDirs: "all", keepCore: true },
+      otherTemps: { prefix: join(d, "tmp-"), own: join(d, "tmp") },
+    }), join(d, "tmp")));
+  });
+
+  it("lets an error that is not an unresolvable deny propagate, reported as nothing withheld", () => {
+    const d = scratchDir("tomo-sbx-throw-");
+    const policy = fullPolicy(d);
+    // Not a path at all: resolving it throws, which is no reason to withhold.
+    policy.otherGroupMemory!.linkTargets.push(42 as unknown as string);
+    expect(() => sandboxedBashCommand("ls", policy)).toThrow(TypeError);
+    expect(vi.mocked(log.warn)).not.toHaveBeenCalled();
+  });
+
+  // Each case breaks its own path and every one resolved after it: the reason
+  // logged is the case's own, so the order the paths are resolved in shows.
+  const breakers: Array<[name: string, brk: (p: GroupPathPolicy, d: string) => void, reason: (d: string) => string]> = [
+    ["a read and write deny", (p, d) => { p.denyDirs.push(`${d}/x/../p`); }, (d) => `cannot resolve the real path of ${d}/x/../p, so its subpath cannot be denied`],
+    ["a deny prefix", (p, d) => { p.denyPrefixes.push(`${d}/x/../a/pre`); }, (d) => `cannot resolve the real path of ${d}/x/../a, so pre* cannot be denied`],
+    ["a write deny", (p, d) => { p.writeDenyDirs.push(`${d}/x/../w`); }, (d) => `cannot resolve the real path of ${d}/x/../w, so writes under it cannot be denied`],
+    ["groups/ unlisted", (p) => { p.otherGroupMemory!.unresolvable = "groups/ cannot be listed"; }, () => "groups/ cannot be listed"],
+    ["groups/ itself", (p, d) => { p.otherGroupMemory!.groupsDir = `${d}/x/../groups`; }, (d) => `cannot resolve the real path of ${d}/x/../groups, so other groups' memory cannot be denied`],
+    ["a link in groups/", (p, d) => { p.otherGroupMemory!.linkTargets.push(`${d}/x/../t1`); }, (d) => `cannot resolve the real path of ${d}/x/../t1, so its subpath cannot be denied`],
+    ["memory/ unlisted", (p) => { p.hiddenMemory!.unresolvable = "memory/ cannot be listed"; }, () => "memory/ cannot be listed"],
+    ["memory/ itself", (p, d) => { p.hiddenMemory!.memoryDir = `${d}/x/../memory`; }, (d) => `cannot resolve the real path of ${d}/x/../memory, so the memory this group may not see cannot be denied`],
+    ["a kept folder outside memory/", (p, d) => { p.hiddenMemory!.keepDirs = [join(d, "elsewhere")]; }, () => "a memory folder this group may see is not inside memory/"],
+    ["a part link", (p, d) => { p.hiddenMemory!.partLinks.push({ target: `${d}/x/../pt`, keep: [] }); }, (d) => `cannot resolve the real path of ${d}/x/../pt, so its subpath cannot be denied`],
+    ["a link in memory/", (p, d) => { p.hiddenMemory!.linkTargets.push(`${d}/x/../t2`); }, (d) => `cannot resolve the real path of ${d}/x/../t2, so its subpath cannot be denied`],
+    ["a loaded file's folder", (p, d) => { p.writeDenyFiles!.push(`${d}/x/../f/CLAUDE.md`); }, (d) => `cannot resolve the real path of ${d}/x/../f, so writes of CLAUDE.md cannot be denied`],
+  ];
+
+  it.each(breakers.map(([name], i) => [name, i] as const))("%s withholds the shell, ahead of everything resolved after it", (_name, i) => {
+    const d = scratchDir("tomo-sbx-order-");
+    const policy = fullPolicy(d);
+    for (const [, brk] of breakers.slice(i)) brk(policy, d);
+    expect(sandboxedBashCommand("ls", policy)).toBeNull();
+    expect(vi.mocked(log.warn).mock.calls.map(([fields]) => (fields as { reason: string }).reason)).toEqual([breakers[i][2](d)]);
   });
 });
 

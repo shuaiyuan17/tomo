@@ -376,11 +376,11 @@ Stored API key: (none)",
     "prepareProfileHistory",
     [
       {
-        "configDir": "/Volumes/Claw/worktrees/tomo-debt-edges/node_modules/.cache/tomo-test-home-5nIkDm/.a",
+        "configDir": "/accounts/.a",
         "name": "account1",
       },
       {
-        "configDir": "/Volumes/Claw/worktrees/tomo-debt-edges/node_modules/.cache/tomo-test-home-5nIkDm/.b",
+        "configDir": "/accounts/.b",
         "name": "account2",
       },
     ],
@@ -393,11 +393,11 @@ Stored API key: (none)",
         "method": "subscription",
         "profiles": [
           {
-            "configDir": "~/.a",
+            "configDir": "/accounts/.a",
             "name": "account1",
           },
           {
-            "configDir": "~/.b",
+            "configDir": "/accounts/.b",
             "name": "account2",
           },
         ],
@@ -479,14 +479,14 @@ Stored API key: (none)",
   [
     "text",
     {
-      "defaultValue": "/Volumes/Claw/worktrees/tomo-debt-edges/node_modules/.cache/tomo-test-home-5nIkDm/.w",
+      "defaultValue": "/accounts/.w",
       "message": "Claude Code directory for "work"",
     },
   ],
   [
     "text",
     {
-      "defaultValue": "/Volumes/Claw/worktrees/tomo-debt-edges/node_modules/.cache/tomo-test-home-5nIkDm/.h",
+      "defaultValue": "/accounts/.h",
       "message": "Claude Code directory for "home"",
     },
   ],
@@ -501,15 +501,15 @@ Stored API key: (none)",
     "prepareProfileHistory",
     [
       {
-        "configDir": "/Volumes/Claw/worktrees/tomo-debt-edges/node_modules/.cache/tomo-test-home-5nIkDm/.w",
+        "configDir": "/accounts/.w",
         "name": "work",
       },
       {
-        "configDir": "/Volumes/Claw/worktrees/tomo-debt-edges/node_modules/.cache/tomo-test-home-5nIkDm/.h",
+        "configDir": "/accounts/.h",
         "name": "home",
       },
       {
-        "configDir": "/Volumes/Claw/worktrees/tomo-debt-edges/node_modules/.cache/tomo-test-home-5nIkDm/.c",
+        "configDir": "/accounts/.c",
         "name": "account3",
       },
     ],
@@ -522,15 +522,15 @@ Stored API key: (none)",
         "method": "subscription",
         "profiles": [
           {
-            "configDir": "~/.w",
+            "configDir": "/accounts/.w",
             "name": "work",
           },
           {
-            "configDir": "~/.h",
+            "configDir": "/accounts/.h",
             "name": "home",
           },
           {
-            "configDir": "~/.c",
+            "configDir": "/accounts/.c",
             "name": "account3",
           },
         ],

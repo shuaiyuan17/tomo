@@ -67,11 +67,11 @@ describe("tomo config → Anthropic auth, as before", () => {
   });
 
   it("several subscriptions: saved, cancelled at the count or a folder, refused for a shared folder, warned for the environment", async () => {
-    expect(await run({ experimental: { other: true } }, ["profiles", "2", "~/.a", "~/.b"])).toMatchSnapshot();
-    expect(await run({ auth: { method: "subscription", profiles: [{ name: "work", configDir: "~/.w" }, { name: "home", configDir: "~/.h" }] } },
-      ["profiles", "3", "~/.w", "~/.h", "~/.c"], "sk-env")).toMatchSnapshot();
+    expect(await run({ experimental: { other: true } }, ["profiles", "2", "/accounts/.a", "/accounts/.b"])).toMatchSnapshot();
+    expect(await run({ auth: { method: "subscription", profiles: [{ name: "work", configDir: "/accounts/.w" }, { name: "home", configDir: "/accounts/.h" }] } },
+      ["profiles", "3", "/accounts/.w", "/accounts/.h", "/accounts/.c"], "sk-env")).toMatchSnapshot();
     expect(await run({}, ["profiles", CANCEL])).toMatchSnapshot();
-    expect(await run({}, ["profiles", "2", "~/.a", CANCEL])).toMatchSnapshot();
-    expect(await run({}, ["profiles", "2", "~/.same", "~/.same"])).toMatchSnapshot();
+    expect(await run({}, ["profiles", "2", "/accounts/.a", CANCEL])).toMatchSnapshot();
+    expect(await run({}, ["profiles", "2", "/accounts/.same", "/accounts/.same"])).toMatchSnapshot();
   });
 });

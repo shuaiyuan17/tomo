@@ -173,6 +173,8 @@ for (const scheme of ["light", "dark"] as const) it(`offers line icons, and an e
   await page.getByRole("menuitem", { name: "Change icon…" }).click();
   await browserExpect(page.getByLabel("Or type an emoji")).toHaveValue("🧭");
   await page.keyboard.press("Escape");
+  // The first menu stays mounted while it fades out: its items would match too.
+  await browserExpect(page.getByRole("menu")).toHaveCount(0);
   await spaces().getByRole("button", { name: "Notes", exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Change icon…" }).click();
   await browserExpect(page.getByRole("radio", { name: "Notebook" })).toBeChecked();

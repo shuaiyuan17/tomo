@@ -386,6 +386,7 @@ function ownerAloneProblems(entry: GroupPolicyEntry): PolicyProblem[] {
     message: `preset "owner" and ${set}: the owner's equal has no limits to set. Remove ${set}, or choose another preset` }];
 }
 
+/** Private memory against what could read it for the group: "open" only with the owner preset; "blocked" beside a way out of the sandbox. */
 function privateMemoryConflicts(view: PolicyView): PolicyProblem[] {
   const { s } = view;
   const out: PolicyProblem[] = [];

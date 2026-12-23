@@ -145,7 +145,6 @@ function receivedEntry(record: Extract<JournalRecord, { op: "recv" }>): Entry {
     ...(isTodoRef(record.todo) ? { todo: { id: record.todo.id, title: record.todo.title } } : {}) };
 }
 
-
 export class WebRequestJournal {
   private entries = new Map<string, Entry>();
   private appends = 0;

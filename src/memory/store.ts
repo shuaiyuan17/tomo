@@ -257,13 +257,17 @@ function refuseForAudience(rel: string, abs: string, root: string, access: Memor
   if (mode === "write" && access.spaceDir === undefined && isSpaceMemoryPath(rel)) throw new MemoryToolError(SPACE_MEMORY_WRITE_REFUSAL);
 }
 
-/** Where this turn may write: at all, a sub-session's folder, the core files, a group's own folder. */
+/**
+ * Where this turn may write: at all, a sub-session's folder, the core files, a group's own folder.
+ * Holds on its own, but `resolve` runs it after refuseForAudience, whose refusals come first.
+ */
 function refuseWrite(rel: string, access: MemoryAccess): void {
   if (!access.canWrite) throw new MemoryToolError(READ_ONLY_REFUSAL);
   if (access.subsession !== undefined && (!isInsideMemoryFolder(rel, SUBSESSION_WRITE_FOLDER) || isCoreMemoryPath(rel))) throw new MemoryToolError(SUBSESSION_WRITE_REFUSAL);
   if (isCoreMemoryPath(rel) && !access.canWriteCore) throw new MemoryToolError(CORE_WRITE_REFUSAL);
   if (access.privateBarred) {
-    // Unreachable (refused in refuseForAudience): the fail-closed guard, and narrowing.
+    // A mixed turn (barred, no group folder) is refused in refuseForAudience first; refused here too, so
+    // this check never depends on that one having run (and `groupDir` narrows).
     if (access.groupDir === undefined) throw new MemoryToolError(MIXED_WRITE_REFUSAL);
     if (!isInsideMemoryFolder(rel, access.groupDir) && !access.outsideGroupAllowed) throw new MemoryToolError(groupWriteRefusal(access.groupDir), "outside_group");
   }
@@ -325,6 +329,7 @@ export class MemoryStore {
     if (isPeopleMemoryPath(rel)) throw new MemoryToolError(PEOPLE_PATH_REFUSAL);
     const root = this.root();
     const abs = join(root, ...parts);
+    // In this order: who may see a path is refused before where this turn may write.
     refuseForAudience(rel, abs, root, access, mode);
     if (mode === "write") refuseWrite(rel, access);
     refuseLinksAlong(root, rel, parts);

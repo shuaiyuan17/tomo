@@ -260,6 +260,110 @@ describe("the reply to the owner's message", () => {
   });
 });
 
+describe("a send_message inside the owner's own turn", () => {
+  /** The owner writes from `from`; Tomo runs `act` before it answers "done". */
+  async function during(run: Awaited<ReturnType<typeof setup>>, from: Source, act: () => Promise<unknown>): Promise<void> {
+    mockSdk.responseFn = async (text) => { if (!text.includes("ASK")) return "delegated"; await act(); return "done"; };
+    if (from === "chat") await run.tg.simulateMessage(makeMsg({ chatId: "12345", text: "ASK" }));
+    else await write(run.agent, run.web, from, "ASK");
+    await drainQueue(run.agent);
+    await settle(run.agent);
+  }
+  const send = (agent: Agent, target = "owner") => agent.toolPorts.send.sendToSession(target, "the news", OWNER_KEY);
+  const records = () => new SessionStore(mockConfig.sessionsDir, 50, mockConfig.sdkSessionsDir).get(OWNER_KEY).messages.filter((m) => m.content === "[proactive] the news").map((m) => m.channel);
+
+  it.each([
+    { from: "ios", mode: "chat", webActive: false, phone: ["the news", "done"] },
+    { from: "ios", mode: "app", webActive: false, phone: ["the news", "done"] },
+    { from: "web", mode: "chat", webActive: false, phone: ["the news"] },
+    { from: "web", mode: "chat", webActive: true, phone: [] },
+  ] as const)("from $from ($mode, web in use: $webActive): in the same conversation, pushed: $phone", async ({ from, mode, webActive, phone }) => {
+    const run = await setup({ mode, webActive });
+    await during(run, from, () => send(run.agent));
+    expect(records()).toEqual(["app"]);
+    expect(texts(run.tg)).toEqual([]);
+    expect(texts(run.web)).toEqual(["done"]);
+    expect(pushed()).toEqual(phone);
+    await run.agent.stop();
+  });
+
+  it.each(["chat", "app"] as const)("from the chat: in the chat, also when the app was last before (%s)", async (mode) => {
+    const run = await setup({ mode, source: "ios" });
+    await during(run, "chat", () => send(run.agent));
+    expect(texts(run.tg)).toEqual(["the news", "done"]);
+    expect(relay.pushes).toEqual([]);
+    await run.agent.stop();
+  });
+
+  it("from the chat, while a message from the app waits its turn: still in the chat", async () => {
+    const run = await setup();
+    (mockConfig as { steering: boolean }).steering = false;
+    let queued: Promise<unknown> | undefined;
+    await during(run, "chat", async () => {
+      if (queued) return;
+      queued = run.web.simulateMessage(makeMsg({ id: "00000000-0000-4000-8000-00000000abcd", chatId: "owner", text: "ASK too", client: "ios" }));
+      await waitFor(() => expect(agentInternals(run.agent).sessions.getLastSource(OWNER_KEY)).toBe("ios"));
+      await send(run.agent);
+    });
+    await queued;
+    expect(texts(run.tg)).toEqual(["the news", "done"]);
+    expect(pushed()).toEqual(["done"]);
+    await run.agent.stop();
+  });
+
+  it("to a chat it names: there", async () => {
+    const run = await setup();
+    await during(run, "ios", () => send(run.agent, "telegram:12345"));
+    expect(texts(run.tg)).toEqual(["the news"]);
+    expect(pushed()).toEqual(["done"]);
+    await run.agent.stop();
+  });
+
+  it.each([
+    { mode: "chat", configured: false }, { mode: "app", configured: false }, { mode: "chat", phones: 0 }, { mode: "app", phones: 0 },
+  ] as const)("without a relay or a phone: the chat, as without push (%o)", async (options) => {
+    const run = await setup(options);
+    await during(run, "ios", () => send(run.agent));
+    expect(texts(run.tg)).toEqual(["the news"]);
+    expect(records()).toEqual(["telegram"]);
+    expect(relay.pushes).toEqual([]);
+    await run.agent.stop();
+  });
+
+  it("no phone could be reached: the text is in the chat, once", async () => {
+    const run = await setup();
+    relay.answer = () => 502;
+    await during(run, "ios", () => send(run.agent));
+    expect(texts(run.tg).filter((text) => text === "the news")).toHaveLength(1);
+    await run.agent.stop();
+  });
+
+  it("delegate: what the turn it starts says is in the same conversation and pushed", async () => {
+    const run = await setup();
+    await during(run, "ios", () => run.agent.toolPorts.send.delegateToSession("owner", "say it", OWNER_KEY));
+    expect(pushed()).toEqual(["done", "delegated"]);
+    expect(texts(run.tg)).toEqual([]);
+    await run.agent.stop();
+  });
+
+  it("edit, unsend and react do not reach for a message in the chat", async () => {
+    const run = await setup();
+    const touched: string[] = [];
+    const chat = run.tg as unknown as Record<string, unknown>;
+    chat.recentMessages = () => [{ id: "7", text: "an older one", fromMe: true }];
+    for (const act of ["editMessage", "unsendMessage", "reactToMessage"]) chat[act] = async () => { touched.push(act); };
+    const results: unknown[] = [];
+    await during(run, "ios", async () => {
+      results.push(await run.agent.toolPorts.send.editSentMessage("owner", "new words"), await run.agent.toolPorts.send.unsendMessage("owner"),
+        await run.agent.toolPorts.send.reactToMessage("owner", "love"));
+    });
+    expect(touched).toEqual([]);
+    // The reaction lands on the message from the app.
+    expect(results).toMatchObject([{ ok: false }, { ok: false }, { ok: true }]);
+    await run.agent.stop();
+  });
+});
+
 describe("groups", () => {
   it("neither their turns nor what they are sent reaches the phone", async () => {
     const { agent, tg } = await setup({ source: "ios" });

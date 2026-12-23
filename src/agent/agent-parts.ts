@@ -294,7 +294,8 @@ export function buildAgentParts(state: AgentState) {
     doorbell,
     getChannel,
     ownerPrivateChat: () => ownerNotices.ownerPrivateChat(),
-    hasUserTurnInFlight: (key) => ports.turnRunner.get().hasUserTurnInFlight(key),
+    hasUserTurnInFlight: (key, answeredOn) => ports.turnRunner.get().hasUserTurnInFlight(key, answeredOn),
+    pushFollowsOwner: () => pushBell.followsOwner(),
     liveAudiences: (key) => turnScope.turnAudiences.liveAudiences(key),
   } satisfies AllDeps<DeliveryRoutingDeps>);
   const mcpAuthPrompts = new McpAuthPrompts({
@@ -641,7 +642,7 @@ export function buildAgentParts(state: AgentState) {
     cancelPing: (channel, chatId, outlet) => doorbell.cancel(channel, chatId, outlet),
     isPing: (text) => doorbell.isPing(text),
     routeOwnerSend: (sessionKey, callerKey, target, named) =>
-      !named && deliveryRouting.isProactiveToOwner(callerKey) ? deliveryRouting.routeProactive(sessionKey, target, true) : target,
+      !named && deliveryRouting.sendFollowsDoorbell(callerKey) ? deliveryRouting.routeProactive(sessionKey, target, true) : target,
     setChatTitle: (sessionKey, title) => sessions.setChatTitle(sessionKey, title),
     listActiveEntries: () => sessions.listActiveEntries(),
     queuePendingNote: (key, note) => pendingNotesQueue.queueNote(key, note),

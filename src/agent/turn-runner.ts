@@ -448,10 +448,10 @@ export class TurnRunner {
 
   constructor(private readonly deps: TurnRunnerDeps) {}
 
-  /** Is a turn a person's message started (`source: "user"`) in flight on `key` right now? */
-  hasUserTurnInFlight(key: string): boolean {
-    for (const spec of this.running.get(key) ?? []) if (spec.source === "user") return true;
-    return false;
+  /** Is a turn a person's message started (`source: "user"`) in flight on `key` right now? `answeredOn`: one whose reply goes to that channel. */
+  hasUserTurnInFlight(key: string, answeredOn?: string): boolean {
+    return [...this.running.get(key) ?? []].some(({ source, delivery }) => source === "user"
+      && (answeredOn === undefined || (delivery.kind === "reply" && delivery.channel.name === answeredOn)));
   }
 
   /** Run one turn end to end and say how it ended (`turnRan`: cleanly). Errors are handled here; only a declined steer rejects. */

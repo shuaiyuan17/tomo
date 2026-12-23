@@ -230,7 +230,7 @@
   },
   "src/lcm/blocks.ts": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "src/lcm/compact.ts": {

@@ -178,6 +178,14 @@ const askedAbout = (shelf: { ref: ShelfRef } | undefined, todo: TodoItem | undef
 
 /** Uploads a message filed, staged until its receipt is durable: `undo` removes them, `finalize` lets the staged copies go. */
 interface FiledUploads extends FiledImages { notices: SavedFileNotice[]; undo: () => void; finalize: () => void }
+/** What `WebChannel.receive` settled about a message before filing anything: where it goes, its digest, the reply kept, its text's held bytes. */
+interface TakenRequest {
+  space: string | undefined;
+  ownerId: string;
+  digest: string;
+  reply: WebReply | undefined;
+  textBytes: number;
+}
 /** What `WebChannel.receive` checked and filed for one message while its id was held. */
 interface StagedAttachments {
   shelf: Awaited<ReturnType<typeof shelfRefAt>>;
@@ -480,8 +488,7 @@ export class WebChannel implements Channel {
    * gets. Synchronous, so no other receive interleaves between the receipt
    * and its record.
    */
-  private accept(input: MessageInput, taken: { space: string | undefined; ownerId: string; digest: string; reply: WebReply | undefined; textBytes: number },
-    staged: StagedAttachments): { request: WebRequest; message: IncomingMessage } {
+  private accept(input: MessageInput, taken: TakenRequest, staged: StagedAttachments): { request: WebRequest; message: IncomingMessage } {
     const { space, digest, reply } = taken;
     const { uploads, shelf, todo } = staged;
     const images = uploads?.list.length ? uploads : undefined;

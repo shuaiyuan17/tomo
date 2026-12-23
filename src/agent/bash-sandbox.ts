@@ -462,36 +462,48 @@ function resolvedDenies(policy: GroupPathPolicy): ResolvedDenies {
   // path, and the last component is a name prefix, not a directory.
   const denyPrefixes = policy.denyPrefixes.map((prefix) => join(realOrWithhold(dirname(prefix), `${basename(prefix)}* cannot be denied`), basename(prefix)));
   const writeDenyDirs = policy.writeDenyDirs.map((dir) => realOrWithhold(dir, "writes under it cannot be denied"));
+  // Each part's link targets join the read and write denies, in the order the parts are resolved.
   const og = policy.otherGroupMemory;
-  const otherGroups = og ? resolvedOtherGroups(og, denyDirs) : undefined;
+  const otherGroups = og ? resolvedOtherGroups(og) : undefined;
+  if (otherGroups) denyDirs.push(...otherGroups.linkTargets);
   const hm = policy.hiddenMemory;
-  const hiddenMemory = hm ? resolvedHiddenMemory(hm, denyDirs) : undefined;
+  const hiddenMemory = hm ? resolvedHiddenMemory(hm) : undefined;
+  if (hiddenMemory) denyDirs.push(...hiddenMemory.linkTargets);
   // `kernelRealPath` gave where each of them ends; the links on the way are held too.
   const denyLinks = [...new Set([...policy.denyDirs, ...policy.writeDenyDirs, ...policy.denyPrefixes.map((p) => dirname(p)), ...(og ? [og.groupsDir] : []), ...(hm ? [hm.memoryDir] : [])]
     .flatMap((dir) => placesOnTheWay(dir).slice(0, -1)).concat(policy.writeDenyLinks ?? []))];
   const writeDenyNames = (policy.writeDenyFiles ?? []).map((file) => join(realOrWithhold(dirname(file), `writes of ${basename(file)} cannot be denied`), basename(file)));
-  return { denyDirs, denyPrefixes, writeDenyDirs, denyLinks, writeDenyNames, ...(otherGroups ? { otherGroups } : {}), ...(hiddenMemory ? { hiddenMemory } : {}) };
+  return {
+    denyDirs, denyPrefixes, writeDenyDirs, denyLinks, writeDenyNames,
+    ...(otherGroups ? { otherGroups: otherGroups.deny } : {}),
+    ...(hiddenMemory ? { hiddenMemory: hiddenMemory.deny } : {}),
+  };
+}
+
+/** A part of the policy as the kernel sees it, and the real targets of the links in it, to be denied as well. */
+interface ResolvedPart<T> {
+  deny: T;
+  linkTargets: string[];
 }
 
 /**
  * Other groups' memory: groups/ is resolved like every deny; the own folder is
  * joined by its spelled name: resolved, a link `groups/<own> -> groups/<other>`
- * would carve the other out of the deny. The links' targets join `denyDirs`.
+ * would carve the other out of the deny.
  */
-function resolvedOtherGroups(og: OtherGroupMemoryDeny, denyDirs: string[]): NonNullable<ResolvedSandboxPolicy["otherGroups"]> {
+function resolvedOtherGroups(og: OtherGroupMemoryDeny): ResolvedPart<NonNullable<ResolvedSandboxPolicy["otherGroups"]>> {
   if (og.unresolvable) throw new Withheld(og.unresolvable);
   const groupsDir = realOrWithhold(og.groupsDir, "other groups' memory cannot be denied");
-  const otherGroups = { groupsDir, ...(og.ownDir !== undefined ? { ownDir: join(groupsDir, basename(og.ownDir)) } : {}) };
-  for (const target of og.linkTargets) denyDirs.push(realOrWithhold(target, "its subpath cannot be denied"));
-  return otherGroups;
+  const deny = { groupsDir, ...(og.ownDir !== undefined ? { ownDir: join(groupsDir, basename(og.ownDir)) } : {}) };
+  return { deny, linkTargets: og.linkTargets.map((target) => realOrWithhold(target, "its subpath cannot be denied")) };
 }
 
 /**
  * The memory a group may not see. Kept folders are joined to the resolved
  * memory/ by spelling, as the own group folder is: a kept name linking to a
- * hidden folder stays denied. The links' targets join `denyDirs`.
+ * hidden folder stays denied.
  */
-function resolvedHiddenMemory(hm: HiddenMemoryDeny, denyDirs: string[]): NonNullable<ResolvedSandboxPolicy["hiddenMemory"]> {
+function resolvedHiddenMemory(hm: HiddenMemoryDeny): ResolvedPart<NonNullable<ResolvedSandboxPolicy["hiddenMemory"]>> {
   if (hm.unresolvable) throw new Withheld(hm.unresolvable);
   const memoryDir = realOrWithhold(hm.memoryDir, "the memory this group may not see cannot be denied");
   const keepDirs = hm.keepDirs === "all" ? "all" as const : hm.keepDirs.map((dir) => join(memoryDir, relative(hm.memoryDir, dir)));
@@ -500,9 +512,8 @@ function resolvedHiddenMemory(hm: HiddenMemoryDeny, denyDirs: string[]): NonNull
     const resolved = realOrWithhold(part.target, "its subpath cannot be denied");
     return { target: resolved, keep: part.keep.map((dir) => join(resolved, relative(part.target, dir))) };
   });
-  const hiddenMemory = { memoryDir, keepDirs, keepCore: hm.keepCore, ...(partLinks.length > 0 ? { partLinks } : {}) };
-  for (const target of hm.linkTargets) denyDirs.push(realOrWithhold(target, "its subpath cannot be denied"));
-  return hiddenMemory;
+  const deny = { memoryDir, keepDirs, keepCore: hm.keepCore, ...(partLinks.length > 0 ? { partLinks } : {}) };
+  return { deny, linkTargets: hm.linkTargets.map((target) => realOrWithhold(target, "its subpath cannot be denied")) };
 }
 
 /**
@@ -531,6 +542,7 @@ export function sandboxedBashCommand(
   try {
     denies = resolvedDenies(policy);
   } catch (err) {
+    // A withheld command never reaches wrapWithSandbox; any other error propagates.
     if (err instanceof Withheld) return warnOnce(err.reason);
     throw err;
   }

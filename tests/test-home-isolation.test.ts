@@ -31,12 +31,16 @@ const inside = (dir: string, path: string) => {
   const rel = relative(resolved(dir), resolved(path));
   return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
 };
-const inRealState = (path: string) => realState.some((dir) => inside(dir, path));
+// The checkout may itself live under the real state (an agent's worktree under
+// the Tomo home). Its own cache, where the setup file puts the temp home, is not
+// daemon state; nothing else is exempt.
+const checkoutCache = fileURLToPath(new URL("../node_modules/.cache", import.meta.url));
+const inRealState = (path: string) => realState.some((dir) => inside(dir, path)) && !inside(checkoutCache, path);
 
 describe("tests never see the real home", () => {
   it("homedir() is a throwaway directory, not the account's home", () => {
     expect(homedir()).not.toBe(realHome);
-    expect(inside(fileURLToPath(new URL("../node_modules/.cache", import.meta.url)), homedir())).toBe(true);
+    expect(inside(checkoutCache, homedir())).toBe(true);
     for (const temp of [tmpdir(), process.env[OUTER_TMPDIR_ENV]!]) {
       expect(inside(temp, homedir()), "a group sandbox can read the temp dir").toBe(false);
     }
@@ -54,7 +58,15 @@ describe("tests never see the real home", () => {
   });
 
   it("drops the overrides and session identity a daemon's shell would pass down", () => {
-    for (const name of ["TOMO_WORKSPACE", "SESSIONS_DIR", "TOMO_SESSION_KEY", "TOMO_DAEMON_PID"]) {
+    for (const name of [
+      "TOMO_WORKSPACE",
+      "SESSIONS_DIR",
+      "TOMO_SESSION_KEY",
+      "TOMO_DAEMON_PID",
+      "DISABLE_AUTO_COMPACT",
+      "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
+      "CLAUDE_CODE_TMPDIR",
+    ]) {
       expect(process.env[name], name).toBeUndefined();
     }
   });

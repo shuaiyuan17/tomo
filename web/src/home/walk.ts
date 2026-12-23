@@ -155,6 +155,28 @@ export function planBlink(from: Vec3, to: Vec3, fromYaw: number, toYaw: number):
   return { kind: "blink", duration: BLINK_TIME * 2, from, to, fromYaw, toYaw, phases: [], hopsOn: false };
 }
 
+/** The way along `ground`, each stretch turning from where the one before left off (from `yaw` for the first). */
+function stretchesOf(ground: readonly Vec3[], yaw: number): { stretches: Stretch[]; length: number } {
+  const stretches: Stretch[] = [];
+  let length = 0;
+  for (const [i, b] of ground.entries()) {
+    const a = ground[i - 1];
+    if (!a) continue;
+    const previous = stretches.at(-1);
+    const end = length + flat(a, b);
+    const turned = previous ? angleLerp(previous.yaw, previous.heading, smooth((previous.end - previous.start) / TURN_DISTANCE)) : yaw;
+    stretches.push({ from: a, to: b, start: length, end, yaw: turned, heading: heading(a, b, previous?.heading ?? yaw) });
+    length = end;
+  }
+  return { stretches, length };
+}
+
+/** Walked at `speed`, but never a twitch nor longer than `maxDuration`, the hops counted in both. */
+function walkDuration(length: number, speed: number, hopTime: number, maxDuration: number): number {
+  const duration = Math.max(length / speed, WALK_MIN_DURATION - hopTime);
+  return Math.min(duration, Math.max(0.1, maxDuration - hopTime));
+}
+
 export function planRoute(route: NavRoute, from: Vec3, to: Vec3, fromYaw: number, toYaw: number, options: RouteOptions = {}): WalkPlan {
   const speed = options.speed ?? WALK_SPEED;
   const hopOff = !isFloor(from), hopOn = !isFloor(to);
@@ -174,25 +196,13 @@ export function planRoute(route: NavRoute, from: Vec3, to: Vec3, fromYaw: number
     const hop = hopPhase("off", from, first, t, yaw, toward, options.perchOff);
     phases.push(hop); t += hop.duration; yaw = toward;
   }
-  const stretches: Stretch[] = [];
-  let length = 0;
-  for (const [i, b] of ground.entries()) {
-    const a = ground[i - 1];
-    if (!a) continue;
-    const previous = stretches.at(-1);
-    const end = length + flat(a, b);
-    const turned = previous ? angleLerp(previous.yaw, previous.heading, smooth((previous.end - previous.start) / TURN_DISTANCE)) : yaw;
-    stretches.push({ from: a, to: b, start: length, end, yaw: turned, heading: heading(a, b, previous?.heading ?? yaw) });
-    length = end;
-  }
+  const { stretches, length } = stretchesOf(ground, yaw);
   let hopOnPhase: HopPhase | undefined;
   if (hopOn) hopOnPhase = hopPhase("on", last, to, 0, 0, toYaw, options.perchOn);
   const hopTime = (phases[0]?.duration ?? 0) + (hopOnPhase?.duration ?? 0);
   const [firstStretch, ...moreStretches] = stretches;
   if (firstStretch && length > 0) {
-    let duration = length / speed;
-    duration = Math.max(duration, WALK_MIN_DURATION - hopTime);
-    duration = Math.min(duration, Math.max(0.1, (options.maxDuration ?? WALK_MAX_DURATION) - hopTime));
+    const duration = walkDuration(length, speed, hopTime, options.maxDuration ?? WALK_MAX_DURATION);
     const walk: WalkPhase = {
       kind: "walk", start: t, duration, stretches: [firstStretch, ...moreStretches], heights: [first[1], last[1]], length,
       ramp: Math.min(0.5, RAMP / duration), bounce: options.bounce ?? true,

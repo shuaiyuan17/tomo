@@ -487,6 +487,29 @@ function groupKeyOfPath(path: string): string | undefined {
 export function renderMemoryFilesList(entries: readonly MemoryFileEntry[], opts: MemoryFilesListOptions): string[] {
   const shown = entries.filter((e) => e.listed && !(opts.audience === "shared"
     && (isPrivateMemoryPath(e.path) || folded(e.path)[0] === GROUPS_MEMORY_SUBDIR)));
+  const items = listItems(shown, opts);
+  if (items.length === 0) return [NO_TOPIC_FILES];
+  // The cut leaves room for its own line and one notice line after the list
+  // (memoryFilesLines), each at most LIST_NOTE_MAX_BYTES: paths in them are shortened.
+  const budget = LIST_BUDGET_KB * 1024 - 2 * LIST_NOTE_MAX_BYTES;
+  let bytes = 0;
+  let count = 0;
+  for (const item of items) {
+    const next = bytes + Buffer.byteLength(item.line, "utf8") + (count > 0 ? 1 : 0);
+    if (next > budget) break;
+    bytes = next;
+    count++;
+  }
+  const lines = items.slice(0, count).map((i) => i.line);
+  if (count < items.length) lines.push(cutLine(items.slice(count)));
+  return lines;
+}
+
+/** A line of the list, how many files it stands for, and the folder it is in. */
+interface ListItem { line: string; files: number; dir: string }
+
+/** One line per file, per group folder, and per folder holding more than LIST_FOLD_FILES files, in path order. */
+function listItems(shown: readonly MemoryFileEntry[], opts: MemoryFilesListOptions): ListItem[] {
   const groupCounts = new Map<string, number>();
   const foldCounts = new Map<string, number>();
   // Per folded line: how many of its files could not be read, so a folded line still says so.
@@ -504,8 +527,7 @@ export function renderMemoryFilesList(entries: readonly MemoryFileEntry[], opts:
   };
   const readme = (dir: string): string | undefined =>
     shown.find((e) => foldPath(e.path) === foldPath(`${dir}/README.md`))?.description;
-  // Each item: its line and how many files it stands for.
-  const items: Array<{ line: string; files: number; dir: string }> = [];
+  const items: ListItem[] = [];
   const emitted = new Set<string>();
   for (const e of shown) {
     const g = groupKeyOfPath(e.path);
@@ -530,23 +552,12 @@ export function renderMemoryFilesList(entries: readonly MemoryFileEntry[], opts:
     const text = e.unreadable ? "⚠ could not be read just now" : e.description ?? NO_DESCRIPTION;
     items.push({ line: `- ${e.path} — ${text}`, files: 1, dir: e.path.split("/").slice(0, -1).join("/") });
   }
-  if (items.length === 0) return [NO_TOPIC_FILES];
-  // The cut leaves room for its own line and one notice line after the list
-  // (memoryFilesLines), each at most LIST_NOTE_MAX_BYTES: paths in them are shortened.
-  const budget = LIST_BUDGET_KB * 1024 - 2 * LIST_NOTE_MAX_BYTES;
-  let bytes = 0;
-  let count = 0;
-  for (const item of items) {
-    const next = bytes + Buffer.byteLength(item.line, "utf8") + (count > 0 ? 1 : 0);
-    if (next > budget) break;
-    bytes = next;
-    count++;
-  }
-  const lines = items.slice(0, count).map((i) => i.line);
-  if (count === items.length) return lines;
-  const rest = items.slice(count);
+  return items;
+}
+
+/** The line that counts what the cut left out, and names the folder all of it shares, if any. */
+function cutLine(rest: readonly ListItem[]): string {
   const n = rest.reduce((sum, i) => sum + i.files, 0);
-  // The folder all the unlisted ones share, if any.
   const dirs = rest.map((i) => i.dir.split("/").filter(Boolean));
   const common: string[] = [];
   const [firstDir = []] = dirs;
@@ -555,6 +566,5 @@ export function renderMemoryFilesList(entries: readonly MemoryFileEntry[], opts:
     common.push(part);
   }
   const where = common.length > 0 ? ` under ${shortPath(`${common.join("/")}/`)}` : "";
-  lines.push(`(${n} more ${n === 1 ? "file" : "files"}${where} not listed: memory_list shows them)`);
-  return lines;
+  return `(${n} more ${n === 1 ? "file" : "files"}${where} not listed: memory_list shows them)`;
 }

@@ -228,11 +228,6 @@
       "count": 1
     }
   },
-  "src/lcm/blocks.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/lcm/compact.ts": {
     "complexity": {
       "count": 1

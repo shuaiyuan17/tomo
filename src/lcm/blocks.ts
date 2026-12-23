@@ -236,79 +236,27 @@ export function resolveBlockRange(
 /** `resolveBlockRange` over records already read, in file order: what another store builds from its own history. */
 export function resolveBlockRangeIn(events: BlockScanEvent[], level: BlockLevel, period: string | undefined): ResolvedRange | null {
   if (events.length === 0) return null;
-  const convIdxOf = (globalIdx: number): number | null => {
-    let conv = 0;
-    for (const [i, e] of events.entries()) {
-      if (e.type === "user" || e.type === "assistant") {
-        if (i === globalIdx) return conv;
-        conv++;
-      }
-    }
-    return null;
-  };
-
   const resolvedPeriod = period ?? defaultPeriod(level);
   const tag = `${level} ${resolvedPeriod}`;
+  if (config.lcm.globalFreshTail && level !== "daily" && hasWarmChild(events, level, resolvedPeriod)) return null;
 
-  if (config.lcm.globalFreshTail && level !== "daily") {
-    const tailStart = globalFreshTailStartIdx(events, dailyFreshTail());
-    const warmPeriods = warmSuffixPeriods(events, tailStart);
-    if (
-      (level === "weekly" && warmPeriods.weeks.has(resolvedPeriod)) ||
-      (level === "monthly" && warmPeriods.months.has(resolvedPeriod)) ||
-      (level === "yearly" && warmPeriods.years.has(resolvedPeriod))
-    ) {
-      return null;
-    }
-  }
-
-  const matches: { idx: number; e: BlockScanEvent }[] = []; // idx: global index
+  const matches: BlockMatch[] = [];
   for (const [idx, e] of events.entries()) {
     if (matchesLevelPeriod(e, level, resolvedPeriod)) matches.push({ idx, e });
   }
 
   // Without the global flag only today keeps a tail: a small past day could
   // otherwise never be rolled up.
-  let effectiveMatches = matches;
-  if (level === "daily" && config.lcm.globalFreshTail) {
-    // The newest N turns stay warm across days; this day is compacted up to
-    // that boundary, and a later rebuild absorbs the rest.
-    const tailStart = globalFreshTailStartIdx(events, dailyFreshTail());
-    const rawOutsideTail = matches.filter(
-      (m) => !m.e.isCompactSummary && m.idx < tailStart,
-    );
-    if (rawOutsideTail.length === 0) {
-      // All of this day's raw is in the warm tail: only an existing block to rebuild.
-      if (!matches.some((m) => m.e.isCompactSummary)) {
-        return null;
-      }
-      effectiveMatches = matches.filter((m) => m.e.isCompactSummary);
-    } else {
-      effectiveMatches = matches.filter(
-        (m) => m.idx < tailStart || m.e.isCompactSummary,
-      );
-    }
-  } else if (level === "daily" && resolvedPeriod === localDateTag(new Date())) {
-    const tail = dailyFreshTail();
-    const rawOnly = matches.filter((m) => !m.e.isCompactSummary);
-    if (rawOnly.length <= tail) {
-      // All raw is in the fresh tail: only an existing block to rebuild.
-      if (!matches.some((m) => m.e.isCompactSummary)) {
-        return null;
-      }
-      effectiveMatches = matches.filter((m) => m.e.isCompactSummary);
-    } else {
-      // A tail of 0 keeps nothing: the tail starts past the last event.
-      const tailStart = rawOnly[rawOnly.length - tail]?.idx ?? events.length;
-      effectiveMatches = matches.filter((m) => m.idx < tailStart || m.e.isCompactSummary);
-    }
-  }
+  let effectiveMatches: BlockMatch[] | null = matches;
+  if (level === "daily" && config.lcm.globalFreshTail) effectiveMatches = outsideGlobalTail(events, matches);
+  else if (level === "daily" && resolvedPeriod === localDateTag(new Date())) effectiveMatches = outsideTodaysTail(events, matches);
+  if (effectiveMatches === null) return null;
 
   const first = effectiveMatches[0];
   const last = effectiveMatches.at(-1);
   if (first === undefined || last === undefined) return null;
-  const fromConv = convIdxOf(first.idx);
-  const toConv = convIdxOf(last.idx);
+  const fromConv = conversationIndex(events, first.idx);
+  const toConv = conversationIndex(events, last.idx);
   if (fromConv === null || toConv === null) return null;
 
   const existingBlock = events.find(
@@ -329,6 +277,64 @@ export function resolveBlockRangeIn(events: BlockScanEvent[], level: BlockLevel,
     lastUuid: last.e.uuid,
     description,
   };
+}
+
+/** A record a rollup matched, by its index in the file. */
+interface BlockMatch { idx: number; e: BlockScanEvent }
+
+/** The record's index among the conversation records (user and assistant), or null if it is not one. */
+function conversationIndex(events: readonly BlockScanEvent[], globalIdx: number): number | null {
+  let conv = 0;
+  for (const [i, e] of events.entries()) {
+    if (e.type === "user" || e.type === "assistant") {
+      if (i === globalIdx) return conv;
+      conv++;
+    }
+  }
+  return null;
+}
+
+/** Has this week, month or year a day still owning raw in the global fresh tail? */
+function hasWarmChild(events: BlockScanEvent[], level: Exclude<BlockLevel, "daily">, period: string): boolean {
+  const tailStart = globalFreshTailStartIdx(events, dailyFreshTail());
+  const warmPeriods = warmSuffixPeriods(events, tailStart);
+  return (level === "weekly" && warmPeriods.weeks.has(period))
+    || (level === "monthly" && warmPeriods.months.has(period))
+    || (level === "yearly" && warmPeriods.years.has(period));
+}
+
+/** Only the existing block, when all of a day's raw is kept warm; null when there is none. */
+function blockOnly(matches: readonly BlockMatch[]): BlockMatch[] | null {
+  if (!matches.some((m) => m.e.isCompactSummary)) return null;
+  return matches.filter((m) => m.e.isCompactSummary);
+}
+
+/**
+ * A day's records outside the global fresh tail, its block kept: the newest N
+ * turns stay warm across days; this day is compacted up to that boundary, and
+ * a later rebuild absorbs the rest. Null when there is nothing to compact.
+ */
+function outsideGlobalTail(events: BlockScanEvent[], matches: readonly BlockMatch[]): BlockMatch[] | null {
+  const tailStart = globalFreshTailStartIdx(events, dailyFreshTail());
+  const rawOutsideTail = matches.filter(
+    (m) => !m.e.isCompactSummary && m.idx < tailStart,
+  );
+  // All of this day's raw is in the warm tail: only an existing block to rebuild.
+  if (rawOutsideTail.length === 0) return blockOnly(matches);
+  return matches.filter(
+    (m) => m.idx < tailStart || m.e.isCompactSummary,
+  );
+}
+
+/** Today's records but its own fresh tail, its block kept. Null when there is nothing to compact. */
+function outsideTodaysTail(events: readonly BlockScanEvent[], matches: readonly BlockMatch[]): BlockMatch[] | null {
+  const tail = dailyFreshTail();
+  const rawOnly = matches.filter((m) => !m.e.isCompactSummary);
+  // All raw is in the fresh tail: only an existing block to rebuild.
+  if (rawOnly.length <= tail) return blockOnly(matches);
+  // A tail of 0 keeps nothing: the tail starts past the last event.
+  const tailStart = rawOnly[rawOnly.length - tail]?.idx ?? events.length;
+  return matches.filter((m) => m.idx < tailStart || m.e.isCompactSummary);
 }
 
 function defaultPeriod(level: BlockLevel): string {

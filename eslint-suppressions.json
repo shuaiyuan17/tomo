@@ -57,7 +57,7 @@
   },
   "src/agent/managed/repos.ts": {
     "complexity": {
-      "count": 3
+      "count": 2
     }
   },
   "src/agent/private-memory-guard.ts": {

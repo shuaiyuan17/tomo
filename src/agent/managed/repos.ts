@@ -593,34 +593,44 @@ export async function repoSummary(deps: TaskRepoDeps, key: string, repo: Managed
   if (repo.access !== "write" || !repo.pushBranch) return lines.join("\n");
   const branch = repo.pushBranch;
   const pulls = new Map((repo.pullRequests ?? []).map((p) => [p.number, p]));
+  lines.push(await branchLine(deps, key, repo, branch));
+  // By branch name, so a pull request whose answer was lost is listed even after its branch was deleted.
+  const lookupFailure = await addPullsFromGitHub(deps, repo, branch, pulls);
+  if (lookupFailure) lines.push(lookupFailure);
+  for (const pr of [...pulls.values()].sort((a, b) => a.number - b.number)) lines.push(`- Pull request #${pr.number}: ${pr.url} (${pr.head} → ${pr.base})`);
+  if (pulls.size === 0 && !lookupFailure) lines.push("- Pull requests: none");
+  return lines.join("\n");
+}
+
+/** The report's line on where the task's branch is on GitHub, or what was recorded when GitHub can't be asked. */
+async function branchLine(deps: TaskRepoDeps, key: string, repo: ManagedRepoState, branch: string): Promise<string> {
   try {
     const t = repo.writeCredential ? await tokenFor(deps, repo.writeCredential) : undefined;
     if (!t) throw new Error("its read-and-write token is no longer in the keychain");
     const state = await branchState(deps, key, repo, t.gh);
     const last = deps.repoOf(key)?.pushedSha ?? repo.pushedSha;
     const pending = repo.pushingShas?.at(-1);
-    if (state.kind === "ours") lines.push(`- Branch: ${branch} (last commit ${state.sha.slice(0, 7)})`);
-    else if (state.kind === "foreign") lines.push(`- Branch: ${branch} is at ${state.sha.slice(0, 7)}, which is not a commit this task made${last ? ` (its last was ${last.slice(0, 7)})` : ""}`);
-    else if (last) lines.push(`- Branch: ${branch} no longer exists on GitHub (its last commit was ${last.slice(0, 7)})`);
-    else if (pending) lines.push(`- Branch: ${branch} isn't on GitHub: making it at ${pending.slice(0, 7)} didn't land (or hasn't yet)`);
-    else lines.push(`- Branch: nothing committed (${branch} not made)`);
+    if (state.kind === "ours") return `- Branch: ${branch} (last commit ${state.sha.slice(0, 7)})`;
+    if (state.kind === "foreign") return `- Branch: ${branch} is at ${state.sha.slice(0, 7)}, which is not a commit this task made${last ? ` (its last was ${last.slice(0, 7)})` : ""}`;
+    if (last) return `- Branch: ${branch} no longer exists on GitHub (its last commit was ${last.slice(0, 7)})`;
+    if (pending) return `- Branch: ${branch} isn't on GitHub: making it at ${pending.slice(0, 7)} didn't land (or hasn't yet)`;
+    return `- Branch: nothing committed (${branch} not made)`;
   } catch (err) {
     const recorded = repo.pushedSha ? ` (last commit recorded: ${repo.pushedSha.slice(0, 7)})` : repo.pushingShas?.length ? "" : " (nothing committed, as far as Tomo knows)";
-    lines.push(`- Branch: ${branch}${recorded}. Tomo couldn't check it on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}`);
+    return `- Branch: ${branch}${recorded}. Tomo couldn't check it on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}`;
   }
-  // By branch name, so a pull request whose answer was lost is listed even after its branch was deleted.
-  let lookedUp = false;
+}
+
+/** Add to `pulls` the branch's pull requests GitHub has and it lacks; the report's line when they can't be looked up. */
+async function addPullsFromGitHub(deps: TaskRepoDeps, repo: ManagedRepoState, branch: string, pulls: Map<number, GitHubPull>): Promise<string | undefined> {
   try {
     const t = repo.writeCredential ? await tokenFor(deps, repo.writeCredential) : undefined;
     if (!t) throw new Error("its read-and-write token is no longer in the keychain");
     for (const p of await t.gh.pullsFrom(repo.name, branch)) if (!pulls.has(p.number)) pulls.set(p.number, p);
-    lookedUp = true;
+    return undefined;
   } catch (err) {
-    lines.push(`- Tomo couldn't look up its pull requests on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}`);
+    return `- Tomo couldn't look up its pull requests on GitHub: ${err instanceof Error ? scrubKnownSecrets(err.message) : "unknown error"}`;
   }
-  for (const pr of [...pulls.values()].sort((a, b) => a.number - b.number)) lines.push(`- Pull request #${pr.number}: ${pr.url} (${pr.head} → ${pr.base})`);
-  if (pulls.size === 0 && lookedUp) lines.push("- Pull requests: none");
-  return lines.join("\n");
 }
 
 /**

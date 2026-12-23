@@ -1,0 +1,197 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`a line's blocks as view items > through a redaction that withholds a call reaching memory/private 1`] = `
+"[
+ {
+  "kind": "tool",
+  "id": "1:0",
+  "toolUseId": "r1",
+  "name": "Read",
+  "summary": "Read /x/memory/private/a.md",
+  "input": "{\\n  \\"file_path\\": \\"/x/memory/private/a.md\\",\\n  \\"hidden\\": true\\n}",
+  "inputTruncated": false,
+  "ts": 1794736800000,
+  "privateOutput": true
+ },
+ {
+  "kind": "tool",
+  "id": "1:1",
+  "toolUseId": "g1",
+  "name": "Grep",
+  "summary": "Grep \\"a\\"",
+  "input": "{\\n  \\"pattern\\": \\"a\\",\\n  \\"hidden\\": true\\n}",
+  "inputTruncated": false,
+  "ts": 1794736800000
+ }
+]"
+`;
+
+exports[`a line's blocks as view items > with a timestamp 1`] = `
+"[
+ {
+  "kind": "text",
+  "id": "3:0",
+  "text": "Looking.",
+  "truncated": false,
+  "ts": 1794736800000
+ },
+ {
+  "kind": "thinking",
+  "id": "3:1",
+  "text": "hmm",
+  "truncated": false,
+  "ts": 1794736800000
+ },
+ {
+  "kind": "todos",
+  "id": "3:3",
+  "toolUseId": "3:3",
+  "todos": [
+   {
+    "content": "a",
+    "status": "pending"
+   }
+  ],
+  "ts": 1794736800000
+ },
+ {
+  "kind": "tool",
+  "id": "3:4",
+  "toolUseId": "3:4",
+  "name": "Bash",
+  "summary": "List",
+  "prose": true,
+  "input": "{\\n  \\"command\\": \\"ls\\",\\n  \\"description\\": \\"List\\"\\n}",
+  "inputTruncated": false,
+  "ts": 1794736800000
+ },
+ {
+  "kind": "tool",
+  "id": "3:5",
+  "toolUseId": "w1",
+  "name": "WebFetch",
+  "summary": "WebFetch: https://example.test/a",
+  "input": "{\\n  \\"url\\": \\"https://example.test/a\\",\\n  \\"prompt\\": \\"read\\"\\n}",
+  "inputTruncated": false,
+  "ts": 1794736800000,
+  "sources": [
+   {
+    "url": "https://example.test/a"
+   }
+  ]
+ }
+]"
+`;
+
+exports[`a line's blocks as view items > with a timestamp 2`] = `
+"[
+ {
+  "kind": "result",
+  "id": "0:0",
+  "toolUseId": "t1",
+  "output": "done",
+  "truncated": false,
+  "isError": false,
+  "ts": 1794736800000
+ },
+ {
+  "kind": "result",
+  "id": "0:1",
+  "toolUseId": "t2",
+  "output": "failed",
+  "truncated": false,
+  "isError": true,
+  "ts": 1794736800000
+ },
+ {
+  "kind": "result",
+  "id": "0:2",
+  "toolUseId": "t3",
+  "output": "[memory check findings hidden]",
+  "truncated": false,
+  "isError": false,
+  "ts": 1794736800000
+ }
+]"
+`;
+
+exports[`a line's blocks as view items > without a timestamp or a tool id 1`] = `
+"[
+ {
+  "kind": "text",
+  "id": "3:0",
+  "text": "Looking.",
+  "truncated": false
+ },
+ {
+  "kind": "thinking",
+  "id": "3:1",
+  "text": "hmm",
+  "truncated": false
+ },
+ {
+  "kind": "todos",
+  "id": "3:3",
+  "toolUseId": "3:3",
+  "todos": [
+   {
+    "content": "a",
+    "status": "pending"
+   }
+  ]
+ },
+ {
+  "kind": "tool",
+  "id": "3:4",
+  "toolUseId": "3:4",
+  "name": "Bash",
+  "summary": "List",
+  "prose": true,
+  "input": "{\\n  \\"command\\": \\"ls\\",\\n  \\"description\\": \\"List\\"\\n}",
+  "inputTruncated": false
+ },
+ {
+  "kind": "tool",
+  "id": "3:5",
+  "toolUseId": "w1",
+  "name": "WebFetch",
+  "summary": "WebFetch: https://example.test/a",
+  "input": "{\\n  \\"url\\": \\"https://example.test/a\\",\\n  \\"prompt\\": \\"read\\"\\n}",
+  "inputTruncated": false,
+  "sources": [
+   {
+    "url": "https://example.test/a"
+   }
+  ]
+ }
+]"
+`;
+
+exports[`a line's blocks as view items > without a timestamp or a tool id 2`] = `
+"[
+ {
+  "kind": "result",
+  "id": "0:0",
+  "toolUseId": "t1",
+  "output": "done",
+  "truncated": false,
+  "isError": false
+ },
+ {
+  "kind": "result",
+  "id": "0:1",
+  "toolUseId": "t2",
+  "output": "failed",
+  "truncated": false,
+  "isError": true
+ },
+ {
+  "kind": "result",
+  "id": "0:2",
+  "toolUseId": "t3",
+  "output": "[memory check findings hidden]",
+  "truncated": false,
+  "isError": false
+ }
+]"
+`;

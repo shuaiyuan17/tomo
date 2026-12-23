@@ -69,6 +69,7 @@ export function warnOnce(seen: Set<string>, token: string, body: () => void): vo
 export function stubMetadata(stub: SessionEntry): Partial<SessionEntry> {
   return {
     ...(stub.replyTarget ? { replyTarget: stub.replyTarget } : {}),
+    ...(stub.lastSource ? { lastSource: stub.lastSource } : {}),
     ...(stub.chatTitle ? { chatTitle: stub.chatTitle } : {}),
   };
 }

@@ -533,7 +533,7 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
     models: { view: (key) => agent.webModelView(key), switch: (key, model, from) => agent.switchModelFromWeb(key, model, from) },
     voice: recordedVoice(createVoiceSettings({ voice: config.voice, locales: () => speechEngine.supportedLocales() }), () => config.voice.language, agent.ownerActions),
     sessionKeys: sessionKeysReader({ owner: config.owner, sessionsDir: config.sessionsDir, sdkSessionsDir: config.sdkSessionsDir }),
-    spaces: recordedSpaces(agent.webSpaces(), agent.ownerActions),
+    spaces: recordedSpaces(agent.webSpaces(), agent.ownerActions), push: agent.push,
     home: { view: () => home.service.web(), snapshot: (input) => home.service.deliverSnapshot(input) },
     subsessions: agent.webSubsessions(),
     // A sandboxed group's request_permission: Allow once / Always allow / Deny.

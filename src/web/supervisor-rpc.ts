@@ -116,6 +116,12 @@ export async function answerRpc(channel: WebChannel, options: WebSupervisorOptio
     if (input.epoch !== channel.events.epoch) throw new WebError(409, "epoch_changed");
     return channel.markSubsessionDone(input.id, input.input, input.groups ? { groups: true } : {});
   }
+  if (input.method === "push-register" || input.method === "push-unregister" || input.method === "presence") {
+    if (input.epoch !== channel.events.epoch) throw new WebError(409, "epoch_changed");
+    if (!channel.ownerId) throw new WebError(409, "owner_setup_required");
+    if (input.method === "presence") return channel.reportPresence(input.page, input.active);
+    return input.method === "push-register" ? channel.registerPushDevice(input.device) : channel.unregisterPushDevice(input.token);
+  }
   if (input.method === "home") return channel.home();
   if (input.method === "home-snapshot") {
     if (input.epoch !== channel.events.epoch) throw new WebError(409, "epoch_changed");

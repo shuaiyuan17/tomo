@@ -54,12 +54,12 @@ export class DeliveryRouting {
     };
   }
 
-  /** A proactive message's target on the owner's session: the app conversation per `proactiveDelivery` while the web UI serves, else unchanged. */
-  routeProactive(sessionKey: string, target: DeliveryTarget): DeliveryTarget {
+  /** A proactive message's target on the owner's session: the app conversation per `proactiveDelivery` while the web UI serves, else unchanged. `alone`: see Doorbell.route. */
+  routeProactive(sessionKey: string, target: DeliveryTarget, alone = false): DeliveryTarget {
     const owner = config.owner;
     if (!owner || sessionKey !== this.deps.router.ownerSessionKey()) return target;
     if (!isOwnerHandle(owner, target.channel.name, target.chatId)) return target;
-    return this.deps.doorbell.route(target);
+    return this.deps.doorbell.route(target, alone);
   }
 
   /**
@@ -76,9 +76,10 @@ export class DeliveryRouting {
   }
 
   /**
-   * Append an assistant record. One routed to the app is the delivery itself,
-   * so if it cannot be written the text goes to the owner's chat in full, the
-   * ping is taken back, and nothing throws; other write errors throw.
+   * Append an assistant record. One routed to the app is the delivery itself:
+   * a push waits for it, and if it cannot be written the text goes to the
+   * owner's chat in full, the ping is taken back, and nothing throws. Other
+   * write errors throw.
    */
   appendAssistantRecord(
     sessionKey: string,
@@ -88,6 +89,7 @@ export class DeliveryRouting {
   ): void {
     try {
       this.deps.sessions.append(sessionKey, { role: "assistant", ...correlation, content, channel: channelName, timestamp: Date.now() });
+      if (channelName === DOORBELL_CHANNEL_NAME) this.deps.doorbell.recorded();
     } catch (err) {
       const chat = channelName === DOORBELL_CHANNEL_NAME && sessionKey === this.deps.router.ownerSessionKey()
         ? this.deps.ownerPrivateChat()

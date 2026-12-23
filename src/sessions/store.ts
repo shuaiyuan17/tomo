@@ -1,7 +1,7 @@
 import { mkdirSync, existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { appendLinesSync, sweepStaleTempFiles } from "../fs-utils.js";
-import type { OwedHandoff, ParkedLink, Session, SessionMessage, SessionEntry, SessionLink, ReplyTarget, UsageBaseline, UsageDelta } from "./types.js";
+import type { OwedHandoff, ParkedLink, Session, SessionMessage, SessionEntry, SessionLink, LastSource, ReplyTarget, UsageBaseline, UsageDelta } from "./types.js";
 import { isDmSessionKey } from "./keys.js";
 import { log } from "../logger.js";
 import { readJsonlTailSync, readFirstJsonlRecordSync, iterateJsonlBackwardsSync } from "../jsonl.js";
@@ -863,6 +863,7 @@ export class SessionStore {
         expiresAt: null,
         stats: emptyStats(),
         ...(entry.replyTarget ? { replyTarget: entry.replyTarget } : {}),
+        ...(entry.lastSource ? { lastSource: entry.lastSource } : {}),
         ...(entry.chatTitle ? { chatTitle: entry.chatTitle } : {}),
         ...(entry.participants ? { participants: [...entry.participants] } : {}),
         ...(entry.participantIds ? { participantIds: structuredClone(entry.participantIds) } : {}),
@@ -969,18 +970,36 @@ export class SessionStore {
     });
   }
 
-  /** Set and persist the reply target for a session key. No-op if unchanged. */
+  /** The owner wrote from the chat `target`: it is the reply target, and the last source again. No-op if unchanged. */
   setReplyTarget(key: string, target: ReplyTarget): void {
     // Runs on every inbound DM: an unchanged target is answered from the cache,
     // without the lock or a write.
-    const cached = this.cachedActiveEntry(key)?.replyTarget;
-    if (cached && cached.channelName === target.channelName && cached.chatId === target.chatId) return;
+    const cached = this.cachedActiveEntry(key);
+    const same = (entry: SessionEntry): boolean => entry.lastSource === undefined
+      && entry.replyTarget?.channelName === target.channelName && entry.replyTarget.chatId === target.chatId;
+    if (cached && same(cached)) return;
     this.mutateRegistry("setReplyTarget", "bookkeeping", () => {
       const entry = this.ensureActiveEntry(key);
-      const prev = entry.replyTarget;
-      if (prev && prev.channelName === target.channelName && prev.chatId === target.chatId) return;
+      if (same(entry)) return;
       entry.replyTarget = target;
+      delete entry.lastSource;
       this.saveRegistryBestEffort("setReplyTarget");
+    });
+  }
+
+  getLastSource(key: string): LastSource | undefined {
+    this.loadRegistry();
+    return this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null)?.lastSource;
+  }
+
+  /** The owner wrote from the app or the web UI; replies to a chat still go to `replyTarget`. No-op if unchanged. */
+  setLastSource(key: string, source: LastSource): void {
+    if (this.cachedActiveEntry(key)?.lastSource === source) return;
+    this.mutateRegistry("setLastSource", "bookkeeping", () => {
+      const entry = this.ensureActiveEntry(key);
+      if (entry.lastSource === source) return;
+      entry.lastSource = source;
+      this.saveRegistryBestEffort("setLastSource");
     });
   }
 

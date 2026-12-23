@@ -5,6 +5,7 @@ import { formatTomoEvent } from "../../tomo-event.js";
 import { CoalescedWake } from "../coalesced-wake.js";
 import { KeyedBackoff } from "../keyed-backoff.js";
 import type { MirrorTicket } from "../turn-runner.js";
+import type { WaitingTask } from "../push-bell.js";
 import type { SubsessionService } from "./service.js";
 
 /**
@@ -27,8 +28,8 @@ export interface SubsessionWakesDeps {
   isOwnAudienceTurn(key: string): boolean;
   /** The registry's active entries (SessionStore.listActiveEntries). */
   listActiveEntries(): Array<{ channelKey: string }>;
-  /** A silent `task-relay` continuity turn on `key` (BackgroundTurns.processContinuity). */
-  runRelayTurn(prompt: string, key: string, turnKind: OwnerText): Promise<void>;
+  /** A silent `task-relay` continuity turn on `key` (BackgroundTurns.processContinuity). `waiting`: the task it is to tell the owner about. */
+  runRelayTurn(prompt: string, key: string, turnKind: OwnerText, waiting?: WaitingTask): Promise<void>;
 }
 
 /** The owning session's side of task notes: the mirror note and the silent wakes (with their retry backoff). */
@@ -99,7 +100,7 @@ export class SubsessionWakes {
         return;
       }
       try {
-        await this.deps.runRelayTurn(prompt, parentKey, ownerT("notices")("suppressed.turn.subsessionMessage"));
+        await this.deps.runRelayTurn(prompt, parentKey, ownerT("notices")("suppressed.turn.subsessionMessage"), this.subsessions.waitingReport(parentKey));
       } finally {
         this.retryMessage(parentKey);
       }

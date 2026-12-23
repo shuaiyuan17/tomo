@@ -1,0 +1,95 @@
+import { RELAY_CREDENTIAL, splitRelayLine } from "../config/push.js";
+import type { CredentialBackend } from "../credentials/store.js";
+import { log } from "../logger.js";
+import type { PushDevice } from "./device.js";
+import { PushDevices } from "./devices.js";
+import { WebPresence } from "./presence.js";
+import { pushToDevice } from "./relay.js";
+import { withoutMarkdown, type PushNote } from "./seal.js";
+
+/** A keychain that did not answer is asked again after this. */
+const KEY_RETRY_MS = 60_000;
+/** A push not done by then, the keychain included, counts as failed, and the chat is used instead. */
+export const PUSH_TIMEOUT_MS = 5_000;
+
+/**
+ * Notifications to Tomo for iOS, through the relay `push.relay` names. Without
+ * a relay, its key or a registered phone there is no push, and nothing else in
+ * Tomo changes.
+ */
+export class PushService {
+  private readonly devices: PushDevices;
+  readonly presence = new WebPresence();
+  /** undefined: not read yet (counts as there); null: missing or unreadable. */
+  private key: string | null | undefined;
+  private retryAt = Number.POSITIVE_INFINITY;
+  private loading: Promise<void> | undefined;
+
+  constructor(private readonly deps: {
+    relay: string | null;
+    keys: Pick<CredentialBackend, "get">;
+    devicesPath: string;
+  }) {
+    this.devices = new PushDevices(deps.devicesPath);
+    if (deps.relay) void this.loadKey(deps.relay);
+  }
+
+  /** Can this Tomo push at all? What the app's switch depends on. */
+  available(): boolean {
+    if (this.deps.relay && this.key === null && Date.now() >= this.retryAt) void this.loadKey(this.deps.relay);
+    return !!this.deps.relay && this.key !== null;
+  }
+
+  /** Is there a phone to push to? */
+  ready(): boolean {
+    return this.available() && this.devices.list().length > 0;
+  }
+
+  register(device: PushDevice): void {
+    this.devices.save(device);
+  }
+
+  unregister(token: string): void {
+    this.devices.remove(token);
+  }
+
+  /** To every phone, `body` as markdown; true when the relay took it for at least one. Never throws. */
+  async push(message: PushNote, giveUp: AbortSignal): Promise<boolean> {
+    const address = this.deps.relay;
+    if (!address) return false;
+    const deadline = AbortSignal.any([giveUp, AbortSignal.timeout(PUSH_TIMEOUT_MS)]);
+    if (this.loading) await Promise.race([this.loading, aborted(deadline)]);
+    const key = this.key;
+    if (!key) return false;
+    const note = { ...message, body: withoutMarkdown(message.body) };
+    const outcomes = await Promise.all(this.devices.list().map(async (device) => {
+      const outcome = await pushToDevice({ address, key }, device, note, deadline);
+      if (outcome === "gone") {
+        try { this.devices.remove(device.token, device.kid); } catch (err) { log.warn({ err }, "Push: a device that is gone could not be removed"); }
+      }
+      return outcome;
+    }));
+    return outcomes.includes("sent");
+  }
+
+  private loadKey(relay: string): Promise<void> {
+    return this.loading ??= this.deps.keys.get(RELAY_CREDENTIAL).then((line) => {
+      const saved = line === null ? undefined : splitRelayLine(line);
+      const key = saved?.relay === relay ? saved.key : null;
+      this.key = key;
+      this.retryAt = Number.POSITIVE_INFINITY;
+      if (key === null) log.warn("Push is off: the relay's key is not in the keychain (set it again with `tomo config`)");
+    }, () => {
+      this.key = null;
+      this.retryAt = Date.now() + KEY_RETRY_MS;
+      log.warn("Push is off for now: the keychain did not give the relay's key");
+    }).finally(() => { this.loading = undefined; });
+  }
+}
+
+function aborted(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) resolve();
+    else signal.addEventListener("abort", () => resolve(), { once: true });
+  });
+}

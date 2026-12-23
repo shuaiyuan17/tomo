@@ -36,6 +36,8 @@ export interface UserTurnRequest {
   passiveListen?: boolean;
   /** Voice in, voice out (ReplyTurnDelivery.voiceReply). */
   voiceReply?: { group: boolean; spoken: boolean };
+  /** The owner sent it from Tomo for iOS (ReplyContext.fromApp). */
+  fromApp?: boolean;
   /** Durable-inbox progress for the messages behind this turn. */
   inboxHooks?: InboxTurnHooks;
   /** The turn was refused for the shared prompt (TurnSpec.onSharedPromptUnavailable): its messages wait or are queued again. */

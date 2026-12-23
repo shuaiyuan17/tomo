@@ -61,7 +61,8 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
     hasUnseenOwnerWords: (k: string) => w.unseenOwnerWords.has(k),
     mirrorTurnAllowed: () => w.mirrorAllowed,
     mirrorNote: (k: string) => w.mirror.get(k),
-  } as SubsessionService;
+    waitingReport: () => undefined,
+  } as unknown as SubsessionService;
   const next = (): Outcome => w.outcomes.shift() ?? "read";
   w.wakes = new SubsessionWakes({
     enqueue: (key, task) => {

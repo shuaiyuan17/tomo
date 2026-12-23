@@ -1,6 +1,6 @@
-import { neutralizeMarkerDelimiters } from "../channels/text-utils.js";
+import { neutralizeMarkerDelimiters } from "./text-utils.js";
 import type { WebTodoRef } from "../web/protocol.js";
-import type { TodoItem } from "./store.js";
+import type { TodoItem } from "../todos/store.js";
 
 /**
  * "Chat about this" on a todo: a web message that names one. The agent gets

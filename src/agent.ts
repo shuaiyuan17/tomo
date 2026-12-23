@@ -45,6 +45,8 @@ export class Agent {
   readonly mcpWeb = this.parts.mcpWeb;
   /** Null unless `credentialBroker.enabled`. Read by the internal MCP server. */
   readonly credentialBroker = this.parts.credentialBroker;
+  /** Notifications to Tomo for iOS; the web channel registers phones and reports presence with it. */
+  readonly push = this.parts.push;
   /** `request_permission`: a sandboxed group asks the owner for a path. Read by the internal MCP server. */
   readonly permissionBroker = this.parts.permissionBroker;
   /** `browser_takeover`: the owner operates one ego tab from the web UI. Read by the internal MCP server and the web channel. */

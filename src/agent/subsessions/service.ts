@@ -9,7 +9,7 @@ import type { SubsessionEvent } from "./state-machine.js";
 import type { BackendTraits, TaskBackend } from "./backend.js";
 import { compactResult, MAX_FAIL_STREAK, settleTurn, turnProgress, turnResult, type TurnResult } from "./turn-settlement.js";
 import { ACP_SCOPE_CAUSE, NO_SESSION_CAUSE, parseIdleNoteName, messageNoteNameOf } from "./notes.js";
-import { COMPACTIONS_KEEP, MAIN_RELEASABLE_PAUSES, type PauseKind, TERMINAL_STATUSES, activeTotalMs, appendInput, HARNESS, lastInputSeq, leftSteps, type SubsessionRecord } from "./types.js";
+import { COMPACTIONS_KEEP, MAIN_RELEASABLE_PAUSES, type PauseKind, TERMINAL_STATUSES, activeTotalMs, appendInput, HARNESS, lastInputSeq, leftSteps, needsOwner, type SubsessionRecord } from "./types.js";
 
 import type { FinishOutcome, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnResult, SpeakResult, SubsessionServiceDeps, TaskTurnOutcome } from "./service-types.js";
 import { answersOwner, hasNewOwnerInput, hasPendingInput, isOwnerInput, sameQuestion, waitsForOwnerWord } from "./record-helpers.js";
@@ -455,6 +455,16 @@ export class SubsessionService {
 
   /** Is a note the message wake is for still unread on the session (TaskSpeech.hasWakeNote)? */
   hasWakeNote(parentKey: string): boolean { return this.speech.hasWakeNote(parentKey); }
+
+  /** The task whose unread report asks something of the owner; undefined also when several do. */
+  waitingReport(parentKey: string): { id: string; title: string } | undefined {
+    try {
+      const asking = this.list(parentKey).filter((r) => needsOwner(r) !== undefined && this.reports.reportNotePending(r));
+      return asking.length === 1 ? asking[0] : undefined;
+    } catch {
+      return undefined;
+    }
+  }
 
   /** task_update (TaskProgress.postUpdate). */
   postUpdate(key: string, line: string): SubsessionRecord | undefined { return this.progress.postUpdate(key, line); }

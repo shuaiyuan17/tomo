@@ -242,9 +242,14 @@ function isAcpData(src: string, dataSrc: string): boolean {
   return relative(dataSrc, src).split(sep)[0] === "acp";
 }
 
+/** Phones and the keys their notifications are sealed with: the app registers again by itself. */
+function isPushDevices(src: string, dataSrc: string): boolean {
+  return relative(dataSrc, src) === "push-devices.json";
+}
+
 /** What of `data/` a backup copies. */
 export function dataBackupFilter(dataSrc: string, dbPath: string): (src: string) => boolean {
-  return (src) => !isLiveDbFile(src, dbPath) && !isOpencodeData(src, dataSrc) && !isAcpData(src, dataSrc);
+  return (src) => !isLiveDbFile(src, dbPath) && !isOpencodeData(src, dataSrc) && !isAcpData(src, dataSrc) && !isPushDevices(src, dataSrc);
 }
 
 /** A path that cannot be looked at counts as there, so the restore takes the lock. */

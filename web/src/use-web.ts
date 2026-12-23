@@ -1,11 +1,12 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { ApiError, readBootstrap, type WebBootstrap } from "./api.js";
+import { ApiError, readBootstrap, reportPresence, type WebBootstrap } from "./api.js";
 import type { WebCompactState, WebCredentialRequest, WebPermissionRequest, WebRateLimit, WebReaction, WebRequest, WebSnapshot, WebTask } from "../../src/web/protocol.js";
 import type { WebTakeover } from "../../src/web/takeover-protocol.js";
 import { trimRequests } from "./pending.js";
 import type { TurnStatus } from "./composer-status.js";
 import type { LocalHomeStatus } from "./home/caption.js";
 import { connectWebStore } from "./web-connection.js";
+import { watchPresence } from "./presence.js";
 
 /** Tomo's home as the event stream reports it: the latest status, a counter to re-read /home on, and the latest request to look. */
 export interface HomeEvents { status?: LocalHomeStatus; revision: number; look?: { requestId: string; seq: number } }
@@ -146,6 +147,14 @@ export function useWebStore(): WebStore {
   const store = storeRef.current;
 
   useEffect(() => connectWebStore(store), [store]);
+
+  useEffect(() => watchPresence((active) => {
+    const { bootstrap, connection } = store.getState();
+    // It only decides about notifications: nothing to say on a Tomo that sends none.
+    if (!bootstrap?.push?.available || connection === "locked") return;
+    // Lost, it is made up for by the next report or runs out on its own.
+    reportPresence(active, bootstrap, () => store.refreshBootstrap()).catch(() => {});
+  }), [store]);
 
   return store;
 }

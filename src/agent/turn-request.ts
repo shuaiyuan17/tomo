@@ -18,6 +18,8 @@ export interface ReplyContext { turnId: string; channel: string; requestId?: str
   stopped?: boolean;
   /** Voice in, voice out: the last message answered was spoken (a joining steer overwrites it). */
   voice?: boolean;
+  /** Answers a message from Tomo for iOS: on the web channel, a push says the reply is there (a joining steer sets it too). */
+  fromApp?: boolean;
   /**
    * A steered request merged into a turn that then failed: resolves
    * STEER_MERGED, unanswered. `shown`: the error already reached the chat.

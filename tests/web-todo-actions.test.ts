@@ -7,7 +7,7 @@ import { WebChannel } from "../src/channels/web.js";
 import { closeSharedTomoDbs } from "../src/db/index.js";
 import type { IncomingMessage } from "../src/channels/types.js";
 import { OwnerActionLog } from "../src/owner-actions/log.js";
-import { formatTodoMarker } from "../src/todos/ask.js";
+import { formatTodoMarker } from "../src/channels/todo-ask.js";
 import { DEFAULT_TODOS } from "../src/todos/limits.js";
 import { TodoStore, type TodoItem } from "../src/todos/store.js";
 import { WatchBus } from "../src/watch/bus.js";

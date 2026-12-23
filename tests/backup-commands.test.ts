@@ -483,6 +483,13 @@ describe("data/opencode (the OpenCode runtime and its sign-in)", () => {
     expect(logs.join("\n")).toContain("[--] data/opencode/ (left out");
   });
 
+  it("create leaves out the phones that get notifications, and their keys", async () => {
+    liveFixture();
+    writeFileSync(join(paths.tomoHome, "data", "push-devices.json"), "{}");
+    await run(["create"]);
+    expect(filesOf(paths.backups).filter((file) => file.includes("push-devices"))).toEqual([]);
+  });
+
   it("an install without it is backed up and restored exactly as before, with nothing said about it", async () => {
     liveFixture();
     const created = await run(["create"]);

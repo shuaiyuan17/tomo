@@ -21,6 +21,8 @@ import { loadPeople, renderParticipantLabels } from "../people.js";
 import type { PermissionBroker } from "../permissions/broker.js";
 import { groupStrictDelivery, resolveGroupPolicy } from "../permissions/group-policy.js";
 import { GroupSandboxReload } from "../permissions/sandbox-reload.js";
+import { PushService } from "../push/service.js";
+import { KeychainBackend } from "../credentials/store.js";
 import type { ShellCall } from "../runtime/session.js";
 import { dmSessionKeyForIdentity, isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
 import { SpaceStore } from "../spaces/store.js";
@@ -68,6 +70,7 @@ import { OwnerNotices } from "./owner-notices.js";
 import { PendingNotesQueue } from "./pending-notes-queue.js";
 import { ProactiveSendService, type ProactiveSendDeps } from "./proactive-send.js";
 import { RestartCoordinator, type RestartCoordinatorDeps } from "./restart-coordinator.js";
+import { PushBell } from "./push-bell.js";
 import { SessionAccess, type SessionAccessDeps } from "./session-access.js";
 import { groupMemoryView, promptIsOwners } from "./session-prompt.js";
 import { SessionQueue } from "./session-queue.js";
@@ -175,6 +178,16 @@ export function buildAgentParts(state: AgentState) {
   const usage = sessionUsage(sessions, usageLedger);
   /** The sub-session quota gate's reading, with a usage read of its own when the samples go stale. The refresh (a real usage read) is wired by the daemon's start (setQuotaRefresh), never in tests. */
   const quotaGate = new QuotaGateReader({ path: join(usageDataDir(config.tomoHome), "limits.ndjson") });
+  /** Notifications to Tomo for iOS (src/push/); nothing without `push.relay`. */
+  const push = new PushService({
+    relay: config.push?.relay ?? null,
+    keys: new KeychainBackend(),
+    devicesPath: join(config.tomoHome, "data", "push-devices.json"),
+  });
+  const pushBell = new PushBell({
+    service: push,
+    lastSource: () => (config.owner ? sessions.getLastSource(ownerSessionKey(config.owner)) : undefined),
+  });
   /** Where proactive messages to the owner go (config `proactiveDelivery`, agent/doorbell.ts). */
   const doorbell = new Doorbell({
     mode: () => config.proactiveDelivery,
@@ -183,6 +196,7 @@ export function buildAgentParts(state: AgentState) {
       return web?.ownerConversationServing?.() === true;
     },
     pingText: () => ownerT("notices")("doorbellPing"),
+    push: pushBell,
   });
   const maintenance = new AgentMaintenance();
   /** The durable inbox (agent/durable-inbox.ts); `inboxCustody` below holds it. */
@@ -208,12 +222,13 @@ export function buildAgentParts(state: AgentState) {
     getChannel,
     isStopping: () => state.stopping,
     lastGoodTurnAt,
-    routeNotice: (target) => doorbell.route(target),
+    routeNotice: (target) => doorbell.route(target, true),
     recordNotice: (text, channelName) => {
       const key = router.ownerSessionKey();
       if (!key) throw new Error("no owner session to record the notice in");
       sessions.append(key, { role: "assistant", content: `[proactive] ${text}`, channel: channelName, timestamp: Date.now() });
     },
+    noticeHandedOver: (outlet) => doorbell.recorded(outlet),
   });
   const sandboxReload = new GroupSandboxReload(CONFIG_PATH, config, (notice) => {
     const t = ownerT("permissions");
@@ -336,7 +351,8 @@ export function buildAgentParts(state: AgentState) {
     isStopping: () => state.stopping,
     isOwnAudienceTurn: (key) => turnScope.isOwnAudienceTurn(key),
     listActiveEntries: () => sessions.listActiveEntries(),
-    runRelayTurn: (prompt, key, turnKind) => ports.harnessTurns.get().processContinuity(prompt, key, undefined, turnKind, "task-relay").then(() => {}),
+    runRelayTurn: (prompt, key, turnKind, waiting) => pushBell.during(waiting,
+      () => ports.harnessTurns.get().processContinuity(prompt, key, undefined, turnKind, "task-relay").then(() => {})),
   });
   /** Restart handshake on a Bash result (see RestartCoordinator). */
   const handleToolResult = (sessionKey: string, toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall): void => {
@@ -497,6 +513,11 @@ export function buildAgentParts(state: AgentState) {
     undeliveredReplyAtTurnEnd: (sessionKey) => liveSessionManager.takeUndeliveredReply(sessionKey),
     requestRestate: (sessionKey, target) => ports.harnessTurns.get().restateUndeliveredReply(sessionKey, target),
     reportSuppressedError: (sessionKey, target, detail) => ownerNotices.reportSuppressedError(sessionKey, target, detail),
+    pushReply: (sessionKey, text) => {
+      const target = router.dmReplyTarget(sessionKey);
+      const channel = target && getChannel(target.channelName);
+      doorbell.pushReply(text, channel && { channel, chatId: target.chatId });
+    },
     recordTurnOutcome: (sessionKey, ok) => { if (ok) lastGoodTurnAt.set(sessionKey, Date.now()); },
   } satisfies AllDeps<TurnRunnerDeps, "blockRetryDelayMs">);
   ports.turnRunner.set(turnRunner);
@@ -594,7 +615,7 @@ export function buildAgentParts(state: AgentState) {
   } satisfies AllDeps<ForceCompactorDeps, "now">);
   ports.forceCompactor.set(forceCompactor);
   /** Null unless `credentialBroker.enabled`. Read by the internal MCP server. */
-  const credentialBroker = createCredentialBroker({ router, backgroundTurns, ownerNotices, getChannel });
+  const credentialBroker = createCredentialBroker({ router, backgroundTurns, ownerNotices, getChannel, doorbell });
   /** `request_permission`: a sandboxed group asks the owner for a path. Read by the internal MCP server. */
   const permissionBroker = createPermissionBroker({
     router, backgroundTurns, ownerNotices, getChannel, sessionAccess, sandboxReload, turnScope, sessions,
@@ -615,10 +636,11 @@ export function buildAgentParts(state: AgentState) {
       sessions.append(sessionKey, { role: "assistant", ...correlation, content, channel: channelName, timestamp: Date.now() });
     },
     mirrorMedia: (sessionKey, ref, path) => mirrorMediaToWeb(getChannel("web"), sessionKey, ref, path),
-    cancelPing: (channel, chatId) => doorbell.cancel(channel, chatId),
+    routedRecorded: (outlet) => doorbell.recorded(outlet),
+    cancelPing: (channel, chatId, outlet) => doorbell.cancel(channel, chatId, outlet),
     isPing: (text) => doorbell.isPing(text),
     routeOwnerSend: (sessionKey, callerKey, target, named) =>
-      !named && deliveryRouting.isProactiveToOwner(callerKey) ? deliveryRouting.routeProactive(sessionKey, target) : target,
+      !named && deliveryRouting.isProactiveToOwner(callerKey) ? deliveryRouting.routeProactive(sessionKey, target, true) : target,
     setChatTitle: (sessionKey, title) => sessions.setChatTitle(sessionKey, title),
     listActiveEntries: () => sessions.listActiveEntries(),
     queuePendingNote: (key, note) => pendingNotesQueue.queueNote(key, note),
@@ -755,6 +777,8 @@ export function buildAgentParts(state: AgentState) {
     blockedInbound,
     credentialBroker,
     permissionBroker,
+    // Without a relay nothing asks, and the registry stays as it was.
+    noteSource: (key, source) => { if (push.available()) sessions.setLastSource(key, source); },
     mcpOAuthManager,
     taskRouting,
     custody: inboxCustody,
@@ -810,7 +834,7 @@ export function buildAgentParts(state: AgentState) {
   // by them; replacing one throws instead. A part's own members stay patchable.
   return Object.freeze({
     sessionQueue, modelOverrides, lastGoodTurnAt, blockedInbound, sessions, turnScope,
-    ownerAdoption, pendingNotesQueue, ownerActions, delivery, spaces, usageLedger, usage, quotaGate, doorbell,
+    ownerAdoption, pendingNotesQueue, ownerActions, delivery, spaces, usageLedger, usage, quotaGate, push, doorbell,
     maintenance, runningAgents, detachRunningAgents, flushIgnoredDms, router, ownerNotices,
     sandboxReload, pauses, pendingNotesNotice, inboxCustody, inboundTranscript, groupWaitNotices,
     sessionAccess, groupBudget, restarts, deliveryRouting, mcpAuthPrompts, mcpOAuthManager,

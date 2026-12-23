@@ -22,6 +22,7 @@ import { resolveOwnerConfig, type OwnerSettings } from "./config/owner.js";
 import { groupLists, imessageSettings, parseChannels, type ImessageSettings } from "./config/channels.js";
 import { effortSchema, keepListedOverrides, parseModelSettings, type EffortLevel, type RuntimesConfig } from "./config/models.js";
 import { parseTurnSettings, type TurnSettings } from "./config/turns.js";
+import { parsePushSettings, type PushSettings } from "./config/push.js";
 import { parseMcpSettings, parsePlugins, type McpSettings } from "./config/extensions.js";
 import { parseAgentProfiles, type AgentProfile } from "./config/agent-profiles.js";
 import { parseLcmConfig, type LcmConfig } from "./config/lcm.js";
@@ -138,6 +139,8 @@ export interface TomoConfig extends OwnerSettings, ImessageSettings, TurnSetting
   experimental: { subscriptionProfiles: boolean; subscriptionFailover: boolean };
   lcm: LcmConfig;
   metrics: MetricsConfig;
+  /** Notifications to Tomo for iOS. File key `push: { relay? }`. */
+  push: PushSettings;
   /** Daemon log rotation. File key `logs: { maxSizeMB?, keep? }`. */
   logs: LogsConfig;
   /** Free-space guard. File key `diskGuard: { enabled?, lowFreeGB?, criticalFreeGB?, checkMinutes?, path? }`. */
@@ -324,6 +327,7 @@ function buildConfig(): TomoConfig {
     credentialBroker: validated("credentialBroker", z.object({ enabled: z.boolean().default(false) }), file.credentialBroker, { enabled: false }),
     lcm,
     metrics: parseMetricsConfig(file.metrics),
+    push: parsePushSettings(file.push),
     logs: parseLogsConfig(file.logs),
     diskGuard: parseDiskGuardConfig(file.diskGuard),
     backup: parseBackupConfig(file.backup, fileProblems),

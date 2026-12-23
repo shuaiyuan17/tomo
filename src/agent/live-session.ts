@@ -1312,6 +1312,7 @@ export class LiveSession implements RuntimeSession {
     if (req.onJoined && this.currentRequest?.replyContext) this.currentRequest.replyContext.webJoined = true;
     // The joined message is now the latest one this turn answers.
     if (this.currentRequest?.replyContext && req.replyContext?.voice !== undefined) this.currentRequest.replyContext.voice = req.replyContext.voice;
+    if (this.currentRequest?.replyContext && req.replyContext?.fromApp) this.currentRequest.replyContext.fromApp = true;
     this.mergedRequests.push(req);
   }
   /**

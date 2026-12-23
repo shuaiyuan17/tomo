@@ -352,8 +352,8 @@ export class InboundTurns {
         origins: items.map((it) => ({ channelName: it.channel.name, chatId: it.message.chatId })),
         ...this.turnSenders(items, people),
         // A tapback is not something the owner said.
-        // What the web channel takes in (the browser, the iOS app) is the owner's, with no sender id: each request passes their login, as does the web's answer to a permission request (src/web/api/routes.ts).
-        fromOwner: items.some((it) => it.message.isReaction !== true && (it.channel.name === "web" || this.deps.router.isOwnerSender(it.channel.name, it.message.senderId))),
+        // `inboundIsOwners`: the web channel (the browser, the iOS app). Each request passes the owner's login, as does the web's answer to a permission request (src/web/api/routes.ts).
+        fromOwner: items.some((it) => it.message.isReaction !== true && (it.channel.inboundIsOwners === true || this.deps.router.isOwnerSender(it.channel.name, it.message.senderId))),
         onSharedPromptUnavailable: () => {
           // It runs later, and is told of the audience switch then.
           this.deps.scope.forgetAudienceSwitch(key, audiences, audienceBefore);

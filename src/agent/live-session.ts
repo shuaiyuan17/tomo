@@ -1331,7 +1331,10 @@ export class LiveSession implements RuntimeSession {
           "Queued steered messages batched into the promoted turn",
         );
         // Assumed, not seen: a steer pushed after the promoted turn started
-        // is still in this list, though the CLI may not have taken it.
+        // is still in this list, though the CLI may not have taken it. It
+        // then settles with this turn, and `modelHolds` forgets it before
+        // its own run: errs to the safe side, as a message not held never
+        // counts as the owner's (one more approval asked, none skipped).
         for (const entry of this.pendingSteers) this.joinRequest(entry.req, false);
         this.pendingSteers = [];
         return;

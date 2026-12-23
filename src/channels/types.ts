@@ -291,6 +291,12 @@ export interface Channel {
    * persist. Unset where the message was acknowledged before the hand-off.
    */
   readonly redeliversUnacknowledged?: boolean;
+  /**
+   * Every message it takes in passed the owner's login, so it is the owner's
+   * even with no `senderId`. The web channel alone. Declared, never read off
+   * `name`: another channel of that name must not become the owner.
+   */
+  readonly inboundIsOwners?: true;
 
   onMessage(handler: MessageHandler): void;
   /** A provider observation, including edits. Null means an edited or removed message. */

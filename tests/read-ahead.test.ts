@@ -67,6 +67,26 @@ describe("readAhead", () => {
     expect(arrived).toHaveBeenCalledTimes(1);
   });
 
+  it("a hook that throws loses no event, nor the end, and leaves no rejection", async () => {
+    const s = source();
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const got: number[] = [];
+      const boom = () => { throw new Error("hook"); };
+      const reading = (async () => { for await (const n of readAhead(s.events, { arrived: boom, ended: boom, close: s.close })) got.push(n); })();
+      s.push(1, 2);
+      await settle();
+      expect(got).toEqual([1, 2]);
+      s.close();
+      await reading;
+      await settle();
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
+
   it("closing neither holds the consumer up nor throws at it, whatever the source does", async () => {
     const stuck: AsyncIterable<number> = { [Symbol.asyncIterator]: () => {
       let first = true;

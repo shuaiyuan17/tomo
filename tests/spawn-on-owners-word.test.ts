@@ -16,6 +16,7 @@ import { MockChannel, agentInternals, drainQueue, installAgentTestHooks, makeMsg
 import { DM, GROUP, OTHER, boot, optionsOf, registry, stopAll, text, type AgentInstance, type ToolResult } from "./helpers/group-session.js";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { OWN_THREAD_CALL } from "../src/runtime/types.js";
+import type { Channel } from "../src/channels/types.js";
 import type { GroupPolicyEntry } from "../src/permissions/policy-config.js";
 
 installAgentTestHooks();
@@ -378,8 +379,8 @@ describe("task_spawn on a run that comes after the owner's", () => {
 
 describe("task_spawn from the owner's web UI or app", () => {
   /** A message on the web channel, which takes in only what passed the owner's login and names no sender, while a group's turn is still live. */
-  async function fromWeb(h: Setup, over: Record<string, unknown> = {}): Promise<ToolResult> {
-    const web = new MockChannel("web");
+  async function fromWeb(h: Setup, over: Record<string, unknown> = {}, declares: Pick<Channel, "inboundIsOwners"> = { inboundIsOwners: true }): Promise<ToolResult> {
+    const web = Object.assign(new MockChannel("web"), declares);
     h.agent.addChannel(web);
     // Never steered in with a group's messages: it runs on its own, beside a group's turn whose reply is still going out.
     const id = registry(h.agent).begin(DM, [GROUP]);
@@ -398,6 +399,11 @@ describe("task_spawn from the owner's web UI or app", () => {
   it("a message there is the owner's, though it has no sender id", async () => {
     const h = await setup();
     expectStarted(h, await fromWeb(h));
+  });
+
+  it("the name alone makes no channel the owner's", async () => {
+    const h = await setup();
+    expectAsked(h, await fromWeb(h, {}, {}));
   });
 
   it("a reaction there is not something they said, as on their other chats", async () => {

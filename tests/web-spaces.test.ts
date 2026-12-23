@@ -78,6 +78,14 @@ describe("a space", () => {
     expect(catalog.keys.get(spaceId)).toBe(SPACE);
   });
 
+  it.each([["a space", SPACE, spaceId], ["the owner's DM", "dm:owner", undefined]])("a message written there counts as the owner's: %s", async (_name, key, targetId) => {
+    web.createSpace("Rewrite");
+    const seen: boolean[] = [];
+    mockSdk.responseFn = () => { seen.push(agentInternals(agent).turnScope.turnAudiences.hasOwnerMessage(key)); return ["ok"]; };
+    await web.receive({ requestId: randomUUID(), text: "hi", ...(targetId ? { targetId } : {}) }); await drainQueue(agent);
+    expect(seen).toEqual([true]);
+  });
+
   it("keeps its conversation when its instructions change: the next turn's prompt has the new ones, after a restart too", async () => {
     web.createSpace("Rewrite");
     const first = web.saveSpaceInstructions(spaceId, "Version one.", instructionsRevision(""));

@@ -1,5 +1,5 @@
 /**
- * Nothing a provider wrote leaves src/mcp/oauth.ts: its errors, bodies and
+ * Nothing a provider wrote leaves src/mcp/oauth*.ts: its errors, bodies and
  * metadata can hold credentials, and failures reach the log, the owner's chat
  * and `/mcp`. An McpOAuthError has a fixed kind, status and system code, and
  * no `cause` (the logger prints causes).

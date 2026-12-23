@@ -1,32 +1,25 @@
 import { API_CONSTANTS, Bot, GrammyError, type Context } from "grammy";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
 import type { LanguageCode, MessageReactionUpdated, ReactionType, ReactionTypeEmoji } from "grammy/types";
-import type { AdmissionPredicate, Channel, IncomingMessage, OutgoingMessage, MessageHandler, CommandHandler, ImageAttachment, DocumentAttachment, MessageReaction, RecentChatMessage, SendResult, SendVoiceOptions } from "./types.js";
+import type { AdmissionPredicate, Channel, IncomingMessage, OutgoingMessage, MessageHandler, CommandHandler, MessageReaction, RecentChatMessage, SendResult, SendVoiceOptions } from "./types.js";
 import type { OwnerNotify } from "./types.js";
 import { AttachmentUnreadableError, ChannelStartRetrying, PartialSendError, VoiceNotWantedError, markDefiniteFailure, markNothingSent, markPartsSent } from "./types.js";
 import { RecentMessageRing } from "./recent-messages.js";
 import { formatImageMarker } from "./imageStore.js";
 import { formatDocumentMarker, isSupportedDocumentMime } from "./documentStore.js";
-import {
-  buildDocumentAttachment,
-  buildImageAttachment,
-  isDeclaredDocumentTooLarge,
-  readDocumentResponseWithCap,
-} from "./attachments.js";
 import { log } from "../logger.js";
 import { scrubSecretValues } from "../redact.js";
 import { formatReactionMarker, splitText } from "./text-utils.js";
-import { FALLBACK_MIME, formatFileMarker, formatMimeToken, sanitizeAttachmentFilename, type SavedFileNotice } from "./fileStore.js";
-import { storeIncomingFile, type InboundStoragePolicy } from "./inbound-storage.js";
+import { FALLBACK_MIME, formatFileMarker, formatMimeToken, sanitizeAttachmentFilename } from "./fileStore.js";
+import type { InboundStoragePolicy } from "./inbound-storage.js";
 import { voiceTranscriptMarkers, type VoiceTranscriber } from "../voice/inbound.js";
 import { looksLikeTaskAddress } from "../agent/subsessions/address.js";
 import { CHAT_COMMANDS, CHAT_COMMAND_NAMES, LOCALIZED_CHAT_COMMAND_MENUS, parseTasksCommand, TASKS_COMMAND } from "./chat-commands.js";
 import { startTypingLoop } from "./typing-loop.js";
 import { errorMessage } from "../error-text.js";
 import { realPathOf, replyFiles, shelfLinksFor, type ShelfLinkOptions } from "./shelf-links.js";
+import { downloadAudio, downloadDocument, downloadPhoto, downloadToStore, TELEGRAM_DOWNLOAD_LIMIT_BYTES, type TelegramDownloadContext } from "./telegram-downloads.js";
 
 /** The one error proving a message was refused for its Markdown, so a plain resend cannot duplicate it. */
 export function isMarkdownParseError(err: unknown): boolean {
@@ -39,12 +32,6 @@ export function isMarkdownParseError(err: unknown): boolean {
 const TELEGRAM_TEXT_LIMIT = 4096;
 /** Telegram rejects sendPhoto captions beyond 1024 chars. */
 const TELEGRAM_CAPTION_LIMIT = 1024;
-/** grammY types its signal after the abort-controller package; it takes a native one. */
-type GrammySignal = Parameters<Bot["api"]["getFile"]>[1];
-/** Lookup and body together. Updates run in order, so a stalled photo download holds back every message after it. */
-const DOWNLOAD_TIMEOUT_MS = 60_000;
-/** The Bot API's getFile refuses anything larger. */
-export const TELEGRAM_DOWNLOAD_LIMIT_BYTES = 20 * 1024 * 1024;
 const NOT_DOWNLOADED = "[It could not be downloaded, so its contents are not here. Ask for it again if you need it.]";
 
 /** First restart delay after polling exits. */
@@ -159,7 +146,7 @@ export class TelegramChannel implements Channel {
   private readonly transcribeVoice: VoiceTranscriber | undefined;
   private readonly shelfLinks: ShelfLinkOptions | undefined;
   private readonly storagePolicy: InboundStoragePolicy | undefined;
-  /** Closing: stops transcriptions, and downloads into the file store. */
+  /** Closing: stops transcriptions and downloads. */
   private readonly voiceAbort = new AbortController();
   private pollingRestartDelayMs = POLLING_RESTART_MIN_MS;
   private pollingRestartTimer: ReturnType<typeof setTimeout> | null = null;
@@ -244,7 +231,7 @@ export class TelegramChannel implements Channel {
       // Anyone can message a bot: a chat the agent will refuse gets no download at all.
       const admitted = this.isAdmitted(String(ctx.chat.id));
       const image = admitted && largest
-        ? await this.downloadPhoto(largest.file_id, String(ctx.chat.id))
+        ? await downloadPhoto(this.downloads(), largest.file_id, String(ctx.chat.id))
         : undefined;
 
       const caption = this.cleanMention(ctx.message.caption ?? "");
@@ -288,13 +275,7 @@ export class TelegramChannel implements Channel {
       const admitted = this.isAdmitted(String(ctx.chat.id));
       const tooBig = admitted && (doc.file_size ?? 0) > TELEGRAM_DOWNLOAD_LIMIT_BYTES;
       const document = admitted && !tooBig
-        ? await this.downloadDocument(
-          doc.file_id,
-          doc.mime_type as string,
-          doc.file_name,
-          doc.file_size,
-          String(ctx.chat.id),
-        )
+        ? await downloadDocument(this.downloads(), doc.file_id, doc.mime_type as string, doc.file_name, doc.file_size, String(ctx.chat.id))
         : undefined;
 
       const caption = this.cleanMention(ctx.message.caption ?? "");
@@ -326,7 +307,7 @@ export class TelegramChannel implements Channel {
       const caption = this.cleanMention(ctx.message.caption ?? "");
       let markers = isVoice ? "[Sent a voice message]" : "[Sent an audio file]";
       if (admitted) {
-        const { notice, transcribePath, cleanup } = await this.downloadAudio(media.file_id, mimeType, filename, media.file_size, chatId, isGroupChatType(ctx.chat.type));
+        const { notice, transcribePath, cleanup } = await downloadAudio(this.downloads(), media.file_id, mimeType, filename, media.file_size, chatId, isGroupChatType(ctx.chat.type));
         try {
           const voiceMarker = transcribePath
             ? await voiceTranscriptMarkers([{ savedPath: transcribePath, mimeType, filename: notice.filename }], this.transcribeVoice, { signal: this.voiceAbort.signal })
@@ -447,7 +428,7 @@ export class TelegramChannel implements Channel {
       // Same admission check as the photo path: nothing is fetched for a chat the agent will refuse.
       let marker = message.animation ? "[Sent an animation]" : "[Sent a video]";
       if (this.isAdmitted(String(chat.id))) {
-        marker = formatFileMarker([await this.downloadToStore(media.file_id, mimeType, filename, media.file_size, String(chat.id), isGroupChatType(chat.type))]);
+        marker = formatFileMarker([await downloadToStore(this.downloads(), media.file_id, mimeType, filename, media.file_size, String(chat.id), isGroupChatType(chat.type))]);
       }
       const caption = this.cleanMention(message.caption ?? "");
       await this.dispatch({
@@ -539,153 +520,17 @@ export class TelegramChannel implements Channel {
     return `[Sent a Telegram sticker: ${parts.join(", ")}; resend=STICKER:${sticker.fileId}]`;
   }
 
-  private async downloadDocument(
-    fileId: string,
-    mediaType: string,
-    filename: string | undefined,
-    declaredFileSize: number | undefined,
-    chatId?: string,
-  ): Promise<DocumentAttachment | undefined> {
-    // A declared size over the cap skips getFile and the download.
-    if (isDeclaredDocumentTooLarge(declaredFileSize, { fileId, mediaType, declaredFileSize })) {
-      return undefined;
-    }
-
-    const signal = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
-    try {
-      const file = await this.bot.api.getFile(fileId, signal as GrammySignal);
-      if (!file.file_path) return undefined;
-
-      const url = `https://api.telegram.org/file/bot${this.bot.token}/${file.file_path}`;
-      const res = await fetch(url, { signal });
-      if (!res.ok) return undefined;
-
-      const buffer = await readDocumentResponseWithCap(res, { fileId, mediaType });
-      if (!buffer) return undefined;
-
-      return await buildDocumentAttachment(
-        buffer,
-        mediaType,
-        {
-          sessionKey: chatId ? `telegram_${chatId}` : "telegram",
-          guid: fileId,
-          filename,
-        },
-        this.imageStoreBaseDir,
-      );
-    } catch (err) {
-      log.error({ err: this.redactToken(err), fileId }, "Failed to download document");
-      return undefined;
-    }
-  }
-
-  /** Download a file straight into the file store (never whole in memory), and say how it went. */
-  private async downloadToStore(fileId: string, mimeType: string, filename: string, declaredSize: number | undefined, chatId: string, group: boolean): Promise<SavedFileNotice> {
-    const base = { filename: sanitizeAttachmentFilename(filename, mimeType), mimeType, byteSize: declaredSize };
-    const beyondBots = { ...base, limitBytes: TELEGRAM_DOWNLOAD_LIMIT_BYTES, status: "source-limit" as const };
-    if (declaredSize !== undefined && declaredSize > TELEGRAM_DOWNLOAD_LIMIT_BYTES) {
-      log.warn({ chatId, mimeType, declaredSize }, "Telegram file over what a bot may download; not fetched");
-      return beyondBots;
-    }
-    if (!this.fileStoreBaseDir) return { ...base, status: "storage-disabled" };
-    // Shutdown does not wait for a stalled download: the message goes on without it.
-    const signal = AbortSignal.any([AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS), this.voiceAbort.signal]);
-    try {
-      const file = await this.bot.api.getFile(fileId, signal as GrammySignal);
-      if (!file.file_path) return { ...base, status: "source-unavailable" };
-      const res = await fetch(`https://api.telegram.org/file/bot${this.bot.token}/${file.file_path}`, { signal });
-      if (!res.ok || !res.body) {
-        log.warn({ chatId, status: res.status }, "Telegram file download refused");
-        return { ...base, status: "source-unavailable" };
-      }
-      const stored = await storeIncomingFile(res.body, declaredSize || file.file_size || TELEGRAM_DOWNLOAD_LIMIT_BYTES, mimeType, { sessionKey: `telegram_${chatId}`, filename }, this.fileStoreBaseDir, { group, policy: this.storagePolicy });
-      // Refused before the end: the rest of the body is not wanted.
-      if (stored.status !== "saved" && !res.body.locked) await res.body.cancel().catch(() => undefined);
-      return { ...base, ...stored };
-    } catch (err) {
-      // The size is optional in an update; then this is how it is found out.
-      if (err instanceof GrammyError && /file is too big/i.test(err.description)) return beyondBots;
-      log.error({ err: this.redactToken(err), fileId }, "Failed to download file");
-      return { ...base, status: "source-unavailable" };
-    }
-  }
-
-  /** Kept in the file store when on, else a temp file until transcribed (`cleanup`). No `transcribePath` without bytes. */
-  private async downloadAudio(
-    fileId: string,
-    mimeType: string,
-    filename: string | undefined,
-    declaredSize: number | undefined,
-    chatId: string,
-    group: boolean,
-  ): Promise<{ notice: SavedFileNotice; transcribePath?: string; cleanup: () => Promise<void> }> {
-    const base = { filename: sanitizeAttachmentFilename(filename, mimeType), mimeType, byteSize: declaredSize };
-    const none = async () => {};
-    if (this.fileStoreBaseDir || (declaredSize ?? 0) > TELEGRAM_DOWNLOAD_LIMIT_BYTES) {
-      const notice = await this.downloadToStore(fileId, mimeType, filename ?? base.filename, declaredSize, chatId, group);
-      return { notice, transcribePath: notice.savedPath, cleanup: none };
-    }
-    let buffer: Buffer | null = null;
-    // Shutdown does not wait for a stalled download: the message goes on without it.
-    const signal = AbortSignal.any([AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS), this.voiceAbort.signal]);
-    try {
-      const file = await this.bot.api.getFile(fileId, signal as GrammySignal);
-      if (file.file_path) {
-        const res = await fetch(`https://api.telegram.org/file/bot${this.bot.token}/${file.file_path}`, { signal });
-        if (res.ok) buffer = await readDocumentResponseWithCap(res, { fileId, mediaType: mimeType });
-      }
-    } catch (err) {
-      log.error({ err: this.redactToken(err), fileId }, "Failed to download audio");
-    }
-    if (!buffer) return { notice: { ...base, status: "source-unavailable" }, cleanup: none };
-    const sized = { ...base, byteSize: buffer.length };
-    if (!this.transcribeVoice) return { notice: { ...sized, status: "storage-disabled" }, cleanup: none };
-    let dir: string | undefined;
-    let tmp: string;
-    try {
-      dir = await mkdtemp(join(tmpdir(), "tomo-voice-"));
-      tmp = join(dir, sized.filename);
-      await writeFile(tmp, buffer, { mode: 0o600 });
-    } catch (err) {
-      log.warn({ err }, "Could not hold a voice message for transcription");
-      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
-      return { notice: { ...sized, status: "storage-disabled" }, cleanup: none };
-    }
-    const held = dir;
+  /** Read at each download, so it sees the channel as it is then. */
+  private downloads(): TelegramDownloadContext {
     return {
-      notice: { ...sized, status: "storage-disabled" },
-      transcribePath: tmp,
-      cleanup: () => rm(held, { recursive: true, force: true }).catch(() => undefined),
+      bot: this.bot,
+      shutdown: this.voiceAbort.signal,
+      redact: (err) => this.redactToken(err),
+      imageStoreBaseDir: this.imageStoreBaseDir,
+      fileStoreBaseDir: this.fileStoreBaseDir,
+      storagePolicy: this.storagePolicy,
+      transcribeVoice: this.transcribeVoice,
     };
-  }
-
-  private async downloadPhoto(fileId: string, chatId?: string): Promise<ImageAttachment | undefined> {
-    const signal = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
-    try {
-      const file = await this.bot.api.getFile(fileId, signal as GrammySignal);
-      if (!file.file_path) return undefined;
-
-      const url = `https://api.telegram.org/file/bot${this.bot.token}/${file.file_path}`;
-      const res = await fetch(url, { signal });
-      if (!res.ok) return undefined;
-
-      const buffer = Buffer.from(await res.arrayBuffer());
-      const ext = file.file_path.split(".").pop()?.toLowerCase();
-      const mediaType = ext === "png" ? "image/png" : "image/jpeg";
-
-      return await buildImageAttachment(
-        buffer,
-        mediaType,
-        {
-          sessionKey: chatId ? `telegram_${chatId}` : "telegram",
-          guid: fileId,
-        },
-        this.imageStoreBaseDir,
-      );
-    } catch (err) {
-      log.error({ err: this.redactToken(err), fileId }, "Failed to download photo");
-      return undefined;
-    }
   }
 
   /** Resolves once every handler has taken custody (or refused); never rejects. */

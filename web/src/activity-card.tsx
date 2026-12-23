@@ -328,10 +328,23 @@ function MoreLines({ open, children }: { open: boolean; children: ReactNode }) {
 
 /** Lines a to-do card shows before "N more". */
 const TODO_LINES = 3;
+
+/** A card's lines: the first few, then the rest behind "N more", which turns into "Show less". */
+function ExpandableLines<R>({ rows, line }: { rows: readonly R[]; line: (row: R) => ReactNode }) {
+  const { t } = useTranslation("activity");
+  const [all, setAll] = useState(false);
+  return <>
+    <ul className="m-0 mt-1.5 list-none space-y-1 p-0">{rows.slice(0, TODO_LINES).map(line)}</ul>
+    <MoreLines open={all}>{rows.slice(TODO_LINES).map(line)}</MoreLines>
+    {rows.length > TODO_LINES && <button type="button" onClick={() => setAll((v) => !v)} aria-expanded={all}
+      className="mt-1 rounded px-1 text-[11.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+      {all ? t("card.showLess") : t("card.moreLines", { count: rows.length - TODO_LINES })}</button>}
+  </>;
+}
+
 /** to-do calls in a row: one card, a line each (the first three, then "N more"). */
 function TodoCard({ rows, running, raw }: { rows: readonly [TodoRow, ...TodoRow[]]; running: boolean; raw: CardProps["raw"] }) {
   const { t } = useTranslation("activity");
-  const [all, setAll] = useState(false);
   const states = rows.map((row) => stateOf(row, running));
   const state = stateOfAll(rows, running);
   let head: { k: string; values?: Record<string, string> };
@@ -351,11 +364,7 @@ function TodoCard({ rows, running, raw }: { rows: readonly [TodoRow, ...TodoRow[
   } else head = { k: HEADS.todos[state] };
   const line = (row: TodoRow) => <TodoLine key={row.id} row={row} state={stateOf(row, running)} alone={rows.length === 1} />;
   return <Card rows={rows} state={state} head={head} {...raw}>
-    <ul className="m-0 mt-1.5 list-none space-y-1 p-0">{rows.slice(0, TODO_LINES).map(line)}</ul>
-    <MoreLines open={all}>{rows.slice(TODO_LINES).map(line)}</MoreLines>
-    {rows.length > TODO_LINES && <button type="button" onClick={() => setAll((v) => !v)} aria-expanded={all}
-      className="mt-1 rounded px-1 text-[11.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
-      {all ? t("card.showLess") : t("card.moreLines", { count: rows.length - TODO_LINES })}</button>}
+    <ExpandableLines rows={rows} line={line} />
   </Card>;
 }
 
@@ -485,7 +494,6 @@ function MemoryLine({ row, state }: { row: MemoryRow; state: CardState }) {
 /** Memory writes in a row: one card, a line each (the first three, then "N more"); a refused one is a red line in it. */
 function MemoryCard({ rows, running, raw }: { rows: readonly [MemoryRow, ...MemoryRow[]]; running: boolean; raw: CardProps["raw"] }) {
   const { t } = useTranslation("activity");
-  const [all, setAll] = useState(false);
   const states = rows.map((row) => stateOf(row, running));
   const state = stateOfAll(rows, running);
   const failed = states.filter((s) => s === "error").length;
@@ -503,11 +511,7 @@ function MemoryCard({ rows, running, raw }: { rows: readonly [MemoryRow, ...Memo
   }
   const line = (row: MemoryRow) => <MemoryLine key={row.id} row={row} state={stateOf(row, running)} />;
   return <Card rows={rows} state={state} head={head} {...raw}>
-    <ul className="m-0 mt-1.5 list-none space-y-1 p-0">{rows.slice(0, TODO_LINES).map(line)}</ul>
-    <MoreLines open={all}>{rows.slice(TODO_LINES).map(line)}</MoreLines>
-    {rows.length > TODO_LINES && <button type="button" onClick={() => setAll((v) => !v)} aria-expanded={all}
-      className="mt-1 rounded px-1 text-[11.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
-      {all ? t("card.showLess") : t("card.moreLines", { count: rows.length - TODO_LINES })}</button>}
+    <ExpandableLines rows={rows} line={line} />
   </Card>;
 }
 

@@ -1,5 +1,4 @@
 import { createHash, randomBytes } from "node:crypto";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdirSync, readFileSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
@@ -7,12 +6,11 @@ import { log } from "../logger.js";
 import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import type { ExternalMcpServerConfig, McpOAuthConfig } from "./external-config.js";
 import { isRecord } from "../is-record.js";
-import { failureFromProviderCode, McpOAuthError, systemErrorCode, toMcpOAuthError, type McpOAuthFailure } from "./oauth-errors.js";
+import { McpOAuthError, systemErrorCode, toMcpOAuthError } from "./oauth-errors.js";
+import { addressOf, AUTH_TIMEOUT_MS, parsePastedCallback, startCallbackServer } from "./oauth-callback.js";
+import { OAuthProviderClient, providerUrl, supportsHeaders } from "./oauth-provider.js";
 
 const TOKEN_REFRESH_SKEW_MS = 5 * 60 * 1000;
-const AUTH_TIMEOUT_MS = 10 * 60 * 1000;
-/** One request to a provider, body included: a stalled one would hold the refresh or the login behind it for good. */
-const REQUEST_TIMEOUT_MS = 30_000;
 /** A session's header is minted once, so without the sweep a token expiring mid-session is never replaced. */
 export const TOKEN_REFRESH_SWEEP_INTERVAL_MS = 60 * 1000;
 /**
@@ -24,16 +22,6 @@ const REFRESH_BACKOFF_BASE_MS = TOKEN_REFRESH_SWEEP_INTERVAL_MS;
 const REFRESH_BACKOFF_MAX_MS = 60 * 60 * 1000;
 /** When `expires_in` is omitted: keeps the token within the sweep's reach. */
 const DEFAULT_ACCESS_TOKEN_TTL_MS = 60 * 60 * 1000;
-const MCP_INITIALIZE_PROBE = {
-  jsonrpc: "2.0",
-  id: 1,
-  method: "initialize",
-  params: {
-    protocolVersion: "2025-06-18",
-    capabilities: {},
-    clientInfo: { name: "tomo", version: "1.0" },
-  },
-};
 
 /** Where the MCP OAuth tokens are stored (`McpOAuthManager`'s default). */
 export function mcpOAuthTokenStorePath(workspaceDir: string): string {
@@ -76,38 +64,8 @@ export class McpLoginError extends Error {
   }
 }
 
-/** Too many requests or a server error: nothing the owner can fix in the settings. */
-function isOutage(status: number): boolean {
-  return status === 429 || status >= 500;
-}
-
-/**
- * `invalid_client` (or a bare 401: a false positive costs one registration, a
- * false negative a login link that never works) makes the next login register
- * a new client.
- */
-function tokenEndpointFailure(status: number, code: string | undefined): McpOAuthFailure {
-  if (code === undefined && status === 401) return "invalid_client";
-  const kind = code === undefined ? "other" : failureFromProviderCode(code);
-  return kind === "other" && isOutage(status) ? "unavailable" : kind;
-}
-
 interface TokenStoreFile {
   mcpOAuth?: Record<string, OAuthTokenRecord>;
-}
-
-interface AuthorizationServerMetadata {
-  issuer?: string;
-  authorization_endpoint: string;
-  token_endpoint: string;
-  registration_endpoint?: string;
-  scopes_supported?: string[];
-}
-
-interface ProtectedResourceMetadata {
-  resource?: string;
-  authorization_servers?: string[];
-  scopes_supported?: string[];
 }
 
 export interface McpOAuthManagerOptions {
@@ -186,7 +144,7 @@ interface PendingCallback {
 }
 
 export class McpOAuthManager {
-  private fetchImpl: typeof fetch;
+  private provider: OAuthProviderClient;
   private now: () => number;
   private tokenStorePath: string;
   private onServerAuthError?: (serverName: string, err: McpOAuthError) => void | Promise<void>;
@@ -209,7 +167,7 @@ export class McpOAuthManager {
   private refreshBackoff = new Map<string, { failures: number; nextAttemptAt: number }>();
 
   constructor(options: McpOAuthManagerOptions) {
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.provider = new OAuthProviderClient(options.fetchImpl ?? fetch);
     this.now = options.now ?? Date.now;
     this.tokenStorePath = options.tokenStorePath ?? mcpOAuthTokenStorePath(options.workspaceDir);
     this.onServerAuthError = options.onServerAuthError;
@@ -680,8 +638,8 @@ export class McpOAuthManager {
     const state = base64Url(randomBytes(24));
     const callback = await startCallbackServer(state, oauth.redirectUri);
     try {
-      const discovery = await this.discover(server, oauth, existing);
-      const client = await this.resolveClient(discovery, oauth, callback.redirectUri, existing);
+      const discovery = await this.provider.discover(server, oauth, existing);
+      const client = await this.provider.resolveClient(discovery, oauth, callback.redirectUri, existing);
       const verifier = base64Url(randomBytes(32));
       const challenge = base64Url(createHash("sha256").update(verifier).digest());
       const scope = oauth.scopes.length > 0
@@ -709,7 +667,7 @@ export class McpOAuthManager {
       await sendAuthorizeUrl(serverName, authUrl.toString());
       const callbackResult = await callback.waitForCallback(state);
 
-      const token = await this.exchangeToken(discovery.auth.token_endpoint, {
+      const token = await this.provider.exchangeToken(discovery.auth.token_endpoint, {
         grant_type: "authorization_code",
         code: callbackResult.code,
         redirect_uri: callback.redirectUri,
@@ -749,7 +707,7 @@ export class McpOAuthManager {
     const clientId = existing.clientId ?? oauth.clientId;
     if (!tokenEndpoint || !clientId) throw new McpOAuthError("incomplete");
 
-    const token = await this.exchangeToken(tokenEndpoint, {
+    const token = await this.provider.exchangeToken(tokenEndpoint, {
       grant_type: "refresh_token",
       refresh_token: existing.refreshToken,
       client_id: clientId,
@@ -774,125 +732,6 @@ export class McpOAuthManager {
       expiresAt: carryForwardExpiry(refreshed.expiresAt, existing.expiresAt, this.now()),
       refreshToken: String(token.refresh_token ?? existing.refreshToken),
     };
-  }
-
-  private async discover(server: McpServerConfig, oauth: McpOAuthConfig, existing?: OAuthTokenRecord) {
-    const resource = await this.discoverProtectedResource(server, oauth, existing);
-    const authorizationServer = oauth.authorizationServer
-      ?? existing?.authorizationServer
-      ?? resource.authorization_servers?.[0];
-    if (!authorizationServer) throw new McpOAuthError("discovery_failed");
-
-    const auth = await this.fetchAuthorizationServerMetadata(authorizationServer);
-    return { resource, auth, authorizationServer };
-  }
-
-  private async discoverProtectedResource(
-    server: McpServerConfig,
-    oauth: McpOAuthConfig,
-    existing?: OAuthTokenRecord,
-  ): Promise<ProtectedResourceMetadata> {
-    if (!supportsHeaders(server)) return {};
-    if (existing?.resource) return { resource: existing.resource };
-    if (oauth.authorizationServer) return {};
-
-    const res = await this.request(server.url, {
-      method: "POST",
-      headers: {
-        Accept: "application/json, text/event-stream",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(MCP_INITIALIZE_PROBE),
-    });
-    const header = res.headers.get("www-authenticate") ?? "";
-    const metadataUrl = parseResourceMetadataUrl(header) ?? protectedResourceMetadataUrl(server.url);
-
-    const metadataRes = await this.request(metadataUrl, { method: "GET", headers: { Accept: "application/json" } });
-    if (!metadataRes.ok) throw new McpOAuthError(isOutage(metadataRes.status) ? "unavailable" : "discovery_failed", { status: metadataRes.status });
-    return await readJsonObject(metadataRes) as ProtectedResourceMetadata;
-  }
-
-  private async fetchAuthorizationServerMetadata(issuer: string): Promise<AuthorizationServerMetadata> {
-    const urls = authorizationServerMetadataUrls(issuer);
-    let outage: number | undefined;
-    for (const url of urls) {
-      const res = await this.request(url, { method: "GET", headers: { Accept: "application/json" } });
-      if (!res.ok) {
-        if (isOutage(res.status)) outage = res.status;
-        continue;
-      }
-      const metadata = await readJsonObject(res) as Partial<AuthorizationServerMetadata>;
-      if (metadata.authorization_endpoint && metadata.token_endpoint) {
-        return metadata as AuthorizationServerMetadata;
-      }
-    }
-    throw new McpOAuthError(outage === undefined ? "discovery_failed" : "unavailable", { status: outage });
-  }
-
-  private async resolveClient(
-    discovery: { auth: AuthorizationServerMetadata },
-    oauth: McpOAuthConfig,
-    redirectUri: string,
-    existing?: OAuthTokenRecord,
-  ): Promise<{ clientId: string; clientSecret?: string }> {
-    // A client the issuer has rejected is reused only when there is nothing to
-    // replace it with: no DIFFERENT configured id, no registration endpoint.
-    const rejected = existing?.clientRejectedAt ? existing.clientId : undefined;
-    if (existing?.clientId && !rejected) return { clientId: existing.clientId, clientSecret: existing.clientSecret };
-    if (oauth.clientId && oauth.clientId !== rejected) return { clientId: oauth.clientId };
-    if (!discovery.auth.registration_endpoint) {
-      if (existing?.clientId) return { clientId: existing.clientId, clientSecret: existing.clientSecret };
-      if (oauth.clientId) return { clientId: oauth.clientId };
-      throw new McpOAuthError("client_registration");
-    }
-
-    const response = await this.request(discovery.auth.registration_endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({
-        client_name: oauth.clientName ?? "Tomo",
-        redirect_uris: [redirectUri],
-        grant_types: ["authorization_code", "refresh_token"],
-        response_types: ["code"],
-        token_endpoint_auth_method: "none",
-        scope: oauth.scopes.join(" "),
-      }),
-    });
-    if (!response.ok) throw new McpOAuthError(isOutage(response.status) ? "unavailable" : "client_registration", { status: response.status });
-    const body = await readJsonObject(response) as { client_id?: string; client_secret?: string };
-    if (!body.client_id) throw new McpOAuthError("client_registration");
-    return { clientId: body.client_id, clientSecret: body.client_secret };
-  }
-
-  private async exchangeToken(tokenEndpoint: string, params: Record<string, string>): Promise<Record<string, unknown>> {
-    const body = new URLSearchParams(params);
-    const response = await this.request(tokenEndpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-      body,
-    });
-    if (!response.ok) {
-      let code: string | undefined;
-      try {
-        const body = await response.json() as { error?: unknown };
-        if (typeof body.error === "string") code = body.error;
-      } catch {
-        // Not JSON: the status alone has to do.
-      }
-      throw new McpOAuthError(tokenEndpointFailure(response.status, code), { status: response.status });
-    }
-    return await readJsonObject(response);
-  }
-
-  /** Every request of this flow. A fetch error can quote the address or the headers it was given. */
-  private async request(url: string, init: RequestInit): Promise<Response> {
-    try {
-      return await this.fetchImpl(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-    } catch (err) {
-      const code = systemErrorCode(err);
-      // An address of the provider's that is none is not an outage.
-      throw new McpOAuthError(code === "ERR_INVALID_URL" ? "discovery_failed" : "unavailable", { code });
-    }
   }
 
   /** The stored tokens, or none while the file cannot be read. Only to look: what is written back comes from loadStore. */
@@ -971,45 +810,6 @@ export class McpOAuthManager {
   }
 }
 
-/** An address without its query: what a callback shares with the redirect URI it answers. */
-function addressOf(url: URL): string {
-  return url.origin + url.pathname;
-}
-
-function parsePastedCallback(text: string): { code: string; state?: string } | { error: string; state?: string; address: string } | null {
-  const trimmed = text.trim();
-  let params: URLSearchParams;
-  let urlForm = false;
-  let address: string | undefined;
-  try {
-    if (/^https?:\/\//i.test(trimmed)) {
-      urlForm = true;
-      const url = new URL(trimmed);
-      if (url.hostname === "127.0.0.1" || url.hostname === "localhost") address = addressOf(url);
-      params = url.searchParams;
-    } else if (/^\??code=/i.test(trimmed)) {
-      params = new URLSearchParams(trimmed.replace(/^\?/, ""));
-    } else {
-      return null;
-    }
-  } catch {
-    return null;
-  }
-  const code = params.get("code");
-  const state = params.get("state") ?? undefined;
-  if (!code) {
-    // A refused sign-in comes back with the provider's error text in the
-    // address. Only to our own loopback redirect: elsewhere it is a link.
-    const error = params.get("error");
-    return address && error ? { error, state, address } : null;
-  }
-  // A random link with ?code= is ordinary chat content. Only a full redirect
-  // carrying its state is callback-shaped; the state-less form is limited to
-  // a bare `code=`.
-  if (urlForm && !state) return null;
-  return { code, state };
-}
-
 function normalizeToken(
   token: Record<string, unknown>,
   now: number,
@@ -1038,10 +838,6 @@ function carryForwardExpiry(fresh: number | undefined, previous: number | undefi
   if (fresh !== undefined) return fresh;
   if (previous === undefined) return undefined;
   return previous > now + TOKEN_REFRESH_SKEW_MS ? previous : now + DEFAULT_ACCESS_TOKEN_TTL_MS;
-}
-
-function supportsHeaders(server: McpServerConfig): server is Extract<McpServerConfig, { type: "http" | "sse" }> {
-  return server.type === "http" || server.type === "sse";
 }
 
 /** Stored revision; a missing field is 0. */
@@ -1073,198 +869,6 @@ function withBearer(
   };
 }
 
-function parseResourceMetadataUrl(header: string): string | null {
-  const match = /resource_metadata=(?:"([^"]+)"|([^,\s]+))/i.exec(header);
-  return match?.[1] ?? match?.[2] ?? null;
-}
-
-function authorizationServerMetadataUrls(issuer: string): string[] {
-  const url = providerUrl(issuer);
-  const suffix = url.pathname === "/" ? "" : url.pathname.replace(/\/$/, "");
-  return [
-    `${url.origin}/.well-known/oauth-authorization-server${suffix}`,
-    `${url.origin}/.well-known/openid-configuration${suffix}`,
-  ];
-}
-
-function protectedResourceMetadataUrl(resource: string): string {
-  const url = new URL(resource);
-  const suffix = url.pathname === "/" ? "" : url.pathname.replace(/\/$/, "");
-  return `${url.origin}/.well-known/oauth-protected-resource${suffix}`;
-}
-
-/** An address from the provider's metadata; `new URL` quotes it when it is not one. */
-function providerUrl(text: string): URL {
-  try {
-    return new URL(text);
-  } catch {
-    throw new McpOAuthError("discovery_failed");
-  }
-}
-
-/** A JSON object body. `Response.json()` quotes the start of a body it cannot parse. */
-async function readJsonObject(response: Response): Promise<Record<string, unknown>> {
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    throw new McpOAuthError("bad_response", { status: response.status });
-  }
-  if (!isRecord(body)) throw new McpOAuthError("bad_response", { status: response.status });
-  return body;
-}
-
 function base64Url(buf: Buffer): string {
   return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
-/** Not `req.headers.host`: a malformed one makes `new URL` throw in the listener, which exits the daemon. */
-const CALLBACK_URL_BASE = "http://127.0.0.1";
-
-/** Origin-form only: `//` would move the authority, and absolute-form is a proxy shape. */
-function parseCallbackTarget(target: string | undefined): URL | null {
-  if (!target || !target.startsWith("/") || target.startsWith("//")) return null;
-  try {
-    return new URL(target, CALLBACK_URL_BASE);
-  } catch {
-    return null;
-  }
-}
-
-/** Exported for tests: nothing outside this module starts one. */
-export async function startCallbackServer(expectedState: string, configuredRedirectUri?: string) {
-  const configured = configuredRedirectUri ? URL.parse(configuredRedirectUri) : undefined;
-  if (configured === null || configured && configured.hostname !== "127.0.0.1" && configured.hostname !== "localhost") {
-    // Only loopback: Tomo captures the callback itself.
-    throw new McpOAuthError("callback_listener");
-  }
-
-  const expectedPath = configured?.pathname || "/oauth/callback";
-  let resolveCallback: ((value: { code: string; state: string | null }) => void) | null = null;
-  let rejectCallback: ((err: Error) => void) | null = null;
-  let callbackSettled = false;
-
-  const callbackPromise = new Promise<{ code: string; state: string | null }>((resolve, reject) => {
-    resolveCallback = resolve;
-    rejectCallback = reject;
-  });
-  // It can be rejected before waitForCallback looks at it (the link is still
-  // being sent), and never be looked at (the link could not be sent): that
-  // must not become an unhandled rejection.
-  callbackPromise.catch(() => {});
-
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    // Nothing may throw out of here (see CALLBACK_URL_BASE).
-    try {
-      handleCallbackRequest(req, res);
-    } catch (err) {
-      log.warn({ err }, "MCP OAuth callback request failed");
-      try {
-        if (!res.headersSent) res.writeHead(500);
-        res.end();
-      } catch {
-        // The socket is already gone; there is nowhere left to report.
-      }
-    }
-  });
-
-  const handleCallbackRequest = (req: IncomingMessage, res: ServerResponse): void => {
-    const url = parseCallbackTarget(req.url);
-    if (!url) {
-      res.writeHead(400);
-      res.end("Bad request");
-      return;
-    }
-    if (url.pathname !== expectedPath) {
-      res.writeHead(404);
-      res.end("Not found");
-      return;
-    }
-    // Anything on this machine can reach the port: a code settles the wait
-    // only with this sign-in's state, and nothing with another state does.
-    // An error with no state at all still fails it at once: some providers
-    // leave the state off an error redirect, and the sign-in would otherwise
-    // wait out its whole timeout behind a page that says nothing.
-    const state = url.searchParams.get("state");
-    const error = url.searchParams.get("error");
-    if (state === null ? !error : state !== expectedState) {
-      res.writeHead(400);
-      res.end("This is not the sign-in Tomo is waiting for. You can close this tab.");
-      return;
-    }
-    if (error) {
-      res.writeHead(400);
-      res.end("OAuth failed. You can close this tab.");
-      fail(error);
-      return;
-    }
-    const code = url.searchParams.get("code");
-    if (!code) {
-      res.writeHead(400);
-      res.end("Missing OAuth code. You can close this tab.");
-      if (!callbackSettled) {
-        callbackSettled = true;
-        rejectCallback?.(new McpOAuthError("bad_callback"));
-      }
-      return;
-    }
-    res.writeHead(200, { "Content-Type": "text/plain" });
-    res.end("Tomo received the OAuth login. You can close this tab.");
-    complete(code, url.searchParams.get("state"));
-  };
-
-  const fail = (error: string): boolean => {
-    if (callbackSettled) return false;
-    callbackSettled = true;
-    rejectCallback?.(new McpOAuthError(failureFromProviderCode(error)));
-    return true;
-  };
-
-  const complete = (code: string, state: string | null): boolean => {
-    if (callbackSettled) return false;
-    callbackSettled = true;
-    resolveCallback?.({ code, state });
-    return true;
-  };
-
-  const host = configured?.hostname ?? "127.0.0.1";
-  const port = configured?.port ? Number(configured.port) : 0;
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, host, () => resolve());
-  });
-  // Authorization may outlive the session that started it, but must not keep
-  // a stopping daemon alive.
-  server.unref();
-
-  const address = server.address();
-  const actualPort = typeof address === "object" && address ? address.port : port;
-  const redirectUri = configured?.toString() ?? `http://127.0.0.1:${actualPort}${expectedPath}`;
-
-  return {
-    redirectUri,
-    waitForCallback: async (expectedState: string) => {
-      const result = await withTimeout(callbackPromise, AUTH_TIMEOUT_MS);
-      if (result.state !== expectedState) throw new McpOAuthError("bad_callback");
-      return result;
-    },
-    complete: (code: string, state: string) => complete(code, state),
-    fail,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  };
-}
-
-async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<T>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new McpOAuthError("timed_out")), ms);
-        timer.unref();
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
 }

@@ -129,7 +129,8 @@ export class ChatCommandHandler {
 
     // In a group only the owner's commands count; anyone else's gets no reply
     // at all (it may be meant for another bot there). Fails closed with no owner.
-    if (isGroupSessionKey(rawSessionKey(channel.name, chatId)) && !this.isOwner(channel, senderId)) {
+    const inGroup = isGroupSessionKey(rawSessionKey(channel.name, chatId));
+    if (inGroup && !this.isOwner(channel, senderId)) {
       log.info({ channel: channel.name, chat: redactChatIdForLog(chatId), command }, "Group command ignored (sender is not the owner)");
       return;
     }
@@ -152,33 +153,7 @@ export class ChatCommandHandler {
     }
 
     if (command === "rewind") {
-      const identity = this.ownerFor(channel, senderId);
-      if (isGroupSessionKey(rawSessionKey(channel.name, chatId)) || !identity) {
-        await this.reply(channel, chatId, t("dmOnly", { command: "rewind" }));
-        return;
-      }
-      const arg = args?.trim() || "1";
-      if (!/^[1-9]\d*$/.test(arg) || !Number.isSafeInteger(Number(arg))) {
-        await this.reply(channel, chatId, t("rewind.usage"));
-        return;
-      }
-      let rewound: { count: number; preview: string; stoppedTurn?: boolean; droppedMessages?: number; nothingToRewind?: boolean };
-      try {
-        rewound = await this.deps.rewindSession(dmSessionKeyForIdentity(identity.name), Number(arg));
-      } catch (err) {
-        log.warn({ err }, "Session rewind failed");
-        await this.reply(channel, chatId, t("rewind.failed", { error: errorDetail(err) }));
-        return;
-      }
-      const dropped = rewound.droppedMessages ? t("rewind.dropped", { count: rewound.droppedMessages }) : "";
-      if (rewound.nothingToRewind) {
-        await this.reply(channel, chatId, t("rewind.nothing", { dropped }));
-        return;
-      }
-      const target = rewound.preview ? t("rewind.target", { preview: rewound.preview }) : "";
-      const moved = rewound.count > Number(arg) ? t("rewind.moved", { asked: arg }) : "";
-      const stopped = rewound.stoppedTurn ? t("rewind.stopped", { dropped }) : "";
-      await this.reply(channel, chatId, t("rewind.done", { count: rewound.count, target, moved, stopped }));
+      await this.handleRewindCommand(channel, chatId, inGroup, args, senderId);
       return;
     }
 
@@ -205,55 +180,12 @@ export class ChatCommandHandler {
     }
 
     if (command === "new") {
-      this.deps.closeForNewSession(key);
-      this.deps.sessions.clearSdkSessionId(key);
-      // Where the new conversation begins, for the runtime hand-off's first
-      // switch (SessionEntry.startSeq). Only with the OpenCode runtime on.
-      if (config.runtimes.opencode.enabled) {
-        try {
-          this.deps.sessions.markConversationStart(key);
-        } catch (err) {
-          log.warn({ err, key }, "Could not record where the new conversation begins");
-        }
-      }
-      log.info({ channel: channel.name, chatId, sender: senderName }, "New session started via /new");
-      await this.reply(channel, chatId, t("newSession"));
+      await this.handleNewCommand(channel, chatId, senderName, key);
       return;
     }
 
     if (command === "model") {
-      if (!this.isOwner(channel, senderId)) {
-        log.info({ channel: channel.name, chatId, sender: senderName }, "/model refused (sender is not the owner)");
-        await this.reply(channel, chatId, !config.owner ? t("noOwner", { command: "model" }) : t("model.ownerOnly"));
-        return;
-      }
-      const arg = args?.trim();
-      if (!arg) {
-        const current = currentSessionModel(this.deps.modelOverrides, key);
-        const lines = [t("model.current", { model: current })];
-        for (const [shortName, fullName] of Object.entries(MODEL_ALIASES)) {
-          lines.push(sameModel(fullName, current) ? t("model.aliasActive", { alias: shortName, model: fullName }) : t("model.alias", { alias: shortName, model: fullName }));
-        }
-        // The models of the other runtime this conversation may be put on (none unless it is the owner's and the runtime is on).
-        for (const model of this.deps.providerModels?.listed(key) ?? []) {
-          lines.push(sameModel(model, current) ? t("model.listedActive", { model }) : t("model.listed", { model }));
-        }
-        lines.push(t("model.directIds", { example: DEFAULT_MODEL }));
-        await this.reply(channel, chatId, joinText(lines));
-        return;
-      }
-
-      // /model switches at once, with no turn-in-flight check.
-      const outcome = switchSessionModel({ modelOverrides: this.deps.modelOverrides,
-        closeToResume: (sessionKey) => this.deps.closeToResume(sessionKey),
-        ...(this.deps.providerModels ? { providerModels: this.deps.providerModels } : {}) }, key, arg);
-      if (!outcome.ok) {
-        await this.reply(channel, chatId, modelRefusalText(t, outcome.reason, arg));
-        return;
-      }
-      const resolved = outcome.model;
-      log.info({ channel: channel.name, chatId, model: resolved }, "Model switched via /model");
-      await this.reply(channel, chatId, t("model.switched", { model: resolved }));
+      await this.handleModelCommand(channel, chatId, senderName, key, args, senderId);
       return;
     }
 
@@ -268,125 +200,225 @@ export class ChatCommandHandler {
     }
 
     if (command === "pet") {
-      const store = new PetStore(join(config.tomoHome, "data", "pet.json"));
-      let pet: PetState | null;
-      try {
-        pet = store.load();
-      } catch (err) {
-        if (!(err instanceof PetUnreadableError)) throw err;
-        // Shown as no pet, and nothing is written over the file.
-        log.warn({ err, file: err.petPath }, "/pet: pet.json could not be read");
-        pet = null;
-      }
-      if (!pet) {
-        await this.reply(channel, chatId, t("pet.none"));
-        return;
-      }
-
-      pet = store.tick(pet);
-      store.save(pet);
-
-      const ageDays = Math.max(0, Math.floor(
-        (Date.now() - new Date(pet.born_at).getTime()) / (24 * 60 * 60 * 1000),
-      ));
-      const lines = [
-        t("pet.title", { name: pet.name, species: pet.species }),
-        t("pet.stageLine", { count: ageDays, stage: petStageLabel(t, pet.stage), mood: petMoodLabel(t, store.computeMood(pet)) }),
-        t("pet.hungerLine", { hunger: Math.round(pet.hunger), happiness: Math.round(pet.happiness) }),
-        t("pet.energyLine", { energy: Math.round(pet.energy), health: Math.round(pet.health) }),
-        t("pet.bondLine", { bond: store.effectiveAffection(pet), mistakes: pet.care_mistakes }),
-      ];
-
-      if (pet.sleeping && pet.sleep_until) {
-        lines.push(t("pet.sleeping", { until: formatDateTime(new Date(pet.sleep_until).getTime()) }));
-      } else if (pet.recovering) {
-        lines.push(t("pet.recovering"));
-      }
-
-      await this.reply(channel, chatId, joinText(lines));
+      await this.handlePetCommand(channel, chatId);
       return;
     }
 
     if (command === "cost") {
       await this.reply(channel, chatId, buildSessionCostReport(key, {
         usageDir: usageDataDir(config.tomoHome),
-        wholeInstall: !isGroupSessionKey(rawSessionKey(channel.name, chatId)) && !!this.ownerFor(channel, senderId),
+        wholeInstall: !inGroup && !!this.ownerFor(channel, senderId),
       }));
       return;
     }
 
     if (command === "usage") {
-      // /usage shows account-wide plan, utilization and caps, so it is gated
-      // like /login: the owner's private DM only, refused in a group even to
-      // the owner (/model and /restore only check the sender).
-      if (isGroupSessionKey(rawSessionKey(channel.name, chatId))) {
-        await this.reply(channel, chatId, t("dmOnly", { command: "usage" }));
-        return;
-      }
-      const usageIdentity = this.ownerFor(channel, senderId);
-      if (!usageIdentity) {
-        log.info({ channel: channel.name, chatId, sender: senderName }, "/usage refused (sender is not the owner)");
-        await this.reply(channel, chatId, !config.owner ? t("noOwnerRetry", { command: "usage" }) : t("usage.ownerOnly"));
-        return;
-      }
-      const monitor = getSubscriptionProfileMonitor();
-      if (monitor) {
-        await monitor.refresh();
-        await this.reply(channel, chatId, profileUsageReport(monitor));
-        return;
-      }
-      await this.reply(channel, chatId, await buildUsageReport({
-          authMethod: config.auth.method,
-          onData: (data) => { void limitsLogFor(config.tomoHome).recordOAuthUsage(data); },
-        }));
+      await this.handleUsageCommand(channel, chatId, senderName, inGroup, senderId);
       return;
     }
 
     if (command === "status") {
-      const model = currentSessionModel(this.deps.modelOverrides, key);
-      const session = this.deps.sessions.get(key);
-      const entry = this.deps.sessions.getEntry(key);
+      await this.handleStatusCommand(channel, chatId, key);
+    }
+  }
 
-      const locale = formatLocale();
-      const lines: OwnerText[] = [];
-      lines.push(t("status.title"));
-      lines.push(t("status.session", { key }));
-      lines.push(t("status.channel", { channel: channel.name }));
-      const summoned = this.deps.router.getSummonedIdentity(channel.name, chatId);
-      if (summoned) lines.push(t("status.summoned", { identity: summoned }));
-      if (this.deps.pauses.isPaused(rawSessionKey(channel.name, chatId))) {
-        lines.push(t("status.paused"));
+  /** /rewind: the owner's private conversation only. */
+  private async handleRewindCommand(channel: Channel, chatId: string, inGroup: boolean, args: string | undefined, senderId?: string): Promise<void> {
+    const t = ownerT("commands");
+    const identity = this.ownerFor(channel, senderId);
+    if (inGroup || !identity) {
+      await this.reply(channel, chatId, t("dmOnly", { command: "rewind" }));
+      return;
+    }
+    const arg = args?.trim() || "1";
+    if (!/^[1-9]\d*$/.test(arg) || !Number.isSafeInteger(Number(arg))) {
+      await this.reply(channel, chatId, t("rewind.usage"));
+      return;
+    }
+    let rewound: { count: number; preview: string; stoppedTurn?: boolean; droppedMessages?: number; nothingToRewind?: boolean };
+    try {
+      rewound = await this.deps.rewindSession(dmSessionKeyForIdentity(identity.name), Number(arg));
+    } catch (err) {
+      log.warn({ err }, "Session rewind failed");
+      await this.reply(channel, chatId, t("rewind.failed", { error: errorDetail(err) }));
+      return;
+    }
+    const dropped = rewound.droppedMessages ? t("rewind.dropped", { count: rewound.droppedMessages }) : "";
+    if (rewound.nothingToRewind) {
+      await this.reply(channel, chatId, t("rewind.nothing", { dropped }));
+      return;
+    }
+    const target = rewound.preview ? t("rewind.target", { preview: rewound.preview }) : "";
+    const moved = rewound.count > Number(arg) ? t("rewind.moved", { asked: arg }) : "";
+    const stopped = rewound.stoppedTurn ? t("rewind.stopped", { dropped }) : "";
+    await this.reply(channel, chatId, t("rewind.done", { count: rewound.count, target, moved, stopped }));
+  }
+
+  private async handleNewCommand(channel: Channel, chatId: string, senderName: string, key: string): Promise<void> {
+    const t = ownerT("commands");
+    this.deps.closeForNewSession(key);
+    this.deps.sessions.clearSdkSessionId(key);
+    // Where the new conversation begins, for the runtime hand-off's first
+    // switch (SessionEntry.startSeq). Only with the OpenCode runtime on.
+    if (config.runtimes.opencode.enabled) {
+      try {
+        this.deps.sessions.markConversationStart(key);
+      } catch (err) {
+        log.warn({ err, key }, "Could not record where the new conversation begins");
       }
-      lines.push(t("status.model", { model }));
-      lines.push(this.deps.isSessionLive(key) ? t("status.liveYes") : t("status.liveNo"));
+    }
+    log.info({ channel: channel.name, chatId, sender: senderName }, "New session started via /new");
+    await this.reply(channel, chatId, t("newSession"));
+  }
 
-      // From the transcript file: the in-memory session holds only the recent tail.
-      const msgCount = this.deps.sessions.countRecentUserMessages(key);
-      lines.push(t("status.messages", { count: msgCount }));
-
-      if (session.createdAt) {
-        lines.push(t("status.created", { at: formatDateTime(session.createdAt, locale) }));
+  /** /model: the owner only, from any chat. */
+  private async handleModelCommand(channel: Channel, chatId: string, senderName: string, key: string, args: string | undefined, senderId?: string): Promise<void> {
+    const t = ownerT("commands");
+    if (!this.isOwner(channel, senderId)) {
+      log.info({ channel: channel.name, chatId, sender: senderName }, "/model refused (sender is not the owner)");
+      await this.reply(channel, chatId, !config.owner ? t("noOwner", { command: "model" }) : t("model.ownerOnly"));
+      return;
+    }
+    const arg = args?.trim();
+    if (!arg) {
+      const current = currentSessionModel(this.deps.modelOverrides, key);
+      const lines = [t("model.current", { model: current })];
+      for (const [shortName, fullName] of Object.entries(MODEL_ALIASES)) {
+        lines.push(sameModel(fullName, current) ? t("model.aliasActive", { alias: shortName, model: fullName }) : t("model.alias", { alias: shortName, model: fullName }));
       }
-      if (session.updatedAt) {
-        lines.push(t("status.lastActive", { at: formatDateTime(session.updatedAt, locale) }));
+      // The models of the other runtime this conversation may be put on (none unless it is the owner's and the runtime is on).
+      for (const model of this.deps.providerModels?.listed(key) ?? []) {
+        lines.push(sameModel(model, current) ? t("model.listedActive", { model }) : t("model.listed", { model }));
       }
-
-      if (entry?.stats) {
-        const s = entry.stats;
-        lines.push(t("status.queries", { count: s.totalQueries }));
-        lines.push(t("status.cost", { cost: `$${s.totalCostUsd.toFixed(4)}` }));
-        lines.push(t("status.tokens", { input: formatNumber(s.totalInputTokens, locale), output: formatNumber(s.totalOutputTokens, locale) }));
-        if (s.contextMax > 0) {
-          lines.push(t("status.context", {
-            percent: `${((s.contextUsed / s.contextMax) * 100).toFixed(0)}%`,
-            used: formatNumber(s.contextUsed, locale), max: formatNumber(s.contextMax, locale),
-          }));
-        }
-      }
-
+      lines.push(t("model.directIds", { example: DEFAULT_MODEL }));
       await this.reply(channel, chatId, joinText(lines));
       return;
     }
+
+    // /model switches at once, with no turn-in-flight check.
+    const outcome = switchSessionModel({ modelOverrides: this.deps.modelOverrides,
+      closeToResume: (sessionKey) => this.deps.closeToResume(sessionKey),
+      ...(this.deps.providerModels ? { providerModels: this.deps.providerModels } : {}) }, key, arg);
+    if (!outcome.ok) {
+      await this.reply(channel, chatId, modelRefusalText(t, outcome.reason, arg));
+      return;
+    }
+    const resolved = outcome.model;
+    log.info({ channel: channel.name, chatId, model: resolved }, "Model switched via /model");
+    await this.reply(channel, chatId, t("model.switched", { model: resolved }));
+  }
+
+  private async handlePetCommand(channel: Channel, chatId: string): Promise<void> {
+    const t = ownerT("commands");
+    const store = new PetStore(join(config.tomoHome, "data", "pet.json"));
+    let pet: PetState | null;
+    try {
+      pet = store.load();
+    } catch (err) {
+      if (!(err instanceof PetUnreadableError)) throw err;
+      // Shown as no pet, and nothing is written over the file.
+      log.warn({ err, file: err.petPath }, "/pet: pet.json could not be read");
+      pet = null;
+    }
+    if (!pet) {
+      await this.reply(channel, chatId, t("pet.none"));
+      return;
+    }
+
+    pet = store.tick(pet);
+    store.save(pet);
+
+    const ageDays = Math.max(0, Math.floor(
+      (Date.now() - new Date(pet.born_at).getTime()) / (24 * 60 * 60 * 1000),
+    ));
+    const lines = [
+      t("pet.title", { name: pet.name, species: pet.species }),
+      t("pet.stageLine", { count: ageDays, stage: petStageLabel(t, pet.stage), mood: petMoodLabel(t, store.computeMood(pet)) }),
+      t("pet.hungerLine", { hunger: Math.round(pet.hunger), happiness: Math.round(pet.happiness) }),
+      t("pet.energyLine", { energy: Math.round(pet.energy), health: Math.round(pet.health) }),
+      t("pet.bondLine", { bond: store.effectiveAffection(pet), mistakes: pet.care_mistakes }),
+    ];
+
+    if (pet.sleeping && pet.sleep_until) {
+      lines.push(t("pet.sleeping", { until: formatDateTime(new Date(pet.sleep_until).getTime()) }));
+    } else if (pet.recovering) {
+      lines.push(t("pet.recovering"));
+    }
+
+    await this.reply(channel, chatId, joinText(lines));
+  }
+
+  private async handleUsageCommand(channel: Channel, chatId: string, senderName: string, inGroup: boolean, senderId?: string): Promise<void> {
+    const t = ownerT("commands");
+    // /usage shows account-wide plan, utilization and caps, so it is gated
+    // like /login: the owner's private DM only, refused in a group even to
+    // the owner (/model and /restore only check the sender).
+    if (inGroup) {
+      await this.reply(channel, chatId, t("dmOnly", { command: "usage" }));
+      return;
+    }
+    const usageIdentity = this.ownerFor(channel, senderId);
+    if (!usageIdentity) {
+      log.info({ channel: channel.name, chatId, sender: senderName }, "/usage refused (sender is not the owner)");
+      await this.reply(channel, chatId, !config.owner ? t("noOwnerRetry", { command: "usage" }) : t("usage.ownerOnly"));
+      return;
+    }
+    const monitor = getSubscriptionProfileMonitor();
+    if (monitor) {
+      await monitor.refresh();
+      await this.reply(channel, chatId, profileUsageReport(monitor));
+      return;
+    }
+    await this.reply(channel, chatId, await buildUsageReport({
+      authMethod: config.auth.method,
+      onData: (data) => { void limitsLogFor(config.tomoHome).recordOAuthUsage(data); },
+    }));
+  }
+
+  private async handleStatusCommand(channel: Channel, chatId: string, key: string): Promise<void> {
+    const t = ownerT("commands");
+    const model = currentSessionModel(this.deps.modelOverrides, key);
+    const session = this.deps.sessions.get(key);
+    const entry = this.deps.sessions.getEntry(key);
+
+    const locale = formatLocale();
+    const lines: OwnerText[] = [];
+    lines.push(t("status.title"));
+    lines.push(t("status.session", { key }));
+    lines.push(t("status.channel", { channel: channel.name }));
+    const summoned = this.deps.router.getSummonedIdentity(channel.name, chatId);
+    if (summoned) lines.push(t("status.summoned", { identity: summoned }));
+    if (this.deps.pauses.isPaused(rawSessionKey(channel.name, chatId))) {
+      lines.push(t("status.paused"));
+    }
+    lines.push(t("status.model", { model }));
+    lines.push(this.deps.isSessionLive(key) ? t("status.liveYes") : t("status.liveNo"));
+
+    // From the transcript file: the in-memory session holds only the recent tail.
+    const msgCount = this.deps.sessions.countRecentUserMessages(key);
+    lines.push(t("status.messages", { count: msgCount }));
+
+    if (session.createdAt) {
+      lines.push(t("status.created", { at: formatDateTime(session.createdAt, locale) }));
+    }
+    if (session.updatedAt) {
+      lines.push(t("status.lastActive", { at: formatDateTime(session.updatedAt, locale) }));
+    }
+
+    if (entry?.stats) {
+      const s = entry.stats;
+      lines.push(t("status.queries", { count: s.totalQueries }));
+      lines.push(t("status.cost", { cost: `$${s.totalCostUsd.toFixed(4)}` }));
+      lines.push(t("status.tokens", { input: formatNumber(s.totalInputTokens, locale), output: formatNumber(s.totalOutputTokens, locale) }));
+      if (s.contextMax > 0) {
+        lines.push(t("status.context", {
+          percent: `${((s.contextUsed / s.contextMax) * 100).toFixed(0)}%`,
+          used: formatNumber(s.contextUsed, locale), max: formatNumber(s.contextMax, locale),
+        }));
+      }
+    }
+
+    await this.reply(channel, chatId, joinText(lines));
   }
 
   /**

@@ -111,6 +111,11 @@ interface ReplacedBlock {
   length: number;
 }
 
+/** A rewrite refused with nothing written. */
+function refusedResult(eventsAfter: number, error: string): CompactResult {
+  return { success: false, eventsRemoved: 0, eventsAfter, error };
+}
+
 /** No chain check, so tests only: every real rewrite goes through `compactSessionChecked`. */
 export function compactSession(req: CompactRequest): CompactResult {
   const opened = openForRewrite(req);
@@ -160,8 +165,7 @@ export async function compactSessionGated(
       removedLoaderIds: removedIds,
       danglingParents: danglingParents(prepared.newEvents, prepared.removedUuids),
     });
-    const refused = (error: string): CompactResult =>
-      ({ success: false, eventsRemoved: 0, eventsAfter: prepared.allEvents.length, error });
+    const refused = (error: string): CompactResult => refusedResult(prepared.allEvents.length, error);
     if (refusal !== undefined) return refused(refusal);
 
     const spliced = spliceLateAppends(req, sourceFd, prepared);
@@ -200,15 +204,12 @@ function openForRewrite(req: CompactRequest): CompactResult | { path: string; so
   // A blank summary would archive the period behind an empty block, reported
   // as success (`--summary "$(cat missing)"`). Refused everywhere.
   if (req.summary.trim() === "") {
-    return {
-      success: false, eventsRemoved: 0, eventsAfter: 0,
-      error: "Summary is empty — refusing to replace events with a blank block",
-    };
+    return refusedResult(0, "Summary is empty — refusing to replace events with a blank block");
   }
 
   const path = getSdkSessionPath(req.sdkSessionId, req.sdkSessionsDir);
   if (!existsSync(path)) {
-    return { success: false, eventsRemoved: 0, eventsAfter: 0, error: "Session file not found" };
+    return refusedResult(0, "Session file not found");
   }
 
   return { path, sourceFd: openSync(path, "r") };
@@ -239,109 +240,10 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
     reportRawJsonlLines(allEvents, { sessionId: req.sdkSessionId, op: "compact" });
   }
 
-  const convs: { idx: number; event: SdkEvent }[] = []; // user/assistant, idx into allEvents
-  for (const [idx, event] of allEvents.entries()) {
-    if (isRawJsonlLine(event)) continue;
-    if (event.type === "user" || event.type === "assistant") {
-      convs.push({ idx, event });
-    }
-  }
-
-  let firstConv: { idx: number; event: SdkEvent };
-  let lastConv: { idx: number; event: SdkEvent };
-  if (req.fromUuid && req.toUuid) {
-    const at = (uuid: string) => convs.find((c) => c.event.uuid === uuid);
-    const a = at(req.fromUuid);
-    const b = at(req.toUuid);
-    if (a === undefined || b === undefined || a.idx > b.idx) {
-      return {
-        success: false, eventsRemoved: 0, eventsAfter: allEvents.length,
-        error: a === undefined || b === undefined
-          ? "Range anchors moved (file rewritten since range resolution); re-resolve the range and retry"
-          : `Invalid range: ${req.fromUuid} is after ${req.toUuid}`,
-      };
-    }
-    firstConv = a;
-    lastConv = b;
-  } else {
-    const a = convs[req.fromIdx];
-    const b = convs[req.toIdx];
-    if (a === undefined || b === undefined || req.fromIdx > req.toIdx) {
-      return {
-        success: false, eventsRemoved: 0, eventsAfter: allEvents.length,
-        error: `Invalid range: ${req.fromIdx}-${req.toIdx} (${convs.length} conversation events)`,
-      };
-    }
-    firstConv = a;
-    lastConv = b;
-  }
-  let removeStartGlobal = firstConv.idx;
-  let removeEndGlobal = lastConv.idx;
-  const firstAnchor = firstConv.event;
-  const lastAnchor = lastConv.event;
-
-  if (
-    (req.expectedFirstUuid && firstAnchor.uuid !== req.expectedFirstUuid) ||
-    (req.expectedLastUuid && lastAnchor.uuid !== req.expectedLastUuid)
-  ) {
-    log.warn({
-      sessionId: req.sdkSessionId,
-      fromIdx: req.fromIdx,
-      toIdx: req.toIdx,
-      expectedFirstUuid: req.expectedFirstUuid,
-      actualFirstUuid: firstAnchor.uuid,
-      expectedLastUuid: req.expectedLastUuid,
-      actualLastUuid: lastAnchor.uuid,
-    }, "Compact aborted: range anchors moved");
-    return {
-      success: false,
-      eventsRemoved: 0,
-      eventsAfter: allEvents.length,
-      error: "Range anchors moved (file rewritten since range resolution); re-resolve the range and retry",
-    };
-  }
-
-  const origStartGlobal = removeStartGlobal;
-  const origEndGlobal = removeEndGlobal;
-
-  // Rebuild: see CompactRequest.blockTag.
-  if (req.blockTag) {
-    for (const [i, entry] of allEvents.entries()) {
-      if (isRawJsonlLine(entry)) continue;
-      if (entry.isCompactSummary && entry.blockTag === req.blockTag) {
-        if (i < removeStartGlobal) removeStartGlobal = i;
-        if (i > removeEndGlobal) removeEndGlobal = i;
-      }
-    }
-
-    const gapConflict = findUnrelatedSummaryInExpansionGap(
-      allEvents,
-      req.blockTag,
-      removeStartGlobal,
-      removeEndGlobal,
-      origStartGlobal,
-      origEndGlobal,
-    );
-    if (gapConflict) {
-      log.warn({
-        sessionId: req.sdkSessionId,
-        blockTag: req.blockTag,
-        conflictTag: gapConflict.tag,
-        conflictIndex: gapConflict.index,
-        leftGapStart: removeStartGlobal,
-        leftGapEnd: origStartGlobal - 1,
-        rightGapStart: origEndGlobal + 1,
-        rightGapEnd: removeEndGlobal,
-      }, "Compact aborted: blockTag expansion would swallow unrelated summary block");
-      return {
-        success: false,
-        eventsRemoved: 0,
-        eventsAfter: allEvents.length,
-        error: `blockTag expansion would swallow unrelated summary block "${gapConflict.tag}" at index ${gapConflict.index}; ` +
-          "adjust the time range to include it explicitly or drop --block-tag",
-      };
-    }
-  }
+  const range = resolveRemovalRange(req, allEvents);
+  if ("success" in range) return range;
+  const removeStartGlobal = range.start;
+  const removeEndGlobal = range.end;
 
   // Metadata events between the bounds go too. An unparseable line cannot be
   // claimed as summarized: carried to the output instead.
@@ -356,10 +258,7 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
   // onto an isCompactSummary event, so this is a real event too.
   const firstRemoved = allEvents[removeStartGlobal];
   if (firstRemoved === undefined || isRawJsonlLine(firstRemoved)) {
-    return {
-      success: false, eventsRemoved: 0, eventsAfter: allEvents.length,
-      error: "Internal: compaction range start resolved to an unparseable line",
-    };
+    return refusedResult(allEvents.length, "Internal: compaction range start resolved to an unparseable line");
   }
   const parentBeforeRange = firstRemoved.parentUuid;
 
@@ -422,6 +321,105 @@ function prepareRewrite(req: CompactRequest, sourceFd: number): PreparedRewrite 
 
   req.corruptRewriteForTest?.(newEvents);
   return { allEvents, removed, removedUuids, summaryUuid, newEvents, bytesAtRead };
+}
+
+/**
+ * The span of allEvents the rewrite replaces: the requested conversation
+ * range (by uuid, or by index into the conversation events), widened over
+ * every block of a rebuilt tag.
+ */
+function resolveRemovalRange(req: CompactRequest, allEvents: SdkEntry[]): { start: number; end: number } | CompactResult {
+  const convs: { idx: number; event: SdkEvent }[] = []; // user/assistant, idx into allEvents
+  for (const [idx, event] of allEvents.entries()) {
+    if (isRawJsonlLine(event)) continue;
+    if (event.type === "user" || event.type === "assistant") {
+      convs.push({ idx, event });
+    }
+  }
+
+  let firstConv: { idx: number; event: SdkEvent };
+  let lastConv: { idx: number; event: SdkEvent };
+  if (req.fromUuid && req.toUuid) {
+    const at = (uuid: string) => convs.find((c) => c.event.uuid === uuid);
+    const a = at(req.fromUuid);
+    const b = at(req.toUuid);
+    if (a === undefined || b === undefined || a.idx > b.idx) {
+      return refusedResult(allEvents.length, a === undefined || b === undefined
+        ? "Range anchors moved (file rewritten since range resolution); re-resolve the range and retry"
+        : `Invalid range: ${req.fromUuid} is after ${req.toUuid}`);
+    }
+    firstConv = a;
+    lastConv = b;
+  } else {
+    const a = convs[req.fromIdx];
+    const b = convs[req.toIdx];
+    if (a === undefined || b === undefined || req.fromIdx > req.toIdx) {
+      return refusedResult(allEvents.length, `Invalid range: ${req.fromIdx}-${req.toIdx} (${convs.length} conversation events)`);
+    }
+    firstConv = a;
+    lastConv = b;
+  }
+  let removeStartGlobal = firstConv.idx;
+  let removeEndGlobal = lastConv.idx;
+  const firstAnchor = firstConv.event;
+  const lastAnchor = lastConv.event;
+
+  if (
+    (req.expectedFirstUuid && firstAnchor.uuid !== req.expectedFirstUuid) ||
+    (req.expectedLastUuid && lastAnchor.uuid !== req.expectedLastUuid)
+  ) {
+    log.warn({
+      sessionId: req.sdkSessionId,
+      fromIdx: req.fromIdx,
+      toIdx: req.toIdx,
+      expectedFirstUuid: req.expectedFirstUuid,
+      actualFirstUuid: firstAnchor.uuid,
+      expectedLastUuid: req.expectedLastUuid,
+      actualLastUuid: lastAnchor.uuid,
+    }, "Compact aborted: range anchors moved");
+    return refusedResult(allEvents.length, "Range anchors moved (file rewritten since range resolution); re-resolve the range and retry");
+  }
+
+  const origStartGlobal = removeStartGlobal;
+  const origEndGlobal = removeEndGlobal;
+
+  // Rebuild: see CompactRequest.blockTag.
+  if (req.blockTag) {
+    for (const [i, entry] of allEvents.entries()) {
+      if (isRawJsonlLine(entry)) continue;
+      if (entry.isCompactSummary && entry.blockTag === req.blockTag) {
+        if (i < removeStartGlobal) removeStartGlobal = i;
+        if (i > removeEndGlobal) removeEndGlobal = i;
+      }
+    }
+
+    const gapConflict = findUnrelatedSummaryInExpansionGap(
+      allEvents,
+      req.blockTag,
+      removeStartGlobal,
+      removeEndGlobal,
+      origStartGlobal,
+      origEndGlobal,
+    );
+    if (gapConflict) {
+      log.warn({
+        sessionId: req.sdkSessionId,
+        blockTag: req.blockTag,
+        conflictTag: gapConflict.tag,
+        conflictIndex: gapConflict.index,
+        leftGapStart: removeStartGlobal,
+        leftGapEnd: origStartGlobal - 1,
+        rightGapStart: origEndGlobal + 1,
+        rightGapEnd: removeEndGlobal,
+      }, "Compact aborted: blockTag expansion would swallow unrelated summary block");
+      return refusedResult(
+        allEvents.length,
+        `blockTag expansion would swallow unrelated summary block "${gapConflict.tag}" at index ${gapConflict.index}; ` +
+          "adjust the time range to include it explicitly or drop --block-tag",
+      );
+    }
+  }
+  return { start: removeStartGlobal, end: removeEndGlobal };
 }
 
 /** The loader check sees only the active chain; this covers every record. Roots and already-missing parents not counted. */
@@ -488,12 +486,7 @@ function spliceLateAppends(req: CompactRequest, sourceFd: number, prepared: Prep
       fromIdx: req.fromIdx,
       toIdx: req.toIdx,
     }, "Compact aborted: SDK partial write still pending after retries");
-    return {
-      success: false,
-      eventsRemoved: 0,
-      eventsAfter: allEvents.length,
-      error: "Partial SDK write in flight; retry",
-    };
+    return refusedResult(allEvents.length, "Partial SDK write in flight; retry");
   }
 
   return { cursor, lateAppended, seenLateUuids };
@@ -518,13 +511,11 @@ function commitRewrite(
       sessionId: req.sdkSessionId,
       transcriptPath: req.transcriptPath,
     }, "Compact aborted: could not archive the removed events");
-    return {
-      success: false,
-      eventsRemoved: 0,
-      eventsAfter: allEvents.length,
-      error: `Could not archive removed events to ${req.transcriptPath}: ` +
+    return refusedResult(
+      allEvents.length,
+      `Could not archive removed events to ${req.transcriptPath}: ` +
         `${errorMessage(err)}; session left unchanged`,
-    };
+    );
   }
 
   // Staged beside and renamed in: the SDK reopens the path per append, so it
@@ -537,10 +528,7 @@ function commitRewrite(
   } catch (err) {
     if (!(err instanceof FileReplacedError)) throw err;
     log.warn({ sessionId: req.sdkSessionId }, "Compact aborted: session file replaced before the rename");
-    return {
-      success: false, eventsRemoved: 0, eventsAfter: allEvents.length,
-      error: "Session transcript was replaced by another rewrite; the session file was not touched — re-resolve the range and retry",
-    };
+    return refusedResult(allEvents.length, "Session transcript was replaced by another rewrite; the session file was not touched — re-resolve the range and retry");
   }
   req.afterRenameForTest?.();
 

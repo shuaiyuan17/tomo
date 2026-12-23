@@ -566,6 +566,101 @@ describe("the frame cap", () => {
   });
 });
 
+describe("visitors and who else is drawn", () => {
+  type Drawn = Character & { kind: string; task: string; girth: number; toGirth: number; appear: number; body: { parts: Part[] } | null; anchor: object };
+  const VISITING: HomeScene = { ...structuredClone(SCENE),
+    kinds: { ...SCENE.kinds, ghost: { parts: [{ shape: "cone", size: [0.3, 0.5, 0.3] }] } },
+    characters: { ...structuredClone(SCENE.characters), visitors: { kind: "crab", kinds: { explore: "ghost", plan: "nobody" }, spots: ["window", "pool-side"], overflow: "desk-chair" } },
+  };
+  async function visited() {
+    const { HomeStage } = await import("../web/src/home/three/stage.js");
+    const made = new HomeStage({} as HTMLCanvasElement, (name) => name);
+    made.random = seeded(7);
+    made.setScene(structuredClone(VISITING), "r1");
+    made.setState(state(["idle", "day"]));
+    const drawn = () => inside(made).characters as unknown as Map<string, Drawn>;
+    const visitors = () => [...drawn()].filter(([key]) => key.startsWith("visitor:"))
+      .map(([key, c]) => [key, c.kind, c.to.map((v) => +v.toFixed(3)), c.task, +c.toGirth.toFixed(3), c.appear, c.leaving, c.body ? "body" : null, c.plan?.kind ?? null]);
+    const subagents = (list: { id: string; type?: string; task?: string; fill?: number }[]) => ({ ...state(["idle", "day", "subagents"]), subagents: list });
+    return { made, drawn, visitors, subagents };
+  }
+
+  it("seats visitors by their type's kind, lines the rest up at the overflow, and draws eight waiting at most", async () => {
+    const { made, visitors, subagents } = await visited();
+    const more = Array.from({ length: 10 }, (_, i) => ({ id: `w${i}` }));
+    made.setState(subagents([{ id: "a", type: "explore", task: "look", fill: 1 }, { id: "b" }, ...more]));
+    expect(visitors()).toEqual([
+      ["visitor:a", "ghost", [2, 0, -2], "look", 1.55, 0, false, "body", null],
+      ["visitor:b", "crab", [-2, 0, 1.5], "", 1, 0, false, "body", null],
+      ...[[-1.8, -1.6], [-2.5, -1.6], [-1.1, -1.6], [-2.65, -1.6], [-0.4, -1.6], [-2.65, -1.6], [0.3, -1.6], [-2.65, -1.6]]
+        .map(([x, z], i) => [`visitor:w${i}`, "crab", [x, 0, z], "", 1, 0, false, "body", null]),
+    ]);
+    made.dispose();
+  });
+
+  it("a kind the scene lacks has no body; a type changing kind rebuilds the visitor; one whose subagent ended leaves", async () => {
+    const { made, drawn, visitors, subagents } = await visited();
+    made.setState(subagents([{ id: "a", type: "plan" }, { id: "b" }]));
+    expect(visitors().map((v) => [v[0], v[1], v[7]])).toEqual([["visitor:a", "nobody", null], ["visitor:b", "crab", "body"]]);
+    const before = drawn().get("visitor:b")!.anchor;
+    made.setState(subagents([{ id: "b", type: "explore", fill: 0.25 }]));
+    expect(drawn().get("visitor:b")!.anchor).not.toBe(before);
+    expect(visitors()).toEqual([
+      ["visitor:a", "nobody", [2, 0, -2], "", 1, 0, true, null, null],
+      ["visitor:b", "ghost", [-2, 0, 1.5], "", 1.2, 0, false, "body", null],
+    ]);
+    expect(drawn().get("visitor:a")!.wander).toBeNull();
+    made.dispose();
+  });
+
+  it("a visitor kept gets its task and girth; at once, its girth is there and one leaving is gone from sight", async () => {
+    const { made, drawn, visitors, subagents } = await visited();
+    made.setState(subagents([{ id: "a" }, { id: "b" }]));
+    const anchor = drawn().get("visitor:b")!.anchor;
+    made.setState(subagents([{ id: "b", task: "write", fill: 1 }]), true);
+    expect(drawn().get("visitor:b")!.anchor).toBe(anchor);
+    expect(visitors()).toEqual([
+      ["visitor:a", "crab", [2, 0, -2], "", 1, 0, true, "body", null],
+      ["visitor:b", "crab", [-2, 0, 1.5], "write", 1.55, 0, false, "body", null],
+    ]);
+    expect(drawn().get("visitor:b")!.girth).toBeCloseTo(1.55, 6);
+    made.dispose();
+  });
+
+  it("a visitor seated from the line walks there from where it waits, at a rule's pace", async () => {
+    const { made, drawn, visitors, subagents } = await visited();
+    made.setState(subagents([{ id: "a" }, { id: "b" }, { id: "c" }]));
+    expect(drawn().get("visitor:c")!.to).toEqual([-1.8, 0, -1.6]);
+    made.setState(subagents([{ id: "b" }, { id: "c" }]));
+    expect(visitors().filter((v) => v[0] !== "visitor:a")).toEqual([
+      ["visitor:b", "crab", [-2, 0, 1.5], "", 1, 0, false, "body", null],
+      ["visitor:c", "crab", [2, 0, -2], "", 1, 0, false, "body", "walk"],
+    ]);
+    // A rule's pace is capped in time, as a stroll is not.
+    const { WALK_MAX_DURATION } = await import("../web/src/home/walk.js");
+    expect(drawn().get("visitor:c")!.plan!.duration).toBeGreaterThan(0);
+    expect(drawn().get("visitor:c")!.plan!.duration).toBeLessThanOrEqual(WALK_MAX_DURATION);
+    made.dispose();
+  });
+
+  it("the pet only while the status reports one", async () => {
+    const { HomeStage } = await import("../web/src/home/three/stage.js");
+    const scene = structuredClone(SCENE);
+    scene.characters!.pet = { kind: "crab", spot: "window" };
+    const made = new HomeStage({} as HTMLCanvasElement, (name) => name);
+    made.random = seeded(7);
+    made.setScene(scene, "r1");
+    made.setState(state(["idle", "day"]));
+    const drawn = () => inside(made).characters;
+    expect(drawn().has("pet")).toBe(false);
+    made.setState({ ...state(["idle", "day"]), hasPet: true });
+    expect(drawn().get("pet")!.to).toEqual([2, 0, -2]);
+    made.setState(state(["idle", "day"]));
+    expect(drawn().get("pet")!.leaving).toBe(true);
+    made.dispose();
+  });
+});
+
 describe("drawing on while something moves", () => {
   /** Frames asked for in the last ten of `frames` drawn a tenth of a second apart, and whether the run of frames ended. */
   async function asked(scene: HomeScene, frames = 40) {

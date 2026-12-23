@@ -16,6 +16,8 @@ for (const rel of ["travel.md", "topics/a.md", "groups/telegram_-100/notes.md", 
   mkdirSync(join(mem, rel, ".."), { recursive: true });
   writeFileSync(join(mem, rel), "x\n");
 }
+// A folder that leads into private/: a barred turn must not reach it this way either.
+symlinkSync(join(mem, "private"), join(mem, "to-private"));
 const store = new MemoryStore({ memoryDir: mem, historyDir: join(ROOT, "history") });
 
 const OWNER: MemoryAccess = { privateBarred: false, canWrite: true, canWriteCore: true };
@@ -37,6 +39,7 @@ const PATHS: unknown[] = [
   "a//b.md", "a/./b.md", "../x.md", "a/b/c/d/e/f/g/h/i/j.md", ".hidden.md", "a/.b/c.md", "notes.txt", "people.md", "people/alex.md",
   "private/x.md", "MEMORY.md", "private/MEMORY.md", "groups/telegram_-100/notes.md", "groups/telegram_-200/notes.md", "topics/a.md",
   "travel.md", "projects/p.md", "projects/MEMORY.md", "private/spaces/s1/notes.md", "plain-file/x.md", "linked/x.md", "new/deeper/x.md", "a/b/c.md",
+  "to-private/x.md", "to-private/spaces/s1/notes.md",
 ];
 
 /** What `resolve` says, through a read and through a write, for one path and access. */

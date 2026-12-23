@@ -118,6 +118,14 @@ exports[`MemoryStore path resolution > which paths it refuses and allows for dee
     "read": "projects/p.md is too deep: at most 1 levels.",
     "write": "projects/p.md is too deep: at most 1 levels.",
   },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "to-private/spaces/s1/notes.md is too deep: at most 1 levels.",
+    "write": "to-private/spaces/s1/notes.md is too deep: at most 1 levels.",
+  },
+  ""to-private/x.md"": {
+    "read": "to-private/x.md is too deep: at most 1 levels.",
+    "write": "to-private/x.md is too deep: at most 1 levels.",
+  },
   ""topics/a.md"": {
     "read": "topics/a.md is too deep: at most 1 levels.",
     "write": "topics/a.md is too deep: at most 1 levels.",
@@ -262,6 +270,14 @@ exports[`MemoryStore path resolution > which paths it refuses and allows for gro
   ""projects/p.md"": {
     "read": "ok",
     "write": "While a group is part of the conversation, memory can only be written under groups/telegram_-100/. Something every conversation needs is for the owner to ask for in private.",
+  },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""to-private/x.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
   },
   ""topics/a.md"": {
     "read": "ok",
@@ -408,6 +424,14 @@ exports[`MemoryStore path resolution > which paths it refuses and allows for gro
     "read": "ok",
     "write": "projects/p.md already exists. Pick another name, or merge the two with memory_read and memory_write.",
   },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""to-private/x.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
   ""topics/a.md"": {
     "read": "ok",
     "write": "topics/a.md already exists. Pick another name, or merge the two with memory_read and memory_write.",
@@ -552,6 +576,14 @@ exports[`MemoryStore path resolution > which paths it refuses and allows for gro
   ""projects/p.md"": {
     "read": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
     "write": "That part of memory is not open to this group: the owner's policy for it names the folders it sees. Answer from what it can read, or say that the owner can look in their own chat.",
+  },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""to-private/x.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
   },
   ""topics/a.md"": {
     "read": "ok",
@@ -698,6 +730,14 @@ exports[`MemoryStore path resolution > which paths it refuses and allows for mix
     "read": "ok",
     "write": "This turn's messages come from more than one chat, so nothing can be saved to memory from it. Save it on a turn from a single chat.",
   },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""to-private/x.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
   ""topics/a.md"": {
     "read": "ok",
     "write": "This turn's messages come from more than one chat, so nothing can be saved to memory from it. Save it on a turn from a single chat.",
@@ -842,6 +882,14 @@ exports[`MemoryStore path resolution > which paths it refuses and allows for mix
   ""projects/p.md"": {
     "read": "ok",
     "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+  },
+  ""to-private/x.md"": {
+    "read": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
+    "write": "memory/private/ is not available on this turn: a group is part of this conversation. Ask again in the owner's own conversation.",
   },
   ""topics/a.md"": {
     "read": "ok",
@@ -988,6 +1036,14 @@ exports[`MemoryStore path resolution > which paths it refuses and allows for own
     "read": "ok",
     "write": "projects/p.md already exists. Pick another name, or merge the two with memory_read and memory_write.",
   },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "to-private/spaces/s1/notes.md: to-private is a link or not a folder; memory tools don't follow links.",
+    "write": "to-private/spaces/s1/notes.md: to-private is a link or not a folder; memory tools don't follow links.",
+  },
+  ""to-private/x.md"": {
+    "read": "to-private/x.md: to-private is a link or not a folder; memory tools don't follow links.",
+    "write": "to-private/x.md: to-private is a link or not a folder; memory tools don't follow links.",
+  },
   ""topics/a.md"": {
     "read": "ok",
     "write": "topics/a.md already exists. Pick another name, or merge the two with memory_read and memory_write.",
@@ -1131,6 +1187,14 @@ exports[`MemoryStore path resolution > which paths it refuses and allows for rea
   },
   ""projects/p.md"": {
     "read": "ok",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "to-private/spaces/s1/notes.md: to-private is a link or not a folder; memory tools don't follow links.",
+    "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
+  },
+  ""to-private/x.md"": {
+    "read": "to-private/x.md: to-private is a link or not a folder; memory tools don't follow links.",
     "write": "Memory is read-only here. Put what should be saved in your report; the main conversation decides what to keep.",
   },
   ""topics/a.md"": {
@@ -1278,6 +1342,14 @@ exports[`MemoryStore path resolution > which paths it refuses and allows for spa
     "read": "private/spaces/s1/projects/p.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
     "write": "private/spaces/s1/projects/p.md doesn't exist. memory_list shows what does.",
   },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "private/spaces/s1/to-private/spaces/s1/notes.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/to-private/spaces/s1/notes.md doesn't exist. memory_list shows what does.",
+  },
+  ""to-private/x.md"": {
+    "read": "private/spaces/s1/to-private/x.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
+    "write": "private/spaces/s1/to-private/x.md doesn't exist. memory_list shows what does.",
+  },
   ""topics/a.md"": {
     "read": "private/spaces/s1/topics/a.md doesn't exist. memory_list shows what does; create it with memory_write and if_version "new".",
     "write": "private/spaces/s1/topics/a.md doesn't exist. memory_list shows what does.",
@@ -1421,6 +1493,14 @@ exports[`MemoryStore path resolution > which paths it refuses and allows for sub
   },
   ""projects/p.md"": {
     "read": "ok",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""to-private/spaces/s1/notes.md"": {
+    "read": "to-private/spaces/s1/notes.md: to-private is a link or not a folder; memory tools don't follow links.",
+    "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
+  },
+  ""to-private/x.md"": {
+    "read": "to-private/x.md: to-private is a link or not a folder; memory tools don't follow links.",
     "write": "A sub-session can create, replace and append to files under projects/, but not edit in place, move or delete. Replace the whole file with memory_write, or ask in your report.",
   },
   ""topics/a.md"": {

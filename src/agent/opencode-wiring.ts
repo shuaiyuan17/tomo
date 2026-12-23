@@ -125,6 +125,40 @@ function opencodeBlocks(prompt: SessionPrompt, modelId: string): string[] {
 }
 
 /**
+ * What the Claude path hands `sdkOptions` for this key, less what only its
+ * CLI reads. `undeliveredReply` and `onCompacted` are left out: they install
+ * hooks of other events, which are not gates.
+ */
+function opencodeSessionContext(key: string, hooks: OpencodeSessionHooks, parts: OpencodeRequestParts): SessionContext {
+  return {
+    sessionKey: key,
+    onPromptContext: hooks.onPromptContext,
+    isOwnAudienceTurn: hooks.isOwnAudienceTurn,
+    ...(hooks.fullAccess ? { fullAccess: hooks.fullAccess } : {}),
+    scopedCallerKey: hooks.scopedCallerKey,
+    ...(hooks.groupAccess ? { groupAccess: hooks.groupAccess } : {}),
+    ...(hooks.noteSandboxedCall ? { noteSandboxedCall: hooks.noteSandboxedCall } : {}),
+    backgroundLaunchDenial: hooks.backgroundLaunchDenial,
+    spawnDenial: hooks.spawnDenial,
+    ...(hooks.resumeGate ? { resumeGate: hooks.resumeGate } : {}),
+    ...(parts.subsession ? { subsession: parts.subsession } : {}),
+    ...(parts.space ? { space: parts.space } : {}),
+    // A group's Group Chat Context block (title, participants, memory folder, listen mode).
+    ...(hooks.group ? { group: hooks.group } : {}),
+  };
+}
+
+/**
+ * Tomo's tools for the session. A space's are its memory tools
+ * (buildTomoInternalTools), by name too: nothing else it is handed. With an
+ * open conversation, the lcm tools act on it.
+ */
+function requestTools(key: string, space: boolean, parts: OpencodeRequestParts): readonly RuntimeTool[] {
+  if (space) return parts.tools.filter((tool) => (SPACE_MEMORY_TOOL_NAMES as readonly string[]).includes(tool.name));
+  return parts.context ? withOpencodeLcmTools(parts.tools, { sessionKey: key, context: parts.context }) : parts.tools;
+}
+
+/**
  * The request for one session of `key` on `model`; throws for a model it
  * cannot ask for.
  *
@@ -142,25 +176,7 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
   if (model.variant !== undefined) {
     throw new Error(`The model ${modelId}#${model.variant} names a variant, which a session on OpenCode cannot be given yet. Nothing was run. List and choose the model without "#${model.variant}".`);
   }
-  // What the Claude path hands `sdkOptions` for this key, less what only its
-  // CLI reads. `undeliveredReply` and `onCompacted` are left out: they install
-  // hooks of other events, which are not gates.
-  const context: SessionContext = {
-    sessionKey: key,
-    onPromptContext: hooks.onPromptContext,
-    isOwnAudienceTurn: hooks.isOwnAudienceTurn,
-    ...(hooks.fullAccess ? { fullAccess: hooks.fullAccess } : {}),
-    scopedCallerKey: hooks.scopedCallerKey,
-    ...(hooks.groupAccess ? { groupAccess: hooks.groupAccess } : {}),
-    ...(hooks.noteSandboxedCall ? { noteSandboxedCall: hooks.noteSandboxedCall } : {}),
-    backgroundLaunchDenial: hooks.backgroundLaunchDenial,
-    spawnDenial: hooks.spawnDenial,
-    ...(hooks.resumeGate ? { resumeGate: hooks.resumeGate } : {}),
-    ...(parts.subsession ? { subsession: parts.subsession } : {}),
-    ...(parts.space ? { space: parts.space } : {}),
-    // A group's Group Chat Context block (title, participants, memory folder, listen mode).
-    ...(hooks.group ? { group: hooks.group } : {}),
-  };
+  const context = opencodeSessionContext(key, hooks, parts);
   const prompt = buildSessionPrompt(context);
   const blocks = opencodeBlocks(prompt, modelId);
   // The other variant of a dm: session, for a turn that is not its own
@@ -182,8 +198,7 @@ export function buildOpencodeRequest(key: string, model: ModelRef, hooks: Openco
       // A dm: session's audience is read per model call, as its gates read it per tool call.
       systemPrompt: shared ? () => (ownTurn() ? blocks : shared) : () => blocks,
       builtinTools: space ? [] : OWNER_BUILTIN_TOOLS,
-      // A space's tools are its memory tools (buildTomoInternalTools), by name too: nothing else it is handed.
-      tools: space ? parts.tools.filter((tool) => (SPACE_MEMORY_TOOL_NAMES as readonly string[]).includes(tool.name)) : parts.context ? withOpencodeLcmTools(parts.tools, { sessionKey: key, context: parts.context }) : parts.tools,
+      tools: requestTools(key, space, parts),
       gates: () => gates,
       // See BARRED TURNS above.
       barred: prompt.isGroup || shared ? () => false : parts.barred,

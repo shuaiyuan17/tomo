@@ -150,7 +150,7 @@ describe("edits outside the memory tools", () => {
     expect(scanNow().recorded).toBe(0);
   });
 
-  it("an incomplete scan records nothing (unreadable is not empty): a folder it cannot read does not read as its files deleted", () => {
+  it.skipIf(process.getuid?.() === 0)("an incomplete scan records nothing (unreadable is not empty): a folder it cannot read does not read as its files deleted", () => {
     hand("private/health.md", topic("- x\n"));
     hand("a.md", topic("- a\n"));
     scanNow();
@@ -259,7 +259,7 @@ describe("review round 1", () => {
     expect(outsideRows().at(-1)).toMatchObject({ path: "b.md", before_version: null, after_version: memoryVersion(topic("- b by hand\n")) });
   });
 
-  it("a folder whose entries cannot be looked at makes the scan incomplete, never a delete", () => {
+  it.skipIf(process.getuid?.() === 0)("a folder whose entries cannot be looked at makes the scan incomplete, never a delete", () => {
     hand("private/health.md", topic("- x\n"));
     scanNow();
     // Readable (listable) but not searchable: lstat of its entries fails.
@@ -308,7 +308,7 @@ describe("review round 1", () => {
     expect(scanNow().recorded).toBe(0);
   });
 
-  it("status says when the last complete scan was, flags it after two days, and says when the attempts since were incomplete", () => {
+  it.skipIf(process.getuid?.() === 0)("status says when the last complete scan was, flags it after two days, and says when the attempts since were incomplete", () => {
     const status = (at = now) => memoryStatusReport({ dbPath, memoryDir: mem, missedPath: join(dir, "data", "missed.jsonl"), now: new Date(at) });
     // Only incomplete attempts: never "takes a baseline" forever.
     db().run("INSERT INTO memory_outside_scan (one, at, ledger_id, tried_at, partial) VALUES (1, NULL, NULL, ?, 1)", now);

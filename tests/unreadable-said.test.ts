@@ -34,7 +34,7 @@ describe("failures that are logged, not swallowed", () => {
     expect(log.warn).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), expect.stringMatching(/browser requests/));
   });
 
-  it("a request journal compaction that cannot be written", () => {
+  it.skipIf(process.getuid?.() === 0)("a request journal compaction that cannot be written", () => {
     const d = dir();
     const journal = new WebRequestJournal(join(d, "journal.jsonl"), { compactEvery: 1 });
     journal.load();

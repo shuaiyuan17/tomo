@@ -113,7 +113,7 @@ describe("collectSaidLines", () => {
     expect(r.truncated).toBe(true);
   });
 
-  it.each([["a core", "private/MEMORY.md"], ["a topic file", "t.md"], ["a folder", "work"]])("%s that can't be read marks the scan incomplete", (_what, rel) => {
+  it.skipIf(process.getuid?.() === 0).each([["a core", "private/MEMORY.md"], ["a topic file", "t.md"], ["a folder", "work"]])("%s that can't be read marks the scan incomplete", (_what, rel) => {
     put("MEMORY.md", "- 2026-11-25 [said] Readable.\n");
     if (rel === "work") put("work/a.md", topic(["- 2026-11-25 [said] Hidden."]));
     else put(rel, rel.endsWith("MEMORY.md") ? "- 2026-11-25 [said] Hidden.\n" : topic(["- 2026-11-25 [said] Hidden."]));

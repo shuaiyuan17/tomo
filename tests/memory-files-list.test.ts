@@ -60,7 +60,7 @@ describe("what the list holds", () => {
     expect(list("full")).toEqual([NO_TOPIC_FILES]);
   });
 
-  it("keeps a file it can't read as a line that says so, rather than dropping it", () => {
+  it.skipIf(process.getuid?.() === 0)("keeps a file it can't read as a line that says so, rather than dropping it", () => {
     put("locked.md", topic("Locked."));
     chmodSync(join(mem, "locked.md"), 0o000);
     try {
@@ -119,7 +119,7 @@ describe("reading the tree for the list", () => {
     expect(entries[0]).toMatchObject({ path: "small.md", description: "Small.", bytes: topic("Small.").length });
   });
 
-  it("reports a folder it can't read, rather than treating it as empty", () => {
+  it.skipIf(process.getuid?.() === 0)("reports a folder it can't read, rather than treating it as empty", () => {
     put("work/a.md", topic("A."));
     chmodSync(join(mem, "work"), 0o000);
     try {
@@ -127,7 +127,7 @@ describe("reading the tree for the list", () => {
     } finally { chmodSync(join(mem, "work"), 0o755); }
   });
 
-  it("reports a folder whose names can be listed and whose files cannot be examined", () => {
+  it.skipIf(process.getuid?.() === 0)("reports a folder whose names can be listed and whose files cannot be examined", () => {
     put("work/a.md", topic("A."));
     chmodSync(join(mem, "work"), 0o444);
     try {

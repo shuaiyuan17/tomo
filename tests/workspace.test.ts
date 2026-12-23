@@ -267,7 +267,7 @@ describe("buildSystemPrompt", () => {
       }
     });
 
-    it("says a folder it can't read could not be read, in one line however many there are", () => {
+    it.skipIf(process.getuid?.() === 0)("says a folder it can't read could not be read, in one line however many there are", () => {
       for (const d of ["notes", "travel.md"]) rmSync(join(memoryDir, d), { recursive: true, force: true });
       mkdirSync(join(memoryDir, "notes", "a"), { recursive: true });
       mkdirSync(join(memoryDir, "notes", "b"), { recursive: true });

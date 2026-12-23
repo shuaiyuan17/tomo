@@ -524,7 +524,7 @@ describe("the registry link of a session on OpenCode", () => {
     expect(w.host.calls.filter(([name]) => name === "sessions.create")).toHaveLength(1);
   });
 
-  it("changes nothing when that write fails, fails the turn, and does it whole on the next one", async () => {
+  it.skipIf(process.getuid?.() === 0)("changes nothing when that write fails, fails the turn, and does it whole on the next one", async () => {
     let model: string | undefined = GPT;
     const w = world({ deps: { getModelOverride: () => model } });
     await ownerTurn(w);

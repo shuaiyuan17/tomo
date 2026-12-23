@@ -213,7 +213,7 @@ describe("the record", () => {
     expect(r.audiencesOf(GROUP, "any")).toBeUndefined();
   });
 
-  it("a damaged record, and one that cannot be read, make no agent the owner's", () => {
+  it.skipIf(process.getuid?.() === 0)("a damaged record, and one that cannot be read, make no agent the owner's", () => {
     let r = open();
     start(r, ["dm"], "o");
     writeFileSync(path, "{");

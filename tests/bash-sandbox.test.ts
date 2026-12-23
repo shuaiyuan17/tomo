@@ -165,8 +165,10 @@ describe("wrapWithSandbox — the exact command the Bash tool will run", () => {
 
 describe("the PATH a group's shell gets", () => {
   const HOME = "/h/a b[x]*";
+  // No stdin: a bash built to read the system bashrc when its stdin is a socket (Debian's, under an
+  // agent's harness) would have that file change PATH before the prefix runs.
   const pathFrom = (PATH: string, env: Record<string, string> = {}) => ["/bin/sh", "/bin/bash", "/bin/zsh"].flatMap((shell) => {
-    const run = spawnSync(shell, ["-c", `${ENV_ALLOWLIST_PREFIX} /usr/bin/printenv PATH`], { encoding: "utf8", env: { HOME, PATH, ...env } });
+    const run = spawnSync(shell, ["-c", `${ENV_ALLOWLIST_PREFIX} /usr/bin/printenv PATH`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { HOME, PATH, ...env } });
     return run.error ? [] : [run.stdout.trimEnd()]; // Linux has no zsh.
   });
 

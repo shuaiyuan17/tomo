@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`WebRequestJournal.load: what each record restores > reads each field of a received record as before, and applies later records to it 1`] = `
+exports[`WebRequestJournal.load: what each record restores > reads each field of a received record, and applies later records to it 1`] = `
 {
   "entries": [
     {

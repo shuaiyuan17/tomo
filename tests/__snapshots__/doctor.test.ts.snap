@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`tomo doctor > reports every line as before for Tailscale Serve to Tomo without the origin 1`] = `
+exports[`tomo doctor > reports every line for Tailscale Serve to Tomo without the origin 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -62,7 +62,7 @@ exports[`tomo doctor > reports every line as before for Tailscale Serve to Tomo 
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for Tailscale Serve, web off 1`] = `
+exports[`tomo doctor > reports every line for Tailscale Serve, web off 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -118,7 +118,7 @@ exports[`tomo doctor > reports every line as before for Tailscale Serve, web off
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for Tailscale unavailable 1`] = `
+exports[`tomo doctor > reports every line for Tailscale unavailable 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -174,7 +174,7 @@ exports[`tomo doctor > reports every line as before for Tailscale unavailable 1`
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for Telegram out of reach 1`] = `
+exports[`tomo doctor > reports every line for Telegram out of reach 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -231,7 +231,7 @@ exports[`tomo doctor > reports every line as before for Telegram out of reach 1`
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for a Tomo that stopped cleanly 1`] = `
+exports[`tomo doctor > reports every line for a Tomo that stopped cleanly 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -288,7 +288,7 @@ exports[`tomo doctor > reports every line as before for a Tomo that stopped clea
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for a crashed Tomo with a channel down 1`] = `
+exports[`tomo doctor > reports every line for a crashed Tomo with a channel down 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -350,7 +350,7 @@ exports[`tomo doctor > reports every line as before for a crashed Tomo with a ch
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for a healthy setup 1`] = `
+exports[`tomo doctor > reports every line for a healthy setup 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -406,7 +406,7 @@ exports[`tomo doctor > reports every line as before for a healthy setup 1`] = `
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for a login that cannot be told 1`] = `
+exports[`tomo doctor > reports every line for a login that cannot be told 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -463,7 +463,7 @@ exports[`tomo doctor > reports every line as before for a login that cannot be t
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for a login, with Claude Code missing 1`] = `
+exports[`tomo doctor > reports every line for a login, with Claude Code missing 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -520,7 +520,7 @@ exports[`tomo doctor > reports every line as before for a login, with Claude Cod
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for a running Tomo whose report is another's 1`] = `
+exports[`tomo doctor > reports every line for a running Tomo whose report is another's 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -576,7 +576,7 @@ exports[`tomo doctor > reports every line as before for a running Tomo whose rep
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for a running Tomo with channels down and the web UI failed 1`] = `
+exports[`tomo doctor > reports every line for a running Tomo with channels down and the web UI failed 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -650,7 +650,7 @@ exports[`tomo doctor > reports every line as before for a running Tomo with chan
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for an API key 1`] = `
+exports[`tomo doctor > reports every line for an API key 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -706,7 +706,7 @@ exports[`tomo doctor > reports every line as before for an API key 1`] = `
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for an API key, with Claude Code missing 1`] = `
+exports[`tomo doctor > reports every line for an API key, with Claude Code missing 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -763,7 +763,7 @@ exports[`tomo doctor > reports every line as before for an API key, with Claude 
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for autostart off 1`] = `
+exports[`tomo doctor > reports every line for autostart off 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -820,7 +820,7 @@ exports[`tomo doctor > reports every line as before for autostart off 1`] = `
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for autostart out of date 1`] = `
+exports[`tomo doctor > reports every line for autostart out of date 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -877,7 +877,7 @@ exports[`tomo doctor > reports every line as before for autostart out of date 1`
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for iMessage off this Mac 1`] = `
+exports[`tomo doctor > reports every line for iMessage off this Mac 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -923,7 +923,7 @@ exports[`tomo doctor > reports every line as before for iMessage off this Mac 1`
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for no Messages history 1`] = `
+exports[`tomo doctor > reports every line for no Messages history 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -980,7 +980,7 @@ exports[`tomo doctor > reports every line as before for no Messages history 1`] 
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for no Telegram address for the owner 1`] = `
+exports[`tomo doctor > reports every line for no Telegram address for the owner 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -1037,7 +1037,7 @@ exports[`tomo doctor > reports every line as before for no Telegram address for 
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for no autostart here 1`] = `
+exports[`tomo doctor > reports every line for no autostart here 1`] = `
 [
   {
     "detail": "v24.1.0",
@@ -1088,7 +1088,7 @@ exports[`tomo doctor > reports every line as before for no autostart here 1`] = 
 ]
 `;
 
-exports[`tomo doctor > reports every line as before for no channel at all 1`] = `
+exports[`tomo doctor > reports every line for no channel at all 1`] = `
 [
   {
     "detail": "v24.1.0",

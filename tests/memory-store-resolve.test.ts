@@ -50,9 +50,9 @@ function attempt(access: MemoryAccess, path: unknown): { read: string; write: st
   return { read: say(() => store.read(access, path)), write: say(() => store.move(access, path, path)) };
 }
 
-describe("MemoryStore path resolution, as before", () => {
+describe("MemoryStore path resolution", () => {
   for (const [name, access] of Object.entries(ACCESS)) {
-    it(`refuses and allows the same paths for ${name}`, () => {
+    it(`which paths it refuses and allows for ${name}`, () => {
       expect(Object.fromEntries(PATHS.map((path) => [JSON.stringify(path)?.slice(0, 40) ?? "undefined", attempt(access, path)]))).toMatchSnapshot();
     });
   }

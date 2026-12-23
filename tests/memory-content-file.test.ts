@@ -314,7 +314,7 @@ describe("a sub-session's writes", () => {
   });
 });
 
-describe("readContentFile: what each path gets, as before", () => {
+describe("readContentFile: what each path gets", () => {
   it("answers each path with its text or its refusal", async () => {
     const { readContentFile } = await import("../src/memory/content-file.js");
     const { chmodSync } = await import("node:fs");

@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`renderStatusReport: whole reports, as before > channel states 1`] = `
+exports[`renderStatusReport: whole reports > channel states 1`] = `
 "Tomo v1.2.3 — running (PID 4321, up 2h 30m)
 
 Channels:
@@ -20,7 +20,7 @@ Scheduled tasks (3 — 2 enabled, 1 failing):
   morning briefing   in 16h"
 `;
 
-exports[`renderStatusReport: whole reports, as before > config issues, one 1`] = `
+exports[`renderStatusReport: whole reports > config issues, one 1`] = `
 "Tomo v1.2.3 — running (PID 4321, up 2h 30m)
 
 Config: 1 issue (daemon will refuse to start)
@@ -39,7 +39,7 @@ Scheduled tasks (3 — 2 enabled, 1 failing):
   morning briefing   in 16h"
 `;
 
-exports[`renderStatusReport: whole reports, as before > config issues, two 1`] = `
+exports[`renderStatusReport: whole reports > config issues, two 1`] = `
 "Tomo v1.2.3 — running (PID 4321, up 2h 30m)
 
 Config: 2 issues (daemon will refuse to start)
@@ -59,7 +59,7 @@ Scheduled tasks (3 — 2 enabled, 1 failing):
   morning briefing   in 16h"
 `;
 
-exports[`renderStatusReport: whole reports, as before > cron with no upcoming runs 1`] = `
+exports[`renderStatusReport: whole reports > cron with no upcoming runs 1`] = `
 "Tomo v1.2.3 — running (PID 4321, up 2h 30m)
 
 Channels:
@@ -74,7 +74,7 @@ Scheduled tasks (1 — 0 enabled):
   no upcoming runs"
 `;
 
-exports[`renderStatusReport: whole reports, as before > disk critical 1`] = `
+exports[`renderStatusReport: whole reports > disk critical 1`] = `
 "Tomo v1.2.3 — running (PID 4321, up 2h 30m)
 
 Channels:
@@ -92,7 +92,7 @@ Scheduled tasks (3 — 2 enabled, 1 failing):
   morning briefing   in 16h"
 `;
 
-exports[`renderStatusReport: whole reports, as before > disk low 1`] = `
+exports[`renderStatusReport: whole reports > disk low 1`] = `
 "Tomo v1.2.3 — running (PID 4321, up 2h 30m)
 
 Channels:
@@ -110,7 +110,7 @@ Scheduled tasks (3 — 2 enabled, 1 failing):
   morning briefing   in 16h"
 `;
 
-exports[`renderStatusReport: whole reports, as before > disk ok 1`] = `
+exports[`renderStatusReport: whole reports > disk ok 1`] = `
 "Tomo v1.2.3 — running (PID 4321, up 2h 30m)
 
 Channels:
@@ -128,7 +128,7 @@ Scheduled tasks (3 — 2 enabled, 1 failing):
   morning briefing   in 16h"
 `;
 
-exports[`renderStatusReport: whole reports, as before > many sessions, many upcoming, none failing 1`] = `
+exports[`renderStatusReport: whole reports > many sessions, many upcoming, none failing 1`] = `
 "Tomo v1.2.3 — running (PID 4321, up 2h 30m)
 
 Channels:
@@ -149,7 +149,7 @@ Scheduled tasks (5 — 5 enabled):
   job2   in 3m"
 `;
 
-exports[`renderStatusReport: whole reports, as before > no sessions, no cron 1`] = `
+exports[`renderStatusReport: whole reports > no sessions, no cron 1`] = `
 "Tomo v1.2.3 — running (PID 4321, up 2h 30m)
 
 Channels:
@@ -161,7 +161,7 @@ Sessions: none
 Scheduled tasks: none"
 `;
 
-exports[`renderStatusReport: whole reports, as before > running, as is 1`] = `
+exports[`renderStatusReport: whole reports > running, as is 1`] = `
 "Tomo v1.2.3 — running (PID 4321, up 2h 30m)
 
 Channels:
@@ -177,7 +177,7 @@ Scheduled tasks (3 — 2 enabled, 1 failing):
   morning briefing   in 16h"
 `;
 
-exports[`renderStatusReport: whole reports, as before > running, no uptime, autostart, restarted after a crash 1`] = `
+exports[`renderStatusReport: whole reports > running, no uptime, autostart, restarted after a crash 1`] = `
 "Tomo v1.2.3 — running (PID 9) [autostart]
 Restarted after the last run crashed 1m ago: boom
 
@@ -194,7 +194,7 @@ Scheduled tasks (3 — 2 enabled, 1 failing):
   morning briefing   in 16h"
 `;
 
-exports[`renderStatusReport: whole reports, as before > stopped, autostart, failed start with a fix and channels down 1`] = `
+exports[`renderStatusReport: whole reports > stopped, autostart, failed start with a fix and channels down 1`] = `
 "Tomo v1.2.3 — not running — autostart is enabled, it will start at next login
 Last start failed just now: bad token
   Fix: set a new one
@@ -215,7 +215,7 @@ Scheduled tasks (3 — 2 enabled, 1 failing):
   morning briefing   in 16h"
 `;
 
-exports[`renderStatusReport: whole reports, as before > stopped, vanished, no fix 1`] = `
+exports[`renderStatusReport: whole reports > stopped, vanished, no fix 1`] = `
 "Tomo v1.2.3 — not running
 Last run ended without a clean stop (killed, or the Mac lost power)
 

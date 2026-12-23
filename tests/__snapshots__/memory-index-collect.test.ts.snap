@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`collectMemoryFiles, as before > stops at the time budget 1`] = `
+exports[`collectMemoryFiles: what each set of options walks > stops at the time budget 1`] = `
 {
   "entries": [],
   "truncated": true,
@@ -8,7 +8,7 @@ exports[`collectMemoryFiles, as before > stops at the time budget 1`] = `
 }
 `;
 
-exports[`collectMemoryFiles, as before > walks memory the same way: cores 1`] = `
+exports[`collectMemoryFiles: what each set of options walks > walks memory with options: cores 1`] = `
 {
   "entries": [
     {
@@ -91,7 +91,7 @@ exports[`collectMemoryFiles, as before > walks memory the same way: cores 1`] = 
 }
 `;
 
-exports[`collectMemoryFiles, as before > walks memory the same way: fewFiles 1`] = `
+exports[`collectMemoryFiles: what each set of options walks > walks memory with options: fewFiles 1`] = `
 {
   "entries": [
     {
@@ -121,7 +121,7 @@ exports[`collectMemoryFiles, as before > walks memory the same way: fewFiles 1`]
 }
 `;
 
-exports[`collectMemoryFiles, as before > walks memory the same way: group 1`] = `
+exports[`collectMemoryFiles: what each set of options walks > walks memory with options: group 1`] = `
 {
   "entries": [
     {
@@ -184,7 +184,7 @@ exports[`collectMemoryFiles, as before > walks memory the same way: group 1`] = 
 }
 `;
 
-exports[`collectMemoryFiles, as before > walks memory the same way: head 1`] = `
+exports[`collectMemoryFiles: what each set of options walks > walks memory with options: head 1`] = `
 {
   "entries": [
     {
@@ -264,7 +264,7 @@ exports[`collectMemoryFiles, as before > walks memory the same way: head 1`] = `
 }
 `;
 
-exports[`collectMemoryFiles, as before > walks memory the same way: ownFolder 1`] = `
+exports[`collectMemoryFiles: what each set of options walks > walks memory with options: ownFolder 1`] = `
 {
   "entries": [
     {
@@ -363,7 +363,7 @@ exports[`collectMemoryFiles, as before > walks memory the same way: ownFolder 1`
 }
 `;
 
-exports[`collectMemoryFiles, as before > walks memory the same way: plain 1`] = `
+exports[`collectMemoryFiles: what each set of options walks > walks memory with options: plain 1`] = `
 {
   "entries": [
     {
@@ -434,7 +434,7 @@ exports[`collectMemoryFiles, as before > walks memory the same way: plain 1`] = 
 }
 `;
 
-exports[`collectMemoryFiles, as before > walks memory the same way: prefixBelowFile 1`] = `
+exports[`collectMemoryFiles: what each set of options walks > walks memory with options: prefixBelowFile 1`] = `
 {
   "entries": [],
   "truncated": false,
@@ -442,7 +442,7 @@ exports[`collectMemoryFiles, as before > walks memory the same way: prefixBelowF
 }
 `;
 
-exports[`collectMemoryFiles, as before > walks memory the same way: prefixFile 1`] = `
+exports[`collectMemoryFiles: what each set of options walks > walks memory with options: prefixFile 1`] = `
 {
   "entries": [],
   "truncated": false,
@@ -450,7 +450,7 @@ exports[`collectMemoryFiles, as before > walks memory the same way: prefixFile 1
 }
 `;
 
-exports[`collectMemoryFiles, as before > walks memory the same way: prefixSpace 1`] = `
+exports[`collectMemoryFiles: what each set of options walks > walks memory with options: prefixSpace 1`] = `
 {
   "entries": [],
   "truncated": false,
@@ -458,7 +458,7 @@ exports[`collectMemoryFiles, as before > walks memory the same way: prefixSpace 
 }
 `;
 
-exports[`collectMemoryFiles, as before > walks memory the same way: prefixWork 1`] = `
+exports[`collectMemoryFiles: what each set of options walks > walks memory with options: prefixWork 1`] = `
 {
   "entries": [
     {
@@ -481,7 +481,7 @@ exports[`collectMemoryFiles, as before > walks memory the same way: prefixWork 1
 }
 `;
 
-exports[`collectMemoryFiles, as before > walks memory the same way: skipGroups 1`] = `
+exports[`collectMemoryFiles: what each set of options walks > walks memory with options: skipGroups 1`] = `
 {
   "entries": [
     {
@@ -552,7 +552,7 @@ exports[`collectMemoryFiles, as before > walks memory the same way: skipGroups 1
 }
 `;
 
-exports[`collectMemoryFiles, as before > walks memory the same way: spaces 1`] = `
+exports[`collectMemoryFiles: what each set of options walks > walks memory with options: spaces 1`] = `
 {
   "entries": [
     {
@@ -623,7 +623,7 @@ exports[`collectMemoryFiles, as before > walks memory the same way: spaces 1`] =
 }
 `;
 
-exports[`collectMemoryFiles, as before > walks memory the same way: unlisted 1`] = `
+exports[`collectMemoryFiles: what each set of options walks > walks memory with options: unlisted 1`] = `
 {
   "entries": [
     {
@@ -708,7 +708,7 @@ exports[`collectMemoryFiles, as before > walks memory the same way: unlisted 1`]
 }
 `;
 
-exports[`collectMemoryFiles, as before > walks memory the same way: unlistedNoJournal 1`] = `
+exports[`collectMemoryFiles: what each set of options walks > walks memory with options: unlistedNoJournal 1`] = `
 {
   "entries": [
     {
@@ -786,35 +786,35 @@ exports[`collectMemoryFiles, as before > walks memory the same way: unlistedNoJo
 }
 `;
 
-exports[`renderMemoryFilesList, as before > cuts past the budget and names the folder the rest share, or none > no shared folder 1`] = `
+exports[`renderMemoryFilesList > cuts past the budget and names the folder the rest share, or none > no shared folder 1`] = `
 [
   "- a22.md — dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
   "(2 more files not listed: memory_list shows them)",
 ]
 `;
 
-exports[`renderMemoryFilesList, as before > cuts past the budget and names the folder the rest share, or none > one file in a folder 1`] = `
+exports[`renderMemoryFilesList > cuts past the budget and names the folder the rest share, or none > one file in a folder 1`] = `
 [
   "- a22.md — dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
   "(1 more file under zz/deep/ not listed: memory_list shows them)",
 ]
 `;
 
-exports[`renderMemoryFilesList, as before > cuts past the budget and names the folder the rest share, or none > root files among the rest 1`] = `
+exports[`renderMemoryFilesList > cuts past the budget and names the folder the rest share, or none > root files among the rest 1`] = `
 [
   "- a22.md — dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
   "(9 more files not listed: memory_list shows them)",
 ]
 `;
 
-exports[`renderMemoryFilesList, as before > cuts past the budget and names the folder the rest share, or none > shared up to where they part 1`] = `
+exports[`renderMemoryFilesList > cuts past the budget and names the folder the rest share, or none > shared up to where they part 1`] = `
 [
   "- a22.md — dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
   "(2 more files under x/ not listed: memory_list shows them)",
 ]
 `;
 
-exports[`renderMemoryFilesList, as before > folds groups and big folders, notes unreadable files, and shows the shared audience less > full 1`] = `
+exports[`renderMemoryFilesList > folds groups and big folders, notes unreadable files, and shows the shared audience less > full 1`] = `
 [
   "- groups/telegram_-100/ — "Family chat line": 2 files a group chat saved (its members' words) (⚠ 1 could not be read just now)",
   "- groups/telegram_-200/ — 1 file a group chat saved (its members' words)",
@@ -826,13 +826,13 @@ exports[`renderMemoryFilesList, as before > folds groups and big folders, notes 
 ]
 `;
 
-exports[`renderMemoryFilesList, as before > folds groups and big folders, notes unreadable files, and shows the shared audience less > none 1`] = `
+exports[`renderMemoryFilesList > folds groups and big folders, notes unreadable files, and shows the shared audience less > none 1`] = `
 [
   "(no topic files yet)",
 ]
 `;
 
-exports[`renderMemoryFilesList, as before > folds groups and big folders, notes unreadable files, and shows the shared audience less > shared 1`] = `
+exports[`renderMemoryFilesList > folds groups and big folders, notes unreadable files, and shows the shared audience less > shared 1`] = `
 [
   "- work/ — 14 files: the work folder (⚠ 1 could not be read just now)",
   "- travel.md — ⚠ no description yet: add one next time you touch this file",

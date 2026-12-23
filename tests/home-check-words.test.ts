@@ -91,7 +91,7 @@ function outcome(change: (s: Draft) => void, options = {}) {
   return { ok, problems, warnings };
 }
 
-describe("home check: every problem in words, as before", () => {
+describe("home check: every problem in words", () => {
   for (const [name, change] of Object.entries(SCHEMA_CASES)) {
     it(`schema: ${name}`, () => { expect(outcome(change)).toMatchSnapshot(); });
   }

@@ -627,7 +627,7 @@ describe("WebChannel: what each watch event does", () => {
 });
 
 describe("WebChannel: refusals at receive", () => {
-  it("refuses a malformed message, and a hand-off that throws, as before", async () => {
+  it("refuses a malformed message, and a hand-off that throws", async () => {
     const { channel, handler } = setup();
     await expect(channel.receive({ requestId: "not-a-uuid", text: "x" } as never)).rejects.toMatchObject({ status: 400, code: "invalid_message" });
     handler.mockRejectedValueOnce(new Error("agent down"));

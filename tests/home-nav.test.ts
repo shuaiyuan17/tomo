@@ -369,7 +369,7 @@ describe("home navigation: the starter room", () => {
   });
 });
 
-describe("home navigation: exact routes, as before", () => {
+describe("home navigation: exact routes", () => {
   const maze = room([block(-1, 1, -0.5, 0.5), block(-3, -1.5, 1, 1.2), block(0.5, 3, -2, -1.8), block(1.5, 1.9, 1.0, 1.4, 0.45)]);
   const grid = buildNavGrid(maze);
   const starter = buildNavGrid(STARTER_SCENE);

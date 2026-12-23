@@ -35,7 +35,7 @@ const full = record({
 });
 
 describe("task_status detail", () => {
-  it("says every part of a task as before", () => {
+  it("says every part of a task", () => {
     expect(formatTaskDetail(full, NOW)).toMatchSnapshot("every part");
     expect(formatTaskDetail(full, NOW, true, true)).toMatchSnapshot("with its brief, background work running");
     expect(formatTaskDetail({ ...full, status: "finished", ownerAction: "sign the form", plan: full.plan }, NOW)).toMatchSnapshot("finished, needing the owner");

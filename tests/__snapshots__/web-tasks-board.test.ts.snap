@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`TaskBoard: a scripted run, as before > records tool uses, activity and models, routes slots, and lets them go with their tasks 1`] = `
+exports[`TaskBoard: a scripted run > records tool uses, activity and models, routes slots, and lets them go with their tasks 1`] = `
 {
   "published": [
     [

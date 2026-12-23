@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`the overview > reads as before for a memory with one of everything, twice over 1`] = `
+exports[`the overview > sorts a memory with one of everything, twice over, into its sections 1`] = `
 {
   "folders": [
     {

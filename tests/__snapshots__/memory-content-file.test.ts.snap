@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`readContentFile: what each path gets, as before > answers each path with its text or its refusal 1`] = `
+exports[`readContentFile: what each path gets > answers each path with its text or its refusal 1`] = `
 [
   "42 → content_file needs an absolute path.",
   "   → content_file needs an absolute path.",

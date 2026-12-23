@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`tomo config → Anthropic auth, as before > an API key: required with none stored, kept when blank, cancelled 1`] = `
+exports[`tomo config → Anthropic auth > an API key: required with none stored, kept when blank, cancelled 1`] = `
 [
   [
     "info",
@@ -68,7 +68,7 @@ Stored API key: (none)",
 ]
 `;
 
-exports[`tomo config → Anthropic auth, as before > an API key: required with none stored, kept when blank, cancelled 2`] = `
+exports[`tomo config → Anthropic auth > an API key: required with none stored, kept when blank, cancelled 2`] = `
 [
   [
     "info",
@@ -136,7 +136,7 @@ Stored API key: (set)",
 ]
 `;
 
-exports[`tomo config → Anthropic auth, as before > an API key: required with none stored, kept when blank, cancelled 3`] = `
+exports[`tomo config → Anthropic auth > an API key: required with none stored, kept when blank, cancelled 3`] = `
 [
   [
     "info",
@@ -191,7 +191,7 @@ Stored API key: (none)",
 ]
 `;
 
-exports[`tomo config → Anthropic auth, as before > cancelled or back: nothing saved, for each source shown 1`] = `
+exports[`tomo config → Anthropic auth > cancelled or back: nothing saved, for each source shown 1`] = `
 [
   [
     "info",
@@ -229,7 +229,7 @@ Stored API key: (none)",
 ]
 `;
 
-exports[`tomo config → Anthropic auth, as before > cancelled or back: nothing saved, for each source shown 2`] = `
+exports[`tomo config → Anthropic auth > cancelled or back: nothing saved, for each source shown 2`] = `
 [
   [
     "info",
@@ -267,7 +267,7 @@ Stored API key: (set)",
 ]
 `;
 
-exports[`tomo config → Anthropic auth, as before > cancelled or back: nothing saved, for each source shown 3`] = `
+exports[`tomo config → Anthropic auth > cancelled or back: nothing saved, for each source shown 3`] = `
 [
   [
     "info",
@@ -305,7 +305,7 @@ Stored API key: (none)",
 ]
 `;
 
-exports[`tomo config → Anthropic auth, as before > several subscriptions: saved, cancelled at the count or a folder, refused for a shared folder, warned for the environment 1`] = `
+exports[`tomo config → Anthropic auth > several subscriptions: saved, cancelled at the count or a folder, refused for a shared folder, warned for the environment 1`] = `
 [
   [
     "info",
@@ -423,7 +423,7 @@ Stored API key: (none)",
 ]
 `;
 
-exports[`tomo config → Anthropic auth, as before > several subscriptions: saved, cancelled at the count or a folder, refused for a shared folder, warned for the environment 2`] = `
+exports[`tomo config → Anthropic auth > several subscriptions: saved, cancelled at the count or a folder, refused for a shared folder, warned for the environment 2`] = `
 [
   [
     "info",
@@ -563,7 +563,7 @@ Stored API key: (none)",
 ]
 `;
 
-exports[`tomo config → Anthropic auth, as before > several subscriptions: saved, cancelled at the count or a folder, refused for a shared folder, warned for the environment 3`] = `
+exports[`tomo config → Anthropic auth > several subscriptions: saved, cancelled at the count or a folder, refused for a shared folder, warned for the environment 3`] = `
 [
   [
     "info",
@@ -619,7 +619,7 @@ Stored API key: (none)",
 ]
 `;
 
-exports[`tomo config → Anthropic auth, as before > several subscriptions: saved, cancelled at the count or a folder, refused for a shared folder, warned for the environment 4`] = `
+exports[`tomo config → Anthropic auth > several subscriptions: saved, cancelled at the count or a folder, refused for a shared folder, warned for the environment 4`] = `
 [
   [
     "info",
@@ -689,7 +689,7 @@ Stored API key: (none)",
 ]
 `;
 
-exports[`tomo config → Anthropic auth, as before > several subscriptions: saved, cancelled at the count or a folder, refused for a shared folder, warned for the environment 5`] = `
+exports[`tomo config → Anthropic auth > several subscriptions: saved, cancelled at the count or a folder, refused for a shared folder, warned for the environment 5`] = `
 [
   [
     "info",
@@ -763,7 +763,7 @@ Stored API key: (none)",
 ]
 `;
 
-exports[`tomo config → Anthropic auth, as before > subscription, with and without a key in the environment 1`] = `
+exports[`tomo config → Anthropic auth > subscription, with and without a key in the environment 1`] = `
 [
   [
     "info",
@@ -813,7 +813,7 @@ Stored API key: (set)",
 ]
 `;
 
-exports[`tomo config → Anthropic auth, as before > subscription, with and without a key in the environment 2`] = `
+exports[`tomo config → Anthropic auth > subscription, with and without a key in the environment 2`] = `
 [
   [
     "info",

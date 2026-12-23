@@ -53,7 +53,7 @@ async function run(start: Record<string, unknown>, script: unknown[]): Promise<u
   return transcript;
 }
 
-describe("tomo config → Channels, as before", () => {
+describe("tomo config → Channels", () => {
   it("Telegram: a blank token with none set, a token, a blank one kept, a cancelled menu, a group added", async () => {
     expect(await run({}, [
       "telegram", "token", "",

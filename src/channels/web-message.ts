@@ -29,7 +29,7 @@ export function requestDigest(input: MessageInput, space: string | undefined): s
   const attached = [...(input.images ?? []), ...(input.files ?? []).map((file) => `${file.id}:${file.type}:${file.name}`), ...(input.refiled ?? []).map((path) => `refiled:${path}`)];
   // What it replies to is part of the message (absent: the digest older receipts were recorded with).
   const replied = (input.reply ? `\0reply:${input.reply.reaction ?? ""}:${input.reply.text}` : "") + (input.shelf ? `\0shelf:${input.shelf.path}` : "") + (input.todo ? `\0todo:${input.todo.id}` : "");
-  // Where it goes is part of it too, so a request id reused in another space conflicts (the DM's digest is as before).
+  // Where it goes is part of it too, so a request id reused in another space conflicts (nothing is added for the DM, so its digest matches receipts recorded without a target).
   const where = space ? `\0to:${space}` : "";
   return createHash("sha256").update((attached.length ? `${input.text}\0${attached.join(",")}` : input.text) + replied + where).digest("hex");
 }

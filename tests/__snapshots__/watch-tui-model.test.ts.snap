@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`applyEvent: every event as before > folds a mixed stream into the same feed and vitals, live and as backfill > backfill 1`] = `
+exports[`applyEvent: every event > folds a mixed stream into the same feed and vitals, live and as backfill > backfill 1`] = `
 {
   "conn": "connecting",
   "contextMax": 2,
@@ -154,7 +154,7 @@ exports[`applyEvent: every event as before > folds a mixed stream into the same 
 }
 `;
 
-exports[`applyEvent: every event as before > folds a mixed stream into the same feed and vitals, live and as backfill > live 1`] = `
+exports[`applyEvent: every event > folds a mixed stream into the same feed and vitals, live and as backfill > live 1`] = `
 {
   "conn": "connecting",
   "contextMax": 2,

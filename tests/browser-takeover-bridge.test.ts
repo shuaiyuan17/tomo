@@ -116,7 +116,7 @@ describe("the takeover bridge", () => {
     expect(log.filter((e) => e.label === "p2" && e.method?.startsWith("Page.")).at(-1)?.method).toBe("Page.stopScreencast");
   });
 
-  it("turns each input into the same CDP call as before, every number clamped, odd values dropped", async () => {
+  it("turns each input into its CDP call, every number clamped, odd values dropped", async () => {
     const { bridge, out } = await started();
     const inputs: unknown[] = [
       null, "text", { t: 3 },

@@ -48,7 +48,7 @@ async function run(start: Record<string, unknown>, script: unknown[], env: strin
   return transcript;
 }
 
-describe("tomo config → Anthropic auth, as before", () => {
+describe("tomo config → Anthropic auth", () => {
   it("cancelled or back: nothing saved, for each source shown", async () => {
     expect(await run({}, [CANCEL])).toMatchSnapshot();
     expect(await run({ auth: { method: "api-key", apiKey: "sk-old" } }, ["back"], "")).toMatchSnapshot();

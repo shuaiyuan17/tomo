@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`the takeover bridge > turns each input into the same CDP call as before, every number clamped, odd values dropped 1`] = `
+exports[`the takeover bridge > turns each input into its CDP call, every number clamped, odd values dropped 1`] = `
 [
   [
     "Input.dispatchMouseEvent",

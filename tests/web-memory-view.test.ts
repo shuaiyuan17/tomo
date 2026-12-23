@@ -56,7 +56,7 @@ describe("categoryOf: first rule that matches", () => {
 });
 
 describe("the overview", () => {
-  it("reads as before for a memory with one of everything, twice over", async () => {
+  it("sorts a memory with one of everything, twice over, into its sections", async () => {
     const t = Date.UTC(2026, 10, 1);
     put("MEMORY.md", "# Index\nLikes tea.\n", t);
     put("memory.md", topic("a second core on a case-sensitive disk"), t + 1);

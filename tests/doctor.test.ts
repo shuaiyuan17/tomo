@@ -61,7 +61,7 @@ describe("tomo doctor", () => {
     ["a crashed Tomo with a channel down", { daemonPid: null, startupReport: { pid: 7, startedAt: 1, updatedAt: 2, state: "crashed",
       channels: { telegram: { state: "down", since: 1, problem: { reason: "Telegram could not be reached." } }, imessage: { state: "up", since: 1 } } } }],
     ["a Tomo that stopped cleanly", { daemonPid: null, startupReport: { pid: 7, startedAt: 1, updatedAt: 2, state: "stopped", channels: {} } }],
-  ])("reports every line as before for %s", async (_label, override) => {
+  ])("reports every line for %s", async (_label, override) => {
     expect(await runDoctorChecks(healthy(override))).toMatchSnapshot();
   });
 

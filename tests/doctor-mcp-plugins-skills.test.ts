@@ -102,7 +102,7 @@ describe("tomo doctor: MCP servers", () => {
     expect(JSON.stringify(pasted)).not.toContain("sk-ant");
   });
 
-  it("says each connection state and sign-in as before, with the fixes in order", async () => {
+  it("says each connection state and sign-in, with the fixes in order", async () => {
     const tokens = { kind: "ok" as const, tokens: {
       short: { hasRefreshToken: false, clientRejected: false, expiresAt: NOW + 2 * 3_600_000 },
       forever: { hasRefreshToken: false, clientRejected: false },

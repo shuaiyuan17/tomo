@@ -241,7 +241,7 @@ describe("tomo status: MCP variables the daemon did not have", () => {
   });
 });
 
-describe("renderStatusReport: whole reports, as before", () => {
+describe("renderStatusReport: whole reports", () => {
   const problem = (reason: string, fix?: string) => ({ code: "x", reason, ...(fix ? { fix } : {}) }) as never;
   const CASES: Array<[string, (r: StatusReport) => void]> = [
     ["running, as is", () => {}],

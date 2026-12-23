@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`home navigation: exact routes, as before > a straight line 1`] = `
+exports[`home navigation: exact routes > a straight line 1`] = `
 {
   "ok": true,
   "route": {
@@ -21,7 +21,7 @@ exports[`home navigation: exact routes, as before > a straight line 1`] = `
 }
 `;
 
-exports[`home navigation: exact routes, as before > across the block 1`] = `
+exports[`home navigation: exact routes > across the block 1`] = `
 {
   "ok": true,
   "route": {
@@ -50,7 +50,7 @@ exports[`home navigation: exact routes, as before > across the block 1`] = `
 }
 `;
 
-exports[`home navigation: exact routes, as before > corner to corner 1`] = `
+exports[`home navigation: exact routes > corner to corner 1`] = `
 {
   "ok": true,
   "route": {
@@ -79,7 +79,7 @@ exports[`home navigation: exact routes, as before > corner to corner 1`] = `
 }
 `;
 
-exports[`home navigation: exact routes, as before > off the perch 1`] = `
+exports[`home navigation: exact routes > off the perch 1`] = `
 {
   "ok": true,
   "route": {
@@ -112,7 +112,7 @@ exports[`home navigation: exact routes, as before > off the perch 1`] = `
 }
 `;
 
-exports[`home navigation: exact routes, as before > onto the perch 1`] = `
+exports[`home navigation: exact routes > onto the perch 1`] = `
 {
   "ok": true,
   "route": {
@@ -133,7 +133,7 @@ exports[`home navigation: exact routes, as before > onto the perch 1`] = `
 }
 `;
 
-exports[`home navigation: exact routes, as before > the same spot 1`] = `
+exports[`home navigation: exact routes > the same spot 1`] = `
 {
   "ok": true,
   "route": {
@@ -154,7 +154,7 @@ exports[`home navigation: exact routes, as before > the same spot 1`] = `
 }
 `;
 
-exports[`home navigation: exact routes, as before > the starter room 1`] = `
+exports[`home navigation: exact routes > the starter room 1`] = `
 {
   "ok": true,
   "route": {
@@ -187,7 +187,7 @@ exports[`home navigation: exact routes, as before > the starter room 1`] = `
 }
 `;
 
-exports[`home navigation: exact routes, as before > the starter room, across 1`] = `
+exports[`home navigation: exact routes > the starter room, across 1`] = `
 {
   "nearest": 5.303300858899107,
   "ok": false,

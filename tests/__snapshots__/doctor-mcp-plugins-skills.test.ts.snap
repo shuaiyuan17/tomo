@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`tomo doctor: MCP servers > says each connection state and sign-in as before, with the fixes in order 1`] = `
+exports[`tomo doctor: MCP servers > says each connection state and sign-in, with the fixes in order 1`] = `
 {
   "detail": "7 configured, 1 not loaded; 5 need attention",
   "fix": "Write the values into ~/.tomo/config.json (autostart does not see your shell's variables), then \`tomo restart\`; Send Tomo \`/mcp login <server>\` in a private chat; Check the server's entry in ~/.tomo/config.json and \`tomo logs\`, then send Tomo \`/mcp reconnect <server>\`",
@@ -43,7 +43,7 @@ exports[`tomo doctor: MCP servers > says each connection state and sign-in as be
 }
 `;
 
-exports[`tomo doctor: MCP servers > says each connection state and sign-in as before, with the fixes in order 2`] = `
+exports[`tomo doctor: MCP servers > says each connection state and sign-in, with the fixes in order 2`] = `
 {
   "detail": "1 configured (Tomo is not running: connections not known)",
   "items": [

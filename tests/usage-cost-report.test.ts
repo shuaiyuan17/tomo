@@ -337,7 +337,7 @@ describe("Cost report: cloud tasks", () => {
 });
 
 describe("Cost report: every list at once", () => {
-  it("is the same report as before for rows inside and outside the range and the glance", () => {
+  it("reports rows inside and outside the range, and the glance", () => {
     write("2026-10.ndjson", [
       row("2026-10-20T09:00:00-07:00", 1.5, { sessionKey: "telegram:-1", source: "group" }),
       row("2026-10-20T10:00:00-07:00", 0.75, { source: "cron", jobName: "named-only" }),

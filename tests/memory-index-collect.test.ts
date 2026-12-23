@@ -50,9 +50,9 @@ const CASES: Record<string, CaseOptions> = {
   fewFiles: { maxFiles: 3 },
 };
 
-describe("collectMemoryFiles, as before", () => {
+describe("collectMemoryFiles: what each set of options walks", () => {
   for (const [name, opts] of Object.entries(CASES)) {
-    it(`walks memory the same way: ${name}`, () => {
+    it(`walks memory with options: ${name}`, () => {
       expect(collect(opts)).toMatchSnapshot();
     });
   }
@@ -62,7 +62,7 @@ describe("collectMemoryFiles, as before", () => {
   });
 });
 
-describe("renderMemoryFilesList, as before", () => {
+describe("renderMemoryFilesList", () => {
   const entry = (path: string, extra: Partial<MemoryFileEntry> = {}): MemoryFileEntry => ({ path, version: "v", bytes: 1, listed: true, description: `about ${path}`, ...extra });
   it("cuts past the budget and names the folder the rest share, or none", () => {
     const long = "d".repeat(300);

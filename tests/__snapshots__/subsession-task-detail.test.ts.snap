@@ -1,12 +1,12 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`task_status detail > says every part of a task as before > a bare task 1`] = `
+exports[`task_status detail > says every part of a task > a bare task 1`] = `
 "s4: Plan the trip
 Status: active
 Created 2d ago, last activity 5m ago"
 `;
 
-exports[`task_status detail > says every part of a task as before > a bare task with a report and its brief 1`] = `
+exports[`task_status detail > says every part of a task > a bare task with a report and its brief 1`] = `
 "s4: Plan the trip
 Status: active
 Created 2d ago, last activity 5m ago
@@ -18,7 +18,7 @@ Report:
 Done."
 `;
 
-exports[`task_status detail > says every part of a task as before > every part 1`] = `
+exports[`task_status detail > says every part of a task > every part 1`] = `
 "s4: Plan the trip
 Status: waiting for your answer — the hotel answers
 Created 2d ago, last activity 5m ago
@@ -66,7 +66,7 @@ Recent status changes:
 - 2026-12-01T11:35:00.000Z: active → waiting on e5"
 `;
 
-exports[`task_status detail > says every part of a task as before > finished, needing the owner 1`] = `
+exports[`task_status detail > says every part of a task > finished, needing the owner 1`] = `
 "s4: Plan the trip
 Status: finished, needs the owner — the hotel answers
 The owner has to: sign the form (report 3; task_done("s4", 3) once they say it is done)
@@ -112,7 +112,7 @@ Recent status changes:
 - 2026-12-01T11:35:00.000Z: active → waiting on e5"
 `;
 
-exports[`task_status detail > says every part of a task as before > with its brief, background work running 1`] = `
+exports[`task_status detail > says every part of a task > with its brief, background work running 1`] = `
 "s4: Plan the trip
 Status: working (background task running) — when that is done: the hotel answers
 Created 2d ago, last activity 5m ago

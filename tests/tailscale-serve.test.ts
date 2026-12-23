@@ -219,7 +219,7 @@ describe("runTailscaleQuietly", () => {
   }, 15_000);
 });
 
-describe("tomo web --tailscale: every way it ends, as before", () => {
+describe("tomo web --tailscale: every way it ends", () => {
   const failing = (fail: (args: string[]) => boolean) => {
     const ts = fakeTailscale();
     const run = vi.fn(async (command: string, args: string[]) => {

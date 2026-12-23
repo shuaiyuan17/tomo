@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`MemoryStore path resolution, as before > refuses and allows the same paths for deepSpace 1`] = `
+exports[`MemoryStore path resolution > which paths it refuses and allows for deepSpace 1`] = `
 {
   ""  "": {
     "read": "A path is required, relative to memory/, e.g. "travel.md".",
@@ -145,7 +145,7 @@ exports[`MemoryStore path resolution, as before > refuses and allows the same pa
 }
 `;
 
-exports[`MemoryStore path resolution, as before > refuses and allows the same paths for group 1`] = `
+exports[`MemoryStore path resolution > which paths it refuses and allows for group 1`] = `
 {
   ""  "": {
     "read": "A path is required, relative to memory/, e.g. "travel.md".",
@@ -290,7 +290,7 @@ exports[`MemoryStore path resolution, as before > refuses and allows the same pa
 }
 `;
 
-exports[`MemoryStore path resolution, as before > refuses and allows the same paths for groupOutside 1`] = `
+exports[`MemoryStore path resolution > which paths it refuses and allows for groupOutside 1`] = `
 {
   ""  "": {
     "read": "A path is required, relative to memory/, e.g. "travel.md".",
@@ -435,7 +435,7 @@ exports[`MemoryStore path resolution, as before > refuses and allows the same pa
 }
 `;
 
-exports[`MemoryStore path resolution, as before > refuses and allows the same paths for groupView 1`] = `
+exports[`MemoryStore path resolution > which paths it refuses and allows for groupView 1`] = `
 {
   ""  "": {
     "read": "A path is required, relative to memory/, e.g. "travel.md".",
@@ -580,7 +580,7 @@ exports[`MemoryStore path resolution, as before > refuses and allows the same pa
 }
 `;
 
-exports[`MemoryStore path resolution, as before > refuses and allows the same paths for mixed 1`] = `
+exports[`MemoryStore path resolution > which paths it refuses and allows for mixed 1`] = `
 {
   ""  "": {
     "read": "A path is required, relative to memory/, e.g. "travel.md".",
@@ -725,7 +725,7 @@ exports[`MemoryStore path resolution, as before > refuses and allows the same pa
 }
 `;
 
-exports[`MemoryStore path resolution, as before > refuses and allows the same paths for mixedReadOnly 1`] = `
+exports[`MemoryStore path resolution > which paths it refuses and allows for mixedReadOnly 1`] = `
 {
   ""  "": {
     "read": "A path is required, relative to memory/, e.g. "travel.md".",
@@ -870,7 +870,7 @@ exports[`MemoryStore path resolution, as before > refuses and allows the same pa
 }
 `;
 
-exports[`MemoryStore path resolution, as before > refuses and allows the same paths for owner 1`] = `
+exports[`MemoryStore path resolution > which paths it refuses and allows for owner 1`] = `
 {
   ""  "": {
     "read": "A path is required, relative to memory/, e.g. "travel.md".",
@@ -1015,7 +1015,7 @@ exports[`MemoryStore path resolution, as before > refuses and allows the same pa
 }
 `;
 
-exports[`MemoryStore path resolution, as before > refuses and allows the same paths for readOnly 1`] = `
+exports[`MemoryStore path resolution > which paths it refuses and allows for readOnly 1`] = `
 {
   ""  "": {
     "read": "A path is required, relative to memory/, e.g. "travel.md".",
@@ -1160,7 +1160,7 @@ exports[`MemoryStore path resolution, as before > refuses and allows the same pa
 }
 `;
 
-exports[`MemoryStore path resolution, as before > refuses and allows the same paths for space 1`] = `
+exports[`MemoryStore path resolution > which paths it refuses and allows for space 1`] = `
 {
   ""  "": {
     "read": "A path is required, relative to memory/, e.g. "travel.md".",
@@ -1305,7 +1305,7 @@ exports[`MemoryStore path resolution, as before > refuses and allows the same pa
 }
 `;
 
-exports[`MemoryStore path resolution, as before > refuses and allows the same paths for subsession 1`] = `
+exports[`MemoryStore path resolution > which paths it refuses and allows for subsession 1`] = `
 {
   ""  "": {
     "read": "A path is required, relative to memory/, e.g. "travel.md".",

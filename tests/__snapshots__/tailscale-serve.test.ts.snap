@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`tomo web --tailscale: every way it ends, as before > already live 1`] = `
+exports[`tomo web --tailscale: every way it ends > already live 1`] = `
 {
   "code": 0,
   "out": [
@@ -14,7 +14,7 @@ exports[`tomo web --tailscale: every way it ends, as before > already live 1`] =
 }
 `;
 
-exports[`tomo web --tailscale: every way it ends, as before > daemon stopped, pairing off, origin replaced 1`] = `
+exports[`tomo web --tailscale: every way it ends > daemon stopped, pairing off, origin replaced 1`] = `
 {
   "code": 0,
   "out": [
@@ -32,7 +32,7 @@ exports[`tomo web --tailscale: every way it ends, as before > daemon stopped, pa
 }
 `;
 
-exports[`tomo web --tailscale: every way it ends, as before > foreground serve 1`] = `
+exports[`tomo web --tailscale: every way it ends > foreground serve 1`] = `
 {
   "code": 1,
   "out": [
@@ -42,7 +42,7 @@ exports[`tomo web --tailscale: every way it ends, as before > foreground serve 1
 }
 `;
 
-exports[`tomo web --tailscale: every way it ends, as before > funnel on 1`] = `
+exports[`tomo web --tailscale: every way it ends > funnel on 1`] = `
 {
   "code": 1,
   "out": [
@@ -52,7 +52,7 @@ exports[`tomo web --tailscale: every way it ends, as before > funnel on 1`] = `
 }
 `;
 
-exports[`tomo web --tailscale: every way it ends, as before > no MagicDNS name 1`] = `
+exports[`tomo web --tailscale: every way it ends > no MagicDNS name 1`] = `
 {
   "code": 1,
   "out": [
@@ -62,7 +62,7 @@ exports[`tomo web --tailscale: every way it ends, as before > no MagicDNS name 1
 }
 `;
 
-exports[`tomo web --tailscale: every way it ends, as before > no answer from the CLI 1`] = `
+exports[`tomo web --tailscale: every way it ends > no answer from the CLI 1`] = `
 {
   "code": 1,
   "out": [
@@ -72,7 +72,7 @@ exports[`tomo web --tailscale: every way it ends, as before > no answer from the
 }
 `;
 
-exports[`tomo web --tailscale: every way it ends, as before > not installed 1`] = `
+exports[`tomo web --tailscale: every way it ends > not installed 1`] = `
 {
   "code": 1,
   "out": [
@@ -82,7 +82,7 @@ exports[`tomo web --tailscale: every way it ends, as before > not installed 1`] 
 }
 `;
 
-exports[`tomo web --tailscale: every way it ends, as before > not signed in 1`] = `
+exports[`tomo web --tailscale: every way it ends > not signed in 1`] = `
 {
   "code": 1,
   "out": [
@@ -92,7 +92,7 @@ exports[`tomo web --tailscale: every way it ends, as before > not signed in 1`] 
 }
 `;
 
-exports[`tomo web --tailscale: every way it ends, as before > restart declined, tagged node 1`] = `
+exports[`tomo web --tailscale: every way it ends > restart declined, tagged node 1`] = `
 {
   "code": 0,
   "out": [
@@ -110,7 +110,7 @@ exports[`tomo web --tailscale: every way it ends, as before > restart declined, 
 }
 `;
 
-exports[`tomo web --tailscale: every way it ends, as before > restart fails, owner set 1`] = `
+exports[`tomo web --tailscale: every way it ends > restart fails, owner set 1`] = `
 {
   "code": 0,
   "out": [
@@ -128,7 +128,7 @@ exports[`tomo web --tailscale: every way it ends, as before > restart fails, own
 }
 `;
 
-exports[`tomo web --tailscale: every way it ends, as before > serve elsewhere 1`] = `
+exports[`tomo web --tailscale: every way it ends > serve elsewhere 1`] = `
 {
   "code": 1,
   "out": [
@@ -138,7 +138,7 @@ exports[`tomo web --tailscale: every way it ends, as before > serve elsewhere 1`
 }
 `;
 
-exports[`tomo web --tailscale: every way it ends, as before > serve exits non-zero 1`] = `
+exports[`tomo web --tailscale: every way it ends > serve exits non-zero 1`] = `
 {
   "code": 1,
   "out": [
@@ -148,7 +148,7 @@ exports[`tomo web --tailscale: every way it ends, as before > serve exits non-ze
 }
 `;
 
-exports[`tomo web --tailscale: every way it ends, as before > serve status unreadable 1`] = `
+exports[`tomo web --tailscale: every way it ends > serve status unreadable 1`] = `
 {
   "code": 1,
   "out": [
@@ -158,7 +158,7 @@ exports[`tomo web --tailscale: every way it ends, as before > serve status unrea
 }
 `;
 
-exports[`tomo web --tailscale: every way it ends, as before > stopped 1`] = `
+exports[`tomo web --tailscale: every way it ends > stopped 1`] = `
 {
   "code": 1,
   "out": [
@@ -168,7 +168,7 @@ exports[`tomo web --tailscale: every way it ends, as before > stopped 1`] = `
 }
 `;
 
-exports[`tomo web --tailscale: every way it ends, as before > web off 1`] = `
+exports[`tomo web --tailscale: every way it ends > web off 1`] = `
 {
   "code": 1,
   "out": [

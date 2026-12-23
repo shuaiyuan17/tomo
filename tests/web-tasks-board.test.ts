@@ -312,7 +312,7 @@ describe("TaskBoard", () => {
   });
 });
 
-describe("TaskBoard: a scripted run, as before", () => {
+describe("TaskBoard: a scripted run", () => {
   it("records tool uses, activity and models, routes slots, and lets them go with their tasks", () => {
     vi.useFakeTimers({ now: 50_000 });
     const published: Array<[string, WebTask[]]> = [];

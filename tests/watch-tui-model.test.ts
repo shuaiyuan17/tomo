@@ -231,7 +231,7 @@ describe("watch TUI model", () => {
   });
 });
 
-describe("applyEvent: every event as before", () => {
+describe("applyEvent: every event", () => {
   it("folds a mixed stream into the same feed and vitals, live and as backfill", () => {
     const events = [
       { type: "transcript", ts: 1, sessionKey: "telegram:-100", role: "user", channel: "telegram", sender: "Sam", text: "hi all" },

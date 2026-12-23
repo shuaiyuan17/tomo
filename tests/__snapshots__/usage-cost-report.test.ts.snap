@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Cost report: every list at once > is the same report as before for rows inside and outside the range and the glance > no groups, no top turns 1`] = `
+exports[`Cost report: every list at once > reports rows inside and outside the range, and the glance > no groups, no top turns 1`] = `
 {
   "cloud": {
     "costUsd": 7,
@@ -610,7 +610,7 @@ exports[`Cost report: every list at once > is the same report as before for rows
 }
 `;
 
-exports[`Cost report: every list at once > is the same report as before for rows inside and outside the range and the glance > range before the glance 1`] = `
+exports[`Cost report: every list at once > reports rows inside and outside the range, and the glance > range before the glance 1`] = `
 {
   "cloud": {
     "costUsd": 9,
@@ -1306,7 +1306,7 @@ exports[`Cost report: every list at once > is the same report as before for rows
 }
 `;
 
-exports[`Cost report: every list at once > is the same report as before for rows inside and outside the range and the glance > range inside the glance 1`] = `
+exports[`Cost report: every list at once > reports rows inside and outside the range, and the glance > range inside the glance 1`] = `
 {
   "cloud": {
     "costUsd": 7,

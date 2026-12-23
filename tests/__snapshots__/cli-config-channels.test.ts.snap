@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`tomo config → Channels, as before > Telegram: a blank token with none set, a token, a blank one kept, a cancelled menu, a group added 1`] = `
+exports[`tomo config → Channels > Telegram: a blank token with none set, a token, a blank one kept, a cancelled menu, a group added 1`] = `
 [
   [
     "select",
@@ -446,7 +446,7 @@ exports[`tomo config → Channels, as before > Telegram: a blank token with none
 ]
 `;
 
-exports[`tomo config → Channels, as before > iMessage: enabled (and once not), the owner asked for, the imsg path set and cleared, then disabled > enable refused 1`] = `
+exports[`tomo config → Channels > iMessage: enabled (and once not), the owner asked for, the imsg path set and cleared, then disabled > enable refused 1`] = `
 [
   [
     "select",
@@ -525,7 +525,7 @@ exports[`tomo config → Channels, as before > iMessage: enabled (and once not),
 ]
 `;
 
-exports[`tomo config → Channels, as before > iMessage: enabled (and once not), the owner asked for, the imsg path set and cleared, then disabled > menu 1`] = `
+exports[`tomo config → Channels > iMessage: enabled (and once not), the owner asked for, the imsg path set and cleared, then disabled > menu 1`] = `
 [
   [
     "select",
@@ -1129,7 +1129,7 @@ exports[`tomo config → Channels, as before > iMessage: enabled (and once not),
 ]
 `;
 
-exports[`tomo config → Channels, as before > iMessage: no owner choice once the owner has a handle 1`] = `
+exports[`tomo config → Channels > iMessage: no owner choice once the owner has a handle 1`] = `
 [
   [
     "select",

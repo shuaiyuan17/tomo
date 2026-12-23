@@ -350,7 +350,7 @@ describe("a request written in a space", () => {
 });
 
 describe("WebRequestJournal.load: what each record restores", () => {
-  it("reads each field of a received record as before, and applies later records to it", () => {
+  it("reads each field of a received record, and applies later records to it", () => {
     mkdirSync(dirname(path), { recursive: true });
     const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
     const lines = [

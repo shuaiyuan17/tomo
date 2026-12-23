@@ -78,6 +78,14 @@ it("an interrupted message is a problem in the composer status until the owner w
   // The interrupted one is known to the page (its bubble says so) and yet not the composer's news.
   await browserExpect(page.locator("article.message.user").filter({ hasText: "first" })).toContainText("Interrupted");
   await browserExpect(status).not.toContainText(interrupted);
+
+  // Enough replies since that neither message is on the page of history a reload reads.
+  const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
+  for (let i = 1; i <= 120; i++) store.append("dm:owner", { role: "assistant", content: `Report ${i}.`, channel: "telegram", timestamp: Date.now() });
+  await page.reload();
+  await browserExpect(page.getByText("Report 120.", { exact: true })).toBeVisible();
+  await browserExpect(page.locator("article.message.user")).toHaveCount(0);
+  await browserExpect(status).not.toContainText(interrupted);
 });
 
 it("one composer status follows a request, and a plain finish leaves it quiet", async () => {

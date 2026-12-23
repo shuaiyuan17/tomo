@@ -55,6 +55,8 @@ export function putRequest(requests: WebRequest[], request: WebRequest): WebRequ
 export function latestRequest(requests: WebRequest[], history: HistoryPage, sessionId: string): WebRequest | undefined {
   const latest = requests.filter((r) => r.sessionId === sessionId).at(-1);
   if (latest?.state !== "interrupted") return latest;
+  // Dealt with, and further back than what is loaded: what the owner wrote after it may be back there too.
+  if (!awaitingOwner(latest) && history.nextCursor !== null && !history.messages.some((m) => m.requestId === latest.requestId)) return undefined;
   const sentAt = latest.timestamp ?? Infinity;
   const wroteSince = history.messages.some((m) => m.role === "user" && (!m.group || m.group.owner) && m.requestId !== latest.requestId && m.timestamp > sentAt);
   return wroteSince ? undefined : latest;

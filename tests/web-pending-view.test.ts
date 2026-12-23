@@ -92,6 +92,14 @@ describe("the conversation's latest request", () => {
     // Not recorded at all: nothing else would say it went unanswered.
     expect(latest([request("lost", { state: "interrupted", timestamp: 1_000 })])).toBe("lost");
   });
+  it("is not one dealt with that lies before the loaded history; one still waiting on the owner is", () => {
+    const loaded: HistoryPage = { messages: [message("r", { role: "assistant", timestamp: 5_000 })], nextCursor: "older" };
+    const find = (interrupted: WebRequest, history: HistoryPage) => latestRequest([interrupted], history, "owner")?.requestId;
+    expect(find(old, loaded)).toBeUndefined();
+    expect(find(old, { ...loaded, messages: [own, ...loaded.messages] })).toBe("old");
+    expect(find(old, { ...loaded, nextCursor: null })).toBe("old");
+    expect(find(request("old", { state: "interrupted", timestamp: 1_000 }), loaded)).toBe("old");
+  });
   it("is another state's request whatever the history holds, and never another conversation's", () => {
     const later = message("m2", { timestamp: 9_000 });
     for (const state of ["queued", "running", "completed", "failed", "refused", "unknown"] as const) expect(latest([request("r", { state, timestamp: 1_000 })], later)).toBe("r");

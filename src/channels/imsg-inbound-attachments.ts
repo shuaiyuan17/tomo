@@ -401,35 +401,9 @@ export class ImsgAttachmentIntake {
   private async checkDeferredAttachments(watch: DeferredAttachmentWatch): Promise<void> {
     if (!this.isLiveWatch(watch)) return;
 
-    // Done when chat.db's transfer_state says so and the file is non-empty;
-    // without a usable row, a non-zero size held across two polls (weaker: a
-    // paused write holds its size too).
-    const rows = this.attachmentLookup.attachmentsForMessage(watch.messageId);
-    const bound = this.bindAttachmentRows(watch, rows);
-    const ready: DeferredAttachment[] = [];
-    const transferFailed: DeferredAttachment[] = [];
-    for (const pending of watch.remaining) {
-      // A stop mid-check must not keep probing the disk or chat.db.
-      if (this.deps.isStopping()) return;
-      const row = bound.get(pending);
-      if (row?.path && !this.hasAttachmentPath(pending.att)) {
-        log.info({ messageId: watch.messageId, path: row.path }, "Deferred imsg attachment path resolved from chat.db");
-        pending.att = { ...pending.att, original_path: row.path };
-      }
-      const onDisk = await this.resolveOnDiskAttachment(pending.att);
-      const size = onDisk && !onDisk.empty ? onDisk.size : null;
-      const state = row?.transferState ?? null;
-      if (state !== null) {
-        if (state === TRANSFER_STATE_FAILED) transferFailed.push(pending);
-        // Complete and empty: an empty file, if a file is what was sent.
-        else if (state === TRANSFER_STATE_COMPLETE && (size !== null || (onDisk && this.isFileAttachment(pending.att) && !shortOfDeclaredSize(onDisk)))) ready.push(pending);
-      } else if (size !== null && size === pending.lastSize) {
-        // A paused video or PDF holds its size and looks whole: without chat.db's word, short of declared is not taken.
-        if (this.attachmentMime(pending.att).startsWith("image/") || !onDisk || !shortOfDeclaredSize(onDisk)) ready.push(pending);
-      }
-      pending.lastSize = size;
-    }
-    if (!this.isLiveWatch(watch)) return;
+    const sorted = await this.sortPending(watch);
+    if (!sorted || !this.isLiveWatch(watch)) return;
+    const { ready, transferFailed } = sorted;
 
     if (transferFailed.length > 0) {
       watch.remaining = watch.remaining.filter((p) => !transferFailed.includes(p));
@@ -473,6 +447,46 @@ export class ImsgAttachmentIntake {
       return;
     }
     this.scheduleDeferredCheck(watch);
+  }
+
+  /**
+   * Which pending attachments are ready and which failed in transfer. Done when
+   * chat.db's transfer_state says so and the file is non-empty; without a
+   * usable row, a non-zero size held across two polls (weaker: a paused write
+   * holds its size too). Null when Tomo began stopping mid-check.
+   */
+  private async sortPending(watch: DeferredAttachmentWatch): Promise<{ ready: DeferredAttachment[]; transferFailed: DeferredAttachment[] } | null> {
+    const bound = this.bindAttachmentRows(watch, this.attachmentLookup.attachmentsForMessage(watch.messageId));
+    const ready: DeferredAttachment[] = [];
+    const transferFailed: DeferredAttachment[] = [];
+    for (const pending of watch.remaining) {
+      // A stop mid-check must not keep probing the disk or chat.db.
+      if (this.deps.isStopping()) return null;
+      const row = bound.get(pending);
+      if (row?.path && !this.hasAttachmentPath(pending.att)) {
+        log.info({ messageId: watch.messageId, path: row.path }, "Deferred imsg attachment path resolved from chat.db");
+        pending.att = { ...pending.att, original_path: row.path };
+      }
+      const onDisk = await this.resolveOnDiskAttachment(pending.att);
+      const size = onDisk && !onDisk.empty ? onDisk.size : null;
+      const verdict = this.pendingVerdict(pending, onDisk, size, row?.transferState ?? null);
+      if (verdict === "failed") transferFailed.push(pending);
+      else if (verdict === "ready") ready.push(pending);
+      pending.lastSize = size;
+    }
+    return { ready, transferFailed };
+  }
+
+  /** One pending attachment by chat.db's transfer state when there is one, else by its size held across two polls. */
+  private pendingVerdict(pending: DeferredAttachment, onDisk: Parameters<typeof shortOfDeclaredSize>[0] | null, size: number | null, state: number | null): "ready" | "failed" | "waiting" {
+    if (state !== null) {
+      if (state === TRANSFER_STATE_FAILED) return "failed";
+      // Complete and empty: an empty file, if a file is what was sent.
+      return state === TRANSFER_STATE_COMPLETE && (size !== null || (onDisk && this.isFileAttachment(pending.att) && !shortOfDeclaredSize(onDisk))) ? "ready" : "waiting";
+    }
+    if (size === null || size !== pending.lastSize) return "waiting";
+    // A paused video or PDF holds its size and looks whole: without chat.db's word, short of declared is not taken.
+    return this.attachmentMime(pending.att).startsWith("image/") || !onDisk || !shortOfDeclaredSize(onDisk) ? "ready" : "waiting";
   }
 
   private giveUpDeferredWatch(watch: DeferredAttachmentWatch, timeoutMs: number): void {

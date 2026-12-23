@@ -184,7 +184,7 @@
   },
   "src/channels/imsg-inbound-attachments.ts": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "src/channels/web.ts": {

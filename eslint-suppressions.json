@@ -73,11 +73,6 @@
       "count": 1
     }
   },
-  "src/agent/running-agents-ledger.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/agent/sdk-options.ts": {
     "complexity": {
       "count": 2

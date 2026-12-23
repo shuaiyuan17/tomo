@@ -76,6 +76,12 @@ export interface RunningAgentsLedgerOptions {
 /** Subagent types the SDK cannot resume from their transcript. */
 export const NOT_RESUMABLE_SUBAGENTS: ReadonlySet<string> = new Set(["Explore", "Plan"]);
 
+/** Did an event change what the ledger shows of a task, beyond its activity? */
+function recordMoved(prev: RunningTaskRecord, rec: RunningTaskRecord): boolean {
+  return rec.subagentType !== prev.subagentType || rec.description !== prev.description
+    || rec.startedAt !== prev.startedAt || rec.transcriptPath !== prev.transcriptPath;
+}
+
 function kindOf(task: WatchTask): InterruptedKind | undefined {
   if (task.ambient || task.status || task.parentTaskId) return undefined;
   if (task.taskType === "local_agent" || task.taskType === "remote_agent") return "agent";
@@ -237,10 +243,7 @@ export class RunningAgentsLedger {
       const kind = kindOf(task);
       if (!kind) continue;
       const prev = old.get(task.taskId);
-      const progressKey = `${sessionKey}\0${task.taskId}`;
-      const fingerprint = JSON.stringify([task.runId, task.lastTool, task.summary, task.toolUses]);
-      const progressed = this.progress.get(progressKey) !== fingerprint;
-      this.progress.set(progressKey, fingerprint);
+      const progressed = this.noteProgress(sessionKey, task);
       if (!prev) {
         membershipChanged = true;
         next.set(task.taskId, {
@@ -253,17 +256,8 @@ export class RunningAgentsLedger {
         });
         continue;
       }
-      const rec: RunningTaskRecord = {
-        ...prev,
-        ...(task.subagentType ? { subagentType: task.subagentType } : {}),
-        description: task.description || prev.description,
-        // A new run (SendMessage resumed it) restarts the clock.
-        startedAt: task.startedAt || prev.startedAt,
-        lastActivityAt: progressed ? now : prev.lastActivityAt,
-        ...(prev.transcriptPath ? {} : this.transcriptFor(sessionKey, task.taskId, kind)),
-      };
-      if (rec.subagentType !== prev.subagentType || rec.description !== prev.description
-        || rec.startedAt !== prev.startedAt || rec.transcriptPath !== prev.transcriptPath) membershipChanged = true;
+      const rec = this.updatedRecord(sessionKey, prev, task, kind, progressed ? now : prev.lastActivityAt);
+      if (recordMoved(prev, rec)) membershipChanged = true;
       if (progressed) activityChanged = true;
       next.set(task.taskId, rec);
     }
@@ -272,22 +266,53 @@ export class RunningAgentsLedger {
       ...tasks.filter((t) => t.status === "completed").map((t) => t.taskId),
       ...ended.filter((e) => e.status === "completed").map((e) => e.taskId),
     ]);
-    for (const [id, prev] of old) {
-      if (next.has(id)) continue;
-      membershipChanged = true;
-      this.progress.delete(`${sessionKey}\0${id}`);
-      if (completed.has(id)) {
-        // Ended on its own: no longer gated.
-        this.resumes.delete(idOf(sessionKey, id));
-      } else if (this.opts.autoResume && isResumable(prev) && !this.resumes.has(idOf(sessionKey, id))) {
-        // Gone without completing (its CLI died, the session was closed, it
-        // failed or was stopped): resuming it is a resume like any other.
-        this.resumes.set(idOf(sessionKey, id), { sessionKey, taskId: id, count: 0 });
-      }
-    }
+    if (this.forgetGone(sessionKey, old, next, completed)) membershipChanged = true;
     if (next.size > 0) this.running.set(sessionKey, next);
     else this.running.delete(sessionKey);
     if (membershipChanged || (activityChanged && now - this.lastWriteAt >= this.activityWriteMs)) this.persist();
+  }
+
+  /** Record the task's progress fingerprint; true when it moved since the last event. */
+  private noteProgress(sessionKey: string, task: WatchTask): boolean {
+    const progressKey = `${sessionKey}\0${task.taskId}`;
+    const fingerprint = JSON.stringify([task.runId, task.lastTool, task.summary, task.toolUses]);
+    const progressed = this.progress.get(progressKey) !== fingerprint;
+    this.progress.set(progressKey, fingerprint);
+    return progressed;
+  }
+
+  /** A listed task's record after an event: what the event leaves empty is kept from `prev`. */
+  private updatedRecord(sessionKey: string, prev: RunningTaskRecord, task: WatchTask, kind: InterruptedKind, lastActivityAt: number): RunningTaskRecord {
+    return {
+      ...prev,
+      ...(task.subagentType ? { subagentType: task.subagentType } : {}),
+      description: task.description || prev.description,
+      // A new run (SendMessage resumed it) restarts the clock.
+      startedAt: task.startedAt || prev.startedAt,
+      lastActivityAt,
+      ...(prev.transcriptPath ? {} : this.transcriptFor(sessionKey, task.taskId, kind)),
+    };
+  }
+
+  /**
+   * Forget the session's tasks in `old` that `next` no longer lists. One that
+   * completed is no longer gated; one gone without completing (its CLI died,
+   * the session was closed, it failed or was stopped) is gated like any
+   * resume. True when any was gone.
+   */
+  private forgetGone(sessionKey: string, old: ReadonlyMap<string, RunningTaskRecord>, next: ReadonlyMap<string, RunningTaskRecord>, completed: ReadonlySet<string>): boolean {
+    let gone = false;
+    for (const [id, prev] of old) {
+      if (next.has(id)) continue;
+      gone = true;
+      this.progress.delete(`${sessionKey}\0${id}`);
+      if (completed.has(id)) {
+        this.resumes.delete(idOf(sessionKey, id));
+      } else if (this.opts.autoResume && isResumable(prev) && !this.resumes.has(idOf(sessionKey, id))) {
+        this.resumes.set(idOf(sessionKey, id), { sessionKey, taskId: id, count: 0 });
+      }
+    }
+    return gone;
   }
 
   private transcriptFor(sessionKey: string, taskId: string, kind: InterruptedKind): { transcriptPath?: string } {

@@ -56,8 +56,8 @@ export class OwnerActionLog {
       const ids = rows.map((row) => row.id);
       if (text === undefined) { this.forget(ids); return undefined; }
       const fresh = rows.filter((row) => !row.handed).map((row) => row.id);
-      // Before the turn runs: a crash in it must find them marked.
-      this.mark(fresh, true);
+      // Before the turn runs: a crash in it must find them marked. Unmarked, an undo would cancel what the turn read, so it waits.
+      if (!this.mark(fresh, true)) return undefined;
       this.held = true;
       return {
         text,
@@ -78,8 +78,8 @@ export class OwnerActionLog {
       .map((row) => ({ id: row.id, at: row.at, handed: row.handed !== 0, action: JSON.parse(row.action) as OwnerAction }));
   }
 
-  private mark(ids: readonly number[], handed: boolean): void {
-    this.write("mark", (run) => { for (const id of ids) run("UPDATE owner_actions SET handed = ? WHERE id = ?", handed ? 1 : 0, id); });
+  private mark(ids: readonly number[], handed: boolean): boolean {
+    return this.write("mark", (run) => { for (const id of ids) run("UPDATE owner_actions SET handed = ? WHERE id = ?", handed ? 1 : 0, id); });
   }
 
   private forget(ids: readonly number[]): void {

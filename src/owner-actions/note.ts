@@ -101,14 +101,19 @@ function mergeThing(rows: readonly OwnerActionRow[]): Line | undefined {
   let changes = [...aspects].map(([aspect, of]) => mergeAspect(aspect, of)).filter((change) => change !== undefined);
   const existence = changes.find((change) => change.aspect === "exists");
   const lastExists = aspects.get("exists")?.filter((row) => !row.action.implied).at(-1)?.action;
-  // Gone: whatever else was done to it no longer matters.
-  if (existence?.after === null) changes = [existence];
+  let was = "";
+  // Gone: whatever else was done to it no longer matters, but Tomo knows it by the name it had.
+  if (existence?.after === null) {
+    changes = [existence];
+    const known = aspects.get("name")?.[0]?.action.from;
+    if (known !== undefined && known !== last.action.label) was = ` (was ${quote(known)})`;
+  }
   else if (!existence && lastExists?.after === null) return undefined;
   // Made since the last note: its line already carries the name it has now.
   else if (existence?.before === null) changes = changes.filter((change) => change.aspect !== "name");
   if (changes.length === 0) return undefined;
   const again = rows.some((row) => row.handed) ? " (you may have been told already)" : "";
-  return { at: last.at, text: `${KINDS[last.action.kind]} ${quote(last.action.label)}: ${changes.map((change) => change.told).join("; ")}${again}` };
+  return { at: last.at, text: `${KINDS[last.action.kind]} ${quote(last.action.label)}${was}: ${changes.map((change) => change.told).join("; ")}${again}` };
 }
 
 /** The note for these rows (oldest first), or undefined when they come to nothing. */

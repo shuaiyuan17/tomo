@@ -130,6 +130,16 @@ describe("scheduled jobs, spaces, settings, MCP servers and persona files", () =
     expect(told()).toEqual([]);
   });
 
+  it("names a space renamed and then deleted as Tomo knew it", () => {
+    const spaces = recordedSpaces(spaceService({ store: new SpaceStore(root), retireSession: () => {} }), actionLog());
+    const space = spaces.create("Drafts");
+    told();
+    spaces.update(space.id, { title: "Notes" });
+    spaces.update(space.id, { title: "Letters" });
+    spaces.remove(space.id);
+    expect(told()).toEqual(['Space "Letters" (was "Drafts"): deleted']);
+  });
+
   it("tells a setting's first and last value, and nothing once it is back", () => {
     const access: WebSettingsAccess = { view: () => ({ ok: true, settings: [] }), save: (key, value) => ({ ok: true, setting: { key, value, running: value, apply: "live", pending: false } }) };
     const settings = recordedSettings(access, actionLog());
@@ -201,6 +211,16 @@ describe("the note", () => {
     closeSharedTomoDbs();
     actionLog().record(setting("city", "Rome", "Paris"));
     expect(told()).toEqual(['Setting "city": changed back to "Paris" (you may have been told already)']);
+  });
+
+  it("waits for a later turn when it cannot be marked as read", () => {
+    const log = actionLog();
+    log.record(setting("city", "Paris", "Rome"));
+    const db = sharedTomoDb(dbPath);
+    db.exec("CREATE TRIGGER refuse BEFORE UPDATE ON owner_actions BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    expect(log.take()).toBeUndefined();
+    db.exec("DROP TRIGGER refuse");
+    expect(linesOf(log.take()!.text)).toEqual(['Setting "city": changed from "Paris" to "Rome"']);
   });
 
   it("keeps what happened while the turn ran for the next one", () => {

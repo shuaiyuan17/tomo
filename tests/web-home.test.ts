@@ -242,6 +242,42 @@ describe("scene layout", () => {
     expect(node.type).toBe("window");
     expect(node.color).toBe("#f1ead9");
   });
+  it("each kind of part's own node: its type, defaults, colour and what only that type carries", () => {
+    const own = ({ children, carried, box, ...rest }: LayoutNode) => ({ ...rest, children: children.length, carried: carried.length, box });
+    const reactions = [{ kind: "spin" as const }];
+    const roots = layoutScene(scene([
+      { shape: "sphere", smooth: true, size: [2, 2, 2], scale: 0.5, at: [1, 0, 0], turn: [0, 90, 0], color: "#112233", reactions },
+      { shape: "box", smooth: false },
+      { smooth: true, picture: "cat.png" },
+      { sign: "", color: "#445566" },
+      { sign: "Hi", background: "#000000" },
+      { window: true, sign: "ignored" },
+      { kind: "nothing", picture: "dog.png" },
+      { parts: [] },
+    ])).roots;
+    expect(roots.map(own)).toEqual([
+      { key: "o0", type: "shape", shape: "sphere", smooth: true, size: [2, 2, 2], scale: 0.5, at: [1, 0, 0], turn: [0, 90, 0], color: "#112233", reactions, children: 0, carried: 0, box: { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] } },
+      { key: "o1", type: "shape", shape: "box", size: [1, 1, 1], scale: 1, at: [0, 0, 0], turn: [0, 0, 0], color: "#bfb3a0", reactions: [], children: 0, carried: 0, box: { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] } },
+      { key: "o2", type: "picture", picture: "cat.png", size: [1, 1, 1], scale: 1, at: [0, 0, 0], turn: [0, 0, 0], color: "#bfb3a0", reactions: [], children: 0, carried: 0, box: { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] } },
+      { key: "o3", type: "sign", sign: "", background: "#f4efe6", size: [1, 1, 1], scale: 1, at: [0, 0, 0], turn: [0, 0, 0], color: "#445566", reactions: [], children: 0, carried: 0, box: { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] } },
+      { key: "o4", type: "sign", sign: "Hi", background: "#000000", size: [1, 1, 1], scale: 1, at: [0, 0, 0], turn: [0, 0, 0], color: "#2a2622", reactions: [], children: 0, carried: 0, box: { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] } },
+      { key: "o5", type: "sign", sign: "ignored", background: "#f4efe6", size: [1, 1, 1], scale: 1, at: [0, 0, 0], turn: [0, 0, 0], color: "#2a2622", reactions: [], children: 0, carried: 0, box: { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] } },
+      { key: "o6", type: "picture", picture: "dog.png", size: [1, 1, 1], scale: 1, at: [0, 0, 0], turn: [0, 0, 0], color: "#bfb3a0", reactions: [], children: 0, carried: 0, box: { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] } },
+      { key: "o7", type: "group", size: [1, 1, 1], scale: 1, at: [0, 0, 0], turn: [0, 0, 0], color: "#bfb3a0", reactions: [], children: 0, carried: 0, box: { min: [0, 0, 0], max: [0, 0, 0] } },
+    ]);
+  });
+  it("a kind the scene does not have is an empty group; its own parts follow a kind's, keyed apart", () => {
+    const [missing, both] = layoutScene(scene([{ kind: "gone" }, { kind: "leg", parts: [{ shape: "cone" }] }], { leg: { parts: [{ shape: "box" }, { shape: "box" }] } })).roots;
+    expect([missing.type, missing.children.length]).toEqual(["group", 0]);
+    expect(both.children.map((c) => [c.key, c.shape])).toEqual([["o1/k0", "box"], ["o1/k1", "box"], ["o1/p0", "cone"]]);
+  });
+  it("follows nesting eight deep, no deeper", () => {
+    let part: HomePart = { shape: "box" };
+    for (let i = 0; i < 10; i++) part = { parts: [part] };
+    let node: LayoutNode | undefined = layoutScene(scene([part])).roots[0], depth = 0;
+    while (node?.children[0]) { node = node.children[0]; depth++; }
+    expect([depth, node.type]).toEqual([8, "group"]);
+  });
 });
 
 describe("the sky outside", () => {

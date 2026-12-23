@@ -143,3 +143,13 @@ describe("sub-session store: transitions go through the table", () => {
     expect(store.get(t.id)?.transitions).toHaveLength(2);
   });
 });
+
+describe("nextStatus: an event outside the union", () => {
+  // Read from data another build wrote, say: no row, and nothing a plain
+  // object inherits stands in for one.
+  it.each(["bogus", "toString", "__proto__", "constructor", "hasOwnProperty"])("%s has no rule", (event) => {
+    for (const status of ["queued", "active", "waiting", "finished", "cancelled"] as const) {
+      expect(nextStatus(status, "owner", event as SubsessionEvent)).toBeUndefined();
+    }
+  });
+});

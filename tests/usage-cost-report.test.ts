@@ -335,3 +335,31 @@ describe("Cost report: cloud tasks", () => {
     expect(r.topTurns).toHaveLength(2);
   });
 });
+
+describe("Cost report: every list at once", () => {
+  it("is the same report as before for rows inside and outside the range and the glance", () => {
+    write("2026-10.ndjson", [
+      row("2026-10-20T09:00:00-07:00", 1.5, { sessionKey: "telegram:-1", source: "group" }),
+      row("2026-10-20T10:00:00-07:00", 0.75, { source: "cron", jobName: "named-only" }),
+    ]);
+    write("2026-11.ndjson", [
+      row("2026-11-01T09:00:00-07:00", 2, { sessionKey: "telegram:-1", source: "group", overcounted: true }),
+      row("2026-11-10T09:00:00-08:00", 1, { source: "cron", jobId: "j2" }),
+      row("2026-11-10T09:30:00-08:00", 0.5, { source: "cron", jobId: "j2", jobName: "renamed" }),
+      row("2026-11-10T11:00:00-08:00", 0.25, { source: "cron" }),
+      row("2026-11-15T08:00:00-08:00", 3, { sessionKey: "telegram:-1", source: "group" }),
+      row("2026-11-15T08:30:00-08:00", 4, { sessionKey: "task:t1", source: "task", taskId: "t1" }),
+      row("2026-11-15T08:45:00-08:00", 0.5, { source: "task-relay", taskId: "t1" }),
+      row("2026-11-15T08:50:00-08:00", 0.2, { source: "task-relay" }),
+      row("2026-10-20T08:00:00-07:00", 9, { sessionKey: "task:c1", source: "task", taskId: "c1", cloud: true }),
+      row("2026-11-15T09:00:00-08:00", 7, { sessionKey: "task:c2", source: "task", taskId: "c2", cloud: true }),
+    ]);
+    const groupOf = (key: string) => (key === "telegram:-1" ? key : key === "task:t1" ? "telegram:-2" : undefined);
+    const options = { describeSession: (key: string) => ({ ...(key.startsWith("telegram") ? { id: `w-${key}` } : {}), label: key, kind: key.startsWith("dm:") ? "dm" as const : "group" as const }),
+      groupOf, dailyBudgets: new Map([["telegram:-3", 5], ["telegram:-1", 2]]), top: 4 };
+    // A range before the glance: rows in one, the other, or both.
+    expect(report({ from: "2026-10-15", to: "2026-11-01", ...options })).toMatchSnapshot("range before the glance");
+    expect(report({ from: "2026-11-01", to: "2026-11-15", ...options })).toMatchSnapshot("range inside the glance");
+    expect(report({ from: "2026-11-01", to: "2026-11-15", ...options, groupOf: undefined, top: 0 })).toMatchSnapshot("no groups, no top turns");
+  });
+});

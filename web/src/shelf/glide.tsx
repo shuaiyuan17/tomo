@@ -314,7 +314,7 @@ const gap = (shot: Shot, before: string, after: string) => shot.boxes.get(after)
 interface Run<B> { run: B[]; before: string; after: string }
 /** The rows of `boxes` that `other` lacks, in runs, each with the rows around it that both have. The list's two ends are in both. */
 export function runsMissing<B extends { key: string; card: boolean }>(boxes: ReadonlyMap<string, B>, other: ReadonlyMap<string, B>): Array<Run<B>> {
-  const out: Array<{ run: B[]; before: string; after: string }> = [];
+  const out: Array<Run<B>> = [];
   let run: B[] = [], before: string | null = null;
   for (const box of boxes.values()) {
     if (box.card) continue;

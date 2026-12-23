@@ -87,7 +87,7 @@ function remarkHideLinks(urls: ReadonlySet<string>) {
       splitCjk(list, urls);
       for (let i = list.length - 1; i >= 0; i = Math.min(i, list.length) - 1) {
         const node = list[i];
-        if (!isBareLink(node) || !urls.has(node.url)) continue;
+        if (node?.type !== "link" || !isBareLink(node) || !urls.has(node.url)) continue;
         const end = lineEndAfter(list, i);
         if (end === null || list.slice(lineStartOf(list, i), i).some((other) => hasLink(other))) continue;
         list.splice(i, end - i);
@@ -99,10 +99,9 @@ function remarkHideLinks(urls: ReadonlySet<string>) {
 }
 
 /** A link that shows its own address and nothing else, as GFM makes of a bare one. */
-function isBareLink(node: Nodes | undefined): node is Link {
-  if (node?.type !== "link") return false;
-  const [only] = node.children;
-  return node.children.length === 1 && only?.type === "text" && only.value === node.url;
+function isBareLink(link: Link): boolean {
+  const [only] = link.children;
+  return link.children.length === 1 && only?.type === "text" && only.value === link.url;
 }
 
 /** Where the line holding `list[i]` ends after it, past what may close it (LINE_REST); null when more follows on that line. */
@@ -153,7 +152,7 @@ function dropColon(node: Nodes | undefined): void {
 function splitCjk(list: Nodes[], urls: ReadonlySet<string>): void {
   for (let i = list.length - 1; i >= 0; i--) {
     const node = list[i];
-    if (!isBareLink(node)) continue;
+    if (node?.type !== "link" || !isBareLink(node)) continue;
     const at = node.url.search(CJK);
     if (at <= 0 || !urls.has(node.url.slice(0, at))) continue;
     const url = node.url.slice(0, at);

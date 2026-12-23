@@ -22,7 +22,9 @@ export interface DeliveryRoutingDeps {
   doorbell: Doorbell;
   getChannel: (name: string) => Channel | undefined;
   ownerPrivateChat: () => { channel: Channel; chatId: string } | undefined;
-  hasUserTurnInFlight: (key: string) => boolean;
+  hasUserTurnInFlight: (key: string, answeredOn?: string) => boolean;
+  /** PushBell.followsOwner */
+  pushFollowsOwner: () => boolean;
   liveAudiences: (key: string) => string[] | undefined;
 }
 
@@ -63,15 +65,17 @@ export class DeliveryRouting {
   }
 
   /**
-   * Is a `send_message` to the owner from `callerKey` proactive? Not while the
-   * owner's message is being answered on their session, nor from a group's or
-   * summoned turn; anything else (heartbeat, job, task, late agent) is.
+   * Does a `send_message` to the owner from `callerKey` go by routeProactive?
+   * Not while the owner's message is being answered on their session, unless
+   * it came from the app or web UI and pushes follow the owner there (the chat
+   * is not where they are); nor from a group's or summoned turn. Anything else
+   * (heartbeat, job, task, late agent) does.
    */
-  isProactiveToOwner(callerKey: string | undefined): boolean {
+  sendFollowsDoorbell(callerKey: string | undefined): boolean {
     if (callerKey === undefined) return true;
     if (isGroupSessionKey(callerKey)) return false;
     if (callerKey !== this.deps.router.ownerSessionKey()) return true;
-    if (this.deps.hasUserTurnInFlight(callerKey)) return false;
+    if (this.deps.hasUserTurnInFlight(callerKey) && !(this.deps.hasUserTurnInFlight(callerKey, "web") && this.deps.pushFollowsOwner())) return false;
     return !(this.deps.liveAudiences(callerKey) ?? []).some((a) => isGroupSessionKey(a));
   }
 

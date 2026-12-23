@@ -107,7 +107,7 @@ export interface ProactiveSendDeps {
   /** Is this text the doorbell's fixed ping line (Doorbell.isPing)? */
   isPing?(text: string): boolean;
   /**
-   * Where a direct send to the owner goes when it is proactive (the doorbell,
+   * Where a direct send to the owner goes (the doorbell,
    * agent/doorbell.ts): `target` itself, or an outlet for the app
    * conversation. `named`: the caller named the channel explicitly.
    */

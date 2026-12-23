@@ -403,15 +403,19 @@ function goalDistance(grid: NavGrid, goals: readonly Landing[]): (k: number) => 
   };
 }
 
-/** The free cells one step from `k`, with the step's length; a diagonal only when both cells beside it are free. */
-function* steps(grid: NavGrid, k: number): Generator<[number, number]> {
+/**
+ * Calls `visit` with each free cell one step from `k` and the step's length; a
+ * diagonal only when both cells beside it are free. A callback, not a list:
+ * the search calls this for every cell it expands.
+ */
+function forEachStep(grid: NavGrid, k: number, visit: (j: number, step: number) => void): void {
   const { cols, cell } = grid;
   const r = Math.floor(k / cols), c = k % cols;
   for (let dr = -1; dr <= 1; dr++) {
     for (let dc = -1; dc <= 1; dc++) {
       if ((!dr && !dc) || !isFree(grid, c + dc, r + dr)) continue;
       if (dr && dc && (!isFree(grid, c + dc, r) || !isFree(grid, c, r + dr))) continue;
-      yield [(r + dr) * cols + c + dc, (dr && dc ? Math.SQRT2 : 1) * cell];
+      visit((r + dr) * cols + c + dc, (dr && dc ? Math.SQRT2 : 1) * cell);
     }
   }
 }
@@ -431,6 +435,12 @@ function cheapestPath(grid: NavGrid, starts: readonly Landing[], endHop: Readonl
     const g = s.hop * NAV_HOP_COST;
     if (g < (cost[s.cell] ?? Infinity)) { cost[s.cell] = g; startOf.set(s.cell, s); open.push(g + h(s.cell), s.cell); }
   }
+  // The cell being expanded and its cost, read by `relax`: one closure for the whole search.
+  let from = -1, fromCost = 0;
+  const relax = (j: number, step: number): void => {
+    const next = fromCost + step;
+    if (next < (cost[j] ?? Infinity) - 1e-12) { cost[j] = next; came[j] = from; startOf.delete(j); open.push(next + h(j), j); }
+  };
   let bestTotal = Infinity, bestEnd = -1;
   while (open.size && open.peek() < bestTotal) {
     const popped = open.pop();
@@ -440,10 +450,8 @@ function cheapestPath(grid: NavGrid, starts: readonly Landing[], endHop: Readonl
     if (g === undefined || f > g + h(k) + 1e-9) continue; // stale
     const goal = endHop.get(k);
     if (goal && g + goal.hop * NAV_HOP_COST < bestTotal) { bestTotal = g + goal.hop * NAV_HOP_COST; bestEnd = k; }
-    for (const [j, step] of steps(grid, k)) {
-      const next = g + step;
-      if (next < (cost[j] ?? Infinity) - 1e-12) { cost[j] = next; came[j] = k; startOf.delete(j); open.push(next + h(j), j); }
-    }
+    from = k; fromCost = g;
+    forEachStep(grid, k, relax);
   }
   const cells: number[] = [];
   let first = bestEnd;

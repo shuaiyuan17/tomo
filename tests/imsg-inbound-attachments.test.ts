@@ -421,6 +421,21 @@ describe("imsg inbound message mapping", () => {
       return made;
     };
 
+    it("watches a row with no GUID by its row id", async () => {
+      useFakeClock();
+      await withTempDir("tomo-imsg-late-noguid-", async (dir) => {
+        const { channel, children, handler } = await setup({ imageStoreBaseDir: dir });
+        children[0].notifyMessage(inboundMessage({
+          id: 4242, guid: "", text: "photo coming",
+          attachments: [{ filename: "late.png", mime_type: "image/png", original_path: join(dir, "late.png"), missing: true }],
+        }));
+        await ioUntil(() => handler.mock.calls.length >= 1);
+        const watches = (current as unknown as { intake: { deferredWatches: Map<string, unknown> } }).intake.deferredWatches;
+        expect([...watches.keys()]).toEqual(["row:4242"]);
+        await channel.stop();
+      });
+    });
+
     it("delivers the message now, then the image once it has landed and held its size for one poll", async () => {
       useFakeClock();
       await withTempDir("tomo-imsg-late-", async (dir) => {

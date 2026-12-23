@@ -1115,3 +1115,87 @@ describe("what the credential broker needs from an inbound row", () => {
     await channel.stop();
   });
 });
+
+describe("imsg rows the agent never sees, and rows a restart supersedes", () => {
+  it("passes a row with no chat GUID: nothing dispatched, the cursor advances", async () => {
+    await withTempDir("tomo-imsg-nochat-", async (dir) => {
+      const cursorStorePath = join(dir, "cursor.json");
+      const { channel, children, handler } = await startChannel({ config: { cursorStorePath } });
+      children[0].notifyMessage(inboundMessage({ id: 310, guid: "unjoined-1", chat_guid: "" }));
+      await waitFor(() => expect(JSON.parse(readFileSync(cursorStorePath, "utf-8")).lastRowId).toBe(310));
+      expect(handler).not.toHaveBeenCalled();
+      await channel.stop();
+    });
+  });
+
+  /** A channel whose rows can be held mid-hand-off, and a check that a row met a staleness gate. */
+  async function supersedable(dir: string) {
+    const cursorStorePath = join(dir, "cursor.json");
+    const { channel, children } = makeChannel({ config: { cursorStorePath, restartDelaysMs: [10] } });
+    await channel.start();
+    const rpc = (channel as unknown as { rpc: { isStaleGeneration(generation: number, rowId: number): boolean } }).rpc;
+    const staleCheck = vi.spyOn(rpc, "isStaleGeneration");
+    const foundStale = (rowId: number) => staleCheck.mock.calls.some(([, id], i) => id === rowId && staleCheck.mock.results[i]?.value === true);
+    const cursor = () => (existsSync(cursorStorePath) ? (JSON.parse(readFileSync(cursorStorePath, "utf-8")) as { lastRowId: number }).lastRowId : undefined);
+    /** Kills the watch child and returns its replacement: the newest child (a mutation child may have come before it). */
+    const restartWatch = async () => {
+      const before = children.length;
+      children[0]!.emit("exit", 1, null);
+      await waitFor(() => expect(children).toHaveLength(before + 1));
+      return children.at(-1)!;
+    };
+    return { channel, foundStale, cursor, first: children[0]!, restartWatch };
+  }
+
+  it("a row the agent was taking when the child restarted: delivered by both, and the replay commits it", async () => {
+    await withTempDir("tomo-imsg-superseded-", async (dir) => {
+      const { channel, first, foundStale, cursor, restartWatch } = await supersedable(dir);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const seen: string[] = [];
+      channel.onMessage(async (m) => { seen.push(m.id); if (seen.length === 1) await gate; return true; });
+
+      first.notifyMessage(inboundMessage({ id: 700, guid: "row-700", text: "first" }));
+      await waitFor(() => expect(seen).toEqual(["row-700"]));
+      const replay = await restartWatch();
+      replay.notifyMessage(inboundMessage({ id: 700, guid: "row-700", text: "first" }));
+      await waitFor(() => expect(cursor()).toBe(700));
+      // A duplicate, never a drop: the replay delivered it again.
+      expect(seen).toEqual(["row-700", "row-700"]);
+
+      release();
+      await waitFor(() => expect(foundStale(700)).toBe(true));
+      await settle();
+      expect(cursor()).toBe(700);
+      // The replay recorded the GUID: a third copy is dropped.
+      replay.notifyMessage(inboundMessage({ id: 701, guid: "row-700", text: "first" }));
+      await waitFor(() => expect(cursor()).toBe(701));
+      expect(seen).toHaveLength(2);
+      await channel.stop();
+    });
+  });
+
+  it("a command row whose handler was running when the child restarted: the replay runs and commits it", async () => {
+    await withTempDir("tomo-imsg-command-superseded-", async (dir) => {
+      const { channel, first, foundStale, cursor, restartWatch } = await supersedable(dir);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const runs: string[] = [];
+      channel.onMessage(async () => true);
+      channel.onCommand(async (command) => { runs.push(command); if (runs.length === 1) await gate; });
+
+      first.notifyMessage(inboundMessage({ id: 720, guid: "cmd-720", text: "/status" }));
+      await waitFor(() => expect(runs).toEqual(["status"]));
+      const replay = await restartWatch();
+      replay.notifyMessage(inboundMessage({ id: 720, guid: "cmd-720", text: "/status" }));
+      await waitFor(() => expect(cursor()).toBe(720));
+      expect(runs).toEqual(["status", "status"]);
+
+      release();
+      await waitFor(() => expect(foundStale(720)).toBe(true));
+      await settle();
+      expect(cursor()).toBe(720);
+      await channel.stop();
+    });
+  });
+});

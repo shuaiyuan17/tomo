@@ -245,7 +245,7 @@
   },
   "src/cli/status.ts": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "src/cron/store.ts": {

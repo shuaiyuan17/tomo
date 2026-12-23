@@ -206,33 +206,18 @@ export class ForceCompactor {
       }
       hold.release();
     }
-    const t = ownerT("notices");
     const session = this.sessionName(key);
-    let notice: OwnerText;
     if (failure || !report) {
       log.error({ key, failure }, "Forced compaction did not complete");
-      notice = report && changedAnything(report)
-        ? t("forceCompact.partial", { session, before: args.beforePct, after: Math.round((report.afterTokens / report.contextMax) * 100) })
-        : t("forceCompact.failed", { session, before: args.beforePct });
-    } else {
-      const after = Math.round((report.afterTokens / report.contextMax) * 100);
-      const parts = [
-        report.reachedSafe
-          ? t("forceCompact.done", { session, before: args.beforePct, after })
-          : t("forceCompact.doneStillHigh", { session, before: args.beforePct, after }),
-        ...(report.archived.length > 0 ? [t("forceCompact.archived")] : []),
-        ...(interrupted.length > 0 ? [t("forceCompact.agents", { count: interrupted.length })] : []),
-      ];
-      notice = joinText(parts, " ");
-    }
-    if (failure || !report) {
+      const notice = failedNotice(session, args.beforePct, report);
       log.error({ key, result: "failed", before: args.beforePct, failure }, "Forced compaction result");
       await this.deps.notifyOwner(notice).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
       return;
     }
+    const after = Math.round((report.afterTokens / report.contextMax) * 100);
     // "ok" from the rewrite is not recovery (the CLI can still refuse
     // locally). The verdict waits for the session's next turn.
-    this.pendingVerify.set(key, { notice, session, before: args.beforePct, after: Math.round((report.afterTokens / report.contextMax) * 100) });
+    this.pendingVerify.set(key, { notice: doneNotice(session, args.beforePct, after, report, interrupted.length), session, before: args.beforePct, after });
   }
 
   /**
@@ -273,6 +258,26 @@ export class ForceCompactor {
     if (isGroupSessionKey(key)) return t("forceCompact.sessionGroup", { title: this.deps.groupTitle(key) ?? key });
     return t("forceCompact.sessionDm");
   }
+}
+
+/** The owner's notice of a forced compaction that did not complete: what it changed, if anything. */
+function failedNotice(session: string, before: number, report: ForceCompactReport | null): OwnerText {
+  const t = ownerT("notices");
+  return report && changedAnything(report)
+    ? t("forceCompact.partial", { session, before, after: Math.round((report.afterTokens / report.contextMax) * 100) })
+    : t("forceCompact.failed", { session, before });
+}
+
+/** The owner's notice of a forced compaction that completed, told once the next turn shows it worked. */
+function doneNotice(session: string, before: number, after: number, report: ForceCompactReport, interrupted: number): OwnerText {
+  const t = ownerT("notices");
+  return joinText([
+    report.reachedSafe
+      ? t("forceCompact.done", { session, before, after })
+      : t("forceCompact.doneStillHigh", { session, before, after }),
+    ...(report.archived.length > 0 ? [t("forceCompact.archived")] : []),
+    ...(interrupted > 0 ? [t("forceCompact.agents", { count: interrupted })] : []),
+  ], " ");
 }
 
 function changedAnything(r: ForceCompactReport): boolean {

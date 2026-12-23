@@ -14,11 +14,6 @@
       "count": 1
     }
   },
-  "src/agent/force-compactor.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/agent/inbound-dispatcher.ts": {
     "complexity": {
       "count": 1

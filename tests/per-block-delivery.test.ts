@@ -117,7 +117,7 @@ const { DELIVERY_FAILED_MARKER, DELIVERY_UNKNOWN_MARKER } = await import("../src
 const { FABRICATED_MARKER_NOTICE, formatGroupTag, formatInboundStamp } = await import("../src/agent/inbound-markers.js");
 const { watchBus } = await import("../src/watch/bus.js");
 const { markDefiniteFailure, markNothingSent, markPartsSent } = await import("../src/channels/types.js");
-const { undeliveredBlockNote } = await import("../src/agent/turn-runner.js");
+const { undeliveredBlockNote } = await import("../src/agent/turn-notes.js");
 const { PartialDeliveryError } = await import("../src/agent/delivery-pipeline.js");
 
 const textBlock = (text: string) => ({ type: "text", text });

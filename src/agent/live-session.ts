@@ -796,7 +796,8 @@ export class LiveSession implements RuntimeSession {
   private abandonDelivery(outstanding: OutstandingDelivery): void {
     if (outstanding.abandoned) return;
     outstanding.abandoned = true;
-    outstanding.req.onBlockAbandoned?.();
+    // Called from a catch on the delivery path: a throw here would escape it.
+    try { outstanding.req.onBlockAbandoned?.(); } catch (err) { log.warn({ err, session: this.sessionKey }, "onBlockAbandoned threw"); }
   }
 
   private async handleEvent(event: SDKMessage): Promise<void> {

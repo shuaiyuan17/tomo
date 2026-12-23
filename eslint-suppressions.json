@@ -1,9 +1,4 @@
 {
-  "src/agent/commands.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "src/agent/live-session-manager.ts": {
     "max-lines": {
       "count": 1
@@ -15,11 +10,6 @@
     }
   },
   "src/agent/proactive-send.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/agent/session-rewind.ts": {
     "max-lines-per-function": {
       "count": 1
     }
@@ -39,18 +29,8 @@
       "count": 1
     }
   },
-  "src/channels/telegram.ts": {
-    "max-lines": {
-      "count": 1
-    }
-  },
   "src/channels/web.ts": {
     "max-lines": {
-      "count": 1
-    }
-  },
-  "src/cli/backup.ts": {
-    "max-lines-per-function": {
       "count": 1
     }
   },
@@ -61,16 +41,6 @@
   },
   "src/home/floor-plan.ts": {
     "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/lcm/compact.ts": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/mcp/oauth.ts": {
-    "max-lines": {
       "count": 1
     }
   },
@@ -125,11 +95,6 @@
   "web/src/main.tsx": {
     "max-lines-per-function": {
       "count": 1
-    }
-  },
-  "web/src/use-web.ts": {
-    "max-lines-per-function": {
-      "count": 2
     }
   }
 }

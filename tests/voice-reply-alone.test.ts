@@ -68,6 +68,7 @@ async function turn(options: Options = {}) {
     queueDeliveryFailureNote: () => {},
     startTurnTyping: () => () => {},
     isPrivateMemoryBarred: () => false,
+    isAttachmentBarred: () => false,
     delivery: new DeliveryPipeline({ queuePendingErrorNote: () => {} }),
     voiceReply: async (_target, text, opts) => {
       voiceOptions.push(opts);

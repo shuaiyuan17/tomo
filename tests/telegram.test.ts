@@ -1009,6 +1009,21 @@ describe("TelegramChannel attachment admission", () => {
     }
   });
 
+  it("gives up on a photo or document download in flight when the channel stops, and says the file is not there", async () => {
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    }));
+    for (const update of [photoUpdate("look"), documentUpdate("read")]) {
+      const { channel, bot, received } = makeChannel();
+      fetchMock.mockClear();
+      const handled = bot.handleUpdate(update);
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      channel.closeIngestion();
+      await handled;
+      expect(received.map((m) => m.text)).toEqual([expect.stringMatching(/\[It could not be downloaded.*\]/)]);
+    }
+  });
+
   it("stays permissive when no predicate is registered", async () => {
     const { bot, getFileCalls, received } = makeChannel();
 

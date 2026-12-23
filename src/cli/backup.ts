@@ -32,6 +32,7 @@ import {
   StagedRestoreError,
   sweepRestoreLeftovers,
   type RestoreLeg,
+  type StagedRestoreIo,
 } from "./backup-restore.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import { acquireOpencodeLock, opencodeLockBusyMessage, opencodeLockPath, opencodeSignInMayBeOpen } from "../runtime/opencode/install.js";
@@ -629,6 +630,87 @@ backupCommand
     }
   });
 
+/**
+ * What a restore from `backupPath` swaps in, one leg per part the backup has.
+ * A sessions dir inside data/ is kept apart (`sessionsNested`): its own
+ * transaction, after the others.
+ */
+function restoreLegsFor(backupPath: string): {
+  legs: RestoreLeg[]; sessionsLeg: RestoreLeg | null; sessionsNested: boolean; sessionsSrc: string; sessionsDest: string;
+} {
+  const legs: RestoreLeg[] = [];
+  const configSrc = join(backupPath, "config.json");
+  if (existsSync(configSrc)) {
+    legs.push({ label: "config.json", src: configSrc, dest: join(TOMO_HOME, "config.json") });
+  }
+  const dataSrc = join(backupPath, "data");
+  if (existsSync(dataSrc)) {
+    legs.push({
+      label: "data/",
+      src: dataSrc,
+      dest: join(TOMO_HOME, "data"),
+      // Never staged (see keepOpencodeData); set only when the backup has one,
+      // since a filtered copy handles links differently from a plain `cpSync`.
+      ...(backupHasOpencode(dataSrc) ? { leaveOut: [OPENCODE_DATA] } : {}),
+      alsoStaged: [join(TOMO_HOME, "data", OPENCODE_DATA)],
+      prepare: (staging) => {
+        for (const line of opencodeRestoreLines(keepOpencodeData(join(TOMO_HOME, "data"), staging, dataSrc))) console.log(line);
+      },
+      // The restored database must pass integrity_check before anything live moves.
+      verify: (staging) => {
+        const db = join(staging, relative(join(TOMO_HOME, "data"), config.dbPath));
+        if (!existsSync(db)) return;
+        try {
+          verifyDbFile(db);
+        } catch (err) {
+          if (!(err instanceof DbSchemaTooNewError)) throw err;
+          throw new Error(`its database was written by a newer Tomo (schema version ${err.found}; this one reads up to ${err.supported}). Install that version to restore this backup.`, { cause: err });
+        }
+      },
+    });
+  }
+  // Restored where this install keeps them, the only place the daemon looks.
+  const sessionsSrc = join(backupPath, "sessions");
+  const sessionsDest = externalSessionsDir() ?? config.sessionsDir;
+  const sessionsLeg: RestoreLeg | null = existsSync(sessionsSrc)
+    ? { label: "sessions/", src: sessionsSrc, dest: sessionsDest }
+    : null;
+  // A staging directory inside another leg's destination would be carried
+  // off by that leg's swap, so a nested sessions dir is its own transaction.
+  const sessionsNested = sessionsLeg !== null && isInsideDir(sessionsLeg.dest, join(TOMO_HOME, "data"));
+  if (sessionsLeg && !sessionsNested) legs.push(sessionsLeg);
+  const sdkSrc = join(backupPath, "sdk-sessions");
+  if (existsSync(sdkSrc)) {
+    legs.push({ label: "sdk-sessions/", src: sdkSrc, dest: config.sdkSessionsDir });
+  }
+  return { legs, sessionsLeg, sessionsNested, sessionsSrc, sessionsDest };
+}
+
+/** Why the backup's legs cannot be restored as they are (a symlink, or the wrong kind of entry), or null. */
+function unsafeBackupLeg(backupPath: string, date: string): string | null {
+  for (const leg of RESTORE_LEGS) {
+    const legPath = join(backupPath, leg);
+    let entry;
+    try {
+      entry = lstatSync(legPath);
+    } catch {
+      continue; // absent legs are legitimate; each copy is already gated.
+    }
+    if (entry.isSymbolicLink()) return `Backup ${date} has a symlink at ${leg}; aborting without restoring.`;
+    const wantDir = leg !== "config.json";
+    if (wantDir ? !entry.isDirectory() : !entry.isFile()) {
+      return `Backup ${date} has ${wantDir ? "a non-directory" : "a non-file"} at ${leg}; aborting without restoring.`;
+    }
+  }
+  return null;
+}
+
+/** Each restore transaction's progress, as `tomo backup restore` prints it. */
+const RESTORE_PROGRESS: StagedRestoreIo = {
+  onLegRestored: (leg) => console.log(`  [ok] ${leg.label}`),
+  onWarning: (message) => console.error(`  [warn] ${message}`),
+};
+
 function printRecoveryHints(err: StagedRestoreError): void {
   console.error("\nSome components could NOT be rolled back:");
   for (const hint of err.recovery) {
@@ -717,51 +799,7 @@ backupCommand
       console.log(`Restore from: ${backup.path}`);
       console.log("This will overwrite current tomo data.\n");
 
-      const legs: RestoreLeg[] = [];
-      const configSrc = join(backup.path, "config.json");
-      if (existsSync(configSrc)) {
-        legs.push({ label: "config.json", src: configSrc, dest: join(TOMO_HOME, "config.json") });
-      }
-      const dataSrc = join(backup.path, "data");
-      if (existsSync(dataSrc)) {
-        legs.push({
-          label: "data/",
-          src: dataSrc,
-          dest: join(TOMO_HOME, "data"),
-          // Never staged (see keepOpencodeData); set only when the backup has one,
-          // since a filtered copy handles links differently from a plain `cpSync`.
-          ...(backupHasOpencode(dataSrc) ? { leaveOut: [OPENCODE_DATA] } : {}),
-          alsoStaged: [join(TOMO_HOME, "data", OPENCODE_DATA)],
-          prepare: (staging) => {
-            for (const line of opencodeRestoreLines(keepOpencodeData(join(TOMO_HOME, "data"), staging, dataSrc))) console.log(line);
-          },
-          // The restored database must pass integrity_check before anything live moves.
-          verify: (staging) => {
-            const db = join(staging, relative(join(TOMO_HOME, "data"), config.dbPath));
-            if (!existsSync(db)) return;
-            try {
-              verifyDbFile(db);
-            } catch (err) {
-              if (!(err instanceof DbSchemaTooNewError)) throw err;
-              throw new Error(`its database was written by a newer Tomo (schema version ${err.found}; this one reads up to ${err.supported}). Install that version to restore this backup.`, { cause: err });
-            }
-          },
-        });
-      }
-      // Restored where this install keeps them, the only place the daemon looks.
-      const sessionsSrc = join(backup.path, "sessions");
-      const sessionsDest = externalSessionsDir() ?? config.sessionsDir;
-      const sessionsLeg: RestoreLeg | null = existsSync(sessionsSrc)
-        ? { label: "sessions/", src: sessionsSrc, dest: sessionsDest }
-        : null;
-      // A staging directory inside another leg's destination would be carried
-      // off by that leg's swap, so a nested sessions dir is its own transaction.
-      const sessionsNested = sessionsLeg !== null && isInsideDir(sessionsLeg.dest, join(TOMO_HOME, "data"));
-      if (sessionsLeg && !sessionsNested) legs.push(sessionsLeg);
-      const sdkSrc = join(backup.path, "sdk-sessions");
-      if (existsSync(sdkSrc)) {
-        legs.push({ label: "sdk-sessions/", src: sdkSrc, dest: config.sdkSessionsDir });
-      }
+      const { legs, sessionsLeg, sessionsNested, sessionsSrc, sessionsDest } = restoreLegsFor(backup.path);
 
       // Before the prompt: it repairs a previous run, not this one. A restore
       // killed mid-swap can leave `~/.tomo/data` absent with a complete copy
@@ -809,27 +847,11 @@ backupCommand
 
       // A symlinked or wrong-kind leg would redirect or replace a live tree:
       // refused for all legs before anything is overwritten.
-      for (const leg of RESTORE_LEGS) {
-        const legPath = join(backup.path, leg);
-        let entry;
-        try {
-          entry = lstatSync(legPath);
-        } catch {
-          continue; // absent legs are legitimate; each copy is already gated.
-        }
-        if (entry.isSymbolicLink()) {
-          console.error(`Backup ${date} has a symlink at ${leg}; aborting without restoring.`);
-          process.exit(1);
-          return;
-        }
-        const wantDir = leg !== "config.json";
-        if (wantDir ? !entry.isDirectory() : !entry.isFile()) {
-          console.error(
-            `Backup ${date} has ${wantDir ? "a non-directory" : "a non-file"} at ${leg}; aborting without restoring.`,
-          );
-          process.exit(1);
-          return;
-        }
+      const unsafe = unsafeBackupLeg(backup.path, date);
+      if (unsafe !== null) {
+        console.error(unsafe);
+        process.exit(1);
+        return;
       }
 
       console.log();
@@ -838,10 +860,7 @@ backupCommand
       // verifies it before any live byte moves, so a failure (ENOSPC) aborts
       // with every leg intact, the workspace below included.
       try {
-        restoreLegsStaged(legs, {
-          onLegRestored: (leg) => console.log(`  [ok] ${leg.label}`),
-          onWarning: (message) => console.error(`  [warn] ${message}`),
-        });
+        restoreLegsStaged(legs, RESTORE_PROGRESS);
       } catch (err) {
         console.error(`\nRestore failed: ${(err as Error).message}`);
         // A rollback that could not put a leg back means something was replaced:
@@ -859,10 +878,7 @@ backupCommand
       // A failure leaves the legs above restored and this one not, and says so.
       if (sessionsLeg && sessionsNested) {
         try {
-          restoreLegsStaged([sessionsLeg], {
-            onLegRestored: (leg) => console.log(`  [ok] ${leg.label}`),
-            onWarning: (message) => console.error(`  [warn] ${message}`),
-          });
+          restoreLegsStaged([sessionsLeg], RESTORE_PROGRESS);
         } catch (err) {
           console.error(`  [fail] sessions/: ${(err as Error).message}`);
           console.error("\nRestore INCOMPLETE. The other components were restored; the transcripts were");
@@ -878,10 +894,7 @@ backupCommand
       const workspaceSrc = join(backup.path, "workspace");
       if (existsSync(workspaceSrc)) {
         try {
-          restoreWorkspaceFromBackup(workspaceSrc, config.workspaceDir, {
-            onLegRestored: (leg) => console.log(`  [ok] ${leg.label}`),
-            onWarning: (message) => console.error(`  [warn] ${message}`),
-          });
+          restoreWorkspaceFromBackup(workspaceSrc, config.workspaceDir, RESTORE_PROGRESS);
         } catch (err) {
           console.error(`  [fail] workspace/: ${(err as Error).message}`);
           const done = legs.map((leg) => leg.label);

@@ -71,6 +71,54 @@ function previewOf(entry: Entry): string {
   return chars.length > 80 ? `${chars.slice(0, 80).join("").trimEnd()}…` : flat;
 }
 
+/** Fork point for cutting before `target`: its parent, skipping progress entries. */
+function resolveParent(target: Entry, byId: ReadonlyMap<string, Entry>): string | null {
+  let parent: string | null | undefined = target.parentUuid;
+  if (parent === undefined) throw new RewindError({ kind: "boundary" });
+  const seen = new Set<string>();
+  while (parent) {
+    if (seen.has(parent) || !byId.has(parent)) throw new RewindError({ kind: "boundary" });
+    seen.add(parent);
+    const entry: Entry = byId.get(parent)!;
+    if (entry.type !== "progress") break;
+    parent = entry.parentUuid;
+  }
+  return parent ?? null;
+}
+
+/** Tool calls kept by a fork at `parent` (back to the last compaction). */
+function keptToolUses(parent: string | null, byId: ReadonlyMap<string, Entry>): Set<string> {
+  const ids = new Set<string>();
+  const seen = new Set<string>();
+  let cursor: string | null | undefined = parent;
+  while (cursor) {
+    const entry = byId.get(cursor);
+    if (!entry || seen.has(cursor)) throw new RewindError({ kind: "boundary" });
+    seen.add(cursor);
+    if (entry.type === "assistant" && Array.isArray(entry.message?.content)) {
+      for (const block of entry.message.content) {
+        if (block?.type === "tool_use" && typeof block.id === "string") ids.add(block.id);
+      }
+    }
+    if (entry.type === "system" && entry.subtype === "compact_boundary") break;
+    cursor = entry.parentUuid;
+  }
+  return ids;
+}
+
+function toolIds(records: readonly Entry[]): { uses: Set<string>; results: Set<string> } {
+  const uses = new Set<string>();
+  const results = new Set<string>();
+  for (const entry of records) {
+    if (!Array.isArray(entry.message?.content)) continue;
+    for (const block of entry.message.content) {
+      if (entry.type === "assistant" && block?.type === "tool_use" && typeof block.id === "string") uses.add(block.id);
+      if (entry.type === "user" && block?.type === "tool_result" && typeof block.tool_use_id === "string") results.add(block.tool_use_id);
+    }
+  }
+  return { uses, results };
+}
+
 /** Fork only; the caller publishes the new link while holding its session queue. */
 export async function prepareSessionRewind(
   sessionId: string,
@@ -114,39 +162,6 @@ export async function prepareSessionRewind(
   if (count > human.length) {
     throw new RewindError({ kind: "too_few", count: human.length });
   }
-  // Fork point for cutting before `target`: its parent, skipping progress entries.
-  const resolveParent = (target: Entry): string | null => {
-    let parent: string | null | undefined = target.parentUuid;
-    if (parent === undefined) throw new RewindError({ kind: "boundary" });
-    const seen = new Set<string>();
-    while (parent) {
-      if (seen.has(parent) || !byId.has(parent)) throw new RewindError({ kind: "boundary" });
-      seen.add(parent);
-      const entry: Entry = byId.get(parent)!;
-      if (entry.type !== "progress") break;
-      parent = entry.parentUuid;
-    }
-    return parent ?? null;
-  };
-  // Tool calls kept by a fork at `parent` (back to the last compaction).
-  const keptToolUses = (parent: string | null): Set<string> => {
-    const ids = new Set<string>();
-    const seen = new Set<string>();
-    let cursor: string | null | undefined = parent;
-    while (cursor) {
-      const entry = byId.get(cursor);
-      if (!entry || seen.has(cursor)) throw new RewindError({ kind: "boundary" });
-      seen.add(cursor);
-      if (entry.type === "assistant" && Array.isArray(entry.message?.content)) {
-        for (const block of entry.message.content) {
-          if (block?.type === "tool_use" && typeof block.id === "string") ids.add(block.id);
-        }
-      }
-      if (entry.type === "system" && entry.subtype === "compact_boundary") break;
-      cursor = entry.parentUuid;
-    }
-    return ids;
-  };
   const assertSnapshotUnchanged = async () => {
     if (await readFile(path, "utf8") !== snapshot) throw new SessionHistoryChangedError();
     assertUnchanged();
@@ -161,18 +176,6 @@ export async function prepareSessionRewind(
       log.warn({ err, sessionId: forkId }, "Could not remove unpublished rewind fork");
       return false;
     }
-  };
-  const toolIds = (records: Entry[]) => {
-    const uses = new Set<string>();
-    const results = new Set<string>();
-    for (const entry of records) {
-      if (!Array.isArray(entry.message?.content)) continue;
-      for (const block of entry.message.content) {
-        if (entry.type === "assistant" && block?.type === "tool_use" && typeof block.id === "string") uses.add(block.id);
-        if (entry.type === "user" && block?.type === "tool_result" && typeof block.tool_use_id === "string") results.add(block.tool_use_id);
-      }
-    }
-    return { uses, results };
   };
   const sourceResults = toolIds(entries).results;
   // The guard: a tool call the fork contains whose result exists in the source
@@ -202,9 +205,9 @@ export async function prepareSessionRewind(
     const message = human[index];
     if (message === undefined) throw noCompletedTurn();
     target = byId.get(message.uuid)!;
-    const parent = resolveParent(target);
+    const parent = resolveParent(target, byId);
     // Cheap pre-check on the main chain, before creating any fork.
-    const kept = keptToolUses(parent);
+    const kept = keptToolUses(parent, byId);
     const splitsTurn = chain.slice(position.get(target.uuid!)!).some((message) => {
       const entry = byId.get(message.uuid);
       return entry?.type === "user" && Array.isArray(entry.message?.content)

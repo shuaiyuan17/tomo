@@ -256,7 +256,7 @@ function makeRig(settings: {
     blockRetryDelayMs: 0,
     startTurnTyping: (): StopTyping => async () => {},
     isPrivateMemoryBarred: () => settings.attachmentBarred !== undefined,
-    ...(settings.attachmentBarred ? { isAttachmentBarred: (_key: string, path: string) => settings.attachmentBarred!(path) } : {}),
+    isAttachmentBarred: (_key: string, path: string) => settings.attachmentBarred?.(path) ?? false,
     delivery: new DeliveryPipeline({ queuePendingErrorNote: () => {} }),
   };
   const runner = new TurnRunner(deps);

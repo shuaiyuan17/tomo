@@ -1457,6 +1457,22 @@ describe("LiveSession close during an outstanding block delivery", () => {
     await flushMicrotasks(10);
     expect(events).toEqual(["send-parked", "abandoned", "send-late-completed"]);
   });
+
+  it("a sink whose onBlockAbandoned throws does not stop the close", async () => {
+    const { session, harness } = makeSession();
+    let parkedAt = false;
+    const turn = session.send({
+      text: "go",
+      onBlock: () => { parkedAt = true; return new Promise<void>(() => {}); },
+      onBlockAbandoned: () => { throw new Error("sink broke"); },
+    });
+    await waitFor(() => harness.inputs.length === 1);
+    harness.pushEvent(assistantEvent("A"));
+    await waitFor(() => parkedAt);
+
+    expect(() => session.close()).not.toThrow();
+    await expect(turn).rejects.toThrow("Session is closed");
+  });
 });
 
 // Turn-ending results that are NOT clean successes. The SDK yields these like

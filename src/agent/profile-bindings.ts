@@ -1,6 +1,6 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { isEnoent } from "../fs-utils.js";
+import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
 
 /** Which subscription profile each conversation runs on, kept across restarts so a
@@ -39,9 +39,7 @@ export class ProfileBindings {
     if (!this.file || this.unreadable) return;
     try {
       mkdirSync(dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.tmp`;
-      writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.map)));
-      renameSync(tmp, this.file);
+      writeFileAtomicSync(this.file, JSON.stringify(Object.fromEntries(this.map)));
     } catch (error) {
       log.warn({ file: this.file, error: String(error) }, "Could not save the Claude profile binding: it holds until restart only");
     }

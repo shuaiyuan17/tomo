@@ -1,6 +1,7 @@
-import { mkdirSync, renameSync, statfsSync, writeFileSync } from "node:fs";
+import { mkdirSync, statfsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { DiskGuardConfig } from "./config/operations.js";
+import { writeFileAtomicSync } from "./fs-utils.js";
 import { log } from "./logger.js";
 
 /**
@@ -155,11 +156,9 @@ export class DiskGuard {
   }
 
   private publish(state: DiskGuardState): void {
-    const tmp = `${this.opts.statePath}.tmp`;
     try {
       mkdirSync(dirname(this.opts.statePath), { recursive: true });
-      writeFileSync(tmp, `${JSON.stringify(state)}\n`, { mode: 0o600 });
-      renameSync(tmp, this.opts.statePath);
+      writeFileAtomicSync(this.opts.statePath, `${JSON.stringify(state)}\n`, { mode: 0o600 });
     } catch (err) {
       // On a full disk this is expected; the in-process level and the log still carry it.
       log.debug({ err, path: this.opts.statePath }, "Disk guard: could not write its state file");

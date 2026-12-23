@@ -70,6 +70,8 @@ export interface ResolvedSandboxPolicy {
   writeDenyNames?: readonly string[];
   /** A folder name nothing may be written under, wherever it is, nor made or moved into place. */
   writeDenyFolder?: { name: string; within: readonly string[] };
+  /** File names nothing may be made, changed or moved into place under, wherever, in any spelling a case-insensitive disk opens them by. */
+  writeDenyAnywhere?: readonly string[];
   /** Every group's memory folder but the subpath `ownDir`, read + write, as the kernel sees them. */
   otherGroups?: { groupsDir: string; ownDir?: string };
   /** The part of memory/ a group's `memory` policy leaves out (group-fs-policy.ts `HiddenMemoryDeny`), as the kernel sees it: `keepDirs` joined under the resolved memory/ by their spelling. */
@@ -126,6 +128,7 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
     ...(policy.denyLinks ?? []).map((link) => `(deny file-write* (literal ${sandboxLiteral(link)}))`),
     ...(policy.writeDenyFolder ? namedFolderDeny(policy.writeDenyFolder) : []),
     ...(policy.writeDenyNames ?? []).map((file) => `(deny file-write* (regex #"${anyCaseRegex(file)}"))`),
+    ...(policy.writeDenyAnywhere ?? []).map((name) => `(deny file-write* (regex #"/${anyCaseName(name)}$"))`),
     // One rule over memory/groups/ with the own folder carved out inside it
     // (`require-not`): an allow would come after the denies and re-open them,
     // and a list by name would miss a folder made later.
@@ -531,6 +534,7 @@ export function sandboxedBashCommand(
       denyLinks,
       writeDenyNames,
       ...(policy.writeDenyFolder ? { writeDenyFolder: policy.writeDenyFolder } : {}),
+      ...(policy.writeDenyAnywhere ? { writeDenyAnywhere: policy.writeDenyAnywhere } : {}),
       ...(otherGroups ? { otherGroups } : {}),
       ...(hiddenMemory ? { hiddenMemory } : {}),
       ...(policy.otherTemps ? { otherTemps: policy.otherTemps } : {}),

@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { connect } from "node:net";
-import { McpOAuthManager, startCallbackServer } from "../src/mcp/oauth.js";
+import { McpOAuthManager } from "../src/mcp/oauth.js";
+import { startCallbackServer } from "../src/mcp/oauth-callback.js";
 import { log } from "../src/logger.js";
 import type { ExternalMcpServerConfig } from "../src/mcp/external-config.js";
 

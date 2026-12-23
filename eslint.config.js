@@ -43,8 +43,11 @@ const OPENCODE_DOOR_MESSAGE = "Outside src/runtime/opencode/, import its index.j
 const OPENCODE_PACKAGES = { group: ["@opencode/*", "@opencode/*/**"], message: OPENCODE_MESSAGE };
 const OPENCODE_INTERNALS = { regex: "(^|/)opencode/(?!index\\.js$|install\\.js$)[^/]+$", message: OPENCODE_DOOR_MESSAGE };
 const OPENCODE_FOLDER = "src/runtime/opencode/**";
+// src/db/sqlite.ts loads it with `require`, lazily: an import would print Node's
+// experimental warning at start and load it for commands that open no database.
+const SQLITE = { name: "node:sqlite", message: "Only src/db/sqlite.ts loads node:sqlite: go through it." };
 const restrictImports = ({ claude, opencodeInternals }) => ["error", {
-  ...(claude === "allowed" ? {} : { paths: [{ name: CLAUDE_SDK, message: CLAUDE_SDK_MESSAGE, allowTypeImports: claude === "types" }] }),
+  paths: [SQLITE, ...(claude === "allowed" ? [] : [{ name: CLAUDE_SDK, message: CLAUDE_SDK_MESSAGE, allowTypeImports: claude === "types" }])],
   patterns: [
     ...(claude === "allowed" ? [] : [{ group: [`${CLAUDE_SDK}/*`], message: CLAUDE_SDK_MESSAGE, allowTypeImports: claude === "types" }]),
     OPENCODE_PACKAGES,

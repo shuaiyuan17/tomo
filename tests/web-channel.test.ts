@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MODEL_RETRY_DELAYS_MS, OWNER_KEY_CHECK_MS } from "../src/channels/web.js";
+import { MODEL_RETRY_DELAYS_MS, OWNER_KEY_CHECK_MS, type WebSpaceAccess } from "../src/channels/web.js";
+import { WebRequestJournal } from "../src/web/request-journal.js";
+import { spaceSessionKey } from "../src/sessions/keys.js";
+import type { Space } from "../src/spaces/store.js";
 import { WebEvents } from "../src/web/events.js";
 import { ownerSessionKeyReader, selectOwnerSessionKey } from "../src/web/data.js";
 import { SessionStore } from "../src/sessions/store.js";
@@ -638,5 +641,87 @@ describe("WebChannel: refusals at receive", () => {
     const refused = randomUUID();
     await expect(channel.receive({ requestId: refused, text: "x" })).rejects.toMatchObject({ status: 503, code: "ingress_refused" });
     expect(channel.request(refused).state).toBe("refused");
+  });
+});
+
+describe("WebChannel: receive's refusals, each ahead of the next", () => {
+  const message = (extra: Record<string, unknown> = {}) => ({ requestId: randomUUID(), text: "x", ...extra });
+  const space: Space = { id: "c1", title: "Drafts", createdAt: 1 };
+  const spaces = { list: () => [space] } as unknown as WebSpaceAccess;
+  const spaceTarget = webSessionId(spaceSessionKey(space.id));
+  /** A journal path that is a folder: it cannot be read, so the channel refuses custody. */
+  function unreadableJournal(): WebRequestJournal {
+    const root = mkdtempSync(join(tmpdir(), "tomo-web-refusals-")); registries.push(root);
+    const dir = join(root, "journal"); mkdirSync(dir);
+    return new WebRequestJournal(dir);
+  }
+
+  it("invalid_message, ahead of ingress_closed", async () => {
+    const { channel } = setup();
+    await channel.stop();
+    await expect(channel.receive({ requestId: "not-a-uuid", text: "x" } as never)).rejects.toMatchObject({ status: 400, code: "invalid_message" });
+    await expect(channel.receive(message())).rejects.toMatchObject({ status: 503, code: "ingress_closed" });
+  });
+
+  it("ingress_closed, ahead of owner_setup_required", async () => {
+    const { channel } = setup(null);
+    await expect(channel.receive(message())).rejects.toMatchObject({ status: 409, code: "owner_setup_required" });
+    await channel.stop();
+    await expect(channel.receive(message())).rejects.toMatchObject({ status: 503, code: "ingress_closed" });
+  });
+
+  it("owner_setup_required, ahead of a target that is not a space", async () => {
+    const { channel } = setup(null);
+    await expect(channel.receive(message({ targetId: webSessionId("telegram:-100") }))).rejects.toMatchObject({ status: 409, code: "owner_setup_required" });
+  });
+
+  it("owner_dm_only for a target that is not a space, ahead of space_attachments", async () => {
+    const { channel } = webChannel({ spaces });
+    await expect(channel.receive(message({ targetId: webSessionId("telegram:-100"), refiled: ["a.png"] }))).rejects.toMatchObject({ status: 403, code: "owner_dm_only" });
+  });
+
+  it("space_attachments, ahead of journal_unavailable", async () => {
+    const { channel, handler } = webChannel({ spaces, journal: unreadableJournal() });
+    await expect(channel.receive(message({ targetId: spaceTarget, refiled: ["a.png"] }))).rejects.toMatchObject({ status: 400, code: "space_attachments" });
+    await expect(channel.receive(message({ targetId: spaceTarget }))).rejects.toMatchObject({ status: 503, code: "journal_unavailable" });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("interrupted_backlog once 64 interrupted messages await the owner; a resend of one is answered from its receipt first", async () => {
+    const root = mkdtempSync(join(tmpdir(), "tomo-web-refusals-")); registries.push(root);
+    const path = join(root, "requests.jsonl");
+    const ids: string[] = [];
+    // Two runs that each stop with 32 messages taken and none settled: 64 interrupted at the next start.
+    for (let run = 0; run < 2; run++) {
+      const { channel } = webChannel({ journal: new WebRequestJournal(path) });
+      for (let i = 0; i < 32; i++) { const requestId = randomUUID(); ids.push(requestId); await channel.receive({ requestId, text: `m${run}-${i}` }); }
+    }
+    const { channel, handler } = webChannel({ journal: new WebRequestJournal(path) });
+    await expect(channel.receive(message())).rejects.toMatchObject({ status: 503, code: "interrupted_backlog" });
+    await expect(channel.receive({ requestId: ids[0]!, text: "m0-0" })).resolves.toMatchObject({ requestId: ids[0], state: "interrupted" });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("request_limit when the message would overfill the snapshot's mailbox", async () => {
+    const { channel } = setup();
+    const active = randomUUID();
+    await channel.receive({ requestId: active, text: "running" });
+    const mailbox = MAX_BUFFER_BYTES - 64 * 1024 - MAX_SNAPSHOT_TASK_BYTES;
+    // Blocks of up to 200 KB (one event's limit is 256 KB) until 10 KB of the mailbox is left.
+    for (let left = mailbox - 10_000; left > 0; left -= 200_000) await channel.send({ chatId: active, text: "z".repeat(Math.min(200_000, left) - 300) });
+    await expect(channel.receive(message({ text: "y".repeat(16_000) }))).rejects.toMatchObject({ status: 429, code: "request_limit" });
+    await expect(channel.receive(message())).resolves.toMatchObject({ state: "queued" });
+  });
+
+  it("request_limit at 32 messages not yet settled; one settling makes room", async () => {
+    const { channel, bus } = setup();
+    const ids: string[] = [];
+    for (let i = 0; i < 32; i++) { const requestId = randomUUID(); ids.push(requestId); await channel.receive({ requestId, text: `m${i}` }); }
+    await expect(channel.receive(message())).rejects.toMatchObject({ status: 429, code: "request_limit" });
+    // A resend of one it holds is answered from its receipt, ahead of the limit.
+    await expect(channel.receive({ requestId: ids[0]!, text: "m0" })).resolves.toMatchObject({ requestId: ids[0], state: "queued" });
+    await expect(channel.receive({ requestId: ids[0]!, text: "other" })).rejects.toMatchObject({ status: 409, code: "request_id_conflict" });
+    bus.publish({ type: "turn.end", sessionKey: "dm:owner", requestId: ids[0]!, source: "user", ok: true, durationMs: 1 });
+    await expect(channel.receive(message())).resolves.toMatchObject({ state: "queued" });
   });
 });

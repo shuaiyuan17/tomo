@@ -16,7 +16,7 @@ const {
   createTurnHarness, useTurnClock, trackUnhandledRejections, expectNoneLost, expectDeliveredAtMostOnce, expectRepliesOwned,
   expectSessionUsable, expectSerialisedPerKey, expectNoTimersLeft, freshSessionsDir, checkTrace, OWNER,
 } = await import("./helpers/turn-harness.js");
-const { STEER_MERGED, TurnInterruptedError } = await import("../src/agent/sdk-result.js");
+const { STEER_MERGED, TurnInterruptedError, EMPTY_REPLY } = await import("../src/agent/sdk-result.js");
 
 type Harness = ReturnType<typeof createTurnHarness>;
 type Handle = ReturnType<Harness["send"]>;
@@ -805,6 +805,29 @@ describe("a turn the CLI started itself, running ahead of a queued message (F9, 
     expect(h.unowned.map((u) => u.shipped)).toEqual([["early"]]);
     expect(checkTrace(h)).toEqual([]);
     await expectHealthy(h);
+  });
+
+  it("a fold that only the result names (steering off, no lifecycle, unstamped frames: none of it observed): the message is answered at that result, not left waiting for a turn that never comes [B2, F9]", async () => {
+    const h = createTurnHarness({ unowned: true, steering: false });
+    scriptedSdk.noLifecycle = true;
+    scriptedSdk.noFrameStamps = true;
+    const t = await queuedBehindCliTurn(h, [
+      { text: "before" }, { tool: "Bash", id: "c1" }, { gate: "cli" }, { echo: true }, { toolResult: "ok", id: "c1" },
+      { text: "after" }, { result: "success", origin: { kind: "task-notification", runId: "r1" } },
+    ]);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    // No frame told: what the turn said before its result went to the target,
+    // "after" included, though it was the message's (the codes allowed here).
+    expect(h.unowned.map((u) => u.shipped)).toEqual([["before", "after"]]);
+    expect(checkTrace(h)).toEqual(["foreign-block:U1:after", "foreign-reply:U1"]);
+    // Its own text went to the target: it ends with nothing of its own, at once.
+    expect(t.outcome).toEqual({ kind: "resolved", value: EMPTY_REPLY });
+    expect(scriptedSdk.turnsOn(OWNER)).toHaveLength(2);
+    expect(scriptedSdk.queries).toHaveLength(1);
+    expectNoneLost(h);
+    await expectSessionUsable(h, OWNER);
+    expectNoTimersLeft();
   });
 
   it("the CLI dying while a message is parked behind its own turn: the message is retried once on a new CLI, the report's target fails [R1, B2]", async () => {

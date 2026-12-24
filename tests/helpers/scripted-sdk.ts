@@ -304,6 +304,7 @@ export class FakeQuery {
 
   /** A `command_lifecycle` frame for a message, as the CLI sends them. */
   lifecycle(commandUuid: string, state: "queued" | "started" | "completed" | "cancelled"): void {
+    if (this.sdk.noLifecycle && state !== "cancelled") return;
     this.push({ type: "command_lifecycle", command_uuid: commandUuid, state, uuid: `lc${this.sdk.nextId()}`, session_id: this.sessionId });
   }
 
@@ -366,7 +367,7 @@ export class FakeQuery {
       // Every turn opens with init, naming the messages it was started with (none for one the CLI started).
       this.push({
         type: "system", subtype: "init", session_id: this.sessionId, model: "test-model", tools: [], mcp_servers: [],
-        ...(turn.inputs.length && this.sdk.initNamesMessages ? { user_message_uuids: [...turn.inputs] } : {}),
+        ...(turn.inputs.length && this.sdk.initNamesMessages && !messages.some((m) => this.sdk.initOmits.has(messageText(m))) ? { user_message_uuids: [...turn.inputs] } : {}),
       });
       if (this.latched && messages.length > 0) {
         this.latched = false;
@@ -429,6 +430,7 @@ export class FakeQuery {
   /** An assistant frame names the messages taken since the last one that did: the first frame of a turn, the first after a fold (observed); the rest are unstamped. */
   private frameStamp(turn: FakeTurn): Record<string, unknown> {
     const uuids = this.unstamped.get(turn)?.splice(0) ?? [];
+    if (this.sdk.noFrameStamps) return {};
     return uuids.length ? { user_message_uuids: uuids, user_message_uuid: uuids.at(-1) } : {};
   }
 
@@ -718,6 +720,12 @@ export class ScriptedSdk {
   cancelDropsSilently = false;
   /** `system/init` names the messages that started its turn (observed); off: never (an older CLI, assumed). */
   initNamesMessages = true;
+  /** Turns started by messages with these texts open with an init naming none (not observed: a guard's test). */
+  initOmits = new Set<string>();
+  /** Assistant frames are never stamped (an older producer; not observed). Results still are. */
+  noFrameStamps = false;
+  /** No `command_lifecycle` but `cancelled` (not observed: replays off sends them, F9). */
+  noLifecycle = false;
   /**
    * A CLI Tomo closes dies by this signal, and its stream rejects with the
    * SDK's "terminated by signal" (the SDK ends a closed child with SIGTERM,
@@ -743,6 +751,9 @@ export class ScriptedSdk {
     this.cancelsQueued = true;
     this.cancelDropsSilently = false;
     this.initNamesMessages = true;
+    this.initOmits = new Set();
+    this.noFrameStamps = false;
+    this.noLifecycle = false;
     this.closeSignal = undefined;
     this.blocks.length = 0;
   }

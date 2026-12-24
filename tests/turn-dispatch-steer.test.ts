@@ -416,6 +416,32 @@ describe("a steer when the CLI dies under the turn", () => {
     await expectHealthy(h);
   });
 
+  it("a chat steer folded into the retry's own turn, which then dies too: no further retry holds it, so it runs once on its own [ST1, R3]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script(
+      [{ gate: "hold" }, { exit: 1 }],
+      [{ gate: "r1" }, { echo: true }, { tool: "Read" }, { gate: "r2" }, { exit: 1 }],
+    );
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("r1")).toBe(true);
+    const s = h.steer("s");
+    await h.settle();
+    scriptedSdk.gates.release("r1");
+    await h.settle();
+    expect(s.folded).toBe(true);
+    scriptedSdk.gates.release("r2");
+    await h.settle();
+    // Written down in the conversation the retry ran, but nothing resumes it to answer.
+    expect(t.outcome?.kind).toBe("rejected");
+    expect(value(s)).toBe(replyTo("s"));
+    expect(turnsTaking("s")).toBe(2);
+    expect(checkTrace(h)).toEqual([]);
+    await expectSessionUsable(h);
+  });
+
   it("two chat steers batched into a promoted steer's turn: both merged into its retry, the transcript holding each [ST1, R3]", async () => {
     const h = createTurnHarness();
     const t = await heldTurn(h, [{ gate: "hold" }, { text: "t1" }, { result: "success" }]);

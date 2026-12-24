@@ -1286,6 +1286,8 @@ describe("TurnRunner: what a turn hands the session and does with its answer", (
   it("a chat steer the CLI folded into another turn is not counted as shipped: whether it runs again is the manager's (R3) [ST1, R3]", async () => {
     const seen: boolean[] = [];
     const h = makeHarness(async (req) => {
+      // The CLI took the steer's message and folded it into the running turn.
+      req.onPromptHandedOff?.();
       req.onFolded?.();
       seen.push(req.hasShipped!());
       return STEER_MERGED;

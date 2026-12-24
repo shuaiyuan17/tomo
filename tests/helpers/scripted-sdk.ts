@@ -27,7 +27,8 @@ import { vi } from "vitest";
  *   echoed first;
  * - stamps each result with the uuids of the messages its turn took, and only
  *   the first assistant frame after the turn took a message (observed: a later
- *   frame of the same turn is unstamped);
+ *   frame of the same turn is unstamped), but not the one after a fold into a
+ *   turn a message of ours started (observed once: unstamped);
  * - opens every turn with a `system/init` frame carrying its session id (the
  *   resumed id, `options.resume`, else the planned one, `options.sessionId`,
  *   else a new id per CLI process) and the uuids of the messages that started
@@ -65,7 +66,15 @@ import { vi } from "vitest";
  *   answer and the frame; sdk.d.ts says the same of a cancel-pending mark);
  *   `close()` ends the stream (or,
  *   with `closeSignal`, rejects it as a child killed by that signal) and, once
- *   `sdk.childExit` passes, the child process.
+ *   `sdk.childExit` passes, the child process;
+ * - a control request (an interrupt, a cancel) still unanswered when the
+ *   query ends is rejected, as `Query.cleanup` in the bundled sdk.mjs does
+ *   (read, not observed): as the stream's error is read, or at the crash
+ *   itself with `cleanupAtCrash`, or once `sdk.cleanup` passes when armed;
+ *   one sent once the child exited, before Tomo read its stream's error, is
+ *   rejected at once, as the transport's write throws (`process_not_ready`);
+ *   a child's death carries the `errorClass` the SDK gives it;
+ *   `sdk.read`, armed, holds frames already sent until Tomo may read them.
  *
  * Where it is not the CLI (docs/turn-dispatch-invariants.md, "The harness"):
  * the pull is taken as the hand-off, though the SDK's sendStream may pull a
@@ -73,10 +82,8 @@ import { vi } from "vitest";
  * gate holds it; there are no background tasks, only what a script says (a
  * turn the CLI starts itself is `cliTurn`, with none of the `task_*` frames
  * that precede it). Invented, not observed: a turn started by several queued
- * messages names them all on its init; the first frame after a fold into a
- * turn a message of ours started is stamped (observed only for a fold into
- * one the CLI started itself); `cancelled` after an interrupted turn's result
- * for a message folded into it.
+ * messages names them all on its init; `cancelled` after an interrupted
+ * turn's result for a message folded into it.
  */
 
 type ApiErrorKind =
@@ -136,11 +143,19 @@ export type TurnScript = ScriptStep[] | ((prompt: string) => ScriptStep[]);
 const TERMINAL = (s: ScriptStep): boolean =>
   "result" in s || "throws" in s || "end" in s || "exit" in s || "signal" in s || "hang" in s;
 
-/** The SDK transport's error for a child that died (`getProcessExitError` in the bundled sdk.mjs). */
+/** The SDK transport's error for a child that died (`getProcessExitError` in the bundled sdk.mjs), with the `errorClass` it carries. */
 const exitMessage = (code: number): string => `Claude Code process exited with code ${code}`;
 export const signalMessage = (signal: string): string => `Claude Code process terminated by signal ${signal}`;
+const childDied = (code: number | null, signal?: string): Error => signal
+  ? Object.assign(new Error(signalMessage(signal)), { errorClass: "process_killed_by_signal", signal })
+  : Object.assign(new Error(exitMessage(code ?? 1)), { errorClass: "process_exited_nonzero", exitCode: code });
+/** What the SDK's transport throws on a write once its child exited (`write` in sdk.mjs: the exit cleared `ready`). */
+const notReady = (): Error => Object.assign(new Error("ProcessTransport is not ready for writing"), { transportError: "process_not_ready" });
 /** What the real SDK's `Query.cleanup` rejects a pending control request with when no stream error is given (`qF` in sdk.mjs). */
 const queryClosed = (): Error => Object.assign(new Error("Query closed before response received"), { transportError: "query_closed" });
+
+/** How the fake's CLI answers an interrupt (`ScriptedSdk.interruptAnswer`). */
+export type InterruptAnswerKind = "answer" | "reject" | "receipt-only" | "keeps";
 
 /** What the fake answers for a turn no script was queued for. */
 export const replyTo = (prompt: string): string => `re:${prompt}`;
@@ -173,6 +188,11 @@ class Gates {
   release(name: string): void {
     this.armed.delete(name);
     for (const w of this.waiters.get(name)?.splice(0) ?? []) w.resolve();
+  }
+
+  /** Lets the oldest waiter through; the gate stays armed for the rest. */
+  releaseOne(name: string): void {
+    this.waiters.get(name)?.shift()?.resolve();
   }
 
   /** Is something waiting at the gate now? */
@@ -232,6 +252,11 @@ export interface FakeTurn {
   unechoed: string[];
   /** API error frames and result errors it reported. */
   errors: string[];
+  /**
+   * Results it sent. More than one: two interrupts the fake answered before
+   * the turn's script moved on each ended it with a result of its own (F16).
+   */
+  results?: number;
 }
 
 /**
@@ -251,6 +276,8 @@ export class FakeQuery {
   readonly interrupts: number[] = [];
   /** The uuids `cancelAsyncMessage` was asked for, in order. */
   readonly cancels: string[] = [];
+  /** Control requests (an interrupt, a cancel) rejected unanswered because the query ended. */
+  lostControls = 0;
   /** The session id this CLI reports (system/init, results). */
   readonly sessionId: string;
   /** What the session asked for: `resume`, `sessionId`, replays. */
@@ -435,7 +462,7 @@ export class FakeQuery {
   /** Messages a turn took that no assistant frame has named yet. */
   private readonly unstamped = new WeakMap<FakeTurn, string[]>();
 
-  /** An assistant frame names the messages taken since the last one that did: the first frame of a turn, the first after a fold (observed); the rest are unstamped. */
+  /** An assistant frame names the messages taken since the last one that did: the first frame of a turn, the first after a fold into a turn the CLI started itself (observed); the rest are unstamped. */
   private frameStamp(turn: FakeTurn): Record<string, unknown> {
     const uuids = this.unstamped.get(turn)?.splice(0) ?? [];
     if (this.sdk.noFrameStamps) return {};
@@ -445,6 +472,7 @@ export class FakeQuery {
   /** An interrupted turn's end, as observed: the CLI's "[Request interrupted by user]" line, the result, then `cancelled` for its messages. */
   private pushInterrupted(turn: FakeTurn, step: ResultStep): void {
     this.push({ type: "user", uuid: `i${this.sdk.nextId()}`, message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } });
+    turn.results = (turn.results ?? 0) + 1;
     this.push(this.resultEvent(turn, step));
     for (const uuid of new Set(turn.inputs)) this.lifecycle(uuid, "cancelled");
   }
@@ -465,7 +493,9 @@ export class FakeQuery {
       if (step.of) this.queued = this.queued.filter((m) => !take.includes(m));
       for (const m of take) {
         turn.inputs.push(m.uuid!);
-        this.unstamped.get(turn)?.push(m.uuid!);
+        // The next frame is stamped with it only in a turn the CLI started
+        // itself; in one a message of ours started, unstamped (each observed once).
+        if (turn.selfStarted) this.unstamped.get(turn)?.push(m.uuid!);
         if (!this.folded.has(turn)) this.folded.set(turn, new Set());
         this.folded.get(turn)!.add(m.uuid!);
         this.echo(turn, m, step);
@@ -484,6 +514,7 @@ export class FakeQuery {
       // As observed: a message folded in is reported completed before the result, one that started the turn after it.
       const folded = this.folded.get(turn) ?? new Set<string>();
       if (!failed) for (const uuid of folded) this.lifecycle(uuid, "completed");
+      turn.results = (turn.results ?? 0) + 1;
       this.push(this.resultEvent(turn, step));
       if (!failed) for (const uuid of new Set(turn.inputs)) if (!folded.has(uuid)) this.lifecycle(uuid, "completed");
       return true;
@@ -532,12 +563,12 @@ export class FakeQuery {
     if ("signal" in step) {
       turn.end = "exit";
       this.exitChild(null, step.signal);
-      this.push({ __throw: new Error(signalMessage(step.signal)) });
+      this.push({ __throw: childDied(null, step.signal) });
       return true;
     }
     turn.end = "exit";
     this.exitChild(step.exit);
-    this.push({ __throw: new Error(exitMessage(step.exit)) });
+    this.push({ __throw: childDied(step.exit) });
     return true;
   }
 
@@ -585,7 +616,10 @@ export class FakeQuery {
     if (this.closed || this.dead) return;
     if (this.running) { this.running.turn.end = "exit"; this.running.aborted = true; this.running.abort.resolve(); }
     this.exitChild(signal ? null : code, signal);
-    this.push({ __throw: new Error(signal ? signalMessage(signal) : exitMessage(code)) });
+    const err = childDied(code, signal);
+    // The real SDK's cleanup runs as the transport fails, while frames before the error may still wait to be read.
+    if (this.sdk.cleanupAtCrash) this.failPendingControl(err);
+    this.push({ __throw: err });
   }
 
   // --- the Query surface LiveSession uses ---
@@ -600,6 +634,8 @@ export class FakeQuery {
             if (err) throw err;
             return { done: true, value: undefined };
           }
+          // Armed, frames already sent wait here: Tomo has not read them yet.
+          if (this.events.length > 0 && this.sdk.gates.isArmed("sdk.read")) await this.sdk.gates.pass("sdk.read");
           const event = this.events.shift();
           if (event === undefined) {
             await new Promise<void>((r) => { this.wake = r; });
@@ -629,7 +665,7 @@ export class FakeQuery {
       this.running.abort.resolve();
     }
     const signal = this.sdk.closeSignal;
-    if (signal && !this.dead) this.closeError = new Error(signalMessage(signal));
+    if (signal && !this.dead) this.closeError = childDied(null, signal);
     const w = this.wake;
     this.wake = null;
     w?.();
@@ -650,18 +686,28 @@ export class FakeQuery {
     });
   }
   private failPendingControl(err: Error): void {
-    for (const reject of this.controlWaiters) reject(err);
+    const waiters = [...this.controlWaiters];
     this.controlWaiters.clear();
+    this.lostControls += waiters.length;
+    const rejectAll = () => { for (const reject of waiters) reject(err); };
+    // Armed, the rejections wait for the gate: the real SDK's cleanup and the
+    // stream's error reach Tomo in no order its code fixes.
+    if (waiters.length > 0 && this.sdk.gates.isArmed("sdk.cleanup")) void this.sdk.gates.pass("sdk.cleanup").then(rejectAll);
+    else rejectAll();
   }
 
   async interrupt(): Promise<{ still_queued: string[] }> {
     this.interrupts.push(this.running?.turn.n ?? 0);
     this.sdk.event(`sdk${this.n}:interrupt:${this.running?.turn.n ?? 0}`);
+    if (this.dead && !this.closed) throw notReady();
     // The SDK writes it behind the message it pulled, so the CLI reads the
     // two in order: sent before the first turn started, it is latched.
     if (this.turns.length === 0 && !this.closed) this.latched = true;
     await this.pendingControl(this.sdk.gates.pass("sdk.interrupt"));
-    if (this.sdk.interruptAnswer === "reject") throw new Error("interrupt refused");
+    const answer = this.sdk.interruptAnswers.shift() ?? this.sdk.interruptAnswer;
+    if (answer === "reject") throw new Error("interrupt refused");
+    if (answer === "receipt-only") return { still_queued: [] };
+    if (answer === "keeps") return { still_queued: [...(this.running?.turn.inputs ?? [])] };
     // A message the CLI holds but no turn took survives (SDKControlInterruptResponse.still_queued);
     // a latched one is listed too, though its turn starts aborted.
     const stillQueued = [...this.doomed.splice(0), ...this.queued.map((m) => m.uuid!)];
@@ -680,6 +726,7 @@ export class FakeQuery {
     return async (uuid: string) => {
       this.cancels.push(uuid);
       this.sdk.event(`sdk${this.n}:cancel`);
+      if (this.dead && !this.closed) throw notReady();
       await this.pendingControl(this.sdk.gates.pass("sdk.cancel"));
       if (this.closed || this.dead) throw queryClosed();
       const taken = this.inputs.find((i) => i.uuid === uuid);
@@ -726,8 +773,26 @@ export class ScriptedSdk {
   private active = new Map<string, number>();
   /** Most turns running at once on one key, across every CLI of that key. */
   maxConcurrentTurnsPerKey = 0;
-  /** What an interrupt does once `sdk.interrupt` passes: end the turn (the CLI's answer) or reject. */
-  interruptAnswer: "answer" | "reject" = "answer";
+  /** `crash()` rejects pending control requests at once, before the frames ahead of its error are read (see `sdk.read`). */
+  cleanupAtCrash = false;
+  /**
+   * What an interrupt does once `sdk.interrupt` passes: end the turn (the
+   * CLI's answer), reject, or answer with an empty receipt while the turn
+   * goes on to its end (`receipt-only`: the CLI acknowledged it, its result
+   * not yet out), or answer with a receipt listing the running turn's
+   * messages as still to run, the turn going on (`keeps`).
+   */
+  interruptAnswer: InterruptAnswerKind = "answer";
+  /** One answer per interrupt, oldest first, before `interruptAnswer` (`answerOneInterrupt`). */
+  readonly interruptAnswers: InterruptAnswerKind[] = [];
+
+  /** The oldest interrupt held at `sdk.interrupt` gets `answer`; the others stay held. False when none is held. */
+  answerOneInterrupt(answer: InterruptAnswerKind): boolean {
+    if (!this.gates.isWaiting("sdk.interrupt")) return false;
+    this.interruptAnswers.push(answer);
+    this.gates.releaseOne("sdk.interrupt");
+    return true;
+  }
   /** Offer `mcpServerStatus()` (behind the `sdk.mcpStatus` gate): the manager's pre-turn MCP read. */
   answersMcpStatus = false;
   /** Offer `cancelAsyncMessage()` (behind the `sdk.cancel` gate), as the SDK does; off for an SDK without it. */
@@ -777,6 +842,8 @@ export class ScriptedSdk {
     this.active.clear();
     this.maxConcurrentTurnsPerKey = 0;
     this.interruptAnswer = "answer";
+    this.interruptAnswers.length = 0;
+    this.cleanupAtCrash = false;
     this.answersMcpStatus = false;
     this.cancelsQueued = true;
     this.cancelDropsSilently = false;

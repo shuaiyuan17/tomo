@@ -18,7 +18,7 @@ const {
   createTurnHarness, useTurnClock, freshSessionsDir, checkTrace, expectDeliveredAtMostOnce, expectRepliesOwned, expectNoneLost,
   expectSerialisedPerKey, OWNER,
 } = await import("./helpers/turn-harness.js");
-const { STEER_MERGED } = await import("../src/agent/sdk-result.js");
+const { STEER_MERGED, TurnInterruptedError } = await import("../src/agent/sdk-result.js");
 const { SHUTDOWN_NOT_PROCESSED } = await import("../src/agent/block-transcript.js");
 type Harness = ReturnType<typeof createTurnHarness>;
 
@@ -133,6 +133,23 @@ describe("each bad trace is rejected", () => {
       h.handles[0]!.replyContext.stopped = true;
       h.handles[0]!.replyContext.notRun = true;
     }, "notrun-ran:T1"],
+    ["a message whose Stop the CLI never answered, its query ending under it, run on a later CLI", (h) => {
+      // Recorded as sent to a CLI before the one that ran T3.
+      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, queued: false, afterResult: false, lost: true, cli: -1 });
+    }, "stop-rerun:T3"],
+    ["a turn marked stopped with no Stop on it", (h) => { h.handles[2]!.replyContext.stopped = true; }, "stop-marked-unanswered:T3"],
+    ["a turn marked stopped whose only Stop said the CLI kept it", (h) => {
+      h.handles[2]!.replyContext.stopped = true;
+      h.stops.push({ key: OWNER, outcome: "still-running", ok: false, target: "T3", beforePull: false, queued: false, afterResult: false, cli: 0 });
+    }, "stop-marked-unanswered:T3"],
+    ["a turn marked stopped whose Stop found nothing running", (h) => {
+      h.handles[2]!.replyContext.stopped = true;
+      h.stops.push({ key: OWNER, outcome: "nothing-running", ok: false, target: "T3", beforePull: false, queued: false, afterResult: false, cli: 0 });
+    }, "stop-marked-unanswered:T3"],
+    ["a turn a Stop said it stopped, failed with an ordinary error", (h) => {
+      h.handles[2]!.outcome = { kind: "rejected", error: new Error("Claude Code process exited with code 1") };
+      h.stops.push({ key: OWNER, outcome: "stopped", ok: true, target: "T3", beforePull: false, queued: false, afterResult: false, cli: 0 });
+    }, "stop-said-failed:T3"],
     ["a result's stats published twice", (h) => { h.stats.push({ ...h.stats.at(-1)! }); }, "stats-repeated:dm:owner"],
     ["a turn that failed with a signal, nothing shipped", (h) => {
       h.handles[2]!.shipped = [];
@@ -147,6 +164,36 @@ describe("each bad trace is rejected", () => {
       expect(checkTrace(h)).toContain(code);
     });
   }
+
+  it("a turn marked stopped passes when a Stop on it said stopped, one is still unanswered, or a task's stop-for-good marked its key; F15's shape is named, and only it", async () => {
+    const marked = async (stop?: Partial<Harness["stops"][number]>, forGood = false) => {
+      const h = await trace();
+      h.handles[2]!.replyContext.stopped = true;
+      if (stop) h.stops.push({ key: OWNER, target: "T3", beforePull: false, queued: false, afterResult: false, cli: 0, ...stop });
+      if (forGood) h.stoppedForGood.add(OWNER);
+      return checkTrace(h).filter((c) => c.includes("marked"));
+    };
+    expect(await marked({ outcome: "stopped", ok: true })).toEqual([]);
+    // Not run because the CLI dropped its message, its Stop having answered still-running (P1): no violation.
+    const dropped = await (async () => {
+      const h = await trace();
+      h.handles[2]!.replyContext.stopped = true;
+      h.handles[2]!.replyContext.notRun = true;
+      h.stops.push({ key: OWNER, outcome: "still-running", ok: false, target: "T3", beforePull: false, queued: false, afterResult: false, cli: 0 });
+      const before = checkTrace(h).filter((c) => c.includes("marked"));
+      scriptedSdk.inputsOn(OWNER).find((i) => i.text === "p2")!.cancelled = true;
+      return [before, checkTrace(h).filter((c) => c.includes("marked"))];
+    })();
+    expect(dropped).toEqual([["stop-marked-unanswered:T3"], []]);
+    expect(await marked({})).toEqual([]);
+    expect(await marked(undefined, true)).toEqual([]);
+    // The result arrived while the interrupt was held, then the CLI refused it.
+    expect(await marked({ outcome: "still-running", ok: false, interruptedTurn: 0, resultBeforeAnswer: true })).toEqual(["F15:marked-then-kept:T3"]);
+    // Refused with no result between, or with no interrupt sent (the cancel kept it): not F15.
+    expect(await marked({ outcome: "still-running", ok: false, interruptedTurn: 0 })).toEqual(["stop-marked-unanswered:T3"]);
+    expect(await marked({ outcome: "still-running", ok: false, resultBeforeAnswer: true })).toEqual(["stop-marked-unanswered:T3"]);
+    expect(await marked({ outcome: "nothing-running", ok: false, interruptedTurn: 0, resultBeforeAnswer: true })).toEqual(["stop-marked-unanswered:T3"]);
+  });
 
   it("what a turn the CLI started itself says after a message of ours was folded into it is that message's, and before, the unowned target's", async () => {
     const h = await trace();
@@ -185,6 +232,20 @@ describe("each bad trace is rejected", () => {
     scriptedSdk.queries[0]!.turns[0]!.end = "exit";
     h.handles[1]!.outcome = { kind: "rejected", error: new Error("Claude Code process exited with code 1") };
     expect(checkTrace(h).filter((c) => c.includes("T2"))).toEqual(["folded-unanswered:T2"]);
+  });
+
+  it("a turn a Stop said it stopped may fail only with one of Tomo's own closes", async () => {
+    const said = async (error: Error, flag?: "rewound" | "shutdownInterrupted") => {
+      const h = await trace();
+      h.handles[2]!.outcome = { kind: "rejected", error };
+      if (flag) h.handles[2]![flag] = true;
+      h.stops.push({ key: OWNER, outcome: "stopped", ok: true, target: "T3", beforePull: false, queued: false, afterResult: false, cli: 0 });
+      return checkTrace(h).filter((c) => c.startsWith("stop-said-failed"));
+    };
+    expect(await said(new TurnInterruptedError("Turn stopped by the owner."))).toEqual([]);
+    expect(await said(new Error("x"), "rewound")).toEqual([]);
+    expect(await said(new Error("x"), "shutdownInterrupted")).toEqual([]);
+    expect(await said(new Error("Query timed out"))).toEqual(["stop-said-failed:T3"]);
   });
 
   it("the expect* wrappers fail on the codes they cover", async () => {

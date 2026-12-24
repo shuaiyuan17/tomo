@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi, type TestContext } fro
  * A running turn held at seven gates (the CLI's pull of the prompt, four
  * script gates, the first block's delivery, the context read after the
  * result: `GATES` in tests/helpers/interleavings.ts) released in that order,
- * with a set of concurrent actions (steers, a second turn, Stop, /rewind,
- * /new, a crash, shutdown, a prompt retirement) placed in every position, on
+ * with a set of concurrent actions (steers, a second turn, Stop, the CLI's
+ * answer to Stop's interrupt, /rewind, /new, a crash, shutdown, a prompt
+ * retirement) placed in every position, on
  * the real manager and session over the scripted SDK. After each schedule
  * the invariants of docs/turn-dispatch-invariants.md are checked
  * (`checkTrace`); a scenario allows only the exact codes of the findings it
@@ -24,6 +25,7 @@ vi.mock("../src/agent/sdk-options.js", async () => (await import("./helpers/scri
 const { useTurnClock, freshSessionsDir } = await import("./helpers/turn-harness.js");
 const { allSchedules, schedules, explore, describeSchedule, GATES } = await import("./helpers/interleavings.js");
 type Action = import("./helpers/interleavings.js").Action;
+type ScenarioOptions = import("./helpers/interleavings.js").ScenarioOptions;
 
 const SEED = Number(process.env.TURN_SEED ?? 20261223);
 const LIMIT = Number(process.env.TURN_LIMIT ?? 240);
@@ -38,9 +40,9 @@ afterEach(() => { vi.useRealTimers(); dropSessionsDir(); });
  * to reach them, when a kind in `reaches` (a finding's code, or a `shape:`
  * code, which is never a violation) never shows.
  */
-async function expectOnly(run: TestContext, actions: Action[], allowed: string[], reaches: string[] = []): Promise<void> {
+async function expectOnly(run: TestContext, actions: Action[], allowed: string[], reaches: string[] = [], options?: ScenarioOptions): Promise<void> {
   const list = schedules(GATES.length, actions, LIMIT, SEED);
-  const seen = await explore(list, { name: run.task.name, signal: run.signal });
+  const seen = await explore(list, { name: run.task.name, signal: run.signal }, options);
   const kind = (code: string) => code.replace(/:[^:]*$/, "");
   const unexpected = [...seen].filter(([code]) => !code.startsWith("shape:") && !allowed.includes(kind(code)));
   expect(
@@ -60,6 +62,9 @@ const REFUSED_UNTAKEN = "shape:refused-untaken";
 const STOP_CANCELLED = "shape:stop-cancelled-queued";
 const STOP_CANCEL_REFUSED = "shape:stop-cancel-refused";
 const BEHIND_CLI_TURN = "shape:behind-cli-turn";
+const STOP_OUTLIVED = "shape:stop-outlived";
+const F15 = "F15:marked-then-kept";
+const F16 = "F16:duplicate-result";
 
 describe("schedules", () => {
   it("are every interleaving of the gates (in order) with every order of the actions", () => {
@@ -116,6 +121,46 @@ describe("every interleaving keeps the turn path's invariants", { timeout: Math.
 
   it("a steer, a second turn, a Stop and a crash (sampled) [R1, R3, P1, ST1]", async (run) => {
     await expectOnly(run, ["steer", "send", "stop", "crash"], [F4], [STOP_BEFORE_PULL, STOP_AFTER_RESULT]);
+  });
+
+  it("two steers and a Stop, with an unowned-turn target: a steer the promoted steer's turn did not start with is not taken as batched, so no turn of ours speaks to that target (Q5) [ST1, B2, P1]", async (run) => {
+    await expectOnly(run, ["steer", "steer2", "stop"], [], [STOP_AFTER_RESULT], { unowned: true });
+  });
+
+  it("a web steer, a chat steer and /new, with an unowned-turn target (Q5) [ST1, B2, I1]", async (run) => {
+    await expectOnly(run, ["webSteer", "steer", "new"], [], [], { unowned: true });
+  });
+
+  it("two steers and a Stop, the CLI echoing no steer it folds in: each steer joins on the CLI's `started` or the result, or runs on its own; none left waiting (F7) [ST1, P1]", async (run) => {
+    await expectOnly(run, ["steer", "steer2", "stop"], [], [STOP_AFTER_RESULT], { echo: "silent" });
+  });
+
+  it("a steer, a second turn and a crash, the CLI echoing other text than was sent: the same, and R3 for a fold the crash ends (F7) [ST1, R1, R3]", async (run) => {
+    await expectOnly(run, ["steer", "send", "crash"], [F4], [FOLDED_RERUN], { echo: "reworded" });
+  });
+
+  it("a Stop, the CLI's answer to its interrupt, and a crash: a Stop the CLI died before answering ends the turn stopped, never run again [P1, P2, R1]", async (run) => {
+    await expectOnly(run, ["stop", "answer", "crash"], [], [STOP_OUTLIVED, STOP_AFTER_RESULT]);
+  });
+
+  it("two Stops, the CLI refusing the first, and a crash (sampled): the second, unanswered at the death, ends the turn stopped, never run again [P2, R1]", async (run) => {
+    await expectOnly(run, ["stop", "stop2", "refuse", "crash"], [F15], [STOP_OUTLIVED]);
+  });
+
+  it("two Stops, one refused, the rest answered, and a crash (sampled) [P2, R1]", async (run) => {
+    await expectOnly(run, ["stop", "stop2", "refuse", "answer", "crash"], [F15], [STOP_OUTLIVED]);
+  });
+
+  it("a turn the CLI started itself, a second message, two Stops and the CLI's answer (sampled) [B2, P1, F9]", async (run) => {
+    await expectOnly(run, ["cliTurn", "send", "stop", "stop2", "answer"], [F15, F16]);
+  });
+
+  it("two Stops, one with only its cancel out (held) while the other is refused, the turn's result arriving meanwhile (sampled): no turn is marked stopped that no Stop said was [P1, P2]", async (run) => {
+    await expectOnly(run, ["stop", "stopHeld", "refuse", "cancelBack"], [F15]);
+  });
+
+  it("a steer, a Stop, the CLI's answer and a crash (sampled): a steer folded into the stopped turn goes with it [P2, R3, ST1]", async (run) => {
+    await expectOnly(run, ["steer", "stop", "answer", "crash"], [F4], [STOP_OUTLIVED]);
   });
 
   it("a web steer, a second turn, a /rewind and a crash (sampled) [I1, R1, ST1]", async (run) => {

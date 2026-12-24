@@ -55,7 +55,7 @@ export type WatchEvent =
       sender?: string;
       text: string;
     }
-  /** `echoed`: the CLI echoed this message's own text into the turn (the model has it). */
+  /** `echoed`: the CLI named this message as taken into the turn (its echo, `started`, a frame naming it): the model has it. */
   | { type: "turn.join"; ts: number; sessionKey: string; requestId: string; turnId: string; echoed?: boolean }
   /** Owner web input reached the SDK input queue of a running turn. */
   | { type: "turn.handoff"; ts: number; sessionKey: string; requestId: string }

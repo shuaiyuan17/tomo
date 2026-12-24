@@ -58,7 +58,10 @@ export function schedules<A>(gates: number, actions: readonly A[], limit: number
   return all.slice(0, limit);
 }
 
-export type Action = "steer" | "steer2" | "webSteer" | "send" | "stop" | "rewind" | "new" | "crash" | "shutdown" | "retire" | "cliTurn";
+export type Action = "steer" | "steer2" | "webSteer" | "send" | "stop" | "stop2" | "stopHeld" | "cancelBack" | "answer" | "refuse" | "rewind" | "new" | "crash" | "shutdown" | "retire" | "cliTurn";
+
+/** Actions that answer an interrupt: a schedule with one holds every interrupt at `sdk.interrupt` until it. */
+const ANSWERS: readonly Action[] = ["answer", "refuse"];
 
 /**
  * A turn the CLI starts itself (a background task's report): one block, then
@@ -69,10 +72,18 @@ const CLI_TURN: import("./scripted-sdk.js").ScriptStep[] = [
   { text: "report1" }, { gate: "cli" }, { text: "report2" }, { result: "success", uuids: "none", origin: { kind: "task-notification", runId: "r1" } },
 ];
 
+/**
+ * How the CLI echoes the steers it folds in at the tool round: as sent, not
+ * at all (a lost replay frame), or with other text (F7: the CLI's `started`
+ * and the result still name them).
+ */
+type EchoVariant = "as-sent" | "silent" | "reworded";
+
 /** The owner's turn every schedule runs against: four script gates around two blocks and a tool round that takes steers in. */
-function heldScript(): import("./scripted-sdk.js").ScriptStep[] {
+function heldScript(echo: EchoVariant): import("./scripted-sdk.js").ScriptStep[] {
+  const step = echo === "silent" ? { echo: true as const, silent: true as const } : echo === "reworded" ? { echo: true as const, text: "reworded" } : { echo: true as const };
   return [
-    { gate: "g1" }, { text: "a1" }, { gate: "g2" }, { tool: "Bash", id: "t1" }, { echo: true },
+    { gate: "g1" }, { text: "a1" }, { gate: "g2" }, { tool: "Bash", id: "t1" }, step,
     { toolResult: "ok", id: "t1" }, { gate: "g3" }, { text: "a2" }, { gate: "g4" }, { result: "success" },
   ];
 }
@@ -84,6 +95,16 @@ async function act(h: TurnHarness, action: Action): Promise<void> {
     case "webSteer": h.steer("w1", { web: true }); break;
     case "send": h.send("p2"); break;
     case "stop": void h.stop(OWNER); break;
+    // A second Stop, overlapping the first: each counts on its own (P2).
+    case "stop2": void h.stop(OWNER); break;
+    // A Stop whose cancel the CLI is slow to answer: every cancel from here is held at `sdk.cancel` until `cancelBack`,
+    // so this Stop sends no interrupt meanwhile (its slot is not set) while others are answered.
+    case "stopHeld": scriptedSdk.gates.arm("sdk.cancel"); void h.stop(OWNER); break;
+    case "cancelBack": scriptedSdk.gates.release("sdk.cancel"); break;
+    // The CLI answers every interrupt held at `sdk.interrupt`.
+    case "answer": scriptedSdk.gates.release("sdk.interrupt"); break;
+    // The CLI refuses the oldest interrupt held; the others stay held.
+    case "refuse": scriptedSdk.answerOneInterrupt("reject"); break;
     case "rewind": void h.manager.suspendForRewind(OWNER).then((r) => r.release(), () => {}); break;
     case "new": h.manager.closeForNewSession(OWNER); break;
     case "crash": scriptedSdk.current(OWNER)?.crash(1); break;
@@ -101,21 +122,26 @@ async function act(h: TurnHarness, action: Action): Promise<void> {
 }
 
 /** Run one schedule from a fresh harness; the violations found, as codes (empty: every invariant held). */
-async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<string[]> {
-  const withCliTurn = schedule.some((s) => "action" in s && s.action === "cliTurn");
+/** A scenario's setting: how the CLI echoes folds, and whether the key has an unowned-turn target even with no turn the CLI starts itself. */
+export interface ScenarioOptions { echo?: EchoVariant; unowned?: boolean }
+
+async function runSchedule(schedule: Array<ScheduleStep<Action>>, options: ScenarioOptions): Promise<string[]> {
+  const withCliTurn = options.unowned === true || schedule.some((s) => "action" in s && s.action === "cliTurn");
   scriptedSdk.reset();
   // Its own sessions dir, removed as it ends: thousands of schedules' files
   // left for the test's afterEach would outlast that hook's timeout.
   const dropSessionsDir = freshSessionsDir();
   // With a turn the CLI starts itself, an unowned-turn target, as the owner's DM has: that turn has the session meanwhile.
+  // Asked for, it also catches a turn of ours whose blocks go there (B2).
   const h = createTurnHarness({ unowned: withCliTurn });
   const unhandled: unknown[] = [];
   const onRejection = (reason: unknown) => { unhandled.push(reason); };
   process.on("unhandledRejection", onRejection);
   try {
     for (const g of GATES) scriptedSdk.gates.arm(g);
+    if (schedule.some((s) => "action" in s && ANSWERS.includes(s.action))) scriptedSdk.gates.arm("sdk.interrupt");
     // Keyed: a turn rewound before the pull leaves no script for the probe to take.
-    scriptedSdk.scriptFor("p1", heldScript());
+    scriptedSdk.scriptFor("p1", heldScript(options.echo ?? "as-sent"));
     h.send("p1", { interactive: true });
     await h.settle();
     for (const step of schedule) {
@@ -125,6 +151,8 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<strin
     }
     for (const g of GATES) scriptedSdk.gates.release(g);
     scriptedSdk.gates.release("cli");
+    scriptedSdk.gates.release("sdk.cancel");
+    scriptedSdk.gates.release("sdk.interrupt");
     await h.settle();
     // Past every bounded wait: a stop the CLI did not take (5 s), a close's child wait (10 s).
     await vi.advanceTimersByTimeAsync(11_000);
@@ -145,7 +173,8 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<strin
  * (R3), a Stop pressed before the pull or after the result, a Stop that
  * cancelled a message in the CLI's queue or whose cancel the CLI refused (P1),
  * a message that waited in the CLI's queue behind a turn the CLI started
- * itself (B2, F9).
+ * itself (B2, F9), a Stop whose CLI died before answering it, which ended its
+ * turn stopped (P2).
  */
 function shapes(h: TurnHarness): string[] {
   const found: string[] = [];
@@ -159,6 +188,7 @@ function shapes(h: TurnHarness): string[] {
     if (s.target && s.afterResult) found.push(`shape:stop-after-result:${s.target}`);
     if (s.target && s.cancelAsked && s.interruptedTurn === undefined && s.ok) found.push(`shape:stop-cancelled-queued:${s.target}`);
     if (s.target && s.cancelAsked && s.interruptedTurn !== undefined) found.push(`shape:stop-cancel-refused:${s.target}`);
+    if (s.target && s.lost && s.ok) found.push(`shape:stop-outlived:${s.target}`);
   }
   return found;
 }
@@ -192,6 +222,7 @@ let liveLoop: string | undefined;
 export async function explore(
   list: Array<Array<ScheduleStep<Action>>>,
   run: { name: string; signal: AbortSignal },
+  options: ScenarioOptions = {},
 ): Promise<Map<string, { count: number; example: Array<ScheduleStep<Action>> }>> {
   if (liveLoop !== undefined) throw new Error(`previous interleaving loop still live: "${liveLoop}" (it timed out); "${run.name}" did not run`);
   liveLoop = run.name;
@@ -199,7 +230,7 @@ export async function explore(
   try {
     for (const schedule of list) {
       if (run.signal.aborted) break;
-      for (const code of await runSchedule(schedule)) {
+      for (const code of await runSchedule(schedule, options)) {
         const entry = seen.get(code) ?? { count: 0, example: schedule };
         entry.count++;
         seen.set(code, entry);

@@ -5,7 +5,7 @@ import { expect, vi } from "vitest";
 import { config } from "../../src/config.js";
 import { LiveSession } from "../../src/agent/live-session.js";
 import { LiveSessionManager } from "../../src/agent/live-session-manager.js";
-import { STEER_MERGED, SteerDeclinedError } from "../../src/agent/sdk-result.js";
+import { STEER_MERGED, SteerDeclinedError, TurnInterruptedError } from "../../src/agent/sdk-result.js";
 import { SHUTDOWN_NOT_PROCESSED } from "../../src/agent/block-transcript.js";
 import type { ClaudeOpenRequest, ClaudeSessionRuntime } from "../../src/agent/claude-runtime.js";
 import type { RunWithRetryRequest } from "../../src/agent/turn-runner.js";
@@ -51,6 +51,8 @@ interface TurnHandle {
   promptHandedOff: number;
   /** A web steer joined a running turn (`onJoined`), echoed or batched. */
   joined: boolean;
+  /** Joined on the CLI's word that it took it (`onJoined`'s `echoed`), not assumed from a batch. */
+  joinedEchoed: boolean;
   /** A web steer reached the SDK's input queue (`onHandedOff`). */
   steerHandedOff: boolean;
   /** The CLI folded this steer into the running turn (`onFolded`, any steer). */
@@ -86,8 +88,12 @@ interface StopRecord {
   interruptedTurn?: number;
   /** Stop asked the CLI to cancel the target's message (`cancelAsyncMessage`). */
   cancelAsked?: boolean;
+  /** A cancel or interrupt this Stop sent was rejected unanswered as the query ended (`FakeQuery.lostControls`). */
+  lost?: boolean;
   /** The CLI Stop was sent to (`FakeQuery.n`; -1: none built). */
   cli: number;
+  /** The target's turn ended with a result after Stop was pressed and before it answered (its interrupt held meanwhile). */
+  resultBeforeAnswer?: boolean;
 }
 
 /** The unowned-turn target of one turn no request started (a turn the CLI started itself), with `unowned: true`. */
@@ -132,6 +138,8 @@ export interface TurnHarness {
   opens: OpenRecord[];
   prepared: string[];
   stops: StopRecord[];
+  /** Keys a task's stop-for-good marked (`stopTurnsForGood`, I2): their turns end stopped with no Stop's answer. */
+  stoppedForGood: Set<string>;
   /** Each `updateStats` call (what `turn.stats` publishes), with the result object it read. */
   stats: Array<{ key: string; result: object }>;
   send(prompt: string, opts?: SendOptions): TurnHandle;
@@ -241,6 +249,9 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     ...options.deps,
   };
   const manager = new LiveSessionManager(deps, scriptedRuntime(options.timeoutMs ?? 10 * 60_000, options.steering ?? true, opens, prepared));
+  const stoppedForGood = new Set<string>();
+  const stopForGood = manager.stopTurnsForGood.bind(manager);
+  manager.stopTurnsForGood = (key, ...rest) => { stoppedForGood.add(key); return stopForGood(key, ...rest); };
   const sessionOf = (key: string) => (manager as unknown as { liveSessions: Map<string, LiveSession> }).liveSessions.get(key);
 
   const run = (prompt: string, steer: boolean, opts: SendOptions = {}): TurnHandle => {
@@ -251,7 +262,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     let settleDone!: (o: Outcome) => void;
     const h: TurnHandle = {
       id, key, prompt, steer, shipped: [], delivered: [], abandoned: 0, promptHandedOff: 0, joined: false, steerHandedOff: false, folded: false,
-      shutdownInterrupted: false, flushedOnShutdown: 0, rewound: false, lateBlocks: [], dispatchedAt: sdk.queries.length, replyContext,
+      joinedEchoed: false, shutdownInterrupted: false, flushedOnShutdown: 0, rewound: false, lateBlocks: [], dispatchedAt: sdk.queries.length, replyContext,
       done: new Promise<Outcome>((r) => { settleDone = r; }),
     };
     handles.push(h);
@@ -279,7 +290,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
       // Every steer records a fold (the manager calls it); as TurnRunner, only a web request (one with a requestId) gets the join hooks.
       ...(steer ? { onFolded: () => { sdk.event(`${id}:folded`); h.folded = true; } } : {}),
       ...(opts.web && steer ? {
-        onJoined: () => { sdk.event(`${id}:joined`); h.joined = true; return false; },
+        onJoined: (_parent, echoed) => { sdk.event(`${id}:joined`); h.joined = true; h.joinedEchoed = echoed; return false; },
         onHandedOff: () => { sdk.event(`${id}:steerHandedOff`); h.steerHandedOff = true; },
       } : {}),
     };
@@ -317,17 +328,21 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     stops.push(record);
     const before = q?.interrupts.length ?? 0;
     const cancelsBefore = q?.cancels.length ?? 0;
+    const lostBefore = q?.lostControls ?? 0;
     sdk.event(`stop:${key}:pressed`);
     record.outcome = await manager.stopTurn(key);
     sdk.event(`stop:${key}:${record.outcome}`);
+    const ended = target ? turnsOwnedBy(sdk, target).at(-1)?.end : undefined;
+    if (!record.afterResult && (ended === "result" || ended === "error-result")) record.resultBeforeAnswer = true;
     record.ok = record.outcome === "stopped";
     if (q && q.interrupts.length > before) record.interruptedTurn = q.interrupts[before];
     if (q && q.cancels.length > cancelsBefore) record.cancelAsked = true;
+    if (q && q.lostControls > lostBefore) record.lost = true;
     return record.ok === true;
   };
 
   const harness: TurnHarness = {
-    manager, sdk, deps, handles, unowned, links, completions, opens, prepared, stops, stats,
+    manager, sdk, deps, handles, unowned, links, completions, opens, prepared, stops, stoppedForGood, stats,
     send: (prompt, opts) => run(prompt, false, opts),
     steer: (prompt, opts) => run(prompt, true, opts),
     stop,
@@ -426,6 +441,12 @@ function foldMergesIntoRetry(sdk: ScriptedSdk, t: TurnHandle, turn: FakeTurn): b
   return ownerRanAgain && uuids.some((u) => transcriptHolds(sdk, turn, u));
 }
 
+/** P2: the request that owned `turn` (which died) ended stopped, a Stop on it lost as its CLI died. */
+function endedStoppedAsItDied(h: TurnHarness, t: TurnHandle, turn: FakeTurn): boolean {
+  const owner = h.handles.find((x) => x.key === t.key && x.prompt === ownerText(h.sdk, t.key, turn));
+  return owner !== undefined && owner.replyContext.stopped === true && h.stops.some((s) => s.lost && s.target === owner.id);
+}
+
 /** Every violation in the recorded trace, as codes. */
 export function checkTrace(h: TurnHarness): string[] {
   const { sdk } = h;
@@ -462,8 +483,10 @@ export function checkTrace(h: TurnHarness): string[] {
       const took = turnsTaking(sdk, t.key, t.prompt);
       if (!t.steer) add(`merged-not-steer:${t.id}`);
       else if (took.length === 0) add(`merged-untaken:${t.id}`);
-      // R3: merged into a turn that died, so only into its retry, which must resume a conversation holding it.
-      else if (took.every((turn) => SESSION_ERROR_ENDS.has(turn.end)) && !took.some((turn) => foldMergesIntoRetry(sdk, t, turn))) add(`merged-lost:${t.id}`);
+      // R3: merged into a turn that died, so only into its retry, which must resume a conversation holding it,
+      // or (P2) into that turn when it ended stopped, its CLI dying with a Stop pending.
+      else if (took.every((turn) => SESSION_ERROR_ENDS.has(turn.end))
+        && !took.some((turn) => foldMergesIntoRetry(sdk, t, turn) || endedStoppedAsItDied(h, t, turn))) add(`merged-lost:${t.id}`);
     }
     if (t.outcome.kind === "rejected" && t.outcome.error instanceof SteerDeclinedError && !t.steer) add(`declined-not-steer:${t.id}`);
 
@@ -502,16 +525,22 @@ export function checkTrace(h: TurnHarness): string[] {
 
   // B2: an unowned-turn target gets only what a turn the CLI started itself
   // said before any message of ours was folded into it, and resolves with nothing else.
+  // F16 is the one known exception: a turn before the one that said it, on
+  // the same CLI, sent two results, so the second settled a later request
+  // ahead of its own turn.
+  const afterDuplicateResult = (p: { query: number; turn: number }) => {
+    const turns = sdk.queries[p.query]?.turns ?? [];
+    const at = turns.findIndex((x) => x.n === p.turn);
+    return turns.slice(0, Math.max(0, at)).some((x) => (x.results ?? 0) > 1);
+  };
   for (const u of h.unowned) {
-    for (const b of u.shipped) {
-      const from = producers(sdk, b);
-      if (from.length > 0 && !from.some((p) => producedFor(sdk, u.key, p) === undefined)) add(`foreign-block:${u.id}:${b}`);
-    }
+    const foreign = (from: Array<{ query: number; turn: number; owner?: string }>, code: string) => {
+      if (from.length === 0 || from.some((p) => producedFor(sdk, u.key, p) === undefined)) return;
+      add(from.every(afterDuplicateResult) ? `F16:duplicate-result:${u.id}` : code);
+    };
+    for (const b of u.shipped) foreign(producers(sdk, b), `foreign-block:${u.id}:${b}`);
     if (u.outcome?.kind === "resolved") {
-      for (const line of new Set([u.outcome.value, ...u.outcome.value.split("\n")])) {
-        const from = producers(sdk, line);
-        if (from.length > 0 && !from.some((p) => producedFor(sdk, u.key, p) === undefined)) add(`foreign-reply:${u.id}`);
-      }
+      for (const line of new Set([u.outcome.value, ...u.outcome.value.split("\n")])) foreign(producers(sdk, line), `foreign-reply:${u.id}`);
     }
   }
 
@@ -569,6 +598,36 @@ export function checkTrace(h: TurnHarness): string[] {
     } else if (resolvedUnstopped) {
       add(`stop-unmarked:${t.id}`);
     }
+  }
+
+  // P1: a turn marked stopped had a Stop on it that answered `stopped` (or a
+  // task's stop-for-good, I2), or ended not run because the CLI dropped its
+  // message (after a Stop asked about it, whatever that Stop answered). F15 is
+  // the one known exception: its result arrived while the interrupt was held,
+  // marking it, and the CLI then refused it or listed the message as surviving.
+  for (const t of h.handles) {
+    if (t.replyContext.stopped !== true || t.rewound || t.shutdownInterrupted || h.stoppedForGood.has(t.key)) continue;
+    if (t.replyContext.notRun === true && sdk.inputsOn(t.key).some((i) => i.text === t.prompt && i.cancelled)) continue;
+    const on = h.stops.filter((s) => s.target === t.id);
+    // A Stop still waiting for its answer may yet say `stopped`.
+    if (on.some((s) => s.ok || s.outcome === undefined)) continue;
+    const f15 = on.some((s) => s.outcome === "still-running" && s.interruptedTurn !== undefined && s.resultBeforeAnswer);
+    add(f15 ? `F15:marked-then-kept:${t.id}` : `stop-marked-unanswered:${t.id}`);
+  }
+  // P1, P2: a Stop that said `stopped` ended its turn stopped; it never fails
+  // with an error of its own. Only one of Tomo's closes (the hard stop, /rewind,
+  // shutdown, /new: `TurnInterruptedError`) fails it in its own way.
+  for (const t of h.handles) {
+    if (t.outcome?.kind !== "rejected" || t.rewound || t.shutdownInterrupted || t.outcome.error instanceof TurnInterruptedError) continue;
+    if (h.stops.some((s) => s.ok && s.target === t.id)) add(`stop-said-failed:${t.id}`);
+  }
+
+  // P2: a Stop whose cancel or interrupt the CLI never answered, its query
+  // ending under it, ends its target: no later CLI runs that message.
+  for (const s of h.stops) {
+    if (!s.lost || !s.target) continue;
+    const t = h.handles.find((x) => x.id === s.target)!;
+    if (turnsTaking(sdk, t.key, t.prompt).some((turn) => (sdk.queries.find((q) => q.turns.includes(turn))?.n ?? -1) > s.cli)) add(`stop-rerun:${t.id}`);
   }
   return [...found].sort();
 }

@@ -218,14 +218,52 @@ export class SharedPromptUnavailableError extends Error {
 }
 
 /**
- * The owner stopped this turn (/rewind): never retried (it would repeat what
- * ran) and nothing delivered. Its message must not match the manager's
- * "session closed" patterns.
+ * The turn was ended on purpose (/rewind, /new, a stopped task, a forced
+ * compaction's interrupt): never retried (it would repeat what ran) and
+ * nothing delivered. The default text names none of them, as a turn that
+ * finds its dispatch's mark does not know which set it; a caller that knows
+ * says so. Its message must not match the manager's "session closed" patterns.
  */
 export class TurnInterruptedError extends Error {
-  constructor(message = "Turn stopped by /rewind.") {
+  constructor(message = "Turn stopped.") {
     super(message);
     this.name = "TurnInterruptedError";
+  }
+}
+
+/**
+ * An error saying the CLI's child is gone, by its text, for R1, which reads
+ * any error a session throws: it follows the SDK's wording in
+ * `getProcessExitError` ("process exited with code N", "process terminated
+ * by signal SIG…"), and Tomo's own for a send to a session already gone.
+ */
+export function saysCliGone(message: string): boolean {
+  return /process (?:exited|terminated by signal)/i.test(message) || /session (?:is )?closed/i.test(message);
+}
+
+/**
+ * The SDK's error for its child's death, by the `errorClass` its
+ * `getProcessExitError` sets (bundled sdk.mjs of 0.3.357): it exited non-zero
+ * or was killed by a signal. Not a death: an exit with code 0 (the stream just
+ * ends), the SDK ending the child itself (`aborted`), a failed spawn, and the
+ * "returned an error result" error it puts in place of a death after an error
+ * result, which keeps no trace of what it replaced.
+ */
+export function cliDied(err: unknown): boolean {
+  const errorClass = (err as { errorClass?: unknown } | null)?.errorClass;
+  return errorClass === "process_exited_nonzero" || errorClass === "process_killed_by_signal";
+}
+
+/**
+ * The CLI died under a turn with the owner's Stop pending on it
+ * (`CliTurnTracker.stopPending`): what the session fails that turn with, the death as
+ * its cause. The manager ends it stopped, never retried: the owner asked for
+ * it to end, and a retry would run it again on a new CLI.
+ */
+export class StopOutlivedError extends Error {
+  constructor(readonly died: Error) {
+    super(died.message, { cause: died });
+    this.name = "StopOutlivedError";
   }
 }
 

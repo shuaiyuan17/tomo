@@ -27,7 +27,7 @@ import type { DeliveryRouting } from "./delivery-routing.js";
 import { Doorbell } from "./doorbell.js";
 import type { GroupBudget } from "./group-budget.js";
 import { buildSummonReminder } from "./inbound-turns.js";
-import { TurnInterruptedError } from "./sdk-result.js";
+import { StopOutlivedError, TurnInterruptedError } from "./sdk-result.js";
 import { type TurnRequest } from "./turn-request.js";
 import { UNDELIVERED_REPLY_TURN_END_NOTICE } from "./sdk-options.js";
 import type { SessionAccess } from "./session-access.js";
@@ -279,6 +279,11 @@ export class BackgroundTurns {
             log.debug({ err, key }, "Background task turn ended by shutdown");
             return;
           }
+          // The owner's Stop ended it as its CLI died (P2): stopped, not failed.
+          if (err instanceof StopOutlivedError) {
+            log.info({ err, key }, "Background task turn ended stopped; its CLI died with the owner's Stop pending");
+            return;
+          }
           log.error({ err, key }, "Background task turn failed");
           if (!(err instanceof TurnInterruptedError)) {
             const noticeTarget = this.deps.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.backgroundTask"));
@@ -305,7 +310,8 @@ export class BackgroundTurns {
       reject: async (err) => {
         if (settled) return;
         settled = true;
-        if (!(err instanceof TurnInterruptedError)) log.error({ err, key }, "Sub-session background turn failed");
+        if (err instanceof StopOutlivedError) log.info({ err, key }, "Sub-session background turn ended stopped; its CLI died with the owner's Stop pending");
+        else if (!(err instanceof TurnInterruptedError)) log.error({ err, key }, "Sub-session background turn failed");
         this.deps.subsessions()?.onBackgroundTurnFailed(key);
       },
     };

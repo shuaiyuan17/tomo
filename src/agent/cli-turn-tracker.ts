@@ -1,5 +1,6 @@
 import type { StopOutcome } from "../runtime/session.js";
 import type { MessageRequest, TurnRequest } from "./turn-request.js";
+import { cliDied } from "./sdk-result.js";
 
 /**
  * What one Claude CLI is doing with which of our messages, as its frames
@@ -60,8 +61,31 @@ export interface CliTurn { readonly selfStarted: boolean; readonly took: Readonl
  * leave it be. A drop no Stop asked about is not the owner's: such a turn is
  * left to the inactivity timeout. The two flags are independent: a steer
  * settled as dropped down the batch may have a cancel of its own in flight.
+ *
+ * `asks`: the Stops asking the CLI about the attempt, each from its first
+ * question (`asking`) to its answer (`answered`). Stops overlap, and one
+ * Stop's answer says nothing of another's. A Stop is pending on the attempt
+ * (`stopPending`) while one is asking, or once one answered `stopped`
+ * (`saidStopped`), which nothing takes back: the owner was told it stopped.
+ * Should the CLI die then, the attempt ends stopped, never sent again
+ * (`diedWith`), whatever ran or shipped after the answer: a block the event
+ * loop ships after it may have been produced before it, or be the cut-off
+ * reply the interrupt itself causes. A rejection that the CLI went (the SDK
+ * rejecting what was asked as the query ended) is not an answer: that Stop
+ * stays asking until it settles on `outlived`. `outlived`: the CLI died with
+ * a Stop pending, so every Stop still asking answers `stopped`. `asks`,
+ * `saidStopped` and `outlived` are absent on a mark no Stop asked the CLI
+ * about (a steer promoted behind a withdrawn one).
  */
-export interface StopMark { cancelInFlight: boolean; dropped: boolean }
+export interface StopMark { cancelInFlight: boolean; dropped: boolean; asks?: Set<StopAsk>; saidStopped?: boolean; outlived?: boolean }
+
+/**
+ * One Stop asking the CLI about an attempt. `interruptOut`: its interrupt is
+ * out (it set Stop's slot, `stopInterrupting`). Its answer and this record's
+ * end are one synchronous step (`answered`), so no other Stop's step reads it
+ * half-settled.
+ */
+export interface StopAsk { interruptOut: boolean }
 
 export class CliTurnTracker {
   // ----- The session, read ahead of the event loop -----
@@ -88,15 +112,18 @@ export class CliTurnTracker {
   private readonly cancelled = new BoundedSet(MESSAGE_FACTS_KEPT);
   private running: { selfStarted: boolean; took: Set<string> } | null = null;
   /** This CLI has named a turn's messages on its `system/init`: one that names none is then a turn it started itself. */
-  private initsNameMessages = false;
+  private namesAtInit = false;
   /** Messages the CLI reported `started` while no turn ran: the next init's turn is theirs, whatever it names. */
   private readonly startedBetweenTurns = new Set<string>();
+
+  /** This CLI names the messages a turn started with on its `system/init`: what a turn of ours took at its start is known, never to be assumed. */
+  get initsNameMessages(): boolean { return this.namesAtInit; }
 
   // ----- The session's slots for one request -----
 
   /** The request whose turn the owner asked to stop (the interrupt went to it); its result is a clean end, not a failure. */
   private stopFor: TurnRequest | null = null;
-  /** `resultsArrived` when Stop interrupted a parked request's turn: a result past it is a later turn's. Set only then, read only for a Stop on the parked request. */
+  /** `resultsArrived` when Stop's interrupt went out: for a Stop on the parked request, a result past it is a later turn's. Set with every interrupt, as a request current then may be parked before its turn's result (the loop handles a turn the CLI started itself after reading it). */
   private stopPastResults = 0;
   /** The request whose result has arrived naming no uuid (read ahead), or is being settled (the loop's awaits on it). */
   private resultFor: TurnRequest | null = null;
@@ -145,8 +172,8 @@ export class CliTurnTracker {
     }
     const took = new Set([...named, ...this.startedBetweenTurns]);
     this.startedBetweenTurns.clear();
-    this.running = { selfStarted: took.size === 0 && this.initsNameMessages, took };
-    if (named.length > 0) this.initsNameMessages = true;
+    this.running = { selfStarted: took.size === 0 && this.namesAtInit, took };
+    if (named.length > 0) this.namesAtInit = true;
     return true;
   }
 
@@ -249,6 +276,80 @@ export class CliTurnTracker {
     this.marks.get(request)!.cancelInFlight = inFlight;
   }
 
+  /** A Stop asks the CLI to end this attempt (its cancel or interrupt goes out); `answered` ends what this returns, once. */
+  asking(request: TurnRequest): StopAsk {
+    this.cover(request);
+    const mark = this.marks.get(request)!;
+    const ask: StopAsk = { interruptOut: false };
+    (mark.asks ??= new Set()).add(ask);
+    return ask;
+  }
+
+  /**
+   * What one Stop returned: `stopped` keeps a Stop pending for good; any
+   * other answer (none: it threw) ends only its own ask. Once per ask: a
+   * second call is a no-op.
+   */
+  answered(request: TurnRequest, ask: StopAsk, outcome: StopOutcome | undefined): void {
+    const mark = this.marks.get(request);
+    if (!mark?.asks?.delete(ask)) return;
+    if (outcome === "stopped") mark.saidStopped = true;
+  }
+
+  /**
+   * The tracker's part of what Stop `by` decided (`stopStep`) and, unless it
+   * is to send the interrupt, its answer recorded: one synchronous step, so
+   * no other Stop's step and no failure of the session reads it half done.
+   * What Stop returns, or "interrupt" to send it; the session does the rest
+   * (logs, the drop's settlement, the hard stop).
+   */
+  settleStop(request: TurnRequest, by: StopAsk, action: StopAction): StopOutcome | "interrupt" {
+    let outcome: StopOutcome;
+    switch (action.do) {
+      case "interrupt":
+        this.stopInterrupting(request, by);
+        return "interrupt";
+      case "answer":
+        outcome = action.outcome;
+        break;
+      case "kept":
+        this.stopKept(request, by);
+        outcome = action.outcome;
+        break;
+      case "settle-dropped":
+        if (action.parked) this.markDropped(request);
+        else this.stopInterrupting(request);
+        outcome = "stopped";
+        break;
+      case "hard-stop":
+        outcome = "stopped";
+        break;
+      case "outlived":
+        this.stopInterrupting(request);
+        outcome = "stopped";
+        break;
+      default: {
+        const unplaced: never = action;
+        throw new Error(`unplaced stop action ${JSON.stringify(unplaced)}`);
+      }
+    }
+    this.answered(request, by, outcome);
+    return outcome;
+  }
+
+  /** A Stop is pending on this attempt: one asking, or one answered `stopped`. */
+  stopPending(request: TurnRequest): boolean {
+    const mark = this.marks.get(request);
+    return (mark?.asks?.size ?? 0) > 0 || mark?.saidStopped === true;
+  }
+
+  /** The CLI died under this attempt: true when a Stop was pending on it, which it then outlived. */
+  diedWith(request: TurnRequest): boolean {
+    if (!this.stopPending(request)) return false;
+    this.marks.get(request)!.outlived = true;
+    return true;
+  }
+
   /** Settled because the CLI dropped it. */
   markDropped(request: TurnRequest): void {
     this.cover(request);
@@ -264,15 +365,33 @@ export class CliTurnTracker {
   /** The request Stop's interrupt went to, until its turn's result or Stop finding it kept. */
   get stopRequestedFor(): TurnRequest | null { return this.stopFor; }
 
-  /** Stop's interrupt goes to this request; for a parked one, a result past those arrived so far is a later turn's. */
-  stopInterrupting(request: TurnRequest, parked: boolean): void {
+  /**
+   * Stop's interrupt goes to this request (`by`'s, out until its answer);
+   * should it be parked at a result, one past those arrived so far is a later
+   * turn's.
+   */
+  stopInterrupting(request: TurnRequest, by?: StopAsk): void {
+    if (by) by.interruptOut = true;
     this.stopFor = request;
-    if (parked) this.stopPastResults = this.resultsArrived;
+    this.stopPastResults = this.resultsArrived;
   }
 
-  /** The request's turn ended, or Stop found it kept: no Stop is pending for it. */
+  /** The request's turn ended (settled not run): no Stop is left for it. */
   clearStop(request: TurnRequest): void {
     if (this.stopFor === request) this.stopFor = null;
+  }
+
+  /**
+   * Stop `by` found the request kept: the slot clears, unless another Stop
+   * still asking has its interrupt out (it set the slot, and its answer is to
+   * come) or one answered `stopped`. A Stop with only its cancel out has set
+   * no slot, and keeps none.
+   */
+  stopKept(request: TurnRequest, by: StopAsk): void {
+    const mark = this.marks.get(request);
+    if (mark?.saidStopped === true) return;
+    for (const ask of mark?.asks ?? []) if (ask !== by && ask.interruptOut) return;
+    this.clearStop(request);
   }
 
   /**
@@ -341,8 +460,36 @@ export function stopTarget(entry: StopEntry): "nothing" | "parked" | "withdraw-c
   return "current";
 }
 
-/** What Stop's cancel came to: taken out of the CLI's queue, not (or never asked), or no answer within Stop's budget. */
-export type CancelAnswer = "cancelled" | "kept" | "unanswered";
+/**
+ * What Stop's cancel came to: taken out of the CLI's queue, not (or never
+ * asked), no answer within Stop's budget, or `lost`: the CLI went before it
+ * answered (`cliWentBeforeAnswering`).
+ */
+export type CancelAnswer = "cancelled" | "kept" | "unanswered" | "lost";
+
+/**
+ * Each `transportError` the SDK's control requests fail with when the CLI is
+ * gone, read in the bundled sdk.mjs of 0.3.357 (not observed): `query_closed`,
+ * a request still pending as the query ended (`Query.cleanup`), or sent after
+ * it did; `process_gone`, written to a child that was killed or had exited
+ * ("Cannot write to terminated process", "Cannot write to process that exited
+ * with error", "Failed to write to process stdin"); `process_not_ready`,
+ * written once the child's exit (or a failed write to its stdin) cleared the
+ * transport's `ready`.
+ */
+const QUERY_ENDING = new Set(["query_closed", "process_gone", "process_not_ready"]);
+
+/**
+ * A rejection that is the query ending, not the CLI's answer: a `transportError`
+ * above, or the stream's error, the child's death (`cliDied`), that
+ * `Query.cleanup` rejects every pending control request with. The CLI's own
+ * refusal carries `errorClass` `control_request_failed`. An error with none
+ * of these fields reads as a refusal, the side that keeps the turn running.
+ */
+export function cliWentBeforeAnswering(err: unknown): boolean {
+  const fields = err as { transportError?: unknown } | null;
+  return QUERY_ENDING.has(String(fields?.transportError)) || cliDied(err);
+}
 
 /** What Stop's interrupt came to. */
 export interface InterruptAnswer {
@@ -350,6 +497,8 @@ export interface InterruptAnswer {
   answered: boolean;
   /** Refused (rejected). */
   failed: boolean;
+  /** Rejected because the CLI went before it answered (`cliWentBeforeAnswering`): not a refusal. */
+  lost?: boolean;
   /** The messages the receipt says will still run (`SDKControlInterruptResponse.still_queued`). */
   stillQueued?: readonly string[];
   /** Sent in the first-command window, where a listed message's turn starts already aborted. */
@@ -366,6 +515,10 @@ export interface StopView {
   mayRun: boolean;
   /** Its mark says it was settled as dropped. */
   dropped: boolean;
+  /** Its mark says the CLI died with a Stop pending (`diedWith`): the dispatch ends it stopped, and every Stop still asked answers so. */
+  outlived?: boolean;
+  /** Its turn already ended stopped (`ReplyContext.stopped`: its result settled so, or Stop ended it not run). */
+  endedStopped?: boolean;
   uuid: string | undefined;
 }
 
@@ -385,17 +538,36 @@ export type StopStep =
  *   hard way, and Stop returns `stopped`.
  * - `interrupt`: set the interrupt's slot (`stopInterrupting`), then send the
  *   soft interrupt.
- * - `kept`: the turn runs on: Stop's slot is cleared and Stop returns `outcome`.
+ * - `kept`: the turn runs on: Stop's slot is cleared (`stopKept`: not while another Stop asking has its interrupt out, or one said `stopped`) and Stop returns `outcome`.
+ * - `outlived`: the CLI went, or is going, before it answered: the
+ *   interrupt's slot is set (a result already on its way settles stopped);
+ *   Stop returns `stopped`, which keeps the mark pending, so the session's
+ *   failure ends the turn stopped (`diedWith`), in whichever order the two
+ *   reach Tomo.
+ * Whatever Stop returns ends its ask on the mark (`settleStop`), in the same
+ * synchronous step as the action.
  */
 export type StopAction =
   | { do: "answer"; outcome: StopOutcome; log?: "kept-parked" | "interrupted" }
   | { do: "settle-dropped"; parked: boolean }
   | { do: "hard-stop" }
   | { do: "interrupt" }
-  | { do: "kept"; outcome: StopOutcome; why: "refused" | "survived" };
+  | { do: "kept"; outcome: StopOutcome; why: "refused" | "survived" | "lost" }
+  | { do: "outlived" };
 
 /** An interrupt is asked once, after the cancel. */
 export type StopActionAfterInterrupt = Exclude<StopAction, { do: "interrupt" }>;
+
+/**
+ * The CLI went before answering a Stop pending on this request: the request
+ * ends stopped when its session's failure reaches it (`StopView.outlived`
+ * says it already did), or still will: the session reads it as alive, the
+ * request is still in its place, and no result for it came first. A session
+ * Tomo closed reads as not alive before its query ends.
+ */
+function outlives(view: StopView): boolean {
+  return view.outlived === true || (view.alive && view.place !== "elsewhere" && !view.resultArrived);
+}
 
 /**
  * Stop on a request whose message left Tomo's own queue. After the cancel: a
@@ -410,37 +582,53 @@ export function stopStep(view: StopView, step: Extract<StopStep, { at: "cancel-a
 export function stopStep(view: StopView, step: Extract<StopStep, { at: "interrupt-answered" }>): StopActionAfterInterrupt;
 export function stopStep(view: StopView, step: StopStep): StopAction {
   switch (step.at) {
-    case "cancel-answered": {
-      if (step.answer === "cancelled") return { do: "answer", outcome: "stopped" };
-      if (view.alive && view.place === "parked" && !view.mayRun) {
-        if (view.droppedByCli) return { do: "settle-dropped", parked: true };
-        if (step.answer === "unanswered") return { do: "hard-stop" };
-        return { do: "answer", outcome: "still-running", log: "kept-parked" };
-      }
-      // The cancel's answer may have come after the turn ended.
-      if (!view.alive || view.place === "elsewhere" || view.resultArrived) return { do: "answer", outcome: "nothing-running" };
-      // The CLI may have said it dropped the message before the cancel answered false, or before Stop was pressed.
-      if (view.droppedByCli) return { do: "settle-dropped", parked: false };
-      return { do: "interrupt" };
-    }
-    case "interrupt-answered": {
-      const { answer } = step;
-      if (view.dropped) return { do: "answer", outcome: "stopped" };
-      if (!answer.answered) {
-        // A result that arrived meanwhile ended the turn, settled as stopped:
-        // failing it now, and closing the session, would throw away a finished reply.
-        return view.place !== "elsewhere" && !view.resultArrived ? { do: "hard-stop" } : { do: "answer", outcome: "stopped" };
-      }
-      // Refused by a CLI that has since gone (the SDK rejects a pending request
-      // when its query ends): whether the message runs again is the manager's to say.
-      if (answer.failed) return { do: "kept", outcome: view.alive ? "still-running" : "nothing-running", why: "refused" };
-      const listed = view.uuid !== undefined && answer.stillQueued?.includes(view.uuid) === true;
-      if (!answer.latchable && listed) return { do: "kept", outcome: "still-running", why: "survived" };
-      return { do: "answer", outcome: "stopped", log: "interrupted" };
-    }
+    case "cancel-answered": return afterCancel(view, step.answer);
+    case "interrupt-answered": return afterInterrupt(view, step.answer);
     default: {
       const unplaced: never = step;
       throw new Error(`unplaced stop step ${JSON.stringify(unplaced)}`);
     }
   }
+}
+
+function afterCancel(view: StopView, answer: CancelAnswer): StopAction {
+  if (answer === "cancelled") return { do: "answer", outcome: "stopped" };
+  if (view.outlived) return { do: "outlived" };
+  if (answer === "lost") return outlives(view) ? { do: "outlived" } : { do: "answer", outcome: "nothing-running" };
+  if (view.alive && view.place === "parked" && !view.mayRun) {
+    if (view.droppedByCli) return { do: "settle-dropped", parked: true };
+    if (answer === "unanswered") return { do: "hard-stop" };
+    return { do: "answer", outcome: "still-running", log: "kept-parked" };
+  }
+  // The cancel's answer may have come after the turn ended.
+  if (!view.alive || view.place === "elsewhere" || view.resultArrived) return { do: "answer", outcome: "nothing-running" };
+  // The CLI may have said it dropped the message before the cancel answered false, or before Stop was pressed.
+  if (view.droppedByCli) return { do: "settle-dropped", parked: false };
+  return { do: "interrupt" };
+}
+
+function afterInterrupt(view: StopView, answer: InterruptAnswer): StopActionAfterInterrupt {
+  if (view.dropped) return { do: "answer", outcome: "stopped" };
+  // Whatever its answer says, read after the death: the attempt already ended stopped.
+  if (view.outlived) return { do: "outlived" };
+  if (!answer.answered) {
+    // A result that arrived meanwhile ended the turn, settled as stopped:
+    // failing it now, and closing the session, would throw away a finished reply.
+    return view.place !== "elsewhere" && !view.resultArrived ? { do: "hard-stop" } : { do: "answer", outcome: "stopped" };
+  }
+  if (answer.lost) {
+    if (outlives(view)) return { do: "outlived" };
+    // The turn ended while the interrupt was asked, its result settled
+    // stopped (Stop's slot), and the CLI then went before it answered: so
+    // it is, as the owner is told. Otherwise, alive, the same reading;
+    // gone, Tomo closed the session (its own close ends the query, and fails
+    // the turn first): nothing is left to stop.
+    if (view.endedStopped || view.alive) return { do: "answer", outcome: "stopped" };
+    return { do: "kept", outcome: "nothing-running", why: "lost" };
+  }
+  // Refused, and the CLI keeps running the turn; nothing is left once the session is gone.
+  if (answer.failed) return { do: "kept", outcome: view.alive ? "still-running" : "nothing-running", why: "refused" };
+  const listed = view.uuid !== undefined && answer.stillQueued?.includes(view.uuid) === true;
+  if (!answer.latchable && listed) return { do: "kept", outcome: "still-running", why: "survived" };
+  return { do: "answer", outcome: "stopped", log: "interrupted" };
 }

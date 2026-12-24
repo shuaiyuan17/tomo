@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MessageBody, SentFileCard, useFileOpener } from "../web/src/message-body.js";
+import { FileCard, MessageBody, SentFileCard, useFileOpener } from "../web/src/message-body.js";
 import { PREVIEW_LIMIT } from "../web/src/attachments.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -32,6 +32,18 @@ const openFirst = () => act(async () => { host.querySelector<HTMLButtonElement>(
 const dialog = () => document.querySelector<HTMLElement>("[data-file-preview]");
 
 const MARKDOWN = "# Plan\n\n- **one**\n- two\n\n<script>window.hit = 1</script><img src=\"https://example.com/x.png\">\n\n![remote](https://example.com/y.png)\n\n[link](javascript:alert(1))";
+
+describe("a file's card", () => {
+  it("is one block of colour with no frame, whether or not it opens, like a link's", async () => {
+    const card = () => host.querySelector("[data-file-card]")!.className.split(" ");
+    await render(createElement(SentFileCard, { file: { id: "a".repeat(32), name: "plan.md", size: 4 }, sessionId: "s1" }));
+    expect(card()).toContain("bg-block");
+    expect(card()).not.toContain("border");
+    await render(createElement(FileCard, { name: "plan.md", size: "4 B" }));
+    expect(card()).toContain("bg-block");
+    expect(card()).not.toContain("border");
+  });
+});
 
 describe("a file in a message opens in the page", () => {
   it("Markdown is rendered (headings, lists) with no raw HTML, scripts, remote images or unsafe links", async () => {

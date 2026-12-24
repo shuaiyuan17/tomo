@@ -1084,6 +1084,8 @@ export class LiveSessionManager {
     while (this.hasTurnInFlight(key) && Date.now() < deadline) await sleep(STOP_POLL_MS);
     if (this.hasTurnInFlight(key)) log.warn({ key }, "A stopped turn did not end in time; closing its session");
     this.markStoppedForGood(key);
+    // A build still under way is discarded when it finishes (createLiveSession), as for /new: no CLI is left on the key.
+    this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
     this.closeLiveSession(key);
   }
 

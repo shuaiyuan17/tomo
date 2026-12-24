@@ -498,6 +498,47 @@ describe("await points before the hand-over", () => {
     expect(checkTrace(h)).toEqual([]);
   });
 
+  it("a stopped task's first session build still running at 30 s: the build is discarded when it finishes, no CLI is left on the key, and the turn ends stopped, not run (F11) [R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.gates.arm("build.mcp");
+    const t = h.send("p");
+    await h.settle();
+    const stopping = h.manager.stopTurnsForGood(OWNER, 30_000);
+    await h.settle();
+    await vi.advanceTimersByTimeAsync(30_250);
+    await stopping;
+    scriptedSdk.gates.release("build.mcp");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext).toMatchObject({ stopped: true, notRun: true });
+    expect(h.manager.hasLiveSession(OWNER)).toBe(false);
+    expect(scriptedSdk.queries.every((q) => q.closed)).toBe(true);
+    expect(scriptedSdk.queries.flatMap((q) => q.inputs)).toEqual([]);
+  });
+
+  it("a stopped task's R1 retry build still running at 30 s: discarded when it finishes, no CLI left, the prompt sent once; stopped, not marked not run (F11) [R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { exit: 1 }]);
+    const t = h.send("p");
+    scriptedSdk.gates.arm("build.mcp");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("build.mcp")).toBe(true);
+    const stopping = h.manager.stopTurnsForGood(OWNER, 30_000);
+    await h.settle();
+    await vi.advanceTimersByTimeAsync(30_250);
+    await stopping;
+    scriptedSdk.gates.release("build.mcp");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext.stopped).toBe(true);
+    expect(t.replyContext.notRun).toBeUndefined();
+    expect(h.manager.hasLiveSession(OWNER)).toBe(false);
+    // The first CLI died; the retry's was discarded.
+    expect(scriptedSdk.queries).toHaveLength(2);
+    expect(scriptedSdk.queries[1].closed).toBe(true);
+    expect(scriptedSdk.queries.flatMap((q) => q.inputs.map((i) => i.text))).toEqual(["p"]);
+  });
+
   it("a turn dispatched while a stop waits is marked too: the close ends it stopped, never retried on a new CLI (F11) [R1]", async () => {
     const h = createTurnHarness();
     const t = await heldInMcpRead(h);

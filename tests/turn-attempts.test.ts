@@ -105,6 +105,20 @@ describe("an attempt's facts and the request's", () => {
     expect(two.handOffsBefore).toBe(1);
   });
 
+  it("the retry starts from facts of its own: what the first attempt ran or handed off is not the retry's", () => {
+    const { turn, req } = dispatch();
+    const a = turn.begin();
+    turn.onPromptHandedOff();
+    a.onNotRun();
+    const b = turn.begin();
+    expect(b.ranNothing).toBe(false);
+    // Stopped before its own prompt was taken: the first attempt's hand-off does not make it one that ran.
+    req.replyContext!.stopped = true;
+    expect(b.ran()).toBe(false);
+    turn.onPromptHandedOff();
+    expect(b.ran()).toBe(true);
+  });
+
   it("a stopped attempt whose prompt no CLI took did not run; one whose prompt was taken did", () => {
     const { turn, req } = dispatch();
     const a = turn.begin();

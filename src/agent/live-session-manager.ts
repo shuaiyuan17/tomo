@@ -1406,7 +1406,9 @@ export class LiveSessionManager {
     const { req, token } = turn;
     const { key } = req;
     const err = outcome.error;
-    // Final unless the retry runs: its own settlement is.
+    // Final unless the retry runs (its own settlement is): the attempts close
+    // here, in the tick this ends in, not only when the dispatch unwinds, as a
+    // steer folded into the turn waits on them, racing other turns of the key.
     let retrying = false;
     try {
       if (turn.fold && await this.foldedIntoRetry(key, turn.fold)) return await this.mergedIntoRetry(req, turn.fold.into);

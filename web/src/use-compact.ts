@@ -3,6 +3,13 @@ import { ApiError, requestCompact, type WebBootstrap } from "./api.js";
 import { COMPACT_DONE_MS, COMPACT_NOTICE_MS, compactButton, compactError, type CompactButton } from "./compact.js";
 import type { WebCompactState } from "../../src/web/protocol.js";
 
+/** The latest state of a request the owner's conversation showed, and since when (local clock). Outside the component: it is mounted anew for each conversation. */
+let shown: { key: string; at: number } | undefined;
+function shownSince(key: string): number {
+  if (shown?.key !== key) shown = { key, at: Date.now() };
+  return shown.at;
+}
+
 /**
  * Asks Tomo to compact the owner's session (Tomo runs the lcm compact skill
  * itself). Refused while tasks run, by the server too. `notice`: what came of
@@ -13,11 +20,11 @@ export function useCompact({ bootstrap, refresh, ownerSession, running, request 
   /** The refusal code (worded at render); null: none. */
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  // When this browser saw the request reach its current state (local clock).
-  const [seenAt, setSeenAt] = useState(() => Date.now());
+  // In another conversation nothing is shown, so nothing counts as seen: what comes meanwhile is news on the way back.
+  const seenAt = ownerSession && request ? shownSince(`${request.requestId}:${request.state}`) : 0;
   const errorTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(errorTimer.current), []);
-  useEffect(() => { setSeenAt(Date.now()); setNow(Date.now()); }, [request?.requestId, request?.state]);
+  useEffect(() => { setNow(Date.now()); }, [request?.requestId, request?.state]);
   const button = compactButton({ ownerSession, running, request, seenAt, now });
   // Only schedule a one-shot wake-up while a timed state ("done" or a refusal/failure notice) is active. From the
   // request, not the button: running tasks hide a notice (the button is "busy"), and its time must pass meanwhile.

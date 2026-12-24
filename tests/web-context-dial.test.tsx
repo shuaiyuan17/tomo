@@ -16,14 +16,16 @@ const { i18n } = await import("../web/src/i18n/index.js");
 
 let root: Root;
 let host: HTMLElement;
-beforeEach(async () => { await i18n.changeLanguage("en"); requestCompact.mockReset(); vi.useFakeTimers(); host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
+beforeEach(async () => { await i18n.changeLanguage("en"); requestCompact.mockReset(); request++; vi.useFakeTimers(); host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); });
 
+/** Each test's request is its own: what was seen of one is remembered past the component. */
+let request = 0;
 interface Shown { percent?: number; estimated?: boolean; state?: WebCompactState["state"]; running?: number; kind?: WebSession["kind"] }
 const render = ({ percent = 34, estimated = false, state, running = 0, kind = "dm" }: Shown = {}) => act(async () => root.render(createElement(ContextDial, {
-  session: { id: kind === "dm" ? "owner" : "other", title: "t", kind, stats: { contextUsed: percent * 10_000, contextMax: percent ? 1_000_000 : 0, contextEstimated: estimated } } as WebSession,
+  key: kind, session: { id: kind === "dm" ? "owner" : "other", title: "t", kind, stats: { contextUsed: percent * 10_000, contextMax: percent ? 1_000_000 : 0, contextEstimated: estimated } } as WebSession,
   bootstrap: { ownerId: "owner" } as WebBootstrap, refresh: async () => { throw new Error("unused"); }, running,
-  request: state && { requestId: "r1", state } as WebCompactState })));
+  request: state && { requestId: `r${request}`, state } as WebCompactState })));
 const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const dial = () => host.querySelector("button")!;
 const more = () => document.querySelector<HTMLElement>("[data-slot=popover-content]");
@@ -114,5 +116,38 @@ describe("what came of a compact, with nothing open", () => {
     await pass(100);
     expect(notice()).toBeNull();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(["done", "failed"] as const)("%s, seen and gone, does not come back after a look at another conversation", async (state) => {
+    await render({ state: "accepted" });
+    await render({ state });
+    expect(notice()).not.toBeNull();
+    await pass(COMPACT_NOTICE_MS + 50);
+    await render({ state, kind: "space" });
+    await render({ state });
+    expect(notice()).toBeNull();
+  });
+
+  it("left and back within its time, it shows for what is left of it", async () => {
+    await render({ state: "failed" });
+    await pass(COMPACT_NOTICE_MS - 1_000);
+    await render({ state: "failed", kind: "space" });
+    await render({ state: "failed" });
+    expect(notice()).not.toBeNull();
+    await pass(1_050);
+    expect(notice()).toBeNull();
+  });
+
+  it("one that came while another conversation was open is still news on the way back", async () => {
+    await render({ state: "accepted" });
+    await render({ state: "accepted", kind: "space" });
+    await render({ state: "done", kind: "space" });
+    expect(vi.getTimerCount()).toBe(0);
+    await pass(60_000);
+    expect(notice()).toBeNull();
+    await render({ state: "done" });
+    expect(notice()!.textContent).toBe("Compacted");
+    await pass(COMPACT_DONE_MS + 50);
+    expect(notice()).toBeNull();
   });
 });

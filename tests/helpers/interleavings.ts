@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import { replyTo, scriptedSdk } from "./scripted-sdk.js";
-import { checkTrace, createTurnHarness, OWNER, type TurnHarness } from "./turn-harness.js";
+import { checkTrace, createTurnHarness, freshSessionsDir, OWNER, type TurnHarness } from "./turn-harness.js";
 import { SHUTDOWN_NOT_PROCESSED } from "../../src/agent/block-transcript.js";
 
 /**
@@ -85,6 +85,9 @@ async function act(h: TurnHarness, action: Action): Promise<void> {
 /** Run one schedule from a fresh harness; the violations found, as codes (empty: every invariant held). */
 async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<string[]> {
   scriptedSdk.reset();
+  // Its own sessions dir, removed as it ends: thousands of schedules' files
+  // left for the test's afterEach would outlast that hook's timeout.
+  const dropSessionsDir = freshSessionsDir();
   const h = createTurnHarness();
   const unhandled: unknown[] = [];
   const onRejection = (reason: unknown) => { unhandled.push(reason); };
@@ -109,6 +112,7 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<strin
     return unhandled.length ? [...codes, `unhandled-rejection:${String(unhandled[0])}`] : codes;
   } finally {
     process.off("unhandledRejection", onRejection);
+    dropSessionsDir();
   }
 }
 

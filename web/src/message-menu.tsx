@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import type { WebReaction } from "../../src/web/protocol.js";
 import { inputModality } from "./input-modality.js";
 import { useTranslation } from "./i18n/index.js";
-import { useLongPress, type HoldPoint } from "./long-press.js";
+import { spendPress, useLongPress, type HoldPoint } from "./long-press.js";
 import { REACTIONS } from "./reactions.js";
 
 /** What a message offers; the same as its toolbar (MessageActions), which a pointer, the keyboard and a screen reader use. */
@@ -29,7 +29,7 @@ export function HoldableMessage({ offer, children, ...article }: { offer: Messag
     leave: (target) => held === "select" || leftToTheBrowser(target),
     onHold: (holding) => setHeld((now) => now === "select" ? now : holding ? "press" : undefined) });
   const done = useCallback(() => setHeld((now) => now === "open" ? undefined : now), []);
-  useSelecting(ref, held === "select", at?.target, useCallback(() => setHeld(undefined), []));
+  useSelecting(ref, held === "select", useCallback(() => setHeld(undefined), []));
   return <article ref={ref} tabIndex={-1} data-message-menu={offers || undefined} data-held={held} {...article} {...(offers ? press : {})}
     className={cn("relative", article.className)}>
     {children}
@@ -43,8 +43,8 @@ const leftToTheBrowser = (target: Element) => (!!target.closest("a[href]") && !t
 
 const ROW = "min-h-11 gap-3 rounded-[10px] px-3 text-[15px] [&_svg:not([class*='size-'])]:size-[18px]";
 const COPIED_MS = 700;
-/** Where a message's words are: a person's bubble, a stretch of a reply. */
-const WORDS = "[data-slot=user-bubble], .markdown";
+/** Where a message's words are: a person's bubble, each stretch of a reply between its steps. */
+const WORDS = ":is([data-slot=user-bubble], .markdown):not([data-slot=turn-block] *, [role=dialog] *)";
 
 /** The menu's rows: what the message offers, and what is under the finger (code, a link's card). */
 function useRows({ offer: { reply, text }, at, hasWords, canCopy, onSelectText }: { offer: MessageOffer; at: HoldPoint; hasWords: boolean; canCopy: boolean; onSelectText: () => void }) {
@@ -78,15 +78,25 @@ function MessageMenu({ message, at, open, onClose, onSelectText, offer, canCopy 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- placed as it opens: what changes under it does not move it
   }, [open, at]);
   useEffect(() => { if (open) return closeOnPageTouch(onClose); }, [open, onClose]);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const shown = open && place?.at === at;
+  // It goes with its message as the list moves under a new one or the keyboard, until that has left the list.
+  useEffect(() => {
+    if (!shown || !anchor.current) return;
+    const seen = new IntersectionObserver((entries) => { if (!entries.at(-1)!.isIntersecting) onClose(); },
+      { root: anchor.current.closest("[data-slot=message-scroller-viewport]") });
+    seen.observe(anchor.current);
+    return () => seen.disconnect();
+  }, [shown, onClose]);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(onClose, COPIED_MS);
     return () => clearTimeout(timer);
   }, [copied, onClose]);
   const copy = (key: string, value: string) => { navigator.clipboard.writeText(value).then(() => setCopied(key), onClose); };
-  return <DropdownMenu modal={false} open={open && place?.at === at} onOpenChange={(next) => { if (!next) onClose(); }}>
-    <DropdownMenuTrigger asChild><span aria-hidden="true" className="pointer-events-none absolute" style={place?.box} /></DropdownMenuTrigger>
-    <DropdownMenuContent data-message-menu-content="" aria-labelledby={undefined} aria-label={t("message.actions")} side={place?.side} align={place?.align} sideOffset={8} collisionPadding={8}
+  return <DropdownMenu modal={false} open={shown} onOpenChange={(next) => { if (!next) onClose(); }}>
+    <DropdownMenuTrigger asChild><span ref={anchor} aria-hidden="true" className="pointer-events-none absolute" style={place?.box} /></DropdownMenuTrigger>
+    <DropdownMenuContent data-message-menu-content="" aria-labelledby={undefined} aria-label={t("message.actions")} side={place?.side} align={place?.align} sideOffset={8} collisionPadding={8} updatePositionStrategy="always"
       className="w-64 rounded-2xl border-0 p-1 [-webkit-touch-callout:none]"
       onFocusOutside={(e) => e.preventDefault()}
       onCloseAutoFocus={(e) => { e.preventDefault(); if (inputModality() === "keyboard" && document.activeElement === document.body) message.current?.focus({ preventScroll: true }); }}>
@@ -135,14 +145,11 @@ function placeFor(message: HTMLElement, { target, y }: HoldPoint, height: number
  */
 function closeOnPageTouch(close: () => void): () => void {
   const outside = (e: Event) => !(e.target instanceof Element && e.target.closest("[data-message-menu-content]"));
-  const down = (e: Event) => {
+  const down = (e: PointerEvent) => {
     if (!outside(e)) return;
     close();
-    const stop = (click: Event) => { click.preventDefault(); click.stopPropagation(); };
-    document.addEventListener("click", stop, { capture: true, once: true });
-    const over = () => { setTimeout(() => document.removeEventListener("click", stop, true), 350); };
-    document.addEventListener("pointerup", over, { capture: true, once: true });
-    document.addEventListener("pointercancel", over, { capture: true, once: true });
+    spendPress(e);
+    stopClickOf(e);
   };
   const wheel = (e: Event) => { if (outside(e)) close(); };
   document.addEventListener("pointerdown", down, true);
@@ -150,17 +157,29 @@ function closeOnPageTouch(close: () => void): () => void {
   return () => { document.removeEventListener("pointerdown", down, true); document.removeEventListener("wheel", wheel, true); };
 }
 
+/** A touch's click can come a moment after the finger is up; one that scrolled has none, and the next press has its own. */
+function stopClickOf(press: PointerEvent): void {
+  const over = new AbortController(), on = { capture: true, signal: over.signal }, done = () => over.abort();
+  document.addEventListener("click", (click) => { click.preventDefault(); click.stopPropagation(); done(); }, on);
+  document.addEventListener("pointerdown", done, on);
+  document.addEventListener("pointercancel", (e) => { if (e.pointerId === press.pointerId) done(); }, on);
+  document.addEventListener("pointerup", (e) => { if (e.pointerId === press.pointerId) setTimeout(done, 350); }, on);
+}
+
 /** All of its words selected to begin with, for the reader to narrow; a touch elsewhere or Escape ends it. */
-function useSelecting(message: { current: HTMLElement | null }, on: boolean, held: Element | undefined, end: () => void): void {
+function useSelecting(message: { current: HTMLElement | null }, on: boolean, end: () => void): void {
   useEffect(() => {
     const article = message.current;
     if (!on || !article) return;
-    const words = held?.closest<HTMLElement>(WORDS) ?? article.querySelector<HTMLElement>(WORDS);
+    // From the first stretch to the last: the steps between them are left out of it by styles.css.
+    const words = [...article.querySelectorAll<HTMLElement>(WORDS)].filter((el) => !el.parentElement?.closest(WORDS));
     const selection = window.getSelection();
-    if (words) {
+    const first = words[0], last = words.at(-1);
+    if (first && last) {
       const range = document.createRange();
-      range.selectNodeContents(words);
-      const quote = words.querySelector(":scope > [data-slot=reply-quote]");
+      range.setStart(first, 0);
+      range.setEnd(last, last.childNodes.length);
+      const quote = first.querySelector(":scope > [data-slot=reply-quote]");
       if (quote) range.setStartAfter(quote);
       selection?.removeAllRanges(); selection?.addRange(range);
     }
@@ -172,5 +191,5 @@ function useSelecting(message: { current: HTMLElement | null }, on: boolean, hel
       document.removeEventListener("pointerdown", down, true); document.removeEventListener("keydown", key, true);
       if (selection?.anchorNode && article.contains(selection.anchorNode)) selection.removeAllRanges();
     };
-  }, [message, on, held, end]);
+  }, [message, on, end]);
 }

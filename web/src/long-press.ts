@@ -17,19 +17,22 @@ export function useLongPress(onLong: (at: HoldPoint) => void, { leave = onLink, 
   const start = useRef<{ x: number; y: number } | null>(null);
   const fired = useRef(false);
   const touch = useRef(false);
-  const cancel = () => { clearTimeout(timer.current); if (start.current) onHold?.(false); start.current = null; };
-  useEffect(() => { watchGlides(); return () => clearTimeout(timer.current); }, []);
+  const alone = useRef<AbortController | undefined>(undefined);
+  const cancel = () => { clearTimeout(timer.current); alone.current?.abort(); if (start.current) onHold?.(false); start.current = null; };
+  useEffect(() => { watchGlides(); return () => { clearTimeout(timer.current); alone.current?.abort(); }; }, []);
   return {
     onPointerDown: (e: React.PointerEvent) => {
       if (!inThisRow(e)) return;
       fired.current = false;
       touch.current = e.pointerType === "touch";
-      // A second finger is a pinch.
-      if (!e.isPrimary) { cancel(); return; }
+      if (!e.isPrimary || spent.has(e.nativeEvent)) return;
       if (!touch.current || leave(e.target) || stoppedAGlide()) return;
       const at = { x: e.clientX, y: e.clientY, target: e.target };
       start.current = at;
       onHold?.(true);
+      // A second finger is a pinch, wherever on the page it lands.
+      alone.current = new AbortController();
+      document.addEventListener("pointerdown", cancel, { capture: true, signal: alone.current.signal });
       timer.current = setTimeout(() => { fired.current = true; cancel(); onLong(at); }, LONG_PRESS_MS);
     },
     onPointerMove: (e: React.PointerEvent) => { if (start.current && Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) > 8) cancel(); },
@@ -56,6 +59,10 @@ export function useLongPress(onLong: (at: HoldPoint) => void, { leave = onLink, 
 const inThisRow = <E extends React.SyntheticEvent>(e: E): e is E & { target: Element } => e.target instanceof Element && e.currentTarget.contains(e.target);
 const onLink = (target: Element) => !!target.closest("a[href]");
 const LONG_PRESS_MS = 450;
+
+const spent = new WeakSet<Event>();
+/** This press has done its work (it closed a menu): held on, it opens nothing. */
+export const spendPress = (press: Event): void => { spent.add(press); };
 
 /** Scroll events this close together are one glide. */
 const GLIDE_GAP_MS = 120;

@@ -13,7 +13,7 @@ vi.mock("../../src/workspace/index.js", async () => (await import("../helpers/ag
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig, mockSdk } from "../helpers/agent-harness.js";
 import { IPHONE_14 } from "../helpers/e2e-devices.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
@@ -128,6 +128,99 @@ it("a tap, a finger that moves, a second finger and one that stops a gliding lis
   await browserExpect(menu(page)).toBeVisible();
 });
 
+it("a second finger on another message, or anywhere else, is a pinch: no menu", async () => {
+  say(["user", "Shall we go on Saturday?"], ["assistant", "Yes. Leave at nine."]);
+  const page = await open();
+  const touch = await finger(page.locator("article.message.assistant p"));
+  for (const other of [page.locator('[data-slot="user-bubble"]'), page.locator("header")]) {
+    await touch.send("pointerdown"); await page.waitForTimeout(100);
+    await browserExpect(page.locator('article[data-held="press"]')).toHaveCount(1);
+    await other.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: false, pointerId: 8 });
+    await browserExpect(page.locator("article[data-held]")).toHaveCount(0);
+    await page.waitForTimeout(600);
+    await browserExpect(menu(page)).toHaveCount(0);
+    await touch.send("pointerup");
+  }
+  await hold(page, page.locator("article.message.assistant p"));
+  await browserExpect(menu(page)).toBeVisible();
+});
+
+it("the touch that closes a menu opens no other, however long it is held; the next one does", async () => {
+  say(["user", "Shall we go on Saturday?"], ["assistant", "Yes. Leave at nine."]);
+  const page = await open();
+  const bubble = page.locator('[data-slot="user-bubble"]'), words = page.locator("article.message.assistant p");
+  await hold(page, bubble); await browserExpect(menu(page)).toBeVisible();
+  const at = (await words.boundingBox())!;
+  const press = (type: string) => words.dispatchEvent(type, { pointerType: "touch", isPrimary: true, pointerId: 9, clientX: at.x + 10, clientY: at.y + 10 });
+  await press("pointerdown"); await browserExpect(menu(page)).toHaveCount(0);
+  await page.waitForTimeout(700);
+  await browserExpect(menu(page)).toHaveCount(0);
+  await press("pointerup");
+  await hold(page, words);
+  await browserExpect(menu(page)).toBeVisible();
+});
+
+it("a scroll that closed the menu takes no tap after it, and leaves nothing listening", async () => {
+  say(["user", "Shall we go on Saturday?"]);
+  const page = await open();
+  const bubble = page.locator('[data-slot="user-bubble"]'), toolbar = page.locator('button[aria-controls="tasks-rail"]');
+  await hold(page, bubble); await browserExpect(menu(page)).toBeVisible();
+  // All in one go, as the 350 ms a click has to come in are short.
+  const pressed = await toolbar.evaluate(async (button) => {
+    const list = document.querySelector("[data-slot=message-scroller-viewport]")!;
+    const send = (type: string, pointerId: number) => list.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, pointerType: "touch", pointerId }));
+    const click = async () => { button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); await new Promise((r) => setTimeout(r, 30)); return button.getAttribute("aria-pressed"); };
+    send("pointerdown", 11); send("pointercancel", 11);
+    return [await click(), await click()];
+  });
+  expect(pressed).toEqual(["true", "false"]);
+  // One that ended with the finger up may still have its click, until the next press.
+  await page.waitForTimeout(400);
+  await hold(page, bubble); await browserExpect(menu(page)).toBeVisible();
+  const after = await toolbar.evaluate(async (button) => {
+    const list = document.querySelector("[data-slot=message-scroller-viewport]")!;
+    const send = (type: string, pointerId: number) => list.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, pointerType: "touch", pointerId }));
+    send("pointerdown", 12); send("pointerup", 12);
+    send("pointerdown", 13); send("pointerup", 13);
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    await new Promise((r) => setTimeout(r, 30));
+    return button.getAttribute("aria-pressed");
+  });
+  expect(after).toBe("true");
+});
+
+it("the menu goes with its message as a new one moves the list, and closes once its message has left", async () => {
+  say(...Array.from({ length: 14 }, (_, i): ["user" | "assistant", string] => [i % 2 ? "user" : "assistant", `Line ${i}\n\nmore`]));
+  let answer!: (text: string) => void;
+  mockSdk.responseFn = () => new Promise<string>((done) => { answer = done; });
+  const page = await open({ ...IPHONE_14, reducedMotion: "no-preference" });
+  await page.locator("#message").fill("And now?"); await page.locator("#message").press("Enter");
+  await browserExpect.poll(() => typeof answer).toBe("function");
+  await page.waitForTimeout(1200);
+  const bubble = page.locator('[data-slot="user-bubble"]').filter({ hasText: "Line 13" });
+  await hold(page, bubble); await fits(page);
+  await page.waitForTimeout(400);
+  const gap = () => bubble.evaluate((el) => { const it = el.getBoundingClientRect(), its = document.querySelector("[data-message-menu-content]")!.getBoundingClientRect(); return Math.round(Math.min(Math.abs(its.top - it.bottom), Math.abs(it.top - its.bottom))); });
+  const top = async () => (await bubble.boundingBox())!.y, from = await top(), apart = await gap();
+  // How far from its message it is, a frame at a time while the list glides.
+  await bubble.evaluate((el) => {
+    const w = window as typeof window & { gaps: number[] }; w.gaps = [];
+    const look = () => { const its = document.querySelector("[data-message-menu-content]"); if (!its) return;
+      const it = el.getBoundingClientRect(), box = its.getBoundingClientRect(); w.gaps.push(Math.round(Math.min(Math.abs(box.top - it.bottom), Math.abs(it.top - box.bottom)))); requestAnimationFrame(look); };
+    look();
+  });
+  answer("Two lines.\n\nOf a reply.");
+  await browserExpect(page.locator("article.message.assistant").filter({ hasText: "Of a reply." }).first()).toBeVisible();
+  await page.waitForTimeout(1500);
+  expect(await top()).toBeLessThan(from - 20);
+  await browserExpect(menu(page)).toBeVisible();
+  expect(Math.abs(await gap() - apart)).toBeLessThanOrEqual(2);
+  const strayed = await page.evaluate((apart) => (window as typeof window & { gaps: number[] }).gaps.filter((gap) => Math.abs(gap - apart) > 2), apart);
+  expect(strayed.length, strayed.join()).toBeLessThanOrEqual(3);
+  await page.locator('[data-slot="message-scroller-viewport"]').evaluate((el) => { el.scrollTop = 0; });
+  await browserExpect(menu(page)).toHaveCount(0);
+});
+
 it("Escape, a touch elsewhere and a scroll close it, and that touch does nothing else", async () => {
   say(["user", "First"], ["assistant", "See [the map](https://example.org/map) here."]);
   const page = await open();
@@ -190,6 +283,45 @@ it("Select text gives the message's text back to the reader, all of it selected,
   expect(await selectable()).toBe("none");
 });
 
+it("Select text takes every stretch of a reply and none of the steps between; what the turn left behind opens no menu", async () => {
+  const t = Date.now() - 60_000, line = (role: string, content: object, at: number) => JSON.stringify({ type: role, isSidechain: false, timestamp: new Date(at).toISOString(), message: { role, content: [content] } }) + "\n";
+  store.setSdkSessionId("dm:owner", "sdk-parts");
+  store.append("dm:owner", { role: "user", channel: "web", content: "Look it up.", timestamp: t });
+  store.append("dm:owner", { role: "assistant", channel: "web", content: "Looking now.\n\nIt opens at nine.\n\nBring water.", timestamp: t + 9_000,
+    said: [{ start: 0, at: t + 1_000 }, { start: 14, at: t + 3_000 }, { start: 33, at: t + 8_000 }] });
+  mkdirSync(mockConfig.sdkSessionsDir, { recursive: true });
+  const call = (id: string, name: string, input: object, out: string, at: number) => line("assistant", { type: "tool_use", id, name, input }, at) + line("user", { type: "tool_result", tool_use_id: id, content: out }, at + 100);
+  writeFileSync(resolve(mockConfig.sdkSessionsDir, "sdk-parts.jsonl"), line("assistant", { type: "text", text: "Looking now." }, t + 1_000)
+    + call("b1", "Bash", { command: "true", description: "Read the hours" }, "ok", t + 2_000) + line("assistant", { type: "text", text: "It opens at nine." }, t + 3_000)
+    + call("b2", "Bash", { command: "true", description: "Check the weather" }, "ok", t + 4_000)
+    + call("a1", "mcp__tomo-internal__todo_add", { title: "Pack a bag", next: "look", waiting_on: "me", review_in: "1d" }, "Added t-1 Pack a bag · next: look · waiting on me · review Nov 15", t + 5_000)
+    + line("assistant", { type: "text", text: "Bring water." }, t + 8_000));
+  const page = await open();
+  const article = page.locator("article.message.assistant"), steps = article.locator("[data-slot=turn-block]");
+  await browserExpect(steps).toHaveCount(2);
+  await browserExpect(steps.first()).toContainText("Read the hours");
+  const selected = () => page.evaluate(() => getSelection()!.toString().split("\n").map((l) => l.trim()).filter(Boolean));
+  for (const held of [0, 2]) {
+    await hold(page, article.locator(".markdown").nth(held));
+    await menu(page).getByRole("menuitem", { name: "Select text" }).click();
+    await browserExpect.poll(selected).toEqual(["Looking now.", "It opens at nine.", "Bring water."]);
+    await page.keyboard.press("Escape");
+    await browserExpect.poll(selected).toEqual([]);
+  }
+  const style = (target: Locator) => target.evaluate((el) => { const s = getComputedStyle(el); return s.webkitUserSelect || s.userSelect; });
+  expect(await style(steps.first())).toBe("text");
+  const left = page.locator("[data-slot=left-behind] li");
+  await browserExpect(left).toContainText("Pack a bag");
+  const nothing = async (target: Locator) => { await hold(page, target); await browserExpect(menu(page)).toHaveCount(0); await browserExpect(page.locator("article[data-held]")).toHaveCount(0); };
+  await nothing(steps.first());
+  await nothing(left.getByRole("button").first());
+  await left.getByRole("button").first().click();
+  const card = left.locator("[data-activity-card]");
+  await browserExpect(card).toBeVisible();
+  await nothing(card);
+  expect(await style(card)).not.toBe("none");
+});
+
 it("an address in a sentence is the browser's; code adds Copy code; a link's card adds Copy link and Open link", async () => {
   say(["assistant", "See [the map](https://example.org/map).\n\n```sh\nnpm test\n```"], ["user", "Shall we? https://example.org/walks"]);
   const page = await open();
@@ -241,6 +373,29 @@ it("with a pointer that hovers the buttons show as ever, a right click is the br
   // Windows and Android send one for the hold: ours opens in its place.
   expect(await taken("touch")).toBe(true);
   await browserExpect(menu(page)).toBeVisible();
+});
+
+it("a mouse on a touch screen has the buttons and the text to select; a finger there has the menu", async () => {
+  say(["user", "Shall we go on Saturday?"], ["assistant", "Yes. Leave at nine."]);
+  const page = await open();
+  expect(await page.evaluate(() => matchMedia("(hover: none)").matches)).toBe(true);
+  for (const role of ["user", "assistant"]) {
+    const article = page.locator(`article.message.${role}`), bar = article.getByRole("toolbar"), words = article.locator(".markdown, [data-slot=user-bubble]").first();
+    const look = () => bar.evaluate((el) => ({ shown: getComputedStyle(el).opacity === "1" && el.getBoundingClientRect().width > 60 }));
+    const select = () => words.evaluate((el) => { const s = getComputedStyle(el); return s.webkitUserSelect || s.userSelect; });
+    const at = (await words.boundingBox())!, tall = (await article.boundingBox())!.height;
+    await page.mouse.move(at.x + 5, at.y + 5);
+    await browserExpect.poll(look).toEqual({ shown: true });
+    expect(await select()).not.toBe("none");
+    expect((await article.boundingBox())!.height).toBe(tall);
+    await page.mouse.move(2, 2);
+    await browserExpect.poll(look).toEqual({ shown: false });
+    await words.dispatchEvent("pointerover", { pointerType: "touch", isPrimary: true, pointerId: 7 });
+    expect(await select()).toBe("none");
+    expect(await bar.evaluate((el) => el.getBoundingClientRect().width)).toBe(1);
+    await hold(page, words); await browserExpect(menu(page)).toBeVisible();
+    await page.keyboard.press("Escape"); await browserExpect(menu(page)).toHaveCount(0);
+  }
 });
 
 it("the keyboard still reaches the three buttons on a touch screen, and sees them", async () => {

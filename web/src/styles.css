@@ -642,16 +642,21 @@ body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-s
 
 /* A message a held finger opens the menu of (message-menu.tsx). Its text is not selected by that finger, nor
    does iOS put its own menu beside ours: only an address in a sentence keeps that, and "Select text" gives the
-   text back. Steps and activity cards are not held: their text is selected as ever. */
+   words back. Steps and activity cards are not held: their text is selected as ever, except under "Select text",
+   which is for the words around them. A mouse or a pen on a touch screen (data-pointer, input-modality.ts) has
+   the page a computer has. */
 @media (hover: none) {
-  [data-message-menu]:not([data-held="select"]) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  :where(:root:not([data-pointer="mouse"], [data-pointer="pen"])) [data-message-menu] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   [data-message-menu] [data-link-card] :is(a, img) { -webkit-user-drag: none; }
   /* Said by a screen reader and reached by Tab, which shows them. */
-  [data-slot="message-actions"]:not(:focus-within, :has([data-state="open"])) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+  :where(:root:not([data-pointer="mouse"], [data-pointer="pen"])) [data-slot="message-actions"]:not(:focus-within, :has([data-state="open"])) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+  :root:is([data-pointer="mouse"], [data-pointer="pen"]) .group\/message:hover :is([data-slot="message-actions"], [data-quiet]) { --fade: 1; }
 }
-[data-message-menu]:is([data-held="press"], [data-held="open"]) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+[data-message-menu][data-held] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 [data-message-menu] a[href]:not([data-link-card] a) { -webkit-touch-callout: default; }
 [data-message-menu] :is([data-slot="turn-block"], [role="dialog"]) { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+[data-message-menu][data-held="select"] :is([data-slot="user-bubble"], .markdown) { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+[data-message-menu][data-held="select"] [data-slot="turn-block"], [data-message-menu][data-held="select"] [data-slot="turn-block"] .markdown { -webkit-user-select: none; user-select: none; }
 /* The hold is answered after a tenth of a second, so a tap or a scroll shows nothing: a bubble gives a little. A
    reply and a file card only dim: a reply can be taller than the screen, and a file card holds a fixed preview,
    which a scaled ancestor would trap. */

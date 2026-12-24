@@ -132,11 +132,6 @@
       "count": 1
     }
   },
-  "src/cli/status.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/lcm/force-compact.ts": {
     "complexity": {
       "count": 2

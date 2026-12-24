@@ -8,6 +8,8 @@ import { renderAutostartDrift } from "./autostart.js";
 import { getDaemonStatus } from "./status-info.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import { SessionStore } from "../sessions/store.js";
+import type { SessionEntry } from "../sessions/types.js";
+import type { DiskGuardConfig } from "../config/operations.js";
 import { CronStore } from "../cron/store.js";
 import { readCronJobsSafely } from "./cron-errors.js";
 import type { CronJob } from "../cron/types.js";
@@ -15,7 +17,7 @@ import { formatDuration, formatRelative } from "../cron/format.js";
 import { connect } from "node:net";
 import { readWebStatus, type WebStatusRecord } from "../web/status-file.js";
 import { diskLevel, formatGiB, freeBytesAt, type DiskLevel } from "../disk-guard.js";
-import { readStartupReport, startupReportPath, uncleanExit, type ChannelHealth, type UncleanExit } from "../startup-report.js";
+import { readStartupReport, startupReportPath, uncleanExit, type ChannelHealth, type StartupReport, type UncleanExit } from "../startup-report.js";
 import type { StartupProblem } from "../startup-errors.js";
 import { renderChannelHealth, renderMcpMissingEnv } from "./startup-view.js";
 import { imessageChecksPath, readImessageChecks, type ImessageChecks } from "../channels/imsg-self-echo.js";
@@ -66,50 +68,20 @@ export async function gatherStatus(): Promise<StatusReport> {
   const daemon = getDaemonStatus();
 
   const store = new SessionStore(defaultRuntimePaths.sessionsDir, 0, defaultRuntimePaths.sdkSessionsDir, { cleanup: false });
-  const sessions = store
-    .listAllSessions()
-    .filter((e) => e.unlinkedAt === null)
-    .sort((a, b) => b.lastActiveAt - a.lastActiveAt)
-    .map((e) => ({
-      key: e.channelKey,
-      contextPct: e.stats && e.stats.contextMax > 0
-        ? Math.round((e.stats.contextUsed / e.stats.contextMax) * 100)
-        : 0,
-      queries: e.stats?.totalQueries ?? 0,
-      costUsd: e.stats?.totalCostUsd ?? 0,
-    }));
+  const sessions = sessionRows(store.listAllSessions());
 
   // An unreadable cron store degrades this one section, not the whole report
   // (`tomo status` is what gets run when something is broken), and is never
   // reported as "no scheduled tasks".
   const { jobs, unreadablePath } = readCronJobsSafely(new CronStore());
 
-  let web: StatusReport["web"];
-  if (config.web?.enabled) {
-    const stored = readWebStatus(config.tomoHome);
-    const record = stored && daemon.pid !== null && stored.daemonPid === daemon.pid ? stored : null;
-    // The record's port is what the running daemon is serving or retrying;
-    // the config may have been edited since it started.
-    const port = record?.port ?? record?.targetPort ?? config.web.port;
-    web = { port, listening: daemon.pid === null ? null : await probePort(port), record };
-  }
-  let disk: StatusReport["disk"];
-  if (config.diskGuard.enabled) {
-    const free = freeBytesAt(config.diskGuard.path ?? config.tomoHome);
-    if (free !== null) disk = { level: diskLevel(free, config.diskGuard), freeBytes: free, lowFreeGB: config.diskGuard.lowFreeGB, criticalFreeGB: config.diskGuard.criticalFreeGB };
-  }
-  const upcoming = jobs
-    .filter((j): j is CronJob & { nextRunAt: number } => j.enabled && j.nextRunAt !== null)
-    .sort((a, b) => a.nextRunAt - b.nextRunAt)
-    .map((j) => ({ name: j.name, nextRunAt: j.nextRunAt }));
+  const web = config.web?.enabled ? await webStatus(config.web.port, config.tomoHome, daemon.pid) : undefined;
+  const disk = config.diskGuard.enabled ? diskStatus(config.diskGuard, config.tomoHome) : undefined;
 
   // The running daemon's own account of its channels, or why the last one died.
   const startup = readStartupReport(startupReportPath(config.tomoHome));
   const live = startup && daemon.pid !== null && startup.pid === daemon.pid ? startup : null;
-  const ended = daemon.pid === null ? uncleanExit(startup) : null;
-  const lastExit: StatusReport["lastExit"] = ended && startup
-    ? { state: ended.state, at: ended.at, ...(ended.problem ? { problem: ended.problem } : {}), channels: startup.channels, ...(startup.waitingForFix ? { waitingForFix: true as const } : {}) }
-    : undefined;
+  const lastExit = daemon.pid === null ? lastExitOf(startup) : undefined;
   const health = (name: string): { health?: ChannelHealth } => {
     const h = live?.channels[name];
     return h ? { health: h } : {};
@@ -119,9 +91,7 @@ export async function gatherStatus(): Promise<StatusReport> {
     ? recentIgnoredTelegramDms(readIgnoredDms(ignoredDmsPath(config.tomoHome)), Date.now()).filter((e) => !isOwnerHandle(config.owner, "telegram", e.id))
     : [];
 
-  // A failed comparison must not take the rest of the report down with it.
-  let autostartDrift: AutostartDrift | null = null;
-  try { autostartDrift = checkAutostartDrift(); } catch { /* reported nowhere else either */ }
+  const autostartDrift = autostartDriftOrNull();
   return {
     version: pkg.version,
     daemon: { ...daemon, autostart: isAutostartEnabled() },
@@ -139,13 +109,65 @@ export async function gatherStatus(): Promise<StatusReport> {
     ...(ignoredTelegramDms.length > 0 ? { ignoredTelegramDms } : {}),
     sessions,
     ...(disk ? { disk } : {}),
-    cron: {
-      ...(unreadablePath ? { unreadable: unreadablePath } : {}),
-      total: jobs.length,
-      enabled: jobs.filter((j) => j.enabled).length,
-      failing: jobs.filter((j) => j.lastStatus === "error").length,
-      upcoming,
-    },
+    cron: cronSummary(jobs, unreadablePath),
+  };
+}
+
+/** Live sessions, most recently active first. */
+function sessionRows(entries: readonly SessionEntry[]): StatusReport["sessions"] {
+  return entries
+    .filter((e) => e.unlinkedAt === null)
+    .sort((a, b) => b.lastActiveAt - a.lastActiveAt)
+    .map((e) => ({
+      key: e.channelKey,
+      contextPct: e.stats && e.stats.contextMax > 0
+        ? Math.round((e.stats.contextUsed / e.stats.contextMax) * 100)
+        : 0,
+      queries: e.stats?.totalQueries ?? 0,
+      costUsd: e.stats?.totalCostUsd ?? 0,
+    }));
+}
+
+/** `daemonPid` null: Tomo is stopped, so nothing is probed. A record counts only when the running daemon wrote it. */
+async function webStatus(configuredPort: number, tomoHome: string, daemonPid: number | null): Promise<NonNullable<StatusReport["web"]>> {
+  const stored = readWebStatus(tomoHome);
+  const record = stored && daemonPid !== null && stored.daemonPid === daemonPid ? stored : null;
+  // The record's port is what the running daemon is serving or retrying;
+  // the config may have been edited since it started.
+  const port = record?.port ?? record?.targetPort ?? configuredPort;
+  return { port, listening: daemonPid === null ? null : await probePort(port), record };
+}
+
+/** Undefined when the free space cannot be read. */
+function diskStatus(guard: DiskGuardConfig, tomoHome: string): StatusReport["disk"] {
+  const free = freeBytesAt(guard.path ?? tomoHome);
+  if (free === null) return undefined;
+  return { level: diskLevel(free, guard), freeBytes: free, lowFreeGB: guard.lowFreeGB, criticalFreeGB: guard.criticalFreeGB };
+}
+
+/** For a stopped Tomo: why its last run ended, unless it stopped cleanly. */
+function lastExitOf(startup: StartupReport | null): StatusReport["lastExit"] {
+  const ended = uncleanExit(startup);
+  if (!ended || !startup) return undefined;
+  return { state: ended.state, at: ended.at, ...(ended.problem ? { problem: ended.problem } : {}), channels: startup.channels, ...(startup.waitingForFix ? { waitingForFix: true as const } : {}) };
+}
+
+/** A failed comparison must not take the rest of the report down with it (and is reported nowhere else either). */
+function autostartDriftOrNull(): AutostartDrift | null {
+  try { return checkAutostartDrift(); } catch { return null; }
+}
+
+function cronSummary(jobs: readonly CronJob[], unreadablePath: string | undefined): StatusReport["cron"] {
+  const upcoming = jobs
+    .filter((j): j is CronJob & { nextRunAt: number } => j.enabled && j.nextRunAt !== null)
+    .sort((a, b) => a.nextRunAt - b.nextRunAt)
+    .map((j) => ({ name: j.name, nextRunAt: j.nextRunAt }));
+  return {
+    ...(unreadablePath ? { unreadable: unreadablePath } : {}),
+    total: jobs.length,
+    enabled: jobs.filter((j) => j.enabled).length,
+    failing: jobs.filter((j) => j.lastStatus === "error").length,
+    upcoming,
   };
 }
 

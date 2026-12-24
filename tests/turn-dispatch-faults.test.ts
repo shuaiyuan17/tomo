@@ -13,10 +13,10 @@ vi.mock("../src/config.js", async () => (await import("./helpers/scripted-sdk.js
 vi.mock("../src/logger.js", async () => (await import("./helpers/scripted-sdk.js")).turnLoggerModuleMock());
 vi.mock("../src/agent/sdk-options.js", async () => (await import("./helpers/scripted-sdk.js")).turnSdkOptionsModuleMock());
 
-const { scriptedSdk, replyTo } = await import("./helpers/scripted-sdk.js");
+const { scriptedSdk, replyTo, signalMessage } = await import("./helpers/scripted-sdk.js");
 const {
   createTurnHarness, useTurnClock, trackUnhandledRejections, expectNoneLost, expectDeliveredAtMostOnce, expectRepliesOwned,
-  expectSessionUsable, expectSerialisedPerKey, expectNoTimersLeft, OWNER,
+  expectSessionUsable, expectSerialisedPerKey, expectNoTimersLeft, pinned, freshSessionsDir, checkTrace, OWNER,
 } = await import("./helpers/turn-harness.js");
 const { SdkResultError, TurnInterruptedError, EMPTY_REPLY, EXECUTION_ERROR_RESPONSE, QUERY_TIMEOUT_ERROR_PREFIX } = await import("../src/agent/sdk-result.js");
 const { SHUTDOWN_NOT_PROCESSED } = await import("../src/agent/block-transcript.js");
@@ -27,12 +27,15 @@ type Harness = ReturnType<typeof createTurnHarness>;
 type Handle = ReturnType<Harness["send"]>;
 
 let rejections: ReturnType<typeof trackUnhandledRejections>;
+let dropSessionsDir: () => void;
 beforeEach(() => {
+  dropSessionsDir = freshSessionsDir();
   scriptedSdk.reset();
   useTurnClock();
   rejections = trackUnhandledRejections();
 });
 afterEach(() => {
+  dropSessionsDir();
   rejections.stop();
   expect(rejections.errors).toEqual([]);
   vi.useRealTimers();
@@ -222,7 +225,15 @@ describe("the retry policy (one reset-and-retry, only for session errors, never 
       // have run, and the retry re-runs the whole turn (accepted: see R1).
       expect(scriptedSdk.inputsOn(OWNER).filter((i) => i.text === "p")).toHaveLength(2);
       expect(t.promptHandedOff).toBe(2);
-      expect(h.links.get(OWNER)).toBe(scriptedSdk.sessionIdFor(OWNER));
+      // The retry resumes the conversation the first CLI started: prepared,
+      // opened with its id, through the resume build's baseline read.
+      const first = h.opens[0]!.plannedId!;
+      expect(first).toBe(scriptedSdk.queries[0].sessionId);
+      expect(h.opens[1]).toEqual({ key: OWNER, resumeId: first });
+      expect(h.prepared).toEqual([first]);
+      expect(scriptedSdk.gates.log.filter((g) => g === "build.baseline")).toHaveLength(1);
+      expect(scriptedSdk.queries[1].sessionId).toBe(first);
+      expect(h.links.get(OWNER)).toBe(first);
       expect(h.completions).toEqual([OWNER]);
       await expectHealthy(h);
     });
@@ -280,13 +291,17 @@ describe("the retry policy (one reset-and-retry, only for session errors, never 
   });
 
   it("an inactivity timeout does not run while a block is being delivered, however slow the channel [R4]", async () => {
-    const h = createTurnHarness({ timeoutMs: 60_000 });
+    // A window well inside the delivery budget (60 s), so the held delivery
+    // outlasts the window twice over and is still not abandoned.
+    const h = createTurnHarness({ timeoutMs: 20_000 });
     scriptedSdk.gates.arm("sink.block");
     scriptedSdk.script([{ text: "j1" }, { result: "success" }]);
     const t = h.send("p");
     await h.settle();
-    await vi.advanceTimersByTimeAsync(59_000);
-    expect(t.outcome).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(50_000);
+    await h.settle();
+    expect(t.outcome, "the inactivity timer ran during a delivery").toBeUndefined();
+    expect(t.abandoned).toBe(0);
     scriptedSdk.gates.release("sink.block");
     await h.settle();
     expect(resolvedWith(t)).toBe("j1");
@@ -414,7 +429,7 @@ describe("await points before the hand-over", () => {
     // joiner the build itself), so the later turn claims the session first.
     // S1 expects dispatch order ("pa" first). The agent's session queue keeps
     // two plain turns of a key from meeting here; a steer or a retry does not.
-    expect(scriptedSdk.inputsOn(OWNER).map((i) => i.text)).toEqual(["pb", "pa"]);
+    expect(scriptedSdk.inputsOn(OWNER).map((i) => i.text), pinned("F4/S1")).toEqual(["pb", "pa"]);
     await expectHealthy(h);
   });
 
@@ -514,8 +529,8 @@ describe("shutdown and the hand-off", () => {
     // handed off (the retry path asks). X1 expects SHUTDOWN_NOT_PROCESSED.
     // A cron run reported cut short is never re-run; a group's deferred turn
     // row is dropped (background-turns.ts: dropped unless refused).
-    expect(resolvedWith(t)).toBe("NO_REPLY");
-    expect(t.shutdownInterrupted).toBe(true);
+    expect(t.outcome, pinned("F1/X1")).toEqual({ kind: "resolved", value: "NO_REPLY" });
+    expect(t.shutdownInterrupted, pinned("F1/X1")).toBe(true);
   });
 
   it("shutdown while a turn waits behind a turn the CLI started itself reports it cut short though no CLI took it (finding F1, current behaviour) [X1]", async () => {
@@ -543,8 +558,8 @@ describe("shutdown and the hand-off", () => {
     expect(await stopped).toBe(true);
     expect(cron.promptHandedOff).toBe(0);
     // Current behaviour, as above: X1 expects SHUTDOWN_NOT_PROCESSED.
-    expect(resolvedWith(cron)).toBe("NO_REPLY");
-    expect(cron.shutdownInterrupted).toBe(true);
+    expect(cron.outcome, pinned("F1/X1")).toEqual({ kind: "resolved", value: "NO_REPLY" });
+    expect(cron.shutdownInterrupted, pinned("F1/X1")).toBe(true);
   });
 
   it("shutdown waits for a turn cut short to flush what it delivered, and closes every CLI [X2]", async () => {
@@ -678,6 +693,93 @@ describe("a session replaced, retired or held mid-turn", () => {
     const reservation = h.manager.reserveCompact(OWNER, sid);
     expect(reservation).toMatchObject({ ok: true });
     h.manager.finishCompact(reservation);
+    await expectHealthy(h);
+  });
+});
+
+describe("a CLI killed by a signal", () => {
+  it("before anything shipped, the turn fails with the signal and is not retried (finding F6, current behaviour) [R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { signal: "SIGKILL" }]);
+    const t = h.send("p");
+    await h.settle();
+    // isRecoverableSessionError knows "process exited", "session closed" and
+    // "No conversation found", not the SDK's "terminated by signal": R1
+    // expects one retry on a new session that resumes the conversation.
+    expect(rejectedWith(t).message, pinned("F6/R1")).toBe(signalMessage("SIGKILL"));
+    expect(scriptedSdk.queries, pinned("F6/R1")).toHaveLength(1);
+    expect(scriptedSdk.queries[0].transport.process.signalCode).toBe("SIGKILL");
+    expect(checkTrace(h)).toEqual(["F6:signal-not-retried:T1"]);
+    await expectSessionUsable(h);
+  });
+
+  it("a crash by signal from outside a turn's script is the same [R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { gate: "hold" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.current(OWNER)!.crash(0, "SIGTERM");
+    await h.settle();
+    expect(rejectedWith(t).message, pinned("F6/R1")).toBe(signalMessage("SIGTERM"));
+  });
+});
+
+describe("Stop and what the CLI answers", () => {
+  it("a soft stop the CLI does not answer in 5 s becomes the hard stop: the turn fails as stopped and the session closes [P1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.gates.arm("sdk.interrupt");
+    scriptedSdk.script([{ text: "q1" }, { hang: true }]);
+    const t = h.send("p");
+    await h.settle();
+    const stopped = h.stop(OWNER);
+    await h.settle();
+    expect(t.outcome).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await h.settle();
+    expect(await stopped).toBe(true);
+    expect(rejectedWith(t)).toBeInstanceOf(TurnInterruptedError);
+    expect(rejectedWith(t).message).toMatch(/stopped by the owner/);
+    expect(t.shipped).toEqual(["q1"]);
+    expect(scriptedSdk.queries[0].closed).toBe(true);
+    scriptedSdk.gates.release("sdk.interrupt");
+    await expectHealthy(h);
+  });
+
+  it("a stop the CLI refuses answers false; the turn goes on to its end, not marked stopped [P1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.interruptAnswer = "reject";
+    scriptedSdk.script([{ text: "r1" }, { gate: "hold" }, { text: "r2" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    expect(await h.stop(OWNER)).toBe(false);
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("r1\nr2");
+    expect(t.replyContext.stopped).toBeUndefined();
+    expect(scriptedSdk.queries[0].closed).toBe(false);
+    await expectHealthy(h);
+  });
+});
+
+describe("results the SDK leaves unstamped", () => {
+  it("a zeroed error result (a crashed worker's: no uuids, no turns) ends the turn as failed, not retried [R2, A1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ result: "error_during_execution", zeroed: true }]);
+    const t = h.send("p");
+    await h.settle();
+    expect(rejectedWith(t)).toBeInstanceOf(SdkResultError);
+    expect(scriptedSdk.queries).toHaveLength(1);
+    await expectHealthy(h);
+  });
+
+  it("a turn the CLI starts on its own, with no unowned request to claim it, delivers its block to no request [B2, A1]", async () => {
+    const h = createTurnHarness();
+    h.send("warm");
+    await h.settle();
+    scriptedSdk.current(OWNER)!.cliTurn([{ text: "report" }, { result: "success", uuids: "none" }]);
+    await h.settle();
+    expect(h.handles.flatMap((t) => t.shipped)).toEqual([replyTo("warm")]);
+    expect(checkTrace(h)).toEqual([]);
     await expectHealthy(h);
   });
 });

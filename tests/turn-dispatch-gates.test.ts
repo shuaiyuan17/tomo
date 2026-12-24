@@ -16,7 +16,7 @@ vi.mock("../src/agent/sdk-options.js", async () => (await import("./helpers/scri
 const { scriptedSdk, replyTo } = await import("./helpers/scripted-sdk.js");
 const {
   createTurnHarness, useTurnClock, trackUnhandledRejections, expectNoneLost, expectDeliveredAtMostOnce, expectRepliesOwned,
-  expectSessionUsable, expectSerialisedPerKey, expectNoTimersLeft, OWNER,
+  expectSessionUsable, expectSerialisedPerKey, expectNoTimersLeft, pinned, freshSessionsDir, OWNER,
 } = await import("./helpers/turn-harness.js");
 const { TurnInterruptedError } = await import("../src/agent/sdk-result.js");
 const { SHUTDOWN_NOT_PROCESSED } = await import("../src/agent/block-transcript.js");
@@ -26,12 +26,15 @@ type Handle = ReturnType<Harness["send"]>;
 type ScriptStep = import("./helpers/scripted-sdk.js").ScriptStep;
 
 let rejections: ReturnType<typeof trackUnhandledRejections>;
+let dropSessionsDir: () => void;
 beforeEach(() => {
+  dropSessionsDir = freshSessionsDir();
   scriptedSdk.reset();
   useTurnClock();
   rejections = trackUnhandledRejections();
 });
 afterEach(() => {
+  dropSessionsDir();
   rejections.stop();
   expect(rejections.errors).toEqual([]);
   vi.useRealTimers();
@@ -143,15 +146,17 @@ const EXPECT: Record<Action, (run: Run, point: Point) => Promise<void> | void> =
     expect(await stopped).toBe(true);
     const value = resolved(t);
     if (point === "pull") {
-      // Current behaviour: the stop lands before the CLI has the turn, so the
-      // CLI runs the whole turn afterwards; it is still marked stopped.
-      expect(t.shipped).toEqual(["x1", "x2"]);
+      // Finding F5: the soft interrupt finds no turn (a message the CLI has
+      // not taken survives an interrupt: SDKControlInterruptResponse
+      // .still_queued), so the CLI runs the whole turn; it is labelled
+      // stopped. P1 expects the turn stopped.
+      expect(t.shipped, pinned("F5/P1")).toEqual(["x1", "x2"]);
       expect(t.replyContext.stopped).toBe(true);
     } else if (point === "result") {
-      // Current behaviour (finding F3): the result was in before the stop, so
-      // the turn resolves as finished, not stopped, though stopTurn said true.
+      // Finding F3: the result was in before the stop, so the turn resolves
+      // as finished, not stopped, though stopTurn said true.
       expect(value).toContain("x2");
-      expect(t.replyContext.stopped).toBeUndefined();
+      expect(t.replyContext.stopped, pinned("F3/P1")).toBeUndefined();
     } else {
       expect(t.replyContext.stopped).toBe(true);
       expect(t.shipped).toEqual(SHIPPED_AT[point]);
@@ -189,7 +194,7 @@ const EXPECT: Record<Action, (run: Run, point: Point) => Promise<void> | void> =
       // onShutdownInterrupted) instead of refused (SHUTDOWN_NOT_PROCESSED),
       // which the retry path does for the same state. X1 expects refused.
       expect(t.promptHandedOff).toBe(0);
-      expect(t.outcome).not.toEqual({ kind: "resolved", value: SHUTDOWN_NOT_PROCESSED });
+      expect(t.outcome, pinned("F1/X1")).not.toEqual({ kind: "resolved", value: SHUTDOWN_NOT_PROCESSED });
     } else {
       expect(t.promptHandedOff).toBe(1);
     }

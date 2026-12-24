@@ -15,7 +15,7 @@ vi.mock("../src/agent/sdk-options.js", async () => (await import("./helpers/scri
 const { scriptedSdk, replyTo } = await import("./helpers/scripted-sdk.js");
 const {
   createTurnHarness, useTurnClock, trackUnhandledRejections, expectNoneLost, expectDeliveredAtMostOnce, expectRepliesOwned,
-  expectSessionUsable, expectSerialisedPerKey, expectNoTimersLeft, OWNER,
+  expectSessionUsable, expectSerialisedPerKey, expectNoTimersLeft, pinned, freshSessionsDir, checkTrace, OWNER,
 } = await import("./helpers/turn-harness.js");
 const { SdkResultError, SteerDeclinedError, TurnInterruptedError, STEER_MERGED } = await import("../src/agent/sdk-result.js");
 
@@ -23,12 +23,15 @@ type Harness = ReturnType<typeof createTurnHarness>;
 type Handle = ReturnType<Harness["send"]>;
 
 let rejections: ReturnType<typeof trackUnhandledRejections>;
+let dropSessionsDir: () => void;
 beforeEach(() => {
+  dropSessionsDir = freshSessionsDir();
   scriptedSdk.reset();
   useTurnClock();
   rejections = trackUnhandledRejections();
 });
 afterEach(() => {
+  dropSessionsDir();
   rejections.stop();
   expect(rejections.errors).toEqual([]);
   vi.useRealTimers();
@@ -229,6 +232,85 @@ describe("a steer against each state of the turn", () => {
   });
 });
 
+describe("Stop while the result is being processed, with a steer queued behind the turn", () => {
+  it("the interrupt lands on the steer's turn, which fails, and the stopped turn resolves as finished (finding F3, current behaviour) [P1, ST1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ text: "c1" }, { gate: "hold" }, { result: "success" }], [{ text: "s1" }, { gate: "hold2" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    const s = h.steer("s");
+    await h.settle();
+    scriptedSdk.gates.arm("sdk.contextUsage");
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("sdk.contextUsage")).toBe(true);
+    // The CLI has started the steer's turn; the session still reads the
+    // context usage for the turn whose result is in.
+    expect(scriptedSdk.current(OWNER)!.runningTurn).not.toBeNull();
+    const stopped = h.stop(OWNER);
+    await h.settle();
+    scriptedSdk.gates.release("sdk.contextUsage");
+    await h.settle();
+    scriptedSdk.gates.release("hold2");
+    await h.settle();
+    expect(await stopped).toBe(true);
+    // P1 expects the turn Stop was pressed on to end stopped, and nothing else.
+    expect(value(t)).toBe("c1");
+    expect(t.replyContext.stopped, pinned("F3/P1")).toBeUndefined();
+    expect(error(s), pinned("F3/P1")).toBeInstanceOf(SdkResultError);
+    expect(s.shipped).toEqual(["s1"]);
+    expect(checkTrace(h)).toEqual(["F3:interrupt-hit-next-turn:T1", "F3:stop-after-result:T1"]);
+    await expectSessionUsable(h);
+  });
+});
+
+describe("a steer whose echo does not come back as sent", () => {
+  async function foldedWithEcho(echo: import("./helpers/scripted-sdk.js").ScriptStep, steering = true) {
+    const h = createTurnHarness({ timeoutMs: 60_000, steering });
+    const t = await heldTurn(h, [{ text: "a1" }, { gate: "hold" }, { tool: "Bash" }, echo, { toolResult: "ok" }, { text: "a2" }, { result: "success" }]);
+    const s = h.steer("s");
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    return { h, t, s };
+  }
+
+  for (const [name, echo] of [
+    ["no echo at all (a lost replay frame)", { echo: true, silent: true }],
+    ["an echo with other text than was sent", { echo: true, text: "s, reworded" }],
+  ] as const) {
+    it(`${name}: the CLI folded it in, the session waits for a turn of its own that never comes, and it fails at the inactivity timeout (finding F7, current behaviour) [ST1]`, async () => {
+      const { h, t, s } = await foldedWithEcho(echo);
+      expect(value(t)).toBe("a1\na2");
+      expect(turnsTaking("s")).toBe(1);
+      // The session promoted it to run next and waits for its turn.
+      expect(s.outcome, pinned("F7/ST1")).toBeUndefined();
+      expect(h.manager.isBusy(OWNER)).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await h.settle();
+      expect(error(s).message, pinned("F7/ST1")).toMatch(/timed out/);
+      expect(scriptedSdk.current(OWNER)!.closed).toBe(true);
+      await expectSessionUsable(h);
+    });
+  }
+
+  it("an echo carrying a task-notification origin is still matched: the steer joins the turn [ST1]", async () => {
+    const { h, t, s } = await foldedWithEcho({ echo: true, origin: { kind: "task-notification", runId: "r1" } });
+    expect(value(t)).toBe("a1\na2");
+    expect(value(s)).toBe(STEER_MERGED);
+    await expectHealthy(h);
+  });
+
+  it("with steering off the CLI echoes nothing, so a steer injected anyway waits as above; ingress never steers then (config.steering gates both paths) [ST1]", async () => {
+    const { h, s } = await foldedWithEcho({ echo: true }, false);
+    expect(scriptedSdk.current(OWNER)!.options.replays).toBe(false);
+    expect(s.outcome).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await h.settle();
+    expect(error(s).message).toMatch(/timed out/);
+  });
+});
+
 describe("a steer when the CLI dies under the turn", () => {
   it("still in the CLI's queue: the turn and the steer each run again on the new session, the later one first (finding F4, current behaviour) [ST1, R1, S1]", async () => {
     const h = createTurnHarness();
@@ -244,7 +326,7 @@ describe("a steer when the CLI dies under the turn", () => {
     // awaits startCreate()'s wrapper, the steer awaits the build itself and
     // resumes a microtask earlier, so it claims the new session first. S1
     // expects the order they were sent in: "p" then "s".
-    expect(scriptedSdk.queries[1].inputs.map((i) => i.text)).toEqual(["s", "p"]);
+    expect(scriptedSdk.queries[1].inputs.map((i) => i.text), pinned("F4/S1")).toEqual(["s", "p"]);
     await expectHealthy(h);
   });
 
@@ -264,8 +346,28 @@ describe("a steer when the CLI dies under the turn", () => {
     // as a turn of its own on the resumed conversation: two CLI turns took it.
     // ST1 says one; R1 accepts a re-run only for the turn that failed.
     expect(value(s)).toBe(replyTo("s"));
-    expect(turnsTaking("s")).toBe(2);
+    expect(turnsTaking("s"), pinned("F2/ST1")).toBe(2);
     expect(value(t)).toBe(replyTo("p"));
+    await expectHealthy(h);
+  });
+
+  it("a chat steer merged into a turn that had already shipped a block is run again on its own, though the turn is not retried (finding F2, current behaviour) [ST1, R3]", async () => {
+    const h = createTurnHarness();
+    const t = await heldTurn(h, [{ text: "a1" }, { gate: "hold" }, { tool: "Bash" }, { echo: true }, { toolResult: "ok" }, { gate: "hold2" }, { exit: 1 }]);
+    const s = h.steer("s");
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(turnsTaking("s")).toBe(1);
+    scriptedSdk.gates.release("hold2");
+    await h.settle();
+    // R3 holds for the turn (a1 shipped: not retried, it fails) but is kept
+    // per request: the steer's own sink shipped nothing, so it is retried as
+    // a turn of its own. ST1 expects one CLI turn to take it.
+    expect(t.shipped).toEqual(["a1"]);
+    expect(error(t).message).toMatch(/process exited/);
+    expect(value(s)).toBe(replyTo("s"));
+    expect(turnsTaking("s"), pinned("F2/ST1")).toBe(2);
     await expectHealthy(h);
   });
 

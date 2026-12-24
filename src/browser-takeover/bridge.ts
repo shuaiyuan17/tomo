@@ -326,7 +326,11 @@ async function bridgeInput(b: BridgeState, raw: unknown): Promise<void> {
 async function bridgeForShownPage(b: BridgeState, m: Record<string, unknown>): Promise<boolean> {
   const move = (m.t === "mouse" && m.type !== "down" && m.type !== "up") || m.t === "wheel";
   // A navigation that already happened counts before this input (a pointer move needs no such care).
-  if (!move) await bridgeEvents(b);
+  // Waiting for an `ask` gives the page time to go on: look again until a look waited for nothing.
+  if (!move) {
+    let asked: number;
+    do { asked = b.asked; await bridgeEvents(b); } while (b.asked !== asked && !b.held);
+  }
   if (b.held) return false;
   if (m.v === b.nav) return true;
   if (!move) await bridgeHold(b, b.current.url, "stale");
@@ -410,7 +414,11 @@ async function bridgeNavigated(b: BridgeState, url: string): Promise<void> {
   const elsewhere = !await bridgeSameSite(b, origin);
   // Held already: the newer hold says the page changed again (a frame's hold no longer describes it).
   if (elsewhere || b.held) await bridgeHold(b, url, elsewhere ? "origin" : b.held!.reason === "frame" ? "stale" : b.held!.reason);
-  else b.origin = origin;
+  else {
+    // Let in on an http page, an http frame is not let in on an https one.
+    if (/^https:/.test(origin) && !/^https:/.test(b.origin)) for (const frame of [...b.frames]) if (/^http:/.test(frame)) b.frames.delete(frame);
+    b.origin = origin;
+  }
 }
 
 /** The tab list's address for the shown tab: a change within the page (history.pushState) is shown, one to another origin counts as a navigation. */

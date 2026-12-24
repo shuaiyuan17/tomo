@@ -270,15 +270,17 @@ describe("the takeover bridge", () => {
     expect(typed()).toEqual([]);
   });
 
-  it("holds when the web process does not answer whether it is the same site", async () => {
-    writeFileSync(`${logPath}.sites`, JSON.stringify({ url: "https://login.example.com/", go: ["https://www.example.com/"] }));
+  /** The bridge with the test in the web process's place: `onAsk` answers (or not). */
+  async function bridgeAsking(sites: { url: string; go?: string[]; frame?: string }, onAsk: (ask: Extract<BridgeOutput, { t: "ask" }>, answer: (id: number, same: boolean) => void) => void) {
+    writeFileSync(`${logPath}.sites`, JSON.stringify(sites));
     const path = join(dir, "b.sock");
     const child = spawn(process.execPath, [FAKE, logPath], { stdio: ["pipe", "ignore", "ignore"] });
-    child.stdin.end(bridgeScript({ ...P1, origin: "https://login.example.com", socket: path, maxMs: 20_000, connectMs: 10_000, fps: 10, quality: 60, maxWidth: 800, maxHeight: 800 }));
+    child.stdin.end(bridgeScript({ ...P1, origin: new URL(sites.url).origin, socket: path, maxMs: 20_000, connectMs: 10_000, fps: 10, quality: 60, maxWidth: 800, maxHeight: 800 }));
     const exited = new Promise((resolve) => child.once("exit", resolve));
     await vi.waitFor(() => expect(existsSync(path)).toBe(true), { timeout: 10_000 });
     const socket = connect(path);
     const seen: BridgeOutput[] = [];
+    const send = (...messages: unknown[]) => { socket.write(messages.map((m) => `${JSON.stringify(m)}\n`).join("")); };
     let buffer = "";
     socket.setEncoding("utf8").on("data", (chunk: string) => {
       const lines = (buffer + chunk).split("\n");
@@ -286,16 +288,65 @@ describe("the takeover bridge", () => {
       for (const line of lines) {
         const m = JSON.parse(line) as BridgeOutput;
         seen.push(m);
-        // An answer to some other question is not this one's.
-        if (m.t === "ask") socket.write(`${JSON.stringify({ t: "answer", id: m.id + 1, same: true })}\n`);
+        if (m.t === "ask") onAsk(m, (id, same) => send({ t: "answer", id, same }));
       }
     });
-    socket.write(`${JSON.stringify(goNext(0))}\n${JSON.stringify(text("typed", 1))}\n`);
+    return { seen, send, stop: async () => { send({ t: "stop" }); await exited; } };
+  }
+
+  it("holds when the web process does not answer whether it is the same site", async () => {
+    // An answer to some other question is not this one's.
+    const { seen, send, stop } = await bridgeAsking({ url: "https://login.example.com/", go: ["https://www.example.com/"] }, (ask, answer) => answer(ask.id + 1, true));
+    send(goNext(0), text("typed", 1));
     await vi.waitFor(() => expect(seen.find((m) => m.t === "hold")).toMatchObject({ reason: "origin", origin: "https://www.example.com" }), { timeout: 10_000 });
     expect(seen.find((m) => m.t === "ask")).toEqual({ t: "ask", id: 1, from: "https://login.example.com", to: "https://www.example.com" });
-    socket.write(`${JSON.stringify({ t: "stop" })}\n`);
-    await exited;
+    await stop();
     expect(typed()).toEqual([]);
+  });
+
+  it("input waiting on a frame's answer does not reach another site the page went to meanwhile", async () => {
+    const { seen, send, stop } = await bridgeAsking({ url: "https://www.example.com/", frame: "https://auth.example.com/widget" }, (ask, answer) => {
+      if (ask.to === "https://auth.example.com") writeFileSync(`${logPath}.go`, "https://www.example.org/");
+      answer(ask.id, ask.to === "https://auth.example.com");
+    });
+    send(loadFrame(0), text("typed", 0));
+    await vi.waitFor(() => expect(seen.find((m) => m.t === "hold")).toMatchObject({ reason: "origin", origin: "https://www.example.org", v: 1 }), { timeout: 10_000 });
+    await stop();
+    expect(typed()).toEqual([]);
+  });
+
+  it.each([
+    ["the site's own", "http://www.example.com/frame", false],
+    ["one gone on with", "http://widget.example.org/", true],
+  ])("an http frame let in on an http page (%s) holds once the page is on https", async (_what, frame, asks) => {
+    const { bridge, out } = await startedOn({ url: "http://www.example.com/", go: ["https://www.example.com/"], frame });
+    bridge.send(loadFrame(0));
+    let v = 0;
+    if (asks) {
+      await out.next((m) => m.t === "hold" && m.v === 1);
+      bridge.send({ t: "resume", v: 1, origin: new URL(frame).origin });
+      await out.next((m) => m.t === "resumed");
+      v = 1;
+    }
+    bridge.send(goNext(v));
+    await out.next((m) => m.t === "url" && m.v === v + 1 && m.url === "https://www.example.com/");
+    bridge.send(loadFrame(v + 1));
+    expect(await out.next((m) => m.t === "hold" && m.v === v + 2)).toMatchObject({ reason: "frame", origin: new URL(frame).origin });
+  });
+
+  it("an https frame gone on with stays let in as the page moves within its site", async () => {
+    const { bridge, out } = await startedOn({ url: "http://www.example.com/", go: ["https://login.example.com/"], frame: "https://widget.example.org/" });
+    bridge.send(loadFrame(0));
+    await out.next((m) => m.t === "hold");
+    bridge.send({ t: "resume", v: 1, origin: "https://widget.example.org" });
+    await out.next((m) => m.t === "resumed");
+    bridge.send(goNext(1));
+    await out.next((m) => m.t === "url" && m.v === 2 && m.url === "https://login.example.com/");
+    bridge.send(loadFrame(2));
+    bridge.send(text("typed", 2));
+    await out.settle();
+    expect(typed()).toEqual(["typed"]);
+    expect(out.seen.filter((m) => m.t === "hold")).toHaveLength(1);
   });
 
   it("input sent before the owner saw the same site's new page is held as stale, not sent", async () => {

@@ -18,10 +18,11 @@
 // A file <log>.sites, { url, go, frame, link }, puts p1 on real-looking sites: its
 // address at the start, the addresses each 200 <= y < 300 press goes to in
 // turn (`link`: on the release, as a link does in Chrome, not on the press), and
-// the other-target frame's address.
+// the other-target frame's address. A file <log>.go sends p1 to the address in
+// it, by itself, as of the next look at its events.
 import process from "node:process";
 import { clearInterval, setInterval, setTimeout } from "node:timers";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 
 const JPEG = "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==";
 const [logFile, ownership = "agent", extra] = process.argv.slice(2);
@@ -70,7 +71,15 @@ function page(label) {
       }
       return {};
     },
-    async events() { return state.queue.splice(0); },
+    async events() {
+      if (label === "p1" && logFile && existsSync(`${logFile}.go`)) {
+        const url = readFileSync(`${logFile}.go`, "utf8");
+        rmSync(`${logFile}.go`);
+        tabs.find((t) => t.label === "p1").url = url;
+        state.queue.push({ method: "Page.frameNavigated", params: { frame: { id: "F-p1", url } } });
+      }
+      return state.queue.splice(0);
+    },
   };
   pages.set(label, p);
   return p;

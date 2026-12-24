@@ -97,7 +97,7 @@ function releaseAll(): void {
 /** The blocks shipped by the time the turn sits at `point`. */
 const SHIPPED_AT: Record<Point, string[]> = { pull: [], start: [], afterFirst: ["x1"], delivering: ["x1"], beforeResult: ["x1", "x2"], result: ["x1", "x2"] };
 
-interface Run { h: Harness; t: Handle; stopped?: Promise<boolean> }
+interface Run { h: Harness; t: Handle; stopped?: Promise<unknown> }
 
 async function runAt(point: Point, action: Action): Promise<Run> {
   const h = createTurnHarness();
@@ -144,7 +144,7 @@ const EXPECT: Record<Action, (run: Run, point: Point) => Promise<void> | void> =
   // P1: the soft stop keeps the session; the turn resolves as stopped.
   async stop({ t, stopped }, point) {
     // After the result there is nothing left to stop.
-    expect(await stopped).toBe(point !== "result");
+    expect(await stopped).toBe(point === "result" ? "nothing-running" : "stopped");
     const value = resolved(t);
     if (point === "pull") {
       // The prompt was taken back before the CLI pulled it: no CLI turn ran,

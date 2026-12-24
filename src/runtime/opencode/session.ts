@@ -32,7 +32,7 @@ import { USAGE_LEDGER_VERSION, type UsageLedgerRow, type UsageRecorder } from ".
 import { formatTomoEvent } from "../../tomo-event.js";
 import type { ForceCompactOutcome } from "./context.js";
 import { createClaimLock } from "../session.js";
-import type { RuntimeSendOptions, RuntimeSession, RuntimeSteerOptions, ShellCall } from "../session.js";
+import type { RuntimeSendOptions, RuntimeSession, RuntimeSteerOptions, ShellCall, StopOutcome } from "../session.js";
 import type { PumpItem, SessionEvents } from "./event-pump.js";
 import type { OpencodeHost, PromptFile, RawEvent } from "./host.js";
 import { errorMessage } from "../../error-text.js";
@@ -960,22 +960,22 @@ export class OpencodeSession implements RuntimeSession {
   // ---- stopping ----
 
   /** The owner's Stop: the execution is interrupted (a running command is killed), the turn resolves with what was said, the session stays. */
-  async stop(): Promise<boolean> {
-    if (!this.alive) return false;
+  async stop(): Promise<StopOutcome> {
+    if (!this.alive) return "nothing-running";
     const turn = this.current;
     if (!turn) {
       // Sent, and not yet in possession of the session: stopped before it starts.
       const next = this.waiting[0];
-      if (!next) return false;
+      if (!next) return "nothing-running";
       next.stopRequested = true;
-      return true;
+      return "stopped";
     }
-    if (turn.settle) return false;
+    if (turn.settle) return "nothing-running";
     if (turn.recovery) {
       // A forced compaction, with no execution to interrupt: it is aborted, and the turn ends as stopped (recoverFromOverflow).
       turn.stopRequested = true;
       turn.recovery.abort();
-      return true;
+      return "stopped";
     }
     if (!turn.promptSent) {
       // Still waiting to be sent: it is not sent. Nothing ran, and nothing was said.
@@ -985,7 +985,7 @@ export class OpencodeSession implements RuntimeSession {
       log.info({ session: this.deps.key }, "Turn stopped at the owner's request before its prompt was sent");
       this.endTurn(turn);
       turn.resolve("NO_REPLY");
-      return true;
+      return "stopped";
     }
     // Set before the call: an execution known as the turn's own from here on is interrupted too (ownExecutionRunning).
     turn.stopRequested = true;
@@ -994,9 +994,9 @@ export class OpencodeSession implements RuntimeSession {
     } catch (err) {
       turn.stopRequested = false;
       log.warn({ err, session: this.deps.key }, "Could not stop the running turn");
-      return false;
+      return "still-running";
     }
-    return true;
+    return "stopped";
   }
 
   interrupt(err: Error): void {

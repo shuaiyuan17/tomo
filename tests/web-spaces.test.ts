@@ -261,8 +261,8 @@ describe("a space", () => {
   it("stops its own turn from the web, not the owner's", async () => {
     web.createSpace("Rewrite");
     const stopped: string[] = [];
-    const withStop = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces(), stop: async (key) => { stopped.push(key); return true; } });
-    expect(await withStop.stopOwnerTurn(spaceId)).toEqual({ stopped: true });
+    const withStop = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces(), stop: async (key) => { stopped.push(key); return "stopped"; } });
+    expect(await withStop.stopOwnerTurn(spaceId)).toEqual({ stopped: true, outcome: "stopped" });
     expect(stopped).toEqual([SPACE]);
     expect(await refusal(withStop.stopOwnerTurn(webSessionId("telegram:-100")))).toBe("404 session_not_found");
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WebRequest } from "../src/web/protocol.js";
-import { composerStatus, composerStatusIsProblem, composerStatusSpoken, elapsedLabel, rateLimitNotice, requestStamp, toolName, turnDetail, turnOutcome, TYPING_ACTIVITY, type ComposerNote, type TurnStatus } from "../web/src/composer-status.js";
+import { composerStatus, composerStatusIsProblem, composerStatusSpoken, elapsedLabel, rateLimitNotice, requestStamp, stopNote, toolName, turnDetail, turnOutcome, TYPING_ACTIVITY, type ComposerNote, type TurnStatus } from "../web/src/composer-status.js";
 import { modelLabel } from "../web/src/tasks.js";
 import { deferred } from "../web/src/i18n/message.js";
 
@@ -23,6 +23,23 @@ describe("composer status: one line, one source", () => {
     expect(at(req("completed"), { checked: "r1" })).toBe("Completed");
     expect(at(req("completed"), { checked: "r1", settled: "r1" })).toBe("");
     expect(at(req("completed"), { checked: "r1", turn: { status: { kind: "stopped" }, at: 0 } })).toBe("Stopped");
+  });
+
+  it("Stop says which of three things happened, and a turn it could not stop that ends stopped after all is then told Stopped (F10)", () => {
+    const running = req("running");
+    const after = (outcome: Parameters<typeof stopNote>[0]) => {
+      const note = stopNote(outcome);
+      const input = { activity: undefined, note: { text: note?.text ?? null, at: requestStamp(running), warn: note?.warn }, latest: running, settled: null };
+      return { line: composerStatus(input), problem: composerStatusIsProblem(input) };
+    };
+    expect(stopNote("stopped")).toBeNull();
+    expect(after("nothing-running")).toEqual({ line: "Nothing was running to stop.", problem: false });
+    expect(after("still-running")).toEqual({ line: "Could not stop it. The message will still run.", problem: true });
+    // The CLI drops the message later: its request ends and the turn reports stopped.
+    const note = stopNote("still-running")!;
+    const ended = { activity: undefined, note: { text: note.text, at: requestStamp(running), warn: note.warn }, latest: req("completed"), settled: null, turn: { status: { kind: "stopped" as const }, at: 0 } };
+    expect(composerStatus(ended)).toBe("Stopped");
+    expect(composerStatusIsProblem(ended)).toBe(false);
   });
 
   it("states that need the owner's attention never clear on their own", () => {

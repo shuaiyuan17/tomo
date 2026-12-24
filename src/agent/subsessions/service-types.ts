@@ -5,6 +5,7 @@
 import type { SubsessionConfig } from "../../config/subsessions.js";
 import type { OwnerText } from "../../i18n/index.js";
 import type { QuotaGateReading } from "../../usage/limits-log.js";
+import type { StopOutcome } from "../../runtime/session.js";
 import type { TaskBackend } from "./backend.js";
 import type { TurnFailure } from "./failure.js";
 import type { SubsessionStore, TransitionOutcome } from "./store.js";
@@ -85,8 +86,8 @@ export interface SubsessionServiceDeps {
   removeCronJobs(key: string): void;
   /** Soft-stop the key's live session, then close it; hard close after `timeoutMs`. */
   stopSession(key: string, timeoutMs: number): Promise<void>;
-  /** Soft-stop only the key's running turn (the session stays); false when none runs. */
-  stopTurn?(key: string): Promise<boolean>;
+  /** Soft-stop only the key's running turn (the session stays). */
+  stopTurn?(key: string): Promise<StopOutcome>;
   /** Could the registry be read? If not, nothing it says about task sessions is acted on. */
   registryReadable(): boolean;
   /** Registry: does the key have an SDK session to resume? */

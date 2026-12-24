@@ -41,7 +41,7 @@ import { logInformational } from "./sdk-informational.js";
 import { ReadReceiptTracker, consumedUuidsOf } from "./read-receipts.js";
 import { createClaimLock } from "../runtime/session.js";
 import { withTimeout } from "./with-timeout.js";
-import type { RuntimeSession, SessionBackgroundTasks, SessionTooling, ShellCall } from "../runtime/session.js";
+import type { RuntimeSession, SessionBackgroundTasks, SessionTooling, ShellCall, StopOutcome } from "../runtime/session.js";
 
 /** The SDK's per-message cancel, on its Query at runtime but not in its public types (`SDKControlCancelAsyncMessageRequest`). */
 interface CancelsQueuedMessages { cancelAsyncMessage(uuid: string): Promise<boolean> }
@@ -1337,10 +1337,11 @@ export class LiveSession implements RuntimeSession {
    * Soft stop (the SDK's `interrupt()`): the CLI ends the turn with a `result`,
    * and the session and its tasks stay. A turn whose message the SDK has not
    * pulled is taken back instead (withdrawUnsentTurn), and one whose message
-   * waits in the CLI's queue is cancelled there (cancelQueuedTurn). False when
-   * nothing runs, also once the turn's result has arrived (resultArrived), and
-   * when the CLI says the message survives the interrupt; a CLI that does not
-   * answer the cancel and the interrupt within one budget gets `interrupt(err)`.
+   * waits in the CLI's queue is cancelled there (cancelQueuedTurn).
+   * `nothing-running` when nothing runs, also once the turn's result has
+   * arrived (resultArrived); `still-running` when the interrupt fails or the
+   * CLI says the message survives it; a CLI that does not answer the cancel
+   * and the interrupt within one budget gets `interrupt(err)` (`stopped`).
    * A message the CLI reports dropped (`command_lifecycle`) ends the turn
    * stopped, not run (handleCommandLifecycle).
    *
@@ -1352,10 +1353,10 @@ export class LiveSession implements RuntimeSession {
    * starts already aborted, with a result. A cancel there answers false and
    * drops the message with no result, so it is never sent then.
    */
-  async stop(): Promise<boolean> {
+  async stop(): Promise<StopOutcome> {
     const request = this.currentRequest;
-    if (!this.alive || !request || this.resultArrived(request)) return false;
-    if (this.withdrawUnsentTurn(request)) return true;
+    if (!this.alive || !request || this.resultArrived(request)) return "nothing-running";
+    if (this.withdrawUnsentTurn(request)) return "stopped";
     this.stopCovered.add(request);
     // One budget for the CLI's answers: the cancel's wait counts against the interrupt's.
     const deadline = Date.now() + STOP_ANSWER_TIMEOUT_MS;
@@ -1363,14 +1364,14 @@ export class LiveSession implements RuntimeSession {
     this.cancelling.add(request);
     let cancelled: boolean;
     try { cancelled = await this.cancelQueuedTurn(request, deadline); } finally { this.cancelling.delete(request); }
-    if (cancelled) return true;
+    if (cancelled) return "stopped";
     // The cancel's answer may have come after the turn ended.
-    if (!this.alive || this.currentRequest !== request || this.resultArrived(request)) return false;
+    if (!this.alive || this.currentRequest !== request || this.resultArrived(request)) return "nothing-running";
     this.stopRequestedFor = request;
     // The CLI may have said it dropped the message before the cancel answered false, or before Stop was pressed.
     if (this.droppedByCli(request)) {
       this.settleNotRun(request, "The CLI dropped the stopped turn's message unrun; ending the turn");
-      return true;
+      return "stopped";
     }
     // Read as it is sent: the latched turn's own `system/init` may come before the receipt.
     const latchable = !this.cliTurnStarted;
@@ -1379,7 +1380,7 @@ export class LiveSession implements RuntimeSession {
       (receipt) => { outcome.stillQueued = receipt?.still_queued; },
       (err: unknown) => { outcome.failed = true; outcome.err = err; },
     ), Math.max(0, deadline - Date.now()));
-    if (this.droppedRequests.has(request)) return true;
+    if (this.droppedRequests.has(request)) return "stopped";
     if (!answered) {
       // A result that arrived meanwhile ended the turn, settled as stopped
       // (stopRequestedFor): failing it now, and closing the session, would
@@ -1388,20 +1389,20 @@ export class LiveSession implements RuntimeSession {
         log.warn({ session: this.sessionKey, waitedMs: STOP_ANSWER_TIMEOUT_MS }, "The CLI did not answer the stop in time; ending the turn and closing the session");
         this.interrupt(new TurnInterruptedError("Turn stopped by the owner."));
       }
-      return true;
+      return "stopped";
     }
     if (outcome.failed) {
       if (this.stopRequestedFor === request) this.stopRequestedFor = null;
       log.warn({ err: outcome.err, session: this.sessionKey }, "Could not stop the running turn");
-      return false;
+      return "still-running";
     }
     if (!latchable && this.survivesInterrupt(request, outcome.stillQueued)) {
       if (this.stopRequestedFor === request) this.stopRequestedFor = null;
       log.warn({ session: this.sessionKey }, "The CLI kept the turn's message through the stop; it will run");
-      return false;
+      return "still-running";
     }
     log.info({ session: this.sessionKey }, "Running turn stopped at the owner's request");
-    return true;
+    return "stopped";
   }
 
   /**

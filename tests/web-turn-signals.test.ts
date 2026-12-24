@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { TOOL_PROGRESS_EVERY_MS } from "../src/channels/web.js";
 import { useWebChannels, type WebChannelOptions } from "./helpers/web-channel.js";
 import type { SdkSignal } from "../src/agent/sdk-signals.js";
+import type { WebStopResult } from "../src/web/protocol.js";
 
 const webChannel = useWebChannels();
 function setup(options: WebChannelOptions = {}) {
@@ -68,19 +69,21 @@ describe("SDK signals in the browser", () => {
 });
 
 describe("Stop from the browser", () => {
-  it("stops the owner conversation's turn and reports whether one was running", async () => {
+  it("stops the owner conversation's turn and says which of three things happened, `stopped` kept for clients that read only that (F10)", async () => {
     const keys: string[] = [];
-    let running = true;
-    const { channel } = setup({ stop: async (key) => { keys.push(key); return running; } });
-    await expect(channel.stopOwnerTurn()).resolves.toEqual({ stopped: true });
-    running = false;
-    await expect(channel.stopOwnerTurn()).resolves.toEqual({ stopped: false });
-    expect(keys).toEqual(["dm:owner", "dm:owner"]);
+    let outcome: WebStopResult["outcome"] = "stopped";
+    const { channel } = setup({ stop: async (key) => { keys.push(key); return outcome; } });
+    await expect(channel.stopOwnerTurn()).resolves.toEqual({ stopped: true, outcome: "stopped" });
+    outcome = "nothing-running";
+    await expect(channel.stopOwnerTurn()).resolves.toEqual({ stopped: false, outcome: "nothing-running" });
+    outcome = "still-running";
+    await expect(channel.stopOwnerTurn()).resolves.toEqual({ stopped: false, outcome: "still-running" });
+    expect(keys).toEqual(["dm:owner", "dm:owner", "dm:owner"]);
   });
 
-  it("is refused without an owner or a stop hook, and a failing hook reads as nothing stopped", async () => {
+  it("is refused without an owner or a stop hook, and a failing hook reads as could not stop, never as nothing running", async () => {
     await expect(setup().channel.stopOwnerTurn()).rejects.toMatchObject({ status: 409, code: "owner_setup_required" });
-    await expect(setup({ stop: async () => { throw new Error("gone"); } }).channel.stopOwnerTurn()).resolves.toEqual({ stopped: false });
+    await expect(setup({ stop: async () => { throw new Error("gone"); } }).channel.stopOwnerTurn()).resolves.toEqual({ stopped: false, outcome: "still-running" });
   });
 });
 

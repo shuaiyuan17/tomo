@@ -91,7 +91,7 @@ export const chat = {
     checkFirst: "Not sent: the last message may not have arrived. Check it or keep the draft first.",
     sending: "Sending…", dismissFailed: "Could not dismiss it yet. It is still kept; try again.",
     resendReview: "Review the message, then send it again. The interrupted one is dismissed once this is accepted.",
-    checkFailed: "Cannot check yet. Your draft is still here.", stopping: "Stopping…", nothingToStop: "Nothing was running to stop.", stopFailed: "Could not stop it. Try again.",
+    checkFailed: "Cannot check yet. Your draft is still here.", stopping: "Stopping…", nothingToStop: "Nothing was running to stop.", stillRunning: "Could not stop it. The message will still run.", stopFailed: "Could not stop it. Try again.",
     suggestion: "Use this as your message", resending: "Resending an interrupted message", restoring: "Restoring attachments…",
     resendNote: "The original is dismissed once this one is accepted.", notResend: "Not a resend",
     replying: "Replying", replyingTo: "Replying to {{who}}", cancelReply: "Cancel reply", cancelReplyTitle: "Cancel reply (Esc)",

@@ -2148,7 +2148,7 @@ describe("LiveSession.stop (owner Stop) and SDK signals", () => {
     await flushMicrotasks();
     harness.pushEvent(assistantEvent("Starting on it."));
     await flushMicrotasks();
-    await expect(session.stop()).resolves.toBe(true);
+    await expect(session.stop()).resolves.toBe("stopped");
     expect(interruptState.calls).toBe(1);
     harness.pushEvent(interrupted(harness.uuids[0]));
     await expect(turn).resolves.toBe("Starting on it.");
@@ -2172,12 +2172,12 @@ describe("LiveSession.stop (owner Stop) and SDK signals", () => {
 
   it("stops nothing when idle, and a failed interrupt leaves the turn's own outcome in place", async () => {
     const { session, harness } = makeSession();
-    await expect(session.stop()).resolves.toBe(false);
+    await expect(session.stop()).resolves.toBe("nothing-running");
     expect(interruptState.calls).toBe(0);
     const turn = session.send({ text: "one" });
     await flushMicrotasks();
     interruptState.fail = true;
-    await expect(session.stop()).resolves.toBe(false);
+    await expect(session.stop()).resolves.toBe("still-running");
     harness.pushEvent(interrupted(harness.uuids[0]));
     await expect(turn).rejects.toBeInstanceOf(SdkResultError);
   });
@@ -2189,12 +2189,12 @@ describe("LiveSession.stop (owner Stop) and SDK signals", () => {
     const failed = expect(turn).rejects.toBeInstanceOf(TurnInterruptedError);
     await flushMicrotasks();
     interruptState.hang = true;
-    let answer: boolean | undefined;
+    let answer: string | undefined;
     void session.stop().then((stopped) => { answer = stopped; });
     await vi.advanceTimersByTimeAsync(4_999);
     expect(answer).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
-    expect(answer).toBe(true);
+    expect(answer).toBe("stopped");
     await failed;
     expect(session.isAlive()).toBe(false);
   });

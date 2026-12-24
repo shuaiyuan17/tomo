@@ -521,7 +521,7 @@ describe("a turn", () => {
     o.emit("session.text.ended", { text: "PRE-STOP" });
     o.emit("session.step.streamed");
     await tick();
-    expect(await o.session.stop()).toBe(true);
+    expect(await o.session.stop()).toBe("stopped");
     o.emit("session.tool.failed", { id: "call_1", error: { message: "aborted" } });
     o.emit("session.step.failed", step(0, 0));
     o.emit("session.execution.interrupted", { reason: "user" });
@@ -688,11 +688,11 @@ describe("a turn", () => {
         w.emit("session.step.streamed");
         await w.modelCall();
         // `stopFirst`: the owner's Stop is what fails the step, so it is asked before the step's failure is read.
-        if (row.stopFirst) expect(await w.session.stop()).toBe(true);
+        if (row.stopFirst) expect(await w.session.stop()).toBe("stopped");
         for (const [type, data] of row.after) w.emit(type, data ?? {});
         await tick();
         if (row.end === "stop") {
-          if (!row.stopFirst) expect(await w.session.stop()).toBe(true);
+          if (!row.stopFirst) expect(await w.session.stop()).toBe("stopped");
           w.emit("session.execution.interrupted", { reason: "user" });
         } else if (row.end === "timeout") {
           await vi.advanceTimersByTimeAsync(5_000);
@@ -763,7 +763,7 @@ describe("a turn", () => {
     const stopping = await turn(o, { text: "hi", onBlock: (block) => { shipped.push(block); } });
     o.emit("session.text.ended", { text: "said before Stop" });
     await tick();
-    expect(await o.session.stop()).toBe(true);
+    expect(await o.session.stop()).toBe("stopped");
     o.emit("session.execution.interrupted", { reason: "user" });
     await expect(stopping.done).resolves.toBe("said before Stop");
     expect(shipped).toEqual(["said before Stop"]);
@@ -801,7 +801,7 @@ describe("a turn", () => {
       const outcome = t.done.catch((err: unknown) => err);
       await tick();
       if (disturb === "lost") w.host.failStream(new Error("stream reset"));
-      else if (disturb === "stop") expect(await w.session.stop()).toBe(false);
+      else if (disturb === "stop") expect(await w.session.stop()).toBe("nothing-running");
       else w.session.interrupt(new Error("Query timed out after 5 seconds"));
       if (disturb === "stop") w.session.close();
       const failed = await outcome;

@@ -1250,8 +1250,8 @@ export interface WebTaskAccess { sessionKey: string; taskType: string; output?: 
   command?: { text: string; truncated: boolean } }
 /** Answer to a task action: whether the SDK took it (false: the task had already ended, or it refused). */
 export interface WebTaskActionResult { done: boolean }
-/** Answer to a stop request: whether a turn was running to stop. */
-export interface WebStopResult { stopped: boolean }
+/** Answer to a stop request: what Stop did (StopOutcome, src/runtime/session.ts); `stopped` is `outcome === "stopped"`, for clients that read only that. */
+export interface WebStopResult { stopped: boolean; outcome: "stopped" | "nothing-running" | "still-running" }
 /** Answer to a compact request: queued, or one is already outstanding. */
 export interface WebCompactResult { status: "queued" | "already_requested"; requestId: string }
 /** `unverified`: the turn finished but no context drop is visible. `declined`: tasks were running. */

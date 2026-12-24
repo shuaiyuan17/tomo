@@ -518,6 +518,36 @@ describe("await points before the hand-over", () => {
     expect(scriptedSdk.queries.map((q) => q.inputs.map((i) => i.text))).toEqual([["warm", "late"]]);
   });
 
+  it("Stop pressed during the pre-turn MCP read says it could not stop: the turn will still run, and does (F10) [P1]", async () => {
+    const h = createTurnHarness();
+    const t = await heldInMcpRead(h);
+    expect(await h.stop(OWNER)).toBe(false);
+    expect(h.stops[0].outcome).toBe("still-running");
+    scriptedSdk.gates.release("sdk.mcpStatus");
+    await h.settle();
+    expect(resolvedWith(t)).toBe(replyTo("p"));
+    expect(t.replyContext.stopped).toBeUndefined();
+    // Nothing in flight on the key: nothing to stop.
+    expect(await h.stop(OWNER)).toBe(false);
+    expect(h.stops[1].outcome).toBe("nothing-running");
+  });
+
+  it("a stopped task's turn whose soft Stop the CLI refuses gets the close at once, not after the 30 s wait, and ends stopped (F11, F10) [R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.interruptAnswer = "reject";
+    scriptedSdk.script([{ tool: "Bash" }, { hang: true }]);
+    const t = h.send("p");
+    await h.settle();
+    let done = false;
+    void h.manager.stopTurnsForGood(OWNER, 30_000).then(() => { done = true; });
+    await h.settle();
+    expect(done).toBe(true);
+    expect(scriptedSdk.queries[0].closed).toBe(true);
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext).toMatchObject({ stopped: true });
+    expect(scriptedSdk.queries).toHaveLength(1);
+  });
+
   it("a stopped turn that had delivered a block, ended by the hard stop: what it delivered is flushed before it resolves stopped (F11) [R1, B1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.script([{ text: "x1" }, { tool: "Bash" }, { hang: true }]);
@@ -1471,13 +1501,14 @@ describe("Stop and what the CLI answers", () => {
     await expectHealthy(h);
   });
 
-  it("a stop the CLI refuses answers false; the turn goes on to its end, not marked stopped [P1]", async () => {
+  it("a stop the CLI refuses answers that it could not stop; the turn goes on to its end, not marked stopped [P1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.interruptAnswer = "reject";
     scriptedSdk.script([{ text: "r1" }, { gate: "hold" }, { text: "r2" }, { result: "success" }]);
     const t = h.send("p");
     await h.settle();
     expect(await h.stop(OWNER)).toBe(false);
+    expect(h.stops[0].outcome).toBe("still-running");
     scriptedSdk.gates.release("hold");
     await h.settle();
     expect(resolvedWith(t)).toBe("r1\nr2");

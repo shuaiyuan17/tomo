@@ -26,7 +26,7 @@ import { ClaudeRuntime, type ClaudeSessionRuntime } from "./claude-runtime.js";
 import type { RuntimeId } from "../runtime/ids.js";
 import type { ModelRef } from "../runtime/model-ref.js";
 import type { PreparedOpencodeSession } from "../runtime/opencode/index.js";
-import type { RuntimeSession } from "../runtime/session.js";
+import type { RuntimeSession, StopOutcome } from "../runtime/session.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
 import type { ReplyContext, TurnAttempt, TurnRequest } from "./turn-request.js";
 import { createTurnAttempt, transcriptHoldsMessage } from "./folded-steer.js";
@@ -248,16 +248,24 @@ export class LiveSessionManager {
   }
 
   /**
-   * Soft-stop the key's running turn; false when nothing runs. A stop the CLI
-   * did not take becomes the hard stop: the session is then kept closing until
-   * its child exits, so the next turn does not resume beside a live writer.
+   * Soft-stop the key's running turn. A stop the CLI did not answer becomes
+   * the hard stop: the session is then kept closing until its child exits, so
+   * the next turn does not resume beside a live writer. A turn dispatched but
+   * not yet on the session (its build, the pre-turn reads) is one Stop cannot
+   * reach and that will still run: `still-running`, never `nothing-running`.
    */
-  async stopTurn(key: string): Promise<boolean> {
+  async stopTurn(key: string): Promise<StopOutcome> {
     const live = this.liveSessions.get(key);
-    if (!live?.isAlive() || !live.isBusy()) return false;
-    const stopped = await live.stop();
+    if (!live?.isAlive() || !live.isBusy()) return this.hasTurnToRun(key) ? "still-running" : "nothing-running";
+    const outcome = await live.stop();
     if (!live.isAlive()) this.closeToResume(key, live);
-    return stopped;
+    return outcome;
+  }
+
+  /** A dispatched turn on the key that nothing has ended (no /rewind, /new or task stop marked it). */
+  private hasTurnToRun(key: string): boolean {
+    for (const token of this.dispatches.get(key) ?? []) if (!token.interrupted) return true;
+    return false;
   }
 
   /**
@@ -1060,13 +1068,15 @@ export class LiveSessionManager {
    * ends at its next step wherever it is: its session's build, the pre-turn
    * reads, waiting in acquireTurn, a retry, or a session error. The running
    * one gets the soft Stop first; whatever is still in flight after
-   * `timeoutMs` gets the hard stop, the session's close, marked again first
-   * so a turn dispatched meanwhile is not retried on a new CLI either.
+   * `timeoutMs` (at once, when the soft Stop could not end it) gets the hard
+   * stop, the session's close, marked again first so a turn dispatched
+   * meanwhile is not retried on a new CLI either.
    */
   async stopTurnsForGood(key: string, timeoutMs: number): Promise<void> {
     this.markStoppedForGood(key);
-    await this.stopTurn(key).catch(() => false);
-    const deadline = Date.now() + timeoutMs;
+    const outcome = await this.stopTurn(key).catch((): StopOutcome => "still-running");
+    // A turn the soft Stop could not end gets the close at once.
+    const deadline = outcome === "still-running" ? Date.now() : Date.now() + timeoutMs;
     while (this.hasTurnInFlight(key) && Date.now() < deadline) await sleep(STOP_POLL_MS);
     if (this.hasTurnInFlight(key)) log.warn({ key }, "A stopped turn did not end in time; closing its session");
     this.markStoppedForGood(key);

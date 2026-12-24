@@ -185,7 +185,7 @@ describe("durable inbox: crash and replay", () => {
     await waitFor(() => expect(queued()).toBe(1));
     expect(pulls).toBe(1);
     expect(openInbox().pending()[0]?.status).toBe("received");
-    await expect(first.agent.stopTurn("imessage:561")).resolves.toBe(true);
+    await expect(first.agent.stopTurn("imessage:561")).resolves.toBe("stopped");
     await waitFor(() => expect(openInbox().pending()).toEqual([]));
     allowPull();
     expect(mockSdk.promptsBySession.some((q) => q.text.includes("scratch that"))).toBe(false);

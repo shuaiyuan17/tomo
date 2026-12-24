@@ -92,7 +92,7 @@ export const chat = {
     checkFirst: "没有发送：上一条不确定有没有送到。先检查它，或保留草稿。",
     sending: "发送中…", dismissFailed: "还没能忽略，它仍然保留着，请再试一次。",
     resendReview: "检查一下消息再重新发送。这条被接收后，被中断的那条会自动忽略。",
-    checkFailed: "暂时查不了。草稿还在。", stopping: "停止中…", nothingToStop: "没有正在运行的可以停止。", stopFailed: "没能停止，请再试一次。",
+    checkFailed: "暂时查不了。草稿还在。", stopping: "停止中…", nothingToStop: "没有正在运行的可以停止。", stillRunning: "没能停下，这条消息仍会运行。", stopFailed: "没能停止，请再试一次。",
     suggestion: "用这句作为你的消息", resending: "正在重发被中断的消息", restoring: "正在恢复附件…",
     resendNote: "这条被接收后，原来那条会自动忽略。", notResend: "不是重发",
     replying: "回复中", replyingTo: "回复 {{who}}", cancelReply: "取消回复", cancelReplyTitle: "取消回复（Esc）",

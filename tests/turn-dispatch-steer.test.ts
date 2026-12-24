@@ -205,7 +205,7 @@ describe("a steer against each state of the turn", () => {
     const t = await heldTurn(h, [{ text: "i1" }, { gate: "hold" }, { result: "success" }]);
     const s = h.steer("s");
     await h.settle();
-    expect(await h.manager.stopTurn(OWNER)).toBe(true);
+    expect(await h.manager.stopTurn(OWNER)).toBe("stopped");
     await h.settle();
     expect(t.replyContext.stopped).toBe(true);
     expect(value(t)).toBe("i1");

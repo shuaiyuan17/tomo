@@ -592,7 +592,7 @@ describe("SubsessionService: nothing of a turn is left once it ends (S8)", () =>
         return { ok: true };
       }
       return new Promise<TaskTurnOutcome>((resolve) => { release = resolve; });
-    }, { stopTurn: async () => { release({ ok: false, stopped: true }); return true; } });
+    }, { stopTurn: async () => { release({ ok: false, stopped: true }); return "stopped" as const; } });
     h.service.start();
     const t = spawn(h);
     await flush();

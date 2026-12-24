@@ -243,8 +243,8 @@ export interface WebChannelOptions {
   transcribeVoice?: VoiceTranscriber;
   /** Durable receipts; loaded here, before any request is accepted. */
   journal?: WebRequestJournal;
-  /** Soft-stops the running turn of `sessionKey`; false when nothing was running. */
-  stop?: (sessionKey: string) => Promise<boolean>;
+  /** Soft-stops the running turn of `sessionKey`, saying what it did. */
+  stop?: (sessionKey: string) => Promise<WebStopResult["outcome"]>;
   /** Claude subscription usage for the Plan usage card (cached, debounced). */
   usage?: (refresh: boolean) => Promise<WebUsage>;
   /** The Study's Model page: a session key's model, and the agent's shared model switch. */
@@ -321,7 +321,7 @@ export class WebChannel implements Channel {
   private readonly inFlight = new Set<string>();
   private readonly compact: ((sessionKey: string, onSettled: (outcome: "done" | "unverified" | "failed") => void) => "queued" | "already_requested" | "no_owner") | undefined;
   private compactState: WebCompactState | undefined;
-  private readonly stopTurn: ((sessionKey: string) => Promise<boolean>) | undefined;
+  private readonly stopTurn: ((sessionKey: string) => Promise<WebStopResult["outcome"]>) | undefined;
   private rateLimit: WebRateLimit | undefined;
   /** The SDK's standing prompt suggestion per browser session. */
   private suggestions = new Map<string, string>();
@@ -847,11 +847,20 @@ export class WebChannel implements Channel {
     if (sessionId !== undefined && sessionId !== this.ownerId) {
       const space = this.knownSpace(sessionId);
       if (!this.stopTurn) throw new WebError(503, "service_unavailable");
-      return { stopped: await this.stopTurn(spaceSessionKey(space.id)).catch(() => false) };
+      return this.stopOn(spaceSessionKey(space.id), this.stopTurn);
     }
     const key = this.ownerKey();
     if (!this.stopTurn || !this.ownerId || !key) throw new WebError(409, "owner_setup_required");
-    return { stopped: await this.stopTurn(key).catch(() => false) };
+    return this.stopOn(key, this.stopTurn);
+  }
+
+  /** A Stop that threw stopped nothing it can vouch for: whatever ran goes on. */
+  private async stopOn(key: string, stop: (sessionKey: string) => Promise<WebStopResult["outcome"]>): Promise<WebStopResult> {
+    const outcome = await stop(key).catch((err: unknown): WebStopResult["outcome"] => {
+      log.warn({ err, key }, "Stop failed");
+      return "still-running";
+    });
+    return { stopped: outcome === "stopped", outcome };
   }
 
   private setSuggestion(sessionId: string, text: string | null): void {

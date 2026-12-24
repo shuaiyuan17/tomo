@@ -1664,11 +1664,14 @@ describe("SubsessionService: interrupting a task's turn (task_message interrupt)
     expect(h.turns[1].prompt).not.toContain("subsession-redelivery");
   });
 
-  it("a stop the interrupt did not make is not read as one: it counts as a stopped turn, and the message still gets its turn", async () => {
+  it.each([
+    ["found nothing (the owner's stop got there first)", "nothing-running"],
+    ["could not stop the turn (the CLI kept it)", "still-running"],
+  ] as const)("a stop the interrupt did not make is not read as one (%s): it counts as a stopped turn, and the message still gets its turn", async (_name, answer) => {
     const h = harness();
     let stop!: () => void;
     const stoppedP = new Promise<void>((r) => { stop = r; });
-    h.onStopTurn = () => false; // the interrupt found nothing (the owner's stop got there first)
+    h.onStopTurn = () => answer;
     let failStreakSeen: number | undefined;
     let n = 0;
     h.onTurn = async (turn, hh) => {

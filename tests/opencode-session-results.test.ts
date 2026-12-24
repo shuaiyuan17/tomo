@@ -347,7 +347,7 @@ describe("a request the provider refused as too long (context.ts)", () => {
     o.emit("session.text.ended", { text: "Said before." });
     o.emit("session.execution.failed", { error: OVERFLOW });
     await tick();
-    await expect(o.session.stop()).resolves.toBe(true);
+    await expect(o.session.stop()).resolves.toBe("stopped");
     await expect(t.done).resolves.toBe("NO_REPLY");
     expect(aborted).toBe(true);
     expect(replyContext.stopped).toBe(true);

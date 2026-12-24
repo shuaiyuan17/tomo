@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { WebRateLimit, WebRequest, WebTurnStatus } from "../../src/web/protocol.js";
+import type { WebRateLimit, WebRequest, WebStopResult, WebTurnStatus } from "../../src/web/protocol.js";
 import { formatElapsed, modelLabel } from "./tasks.js";
 import { formatUnit } from "./i18n/format.js";
 import { i18n } from "./i18n/index.js";
@@ -41,6 +41,21 @@ export function requestStamp(latest: WebRequest | undefined): string {
  * `warn`: the note says something failed (shown in the destructive colour).
  */
 export interface ComposerNote { text: Message | null; at: string; warn?: boolean }
+
+/**
+ * What the composer says after Stop; null when the turn stopped (the line
+ * goes on to "Stopped" from the turn itself). A turn Stop could not end may
+ * still end stopped (the CLI drops the message after all): the note is tied
+ * to the latest request (requestStamp), so it lapses when that request ends,
+ * and the line then says how the turn went.
+ */
+export function stopNote(outcome: WebStopResult["outcome"]): { text: Message; warn: boolean } | null {
+  switch (outcome) {
+    case "stopped": return null;
+    case "nothing-running": return { text: deferred.t("chat:composer.nothingToStop"), warn: false };
+    case "still-running": return { text: deferred.t("chat:composer.stillRunning"), warn: true };
+  }
+}
 
 /** A turn status as the page holds it: `at` is when it arrived (local clock). */
 export interface TurnStatus { status: WebTurnStatus; at: number }

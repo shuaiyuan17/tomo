@@ -3599,7 +3599,7 @@ describe("a session without the optional capabilities (no background tasks, no t
     interruptedWith: Error | null = null;
     async send(options: { text: string }) { this.sent.push(options.text); return "ok"; }
     async steer(options: { text: string }) { this.sent.push(options.text); return "steered"; }
-    async stop() { this.stops++; return true; }
+    async stop() { this.stops++; return "stopped" as const; }
     interrupt(err: Error) { this.interruptedWith = err; this.closed = true; }
     close() { this.closed = true; }
     whenClosed() { return Promise.resolve(); }
@@ -3747,9 +3747,9 @@ describe("a session without the optional capabilities (no background tasks, no t
   it("stops a running turn softly, closes on /new, and closes everything at shutdown", async () => {
     const { manager, opened } = bareManager();
     await manager.getOrCreateLiveSession("dm:owner");
-    expect(await manager.stopTurn("dm:owner")).toBe(false);
+    expect(await manager.stopTurn("dm:owner")).toBe("nothing-running");
     opened[0].busy = true;
-    expect(await manager.stopTurn("dm:owner")).toBe(true);
+    expect(await manager.stopTurn("dm:owner")).toBe("stopped");
     expect(opened[0].stops).toBe(1);
     expect(opened[0].isAlive()).toBe(true);
     opened[0].busy = false;

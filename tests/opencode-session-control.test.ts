@@ -81,6 +81,7 @@ describe("stop, interrupt and steer", () => {
     o.emit("session.execution.interrupted", { reason: "user" });
     await expect(t.done).resolves.toBe("Starting.");
     expect(replyContext.stopped).toBe(true);
+    expect(replyContext.notRun).toBeUndefined();
     expect(o.session.isAlive()).toBe(true);
 
     const quiet: ReplyContext = { turnId: "t2", channel: "telegram" };
@@ -108,6 +109,8 @@ describe("stop, interrupt and steer", () => {
     expect(await o.session.stop()).toBe(true);
     expect(await done).toBe("NO_REPLY");
     expect(replyContext.stopped).toBe(true);
+    // Nothing ran: a stopped cron run sends no "may have partly run" notice.
+    expect(replyContext.notRun).toBe(true);
     await tick();
     expect(o.prompts()).toEqual([]);
     expect(o.session.isBusy()).toBe(false);
@@ -129,6 +132,8 @@ describe("stop, interrupt and steer", () => {
     expect(await o.session.stop()).toBe(true);
     expect(await done).toBe("NO_REPLY");
     expect(replyContext.stopped).toBe(true);
+    // Nothing ran: a stopped cron run sends no "may have partly run" notice.
+    expect(replyContext.notRun).toBe(true);
     await tick();
     expect(o.prompts()).toEqual([]);
     expect(o.session.isAlive()).toBe(true);

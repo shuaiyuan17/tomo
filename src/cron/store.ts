@@ -348,6 +348,29 @@ export class CronStore {
   }
 
   /**
+   * The owner's Stop ended the run before anything ran (src/cron/AGENTS.md).
+   * A one-shot is parked as for any Stop, but already reported: the owner
+   * pressed Stop, and "may have partly run" would be untrue. A recurring job
+   * moves to its next slot with no notice, its last run and status untouched.
+   * A no-op if another dispatch took the token.
+   */
+  markStoppedBeforeRun(id: string, runId: string, priorStartedAt: number | null): void {
+    this.mutate((jobs) => {
+      const job = jobs.find((j) => j.id === id);
+      if (!job || job.lastRunId !== runId) return;
+      const now = Date.now();
+      if (isSingleFire(job)) {
+        settleInterruptedRun(job, now, now);
+        job.interruptNotifiedAt = now;
+        return;
+      }
+      job.lastCompletedRunId = runId;
+      job.lastStartedAt = priorStartedAt;
+      if (job.enabled) advancePastSlot(job, now);
+    });
+  }
+
+  /**
    * The outcome could not be written: acknowledged and parked, so a one-shot
    * that did its work never comes back through the retry path.
    */
@@ -874,22 +897,24 @@ function settleInterruptedRun(job: CronJob, now: number, interruptedAt: number |
     if (job.interruptNotifiedAt != null) job.interruptNotifiedAt = null;
     return;
   }
-  let missed: InterruptedRun["missed"];
-  if (job.enabled) {
-    const slot = job.nextRunAt;
-    const every = job.schedule.kind === "every" ? job.schedule.everyMs : null;
-    if (every !== null && everyIntervalReason(every) === null && job.nextRunAt !== null) {
-      // Keep the job's own grid: advance the interrupted run's slot by whole
-      // periods to the first one in the future, however long the downtime,
-      // rather than re-anchoring the cadence at recovery time.
-      const scheduled = job.nextRunAt;
-      job.nextRunAt = scheduled + (Math.floor(Math.max(0, now - scheduled) / every) + 1) * every;
-    } else {
-      job.nextRunAt = nextRunOrTurnOff(job, now);
-    }
-    if (slot !== null && job.enabled) missed = missedSlots(job.schedule, slot, now);
-  }
+  const missed = job.enabled ? advancePastSlot(job, now) : undefined;
   job.interruptNotice = withInterruptedRun(job.interruptNotice ?? null, { startedAt, interruptedAt, ...(missed ? { missed } : {}) });
+}
+
+/** An enabled recurring job's run slot passed without a re-run: its next slot, and the slots missed meanwhile. */
+function advancePastSlot(job: CronJob, now: number): InterruptedRun["missed"] {
+  const slot = job.nextRunAt;
+  const every = job.schedule.kind === "every" ? job.schedule.everyMs : null;
+  if (every !== null && everyIntervalReason(every) === null && job.nextRunAt !== null) {
+    // Keep the job's own grid: advance the run's slot by whole periods to the
+    // first one in the future, however long the downtime, rather than
+    // re-anchoring the cadence at recovery time.
+    const scheduled = job.nextRunAt;
+    job.nextRunAt = scheduled + (Math.floor(Math.max(0, now - scheduled) / every) + 1) * every;
+  } else {
+    job.nextRunAt = nextRunOrTurnOff(job, now);
+  }
+  return slot !== null && job.enabled ? missedSlots(job.schedule, slot, now) : undefined;
 }
 
 /**

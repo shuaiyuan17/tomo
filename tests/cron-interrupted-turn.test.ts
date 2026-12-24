@@ -18,6 +18,8 @@
  * For both: an interrupted run may have partly happened, so it is
  * NEVER re-run automatically. A one-shot is parked and the owner is asked; a
  * recurring job records "interrupted" and waits for its next normal slot.
+ * A run the owner stopped before anything ran is not reported at all: a
+ * one-shot stays parked, a recurring job waits for its next slot.
  *
  * Drives the real Agent, CronStore and CronScheduler over the repo's mock SDK;
  * Stop goes through Agent.stopTurn, exactly as the web channel calls it.
@@ -356,10 +358,12 @@ describe("a cron run the owner stopped is not recorded as finished", () => {
     } finally { scheduler.stop(); await agent.stop(); }
   });
 
-  it("records a stopped recurring run as interrupted and waits for its next slot; the next run is its own outcome", async () => {
+  it("records a stopped recurring run as interrupted, tells the owner, and waits for its next slot; the next run is its own outcome", async () => {
     const { agent, path, addDue } = await setup();
     const job = addDue("digest", "hourly", "summarise");
     const runs = hangingRuns();
+    const notices: string[] = [];
+    vi.spyOn(agent, "notifyOwner").mockImplementation(async (text: string) => { notices.push(text); return true; });
     const scheduler = new CronScheduler(agent, new CronStore(path));
     scheduler.start();
     try {
@@ -370,6 +374,10 @@ describe("a cron run the owner stopped is not recorded as finished", () => {
       const after = new CronStore(path).get(job.id)!;
       expect(after.enabled).toBe(true);
       expect(after.nextRunAt).toBeGreaterThan(Date.now());
+      await waitFor(() => expect(notices).toHaveLength(1));
+      expect(notices[0]).toContain('"digest"');
+      expect(notices[0]).toContain("did NOT finish");
+      expect(notices[0]).toContain("next normal time");
       scheduler.stop();
 
       // The stop does not leak into the next run: it finishes and is recorded "ok".
@@ -410,7 +418,7 @@ describe("a cron run the owner stopped is not recorded as finished", () => {
     } finally { scheduler.stop(); await agent.stop(); }
   });
 
-  it("a one-shot Stop took back before the SDK pulled its prompt never ran, and is parked like any stopped run [P1]", async () => {
+  it("a one-shot Stop took back before the SDK pulled its prompt never ran: parked, not re-run, and no notice [P1]", async () => {
     // The seed turn's pull goes through; the next waits, so the cron prompt stays in the session's input queue.
     let pulls = 0;
     let allowPull!: () => void;
@@ -433,9 +441,60 @@ describe("a cron run the owner stopped is not recorded as finished", () => {
       const kept = new CronStore(path).get(job.id)!;
       expect(kept.enabled).toBe(false);
       expect(kept.nextRunAt).toBeNull();
-      await waitFor(() => expect(notices).toHaveLength(1));
+      expect(kept.lastRunId).toBe(kept.lastCompletedRunId);
       await tick(scheduler);
+      await new Promise((r) => setImmediate(r));
+      expect(notices).toEqual([]);
+      expect(new CronStore(path).unreportedParkedOneShots()).toEqual([]);
       expect(mockSdk.promptsBySession.some((p) => p.text.includes("UNSENT-CRON"))).toBe(false);
+      scheduler.stop();
+      // Nor after a restart; and it is still there to run later.
+      const next = await restartWith(path);
+      expect(next.notices).toEqual([]);
+      expect(next.turns).toEqual([]);
+      const store2 = new CronStore(path);
+      expect(store2.list().map((j) => j.id)).toContain(job.id);
+      // schedule_enable runs it at its time (here still a minute ahead).
+      expect(store2.setEnabled(job.id, true)).toMatchObject({ enabled: true, lastStatus: null, nextRunAt: expect.any(Number) });
+    } finally { scheduler.stop(); await agent.stop(); }
+  });
+
+  it("a recurring run Stop took back before the SDK pulled its prompt never ran: next normal slot, no notice [P1]", async () => {
+    let pulls = 0;
+    let allowPull!: () => void;
+    const held = new Promise<void>((resolve) => { allowPull = resolve; });
+    mockSdk.beforePull = () => (++pulls >= 2 ? held : Promise.resolve());
+    const { agent, path, store, addDue } = await setup();
+    const job = addDue("digest", "hourly", "UNSENT-DIGEST");
+    const queued = () => (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { inputQueue: unknown[] }> })
+      .liveSessions.get("telegram:12345")?.inputQueue.length ?? 0;
+    const notices: string[] = [];
+    vi.spyOn(agent, "notifyOwner").mockImplementation(async (text: string) => { notices.push(text); return true; });
+    const scheduler = new CronScheduler(agent, store);
+    scheduler.start();
+    try {
+      await waitFor(() => expect(queued()).toBe(1));
+      await expect(agent.stopTurn("telegram:12345")).resolves.toBe(true);
+      await waitFor(() => {
+        const s = new CronStore(path).get(job.id)!;
+        expect(s.lastRunId).toBe(s.lastCompletedRunId);
+      });
+      allowPull();
+      const after = new CronStore(path).get(job.id)!;
+      expect(after.enabled).toBe(true);
+      expect(after.nextRunAt).toBeGreaterThan(Date.now());
+      expect(after.lastStatus).toBeNull();
+      expect(after.lastRunAt).toBeNull();
+      expect(after.lastStartedAt ?? null).toBeNull();
+      expect(after.interruptNotice ?? null).toBeNull();
+      await tick(scheduler);
+      await new Promise((r) => setImmediate(r));
+      expect(notices).toEqual([]);
+      expect(mockSdk.promptsBySession.some((p) => p.text.includes("UNSENT-DIGEST"))).toBe(false);
+      scheduler.stop();
+      const next = await restartWith(path);
+      expect(next.notices).toEqual([]);
+      expect(next.turns).toEqual([]);
     } finally { scheduler.stop(); await agent.stop(); }
   });
 

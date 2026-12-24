@@ -240,7 +240,7 @@ export class OpencodeSession implements RuntimeSession {
           this.unwait(turn);
           if (turn.stopRequested) {
             // Stopped before it had the session: it never runs.
-            if (turn.options.replyContext) turn.options.replyContext.stopped = true;
+            if (turn.options.replyContext) { turn.options.replyContext.stopped = true; turn.options.replyContext.notRun = true; }
             turn.resolve("NO_REPLY");
             return;
           }
@@ -978,7 +978,7 @@ export class OpencodeSession implements RuntimeSession {
     if (!turn.promptSent) {
       // Still waiting to be sent: it is not sent. Nothing ran, and nothing was said.
       turn.stopRequested = true;
-      if (turn.options.replyContext) turn.options.replyContext.stopped = true;
+      if (turn.options.replyContext) { turn.options.replyContext.stopped = true; turn.options.replyContext.notRun = true; }
       log.info({ session: this.deps.key }, "Turn stopped at the owner's request before its prompt was sent");
       this.endTurn(turn);
       turn.resolve("NO_REPLY");

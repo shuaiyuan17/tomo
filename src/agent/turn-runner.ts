@@ -307,8 +307,11 @@ export interface TurnSpec {
   onShutdown?: (kind: ShutdownTurnEnd, selfRestart?: { reason?: string }) => void;
   /** No reply text anywhere, not by choice (EMPTY_REPLY): cron records "empty". */
   onEmpty?: () => void;
-  /** The owner stopped this turn: settled like a finished one, but cron records an interruption. */
-  onStopped?: () => void;
+  /**
+   * The owner stopped this turn: settled like a finished one, but cron records
+   * an interruption. `notRun`: it ended before anything ran (ReplyContext.notRun).
+   */
+  onStopped?: (notRun?: boolean) => void;
   /**
    * Refused before reaching the model (SharedPromptUnavailableError): takes the
    * place of the thrown-error policy, and the caller keeps the turn
@@ -763,7 +766,7 @@ export class TurnRunner {
     if (spec.replyContext?.stopped) {
       log.info({ key: spec.key, source: spec.source }, "turn was stopped by the owner before it finished");
       facts.stopped = true;
-      spec.onStopped?.();
+      spec.onStopped?.(spec.replyContext.notRun === true);
     }
   }
 

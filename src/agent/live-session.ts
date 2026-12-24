@@ -978,8 +978,8 @@ export class LiveSession implements RuntimeSession {
     if (!seen) return;
     seen.add(uuid);
     while (seen.size > ARRIVED_RESULTS_KEPT) seen.delete(seen.values().next().value!);
-    const request = this.stopRequestedFor;
-    if (request && request === this.currentRequest && this.droppedByCli(request)) {
+    const request = this.currentRequest;
+    if (request && this.stopCovered.has(request) && !this.cancelling.has(request) && this.droppedByCli(request)) {
       this.droppedRequests.add(request);
       this.settleNotRun(request, "The CLI dropped the stopped turn's message unrun; ending the turn");
     }
@@ -1294,6 +1294,16 @@ export class LiveSession implements RuntimeSession {
   private readonly cancelledCommands = new Set<string>();
   /** Requests settled because the CLI dropped their message: Stop's later steps leave them be. */
   private readonly droppedRequests = new WeakSet<TurnRequest>();
+  /**
+   * Requests whose message Stop asked the CLI to cancel or interrupt (kept when
+   * Stop answered false, as the CLI may drop it later), and steers promoted
+   * behind one it took back (the CLI may drop a batch together): the CLI's
+   * drop ends them (handleCommandLifecycle). A drop no Stop asked for is not
+   * the owner's: such a turn is left to the inactivity timeout.
+   */
+  private readonly stopCovered = new WeakSet<TurnRequest>();
+  /** Requests whose cancel is in flight: its answer decides first (stop). */
+  private readonly cancelling = new WeakSet<TurnRequest>();
 
   /**
    * A main-thread result, as it arrives: the turns of the messages it names
@@ -1346,13 +1356,18 @@ export class LiveSession implements RuntimeSession {
     const request = this.currentRequest;
     if (!this.alive || !request || this.resultArrived(request)) return false;
     if (this.withdrawUnsentTurn(request)) return true;
+    this.stopCovered.add(request);
     // One budget for the CLI's answers: the cancel's wait counts against the interrupt's.
     const deadline = Date.now() + STOP_ANSWER_TIMEOUT_MS;
-    if (await this.cancelQueuedTurn(request, deadline)) return true;
+    // A drop the CLI reports meanwhile is read once the cancel answered (below).
+    this.cancelling.add(request);
+    let cancelled: boolean;
+    try { cancelled = await this.cancelQueuedTurn(request, deadline); } finally { this.cancelling.delete(request); }
+    if (cancelled) return true;
     // The cancel's answer may have come after the turn ended.
     if (!this.alive || this.currentRequest !== request || this.resultArrived(request)) return false;
     this.stopRequestedFor = request;
-    // The CLI may have said it dropped the message before the cancel answered false.
+    // The CLI may have said it dropped the message before the cancel answered false, or before Stop was pressed.
     if (this.droppedByCli(request)) {
       this.settleNotRun(request, "The CLI dropped the stopped turn's message unrun; ending the turn");
       return true;
@@ -1459,14 +1474,23 @@ export class LiveSession implements RuntimeSession {
    */
   private settleNotRun(request: TurnRequest, why: string): void {
     this.publishSignal({ kind: "stopped" });
-    if (request.replyContext) request.replyContext.stopped = true;
-    request.onNotRun?.();
+    markStoppedNotRun(request);
     if (this.stopRequestedFor === request) this.stopRequestedFor = null;
     log.info({ session: this.sessionKey }, why);
     const merged = this.mergedRequests;
     this.advanceToNextTurn();
     void request.resolve("NO_REPLY");
     for (const m of merged) void m.resolve(STEER_MERGED);
+    // A steer promoted behind it may have been dropped with it, in one batch
+    // (read, not observed): its own `cancelled` frame ends it too, before or
+    // after this, and so on down the steers waiting behind it.
+    const next = this.currentRequest;
+    if (!next || next === request) return;
+    this.stopCovered.add(next);
+    if (this.droppedByCli(next)) {
+      this.droppedRequests.add(next);
+      this.settleNotRun(next, "The CLI dropped a steer batched with the stopped message; ending its turn too");
+    }
   }
 
   /**
@@ -1826,4 +1850,10 @@ export class LiveSession implements RuntimeSession {
     this.failTurn(new Error("Session is closed"));
     this.closedSettled ??= this.settleClose(child);
   }
+}
+
+/** Stop ended this request with nothing of its attempt run (TurnRequest.onNotRun). */
+function markStoppedNotRun(request: TurnRequest): void {
+  if (request.replyContext) request.replyContext.stopped = true;
+  request.onNotRun?.();
 }

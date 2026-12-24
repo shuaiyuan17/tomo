@@ -173,6 +173,64 @@ describe("the CLI's `cancelled` frame for a stopped message, no result to come",
     await expectHealthy(h);
   });
 
+  it("a Stop that answered false (the CLI kept the message), then the CLI's drop of it: the turn ends then, stopped, not run [P1]", async () => {
+    const h = createTurnHarness();
+    const t = await queuedBehindCliTurn(h);
+    cancelAnswering(async () => false);
+    scriptedSdk.interruptAnswer = "reject";
+    expect(await h.stop(OWNER)).toBe(false);
+    await h.settle();
+    expect(t.outcome).toBeUndefined();
+    scriptedSdk.current(OWNER)!.dropQueued(uuidOf("p"));
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext.stopped).toBe(true);
+    expect(t.replyContext.notRun).toBe(true);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    await expectHealthy(h);
+  });
+
+  it.each([["the stopped message's frame first", ["p", "s"]], ["the steer's frame first", ["s", "p"]]] as const)(
+    "the CLI dropping the stopped message and a steer queued behind it together (%s): both end, the steer not left waiting [P1, ST1]", async (_name, order) => {
+      const h = createTurnHarness();
+      const t = await queuedBehindCliTurn(h);
+      const st = h.steer("s");
+      await h.settle();
+      cancelAnswering(async () => false);
+      scriptedSdk.interruptAnswer = "reject";
+      expect(await h.stop(OWNER)).toBe(false);
+      await h.settle();
+      for (const text of order) scriptedSdk.current(OWNER)!.dropQueued(uuidOf(text));
+      await h.settle();
+      expect(resolvedWith(t)).toBe("NO_REPLY");
+      expect(resolvedWith(st)).toBe("NO_REPLY");
+      expect(st.replyContext.stopped).toBe(true);
+      expect(st.replyContext.notRun).toBe(true);
+      scriptedSdk.gates.release("cli");
+      await h.settle();
+      await expectHealthy(h);
+    });
+
+  it("two steers dropped with the stopped message, their frames first: each steer promoted in turn ends not run too [P1, ST1]", async () => {
+    const h = createTurnHarness();
+    const t = await queuedBehindCliTurn(h);
+    const s1 = h.steer("s1");
+    const s2 = h.steer("s2");
+    await h.settle();
+    cancelAnswering(async () => false);
+    scriptedSdk.interruptAnswer = "reject";
+    expect(await h.stop(OWNER)).toBe(false);
+    await h.settle();
+    for (const text of ["s1", "s2", "p"]) scriptedSdk.current(OWNER)!.dropQueued(uuidOf(text));
+    await h.settle();
+    expect([t, s1, s2].map(resolvedWith)).toEqual(["NO_REPLY", "NO_REPLY", "NO_REPLY"]);
+    expect([s1, s2].map((x) => x.replyContext.notRun)).toEqual([true, true]);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    await expectHealthy(h);
+  });
+
   it("a `cancelled` frame for another message changes nothing [P1]", async () => {
     const h = createTurnHarness();
     h.send("warm");

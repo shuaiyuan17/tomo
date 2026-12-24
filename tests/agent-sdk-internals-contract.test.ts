@@ -8,7 +8,9 @@ import { query, type Query, type SDKUserMessage } from "@anthropic-ai/claude-age
 // promise, each behind a feature check that degrades quietly when they are
 // gone: `transport.process` (whenClosed() waits on the CLI child, which may
 // still append to the transcript), `getTaskOutput`, `Symbol.asyncDispose`,
-// `cancelAsyncMessage` (Stop takes a message out of the CLI's queue).
+// `cancelAsyncMessage` (Stop takes a message out of the CLI's queue), and
+// `command_lifecycle` frames on the message stream (the CLI's account of a
+// message it dropped).
 // The SDK is pinned exactly; on a bump this file says whether those reads still
 // find what they expect. The REAL SDK builds the Query and spawns the child
 // with its own spawner; only the CLI is a stand-in script, so no network and
@@ -79,4 +81,32 @@ it("the Query has cancelAsyncMessage: it sends cancel_async_message with the mes
   await expect(q.cancelAsyncMessage!("u-1")).resolves.toBe(true);
   const requests = readFileSync(join(q.dir, "requests.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
   expect(requests.find((r) => r.subtype === "cancel_async_message")).toEqual({ subtype: "cancel_async_message", message_uuid: "u-1" });
+});
+
+// After answering the first control request (initialize), says it dropped a queued command.
+const LIFECYCLE_CLI = `
+import { createInterface } from "node:readline";
+let said = false;
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.type !== "control_request") return;
+  process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: {} } }) + "\\n");
+  if (said) return;
+  said = true;
+  process.stdout.write(JSON.stringify({ type: "command_lifecycle", command_uuid: "u-1", state: "cancelled", idle: true, uuid: "frame-1", session_id: "s-1" }) + "\\n");
+});
+process.stdin.on("end", () => process.exit(0));
+`;
+
+it("a command_lifecycle frame reaches the Query's iterator flat: type, command_uuid, state", async () => {
+  const q = startQuery(LIFECYCLE_CLI);
+  const frame = await Promise.race([
+    (async () => {
+      for await (const m of q) if ((m as { type?: string }).type === "command_lifecycle") return m as unknown as Record<string, unknown>;
+      return undefined;
+    })(),
+    new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 10_000)),
+  ]);
+  expect(frame, "command_lifecycle frames no longer reach the iterator: Stop would wait out the inactivity timeout on a message the CLI dropped").toBeDefined();
+  expect(frame).toMatchObject({ type: "command_lifecycle", command_uuid: "u-1", state: "cancelled" });
 });

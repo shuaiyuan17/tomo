@@ -71,8 +71,7 @@ import { vi } from "vitest";
  * message it never writes; a script plays in one burst of microtasks unless a
  * gate holds it; there are no background tasks, only what a script says (a
  * turn the CLI starts itself is `cliTurn`, with none of the `task_*` frames
- * that precede it); `command_lifecycle` is sent with steering off as well
- * (observed only with it on).
+ * that precede it).
  */
 
 type ApiErrorKind =

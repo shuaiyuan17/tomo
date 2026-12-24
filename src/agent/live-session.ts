@@ -192,6 +192,8 @@ export class LiveSession implements RuntimeSession {
   private cliTurn: { selfStarted: boolean; took: Set<string> } | null = null;
   /** This CLI has named a turn's messages on its `system/init`: one that names none is a turn it started itself. */
   private initsNameMessages = false;
+  /** Messages the CLI reported `started` while no turn ran: the next init's turn is theirs, whatever it names. */
+  private readonly startedBetweenTurns = new Set<string>();
   /** A claimant waiting in acquireTurn for the session, and how to wake it (stop takes it back). */
   private waitingClaim: { req: MessageRequest; wake: () => void } | null = null;
   /** Claimants Stop took back while they waited: acquireTurn leaves them unclaimed. */
@@ -1040,13 +1042,19 @@ export class LiveSession implements RuntimeSession {
         return;
       }
       // Read only on a CLI that names them: an older one naming none would make every turn look like its own.
-      this.cliTurn = { selfStarted: named.length === 0 && this.initsNameMessages, took: new Set(named) };
+      // A message reported `started` since the last turn's end started this one (observed before its init).
+      const took = new Set([...named, ...this.startedBetweenTurns]);
+      this.startedBetweenTurns.clear();
+      this.cliTurn = { selfStarted: took.size === 0 && this.initsNameMessages, took };
       if (named.length > 0) this.initsNameMessages = true;
       this.parkBehindCliTurn();
       return;
     }
     const turn = this.cliTurn;
-    if (!turn) return;
+    if (!turn) {
+      if (e.type === "command_lifecycle" && e.state === "started" && e.command_uuid) this.startedBetweenTurns.add(e.command_uuid);
+      return;
+    }
     const took = e.type === "user" && e.isReplay === true && e.uuid ? [e.uuid]
       : e.type === "command_lifecycle" && e.state === "started" && e.command_uuid ? [e.command_uuid]
         // The result too: it names a message folded in when no frame before it did.

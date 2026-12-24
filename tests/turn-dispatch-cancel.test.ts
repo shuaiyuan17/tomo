@@ -830,6 +830,47 @@ describe("a turn the CLI started itself, running ahead of a queued message (F9, 
     expectNoTimersLeft();
   });
 
+  // A turn of ours whose init names none of ours (never observed: a cron run's,
+  // origin `unclassified`, is named like any other) is still read as ours by
+  // the other signals; with none of them, its result folds it in at the end.
+  describe("an init that names none of ours for a turn that is ours (not observed)", () => {
+    async function cronTurn(knobs: { steering: boolean; noFrameStamps?: true; noLifecycle?: true }): Promise<{ h: Harness; t: Handle }> {
+      const h = createTurnHarness({ unowned: true, steering: knobs.steering });
+      h.send("warm");
+      await h.settle();
+      scriptedSdk.initOmits.add("cron");
+      if (knobs.noFrameStamps) scriptedSdk.noFrameStamps = true;
+      if (knobs.noLifecycle) scriptedSdk.noLifecycle = true;
+      const t = h.send("cron", { from: "system" });
+      await h.settle();
+      return { h, t };
+    }
+
+    it.each([
+      ["steering on", { steering: true }],
+      ["steering off", { steering: false }],
+      ["steering off, frames unstamped: the `started` before its init says so", { steering: false, noFrameStamps: true }],
+      ["steering on, no lifecycle: its echo says so", { steering: true, noLifecycle: true }],
+      ["steering off, no lifecycle: its first frame's stamp says so", { steering: false, noLifecycle: true }],
+    ] as const)("%s: answered as its own [B2]", async (_name, knobs) => {
+      const { h, t } = await cronTurn(knobs);
+      expect(resolvedWith(t)).toBe(replyTo("cron"));
+      expect(t.shipped).toEqual([replyTo("cron")]);
+      expect(h.unowned).toEqual([]);
+      expect(checkTrace(h)).toEqual([]);
+      await expectHealthy(h);
+    });
+
+    it("steering off, no lifecycle, frames unstamped: no signal before its result, which then folds it in: answered at once, its text gone to the target [B2]", async () => {
+      const { h, t } = await cronTurn({ steering: false, noFrameStamps: true, noLifecycle: true });
+      expect(t.outcome).toEqual({ kind: "resolved", value: EMPTY_REPLY });
+      expect(h.unowned.map((u) => u.shipped)).toEqual([[replyTo("cron")]]);
+      expectNoneLost(h);
+      await expectSessionUsable(h, OWNER);
+      expectNoTimersLeft();
+    });
+  });
+
   it("the CLI dying while a message is parked behind its own turn: the message is retried once on a new CLI, the report's target fails [R1, B2]", async () => {
     const h = createTurnHarness({ unowned: true });
     const t = await queuedBehindCliTurn(h, [{ text: "early" }, { gate: "cli" }, { text: "late" }, REPORT_RESULT]);

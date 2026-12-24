@@ -399,8 +399,8 @@ export async function stripOldArchiveImages(opts: StripArchivesOptions): Promise
     if (!st.isFile()) continue;
     if (st.mtimeMs > cutoff) { report.skipped.push({ file: name, reason: "recent" }); continue; }
     report.candidates++;
-    const known = state.clean[name];
-    if (sameVersion(known, st)) {
+    const known = knownCleanEntry(state.clean, name, st);
+    if (known) {
       nextClean[name] = known;
       report.skipped.push({ file: name, reason: "known-clean" });
       continue;
@@ -444,9 +444,14 @@ async function sortedNames(dir: string): Promise<string[] | null> {
 
 type FileVersion = CleanState["clean"][string];
 
-/** `known` is the file as it is now, by size and mtime. */
-function sameVersion(known: FileVersion | undefined, st: FileVersion): known is FileVersion {
-  return known !== undefined && known.size === st.size && known.mtimeMs === st.mtimeMs;
+/**
+ * The state's entry for `name` when it records the file as it is now (size and
+ * mtime). The state file is parsed, not checked entry by entry: a null, a
+ * number or a string there is no match, never a throw that would stop the sweep.
+ */
+function knownCleanEntry(clean: CleanState["clean"], name: string, st: FileVersion): FileVersion | undefined {
+  const known = clean[name];
+  return known && known.size === st.size && known.mtimeMs === st.mtimeMs ? known : undefined;
 }
 
 /** What the state remembers as clean after a strip: the file as it was, when it had nothing to strip; else the copy this run published. */

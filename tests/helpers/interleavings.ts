@@ -1,18 +1,22 @@
 import { vi } from "vitest";
-import { STEER_MERGED } from "../../src/agent/sdk-result.js";
 import { replyTo, scriptedSdk } from "./scripted-sdk.js";
-import { createTurnHarness, OWNER, type TurnHarness } from "./turn-harness.js";
+import { checkTrace, createTurnHarness, OWNER, type TurnHarness } from "./turn-harness.js";
 
 /**
- * Systematic interleaving for the turn harness: a running turn whose script
- * holds at gates `g1`..`gN`, and concurrent actions, run in every order (the
- * gates released in their own order, each action placed anywhere among them),
- * or a reproducible seeded sample when there are too many. After each run the
- * invariants are checked and their violations returned as codes, so a test
- * can say which it allows (a known finding) and fail on any other.
+ * Systematic interleaving for the turn harness: a running turn held at seven
+ * gates (`GATES`: the CLI's pull of the prompt, four script gates, the first
+ * block's delivery, the context read after the result) and concurrent
+ * actions, run in every order (the gates released in their own order, each
+ * action placed anywhere among them), or a reproducible seeded sample when
+ * there are too many. After each run the invariants are checked
+ * (`checkTrace`) and their violations returned as codes, so a test can say
+ * which it allows (a known finding, by its exact code) and fail on any other.
  */
 
-/** One step of a schedule: release gate `g<n>`, or perform an action. */
+/** The gates every schedule releases, in this order. */
+export const GATES = ["sdk.pull", "g1", "sink.block", "g2", "g3", "g4", "sdk.contextUsage"] as const;
+
+/** One step of a schedule: release `GATES[gate - 1]`, or perform an action. */
 export type ScheduleStep<A> = { gate: number } | { action: A };
 
 /** Every interleaving of `gates` releases (in order) with every permutation of `actions`: (N+M)!/N! schedules. */
@@ -53,7 +57,7 @@ export function schedules<A>(gates: number, actions: readonly A[], limit: number
 
 export type Action = "steer" | "steer2" | "webSteer" | "send" | "stop" | "rewind" | "new" | "crash" | "shutdown" | "retire";
 
-/** The owner's turn every schedule runs against: four gates around two blocks and a tool round that takes steers in. */
+/** The owner's turn every schedule runs against: four script gates around two blocks and a tool round that takes steers in. */
 function heldScript(): import("./scripted-sdk.js").ScriptStep[] {
   return [
     { gate: "g1" }, { text: "a1" }, { gate: "g2" }, { tool: "Bash", id: "t1" }, { echo: true },
@@ -67,7 +71,7 @@ async function act(h: TurnHarness, action: Action): Promise<void> {
     case "steer2": h.steer("s2"); break;
     case "webSteer": h.steer("w1", { web: true }); break;
     case "send": h.send("p2"); break;
-    case "stop": void h.manager.stopTurn(OWNER); break;
+    case "stop": void h.stop(OWNER); break;
     case "rewind": void h.manager.suspendForRewind(OWNER).then((r) => r.release(), () => {}); break;
     case "new": h.manager.closeForNewSession(OWNER); break;
     case "crash": scriptedSdk.current(OWNER)?.crash(1); break;
@@ -84,15 +88,18 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<strin
   const onRejection = (reason: unknown) => { unhandled.push(reason); };
   process.on("unhandledRejection", onRejection);
   try {
-    scriptedSdk.script(heldScript());
+    for (const g of GATES) scriptedSdk.gates.arm(g);
+    // Keyed: a turn rewound before the pull leaves no script for the probe to take.
+    scriptedSdk.scriptFor("p1", heldScript());
     h.send("p1", { interactive: true });
     await h.settle();
     for (const step of schedule) {
-      if ("gate" in step) scriptedSdk.gates.release(`g${step.gate}`);
+      if ("gate" in step) scriptedSdk.gates.release(GATES[step.gate - 1]!);
       else await act(h, step.action);
       await h.settle();
     }
-    for (let g = 1; g <= 4; g++) scriptedSdk.gates.release(`g${g}`);
+    for (const g of GATES) scriptedSdk.gates.release(g);
+    await h.settle();
     // Past every bounded wait: a stop the CLI did not take (5 s), a close's child wait (10 s).
     await vi.advanceTimersByTimeAsync(11_000);
     await h.settle();
@@ -103,39 +110,14 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<strin
   }
 }
 
-/** How many CLI turns took the message `text`. */
-function turnsTaking(text: string): number {
-  const uuids = scriptedSdk.inputsOn(OWNER).filter((i) => i.text === text).map((i) => i.uuid);
-  return scriptedSdk.turnsOn(OWNER).filter((t) => uuids.some((u) => t.inputs.includes(u) || t.echoed.includes(u))).length;
-}
-
-/** The invariants checked after a run, as violation codes; `shutdown`: the manager was stopped, so no probe turn. */
+/** The trace's violations, then (unless the manager was stopped) a probe turn that must run and answer for itself, with no timer left. */
 export async function violations(h: TurnHarness, shutdown: boolean): Promise<string[]> {
-  const found = new Set<string>();
-  const add = (code: string) => { found.add(code); };
-  for (const t of h.handles) {
-    if (!t.outcome) { add(`pending:${t.prompt}`); continue; }
-    if (new Set(t.shipped).size !== t.shipped.length) add(`twice:${t.prompt}`);
-    if (t.outcome.kind === "resolved" && t.outcome.value.startsWith("re:") && !t.outcome.value.slice(3).split("\n").includes(t.prompt)) add(`foreign-reply:${t.prompt}`);
-    if (t.steer && t.outcome.kind === "resolved" && t.outcome.value === STEER_MERGED && turnsTaking(t.prompt) === 0) add(`merged-untaken:${t.prompt}`);
-    if (t.steer && turnsTaking(t.prompt) > 1) add("F2:steer-taken-twice");
-    if (t.shutdownInterrupted && t.promptHandedOff === 0) add("F1:cut-short-before-hand-off");
-  }
-  const owners = new Map<string, string>();
-  for (const t of h.handles) for (const b of t.shipped) {
-    if (owners.has(b) && owners.get(b) !== t.id) add(`two-owners:${b}`);
-    owners.set(b, t.id);
-  }
-  // Plain turns reach the CLI in the order they were dispatched.
-  const firstTake = (prompt: string) => scriptedSdk.inputsOn(OWNER).findIndex((i) => i.text === prompt);
-  const sends = h.handles.filter((t) => !t.steer).map((t) => firstTake(t.prompt)).filter((i) => i >= 0);
-  if (sends.some((v, i) => i > 0 && v < sends[i - 1]!)) add("F4:order");
-  if (scriptedSdk.maxConcurrentTurnsPerKey > 1) add("concurrent-turns");
+  const found = new Set(checkTrace(h));
   if (!shutdown) {
     const probe = h.send("probe");
     await h.settle();
-    if (probe.outcome?.kind !== "resolved" || probe.outcome.value !== replyTo("probe")) add("unusable");
-    if (vi.getTimerCount() > 0) add("timers-left");
+    if (probe.outcome?.kind !== "resolved" || probe.outcome.value !== replyTo("probe")) found.add("unusable");
+    if (vi.getTimerCount() > 0) found.add("timers-left");
   }
   return [...found].sort();
 }
@@ -155,5 +137,5 @@ export async function explore(list: Array<Array<ScheduleStep<Action>>>): Promise
 
 /** A schedule as one readable line, for a failure message. */
 export function describeSchedule(schedule: Array<ScheduleStep<Action>>): string {
-  return schedule.map((s) => ("gate" in s ? `g${s.gate}` : s.action)).join(" → ");
+  return schedule.map((s) => ("gate" in s ? GATES[s.gate - 1] : s.action)).join(" → ");
 }

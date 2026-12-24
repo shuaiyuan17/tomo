@@ -1,11 +1,15 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, vi } from "vitest";
+import { config } from "../../src/config.js";
 import { LiveSession } from "../../src/agent/live-session.js";
 import { LiveSessionManager } from "../../src/agent/live-session-manager.js";
 import { STEER_MERGED, SteerDeclinedError } from "../../src/agent/sdk-result.js";
 import type { ClaudeOpenRequest, ClaudeSessionRuntime } from "../../src/agent/claude-runtime.js";
 import type { RunWithRetryRequest } from "../../src/agent/turn-runner.js";
 import type { ReplyContext } from "../../src/agent/turn-request.js";
-import { replyTo, scriptedSdk, type ScriptedSdk } from "./scripted-sdk.js";
+import { replyTo, scriptedSdk, type FakeQuery, type FakeTurn, type ScriptedSdk } from "./scripted-sdk.js";
 
 /**
  * The real `LiveSessionManager` over the real `LiveSession`, on the scripted
@@ -48,10 +52,34 @@ interface TurnHandle {
   shutdownInterrupted: boolean;
   flushedOnShutdown: number;
   rewound: boolean;
+  /** Blocks handed to `onBlock` after the request had settled. */
+  lateBlocks: string[];
+  /** How many CLIs had been built when the request was dispatched. */
+  dispatchedAt: number;
   replyContext: ReplyContext;
   outcome?: Outcome;
   done: Promise<Outcome>;
 }
+
+/** One Stop the test pressed through `h.stop()`, and what stood at that moment. */
+export interface StopRecord {
+  key: string;
+  /** What stopTurn answered (undefined until it does). */
+  ok?: boolean;
+  /** The request the session held as its turn's owner when Stop was pressed. */
+  target?: string;
+  /** No CLI turn had taken the target's prompt yet. */
+  beforePull: boolean;
+  /** A CLI turn of the target had already ended with a result. */
+  afterResult: boolean;
+  /** The CLI turn the interrupt landed on (0: none running), once it was sent. */
+  interruptedTurn?: number;
+  /** The CLI Stop was sent to (`FakeQuery.n`; -1: none built). */
+  cli: number;
+}
+
+/** One session the runtime opened: what the manager asked it to resume or create. */
+export interface OpenRecord { key: string; resumeId?: string; plannedId?: string }
 
 interface SendOptions {
   key?: string;
@@ -74,8 +102,14 @@ export interface TurnHarness {
   links: Map<string, string>;
   /** Keys handleTurnComplete was called for, in order. */
   completions: string[];
+  /** Sessions the runtime opened, and `prepareResume` calls (resume ids), in order. */
+  opens: OpenRecord[];
+  prepared: string[];
+  stops: StopRecord[];
   send(prompt: string, opts?: SendOptions): TurnHandle;
   steer(prompt: string, opts?: SendOptions): TurnHandle;
+  /** Press Stop on the key's running turn (`stopTurn`), recording what it landed on. */
+  stop(key?: string): Promise<boolean>;
   /** The LiveSession the manager holds for a key (undefined before the first build). */
   session(key?: string): LiveSession | undefined;
   settle(): Promise<void>;
@@ -86,19 +120,39 @@ export function useTurnClock(): void {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
 }
 
+/**
+ * A fresh SDK sessions dir for each test (compact triggers are looked for
+ * there): call in `beforeEach`, and the returned cleanup in `afterEach`.
+ */
+export function freshSessionsDir(): () => void {
+  const dir = mkdtempSync(join(tmpdir(), "tomo-turn-harness-"));
+  config.sdkSessionsDir = dir;
+  return () => { rmSync(dir, { recursive: true, force: true }); };
+}
+
 /** Let every queued promise chain run to rest: a few real macrotask turns, no time passes. */
 async function settle(rounds = 12): Promise<void> {
   for (let i = 0; i < rounds; i++) await new Promise<void>((resolve) => { setImmediate(resolve); });
 }
 
-/** A ClaudeSessionRuntime that opens the real LiveSession with the settings ClaudeRuntime passes, minus sdkOptions. */
-function scriptedRuntime(timeoutMs: number): ClaudeSessionRuntime {
+/**
+ * A ClaudeSessionRuntime that opens the real LiveSession with the settings
+ * ClaudeRuntime passes, and of sdkOptions' only what the fake reads: the
+ * resume or planned id, and replays when steering is on.
+ */
+function scriptedRuntime(timeoutMs: number, steering: boolean, opens: OpenRecord[], prepared: string[]): ClaudeSessionRuntime {
   return {
     name: "claude",
-    prepareResume: () => {},
+    prepareResume: ({ resumeId }) => { prepared.push(resumeId); },
     open(request: ClaudeOpenRequest): LiveSession {
       request.onModel("test-model");
-      return new LiveSession({ env: { TOMO_SESSION_KEY: request.key } } as never, request.key, request.unownedTurnRequest, {
+      opens.push({ key: request.key, ...(request.resumeId ? { resumeId: request.resumeId } : {}), ...(request.plannedId ? { plannedId: request.plannedId } : {}) });
+      const options = {
+        env: { TOMO_SESSION_KEY: request.key },
+        ...(request.resumeId ? { resume: request.resumeId } : request.plannedId ? { sessionId: request.plannedId } : {}),
+        ...(steering ? { extraArgs: { "replay-user-messages": null } } : {}),
+      };
+      return new LiveSession(options as never, request.key, request.unownedTurnRequest, {
         timeoutMs,
         onInit: request.onInit,
         onMcpStatus: request.onMcpStatus,
@@ -111,11 +165,15 @@ function scriptedRuntime(timeoutMs: number): ClaudeSessionRuntime {
   };
 }
 
-export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: number } = {}): TurnHarness {
+export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: number; steering?: boolean } = {}): TurnHarness {
   const sdk = scriptedSdk;
+  sdk.sessionsDir = config.sdkSessionsDir;
   const links = new Map<string, string>();
   const completions: string[] = [];
   const handles: TurnHandle[] = [];
+  const opens: OpenRecord[] = [];
+  const prepared: string[] = [];
+  const stops: StopRecord[] = [];
   const deps: Deps = {
     buildIdentityPrompt: () => "prompt",
     getSdkSessionId: (key: string) => links.get(key),
@@ -137,7 +195,8 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     refreshExternalMcpToken: async () => "refreshed" as const,
     ...options.deps,
   };
-  const manager = new LiveSessionManager(deps, scriptedRuntime(options.timeoutMs ?? 10 * 60_000));
+  const manager = new LiveSessionManager(deps, scriptedRuntime(options.timeoutMs ?? 10 * 60_000, options.steering ?? true, opens, prepared));
+  const sessionOf = (key: string) => (manager as unknown as { liveSessions: Map<string, LiveSession> }).liveSessions.get(key);
 
   const run = (prompt: string, steer: boolean, opts: SendOptions = {}): TurnHandle => {
     const key = opts.key ?? OWNER;
@@ -146,7 +205,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     let settleDone!: (o: Outcome) => void;
     const h: TurnHandle = {
       id, key, prompt, steer, shipped: [], delivered: [], abandoned: 0, promptHandedOff: 0, joined: false, steerHandedOff: false,
-      shutdownInterrupted: false, flushedOnShutdown: 0, rewound: false, replyContext,
+      shutdownInterrupted: false, flushedOnShutdown: 0, rewound: false, lateBlocks: [], dispatchedAt: sdk.queries.length, replyContext,
       done: new Promise<Outcome>((r) => { settleDone = r; }),
     };
     handles.push(h);
@@ -156,6 +215,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
       steer,
       replyContext,
       onBlock: async (block: string) => {
+        if (h.outcome) h.lateBlocks.push(block);
         h.shipped.push(block);
         await sdk.gates.pass("sink.block");
         h.delivered.push(block);
@@ -180,69 +240,224 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     return h;
   };
 
+  const stop = async (key = OWNER): Promise<boolean> => {
+    // The owner as the session holds it: read from its private field, so the
+    // record says what Stop really landed on.
+    const current = (sessionOf(key) as unknown as { currentRequest?: { replyContext?: ReplyContext } } | undefined)?.currentRequest;
+    const target = handles.find((t) => t.id === current?.replyContext?.turnId);
+    const turns = target ? turnsOwnedBy(sdk, target) : [];
+    const record: StopRecord = {
+      key,
+      ...(target ? { target: target.id } : {}),
+      beforePull: target !== undefined && !sdk.inputsOn(key).some((i) => i.text === target.prompt && i.turn !== undefined),
+      afterResult: turns.some((t) => t.end === "result" || t.end === "error-result"),
+      cli: -1,
+    };
+    const q = sdk.current(key);
+    record.cli = q?.n ?? -1;
+    stops.push(record);
+    const before = q?.interrupts.length ?? 0;
+    record.ok = await manager.stopTurn(key);
+    if (q && q.interrupts.length > before) record.interruptedTurn = q.interrupts[before];
+    return record.ok;
+  };
+
   return {
-    manager, sdk, deps, handles, links, completions,
+    manager, sdk, deps, handles, links, completions, opens, prepared, stops,
     send: (prompt, opts) => run(prompt, false, opts),
     steer: (prompt, opts) => run(prompt, true, opts),
-    session: (key = OWNER) => (manager as unknown as { liveSessions: Map<string, LiveSession> }).liveSessions.get(key),
+    stop,
+    session: (key = OWNER) => sessionOf(key),
     settle: () => settle(),
   };
 }
 
 // --- invariant checkers -----------------------------------------------------
+//
+// `checkTrace` reads the whole recorded trace and returns each violation as a
+// code (`<kind>:<request or block>`). A finding the tests pin today has a code
+// that names it and describes its shape exactly (`F2:…`); the same symptom
+// reached another way gets the generic code, so an allowance for a known
+// finding never hides a new bug. tests/turn-harness-checkers.test.ts holds a
+// hand-built bad trace for every code.
 
-/** Every handle has settled: nothing accepted is left hanging. */
-function expectAllSettled(h: TurnHarness): void {
-  const open = h.handles.filter((t) => t.outcome === undefined).map((t) => t.id);
-  expect(open, "requests still pending (never answered, never refused)").toEqual([]);
+/** The text of the first message a CLI turn was started with: its owner's prompt (none for a turn the CLI started). */
+function ownerText(sdk: ScriptedSdk, key: string, turn: FakeTurn): string | undefined {
+  const first = turn.inputs[0];
+  return first === undefined ? undefined : sdk.inputsOn(key).find((i) => i.uuid === first)?.text;
+}
+
+/** CLI turns started with this request's prompt. */
+function turnsOwnedBy(sdk: ScriptedSdk, t: TurnHandle): FakeTurn[] {
+  return sdk.turnsOn(t.key).filter((turn) => ownerText(sdk, t.key, turn) === t.prompt);
+}
+
+/** CLI turns that took a message with exactly this text (started with it, folded it in, or echoed it). */
+function turnsTaking(sdk: ScriptedSdk, key: string, text: string): FakeTurn[] {
+  const uuids = sdk.inputsOn(key).filter((i) => i.text === text).map((i) => i.uuid);
+  return sdk.turnsOn(key).filter((turn) => uuids.some((u) => turn.inputs.includes(u) || turn.echoed.includes(u) || turn.unechoed.includes(u)));
+}
+
+/** The CLI turns that produced a delivered block: its text, or its text and the cut-off mark (`withCutOffMark`: a new line, then "…"). */
+function producers(sdk: ScriptedSdk, block: string): Array<{ query: number; turn: number }> {
+  return sdk.blocks.filter((b) => block === b.text || block.startsWith(`${b.text}\n…`));
+}
+
+function queryOfTurn(sdk: ScriptedSdk, n: number): FakeQuery | undefined {
+  return sdk.queries.find((q) => q.turns.some((t) => t.n === n));
+}
+
+function turnByNumber(sdk: ScriptedSdk, n: number): FakeTurn | undefined {
+  return sdk.queries.flatMap((q) => q.turns).find((t) => t.n === n);
+}
+
+const SESSION_ERROR_ENDS = new Set<FakeTurn["end"]>(["exit", "throws", "end", "closed"]);
+
+/**
+ * A CLI turn that may be followed by the same message again: ended by a
+ * session error (R1), by a resume that found no conversation (R1), or by a
+ * login refused before any work (R2's one resend).
+ */
+function endsInRetry(turn: FakeTurn): boolean {
+  return SESSION_ERROR_ENDS.has(turn.end)
+    || turn.errors.some((e) => e.includes("No conversation found"))
+    || turn.errors.includes("authentication_failed");
+}
+
+/** Every violation in the recorded trace, as codes. */
+export function checkTrace(h: TurnHarness): string[] {
+  const { sdk } = h;
+  const found = new Set<string>();
+  const add = (code: string) => { found.add(code); };
+  const owned = (t: TurnHandle, turnN: number) => {
+    const turn = turnByNumber(sdk, turnN);
+    return turn !== undefined && ownerText(sdk, t.key, turn) === t.prompt;
+  };
+
+  for (const t of h.handles) {
+    if (!t.outcome) { add(`pending:${t.id}`); continue; }
+    // B1: at most once per request.
+    if (new Set(t.shipped).size !== t.shipped.length) add(`twice:${t.id}`);
+    for (const b of t.lateBlocks) add(`late-block:${t.id}:${b}`);
+    // B2: every block a request gets came from a CLI turn it owns.
+    for (const b of t.shipped) {
+      const from = producers(sdk, b);
+      if (from.length > 0 && !from.some((p) => owned(t, p.turn))) add(`foreign-block:${t.id}:${b}`);
+    }
+    // B2: the reply text a request resolves with is made of its own turns' blocks.
+    if (t.outcome.kind === "resolved") {
+      for (const line of new Set([t.outcome.value, ...t.outcome.value.split("\n")])) {
+        const from = producers(sdk, line);
+        if (from.length > 0 && !from.some((p) => owned(t, p.turn))) add(`foreign-reply:${t.id}`);
+      }
+    }
+    if (t.outcome.kind === "resolved" && t.outcome.value === STEER_MERGED) {
+      if (!t.steer) add(`merged-not-steer:${t.id}`);
+      else if (turnsTaking(sdk, t.key, t.prompt).length === 0) add(`merged-untaken:${t.id}`);
+    }
+    if (t.outcome.kind === "rejected" && t.outcome.error instanceof SteerDeclinedError && !t.steer) add(`declined-not-steer:${t.id}`);
+
+    // A message reaches the model in one CLI turn, or again only when a
+    // session error ended every earlier one before anything shipped (R1).
+    const taking = turnsTaking(sdk, t.key, t.prompt);
+    if (taking.length > 1) {
+      const earlier = taking.slice(0, -1);
+      const retried = earlier.every(endsInRetry)
+        && !t.shipped.some((b) => producers(sdk, b).some((p) => earlier.some((e) => e.n === p.turn)));
+      const ownedEarlier = earlier.every((turn) => ownerText(sdk, t.key, turn) === t.prompt);
+      // F2: a chat steer folded into another request's turn (not that turn's
+      // first message) that a session error ended, run again on its own.
+      const folded = t.steer && t.replyContext.channel !== "web" && earlier.length === 1
+        && ownerText(sdk, t.key, earlier[0]!) !== t.prompt && SESSION_ERROR_ENDS.has(earlier[0]!.end);
+      if (folded) add(`F2:folded-chat-steer-rerun:${t.id}`);
+      else if (!(retried && ownedEarlier)) add(`${t.steer ? "steer-rerun" : "rerun"}:${t.id}`);
+    }
+    // R1. F6: a CLI killed by a signal before anything shipped is not retried.
+    if (t.outcome.kind === "rejected" && /terminated by signal/.test(t.outcome.error.message) && t.shipped.length === 0 && !t.steerHandedOff) {
+      add(`F6:signal-not-retried:${t.id}`);
+    }
+    // X1. F1: reported cut short by shutdown though no CLI took the prompt.
+    if (t.shutdownInterrupted && t.promptHandedOff === 0) {
+      add(taking.length === 0 ? `F1:cut-short-before-hand-off:${t.id}` : `cut-short-untaken:${t.id}`);
+    }
+  }
+
+  // B2: a block reaches one request.
+  const owners = new Map<string, string>();
+  for (const t of h.handles) for (const b of t.shipped) {
+    const other = owners.get(b);
+    if (other !== undefined && other !== t.id) add(`two-owners:${b}`);
+    owners.set(b, t.id);
+  }
+
+  // S1: one turn at a time per key; plain turns reach the CLI in dispatch order.
+  if (sdk.maxConcurrentTurnsPerKey > 1) add("concurrent-turns");
+  for (const key of new Set(h.handles.map((t) => t.key))) {
+    const inputs = sdk.inputsOn(key);
+    const firstTake = (t: TurnHandle) => inputs.findIndex((i) => i.text === t.prompt);
+    const sends = h.handles.filter((t) => t.key === key && !t.steer && firstTake(t) >= 0);
+    for (let a = 0; a < sends.length; a++) for (let b = a + 1; b < sends.length; b++) {
+      const [x, y] = [sends[a]!, sends[b]!];
+      if (firstTake(y) >= firstTake(x)) continue;
+      // F4: two turns first taken by one CLI that was built after both were
+      // dispatched (both waited on its build), resumed in reverse.
+      const ix = inputs[firstTake(x)]!;
+      const iy = inputs[firstTake(y)]!;
+      const q = sdk.queries.find((c) => c.inputs.includes(ix));
+      const sameBuild = q !== undefined && q.inputs.includes(iy) && q.n >= x.dispatchedAt && q.n >= y.dispatchedAt;
+      add(sameBuild ? `F4:build-order:${x.id}` : `order:${x.id}:${y.id}`);
+    }
+  }
+
+  // P1: a Stop that answered true ends its target stopped (or failed).
+  for (const s of h.stops) {
+    if (!s.ok || !s.target) continue;
+    const t = h.handles.find((x) => x.id === s.target)!;
+    // Another ending came first: shutdown cut the turn short, or a rewind took it.
+    if (t.shutdownInterrupted || t.rewound) continue;
+    const resolvedUnstopped = t.outcome?.kind === "resolved" && t.replyContext.stopped !== true;
+    if (s.afterResult) {
+      // F3: Stop pressed after the result, during result processing.
+      if (resolvedUnstopped) add(`F3:stop-after-result:${t.id}`);
+      if (s.interruptedTurn) {
+        const hit = turnByNumber(sdk, s.interruptedTurn);
+        if (hit && ownerText(sdk, t.key, hit) !== t.prompt) add(`F3:interrupt-hit-next-turn:${t.id}`);
+      }
+    } else if (s.beforePull) {
+      // F5: Stop pressed before the CLI pulled the prompt: the turn runs
+      // whole, labelled stopped; or, retried after a crash on a new session,
+      // not even labelled.
+      const ranWhole = turnsOwnedBy(sdk, t).some((turn) => turn.end === "result");
+      if (!resolvedUnstopped) { if (ranWhole) add(`F5:stop-before-pull:${t.id}`); }
+      else if (turnsOwnedBy(sdk, t).some((turn) => (queryOfTurn(sdk, turn.n)?.n ?? -1) > s.cli)) add(`F5:stop-before-pull-lost-on-retry:${t.id}`);
+      else add(`stop-unmarked:${t.id}`);
+    } else if (resolvedUnstopped) {
+      add(`stop-unmarked:${t.id}`);
+    }
+  }
+  return [...found].sort();
 }
 
 /**
- * At-most-once delivery: no request is handed the same block twice, and a
- * block (script texts are unique per test) reaches one request only.
+ * At-most-once delivery to the right owner: no request gets a block twice,
+ * after it settled, from a turn it does not own, or one another request got.
  */
 export function expectDeliveredAtMostOnce(h: TurnHarness): void {
-  const owners = new Map<string, string>();
-  for (const t of h.handles) {
-    const seen = new Set<string>();
-    for (const b of t.shipped) {
-      expect(seen.has(b), `${t.id} was handed "${b}" twice`).toBe(false);
-      seen.add(b);
-      const other = owners.get(b);
-      expect(other === undefined || other === t.id, `"${b}" reached ${other} and ${t.id}`).toBe(true);
-      owners.set(b, t.id);
-    }
-  }
+  expect(checkTrace(h).filter((c) => /^(twice|late-block|foreign-block|two-owners):/.test(c))).toEqual([]);
 }
 
-/**
- * One owner per result: a request that resolved with a default reply
- * (`re:<prompt>`) resolved with the reply to its own prompt, or to a batch
- * that carried it; never another request's.
- */
+/** One owner per reply: a request resolves with text from its own CLI turns only. */
 export function expectRepliesOwned(h: TurnHarness): void {
-  for (const t of h.handles) {
-    if (t.outcome?.kind !== "resolved" || !t.outcome.value.startsWith("re:")) continue;
-    const answered = t.outcome.value.slice(3).split("\n");
-    expect(answered, `${t.id} (prompt "${t.prompt}") resolved with "${t.outcome.value}"`).toContain(t.prompt);
-  }
+  expect(checkTrace(h).filter((c) => /^(foreign-reply|merged-not-steer):/.test(c))).toEqual([]);
 }
 
 /**
- * No accepted message silently lost: every request ended in one of the ways a
- * caller can act on, and a steer that resolved merged was taken by the CLI.
+ * No accepted message lost or run twice: every request ended in a way a
+ * caller can act on, a steer that resolved merged was taken by the CLI, and
+ * no message reached the model twice but by the retry R1 allows.
  */
 export function expectNoneLost(h: TurnHarness): void {
-  expectAllSettled(h);
-  for (const t of h.handles) {
-    if (t.outcome?.kind === "resolved" && t.outcome.value === STEER_MERGED && t.steer) {
-      const taken = h.sdk.inputsOn(t.key).some((i) => i.text.includes(t.prompt) && i.turn !== undefined);
-      expect(taken, `${t.id} resolved merged but no CLI turn took it`).toBe(true);
-    }
-    if (t.outcome?.kind === "rejected" && t.outcome.error instanceof SteerDeclinedError) {
-      expect(t.steer, `${t.id}: only a steer is declined`).toBe(true);
-    }
-  }
+  expect(checkTrace(h).filter((c) => /^(pending|merged-untaken|declined-not-steer|rerun|steer-rerun):/.test(c))).toEqual([]);
 }
 
 /** The key can run a plain turn now, on a live session, and its reply is its own. */
@@ -253,14 +468,22 @@ export async function expectSessionUsable(h: TurnHarness, key = OWNER): Promise<
   expect(h.manager.isBusy(key)).toBe(false);
 }
 
-/** No CLI ran two turns of one key at once (work is serialised per key, inside the session). */
+/** No CLI ran two turns of one key at once, and plain turns reached the CLI in dispatch order. */
 export function expectSerialisedPerKey(h: TurnHarness): void {
-  expect(h.sdk.maxConcurrentTurnsPerKey).toBeLessThanOrEqual(1);
+  expect(checkTrace(h).filter((c) => /^(concurrent-turns|order:)/.test(c))).toEqual([]);
 }
 
 /** No timer is left running once every turn is idle (the inactivity timer, a stop's or close's wait). */
 export function expectNoTimersLeft(): void {
   expect(vi.getTimerCount(), "timers still armed").toBe(0);
+}
+
+/**
+ * The message on an assertion that pins a finding's current behaviour: when a
+ * fix makes it fail, it says what to do.
+ */
+export function pinned(finding: string): string {
+  return `${finding} (current behaviour, docs/turn-dispatch-invariants.md "Findings"): fixed? update the doc and flip this test`;
 }
 
 /** Collects unhandled rejections for the duration of a test. */

@@ -1,3 +1,5 @@
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
 import { vi } from "vitest";
 
 /**
@@ -10,8 +12,10 @@ import { vi } from "vitest";
  *
  *   vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/scripted-sdk.js")).scriptedSdkModuleMock());
  *
- * Deterministic by construction: no timers, no randomness (ids are counters),
- * no I/O. Everything moves on promises the test resolves.
+ * Deterministic by construction: no timers, no randomness (ids are counters;
+ * a new conversation's id is the manager's), and the only I/O is the
+ * transcript line each turn appends under `sessionsDir`. Everything moves on
+ * promises the test resolves.
  *
  * What the fake does, as the CLI does:
  * - pulls input from the prompt generator eagerly (the pull is the hand-off:
@@ -22,9 +26,21 @@ import { vi } from "vitest";
  *   the next turn after the result, all queued messages in one batch, each
  *   echoed first;
  * - stamps each frame and result with the uuids of the messages its turn took;
- * - `interrupt()` ends the running turn with an `error_during_execution`
- *   result; `close()` ends the stream and, once `sdk.childExit` passes, the
- *   child process.
+ * - starts its first turn with a `system/init` frame carrying its session id
+ *   (the resumed id, `options.resume`, else the planned one,
+ *   `options.sessionId`, else a new id per CLI process), after writing the
+ *   turn's message to the transcript (`<sessionsDir>/<id>.jsonl`), as the CLI
+ *   does before init;
+ * - echoes queued messages only when the session asked for replays
+ *   (`extraArgs["replay-user-messages"]`, set with `steering` on);
+ * - `interrupt()` ends the running turn with a stamped `error_during_execution`
+ *   result (the SDK stamps every turn that ran); `close()` ends the stream and,
+ *   once `sdk.childExit` passes, the child process.
+ *
+ * Where it is not the CLI (docs/turn-dispatch-invariants.md, "The harness"):
+ * the pull is taken as the hand-off, though the SDK's sendStream may pull a
+ * message it never writes; a script plays in one burst of microtasks unless a
+ * gate holds it; there are no background tasks, only what a script says.
  */
 
 type ApiErrorKind =
@@ -40,6 +56,11 @@ export interface ResultStep {
   text?: string;
   /** Stamp other uuids than the turn's own ("none": unstamped, as an older CLI or a CLI-started turn). */
   uuids?: "none" | string[];
+  /**
+   * A zeroed result, as the SDK reports a session-scoped failure with no
+   * triggering send (a crashed worker): no uuids, no turns, no usage.
+   */
+  zeroed?: true;
   origin?: { kind: string; runId?: string };
 }
 
@@ -50,8 +71,13 @@ export type ScriptStep =
   | { tool: string; id?: string; input?: Record<string, unknown> }
   | { toolResult: string; id?: string; isError?: boolean }
   | { apiError: ApiErrorKind; text?: string }
-  /** A tool boundary: every message waiting in the CLI's queue is taken into this turn and echoed. */
-  | { echo: true }
+  /**
+   * A tool boundary: every message waiting in the CLI's queue is taken into
+   * this turn and echoed. `silent`: taken with no echo (a lost replay frame);
+   * `text`: echoed with other text than was sent; `origin`: the echo carries
+   * one (the CLI folding a queued message into a task-notification turn).
+   */
+  | { echo: true; silent?: true; text?: string; origin?: { kind: string; runId?: string } }
   /** Wait here until the test releases the gate (armed when the script is queued). */
   | { gate: string }
   | ResultStep
@@ -61,6 +87,8 @@ export type ScriptStep =
   | { end: true }
   /** The CLI process exits with this code: the stream rejects as the SDK's transport does. */
   | { exit: number }
+  /** The CLI process is killed by this signal: the SDK's message is "terminated by signal <name>". */
+  | { signal: string }
   /** The turn never ends on its own (an interrupt, close or crash ends it). */
   | { hang: true }
   | { event: Record<string, unknown> };
@@ -69,7 +97,11 @@ export type ScriptStep =
 export type TurnScript = ScriptStep[] | ((prompt: string) => ScriptStep[]);
 
 const TERMINAL = (s: ScriptStep): boolean =>
-  "result" in s || "throws" in s || "end" in s || "exit" in s || "hang" in s;
+  "result" in s || "throws" in s || "end" in s || "exit" in s || "signal" in s || "hang" in s;
+
+/** The SDK transport's error for a child that died (`getProcessExitError` in the bundled sdk.mjs). */
+export const exitMessage = (code: number): string => `Claude Code process exited with code ${code}`;
+export const signalMessage = (signal: string): string => `Claude Code process terminated by signal ${signal}`;
 
 /** What the fake answers for a turn no script was queued for. */
 export const replyTo = (prompt: string): string => `re:${prompt}`;
@@ -129,6 +161,14 @@ class Gates {
 
 interface UserMessage { uuid?: string; message?: { content?: unknown }; priority?: string }
 
+/** The query options the fake reads. */
+interface QueryOptions {
+  env?: Record<string, string>;
+  resume?: string;
+  sessionId?: string;
+  extraArgs?: Record<string, string | null>;
+}
+
 /** The text of a user message as the CLI would echo it. */
 function messageText(msg: UserMessage): string {
   const content = msg.message?.content;
@@ -147,7 +187,14 @@ export interface FakeTurn {
   /** How it ended. */
   end?: "result" | "error-result" | "interrupted" | "throws" | "end" | "exit" | "closed";
   echoed: string[];
+  /** Folded in with no echo, or with another text (`{ echo, silent | text }`). */
+  unechoed: string[];
+  /** API error frames and result errors it reported. */
+  errors: string[];
 }
+
+/** A text block a CLI turn produced: which turn of which CLI. */
+export interface ProducedBlock { text: string; query: number; turn: number }
 
 type Sentinel = { __throw: Error } | { __end: true };
 
@@ -157,17 +204,32 @@ export class FakeQuery {
   readonly inputs: TakenInput[] = [];
   readonly turns: FakeTurn[] = [];
   readonly interrupts: number[] = [];
+  /** The session id this CLI reports (system/init, results). */
+  readonly sessionId: string;
+  /** What the session asked for: `resume`, `sessionId`, replays. */
+  readonly options: { resume?: string; sessionId?: string; replays: boolean };
   closed = false;
   private events: Array<Record<string, unknown> | Sentinel> = [];
   private wake: (() => void) | null = null;
   private queued: UserMessage[] = [];
   private running: { turn: FakeTurn; abort: Deferred; aborted: boolean } | null = null;
   /** What `transport.process` answers: LiveSession waits on it in whenClosed(). */
-  readonly transport: { process: { exitCode: number | null; signalCode: null; once(ev: string, fn: () => void): void } };
+  readonly transport: { process: { exitCode: number | null; signalCode: string | null; once(ev: string, fn: () => void): void } };
   private exitListeners: Array<() => void> = [];
+  /** The child is gone: nothing more is pulled, run or emitted. */
+  private dead = false;
+  private initSent = false;
+  readonly n: number;
 
-  constructor(private readonly sdk: ScriptedSdk, private readonly prompt: AsyncGenerator<UserMessage>, key: string) {
+  constructor(private readonly sdk: ScriptedSdk, private readonly prompt: AsyncGenerator<UserMessage>, key: string, options: QueryOptions) {
     this.key = key;
+    this.n = sdk.queries.length;
+    this.options = {
+      ...(options.resume ? { resume: options.resume } : {}),
+      ...(options.sessionId ? { sessionId: options.sessionId } : {}),
+      replays: options.extraArgs !== undefined && "replay-user-messages" in options.extraArgs,
+    };
+    this.sessionId = options.resume ?? options.sessionId ?? `sdk-${key}-${sdk.nextId()}`;
     this.transport = {
       process: {
         exitCode: null,
@@ -181,7 +243,11 @@ export class FakeQuery {
   /** Is a turn running on this CLI now? */
   get busy(): boolean { return this.running !== null; }
 
+  /** The turn running now, if any. */
+  get runningTurn(): FakeTurn | null { return this.running?.turn ?? null; }
+
   private push(event: Record<string, unknown> | Sentinel): void {
+    if (this.dead && !("__throw" in event)) return;
     this.events.push(event);
     const w = this.wake;
     this.wake = null;
@@ -200,6 +266,8 @@ export class FakeQuery {
         msg.uuid = uuid;
         const steered = this.running !== null || this.queued.length > 0;
         this.inputs.push({ uuid, text: messageText(msg), steered });
+        // Pulled after the child died: the SDK's write fails, no turn takes it.
+        if (this.dead) return;
         if (this.running || this.queued.length > 0) { this.queued.push(msg); continue; }
         void this.runTurn([msg], false);
       }
@@ -209,7 +277,7 @@ export class FakeQuery {
   }
 
   private async runTurn(messages: UserMessage[], echoFirst: boolean, own?: ScriptStep[]): Promise<void> {
-    const turn: FakeTurn = { n: this.sdk.nextTurnNumber(), inputs: messages.map((m) => m.uuid!), echoed: [] };
+    const turn: FakeTurn = { n: this.sdk.nextTurnNumber(), inputs: messages.map((m) => m.uuid!), echoed: [], unechoed: [], errors: [] };
     this.turns.push(turn);
     for (const m of messages) {
       const taken = this.inputs.find((i) => i.uuid === m.uuid);
@@ -219,6 +287,13 @@ export class FakeQuery {
     this.running = running;
     this.sdk.turnStarted(this.key);
     try {
+      if (this.sdk.sessionsDir && messages.length > 0) {
+        appendFileSync(join(this.sdk.sessionsDir, `${this.sessionId}.jsonl`), `${JSON.stringify({ type: "user", uuid: messages[0]!.uuid, sessionId: this.sessionId })}\n`);
+      }
+      if (!this.initSent) {
+        this.initSent = true;
+        this.push({ type: "system", subtype: "init", session_id: this.sessionId, model: "test-model", tools: [], mcp_servers: [] });
+      }
       if (echoFirst) for (const m of messages) this.echo(turn, m);
       const prompt = messages.map(messageText).join("\n");
       const steps = own ? [...own] : this.sdk.takeScript(prompt);
@@ -233,16 +308,23 @@ export class FakeQuery {
       if (this.running === running) this.running = null;
       this.sdk.turnEnded(this.key);
     }
-    if (!this.closed && this.queued.length > 0 && turn.end !== "throws" && turn.end !== "exit" && turn.end !== "end") {
+    if (!this.closed && !this.dead && this.queued.length > 0 && turn.end !== "throws" && turn.end !== "exit" && turn.end !== "end") {
+      // Without replays the next batch is taken silently, as an echo step's would be.
       void this.runTurn(this.queued.splice(0), true);
     }
   }
 
-  private echo(turn: FakeTurn, m: UserMessage): void {
-    turn.echoed.push(m.uuid!);
+  private echo(turn: FakeTurn, m: UserMessage, how: { silent?: true; text?: string; origin?: { kind: string; runId?: string } } = {}): void {
     const taken = this.inputs.find((i) => i.uuid === m.uuid);
     if (taken) taken.turn = turn.n;
-    this.push({ type: "user", isReplay: true, uuid: m.uuid, message: { role: "user", content: m.message?.content ?? "" } });
+    if (how.silent || !this.options.replays) { turn.unechoed.push(m.uuid!); return; }
+    if (how.text !== undefined) turn.unechoed.push(m.uuid!);
+    else turn.echoed.push(m.uuid!);
+    this.push({
+      type: "user", isReplay: true, uuid: m.uuid,
+      ...(how.origin ? { origin: how.origin } : {}),
+      message: { role: "user", content: how.text ?? m.message?.content ?? "" },
+    });
   }
 
   private stamp(turn: FakeTurn): Record<string, unknown> {
@@ -264,7 +346,7 @@ export class FakeQuery {
     if ("echo" in step) {
       for (const m of this.queued.splice(0)) {
         turn.inputs.push(m.uuid!);
-        this.echo(turn, m);
+        this.echo(turn, m, step);
       }
       return false;
     }
@@ -272,14 +354,17 @@ export class FakeQuery {
     if ("result" in step) {
       const failed = step.result !== "success" || step.isError === true;
       turn.end = failed ? "error-result" : "result";
+      turn.errors.push(...step.errors ?? []);
       this.push(this.resultEvent(turn, step));
       return true;
     }
     if ("apiError" in step) {
+      turn.errors.push(step.apiError);
       this.push({ type: "assistant", uuid: `a${id()}`, error: step.apiError, ...this.stamp(turn), message: { id: `m${id()}`, role: "assistant", content: [{ type: "text", text: step.text ?? `API Error: ${step.apiError}` }] } });
       return false;
     }
     if ("text" in step) {
+      this.sdk.produced(step.text, this.n, turn.n);
       this.push({
         type: "assistant", uuid: step.uuid ?? `a${id()}`, ...this.stamp(turn),
         ...(step.aborted ? { aborted: true } : {}),
@@ -314,34 +399,44 @@ export class FakeQuery {
       this.push({ __end: true });
       return true;
     }
-    // exit
+    if ("signal" in step) {
+      turn.end = "exit";
+      this.exitChild(null, step.signal);
+      this.push({ __throw: new Error(signalMessage(step.signal)) });
+      return true;
+    }
     turn.end = "exit";
     this.exitChild(step.exit);
-    this.push({ __throw: new Error(`Claude Code process exited with code ${step.exit}`) });
+    this.push({ __throw: new Error(exitMessage(step.exit)) });
     return true;
   }
 
   private resultEvent(turn: FakeTurn, step: ResultStep): Record<string, unknown> {
-    const stamp = step.uuids === "none" ? {} : Array.isArray(step.uuids) ? { user_message_uuids: step.uuids } : this.stamp(turn);
+    const stamp = step.zeroed || step.uuids === "none" ? {} : Array.isArray(step.uuids) ? { user_message_uuids: step.uuids } : this.stamp(turn);
+    if (step.text !== undefined) this.sdk.produced(step.text, this.n, turn.n);
     return {
       type: "result",
       subtype: step.result,
       is_error: step.isError ?? step.result !== "success",
       ...(step.errors ? { errors: step.errors } : {}),
-      num_turns: step.numTurns ?? 1,
+      num_turns: step.zeroed ? 0 : step.numTurns ?? 1,
       ...(step.text !== undefined ? { result: step.text } : {}),
       ...(step.origin ? { origin: step.origin } : {}),
-      session_id: this.sdk.sessionIdFor(this.key),
+      session_id: this.sessionId,
       total_cost_usd: 0,
-      duration_ms: 1,
-      usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      duration_ms: step.zeroed ? 0 : 1,
+      usage: step.zeroed
+        ? { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+        : { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
       ...stamp,
     };
   }
 
-  private exitChild(code: number): void {
-    if (this.transport.process.exitCode !== null) return;
+  private exitChild(code: number | null, signal?: string): void {
+    this.dead = true;
+    if (this.transport.process.exitCode !== null || this.transport.process.signalCode !== null) return;
     this.transport.process.exitCode = code;
+    this.transport.process.signalCode = signal ?? null;
     for (const fn of this.exitListeners.splice(0)) fn();
   }
 
@@ -351,16 +446,16 @@ export class FakeQuery {
    * queue it.
    */
   cliTurn(steps: ScriptStep[]): void {
-    if (this.running || this.closed) return;
+    if (this.running || this.closed || this.dead) return;
     void this.runTurn([], false, steps);
   }
 
-  /** Crash the CLI now, whatever it is doing: the child exits and the stream rejects. */
-  crash(code = 1): void {
-    if (this.closed) return;
+  /** Crash the CLI now, whatever it is doing: the child exits (or is killed by `signal`) and the stream rejects. */
+  crash(code = 1, signal?: string): void {
+    if (this.closed || this.dead) return;
     if (this.running) { this.running.turn.end = "exit"; this.running.aborted = true; this.running.abort.resolve(); }
-    this.exitChild(code);
-    this.push({ __throw: new Error(`Claude Code process exited with code ${code}`) });
+    this.exitChild(signal ? null : code, signal);
+    this.push({ __throw: new Error(signal ? signalMessage(signal) : exitMessage(code)) });
   }
 
   // --- the Query surface LiveSession uses ---
@@ -398,16 +493,19 @@ export class FakeQuery {
     void this.sdk.gates.pass("sdk.childExit").then(() => this.exitChild(0));
   }
 
-  async interrupt(): Promise<void> {
+  async interrupt(): Promise<{ still_queued: string[] }> {
     this.interrupts.push(this.running?.turn.n ?? 0);
     await this.sdk.gates.pass("sdk.interrupt");
     if (this.sdk.interruptAnswer === "reject") throw new Error("interrupt refused");
+    // A message the CLI holds but no turn took survives (SDKControlInterruptResponse.still_queued).
+    const stillQueued = this.queued.map((m) => m.uuid!);
     const running = this.running;
-    if (!running || this.closed) return;
+    if (!running || this.closed) return { still_queued: stillQueued };
     running.aborted = true;
     running.turn.end = "interrupted";
     running.abort.resolve();
     this.push(this.resultEvent(running.turn, { result: "error_during_execution", isError: true }));
+    return { still_queued: stillQueued };
   }
 
   async getContextUsage(): Promise<{ totalTokens: number; maxTokens: number; percentage: number; categories: Array<{ name: string; tokens: number }> }> {
@@ -442,7 +540,10 @@ export class ScriptedSdk {
   interruptAnswer: "answer" | "reject" = "answer";
   /** Offer `mcpServerStatus()` (behind the `sdk.mcpStatus` gate): the manager's pre-turn MCP read. */
   answersMcpStatus = false;
-  private sessionIds = new Map<string, string>();
+  /** Every text block a CLI turn produced, in order (texts are unique per test, or retried as a whole). */
+  readonly blocks: ProducedBlock[] = [];
+  /** Where each CLI appends its transcript (the harness sets it to the test's SDK sessions dir). */
+  sessionsDir: string | undefined;
 
   reset(): void {
     this.gates = new Gates();
@@ -455,8 +556,10 @@ export class ScriptedSdk {
     this.maxConcurrentTurnsPerKey = 0;
     this.interruptAnswer = "answer";
     this.answersMcpStatus = false;
-    this.sessionIds.clear();
+    this.blocks.length = 0;
   }
+
+  produced(text: string, query: number, turn: number): void { this.blocks.push({ text, query, turn }); }
 
   /** Queue scripts for the next turns, in order, across every session. Their gates are armed now. */
   script(...scripts: TurnScript[]): void {
@@ -498,10 +601,11 @@ export class ScriptedSdk {
     return [...this.queries].reverse().find((q) => q.key === key);
   }
 
+  /** The session id of the newest CLI built for `key`. */
   sessionIdFor(key: string): string {
-    let id = this.sessionIds.get(key);
-    if (!id) this.sessionIds.set(key, id = `sdk-${key}`);
-    return id;
+    const q = this.current(key);
+    if (!q) throw new Error(`no CLI was built for ${key}`);
+    return q.sessionId;
   }
 
   nextId(): number { return ++this.ids; }
@@ -561,8 +665,8 @@ export const scriptedSdk = new ScriptedSdk();
 
 export function scriptedSdkModuleMock() {
   return {
-    query: vi.fn(({ prompt, options }: { prompt: AsyncGenerator<UserMessage>; options?: { env?: Record<string, string> } }) => {
-      const q = new FakeQuery(scriptedSdk, prompt, options?.env?.TOMO_SESSION_KEY ?? "");
+    query: vi.fn(({ prompt, options = {} }: { prompt: AsyncGenerator<UserMessage>; options?: QueryOptions }) => {
+      const q = new FakeQuery(scriptedSdk, prompt, options.env?.TOMO_SESSION_KEY ?? "", options);
       scriptedSdk.queries.push(q);
       return q;
     }),

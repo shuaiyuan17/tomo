@@ -6,6 +6,8 @@ export interface SpaceServiceDeps {
   store: SpaceStore;
   /** Close the key's live session at its next idle boundary (never mid-turn); the next one resumes the conversation. */
   retireSession(key: string): void;
+  /** Drop what config.json holds for the key (its own model and effort). */
+  forgetSettings(key: string): void;
 }
 
 /**
@@ -13,7 +15,8 @@ export interface SpaceServiceDeps {
  * session it starts (`snapshot: false`, sdk-options.ts), so new instructions
  * need only the file and the live session's retirement: the conversation goes
  * on, its next turn on the new prompt. A delete is a mark in the index
- * (`SpaceStore.remove`); its files stay where they are.
+ * (`SpaceStore.remove`); its files stay where they are, and only its entries in
+ * config.json go.
  */
 export function spaceService(deps: SpaceServiceDeps): WebSpaceAccess {
   const { store } = deps;
@@ -34,6 +37,7 @@ export function spaceService(deps: SpaceServiceDeps): WebSpaceAccess {
     remove: (id) => {
       const space = store.remove(id);
       deps.retireSession(spaceSessionKey(id));
+      deps.forgetSettings(spaceSessionKey(id));
       return space;
     },
   };

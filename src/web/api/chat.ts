@@ -43,13 +43,13 @@ export async function model({ res, url, rpc }: RequestContext): Promise<void> {
   json(res, 200, await rpc({ method: "model", sessionId }));
 }
 
-/** A model switch: only the owner's own conversation (groups are read-only in the browser). */
-export async function switchModel({ req, res, rpc, currentEpoch, requireOwner }: RequestContext): Promise<void> {
+/** A model switch: the owner's DM or one of their spaces, as `sendMessage`; groups are read-only and a sub-session is not in the catalog. The daemon checks again. */
+export async function switchModel({ deps, req, res, rpc, currentEpoch, requireOwner }: RequestContext): Promise<void> {
   const epoch = await currentEpoch();
   const parsed = modelChangeSchema.safeParse(await body(req));
   if (!parsed.success) throw new WebError(400, "invalid_model_change");
   const ownerId = requireOwner();
-  if (parsed.data.sessionId !== ownerId) throw new WebError(403, "owner_dm_only");
+  if (parsed.data.sessionId !== ownerId && !isOwnersSpace(deps, parsed.data.sessionId)) throw new WebError(403, "owner_dm_only");
   json(res, 200, await rpc({ method: "model-switch", epoch, sessionId: parsed.data.sessionId, model: parsed.data.model, from: parsed.data.from }));
 }
 

@@ -12,7 +12,7 @@ import { groupSpending } from "../permissions/group-policy.js";
 import { effectiveEffort } from "./effort.js";
 
 /**
- * The one way to switch a session's model, for `/model` and the web Study:
+ * The one way to switch a session's model, for `/model` and the web UI:
  * resolve, persist `sessionModelOverrides[key]` under the config lock, update
  * memory, close the live session (the SDK id is kept). Nothing changes if any
  * step up to the write refuses or fails.
@@ -71,11 +71,22 @@ export interface ModelSwitchOptions {
   expectedCurrent?: string;
   /** Switching to the model already in use is a no-op (`changed: false`): nothing is written or restarted. */
   unchangedIsNoop?: boolean;
+  /**
+   * With `unchangedIsNoop`: naming the default model in a session that only
+   * follows it is still a choice, and is written (a later default leaves the
+   * session where it is). Its live session is not restarted.
+   */
+  keepsChoice?: boolean;
 }
 
 /** The model a session key runs on: its override, else its group policy's `model`, else config.model. */
 export function currentSessionModel(overrides: ReadonlyMap<string, string>, key: string): string {
-  return overrides.get(key) ?? policyModel(key) ?? config.model;
+  return overrides.get(key) ?? defaultSessionModel(key);
+}
+
+/** What `key` runs on without a choice of its own. */
+function defaultSessionModel(key: string): string {
+  return policyModel(key) ?? config.model;
 }
 
 /** A group's `model` from its policy, read as config holds it now; undefined for any other key or none set. */
@@ -90,15 +101,19 @@ export function validateModelChoice(input: string, acceptProviderModel?: (model:
   return { ok: true, model: resolved };
 }
 
-export function switchSessionModel(deps: ModelSwitchDeps, key: string, input: string, options: ModelSwitchOptions = {}): ModelSwitchOutcome {
+/** `input` null: drop the session's own choice, so it follows the default. */
+export function switchSessionModel(deps: ModelSwitchDeps, key: string, input: string | null, options: ModelSwitchOptions = {}): ModelSwitchOutcome {
   const rules = deps.providerModels;
-  const target = validateModelChoice(input, rules && ((model) => rules.accept(key, model)));
+  const target = input === null ? { ok: true as const, model: defaultSessionModel(key) }
+    : validateModelChoice(input, rules && ((model) => rules.accept(key, model)));
   if (!target.ok) return target;
   const previous = currentSessionModel(deps.modelOverrides, key);
   if (options.expectedCurrent !== undefined && !sameModel(previous, options.expectedCurrent)) {
     return { ok: false, reason: "model_changed", model: target.model };
   }
-  if (options.unchangedIsNoop && sameModel(previous, target.model)) {
+  const sameRun = options.unchangedIsNoop === true && sameModel(previous, target.model);
+  const chosen = deps.modelOverrides.has(key);
+  if (sameRun && (input === null ? !chosen : chosen || !options.keepsChoice)) {
     return { ok: true, model: target.model, previous, changed: false };
   }
   // Without `runtimes.opencode.groups`, a session on a `provider/model` id
@@ -109,11 +124,12 @@ export function switchSessionModel(deps: ModelSwitchDeps, key: string, input: st
   // Checked last, right before the synchronous write and close: no turn can
   // start in between on this (single) event loop.
   if (deps.hasTurnInFlight?.(key)) return { ok: false, reason: "turn_in_flight", model: target.model };
-  if (!persistModelOverride(key, target.model)) return { ok: false, reason: "persist_failed", model: target.model };
-  deps.modelOverrides.set(key, target.model);
+  if (!persistModelOverride(key, input === null ? undefined : target.model)) return { ok: false, reason: "persist_failed", model: target.model };
+  if (input === null) deps.modelOverrides.delete(key);
+  else deps.modelOverrides.set(key, target.model);
   // Model changes require a fresh SDK child process, but keep the SDK
   // session ID so continuity survives the switch.
-  deps.closeToResume(key);
+  if (!sameRun) deps.closeToResume(key);
   return { ok: true, model: target.model, previous, changed: true };
 }
 
@@ -134,7 +150,7 @@ export function describeSessionModel(overrides: ReadonlyMap<string, string>, key
   // full id the options use, so the picker marks it current.
   const current = canonicalModelId(currentSessionModel(overrides, key));
   // What the conversation falls back to without its own choice: a group's policy model, else the default.
-  const defaultModel = canonicalModelId(policyModel(key) ?? config.model);
+  const defaultModel = canonicalModelId(defaultSessionModel(key));
   return {
     model: { id: current, label: modelLabel(current) },
     defaultModel: { id: defaultModel, label: modelLabel(defaultModel) },
@@ -146,10 +162,16 @@ export function describeSessionModel(overrides: ReadonlyMap<string, string>, key
   };
 }
 
-/** Persist a model override into config.json. Returns false (after logging,
- *  leaving in-memory state untouched) if the file can't be read or written. */
-function persistModelOverride(key: string, model: string): boolean {
+/** Persist a model override into config.json; undefined removes it. Returns
+ *  false (after logging, leaving in-memory state untouched) if the file can't
+ *  be read or written. */
+function persistModelOverride(key: string, model: string | undefined): boolean {
   try {
+    if (model === undefined) {
+      removeFromConfigFile(key, ["sessionModelOverrides"]);
+      delete config.sessionModelOverrides[key];
+      return true;
+    }
     mkdirSync(dirname(CONFIG_PATH), { recursive: true });
     // Shared config lock, re-read inside it (see saveConfig).
     withConfigLockSync(CONFIG_PATH, () => {
@@ -166,6 +188,43 @@ function persistModelOverride(key: string, model: string): boolean {
     log.error({ err, key }, "Failed to persist model override");
     return false;
   }
+}
+
+type PerSessionField = "sessionModelOverrides" | "sessionEffortOverrides";
+
+/** Take `key` out of the per-session maps of config.json; without an entry there, nothing is written. */
+function removeFromConfigFile(key: string, fields: readonly PerSessionField[]): void {
+  mkdirSync(dirname(CONFIG_PATH), { recursive: true });
+  withConfigLockSync(CONFIG_PATH, () => {
+    const cfg = readJsonObjectForRewriteSync(CONFIG_PATH);
+    let changed = false;
+    for (const field of fields) {
+      const entries = cfg[field] as Record<string, unknown> | undefined;
+      if (!entries || !Object.hasOwn(entries, key)) continue;
+      delete entries[key];
+      if (Object.keys(entries).length === 0) delete cfg[field];
+      changed = true;
+    }
+    if (!changed) return;
+    backupConfigFile();
+    writeJsonAtomicSync(rewriteTargetSync(CONFIG_PATH), cfg, { mode: 0o600 });
+  });
+}
+
+/**
+ * The session is gone for good (a deleted space): its model and effort
+ * entries go with it. A config.json that cannot be written is logged and keeps
+ * them, harmless: the key is never used again.
+ */
+export function forgetSessionSettings(modelOverrides: Map<string, string>, key: string): void {
+  try {
+    removeFromConfigFile(key, ["sessionModelOverrides", "sessionEffortOverrides"]);
+  } catch (err) {
+    log.warn({ err, key }, "A deleted session's settings could not be removed from config.json");
+  }
+  modelOverrides.delete(key);
+  delete config.sessionModelOverrides[key];
+  delete config.sessionEffortOverrides?.[key];
 }
 
 /** Back up ~/.tomo/config.json before a programmatic rewrite. */

@@ -3,7 +3,8 @@
 // real one; only the host it starts is the fake (`opencodeHostStarter` is
 // replaced), and whether the runtime is installed is a knob. The manager's
 // branches one by one are in tests/opencode-manager.test.ts.
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
@@ -61,6 +62,8 @@ import { PRIVATE_MEMORY_DIR } from "../src/workspace/index.js";
 import { OpencodeHostService, opencodeShellEnv, OWNER_BUILTIN_TOOLS } from "../src/agent/opencode-wiring.js";
 import { opencodeDataDir, opencodeStateDir } from "../src/runtime/opencode/install.js";
 import { buildSdkEnv } from "../src/agent/sdk-options.js";
+import { WebChannel } from "../src/channels/web.js";
+import { spacesDir } from "../src/spaces/store.js";
 import { describeSessionModel } from "../src/agent/model-switch.js";
 import { parkedLink } from "../src/sessions/store-support.js";
 import { LEDGER_FILE_RE } from "../src/usage/ledger.js";
@@ -189,6 +192,37 @@ describe("the owner's conversation on a listed OpenCode model", () => {
     expect(internals(agent).sessions.getSessionLink(OWNER)).toEqual({ runtime: "claude", id: claudeId });
     expect(parkedLink(internals(agent).sessions.getEntry(OWNER)!, "opencode")?.id).toBe(sessionID);
     // Claude was never handed the provider/model id.
+    expect(claudeModels()).not.toContain(GPT);
+    await agent.stop();
+  });
+
+  it("a space switched from the web goes to OpenCode and back on its own setting; the owner's conversation stays on Claude", async () => {
+    const { agent, tg } = setup({ runtimes: ON });
+    rmSync(spacesDir(mockConfig.tomoHome), { recursive: true, force: true });
+    const web = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces(), ownerKey: () => OWNER,
+      models: { view: (key) => agent.webModelView(key), switch: (key, model, from) => agent.switchModelFromWeb(key, model, from) } });
+    agent.addChannel(web);
+    const SPACE = "space:c1";
+    const { id } = web.createSpace("Rewrite");
+    const say = (text: string) => web.receive({ requestId: randomUUID(), text, targetId: id });
+    mockSdk.responseFn = () => "from claude";
+    await say("one"); await drainQueue(agent);
+    const claudeId = internals(agent).sessions.getSdkSessionId(SPACE)!;
+    expect(web.model(id).options.map((option) => option.id)).toContain(GPT);
+
+    expect(web.switchModel(id, GPT, mockConfig.model)).toMatchObject({ status: "switched", model: { id: GPT } });
+    await say("two"); await answer(1, "from opencode"); await drainQueue(agent);
+    expect(internals(agent).sessions.getSessionLink(SPACE)?.runtime).toBe("opencode");
+    expect(web.model(id)).toMatchObject({ overridden: true, model: { id: GPT } });
+    await tg.simulateMessage(ownerMsg("Hi")); await drainQueue(agent);
+    expect(tg.delivered.at(-1)!.text).toBe("from claude");
+    expect(prompts()).toHaveLength(1);
+
+    expect(web.switchModel(id, null, GPT)).toMatchObject({ status: "switched", model: { id: mockConfig.model } });
+    await say("three"); await drainQueue(agent);
+    expect(internals(agent).sessions.getSessionLink(SPACE)).toEqual({ runtime: "claude", id: claudeId });
+    expect(web.model(id).overridden).toBe(false);
+    expect(internals(agent).sessions.get(SPACE).messages.map((m) => m.content)).toEqual(["one", "from claude", "two", "from opencode", "three", "from claude"]);
     expect(claudeModels()).not.toContain(GPT);
     await agent.stop();
   });

@@ -5,6 +5,23 @@ import { model as zhModel } from "./i18n/catalogs/zh-Hans/model.js";
 
 registerNamespace("model", enModel, zhModel);
 
+/** What a pick stands for. `follow`: drop the conversation's own choice; `id` and `label` are then the default model's. */
+export interface ModelTarget { id: string; label: string; follow?: true }
+
+/**
+ * A space's choices: following the default, then what the Model page offers.
+ * One is active: the model of a space that follows the default is not itself a
+ * choice, and a model chosen by its id is listed though no option names it.
+ */
+export function spaceChoices(view: WebModelView): Array<ModelTarget & { active: boolean }> {
+  const listed = view.options.some((option) => option.id === view.model.id);
+  return [
+    { ...view.defaultModel, follow: true, active: !view.overridden },
+    ...[...view.options, ...(view.overridden && !listed ? [view.model] : [])]
+      .map(({ id, label }) => ({ id, label, active: view.overridden && id === view.model.id })),
+  ];
+}
+
 /** What the Study's Model page says when a switch is refused, by error code. */
 const MODEL_ERRORS: Record<string, `model:error.${string}`> = {
   turn_in_flight: "model:error.turn_in_flight",

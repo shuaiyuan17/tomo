@@ -640,6 +640,34 @@ body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-s
   --pressed: 4.5%;
 }
 
+/* A message a held finger opens the menu of (message-menu.tsx). Its text is not selected by that finger, nor
+   does iOS put its own menu beside ours: only an address in a sentence keeps that, and "Select text" gives the
+   text back. Steps and activity cards are not held: their text is selected as ever. */
+@media (hover: none) {
+  [data-message-menu]:not([data-held="select"]) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  [data-message-menu] [data-link-card] :is(a, img) { -webkit-user-drag: none; }
+  /* Said by a screen reader and reached by Tab, which shows them. */
+  [data-slot="message-actions"]:not(:focus-within, :has([data-state="open"])) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+}
+[data-message-menu]:is([data-held="press"], [data-held="open"]) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+[data-message-menu] a[href]:not([data-link-card] a) { -webkit-touch-callout: default; }
+[data-message-menu] [data-slot="turn-block"] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+/* The hold is answered after a tenth of a second, so a tap or a scroll shows nothing: a bubble gives a little, a
+   reply (as wide as the page) takes a tint, which stays under the open menu. A file card only dims: it holds a
+   fixed preview, which a scaled ancestor would trap. */
+[data-message-menu] :is([data-slot="user-bubble"], [data-slot="user-pictures"], [data-link-card]) { transition: scale var(--motion-quick) var(--ease-soft); }
+[data-message-menu] [data-file-card] { transition: opacity var(--motion-quick) var(--ease-soft); }
+[data-message-menu]:not(.user) { transition: background-color var(--motion-quick) var(--ease-soft), box-shadow var(--motion-quick) var(--ease-soft); }
+[data-message-menu][data-held="press"]:not(.user), [data-message-menu][data-held="press"] :is([data-slot="user-bubble"], [data-slot="user-pictures"], [data-link-card], [data-file-card]) { transition-delay: 100ms; }
+[data-message-menu]:not(.user):is([data-held="press"], [data-held="open"]) { background-color: color-mix(in srgb, var(--foreground) 5%, transparent); box-shadow: 0 0 0 8px color-mix(in srgb, var(--foreground) 5%, transparent); }
+.user[data-held="press"] [data-file-card] { opacity: 0.8; }
+@media (prefers-reduced-motion: no-preference) {
+  .user[data-held="press"] :is([data-slot="user-bubble"], [data-slot="user-pictures"], [data-link-card]) { scale: 0.97; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .user[data-held="press"] :is([data-slot="user-bubble"], [data-slot="user-pictures"], [data-link-card]) { opacity: 0.8; }
+}
+
 /* Home in the light theme (home-page.tsx): the room sits in a warm dusk that fades into the paper,
    not on a dark slab; the canvas is clear over it. The room's own light and night are unchanged. */
 .home-backdrop-light { background: radial-gradient(ellipse 70% 62% at 50% 54%, #d9c8ad 0%, #e6d9c4 48%, var(--background) 100%); }

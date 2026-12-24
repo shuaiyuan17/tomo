@@ -1,0 +1,123 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * A running turn held at seven gates (the CLI's pull of the prompt, four
+ * script gates, the first block's delivery, the context read after the
+ * result: `GATES` in tests/helpers/interleavings.ts) released in that order,
+ * with a set of concurrent actions (steers, a second turn, Stop, /rewind,
+ * /new, a crash, shutdown, a prompt retirement) placed in every position, on
+ * the real manager and session over the scripted SDK. After each schedule
+ * the invariants of docs/turn-dispatch-invariants.md are checked
+ * (`checkTrace`); a scenario allows only the exact codes of the findings it
+ * names, and fails on any other.
+ *
+ * Three actions make 720 schedules, four 7920: each scenario runs a sample of
+ * LIMIT drawn with SEED (TURN_SEED / TURN_LIMIT override them; both are in a
+ * failure message). TURN_LIMIT=8000 runs every schedule.
+ */
+
+vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/scripted-sdk.js")).scriptedSdkModuleMock());
+vi.mock("../src/config.js", async () => (await import("./helpers/scripted-sdk.js")).turnConfigModuleMock());
+vi.mock("../src/logger.js", async () => (await import("./helpers/scripted-sdk.js")).turnLoggerModuleMock());
+vi.mock("../src/agent/sdk-options.js", async () => (await import("./helpers/scripted-sdk.js")).turnSdkOptionsModuleMock());
+
+const { useTurnClock, freshSessionsDir } = await import("./helpers/turn-harness.js");
+const { allSchedules, schedules, explore, describeSchedule, GATES } = await import("./helpers/interleavings.js");
+type Action = import("./helpers/interleavings.js").Action;
+
+const SEED = Number(process.env.TURN_SEED ?? 20261223);
+const LIMIT = Number(process.env.TURN_LIMIT ?? 240);
+
+let dropSessionsDir: () => void;
+beforeEach(() => { useTurnClock(); dropSessionsDir = freshSessionsDir(); });
+afterEach(() => { vi.useRealTimers(); dropSessionsDir(); });
+
+/**
+ * Runs the schedules of `actions`; fails on a violation whose kind (its code
+ * without the request id) is not in `allowed`, and, so the explorer is known
+ * to reach them, when a kind in `reaches` never shows.
+ */
+async function expectOnly(actions: Action[], allowed: string[], reaches: string[] = []): Promise<void> {
+  const list = schedules(GATES.length, actions, LIMIT, SEED);
+  const seen = await explore(list);
+  const kind = (code: string) => code.replace(/:[^:]*$/, "");
+  const unexpected = [...seen].filter(([code]) => !allowed.includes(kind(code)));
+  expect(
+    unexpected.map(([code, { count, example }]) => `${code} ×${count}, e.g. ${describeSchedule(example)}`),
+    `${list.length} schedules of [${actions.join(", ")}] (TURN_SEED=${SEED} TURN_LIMIT=${LIMIT})`,
+  ).toEqual([]);
+  for (const finding of reaches) {
+    expect([...seen.keys()].some((code) => kind(code) === finding), `${finding} not reached (TURN_SEED=${SEED} TURN_LIMIT=${LIMIT})`).toBe(true);
+  }
+}
+
+const F1 = "F1:cut-short-before-hand-off";
+const F2 = "F2:folded-chat-steer-rerun";
+const F3 = "F3:stop-after-result";
+const F4 = "F4:build-order";
+const F5 = "F5:stop-before-pull";
+const F5_RETRY = "F5:stop-before-pull-lost-on-retry";
+
+describe("schedules", () => {
+  it("are every interleaving of the gates (in order) with every order of the actions", () => {
+    const all = allSchedules(2, ["a", "b"]);
+    expect(all).toHaveLength(12);
+    expect(new Set(all.map((s) => JSON.stringify(s))).size).toBe(12);
+    for (const s of all) expect(s.filter((x) => "gate" in x)).toEqual([{ gate: 1 }, { gate: 2 }]);
+  });
+
+  it("are sampled the same way for the same seed", () => {
+    expect(schedules(4, ["a", "b", "c", "d"], 10, 7)).toEqual(schedules(4, ["a", "b", "c", "d"], 10, 7));
+  });
+});
+
+// Each scenario takes well under a second; the timeout is for a loaded CI
+// machine. A scenario cut off by a timeout would keep running beside the next
+// Each scenario takes well under a second; the timeout is for a loaded CI
+// machine. A scenario cut off by a timeout would keep running beside the next
+// one on the shared scripted SDK, so it must not be cut off.
+describe("every interleaving keeps the turn path's invariants", { timeout: 120_000 }, () => {
+  it("two steers and a Stop: every steer answered once, merged or on its own; Stop gaps only as F3 and F5 [ST1, P1]", async () => {
+    await expectOnly(["steer", "steer2", "stop"], [F3, F5], [F3, F5]);
+  });
+
+  it("a steer, a second turn and a /rewind: nothing pending, nothing shipped twice, the key usable after [I1, S1]", async () => {
+    await expectOnly(["steer", "send", "rewind"], []);
+  });
+
+  it("a web steer, a chat steer and /new [ST1, ST3, I1]", async () => {
+    await expectOnly(["webSteer", "steer", "new"], []);
+  });
+
+  it("a second turn, a retirement and a Stop [S2, P1]", async () => {
+    await expectOnly(["send", "retire", "stop"], [F3, F5]);
+  });
+
+  it("a steer, a second turn and a crash: only a folded chat steer re-run (F2) and the rebuild's order (F4) [R1, R3, ST1, S1]", async () => {
+    await expectOnly(["steer", "send", "crash"], [F2, F4], [F2]);
+  });
+
+  it("a steer, a crash and shutdown: only F2, and a turn cut short before its hand-off (F1) [X1, X2, R1]", async () => {
+    await expectOnly(["steer", "crash", "shutdown"], [F1, F2], [F1, F2]);
+  });
+
+  it("a second turn waiting on the session, a steer and shutdown: only F1 [X1]", async () => {
+    await expectOnly(["send", "steer", "shutdown"], [F1], [F1]);
+  });
+
+  it("a steer, a second turn, a Stop and a crash (sampled) [R1, R3, P1, ST1]", async () => {
+    await expectOnly(["steer", "send", "stop", "crash"], [F2, F3, F4, F5, F5_RETRY]);
+  });
+
+  it("a web steer, a second turn, a /rewind and a crash (sampled) [I1, R1, ST1]", async () => {
+    await expectOnly(["webSteer", "send", "rewind", "crash"], [F4]);
+  });
+
+  it("two steers, a retirement and /new (sampled) [ST1, S2, I1]", async () => {
+    await expectOnly(["steer", "steer2", "retire", "new"], []);
+  });
+
+  it("a web steer, a chat steer, a Stop and shutdown (sampled) [ST3, P1, X1]", async () => {
+    await expectOnly(["webSteer", "steer", "stop", "shutdown"], [F1, F3, F5]);
+  });
+});

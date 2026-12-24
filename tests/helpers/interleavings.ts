@@ -1,0 +1,141 @@
+import { vi } from "vitest";
+import { replyTo, scriptedSdk } from "./scripted-sdk.js";
+import { checkTrace, createTurnHarness, OWNER, type TurnHarness } from "./turn-harness.js";
+
+/**
+ * Systematic interleaving for the turn harness: a running turn held at seven
+ * gates (`GATES`: the CLI's pull of the prompt, four script gates, the first
+ * block's delivery, the context read after the result) and concurrent
+ * actions, run in every order (the gates released in their own order, each
+ * action placed anywhere among them), or a reproducible seeded sample when
+ * there are too many. After each run the invariants are checked
+ * (`checkTrace`) and their violations returned as codes, so a test can say
+ * which it allows (a known finding, by its exact code) and fail on any other.
+ */
+
+/** The gates every schedule releases, in this order. */
+export const GATES = ["sdk.pull", "g1", "sink.block", "g2", "g3", "g4", "sdk.contextUsage"] as const;
+
+/** One step of a schedule: release `GATES[gate - 1]`, or perform an action. */
+export type ScheduleStep<A> = { gate: number } | { action: A };
+
+/** Every interleaving of `gates` releases (in order) with every permutation of `actions`: (N+M)!/N! schedules. */
+export function allSchedules<A>(gates: number, actions: readonly A[]): Array<Array<ScheduleStep<A>>> {
+  const out: Array<Array<ScheduleStep<A>>> = [];
+  const walk = (prefix: Array<ScheduleStep<A>>, nextGate: number, left: readonly A[]): void => {
+    if (nextGate > gates && left.length === 0) { out.push(prefix); return; }
+    if (nextGate <= gates) walk([...prefix, { gate: nextGate }], nextGate + 1, left);
+    left.forEach((a, i) => walk([...prefix, { action: a }], nextGate, [...left.slice(0, i), ...left.slice(i + 1)]));
+  };
+  walk([], 1, actions);
+  return out;
+}
+
+/** A small seeded PRNG (mulberry32): the same seed gives the same sample on every machine. */
+function prng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** All schedules when there are at most `limit`, else `limit` of them drawn with `seed`. */
+export function schedules<A>(gates: number, actions: readonly A[], limit: number, seed: number): Array<Array<ScheduleStep<A>>> {
+  const all = allSchedules(gates, actions);
+  if (all.length <= limit) return all;
+  const random = prng(seed);
+  for (let i = all.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [all[i], all[j]] = [all[j]!, all[i]!];
+  }
+  return all.slice(0, limit);
+}
+
+export type Action = "steer" | "steer2" | "webSteer" | "send" | "stop" | "rewind" | "new" | "crash" | "shutdown" | "retire";
+
+/** The owner's turn every schedule runs against: four script gates around two blocks and a tool round that takes steers in. */
+function heldScript(): import("./scripted-sdk.js").ScriptStep[] {
+  return [
+    { gate: "g1" }, { text: "a1" }, { gate: "g2" }, { tool: "Bash", id: "t1" }, { echo: true },
+    { toolResult: "ok", id: "t1" }, { gate: "g3" }, { text: "a2" }, { gate: "g4" }, { result: "success" },
+  ];
+}
+
+async function act(h: TurnHarness, action: Action): Promise<void> {
+  switch (action) {
+    case "steer": h.steer("s1"); break;
+    case "steer2": h.steer("s2"); break;
+    case "webSteer": h.steer("w1", { web: true }); break;
+    case "send": h.send("p2"); break;
+    case "stop": void h.stop(OWNER); break;
+    case "rewind": void h.manager.suspendForRewind(OWNER).then((r) => r.release(), () => {}); break;
+    case "new": h.manager.closeForNewSession(OWNER); break;
+    case "crash": scriptedSdk.current(OWNER)?.crash(1); break;
+    case "shutdown": void h.manager.stop(); break;
+    case "retire": h.manager.retirePrompt(OWNER); break;
+  }
+}
+
+/** Run one schedule from a fresh harness; the violations found, as codes (empty: every invariant held). */
+async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<string[]> {
+  scriptedSdk.reset();
+  const h = createTurnHarness();
+  const unhandled: unknown[] = [];
+  const onRejection = (reason: unknown) => { unhandled.push(reason); };
+  process.on("unhandledRejection", onRejection);
+  try {
+    for (const g of GATES) scriptedSdk.gates.arm(g);
+    // Keyed: a turn rewound before the pull leaves no script for the probe to take.
+    scriptedSdk.scriptFor("p1", heldScript());
+    h.send("p1", { interactive: true });
+    await h.settle();
+    for (const step of schedule) {
+      if ("gate" in step) scriptedSdk.gates.release(GATES[step.gate - 1]!);
+      else await act(h, step.action);
+      await h.settle();
+    }
+    for (const g of GATES) scriptedSdk.gates.release(g);
+    await h.settle();
+    // Past every bounded wait: a stop the CLI did not take (5 s), a close's child wait (10 s).
+    await vi.advanceTimersByTimeAsync(11_000);
+    await h.settle();
+    const codes = await violations(h, schedule.some((s) => "action" in s && s.action === "shutdown"));
+    return unhandled.length ? [...codes, `unhandled-rejection:${String(unhandled[0])}`] : codes;
+  } finally {
+    process.off("unhandledRejection", onRejection);
+  }
+}
+
+/** The trace's violations, then (unless the manager was stopped) a probe turn that must run and answer for itself, with no timer left. */
+export async function violations(h: TurnHarness, shutdown: boolean): Promise<string[]> {
+  const found = new Set(checkTrace(h));
+  if (!shutdown) {
+    const probe = h.send("probe");
+    await h.settle();
+    if (probe.outcome?.kind !== "resolved" || probe.outcome.value !== replyTo("probe")) found.add("unusable");
+    if (vi.getTimerCount() > 0) found.add("timers-left");
+  }
+  return [...found].sort();
+}
+
+/** Every distinct violation set seen over the schedules, with how often and one schedule that shows it. */
+export async function explore(list: Array<Array<ScheduleStep<Action>>>): Promise<Map<string, { count: number; example: Array<ScheduleStep<Action>> }>> {
+  const seen = new Map<string, { count: number; example: Array<ScheduleStep<Action>> }>();
+  for (const schedule of list) {
+    for (const code of await runSchedule(schedule)) {
+      const entry = seen.get(code) ?? { count: 0, example: schedule };
+      entry.count++;
+      seen.set(code, entry);
+    }
+  }
+  return seen;
+}
+
+/** A schedule as one readable line, for a failure message. */
+export function describeSchedule(schedule: Array<ScheduleStep<Action>>): string {
+  return schedule.map((s) => ("gate" in s ? GATES[s.gate - 1] : s.action)).join(" → ");
+}

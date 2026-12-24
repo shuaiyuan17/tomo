@@ -124,6 +124,8 @@ const TERMINAL = (s: ScriptStep): boolean =>
 /** The SDK transport's error for a child that died (`getProcessExitError` in the bundled sdk.mjs). */
 const exitMessage = (code: number): string => `Claude Code process exited with code ${code}`;
 export const signalMessage = (signal: string): string => `Claude Code process terminated by signal ${signal}`;
+/** What the real SDK's `Query.cleanup` rejects a pending control request with when no stream error is given (`qF` in sdk.mjs). */
+const queryClosed = (): Error => Object.assign(new Error("Query closed before response received"), { transportError: "query_closed" });
 
 /** What the fake answers for a turn no script was queued for. */
 export const replyTo = (prompt: string): string => `re:${prompt}`;
@@ -548,8 +550,12 @@ export class FakeQuery {
             await new Promise<void>((r) => { this.wake = r; });
             continue;
           }
-          if ("__throw" in event) throw event.__throw;
-          if ("__end" in event) return { done: true, value: undefined };
+          if ("__throw" in event) {
+            const err = event.__throw as Error;
+            this.failPendingControl(err);
+            throw err;
+          }
+          if ("__end" in event) { this.failPendingControl(queryClosed()); return { done: true, value: undefined }; }
           return { done: false, value: event };
         }
       },
@@ -560,6 +566,7 @@ export class FakeQuery {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.failPendingControl(queryClosed());
     if (this.running) {
       this.running.turn.end ??= "closed";
       this.running.aborted = true;
@@ -573,12 +580,30 @@ export class FakeQuery {
     void this.sdk.gates.pass("sdk.childExit").then(() => signal ? this.exitChild(null, signal) : this.exitChild(0));
   }
 
+  /**
+   * A control request still unanswered when the query ends (its stream threw
+   * or ended, or it was closed) rejects, as the real SDK's `Query.cleanup`
+   * rejects every pending control response: with the stream's error, else
+   * "Query closed before response received".
+   */
+  private readonly controlWaiters = new Set<(err: Error) => void>();
+  private pendingControl(answered: Promise<void>): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      this.controlWaiters.add(reject);
+      void answered.then(() => { this.controlWaiters.delete(reject); resolve(); });
+    });
+  }
+  private failPendingControl(err: Error): void {
+    for (const reject of this.controlWaiters) reject(err);
+    this.controlWaiters.clear();
+  }
+
   async interrupt(): Promise<{ still_queued: string[] }> {
     this.interrupts.push(this.running?.turn.n ?? 0);
     // The SDK writes it behind the message it pulled, so the CLI reads the
     // two in order: sent before the first turn started, it is latched.
     if (this.turns.length === 0 && !this.closed) this.latched = true;
-    await this.sdk.gates.pass("sdk.interrupt");
+    await this.pendingControl(this.sdk.gates.pass("sdk.interrupt"));
     if (this.sdk.interruptAnswer === "reject") throw new Error("interrupt refused");
     // A message the CLI holds but no turn took survives (SDKControlInterruptResponse.still_queued);
     // a latched one is listed too, though its turn starts aborted.
@@ -597,8 +622,8 @@ export class FakeQuery {
     if (!this.sdk.cancelsQueued) return undefined;
     return async (uuid: string) => {
       this.cancels.push(uuid);
-      await this.sdk.gates.pass("sdk.cancel");
-      if (this.closed || this.dead) throw new Error("Query closed before response received");
+      await this.pendingControl(this.sdk.gates.pass("sdk.cancel"));
+      if (this.closed || this.dead) throw queryClosed();
       const taken = this.inputs.find((i) => i.uuid === uuid);
       const at = this.queued.findIndex((m) => m.uuid === uuid);
       if (at >= 0) {

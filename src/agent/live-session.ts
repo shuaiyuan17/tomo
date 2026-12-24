@@ -1394,7 +1394,9 @@ export class LiveSession implements RuntimeSession {
     if (outcome.failed) {
       if (this.stopRequestedFor === request) this.stopRequestedFor = null;
       log.warn({ err: outcome.err, session: this.sessionKey }, "Could not stop the running turn");
-      return "still-running";
+      // Refused by a CLI that has since gone (the SDK rejects a pending request
+      // when its query ends): whether the message runs again is the manager's to say.
+      return this.alive ? "still-running" : "nothing-running";
     }
     if (!latchable && this.survivesInterrupt(request, outcome.stillQueued)) {
       if (this.stopRequestedFor === request) this.stopRequestedFor = null;

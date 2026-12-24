@@ -1147,6 +1147,43 @@ describe("Stop and what the CLI answers", () => {
     await expectHealthy(h);
   });
 
+  it("the CLI dying while the soft stop waits for its answer: the SDK rejects the interrupt, Stop says it could not stop, and the R1 retry runs the message (F10) [P1, R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { hang: true }], [{ text: "again" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.gates.arm("sdk.interrupt");
+    const stopped = h.stop(OWNER);
+    await h.settle();
+    scriptedSdk.current(OWNER)!.crash(1);
+    await h.settle();
+    expect(await stopped).toBe(false);
+    expect(h.stops[0].outcome).toBe("still-running");
+    expect(resolvedWith(t)).toBe("again");
+    expect(t.replyContext.stopped).toBeUndefined();
+    expect(scriptedSdk.queries.map((q) => q.inputs.map((i) => i.text))).toEqual([["p"], ["p"]]);
+    scriptedSdk.gates.release("sdk.interrupt");
+  });
+
+  it("shutdown closing the session while the soft stop waits for its answer: the SDK rejects the interrupt and Stop says nothing is left running; the turn is cut short, not retried (F10) [P1, X1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { hang: true }]);
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.gates.arm("sdk.interrupt");
+    const stopped = h.stop(OWNER);
+    await h.settle();
+    h.manager.beginShutdown();
+    const shutdown = h.manager.stop();
+    await h.settle();
+    expect(await stopped).toBe(false);
+    expect(h.stops[0].outcome).toBe("nothing-running");
+    await shutdown;
+    expect(t.shutdownInterrupted).toBe(true);
+    expect(scriptedSdk.queries).toHaveLength(1);
+    scriptedSdk.gates.release("sdk.interrupt");
+  });
+
   it("a result that arrives while the CLI leaves the stop unanswered ends the turn: the hard stop neither fails it nor closes the session [P1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.gates.arm("sdk.interrupt");

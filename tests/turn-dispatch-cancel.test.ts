@@ -407,7 +407,7 @@ describe("a cancel racing the rest of the turn path", () => {
     expect(scriptedSdk.queries[0].interrupts).toEqual([]);
   });
 
-  it("the CLI crashing while the cancel is in flight: Stop answers false, the turn is retried once on a new CLI [P1, R1]", async () => {
+  it("the CLI crashing while the cancel is in flight: the SDK rejects the cancel, Stop says it could not stop, and the turn is retried once on a new CLI (F10) [P1, R1]", async () => {
     const h = createTurnHarness();
     const t = await queuedBehindCliTurn(h);
     scriptedSdk.gates.arm("sdk.cancel");
@@ -418,8 +418,8 @@ describe("a cancel racing the rest of the turn path", () => {
     scriptedSdk.gates.release("sdk.cancel");
     await h.settle();
     expect(await stopped).toBe(false);
-    // The session died under the Stop; whether the R1 retry then runs the message is not known yet.
-    expect(h.stops.at(-1)!.outcome).toBe("nothing-running");
+    // The session died under the Stop, and its turn goes on to the R1 retry.
+    expect(h.stops.at(-1)!.outcome).toBe("still-running");
     expect(resolvedWith(t)).toBe(replyTo("p"));
     expect(scriptedSdk.queries).toHaveLength(2);
     await expectHealthy(h);

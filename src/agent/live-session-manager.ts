@@ -259,6 +259,10 @@ export class LiveSessionManager {
     if (!live?.isAlive() || !live.isBusy()) return this.hasTurnToRun(key) ? "still-running" : "nothing-running";
     const outcome = await live.stop();
     if (!live.isAlive()) this.closeToResume(key, live);
+    // The session died under the Stop: a turn on the key nothing ended goes
+    // on to its R1 retry. Only then: right after a result arrives its token
+    // is still there, and that turn has nothing left to run.
+    if (outcome === "nothing-running" && !live.isAlive() && !this.stopping && this.hasTurnToRun(key)) return "still-running";
     return outcome;
   }
 

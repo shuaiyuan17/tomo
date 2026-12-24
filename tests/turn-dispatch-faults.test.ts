@@ -1290,6 +1290,51 @@ describe("Stop and what the CLI answers", () => {
     await expectHealthy(h);
   });
 
+  it("the R1 retry's prompt taken back after the first attempt's CLI ran a tool and died: stopped, not marked not run (it ran), no stats [P1, R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { toolResult: "ok" }, { gate: "hold" }, { exit: 1 }]);
+    const t = h.send("p");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("hold")).toBe(true);
+    scriptedSdk.gates.arm("sdk.pull");
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(scriptedSdk.queries).toHaveLength(2);
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    scriptedSdk.gates.release("sdk.pull");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext.stopped).toBe(true);
+    expect(t.replyContext.notRun).toBeUndefined();
+    expect(t.promptHandedOff).toBe(1);
+    expect(scriptedSdk.queries[1].inputs).toEqual([]);
+    // The retry's attempt ran nothing: no result's stats are published for it.
+    expect(h.stats).toEqual([]);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("the same Stop on a request no attempt handed off (the first CLI died before its pull): not run [P1, R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.gates.arm("sdk.pull");
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.current(OWNER)!.crash(1);
+    await h.settle();
+    expect(scriptedSdk.queries).toHaveLength(2);
+    expect(t.promptHandedOff).toBe(0);
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    scriptedSdk.gates.release("sdk.pull");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext.notRun).toBe(true);
+    expect(scriptedSdk.inputsOn(OWNER)).toEqual([]);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
   it("a stop the CLI refuses answers false; the turn goes on to its end, not marked stopped [P1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.interruptAnswer = "reject";

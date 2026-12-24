@@ -459,6 +459,42 @@ describe("a cron run the owner stopped is not recorded as finished", () => {
     } finally { scheduler.stop(); await agent.stop(); }
   });
 
+  it("a one-shot the CLI took before it died, stopped while its retry waited for the pull, did run: parked, reported, not hidden as not run [P1, R1]", async () => {
+    // The seed and the cron run's first attempt are pulled; the retry's waits, so it is still in the session's input queue.
+    let pulls = 0;
+    let allowPull!: () => void;
+    const held = new Promise<void>((resolve) => { allowPull = resolve; });
+    mockSdk.beforePull = () => (++pulls >= 3 ? held : Promise.resolve());
+    const { agent, path, store, addDue } = await setup();
+    const job = addDue("reminder", "once", "TAKEN-CRON");
+    const runs = hangingRuns();
+    const queued = () => (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { inputQueue: unknown[] }> })
+      .liveSessions.get("telegram:12345")?.inputQueue.length ?? 0;
+    const notices: string[] = [];
+    vi.spyOn(agent, "notifyOwner").mockImplementation(async (text: string) => { notices.push(text); return true; });
+    const scheduler = new CronScheduler(agent, store);
+    scheduler.start();
+    try {
+      await waitFor(() => expect(runs.started).toBe(1));
+      // The first attempt's CLI dies before anything shipped: R1 retries it on a new CLI.
+      const queries = mockSdk.queryControllers.length;
+      mockSdk.queryControllers.at(-1)!.fail("Claude Code process exited with code 1");
+      await waitFor(() => expect(mockSdk.queryControllers.length).toBe(queries + 1));
+      await waitFor(() => expect(queued()).toBe(1));
+      await expect(agent.stopTurn("telegram:12345")).resolves.toBe(true);
+      await interruptedOnDisk(path, job.id);
+      allowPull();
+      const kept = new CronStore(path).get(job.id)!;
+      expect(kept.enabled).toBe(false);
+      expect(kept.nextRunAt).toBeNull();
+      // The owner is told: the first attempt may have done part of the job.
+      await waitFor(() => expect(notices).toHaveLength(1));
+      expect(notices[0]).toContain('"reminder"');
+      expect(notices[0]).toContain("did NOT finish");
+      expect(runs.started).toBe(1);
+    } finally { scheduler.stop(); await agent.stop(); }
+  });
+
   it("a recurring run Stop took back before the SDK pulled its prompt never ran: next normal slot, no notice [P1]", async () => {
     let pulls = 0;
     let allowPull!: () => void;

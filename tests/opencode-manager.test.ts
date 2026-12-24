@@ -811,6 +811,36 @@ describe("what the session runtime decides, as the manager passes it on", () => 
     expect(await w.manager.getOrCreateLiveSession(OWNER)).toBe(session);
   });
 
+  it.each([
+    ["after the first attempt reached the host: stopped, not marked not run (it may have run)", true],
+    ["when no attempt reached the host: not run", false],
+  ] as const)("the R1 retry stopped in the tick it was sent in, %s [P1, R1]", async (_name, handedOff) => {
+    const w = world();
+    await ownerTurn(w);
+    const first = await w.manager.getOrCreateLiveSession(OWNER);
+    const proto = Object.getPrototypeOf(first) as RuntimeSession;
+    const realSend = proto.send;
+    let calls = 0;
+    const spy = vi.spyOn(proto, "send").mockImplementation(function (this: RuntimeSession, options) {
+      calls++;
+      if (calls === 1) {
+        if (handedOff) options.onPromptHandedOff?.();
+        return Promise.reject(new Error("Session is closed"));
+      }
+      const done = realSend.call(this, options);
+      void this.stop();
+      return done;
+    });
+    try {
+      const replyContext: { stopped?: boolean; notRun?: boolean } = {};
+      await w.manager.runWithRetry({ key: OWNER, prompt: "retried", replyContext } as Parameters<LiveSessionManager["runWithRetry"]>[0]);
+      expect(calls).toBe(2);
+      expect(replyContext.stopped).toBe(true);
+      expect(replyContext.notRun).toBe(handedOff ? undefined : true);
+      expect(w.prompts().map((prompt) => prompt.text)).not.toContain("retried");
+    } finally { spy.mockRestore(); }
+  });
+
   it("delivers a step's text when the step ends, not when the text does", async () => {
     const w = world();
     const blocks: string[] = [];

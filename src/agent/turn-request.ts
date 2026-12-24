@@ -17,9 +17,11 @@ export interface ReplyContext { turnId: string; channel: string; requestId?: str
    */
   stopped?: boolean;
   /**
-   * With `stopped`: Stop took the turn back before any of it ran (before the
-   * SDK pulled its message, or out of the CLI's queue). Nothing is recorded
-   * for it, and what its prompt carried was not read.
+   * With `stopped`: no attempt of this request reached a CLI's turn. Stop took
+   * it back before the SDK pulled its message, or out of the CLI's queue, and
+   * no earlier attempt (one a session error ended before the R1 retry) had
+   * been handed off. What its prompt carried was not read. Set by the
+   * dispatch, which knows the request's hand-offs (see `onNotRun` for one attempt).
    */
   notRun?: boolean;
   /** Voice in, voice out: the last message answered was spoken (a joining steer overwrites it). */
@@ -49,6 +51,8 @@ interface SteerJoin {
   onPromptHandedOff?: () => void;
   /** See TurnRequest.onFolded (any steered input, not only web). */
   onFolded?: TurnRequest["onFolded"];
+  /** See TurnRequest.onNotRun. */
+  onNotRun?: () => void;
 }
 /**
  * One attempt at a turn, as steers the CLI folds into it see it: `retried`
@@ -83,6 +87,8 @@ export interface SendOptions extends TurnInputOptions {
   replyContext?: ReplyContext;
   /** See MessageRequest.onPromptHandedOff. */
   onPromptHandedOff?: () => void;
+  /** See TurnRequest.onNotRun. */
+  onNotRun?: () => void;
 }
 /** Arguments to LiveSession.steer(). */
 export interface SteerOptions extends TurnInputOptions {
@@ -105,6 +111,12 @@ export interface TurnRequest {
   onFolded?: (fold: { into: TurnAttempt | undefined; uuid: string | undefined }) => void;
   /** See TurnInputOptions.attempt. */
   attempt?: TurnAttempt;
+  /**
+   * This attempt ended stopped with nothing run (taken back before the hand-off,
+   * or dropped in the CLI's queue), as it ends. Whether the request ran at all
+   * is the caller's (ReplyContext.notRun): an earlier attempt may have.
+   */
+  onNotRun?: () => void;
   mirrorJoined?: boolean;
   resolve: (response: string) => void | Promise<void>;
   reject: (err: Error) => void | Promise<void>;

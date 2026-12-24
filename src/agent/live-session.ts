@@ -967,7 +967,7 @@ export class LiveSession implements RuntimeSession {
    * dropped it unrun: a cancel it answered false though it took effect (a
    * cancel-pending mark, a batch dequeued for the next turn), or one it
    * answered too late. No result will come, so the turn would wait out the
-   * inactivity timeout; it ends stopped, `notRun`, now. A `cancelled` also
+   * inactivity timeout; it ends stopped, nothing run (`onNotRun`), now. A `cancelled` also
    * follows an interrupted turn's own result (observed), which then decided
    * already; one after `started` is left to the result it is owed.
    */
@@ -1452,17 +1452,15 @@ export class LiveSession implements RuntimeSession {
 
   /**
    * The owner's Stop took the turn back before any of it ran: it ends stopped,
-   * `notRun`, and the next turn may start. A steer joined to it meanwhile was
+   * having run nothing (`onNotRun`), and the next turn may start. A steer joined to it meanwhile was
    * folded into a turn the CLI did run (one it started itself, with this
    * message queued behind it): the model has it, so it resolves merged, not
    * failed or run again.
    */
   private settleNotRun(request: TurnRequest, why: string): void {
     this.publishSignal({ kind: "stopped" });
-    if (request.replyContext) {
-      request.replyContext.stopped = true;
-      request.replyContext.notRun = true;
-    }
+    if (request.replyContext) request.replyContext.stopped = true;
+    request.onNotRun?.();
     if (this.stopRequestedFor === request) this.stopRequestedFor = null;
     log.info({ session: this.sessionKey }, why);
     const merged = this.mergedRequests;
@@ -1656,7 +1654,7 @@ export class LiveSession implements RuntimeSession {
   }
 
   async send(options: SendOptions): Promise<string> {
-    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext, onPromptHandedOff, onModelHolds, attempt } = options;
+    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext, onPromptHandedOff, onModelHolds, attempt, onNotRun } = options;
     if (!this.alive) throw new Error("Session is closed");
 
     const content = buildContentBlocks(text, images, documents);
@@ -1680,6 +1678,7 @@ export class LiveSession implements RuntimeSession {
         ...(onPromptHandedOff ? { onPromptHandedOff } : {}),
         ...(onModelHolds ? { onModelHolds } : {}),
         ...(attempt ? { attempt } : {}),
+        ...(onNotRun ? { onNotRun } : {}),
         replyContext,
       };
       // Rejects only if the session dies before the claim; once claimed, the
@@ -1695,14 +1694,14 @@ export class LiveSession implements RuntimeSession {
    */
   async steer(options: SteerOptions): Promise<string> {
     const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience, attempt, join = {} } = options;
-    const { replyContext, onJoined, canJoin, onHandedOff, onPromptHandedOff, onFolded } = join;
+    const { replyContext, onJoined, canJoin, onHandedOff, onPromptHandedOff, onFolded, onNotRun } = join;
     if (!this.alive) throw new Error("Session is closed");
     // Re-checked at injection with no await: missing audience evidence fails
     // closed, back to the queue (SteerDeclinedError).
     if (replyContext?.channel === "web" && (!this.isBusy() || !this.isInteractiveTurn() || canJoin?.() !== true)) {
       throw new SteerDeclinedError();
     }
-    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff, ...(onModelHolds ? { onModelHolds } : {}), ...(attempt ? { attempt } : {}) });
+    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff, ...(onModelHolds ? { onModelHolds } : {}), ...(attempt ? { attempt } : {}), ...(onNotRun ? { onNotRun } : {}) });
 
     // A suppressed turn never delivers its reply text, so the note travels with
     // the message saying where to answer: the asker's chat (a summoned group's
@@ -1738,6 +1737,7 @@ export class LiveSession implements RuntimeSession {
         ...(onBlockRetract ? { onBlockRetract } : {}),
         ...(onFolded ? { onFolded } : {}),
         ...(attempt ? { attempt } : {}),
+        ...(onNotRun ? { onNotRun } : {}),
       };
       // Keyed on the text the CLI received (note included): that is what it
       // echoes back, and matchSteerEchoes compares verbatim.

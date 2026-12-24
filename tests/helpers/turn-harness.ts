@@ -469,6 +469,10 @@ export function checkTrace(h: TurnHarness): string[] {
     }
   }
 
+  // P1: a request that ended not run (taken back, or cancelled in the CLI's
+  // queue) was taken by no CLI turn, on this CLI or an earlier attempt's.
+  for (const t of h.handles) if (t.replyContext.notRun && turnsTaking(sdk, t.key, t.prompt).length > 0) add(`notrun-ran:${t.id}`);
+
   // P1: a Stop that answered true ends its target stopped (or failed).
   for (const s of h.stops) {
     if (!s.ok || !s.target) continue;
@@ -481,8 +485,6 @@ export function checkTrace(h: TurnHarness): string[] {
     if (hit && ownerText(sdk, t.key, hit) !== t.prompt) add(`stop-hit-other:${t.id}`);
     // A prompt still in Tomo's queue is taken back: no interrupt, which could only reach another turn.
     if (s.queued && s.interruptedTurn !== undefined) add(`stop-withdrawn-interrupt:${t.id}`);
-    // Ended as not run (taken back, or cancelled in the CLI's queue): no CLI turn may have run it.
-    if (t.replyContext.notRun && turnsOwnedBy(sdk, t).length > 0) add(`notrun-ran:${t.id}`);
     if (s.afterResult) {
       // Pressed after the result there is nothing left to stop: it answers false.
       add(`stop-after-result:${t.id}`);

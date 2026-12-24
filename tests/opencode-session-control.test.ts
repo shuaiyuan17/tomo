@@ -105,12 +105,13 @@ describe("stop, interrupt and steer", () => {
 
   it("stop() in the same tick as send(): the turn is stopped before it starts, and the next one runs", async () => {
     const replyContext: ReplyContext = { turnId: "t-now", channel: "telegram" };
-    const done = o.session.send({ text: "never sent", replyContext });
+    const onNotRun = vi.fn();
+    const done = o.session.send({ text: "never sent", replyContext, onNotRun });
     expect(await o.session.stop()).toBe(true);
     expect(await done).toBe("NO_REPLY");
     expect(replyContext.stopped).toBe(true);
-    // Nothing ran: a stopped cron run sends no "may have partly run" notice.
-    expect(replyContext.notRun).toBe(true);
+    // This attempt ran nothing (whether the request did is the dispatch's: ReplyContext.notRun).
+    expect(onNotRun).toHaveBeenCalledTimes(1);
     await tick();
     expect(o.prompts()).toEqual([]);
     expect(o.session.isBusy()).toBe(false);
@@ -125,15 +126,16 @@ describe("stop, interrupt and steer", () => {
 
   it("stop() before the prompt was sent: it is never sent, and the turn ends as stopped", async () => {
     const replyContext: ReplyContext = { turnId: "t-early", channel: "telegram" };
-    const done = o.session.send({ text: "never sent", replyContext });
+    const onNotRun = vi.fn();
+    const done = o.session.send({ text: "never sent", replyContext, onNotRun });
     for (let i = 0; i < 50 && !o.session.isBusy(); i++) await Promise.resolve();
     expect(o.session.isBusy()).toBe(true);
     expect(o.prompts()).toEqual([]);
     expect(await o.session.stop()).toBe(true);
     expect(await done).toBe("NO_REPLY");
     expect(replyContext.stopped).toBe(true);
-    // Nothing ran: a stopped cron run sends no "may have partly run" notice.
-    expect(replyContext.notRun).toBe(true);
+    // This attempt ran nothing (whether the request did is the dispatch's: ReplyContext.notRun).
+    expect(onNotRun).toHaveBeenCalledTimes(1);
     await tick();
     expect(o.prompts()).toEqual([]);
     expect(o.session.isAlive()).toBe(true);

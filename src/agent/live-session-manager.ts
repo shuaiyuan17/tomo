@@ -28,7 +28,7 @@ import type { ModelRef } from "../runtime/model-ref.js";
 import type { PreparedOpencodeSession } from "../runtime/opencode/index.js";
 import type { RuntimeSession } from "../runtime/session.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
-import type { TurnRequest } from "./turn-request.js";
+import type { ReplyContext, TurnRequest } from "./turn-request.js";
 import { createTurnAttempt, transcriptHoldsMessage } from "./folded-steer.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { assertSharedProfileHistory, profileMonitorForModel, requireAvailableProfile, subscriptionFailoverEnabled } from "./subscription-routing.js";
@@ -1170,6 +1170,7 @@ export class LiveSessionManager {
       req.onPromptHandedOff?.();
     };
     const onModelHolds = req.onModelHolds;
+    const notRun = notRunTracker(req.replyContext);
     // Told to steers the CLI folds into this turn: whether it runs again (R3).
     const attempt = createTurnAttempt();
     const retryAttempt = createTurnAttempt();
@@ -1219,12 +1220,12 @@ export class LiveSessionManager {
         bound.sent = true;
       }
       const sessionPrompt = this.links.handoffPrompt(req, session, this.promptNotes.promptFor(key, req.contextNote, session, prompt));
-      return await this.runTurnOnSession(key, session, steer, () => req.replyContext?.notRun !== true && (handOffs > 0 || req.replyContext?.stopped !== true), () => (steer
+      return await this.runTurnOnSession(key, session, steer, () => !notRun.attemptRanNothing() && (handOffs > 0 || req.replyContext?.stopped !== true), () => (steer
         ? session!.steer({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience: steerAudience, join: {
           replyContext: req.replyContext, onJoined: req.onJoined, onHandedOff: req.onHandedOff,
-          onPromptHandedOff, onFolded,
+          onPromptHandedOff, onFolded, onNotRun: notRun.onNotRun,
           canJoin: () => this.deps.isOwnAudienceTurn(key) }, attempt })
-        : session!.send({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds, attempt })));
+        : session!.send({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds, attempt, onNotRun: notRun.onNotRun })));
     } catch (err) {
       // Declined before injection: nothing ran. The caller re-queues it.
       if (err instanceof SteerDeclinedError) throw err;
@@ -1332,10 +1333,11 @@ export class LiveSessionManager {
         const earlierCalls = blockCalls;
         const earlierHandOffs = handOffs;
         const retryRetract = onBlockRetract && ((block: string, outgoing: string, seq: number) => onBlockRetract(block, outgoing, seq + earlierCalls));
+        notRun.nextAttempt(earlierHandOffs);
         attempt.settle(resumes);
         try {
-          return await this.runTurnOnSession(key, retrySession, false, () => req.replyContext?.notRun !== true && (handOffs > earlierHandOffs || req.replyContext?.stopped !== true), () =>
-            retrySession.send({ text: retryPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract: retryRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds, attempt: retryAttempt }));
+          return await this.runTurnOnSession(key, retrySession, false, () => !notRun.attemptRanNothing() && (handOffs > earlierHandOffs || req.replyContext?.stopped !== true), () =>
+            retrySession.send({ text: retryPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract: retryRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds, attempt: retryAttempt, onNotRun: notRun.onNotRun }));
         } catch (retryErr) {
           // Ended as a first attempt would be: by /rewind, by shutdown, or by
           // its own timeout (closed the same way, so the turn after it waits
@@ -1532,7 +1534,7 @@ export class LiveSessionManager {
    * response or an SDK error result (its id and stats are kept, or it could not
    * resume). A steer merged into another turn records nothing, and neither
    * does a turn Stop ended before any of it ran (`ran` false: before the SDK
-   * took its prompt, or cancelled in the CLI's queue, `notRun`): the
+   * took its prompt, or cancelled in the CLI's queue: `onNotRun`): the
    * session's last result is still the previous turn's, and publishing it
    * would count that turn's cost again. Every other rejection is a session
    * error for the retry logic.
@@ -1700,4 +1702,25 @@ export class LiveSessionManager {
       if (timer) clearTimeout(timer);
     }
   }
+}
+
+/**
+ * Stop's "nothing ran", per attempt and per request. An attempt that ended
+ * with nothing run (`onNotRun`) publishes no stats. The request ran nothing
+ * (`ReplyContext.notRun`) only if no attempt before it was handed off either:
+ * the R1 retry's prompt taken back after the first attempt's tools ran is
+ * stopped, not not run, or cron would hide a partly run job.
+ */
+function notRunTracker(replyContext: ReplyContext | undefined) {
+  let ranNothing = false;
+  let handOffsBefore = 0;
+  return {
+    onNotRun: (): void => {
+      ranNothing = true;
+      if (handOffsBefore === 0 && replyContext) replyContext.notRun = true;
+    },
+    attemptRanNothing: (): boolean => ranNothing,
+    /** The retry starts, after `handOffs` hand-offs by the attempts before it. */
+    nextAttempt: (handOffs: number): void => { ranNothing = false; handOffsBefore = handOffs; },
+  };
 }

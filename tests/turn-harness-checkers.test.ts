@@ -116,6 +116,10 @@ describe("each bad trace is rejected", () => {
       h.handles[2]!.replyContext.notRun = true;
       h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, queued: false, afterResult: false, cancelAsked: true, cli: 0 });
     }, "notrun-ran:T3"],
+    ["a request marked not run, with no Stop of its own recorded, that a CLI took (as when an R1 retry's prompt is taken back after the first attempt ran)", (h) => {
+      h.handles[0]!.replyContext.stopped = true;
+      h.handles[0]!.replyContext.notRun = true;
+    }, "notrun-ran:T1"],
     ["a result's stats published twice", (h) => { h.stats.push({ ...h.stats.at(-1)! }); }, "stats-repeated:dm:owner"],
     ["a turn that failed with a signal, nothing shipped", (h) => {
       h.handles[2]!.shipped = [];

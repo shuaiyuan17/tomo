@@ -140,6 +140,21 @@ describe("tomo db export pending-notes (the rollback path)", () => {
     expect(existsSync(legacyFile)).toBe(false);
   });
 
+  it("names the stores for one it does not know, asks for --overwrite for a copy over a file, and says when there is no database", async () => {
+    const unknown = await run(["export", "nope"]);
+    expect([unknown.exitCodes, unknown.errors]).toEqual([[1], ['Unknown store "nope". Stores: pending-notes, inbox, cron']]);
+    store().setPendingNotes("dm:alice", ["a1"]);
+    const out = join(paths.home, "taken.json");
+    writeFileSync(out, "keep me");
+    const taken = await run(["export", "pending-notes", "--out", out]);
+    expect([taken.exitCodes, taken.errors]).toEqual([[1], [`${out} already exists; pass --overwrite to replace it.`]]);
+    expect(readFileSync(out, "utf8")).toBe("keep me");
+    const missing = join(paths.home, "missing.db");
+    const none = await run(["export", "pending-notes", "--from", missing, "--out", join(paths.home, "x.json")]);
+    expect([none.exitCodes, none.errors]).toEqual([[1], [`No database at ${missing}.`]]);
+    rmSync(out);
+  });
+
   it("refuses a damaged database rather than moving it aside and exporting an empty one", async () => {
     mkdirSync(join(paths.tomoHome, "data"), { recursive: true });
     writeFileSync(dbPath, "garbage ".repeat(600));

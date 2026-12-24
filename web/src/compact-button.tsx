@@ -49,7 +49,9 @@ export function CompactButton({ bootstrap, refresh, ownerSession, running, reque
       errorTimer.current = setTimeout(() => setError(null), COMPACT_NOTICE_MS);
     }
   };
-  return <span className="relative">
+  // Out of the way until the row is pointed at or focused; a touch screen has neither, so it stays, dimmed.
+  const quiet = !open && error === null && (button.state === "busy" || (button.state === "ready" && !button.note));
+  return <span className={cn("relative transition-[--fade]", quiet ? "fade-0 group-hover/context:fade-100 focus-within:fade-100 pointer-coarse:fade-70 [@media(hover:none)]:fade-70" : "fade-100")}>
     <Popover open={open} onOpenChange={setOpen}>
       <Tip label={button.label}>
         <span className="inline-flex">

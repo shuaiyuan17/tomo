@@ -57,6 +57,11 @@ export function stopNote(outcome: WebStopResult["outcome"]): { text: Message; wa
   }
 }
 
+/** What Stop did, from its answer: an older daemon sends only `stopped`. */
+export function stopOutcomeOf(result: { stopped: boolean; outcome?: WebStopResult["outcome"] }): WebStopResult["outcome"] {
+  return result.outcome ?? (result.stopped ? "stopped" : "nothing-running");
+}
+
 /** A turn status as the page holds it: `at` is when it arrived (local clock). */
 export interface TurnStatus { status: WebTurnStatus; at: number }
 

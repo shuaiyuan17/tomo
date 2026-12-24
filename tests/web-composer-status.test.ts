@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WebRequest } from "../src/web/protocol.js";
-import { composerStatus, composerStatusIsProblem, composerStatusSpoken, elapsedLabel, rateLimitNotice, requestStamp, stopNote, toolName, turnDetail, turnOutcome, TYPING_ACTIVITY, type ComposerNote, type TurnStatus } from "../web/src/composer-status.js";
+import { composerStatus, composerStatusIsProblem, composerStatusSpoken, elapsedLabel, rateLimitNotice, requestStamp, stopNote, stopOutcomeOf, toolName, turnDetail, turnOutcome, TYPING_ACTIVITY, type ComposerNote, type TurnStatus } from "../web/src/composer-status.js";
 import { modelLabel } from "../web/src/tasks.js";
 import { deferred } from "../web/src/i18n/message.js";
 
@@ -40,6 +40,13 @@ describe("composer status: one line, one source", () => {
     const ended = { activity: undefined, note: { text: note.text, at: requestStamp(running), warn: note.warn }, latest: req("completed"), settled: null, turn: { status: { kind: "stopped" as const }, at: 0 } };
     expect(composerStatus(ended)).toBe("Stopped");
     expect(composerStatusIsProblem(ended)).toBe(false);
+  });
+
+  it("reads Stop's answer from a daemon that sends no `outcome` (older than the page) by `stopped` alone (F10)", () => {
+    expect(stopOutcomeOf({ stopped: true })).toBe("stopped");
+    expect(stopOutcomeOf({ stopped: false })).toBe("nothing-running");
+    expect(stopNote(stopOutcomeOf({ stopped: false }))?.text).toEqual(deferred.t("chat:composer.nothingToStop"));
+    expect(stopOutcomeOf({ stopped: false, outcome: "still-running" })).toBe("still-running");
   });
 
   it("states that need the owner's attention never clear on their own", () => {

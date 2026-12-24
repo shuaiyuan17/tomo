@@ -151,6 +151,8 @@ export interface InboxTurnHooks {
   onPromptHandedOff(): void;
   /** /rewind stopped the turn: a deliberate drop, never replayed after a restart. */
   rewound(): void;
+  /** The owner stopped the turn, also before the model had its prompt: a deliberate drop, never replayed after a restart. */
+  stopped(): void;
   /** The turn could not run yet (no shared-prompt session): its records stay open for whoever holds them now. */
   requeued(): void;
 }

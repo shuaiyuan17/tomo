@@ -66,6 +66,8 @@ export const mockSdk = {
   steerEchoCount: 1,
   /** Awaited once the steered message is taken and before it is echoed: calls the model made without having read it. */
   beforeSteerEcho: undefined as undefined | (() => Promise<void>),
+  /** Awaited before the mock pulls each user message from the prompt stream: while it is pending, a message waits in Tomo's input queue. */
+  beforePull: undefined as undefined | (() => Promise<void>),
   /** Context usage reported by the mock SDK's getContextUsage() after each turn. */
   contextUsage: { totalTokens: 5000, maxTokens: 200000 },
   /** When true, getContextUsage() rejects — the transient-failure path that
@@ -112,6 +114,7 @@ export function resetMockSdk(): void {
   mockSdk.steerEcho = false;
   mockSdk.steerEchoCount = 1;
   mockSdk.beforeSteerEcho = undefined;
+  mockSdk.beforePull = undefined;
   mockSdk.contextUsage = { totalTokens: 5000, maxTokens: 200000 };
   mockSdk.contextUsageFails = false;
   mockSdk.failNextQuery = null;
@@ -190,6 +193,20 @@ function enqueueAssistantTurnEvents(
   wakeConsumer();
 }
 
+/** The prompt stream, each pull held until `mockSdk.beforePull` settles (read when the query is created). */
+async function* pullWhenAllowed(prompt: AsyncGenerator): AsyncGenerator<unknown> {
+  try {
+    for (;;) {
+      await mockSdk.beforePull?.();
+      const next = await prompt.next();
+      if (next.done) return;
+      yield next.value;
+    }
+  } finally {
+    await prompt.return(undefined);
+  }
+}
+
 function createMockQuery(prompt: AsyncGenerator, sessionKey = "", systemPrompt = "") {
   // One-shot failure injection: this query's event stream throws instead of
   // producing events.
@@ -226,7 +243,7 @@ function createMockQuery(prompt: AsyncGenerator, sessionKey = "", systemPrompt =
   }
   (async () => {
     try {
-      for await (const userMsg of prompt) {
+      for await (const userMsg of (mockSdk.beforePull ? pullWhenAllowed(prompt) : prompt)) {
         if (closed) break;
 
         let text = "";

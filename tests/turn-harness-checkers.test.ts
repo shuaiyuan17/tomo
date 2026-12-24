@@ -91,22 +91,27 @@ describe("each bad trace is rejected", () => {
       h.handles[2]!.outcome = { kind: "resolved", value: SHUTDOWN_NOT_PROCESSED };
     }, "refused-taken:T3"],
     ["a turn Stop landed on that resolved unstopped", (h) => {
-      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, afterResult: false, cli: 0 });
+      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, queued: false, afterResult: false, cli: 0 });
     }, "stop-unmarked:T3"],
     ["a turn stopped before the CLI took its prompt that resolved unstopped", (h) => {
-      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: true, afterResult: false, cli: 0 });
+      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: true, queued: false, afterResult: false, cli: 0 });
     }, "stop-unmarked:T3"],
     ["a turn stopped before the CLI took its prompt that a CLI then ran to its end", (h) => {
       h.handles[2]!.replyContext.stopped = true;
-      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: true, afterResult: false, cli: 0 });
+      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: true, queued: false, afterResult: false, cli: 0 });
     }, "stop-ran:T3"],
     ["a Stop pressed after the turn's result that answered true", (h) => {
-      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, afterResult: true, cli: 0 });
+      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, queued: false, afterResult: true, cli: 0 });
     }, "stop-after-result:T3"],
     ["a Stop whose interrupt ended another request's CLI turn", (h) => {
       const p1Turn = scriptedSdk.queries[0]!.turns[0]!.n;
-      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, afterResult: false, interruptedTurn: p1Turn, cli: 0 });
+      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, queued: false, afterResult: false, interruptedTurn: p1Turn, cli: 0 });
     }, "stop-hit-other:T3"],
+    ["a Stop that took a queued prompt back and still sent an interrupt", (h) => {
+      h.handles[2]!.replyContext.stopped = true;
+      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: true, queued: true, afterResult: false, interruptedTurn: 0, cli: 0 });
+    }, "stop-withdrawn-interrupt:T3"],
+    ["a result's stats published twice", (h) => { h.stats.push({ ...h.stats.at(-1)! }); }, "stats-repeated:dm:owner"],
     ["a turn that failed with a signal, nothing shipped", (h) => {
       h.handles[2]!.shipped = [];
       h.handles[2]!.outcome = { kind: "rejected", error: new Error("Claude Code process terminated by signal SIGKILL") };

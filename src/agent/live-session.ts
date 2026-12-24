@@ -591,34 +591,43 @@ export class LiveSession implements RuntimeSession {
    * current one: re-aligning would need delivery owned by uuid.
    */
   private attributeResult(result: SdkResultLike): "ours" | "foreign" {
+    const verdict = this.whoseResult(result);
+    if (verdict === "ours") return "ours";
+    if (verdict === "names-other") {
+      log.error(
+        {
+          session: this.sessionKey,
+          current: (this.currentRequest as Partial<MessageRequest> | null)?.message?.uuid,
+          merged: this.mergedRequests.map((m) => (m as Partial<MessageRequest>).message?.uuid).filter((id) => !!id),
+          resultUuids: result.user_message_uuids ?? (result.user_message_uuid ? [result.user_message_uuid] : []),
+        },
+        "SDK result names a different request than the current one; results may be out of step (ending the current request anyway)",
+      );
+      return "ours";
+    }
+    log.warn(
+      { session: this.sessionKey, why: verdict, turns: result.num_turns, origin: result.origin?.kind, uuids: result.user_message_uuids },
+      "SDK result does not belong to the current request; ignoring it",
+    );
+    return "foreign";
+  }
+
+  /** attributeResult's decision, with no side effect: a foreign result's reason, or `names-other` (still ours). */
+  private whoseResult(result: SdkResultLike): "ours" | "names-other" | "task-notification turn" | "empty zero-turn result" {
     const current = this.currentRequest;
     const mine = (current as Partial<MessageRequest> | null)?.message?.uuid;
     if (!current || !mine) return "ours"; // idle, or a turn the CLI started (claimed unowned)
-    const ignore = (why: string): "foreign" => {
-      log.warn(
-        { session: this.sessionKey, why, turns: result.num_turns, origin: result.origin?.kind, uuids: result.user_message_uuids },
-        "SDK result does not belong to the current request; ignoring it",
-      );
-      return "foreign";
-    };
     const stamped = result.user_message_uuids ?? (result.user_message_uuid ? [result.user_message_uuid] : []);
     const merged = this.mergedRequests.map((m): string | undefined => (m as Partial<MessageRequest>).message?.uuid).filter((id): id is string => !!id);
     const namesOurs = stamped.includes(mine) || merged.some((id) => stamped.includes(id));
     // Naming our uuid makes it ours whatever its origin: the CLI folds a queued
     // message into a task-notification turn.
-    if (result.origin?.kind === "task-notification" && !namesOurs) return ignore("task-notification turn");
-
+    if (result.origin?.kind === "task-notification" && !namesOurs) return "task-notification turn";
     if (stamped.length === 0) {
       const empty = result.subtype === "success" && !result.is_error && result.num_turns === 0 && !result.result;
-      return empty && !this.turnSawAssistant ? ignore("empty zero-turn result") : "ours";
+      return empty && !this.turnSawAssistant ? "empty zero-turn result" : "ours";
     }
-    if (!namesOurs) {
-      log.error(
-        { session: this.sessionKey, current: mine, merged, resultUuids: stamped },
-        "SDK result names a different request than the current one; results may be out of step (ending the current request anyway)",
-      );
-    }
-    return "ours";
+    return namesOurs ? "ours" : "names-other";
   }
 
   private publishRead(event: SDKMessage): void {
@@ -1217,8 +1226,9 @@ export class LiveSession implements RuntimeSession {
   /** The request whose turn the owner asked to stop; its result is a clean end, not a failure. */
   private stopRequestedFor: TurnRequest | null = null;
   /**
-   * The request whose result is being settled (handleResult's awaits: the
-   * context read, the held reply), unstamped results included.
+   * The request whose result has arrived (noteResultArrived, for one naming
+   * no uuid) or is being settled (handleResult's awaits: the context read,
+   * the held reply).
    */
   private resultArrivedFor: TurnRequest | null = null;
   /**
@@ -1228,10 +1238,21 @@ export class LiveSession implements RuntimeSession {
    */
   private readonly arrivedResultUuids = new Set<string>();
 
-  /** A main-thread result, as it arrives: the turns of the messages it names are over. */
+  /**
+   * A main-thread result, as it arrives: the turns of the messages it names
+   * are over. One that names none is the current request's when
+   * attributeResult would say so: read here, before the events ahead of it,
+   * it can only take an own result for foreign (a frame not yet seen), never
+   * the reverse, so it never marks a turn that is still running.
+   */
   private noteResultArrived(event: SDKMessage): void {
     if (event.type !== "result" || (event as { parent_tool_use_id?: string | null }).parent_tool_use_id) return;
-    for (const uuid of consumedUuidsOf(event)) this.arrivedResultUuids.add(uuid);
+    const uuids = consumedUuidsOf(event);
+    if (uuids.length === 0) {
+      if (this.currentRequest && this.whoseResult(event as unknown as SdkResultLike) === "ours") this.resultArrivedFor = this.currentRequest;
+      return;
+    }
+    for (const uuid of uuids) this.arrivedResultUuids.add(uuid);
     while (this.arrivedResultUuids.size > ARRIVED_RESULTS_KEPT) this.arrivedResultUuids.delete(this.arrivedResultUuids.values().next().value!);
   }
 
@@ -1260,8 +1281,13 @@ export class LiveSession implements RuntimeSession {
     const outcome: { failed: boolean; err?: unknown } = { failed: false };
     const answered = await withTimeout(this.q.interrupt().catch((err: unknown) => { outcome.failed = true; outcome.err = err; }), STOP_ANSWER_TIMEOUT_MS);
     if (!answered) {
-      log.warn({ session: this.sessionKey, waitedMs: STOP_ANSWER_TIMEOUT_MS }, "The CLI did not take the stop in time; ending the turn and closing the session");
-      if (this.currentRequest === request) this.interrupt(new TurnInterruptedError("Turn stopped by the owner."));
+      // A result that arrived meanwhile ended the turn, settled as stopped
+      // (stopRequestedFor): failing it now, and closing the session, would
+      // throw away a finished reply.
+      if (this.currentRequest === request && !this.resultArrived(request)) {
+        log.warn({ session: this.sessionKey, waitedMs: STOP_ANSWER_TIMEOUT_MS }, "The CLI did not take the stop in time; ending the turn and closing the session");
+        this.interrupt(new TurnInterruptedError("Turn stopped by the owner."));
+      }
       return true;
     }
     if (outcome.failed) {

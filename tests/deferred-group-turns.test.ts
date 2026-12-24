@@ -465,6 +465,37 @@ describe("a group's background turn while the owner's session is busy", () => {
     await second.agent.stop();
   });
 
+  it("Stop taking the turn back before the SDK pulled its prompt drops the row: it does not run after the restart [P1]", async () => {
+    let holding = false;
+    let allowPull!: () => void;
+    const held = new Promise<void>((resolve) => { allowPull = resolve; });
+    mockSdk.beforePull = () => (holding ? held : Promise.resolve());
+    const first = await boot();
+    await first.tg.simulateMessage(ownerMsg("seed hello"));
+    await drainQueue(first.agent);
+    internals(first.agent).router.summonGroup("telegram", GROUP_CHAT);
+    holding = true;
+    const queued = () => (agentInternals(first.agent).liveSessionManager as unknown as { liveSessions: Map<string, { inputQueue: unknown[] }> })
+      .liveSessions.get(OWNER)?.inputQueue.length ?? 0;
+    const delegated = first.agent.toolPorts.send.delegateToSession("shuai", "TAKEN-BACK", GROUP);
+    await waitFor(() => expect(queued()).toBe(1));
+    expect(rows()).toHaveLength(1);
+    await expect(first.agent.stopTurn(OWNER)).resolves.toBe(true);
+    await delegated;
+    await drainQueue(first.agent);
+    expect(rows()).toEqual([]);
+    allowPull();
+    expect(ran("TAKEN-BACK")).toEqual([]);
+    await first.agent.stop();
+
+    mockSdk.beforePull = undefined;
+    const second = await boot();
+    internals(second.agent).deferredTurns.poll();
+    await drainQueue(second.agent);
+    expect(ran("TAKEN-BACK")).toEqual([]);
+    await second.agent.stop();
+  });
+
   it("a row that could not be deleted when the turn ran is deleted later, not run again", async () => {
     const { agent, state, poll } = await busyWithSummon();
     await agent.toolPorts.send.delegateToSession("shuai", "DELETE-FAILS", GROUP);

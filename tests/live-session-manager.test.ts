@@ -2482,6 +2482,35 @@ describe("LiveSessionManager.runWithRetry", () => {
     expect(deps.updateStats).toHaveBeenCalledWith("telegram:1", expect.objectContaining({ costUsd: 0.2 }));
   });
 
+  it("records nothing for a turn Stop ended before the runtime took its prompt: the last result is the previous turn's (OpenCode's stop-before-send too)", async () => {
+    const deps = makeDeps();
+    const manager = new LiveSessionManager(deps);
+    const previous = { costUsd: 0.4, inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0, contextUsed: 0, contextMax: 0 };
+    mockState.sendImpl = async (_prompt, session) => { session.lastResult = previous; return "first"; };
+    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "one" })).resolves.toBe("first");
+    expect(deps.updateStats).toHaveBeenCalledTimes(1);
+    vi.mocked(deps.setSdkSessionId).mockClear();
+
+    // Stopped while still queued: resolved stopped, the prompt never handed off.
+    const replyContext: { stopped?: boolean } = {};
+    mockState.sendImpl = async () => { replyContext.stopped = true; return "NO_REPLY"; };
+    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "two", replyContext } as never)).resolves.toBe("NO_REPLY");
+    expect(deps.updateStats).toHaveBeenCalledTimes(1);
+    expect(deps.setSdkSessionId).not.toHaveBeenCalled();
+
+    // Stopped after the hand-off: the turn ran, and its result is recorded.
+    const ranContext: { stopped?: boolean } = {};
+    mockState.sendImpl = async (_prompt, session) => {
+      session.sendArgs.at(-1)!.onPromptHandedOff!();
+      session.lastResult = { ...previous, costUsd: 0.1 };
+      ranContext.stopped = true;
+      return "NO_REPLY";
+    };
+    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "three", replyContext: ranContext } as never)).resolves.toBe("NO_REPLY");
+    expect(deps.updateStats).toHaveBeenCalledTimes(2);
+    expect(deps.updateStats).toHaveBeenLastCalledWith("telegram:1", expect.objectContaining({ costUsd: 0.1 }));
+  });
+
   it("records a retry attempt that ends on an SDK error result", async () => {
     const deps = makeDeps();
     const manager = new LiveSessionManager(deps);

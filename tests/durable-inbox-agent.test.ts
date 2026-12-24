@@ -173,6 +173,30 @@ describe("durable inbox: crash and replay", () => {
     await second.agent.stop();
   });
 
+  it("does not replay a message Stop took back before the SDK pulled it [P1]", async () => {
+    let pulls = 0;
+    let allowPull!: () => void;
+    const held = new Promise<void>((resolve) => { allowPull = resolve; });
+    mockSdk.beforePull = () => { pulls++; return held; };
+    const first = await boot();
+    await first.channel.simulateMessage(makeMsg({ id: "taken-back", chatId: "561", text: "scratch that" }));
+    const queued = () => (agentInternals(first.agent).liveSessionManager as unknown as { liveSessions: Map<string, { inputQueue: unknown[] }> })
+      .liveSessions.get("imessage:561")?.inputQueue.length ?? 0;
+    await waitFor(() => expect(queued()).toBe(1));
+    expect(pulls).toBe(1);
+    expect(openInbox().pending()[0]?.status).toBe("received");
+    await expect(first.agent.stopTurn("imessage:561")).resolves.toBe(true);
+    await waitFor(() => expect(openInbox().pending()).toEqual([]));
+    allowPull();
+    expect(mockSdk.promptsBySession.some((q) => q.text.includes("scratch that"))).toBe(false);
+    crash(first.agent);
+
+    mockSdk.beforePull = undefined;
+    const second = await boot();
+    await expectNoChangeFor(() => expect(mockSdk.promptsBySession.some((q) => q.text.includes("scratch that"))).toBe(false));
+    await second.agent.stop();
+  });
+
   it("records instead of answering a message older than the replay window", async () => {
     const first = await boot(60_000);
     await first.channel.simulateMessage(makeMsg({ id: "old", chatId: "559", text: "from last week" }));

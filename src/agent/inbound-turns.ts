@@ -450,6 +450,7 @@ export class InboundTurns {
       ...(req.fromOwner ? { onModelHolds: (holds: boolean) => this.deps.scope.turnAudiences.noteOwnerMessage(turnId, holds) } : {}),
       ...(req.inboxHooks ? {
         onRewound: req.inboxHooks.rewound,
+        onStopped: req.inboxHooks.stopped,
         onShutdown: (kind: ShutdownTurnEnd, selfRestart?: { reason?: string }) => { if (kind === "interrupted") req.inboxHooks?.cutShort(selfRestart); },
       } : {}),
       errors: {

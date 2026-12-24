@@ -178,11 +178,6 @@
       "count": 1
     }
   },
-  "src/mcp/home-tools.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/memory/verify.ts": {
     "complexity": {
       "count": 1

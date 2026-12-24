@@ -68,6 +68,15 @@ function progressOf(record: SubsessionRecord): WebSubsession["progress"] {
   return { done, total: done + ahead };
 }
 
+/** The line of a finished task's report that says what came of it: its first, past a heading. Clipped; markdown as written. */
+const RESULT_LIMIT = 200;
+function resultOf(record: SubsessionRecord): string | undefined {
+  if (record.status !== "finished" || !record.report) return undefined;
+  const lines = record.report.split("\n").map((l) => l.trim()).filter((l) => /[\p{L}\p{N}]/u.test(l));
+  const line = lines.find((l) => !/^#{1,6}\s/.test(l)) ?? lines[0]?.replace(/^#{1,6}\s+/, "");
+  return line ? clip(line, RESULT_LIMIT).text : undefined;
+}
+
 /** The group a task shown to `viewer` belongs to, null for the viewer's own, undefined when the viewer may not see it. */
 function groupOf(record: SubsessionRecord, viewer: SubsessionViewer): WebSubsessionGroup | null | undefined {
   if (record.parentKey === viewer.scope) return null;
@@ -109,6 +118,7 @@ export function subsessionView(record: SubsessionRecord, viewer: string | Subses
   const step = currentStep(record);
   const action = needsOwner(record);
   const progress = OPEN.has(status) ? progressOf(record) : undefined;
+  const result = resultOf(record);
   const context = WRITABLE.has(status) ? contextOf(record) : undefined;
   return {
     id: record.id,
@@ -118,6 +128,7 @@ export function subsessionView(record: SubsessionRecord, viewer: string | Subses
     ...(status === "waiting" && record.waitingOn && !record.askViaMain ? { waitingOn: record.waitingOn } : {}),
     ...(action ? { ownerAction: clip(action, OWNER_ACTION_MAX).text, reportSeq: reportNumber(record) } : {}),
     ...(step ? { step: clip(step, PLAN_STEP_MAX).text } : {}),
+    ...(result ? { result } : {}),
     ...(progress ? { progress } : {}),
     // Only an open task has a turn worth showing as running.
     working: working && OPEN.has(status),

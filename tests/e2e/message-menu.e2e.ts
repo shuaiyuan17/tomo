@@ -316,7 +316,7 @@ it("Select text takes every stretch of a reply and none of the steps between; wh
   await nothing(steps.first());
   await nothing(left.getByRole("button").first());
   await left.getByRole("button").first().click();
-  const card = left.locator("[data-activity-card]");
+  const card = left.locator("[data-slot=left-body]");
   await browserExpect(card).toBeVisible();
   await nothing(card);
   expect(await style(card)).not.toBe("none");

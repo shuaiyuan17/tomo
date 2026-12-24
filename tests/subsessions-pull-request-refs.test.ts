@@ -24,6 +24,19 @@ describe("a pull request's link", () => {
   ])("is refused: %s", (url) => { expect(parsePullRequestUrl(url)).toBeUndefined(); });
 });
 
+describe("more links than create commands", () => {
+  const three = [12, 13, 14].map((n) => `https://github.com/acme/app/pull/${n}`);
+  it.each([
+    ["a shell function called three times", "p(){ git push -q -u origin $1; gh pr create --head $1 --title \"$2\" --body-file $1.md; }\np a \"One\"\np b \"Two\"\np c \"Three\""],
+    ["a loop", "for b in a b c; do gh pr create --head $b --fill; done"],
+    ["a file printed after it", "gh pr create -f; cat report.md"],
+  ])("are all unsure, for the host's word on each: %s", (_name, command) => {
+    const opened = openedPullRequests(command, three.join("\n"));
+    expect(opened.map((ref) => ref.url)).toEqual(three);
+    expect(opened.every((ref) => ref.unsure)).toBe(true);
+  });
+});
+
 describe("a call that opened one", () => {
   const ghOutput = `Creating pull request for feat into main in acme/app\n\n${PR}\n`;
   it.each([
@@ -108,7 +121,6 @@ describe("a call that opened none", () => {
     ["no link printed", "gh pr create -f", "pull request create failed: GraphQL: No commits between main and feat"],
     ["the page to open one", "gh pr create -f", "https://github.com/acme/app/pull/new/feat"],
     ["a link the command itself wrote", `gh pr create --title t --body "Follows ${PR}" || echo ${PR}`, PR],
-    ["more links than creates", "gh pr create -f; cat report.md", `${PR}\nhttps://github.com/acme/app/pull/3\n`],
     ["a merge request from gh", "gh pr create -f", MR],
     ["a pull request from glab", "glab mr create -f", PR],
     ["sent to the background", "gh pr create -f", "Command running in background with ID: b1. Output is being written to: /tmp/b1.output"],

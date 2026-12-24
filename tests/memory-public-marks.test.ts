@@ -194,9 +194,13 @@ describe("PublicMemoryMarks", () => {
   it("with more moves than it reads, leaves out a finding no newer than the oldest move it read", () => {
     // 50 001 moves elsewhere, one a millisecond, the second oldest at the finding's own time: the oldest is not read.
     const start = NOW.getTime() - HOUR - 1;
-    db.exec("BEGIN");
-    for (let i = 0; i <= 50_000; i++) write(start + i, "turn", `m/${i}.md`, "", { toPath: `n/${i}.md` });
-    db.exec("COMMIT");
+    // One statement, not 50 001 calls into SQLite.
+    db.run(
+      `WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM seq WHERE i < 50000)
+       INSERT INTO memory_writes (at, origin, tool, path, to_path, removed, added, verified)
+       SELECT ? + i, 'turn', 'memory_write', 'm/' || i || '.md', 'n/' || i || '.md', ?, '', 'unverified' FROM seq`,
+      start, `${SECRET} removed`,
+    );
     check("a.md", "- a line");
     expect(marks().checks()?.checks).toEqual([]);
     db.run("DELETE FROM memory_writes WHERE at = ?", start);

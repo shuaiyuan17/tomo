@@ -48,38 +48,6 @@ export function messageText(role: string, content: string): string {
   return body.replace(/\n{3,}/g, "\n\n").trim();
 }
 
-const TABLE_RULE = /\|?(?:\s*:?-{3,}:?\s*\|)+(?:\s*:?-{3,}:?)?/;
-/** Stands for a stretch of code while the marks around it go. Private use: no message types it. */
-const CODE = "\uE000";
-
-/**
- * A quote as the words it reads as: markdown's marks left out, what is in code kept to the letter. Only for
- * showing: findQuoted matches the excerpt as it was sent. Not a parse: the excerpt is one line and may be a
- * cut, so its fences, tables and headings are not where markdown would look for them.
- */
-export function quoteWords(excerpt: string): string {
-  const code: string[] = [];
-  let text = excerpt.replaceAll(CODE, "").replace(/(?<!`)(`+)(?!`)(.*?)(?:(?<!`)\1(?!`)|$)/gs, (_, run: string, inside: string) => {
-    // A fence's language: its line break, now a space, set it apart from the code.
-    code.push(run.length < 3 ? inside : inside.replace(/^[A-Za-z0-9_+#.-]{1,24}\s+(?=\S)/, "").trim());
-    return CODE;
-  });
-  if (/^\s*\|/.test(text) || TABLE_RULE.test(text)) text = text.replace(TABLE_RULE, " ").replace(/\s*\|\s*/g, " ");
-  text = text
-    .replace(/!?\[([^\]]*)\]\([^\s)]*(?:\)|$)/g, "$1")
-    .replace(/^\s*(?:#{1,6}|>|[-*+](?:\s+\[[ xX]\])?)\s+(?=\S)/, "")
-    .replace(/\s#{2,6}\s+(?=\S)/g, " ")
-    .replace(/(\*\*|~~)(?=\S)(.+?)(?<=\S)\1/g, "$2")
-    .replace(/(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)/g, "$1")
-    .replace(/(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=\S)\*(?![\w*])/g, "$1")
-    .replace(/(?<!\w)_(?=[^\s_])([^_]+?)(?<=\S)_(?!\w)/g, "$1")
-    // One whose end the cut took.
-    .replace(/(?<![\w*~])(?:\*\*?|~~)(?=[^\s*~][^*~]*…$)/, "")
-    .replace(/\\([\\`*_{}[\]()#+\-.!|~>])/g, "$1")
-    .replaceAll(CODE, () => code.shift() ?? "");
-  return text.replace(/\s+/g, " ").trim() || excerpt;
-}
-
 /** `group`: a summoned group's line, quoted by the words it shows (without the head `content` keeps). */
 interface QuotedMessage { id: string; content: string; timestamp: number; role?: string; group?: { text: string } }
 

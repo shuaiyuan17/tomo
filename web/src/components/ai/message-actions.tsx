@@ -17,7 +17,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { WebReaction } from "../../../../src/web/protocol.js";
 import { REACTIONS, type ShownReaction } from "../../reactions.js";
-import { quoteWords } from "../../reply.js";
+import { quoteWords } from "../../quote-words.js";
 import { Trans, useTranslation } from "../../i18n/index.js";
 import { MOTION_MS, useAppeared, useExiting } from "../../motion.js";
 import { channelLabel, dayLabel, differentDay, messageDateTime, messageTime } from "../../message-meta.js";

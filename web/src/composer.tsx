@@ -25,7 +25,7 @@ import { useTakeoverNotice } from "./takeover-open.js";
 import { pendingKey } from "./inline-tools.js";
 import { applyRestored, dismissAfterAcceptedSend, draftAfterSend, HELD_SEND_MS, missingAttachments, pressedContent, samePressed, type PressedContent, resendAfterDraftChange, resendAfterSend, streamOutcome, type Resend } from "./pending.js";
 import { quoteFor } from "./reactions.js";
-import { quoteWords } from "./reply.js";
+import { quoteWords } from "./quote-words.js";
 import { clearHandedDraft, handedDraft, keepDraft } from "./safe-reload.js";
 import { keepSentPictures } from "./sent-pictures.js";
 import { SuggestionChip } from "./suggestion-chip.js";

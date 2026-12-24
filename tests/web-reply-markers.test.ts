@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseSendMarker, sendMarkerLabel } from "../web/src/send-marker.js";
-import { findQuoted, messageText, parseReply, quotableText, quoteWords } from "../web/src/reply.js";
+import { findQuoted, messageText, parseReply, quotableText } from "../web/src/reply.js";
+import { quoteWords } from "../web/src/quote-words.js";
 import { parseTapback, quoteFor, reactionKind } from "../web/src/reactions.js";
 import { formatReactionMarker, formatReplyContextMarker } from "../src/channels/text-utils.js";
 import { messageInputSchema, type HistoryMessage } from "../src/web/protocol.js";
@@ -28,6 +29,22 @@ describe("a quote as shown", () => {
     for (const text of ["2 * 3 * 4 = 24", "snake_case_name and other_name", "Settings > General", "issue #733 and C # too", "a | b", "[1, 2, 3]", "~/notes and ~/work"]) expect(shown(text)).toBe(text);
     expect(shown("Use `a*b*c` and `__init__`")).toBe("Use a*b*c and __init__");
     expect(shown("```\nnpm test\n```")).toBe("npm test");
+  });
+  it("takes bars out of a table only, one with its row of dashes", () => {
+    for (const text of ["|x| <= 5", "| a or b", "|x| - |y| <= |x - y|", "a || b"]) expect(shown(text)).toBe(text);
+    expect(shown("Prices:\n\n| Mover | Price |\n| --- | --- |\n| `a|b` | **$900** |")).toBe("Prices: Mover Price a|b $900");
+    expect(shown("| Mover | Price | Weeks to wait from now |\n| --- | --- | --- |\n| Bay | $900 | 2 |")).toMatch(/^Mover Price Weeks to wait from now ?…?$/);
+  });
+  it("a link is its text whatever its address holds, cut or not", () => {
+    expect(shown("See [docs](https://en.wikipedia.org/wiki/Foo_(bar)) first")).toBe("See docs first");
+    expect(shown('[docs](/p "The (long) title"), ![a map](/m.png)')).toBe("docs, a map");
+    expect(shown(`[docs](https://en.wikipedia.org/wiki/${"x".repeat(30)}_(bar))`)).toBe("docs");
+    expect(shown(`[docs](https://en.wikipedia.org/wiki/Foo_(${"x".repeat(40)}))`)).toBe("docs");
+  });
+  it("keeps what markdown would show or drop unseen: a numbered item's number, an escaped mark, a tag", () => {
+    expect(shown("1. Book the van\n2. Pack")).toBe("1. Book the van 2. Pack");
+    expect(shown("\\*not bold\\* and a <b> tag")).toBe("*not bold* and a <b> tag");
+    expect(shown("---")).toBe("---");
   });
   it("matching still goes by the excerpt as it was sent", () => {
     const quoted = msg("1", "assistant", "Run **`npm test`** first");

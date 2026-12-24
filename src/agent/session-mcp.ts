@@ -266,8 +266,8 @@ export class SessionMcp {
 
     for (const [key, session] of [...this.host.liveSessions]) {
       // A sub-session runs with no external MCP server (see sdk-options.ts),
-      // and a space with no tool at all: a login or token refresh while one
-      // is live must not add one.
+      // and a space with only its own memory tools: a login or token refresh
+      // while one is live must not add one.
       if (isTaskSessionKey(key) || isSpaceSessionKey(key)) continue;
       // Nor one a group was not given.
       if (this.deps.groupMcpServers?.(key)?.includes(serverName) === false) continue;

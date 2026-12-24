@@ -623,6 +623,8 @@ describe("sdkOptions: a sub-session's auto-compact window follows subsessions.ma
 });
 
 describe("sdkOptions: a sub-session gets no silent-turn reminder", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
   it("sets CLAUDE_CODE_SILENT_TURN_REMINDER=0 on a task session's child, and leaves other sessions alone", () => {
     resetConfig();
     vi.stubEnv("CLAUDE_CODE_SILENT_TURN_REMINDER", undefined);
@@ -631,6 +633,18 @@ describe("sdkOptions: a sub-session gets no silent-turn reminder", () => {
     expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: "task:s2" }).CLAUDE_CODE_SILENT_TURN_REMINDER).toBe("0");
     expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }).env).not.toHaveProperty("CLAUDE_CODE_SILENT_TURN_REMINDER");
     expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" }).env).not.toHaveProperty("CLAUDE_CODE_SILENT_TURN_REMINDER");
+  });
+
+  it("caps a task session's own subagents at depth 1 and 5 at once, and leaves other sessions alone", () => {
+    resetConfig();
+    vi.stubEnv("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", "9");
+    vi.stubEnv("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS", undefined);
+    const env = buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: "task:s1" });
+    expect(env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH).toBe("1");
+    expect(env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS).toBe("5");
+    const dm = sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }).env;
+    expect(dm?.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH).toBe("9");
+    expect(dm).not.toHaveProperty("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS");
   });
 });
 

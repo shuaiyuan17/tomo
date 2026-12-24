@@ -74,14 +74,17 @@ function ReplyParts({ body, sessionId, onView, sent }: { body: string; sessionId
  * With `url` (the session's route for it) the card opens it (useFileOpener);
  * Download is always there.
  */
-export function FileCard({ name, size, url, pdfUrl, className }: { className?: string; name: string; size?: string; url?: string; /** The session's PDF route for it, to frame a PDF. */ pdfUrl?: string }) {
+/** `title`: what to call it, shown above its name (the name still names the download). */
+export function FileCard({ name, title, size, url, pdfUrl, className }: { className?: string; name: string; title?: string | undefined; size?: string; url?: string; /** The session's PDF route for it, to frame a PDF. */ pdfUrl?: string }) {
   const file = useFileOpener(name, url, undefined, pdfUrl);
-  const label = size ? i18n.t("chat:file.labelSize", { name, size }) : i18n.t("chat:file.label", { name });
+  const shown = title ?? name;
+  const label = size ? i18n.t("chat:file.labelSize", { name: shown, size }) : i18n.t("chat:file.label", { name: shown });
   const icon = <FileIcon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />;
+  const detail = title ? [name, size].filter(Boolean).join(" · ") : size;
   const caption = <span className="flex min-w-0 flex-1 flex-col leading-tight">
-    <span className="truncate font-sans text-[13px] text-foreground">{name}</span>
+    <span className="truncate font-sans text-[13px] text-foreground">{shown}</span>
     {file.failed ? <span className="font-sans text-[11px] text-destructive">{i18n.t("chat:file.failed")}</span>
-      : size && <span className="font-sans text-[11px] text-muted-foreground tabular-nums">{size}</span>}</span>;
+      : detail && <span className="truncate font-sans text-[11px] text-muted-foreground tabular-nums">{detail}</span>}</span>;
   if (!url) return <span role="group" aria-label={label} data-file-card=""
     className={cn("inline-flex min-w-0 max-w-[min(280px,100%)] items-center gap-2.5 rounded-lg bg-block px-3 py-2", className)}>{icon}{caption}</span>;
   const { kind } = file;

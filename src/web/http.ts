@@ -208,6 +208,8 @@ function headerExemption(req: IncomingMessage): HeaderExemption | undefined {
   if (/^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/(?:media(?:\?|$)|(?:outgoing|tool-images)\/[a-f0-9]{32}$)/.test(url)
     // The page adds `?r=<revision>` so a replaced picture is fetched again; the query is otherwise ignored.
     || /^\/api\/v1\/home\/assets\/[^/?#]+(?:\?[^#]*)?$/.test(url)
+    // A picture a sub-session's report carries (its own route checks the task's view lists it).
+    || /^\/api\/v1\/subsessions\/s[1-9]\d{0,8}\/attachments\/[a-f0-9]{32}(?:\?groups=1)?$/.test(url)
     // A link card's picture, sound or map tile (link-preview/service.ts), fetched by the server for the page.
     || /^\/api\/v1\/link-(?:assets\/[a-f0-9]{32}|tiles\/\d{1,2}\/\d{1,6}\/\d{1,6})$/.test(url)) return "media";
   // A Shelf page cannot send our header either: exempt only as a same-origin

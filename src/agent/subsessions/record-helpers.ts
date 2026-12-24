@@ -164,7 +164,8 @@ export function keepPastReport(r: SubsessionRecord, seq: number): void {
   const chars = Array.from(r.report);
   const cut = chars.length > PAST_REPORT_MAX;
   r.pastReports = [...(r.pastReports ?? []).filter((p) => p.seq !== seq),
-    { seq, ...(at !== undefined ? { at } : {}), ...(after !== undefined ? { after } : {}), text: cut ? chars.slice(0, PAST_REPORT_MAX).join("") : r.report, ...(cut ? { cut: true as const } : {}) }].slice(-PAST_REPORTS_KEEP);
+    { seq, ...(at !== undefined ? { at } : {}), ...(after !== undefined ? { after } : {}), text: cut ? chars.slice(0, PAST_REPORT_MAX).join("") : r.report, ...(cut ? { cut: true as const } : {}),
+      ...(r.attachments?.length ? { attachments: r.attachments } : {}) }].slice(-PAST_REPORTS_KEEP);
 }
 
 /** Finished, with a word of the owner's its report does not answer (nor one kept for their next message) in the turn that carries inputs up to `through`. */

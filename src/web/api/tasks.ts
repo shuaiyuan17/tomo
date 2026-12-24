@@ -1,5 +1,5 @@
-import { clipSearchQuery, subsessionDoneSchema, subsessionMessageSchema, WebError, type TaskAction, type WebTaskAccess } from "../protocol.js";
-import { body, capture, cursorParam, json, type RequestContext } from "./route.js";
+import { clipSearchQuery, subsessionDoneSchema, subsessionMessageSchema, WebError, type TaskAction, type WebSubsessionAttachment, type WebSubsessionDetail, type WebTaskAccess } from "../protocol.js";
+import { body, capture, contentDisposition, cursorParam, json, type RequestContext } from "./route.js";
 
 /** One task the Tasks panel shows: its transcript page, output, command or brief. */
 export async function readTask({ deps, res, url, params, rpc }: RequestContext): Promise<void> {
@@ -43,6 +43,28 @@ export async function subsessions({ res, url, rpc }: RequestContext): Promise<vo
 export async function subsession({ res, url, params, rpc }: RequestContext): Promise<void> {
   const id = capture(params, 0);
   json(res, 200, await rpc({ method: "subsession", id, ...withGroups(url) }));
+}
+
+/**
+ * A file one of the task's reports carries: only one its view, as this page
+ * may read it, lists (the latest report's or a past one's), read from the
+ * store under that task's key. A picture as one; anything else only ever a
+ * download, sandboxed should a browser open it anyway.
+ */
+export async function subsessionAttachment({ deps, res, url, params, rpc }: RequestContext): Promise<void> {
+  const id = capture(params, 0);
+  const fileId = capture(params, 1);
+  const detail = await rpc({ method: "subsession", id, ...withGroups(url) }) as WebSubsessionDetail;
+  const listed = reportAttachments(detail).find((a) => a.id === fileId);
+  if (!listed) throw new WebError(404, "media_not_found");
+  const file = deps.data.subsessionAttachment(id, fileId);
+  res.writeHead(200, { "content-type": file.type, "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
+    ...(file.name !== undefined ? { "content-disposition": contentDisposition(listed.name), "content-security-policy": "sandbox; default-src 'none'" } : {}) });
+  res.end(file.bytes);
+}
+
+function reportAttachments(detail: Pick<WebSubsessionDetail, "attachments" | "pastReports">): WebSubsessionAttachment[] {
+  return [...(detail.attachments ?? []), ...(detail.pastReports ?? []).flatMap((p) => p.attachments ?? [])];
 }
 
 /**

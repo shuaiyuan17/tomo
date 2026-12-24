@@ -57,8 +57,15 @@ export const keyOf = (sessionKey: string, turn: string, path: string) => createH
 /** A leading `~` as the home directory. Concatenated, not `join`ed: `..` stays for the kernel-order resolve below. */
 const expand = (path: string) => (path === "~" || path.startsWith("~/") ? `${homedir().replace(/\/+$/, "")}${path.slice(1)}` : path);
 
+/** Is `real` (resolved) inside `dir`, resolved the same way? An unresolvable `dir` holds nothing. */
+function resolvesInside(real: string, dir: string): boolean {
+  let root: string;
+  try { root = realpathSync.native(dir); } catch { return false; }
+  return real.startsWith(root.endsWith("/") ? root : `${root}/`);
+}
+
 export class OutgoingMediaError extends Error {
-  constructor(readonly code: "private" | "missing" | "too_large") { super(code); }
+  constructor(readonly code: "private" | "missing" | "too_large" | "outside") { super(code); }
 }
 
 export class OutgoingMediaStore {
@@ -72,9 +79,11 @@ export class OutgoingMediaStore {
   /**
    * `turns`: ids the recorded message may carry. `harnessMade`: a file Tomo
    * wrote for this reply (a spoken reply), exempt from the private-path
-   * refusal, which is about what the model names.
+   * refusal, which is about what the model names. `within`: the file must
+   * resolve inside this directory (resolved too). `size` comes back for a
+   * picture as well.
    */
-  file(sessionKey: string, turns: readonly string[], path: string, opts: { harnessMade?: boolean } = {}): OutgoingFiled {
+  file(sessionKey: string, turns: readonly string[], path: string, opts: { harnessMade?: boolean; within?: string } = {}): OutgoingFiled {
     if (!this.dir) throw new OutgoingMediaError("missing");
     const wanted = expand(path.trim());
     if (!wanted.startsWith("/")) throw new OutgoingMediaError("missing");
@@ -86,6 +95,7 @@ export class OutgoingMediaStore {
     // before following links, and would open a different file from the one judged.
     try { real = realpathSync.native(wanted); } catch { throw new OutgoingMediaError("missing"); }
     if (isPrivate?.(sessionKey, real)) throw new OutgoingMediaError("private");
+    if (opts.within !== undefined && !resolvesInside(real, opts.within)) throw new OutgoingMediaError("outside");
     let fd: number;
     try { fd = openSync(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { throw new OutgoingMediaError("missing"); }
     let bytes: Buffer;
@@ -114,7 +124,7 @@ export class OutgoingMediaStore {
       this.lastPrune = entry.at;
       try { this.prune(entry.at); } catch (err) { log.warn({ err }, "Could not prune the web view's sent pictures and files"); }
     }
-    return { id, type, ...named };
+    return { id, type, ...named, size: bytes.length };
   }
 
   /** Index first, then files, then orphans. Unparseable lines are kept; an unreadable index throws before anything goes. */

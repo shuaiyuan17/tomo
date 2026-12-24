@@ -64,6 +64,8 @@ export interface SubsessionWiringDeps {
   runRelayTurn: (body: string, parentKey: string, turnKind: OwnerText, taskId?: string) => Promise<void>;
   hasBackgroundWork: (key: string) => boolean;
   isStopping: () => boolean;
+  /** Files a report attachment (SubsessionServiceDeps.fileAttachment). */
+  fileAttachment: NonNullable<SubsessionServiceDeps["fileAttachment"]>;
 }
 
 /**
@@ -328,6 +330,7 @@ export class SubsessionWiring {
       mirrorWake: (parentKey) => this.deps.wakes.mirror(parentKey),
       messageWake: (parentKey) => this.deps.wakes.message(parentKey),
       opencode: this.deps.opencodeTasks,
+      fileAttachment: (key, path, within) => this.deps.fileAttachment(key, path, within),
     } satisfies AllDeps<SubsessionServiceDeps, "now">);
   }
 

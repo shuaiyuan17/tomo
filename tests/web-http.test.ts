@@ -525,6 +525,41 @@ describe("local HTTP boundary", () => {
     expect(newer.status).toBe(409);
     expect(JSON.parse(newer.text)).toEqual({ error: "subsession_newer_report" });
   });
+  it("serves a file a sub-session's report carries only when that task's view lists it, by the task's key", async () => {
+    const id = "c".repeat(32), past = "d".repeat(32), picture = "e".repeat(32);
+    const task = { id: "s1", title: "T", status: "finished" as const, working: false, createdAt: 1, lastActivityAt: 1, activeMs: 0, revision: 2, writable: true };
+    const detail = { ...task, brief: "b", conversation: [], report: "r", attachments: [{ id, name: "总结.md", title: "Summary", size: 5 }, { id: picture, name: "p.png", size: 3, image: true }],
+      pastReports: [{ round: 1, text: "old", attachments: [{ id: past, name: "old.txt", size: 2 }] }] };
+    const view = vi.fn((key: string, _scope?: { groups?: boolean }) => key === "s1" ? detail : undefined);
+    (channel as unknown as { subsessionAccess: unknown }).subsessionAccess = { list: () => ({ available: true, tasks: [task] }), get: view, message: vi.fn() };
+    const read = vi.spyOn(WebData.prototype, "subsessionAttachment").mockImplementation((_task, fileId) => fileId === picture
+      ? { type: "image/png", bytes: Buffer.from("png") } : { type: "application/octet-stream", bytes: Buffer.from("# hi\n"), name: "___.md" });
+    // A page's fetch says so (Sec-Fetch-Dest: empty), as for a chat's sent files.
+    const get = (path: string) => call(path, { headers: { "sec-fetch-dest": "empty" } });
+    const file = await get(`/api/v1/subsessions/s1/attachments/${id}?groups=1`);
+    expect(file.status).toBe(200);
+    expect(file.text).toBe("# hi\n");
+    expect(file.headers).toMatchObject({ "content-type": "application/octet-stream", "x-content-type-options": "nosniff", "content-security-policy": "sandbox; default-src 'none'" });
+    expect(file.headers["content-disposition"]).toBe(`attachment; filename="__.md"; filename*=UTF-8''${encodeURIComponent("总结.md")}`);
+    expect(view).toHaveBeenLastCalledWith("s1", { groups: true });
+    expect(read).toHaveBeenLastCalledWith("s1", id);
+    expect((await get(`/api/v1/subsessions/s1/attachments/${past}`)).status).toBe(200);
+    // Not listed by that task, or no such task: never read.
+    read.mockClear();
+    expect((await get(`/api/v1/subsessions/s1/attachments/${"f".repeat(32)}`)).status).toBe(404);
+    expect((await get(`/api/v1/subsessions/s2/attachments/${id}`)).status).toBe(404);
+    expect((await get(`/api/v1/subsessions/s1/attachments/${id.slice(1)}`)).status).toBe(404);
+    expect(read).not.toHaveBeenCalled();
+    // A picture loads in an <img>, which cannot send the API header; a document navigation cannot.
+    const img = { "x-tomo-request": undefined, "sec-fetch-dest": "image" };
+    const shown = await call(`/api/v1/subsessions/s1/attachments/${picture}?groups=1`, { headers: img });
+    expect(shown.status).toBe(200);
+    expect(shown.headers["content-type"]).toBe("image/png");
+    expect(shown.headers["content-disposition"]).toBeUndefined();
+    expect((await call(`/api/v1/subsessions/s1/attachments/${picture}`, { headers: { ...img, "sec-fetch-dest": "document" } })).status).toBe(403);
+    expect((await call(`/api/v1/subsessions/s1/attachments/${picture}?groups=2`, { headers: img })).status).toBe(403);
+    read.mockRestore();
+  });
   it("stop reaches the owner conversation's running turn", async () => {
     const stop = vi.fn(async (_key: string): Promise<WebStopResult["outcome"]> => "stopped");
     (channel as unknown as { stopTurn: typeof stop }).stopTurn = stop;

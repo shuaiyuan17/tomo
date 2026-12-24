@@ -88,6 +88,9 @@ import { turnRan } from "./turn-outcome.js";
 import { TurnRunner, type TurnRunnerDeps } from "./turn-runner.js";
 import { TurnScope, type TurnScopeDeps } from "./turn-scope.js";
 import { ToolImages, toolImagesDir } from "../web/tool-images.js";
+import { OutgoingMediaStore, outgoingImagesDir } from "../web/outgoing-media.js";
+import { webAttachmentRefused } from "./private-memory-guard.js";
+import { fileAttachment } from "./subsessions/attachments.js";
 import { openInbox, openRouter, openRunningAgents, openSessionStore, quarantineNotice } from "./store-wiring.js";
 
 /** How long a group's turn waits for the owner's session when `inboxReplayMaxAgeMinutes` is 0 (which only turns off replay). */
@@ -663,6 +666,14 @@ export function buildAgentParts(state: AgentState) {
   } satisfies AllDeps<ProactiveSendDeps>);
 
   // Sub-sessions and chat commands.
+  /**
+   * Where a report's attached files are copied: the web view's store, under the
+   * task's key. Judged as a file the task's turn sends: a group's task only
+   * what it may read, and never private memory, Tomo's data or a sign-in.
+   */
+  const reportFiles = new OutgoingMediaStore(outgoingImagesDir(config.workspaceDir), {
+    isPrivate: (key, path) => sessionAccess.isAttachmentBarred(key, path) || webAttachmentRefused(path, sessionAccess.isPrivateMemoryBarred(key)),
+  });
   /** Sub-sessions: the service, its backends and the web Tasks rail (agent/subsessions/wiring.ts). */
   const subsessionWiring: SubsessionWiring = new SubsessionWiring({
     sessions,
@@ -684,6 +695,7 @@ export function buildAgentParts(state: AgentState) {
     runRelayTurn: (body, parentKey, turnKind, taskId) => backgroundTurns.processContinuity(body, parentKey, undefined, turnKind, "task-relay", taskId).then(() => {}),
     hasBackgroundWork: (key) => liveSessionManager.hasBackgroundWork(key),
     isStopping: () => state.stopping,
+    fileAttachment: (key, path, within) => fileAttachment(reportFiles, key, path, within),
   } satisfies AllDeps<SubsessionWiringDeps>);
   ports.subsessions.set(subsessionWiring);
   /** Sub-sessions (long tasks in their own `task:` sessions); undefined while `subsessions.enabled` is off. */

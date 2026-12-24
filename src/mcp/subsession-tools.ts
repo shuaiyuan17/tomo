@@ -5,7 +5,7 @@ import { EFFORT_LEVELS } from "../config/models.js";
 import { type SubsessionService } from "../agent/subsessions/service.js";
 import { NOTIFY_WAKE_WINDOW_MS } from "../agent/subsessions/notify-wake.js";
 import { unreadLines, unreadMark, waitNote, type UnreadMessages } from "../agent/subsessions/input-wait.js";
-import { CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STATUS_WORDS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionCompaction, type SubsessionRecord } from "../agent/subsessions/types.js";
+import { ATTACHMENT_TITLE_MAX, ATTACHMENTS_MAX, CHECKPOINT_MAX, currentStep, DONE_STEPS_KEEP, joinedLine, needsOwner, oneLine, OPEN_STATUSES, OWNER_ACTION_MAX, PLAN_MAX_STEPS, PLAN_STATUS_WORDS, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, STEP_RESULT_MAX, type SubsessionCompaction, type SubsessionRecord } from "../agent/subsessions/types.js";
 import type { RepoSpawn } from "../agent/managed/repos.js";
 import { permissionActionSummary } from "../permissions/broker.js";
 import { scrubDeep, scrubKnownSecrets } from "../credentials/redactor.js";
@@ -82,6 +82,7 @@ export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), backgrou
     ...section("Compactions (newest last):", (r.compactions ?? []).slice(-3).map(compactionLine)),
     ...(r.earlierReports ?? []).flatMap((e) => [`Earlier report #${e.seq} (replaced by a later one before it was read):`, e.text]),
     ...(r.report ? [r.reportSeq ? `Report #${r.reportSeq}:` : "Report:", r.report] : []),
+    ...section("Files attached to the report:", r.report ? (r.attachments ?? []).map((a) => `- ${a.title ? `${a.title} (${a.name})` : a.name}: ${a.path}`) : []),
     ...(r.askViaMain ? ["Question waiting for your answer (task_message):", r.askViaMain.text] : []),
     ...section("Messages to the owner (newest last):", r.sent.slice(-5).map((m) => `- ${iso(m.at)}${viaLabel(m.via)}: ${m.text}`)),
     ...section("Recent status changes:", r.transitions.slice(-5).map((t) => `- ${iso(t.at)}: ${t.from ?? "(new)"} → ${t.to} on ${t.event}${t.reason ? ` (${t.reason})` : ""}`)),
@@ -252,31 +253,43 @@ function taskCheckpointTool(deps: TaskSelfDeps, service: SelfService): RuntimeTo
   );
 }
 
+const FINISH_TEXT = "The task is done. First tick what you finished with task_plan. The report goes to the main session, which tells the owner and decides what to remember. Put the result first, then what changed (links, PRs, files), then anything worth remembering. If the result needs the owner to do something (review and merge a PR, make a choice, sign off), say what in `owner_action`: the task then shows as \"Needs you\" until they have done it. Leave it out when the report is only for their information. Scheduled check-backs of this task are removed. Refused while a message you have not read yet is waiting: it comes right after the call (or in your next turn); handle it, then finish.";
+const ATTACHMENTS_TEXT = ` Files you made for the owner to open (a document, a picture, a log) go in \`attachments\`, at most ${ATTACHMENTS_MAX}: each is copied when you finish and shows as a card they can open under the report; name them in the report too.`;
+
 function taskFinishTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {
-  return defineTool(
-    "task_finish",
-    "The task is done. First tick what you finished with task_plan. The report goes to the main session, which tells the owner and decides what to remember. Put the result first, then what changed (links, PRs, files), then anything worth remembering. If the result needs the owner to do something (review and merge a PR, make a choice, sign off), say what in `owner_action`: the task then shows as \"Needs you\" until they have done it. Leave it out when the report is only for their information. Scheduled check-backs of this task are removed. Refused while a message you have not read yet is waiting: it comes right after the call (or in your next turn); handle it, then finish.",
-    {
-      report: z.string().min(1).max(20000),
-      owner_action: z.string().optional().describe(`One line: what the owner has to do with the result, if anything (cut at ${OWNER_ACTION_MAX} characters). Omit when nothing.`),
-    },
-    async ({ report, owner_action }) => {
-      const r = service("task_finish");
-      if (!r.ok) return r.error;
-      const outcome = r.s.finish(deps.key, report, owner_action);
-      if (outcome.ok) return ok(needsOwner(outcome.record) ? "Finished. The main session has the report; the task shows as needing the owner until they do what it asks." : "Finished. The main session has the report.");
-      if ("unread" in outcome) {
-        const n = outcome.unread;
-        const it = n === 1 ? "it" : "them";
-        const when = joinsThisTurn(r.s, deps.key)
-          ? `${n === 1 ? "It comes" : "They come"} to you right after this call: handle ${it}, then call task_finish again.`
-          : `${n === 1 ? "It is" : "They are"} delivered to you in your next turn: end this turn, handle ${it}, then call task_finish again.`;
-        return fail("task_finish", `not finished: you still have ${n} unread message${n === 1 ? "" : "s"} (from the owner, the main session, or a check-back) that arrived after this turn started. ${when}`);
-      }
-      return fail("task_finish", `this task is ${outcome.from ?? "unknown"}; it cannot finish from there.`);
-    },
-    { alwaysLoad: true, searchHint: "task finish done report" },
-  );
+  const base = {
+    report: z.string().min(1).max(20000),
+    owner_action: z.string().optional().describe(`One line: what the owner has to do with the result, if anything (cut at ${OWNER_ACTION_MAX} characters). Omit when nothing.`),
+  };
+  // A cloud task's files are in its sandbox: it has nothing on this machine to attach.
+  const attachments = z.array(z.object({
+    path: z.string().min(1).max(4096).describe("Absolute path of the file."),
+    title: z.string().max(400).optional().describe(`What to call it on the card, in the owner's language (one line, cut at ${ATTACHMENT_TITLE_MAX} characters). Omit to show the file's name.`),
+  }).strict()).max(ATTACHMENTS_MAX).optional().describe("Files to attach to the report, if any.");
+  const run = async ({ report, owner_action, attachments: files }: { report: string; owner_action?: string | undefined; attachments?: Array<{ path: string; title?: string | undefined }> | undefined }) => {
+    const r = service("task_finish");
+    if (!r.ok) return r.error;
+    const outcome = r.s.finish(deps.key, report, owner_action, files?.map((f) => ({ path: f.path, ...(f.title !== undefined ? { title: f.title } : {}) })));
+    if (outcome.ok) {
+      const n = outcome.record.attachments?.length ?? 0;
+      const attached = n > 0 ? ` ${n} file${n === 1 ? " is" : "s are"} attached to it.` : "";
+      return ok(needsOwner(outcome.record) ? `Finished. The main session has the report;${attached} the task shows as needing the owner until they do what it asks.` : `Finished. The main session has the report.${attached}`);
+    }
+    if ("attachment" in outcome) return fail("task_finish", outcome.attachment);
+    if ("unread" in outcome) {
+      const n = outcome.unread;
+      const it = n === 1 ? "it" : "them";
+      const when = joinsThisTurn(r.s, deps.key)
+        ? `${n === 1 ? "It comes" : "They come"} to you right after this call: handle ${it}, then call task_finish again.`
+        : `${n === 1 ? "It is" : "They are"} delivered to you in your next turn: end this turn, handle ${it}, then call task_finish again.`;
+      return fail("task_finish", `not finished: you still have ${n} unread message${n === 1 ? "" : "s"} (from the owner, the main session, or a check-back) that arrived after this turn started. ${when}`);
+    }
+    return fail("task_finish", `this task is ${outcome.from ?? "unknown"}; it cannot finish from there.`);
+  };
+  const hint = { alwaysLoad: true, searchHint: "task finish done report attach files" };
+  return deps.managed === true
+    ? defineTool("task_finish", FINISH_TEXT, base, run, hint)
+    : defineTool("task_finish", FINISH_TEXT + ATTACHMENTS_TEXT, { ...base, attachments }, run, hint);
 }
 
 function taskReopenTool(deps: TaskSelfDeps, service: SelfService): RuntimeTool {

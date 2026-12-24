@@ -1,4 +1,4 @@
-import type { WebSubsessionDetail, WebSubsessionDoneStep, WebSubsessionPlanStep } from "../../src/web/protocol.js";
+import type { WebSubsessionAttachment, WebSubsessionDetail, WebSubsessionDoneStep, WebSubsessionPlanStep } from "../../src/web/protocol.js";
 
 /**
  * What one visit to a task's page shows of its conversation, reports and plans, top to bottom. What is
@@ -7,7 +7,7 @@ import type { WebSubsessionDetail, WebSubsessionDoneStep, WebSubsessionPlanStep 
  */
 
 type StoryEntry = WebSubsessionDetail["conversation"][number];
-export interface StoryReport { round?: number; at?: number; text: string; truncated: boolean }
+export interface StoryReport { round?: number; at?: number; text: string; truncated: boolean; attachments?: WebSubsessionAttachment[] }
 export type StoryLine = { kind: "entry"; key: string; entry: StoryEntry } | { kind: "report"; key: string; report: StoryReport };
 /** `action`: what it asked of the owner, as report `asked`; it stays once done. `folded`: an earlier round's when the page was opened. */
 type ReportItem = Extract<StoryLine, { kind: "report" }> & { action?: string; asked?: number; folded?: true };
@@ -33,7 +33,8 @@ const reportKey = (report: StoryReport) => report.round !== undefined ? `r${repo
 const reportLine = (report: StoryReport) => ({ kind: "report" as const, key: reportKey(report), report });
 function latestLine(detail: WebSubsessionDetail) {
   return detail.report ? reportLine({ text: detail.report, truncated: !!detail.reportTruncated,
-    ...(detail.reportRound !== undefined ? { round: detail.reportRound } : {}), ...(detail.reportAt !== undefined ? { at: detail.reportAt } : {}) }) : undefined;
+    ...(detail.reportRound !== undefined ? { round: detail.reportRound } : {}), ...(detail.reportAt !== undefined ? { at: detail.reportAt } : {}),
+    ...(detail.attachments?.length ? { attachments: detail.attachments } : {}) }) : undefined;
 }
 
 /**
@@ -42,7 +43,8 @@ function latestLine(detail: WebSubsessionDetail) {
  */
 export function storyLines(detail: WebSubsessionDetail): StoryLine[] {
   const reports: { after: number | undefined; line: StoryLine }[] = detail.pastReports
-    ? detail.pastReports.map((past) => ({ after: past.after, line: reportLine({ round: past.round, text: past.text, truncated: !!past.truncated, ...(past.at !== undefined ? { at: past.at } : {}) }) }))
+    ? detail.pastReports.map((past) => ({ after: past.after, line: reportLine({ round: past.round, text: past.text, truncated: !!past.truncated, ...(past.at !== undefined ? { at: past.at } : {}),
+      ...(past.attachments?.length ? { attachments: past.attachments } : {}) }) }))
     : (detail.earlierReports ?? []).map((past) => ({ after: undefined, line: reportLine({ round: past.seq, text: past.text, truncated: !!past.truncated }) }));
   const latest = latestLine(detail);
   if (latest) reports.push({ after: detail.reportAfter, line: latest });

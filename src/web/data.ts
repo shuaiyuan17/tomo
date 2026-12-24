@@ -10,7 +10,7 @@ import type { SessionEntry } from "../sessions/types.js";
 import { claudeSessionId } from "../sessions/store-support.js";
 import { readHistoryPage, HistoryReadError } from "../sessions/history-reader.js";
 import { mapSaid } from "../sessions/said-blocks.js";
-import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, spaceSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
+import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, isWellFormedTaskId, spaceSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
 import { isSpaceIcon } from "../spaces/limits.js";
 import { SpaceStore, type Space } from "../spaces/store.js";
 import { readSubsessionParents, readSubsessionTitles } from "../agent/subsessions/store.js";
@@ -807,6 +807,13 @@ export class WebData {
   outgoingFile(id: string, mediaId: string): { type: string; bytes: Buffer; name?: string } {
     const key = this.catalog().keys.get(id);
     const file = key && this.outgoing.read(key, mediaId);
+    if (!file) throw new WebError(404, "media_not_found");
+    return file;
+  }
+
+  /** A file a sub-session's report carries, by its id in the store; the caller has checked the task's view lists it. */
+  subsessionAttachment(taskId: string, mediaId: string): { type: string; bytes: Buffer; name?: string } {
+    const file = isWellFormedTaskId(taskId) ? this.outgoing.read(taskSessionKey(taskId), mediaId) : undefined;
     if (!file) throw new WebError(404, "media_not_found");
     return file;
   }

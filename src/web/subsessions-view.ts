@@ -1,9 +1,9 @@
-import { activeTotalMs, CHECKPOINT_MAX, currentStep, isTimestamp, joinedLine, needsOwner, OWNER_ACTION_MAX, PAST_REPORT_MAX, PAST_REPORTS_KEEP, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, standingPlan, STEP_RESULT_MAX, TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionPastReport, type SubsessionRecord } from "../agent/subsessions/types.js";
+import { activeTotalMs, CHECKPOINT_MAX, currentStep, isTimestamp, joinedLine, needsOwner, OWNER_ACTION_MAX, PAST_REPORT_MAX, PAST_REPORTS_KEEP, PLAN_STEP_MAX, PROGRESS_TEXT_MAX, reportNumber, standingPlan, STEP_RESULT_MAX, TRANSITION_LOG_KEEP, UPDATES_KEEP, type SubsessionAttachment, type SubsessionPastReport, type SubsessionRecord } from "../agent/subsessions/types.js";
 import { reportPlace, reportTime } from "../agent/subsessions/record-helpers.js";
 import type { SubsessionEvent } from "../agent/subsessions/state-machine.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
-import { clipSearchQuery, type WebPullRequest, type WebSubsessionGroup, type WebSubsession, type WebSubsessionCompaction, type WebSubsessionDetail, type WebSubsessionDoneStep, type WebSubsessionEarlierReport, type WebSubsessionPastReport, type WebSubsessionMilestone, type WebSubsessionStatus, type WebSubsessionUpdate } from "./protocol.js";
+import { clipSearchQuery, type WebPullRequest, type WebSubsessionGroup, type WebSubsession, type WebSubsessionAttachment, type WebSubsessionCompaction, type WebSubsessionDetail, type WebSubsessionDoneStep, type WebSubsessionEarlierReport, type WebSubsessionPastReport, type WebSubsessionMilestone, type WebSubsessionStatus, type WebSubsessionUpdate } from "./protocol.js";
 
 /**
  * Pure: the caller says who looks (`SubsessionViewer`), so another session's
@@ -291,7 +291,8 @@ function pastReportsOf(unread: readonly UnreadReport[], kept: readonly Subsessio
   return [...unread.filter((e) => !kept.some((p) => p.seq === e.seq)).map((e): SubsessionPastReport => ({ seq: e.seq, text: e.text })), ...kept]
     .sort((a, b) => a.seq - b.seq).slice(-PAST_REPORTS_KEEP).map((p) => {
       const c = clip(p.text, PAST_REPORT_MAX);
-      return { round: p.seq, ...(p.at !== undefined ? { at: p.at } : {}), ...(p.after !== undefined ? { after: p.after } : {}), text: c.text, ...(p.cut || c.cut ? { truncated: true as const } : {}) };
+      const attachments = attachmentsOf(p.attachments);
+      return { round: p.seq, ...(p.at !== undefined ? { at: p.at } : {}), ...(p.after !== undefined ? { after: p.after } : {}), text: c.text, ...(p.cut || c.cut ? { truncated: true as const } : {}), ...(attachments.length > 0 ? { attachments } : {}) };
     });
 }
 
@@ -301,9 +302,16 @@ function compactionsOf(record: SubsessionRecord): WebSubsessionCompaction[] {
     .map((c): WebSubsessionCompaction => ({ at: c.at, by: c.by, ...(tokenCount(c.before) ? { before: Math.round(c.before) } : {}), ...(tokenCount(c.after) ? { after: Math.round(c.after) } : {}) }));
 }
 
-/** The current report, its round, when it was made and the conversation entry it came after. */
-function reportFields(record: SubsessionRecord, report: Clipped): Pick<WebSubsessionDetail, "report" | "reportTruncated" | "reportRound" | "reportAt" | "reportAfter"> {
+/** The current report, its round, when it was made, the conversation entry it came after, and its files. */
+function reportFields(record: SubsessionRecord, report: Clipped): Pick<WebSubsessionDetail, "report" | "reportTruncated" | "reportRound" | "reportAt" | "reportAfter" | "attachments"> {
   const reportAt = reportTime(record);
   const reportAfter = reportPlace(record, reportAt);
-  return { report: report.text, ...(report.cut ? { reportTruncated: true } : {}), reportRound: reportNumber(record), ...(reportAt !== undefined ? { reportAt } : {}), ...(reportAfter !== undefined ? { reportAfter } : {}) };
+  const attachments = attachmentsOf(record.attachments);
+  return { report: report.text, ...(report.cut ? { reportTruncated: true } : {}), reportRound: reportNumber(record), ...(reportAt !== undefined ? { reportAt } : {}), ...(reportAfter !== undefined ? { reportAfter } : {}),
+    ...(attachments.length > 0 ? { attachments } : {}) };
+}
+
+/** A report's files as the browser sees them: never the path the task gave. */
+function attachmentsOf(files: readonly SubsessionAttachment[] | undefined): WebSubsessionAttachment[] {
+  return (files ?? []).map((a) => ({ id: a.id, name: a.name, ...(a.title ? { title: a.title } : {}), size: a.size, ...(a.image ? { image: true as const } : {}) }));
 }

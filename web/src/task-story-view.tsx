@@ -1,10 +1,13 @@
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, Circle, CircleDot, Paperclip } from "lucide-react";
-import type { WebSubsession, WebSubsessionCompaction, WebSubsessionDetail, WebSubsessionDoneStep, WebSubsessionUpdate } from "../../src/web/protocol.js";
+import type { WebSubsession, WebSubsessionAttachment, WebSubsessionCompaction, WebSubsessionDetail, WebSubsessionDoneStep, WebSubsessionUpdate } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { Reveal } from "@/components/ui/collapsible";
 import { Text } from "./markdown.js";
 import { ModelBadge } from "./model-badge.js";
+import { FileCard, Lightbox, Thumbnail } from "./message-body.js";
+import { SUBSESSION_GROUPS } from "./api.js";
+import { formatSize } from "./uploads.js";
 import { useToggleHeight } from "./motion.js";
 import { differentDay, messageDateTime, messageTime } from "./message-meta.js";
 import { compactionText, contextReading, planStepLook, showableTime, updateText } from "./subsessions.js";
@@ -75,18 +78,33 @@ const PlanCard = memo(function PlanCard({ plan, running }: { plan: PlanItem; run
   </section>;
 });
 
-const Report = ({ report }: { report: StoryReport }) => <div className={prose}><Text>{report.truncated ? i18n.t("tasks:brief.truncated", { text: report.text }) : report.text}</Text></div>;
+const Report = ({ id, report }: { id: string; report: StoryReport }) => <>
+  <div className={prose}><Text>{report.truncated ? i18n.t("tasks:brief.truncated", { text: report.text }) : report.text}</Text></div>
+  {report.attachments?.length ? <ReportFiles id={id} files={report.attachments} /> : null}</>;
+
+const attachmentUrl = (id: string, fileId: string) => `/api/v1/subsessions/${encodeURIComponent(id)}/attachments/${fileId}?${SUBSESSION_GROUPS}`;
+/** The files a report carries: a picture as one (opened in the viewer), anything else as a file card. */
+function ReportFiles({ id, files }: { id: string; files: readonly WebSubsessionAttachment[] }) {
+  const [viewing, setViewing] = useState<string>();
+  const pictures = files.filter((file) => file.image).map((file) => attachmentUrl(id, file.id));
+  return <div data-testid="subsession-attachments" className="mt-2.5 flex flex-wrap items-start gap-2">
+    {files.map((file) => file.image
+      ? <Thumbnail key={file.id} src={attachmentUrl(id, file.id)} sticker={false} onOpen={() => setViewing(attachmentUrl(id, file.id))} />
+      : <FileCard key={file.id} name={file.name} title={file.title} size={formatSize(file.size)} url={attachmentUrl(id, file.id)} />)}
+    {pictures.length > 0 && <Lightbox src={viewing} pictures={pictures} onShow={setViewing} onClose={() => setViewing(undefined)} />}
+  </div>;
+}
 const numbered = (report: StoryReport) => report.round === undefined ? i18n.t("tasks:subsession.report") : i18n.t("tasks:subsession.numberedReport", { round: report.round });
 
-function ReportCard({ report, title }: { report: StoryReport; title: string }) {
+function ReportCard({ id, report, title }: { id: string; report: StoryReport; title: string }) {
   return <section aria-label={title} tabIndex={-1} className={cn(CARD, "px-3 py-2.5")}>
     <div data-line="" className="mb-1.5 flex justify-between gap-2"><p className={heading}>{title}</p>{report.at !== undefined && <When at={report.at} />}</div>
-    <Report report={report} /></section>;
+    <Report id={id} report={report} /></section>;
 }
 
-function EarlierReport({ report, plain = false }: { report: StoryReport; plain?: boolean }) {
+function EarlierReport({ id, report, plain = false }: { id: string; report: StoryReport; plain?: boolean }) {
   const [open, setOpen] = useState(false);
-  return <FoldRow title={numbered(report)} {...(report.at !== undefined && showableTime(report.at) ? { summary: shortTime(report.at) } : {})} open={open} onToggle={() => setOpen((v) => !v)} testId="subsession-earlier-report" plain={plain}><Report report={report} /></FoldRow>;
+  return <FoldRow title={numbered(report)} {...(report.at !== undefined && showableTime(report.at) ? { summary: shortTime(report.at) } : {})} open={open} onToggle={() => setOpen((v) => !v)} testId="subsession-earlier-report" plain={plain}><Report id={id} report={report} /></FoldRow>;
 }
 
 /** What a report asks of the owner. Once it no longer does, it greys at the height it had: its button only stops showing, and a keyboard that was on it goes to what follows, the report. */
@@ -134,9 +152,9 @@ export const StoryRow = memo(function StoryRow({ id, item, running, asks, button
   useTranslation();
   if (item.kind === "plan") return <PlanCard plan={item} running={running} />;
   if (item.kind === "entry") return <Entry id={id} entry={item.entry} />;
-  if (item.folded) return <EarlierReport report={item.report} />;
+  if (item.folded) return <EarlierReport id={id} report={item.report} />;
   return <div className="flex flex-col gap-3">{item.action !== undefined && <Ask text={item.action} asks={asks} button={item.asked !== undefined && button(item.asked)} />}
-    <ReportCard report={item.report} title={i18n.t("tasks:subsession.report")} /></div>;
+    <ReportCard id={id} report={item.report} title={i18n.t("tasks:subsession.report")} /></div>;
 });
 
 /** Updates shown before "show all". */
@@ -236,7 +254,7 @@ export const History = memo(function History({ id, story, detail, task }: { id: 
     <Updates updates={detail.updates} compactions={detail.compactions} />
     {detail.checkpoint && <Clamped title={t("subsession.checkpoint.heading")} testId="subsession-checkpoint" clamp="line-clamp-3" text={detail.checkpoint}><Text breaks>{detail.checkpoint}</Text></Clamped>}
     {story.before.length > 0 && <Section title={t("subsession.history.said")} testId="subsession-said"><ol className="m-0 flex list-none flex-col gap-3 p-0">
-      {story.before.map((line) => <li key={line.key} className="min-w-0">{line.kind === "report" ? <EarlierReport report={line.report} plain /> : <Entry id={id} entry={line.entry} />}</li>)}</ol></Section>}
+      {story.before.map((line) => <li key={line.key} className="min-w-0">{line.kind === "report" ? <EarlierReport id={id} report={line.report} plain /> : <Entry id={id} entry={line.entry} />}</li>)}</ol></Section>}
     {(task.model || task.backend || context) && <p className="m-0 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground" data-testid="subsession-runs-on"><ModelBadge model={task.model} className="ml-0"
       {...(task.backend === "managed" ? { cloud: { ...(task.spentUsd !== undefined ? { spentUsd: task.spentUsd } : {}), ...(task.budgetUsd !== undefined ? { budgetUsd: task.budgetUsd } : {}) } } : {})}
       {...(task.agent ? { agent: task.agent } : {})} />{context && <span className="tabular-nums">{t("subsession.context.reading", { reading: context.text })}</span>}</p>}

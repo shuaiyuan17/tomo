@@ -25,6 +25,17 @@ export interface ReportDeliveryHost {
   safeGet(id: string): SubsessionRecord | undefined;
 }
 
+/** The files the report carries: where they are, and how the owner gets them. */
+function attachmentLines(record: SubsessionRecord): string[] {
+  const files = record.attachments ?? [];
+  if (files.length === 0) return [];
+  return [
+    `Files attached to it (the owner can open each from the task, in the web and iOS apps):`,
+    ...files.map((a) => `- ${a.title ? `${a.title} (${a.name})` : a.name}: ${a.path}`),
+    "To send one with your message in a chat, add a MEDIA: line with its path.",
+  ];
+}
+
 /** What to do with a report, in its own note, so it holds for whichever turn reads it; said once per report. */
 function reportCheck(id: string): string {
   return `Before you pass it on, check it: compare the report and what the task produced with what was asked (task_status ${id} shows its brief and the full report). If it falls short, send it back with task_message ${id} saying what is missing, and tell the owner only once it is done. Otherwise tell the owner (for a group's task, that group) the result in a few lines, in your own words: in your reply if you are answering them now, else with send_message. Decide what, if anything, belongs in memory.`;
@@ -85,6 +96,7 @@ export class ReportDelivery {
       excerpt,
       ...decisionLines(record),
       ...(earlier.length > 0 ? [`Its earlier report${earlier.length === 1 ? "" : "s"} ${earlier.join(", ")} ${earlier.length === 1 ? "is" : "are"} kept too: task_status shows ${earlier.length === 1 ? "it" : "them"}.`] : []),
+      ...attachmentLines(record),
       needsOwner(record)
         ? `It needs the owner to: ${needsOwner(record)!.replace(/[.。]+$/, "")}. Tell them. The task shows as "Needs you" until they do it: once they say it is done (or no longer needed), call task_done("${record.id}", ${reportNumber(record)}). Their own message to the task clears it too.`
         : "It needs nothing from the owner.",

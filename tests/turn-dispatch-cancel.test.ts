@@ -863,6 +863,30 @@ describe("a turn the CLI started itself, running ahead of a queued message (F9, 
     await expectHealthy(h);
   });
 
+  it.each(["its echo", "`started`"] as const)("a Stop once %s, read ahead, says the CLI took the parked message: the interrupt, as on a turn of its own [P1, F9]", async (signal) => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const h = createTurnHarness({ deps: { createUnownedTurnRequest: () => ({
+      onBlock: async (b: string) => { if (b === "before") await held; },
+      resolve: () => {}, reject: () => {},
+    }) as never } });
+    if (signal === "its echo") scriptedSdk.noLifecycle = true;
+    const t = await queuedBehindCliTurn(h, [
+      { text: "before" }, { tool: "Bash", id: "c1" }, { gate: "cli" }, { echo: true }, { toolResult: "ok", id: "c1" }, { gate: "late" }, { text: "after" }, REPORT_RESULT,
+    ]);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    cancelAnswering(async () => false);
+    expect(await h.stop(OWNER)).toBe(true);
+    expect(scriptedSdk.queries[0].interrupts).toHaveLength(1);
+    release();
+    scriptedSdk.gates.release("late");
+    await h.settle();
+    expect(t.replyContext.stopped).toBe(true);
+    expect(t.shipped).toEqual([]);
+    await expectHealthy(h);
+  });
+
   it.each([
     ["another command the CLI started and ended", "other-ended"],
     ["another command the CLI started, not yet ended", "other-open"],

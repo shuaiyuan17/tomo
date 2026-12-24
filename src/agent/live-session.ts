@@ -1061,10 +1061,10 @@ export class LiveSession implements RuntimeSession {
       }
       return;
     }
-    const took = e.type === "user" && e.isReplay === true && e.uuid ? [e.uuid]
-      : e.type === "command_lifecycle" && e.state === "started" && e.command_uuid ? [e.command_uuid]
-        // The result too: it names a message folded in when no frame before it did.
-        : e.type === "assistant" || e.type === "result" ? consumedUuidsOf(event) : [];
+    const taken = takenUuidOf(event);
+    const took = taken !== undefined ? [taken]
+      // The result too: it names a message folded in when no frame before it did.
+      : e.type === "assistant" || e.type === "result" ? consumedUuidsOf(event) : [];
     for (const uuid of took) turn.took.add(uuid);
     const parked = (this.parked?.req as Partial<MessageRequest> | undefined)?.message?.uuid;
     if (parked !== undefined && turn.took.has(parked)) await this.foldParked();
@@ -1454,6 +1454,8 @@ export class LiveSession implements RuntimeSession {
    */
   private mainResultsArrived = 0;
   private mainResultsSettled = 0;
+  /** Messages the CLI reported `started` or echoed, read ahead of the event loop. Bounded. */
+  private readonly takenAhead = new Set<string>();
   /** mainResultsArrived when Stop interrupted a parked request's turn: a result past it is a later turn's (handleResult). */
   private stopPastResults = 0;
 
@@ -1465,6 +1467,11 @@ export class LiveSession implements RuntimeSession {
    * the reverse, so it never marks a turn that is still running.
    */
   private noteResultArrived(event: SDKMessage): void {
+    const taken = takenUuidOf(event);
+    if (taken !== undefined) {
+      this.takenAhead.add(taken);
+      while (this.takenAhead.size > ARRIVED_RESULTS_KEPT) this.takenAhead.delete(this.takenAhead.values().next().value!);
+    }
     if (event.type !== "result" || (event as { parent_tool_use_id?: string | null }).parent_tool_use_id) return;
     this.mainResultsArrived++;
     const uuids = consumedUuidsOf(event);
@@ -1490,10 +1497,12 @@ export class LiveSession implements RuntimeSession {
   /**
    * The CLI may be running the parked request's turn now, which only an
    * interrupt stops (stopTurnOf): read ahead of the event loop, the CLI's turn
-   * ahead has ended.
+   * ahead has ended, or the CLI took the message (folded in, or its own turn).
    */
   private parkedMayRun(request: TurnRequest): boolean {
-    return this.parked?.req === request && this.mainResultsArrived > this.mainResultsSettled;
+    if (this.parked?.req !== request) return false;
+    const uuid = (request as Partial<MessageRequest>).message?.uuid;
+    return this.mainResultsArrived > this.mainResultsSettled || (uuid !== undefined && this.takenAhead.has(uuid));
   }
   /**
    * Soft stop (the SDK's `interrupt()`): the CLI ends the turn with a `result`,
@@ -2099,6 +2108,14 @@ export class LiveSession implements RuntimeSession {
     this.failTurn(new Error("Session is closed"));
     this.closedSettled ??= this.settleClose(child);
   }
+}
+
+/** The message a frame says the CLI took: its echo, or `command_lifecycle` `started`. */
+function takenUuidOf(event: SDKMessage): string | undefined {
+  const e = event as { type?: string; isReplay?: boolean; uuid?: string; command_uuid?: string; state?: string };
+  if (e.type === "user" && e.isReplay === true && e.uuid) return e.uuid;
+  if (e.type === "command_lifecycle" && e.state === "started" && e.command_uuid) return e.command_uuid;
+  return undefined;
 }
 
 /**

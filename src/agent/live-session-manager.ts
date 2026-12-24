@@ -1204,7 +1204,7 @@ export class LiveSessionManager {
         bound.sent = true;
       }
       const sessionPrompt = this.links.handoffPrompt(req, session, this.promptNotes.promptFor(key, req.contextNote, session, prompt));
-      return await this.runTurnOnSession(key, session, steer, () => handOffs > 0 || req.replyContext?.stopped !== true, () => (steer
+      return await this.runTurnOnSession(key, session, steer, () => req.replyContext?.notRun !== true && (handOffs > 0 || req.replyContext?.stopped !== true), () => (steer
         ? session!.steer({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience: steerAudience, join: {
           replyContext: req.replyContext, onJoined: req.onJoined, onHandedOff: req.onHandedOff,
           onPromptHandedOff, onFolded: req.onFolded,
@@ -1312,7 +1312,7 @@ export class LiveSessionManager {
         const earlierHandOffs = handOffs;
         const retryRetract = onBlockRetract && ((block: string, outgoing: string, seq: number) => onBlockRetract(block, outgoing, seq + earlierCalls));
         try {
-          return await this.runTurnOnSession(key, retrySession, false, () => handOffs > earlierHandOffs || req.replyContext?.stopped !== true, () =>
+          return await this.runTurnOnSession(key, retrySession, false, () => req.replyContext?.notRun !== true && (handOffs > earlierHandOffs || req.replyContext?.stopped !== true), () =>
             retrySession.send({ text: retryPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract: retryRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds }));
         } catch (retryErr) {
           // Ended as a first attempt would be: by /rewind, by shutdown, or by
@@ -1488,7 +1488,8 @@ export class LiveSessionManager {
    * Run one attempt and do its bookkeeping whenever the turn happened: a
    * response or an SDK error result (its id and stats are kept, or it could not
    * resume). A steer merged into another turn records nothing, and neither
-   * does a turn Stop ended before the SDK took its prompt (`ran` false): the
+   * does a turn Stop ended before any of it ran (`ran` false: before the SDK
+   * took its prompt, or cancelled in the CLI's queue, `notRun`): the
    * session's last result is still the previous turn's, and publishing it
    * would count that turn's cost again. Every other rejection is a session
    * error for the retry logic.

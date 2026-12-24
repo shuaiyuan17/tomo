@@ -34,7 +34,15 @@ import { vi } from "vitest";
  * - echoes queued messages only when the session asked for replays
  *   (`extraArgs["replay-user-messages"]`, set with `steering` on);
  * - `interrupt()` ends the running turn with a stamped `error_during_execution`
- *   result (the SDK stamps every turn that ran); `close()` ends the stream (or,
+ *   result (the SDK stamps every turn that ran) and answers with the queued
+ *   messages, which survive it (`still_queued`); before the CLI's first turn
+ *   it is latched instead: that turn starts already aborted, its message
+ *   echoed, no output, the same result;
+ * - `cancelAsyncMessage(uuid)` takes a queued message out (true; it never
+ *   runs, no result), and is false for one a turn took; before the CLI's first
+ *   turn it is false and drops the message when its turn would start, with no
+ *   turn and no result. These two observed on the CLI of SDK 0.3.357
+ *   (docs/turn-dispatch-invariants.md, F8); `close()` ends the stream (or,
  *   with `closeSignal`, rejects it as a child killed by that signal) and, once
  *   `sdk.childExit` passes, the child process.
  *
@@ -179,7 +187,7 @@ function messageText(msg: UserMessage): string {
 }
 
 /** One input the fake took from a session, and what became of it. */
-export interface TakenInput { uuid: string; text: string; steered: boolean; turn?: number }
+export interface TakenInput { uuid: string; text: string; steered: boolean; turn?: number; cancelled?: true }
 
 /** One turn the fake ran on a session. */
 export interface FakeTurn {
@@ -205,6 +213,8 @@ export class FakeQuery {
   readonly inputs: TakenInput[] = [];
   readonly turns: FakeTurn[] = [];
   readonly interrupts: number[] = [];
+  /** The uuids `cancelAsyncMessage` was asked for, in order. */
+  readonly cancels: string[] = [];
   /** The session id this CLI reports (system/init, results). */
   readonly sessionId: string;
   /** What the session asked for: `resume`, `sessionId`, replays. */
@@ -215,13 +225,19 @@ export class FakeQuery {
   private events: Array<Record<string, unknown> | Sentinel> = [];
   private wake: (() => void) | null = null;
   private queued: UserMessage[] = [];
-  private running: { turn: FakeTurn; abort: Deferred; aborted: boolean } | null = null;
+  private running: { turn: FakeTurn; abort: Deferred; aborted: boolean; origin?: { kind: string; runId?: string } } | null = null;
   /** What `transport.process` answers: LiveSession waits on it in whenClosed(). */
   readonly transport: { process: { exitCode: number | null; signalCode: string | null; once(ev: string, fn: () => void): void } };
   private exitListeners: Array<() => void> = [];
   /** The child is gone: nothing more is pulled, run or emitted. */
   private dead = false;
   private initSent = false;
+  /** An interrupt came before the first turn: that turn starts aborted. */
+  private latched = false;
+  /** The messages of the turn the latch aborted, which its receipt lists. */
+  private doomed: string[] = [];
+  /** Cancelled before the first turn: dropped when its turn would start. */
+  private readonly cancelPending = new Set<string>();
   readonly n: number;
 
   constructor(private readonly sdk: ScriptedSdk, private readonly prompt: AsyncGenerator<UserMessage>, key: string, options: QueryOptions) {
@@ -279,14 +295,18 @@ export class FakeQuery {
     }
   }
 
-  private async runTurn(messages: UserMessage[], echoFirst: boolean, own?: ScriptStep[]): Promise<void> {
+  private async runTurn(taken: UserMessage[], echoFirst: boolean, own?: ScriptStep[]): Promise<void> {
+    const messages = taken.filter((m) => !this.cancelPending.has(m.uuid!));
+    if (messages.length === 0 && taken.length > 0) return;
     const turn: FakeTurn = { n: this.sdk.nextTurnNumber(), inputs: messages.map((m) => m.uuid!), echoed: [], unechoed: [], errors: [] };
     this.turns.push(turn);
     for (const m of messages) {
       const taken = this.inputs.find((i) => i.uuid === m.uuid);
       if (taken) taken.turn = turn.n;
     }
-    const running = { turn, abort: deferred(), aborted: false };
+    // A turn the CLI started says why (its result's origin), also when interrupted.
+    const origin = own?.flatMap((step) => "result" in step && step.origin ? [step.origin] : [])[0];
+    const running = { turn, abort: deferred(), aborted: false, ...(origin ? { origin } : {}) };
     this.running = running;
     this.sdk.turnStarted(this.key);
     try {
@@ -296,6 +316,14 @@ export class FakeQuery {
       if (!this.initSent) {
         this.initSent = true;
         this.push({ type: "system", subtype: "init", session_id: this.sessionId, model: "test-model", tools: [], mcp_servers: [] });
+      }
+      if (this.latched && messages.length > 0) {
+        this.latched = false;
+        this.doomed = messages.map((m) => m.uuid!);
+        for (const m of messages) this.echo(turn, m);
+        turn.end = "interrupted";
+        this.push(this.resultEvent(turn, { result: "error_during_execution", isError: true }));
+        return;
       }
       if (echoFirst) for (const m of messages) this.echo(turn, m);
       const prompt = messages.map(messageText).join("\n");
@@ -505,17 +533,43 @@ export class FakeQuery {
 
   async interrupt(): Promise<{ still_queued: string[] }> {
     this.interrupts.push(this.running?.turn.n ?? 0);
+    // The SDK writes it behind the message it pulled, so the CLI reads the
+    // two in order: sent before the first turn started, it is latched.
+    if (this.turns.length === 0 && !this.closed) this.latched = true;
     await this.sdk.gates.pass("sdk.interrupt");
     if (this.sdk.interruptAnswer === "reject") throw new Error("interrupt refused");
-    // A message the CLI holds but no turn took survives (SDKControlInterruptResponse.still_queued).
-    const stillQueued = this.queued.map((m) => m.uuid!);
+    // A message the CLI holds but no turn took survives (SDKControlInterruptResponse.still_queued);
+    // a latched one is listed too, though its turn starts aborted.
+    const stillQueued = [...this.doomed.splice(0), ...this.queued.map((m) => m.uuid!)];
     const running = this.running;
     if (!running || this.closed) return { still_queued: stillQueued };
     running.aborted = true;
     running.turn.end = "interrupted";
     running.abort.resolve();
-    this.push(this.resultEvent(running.turn, { result: "error_during_execution", isError: true }));
+    this.push(this.resultEvent(running.turn, { result: "error_during_execution", isError: true, ...(running.origin ? { origin: running.origin } : {}) }));
     return { still_queued: stillQueued };
+  }
+
+  /** Offered unless `ScriptedSdk.cancelsQueued` is off (an SDK without it); answers once `sdk.cancel` passes. */
+  get cancelAsyncMessage(): ((uuid: string) => Promise<boolean>) | undefined {
+    if (!this.sdk.cancelsQueued) return undefined;
+    return async (uuid: string) => {
+      this.cancels.push(uuid);
+      await this.sdk.gates.pass("sdk.cancel");
+      if (this.closed || this.dead) throw new Error("Query closed before response received");
+      const taken = this.inputs.find((i) => i.uuid === uuid);
+      const at = this.queued.findIndex((m) => m.uuid === uuid);
+      if (at >= 0) {
+        this.queued.splice(at, 1);
+        if (taken) taken.cancelled = true;
+        return true;
+      }
+      if (this.turns.length === 0) {
+        this.cancelPending.add(uuid);
+        if (taken) taken.cancelled = true;
+      }
+      return false;
+    };
   }
 
   async getContextUsage(): Promise<{ totalTokens: number; maxTokens: number; percentage: number; categories: Array<{ name: string; tokens: number }> }> {
@@ -550,6 +604,8 @@ export class ScriptedSdk {
   interruptAnswer: "answer" | "reject" = "answer";
   /** Offer `mcpServerStatus()` (behind the `sdk.mcpStatus` gate): the manager's pre-turn MCP read. */
   answersMcpStatus = false;
+  /** Offer `cancelAsyncMessage()` (behind the `sdk.cancel` gate), as the SDK does; off for an SDK without it. */
+  cancelsQueued = true;
   /**
    * A CLI Tomo closes dies by this signal, and its stream rejects with the
    * SDK's "terminated by signal" (the SDK ends a closed child with SIGTERM,
@@ -572,6 +628,7 @@ export class ScriptedSdk {
     this.maxConcurrentTurnsPerKey = 0;
     this.interruptAnswer = "answer";
     this.answersMcpStatus = false;
+    this.cancelsQueued = true;
     this.closeSignal = undefined;
     this.blocks.length = 0;
   }

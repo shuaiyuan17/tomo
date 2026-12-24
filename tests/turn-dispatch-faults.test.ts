@@ -1048,7 +1048,7 @@ describe("Stop and what the CLI answers", () => {
     await expectHealthy(h);
   });
 
-  it("Stop pressed after the pull but before the CLI starts the turn: the interrupt finds no turn and the turn runs whole, labelled stopped (finding F8, current behaviour) [P1]", async () => {
+  it("Stop pressed after the pull but before the CLI's first turn starts: the interrupt is latched, the turn starts aborted and runs nothing [P1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.gates.arm("sdk.pull");
     scriptedSdk.scriptFor("p", [{ text: "x1" }, { gate: "hold" }, { text: "x2" }, { result: "success" }]);
@@ -1060,16 +1060,121 @@ describe("Stop and what the CLI answers", () => {
     const stopped = h.stop(OWNER);
     await h.settle();
     expect(await stopped).toBe(true);
+    // No cancel on a CLI that has started no turn: there it drops the message with no result.
+    expect(scriptedSdk.queries[0].cancels).toEqual([]);
+    // The receipt lists the message (still_queued); in this window that does not mean it runs.
     expect(scriptedSdk.queries[0].interrupts).toEqual([0]);
+    expect(scriptedSdk.turnsOn(OWNER).map((turn) => turn.end)).toEqual(["interrupted"]);
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.shipped).toEqual([]);
+    expect(t.replyContext.stopped).toBe(true);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  /** How many CLI turns took a message with this text. */
+  function turnsTaking(text: string): number {
+    const uuids = scriptedSdk.inputsOn(OWNER).filter((i) => i.text === text).map((i) => i.uuid);
+    return scriptedSdk.turnsOn(OWNER).filter((turn) => uuids.some((u) => turn.inputs.includes(u) || turn.echoed.includes(u))).length;
+  }
+
+  /** A warm session (the CLI has started a turn), then `p` pulled while the CLI runs a turn it started itself: `p` waits in the CLI's queue. */
+  async function queuedBehindCliTurn(h: Harness): Promise<Handle> {
+    scriptedSdk.gates.arm("sdk.pull");
+    const warm = h.send("warm");
+    await h.settle();
+    // Let the CLI pull "warm", then hold its next pull.
+    scriptedSdk.gates.release("sdk.pull");
+    scriptedSdk.gates.arm("sdk.pull");
+    await h.settle();
+    expect(resolvedWith(warm)).toBe(replyTo("warm"));
+    const t = h.send("p");
+    await h.settle();
+    expect(t.promptHandedOff).toBe(0);
+    scriptedSdk.current(OWNER)!.cliTurn([{ gate: "cli" }, { text: "report" }, { result: "success", uuids: "none", origin: { kind: "task-notification", runId: "r1" } }]);
+    scriptedSdk.gates.release("sdk.pull");
+    await h.settle();
+    expect(t.promptHandedOff).toBe(1);
+    expect(scriptedSdk.current(OWNER)!.runningTurn?.inputs).toEqual([]);
+    return t;
+  }
+
+  it("Stop pressed while the message waits in the CLI's queue behind a turn the CLI started: cancelled there, it never runs, and the other turn is not interrupted [P1]", async () => {
+    const h = createTurnHarness();
+    const t = await queuedBehindCliTurn(h);
+    const statsBefore = h.stats.length;
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    const q = scriptedSdk.queries[0];
+    expect(q.cancels).toEqual([scriptedSdk.inputsOn(OWNER).find((i) => i.text === "p")!.uuid]);
+    expect(q.interrupts).toEqual([]);
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext.stopped).toBe(true);
+    expect(t.replyContext.notRun).toBe(true);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    expect(scriptedSdk.turnsOn(OWNER).at(-1)!.end).toBe("result");
+    expect(turnsTaking("p")).toBe(0);
+    expect(t.shipped).toEqual([]);
+    // Nothing of it ran: the previous result is not published again.
+    expect(h.stats).toHaveLength(statsBefore);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("on an SDK without the cancel, that Stop answers false: the interrupt ends the other turn, and the CLI says the message survives it [P1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.cancelsQueued = false;
+    const t = await queuedBehindCliTurn(h);
+    expect(await h.stop(OWNER)).toBe(false);
+    await h.settle();
+    expect(scriptedSdk.queries[0].interrupts).toHaveLength(1);
+    expect(scriptedSdk.turnsOn(OWNER).map((turn) => turn.end)).toEqual(["result", "interrupted", "result"]);
+    expect(resolvedWith(t)).toBe(replyTo("p"));
+    expect(t.replyContext.stopped).toBeUndefined();
+    expect(turnsTaking("p")).toBe(1);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("a cancel the CLI answers false (a turn took the message) falls back to the interrupt, which stops that turn [P1]", async () => {
+    const h = createTurnHarness();
+    h.send("warm");
+    await h.settle();
+    scriptedSdk.scriptFor("p", [{ text: "x1" }, { gate: "hold" }, { text: "x2" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    const q = scriptedSdk.queries[0];
+    expect(q.cancels).toHaveLength(1);
+    expect(q.interrupts).toEqual([scriptedSdk.turnsOn(OWNER).at(-1)!.n]);
+    expect(resolvedWith(t)).toBe("x1");
+    expect(t.replyContext.stopped).toBe(true);
+    expect(t.replyContext.notRun).toBeUndefined();
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("a cancel answered after the turn's result: Stop answers false and sends no interrupt [P1]", async () => {
+    const h = createTurnHarness();
+    h.send("warm");
+    await h.settle();
+    scriptedSdk.scriptFor("p", [{ text: "x1" }, { gate: "hold" }, { text: "x2" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.gates.arm("sdk.cancel");
+    const stopped = h.stop(OWNER);
+    await h.settle();
     scriptedSdk.gates.release("hold");
     await h.settle();
-    // The message was the SDK's, not Tomo's, so it is not taken back; the
-    // interrupt reached the CLI before the turn it starts (a message the CLI
-    // holds unrun survives: SDKControlInterruptResponse.still_queued). P1
-    // expects the turn stopped.
-    expect(resolvedWith(t), pinned("F8/P1")).toBe("x1\nx2");
-    expect(t.replyContext.stopped).toBe(true);
-    expect(checkTrace(h), pinned("F8/P1")).toEqual(["stop-ran:T1"]);
+    scriptedSdk.gates.release("sdk.cancel");
+    expect(await stopped).toBe(false);
+    await h.settle();
+    expect(scriptedSdk.queries[0].interrupts).toEqual([]);
+    expect(resolvedWith(t)).toBe("x1\nx2");
+    expect(t.replyContext.stopped).toBeUndefined();
+    expect(checkTrace(h)).toEqual([]);
     await expectHealthy(h);
   });
 

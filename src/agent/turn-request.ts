@@ -16,6 +16,12 @@ export interface ReplyContext { turnId: string; channel: string; requestId?: str
    * must know. On the request, since a compact reload can replace the session.
    */
   stopped?: boolean;
+  /**
+   * With `stopped`: Stop took the turn back before any of it ran (before the
+   * SDK pulled its message, or out of the CLI's queue). Nothing is recorded
+   * for it, and what its prompt carried was not read.
+   */
+  notRun?: boolean;
   /** Voice in, voice out: the last message answered was spoken (a joining steer overwrites it). */
   voice?: boolean;
   /** Answers a message from Tomo for iOS: on the web channel, a push says the reply is there (a joining steer sets it too). */

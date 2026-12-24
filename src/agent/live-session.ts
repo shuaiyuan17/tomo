@@ -43,6 +43,9 @@ import { createClaimLock } from "../runtime/session.js";
 import { withTimeout } from "./with-timeout.js";
 import type { RuntimeSession, SessionBackgroundTasks, SessionTooling, ShellCall } from "../runtime/session.js";
 
+/** The SDK's per-message cancel, on its Query at runtime but not in its public types (`SDKControlCancelAsyncMessageRequest`). */
+interface CancelsQueuedMessages { cancelAsyncMessage(uuid: string): Promise<boolean> }
+
 /**
  * How long the owner's Stop waits for the CLI to take its interrupt before the
  * turn is ended the hard way, so a Stop always returns.
@@ -974,6 +977,7 @@ export class LiveSession implements RuntimeSession {
       }
     }
 
+    if (event.type === "system" && (event as { subtype?: string }).subtype === "init") this.cliTurnStarted = true;
     if (event.type === "system" && (event as { subtype?: string }).subtype === "init" && this.onInit) {
       try { this.onInit(); } catch (err) { log.warn({ err, session: this.sessionKey }, "Init callback threw"); }
     }
@@ -1237,6 +1241,14 @@ export class LiveSession implements RuntimeSession {
    * are never reused, so an old one is only kept, never wrong; bounded.
    */
   private readonly arrivedResultUuids = new Set<string>();
+  /**
+   * The CLI has started a turn (a `system/init` frame, which it sends as each
+   * turn starts). Before that, a Stop is in the CLI's first-command window,
+   * where an interrupt is latched onto the turn it was pressed on and a cancel
+   * is not safe (stop). Set by the event loop, not the read-ahead: while the
+   * loop lags (a block still being delivered), Stop errs to the plain interrupt.
+   */
+  private cliTurnStarted = false;
 
   /**
    * A main-thread result, as it arrives: the turns of the messages it names
@@ -1269,17 +1281,35 @@ export class LiveSession implements RuntimeSession {
   /**
    * Soft stop (the SDK's `interrupt()`): the CLI ends the turn with a `result`,
    * and the session and its tasks stay. A turn whose message the SDK has not
-   * pulled is taken back instead (withdrawUnsentTurn). False when nothing runs,
-   * also once the turn's result has arrived (resultArrived); a CLI that does
-   * not take it in time gets `interrupt(err)`.
+   * pulled is taken back instead (withdrawUnsentTurn), and one whose message
+   * waits in the CLI's queue is cancelled there (cancelQueuedTurn). False when
+   * nothing runs, also once the turn's result has arrived (resultArrived), and
+   * when the CLI says the message survives the interrupt; a CLI that does not
+   * take it in time gets `interrupt(err)`.
+   *
+   * Observed on the CLI of SDK 0.3.357 (docs/turn-dispatch-invariants.md, F8):
+   * a message queued behind a turn the CLI is running survives a plain
+   * interrupt, which ends that other turn instead; `cancelAsyncMessage` takes
+   * it out of the queue and leaves the other turn running. Before the CLI's
+   * first turn starts, an interrupt is latched: the turn carrying the message
+   * starts already aborted, with a result. A cancel there answers false and
+   * drops the message with no result, so it is never sent then.
    */
   async stop(): Promise<boolean> {
     const request = this.currentRequest;
     if (!this.alive || !request || this.resultArrived(request)) return false;
     if (this.withdrawUnsentTurn(request)) return true;
+    if (await this.cancelQueuedTurn(request)) return true;
+    // The cancel's answer may have come after the turn ended.
+    if (!this.alive || this.currentRequest !== request || this.resultArrived(request)) return false;
     this.stopRequestedFor = request;
-    const outcome: { failed: boolean; err?: unknown } = { failed: false };
-    const answered = await withTimeout(this.q.interrupt().catch((err: unknown) => { outcome.failed = true; outcome.err = err; }), STOP_ANSWER_TIMEOUT_MS);
+    // Read as it is sent: the latched turn's own `system/init` may come before the receipt.
+    const latchable = !this.cliTurnStarted;
+    const outcome: { failed: boolean; err?: unknown; stillQueued?: readonly string[] } = { failed: false };
+    const answered = await withTimeout(this.q.interrupt().then(
+      (receipt) => { outcome.stillQueued = receipt?.still_queued; },
+      (err: unknown) => { outcome.failed = true; outcome.err = err; },
+    ), STOP_ANSWER_TIMEOUT_MS);
     if (!answered) {
       // A result that arrived meanwhile ended the turn, settled as stopped
       // (stopRequestedFor): failing it now, and closing the session, would
@@ -1295,7 +1325,49 @@ export class LiveSession implements RuntimeSession {
       log.warn({ err: outcome.err, session: this.sessionKey }, "Could not stop the running turn");
       return false;
     }
+    if (!latchable && this.survivesInterrupt(request, outcome.stillQueued)) {
+      if (this.stopRequestedFor === request) this.stopRequestedFor = null;
+      log.warn({ session: this.sessionKey }, "The CLI kept the turn's message through the stop; it will run");
+      return false;
+    }
     log.info({ session: this.sessionKey }, "Running turn stopped at the owner's request");
+    return true;
+  }
+
+  /**
+   * The interrupt's receipt lists the message as one that will still run
+   * (`SDKControlInterruptResponse.still_queued`): the interrupt did not stop
+   * it. Asked only of an interrupt sent outside the first-command window,
+   * where the listed message's turn is latched to start aborted.
+   */
+  private survivesInterrupt(request: TurnRequest, stillQueued: readonly string[] | undefined): boolean {
+    const uuid = (request as Partial<MessageRequest>).message?.uuid;
+    return uuid !== undefined && stillQueued?.includes(uuid) === true;
+  }
+
+  /**
+   * Stop pressed after the hand-off, while the message may wait in the CLI's
+   * queue: `cancelAsyncMessage` takes it out if it is still there (true), and
+   * is a no-op once a turn took it (false: the interrupt then stops that
+   * turn). Asked only once the CLI has started a turn (cliTurnStarted), and
+   * only of an SDK that offers it. Taken out, the message never runs: the turn
+   * ends stopped having run nothing, as withdrawUnsentTurn's does.
+   */
+  private async cancelQueuedTurn(request: TurnRequest): Promise<boolean> {
+    const uuid = (request as Partial<MessageRequest>).message?.uuid;
+    const cancel = (this.q as Partial<CancelsQueuedMessages>).cancelAsyncMessage;
+    if (!this.cliTurnStarted || uuid === undefined || typeof cancel !== "function") return false;
+    const answer: { cancelled?: unknown; err?: unknown } = {};
+    await withTimeout(cancel.call(this.q, uuid).then((cancelled) => { answer.cancelled = cancelled; }, (err: unknown) => { answer.err = err; }), STOP_ANSWER_TIMEOUT_MS);
+    if (answer.err !== undefined) log.warn({ err: answer.err, session: this.sessionKey }, "Could not cancel the turn's queued message; interrupting instead");
+    if (answer.cancelled !== true) return false;
+    // The CLI dropped it: no turn and no result will come for it, whatever
+    // Tomo's state now says.
+    if (this.currentRequest !== request) {
+      log.warn({ session: this.sessionKey }, "Cancelled a queued message whose turn had already moved on");
+      return true;
+    }
+    this.settleNotRun(request, "Turn stopped at the owner's request while its prompt waited in the CLI's queue");
     return true;
   }
 
@@ -1314,12 +1386,20 @@ export class LiveSession implements RuntimeSession {
     if (at < 0) return false;
     this.inputQueue.splice(at, 1);
     this.onInputTaken.delete(message);
+    this.settleNotRun(request, "Turn stopped at the owner's request before the CLI took its prompt");
+    return true;
+  }
+
+  /** The owner's Stop took the turn back before any of it ran: it ends stopped, `notRun`, and the next turn may start. */
+  private settleNotRun(request: TurnRequest, why: string): void {
     this.publishSignal({ kind: "stopped" });
-    if (request.replyContext) request.replyContext.stopped = true;
-    log.info({ session: this.sessionKey }, "Turn stopped at the owner's request before the CLI took its prompt");
+    if (request.replyContext) {
+      request.replyContext.stopped = true;
+      request.replyContext.notRun = true;
+    }
+    log.info({ session: this.sessionKey }, why);
     this.advanceToNextTurn();
     void request.resolve("NO_REPLY");
-    return true;
   }
 
   /**

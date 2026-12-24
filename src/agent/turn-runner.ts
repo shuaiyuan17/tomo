@@ -541,9 +541,10 @@ export class TurnRunner {
         // Notes are consumed only by a turn that took them and reached its
         // normal result; otherwise back, marked possibly answered if taken
         // (they may be the only copy of a message). A stopped turn settles them:
-        // Stop says it needs no further answer.
+        // Stop says it needs no further answer. Not one Stop took back before
+        // it ran (`notRun`), the SDK's pull notwithstanding: nothing read them.
         if (notes) {
-          if (!spec.promptTaken) this.deps.restorePendingNotes?.(spec.key, notes);
+          if (!spec.promptTaken || spec.replyContext?.notRun) this.deps.restorePendingNotes?.(spec.key, notes);
           else if (spec.completed && !spec.shutdownInterrupted) this.deps.settlePendingNotes?.(spec.key, notes);
           else this.deps.restoreInterruptedPendingNotes?.(spec.key, notes);
         }

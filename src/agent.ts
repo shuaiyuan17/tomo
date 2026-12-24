@@ -503,6 +503,10 @@ export class Agent {
     // ends runs the deferred-restart check. From here on a restart request is
     // dropped, so `tomo stop` cannot be reversed by one.
     this.state.stopping = true;
+    // Before any await too: a terminal's signal kills the CLI children
+    // directly, and a turn whose CLI dies before liveSessionManager.stop()
+    // below must not be retried on a new one.
+    this.parts.liveSessionManager.beginShutdown();
     // First, before any await: a refused message stays with its channel
     // (imsg keeps its cursor, Telegram sends an unconfirmed update again).
     for (const ch of this.state.channels) {

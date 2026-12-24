@@ -774,6 +774,80 @@ describe("a CLI killed by a signal", () => {
   });
 });
 
+describe("a CLI that dies once shutdown began, before the manager closed anything (a terminal's Ctrl-C reaches the CLI children too)", () => {
+  it("after the SDK took the prompt: cut short, not retried on a new CLI [X1, R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { gate: "hold" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    h.manager.beginShutdown();
+    scriptedSdk.current(OWNER)!.crash(0, "SIGINT");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.shutdownInterrupted).toBe(true);
+    expect(scriptedSdk.queries).toHaveLength(1);
+  });
+
+  it("before it took the prompt: refused as never processed, not retried [X1, R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.gates.arm("sdk.pull");
+    const t = h.send("p");
+    await h.settle();
+    h.manager.beginShutdown();
+    scriptedSdk.current(OWNER)!.crash(0, "SIGHUP");
+    await h.settle();
+    expect(resolvedWith(t)).toBe(SHUTDOWN_NOT_PROCESSED);
+    expect(t.promptHandedOff).toBe(0);
+    expect(scriptedSdk.queries).toHaveLength(1);
+  });
+
+  it("without beginShutdown the same death is retried: the gate is what holds it [R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { gate: "hold" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.current(OWNER)!.crash(0, "SIGINT");
+    await h.settle();
+    expect(resolvedWith(t)).toBe(replyTo("p"));
+    expect(scriptedSdk.queries).toHaveLength(2);
+  });
+
+  it("a session error during the manager's own stop() is not retried either: the stopping gate [X1, R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { gate: "hold" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    // Held at its first await (the hot-mount drain), before it closes anything.
+    let drained!: () => void;
+    (h.manager as unknown as { mcp: { drain(): Promise<void> } }).mcp.drain = () => new Promise<void>((r) => { drained = r; });
+    const stopped = h.manager.stop();
+    scriptedSdk.current(OWNER)!.crash(0, "SIGTERM");
+    await h.settle();
+    // Settled while stop() still waits: by the gate, not by stop()'s close.
+    expect(t.outcome).toBeDefined();
+    drained();
+    await stopped;
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.shutdownInterrupted).toBe(true);
+    expect(scriptedSdk.queries).toHaveLength(1);
+  });
+});
+
+describe("what the SDK reports when it, not the CLI, ended the process: never a retry", () => {
+  it.each([
+    "Claude Code process aborted by user",
+    "Claude Code process ended by the SDK before it finished",
+  ])("%s [R1]", async (message) => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { throws: message }]);
+    const t = h.send("p");
+    await h.settle();
+    expect(rejectedWith(t).message).toBe(message);
+    expect(scriptedSdk.queries).toHaveLength(1);
+  });
+});
+
 describe("a CLI Tomo closes itself, which the SDK then reports killed by a signal", () => {
   // The SDK ends a closed child with SIGTERM (SIGKILL 5 s later), and its
   // stream then rejects with "terminated by signal": the close must have

@@ -132,6 +132,13 @@ export class LiveSessionManager {
   private readonly firstQuotaRetry = new Map<string, string>();
   private liveSessionCreates = new Map<string, Promise<RuntimeSession>>();
   private stopping = false;
+  /**
+   * Shutdown has begun upstream (Agent.stop, before its first await), though
+   * stop() may not run for seconds: a CLI that dies meanwhile (a terminal's
+   * Ctrl-C or SIGHUP reaches the CLI children in the daemon's process group)
+   * is not retried on a fresh CLI that would only be cut short.
+   */
+  private shuttingDown = false;
   /** Turns inside runWithRetry: shutdown waits (bounded) for them to flush their transcripts. */
   private inFlightTurns = new Set<Promise<string>>();
   /** Keys a /rewind holds: no session is created or handed out; arriving turns wait, then run on the rewound conversation. */
@@ -1254,11 +1261,14 @@ export class LiveSessionManager {
 
       // Session error: reset and retry once.
       if (quotaRetry || isRecoverableSessionError(errMsg)) {
-        // Shutdown closes live sessions while turns may still be in flight
-        // (the agent restarting itself via Bash). That "Session is closed" is
-        // not corruption: resetting here would unlink the resume id and start
-        // the owner over on a blank session.
-        if (this.stopping) throw err;
+        // Once shutdown began, upstream (a terminal's signal kills the CLI
+        // children while Agent.stop is still awaiting) or here: X1's outcome,
+        // not a retry on a CLI that would only be cut short. Not a reset
+        // either: that would unlink the resume id and start the owner over.
+        if (this.stopping || this.shuttingDown) {
+          log.warn({ err, key }, "Session error after shutdown began; not retrying");
+          return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "session error after shutdown began");
+        }
 
         // No retry once anything shipped: a re-run is a new sampling, so it
         // would repeat or swallow blocks; skipping by index is unsound. Nor
@@ -1591,6 +1601,11 @@ export class LiveSessionManager {
    * turn must still observe its rejection and flush what it delivered.
    */
   /** False when an in-flight turn did not settle in time. */
+  /** No session error is retried from here on (shuttingDown). Synchronous; stop() follows. */
+  beginShutdown(): void {
+    this.shuttingDown = true;
+  }
+
   async stop(): Promise<boolean> {
     // Set before any await: it is the admission gate (runWithRetry), the
     // don't-publish flag for a session still being built (publishOrDiscard)

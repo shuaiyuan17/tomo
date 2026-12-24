@@ -29,7 +29,7 @@ export type DispatchToken = { interrupted: false | "rewound" | "stopped" };
  * (`LiveSession.close`, `interrupt`, `timeoutTurn`), so the child's death that
  * follows reaches no request.
  */
-export function isRecoverableSessionError(errMsg: string): boolean {
+function isRecoverableSessionError(errMsg: string): boolean {
   return errMsg.includes("No conversation found")
     || /session (?:is )?closed/i.test(errMsg)
     || /process (?:exited|terminated by signal)/i.test(errMsg);

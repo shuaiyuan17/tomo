@@ -905,13 +905,12 @@ it("the page comes in on a cold start — frame, then names, then what was loade
   expect(flags.viewFade).toBeUndefined();
   // The frame and the names always play; what was loaded plays when its data is there in the first moment
   // (a slow start lets it just appear: checked below with the page's clock slowed).
-  expect(Object.keys(seen)).toEqual(expect.arrayContaining(["frame", "nav", "shell", "title"]));
-  expect(Object.keys(seen).filter((layer) => !["content", "frame", "nav", "shell", "sidebar", "title"].includes(layer))).toEqual([]);
+  expect(Object.keys(seen)).toEqual(expect.arrayContaining(["frame", "nav", "shell"]));
+  expect(Object.keys(seen).filter((layer) => !["content", "frame", "nav", "shell", "sidebar"].includes(layer))).toEqual([]);
   // Frame first, names a moment later, what was loaded last; all of it over within 600ms (a frame's slack).
   expect(seen.shell!.delay).toBe(0);
   expect(seen.frame!.delay).toBe(0);
-  expect(seen.title!.delay).toBeGreaterThan(0);
-  expect(seen.nav!.delay).toBe(seen.title!.delay);
+  expect(seen.nav!.delay).toBeGreaterThan(0);
   for (const entry of Object.values(seen)) expect(entry.end - flags.attrAt!).toBeLessThanOrEqual(600 + 20);
   // Over, and gone: nothing left to replay.
   expect(await page.evaluate(() => ({ attr: document.documentElement.hasAttribute("data-intro"), classes: document.querySelectorAll(".intro-rise, .intro-title, .intro-wait").length })))
@@ -932,7 +931,7 @@ it("the page comes in on a cold start — frame, then names, then what was loade
   await page.evaluate(() => sessionStorage.setItem("intro-slow", "30"));
   const slowed = await coldStart();
   expect(Object.keys(slowed.seen)).toEqual(expect.arrayContaining(["content", "sidebar"]));
-  expect(slowed.seen.content!.delay).toBeGreaterThan(slowed.seen.title!.delay);
+  expect(slowed.seen.content!.delay).toBeGreaterThan(slowed.seen.nav!.delay);
   const study = await coldStart("#study/todos");
   expect(Object.keys(study.seen)).toEqual(expect.arrayContaining(["page", "tabs"]));
   expect(study.flags.viewFade).toBeUndefined();

@@ -13,7 +13,7 @@ import { i18n, useTranslation } from "./i18n/index.js";
 
 /** The parts of an opened task's page (subsession-view.tsx puts them together). */
 
-const CARD = "rounded-lg border bg-card/70";
+const CARD = "rounded-lg bg-card/70";
 const heading = "m-0 text-[10.5px] font-medium tracking-[0.08em] text-muted-foreground uppercase";
 const chevron = "size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 group-hover:text-foreground";
 const foldButton = "rounded px-0 text-[11px] text-muted-foreground transition-colors hover:text-foreground";

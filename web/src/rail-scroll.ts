@@ -24,3 +24,6 @@ export function useScrollbarInPadding<T extends HTMLElement>(): (el: T | null) =
     if (typeof ResizeObserver !== "undefined") { observer.current = new ResizeObserver(fit); observer.current.observe(el); }
   }, []);
 }
+
+/** A section's label in the rail: one small quiet line for every section, whoever its tasks belong to. */
+export const RAIL_HEADING = "mt-1 mb-1 text-[12px] leading-relaxed font-medium text-muted-foreground";

@@ -91,7 +91,9 @@ export async function gatherStatus(): Promise<StatusReport> {
     ? recentIgnoredTelegramDms(readIgnoredDms(ignoredDmsPath(config.tomoHome)), Date.now()).filter((e) => !isOwnerHandle(config.owner, "telegram", e.id))
     : [];
 
-  const autostartDrift = autostartDriftOrNull();
+  // A failed comparison must not take the rest of the report down with it.
+  let autostartDrift: AutostartDrift | null = null;
+  try { autostartDrift = checkAutostartDrift(); } catch { /* reported nowhere else either */ }
   return {
     version: pkg.version,
     daemon: { ...daemon, autostart: isAutostartEnabled() },
@@ -150,11 +152,6 @@ function lastExitOf(startup: StartupReport | null): StatusReport["lastExit"] {
   const ended = uncleanExit(startup);
   if (!ended || !startup) return undefined;
   return { state: ended.state, at: ended.at, ...(ended.problem ? { problem: ended.problem } : {}), channels: startup.channels, ...(startup.waitingForFix ? { waitingForFix: true as const } : {}) };
-}
-
-/** A failed comparison must not take the rest of the report down with it (and is reported nowhere else either). */
-function autostartDriftOrNull(): AutostartDrift | null {
-  try { return checkAutostartDrift(); } catch { return null; }
 }
 
 function cronSummary(jobs: readonly CronJob[], unreadablePath: string | undefined): StatusReport["cron"] {

@@ -231,6 +231,32 @@ describe("the CLI's `cancelled` frame for a stopped message, no result to come",
     await expectHealthy(h);
   });
 
+  it("a `cancelled` frame read after the turn's result had arrived, its block still being delivered: ignored, the turn answers [P1]", async () => {
+    const h = createTurnHarness();
+    h.send("warm");
+    await h.settle();
+    scriptedSdk.scriptFor("p", [{ gate: "g0" }, { text: "x" }, { gate: "g" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    // A Stop the CLI refuses: the turn runs on, and Stop asked about it.
+    scriptedSdk.interruptAnswer = "reject";
+    expect(await h.stop(OWNER)).toBe(false);
+    scriptedSdk.gates.arm("sink.block");
+    scriptedSdk.gates.release("g0");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("sink.block")).toBe(true);
+    // Held delivering p's block: the frame, then the result, arrive behind it.
+    scriptedSdk.current(OWNER)!.lifecycle(uuidOf("p"), "cancelled");
+    scriptedSdk.gates.release("g");
+    await h.settle();
+    scriptedSdk.gates.release("sink.block");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("x");
+    expect(t.replyContext.stopped).toBeUndefined();
+    expect(t.replyContext.notRun).toBeUndefined();
+    await expectHealthy(h);
+  });
+
   it("a `cancelled` frame for another message changes nothing [P1]", async () => {
     const h = createTurnHarness();
     h.send("warm");

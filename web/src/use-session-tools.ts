@@ -10,6 +10,8 @@ const AFTER_EVENT_MS = 120;
 
 /** Calls whose pictures are kept but whose result was not read yet, at most. */
 const MAX_LATE = 100;
+/** Pages read, at most, for the pictures asked for at one time. */
+const MAX_LATE_PAGES = 5;
 
 /** Subscribes to the event stream's tool events (by session id; `picturesOf`: that call's pictures are kept now); returns the unsubscribe. */
 export type ToolEvents = (listener: (sessionId: string, picturesOf?: string) => void) => () => void;
@@ -66,16 +68,19 @@ export function useSessionTools(sessionId: string, since: number | null, revisio
       api<SessionTools>(`/sessions/${sessionId}/tools?after=${after}&transcript=${encodeURIComponent(transcript)}`, { signal: controller.signal });
     const readLate = async (transcript: string) => {
       if (!late.current.size || controller.signal.aborted || ref.current.transcript !== transcript) return;
-      const asked = new Set(late.current), { from, results } = picturesFrom(ref.current.items, asked);
-      let end = Infinity;
-      if (from !== undefined) {
-        const page = await newer(from, transcript);
+      const { from, results } = picturesFrom(ref.current.items, new Set(late.current));
+      const last = Math.max(...results.values());
+      // A page stops at the server's cap: on from there, as long as it gets further, and never past the last result.
+      let at = from;
+      for (let pages = 0; at !== undefined && at <= last && pages < MAX_LATE_PAGES; pages++) {
+        const page = await newer(at, transcript);
         if (controller.signal.aborted || ref.current.transcript !== transcript) return;
         set(mergeTools(ref.current, page, "newer"));
-        // At a cap the page stops short of the later ones; no further than its start, asking again would not help.
-        if (page.end > from) end = page.end;
+        if (page.end <= at) break;
+        at = page.end;
       }
-      for (const [id, offset] of results) if (offset < end) late.current.delete(id); else again = true;
+      // Asked once, found or not: nothing here may keep the page asking.
+      for (const id of results.keys()) late.current.delete(id);
     };
     const read = async () => {
       reading = true; again = false;

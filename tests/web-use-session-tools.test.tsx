@@ -112,6 +112,32 @@ describe("a result whose pictures are kept after it was read", () => {
     expect(calls).toHaveLength(4);
   });
 
+  it("goes on from where a capped page ended, a few pages at most, and stops where a page gets no further", async () => {
+    // Its result is far past its call: the server's cap ends each page before it.
+    const [call, result] = shot(undefined, long()).items;
+    const far = { ...page("t1"), end: 9_000, items: [call, { ...result, id: "8000:0" }] };
+    const ask = async (ends: (after: number) => number) => {
+      const before = calls.length;
+      await act(async () => toolEvent("s1", "r1"));
+      await pass(200);
+      await answer(before, { ...page("t1"), end: 9_000 });
+      for (let i = before + 1; i < calls.length && i < before + 50; i++) await answer(i, { ...page("t1"), end: ends(Number(/after=(\d+)/.exec(calls[i].path)![1])) });
+      const asked = calls.slice(before + 1).map((c) => Number(/after=(\d+)/.exec(c.path)![1]));
+      // The conversation is over: nothing goes on asking.
+      const settled = calls.length;
+      await pass(60_000);
+      expect(calls).toHaveLength(settled);
+      return asked;
+    };
+    render();
+    await answer(0, far);
+    await pass(200);
+    await answer(1, { ...page("t1"), end: 9_000 });
+    expect(await ask((after) => after + 3_000)).toEqual([300, 3_300, 6_300]);
+    expect(await ask((after) => after)).toEqual([300]);
+    expect(await ask((after) => after + 100)).toEqual([300, 400, 500, 600, 700]);
+  });
+
   it("told before the read that lacks them came back, it still asks", async () => {
     render();
     await pass(200);

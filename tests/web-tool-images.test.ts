@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { pruneTools } from "../src/lcm/prune-tools.js";
+import { log } from "../src/logger.js";
 import { SessionStore } from "../src/sessions/store.js";
 import { WebData } from "../src/web/data.js";
 import { imageSize, sniffImageType } from "../src/web/image-type.js";
@@ -209,6 +210,26 @@ describe("keeping tools' pictures", () => {
     // And the next one is kept all the same.
     store().file(OWNER, "r3", [image(solidPng(10, 10))]);
     await vi.waitFor(() => { expect(images.of(OWNER, "r3")).toHaveLength(1); });
+  });
+
+  it("holds at most 64 MB waiting for a slow disk: what comes past it is not kept, with a word in the log, and room comes back", async () => {
+    const warned = vi.spyOn(log, "warn").mockImplementation(() => undefined);
+    let free!: (bytes: number) => void;
+    const disk = new Promise<number>((done) => { free = done; });
+    const slow = store({ freeBytes: () => disk });
+    const big = [image(Buffer.concat([solidPng(10, 10), Buffer.alloc(5 * 1024 * 1024)]))];
+    const fit = Math.floor(64 * 1024 * 1024 / big[0]!.source.data.length);
+    for (let n = 0; n < fit + 3; n++) slow.file(OWNER, `r${n}`, big);
+    expect(warned).toHaveBeenCalledTimes(3);
+    free(1e12);
+    await slow.settled();
+    const kept = () => files().length;
+    expect(kept()).toBe(fit);
+    expect(images.of(OWNER, `r${fit}`)).toEqual([]);
+    slow.file(OWNER, "later", big);
+    await slow.settled();
+    expect(kept()).toBe(fit + 1);
+    warned.mockRestore();
   });
 
   it("leaves no file behind when the index cannot be written, and keeps nothing on a nearly full disk", async () => {

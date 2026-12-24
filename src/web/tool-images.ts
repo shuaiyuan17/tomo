@@ -37,7 +37,7 @@ export interface ToolPicture { id: string; width: number; height: number }
 const MAX_PER_RESULT = 8;
 /** Decoded, a picture takes four bytes a pixel, whatever its file's size. */
 const MAX_PIXELS = 50_000_000;
-/** Base64 waiting to be written; a result past it is let go. */
+/** Base64 held in memory until it is written (a slow disk, many pictures at once): a result that would go past it is not kept. */
 const MAX_WAITING_CHARS = 64 * 1024 * 1024;
 /** With less free than this, nothing is kept. */
 const MIN_FREE_BYTES = 5 * GIB;
@@ -209,7 +209,8 @@ const fileName = ({ id, type }: Pick<Entry, "id" | "type">) => `${id}.${EXT[type
 /** All of them or none: a part written before a failure is taken back. */
 async function appendEntries(index: string, entries: readonly Entry[]): Promise<void> {
   const before = await stat(index).then(({ size }) => size, () => 0);
-  // A new line first: a crash may have left the last one torn.
+  // A new line first: a crash may have left the last one torn. A line that cannot be read is skipped, and dropped at
+  // the next prune: these are copies for 30 days, and one lost is a picture not shown.
   try { await appendFile(index, "\n" + entries.map((entry) => JSON.stringify(entry) + "\n").join(""), { mode: 0o600 }); }
   catch (err) { await truncate(index, before).catch(() => undefined); throw err; }
 }

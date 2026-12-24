@@ -454,6 +454,29 @@ describe("a cancel racing the rest of the turn path", () => {
     });
   }
 
+  it("the CLI crashing while the cancel of the parked message is in flight, the rejection reaching Stop before the stream's error is read: Stop says stopped at once, not that the CLI kept it, and the turn ends stopped [P1, P2, R1]", async () => {
+    const h = createTurnHarness();
+    const t = await queuedBehindCliTurn(h);
+    scriptedSdk.cleanupAtCrash = true;
+    scriptedSdk.gates.arm("sdk.cancel");
+    const stopped = h.stop(OWNER);
+    await h.settle();
+    scriptedSdk.gates.arm("sdk.read");
+    scriptedSdk.current(OWNER)!.crash(1);
+    await h.settle();
+    expect(await stopped).toBe(true);
+    expect(h.stops.at(-1)!.outcome).toBe("stopped");
+    expect(t.outcome).toBeUndefined();
+    scriptedSdk.gates.release("sdk.read");
+    scriptedSdk.gates.release("sdk.cancel");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext.stopped).toBe(true);
+    expect(scriptedSdk.queries).toHaveLength(1);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
   it("the boundary: a Stop the CLI answered by keeping the parked message leaves nothing pending, so a crash after it is retried as any session error is [P1, R1]", async () => {
     const h = createTurnHarness();
     const t = await queuedBehindCliTurn(h);

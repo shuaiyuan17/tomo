@@ -115,10 +115,10 @@ async function runOps(ops: Op[]): Promise<string[]> {
     await vi.advanceTimersByTimeAsync(11_000);
     await h.settle();
     const found = await violations(h, false);
+    if (unhandled.length) found.push(`unhandled-rejection:${String(unhandled[0])}`);
     return found.filter((code) => !code.startsWith("F2:") && !code.startsWith("F4:"));
   } finally {
     process.off("unhandledRejection", onRejection);
-    if (unhandled.length) throw new Error(`unhandled rejection: ${String(unhandled[0])}`);
   }
 }
 

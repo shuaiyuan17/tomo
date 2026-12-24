@@ -27,7 +27,7 @@ import { vi } from "vitest";
  *   child process.
  */
 
-export type ApiErrorKind =
+type ApiErrorKind =
   | "authentication_failed" | "rate_limit" | "overloaded" | "invalid_request"
   | "server_error" | "max_output_tokens" | "billing_error" | "unknown";
 
@@ -89,7 +89,7 @@ function deferred(): Deferred {
  * opens it (for every waiter, and for later passes until it is armed again).
  * `reached(name)` resolves once something waits at, or has passed, the gate.
  */
-export class Gates {
+class Gates {
   private armed = new Set<string>();
   private waiters = new Map<string, Deferred[]>();
   private seen = new Map<string, Deferred>();
@@ -130,7 +130,7 @@ export class Gates {
 interface UserMessage { uuid?: string; message?: { content?: unknown }; priority?: string }
 
 /** The text of a user message as the CLI would echo it. */
-export function messageText(msg: UserMessage): string {
+function messageText(msg: UserMessage): string {
   const content = msg.message?.content;
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";

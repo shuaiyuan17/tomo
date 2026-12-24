@@ -68,7 +68,7 @@ function build(pieces: Piece[]): Rec[] {
     return new Date(2026, 10, day, Math.floor(minute / 60), minute % 60).toISOString();
   };
   const text = (chars: number) => "x".repeat(chars);
-  const push = (r: Omit<Rec, "uuid" | "parentUuid" | "timestamp">, opts: { parent?: string | null; onChain?: boolean } = {}): Rec => {
+  const push = (r: Pick<Rec, "type" | "isCompactSummary" | "blockTag" | "subtype" | "message">, opts: { parent?: string | null; onChain?: boolean } = {}): Rec => {
     const rec: Rec = { ...r, uuid: `u${n++}`, parentUuid: opts.parent === undefined ? parent : opts.parent, timestamp: stamp() };
     out.push(rec);
     if (opts.onChain !== false) parent = rec.uuid;
@@ -98,7 +98,7 @@ function build(pieces: Piece[]): Rec[] {
       case "boundary": push({ type: "system", subtype: "compact_boundary" }, { parent: null }); break;
       case "branch": {
         // An abandoned branch off the current chain record: in the file, never on the chain.
-        let at = parent;
+        let at: string | null = parent;
         for (let i = 0; i < p.len; i++) {
           const r = push({ type: i % 2 ? "assistant" : "user", message: { role: i % 2 ? "assistant" : "user", content: `abandoned ${i}` } }, { parent: at, onChain: false });
           at = r.uuid;

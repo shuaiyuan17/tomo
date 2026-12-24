@@ -25,12 +25,12 @@ import { replyTo, scriptedSdk, type ScriptedSdk } from "./scripted-sdk.js";
  *   shipped and before it counts as delivered.
  */
 
-export type Outcome =
+type Outcome =
   | { kind: "resolved"; value: string }
   | { kind: "rejected"; error: Error };
 
 /** One request handed to the manager, and everything its callbacks saw. */
-export interface TurnHandle {
+interface TurnHandle {
   id: string;
   key: string;
   prompt: string;
@@ -53,7 +53,7 @@ export interface TurnHandle {
   done: Promise<Outcome>;
 }
 
-export interface SendOptions {
+interface SendOptions {
   key?: string;
   /** A web steer: it may join only an interactive turn, and counts as handed off once queued (TurnRunner's steerJoinHooks). */
   web?: boolean;
@@ -87,7 +87,7 @@ export function useTurnClock(): void {
 }
 
 /** Let every queued promise chain run to rest: a few real macrotask turns, no time passes. */
-export async function settle(rounds = 12): Promise<void> {
+async function settle(rounds = 12): Promise<void> {
   for (let i = 0; i < rounds; i++) await new Promise<void>((resolve) => { setImmediate(resolve); });
 }
 
@@ -192,7 +192,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
 // --- invariant checkers -----------------------------------------------------
 
 /** Every handle has settled: nothing accepted is left hanging. */
-export function expectAllSettled(h: TurnHarness): void {
+function expectAllSettled(h: TurnHarness): void {
   const open = h.handles.filter((t) => t.outcome === undefined).map((t) => t.id);
   expect(open, "requests still pending (never answered, never refused)").toEqual([]);
 }

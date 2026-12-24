@@ -54,7 +54,7 @@ export function schedules<A>(gates: number, actions: readonly A[], limit: number
 export type Action = "steer" | "steer2" | "webSteer" | "send" | "stop" | "rewind" | "new" | "crash" | "shutdown" | "retire";
 
 /** The owner's turn every schedule runs against: four gates around two blocks and a tool round that takes steers in. */
-export function heldScript(): import("./scripted-sdk.js").ScriptStep[] {
+function heldScript(): import("./scripted-sdk.js").ScriptStep[] {
   return [
     { gate: "g1" }, { text: "a1" }, { gate: "g2" }, { tool: "Bash", id: "t1" }, { echo: true },
     { toolResult: "ok", id: "t1" }, { gate: "g3" }, { text: "a2" }, { gate: "g4" }, { result: "success" },
@@ -77,7 +77,7 @@ async function act(h: TurnHarness, action: Action): Promise<void> {
 }
 
 /** Run one schedule from a fresh harness; the violations found, as codes (empty: every invariant held). */
-export async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<string[]> {
+async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<string[]> {
   scriptedSdk.reset();
   const h = createTurnHarness();
   const unhandled: unknown[] = [];
@@ -96,10 +96,10 @@ export async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promis
     // Past every bounded wait: a stop the CLI did not take (5 s), a close's child wait (10 s).
     await vi.advanceTimersByTimeAsync(11_000);
     await h.settle();
-    return await violations(h, schedule.some((s) => "action" in s && s.action === "shutdown"));
+    const codes = await violations(h, schedule.some((s) => "action" in s && s.action === "shutdown"));
+    return unhandled.length ? [...codes, `unhandled-rejection:${String(unhandled[0])}`] : codes;
   } finally {
     process.off("unhandledRejection", onRejection);
-    if (unhandled.length) throw new Error(`unhandled rejection: ${String(unhandled[0])}`);
   }
 }
 

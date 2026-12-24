@@ -18,7 +18,7 @@ const {
   createTurnHarness, useTurnClock, trackUnhandledRejections, expectNoneLost, expectDeliveredAtMostOnce, expectRepliesOwned,
   expectSessionUsable, expectSerialisedPerKey, expectNoTimersLeft, OWNER,
 } = await import("./helpers/turn-harness.js");
-const { SdkResultError, TurnInterruptedError, SteerDeclinedError, STEER_MERGED, EMPTY_REPLY, EXECUTION_ERROR_RESPONSE, QUERY_TIMEOUT_ERROR_PREFIX } = await import("../src/agent/sdk-result.js");
+const { SdkResultError, TurnInterruptedError, EMPTY_REPLY, EXECUTION_ERROR_RESPONSE, QUERY_TIMEOUT_ERROR_PREFIX } = await import("../src/agent/sdk-result.js");
 const { SHUTDOWN_NOT_PROCESSED } = await import("../src/agent/block-transcript.js");
 const { getCompactTriggerPath } = await import("../src/lcm/compact.js");
 const { config } = await import("../src/config.js");

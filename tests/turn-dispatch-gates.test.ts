@@ -139,7 +139,7 @@ function rejected(t: Handle): Error {
 /** What each (action, point) ends with. */
 const EXPECT: Record<Action, (run: Run, point: Point) => Promise<void> | void> = {
   // P1: the soft stop keeps the session; the turn resolves as stopped.
-  async stop({ h, t, stopped }, point) {
+  async stop({ t, stopped }, point) {
     expect(await stopped).toBe(true);
     const value = resolved(t);
     if (point === "pull") {

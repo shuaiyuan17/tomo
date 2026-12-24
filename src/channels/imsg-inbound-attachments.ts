@@ -26,6 +26,7 @@ import type { ImsgChannelConfig } from "./imsg-channel-config.js";
 import { DEFAULT_CHAT_DB_PATH } from "./imsg-rpc.js";
 import { truncate } from "../truncate.js";
 import { sleep } from "../sleep.js";
+import { isPluginPayloadAttachment, shortOfDeclaredSize, type OnDiskAttachment } from "./imsg-attachment-rows.js";
 
 /** Per message: conversions run one after another, so the per-`sips` deadline alone would let ten HEICs stall the inbound FIFO ten times over. */
 const MESSAGE_CONVERSION_BUDGET_MS = 60_000;
@@ -48,27 +49,6 @@ const DEFERRED_CHECK_STOP_WAIT_MS = 10_000;
 const DEFERRED_ATTACHMENT_DONE_MEMORY = 256;
 /** Past it a message gets the plain marker with no follow-up promised: a flood must not grow timers without bound. */
 const MAX_DEFERRED_ATTACHMENT_WATCHES = 32;
-
-/**
- * chat.db's synthetic link-preview rows: every URL sent gets a companion
- * `attachment` row with a rich-link plist, which must not become a notice.
- * A missing MIME is no test (`.jsonl` and the like have none). Both the
- * `.pluginPayloadAttachment` name and its dynamic UTI (a stable encoding, not
- * per machine) are checked, since either alone is one rename from failing
- * open. Missing this is the safe direction: a stray notice line, not a lost file.
- */
-const PLUGIN_PAYLOAD_SUFFIX = ".pluginpayloadattachment";
-const PLUGIN_PAYLOAD_UTI = "dyn.age81a5dzq7y066dbtf0g82peqf4hk2pdrb00n5xy";
-
-function isPluginPayloadAttachment(att: Record<string, unknown>): boolean {
-  const uti = typeof att.uti === "string" ? att.uti.toLowerCase() : "";
-  if (uti === PLUGIN_PAYLOAD_UTI) return true;
-  for (const key of ["transfer_name", "filename", "original_path", "path"] as const) {
-    const value = att[key];
-    if (typeof value === "string" && value.toLowerCase().endsWith(PLUGIN_PAYLOAD_SUFFIX)) return true;
-  }
-  return false;
-}
 
 /** `remaining` shrinks as files land; the watch ends when it is empty or the deadline passes. */
 interface DeferredAttachment {
@@ -115,18 +95,6 @@ interface DeferredAttachmentWatch {
 const AUDIO_ARRIVAL_WAIT_MS = 5_000;
 const AUDIO_ARRIVAL_POLL_MS = 250;
 
-/**
- * Messages can put a small preview at the final path before the full file
- * lands, so a file short of imsg's declared size is deferred to the watch
- * (whose own test is transfer_state, else a size held across polls). A
- * converted file or one with no declared size is exempt.
- */
-function shortOfDeclaredSize(onDisk: { att: Record<string, unknown>; path: string; size: number }): boolean {
-  if (typeof onDisk.att.converted_path === "string" && onDisk.path === onDisk.att.converted_path) return false;
-  const declared = onDisk.att.total_bytes ?? onDisk.att.byte_size;
-  return typeof declared === "number" && declared > 0 && onDisk.size < declared;
-}
-
 /** `waiting`: incomplete or too big to copy while the chat waits; the watch may still get it, else `notice` says so. */
 interface FileOutcome { notice: SavedFileNotice; waiting: boolean }
 
@@ -155,11 +123,12 @@ export interface LoadedAttachments {
   oversized: Array<Record<string, unknown>>;
 }
 
-/** An attachment found on disk: which of its paths, its size, and whether the file is empty. */
-type OnDiskAttachment = { att: Record<string, unknown>; path: string; size: number; empty: boolean };
 
-/** What one loadAttachments call shares across its attachments (`conversionDeadline`: see MESSAGE_CONVERSION_BUDGET_MS). */
-interface LoadPass { chatGuid: string; conversionDeadline: number; options: { recheck?: boolean; isGroup?: boolean; cancelled?: () => boolean } }
+/** How a message's attachments are loaded: a recheck by the watch, for a group, and when the caller gives up. */
+interface LoadOptions { recheck?: boolean; isGroup?: boolean; cancelled?: () => boolean }
+
+/** One message's attachments being loaded: its chat, the HEIC conversion deadline they share (MESSAGE_CONVERSION_BUDGET_MS), and how. */
+interface MessageLoad { chatGuid: string; conversionDeadline: number; options: LoadOptions }
 
 /** Where an image or document on disk goes: deferred to the watch, failed, filed as too large, or loaded. */
 type OnDiskOutcome = { kind: "deferred" | "failed" } | { kind: "oversized"; notice: SavedFileNotice }
@@ -753,7 +722,7 @@ export class ImsgAttachmentIntake {
    * pass holds up every chat). `cancelled` stops a copy.
    */
   async loadAttachments(attachments: Array<Record<string, unknown>>, chatGuid: string,
-    options: { recheck?: boolean; isGroup?: boolean; cancelled?: () => boolean } = {}): Promise<LoadedAttachments> {
+    options: LoadOptions = {}): Promise<LoadedAttachments> {
     const images: ImageAttachment[] = [];
     const documents: DocumentAttachment[] = [];
     const files: SavedFileNotice[] = [];
@@ -762,8 +731,7 @@ export class ImsgAttachmentIntake {
     const failed: Array<Record<string, unknown>> = [];
     const oversized: Array<Record<string, unknown>> = [];
 
-    // See MESSAGE_CONVERSION_BUDGET_MS.
-    const conversionDeadline = Date.now() + this.conversionBudgetMs;
+    const load: MessageLoad = { chatGuid, conversionDeadline: Date.now() + this.conversionBudgetMs, options };
     // One wait for late audio per message, however many attachments it has.
     const audioArrivalDeadline = Date.now() + this.audioArrivalWaitMs;
 
@@ -789,8 +757,15 @@ export class ImsgAttachmentIntake {
       // defers even with a file there (it may be half written), and a zero-byte
       // file never counts as landed.
       const onDisk = await this.resolveOnDiskAttachment(att);
-      if (!onDisk || onDisk.empty || (att.missing === true && !options.recheck) || (!options.recheck && shortOfDeclaredSize(onDisk))) { deferred.push(att); continue; }
-      const loaded = await this.loadOnDisk(att, onDisk, isImage, mimeType, { chatGuid, conversionDeadline, options });
+      if (
+        !onDisk || onDisk.empty
+        || (att.missing === true && !options.recheck)
+        || (!options.recheck && shortOfDeclaredSize(onDisk))
+      ) {
+        deferred.push(att);
+        continue;
+      }
+      const loaded = await this.loadOnDisk(onDisk, mimeType, load);
       if (loaded.kind === "deferred") deferred.push(att);
       else if (loaded.kind === "oversized") { files.push(loaded.notice); oversized.push(att); }
       else if (loaded.kind === "image") images.push(loaded.image);
@@ -801,9 +776,14 @@ export class ImsgAttachmentIntake {
     return { images, documents, files, deferred, waitingFiles, failed, oversized };
   }
 
-  /** An image or a document whose bytes have landed: loaded, or filed by path when too large for the model. */
-  private async loadOnDisk(att: Record<string, unknown>, onDisk: OnDiskAttachment, isImage: boolean, mimeType: string, pass: LoadPass): Promise<OnDiskOutcome> {
-    const filePath = onDisk.path;
+  /**
+   * An image or a document whose bytes have landed: loaded, or filed by path
+   * when too large for the model. `mimeType` is the row's own, before a
+   * conversion that never landed was dropped from `onDisk.att`.
+   */
+  private async loadOnDisk(onDisk: OnDiskAttachment, mimeType: string, load: MessageLoad): Promise<OnDiskOutcome> {
+    const { att, path: filePath } = onDisk;
+    const isImage = mimeType.startsWith("image/");
     const loadMime = this.attachmentMime(onDisk.att) || mimeType;
     try {
       // Capped before reading, with a notice instead of the content. Only a
@@ -816,19 +796,19 @@ export class ImsgAttachmentIntake {
         // Too large for the model, not too large to keep: filed by path like any other file.
         const name = (typeof att.transfer_name === "string" && att.transfer_name) || basename(filePath);
         const notice = { filename: sanitizeAttachmentFilename(name, loadMime), mimeType: loadMime, byteSize };
-        const stored = this.fileStoreBaseDir ? await this.keepFile(filePath, loadMime, name, pass.chatGuid, this.fileStoreBaseDir, pass.options) : null;
+        const stored = this.fileStoreBaseDir ? await this.keepFile(filePath, loadMime, name, load.chatGuid, this.fileStoreBaseDir, load.options) : null;
         if (stored?.status === "needs-copy") return { kind: "deferred" };
         log.warn({ path: filePath, byteSize, max: limitBytes, stored: stored?.status }, "Inbound attachment over size cap; not loaded");
         return { kind: "oversized", notice: { ...notice, ...(stored ?? { limitBytes, status: "too-large" as const }) } };
       }
 
       const buffer = await readFile(filePath);
-      const meta = { sessionKey: `imessage_${pass.chatGuid}`, guid: (typeof att.filename === "string" && att.filename) || basename(filePath) };
+      const meta = { sessionKey: `imessage_${load.chatGuid}`, guid: (typeof att.filename === "string" && att.filename) || basename(filePath) };
 
       if (isImage) {
         // HEIC is converted before it is stored (see normalizeHeicImage).
         const isSticker = att.is_sticker === true;
-        const { buffer: imageBuffer, mimeType: imageMime, conversionFailed } = await this.normalizeHeicImage(buffer, loadMime, filePath, isSticker, pass.conversionDeadline);
+        const { buffer: imageBuffer, mimeType: imageMime, conversionFailed } = await this.normalizeHeicImage(buffer, loadMime, filePath, isSticker, load.conversionDeadline);
         const image = await buildImageAttachment(imageBuffer, imageMime, meta, this.imageStoreBaseDir);
         if (isSticker) image.isSticker = true;
         if (conversionFailed) image.conversionFailed = true;
@@ -847,7 +827,7 @@ export class ImsgAttachmentIntake {
     return waitingFiles.map((notice) => (followUp ? { ...notice, status: "downloading" as const } : notice));
   }
 
-  private keepFile(path: string, mimeType: string, filename: string, chatGuid: string, baseDir: string, options: { recheck?: boolean; isGroup?: boolean; cancelled?: () => boolean }) {
+  private keepFile(path: string, mimeType: string, filename: string, chatGuid: string, baseDir: string, options: LoadOptions) {
     return storeLocalFile(path, mimeType, { sessionKey: `imessage_${chatGuid}`, filename }, baseDir, {
       group: options.isGroup === true, policy: this.storagePolicy, clone: this.cloneFileFn, cancelled: options.cancelled, quickOnly: !options.recheck,
     });
@@ -928,7 +908,7 @@ export class ImsgAttachmentIntake {
     mimeType: string,
     chatGuid: string,
     audioArrivalDeadline: number,
-    options: { recheck?: boolean; isGroup?: boolean; cancelled?: () => boolean },
+    options: LoadOptions,
   ): Promise<FileOutcome> {
     const filePath = this.attachmentPath(att);
     const limits = options.isGroup ? this.storagePolicy.group : this.storagePolicy.owner;

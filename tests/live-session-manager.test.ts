@@ -3599,6 +3599,21 @@ describe("Claude subscription selection at a turn boundary", () => {
     expect(mockState.instances).toHaveLength(2);
   });
 
+  it("a quota retry whose session cannot leave the full account (a background task runs) is not run there: the turn fails with the 429 [R1]", async () => {
+    const { manager } = await setup({ failover: true });
+    const sent: string[] = [];
+    mockState.sendImpl = async (_prompt, session) => {
+      sent.push(mockState.sessionContexts.at(-1)?.subscriptionProfile?.name ?? "?");
+      session.sessionId = "original";
+      session.background = true;
+      (session.settings.onSubscriptionLimit as (kind: string, reset: number) => void)("five_hour", Date.now() + 3_600_000);
+      throw new SdkResultError("quota", "error_during_execution", [], 1, { kind: "rate_limit", nothingRan: true });
+    };
+    await expect(manager.runWithRetry({ key, prompt: "x" })).rejects.toThrow("quota");
+    expect(sent).toEqual(["primary"]);
+    expect(mockState.instances).toHaveLength(1);
+  });
+
   it.each([true, false])("retries a rejected window once only when the SDK confirms no work ran (%s)", async (nothingRan) => {
     const { manager, deps } = await setup({ failover: true });
     const sent: string[] = [];

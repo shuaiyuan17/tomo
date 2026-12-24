@@ -74,7 +74,7 @@ const CLI_TURN: import("./scripted-sdk.js").ScriptStep[] = [
  * at all (a lost replay frame), or with other text (F7: the CLI's `started`
  * and the result still name them).
  */
-export type EchoVariant = "as-sent" | "silent" | "reworded";
+type EchoVariant = "as-sent" | "silent" | "reworded";
 
 /** The owner's turn every schedule runs against: four script gates around two blocks and a tool round that takes steers in. */
 function heldScript(echo: EchoVariant): import("./scripted-sdk.js").ScriptStep[] {

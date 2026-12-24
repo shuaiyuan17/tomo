@@ -303,7 +303,7 @@ describe.skipIf(!installed)("a Tomo session on the pinned @opencode/sdk", () => 
     model.reply({ calls: [{ name: "shell", input: { command: `sleep ${marker}` } }], text: "PRE-STOP" });
     const done = o.session.send({ text: "say so, then sleep", onBlock: (block) => { blocks.push(block); } });
     await until("the command to start", () => running(`sleep ${marker}`).length > 0);
-    expect(await o.session.stop()).toBe(true);
+    expect(await o.session.stop()).toBe("stopped");
     expect(await done).toBe("PRE-STOP");
     expect(blocks).toEqual(["PRE-STOP"]);
     await until("the command to be gone", () => running(`sleep ${marker}`).length === 0, 10_000);
@@ -315,7 +315,7 @@ describe.skipIf(!installed)("a Tomo session on the pinned @opencode/sdk", () => 
     const own = o.session.send({ text: "say so, then wait", onBlock: (block) => { blocks.push(block); } });
     await until("the tool to be judged", () => judged.some((call) => call.name.includes("wait")));
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(await o.session.stop()).toBe(true);
+    expect(await o.session.stop()).toBe("stopped");
     expect(await own).toBe("PRE-STOP-OWN");
     expect(blocks).toEqual(["PRE-STOP-OWN"]);
     letWaitGo();
@@ -364,7 +364,7 @@ describe.skipIf(!installed)("a Tomo session on the pinned @opencode/sdk", () => 
     model.reply({ calls: [{ name: "shell", input: { command: `sleep ${marker}` } }] });
     const done = o.session.send({ text: "sleep for a long time", replyContext });
     await until("the command to start", () => running(`sleep ${marker}`).length > 0);
-    expect(await o.session.stop()).toBe(true);
+    expect(await o.session.stop()).toBe("stopped");
     expect(await done).toBe("NO_REPLY");
     expect(replyContext.stopped).toBe(true);
     await until("the command to be gone", () => running(`sleep ${marker}`).length === 0, 10_000);

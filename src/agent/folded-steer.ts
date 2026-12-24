@@ -11,7 +11,9 @@ export interface SettledTurnAttempt extends TurnAttempt {
   close(): void;
 }
 
-export function createTurnAttempt(): SettledTurnAttempt {
+/** `ownerShowsFailure`: the owner's turn reports its own error to the chat. */
+export function createTurnAttempt(ownerShowsFailure = false): SettledTurnAttempt {
+  let shown = ownerShowsFailure;
   let answer!: (retried: boolean) => void;
   let end!: (err: Error | undefined) => void;
   const retried = new Promise<boolean>((resolve) => { answer = resolve; });
@@ -22,6 +24,7 @@ export function createTurnAttempt(): SettledTurnAttempt {
     settle: (value) => { answer(value); if (!value) end(undefined); },
     endRetry: (err) => { end(err); },
     close: () => { answer(false); end(undefined); },
+    claimFailureShown: () => { const first = shown; shown = true; return first; },
   };
 }
 

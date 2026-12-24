@@ -640,10 +640,10 @@ describe("a steer when the CLI dies under the turn", () => {
   });
 
   /** A turn that died with a steer folded in, written down: its retry, holding the steer merged into it, waits at `r1`. */
-  async function mergedIntoHeldRetry(web: boolean, retry: import("./helpers/scripted-sdk.js").ScriptStep[] = [{ gate: "r1" }, { text: "late" }, { result: "success" }]) {
+  async function mergedIntoHeldRetry(web: boolean, retry: import("./helpers/scripted-sdk.js").ScriptStep[] = [{ gate: "r1" }, { text: "late" }, { result: "success" }], interactive?: boolean) {
     const h = createTurnHarness();
     scriptedSdk.script([{ gate: "hold" }, { echo: true }, { tool: "Read" }, { gate: "hold2" }, { exit: 1 }], retry);
-    const t = h.send("p", { web });
+    const t = h.send("p", { web, ...(interactive === undefined ? {} : { interactive }) });
     await h.settle();
     const s = h.steer("s", { web });
     await h.settle();
@@ -702,6 +702,15 @@ describe("a steer when the CLI dies under the turn", () => {
     expect(s.rewound).toBe(true);
     expect(s.replyContext.joinedFailure).toBeUndefined();
     release?.();
+  });
+
+  it.each([true, false])("a chat steer merged into a turn's retry that dies: its failure counts as shown exactly when the owner's turn is interactive, as for a steer merged into a first attempt (interactive %s) [ST1, R3]", async (interactive) => {
+    const { h, t, s } = await mergedIntoHeldRetry(false, [{ gate: "r1" }, { exit: 1 }], interactive);
+    scriptedSdk.gates.release("r1");
+    await h.settle();
+    expect(error(t).message).toMatch(/exited/);
+    expect(value(s)).toBe(STEER_MERGED);
+    expect(s.replyContext.joinedFailure?.shown).toBe(interactive);
   });
 
   it("a web steer the dead CLI had taken but not written down is not run again: it fails as handed off [ST1, R3]", async () => {

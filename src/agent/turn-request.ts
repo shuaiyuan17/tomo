@@ -65,6 +65,12 @@ export interface TurnAttempt {
   readonly retried: Promise<boolean>;
   /** Once retried: the retry's error if it died too, else undefined when it ended. */
   readonly retryFailed: Promise<Error | undefined>;
+  /**
+   * For a steer merged into a retry that died: whether that error already
+   * reaches the chat (ReplyContext.joinedFailure's `shown`). The first asking
+   * gets whether the owner's own error is shown; the rest true, so one says it.
+   */
+  claimFailureShown(): boolean;
 }
 /** The input fields send() and steer() share. */
 interface TurnInputOptions {

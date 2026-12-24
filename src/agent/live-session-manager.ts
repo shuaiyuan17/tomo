@@ -1184,8 +1184,10 @@ export class LiveSessionManager {
     const onModelHolds = req.onModelHolds;
     const notRun = notRunTracker(req.replyContext);
     // Told to steers the CLI folds into this turn: whether it runs again (R3).
-    const attempt = createTurnAttempt();
-    const retryAttempt = createTurnAttempt();
+    // As LiveSession decides it for steers merged into a turn that fails.
+    const ownerShowsFailure = req.replyContext?.interactive === true && !silentDelivery;
+    const attempt = createTurnAttempt(ownerShowsFailure);
+    const retryAttempt = createTurnAttempt(ownerShowsFailure);
     let fold: Parameters<NonNullable<TurnRequest["onFolded"]>>[0] | undefined;
     const onFolded: TurnRequest["onFolded"] = (f) => { fold = f; req.onFolded?.(); };
 
@@ -1418,7 +1420,7 @@ export class LiveSessionManager {
     const ended = this.endedByShutdown(req, err instanceof SdkResultError ? "" : err.message, true, "merged into a retry shutdown ended");
     if (ended !== undefined) return ended;
     if (req.onJoined) throw err;
-    if (req.replyContext) req.replyContext.joinedFailure = { error: err, shown: false };
+    if (req.replyContext) req.replyContext.joinedFailure = { error: err, shown: into.claimFailureShown() };
     return STEER_MERGED;
   }
 

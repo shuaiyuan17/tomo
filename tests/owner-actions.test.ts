@@ -139,7 +139,7 @@ describe("scheduled jobs, spaces, settings, MCP servers and persona files", () =
   });
 
   it("says nothing of a space made and deleted, and one line for one made, renamed and instructed", () => {
-    const spaces: WebSpaceAccess = recordedSpaces(spaceService({ store: new SpaceStore(root), retireSession: () => {} }), actionLog());
+    const spaces: WebSpaceAccess = recordedSpaces(spaceService({ store: new SpaceStore(root), retireSession: () => {}, forgetSettings: () => {} }), actionLog());
     const gone = spaces.create("Oops");
     spaces.saveInstructions(gone.id, "x", null);
     spaces.remove(gone.id);
@@ -153,7 +153,7 @@ describe("scheduled jobs, spaces, settings, MCP servers and persona files", () =
   });
 
   it("names a space renamed and then deleted as Tomo knew it", () => {
-    const spaces = recordedSpaces(spaceService({ store: new SpaceStore(root), retireSession: () => {} }), actionLog());
+    const spaces = recordedSpaces(spaceService({ store: new SpaceStore(root), retireSession: () => {}, forgetSettings: () => {} }), actionLog());
     const space = spaces.create("Drafts");
     told();
     spaces.update(space.id, { title: "Notes" });

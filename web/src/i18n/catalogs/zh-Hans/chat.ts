@@ -24,7 +24,7 @@ export const chat = {
     sources: "来源", newTab: "（在新标签页打开）",
     unreadable: "有些内容读不出来。", toolsUnreadable: "有些工具调用读不出来",
   },
-  actions: { reply: "回复", copy: "复制", copied: "已复制", copyCode: "复制代码", react: "回应", reactions: "回应" },
+  actions: { reply: "回复", copy: "复制", copied: "已复制", copyCode: "复制代码", react: "回应", reactions: "回应", selectText: "选择文字", openLink: "打开链接" },
   reaction: {
     label: { love: "爱心", like: "赞", dislike: "踩", laugh: "哈哈", emphasize: "强调", question: "疑问" },
     verb: { love: "点了爱心", like: "点了赞", dislike: "点了踩", laugh: "笑了", emphasize: "强调了", question: "打了问号", other: "回应了" },

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Ellipsis, FilePenLine, PencilLine, Plus, SmilePlus, Trash2 } from "lucide-react";
-import type { WebSession } from "../../src/web/protocol.js";
+import { Cpu, Ellipsis, FilePenLine, PencilLine, Plus, SmilePlus, Trash2 } from "lucide-react";
+import type { WebModelView, WebSession } from "../../src/web/protocol.js";
 import { isSpaceEmoji, MAX_SPACE_TITLE_CHARS, SPACE_ICON_NAMES } from "../../src/spaces/limits.js";
 import { ApiError, createSpace, deleteSpace, saveSpaceInstructions, spaceInstructions, updateSpace } from "./api.js";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -12,7 +12,12 @@ import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/compon
 import { SelectionPill, selectionContent } from "@/components/ui/selection-pill";
 import { Textarea } from "@/components/ui/textarea";
 import { Tip } from "@/components/ui/tooltip";
+import { chunk } from "./chunk.js";
+import { ChunkBoundary } from "./chunk-boundary.js";
 import { useTranslation } from "./i18n/index.js";
+import { lazyView } from "./lazy-view.js";
+import { useResource } from "./study-data.js";
+import { modelLabel } from "./tasks.js";
 import { SpaceIcon } from "./space-icon.js";
 import { PHONE_QUERY, useMediaQuery } from "./layers.js";
 import type { WebStore } from "./use-web.js";
@@ -21,7 +26,8 @@ import { cn } from "@/lib/utils";
 
 const row = "relative h-8 w-full justify-start gap-2.5 rounded-lg px-3 text-[13px] font-normal text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground aria-[current=page]:bg-transparent aria-[current=page]:font-medium aria-[current=page]:text-foreground max-phone:h-10 max-phone:text-[14px] select-none [-webkit-touch-callout:none]";
 const formButton = "h-8 rounded-lg text-[12px]";
-
+const loadSpaceModel = chunk(() => import("./space-model.js"));
+const SpaceModel = lazyView(loadSpaceModel, (m) => m.SpaceModel);
 
 // i18n-dynamic: common:spaces.error.*
 const SPACE_ERRORS = ["space_title_invalid", "space_icon_invalid", "space_limit", "space_changed", "space_instructions_too_large"] as const;
@@ -36,7 +42,7 @@ function errorKey(err: unknown): SpaceErrorKey {
 /**
  * The sidebar's spaces, each always there: its icon and name, one click to
  * its conversation. Right-click (a long press on a phone), or the row's ⋯
- * button, for its instructions, name, icon, or deleting it.
+ * button, for its instructions, model, name, icon, or deleting it.
  */
 export function SpacesSection({ store, sessions, current, pill, onOpen }: {
   store: WebStore; sessions: WebSession[]; /** The space on screen, if one is. */ current: string | undefined;
@@ -58,7 +64,7 @@ export function SpacesSection({ store, sessions, current, pill, onOpen }: {
   </section>;
 }
 
-type Editing = "instructions" | "rename" | "icon";
+type Editing = "instructions" | "model" | "rename" | "icon";
 
 function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; space: WebSession; current: boolean; pill: string; onOpen: (id: string) => void }) {
   const { t } = useTranslation();
@@ -68,8 +74,14 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
   const chose = useRef(false);
   const choose = (next: Editing | "delete") => { chose.current = true; if (next === "delete") setDeleting(true); else setEditing(next); };
   const keepFocus = (event: Event) => { if (chose.current) { event.preventDefault(); chose.current = false; } };
-  const items: Array<{ key: Editing | "delete"; label: string; icon: ReactNode }> = [
+  // Read when a menu opens, so the menu names the model and its list opens filled.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const revision = useWebSelector(store, (s) => s.revision);
+  const [model, refetchModel] = useResource<WebModelView>(menuOpen || editing === "model" ? `/models?session=${encodeURIComponent(space.id)}` : null, revision);
+  const onMenu = (open: boolean) => { setMenuOpen(open); if (open) loadSpaceModel.once().catch(() => {}); };
+  const items: MenuItem[] = [
     { key: "instructions", label: t("spaces.instructions"), icon: <FilePenLine strokeWidth={1.75} /> },
+    { key: "model", label: t("spaces.model"), icon: <Cpu strokeWidth={1.75} />, value: model.state === "ready" ? modelLabel(model.value.model.id) : undefined },
     { key: "rename", label: t("spaces.rename"), icon: <PencilLine strokeWidth={1.75} /> },
     { key: "icon", label: t("spaces.changeIcon"), icon: <SmilePlus strokeWidth={1.75} /> },
     { key: "delete", label: t("spaces.delete"), icon: <Trash2 strokeWidth={1.75} /> },
@@ -79,7 +91,7 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
   const phone = useMediaQuery(PHONE_QUERY);
   return <>
     <Popover open={editing !== null} onOpenChange={(next) => { if (!next) close(); }}>
-      <ContextMenu>
+      <ContextMenu onOpenChange={onMenu}>
         <PopoverAnchor asChild>
           <div className="group/space relative">
             <ContextMenuTrigger asChild>
@@ -88,26 +100,27 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
                 <span className={selectionContent}><SpaceIcon icon={space.icon} /></span><span className={cn("truncate", selectionContent)} title={space.title}>{space.title}</span>
               </Button>
             </ContextMenuTrigger>
-            <DropdownMenu modal={false}>
+            <DropdownMenu modal={false} onOpenChange={onMenu}>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" aria-label={t("spaces.actions", { title: space.title })}
                   className={cn("absolute top-1/2 right-1 z-[2] size-6 -translate-y-1/2 rounded-md text-muted-foreground fade-0 transition-[--fade,color,background-color,scale] hover:bg-foreground/[0.07] hover:text-foreground focus-visible:fade-100 group-hover/space:fade-100 data-[state=open]:fade-100 max-phone:hidden [&_svg:not([class*='size-'])]:size-3.5", current && "fade-100")}>
                   <Ellipsis strokeWidth={1.75} />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-48 rounded-xl p-1" onCloseAutoFocus={keepFocus}>
+              <DropdownMenuContent align="start" className="w-56 rounded-xl p-1" onCloseAutoFocus={keepFocus}>
                 {items.map((item) => <MenuEntry key={item.key} item={item} Item={DropdownMenuItem} Separator={DropdownMenuSeparator} onChoose={choose} />)}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
         </PopoverAnchor>
-        <ContextMenuContent className="w-48" onCloseAutoFocus={keepFocus}>
+        <ContextMenuContent className="w-56" onCloseAutoFocus={keepFocus}>
           {items.map((item) => <MenuEntry key={item.key} item={item} Item={ContextMenuItem} Separator={ContextMenuSeparator} onChoose={choose} />)}
         </ContextMenuContent>
       </ContextMenu>
       <PopoverContent align="start" side={phone ? "bottom" : "right"} collisionPadding={12}
-        className={cn("rounded-xl p-3 text-[13px]", editing === "instructions" ? "w-[min(26rem,calc(100vw-2rem))]" : "w-[17rem]")}>
+        className={cn("rounded-xl p-3 text-[13px]", editing === "instructions" ? "w-[min(26rem,calc(100vw-2rem))]" : editing === "model" ? "w-[min(19rem,calc(100vw-2rem))] p-1.5" : "w-[17rem]")}>
         {editing === "instructions" && <Instructions store={store} space={space} onDone={close} />}
+        {editing === "model" && <ChunkBoundary what={t("spaces.model")}><SpaceModel store={store} space={space} resource={model} refetch={refetchModel} onDone={close} /></ChunkBoundary>}
         {editing === "rename" && <Rename store={store} space={space} onDone={close} />}
         {editing === "icon" && <ChangeIcon store={store} space={space} onDone={close} />}
       </PopoverContent>
@@ -116,12 +129,16 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
   </>;
 }
 
+/** `value`: what it is set to now, quiet at the row's end. */
+interface MenuItem { key: Editing | "delete"; label: string; icon: ReactNode; value?: string }
+
 function MenuEntry({ item, Item, Separator, onChoose }: {
-  item: { key: Editing | "delete"; label: string; icon: ReactNode };
+  item: MenuItem;
   Item: typeof ContextMenuItem | typeof DropdownMenuItem; Separator: typeof ContextMenuSeparator | typeof DropdownMenuSeparator;
   onChoose: (key: Editing | "delete") => void;
 }) {
-  const entry = <Item variant={item.key === "delete" ? "destructive" : "default"} onSelect={() => onChoose(item.key)}>{item.icon}{item.label}</Item>;
+  const entry = <Item variant={item.key === "delete" ? "destructive" : "default"} onSelect={() => onChoose(item.key)}>{item.icon}{item.label}
+    {item.value !== undefined && <span className="ml-auto min-w-0 truncate pl-2 text-[12px] text-muted-foreground">{item.value}</span>}</Item>;
   return item.key === "delete" ? <><Separator />{entry}</> : entry;
 }
 

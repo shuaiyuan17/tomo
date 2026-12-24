@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SteerDeclinedError } from "../src/agent/sdk-result.js";
 import { raw } from "../src/i18n/index.js";
+import { toolOutcome } from "../src/web/activity.js";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
 vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
@@ -27,6 +28,8 @@ import {
 } from "./helpers/agent-harness.js";
 
 installAgentTestHooks();
+/** What the web chat takes from the tool's result. */
+const shown = (result: { ok: boolean; note?: string }) => toolOutcome("mcp__tomo-internal__send_message", `OK (direct). ${result.note ?? ""}`);
 
 const PING = "Something new for you. Open the app to read it.";
 const OWNER_KEY = "dm:shuai";
@@ -125,6 +128,8 @@ describe("proactiveDelivery: app", () => {
 
     expect(result.ok).toBe(true);
     expect((result as { note?: string }).note).toContain("app and web UI");
+    // Where it went, not a problem: the web chat shows a plain message (message-tools.ts puts the note after "OK (direct).").
+    expect(shown(result)).toEqual({});
     expect(tg.sent).toEqual([]);
     expect(lastAssistant()).toMatchObject({ content: "[proactive] report: the build is green", channel: "app" });
     await ringNow(agent);
@@ -289,6 +294,7 @@ describe("proactiveDelivery: app", () => {
 
     expect(result.ok).toBe(true);
     expect((result as { note?: string }).note).toContain("could not be written");
+    expect(shown(result)).toEqual({ note: expect.stringContaining("could not be written") });
     // In full, and no ping after it.
     expect(tg.sent.map((m) => m.text)).toEqual(["report: the build is green"]);
     await agent.stop();

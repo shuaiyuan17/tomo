@@ -47,6 +47,26 @@ const line = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() ? clean(value, ACTIVITY_LINE_LIMIT, true).text || undefined : undefined;
 const body = (value: unknown): { text: string; truncated?: true } | undefined =>
   typeof value === "string" && value.trim() ? clean(value.trim(), ACTIVITY_TEXT_LIMIT) : undefined;
+/** The lines a memory write puts in (or takes out), as they are in the file: `clean` keeps their breaks. */
+const memoryLines = (value: string): { text?: string; cut?: true } => {
+  const { text, truncated } = clean(value.replace(/^(?:[ \t]*\n)+|\s+$/g, ""), ACTIVITY_TEXT_LIMIT);
+  return { ...(text ? { text } : {}), ...(truncated ? { cut: true } : {}) };
+};
+/** What a replacement changed, by whole lines: those both sides begin and end with are context, not a change. */
+function replacedLines(before: string, after: string): { removed?: string; added?: string; linesTruncated?: true } {
+  // Scrubbed before they are taken apart: a secret can run over a line's end.
+  const old = clean(before, Infinity).text.split("\n"), now = clean(after, Infinity).text.split("\n");
+  let head = 0, tail = 0;
+  while (head < old.length && head < now.length && old[head] === now[head]) head++;
+  while (tail < old.length - head && tail < now.length - head && old[old.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+  const removed = memoryLines(old.slice(head, old.length - tail).join("\n")), added = memoryLines(now.slice(head, now.length - tail).join("\n"));
+  return { ...optional("removed", removed.text), ...optional("added", added.text), ...(removed.cut || added.cut ? { linesTruncated: true } : {}) };
+}
+/** What a write put in whole. */
+function addedLines(content: string): { added?: string; linesTruncated?: true } {
+  const { text, cut } = memoryLines(content);
+  return { ...optional("added", text), ...(cut ? { linesTruncated: true } : {}) };
+}
 const optional = <K extends string>(key: K, value: string | undefined) => (value ? { [key]: value } : {}) as Partial<Record<K, string>>;
 const oneOf = <T extends string>(value: unknown, options: readonly T[]): T | undefined =>
   typeof value === "string" && (options as readonly string[]).includes(value) ? value as T : undefined;
@@ -201,18 +221,20 @@ const ACTIVITY_READERS: { [K in ToolKind]: (input: ToolInput, kind: K) => ToolAc
     // The text, or a content_file holding it (no length known here).
     const chars = typeof input.content === "string" ? input.content.length : undefined;
     return p && (chars !== undefined || typeof input.content_file === "string")
-      ? { kind, path: p.path, ...altered(p), ...(input.if_version === "new" ? { created: true } : {}), ...(chars !== undefined ? { chars } : {}) }
+      ? { kind, path: p.path, ...altered(p), ...(input.if_version === "new" ? { created: true } : {}), ...(chars !== undefined ? { chars } : {}),
+        ...(typeof input.content === "string" ? addedLines(input.content) : {}) }
       : undefined;
   },
   memory_str_replace: (input, kind) => {
     const p = memoryPath(input.path);
     if (!p || typeof input.old !== "string" || typeof input.new !== "string") return undefined;
-    return { kind, path: p.path, ...altered(p), old: clean(input.old, MEMORY_SNIPPET, true).text, new: clean(input.new, MEMORY_SNIPPET, true).text };
+    return { kind, path: p.path, ...altered(p), old: clean(input.old, MEMORY_SNIPPET, true).text, new: clean(input.new, MEMORY_SNIPPET, true).text,
+      ...replacedLines(input.old, input.new) };
   },
   memory_append: (input, kind) => {
     const p = memoryPath(input.path);
     if (!p || typeof input.content !== "string") return undefined;
-    return { kind, path: p.path, ...altered(p), lines: input.content.replace(/\n+$/, "").split("\n").length };
+    return { kind, path: p.path, ...altered(p), lines: input.content.replace(/\n+$/, "").split("\n").length, ...addedLines(input.content) };
   },
   memory_move: (input, kind) => {
     const from = memoryPath(input.from); const to = memoryPath(input.to);
@@ -321,11 +343,26 @@ const outcomeOfRequestPermission = (text: string, _first: string, tool: string):
   if (typeof status !== "string") return undefined;
   return { status: clean(status, 40).text, ...(tool === "request_credential" && typeof result?.asked_on === "string" ? { channel: clean(result.asked_on, 40).text } : {}) };
 };
-const outcomeOfMemoryWrite = (text: string): ToolOutcome | undefined => {
-  let m: RegExpExecArray | null;
-  if (!((m = /^Saved \S.* \(version [^)\s]+\)\.(?: ([\s\S]+))?$/.exec(text)))) return undefined;
-  return m[1] ? { note: clean(m[1].replace(/\s+/g, " ").trim(), ACTIVITY_LINE_LIMIT).text } : {};
+/** What a tool adds to a call that went through, when something is wrong: its card warns with it. */
+const noted = (said: string): ToolOutcome => {
+  const note = said.replace(/\s+/g, " ").trim();
+  return note ? { note: clean(note, ACTIVITY_LINE_LIMIT).text } : {};
 };
+/**
+ * src/memory/store.ts reminds Tomo how to write (a fact's source, who can read the file): nothing went wrong.
+ * They come last, so the warning (the file is over its budget) is what stands before them.
+ */
+const outcomeOfMemoryWrite = (text: string): ToolOutcome | undefined => {
+  const [, path, said = ""] = /^Saved (\S.*?) \(version [^)\s]+\)\.(?: ([\s\S]+))?$/.exec(text) ?? [];
+  if (path === undefined) return undefined;
+  const ends = [said.search(/(?:A new line|\d+ new lines) in \S.* ha(?:s|ve) no source: /), said.indexOf(`${path} is shared: group chats `)].filter((at) => at >= 0);
+  return noted(said.slice(0, Math.min(said.length, ...ends)));
+};
+/**
+ * A message to the owner that went to their app rather than the chat named (src/agent/proactive-send.ts, `routedNote`):
+ * where it is, not a problem. The other notes (a picture that did not go, an effect dropped) are.
+ */
+const ROUTED_NOTE = /(?:^| )Note: this went to the owner's conversation in the app and web UI \(.*?\), not to their [\s\S]*? Pictures and files still went to that chat\.$/;
 const outcomeOfPetStatus = (text: string, first: string): ToolOutcome | undefined => {
   const state = json(text);
   // Fed while full: it ignored the food (the diary line says so).
@@ -372,9 +409,8 @@ const OUTCOME_READERS: { [K in ToolKind]: (text: string, first: string, tool: K)
     return text.split("\n").every((l) => new RegExp(`^${TASK_ID} \\[`).test(l)) ? count(text.split("\n").length) : undefined;
   },
   send_message: (text) => {
-    let m: RegExpExecArray | null;
-    if (((m = /^OK \((direct|delegate)\)\.(?: (.+))?$/s.exec(text)))) return m[2] ? { note: clean(m[2].replace(/\s+/g, " "), ACTIVITY_LINE_LIMIT).text } : {};
-    return undefined;
+    const m = /^OK \((?:direct|delegate)\)\.(?: (.+))?$/s.exec(text);
+    return m ? noted((m[1] ?? "").replace(ROUTED_NOTE, "")) : undefined;
   },
   react_to_message: (text) => {
     if (!/^OK\./.test(text)) return undefined;
@@ -427,7 +463,7 @@ const OUTCOME_READERS: { [K in ToolKind]: (text: string, first: string, tool: K)
     const verb = /^(Created|Updated) person record:/.exec(text)?.[1];
     return verb === undefined ? undefined : { status: verb.toLowerCase() };
   },
-  // src/memory/store.ts: "Saved <path> (version v)." and, after it, a note (a file over its budget).
+  // src/memory/store.ts: "Saved <path> (version v)." and, after it, notes (outcomeOfMemoryWrite).
   memory_write: outcomeOfMemoryWrite,
   memory_str_replace: outcomeOfMemoryWrite,
   memory_append: outcomeOfMemoryWrite,

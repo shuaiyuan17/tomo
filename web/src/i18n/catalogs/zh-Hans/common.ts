@@ -34,7 +34,7 @@ export const common = {
     instructionsPlaceholder: "这个 space 用来做什么，在这里怎么回答。",
     instructionsNote: "对话会接着进行，从你的下一条消息起按新说明回答。",
     saved: "已保存，从下一条消息起生效。",
-    rename: "改名…", changeIcon: "换图标…", delete: "删除…",
+    model: "模型…", rename: "改名…", changeIcon: "换图标…", delete: "删除…",
     iconLabel: "图标", iconDefault: "默认图标", iconTyped: "或者输入一个 emoji", iconFor: "{{title}} 的图标",
     icons: {
       pen: "笔", notebook: "笔记本", briefcase: "公文包", book: "书", graduation: "学士帽", palette: "调色板",
@@ -51,8 +51,8 @@ export const common = {
     },
   },
   context: {
-    heading: "上下文窗口", estimated: "估算的 token 数，最近一轮", reported: "上报的 token 数，最近一轮",
-    progress: "已用上下文 token", unavailable: "暂无数据", empty: "有一轮对话上报上下文窗口后，这里会显示用量。",
+    name: "上下文", heading: "上下文窗口", estimated: "估算的 token 数，最近一轮", reported: "上报的 token 数，最近一轮",
+    progress: "已用上下文 token", empty: "有一轮对话上报上下文窗口后，这里会显示用量。",
   },
   theme: { heading: "主题", label: "颜色主题", system: "跟随系统", light: "浅色", dark: "深色" },
   voice: {
@@ -65,10 +65,10 @@ export const common = {
   },
   language: { heading: "语言", default: "默认", note: "只对这个浏览器生效。“默认”会先用配置里的 locale，其次用浏览器的语言。" },
   usage: {
+    left: "还剩 {{span}}", thisWeek: "本周", more: "套餐、分模型和刷新", elapsed: "这个周期过了 {{percent}}",
     profiles: { selected: "{{name}} · 下一轮使用", available: "{{name}} · 可用", exhausted: "{{name}} · 已达上限", unknown: "{{name}} · 用量未知" },
     heading: "套餐用量", refresh: "刷新", refreshLabel: "刷新套餐用量", refreshTitle: "刷新 · {{updated}}",
     unreachable: "连不上 Tomo，拿不到用量。", locked: "连接后显示。",
-    byModel_other: "按模型（{{count}}）",
     stale: "{{notice}}显示的是上一次的数据。", rowLabel: "{{title}}用量",
     scoped: "{{window}} · {{scope}}", fiveHour: "5 小时", sevenDay: "7 天", now: "现在",
     resetsIn: "{{span}}后重置", resettingNow: "正在重置", resetsInInline: "{{span}}后重置", resettingNowInline: "正在重置",

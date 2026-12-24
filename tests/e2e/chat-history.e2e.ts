@@ -170,7 +170,7 @@ it("calls the agent by its IDENTITY.md name (re-read on edit); the product keeps
   rmSync(resolve(mockConfig.workspaceDir, "IDENTITY.md"), { force: true });
 });
 
-it("what Tomo's own tools left behind opens to a card with raw data; a long pane's copy button without a clipboard selects all of it", async () => {
+it("what Tomo's own tools left behind opens under its row, the raw data behind a button at its end; a long pane's copy button without a clipboard selects all of it", async () => {
   const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
   store.setSdkSessionId("dm:owner", "sdk-activity");
   const t = Date.now() - 60_000;
@@ -187,15 +187,15 @@ it("what Tomo's own tools left behind opens to a card with raw data; a long pane
     line("user", t + 2_100, [{ type: "tool_result", tool_use_id: "a2", content: long }]));
   await page.reload();
   const history = page.getByLabel("Conversation history");
-  // task_spawn is a row under the reply; what it opens to has the raw data behind its {} button.
+  // task_spawn is a row under the reply: its brief is what it opens to, and only there.
   const started = { name: /^Started a task: Cards/ };
-  await browserExpect(history.getByRole("button", started)).toContainText("Build the cards");
+  await browserExpect(history.getByRole("button", started)).toBeVisible();
+  await browserExpect(history).not.toContainText("Build the cards");
   await history.getByRole("button", started).click();
   const card = history.getByRole("group", { name: /Started a task/ });
-  await browserExpect(card).toContainText("Cards");
-  await browserExpect(card).toContainText("Build the cards");
+  await browserExpect(card).toHaveText(/^Build the cards/);
   expect(await history.textContent()).not.toContain("mcp__tomo-internal");
-  const raw = card.getByRole("button", { name: "Raw data" });
+  const raw = history.getByRole("button", { name: "Raw data" });
   await raw.click();
   await browserExpect(card.locator("[data-slot=activity-raw]")).toContainText("mcp__tomo-internal__task_spawn");
   await browserExpect(card.locator("[data-slot=activity-raw]")).toContainText("Started s12 (active).");

@@ -45,6 +45,20 @@ describe("a task's row, field by field", () => {
   });
 });
 
+describe("what came of a finished task, for its line in the chat", () => {
+  const result = (report: string | undefined, status: SubsessionRecord["status"] = "finished") => subsessionView(record({ status, report }), "dm:owner", NOW, false)?.result;
+  it("the first line of its report that says something, past a heading, clipped; none for one that is not finished", () => {
+    expect(result("All three answered.\n\nMore below.")).toBe("All three answered.");
+    expect(result("\n## Result\n\n---\n**Merged** the PR\n")).toBe("**Merged** the PR");
+    expect(result("# Only a heading")).toBe("Only a heading");
+    expect(result("x".repeat(300))).toBe(`${"x".repeat(200)}…`);
+    expect(result("---")).toBeUndefined();
+    expect(result(undefined)).toBeUndefined();
+    expect(result("Partly done", "active")).toBeUndefined();
+    expect(result("Partly done", "cancelled")).toBeUndefined();
+  });
+});
+
 describe("a task's detail, field by field", () => {
   it("the waiting reason, a checkpoint, a plan, compactions and the report's round and place", () => {
     const r = record({

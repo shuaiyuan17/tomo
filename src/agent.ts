@@ -3,6 +3,7 @@ import type { Channel } from "./channels/types.js";
 import type { CompactReservation } from "./lcm/background-gate.js";
 import { config, RESTART_REASON_FILE } from "./config.js";
 import { storeRecallSource } from "./mcp/recall-tools.js";
+import { isSpaceSessionKey } from "./sessions/keys.js";
 import type { SessionMessage } from "./sessions/types.js";
 import type { WebSpaceAccess, WebSubsessionAccess } from "./channels/web.js";
 import type { VoiceReplier } from "./voice/reply.js";
@@ -14,7 +15,7 @@ import type { ChannelHealth } from "./startup-report.js";
 import type { InboxRecord } from "./agent/durable-inbox.js";
 import { boundCommandHandoff, isDetachableCommand } from "./agent/command-handoff.js";
 import type { TaskBoard } from "./web/tasks.js";
-import { describeSessionModel, switchSessionModel, type ModelSwitchOutcome } from "./agent/model-switch.js";
+import { describeSessionModel, forgetSessionSettings, switchSessionModel, type ModelSwitchOutcome } from "./agent/model-switch.js";
 import { formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate, neutralizeTomoEventTags } from "./tomo-event.js";
 import { consumeRestartReasonFile } from "./restart-reason.js";
 import type { WatchSessionInfo } from "./watch/protocol.js";
@@ -172,7 +173,8 @@ export class Agent {
 
   /** The owner's spaces for the web (src/spaces/service.ts). */
   webSpaces(): WebSpaceAccess {
-    return spaceService({ store: this.spaces, retireSession: (key) => this.parts.liveSessionManager.retirePrompt(key) });
+    return spaceService({ store: this.spaces, retireSession: (key) => this.parts.liveSessionManager.retirePrompt(key),
+      forgetSettings: (key) => forgetSessionSettings(this.parts.modelOverrides, key) });
   }
 
   /** How replies are spoken (src/voice/reply.ts); unset: no voice replies. */
@@ -194,19 +196,20 @@ export class Agent {
   }
 
   /**
-   * The owner switched a session's model from the web Study: the same shared
+   * The owner switched a session's model from the web: the same shared
    * switch as `/model` (validation, config.json, live-session restart), but
    * refused while a turn is in flight and when the model is no longer the
-   * one the owner reviewed (`from`). The caller decides which key may be
-   * switched (the owner conversation only).
+   * one the owner reviewed (`from`). `model` null: follow the default. The
+   * caller decides which key may be switched (the owner's conversation and
+   * spaces only).
    */
-  switchModelFromWeb(sessionKey: string, model: string, from: string): ModelSwitchOutcome {
+  switchModelFromWeb(sessionKey: string, model: string | null, from: string): ModelSwitchOutcome {
     const outcome = switchSessionModel({
       modelOverrides: this.parts.modelOverrides,
       closeToResume: (key) => this.parts.liveSessionManager.closeToResume(key),
       hasTurnInFlight: (key) => this.parts.liveSessionManager.hasTurnInFlight(key),
       providerModels: this.parts.runtime.providerModels,
-    }, sessionKey, model, { expectedCurrent: from, unchangedIsNoop: true });
+    }, sessionKey, model, { expectedCurrent: from, unchangedIsNoop: true, keepsChoice: isSpaceSessionKey(sessionKey) });
     if (outcome.ok && outcome.changed) log.info({ sessionKey, model: outcome.model, previous: outcome.previous }, "Model switched from the web UI");
     else if (!outcome.ok) log.info({ sessionKey, reason: outcome.reason }, "Model switch from the web UI refused");
     return outcome;

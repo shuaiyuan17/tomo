@@ -253,7 +253,7 @@ export const TurnBlock = memo(function TurnBlock({ block, running, choices, onCh
     case "todos": return <TodoList row={block.row} running={running} open={choices[block.key] ?? running} onOpenChange={(value) => onChoice(block.key, value)} />;
     case "sources": return <Sources sources={block.sources} open={choices[block.key] ?? false} onOpenChange={(value) => onChoice(block.key, value)} />;
     // A card's raw-data panel is kept open by its call (`raw:<id>`), so paging and live updates do not close it.
-    case "card": return <ActivityCard rows={[block.row]} running={running} rawOpen={choices[`raw:${block.row.toolUseId}`] ?? false}
+    case "card": return <ActivityCard row={block.row} running={running} rawOpen={choices[`raw:${block.row.toolUseId}`] ?? false}
       onRawOpen={(value) => onChoice(`raw:${block.row.toolUseId}`, value)} />;
   }
 }, (before, after) =>

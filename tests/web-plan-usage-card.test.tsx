@@ -12,6 +12,8 @@ const TTL = 10 * 60_000;
 let percent = 10;
 /** A 7-day row too, at this percentage, when set. */
 let weekly: number | undefined;
+/** Only a per-model limit is returned. */
+let scopedOnly = false;
 /** The request fails. */
 let failing = false;
 /** Accounts to switch between, when set. */
@@ -23,7 +25,7 @@ vi.mock("../web/src/api.js", async (importOriginal) => ({
     if (failing) return Promise.reject(new Error("away"));
     const now = Date.now();
     return Promise.resolve({ state: "ok", plan: "max", fetchedAt: now, updatedAt: now, nextRefreshAt: now, expiresAt: now + TTL, serverNow: now,
-      windows: [window("five_hour", "session", percent), ...(weekly === undefined ? [] : [window("seven_day", "weekly", weekly)])], ...profiles ? { profiles } : {} } satisfies WebUsage);
+      windows: scopedOnly ? [{ ...window("opus", "weekly", 44), scoped: true, kind: "weekly_scoped", model: "Opus" }] : [window("five_hour", "session", percent), ...(weekly === undefined ? [] : [window("seven_day", "weekly", weekly)])], ...profiles ? { profiles } : {} } satisfies WebUsage);
   },
 }));
 const { PlanUsage } = await import("../web/src/plan-usage.js");
@@ -40,7 +42,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   await i18n.changeLanguage("en");
-  asked.length = 0; percent = 10; weekly = undefined; failing = false; hidden = false; profiles = undefined;
+  asked.length = 0; percent = 10; weekly = undefined; scopedOnly = false; failing = false; hidden = false; profiles = undefined;
   Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
@@ -48,7 +50,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); 
 
 const draw = (props: { epoch?: string; live?: WebRateLimit } = {}) => act(async () => root.render(createElement(PlanUsage, { ready: true, ...props })));
 const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-const shown = () => host.querySelector("[role=progressbar]")?.closest("div")?.parentElement?.textContent ?? "";
+const shown = () => host.querySelector("[data-meter-row]")?.textContent ?? "";
 
 describe("the Plan usage card reads again by itself", () => {
   it("when the server's copy expires while the page is in view, not on a clock of its own, nor while it is hidden", async () => {
@@ -88,16 +90,22 @@ describe("the Plan usage card reads again by itself", () => {
   });
 });
 
-describe("the warning line and the bar say one percentage for one limit", () => {
+describe("the warning and the bar say one percentage for one limit", () => {
   const live = (utilization: number, limit = "seven_day"): WebRateLimit => ({ status: "allowed_warning", limit, utilization, resetsAt: Date.now() + 3 * 86_400_000, at: Date.now() });
   const percents = () => host.textContent!.match(/\d+%/g) ?? [];
 
-  it("a live limit at 81 over a 7-day bar at 82: only the bar's 82%", async () => {
-    weekly = 82;
+  it("a live limit at 81 over a weekly bar at 77: the row warns with its own 77%, the sentence is for a screen reader until the limit is reached", async () => {
+    weekly = 77;
     await draw({ live: live(81) });
-    const line = host.querySelector("p[role=status]")!.textContent!;
-    expect(line).toBe("Weekly limit almost reached");
-    expect(percents().filter((p) => p === "81%" || p === "82%")).toEqual(["82%"]);
+    const line = () => host.querySelector("p[role=status]")!;
+    expect(line().textContent).toBe("Weekly limit almost reached");
+    expect(line().className).toContain("sr-only");
+    const week = [...host.querySelectorAll("[data-meter-row]")].find((row) => row.textContent!.includes("This week"))!;
+    expect([...week.querySelectorAll(".text-warn")].map((e) => e.textContent)).toEqual(["77%"]);
+    expect(percents().filter((p) => p === "81%" || p === "77%")).toEqual(["77%"]);
+    await draw({ live: { ...live(100), status: "rejected" } });
+    expect(line().textContent).toBe("Weekly limit reached");
+    expect(line().className).not.toContain("sr-only");
   });
 
   it("with no bar for it (usage not loaded, or a per-model limit), the line keeps its percentage and reset", async () => {
@@ -111,6 +119,27 @@ describe("the warning line and the bar say one percentage for one limit", () => 
   });
 });
 
+describe("the quiet rows", () => {
+  it("only per-model limits: they stand by themselves, refresh beside them", async () => {
+    scopedOnly = true;
+    await draw();
+    expect(shown()).toMatch(/^Opus.*44%/);
+    expect(host.querySelector("[aria-label='Refresh plan usage']")).not.toBeNull();
+  });
+
+  it("a tick on the bar says how far the window has run, and the week's name opens the plan and the refresh", async () => {
+    weekly = 20;
+    await draw();
+    const marks = [...host.querySelectorAll<HTMLElement>("[data-meter-mark]")].map((e) => Math.round(parseFloat(e.style.left)));
+    expect(marks).toEqual([80, 99]); // an hour left of five, and of seven days
+    expect(host.querySelector("[aria-label='Refresh plan usage']")).toBeNull();
+    const name = [...host.querySelectorAll("button")].find((b) => b.textContent === "This week")!;
+    await act(async () => name.click());
+    expect(host.textContent).toContain("Max · Updated just now");
+    expect(host.querySelector("[aria-label='Refresh plan usage']")).not.toBeNull();
+  });
+});
+
 describe("accounts to switch between", () => {
   it("each by name with what it is now: next turn, limit reached, available or unknown, over its own bars", async () => {
     profiles = [
@@ -120,8 +149,8 @@ describe("accounts to switch between", () => {
       { name: "old", selected: false, state: "unknown", windows: [] },
     ];
     await draw();
-    const lines = [...host.querySelectorAll("section > div.mb-3 > p")].map((p) => p.textContent);
+    const lines = [...host.querySelectorAll("section > div.mb-4 > p")].map((p) => p.textContent);
     expect(lines).toEqual(["work · next turn", "home · limit reached", "spare · available", "old · usage unknown"]);
-    expect([...host.querySelectorAll("section > div.mb-3")].map((d) => d.querySelectorAll("[role=progressbar]").length)).toEqual([1, 0, 1, 0]);
+    expect([...host.querySelectorAll("section > div.mb-4")].map((d) => d.querySelectorAll("[role=progressbar]").length)).toEqual([1, 0, 1, 0]);
   });
 });

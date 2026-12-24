@@ -1489,10 +1489,14 @@ export class LiveSession implements RuntimeSession {
   async stop(): Promise<StopOutcome> {
     if (!this.alive) return "nothing-running";
     // The owner's message waits behind a turn the CLI started itself (F9):
-    // Stop is about that message, and the CLI's turn is left to run.
-    if (this.parked) return this.stopTurnOf(this.parked.req);
+    // Stop is about that message, and the CLI's turn is left to run. Another
+    // turn waiting there (a cron run, a heartbeat, a group's message) is not
+    // the owner's to stop: Stop ends the CLI's turn, and that one runs.
+    if (this.parked && stoppedByOwner(this.parked.req)) return this.stopTurnOf(this.parked.req);
     const request = this.currentRequest;
-    if (request && !(request as Partial<MessageRequest>).message && this.waitingClaim) return this.withdrawWaitingClaim();
+    const unowned = request !== null && !(request as Partial<MessageRequest>).message;
+    if (unowned && this.waitingClaim && stoppedByOwner(this.waitingClaim.req)) return this.withdrawWaitingClaim();
+    // Parked with no unowned-turn target for the CLI's turn: nothing of the owner's runs.
     if (!request || this.resultArrived(request)) return "nothing-running";
     return this.stopTurnOf(request);
   }
@@ -2068,6 +2072,17 @@ export class LiveSession implements RuntimeSession {
 }
 
 /** Stop ended this request with nothing of its attempt run (TurnRequest.onNotRun). */
+/**
+ * A turn the owner's Stop is about while it waits behind a turn the CLI
+ * started itself: the owner's own message, or a task's turn (a task is
+ * stopped on the owner's behalf). Not a cron run, a heartbeat or delegate, or
+ * a group's message (`ReplyContext.usage.source`, set by TurnRunner).
+ */
+function stoppedByOwner(request: TurnRequest): boolean {
+  const source = request.replyContext?.usage?.source;
+  return source === "owner" || source === "task";
+}
+
 function markStoppedNotRun(request: TurnRequest): void {
   if (request.replyContext) request.replyContext.stopped = true;
   request.onNotRun?.();

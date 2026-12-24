@@ -62,7 +62,7 @@ const uuidOf = (text: string) => scriptedSdk.inputsOn(OWNER).find((i) => i.text 
 const CLI_TURN: Step[] = [{ gate: "cli" }, { text: "report" }, { result: "success", uuids: "none", origin: { kind: "task-notification", runId: "r1" } }];
 
 /** A warm session (the CLI has started a turn), then `p` pulled while the CLI runs a turn it started itself: `p` waits in the CLI's queue. */
-async function queuedBehindCliTurn(h: Harness, cliSteps: Step[] = CLI_TURN): Promise<Handle> {
+async function queuedBehindCliTurn(h: Harness, cliSteps: Step[] = CLI_TURN, from?: "system" | "group"): Promise<Handle> {
   scriptedSdk.gates.arm("sdk.pull");
   const warm = h.send("warm");
   await h.settle();
@@ -70,7 +70,7 @@ async function queuedBehindCliTurn(h: Harness, cliSteps: Step[] = CLI_TURN): Pro
   scriptedSdk.gates.arm("sdk.pull");
   await h.settle();
   expect(resolvedWith(warm)).toBe(replyTo("warm"));
-  const t = h.send("p");
+  const t = h.send("p", from ? { from } : {});
   await h.settle();
   scriptedSdk.current(OWNER)!.cliTurn(cliSteps);
   scriptedSdk.gates.release("sdk.pull");
@@ -766,6 +766,44 @@ describe("a turn the CLI started itself, running ahead of a queued message (F9, 
       expect(resolvedWith(t)).toBe("pp");
       expect(t.replyContext.stopped).toBeUndefined();
     }
+    await expectHealthy(h);
+  });
+
+  // Stop is the owner's: a cron run, a heartbeat or a group's message waiting
+  // behind the CLI's turn is not taken back; Stop ends the CLI's turn, as it
+  // did before F9, and that one runs.
+  it.each([["a cron run", "system"], ["a summoned group's message", "group"]] as const)("Stop while %s waits in Tomo's session behind the CLI's turn: the CLI's turn is interrupted, the waiting one runs [P1]", async (_name, from) => {
+    const h = createTurnHarness({ unowned: true });
+    h.send("warm");
+    await h.settle();
+    scriptedSdk.current(OWNER)!.cliTurn([{ text: "early" }, { gate: "cli" }, { text: "late" }, REPORT_RESULT]);
+    await h.settle();
+    const t = h.send("p", { from });
+    await h.settle();
+    expect(t.promptHandedOff).toBe(0);
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    expect(scriptedSdk.queries[0].interrupts).toHaveLength(1);
+    expect(scriptedSdk.turnsOn(OWNER).map((x) => x.end)).toEqual(["result", "interrupted", "result"]);
+    expect(resolvedWith(t)).toBe(replyTo("p"));
+    expect(t.replyContext.stopped).toBeUndefined();
+    expect(h.unowned.map((u) => u.shipped)).toEqual([["early"]]);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it.each([["a cron run", "system"], ["a summoned group's message", "group"]] as const)("Stop while %s waits in the CLI's queue behind the CLI's turn: not cancelled; the CLI's turn is interrupted, the waiting one runs [P1]", async (_name, from) => {
+    const h = createTurnHarness({ unowned: true });
+    const t = await queuedBehindCliTurn(h, [{ text: "early" }, { gate: "cli" }, { text: "late" }, REPORT_RESULT], from);
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    expect(scriptedSdk.queries[0].cancels).toEqual([]);
+    expect(scriptedSdk.queries[0].interrupts).toHaveLength(1);
+    expect(resolvedWith(t)).toBe(replyTo("p"));
+    expect(t.replyContext.stopped).toBeUndefined();
+    expect(t.replyContext.notRun).toBeUndefined();
+    expect(h.unowned.map((u) => u.shipped)).toEqual([["early"]]);
+    expect(checkTrace(h)).toEqual([]);
     await expectHealthy(h);
   });
 

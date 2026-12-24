@@ -104,6 +104,12 @@ interface SendOptions {
   /** A web steer: it may join only an interactive turn, and counts as handed off once queued (TurnRunner's steerJoinHooks). */
   web?: boolean;
   interactive?: boolean;
+  /**
+   * Whose turn it is (`ReplyContext.usage.source`, as TurnRunner sets it):
+   * the owner's message by default; `system` a cron run, `heartbeat` a
+   * heartbeat or delegate, `group` a group's message, `task` a task's turn.
+   */
+  from?: "owner" | "system" | "heartbeat" | "group" | "task";
 }
 
 type Deps = ConstructorParameters<typeof LiveSessionManager>[0];
@@ -239,7 +245,8 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
   const run = (prompt: string, steer: boolean, opts: SendOptions = {}): TurnHandle => {
     const key = opts.key ?? OWNER;
     const id = `T${handles.length + 1}`;
-    const replyContext: ReplyContext = { turnId: id, channel: opts.web ? "web" : "telegram", ...(opts.web ? { requestId: id } : {}), ...(opts.interactive ?? opts.web ? { interactive: true } : {}) };
+    const replyContext: ReplyContext = { turnId: id, channel: opts.web ? "web" : "telegram", ...(opts.web ? { requestId: id } : {}), ...(opts.interactive ?? opts.web ? { interactive: true } : {}),
+      usage: { source: opts.from ?? "owner" } };
     let settleDone!: (o: Outcome) => void;
     const h: TurnHandle = {
       id, key, prompt, steer, shipped: [], delivered: [], abandoned: 0, promptHandedOff: 0, joined: false, steerHandedOff: false, folded: false,
@@ -286,7 +293,11 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     type Held = { replyContext?: ReplyContext; message?: unknown };
     const held = sessionOf(key) as unknown as { currentRequest?: Held | null; parked?: { req: Held } | null; waitingClaim?: { req: Held } | null; inputQueue: unknown[] } | undefined;
     const running = held?.currentRequest;
-    const current = held?.parked?.req ?? (running && running.message === undefined && held?.waitingClaim ? held.waitingClaim.req : running);
+    // Only the owner's own turn, or a task's, is Stop's while it waits (LiveSession's stoppedByOwner).
+    const owners = (r: Held | undefined) => r !== undefined && ["owner", "task"].includes(r.replyContext?.usage?.source ?? "");
+    const parked = held?.parked?.req;
+    const claim = held?.waitingClaim?.req;
+    const current = owners(parked) ? parked : running && running.message === undefined && owners(claim) ? claim : running;
     const target = handles.find((t) => t.id === current?.replyContext?.turnId);
     const turns = target ? turnsOwnedBy(sdk, target) : [];
     const record: StopRecord = {

@@ -59,6 +59,7 @@ const STOP_BEFORE_PULL = "shape:stop-before-pull";
 const REFUSED_UNTAKEN = "shape:refused-untaken";
 const STOP_CANCELLED = "shape:stop-cancelled-queued";
 const STOP_CANCEL_REFUSED = "shape:stop-cancel-refused";
+const BEHIND_CLI_TURN = "shape:behind-cli-turn";
 
 describe("schedules", () => {
   it("are every interleaving of the gates (in order) with every order of the actions", () => {
@@ -102,7 +103,11 @@ describe("every interleaving keeps the turn path's invariants", { timeout: Math.
   });
 
   it("a turn the CLI starts itself, a second turn and a Stop: cancelled in the CLI's queue, or the interrupt when the cancel finds it taken [P1]", async (run) => {
-    await expectOnly(run, ["cliTurn", "send", "stop"], [], [STOP_CANCELLED, STOP_CANCEL_REFUSED]);
+    await expectOnly(run, ["cliTurn", "send", "stop"], [], [STOP_CANCELLED, STOP_CANCEL_REFUSED, BEHIND_CLI_TURN]);
+  });
+
+  it("a turn the CLI starts itself ahead of a second turn, a steer and a Stop (sampled): its blocks reach no request, the waiting message and the steer get their own turns or are cancelled [B2, P1, ST1]", async (run) => {
+    await expectOnly(run, ["cliTurn", "send", "steer", "stop"], [], [BEHIND_CLI_TURN, STOP_CANCELLED]);
   });
 
   it("a second turn waiting on the session, a steer and shutdown: refused if no CLI took it, cut short if one did [X1]", async (run) => {

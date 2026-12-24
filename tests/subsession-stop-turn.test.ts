@@ -124,7 +124,7 @@ describe("a stopped task's turn ends stopped and never runs again (F11)", () => 
     expect(inputsPerCli()).toEqual([["warm"]]);
   });
 
-  it("waiting in acquireTurn behind a turn the CLI started itself: the soft Stop ends that turn, and this one never takes the session [R1]", async () => {
+  it("waiting in acquireTurn behind a turn the CLI started itself: the soft Stop takes it back, a second one ends that turn, and this one never takes the session [R1, F9]", async () => {
     const w = taskWorld({ deps: { createUnownedTurnRequest: () => ({ resolve: () => {}, reject: () => {} }) as never } });
     await warm(w);
     const cliTurn: Step[] = [{ text: "report" }, { gate: "cli" }, { result: "success", uuids: "none", origin: { kind: "task-notification", runId: "r1" } }];
@@ -135,7 +135,8 @@ describe("a stopped task's turn ends stopped and never runs again (F11)", () => 
     expect(scriptedSdk.inputsOn(KEY).map((i) => i.text)).toEqual(["warm"]);
     const stopping = w.stop();
     await w.h.settle();
-    await vi.advanceTimersByTimeAsync(250);
+    // One poll for the taken-back turn to end, one more for the CLI's turn.
+    await vi.advanceTimersByTimeAsync(500);
     await stopping;
     await w.h.settle();
     expect(scriptedSdk.queries[0].interrupts).toHaveLength(1);

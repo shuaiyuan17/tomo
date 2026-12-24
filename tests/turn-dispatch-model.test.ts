@@ -96,7 +96,7 @@ async function apply(h: Harness, op: Op, n: number): Promise<void> {
     case "new": h.manager.closeForNewSession(OWNER); break;
     case "crash": scriptedSdk.current(OWNER)?.crash(1); break;
     case "retire": h.manager.retirePrompt(OWNER); break;
-    // A turn the CLI starts on its own, with no unowned request to claim it: its block reaches no request.
+    // A turn the CLI starts on its own: its block reaches the unowned-turn target, never a request (B2).
     case "cliTurn": scriptedSdk.current(OWNER)?.cliTurn([{ text: `c${n}` }, { result: "success", uuids: "none" }]); break;
     case "advance": await vi.advanceTimersByTimeAsync(op.ms); break;
   }
@@ -106,7 +106,7 @@ async function apply(h: Harness, op: Op, n: number): Promise<void> {
 /** Run one op list; the violations outside the known findings. */
 async function runOps(ops: Op[]): Promise<string[]> {
   scriptedSdk.reset();
-  const h = createTurnHarness();
+  const h = createTurnHarness({ unowned: true });
   const unhandled: unknown[] = [];
   const onRejection = (reason: unknown) => { unhandled.push(reason); };
   process.on("unhandledRejection", onRejection);

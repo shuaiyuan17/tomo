@@ -1440,14 +1440,17 @@ describe("Stop and what the CLI answers", () => {
     await expectHealthy(h);
   });
 
-  it("on an SDK without the cancel, that Stop answers false: the interrupt ends the other turn, and the CLI says the message survives it [P1]", async () => {
+  it("on an SDK without the cancel, that Stop says it could not stop the message: no interrupt, which would end the CLI's own turn and leave the message to run (observed, F9) [P1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.cancelsQueued = false;
     const t = await queuedBehindCliTurn(h);
     expect(await h.stop(OWNER)).toBe(false);
+    expect(h.stops.at(-1)!.outcome).toBe("still-running");
     await h.settle();
-    expect(scriptedSdk.queries[0].interrupts).toHaveLength(1);
-    expect(scriptedSdk.turnsOn(OWNER).map((turn) => turn.end)).toEqual(["result", "interrupted", "result"]);
+    expect(scriptedSdk.queries[0].interrupts).toEqual([]);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    expect(scriptedSdk.turnsOn(OWNER).map((turn) => turn.end)).toEqual(["result", "result", "result"]);
     expect(resolvedWith(t)).toBe(replyTo("p"));
     expect(t.replyContext.stopped).toBeUndefined();
     expect(turnsTaking("p")).toBe(1);

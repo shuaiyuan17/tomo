@@ -1081,7 +1081,17 @@ export class LiveSessionManager {
     const outcome = await this.stopTurn(key).catch((): StopOutcome => "still-running");
     // A turn the soft Stop could not end gets the close at once.
     const deadline = outcome === "still-running" ? Date.now() : Date.now() + timeoutMs;
-    while (this.hasTurnInFlight(key) && Date.now() < deadline) await sleep(STOP_POLL_MS);
+    let stoppedCliTurn = false;
+    while (this.hasTurnInFlight(key) && Date.now() < deadline) {
+      // The owner's Stop leaves a turn the CLI started itself running (F9);
+      // a stopped task ends it too, once no turn of its own is left.
+      if (!stoppedCliTurn && outcome === "stopped" && !this.dispatches.get(key)?.size && this.isBusy(key)) {
+        stoppedCliTurn = true;
+        await this.stopTurn(key).catch(() => {});
+        continue;
+      }
+      await sleep(STOP_POLL_MS);
+    }
     if (this.hasTurnInFlight(key)) log.warn({ key }, "A stopped turn did not end in time; closing its session");
     this.markStoppedForGood(key);
     // A build still under way is discarded when it finishes (createLiveSession), as for /new: no CLI is left on the key.

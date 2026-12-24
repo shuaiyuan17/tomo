@@ -45,7 +45,7 @@ async function trace(): Promise<Harness> {
 function takenAgain(text: string, end: "result" | "exit", n = 99): void {
   const q = scriptedSdk.queries[0]!;
   q.inputs.push({ uuid: `again-${text}`, text, steered: false, turn: n });
-  q.turns.push({ n, inputs: [`again-${text}`], echoed: [], unechoed: [], errors: [], end });
+  q.turns.push({ n, inputs: [`again-${text}`], selfStarted: false, echoed: [], unechoed: [], errors: [], end });
 }
 
 describe("the clean trace", () => {
@@ -73,6 +73,19 @@ describe("each bad trace is rejected", () => {
     ["an accepted message never answered", (h) => { delete h.handles[2]!.outcome; }, "pending:T3"],
     ["a default reply resolved on the wrong request", (h) => { h.handles[0]!.outcome = { kind: "resolved", value: "re:p2" }; }, "foreign-reply:T1"],
     ["a scripted reply resolved on the wrong request", (h) => { h.handles[2]!.outcome = { kind: "resolved", value: "a1\na2" }; }, "foreign-reply:T3"],
+    // A turn the CLI started itself (a background task's report): what it says before any message of ours is folded in is no request's (F9).
+    ["a block a turn the CLI started itself said, handed to a request", (h) => {
+      scriptedSdk.blocks.push({ text: "report", query: 0, turn: 99 });
+      h.handles[2]!.shipped.push("report");
+    }, "foreign-block:T3:report"],
+    ["a request resolving with what a turn the CLI started itself said", (h) => {
+      scriptedSdk.blocks.push({ text: "report", query: 0, turn: 99 });
+      h.handles[2]!.outcome = { kind: "resolved", value: "report" };
+    }, "foreign-reply:T3"],
+    ["an unowned-turn target handed a request's block", (h) => { h.unowned.push({ id: "U1", key: OWNER, shipped: ["a1"] }); }, "foreign-block:U1:a1"],
+    ["an unowned-turn target resolving with a request's reply", (h) => {
+      h.unowned.push({ id: "U1", key: OWNER, shipped: [], outcome: { kind: "resolved", value: "a1\na2" } });
+    }, "foreign-reply:U1"],
     ["a plain send resolved merged", (h) => { h.handles[2]!.outcome = { kind: "resolved", value: STEER_MERGED }; }, "merged-not-steer:T3"],
     ["a steer resolved merged that no CLI turn took", (h) => { h.handles[1]!.prompt = "never-sent"; }, "merged-untaken:T2"],
     ["two turns at once on one key", () => { scriptedSdk.maxConcurrentTurnsPerKey = 2; }, "concurrent-turns"],
@@ -134,6 +147,15 @@ describe("each bad trace is rejected", () => {
       expect(checkTrace(h)).toContain(code);
     });
   }
+
+  it("what a turn the CLI started itself says after a message of ours was folded into it is that message's, and before, the unowned target's", async () => {
+    const h = await trace();
+    const p2 = scriptedSdk.inputsOn(OWNER).find((i) => i.text === "p2")!.uuid;
+    scriptedSdk.blocks.push({ text: "report", query: 0, turn: 99 }, { text: "answer", query: 0, turn: 99, owner: p2 });
+    h.unowned.push({ id: "U1", key: OWNER, shipped: ["report"], outcome: { kind: "resolved", value: "report" } });
+    h.handles[2]!.shipped.push("answer");
+    expect(checkTrace(h)).toEqual([]);
+  });
 
   // In the clean trace the CLI wrote s1 down (its queued_command line) at the
   // frame after the echo; these end p1's turn by a session error instead.

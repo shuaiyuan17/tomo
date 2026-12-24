@@ -158,6 +158,13 @@ export interface LoadedAttachments {
 /** An attachment found on disk: which of its paths, its size, and whether the file is empty. */
 type OnDiskAttachment = { att: Record<string, unknown>; path: string; size: number; empty: boolean };
 
+/** What one loadAttachments call shares across its attachments (`conversionDeadline`: see MESSAGE_CONVERSION_BUDGET_MS). */
+interface LoadPass { chatGuid: string; conversionDeadline: number; options: { recheck?: boolean; isGroup?: boolean; cancelled?: () => boolean } }
+
+/** Where an image or document on disk goes: deferred to the watch, failed, filed as too large, or loaded. */
+type OnDiskOutcome = { kind: "deferred" | "failed" } | { kind: "oversized"; notice: SavedFileNotice }
+  | { kind: "image"; image: ImageAttachment } | { kind: "document"; document: DocumentAttachment };
+
 /** Inbound attachment loading (HEIC conversion, the file store) and the watch for attachments that land after their message. */
 export class ImsgAttachmentIntake {
   private readonly imageStoreBaseDir: string | undefined;
@@ -782,60 +789,57 @@ export class ImsgAttachmentIntake {
       // defers even with a file there (it may be half written), and a zero-byte
       // file never counts as landed.
       const onDisk = await this.resolveOnDiskAttachment(att);
-      if (!onDisk || onDisk.empty || (att.missing === true && !options.recheck) || (!options.recheck && shortOfDeclaredSize(onDisk))) {
-        deferred.push(att);
-        continue;
-      }
-      const filePath = onDisk.path;
-      const loadMime = this.attachmentMime(onDisk.att) || mimeType;
-
-      try {
-        // Capped before reading, with a notice instead of the content. Only a
-        // document's declared size counts; an image's describes the original.
-        const limitBytes = isImage ? MAX_IMAGE_BYTES : MAX_DOCUMENT_BYTES;
-        const declared = isDocument ? att.total_bytes ?? att.byte_size : undefined;
-        const actual = (await stat(filePath)).size;
-        const byteSize = typeof declared === "number" ? Math.max(declared, actual) : actual;
-        if (byteSize > limitBytes) {
-          // Too large for the model, not too large to keep: filed by path like any other file.
-          const name = (typeof att.transfer_name === "string" && att.transfer_name) || basename(filePath);
-          const notice = { filename: sanitizeAttachmentFilename(name, loadMime), mimeType: loadMime, byteSize };
-          const stored = this.fileStoreBaseDir ? await this.keepFile(filePath, loadMime, name, chatGuid, this.fileStoreBaseDir, options) : null;
-          if (stored?.status === "needs-copy") {
-            deferred.push(att);
-            continue;
-          }
-          log.warn({ path: filePath, byteSize, max: limitBytes, stored: stored?.status }, "Inbound attachment over size cap; not loaded");
-          files.push({ ...notice, ...(stored ?? { limitBytes, status: "too-large" as const }) });
-          oversized.push(att);
-          continue;
-        }
-
-        const buffer = await readFile(filePath);
-        const meta = {
-          sessionKey: `imessage_${chatGuid}`,
-          guid: (typeof att.filename === "string" && att.filename) || basename(filePath),
-        };
-
-        if (isImage) {
-          // HEIC is converted before it is stored (see normalizeHeicImage).
-          const isSticker = att.is_sticker === true;
-          const { buffer: imageBuffer, mimeType: imageMime, conversionFailed } = await this.normalizeHeicImage(buffer, loadMime, filePath, isSticker, conversionDeadline);
-          const image = await buildImageAttachment(imageBuffer, imageMime, meta, this.imageStoreBaseDir);
-          if (isSticker) image.isSticker = true;
-          if (conversionFailed) image.conversionFailed = true;
-          images.push(image);
-        } else {
-          const filename = (typeof att.transfer_name === "string" && att.transfer_name) || basename(filePath);
-          documents.push(await buildDocumentAttachment(buffer, loadMime, { ...meta, filename }, this.imageStoreBaseDir));
-        }
-      } catch (err) {
-        log.error({ err, path: filePath }, "Failed to read imsg attachment");
-        failed.push(att);
-      }
+      if (!onDisk || onDisk.empty || (att.missing === true && !options.recheck) || (!options.recheck && shortOfDeclaredSize(onDisk))) { deferred.push(att); continue; }
+      const loaded = await this.loadOnDisk(att, onDisk, isImage, mimeType, { chatGuid, conversionDeadline, options });
+      if (loaded.kind === "deferred") deferred.push(att);
+      else if (loaded.kind === "oversized") { files.push(loaded.notice); oversized.push(att); }
+      else if (loaded.kind === "image") images.push(loaded.image);
+      else if (loaded.kind === "document") documents.push(loaded.document);
+      else failed.push(att);
     }
 
     return { images, documents, files, deferred, waitingFiles, failed, oversized };
+  }
+
+  /** An image or a document whose bytes have landed: loaded, or filed by path when too large for the model. */
+  private async loadOnDisk(att: Record<string, unknown>, onDisk: OnDiskAttachment, isImage: boolean, mimeType: string, pass: LoadPass): Promise<OnDiskOutcome> {
+    const filePath = onDisk.path;
+    const loadMime = this.attachmentMime(onDisk.att) || mimeType;
+    try {
+      // Capped before reading, with a notice instead of the content. Only a
+      // document's declared size counts; an image's describes the original.
+      const limitBytes = isImage ? MAX_IMAGE_BYTES : MAX_DOCUMENT_BYTES;
+      const declared = isSupportedDocumentMime(mimeType) ? att.total_bytes ?? att.byte_size : undefined;
+      const actual = (await stat(filePath)).size;
+      const byteSize = typeof declared === "number" ? Math.max(declared, actual) : actual;
+      if (byteSize > limitBytes) {
+        // Too large for the model, not too large to keep: filed by path like any other file.
+        const name = (typeof att.transfer_name === "string" && att.transfer_name) || basename(filePath);
+        const notice = { filename: sanitizeAttachmentFilename(name, loadMime), mimeType: loadMime, byteSize };
+        const stored = this.fileStoreBaseDir ? await this.keepFile(filePath, loadMime, name, pass.chatGuid, this.fileStoreBaseDir, pass.options) : null;
+        if (stored?.status === "needs-copy") return { kind: "deferred" };
+        log.warn({ path: filePath, byteSize, max: limitBytes, stored: stored?.status }, "Inbound attachment over size cap; not loaded");
+        return { kind: "oversized", notice: { ...notice, ...(stored ?? { limitBytes, status: "too-large" as const }) } };
+      }
+
+      const buffer = await readFile(filePath);
+      const meta = { sessionKey: `imessage_${pass.chatGuid}`, guid: (typeof att.filename === "string" && att.filename) || basename(filePath) };
+
+      if (isImage) {
+        // HEIC is converted before it is stored (see normalizeHeicImage).
+        const isSticker = att.is_sticker === true;
+        const { buffer: imageBuffer, mimeType: imageMime, conversionFailed } = await this.normalizeHeicImage(buffer, loadMime, filePath, isSticker, pass.conversionDeadline);
+        const image = await buildImageAttachment(imageBuffer, imageMime, meta, this.imageStoreBaseDir);
+        if (isSticker) image.isSticker = true;
+        if (conversionFailed) image.conversionFailed = true;
+        return { kind: "image", image };
+      }
+      const filename = (typeof att.transfer_name === "string" && att.transfer_name) || basename(filePath);
+      return { kind: "document", document: await buildDocumentAttachment(buffer, loadMime, { ...meta, filename }, this.imageStoreBaseDir) };
+    } catch (err) {
+      log.error({ err, path: filePath }, "Failed to read imsg attachment");
+      return { kind: "failed" };
+    }
   }
 
   /** The notices for `waitingFiles`: "will follow" when a watch is on them, else why there is nothing. */

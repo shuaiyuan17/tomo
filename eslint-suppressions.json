@@ -122,11 +122,6 @@
       "count": 1
     }
   },
-  "src/channels/imsg-inbound-attachments.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/channels/web.ts": {
     "max-lines": {
       "count": 1

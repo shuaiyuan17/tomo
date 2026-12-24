@@ -5,12 +5,24 @@ import type { SubsessionEvent } from "./state-machine.js";
 import { type BackendTraits } from "./backend.js";
 import { defuseAttachmentTags } from "../text-utils.js";
 import { keepPastReport } from "./record-helpers.js";
-import { OWNER_ACTION_MAX, oneLine, type SubsessionInput } from "./types.js";
-import type { FinishOutcome } from "./service-types.js";
+import { ATTACHMENT_TITLE_MAX, ATTACHMENTS_MAX, OWNER_ACTION_MAX, oneLine, type SubsessionAttachment, type SubsessionInput, type SubsessionRecord } from "./types.js";
+import type { AttachmentRefusal, FinishOutcome } from "./service-types.js";
+import { AttachmentError } from "./attachments.js";
 import { truncate } from "../../truncate.js";
 import { type ReportDelivery } from "./report-delivery.js";
 import type { ServiceHost, TaskRef } from "./service-host.js";
 import { type TurnInFlight, type TurnTally } from "./turn-plan.js";
+
+/** A file task_finish attaches: where it is, and what to call it. */
+export interface AttachmentInput { path: string; title?: string }
+
+/** What a task is told about a file it attached that was not filed. */
+const REFUSED: Record<AttachmentRefusal, string> = {
+  missing: "is not a readable regular file",
+  private: "is somewhere a report may not send a file from (private memory, Tomo's own data, sign-ins, or outside what this task may read)",
+  too_large: "is too large to attach",
+  outside: "is outside your working directory",
+};
 
 /** Refused turns in a row, unread never dropping, after which task_finish goes through (the input quoted, still owed). */
 export const MAX_FINISH_REFUSALS = 3;
@@ -55,9 +67,25 @@ export class FinishGate {
    * background turn (no driver), all pending input not held for the owner is
    * unread, and the refusal does not count toward the streak.
    */
-  finish(key: string, report: string, ownerAction?: string): FinishOutcome {
+  finish(key: string, report: string, ownerAction?: string, attachments: readonly AttachmentInput[] = []): FinishOutcome {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, from: null };
+    const filed = this.fileAttachments(record, attachments);
+    if (typeof filed === "string") return { ok: false, from: record.status, attachment: filed };
+    const outcome = this.finishFiled(record, report, ownerAction, filed);
+    if (!outcome.ok) this.discard(record.sessionKey, filed);
+    return outcome;
+  }
+
+  /** The copies of a refused finish go: nothing names them, and a task refused turn after turn would fill the store. */
+  private discard(key: string, filed: readonly SubsessionAttachment[]): void {
+    if (filed.length === 0) return;
+    try { this.deps.discardAttachments?.(key, filed.map((a) => a.id)); }
+    catch (err) { log.warn({ err, key }, "Could not take back a refused report's attachments; the store prunes them by age"); }
+  }
+
+  private finishFiled(record: SubsessionRecord, report: string, ownerAction: string | undefined, filed: readonly SubsessionAttachment[]): FinishOutcome {
+    const key = record.sessionKey;
     // No attachment tags from a cloud task (see speak()).
     const localFiles = this.host.traitsOf(record).localFiles;
     const plain = (text: string) => (localFiles ? text : defuseAttachmentTags(text));
@@ -92,7 +120,7 @@ export class FinishGate {
         // Delivered, by the record or by a mark still owed (its note was written; only the mark's write failed).
         const delivered = r.reportDelivered || (this.host.reports.markOwed.has(r.id) && this.host.reports.markOwed.get(r.id) === r.reportSeq);
         if (r.report !== undefined && previous > 0 && (!delivered || this.host.reports.reportNotePending({ ...r, reportSeq: previous }))) {
-          kept.push({ seq: previous, text: r.report, ...(delivered ? { noted: true } : {}) });
+          kept.push({ seq: previous, text: r.report, ...(delivered ? { noted: true } : {}), ...(r.attachments?.length ? { attachments: r.attachments } : {}) });
         }
         r.earlierReports = kept.length > 0 ? kept : undefined;
         keepPastReport(r, previous);
@@ -105,6 +133,8 @@ export class FinishGate {
         // Each report says afresh what it asks of the owner: none, and the last one's ask is gone too.
         if (action) { r.ownerAction = action; r.ownerActionAt = this.host.now(); }
         else { delete r.ownerAction; delete r.ownerActionAt; }
+        if (filed.length > 0) r.attachments = [...filed];
+        else delete r.attachments;
         delete r.restored;
       },
     });
@@ -133,6 +163,46 @@ export class FinishGate {
     this.host.reports.deliverReport(outcome.record);
     this.host.schedule();
     return outcome;
+  }
+
+  /**
+   * Copies each file into the store before the report is written, so a refusal
+   * leaves the task able to fix its call. One that cannot be filed refuses the
+   * whole call (the text says which and why) and takes back the copies already
+   * made; a path that is not absolute refuses it before any copy.
+   */
+  private fileAttachments(record: SubsessionRecord, wanted: readonly AttachmentInput[]): SubsessionAttachment[] | string {
+    if (wanted.length === 0) return [];
+    if (!this.host.traitsOf(record).localFiles) return "your files are in the cloud sandbox, not on this machine: none can be attached. Put what matters in the report, or push it (push_branch).";
+    const file = this.deps.fileAttachment;
+    if (!file) return "files can't be attached here (no workspace to keep them in). Name them in the report instead.";
+    if (wanted.length > ATTACHMENTS_MAX) return `at most ${ATTACHMENTS_MAX} files can be attached; put the rest in one folder on the Shelf, or name them in the report.`;
+    // One file per path: the first title given for it stands.
+    const titles = new Map<string, string | undefined>();
+    for (const { path: given, title } of wanted) {
+      const path = given.trim();
+      if (!path.startsWith("/") && !path.startsWith("~/")) return `attachment "${truncate(path, 200)}" is not an absolute path.`;
+      if (!titles.has(path)) titles.set(path, title);
+    }
+    const out: SubsessionAttachment[] = [];
+    for (const [path, title] of titles) {
+      // An agent CLI task may write only inside its working directory: only what is there is its to send.
+      const within = record.acp?.cwd;
+      let filed;
+      try { filed = file(record.sessionKey, path, within); }
+      catch (err) {
+        if (!(err instanceof AttachmentError)) {
+          log.warn({ err, id: record.id }, "Could not file a sub-session report attachment");
+          this.discard(record.sessionKey, out);
+          return `attachment "${truncate(path, 200)}" could not be copied. Try again, or name it in the report instead.`;
+        }
+        this.discard(record.sessionKey, out);
+        return `attachment "${truncate(path, 200)}" ${REFUSED[err.code]}. Nothing was finished: call task_finish again without it (name it in the report instead), or with another file.`;
+      }
+      const named = title === undefined ? "" : oneLine(title, ATTACHMENT_TITLE_MAX);
+      out.push({ id: filed.id, name: filed.name, ...(named ? { title: named } : {}), size: filed.size, ...(filed.image ? { image: true as const } : {}), path });
+    }
+    return out;
   }
 }
 

@@ -2414,9 +2414,9 @@
         "alwaysLoad",
         "searchHint"
       ],
-      "description": "The task is done. First tick what you finished with task_plan. The report goes to the main session, which tells the owner and decides what to remember. Put the result first, then what changed (links, PRs, files), then anything worth remembering. If the result needs the owner to do something (review and merge a PR, make a choice, sign off), say what in `owner_action`: the task then shows as \"Needs you\" until they have done it. Leave it out when the report is only for their information. Scheduled check-backs of this task are removed. Refused while a message you have not read yet is waiting: it comes right after the call (or in your next turn); handle it, then finish.",
+      "description": "The task is done. First tick what you finished with task_plan. The report goes to the main session, which tells the owner and decides what to remember. Put the result first, then what changed (links, PRs, files), then anything worth remembering. If the result needs the owner to do something (review and merge a PR, make a choice, sign off), say what in `owner_action`: the task then shows as \"Needs you\" until they have done it. Leave it out when the report is only for their information. Scheduled check-backs of this task are removed. Refused while a message you have not read yet is waiting: it comes right after the call (or in your next turn); handle it, then finish. Files you made for the owner to open (a document, a picture, a log) go in `attachments`, at most 10: each is copied when you finish and shows as a card they can open under the report; name them in the report too.",
       "alwaysLoad": true,
-      "searchHint": "task finish done report",
+      "searchHint": "task finish done report attach files",
       "annotations": "[unset]",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2430,6 +2430,31 @@
           "owner_action": {
             "description": "One line: what the owner has to do with the result, if anything (cut at 300 characters). Omit when nothing.",
             "type": "string"
+          },
+          "attachments": {
+            "description": "Files to attach to the report, if any.",
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "Absolute path of the file."
+                },
+                "title": {
+                  "description": "What to call it on the card, in the owner's language (one line, cut at 120 characters). Omit to show the file's name.",
+                  "type": "string",
+                  "maxLength": 400
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [

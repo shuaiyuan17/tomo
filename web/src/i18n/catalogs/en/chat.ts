@@ -45,6 +45,7 @@ export const chat = {
     download: "Download {{name}}", preview: "Preview {{name}}", previewTitle: "Preview", closePreview: "Close preview",
     loading: "Loading…", failed: "Could not load this file", noPreview: "No preview for this file. Download it to open it.",
     truncated: "Showing the first {{shown}} of {{size}}. Download the file for the rest.",
+    expired: "Expired", expiredLabel: "File {{name}}, expired",
     documents_one: "Document", documents_other: "{{count}} documents", files_one: "File", files_other: "{{count}} files",
   },
   shelfLink: { open: "Open {{name}} from the Shelf", missing: "Not on the Shelf", missingLabel: "{{name}}, not on the Shelf" },

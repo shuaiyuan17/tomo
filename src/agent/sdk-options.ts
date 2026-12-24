@@ -57,7 +57,7 @@ export function usesLcmCompact(sessionKey: string): boolean {
   // subsessions.maxContextTokens when set, see buildSdkEnv); the harness
   // compacts one only when asked (task_compact).
   if (isTaskSessionKey(sessionKey)) return false;
-  // A space has no tools, so it cannot answer LCM's rollup nudges: the SDK compacts it.
+  // A space has only its own memory tools, none of LCM's, so it cannot answer the rollup nudges: the SDK compacts it.
   if (isSpaceSessionKey(sessionKey)) return false;
   if (!isGroupSessionKey(sessionKey)) return true;
   return config.lcm.groupCompactStyle !== "sdk";
@@ -436,9 +436,13 @@ function withMcpToolTimeout(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 /** Env vars for a sub-session's child. The CLI's silent-turn reminder would
  *  push the model to task_reply, an unprompted message that wakes the main
- *  session; progress goes in task_plan / task_update. */
+ *  session; progress goes in task_plan / task_update. A task runs unattended,
+ *  so its own subagents are capped: they cannot spawn more, and at most five
+ *  run at once. */
 const SUBSESSION_SDK_ENV = {
   CLAUDE_CODE_SILENT_TURN_REMINDER: "0",
+  CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1",
+  CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: "5",
 } as const;
 
 /** Env vars for a session a group steers: the CLI loads `CLAUDE.md` files on

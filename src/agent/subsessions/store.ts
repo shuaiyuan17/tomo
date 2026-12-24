@@ -8,6 +8,9 @@ import { parsePullRequestUrl } from "./pull-request-refs.js";
 import { IllegalTransitionError, nextStatus, type SubsessionEvent, type TransitionTarget } from "./state-machine.js";
 import {
   type AcpTaskState,
+  ATTACHMENTS_MAX,
+  type SubsessionAttachment,
+  type SubsessionEarlierReport,
   OWNER_MESSAGE_IDS_KEEP,
   OWNER_MESSAGE_MARKER,
   PAUSE_KINDS,
@@ -631,8 +634,9 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
     ...(r.restored === true && !TERMINAL_STATUSES.has(status) ? { restored: true } : {}),
     ...(typeof r.activeAtOwnerInputMs === "number" && Number.isFinite(r.activeAtOwnerInputMs) ? { activeAtOwnerInputMs: r.activeAtOwnerInputMs } : { activeAtOwnerInputMs: undefined }),
     ...(Array.isArray(r.earlierReports)
-      ? { earlierReports: (r.earlierReports as unknown[]).filter((e): e is { seq: number; text: string } =>
-        !!e && typeof e === "object" && typeof (e as { seq?: unknown }).seq === "number" && typeof (e as { text?: unknown }).text === "string") }
+      ? { earlierReports: (r.earlierReports as unknown[]).filter((e): e is SubsessionEarlierReport =>
+        !!e && typeof e === "object" && typeof (e as { seq?: unknown }).seq === "number" && typeof (e as { text?: unknown }).text === "string")
+        .map(({ attachments: files, ...e }) => { const attachments = parseAttachments(files); return { ...e, ...(attachments ? { attachments } : {}) }; }) }
       : { earlierReports: undefined }),
     ...parseReportFacts(r),
     ...(r.handedBack === true ? { handedBack: true } : { handedBack: undefined }),
@@ -713,14 +717,30 @@ function parseAcp(value: unknown): AcpTaskState | undefined {
 }
 
 /** What is kept of when the reports were made; each part unset when unreadable. */
-function parseReportFacts(r: Record<string, unknown>): Pick<SubsessionRecord, "reportAt" | "reportAfter" | "reportThrough" | "pastReports"> {
+function parseReportFacts(r: Record<string, unknown>): Pick<SubsessionRecord, "reportAt" | "reportAfter" | "reportThrough" | "pastReports" | "attachments"> {
   const count = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined);
   return {
     reportAt: isTimestamp(r.reportAt) ? r.reportAt : undefined,
     reportAfter: count(r.reportAfter),
     reportThrough: count(r.reportThrough),
     pastReports: Array.isArray(r.pastReports) ? parsePastReports(r.pastReports) : undefined,
+    attachments: parseAttachments(r.attachments),
   };
+}
+
+const ATTACHMENT_ID = /^[a-f0-9]{32}$/;
+/** Report attachments shaped like one, at most ATTACHMENTS_MAX; anything else is dropped. Unset when none is. */
+function parseAttachments(value: unknown): SubsessionAttachment[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: SubsessionAttachment[] = [];
+  for (const e of value) {
+    if (!e || typeof e !== "object") continue;
+    const a = e as Record<string, unknown>;
+    if (typeof a.id !== "string" || !ATTACHMENT_ID.test(a.id) || typeof a.name !== "string" || !a.name || typeof a.path !== "string" || !a.path
+      || typeof a.size !== "number" || !Number.isSafeInteger(a.size) || a.size < 0) continue;
+    out.push({ id: a.id, name: a.name, ...(typeof a.title === "string" && a.title ? { title: a.title } : {}), size: a.size, ...(a.image === true ? { image: true } : {}), path: a.path });
+  }
+  return out.length > 0 ? out.slice(0, ATTACHMENTS_MAX) : undefined;
 }
 
 /** Replaced reports shaped like one, oldest first; anything else is dropped. */
@@ -731,7 +751,8 @@ function parsePastReports(value: unknown[]): SubsessionPastReport[] {
     const p = e as Record<string, unknown>;
     if (typeof p.seq !== "number" || !Number.isSafeInteger(p.seq) || p.seq < 1 || typeof p.text !== "string") continue;
     const after = typeof p.after === "number" && Number.isSafeInteger(p.after) && p.after >= 0 ? { after: p.after } : {};
-    out.push({ seq: p.seq, ...(isTimestamp(p.at) ? { at: p.at } : {}), ...after, text: p.text, ...(p.cut === true ? { cut: true } : {}) });
+    const attachments = parseAttachments(p.attachments);
+    out.push({ seq: p.seq, ...(isTimestamp(p.at) ? { at: p.at } : {}), ...after, text: p.text, ...(p.cut === true ? { cut: true } : {}), ...(attachments ? { attachments } : {}) });
   }
   return out.slice(-PAST_REPORTS_KEEP);
 }

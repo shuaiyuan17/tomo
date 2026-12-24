@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { TAKEOVER_ENDINGS, type WebTakeover } from "./takeover-protocol.js";
 import { SPACE_RPCS } from "./space-protocol.js";
+import type { WebSubsessionCompaction, WebSubsessionPlanStep, WebSubsessionDoneStep, WebSubsessionUpdate, WebSubsessionEarlierReport, WebSubsessionAttachment, WebSubsessionPastReport } from "./subsession-protocol.js";
+export type { WebSubsessionCompaction, WebSubsessionPlanStep, WebSubsessionDoneStep, WebSubsessionMilestone, WebSubsessionUpdate, WebSubsessionEarlierReport, WebSubsessionAttachment, WebSubsessionPastReport } from "./subsession-protocol.js";
 import type { ContextCategory, SessionMessage, SessionStats } from "../sessions/types.js";
 import type { CronRunStatus, CronSchedule } from "../cron/types.js";
 import type { HomeScene } from "../home/scene.js";
@@ -185,8 +187,6 @@ export interface WebPullRequest {
   additions?: number;
   deletions?: number;
 }
-/** `by`: "main" (its session asked), "limit" (configured size), "auto" (the SDK's). Token counts when known. */
-export interface WebSubsessionCompaction { at: number; by: "main" | "limit" | "auto"; before?: number; after?: number }
 /** One line of the owner ↔ task conversation (what the owner wrote, and what the task said back through its tools). */
 interface WebSubsessionEntry {
   seq: number;
@@ -198,21 +198,6 @@ interface WebSubsessionEntry {
   /** Files sent with it (count only). */
   files?: number;
 }
-/** A step of a task's plan not done (task_plan). `left`: not done when the task finished; stays so after a reopen until the task sets a new plan. */
-export interface WebSubsessionPlanStep { text: string; status: "pending" | "in_progress" | "left" }
-/** A plan step the task marked done, with its one-line result. */
-/** `earlier`: done before the task was last reopened, so not counted in `progress`. */
-export interface WebSubsessionDoneStep { at: number; text: string; result?: string; earlier?: true }
-/** A lifecycle milestone shown among a task's updates (drawn from its status changes). */
-export type WebSubsessionMilestone = "started" | "waitingOwner" | "finished" | "reopened" | "cancelled" | "failed";
-/** One entry of "Decisions and updates": a line the task recorded (task_update), or a milestone of its lifecycle. */
-export type WebSubsessionUpdate =
-  /** `plan`: the reason the task gave for changing its plan. */
-  | { at: number; kind: "update"; text: string; plan?: true }
-  /** `reason`: why it was cancelled or failed, when the record says. */
-  | { at: number; kind: "milestone"; milestone: WebSubsessionMilestone; reason?: string };
-export interface WebSubsessionEarlierReport { seq: number; text: string; truncated?: true }
-export interface WebSubsessionPastReport { round: number; at?: number; after?: number; text: string; truncated?: true }
 export interface WebSubsessionDetail extends WebSubsession {
   brief: string;
   /** The brief was cut for the browser. */
@@ -241,6 +226,8 @@ export interface WebSubsessionDetail extends WebSubsession {
   pastReports?: WebSubsessionPastReport[];
   report?: string;
   reportTruncated?: boolean;
+  /** The files the latest report carries, in the order the task gave them; with `report`, absent when none. */
+  attachments?: WebSubsessionAttachment[];
   /** The latest report's round, time and place in the conversation (as in `pastReports`), with `report`. */
   reportRound?: number;
   reportAt?: number;

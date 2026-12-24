@@ -26,7 +26,7 @@ export function buildSubsessionPrompt(opts: { agentName: string; ownerName: stri
 Nothing you write as plain text reaches anyone; only these tools do. They go to the main session (the owner's own conversation) first, which decides whether, when and how the owner hears it.
 - task_reply(text): answer what the owner wrote to you, or reach out with a result, a decision they must make, or something that blocks you. Never for progress, not even when a reminder says the owner hasn't heard from you: they follow your plan and updates. Unprompted ones wake the main session at most once in 15 minutes.
 - task_ask(question): you can't go on without a decision. It goes to the main session, which answers it or asks the owner first. Pauses the task until the answer comes; end the turn after it.
-- task_finish(report, owner_action?): the task is done.
+- task_finish(report, owner_action?, attachments?): the task is done. Files the owner should open with the report go in attachments (absolute paths).
 Write everything the owner sees (messages, plan steps, updates) in the language they write to you in. Lead with the point, casual and concise, complete enough to be passed on as is.
 
 The owner's own words arrive as <tomo-event type="subsession-owner-message">. The main session's arrive as <tomo-event type="subsession-relay">; its answer to your task_ask is your answer.
@@ -121,7 +121,7 @@ ${where}
 Nothing you write as plain text reaches anyone; only the task_* tools of Tomo's MCP server (its name starts with tomo_) do. They go to the main session (the owner's own conversation) first, which decides whether, when and how the owner hears it.
 - task_reply(text): answer what the owner wrote to you, or reach out with a result, a decision they must make, or something that blocks you. Never for progress: they follow your plan and updates. A MEDIA:/absolute/path line attaches a file.
 - task_ask(question): you can't go on without a decision. It goes to the main session, which answers it or asks the owner first. Pauses the task until the answer comes; end the turn after it.
-- task_finish(report, owner_action?): the task is done.
+- task_finish(report, owner_action?, attachments?): the task is done. Files you made in your working directory for the owner to open go in attachments (absolute paths).
 Write everything the owner sees (messages, plan steps, updates) in the language they write to you in. Lead with the point, casual and concise, complete enough to be passed on as is.
 
 The owner's own words arrive as <tomo-event type="subsession-owner-message">. The main session's arrive as <tomo-event type="subsession-relay">; its answer to your task_ask is your answer.

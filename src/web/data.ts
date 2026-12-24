@@ -10,7 +10,7 @@ import type { SessionEntry } from "../sessions/types.js";
 import { claudeSessionId } from "../sessions/store-support.js";
 import { readHistoryPage, HistoryReadError } from "../sessions/history-reader.js";
 import { mapSaid } from "../sessions/said-blocks.js";
-import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, spaceSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
+import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, isWellFormedTaskId, spaceSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
 import { isSpaceIcon } from "../spaces/limits.js";
 import { SpaceStore, type Space } from "../spaces/store.js";
 import { readSubsessionParents, readSubsessionTitles } from "../agent/subsessions/store.js";
@@ -24,7 +24,7 @@ import { IMAGE_HEAD_BYTES, imageSize, sniffImageType } from "./image-type.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "./outgoing-media.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 export { sniffImageType };
-import { WebError, type SessionTools, type WebShelf, type WebShelfItem, type WebShelfTrashed, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodoItem, type WebTodoResolution, type WebTodoResolve, type WebTodos } from "./protocol.js";
+import { WebError, type SessionTools, type WebShelf, type WebSubsessionAttachment, type WebSubsessionDetail, type WebShelfItem, type WebShelfTrashed, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodoItem, type WebTodoResolution, type WebTodoResolve, type WebTodos } from "./protocol.js";
 import { readWebTodos, webTodo, webTodoResolution } from "./todos-view.js";
 import { OWNER_DROP_REASON, TodoChangedError, TodoRuleError, TodoStore, TodoStoreError, todosDirIn, type TodoItem } from "../todos/store.js";
 import { canSeeTodo } from "../todos/format.js";
@@ -809,6 +809,28 @@ export class WebData {
     const file = key && this.outgoing.read(key, mediaId);
     if (!file) throw new WebError(404, "media_not_found");
     return file;
+  }
+
+  /** A file a sub-session's report carries, by its id in the store; the caller has checked the task's view lists it. */
+  subsessionAttachment(taskId: string, mediaId: string): { type: string; bytes: Buffer; name?: string } {
+    const file = isWellFormedTaskId(taskId) ? this.outgoing.read(taskSessionKey(taskId), mediaId) : undefined;
+    if (!file) throw new WebError(404, "media_not_found");
+    return file;
+  }
+
+  /** subsessionAttachment's file, when its bytes are a PDF's. */
+  subsessionAttachmentPdf(taskId: string, mediaId: string): Buffer {
+    const { bytes } = this.subsessionAttachment(taskId, mediaId);
+    if (!isPdfBytes(bytes)) throw new WebError(404, "media_not_found");
+    return bytes;
+  }
+
+  /** The task's view with each report file the store no longer has marked `gone`. */
+  markGoneAttachments(detail: WebSubsessionDetail): WebSubsessionDetail {
+    const marked = (files: WebSubsessionAttachment[]) => files.map((a) => this.outgoing.has(taskSessionKey(detail.id), a.id) ? a : { ...a, gone: true as const });
+    return { ...detail,
+      ...(detail.attachments ? { attachments: marked(detail.attachments) } : {}),
+      ...(detail.pastReports ? { pastReports: detail.pastReports.map((p) => p.attachments ? { ...p, attachments: marked(p.attachments) } : p) } : {}) };
   }
 
   /** A picture a tool returned in a session the catalog shows, by the id `tools` gave with its call. */

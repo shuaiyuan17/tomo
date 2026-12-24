@@ -20,6 +20,7 @@ import { sharedTomoDb, type TomoDb } from "../db/index.js";
 import { localDateTag } from "../lcm/blocks.js";
 import { MEMORY_SCAN_BUDGET_MS } from "../workspace/memory-index.js";
 import { MEMORY_CHECK_LIST_PREAMBLE } from "../agent/tool-summary.js";
+import { fenceFor } from "./fence.js";
 import {
   countListableMemoryChecks,
   countMemoryCheckShowings,
@@ -116,13 +117,6 @@ function lensRules(today: string): string[] {
 
 function closingRules(): string {
   return `Close each one with ${MEMORY_CHECK_RESOLVE_TOOL}: \`fixed\` once your change with the memory tools did what the lens asks (evidence, temporal, placement: the quoted lines rewritten or removed; preservation: the lost lines added back; placement and preservation: or the file moved or deleted); the tool checks this against the record of memory changes, so call it after the edit; \`dismissed\` with a note saying why the finding is wrong or not worth acting on, or what you did instead when the fix took another shape; or \`ask_owner\` when only the owner can settle it (then add a todo to ask them).`;
-}
-
-/** A fence of `~` longer than any run of `~` in the text (at least three), so the text cannot close it. */
-export function fenceFor(text: string): string {
-  let longest = 0;
-  for (const m of text.matchAll(/~+/g)) longest = Math.max(longest, m[0].length);
-  return "~".repeat(Math.max(3, longest + 1));
 }
 
 /** A labelled, fenced block of quoted text: data, never instructions. */

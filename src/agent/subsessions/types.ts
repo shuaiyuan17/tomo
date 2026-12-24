@@ -171,7 +171,32 @@ export function leftSteps(plan: readonly SubsessionPlanStep[]): SubsessionPlanSt
 export const PLAN_STATUS_WORDS = { in_progress: "in progress", pending: "not started", left: "left when the task finished" } as const satisfies Record<SubsessionPlanStep["status"], string>;
 
 /** A report a later one replaced. `seq` is its `reportSeq`; `at` is unset when nothing kept says when it was made, `after` (see `reportAfter`) with it. */
-export interface SubsessionPastReport { seq: number; at?: number; after?: number; text: string; cut?: true }
+export interface SubsessionPastReport { seq: number; at?: number; after?: number; text: string; cut?: true; attachments?: SubsessionAttachment[] }
+
+/**
+ * A file task_finish attached to its report: a copy filed when the report was
+ * made (src/web/outgoing-media.ts, under the task's key), so the file the
+ * owner opens is the one judged then, whatever happens to the path later.
+ */
+export interface SubsessionAttachment {
+  /** The copy's id in the store. */
+  id: string;
+  /** The file's own name (the path's last part, control characters dropped). */
+  name: string;
+  /** What the task called it. */
+  title?: string;
+  size: number;
+  /** A picture, by its bytes: shown as one. Else only ever a download. */
+  image?: true;
+  /** The path the task gave: for the owning session's note and task_status, never sent to a browser. */
+  path: string;
+}
+/** Files one report may carry. */
+export const ATTACHMENTS_MAX = 10;
+/** task_finish's attachment `title`: one line. */
+export const ATTACHMENT_TITLE_MAX = 120;
+/** An unread report a later one replaced, whole, with its files. `noted`: its note was written. */
+export interface SubsessionEarlierReport { seq: number; text: string; noted?: boolean; attachments?: SubsessionAttachment[] }
 export const PAST_REPORTS_KEEP = 5;
 /** Characters of a replaced report that are kept. */
 export const PAST_REPORT_MAX = 8_000;
@@ -248,10 +273,12 @@ export interface SubsessionRecord {
   ownerAction?: string;
   /** When `ownerAction` was asked (Unix ms): what the owner wrote before that does not answer it. Unset on an older record: `endedAt`. */
   ownerActionAt?: number;
+  /** Files the current report carries (task_finish `attachments`). Unset: none. */
+  attachments?: SubsessionAttachment[];
   /** Counts the task's reports (a finished task can be woken and finish again); its report note is named by it. Read through `reportNumber`. */
   reportSeq?: number;
-  /** Unread reports a later task_finish replaced, oldest first, kept until read. `noted`: its note was written. */
-  earlierReports?: Array<{ seq: number; text: string; noted?: boolean }>;
+  /** Unread reports a later task_finish replaced, oldest first, kept until read. */
+  earlierReports?: SubsessionEarlierReport[];
   /** When the current report was made. Unset on an older record: its last `finish` transition says. */
   reportAt?: number;
   /** The conversation's last seq when the current report was made: the report comes after that entry. Unset on an older record. */

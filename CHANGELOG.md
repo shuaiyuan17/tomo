@@ -27,6 +27,7 @@
 - **Todos in the web app**: mark one done or delete it from its row in the Study, with an Undo that puts it back as it was, or pick "Chat about this" to take it to your conversation. The Shelf's "Ask about this" is now called "Chat about this" too.
 - **Notifications in Tomo for iOS**: with a push relay set (`tomo config` → Push) and notifications on in the app, what Tomo tells you arrives there when you last wrote from the app or the web UI, encrypted so that neither the relay nor Apple can read it. A push that reaches no phone falls back to your chat. Off until set. See [Notifications](docs/configuration.md#notifications-in-tomo-for-ios).
 - **Workspace paths**: with an underscore, a space, a non-ASCII character or a very long path in the workspace path, Tomo looked for its conversations in a different folder from the one the Agent SDK writes, so compaction, rewind and the web transcripts found nothing. The two now agree.
+- **Web sidebar**: the context window is now a small ring beside "Your conversations", with its percentage from half full; it opens the figures and Compact. Plan usage moved to the foot of the sidebar, opens upwards, and says so when the week will run out before it resets. The top and the foot stay in place while conversations and spaces scroll. With an API key the plan usage row is gone. Escape in a menu or popover inside the phone drawer closes that alone, not the drawer too.
 
 ## 0.19.0 (2026-12-21)
 

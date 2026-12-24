@@ -6,7 +6,7 @@ describe("compact button state", () => {
   it("follows the server's request state", () => {
     expect(compactButton({ ownerSession: false, running: 0, seenAt: 0, now: 0 }).state).toBe("hidden");
     expect(compactButton({ ownerSession: true, running: 0, seenAt: 0, now: 0 })).toEqual({ state: "ready", label: "Compact context" });
-    expect(compactButton({ ownerSession: true, running: 2, seenAt: 0, now: 0 })).toEqual({ state: "busy", label: "2 tasks running — wait for them to finish" });
+    expect(compactButton({ ownerSession: true, running: 2, seenAt: 0, now: 0 })).toEqual({ state: "busy", label: "2 tasks running. Wait for them to finish." });
     expect(compactButton({ ownerSession: true, running: 0, request: req("accepted"), seenAt: 0, now: 999_999 }).state).toBe("requested");
     expect(compactButton({ ownerSession: true, running: 0, request: req("done"), seenAt: 0, now: COMPACT_DONE_MS - 1 })).toEqual({ state: "done", label: "Compacted" });
     expect(compactButton({ ownerSession: true, running: 0, request: req("done"), seenAt: 0, now: COMPACT_DONE_MS }).state).toBe("ready");

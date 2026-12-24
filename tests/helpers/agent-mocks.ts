@@ -40,6 +40,8 @@ export interface MockQueryController {
   pushTaskNotificationTurn(response: MockResponse, notification?: string): void;
   /** Hand the session a raw SDK event (a retry, a rate-limit change, tool progress, …). */
   pushEvent(event: Record<string, unknown>): void;
+  /** The CLI dies: the event stream throws `message` at its next read. */
+  fail(message: string): void;
 }
 
 /** Mutable per-file mock-SDK state. Tests write these fields directly. */
@@ -226,8 +228,10 @@ function createMockQuery(prompt: AsyncGenerator, sessionKey = "", systemPrompt =
 
   let turnRunning = false;
   let interruptedTurn = false;
+  let diedWith: string | null = null;
   mockSdk.queryControllers.push({
     pushEvent(event) { eventQueue.push(event); wakeConsumer(); },
+    fail(message) { diedWith = message; wakeConsumer(); },
     pushTaskNotificationTurn(response, notification = "<task-notification>background task complete</task-notification>") {
       eventQueue.push({
         type: "user",
@@ -301,9 +305,10 @@ function createMockQuery(prompt: AsyncGenerator, sessionKey = "", systemPrompt =
       return {
         async next(): Promise<IteratorResult<unknown>> {
           if (failWith) throw new Error(failWith);
-          while (eventQueue.length === 0 && !closed) {
+          while (eventQueue.length === 0 && !closed && diedWith === null) {
             await new Promise<void>((r) => { waitResolve = r; });
           }
+          if (diedWith !== null && !closed) throw new Error(diedWith);
           if (eventQueue.length > 0) {
             return { done: false, value: eventQueue.shift()! };
           }

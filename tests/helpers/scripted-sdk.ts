@@ -31,11 +31,32 @@ import { vi } from "vitest";
  *   `options.sessionId`, else a new id per CLI process), after writing the
  *   turn's message to the transcript (`<sessionsDir>/<id>.jsonl`), as the CLI
  *   does before init;
+ * - writes a message folded in by an `{ echo: true }` step to the transcript
+ *   as a `queued_command` attachment (`source_uuid`: its uuid) only at the
+ *   turn's next model frame (text, thinking, a tool call, an API error, the
+ *   result): a CLI killed between the echo and that frame leaves no line for
+ *   it (both observed on the CLI of SDK 0.3.357, R3); a batch that starts a
+ *   turn is written one user line per message (not observed);
  * - echoes queued messages only when the session asked for replays
  *   (`extraArgs["replay-user-messages"]`, set with `steering` on);
  * - `interrupt()` ends the running turn with a stamped `error_during_execution`
- *   result (the SDK stamps every turn that ran); `close()` ends the stream and,
- *   once `sdk.childExit` passes, the child process.
+ *   result (the SDK stamps every turn that ran) and answers with the queued
+ *   messages, which survive it (`still_queued`); before the CLI's first turn
+ *   it is latched instead: that turn starts already aborted, its message
+ *   echoed, no output, the same result;
+ * - `cancelAsyncMessage(uuid)` takes a queued message out (true; it never
+ *   runs, no result), and is false for one a turn took; before the CLI's first
+ *   turn it is false and drops the message when its turn would start, with no
+ *   turn and no result. These two observed on the CLI of SDK 0.3.357
+ *   (docs/turn-dispatch-invariants.md, F8), as is the `command_lifecycle`
+ *   `cancelled` frame each drop sends (only that state is modelled; the
+ *   CLI also sends `queued`, `started`, `completed`); with `cancelDropsSilently`
+ *   a queued message is dropped but the answer is false (observed for a
+ *   message the CLI had just dequeued, there with an interrupt between the
+ *   answer and the frame; sdk.d.ts says the same of a cancel-pending mark);
+ *   `close()` ends the stream (or,
+ *   with `closeSignal`, rejects it as a child killed by that signal) and, once
+ *   `sdk.childExit` passes, the child process.
  *
  * Where it is not the CLI (docs/turn-dispatch-invariants.md, "The harness"):
  * the pull is taken as the hand-off, though the SDK's sendStream may pull a
@@ -75,9 +96,10 @@ export type ScriptStep =
    * A tool boundary: every message waiting in the CLI's queue is taken into
    * this turn and echoed. `silent`: taken with no echo (a lost replay frame);
    * `text`: echoed with other text than was sent; `origin`: the echo carries
-   * one (the CLI folding a queued message into a task-notification turn).
+   * one (the CLI folding a queued message into a task-notification turn);
+   * `of`: only the queued messages with these texts are taken (the rest wait).
    */
-  | { echo: true; silent?: true; text?: string; origin?: { kind: string; runId?: string } }
+  | { echo: true; silent?: true; text?: string; origin?: { kind: string; runId?: string }; of?: string[] }
   /** Wait here until the test releases the gate (armed when the script is queued). */
   | { gate: string }
   | ResultStep
@@ -178,7 +200,7 @@ function messageText(msg: UserMessage): string {
 }
 
 /** One input the fake took from a session, and what became of it. */
-export interface TakenInput { uuid: string; text: string; steered: boolean; turn?: number }
+export interface TakenInput { uuid: string; text: string; steered: boolean; turn?: number; cancelled?: true }
 
 /** One turn the fake ran on a session. */
 export interface FakeTurn {
@@ -204,21 +226,33 @@ export class FakeQuery {
   readonly inputs: TakenInput[] = [];
   readonly turns: FakeTurn[] = [];
   readonly interrupts: number[] = [];
+  /** The uuids `cancelAsyncMessage` was asked for, in order. */
+  readonly cancels: string[] = [];
   /** The session id this CLI reports (system/init, results). */
   readonly sessionId: string;
   /** What the session asked for: `resume`, `sessionId`, replays. */
   readonly options: { resume?: string; sessionId?: string; replays: boolean };
   closed = false;
+  /** What the stream rejects with once closed (`ScriptedSdk.closeSignal`), delivered once. */
+  private closeError: Error | undefined;
   private events: Array<Record<string, unknown> | Sentinel> = [];
   private wake: (() => void) | null = null;
   private queued: UserMessage[] = [];
-  private running: { turn: FakeTurn; abort: Deferred; aborted: boolean } | null = null;
+  private running: { turn: FakeTurn; abort: Deferred; aborted: boolean; origin?: { kind: string; runId?: string } } | null = null;
   /** What `transport.process` answers: LiveSession waits on it in whenClosed(). */
   readonly transport: { process: { exitCode: number | null; signalCode: string | null; once(ev: string, fn: () => void): void } };
   private exitListeners: Array<() => void> = [];
   /** The child is gone: nothing more is pulled, run or emitted. */
   private dead = false;
   private initSent = false;
+  /** Transcript lines the CLI holds until the turn's next model frame (folded messages). */
+  private unflushed: string[] = [];
+  /** An interrupt came before the first turn: that turn starts aborted. */
+  private latched = false;
+  /** The messages of the turn the latch aborted, which its receipt lists. */
+  private doomed: string[] = [];
+  /** Cancelled before the first turn: dropped when its turn would start. */
+  private readonly cancelPending = new Set<string>();
   readonly n: number;
 
   constructor(private readonly sdk: ScriptedSdk, private readonly prompt: AsyncGenerator<UserMessage>, key: string, options: QueryOptions) {
@@ -238,6 +272,21 @@ export class FakeQuery {
       },
     };
     void this.pump();
+  }
+
+  /** The CLI drops a queued message on its own account: out of the queue, its `cancelled` frame, no turn, no result. */
+  dropQueued(uuid: string): void {
+    const at = this.queued.findIndex((m) => m.uuid === uuid);
+    if (at < 0) return;
+    this.queued.splice(at, 1);
+    const taken = this.inputs.find((i) => i.uuid === uuid);
+    if (taken) taken.cancelled = true;
+    this.lifecycle(uuid, "cancelled");
+  }
+
+  /** A `command_lifecycle` frame for a message, as the CLI sends them. */
+  lifecycle(commandUuid: string, state: "queued" | "started" | "completed" | "cancelled"): void {
+    this.push({ type: "command_lifecycle", command_uuid: commandUuid, state, uuid: `lc${this.sdk.nextId()}`, session_id: this.sessionId });
   }
 
   /** Is a turn running on this CLI now? */
@@ -276,23 +325,34 @@ export class FakeQuery {
     }
   }
 
-  private async runTurn(messages: UserMessage[], echoFirst: boolean, own?: ScriptStep[]): Promise<void> {
+  private async runTurn(taken: UserMessage[], echoFirst: boolean, own?: ScriptStep[]): Promise<void> {
+    const messages = taken.filter((m) => !this.cancelPending.has(m.uuid!));
+    for (const m of taken) if (this.cancelPending.has(m.uuid!)) this.lifecycle(m.uuid!, "cancelled");
+    if (messages.length === 0 && taken.length > 0) return;
     const turn: FakeTurn = { n: this.sdk.nextTurnNumber(), inputs: messages.map((m) => m.uuid!), echoed: [], unechoed: [], errors: [] };
     this.turns.push(turn);
     for (const m of messages) {
       const taken = this.inputs.find((i) => i.uuid === m.uuid);
       if (taken) taken.turn = turn.n;
     }
-    const running = { turn, abort: deferred(), aborted: false };
+    // A turn the CLI started says why (its result's origin), also when interrupted.
+    const origin = own?.flatMap((step) => "result" in step && step.origin ? [step.origin] : [])[0];
+    const running = { turn, abort: deferred(), aborted: false, ...(origin ? { origin } : {}) };
     this.running = running;
     this.sdk.turnStarted(this.key);
     try {
-      if (this.sdk.sessionsDir && messages.length > 0) {
-        appendFileSync(join(this.sdk.sessionsDir, `${this.sessionId}.jsonl`), `${JSON.stringify({ type: "user", uuid: messages[0]!.uuid, sessionId: this.sessionId })}\n`);
-      }
+      for (const m of messages) this.writeTranscript({ type: "user", uuid: m.uuid, sessionId: this.sessionId });
       if (!this.initSent) {
         this.initSent = true;
         this.push({ type: "system", subtype: "init", session_id: this.sessionId, model: "test-model", tools: [], mcp_servers: [] });
+      }
+      if (this.latched && messages.length > 0) {
+        this.latched = false;
+        this.doomed = messages.map((m) => m.uuid!);
+        for (const m of messages) this.echo(turn, m);
+        turn.end = "interrupted";
+        this.push(this.resultEvent(turn, { result: "error_during_execution", isError: true }));
+        return;
       }
       if (echoFirst) for (const m of messages) this.echo(turn, m);
       const prompt = messages.map(messageText).join("\n");
@@ -327,6 +387,15 @@ export class FakeQuery {
     });
   }
 
+  private writeTranscript(line: Record<string, unknown>): void {
+    if (this.sdk.sessionsDir) appendFileSync(join(this.sdk.sessionsDir, `${this.sessionId}.jsonl`), `${JSON.stringify(line)}\n`);
+  }
+
+  private flushTranscript(): void {
+    if (!this.sdk.sessionsDir || this.unflushed.length === 0) return;
+    appendFileSync(join(this.sdk.sessionsDir, `${this.sessionId}.jsonl`), this.unflushed.splice(0).join(""));
+  }
+
   private stamp(turn: FakeTurn): Record<string, unknown> {
     const uuids = [...turn.inputs, ...turn.echoed];
     return uuids.length ? { user_message_uuids: uuids, user_message_uuid: uuids.at(-1) } : {};
@@ -344,12 +413,16 @@ export class FakeQuery {
       return true;
     }
     if ("echo" in step) {
-      for (const m of this.queued.splice(0)) {
+      const take = step.of ? this.queued.filter((m) => step.of!.includes(messageText(m))) : this.queued.splice(0);
+      if (step.of) this.queued = this.queued.filter((m) => !take.includes(m));
+      for (const m of take) {
         turn.inputs.push(m.uuid!);
         this.echo(turn, m, step);
+        this.unflushed.push(`${JSON.stringify({ type: "attachment", uuid: `q${id()}`, sessionId: this.sessionId, attachment: { type: "queued_command", prompt: messageText(m), source_uuid: m.uuid } })}\n`);
       }
       return false;
     }
+    if ("result" in step || "apiError" in step || "text" in step || "thinking" in step || "tool" in step) this.flushTranscript();
     // Before `text`: these steps carry a `text` too.
     if ("result" in step) {
       const failed = step.result !== "success" || step.isError === true;
@@ -464,7 +537,12 @@ export class FakeQuery {
     return {
       next: async () => {
         for (;;) {
-          if (this.closed) return { done: true, value: undefined };
+          if (this.closed) {
+            const err = this.closeError;
+            this.closeError = undefined;
+            if (err) throw err;
+            return { done: true, value: undefined };
+          }
           const event = this.events.shift();
           if (event === undefined) {
             await new Promise<void>((r) => { this.wake = r; });
@@ -487,25 +565,54 @@ export class FakeQuery {
       this.running.aborted = true;
       this.running.abort.resolve();
     }
+    const signal = this.sdk.closeSignal;
+    if (signal && !this.dead) this.closeError = new Error(signalMessage(signal));
     const w = this.wake;
     this.wake = null;
     w?.();
-    void this.sdk.gates.pass("sdk.childExit").then(() => this.exitChild(0));
+    void this.sdk.gates.pass("sdk.childExit").then(() => signal ? this.exitChild(null, signal) : this.exitChild(0));
   }
 
   async interrupt(): Promise<{ still_queued: string[] }> {
     this.interrupts.push(this.running?.turn.n ?? 0);
+    // The SDK writes it behind the message it pulled, so the CLI reads the
+    // two in order: sent before the first turn started, it is latched.
+    if (this.turns.length === 0 && !this.closed) this.latched = true;
     await this.sdk.gates.pass("sdk.interrupt");
     if (this.sdk.interruptAnswer === "reject") throw new Error("interrupt refused");
-    // A message the CLI holds but no turn took survives (SDKControlInterruptResponse.still_queued).
-    const stillQueued = this.queued.map((m) => m.uuid!);
+    // A message the CLI holds but no turn took survives (SDKControlInterruptResponse.still_queued);
+    // a latched one is listed too, though its turn starts aborted.
+    const stillQueued = [...this.doomed.splice(0), ...this.queued.map((m) => m.uuid!)];
     const running = this.running;
     if (!running || this.closed) return { still_queued: stillQueued };
     running.aborted = true;
     running.turn.end = "interrupted";
     running.abort.resolve();
-    this.push(this.resultEvent(running.turn, { result: "error_during_execution", isError: true }));
+    this.push(this.resultEvent(running.turn, { result: "error_during_execution", isError: true, ...(running.origin ? { origin: running.origin } : {}) }));
     return { still_queued: stillQueued };
+  }
+
+  /** Offered unless `ScriptedSdk.cancelsQueued` is off (an SDK without it); answers once `sdk.cancel` passes. */
+  get cancelAsyncMessage(): ((uuid: string) => Promise<boolean>) | undefined {
+    if (!this.sdk.cancelsQueued) return undefined;
+    return async (uuid: string) => {
+      this.cancels.push(uuid);
+      await this.sdk.gates.pass("sdk.cancel");
+      if (this.closed || this.dead) throw new Error("Query closed before response received");
+      const taken = this.inputs.find((i) => i.uuid === uuid);
+      const at = this.queued.findIndex((m) => m.uuid === uuid);
+      if (at >= 0) {
+        this.queued.splice(at, 1);
+        if (taken) taken.cancelled = true;
+        this.lifecycle(uuid, "cancelled");
+        return !this.sdk.cancelDropsSilently;
+      }
+      if (this.turns.length === 0) {
+        this.cancelPending.add(uuid);
+        if (taken) taken.cancelled = true;
+      }
+      return false;
+    };
   }
 
   async getContextUsage(): Promise<{ totalTokens: number; maxTokens: number; percentage: number; categories: Array<{ name: string; tokens: number }> }> {
@@ -540,6 +647,16 @@ export class ScriptedSdk {
   interruptAnswer: "answer" | "reject" = "answer";
   /** Offer `mcpServerStatus()` (behind the `sdk.mcpStatus` gate): the manager's pre-turn MCP read. */
   answersMcpStatus = false;
+  /** Offer `cancelAsyncMessage()` (behind the `sdk.cancel` gate), as the SDK does; off for an SDK without it. */
+  cancelsQueued = true;
+  /** A cancel that takes a queued message out answers false all the same. */
+  cancelDropsSilently = false;
+  /**
+   * A CLI Tomo closes dies by this signal, and its stream rejects with the
+   * SDK's "terminated by signal" (the SDK ends a closed child with SIGTERM,
+   * then SIGKILL). Unset: the stream just ends.
+   */
+  closeSignal: string | undefined;
   /** Every text block a CLI turn produced, in order (texts are unique per test, or retried as a whole). */
   readonly blocks: ProducedBlock[] = [];
   /** Where each CLI appends its transcript (the harness sets it to the test's SDK sessions dir). */
@@ -556,6 +673,9 @@ export class ScriptedSdk {
     this.maxConcurrentTurnsPerKey = 0;
     this.interruptAnswer = "answer";
     this.answersMcpStatus = false;
+    this.cancelsQueued = true;
+    this.cancelDropsSilently = false;
+    this.closeSignal = undefined;
     this.blocks.length = 0;
   }
 

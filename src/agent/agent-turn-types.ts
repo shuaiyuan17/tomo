@@ -102,7 +102,7 @@ export interface CronTurnOptions {
   onEmpty?: () => void;
   /** The owner stopped the turn before it finished (see TurnSpec.onStopped).
    *  Carried through every handoff. */
-  onStopped?: () => void;
+  onStopped?: (notRun?: boolean) => void;
   /** The cron job's name, for the owner notice when its failure is kept out
    *  of a group (see agent/owner-error-notice.ts), and for the usage ledger. */
   jobName?: string;

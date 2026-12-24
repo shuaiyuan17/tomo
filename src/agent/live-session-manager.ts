@@ -28,6 +28,8 @@ import type { ModelRef } from "../runtime/model-ref.js";
 import type { PreparedOpencodeSession } from "../runtime/opencode/index.js";
 import type { RuntimeSession } from "../runtime/session.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
+import type { ReplyContext, TurnAttempt, TurnRequest } from "./turn-request.js";
+import { createTurnAttempt, transcriptHoldsMessage } from "./folded-steer.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { assertSharedProfileHistory, profileMonitorForModel, requireAvailableProfile, subscriptionFailoverEnabled } from "./subscription-routing.js";
 import type { SubscriptionProfileMonitor, SubscriptionProfile } from "./subscription-profiles.js";
@@ -71,11 +73,16 @@ export const IDLE_REAP_CLOSE_WAIT_MS = 10_000;
 /**
  * Lifecycle failures a reset-and-retry can fix ("No conversation found", the
  * child gone). Narrow: a retry re-runs the whole turn and its side effects.
+ * The child is gone however it died: the SDK's `getProcessExitError` says
+ * "process exited with code N" or "process terminated by signal SIG…". A
+ * close Tomo makes itself fails the turn first, with its own error
+ * (`LiveSession.close`, `interrupt`, `timeoutTurn`), so the child's death that
+ * follows reaches no request.
  */
 function isRecoverableSessionError(errMsg: string): boolean {
   return errMsg.includes("No conversation found")
     || /session (?:is )?closed/i.test(errMsg)
-    || /process exited/i.test(errMsg);
+    || /process (?:exited|terminated by signal)/i.test(errMsg);
 }
 
 /**
@@ -127,6 +134,13 @@ export class LiveSessionManager {
   private readonly firstQuotaRetry = new Map<string, string>();
   private liveSessionCreates = new Map<string, Promise<RuntimeSession>>();
   private stopping = false;
+  /**
+   * Shutdown has begun upstream (Agent.stop, before its first await), though
+   * stop() may not run for seconds: a CLI that dies meanwhile (a terminal's
+   * Ctrl-C or SIGHUP reaches the CLI children in the daemon's process group)
+   * is not retried on a fresh CLI that would only be cut short.
+   */
+  private shuttingDown = false;
   /** Turns inside runWithRetry: shutdown waits (bounded) for them to flush their transcripts. */
   private inFlightTurns = new Set<Promise<string>>();
   /** Keys a /rewind holds: no session is created or handed out; arriving turns wait, then run on the rewound conversation. */
@@ -1113,6 +1127,18 @@ export class LiveSessionManager {
     return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, reason);
   }
 
+  /**
+   * X1 for a turn whose session ended once shutdown began: closed by stop(),
+   * or a session error once shutdown had begun (a terminal's signal kills the
+   * CLI children before stop() closes anything). Undefined otherwise.
+   */
+  private endedByShutdown(req: RunWithRetryRequest, message: string, handedOff: boolean, reason: string): string | undefined {
+    const closed = this.endClosedByShutdown(req, message, handedOff, reason);
+    if (closed !== undefined || !(this.stopping || this.shuttingDown) || !isRecoverableSessionError(message)) return closed;
+    log.warn({ key: req.key }, "Session error after shutdown began; not retrying");
+    return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, reason);
+  }
+
   private async dispatchTurn(req: RunWithRetryRequest): Promise<string> {
     const token = { interrupted: false };
     let tokens = this.dispatches.get(req.key);
@@ -1156,6 +1182,14 @@ export class LiveSessionManager {
       req.onPromptHandedOff?.();
     };
     const onModelHolds = req.onModelHolds;
+    const notRun = notRunTracker(req.replyContext);
+    // Told to steers the CLI folds into this turn: whether it runs again (R3).
+    // As LiveSession decides it for steers merged into a turn that fails.
+    const ownerShowsFailure = req.replyContext?.interactive === true && !silentDelivery;
+    const attempt = createTurnAttempt(ownerShowsFailure);
+    const retryAttempt = createTurnAttempt(ownerShowsFailure);
+    let fold: Parameters<NonNullable<TurnRequest["onFolded"]>>[0] | undefined;
+    const onFolded: TurnRequest["onFolded"] = (f) => { fold = f; req.onFolded?.(); };
 
     let session: RuntimeSession | undefined;
     let profileRechecks = 0;
@@ -1200,12 +1234,12 @@ export class LiveSessionManager {
         bound.sent = true;
       }
       const sessionPrompt = this.links.handoffPrompt(req, session, this.promptNotes.promptFor(key, req.contextNote, session, prompt));
-      return await this.runTurnOnSession(key, session, steer, () => handOffs > 0 || req.replyContext?.stopped !== true, () => (steer
+      return await this.runTurnOnSession(key, session, steer, () => !notRun.attemptRanNothing() && (handOffs > 0 || req.replyContext?.stopped !== true), () => (steer
         ? session!.steer({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience: steerAudience, join: {
           replyContext: req.replyContext, onJoined: req.onJoined, onHandedOff: req.onHandedOff,
-          onPromptHandedOff,
-          canJoin: () => this.deps.isOwnAudienceTurn(key) } })
-        : session!.send({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds })));
+          onPromptHandedOff, onFolded, onNotRun: notRun.onNotRun,
+          canJoin: () => this.deps.isOwnAudienceTurn(key) }, attempt })
+        : session!.send({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds, attempt, onNotRun: notRun.onNotRun })));
     } catch (err) {
       // Declined before injection: nothing ran. The caller re-queues it.
       if (err instanceof SteerDeclinedError) throw err;
@@ -1250,11 +1284,16 @@ export class LiveSessionManager {
 
       // Session error: reset and retry once.
       if (quotaRetry || isRecoverableSessionError(errMsg)) {
-        // Shutdown closes live sessions while turns may still be in flight
-        // (the agent restarting itself via Bash). That "Session is closed" is
-        // not corruption: resetting here would unlink the resume id and start
-        // the owner over on a blank session.
-        if (this.stopping) throw err;
+        // Once shutdown began, upstream (a terminal's signal kills the CLI
+        // children while Agent.stop is still awaiting) or here: X1's outcome,
+        // not a retry on a CLI that would only be cut short. Not a reset
+        // either: that would unlink the resume id and start the owner over.
+        if (this.stopping || this.shuttingDown) {
+          log.warn({ err, key }, "Session error after shutdown began; not retrying");
+          return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "session error after shutdown began");
+        }
+
+        if (fold && await this.foldedIntoRetry(key, fold)) return await this.mergedIntoRetry(req, fold.into);
 
         // No retry once anything shipped: a re-run is a new sampling, so it
         // would repeat or swallow blocks; skipping by index is unsound. Turns
@@ -1268,22 +1307,15 @@ export class LiveSessionManager {
         }
 
         log.warn({ err, key }, quotaRetry ? "Subscription exhausted before any work; retrying on the available profile" : "Session error, resetting and retrying");
-        // Only a true resume failure invalidates the persisted SDK session id.
-        // "Session is closed" errors mean the child process went away; the
-        // JSONL history is intact and is kept so the retry resumes it.
-        if (errMsg.includes("No conversation found") && !this.links.keepsLinkOnMissingConversation(key)) {
-          this.closeLiveSession(key);
-          this.links.clearLinkKeepingOpencode(key);
-        } else if (session && !quotaRetry) {
-          this.closeToResume(key, session);
-        }
+        const resumes = this.resetForRetry(key, session, errMsg, !!quotaRetry);
 
         const retrySession = route
           ? await this.sessionForTurn(key, false, token, quotaRetry && session ? { session, firstPlannedId } : undefined)
           : await this.getOrCreateLiveSession(key, () => token.interrupted);
-        // Stopped by /rewind, or by shutdown, while it was getting its session.
+        // Stopped by /rewind, or by shutdown, while it was getting its session
+        // (begun upstream, too: the CLI on a fresh session would only be cut short).
         if (token.interrupted) throw new TurnInterruptedError();
-        if (this.stopping) {
+        if (this.stopping || this.shuttingDown) {
           // Nothing ran if the SDK never took the prompt; otherwise it was cut short.
           return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "retry session built after stop() began");
         }
@@ -1303,19 +1335,21 @@ export class LiveSessionManager {
         // an SDK error result still ran, and its new session id must be kept.
         const retryPrompt = this.links.handoffPrompt(req, retrySession, this.promptNotes.promptFor(key, req.contextNote, retrySession, prompt));
         const earlierCalls = blockCalls;
-        const earlierHandOffs = handOffs;
         const retryRetract = onBlockRetract && ((block: string, outgoing: string, seq: number) => onBlockRetract(block, outgoing, seq + earlierCalls));
+        const earlierHandOffs = notRun.nextAttempt(handOffs);
+        attempt.settle(resumes);
         try {
-          return await this.runTurnOnSession(key, retrySession, false, () => handOffs > earlierHandOffs || req.replyContext?.stopped !== true, () =>
-            retrySession.send({ text: retryPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract: retryRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds }));
+          return await this.runTurnOnSession(key, retrySession, false, () => !notRun.attemptRanNothing() && (handOffs > earlierHandOffs || req.replyContext?.stopped !== true), () =>
+            retrySession.send({ text: retryPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract: retryRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds, attempt: retryAttempt, onNotRun: notRun.onNotRun }));
         } catch (retryErr) {
           // Ended as a first attempt would be: by /rewind, by shutdown, or by
           // its own timeout (closed the same way, so the turn after it waits
-          // for this child too).
+          // for this child too). Steers merged into it are told it died.
+          attempt.endRetry(retryErr instanceof Error ? retryErr : new Error(String(retryErr)));
           if (token.interrupted) throw new TurnInterruptedError();
           const retryMsg = retryErr instanceof Error && !(retryErr instanceof SdkResultError) ? retryErr.message : "";
-          const retryClosed = this.endClosedByShutdown(req, retryMsg, handedOff, "retry session closed before it took the prompt");
-          if (retryClosed !== undefined) return retryClosed;
+          const retryEnded = this.endedByShutdown(req, retryMsg, handedOff, "retry's session ended after shutdown began");
+          if (retryEnded !== undefined) return retryEnded;
           if (retryErr instanceof Error && retryErr.message.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
             log.warn({ err: retryErr, key }, "Retried query timed out; closed the live session, the conversation stays linked");
             this.closeTimedOut(key, retrySession);
@@ -1325,7 +1359,69 @@ export class LiveSessionManager {
       }
 
       throw err;
+    } finally {
+      // Every other way this dispatch ends: no retry for what was folded in;
+      // a retry that ran, ended.
+      attempt.close();
+      retryAttempt.close();
     }
+  }
+
+  /**
+   * Readies the key for a turn's retry; true when the retry resumes the
+   * conversation the first attempt ran in. Only a true resume failure
+   * invalidates the persisted SDK session id: "Session is closed" means the
+   * child went away, the JSONL is intact and the retry resumes it.
+   */
+  private resetForRetry(key: string, session: RuntimeSession | undefined, errMsg: string, quotaRetry: boolean): boolean {
+    if (errMsg.includes("No conversation found") && !this.links.keepsLinkOnMissingConversation(key)) {
+      // A steer that died with its turn gets here after the owner reset
+      // the key and built its retry: that session and its link are not its to drop.
+      if (!session || this.liveSessions.get(key) === session) {
+        this.closeLiveSession(key);
+        this.links.clearLinkKeepingOpencode(key);
+      }
+      return false;
+    }
+    if (session && !quotaRetry) this.closeToResume(key, session);
+    return !quotaRetry;
+  }
+
+  /**
+   * A steer the CLI folded into another request's turn, whose CLI then died
+   * (R3, ST1): merged into that turn's retry when there is one and the CLI
+   * had written the steer down (the retry resumes a conversation holding it).
+   * Otherwise false: it runs as a turn of its own, once, so it is answered.
+   */
+  private async foldedIntoRetry(key: string, fold: { into?: { retried: Promise<boolean> }; uuid: string | undefined }): Promise<boolean> {
+    const retried = fold.into ? await fold.into.retried : false;
+    // The conversation that retry resumes (closeToResume keeps the link).
+    const sdkSessionId = retried ? this.deps.getSdkSessionId(key) : undefined;
+    const held = !!sdkSessionId && transcriptHoldsMessage(getSdkSessionPath(sdkSessionId, config.sdkSessionsDir), fold.uuid);
+    log.info({ key, retried, held }, held
+      ? "A folded steer's turn is retried on a conversation that holds it; it is answered there"
+      : "A folded steer's turn ended with no retry that holds it; running it as a turn of its own");
+    return held;
+  }
+
+  /**
+   * A steer merged into its turn's retry is answered there. A retry Tomo
+   * ended ends it as a steer merged into a first attempt so ended: rewound by
+   * /rewind or /new, cut short by shutdown. A retry that died otherwise ends
+   * it as a steer merged into a failed turn: a web steer fails, a chat steer
+   * resolves merged with the failure, so its sender is told it went unanswered.
+   */
+  private async mergedIntoRetry(req: RunWithRetryRequest, into: TurnAttempt | undefined): Promise<string> {
+    const err = into ? await into.retryFailed : undefined;
+    if (!err || !into) return STEER_MERGED;
+    // dispatchTurn tells it rewound: /rewind and /new mark its token too.
+    if (err instanceof TurnInterruptedError) throw err;
+    // Taken by the CLI with that turn: cut short, never refused.
+    const ended = this.endedByShutdown(req, err instanceof SdkResultError ? "" : err.message, true, "merged into a retry shutdown ended");
+    if (ended !== undefined) return ended;
+    if (req.onJoined) throw err;
+    if (req.replyContext) req.replyContext.joinedFailure = { error: err, shown: into.claimFailureShown() };
+    return STEER_MERGED;
   }
 
   /** A live session with the full prompt, on a key whose turn in flight may only run on the shared one. */
@@ -1482,7 +1578,8 @@ export class LiveSessionManager {
    * Run one attempt and do its bookkeeping whenever the turn happened: a
    * response or an SDK error result (its id and stats are kept, or it could not
    * resume). A steer merged into another turn records nothing, and neither
-   * does a turn Stop ended before the SDK took its prompt (`ran` false): the
+   * does a turn Stop ended before any of it ran (`ran` false: before the SDK
+   * took its prompt, or cancelled in the CLI's queue: `onNotRun`): the
    * session's last result is still the previous turn's, and publishing it
    * would count that turn's cost again. Every other rejection is a session
    * error for the retry logic.
@@ -1584,6 +1681,11 @@ export class LiveSessionManager {
    * turn must still observe its rejection and flush what it delivered.
    */
   /** False when an in-flight turn did not settle in time. */
+  /** No session error is retried from here on (shuttingDown). Synchronous; stop() follows. */
+  beginShutdown(): void {
+    this.shuttingDown = true;
+  }
+
   async stop(): Promise<boolean> {
     // Set before any await: it is the admission gate (runWithRetry), the
     // don't-publish flag for a session still being built (publishOrDiscard)
@@ -1645,4 +1747,25 @@ export class LiveSessionManager {
       if (timer) clearTimeout(timer);
     }
   }
+}
+
+/**
+ * Stop's "nothing ran", per attempt and per request. An attempt that ended
+ * with nothing run (`onNotRun`) publishes no stats. The request ran nothing
+ * (`ReplyContext.notRun`) only if no attempt before it was handed off either:
+ * the R1 retry's prompt taken back after the first attempt's tools ran is
+ * stopped, not not run, or cron would hide a partly run job.
+ */
+function notRunTracker(replyContext: ReplyContext | undefined) {
+  let ranNothing = false;
+  let handOffsBefore = 0;
+  return {
+    onNotRun: (): void => {
+      ranNothing = true;
+      if (handOffsBefore === 0 && replyContext) replyContext.notRun = true;
+    },
+    attemptRanNothing: (): boolean => ranNothing,
+    /** The retry starts, after `handOffs` hand-offs by the attempts before it. */
+    nextAttempt: (handOffs: number): number => { ranNothing = false; handOffsBefore = handOffs; return handOffs; },
+  };
 }

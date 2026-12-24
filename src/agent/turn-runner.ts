@@ -52,6 +52,8 @@ export interface RunWithRetryRequest {
   onJoined?: TurnRequest["onJoined"];
   /** See SteerJoin.onHandedOff. */
   onHandedOff?: () => void;
+  /** Called as the CLI folds this steer into another request's turn (TurnRequest.onFolded). Observers only. */
+  onFolded?: () => void;
   /** See MessageRequest.onPromptHandedOff. May fire once per attempt. */
   onPromptHandedOff?: () => void;
   /** See TurnInputOptions.onModelHolds. May start and end once per attempt. */
@@ -80,7 +82,7 @@ export interface RunWithRetryRequest {
   /** A block handed to `onBlock` was superseded by the SDK: take it back where
    *  the channel can (LiveSession's TurnRequest.onBlockRetract). */
   onBlockRetract?: (block: string, outgoing: string, seq: number) => Promise<void>;
-  /** True once `onBlock` attempted a send: a turn that shipped is never re-run on a session error. */
+  /** True once `onBlock` attempted a send, or a web steer reached the SDK: never re-run on a session error. */
   hasShipped?: () => boolean;
   /**
    * Shutdown is about to turn this turn's "Session is closed" into a bare
@@ -305,8 +307,11 @@ export interface TurnSpec {
   onShutdown?: (kind: ShutdownTurnEnd, selfRestart?: { reason?: string }) => void;
   /** No reply text anywhere, not by choice (EMPTY_REPLY): cron records "empty". */
   onEmpty?: () => void;
-  /** The owner stopped this turn: settled like a finished one, but cron records an interruption. */
-  onStopped?: () => void;
+  /**
+   * The owner stopped this turn: settled like a finished one, but cron records
+   * an interruption. `notRun`: it ended before anything ran (ReplyContext.notRun).
+   */
+  onStopped?: (notRun?: boolean) => void;
   /**
    * Refused before reaching the model (SharedPromptUnavailableError): takes the
    * place of the thrown-error policy, and the caller keeps the turn
@@ -537,9 +542,10 @@ export class TurnRunner {
         // Notes are consumed only by a turn that took them and reached its
         // normal result; otherwise back, marked possibly answered if taken
         // (they may be the only copy of a message). A stopped turn settles them:
-        // Stop says it needs no further answer.
+        // Stop says it needs no further answer. Not one Stop took back before
+        // it ran (`notRun`), the SDK's pull notwithstanding: nothing read them.
         if (notes) {
-          if (!spec.promptTaken) this.deps.restorePendingNotes?.(spec.key, notes);
+          if (!spec.promptTaken || spec.replyContext?.notRun) this.deps.restorePendingNotes?.(spec.key, notes);
           else if (spec.completed && !spec.shutdownInterrupted) this.deps.settlePendingNotes?.(spec.key, notes);
           else this.deps.restoreInterruptedPendingNotes?.(spec.key, notes);
         }
@@ -709,8 +715,11 @@ export class TurnRunner {
       onBlock: sink.onBlock,
       onBlockAbandoned: sink.onBlockAbandoned,
       onBlockRetract: sink.onBlockRetract,
-      // Handed off counts as shipped: the manager must not re-run (or
-      // re-send) input the SDK may already be acting on.
+      // Never re-run on a session error: a turn whose blocks went out, and a
+      // web steer once it is in the SDK's input queue. A prompt the SDK pulled
+      // but whose turn shipped nothing is not counted: R1 sends it again
+      // (docs/turn-dispatch-invariants.md, Q2). A chat steer the CLI folded
+      // into another request's turn is the manager's to settle (R3).
       hasShipped: () => spec.joined === true || spec.handedOff === true || sink.hasShipped(),
       replyContext: spec.replyContext,
       ...(spec.requestId && reply?.steer ? steerJoinHooks(spec) : {}),
@@ -757,7 +766,7 @@ export class TurnRunner {
     if (spec.replyContext?.stopped) {
       log.info({ key: spec.key, source: spec.source }, "turn was stopped by the owner before it finished");
       facts.stopped = true;
-      spec.onStopped?.();
+      spec.onStopped?.(spec.replyContext.notRun === true);
     }
   }
 

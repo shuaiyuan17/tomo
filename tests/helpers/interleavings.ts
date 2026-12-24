@@ -1,7 +1,8 @@
 import { vi } from "vitest";
 import { replyTo, scriptedSdk } from "./scripted-sdk.js";
-import { checkTrace, createTurnHarness, OWNER, type TurnHarness } from "./turn-harness.js";
+import { checkTrace, createTurnHarness, freshSessionsDir, OWNER, type TurnHarness } from "./turn-harness.js";
 import { SHUTDOWN_NOT_PROCESSED } from "../../src/agent/block-transcript.js";
+import { STEER_MERGED } from "../../src/agent/sdk-result.js";
 
 /**
  * Systematic interleaving for the turn harness: a running turn held at seven
@@ -57,7 +58,10 @@ export function schedules<A>(gates: number, actions: readonly A[], limit: number
   return all.slice(0, limit);
 }
 
-export type Action = "steer" | "steer2" | "webSteer" | "send" | "stop" | "rewind" | "new" | "crash" | "shutdown" | "retire";
+export type Action = "steer" | "steer2" | "webSteer" | "send" | "stop" | "rewind" | "new" | "crash" | "shutdown" | "retire" | "cliTurn";
+
+/** A turn the CLI starts itself (a background task's report), held at `cli` until the schedule ends; no block, so F9 stays out of it. */
+const CLI_TURN: import("./scripted-sdk.js").ScriptStep[] = [{ gate: "cli" }, { result: "success", uuids: "none", origin: { kind: "task-notification", runId: "r1" } }];
 
 /** The owner's turn every schedule runs against: four script gates around two blocks and a tool round that takes steers in. */
 function heldScript(): import("./scripted-sdk.js").ScriptStep[] {
@@ -79,12 +83,17 @@ async function act(h: TurnHarness, action: Action): Promise<void> {
     case "crash": scriptedSdk.current(OWNER)?.crash(1); break;
     case "shutdown": void h.manager.stop(); break;
     case "retire": h.manager.retirePrompt(OWNER); break;
+    // Ignored by the CLI while a turn runs: it starts only on an idle CLI.
+    case "cliTurn": scriptedSdk.current(OWNER)?.cliTurn(CLI_TURN); break;
   }
 }
 
 /** Run one schedule from a fresh harness; the violations found, as codes (empty: every invariant held). */
 async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<string[]> {
   scriptedSdk.reset();
+  // Its own sessions dir, removed as it ends: thousands of schedules' files
+  // left for the test's afterEach would outlast that hook's timeout.
+  const dropSessionsDir = freshSessionsDir();
   const h = createTurnHarness();
   const unhandled: unknown[] = [];
   const onRejection = (reason: unknown) => { unhandled.push(reason); };
@@ -101,6 +110,7 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<strin
       await h.settle();
     }
     for (const g of GATES) scriptedSdk.gates.release(g);
+    scriptedSdk.gates.release("cli");
     await h.settle();
     // Past every bounded wait: a stop the CLI did not take (5 s), a close's child wait (10 s).
     await vi.advanceTimersByTimeAsync(11_000);
@@ -109,23 +119,29 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<strin
     return unhandled.length ? [...codes, `unhandled-rejection:${String(unhandled[0])}`] : codes;
   } finally {
     process.off("unhandledRejection", onRejection);
+    dropSessionsDir();
   }
 }
 
 /**
  * The edge states a schedule reached, as `shape:` codes (no violation), so a
  * scenario can show it still reaches the states a fixed finding was about:
- * a turn refused by shutdown before any CLI took its prompt, a Stop pressed
- * before the pull or after the result.
+ * a turn refused by shutdown before any CLI took its prompt, a steer folded
+ * into another request's turn that then died, answered by a turn of its own
+ * (R3), a Stop pressed before the pull or after the result, a Stop that
+ * cancelled a message in the CLI's queue or whose cancel the CLI refused (P1).
  */
 function shapes(h: TurnHarness): string[] {
   const found: string[] = [];
   for (const t of h.handles) {
     if (t.outcome?.kind === "resolved" && t.outcome.value === SHUTDOWN_NOT_PROCESSED && t.promptHandedOff === 0) found.push(`shape:refused-untaken:${t.id}`);
+    if (t.steer && t.folded && t.outcome?.kind === "resolved" && t.outcome.value !== STEER_MERGED && t.outcome.value !== SHUTDOWN_NOT_PROCESSED) found.push(`shape:folded-steer-rerun:${t.id}`);
   }
   for (const s of h.stops) {
     if (s.target && s.beforePull) found.push(`shape:stop-before-pull:${s.target}`);
     if (s.target && s.afterResult) found.push(`shape:stop-after-result:${s.target}`);
+    if (s.target && s.cancelAsked && s.interruptedTurn === undefined && s.ok) found.push(`shape:stop-cancelled-queued:${s.target}`);
+    if (s.target && s.cancelAsked && s.interruptedTurn !== undefined) found.push(`shape:stop-cancel-refused:${s.target}`);
   }
   return found;
 }

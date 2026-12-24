@@ -124,6 +124,23 @@ describe("shutdown does not silently drop inbound messages", () => {
     expect(accepted).toBe(false);
   });
 
+  it("tells the live sessions shutdown began before its first await, so a CLI a terminal's signal kills meanwhile is not retried [R1]", async () => {
+    const agent = new Agent();
+    agent.addChannel(new MockChannel("imessage"));
+    await agent.start();
+    let release!: () => void;
+    const compactorStopped = new Promise<void>((resolve) => { release = resolve; });
+    agentInternals(agent).forceCompactor.stop = () => compactorStopped;
+    const manager = agentInternals(agent).liveSessionManager as unknown as { shuttingDown: boolean; stopping: boolean };
+
+    const stopping = agent.stop();
+    expect(manager.shuttingDown).toBe(true);
+    // The manager's own stop() is still seconds away.
+    expect(manager.stopping).toBe(false);
+    release();
+    await stopping;
+  });
+
   it("is not held by task backends that never end, and lands the ledger before the doorbell and teardown", async () => {
     resetConfig({ imessageInboundSettleMs: 80 });
     const agent = new Agent();

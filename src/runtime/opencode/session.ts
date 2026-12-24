@@ -228,7 +228,7 @@ export class OpencodeSession implements RuntimeSession {
     const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, join = {} } = options;
     if (!this.alive) throw new Error(SESSION_CLOSED);
     if (this.isBusy() || join.replyContext?.channel === "web") throw new SteerDeclinedError();
-    return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext: join.replyContext, onPromptHandedOff: join.onPromptHandedOff, onModelHolds });
+    return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext: join.replyContext, onPromptHandedOff: join.onPromptHandedOff, ...(join.onNotRun ? { onNotRun: join.onNotRun } : {}), onModelHolds });
   }
 
   /** Wait for the session to be idle and claim it, in one step with no await between the check and the claim; waiters keep their order. */
@@ -241,6 +241,7 @@ export class OpencodeSession implements RuntimeSession {
           if (turn.stopRequested) {
             // Stopped before it had the session: it never runs.
             if (turn.options.replyContext) turn.options.replyContext.stopped = true;
+            turn.options.onNotRun?.();
             turn.resolve("NO_REPLY");
             return;
           }
@@ -979,6 +980,7 @@ export class OpencodeSession implements RuntimeSession {
       // Still waiting to be sent: it is not sent. Nothing ran, and nothing was said.
       turn.stopRequested = true;
       if (turn.options.replyContext) turn.options.replyContext.stopped = true;
+      turn.options.onNotRun?.();
       log.info({ session: this.deps.key }, "Turn stopped at the owner's request before its prompt was sent");
       this.endTurn(turn);
       turn.resolve("NO_REPLY");

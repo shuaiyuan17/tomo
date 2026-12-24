@@ -16,6 +16,16 @@ export interface ReplyContext { turnId: string; channel: string; requestId?: str
    * must know. On the request, since a compact reload can replace the session.
    */
   stopped?: boolean;
+  /**
+   * With `stopped`: no CLI did any work on this request. Stop ended its last
+   * send unrun (taken back before the SDK pulled it, or dropped from the CLI's
+   * queue), and no earlier dispatch attempt (one a session error ended before
+   * the R1 retry) had been handed off. A send the CLI refused before any work
+   * and LiveSession resent (a refused login) is the same attempt: handed off,
+   * yet nothing read it. What its prompt carried was not read. Set by the
+   * dispatch, which knows the request's hand-offs (see `onNotRun` for one attempt).
+   */
+  notRun?: boolean;
   /** Voice in, voice out: the last message answered was spoken (a joining steer overwrites it). */
   voice?: boolean;
   /** Answers a message from Tomo for iOS: on the web channel, a push says the reply is there (a joining steer sets it too). */
@@ -41,6 +51,26 @@ interface SteerJoin {
   onHandedOff?: () => void;
   /** See MessageRequest.onPromptHandedOff (any steered input, not only web). */
   onPromptHandedOff?: () => void;
+  /** See TurnRequest.onFolded (any steered input, not only web). */
+  onFolded?: TurnRequest["onFolded"];
+  /** See TurnRequest.onNotRun. */
+  onNotRun?: () => void;
+}
+/**
+ * One attempt at a turn, as steers the CLI folds into it see it: `retried`
+ * settles true when the manager runs the turn again on a session that resumes
+ * the same conversation, false when the attempt ended any other way.
+ */
+export interface TurnAttempt {
+  readonly retried: Promise<boolean>;
+  /** Once retried: the retry's error if it died too, else undefined when it ended. */
+  readonly retryFailed: Promise<Error | undefined>;
+  /**
+   * For a steer merged into a retry that died: whether that error already
+   * reaches the chat (ReplyContext.joinedFailure's `shown`). The first asking
+   * gets whether the owner's own error is shown; the rest true, so one says it.
+   */
+  claimFailureShown(): boolean;
 }
 /** The input fields send() and steer() share. */
 interface TurnInputOptions {
@@ -59,6 +89,8 @@ interface TurnInputOptions {
    * failure, not when the reply is delivered.
    */
   onModelHolds?: OnModelHolds;
+  /** This attempt, handed to steers folded into its turn (TurnRequest.onFolded). */
+  attempt?: TurnAttempt;
 }
 /** Arguments to LiveSession.send(). */
 export interface SendOptions extends TurnInputOptions {
@@ -67,6 +99,8 @@ export interface SendOptions extends TurnInputOptions {
   replyContext?: ReplyContext;
   /** See MessageRequest.onPromptHandedOff. */
   onPromptHandedOff?: () => void;
+  /** See TurnRequest.onNotRun. */
+  onNotRun?: () => void;
 }
 /** Arguments to LiveSession.steer(). */
 export interface SteerOptions extends TurnInputOptions {
@@ -79,6 +113,22 @@ export interface TurnRequest {
   replyContext?: ReplyContext;
   /** True opts the joined request into block delivery. `echoed`: the CLI echoed its text (the model has it). */
   onJoined?: (parent: ReplyContext | undefined, echoed: boolean) => boolean;
+  /**
+   * The CLI folded this steered message into the turn running for another
+   * request (echoed, or batched into a promoted steer's turn): it is part of
+   * that turn now. Called as it joins, with that turn's attempt (none for a
+   * turn no send started) and this message's uuid, which the CLI's transcript
+   * carries once it wrote the message down.
+   */
+  onFolded?: (fold: { into: TurnAttempt | undefined; uuid: string | undefined }) => void;
+  /** See TurnInputOptions.attempt. */
+  attempt?: TurnAttempt;
+  /**
+   * This attempt ended stopped with nothing run (taken back before the hand-off,
+   * or dropped in the CLI's queue), as it ends. Whether the request ran at all
+   * is the caller's (ReplyContext.notRun): an earlier attempt may have.
+   */
+  onNotRun?: () => void;
   mirrorJoined?: boolean;
   resolve: (response: string) => void | Promise<void>;
   reject: (err: Error) => void | Promise<void>;

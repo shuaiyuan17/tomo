@@ -17,6 +17,7 @@ import type { WebChannelOptions } from "../channels/web.js";
 import type { WebSupervisorOptions } from "../web/supervisor.js";
 import { readStartupReport, setupProblemKey, StartupReporter, startupReportPath, uncleanExit, uncleanExitToTell, type StartupReport, type UncleanExit } from "../startup-report.js";
 import { explainStartupFailure, RELAUNCH_EXIT_CODE, RELAUNCH_ON_EXIT_ENV, runningUnderLaunchAgent, startupFailureExit, type StartupProblem } from "../startup-errors.js";
+import { shutdownOnSignal } from "./shutdown-signal.js";
 
 /** `signInOpen`: a ChatGPT sign-in holds the OpenCode lock and may wait ten minutes, so it is named. */
 export function maintenanceLockRefusal(lockPath: string, signInOpen: boolean): { line: string; reason: string } {
@@ -759,6 +760,7 @@ function exitOnSignalDuringStartup(exit: () => void): () => void {
 function stopOnSignal(log: Log, agent: Agent, stopParts: () => Promise<void>): void {
   const onSignal = shutdownOnSignal({
     log,
+    beginShutdown: () => agent.beginShutdown(),
     stopParts,
     stopAgent: () => agent.stop(),
     deadlineMs: SHUTDOWN_DEADLINE_MS,
@@ -778,57 +780,6 @@ function stopOnSignal(log: Log, agent: Agent, stopParts: () => Promise<void>): v
   // background daemon has no controlling terminal, and launchd stops with
   // SIGTERM. Node's default would die with no cleanup.
   process.on("SIGHUP", onSignal);
-}
-
-/** One per process however many signals (`tomo restart` sends two), bounded by `deadlineMs`; `exit` exactly once. */
-export function shutdownOnSignal(deps: {
-  log: { warn: (obj: object, msg: string) => void; error: (obj: object, msg: string) => void };
-  stopParts: () => Promise<void>;
-  stopAgent: () => Promise<void>;
-  deadlineMs: number;
-  exit: (outcome: "stopped" | "overran") => void;
-}): () => void {
-  const { log } = deps;
-  let stopping = false;
-  let exited = false;
-  let deadline: NodeJS.Timeout | undefined;
-  const exitOnce = (outcome: "stopped" | "overran"): void => {
-    if (exited) return;
-    exited = true;
-    clearTimeout(deadline);
-    deps.exit(outcome);
-  };
-  const shutdown = async (): Promise<void> => {
-    try {
-      await deps.stopParts();
-    } catch (err) {
-      log.error({ err }, "A part of Tomo failed to stop; stopping the agent anyway");
-    }
-    // `agent.stop()` bounds and swallows its own steps; a throw escaping it
-    // is logged, and the exit still happens.
-    try {
-      await deps.stopAgent();
-    } catch (err) {
-      log.error({ err }, "Agent shutdown failed; exiting anyway");
-    }
-    exitOnce("stopped");
-  };
-  return () => {
-    if (stopping) {
-      log.warn({}, "Already shutting down; signal ignored");
-      return;
-    }
-    stopping = true;
-    deadline = setTimeout(() => {
-      log.error({ deadlineMs: deps.deadlineMs }, "Shutdown did not finish in time; exiting without it");
-      exitOnce("overran");
-    }, deps.deadlineMs);
-    deadline.unref();
-    shutdown().catch((err: unknown) => {
-      log.error({ err }, "Shutdown failed; exiting anyway");
-      exitOnce("stopped");
-    });
-  };
 }
 
 async function startDaemon(): Promise<void> {

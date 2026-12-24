@@ -52,11 +52,13 @@ async function expectOnly(run: TestContext, actions: Action[], allowed: string[]
   }
 }
 
-const F2 = "F2:folded-chat-steer-rerun";
+const FOLDED_RERUN = "shape:folded-steer-rerun";
 const STOP_AFTER_RESULT = "shape:stop-after-result";
 const F4 = "F4:build-order";
 const STOP_BEFORE_PULL = "shape:stop-before-pull";
 const REFUSED_UNTAKEN = "shape:refused-untaken";
+const STOP_CANCELLED = "shape:stop-cancelled-queued";
+const STOP_CANCEL_REFUSED = "shape:stop-cancel-refused";
 
 describe("schedules", () => {
   it("are every interleaving of the gates (in order) with every order of the actions", () => {
@@ -91,12 +93,16 @@ describe("every interleaving keeps the turn path's invariants", { timeout: Math.
     await expectOnly(run, ["send", "retire", "stop"], [], [STOP_BEFORE_PULL, STOP_AFTER_RESULT]);
   });
 
-  it("a steer, a second turn and a crash: only a folded chat steer re-run (F2) and the rebuild's order (F4) [R1, R3, ST1, S1]", async (run) => {
-    await expectOnly(run, ["steer", "send", "crash"], [F2, F4], [F2]);
+  it("a steer, a second turn and a crash: a folded steer whose turn shipped is answered once on its own; only the rebuild's order (F4) [R1, R3, ST1, S1]", async (run) => {
+    await expectOnly(run, ["steer", "send", "crash"], [F4], [FOLDED_RERUN]);
   });
 
-  it("a steer, a crash and shutdown: only F2; a turn no CLI took is refused, never cut short [X1, X2, R1]", async (run) => {
-    await expectOnly(run, ["steer", "crash", "shutdown"], [F2], [F2, REFUSED_UNTAKEN]);
+  it("a steer, a crash and shutdown: a folded steer is answered once on its own; a turn no CLI took is refused, never cut short [X1, X2, R1, R3]", async (run) => {
+    await expectOnly(run, ["steer", "crash", "shutdown"], [], [FOLDED_RERUN, REFUSED_UNTAKEN]);
+  });
+
+  it("a turn the CLI starts itself, a second turn and a Stop: cancelled in the CLI's queue, or the interrupt when the cancel finds it taken [P1]", async (run) => {
+    await expectOnly(run, ["cliTurn", "send", "stop"], [], [STOP_CANCELLED, STOP_CANCEL_REFUSED]);
   });
 
   it("a second turn waiting on the session, a steer and shutdown: refused if no CLI took it, cut short if one did [X1]", async (run) => {
@@ -104,7 +110,7 @@ describe("every interleaving keeps the turn path's invariants", { timeout: Math.
   });
 
   it("a steer, a second turn, a Stop and a crash (sampled) [R1, R3, P1, ST1]", async (run) => {
-    await expectOnly(run, ["steer", "send", "stop", "crash"], [F2, F4], [STOP_BEFORE_PULL, STOP_AFTER_RESULT]);
+    await expectOnly(run, ["steer", "send", "stop", "crash"], [F4], [STOP_BEFORE_PULL, STOP_AFTER_RESULT]);
   });
 
   it("a web steer, a second turn, a /rewind and a crash (sampled) [I1, R1, ST1]", async (run) => {

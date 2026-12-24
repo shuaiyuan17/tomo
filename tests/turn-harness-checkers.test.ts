@@ -42,10 +42,10 @@ async function trace(): Promise<Harness> {
 }
 
 /** A CLI turn taking `text` again, after the trace, ending as `end`. */
-function takenAgain(text: string, end: "result" | "exit"): void {
+function takenAgain(text: string, end: "result" | "exit", n = 99): void {
   const q = scriptedSdk.queries[0]!;
-  q.inputs.push({ uuid: `again-${text}`, text, steered: false, turn: 99 });
-  q.turns.push({ n: 99, inputs: [`again-${text}`], echoed: [], unechoed: [], errors: [], end });
+  q.inputs.push({ uuid: `again-${text}`, text, steered: false, turn: n });
+  q.turns.push({ n, inputs: [`again-${text}`], echoed: [], unechoed: [], errors: [], end });
 }
 
 describe("the clean trace", () => {
@@ -111,11 +111,20 @@ describe("each bad trace is rejected", () => {
       h.handles[2]!.replyContext.stopped = true;
       h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: true, queued: true, afterResult: false, interruptedTurn: 0, cli: 0 });
     }, "stop-withdrawn-interrupt:T3"],
+    ["a turn Stop ended as not run that a CLI ran", (h) => {
+      h.handles[2]!.replyContext.stopped = true;
+      h.handles[2]!.replyContext.notRun = true;
+      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, queued: false, afterResult: false, cancelAsked: true, cli: 0 });
+    }, "notrun-ran:T3"],
+    ["a request marked not run, with no Stop of its own recorded, that a CLI took (as when an R1 retry's prompt is taken back after the first attempt ran)", (h) => {
+      h.handles[0]!.replyContext.stopped = true;
+      h.handles[0]!.replyContext.notRun = true;
+    }, "notrun-ran:T1"],
     ["a result's stats published twice", (h) => { h.stats.push({ ...h.stats.at(-1)! }); }, "stats-repeated:dm:owner"],
     ["a turn that failed with a signal, nothing shipped", (h) => {
       h.handles[2]!.shipped = [];
       h.handles[2]!.outcome = { kind: "rejected", error: new Error("Claude Code process terminated by signal SIGKILL") };
-    }, "F6:signal-not-retried:T3"],
+    }, "unretried:T3"],
   ];
 
   for (const [name, mutate, code] of cases) {
@@ -126,11 +135,34 @@ describe("each bad trace is rejected", () => {
     });
   }
 
-  it("a finding's code is given only for its exact shape: a steer taken twice another way gets the generic code", async () => {
+  // In the clean trace the CLI wrote s1 down (its queued_command line) at the
+  // frame after the echo; these end p1's turn by a session error instead.
+  it("a steer folded into a turn a session error ended, which was not run again, may run once on its own", async () => {
     const h = await trace();
-    // s1 was folded into p1's turn, which ended cleanly: not F2's shape.
-    takenAgain("s1", "exit");
+    scriptedSdk.queries[0]!.turns[0]!.end = "exit";
+    takenAgain("s1", "result");
+    expect(checkTrace(h).filter((c) => c.includes("T2"))).toEqual([]);
+  });
+
+  it("…but not when that turn was retried on a conversation holding it: then it is a re-run", async () => {
+    const h = await trace();
+    scriptedSdk.queries[0]!.turns[0]!.end = "exit";
+    takenAgain("p1", "result", 98);
+    takenAgain("s1", "result");
     expect(checkTrace(h).filter((c) => c.includes("T2"))).toEqual(["steer-rerun:T2"]);
+  });
+
+  it("a steer resolved merged into a turn that died, with no retry to merge into, is lost", async () => {
+    const h = await trace();
+    scriptedSdk.queries[0]!.turns[0]!.end = "exit";
+    expect(checkTrace(h).filter((c) => c.includes("T2"))).toEqual(["merged-lost:T2"]);
+  });
+
+  it("a chat steer folded into a turn that died, failed with that death and never run again, is unanswered", async () => {
+    const h = await trace();
+    scriptedSdk.queries[0]!.turns[0]!.end = "exit";
+    h.handles[1]!.outcome = { kind: "rejected", error: new Error("Claude Code process exited with code 1") };
+    expect(checkTrace(h).filter((c) => c.includes("T2"))).toEqual(["folded-unanswered:T2"]);
   });
 
   it("the expect* wrappers fail on the codes they cover", async () => {

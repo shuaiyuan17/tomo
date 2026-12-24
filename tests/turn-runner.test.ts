@@ -783,6 +783,19 @@ describe("TurnRunner: pending notes are consumed only by a prompt the model took
     expect(failed.settled).toEqual([]);
     expect(failed.restored).toEqual(["[note]\n\n"]);
   });
+
+  it("puts them back when Stop cancelled the prompt in the CLI's queue after the SDK took it (notRun); a stopped turn that ran settles them [P1]", async () => {
+    for (const notRun of [true, false]) {
+      const { h, settled, restored } = notesHarness(async (req) => {
+        req.onPromptHandedOff?.();
+        req.replyContext!.stopped = true;
+        if (notRun) req.replyContext!.notRun = true;
+        return "NO_REPLY";
+      });
+      await h.runner.runTurn(replySpec(h));
+      expect([settled, restored]).toEqual(notRun ? [[], ["[note]\n\n"]] : [["[note]\n\n"], []]);
+    }
+  });
 });
 
 describe("TurnRunner: notes taken by a turn that did not finish", () => {
@@ -1268,6 +1281,19 @@ describe("TurnRunner: what a turn hands the session and does with its answer", (
       expect("onJoined" in h.prompts[0]!).toBe(false);
       expect("onHandedOff" in h.prompts[0]!).toBe(false);
     }
+  });
+
+  it("a chat steer the CLI folded into another turn is not counted as shipped: whether it runs again is the manager's (R3) [ST1, R3]", async () => {
+    const seen: boolean[] = [];
+    const h = makeHarness(async (req) => {
+      // The CLI took the steer's message and folded it into the running turn.
+      req.onPromptHandedOff?.();
+      req.onFolded?.();
+      seen.push(req.hasShipped!());
+      return STEER_MERGED;
+    });
+    await h.runner.runTurn(replySpec(h, { delivery: { kind: "reply", channel: h.channel, chatId: "123", steer: true } }));
+    expect(seen).toEqual([false]);
   });
 
   it("passes the spec's rewind hook on, and none when the spec has none", async () => {

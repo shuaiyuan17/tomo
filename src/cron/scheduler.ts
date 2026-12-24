@@ -321,7 +321,7 @@ export class CronScheduler {
       let ok: boolean;
       let shutdown: "refused" | "interrupted" | undefined;
       let empty = false;
-      let stopped = false;
+      let stopped: "before-run" | "cut-short" | undefined;
       let gone = false;
       try {
         // Never rejects. waitForHandoff resolves a summoned run when its turn
@@ -354,7 +354,7 @@ export class CronScheduler {
             },
           },
           onEmpty: () => { empty = true; },
-          onStopped: () => { stopped = true; },
+          onStopped: (notRun) => { stopped = notRun ? "before-run" : "cut-short"; },
         });
       } catch (err) {
         // Unreachable by contract; a broken contract must not read as success.
@@ -388,8 +388,21 @@ export class CronScheduler {
         watchBus.publish({ type: "cron.done", jobId, name, ok: false });
         return;
       }
+      // Stopped before anything ran: the owner's own choice, and nothing to
+      // report. A one-shot stays parked; a recurring job waits for its next slot.
+      if (stopped === "before-run") {
+        try {
+          this.store.markStoppedBeforeRun(jobId, runId, prior.lastStartedAt);
+          log.info({ jobId, runId }, "Cron run stopped by the owner before it ran; not re-run, nothing to report");
+        } catch (err) {
+          // The token stays unacknowledged; restart recovery settles it as interrupted.
+          log.error({ err, jobId, runId }, "Could not record a cron run stopped before it ran; restart recovery will settle it as interrupted");
+        }
+        watchBus.publish({ type: "cron.done", jobId, name, ok: false });
+        return;
+      }
       // The owner's Stop is settled as a mid-turn shutdown, the owner told at once.
-      if (stopped) {
+      if (stopped === "cut-short") {
         try {
           this.store.markInterruptedByShutdown(jobId, runId);
           log.warn({ jobId, runId }, "Cron run stopped by the owner; recorded as interrupted, will not be re-run automatically");

@@ -16,8 +16,8 @@ const page = (transcript: string): SessionTools => ({ items: [], end: 10, transc
 
 let root: Root;
 let state: ReturnType<typeof useSessionTools>;
-let toolEvent: (id: string) => void;
-const onToolEvent = (listener: (id: string) => void) => { toolEvent = listener; return () => {}; };
+let toolEvent: (id: string, picturesOf?: string) => void;
+const onToolEvent = (listener: (id: string, picturesOf?: string) => void) => { toolEvent = listener; return () => {}; };
 function Probe({ active, since }: { active: boolean; since: number }) { state = useSessionTools("s1", since, 0, active, onToolEvent); return null; }
 const render = (active = false, since = 0) => act(() => root.render(createElement(Probe, { active, since })));
 const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -81,4 +81,62 @@ it("a history that begins later reads nothing and keeps every call, also from a 
   expect(state).toBe(kept);
   render(false, 100);
   expect(scans()).toEqual(["from=500", "from=100"]);
+});
+
+describe("a result whose pictures are kept after it was read", () => {
+  const PICTURE = { id: "a".repeat(32), width: 40, height: 20 };
+  const shot = (pictures?: (typeof PICTURE)[], ts = Date.now()): SessionTools => ({ ...page("t1"), end: 900, items: [
+    { kind: "tool", id: "300:0", toolUseId: "r1", name: "Read", summary: "a.png", input: "", inputTruncated: false, ts },
+    { kind: "result", id: "500:0", toolUseId: "r1", output: "", truncated: false, isError: false, images: 1, ts, ...(pictures ? { pictures } : {}) }] });
+  const pictures = () => state.items.flatMap((item) => item.kind === "result" ? item.pictures ?? [] : []);
+  const answer = (at: number, value: SessionTools) => act(async () => calls[at].resolve(value));
+  const query = (at: number) => calls[at].path.split("?")[1];
+  const long = () => Date.now() - 60 * 60_000;
+
+  it("is read again, from its call, once told they are, however late, with no turn running", async () => {
+    render();
+    await answer(0, shot(undefined, long()));
+    await pass(200);
+    await answer(1, { ...page("t1"), end: 900 });
+    await pass(60_000);
+    expect(calls).toHaveLength(2);
+    expect(pictures()).toEqual([]);
+    await act(async () => toolEvent("s1", "r1"));
+    await pass(200);
+    await answer(2, { ...page("t1"), end: 900 });
+    expect(query(3)).toBe("after=300&transcript=t1");
+    await answer(3, shot([PICTURE], long()));
+    expect(pictures()).toEqual([PICTURE]);
+    expect(state.items).toHaveLength(2);
+    await pass(60_000);
+    expect(calls).toHaveLength(4);
+  });
+
+  it("told before the read that lacks them came back, it still asks", async () => {
+    render();
+    await pass(200);
+    await act(async () => toolEvent("s1", "r1"));
+    await pass(200);
+    await answer(0, shot(undefined, long()));
+    await pass(200);
+    await answer(1, { ...page("t1"), end: 900 });
+    expect(query(2)).toBe("after=300&transcript=t1");
+    await answer(2, shot([PICTURE], long()));
+    expect(pictures()).toEqual([PICTURE]);
+  });
+
+  it("a recent one is asked for once more when the stream comes back, in case the word was missed; never over and over", async () => {
+    render();
+    await answer(0, shot());
+    await pass(200);
+    await answer(1, { ...page("t1"), end: 900 });
+    render(true);
+    await pass(200);
+    await answer(2, { ...page("t1"), end: 900 });
+    expect(query(3)).toBe("after=300&transcript=t1");
+    await answer(3, shot());
+    await pass(TOOLS_POLL_MS + 10);
+    await answer(4, { ...page("t1"), end: 900 });
+    expect(calls).toHaveLength(5);
+  });
 });

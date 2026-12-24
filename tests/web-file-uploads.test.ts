@@ -548,8 +548,9 @@ describe("GET /sessions/<id>/outgoing/<id>: a file the agent sent is only ever a
     writeFileSync(join(root, "pic.png"), PNG);
     const pic = store.file("dm:owner", ["r"], join(root, "pic.png"));
     const { ToolImages, toolImagesDir } = await import("../src/web/tool-images.js");
-    const kept = new ToolImages(toolImagesDir(root));
+    const kept = new ToolImages(toolImagesDir(root), { freeBytes: async () => Infinity });
     kept.file("dm:owner", "read-1", [{ type: "image", source: { type: "base64", media_type: "image/png", data: PNG.toString("base64") } }]);
+    await kept.settled();
     const shot = kept.of("dm:owner", "read-1")[0]!;
     service = await startWebHttp(0, { accessToken, assetsDir, data: new WebData({ sessionsDir, sdkSessionsDir, workspaceDir: workspace, tomoHome: root, owner: { name: "owner", telegram: ["test-owner"], imessage: [] } }),
       subscribe: () => () => {}, rpc: async () => ({ snapshot: { requests: [], blocks: [] }, replay: null }) });

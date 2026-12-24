@@ -367,10 +367,10 @@ export function buildAgentParts(state: AgentState) {
     subsessionsNow()?.noteOpenedPullRequests(sessionKey, opened, call.startedAt);
     ports.subsessions.get().pullRequestsNoted();
   };
-  const toolImages = new ToolImages(toolImagesDir(config.tomoHome));
+  const toolImages = new ToolImages(toolImagesDir(config.tomoHome), { onFiled: (sessionKey, toolUseId) => { watchBus.publish({ type: "tool.pictures", sessionKey, toolUseId }); } });
   /** Only for the conversations whose steps the web chat shows: nobody could look at a sub-session's. */
-  const fileToolImages = (sessionKey: string, toolUseId: string, content: unknown): void => {
-    if (config.web?.enabled && (isDmSessionKey(sessionKey) || isGroupSessionKey(sessionKey))) toolImages.file(sessionKey, toolUseId, content);
+  const fileToolImages = (sessionKey: string, toolUseId: string, content: unknown, record: readonly unknown[]): void => {
+    if (config.web?.enabled && (isDmSessionKey(sessionKey) || isGroupSessionKey(sessionKey))) toolImages.file(sessionKey, toolUseId, content, record);
   };
   /** Group metadata for the system prompt; undefined for a non-group session. */
   const groupContext = (sessionKey: string): { chatTitle?: string; participants?: string[]; isPassive: boolean; strictDelivery?: boolean } | undefined => {
@@ -851,7 +851,7 @@ export function buildAgentParts(state: AgentState) {
     liveSessionManager, drainPendingNotes, turnRunner, rewinds, deferredTurns, backgroundTurns,
     interruptedNotices, forceCompactor, credentialBroker, permissionBroker, browserTakeover,
     proactive, subsessionWiring, subsessions, taskRouting, commands, inboundTurns, steering,
-    inboundQueue, inboundDispatcher, inboxReplay, toolPorts, groupPolicyPage, mcpWeb,
+    inboundQueue, inboundDispatcher, inboxReplay, toolPorts, groupPolicyPage, mcpWeb, toolImages,
   });
 }
 

@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { expect as browserExpect } from "@playwright/test";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -9,8 +9,10 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { SessionStore, mockConfig, mockSdk } from "../helpers/agent-harness.js";
+import { pruneTools } from "../../src/lcm/prune-tools.js";
 import { page, useChatPage } from "./chat-harness.js";
 import { solidPng } from "../helpers/png.js";
+import { watchBus } from "../../src/watch/bus.js";
 import { toolImagesDir, ToolImages } from "../../src/web/tool-images.js";
 
 /** The pictures tools returned, under their steps in the chat. Shared setup: chat-harness.ts. */
@@ -28,7 +30,8 @@ function transcript(calls: readonly Shot[], from: number): { text: string; resul
   return { text, results };
 }
 
-function record(calls: readonly Shot[]): void {
+/** `keep`: files their pictures (at once, unless told to wait). */
+async function record(calls: readonly Shot[], wait = false): Promise<{ keep: () => Promise<void> }> {
   const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
   store.setSdkSessionId("dm:owner", "sdk-shots");
   const t = Date.now() - 60_000;
@@ -36,16 +39,18 @@ function record(calls: readonly Shot[]): void {
   const { text, results } = transcript(calls, t);
   mkdirSync(mockConfig.sdkSessionsDir, { recursive: true });
   appendFileSync(resolve(mockConfig.sdkSessionsDir, "sdk-shots.jsonl"), text);
-  const images = new ToolImages(toolImagesDir(mockConfig.tomoHome));
-  calls.forEach(({ id }, i) => images.file("dm:owner", id, (results[i]![0] as { content: unknown }).content));
+  const images = new ToolImages(toolImagesDir(mockConfig.tomoHome), { freeBytes: async () => Infinity });
+  const keep = async () => { calls.forEach(({ id }, i) => images.file("dm:owner", id, (results[i]![0] as { content: unknown }).content)); await images.settled(); };
+  if (!wait) await keep();
   store.append("dm:owner", { role: "assistant", channel: "web", content: "It looks right.", timestamp: t + 10_000 });
+  return { keep };
 }
 
 it("a folded group asks for no picture; open, each stands under its line, its room kept before it comes, and opens in the viewer", async () => {
   const asked: string[] = [];
   let release!: () => void; const held = new Promise<void>((done) => { release = done; });
   await page.route("**/tool-images/*", async (route) => { asked.push(route.request().url()); await held; await route.continue(); });
-  record([{ id: "shot", bytes: solidPng(800, 400) }, { id: "tests" }, { id: "wide", bytes: solidPng(2000, 100) }]);
+  await record([{ id: "shot", bytes: solidPng(800, 400) }, { id: "tests" }, { id: "wide", bytes: solidPng(2000, 100) }]);
   await page.reload();
   const group = page.locator("[data-kind=group]"), steps = group.locator("[data-kind=tool]");
   await browserExpect(group).toBeVisible();
@@ -85,7 +90,7 @@ it("a folded group asks for no picture; open, each stands under its line, its ro
 });
 
 it("several in a row stand side by side under the last, each also in its own detail", async () => {
-  record([1, 2, 3, 4].map((n) => ({ id: `shot${n}`, bytes: solidPng(300 + n, 200) })));
+  await record([1, 2, 3, 4].map((n) => ({ id: `shot${n}`, bytes: solidPng(300 + n, 200) })));
   await page.reload();
   const group = page.locator("[data-kind=group]"), steps = group.locator("[data-kind=tool]");
   await group.getByRole("button").first().click();
@@ -98,6 +103,28 @@ it("several in a row stand side by side under the last, each also in its own det
   await steps.nth(1).getByRole("button", { name: /shot2\.png/ }).click();
   await browserExpect(steps.nth(1).getByRole("button", { name: "Open image" })).toHaveCount(1);
   await browserExpect(group.locator("[data-slot=tool-pictures]")).toHaveCount(2);
+});
+
+it("a picture kept long after the page read its result takes the place of the note that it is not shown; a pruned one never kept says so", async () => {
+  const { keep } = await record([{ id: "shot", bytes: solidPng(800, 400) }, { id: "tests" }], true);
+  await page.reload();
+  const group = page.locator("[data-kind=group]"), step = group.locator("[data-kind=tool]").first();
+  await group.getByRole("button").first().click();
+  await step.getByRole("button", { name: /shot\.png/ }).click();
+  await browserExpect(step).toContainText("Image output, not shown");
+  await page.waitForTimeout(1_000);
+  await keep();
+  watchBus.publish({ type: "tool.pictures", sessionKey: "dm:owner", toolUseId: "shot" });
+  await browserExpect(step.getByRole("button", { name: "Open image" })).toHaveAttribute("data-loaded", "true");
+  await browserExpect(step).not.toContainText("not shown");
+
+  rmSync(toolImagesDir(mockConfig.tomoHome), { recursive: true });
+  expect(pruneTools({ sdkSessionId: "sdk-shots", sdkSessionsDir: mockConfig.sdkSessionsDir, minSize: 10 }).pruned).toHaveLength(1);
+  await page.reload();
+  await group.getByRole("button").first().click();
+  await step.getByRole("button", { name: /shot\.png/ }).click();
+  await browserExpect(step).toContainText("[pruned — ");
+  await browserExpect(step.getByRole("button", { name: "Open image" })).toHaveCount(0);
 });
 
 it("a picture read in a running turn shows under its step; a subagent's is not kept", async () => {

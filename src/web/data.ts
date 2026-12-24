@@ -16,7 +16,6 @@ import { SpaceStore, type Space } from "../spaces/store.js";
 import { readSubsessionParents, readSubsessionTitles } from "../agent/subsessions/store.js";
 import { groupPolicyEntrySchema } from "../config-group-policies.js";
 import { isRecord } from "../is-record.js";
-import { sleep } from "../sleep.js";
 import { groupSpending } from "../permissions/group-policy.js";
 import { webSessionId } from "./owner.js";
 import { imageSessionSegment, isImageFiledFor } from "../channels/imageStore.js";
@@ -25,7 +24,7 @@ import { IMAGE_HEAD_BYTES, imageSize, sniffImageType } from "./image-type.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "./outgoing-media.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 export { sniffImageType };
-import { WebError, type SessionTools, type WebShelf, type WebShelfItem, type WebShelfTrashed, type SubagentBrief, type SubagentItem, type SubagentPage, type WebCatalog, type WebContext, type WebTodoItem, type WebTodoResolution, type WebTodoResolve, type WebTodos } from "./protocol.js";
+import { WebError, type SessionTools, type WebShelf, type WebShelfItem, type WebShelfTrashed, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodoItem, type WebTodoResolution, type WebTodoResolve, type WebTodos } from "./protocol.js";
 import { readWebTodos, webTodo, webTodoResolution } from "./todos-view.js";
 import { OWNER_DROP_REASON, TodoChangedError, TodoRuleError, TodoStore, TodoStoreError, todosDirIn, type TodoItem } from "../todos/store.js";
 import { canSeeTodo } from "../todos/format.js";
@@ -238,11 +237,6 @@ function sessionActivity(entry: SessionEntry | undefined): Pick<WebCatalog["sess
     stats: { contextUsed: entry?.stats?.contextUsed ?? 0, contextMax: entry?.stats?.contextMax ?? 0, contextEstimated: entry?.stats?.contextEstimated },
   };
 }
-
-/** The CLI writes a result's line and hands it to the daemon, which files its picture, at about the same time. */
-const PICTURE_FILED_MS = 250;
-/** A result written this moment whose picture is not filed yet: the page reads a line once, so it would never show it. */
-const pictureOnItsWay = (item: SubagentItem) => item.kind === "result" && !!item.images && !item.pictures && Math.abs(Date.now() - (item.ts ?? 0)) < 2_000;
 
 /** Runs in the web process. Never imports the live Agent or starts services. */
 export class WebData {
@@ -840,13 +834,9 @@ export class WebData {
     const entry = SessionStore.readSnapshot(this.options.sessionsDir, this.options.sdkSessionsDir).find((e) => e.channelKey === key);
     // The owner's DM shows its calls whole; a group's withhold what reaches private memory (session-tools.ts).
     const owner = id === catalog.ownerId && !isGroupSessionKey(key);
-    const read = () => readSessionTools(this.options.sdkSessionsDir, (entry && claudeSessionId(entry)) || undefined, query,
-      { workspaceDir: this.options.workspaceDir, owner, pictures: (toolUseId) => this.toolImages.of(key, toolUseId) });
     try {
-      const page = await read();
-      if (!page.items.some(pictureOnItsWay)) return page;
-      await sleep(PICTURE_FILED_MS);
-      return await read();
+      return await readSessionTools(this.options.sdkSessionsDir, (entry && claudeSessionId(entry)) || undefined, query,
+        { workspaceDir: this.options.workspaceDir, owner, pictures: (toolUseId) => this.toolImages.of(key, toolUseId) });
     }
     catch (error) {
       if (error instanceof SessionToolsError) throw new WebError(error.code === "invalid_cursor" ? 400 : 409, error.code);

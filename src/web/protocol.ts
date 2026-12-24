@@ -690,7 +690,11 @@ export type WebEvent =
    * chat words it, in config `locale`; absent when it would say no more than the tool's name.
    */
   | { type: "tool"; sessionId: string; tool: string; toolUseId?: string; state: "started" | "completed" | "failed"; title?: string }
-  | { type: "typing"; sessionId: string; active: boolean }
+  /**
+   * `tool-pictures`: the pictures of a call's result are kept now, so the page asks for that result again. Never says
+   * which pictures: whether they may be shown is judged there.
+   */
+  | { type: "typing"; sessionId: string; active: boolean } | { type: "tool-pictures"; sessionId: string; toolUseId: string }
   /** The latest compact request changed state. */
   | { type: "compact"; request: WebCompactState }
   /** null: a new turn started, whatever the last one reported no longer applies. */

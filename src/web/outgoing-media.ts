@@ -26,9 +26,7 @@ export const MAX_OUTGOING_FILE_BYTES = MAX_FILE_BYTES;
 const ID = /^[a-f0-9]{32}$/;
 /** The store's type for a file that is not a picture. */
 export const OUTGOING_FILE_TYPE = "application/octet-stream";
-/** The store's type for a picture whose bytes may be replaced by a smaller copy of another format: they say what it is. */
-const ANY_PICTURE = "image/*";
-const EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/heic": "heic", [OUTGOING_FILE_TYPE]: "bin", [ANY_PICTURE]: "img" };
+export const EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/heic": "heic", [OUTGOING_FILE_TYPE]: "bin" };
 /** `MEDIA:web:<id>`, `MEDIA:web:file:<id>:<bytes>:<name>` (name sanitised) or `MEDIA:web:gone`. */
 const WEB_MEDIA_TOKEN = "MEDIA:web:";
 export interface OutgoingFiled { id: string; type: string; name?: string; size?: number; width?: number; height?: number }
@@ -37,16 +35,17 @@ const tokenFor = (entry: OutgoingFiled) => entry.type === OUTGOING_FILE_TYPE
 
 export function outgoingImagesDir(workspaceDir: string): string { return join(workspaceDir, "memory", "outgoing-images"); }
 
-interface Entry { id: string; type: string; sessionKey: string; keys: string[]; at: number; name?: string; size?: number; width?: number; height?: number }
-interface Retention { maxAgeMs: number; maxBytes: number; pruneEveryMs?: number }
+/** One line of a store's index. */
+export interface Entry { id: string; type: string; sessionKey: string; keys: string[]; at: number; name?: string; size?: number; width?: number; height?: number }
+interface Retention { maxAgeMs: number; maxBytes: number }
 const RETENTION: Retention = { maxAgeMs: 90 * 24 * 60 * 60 * 1000, maxBytes: 1024 * 1024 * 1024 };
 const PRUNE_EVERY_MS = 24 * 60 * 60 * 1000;
 /** A stored picture or file: `<id>.<ext>`. */
-const STORED = /^([a-f0-9]{32})\.[a-z]+$/;
+export const STORED = /^([a-f0-9]{32})\.[a-z]+$/;
 /** An unindexed file younger than this may be a `file()` between its two writes. */
-const ORPHAN_MIN_AGE_MS = 60 * 60 * 1000;
+export const ORPHAN_MIN_AGE_MS = 60 * 60 * 1000;
 
-function parseEntry(line: string): Entry | undefined {
+export function parseEntry(line: string): Entry | undefined {
   try {
     const e = JSON.parse(line) as Entry;
     if (typeof e?.id === "string" && ID.test(e.id) && EXT[e.type] && typeof e.sessionKey === "string" && Array.isArray(e.keys)
@@ -54,7 +53,7 @@ function parseEntry(line: string): Entry | undefined {
   } catch { /* a torn last line */ }
   return undefined;
 }
-const keyOf = (sessionKey: string, turn: string, path: string) => createHash("sha256").update(`${sessionKey}\0${turn}\0${path}`).digest("hex");
+export const keyOf = (sessionKey: string, turn: string, path: string) => createHash("sha256").update(`${sessionKey}\0${turn}\0${path}`).digest("hex");
 /** A leading `~` as the home directory. Concatenated, not `join`ed: `..` stays for the kernel-order resolve below. */
 const expand = (path: string) => (path === "~" || path.startsWith("~/") ? `${homedir().replace(/\/+$/, "")}${path.slice(1)}` : path);
 
@@ -106,27 +105,16 @@ export class OutgoingMediaStore {
     const type = image ?? OUTGOING_FILE_TYPE;
     // The name the card shows: the path's last part, sanitised as an inbound file's is.
     const named = image ? {} : { name: sanitizeAttachmentFilename(real.split("/").pop(), undefined), size: bytes.length };
-    return { id: this.keep(this.dir, { type, sessionKey, keys: [...new Set(turns.filter(Boolean))].map((turn) => keyOf(sessionKey, turn, path.trim())), ...named }, bytes), type, ...named };
-  }
-
-  /** A picture the caller already holds, found again by `turn` and `name` (`lookup`). `path`: where it lies, for a smaller copy to take its place. */
-  filePicture(sessionKey: string, turn: string, name: string, bytes: Buffer, size: { width: number; height: number }): { id: string; path: string } | undefined {
-    if (!this.dir || bytes.length > MAX_OUTGOING_BYTES) return undefined;
-    const id = this.keep(this.dir, { type: ANY_PICTURE, sessionKey, keys: [keyOf(sessionKey, turn, name)], width: size.width, height: size.height }, bytes);
-    return { id, path: join(this.dir, `${id}.${EXT[ANY_PICTURE]}`) };
-  }
-
-  private keep(dir: string, what: Omit<Entry, "id" | "at">, bytes: Buffer): string {
     const id = randomBytes(16).toString("hex");
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(join(dir, `${id}.${EXT[what.type]}`), bytes, { flag: "wx", mode: 0o600 });
-    const entry: Entry = { id, ...what, at: Date.now() };
-    appendLinesSync(join(dir, "index.jsonl"), JSON.stringify(entry) + "\n", { mode: 0o600 });
-    if (entry.at - this.lastPrune >= (this.options.retention?.pruneEveryMs ?? PRUNE_EVERY_MS)) {
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(this.dir, `${id}.${EXT[type]}`), bytes, { flag: "wx", mode: 0o600 });
+    const entry: Entry = { id, type, sessionKey, keys: [...new Set(turns.filter(Boolean))].map((turn) => keyOf(sessionKey, turn, path.trim())), at: Date.now(), ...named };
+    appendLinesSync(join(this.dir, "index.jsonl"), JSON.stringify(entry) + "\n", { mode: 0o600 });
+    if (entry.at - this.lastPrune >= PRUNE_EVERY_MS) {
       this.lastPrune = entry.at;
-      try { this.prune(entry.at); } catch (err) { log.warn({ err }, "Could not prune the web view's pictures and files"); }
+      try { this.prune(entry.at); } catch (err) { log.warn({ err }, "Could not prune the web view's sent pictures and files"); }
     }
-    return id;
+    return { id, type, ...named };
   }
 
   /** Index first, then files, then orphans. Unparseable lines are kept; an unreadable index throws before anything goes. */
@@ -162,7 +150,7 @@ export class OutgoingMediaStore {
       if (!id || indexed.has(id)) continue;
       try { if (now - lstatSync(join(dir, name)).mtimeMs >= ORPHAN_MIN_AGE_MS) unlink(name); } catch { /* gone */ }
     }
-    if (dropped.length > 0 || removed > 0) log.info({ entries: dropped.length, files: removed }, "Pruned the web view's pictures and files");
+    if (dropped.length > 0 || removed > 0) log.info({ entries: dropped.length, files: removed }, "Pruned the web view's sent pictures and files");
   }
 
   /** The bytes a picture's entry holds on disk (its size is not in the index); 0 once it is gone. */
@@ -240,8 +228,7 @@ export class OutgoingMediaStore {
       if (!stat.isFile() || stat.nlink > 1 || stat.size > (file ? MAX_OUTGOING_FILE_BYTES : MAX_OUTGOING_BYTES)) return undefined;
       const bytes = readFileSync(fd);
       if (file) return bytes.length === entry.size ? { type: entry.type, bytes, name: entry.name } : undefined;
-      const type = sniffImageType(bytes.subarray(0, 16));
-      return type && (type === entry.type || entry.type === ANY_PICTURE) ? { type, bytes } : undefined;
+      return sniffImageType(bytes.subarray(0, 16)) === entry.type ? { type: entry.type, bytes } : undefined;
     } catch { return undefined; }
     finally { if (fd !== undefined) closeSync(fd); }
   }

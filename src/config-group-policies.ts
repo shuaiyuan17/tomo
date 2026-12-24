@@ -65,12 +65,14 @@ export function olderSettingsNaming(key: string, older: OlderGroupSettings): str
   ];
 }
 
+/** `groupPolicies` read and judged: in force, or why not (with what the disk alone withholds, when that is all). */
+export type GroupPoliciesParse = { ok: true; policies: GroupPolicies } | { ok: false; problems: string[]; fromDisk?: FromDisk };
+
 /**
  * All or nothing: one bad entry refuses the lot. A group may be named here or
  * in the older settings, never both, or one would say what is not so.
  */
-export function parseGroupPolicies(raw: unknown, older: OlderGroupSettings, places: PolicyPlaces):
-  { ok: true; policies: GroupPolicies } | { ok: false; problems: string[]; fromDisk?: FromDisk } {
+export function parseGroupPolicies(raw: unknown, older: OlderGroupSettings, places: PolicyPlaces): GroupPoliciesParse {
   if (raw === undefined) return { ok: true, policies: {} };
   const shape = groupPoliciesSchema.safeParse(raw);
   if (!shape.success) {

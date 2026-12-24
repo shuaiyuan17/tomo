@@ -221,11 +221,6 @@
       "count": 1
     }
   },
-  "src/permissions/sandbox-reload.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/runtime/opencode/context.ts": {
     "complexity": {
       "count": 1

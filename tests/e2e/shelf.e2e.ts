@@ -1142,9 +1142,9 @@ it("on a wide screen a PDF shows in the pane, in the browser's own viewer, with 
   const csp = (await page.request.get(`${base}/`)).headers()["content-security-policy"];
   expect(csp).toContain("frame-src 'self';");
   expect(csp).toContain("object-src 'none'");
-  // Full screen takes the frame with it.
+  // Full screen takes the frame with it. (Over the window once the pane has glided in: until then its box is a moving one's.)
   await pane.getByRole("button", { name: "Full screen" }).click();
-  expect(await pane.boundingBox()).toMatchObject({ x: 0, y: 0, width: 1600, height: 900 });
+  await browserExpect.poll(() => pane.boundingBox()).toMatchObject({ x: 0, y: 0, width: 1600, height: 900 });
   expect((await frame.boundingBox())?.height).toBeGreaterThan(800);
   await page.keyboard.press("Escape");
   await browserExpect(pane).not.toHaveAttribute("data-expanded");

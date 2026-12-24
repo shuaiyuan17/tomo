@@ -11,8 +11,9 @@ import { awaitingOutput, chatRows, rowId, rowStamps, runningStep } from "./chat-
 import { Composer, type ComposerHandle } from "./composer.js";
 import { LinkCardsEnabled } from "./link-cards.js";
 import { DayDivider, HistorySkeleton, LiveReply, parseHistory, PendingMessage, RecordedMessage, rowHidden, Step, ThinkingDots, type RowActions, type SentAttachments } from "./conversation-rows.js";
-import { asSaid, blockKey, interleave, messageKey, NO_TOOLS, pendingKey, saidFrom, type TurnOutput } from "./inline-tools.js";
+import { asSaid, blockKey, interleave, keepSame, messageKey, NO_TOOLS, pendingKey, saidFrom, type Timeline, type TurnOutput } from "./inline-tools.js";
 import { trapTab } from "./layers.js";
+import { callKey, LeftBehind } from "./left-behind.js";
 import { dayDividers, metaShown, previousShown, type MetaStamp } from "./message-meta.js";
 
 import { useAppeared, useWaitShown } from "./motion.js";
@@ -194,10 +195,16 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const latest = newestRequest?.state === "interrupted" && historyStatus === "loading" ? undefined : newestRequest;
   const turnActive = latest?.state === "running" || latest?.state === "queued" || !!sessionActivity;
   const toolsSince = historyStatus === "ready" || historyStatus === "loading-older"
-    ? (history.nextCursor && said[0] ? saidFrom(said[0]) : 0) : null;
+    // From the message before: the oldest loaded reply has all of its turn's calls, and does not grow once earlier ones load.
+    ? (history.nextCursor && said[0] ? history.previous?.at ?? saidFrom(said[0]) : 0) : null;
   const tools = useSessionTools(sessionId, toolsSince, revision, turnActive, store.onToolEvent);
   const toolsCutoff = history.nextCursor ? toolsSince ?? 0 : 0;
-  const timeline = useMemo(() => interleave(said, tools.items, toolsCutoff, { live: blocks, pending: pendingUsers }), [said, tools.items, toolsCutoff, blocks, pendingUsers]);
+  // What a call did not touch stays the same object, so the memoized history does not render for it.
+  const lastTimeline = useRef<Timeline>(undefined);
+  const timeline = useMemo(() => {
+    const next = interleave(said, tools.items, toolsCutoff, { live: blocks, pending: pendingUsers, here: { sessionId, ownerConversation }, turns: tools.turns, previous: history.previous });
+    return lastTimeline.current = lastTimeline.current ? keepSame(lastTimeline.current, next) : next;
+  }, [said, tools.items, tools.turns, toolsCutoff, blocks, pendingUsers, sessionId, ownerConversation, history.previous]);
   const parsed = useMemo(() => parseHistory(said), [said]);
   const messageIndex = useMemo(() => new Map(said.map((m, i) => [m.id, i])), [said]);
   // Short quotes match for sure only once the whole history is loaded (an older "OK" may be the one).
@@ -234,7 +241,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const appearedRows = useAppeared(rowIds, scope, settled);
   const appearedBlocks = useAppeared(blockIds, scope, settled);
   // The running turn's steps rise in as they come too (the first often takes over from the dots).
-  const trailingIds = useMemo(() => timeline.trailing.filter((entry) => entry.kind !== "live").map((step) => step.key), [timeline.trailing]);
+  const trailingIds = useMemo(() => timeline.trailing.flatMap((entry) => entry.kind === "live" ? [] : entry.kind === "left" ? entry.calls.map(callKey) : [entry.key]), [timeline.trailing]);
   const appearedSteps = useAppeared(trailingIds, scope, settled && tools !== NO_TOOLS); // (They are read after the messages.)
   // A reply that was shown streaming in does not rise a second time when it is recorded (its blocks have
   // finished coming in by then: settled-history.ts). One recorded before any block of it was shown rises
@@ -260,11 +267,14 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const onChoice = useCallback((key: string, value: boolean) => setOpenGroups((old) => old[key] === value ? old : { ...old, [key]: value }), []);
   const steps = useMemo(() => ({ choices: openGroups, onChoice }), [openGroups, onChoice]);
-  const lastWords = timeline.trailing.map((entry) => entry.kind).lastIndexOf("live");
+  // Before the last words, or what an earlier turn left behind, nothing is running any more.
+  const lastSettled = timeline.trailing.map((entry, i) => entry.kind === "live" || (entry.kind === "left" && i < timeline.trailing.length - 1)).lastIndexOf(true);
   /** What a turn put out, in its order. A later block of a reply goes on without a header, straight under the one before it or after a step. */
-  const output = (entries: readonly TurnOutput[], running: (entry: TurnOutput, i: number) => boolean, enter = false) => entries.map((entry, i) => entry.kind === "live"
+  const output = (entries: readonly TurnOutput[], running: (entry: TurnOutput, i: number) => boolean, { enter = false, above = "none" }: { enter?: boolean; above?: "words" | "step" | "none" } = {}) => entries.map((entry, i) => entry.kind === "live"
     ? <LiveReply key={entry.key} block={entry.block} enter={enter && appearedBlocks.has(entry.key)} agent={agent} sessionId={sessionId}
       continued={entries.slice(0, i).some((earlier) => earlier.kind === "live" && blockKey(earlier.block) === blockKey(entry.block))} afterStep={entries[i - 1]?.kind !== "live"} />
+    : entry.kind === "left" ? <LeftBehind key={entry.key} block={entry} running={running(entry, i)} entering={enter ? appearedSteps : undefined} {...steps}
+      under={!entries[i - 1] ? above : entries[i - 1]!.kind === "live" ? "words" : "step"} />
     : <Step key={entry.key} block={entry} running={running(entry, i)} enter={enter && appearedSteps.has(entry.key)} {...steps} />);
   const rowProps = useMemo(() => ({ agent, group, writable, live, sessionId, actions, receipts: ownerConversation }), [agent, group, writable, live, sessionId, actions, ownerConversation]);
   const pending = (request: WebRequest) => <PendingMessage key={request.requestId} request={request} sent={sent[request.requestId]} reactions={reactions.get(request.requestId) ?? NO_REACTIONS}
@@ -358,8 +368,9 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
               flash={flashId === message.id}
               confirming={!!message.requestId && confirmDismiss === message.requestId} {...rowProps} />;
           })()}</div>}
+        {row.kind === "message" && output(row.after, () => false, { above: !hiddenRows[messageIndex.get(row.message.id) ?? -1] ? "words" : row.before.length ? "step" : "none" })}
         {rowIndex === rows.length - 1 && <>
-          {output(timeline.trailing, (entry, i) => turnActive && (entry.kind === "todos" || i > lastWords), true)}
+          {output(timeline.trailing, (entry, i) => turnActive && (entry.kind === "todos" || i > lastSettled), { enter: true })}
           {thinking && <ThinkingDots afterTapback={lastIsTapback(row)} />}
         </>}
         {/* A change of day: at the end of the earlier row, so no row ever changes at its top (chat-rows.ts). */}

@@ -44,6 +44,10 @@ describe("store-owned web history reads", () => {
     const older = await readHistoryPage(dirs, key, newest.nextCursor!);
     expect(older.messages).toHaveLength(22); expect(older.messages[0].content).toBe("archive sidecar");
     expect(older.nextCursor).toBeNull();
+    // The message before the page, without its words; nothing is before the first page of all.
+    const last = older.messages.at(-1)!;
+    expect(newest.previous).toEqual({ id: last.id, role: "user", at: last.timestamp });
+    expect(older).not.toHaveProperty("previous");
     expect(new Set([...older.messages, ...newest.messages].map((m) => m.id)).size).toBe(122);
     expect(state()).toEqual(before);
   });

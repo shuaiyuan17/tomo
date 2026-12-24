@@ -206,6 +206,23 @@ describe("useHistory: letting go of a long history", () => {
     expect(shown()).toEqual(ids(1, 240));
   });
 
+  it("the message before the first one goes with whichever page begins the history", async () => {
+    const from = (first: number, last: number, cursor: string | null, at?: number) => ({ ...page(ids(first, last), cursor, "r1"), ...(at !== undefined ? { previous: { id: `m${first - 1}`, role: "user" as const, at } } : {}) });
+    render(0);
+    await act(async () => calls.at(-1)!.settle.resolve(from(101, 200, "c101", 1_000)));
+    expect(state.history.previous?.at).toBe(1_000);
+    render(1);
+    await act(async () => calls.at(-1)!.settle.resolve(from(191, 290, "c191", 1_900)));
+    render(2);
+    await act(async () => calls.at(-1)!.settle.resolve(from(281, 380, "c281", 2_800)));
+    expect(state.history.previous?.at).toBe(1_000);
+    act(() => state.letGo());
+    expect(state.history).toMatchObject({ nextCursor: "c281", previous: { id: "m280", at: 2_800 } });
+    act(() => { void state.loadOlder(); });
+    await act(async () => calls.at(-1)!.settle.resolve(from(1, 280, null)));
+    expect(state.history.previous).toBeUndefined();
+  });
+
   it("remembers which requests and replies it let go are recorded, each for what it is", async () => {
     await upTo(200);
     render(1); // A page whose first messages carry their ids.

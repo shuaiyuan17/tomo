@@ -223,6 +223,20 @@ export function mayHoldToolBlocks(line: string): boolean {
   return line.includes('"tool_use"') || line.includes('"tool_result"') || line.includes(TASK_NOTIFICATION_OPEN);
 }
 
+/**
+ * The prompt a turn starts with: a user record that is no tool result, nothing the CLI slipped in while one ran
+ * (`isMeta`: an image's size, a skill's text) and no summary a compaction left. What reaches a running turn is an attachment.
+ * `id`: the CLI's own for the prompt, which every user record of its turn carries (an interruption's note too).
+ */
+export function turnStart(line: string): { id?: string; at: number } | undefined {
+  if (!line.includes('"type":"user"') || line.includes('"type":"tool_result"') || isSidechainLine(line)) return undefined;
+  let record: { type?: unknown; timestamp?: unknown; promptId?: unknown; isMeta?: unknown; isCompactSummary?: unknown } | null;
+  try { record = JSON.parse(line) as typeof record; } catch { return undefined; }
+  if (record?.type !== "user" || record.isMeta || record.isCompactSummary || typeof record.timestamp !== "string") return undefined;
+  const at = Date.parse(record.timestamp);
+  return Number.isFinite(at) ? { at, ...(typeof record.promptId === "string" && record.promptId ? { id: record.promptId } : {}) } : undefined;
+}
+
 // ---- Task notifications: a background task reporting back into the conversation ----
 
 const TASK_NOTIFICATION_OPEN = "<task-notification>";

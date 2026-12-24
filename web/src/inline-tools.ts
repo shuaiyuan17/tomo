@@ -1,6 +1,6 @@
-import type { HistoryMessage, SessionTools, SubagentItem, WebRequest, WebSnapshot } from "../../src/web/protocol.js";
-import { groupRows, viewRows, type ViewBlock, type ViewRow } from "./subagent.js";
-import { shownOnMessage } from "./activity.js";
+import type { HistoryMessage, HistoryPage, SessionTools, SubagentItem, WebRequest, WebSnapshot } from "../../src/web/protocol.js";
+import { groupRows, viewRows, type ToolRow, type ViewBlock, type ViewRow } from "./subagent.js";
+import { leftFamily, sentHere, shownOnMessage, type Here } from "./activity.js";
 import { appendedIds } from "./motion.js";
 import { i18n } from "./i18n/index.js";
 
@@ -11,14 +11,25 @@ import { i18n } from "./i18n/index.js";
  * between the chat's own messages by time.
  */
 
+type TurnStart = NonNullable<SessionTools["turns"]>[number];
 /**
  * `complete: false`: the first scan stopped at its cap before reaching the oldest loaded message (older calls are not shown).
  * `unreadable`: the server met transcript lines it could not read since the last fresh scan (some calls may be missing).
+ * `turns`: where each turn began, in order (none from an older daemon).
  */
-export interface ToolsState { transcript: string; end: number; items: SubagentItem[]; complete: boolean; unreadable: boolean }
-export const NO_TOOLS: ToolsState = { transcript: "", end: 0, items: [], complete: true, unreadable: false };
+export interface ToolsState { transcript: string; end: number; items: SubagentItem[]; complete: boolean; unreadable: boolean; turns: readonly TurnStart[] }
+export const NO_TOOLS: ToolsState = { transcript: "", end: 0, items: [], complete: true, unreadable: false, turns: [] };
 /** Items kept in memory for one conversation; the oldest go first. */
 const MAX_KEPT_TOOL_ITEMS = 2_000;
+
+/** A turn known by more than one of its records began at the first. */
+function mergeTurns(known: readonly TurnStart[], read: readonly TurnStart[] = []): readonly TurnStart[] {
+  const byId = new Map(known.map((turn) => [turn.id, turn]));
+  const fresh = read.filter((turn) => turn.offset < (byId.get(turn.id)?.offset ?? Infinity));
+  if (!fresh.length) return known;
+  for (const turn of fresh) byId.set(turn.id, turn);
+  return [...byId.values()].sort((a, b) => a.offset - b.offset).slice(-MAX_KEPT_TOOL_ITEMS);
+}
 
 /**
  * A tail read (`after`) appends what is new, by item id (a byte offset, so stable). A fresh scan (`from`) brings the
@@ -27,41 +38,46 @@ const MAX_KEPT_TOOL_ITEMS = 2_000;
 export function mergeTools(state: ToolsState, page: SessionTools, kind: "full" | "newer"): ToolsState {
   if (kind === "full" || page.transcript !== state.transcript) {
     const read = new Set(page.items.map((item) => item.id));
-    const before = page.transcript === state.transcript && page.end >= state.end ? state.items.filter((item) => !read.has(item.id)) : [];
-    return { transcript: page.transcript, end: page.end, items: [...before, ...page.items].slice(-MAX_KEPT_TOOL_ITEMS), complete: page.complete, unreadable: !!page.unreadable };
+    const same = page.transcript === state.transcript && page.end >= state.end;
+    const before = same ? state.items.filter((item) => !read.has(item.id)) : [];
+    return { transcript: page.transcript, end: page.end, items: [...before, ...page.items].slice(-MAX_KEPT_TOOL_ITEMS), complete: page.complete, unreadable: !!page.unreadable, turns: mergeTurns(same ? state.turns : [], page.turns) };
   }
   const seen = new Set(state.items.map((item) => item.id));
   const fresh = page.items.filter((item) => !seen.has(item.id));
-  const end = Math.max(state.end, page.end), unreadable = state.unreadable || !!page.unreadable;
+  const end = Math.max(state.end, page.end), unreadable = state.unreadable || !!page.unreadable, turns = mergeTurns(state.turns, page.turns);
   // Nothing new (most polls while a turn runs): the same state, so the chat does not re-render for it.
-  if (!fresh.length && end === state.end && unreadable === state.unreadable) return state;
+  if (!fresh.length && end === state.end && unreadable === state.unreadable && turns === state.turns) return state;
   const items = fresh.length ? [...state.items, ...fresh].slice(-MAX_KEPT_TOOL_ITEMS) : state.items;
-  return { transcript: state.transcript, end, items, complete: state.complete, unreadable };
+  return { transcript: state.transcript, end, items, complete: state.complete, unreadable, turns };
 }
 
 /** A tool block in the chat, keyed so its open/closed state survives paging and live updates. */
-export type ToolBlock = Extract<ViewBlock, { kind: "tool" | "group" | "todos" | "sources" | "card" | "more" }> & { key: string };
+export type ToolBlock = Extract<ViewBlock, { kind: "tool" | "group" | "todos" | "sources" | "card" }> & { key: string };
+/** What a turn left behind (left-items.ts), as one block: under everything else the turn put out. */
+export interface LeftBlock { kind: "left"; key: string; calls: [ToolRow, ...ToolRow[]] }
 export type LiveBlock = WebSnapshot["blocks"][number];
-/** What a turn put out, in order: its steps, and the words of a reply still being written. */
-export type TurnOutput = ToolBlock | { kind: "live"; key: string; block: LiveBlock };
+/** What a turn put out, in order: its steps, and the words of a reply still being written; then what it left behind. */
+export type TurnOutput = ToolBlock | LeftBlock | { kind: "live"; key: string; block: LiveBlock };
 /** A recorded reply's words with the steps made between them. */
 export type ReplyPart = { kind: "words"; key: string; text: string } | ToolBlock;
-/** `parts`: only when steps were made between its words; else the message is its `content` whole. */
-export type TimelineEntry = { kind: "message"; message: HistoryMessage; parts?: ReplyPart[] } | { kind: "tools"; block: TurnOutput };
+/** `parts`: only when steps were made between its words; else the message is its `content` whole. `after`: it belongs to the message before it. */
+export type TimelineEntry = { kind: "message"; message: HistoryMessage; parts?: ReplyPart[] } | { kind: "tools"; block: TurnOutput; after?: true };
 
 /** A run of calls is keyed by its first call (a run only grows at its end); todos and sources carry their own key. */
 const keyed = (block: ToolBlock): ToolBlock => block.kind === "group" ? { ...block, key: `calls:${block.key}` }
   : block.kind === "tool" ? { ...block, key: `call:${block.row.toolUseId}` } : block;
-const isToolBlock = (block: ViewBlock): block is ToolBlock => block.kind === "tool" || block.kind === "group" || block.kind === "todos" || block.kind === "sources" || block.kind === "card" || block.kind === "more";
+const isToolBlock = (block: ViewBlock): block is ToolBlock => block.kind === "tool" || block.kind === "group" || block.kind === "todos" || block.kind === "sources" || block.kind === "card";
 
-const pieces = new WeakMap<HistoryMessage, { cuts: string; messages: HistoryMessage[] }>();
+/** A message as it was said (`asSaid`): dated by its last words. `ended`: when its turn was over, which is when it was recorded. */
+type SaidMessage = HistoryMessage & { ended?: number };
+const pieces = new WeakMap<HistoryMessage, { cuts: string; messages: SaidMessage[] }>();
 /**
  * The history as it was said. A reply is recorded once, when its turn is over (`said`: when each of its
  * blocks was written): a message of the owner's that came in between splits it, and each piece stands
  * where, and is dated when, its last words were written. The last piece keeps the record's id. The same
  * record gives the same objects, so memoized rows stay as they are.
  */
-export function asSaid(messages: readonly HistoryMessage[]): readonly HistoryMessage[] {
+export function asSaid(messages: readonly HistoryMessage[]): readonly SaidMessage[] {
   if (!messages.some((message) => message.said?.length)) return messages;
   const others = messages.filter((message) => message.role === "user").map((message) => message.timestamp);
   return messages.flatMap((message) => {
@@ -73,7 +89,7 @@ export function asSaid(messages: readonly HistoryMessage[]): readonly HistoryMes
     const made = [0, ...cuts].map((from, i) => {
       const own = said.slice(from, cuts[i]), start = from ? own[0]!.start : 0;
       return { ...message, ...(i < cuts.length ? { id: `${message.id}~${i}` } : {}), content: i < cuts.length ? message.content.slice(start, said[cuts[i]!]!.start).trimEnd() : message.content.slice(start),
-        timestamp: own.at(-1)!.at, said: own.map((block) => ({ start: block.start - start, at: block.at })) };
+        timestamp: own.at(-1)!.at, ended: message.timestamp, said: own.map((block) => ({ start: block.start - start, at: block.at })) };
     });
     pieces.set(message, { cuts: cuts.join(), messages: made });
     return made;
@@ -83,74 +99,157 @@ export function asSaid(messages: readonly HistoryMessage[]): readonly HistoryMes
 /** When the first words of a message were written. */
 export const saidFrom = (message: HistoryMessage) => message.said?.[0]?.at ?? message.timestamp;
 
+/** What a reply's turn put out (`blocks`; `words`: which of its own words each text is), as what came before its words, those with the steps between them, and after. */
+function aroundWords(message: SaidMessage, words: ReadonlyMap<string, number>, blocks: readonly ViewBlock[], output: (blocks: readonly ViewBlock[]) => TurnOutput[]):
+  { ahead: TurnOutput[]; parts: ReplyPart[]; rest: TurnOutput[] } {
+  const said = message.said ?? [];
+  const wordsAt = (block: ViewBlock | undefined) => block?.kind === "text" ? words.get(block.row.id) : undefined;
+  const first = blocks.findIndex((block) => wordsAt(block) !== undefined);
+  let end = blocks.length;
+  while (end && wordsAt(blocks[end - 1]) === undefined) end--;
+  const parts: ReplyPart[] = [];
+  for (let i = first; i < end; i++) {
+    const block = blocks[i]!, from = wordsAt(block);
+    if (from === undefined) { if (isToolBlock(block)) parts.push(keyed(block)); continue; }
+    let to = from + 1;
+    while (wordsAt(blocks[i + 1]) === to) { to++; i++; }
+    parts.push({ kind: "words", key: `words:${from}`, text: message.content.slice(from ? said[from]!.start : 0, said[to]?.start) });
+  }
+  // (Another turn's words still being written, or what it left behind, have no place inside this one.)
+  const strays = [...output(blocks.slice(first, end)).filter((block) => block.kind === "live" || block.kind === "left"), ...output(blocks.slice(end)).filter((block) => block.kind === "live")];
+  return { ahead: [...output(blocks.slice(0, first)), ...strays], parts, rest: output(blocks.slice(end)).filter((block) => block.kind !== "live") };
+}
+
+const lineOf = (row: ViewRow) => Number(row.id.split(":")[0]);
+/** The message before the oldest loaded one, as `asSaid` would have it, without its words. */
+const unloaded = ({ id, role, at, saidAt }: NonNullable<HistoryPage["previous"]>): SaidMessage => ({ id, role, channel: "", content: "", timestamp: saidAt ?? at,
+  ...(saidAt !== undefined ? { ended: at, said: [{ start: 0, at: saidAt }] } : {}) });
+
+export interface Timeline { entries: TimelineEntry[]; beforePending: TurnOutput[][]; trailing: TurnOutput[] }
 /**
  * Messages (`asSaid`) in order with the tool calls made before each placed in front of
  * it: the calls of one turn fold into a group (one call stays a row), the
  * text is never folded; the turn's todo list and the pages it used are their
  * own rows (groupRows). Calls made between a reply's words are among its `parts`.
+ * What the turn left behind (left-items.ts) goes under all of it, whenever it was made: under the reply (`after`), or
+ * under the steps of a turn without one. So does a step made after the reply's last words, up to the turn's end.
+ * A turn that ended without a word (a heartbeat, a schedule) keeps what it left behind to itself, where it happened: `turns`
+ * says where each began, so the next turn's reply never takes it. (Without them, from an older daemon, it does.)
  * Calls after the last message are `trailing` (the turn still running). Calls before `since`
- * (the oldest loaded message, when older history is not loaded yet), calls without a time and calls whose
+ * (when older history is not loaded yet), those that are `previous`'s (the message before the oldest loaded one), calls without a time and calls whose
  * effect shows on a message itself (a reaction: shownOnMessage) are left out.
  *
  * `live`: the running turn's words, placed among its calls by when they were written (without a time, from
  * an older Tomo: after them). `pending`: the owner's messages not recorded yet; what came before each is `beforePending`.
+ * `here`: the conversation on screen.
  */
-export function interleave(messages: readonly HistoryMessage[], items: readonly SubagentItem[], since = 0,
-  { live = [], pending = [] }: { live?: readonly LiveBlock[]; pending?: readonly WebRequest[] } = {}):
-  { entries: TimelineEntry[]; beforePending: TurnOutput[][]; trailing: TurnOutput[] } {
+export function interleave(messages: readonly SaidMessage[], items: readonly SubagentItem[], since = 0,
+  { live = [], pending = [], here = {}, turns = [], previous }: { live?: readonly LiveBlock[]; pending?: readonly WebRequest[]; here?: Here; turns?: readonly TurnStart[]; previous?: HistoryPage["previous"] } = {}):
+  Timeline {
   const times = new Map<string, number>();
   for (const item of items) if ((item.kind === "tool" || item.kind === "todos") && item.ts !== undefined) times.set(item.id, item.ts);
   const rows = viewRows([...items]).filter((row) => (row.kind === "tool" || row.kind === "todos") && (times.get(row.id) ?? -1) >= since
     && !(row.kind === "tool" && shownOnMessage(row)));
-  let nextRow = 0, nextLive = 0;
+  let nextRow = 0, nextLive = 0, nextTurn = 0;
   /** What the turn put out before `time` and was not placed yet. Words written in the same instant as a call lead to it. */
-  const outputBefore = (time: number): ViewRow[] => {
+  let left: ToolRow[] = [];
+  const leftBehind = (): LeftBlock[] => {
+    const [first, ...rest] = left;
+    left = [];
+    return first ? [{ kind: "left", key: `left:${first.toolUseId}`, calls: [first, ...rest] }] : [];
+  };
+  /** What a turn left behind that ended with nothing after it, by the row that stands for it in a run. */
+  const closed = new Map<string, LeftBlock>();
+  /** `run` without what was left behind, which waits for the end of its turn. `within`: only what is the running turn's. */
+  const outputBefore = (time: number, within = false): ViewRow[] => {
     const run: ViewRow[] = [];
     for (;;) {
       const row = rows[nextRow], block = live[nextLive];
       const rowAt = row ? times.get(row.id)! : Infinity, liveAt = block ? block.at ?? Infinity : Infinity;
-      if (block && liveAt < time && liveAt <= rowAt) { run.push({ kind: "text", id: block.id, text: "", truncated: false }); nextLive++; }
-      else if (row && rowAt < time) { run.push(row); nextRow++; }
+      const words = liveAt < time && liveAt <= rowAt;
+      // By its place among the calls, which the transcript gives; among words and messages, by when it was written.
+      const turn = turns[nextTurn], ahead = !row || (turn && turn.offset <= lineOf(row));
+      if (turn && ahead && ((!words && rowAt < time) || turn.at <= Math.min(liveAt, time))) {
+        if (within) return run;
+        nextTurn++;
+        for (const it of leftBehind()) { closed.set(it.key, it); run.push({ kind: "message", id: it.key, text: "", truncated: false }); }
+        continue;
+      }
+      if (block && words) { run.push({ kind: "text", id: block.id, text: "", truncated: false }); nextLive++; }
+      else if (row && rowAt < time) {
+        if (row.kind === "tool" && leftFamily(row) && !sentHere(row, here)) left.push(row); else run.push(row);
+        nextRow++;
+      }
       else return run;
     }
   };
   const byId = new Map(live.map((block) => [block.id, block]));
   const output = (blocks: readonly ViewBlock[]): TurnOutput[] => blocks.flatMap((block): TurnOutput[] => {
     if (isToolBlock(block)) return [keyed(block)];
+    if (block.kind === "message") return [closed.get(block.row.id)!];
     const words = block.kind === "text" ? byId.get(block.row.id) : undefined;
     return words ? [{ kind: "live", key: words.id, block: words }] : [];
   });
-  const before = (blocks: readonly ViewBlock[]) => output(blocks).map((block) => ({ kind: "tools" as const, block }));
+  const before = (blocks: readonly TurnOutput[]) => blocks.map((block) => ({ kind: "tools" as const, block }));
+  const after = (blocks: readonly TurnOutput[]) => blocks.map((block) => ({ kind: "tools" as const, block, after: true as const }));
 
   const entries: TimelineEntry[] = [];
-  for (const message of messages) {
+  // The message before is placed as if it were loaded: the calls of its own instant are its, or the next one's, by the same rules.
+  const placed = previous ? [unloaded(previous), ...messages] : messages;
+  for (const [at, message] of placed.entries()) {
+    // (Words still being written are nobody's yet: they stay, above what came after them.)
+    if (previous && at === 1) entries.splice(0, entries.length, ...entries.flatMap((entry) => entry.kind === "tools" && entry.block.kind === "live" ? [{ kind: entry.kind, block: entry.block }] : []));
     const said = message.said ?? [];
-    if (!said.length) { entries.push(...before(groupRows(outputBefore(message.timestamp))), { kind: "message", message }); continue; }
+    if (!said.length) {
+      const steps = output(groupRows(outputBefore(message.timestamp)));
+      if (message.role === "assistant") entries.push(...before(steps), { kind: "message", message }, ...after(leftBehind()));
+      else entries.push(...before([...steps, ...leftBehind()]), { kind: "message", message });
+      continue;
+    }
     const run: ViewRow[] = [], words = new Map<string, number>();
     for (const [i, { at }] of said.entries()) {
       const id = `${message.id}:${i}`;
       words.set(id, i);
       run.push(...outputBefore(at), { kind: "text", id, text: "", truncated: false });
     }
-    const blocks = groupRows(run);
-    const wordsAt = (block: ViewBlock | undefined) => block?.kind === "text" ? words.get(block.row.id) : undefined;
-    const first = blocks.findIndex((block) => wordsAt(block) !== undefined);
-    const parts: ReplyPart[] = [];
-    for (let i = first; i < blocks.length; i++) {
-      const block = blocks[i]!, from = wordsAt(block);
-      if (from === undefined) { if (isToolBlock(block)) parts.push(keyed(block)); continue; }
-      let to = from + 1;
-      while (wordsAt(blocks[i + 1]) === to) { to++; i++; }
-      parts.push({ kind: "words", key: `words:${from}`, text: message.content.slice(from ? said[from]!.start : 0, said[to]?.start) });
-    }
-    // (Another turn's words still being written have no place inside this one.)
-    const strays = before(blocks.slice(first)).filter((entry) => entry.block.kind === "live");
-    entries.push(...before(blocks.slice(0, first)), ...strays, { kind: "message", message, ...(parts.length > 1 ? { parts } : {}) });
+    // The rest of its turn, unless somebody wrote meanwhile. (`+ 1`: a call in the instant it was recorded is its own.)
+    const next = placed[at + 1];
+    run.push(...outputBefore(Math.min(next?.role === "user" ? next.timestamp : Infinity, (message.ended ?? message.timestamp) + 1), true));
+    const { ahead, parts, rest } = aroundWords(message, words, groupRows(run), output);
+    entries.push(...before(ahead), { kind: "message", message, ...(parts.length > 1 ? { parts } : {}) }, ...after([...rest, ...leftBehind()]));
   }
-  const beforePending = pending.map((request) => output(groupRows(outputBefore(request.timestamp ?? -Infinity))));
+  const beforePending = pending.map((request) => [...output(groupRows(outputBefore(request.timestamp ?? -Infinity))), ...leftBehind()]);
   const rest = outputBefore(Infinity);
   for (const block of live.slice(nextLive)) rest.push({ kind: "text", id: block.id, text: "", truncated: false });
-  return { entries, beforePending, trailing: output(groupRows(rest)) };
+  return { entries, beforePending, trailing: [...output(groupRows(rest)), ...leftBehind()] };
+}
+
+const sameList = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((it, i) => it === b[i]);
+function sameBlock(a: TurnOutput, b: TurnOutput): boolean {
+  if (a.kind === "group") return b.kind === "group" && sameList(a.steps, b.steps);
+  if (a.kind === "left") return b.kind === "left" && sameList(a.calls, b.calls);
+  if (a.kind === "live") return b.kind === "live" && a.block === b.block;
+  if (a.kind === "sources") return b.kind === "sources" && a.sources.length === b.sources.length && a.sources.every(({ url, title }, i) => url === b.sources[i]!.url && title === b.sources[i]!.title);
+  return a.kind === b.kind && a.row === b.row;
+}
+/**
+ * `next`, with every block and every reply's parts that say the same as in `old` being the same objects: a call in the
+ * running turn then renders that turn, not all the history's (their rows are memoized).
+ */
+export function keepSame(old: Timeline, next: Timeline): Timeline {
+  const blocks = new Map<string, TurnOutput>(), parts = new Map<string, ReplyPart[]>();
+  for (const entry of old.entries) {
+    if (entry.kind === "tools") blocks.set(entry.block.key, entry.block);
+    else if (entry.parts) { parts.set(entry.message.id, entry.parts); for (const part of entry.parts) if (part.kind !== "words") blocks.set(part.key, part); }
+  }
+  for (const block of [...old.beforePending.flat(), ...old.trailing]) blocks.set(block.key, block);
+  const kept = <T extends TurnOutput>(block: T): T => { const known = blocks.get(block.key); return known && sameBlock(known, block) ? known as T : block; };
+  const keptParts = (id: string, made: ReplyPart[]): ReplyPart[] => {
+    const known = parts.get(id), now = made.map((part) => part.kind === "words" ? part : kept(part));
+    return known?.length === now.length && now.every((part, i) => { const was = known[i]!; return part === was || (part.kind === "words" && was.kind === "words" && part.key === was.key && part.text === was.text); }) ? known : now;
+  };
+  return { entries: next.entries.map((entry) => entry.kind === "tools" ? { ...entry, block: kept(entry.block) } : entry.parts ? { ...entry, parts: keptParts(entry.message.id, entry.parts) } : entry),
+    beforePending: next.beforePending.map((list) => list.map(kept)), trailing: next.trailing.map(kept) };
 }
 
 // ---- "N new messages ↓" ----

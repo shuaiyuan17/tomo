@@ -61,6 +61,6 @@ describe("tomo config → Language (config `locale`)", () => {
 
   it("is in the tomo config menu", () => {
     const menu = readFileSync(join(import.meta.dirname, "..", "src", "cli", "config", "index.ts"), "utf8");
-    expect(menu).toContain('if (choice === "language") await configLanguage();');
+    expect(menu).toContain("  language: configLanguage,");
   });
 });

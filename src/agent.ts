@@ -420,6 +420,7 @@ export class Agent {
     const retrying = new Set(this.state.channels.filter((ch) => ch.reachable?.() === false).map((ch) => ch.name));
     // A file moved aside before now (this start, or a run that went away before telling the owner).
     this.parts.pendingNotesNotice.start();
+    this.parts.toolImages.start();
     this.tellDatabaseDamaged();
     // A message whose channel did not come up stays in the inbox for the
     // next start, and one whose channel is still retrying waits for it to
@@ -533,6 +534,7 @@ export class Agent {
     this.browserTakeover.shutdown();
     const sweep = this.parts.maintenance.stop();
     this.parts.pendingNotesNotice.stop();
+    this.parts.toolImages.stop();
     this.parts.commands.stop();
 
     // Before any session closes: a token exchange still in flight gets its

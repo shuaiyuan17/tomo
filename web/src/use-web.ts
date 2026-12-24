@@ -44,7 +44,7 @@ export interface WebStore {
   getState(): WebState;
   subscribe(listener: () => void): () => void;
   /** Listeners, not state: a turn's burst of tool events must not re-render the whole page. */
-  onToolEvent(listener: (sessionId: string) => void): () => void;
+  onToolEvent(listener: (sessionId: string, picturesOf?: string) => void): () => void;
   /** By `turnId`, which differs from the request id when the request joined a running turn. */
   discardRecordedBlocks(recordedIds: Set<string>): void;
   refreshBootstrap(): Promise<WebBootstrap>;
@@ -78,11 +78,11 @@ function initialState(): WebState {
 
 export function createWebStore(): WebStore & {
   setState: (updater: (old: WebState) => WebState) => void;
-  emitToolEvent: (sessionId: string) => void;
+  emitToolEvent: (sessionId: string, picturesOf?: string) => void;
 } {
   let state = initialState();
   const listeners = new Set<() => void>();
-  const toolListeners = new Set<(sessionId: string) => void>();
+  const toolListeners = new Set<(sessionId: string, picturesOf?: string) => void>();
 
   const setState = (updater: (old: WebState) => WebState) => {
     const next = updater(state);
@@ -101,8 +101,8 @@ export function createWebStore(): WebStore & {
       toolListeners.add(listener);
       return () => { toolListeners.delete(listener); };
     },
-    emitToolEvent: (sessionId) => {
-      for (const listener of toolListeners) listener(sessionId);
+    emitToolEvent: (sessionId, picturesOf) => {
+      for (const listener of toolListeners) listener(sessionId, picturesOf);
     },
     setState,
     refreshBootstrap: async () => {

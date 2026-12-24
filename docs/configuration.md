@@ -714,6 +714,7 @@ What compaction moves out is appended to `data/sessions/_archive_<sdkSessionId>.
     pet.json                  # Virtual pet state
     push-devices.json         # Phones that get notifications: push token and encryption key (0600). Not in backups: the app registers again
     summons.json              # Active group summons
+    web/tool-images/          # Pictures tools returned, for the web chat (30 days, 200 MB at most). Not in backups
     startup.json              # How the last start went: each channel up or down and why (read by `tomo start` / `tomo status`)
     usage/YYYY-MM.ndjson      # Usage ledger: estimated cost and tokens per turn, per model
     usage/backfill.ndjson     # History from before the ledger started (written by 0.17 and older)

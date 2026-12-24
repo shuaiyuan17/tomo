@@ -1,7 +1,8 @@
-import { memo, useMemo, useState } from "react";
+import { Fragment, memo, useMemo, useState } from "react";
 import { ArrowUpRightIcon, BotIcon, BrainIcon, CircleCheckIcon, CircleDotIcon, CircleIcon, FilePenLineIcon, FileTextIcon, GlobeIcon, ImageIcon,
   LayersIcon, ListTodoIcon, MessageSquareTextIcon, SearchIcon, TerminalIcon, WrenchIcon, type LucideIcon } from "lucide-react";
 import type { TodoEntry, WebSource } from "../../src/web/protocol.js";
+import type { ToolPicture } from "../../src/web/tool-images.js";
 import { cn } from "@/lib/utils";
 import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceDescription, TraceIcon, TraceLine, TraceTitle,
   type TraceStatus } from "@/components/ui/trace";
@@ -16,6 +17,7 @@ import { RunningMark } from "./running-mark.js";
 import { useNow } from "./use-now.js";
 import { ActivityCard } from "./activity-card.js";
 import { toolInputView, toolTitleView } from "./tool-input.js";
+import { ToolPictures } from "./tool-pictures.js";
 
 /** A turn's steps as Trace lines (components/ui/trace.tsx), for the task view and the chat; a call's detail renders only once opened. */
 
@@ -44,8 +46,11 @@ function StateText({ status }: { status?: TraceStatus }) {
 /** Its shrink factor dwarfs the title's, so the title gives up nothing (a fraction of a pixel would show an ellipsis) until this is at its minimum. */
 const YIELDS = "min-w-12 shrink-[10000] truncate";
 
-export const ToolCall = memo(function ToolCall({ row, running }: { row: ToolRow; running: boolean }) {
+/** `gallery`: the ids of every picture in its group, in order and joined by spaces: what the viewer pages through. `inRun`: its pictures stand under its run of calls (ToolGroup), and here only in the detail. */
+export const ToolCall = memo(function ToolCall({ row, running, gallery, inRun = false }: { row: ToolRow; running: boolean; gallery?: string; inRun?: boolean }) {
   const result = row.result;
+  const pictures = result?.pictures;
+  const unseen = Math.max(0, (result?.images ?? 0) - (pictures?.length ?? 0));
   const { t } = useTranslation("chat");
   const label = useResultLabel(row.name, result?.isError === true);
   const status: TraceStatus | undefined = result?.isError ? "error" : !result && running ? "running" : undefined;
@@ -72,15 +77,18 @@ export const ToolCall = memo(function ToolCall({ row, running }: { row: ToolRow;
     </TraceCollapsibleTrigger>
     <TraceCollapsibleContent className="space-y-2.5 pt-1 pb-1.5">
       {input && <ToolSection label={t("trace.input")} text={input.text} copy={input.copy} truncated={row.inputTruncated} />}
-      {result && (result.output || !result.images) && <ToolSection label={label} text={result.output} truncated={result.truncated} error={result.isError} />}
-      {result?.images ? <div className="space-y-1">
-        {!result.output && <p className="m-0 font-mono text-[11px] tracking-[0.12em] text-muted-foreground uppercase">{label}</p>}
-        <ImageOutput count={result.images} /></div> : null}
+      {result && (result.output || !(result.images || pictures)) && <ToolSection label={label} text={result.output} truncated={result.truncated} error={result.isError} />}
+      {unseen || pictures ? <div className="space-y-1">
+        {!result?.output && <p className="m-0 font-mono text-[11px] tracking-[0.12em] text-muted-foreground uppercase">{label}</p>}
+        {unseen > 0 && <ImageOutput count={unseen} />}
+        {pictures && inRun && <ToolPictures pictures={pictures} gallery={gallery} />}</div> : null}
     </TraceCollapsibleContent>
+    {/* After the detail, whose last part is the output: folded they stand under the line, opened under "Output", and never move. */}
+    {pictures && !inRun && <ToolPictures pictures={pictures} gallery={gallery} className="ml-[26px]" />}
   </TraceCollapsible>;
 });
 
-/** An image in a tool's output: named, never fetched (the server does not serve its bytes). */
+/** An image in a tool's output that is not kept (an old one, or a subagent's): named only. */
 function ImageOutput({ count }: { count: number }) {
   const { t } = useTranslation("chat");
   return <span className="inline-flex items-center gap-1.5 rounded-lg border bg-card/70 px-2 py-1 text-[11.5px] text-muted-foreground">
@@ -115,6 +123,21 @@ export const Thinking = memo(function Thinking({ text, truncated = false, classN
   </TraceCollapsible>;
 });
 
+/** This many calls in a row that returned pictures show them side by side under the last, rather than as a column of pictures. */
+const PICTURE_RUN = 3;
+/** Each step, with the pictures of the run that ends at it. */
+function withRuns(steps: ReadonlyArray<ToolRow | ThinkingRow>): Array<{ row: ToolRow | ThinkingRow; inRun: boolean; runPictures?: ToolPicture[] }> {
+  const pictures = steps.map((row) => row.kind === "tool" ? row.result?.pictures : undefined);
+  return steps.map((row, i) => {
+    if (!pictures[i]) return { row, inRun: false };
+    let from = i, to = i;
+    while (pictures[from - 1]) from--;
+    while (pictures[to + 1]) to++;
+    const inRun = to - from + 1 >= PICTURE_RUN;
+    return { row, inRun, ...(inRun && i === to ? { runPictures: pictures.slice(from, to + 1).flatMap((own) => own ?? []) } : {}) };
+  });
+}
+
 /** `running`: this is the run still growing (its last call without a result is named in the summary). `steps`: the calls with any thinking between them, in order. */
 export const ToolGroup = memo(function ToolGroup({ tools, steps, open, onOpenChange, running, className }:
   { tools: ToolRow[]; steps?: Array<ToolRow | ThinkingRow>; open: boolean; onOpenChange: (open: boolean) => void; running: boolean; className?: string }) {
@@ -123,6 +146,7 @@ export const ToolGroup = memo(function ToolGroup({ tools, steps, open, onOpenCha
   const failed = tools.filter((tool) => tool.result?.isError).length;
   const now = useNow(running);
   const duration = running ? elapsedSince(groupStart(tools), now) : groupDuration(tools);
+  const gallery = tools.flatMap((tool) => tool.result?.pictures ?? []).map(({ id }) => id).join(" ");
   return <TraceCollapsible data-kind="group" open={open} onOpenChange={onOpenChange} className={className}>
     <TraceCollapsibleTrigger>
       <TraceLine>
@@ -135,8 +159,11 @@ export const ToolGroup = memo(function ToolGroup({ tools, steps, open, onOpenCha
     </TraceCollapsibleTrigger>
     <TraceCollapsibleContent className="py-0.5 pl-1">
       <Trace>
-        {(steps ?? tools).map((row) => row.kind === "thinking" ? <Thinking key={row.id} text={row.text} truncated={row.truncated} />
-          : <ToolCall key={row.id} row={row} running={running} />)}
+        {withRuns(steps ?? tools).map(({ row, inRun, runPictures }) => row.kind === "thinking" ? <Thinking key={row.id} text={row.text} truncated={row.truncated} />
+          : <Fragment key={row.id}>
+            <ToolCall row={row} running={running} gallery={gallery} inRun={inRun} />
+            {runPictures && <ToolPictures pictures={runPictures} gallery={gallery} className="ml-[26px]" />}
+          </Fragment>)}
       </Trace>
     </TraceCollapsibleContent>
   </TraceCollapsible>;

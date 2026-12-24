@@ -490,6 +490,18 @@ describe("data/opencode (the OpenCode runtime and its sign-in)", () => {
     expect(filesOf(paths.backups).filter((file) => file.includes("push-devices"))).toEqual([]);
   });
 
+  it("create leaves out the pictures tools returned", async () => {
+    liveFixture();
+    const web = join(paths.tomoHome, "data", "web");
+    mkdirSync(join(web, "tool-images"), { recursive: true });
+    writeFileSync(join(web, "tool-images", "index.jsonl"), "{}\n");
+    writeFileSync(join(web, "requests.jsonl"), "{}\n");
+    await run(["create"]);
+    const copied = filesOf(paths.backups);
+    expect(copied.filter((file) => file.includes("tool-images"))).toEqual([]);
+    expect(copied.some((file) => file.endsWith("requests.jsonl"))).toBe(true);
+  });
+
   it("an install without it is backed up and restored exactly as before, with nothing said about it", async () => {
     liveFixture();
     const created = await run(["create"]);

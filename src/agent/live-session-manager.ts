@@ -720,6 +720,7 @@ export class LiveSessionManager {
       },
       onInformational: (message) => this.informationalNotices.observe(key, message),
       ...(subagents ? { subagents, onAgentStarted: (callId: string | undefined, agentId: string) => subagents.matched(callId, agentId), onToolAnswered: (callId: string, failed: boolean) => subagents.answered(callId, failed) } : {}),
+      ...(this.deps.fileToolImages ? { onToolContent: (callId: string, content: unknown, record: readonly unknown[]) => this.deps.fileToolImages?.(key, callId, content, record) } : {}),
       onToolResult: (toolName, content, isError, turn, call) => {
         this.deps.handleToolResult?.(key, toolName, content, isError, turn, call);
       },

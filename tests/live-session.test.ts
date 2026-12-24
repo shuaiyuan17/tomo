@@ -509,6 +509,22 @@ describe("LiveSession background-task tracking", () => {
     session.close();
   });
 
+  it("hands on a main-thread call's result with all its transcript line holds, not a subagent's", async () => {
+    const onToolContent = vi.fn();
+    const session = new LiveSession({} as never, "dm:owner", undefined, { onToolContent });
+    const harness = harnessRef.current!;
+    const turn = session.send({ text: "hello" });
+    await flushMicrotasks();
+    const event = { ...toolResultEvent("t1"), tool_use_result: { type: "image", file: { base64: "again" } } };
+    harness.pushEvent(event);
+    harness.pushEvent({ ...toolResultEvent("t2"), parent_tool_use_id: "agent-1" });
+    harness.pushEvent(assistantEvent("done"));
+    harness.pushEvent(resultEvent());
+    await turn;
+    expect(onToolContent.mock.calls).toEqual([["t1", "ok", [event.message.content, event.tool_use_result]]]);
+    session.close();
+  });
+
   it("publishes full task records to the watch bus, REPLACE per change, and an empty set on close", async () => {
     const { watchBus } = await import("../src/watch/bus.js");
     const seen: Array<{ tasks: WatchTask[]; ended?: unknown }> = [];

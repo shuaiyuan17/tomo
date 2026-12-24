@@ -203,9 +203,9 @@ function headerExemption(req: IncomingMessage): HeaderExemption | undefined {
   if (req.method !== "GET") return undefined;
   const url = req.url ?? "";
   const dest = req.headers["sec-fetch-dest"];
-  // An <img> cannot send our header, so media, outgoing pictures and home
+  // An <img> cannot send our header, so media, outgoing and tool pictures and home
   // pictures need a same-origin image fetch instead (a hostile <img> is cross-site).
-  if (/^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/(?:media(?:\?|$)|outgoing\/[a-f0-9]{32}$)/.test(url)
+  if (/^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/(?:media(?:\?|$)|(?:outgoing|tool-images)\/[a-f0-9]{32}$)/.test(url)
     // The page adds `?r=<revision>` so a replaced picture is fetched again; the query is otherwise ignored.
     || /^\/api\/v1\/home\/assets\/[^/?#]+(?:\?[^#]*)?$/.test(url)
     // A link card's picture, sound or map tile (link-preview/service.ts), fetched by the server for the page.

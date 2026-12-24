@@ -9,6 +9,7 @@ import { onResume, repaint } from "./resume.js";
 import { trackKeyboardViewport } from "./keyboard-viewport.js";
 import { trackInputModality } from "./input-modality.js";
 import { ActivityEnvProvider, publishSubsessions } from "./activity-env.js";
+import { ToolPictureViewer } from "./tool-pictures.js";
 import { useArrival, useMountedFor } from "./motion.js";
 import { startIntro } from "./intro.js";
 import { MotionProvider } from "./motion-provider.js";
@@ -377,9 +378,11 @@ export function App() {
       {beside && overlay && chatMotion.mounted && <div aria-hidden="true" data-slot="scrim" data-testid="chat-scrim" onClick={closeChat} data-state={chatMotion.shown ? "open" : "closed"}
         className={`${scrim} transition-opacity duration-[220ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0`} />}
       <ActivityEnvProvider value={activityEnv}>
+      <ToolPictureViewer>
       <Conversation store={store} agent={agent} session={session} sessionId={selectedId} ownerConversation={ownerConversation}
         history={history} hidden={!!study || (beside && !chatPanelMounted)} inert={tasksModal || drawer || (chatPanelMounted && !chatPanel)}
         panel={chatPanelProp} />
+      </ToolPictureViewer>
       </ActivityEnvProvider>
       {/* Narrow screens: the rail slides over the chat above a dimmed backdrop
           and stays mounted for the closing transition. Wide: see railMounted. */}

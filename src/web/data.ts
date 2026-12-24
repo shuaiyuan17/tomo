@@ -39,6 +39,7 @@ import { MemoryView, type MemoryViewContext } from "./memory-view.js";
 import { AgentNameReader } from "../workspace/agent-name.js";
 import { readSubagentBrief, readSubagentModel, readSubagentPage, SubagentReadError } from "./subagent-reader.js";
 import { readSessionTools, SessionToolsError } from "./session-tools.js";
+import { ToolImages, toolImagesDir } from "./tool-images.js";
 import { readHomeAsset } from "../home/files.js";
 import { makeShelfFolder, purgeShelfTrash, removeEmptyShelfFolder, restoreShelfFile, trashShelfFile } from "../shelf/trash.js";
 import { livePins, readShelfPins, setShelfPin } from "../shelf/pins.js";
@@ -247,11 +248,13 @@ export class WebData {
   readonly cron: WebCron;
   readonly config?: WebConfigReader;
   private readonly outgoing: OutgoingMediaStore;
+  private readonly toolImages: ToolImages;
   private readonly agent: AgentNameReader;
   private readonly ownerActions: OwnerActionLog;
   constructor(private readonly options: WebDataOptions) {
     this.ownerActions = new OwnerActionLog(options.cronDbPath);
     this.outgoing = new OutgoingMediaStore(options.workspaceDir ? outgoingImagesDir(options.workspaceDir) : undefined);
+    this.toolImages = new ToolImages(options.tomoHome ? toolImagesDir(options.tomoHome) : undefined);
     this.agent = new AgentNameReader({ configured: options.agentName, workspaceDir: options.workspaceDir });
     if (options.workspaceDir) {
       this.memory = new MemoryReader(options.workspaceDir);
@@ -808,6 +811,14 @@ export class WebData {
     return file;
   }
 
+  /** A picture a tool returned in a session the catalog shows, by the id `tools` gave with its call. */
+  toolImage(id: string, imageId: string): { type: string; bytes: Buffer } {
+    const key = this.catalog().keys.get(id);
+    const file = key && this.toolImages.read(key, imageId);
+    if (!file) throw new WebError(404, "media_not_found");
+    return file;
+  }
+
   /** outgoingFile's gate, a `.pdf` name and `%PDF-` bytes. */
   outgoingPdf(id: string, mediaId: string): { bytes: Buffer; name: string } {
     const file = this.outgoingFile(id, mediaId);
@@ -823,7 +834,10 @@ export class WebData {
     const entry = SessionStore.readSnapshot(this.options.sessionsDir, this.options.sdkSessionsDir).find((e) => e.channelKey === key);
     // The owner's DM shows its calls whole; a group's withhold what reaches private memory (session-tools.ts).
     const owner = id === catalog.ownerId && !isGroupSessionKey(key);
-    try { return await readSessionTools(this.options.sdkSessionsDir, (entry && claudeSessionId(entry)) || undefined, query, { workspaceDir: this.options.workspaceDir, owner }); }
+    try {
+      return await readSessionTools(this.options.sdkSessionsDir, (entry && claudeSessionId(entry)) || undefined, query,
+        { workspaceDir: this.options.workspaceDir, owner, pictures: (toolUseId) => this.toolImages.of(key, toolUseId) });
+    }
     catch (error) {
       if (error instanceof SessionToolsError) throw new WebError(error.code === "invalid_cursor" ? 400 : 409, error.code);
       throw error;

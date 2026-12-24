@@ -547,7 +547,12 @@ describe("GET /sessions/<id>/outgoing/<id>: a file the agent sent is only ever a
     const html = store.file("dm:owner", ["r"], join(root, "page.html"));
     writeFileSync(join(root, "pic.png"), PNG);
     const pic = store.file("dm:owner", ["r"], join(root, "pic.png"));
-    service = await startWebHttp(0, { accessToken, assetsDir, data: new WebData({ sessionsDir, sdkSessionsDir, workspaceDir: workspace, owner: { name: "owner", telegram: ["test-owner"], imessage: [] } }),
+    const { ToolImages, toolImagesDir } = await import("../src/web/tool-images.js");
+    const kept = new ToolImages(toolImagesDir(root), { freeBytes: async () => Infinity });
+    kept.file("dm:owner", "read-1", [{ type: "image", source: { type: "base64", media_type: "image/png", data: PNG.toString("base64") } }]);
+    await kept.settled();
+    const shot = kept.of("dm:owner", "read-1")[0]!;
+    service = await startWebHttp(0, { accessToken, assetsDir, data: new WebData({ sessionsDir, sdkSessionsDir, workspaceDir: workspace, tomoHome: root, owner: { name: "owner", telegram: ["test-owner"], imessage: [] } }),
       subscribe: () => () => {}, rpc: async () => ({ snapshot: { requests: [], blocks: [] }, replay: null }) });
     const boot = await new Promise<HttpIncoming>((resolve) => request({ host: "127.0.0.1", port: service.port, path: `/api/v1/bootstrap?t=${accessToken}`, headers: { "x-tomo-request": "1", "sec-fetch-site": "same-origin" } }, resolve).end());
     boot.resume();
@@ -568,8 +573,17 @@ describe("GET /sessions/<id>/outgoing/<id>: a file the agent sent is only ever a
     expect((await call(`/api/v1/sessions/${sid}/outgoing/${html.id}`, { "sec-fetch-site": "cross-site" })).status).toBe(403);
     expect((await call(`/api/v1/sessions/${webSessionId("telegram:-1")}/outgoing/${html.id}`)).status).toBe(404);
     expect((await call(`/api/v1/sessions/${sid}/outgoing/..%2Findex`)).status).toBeGreaterThanOrEqual(400);
+    // A picture a tool returned, behind the same gate.
+    const toolImage = `/api/v1/sessions/${sid}/tool-images/${shot.id}`;
+    const seen = await call(toolImage, { "sec-fetch-dest": "image" });
+    expect([seen.status, seen.headers["content-type"], seen.headers["cache-control"], seen.headers["x-content-type-options"]]).toEqual([200, "image/png", "no-store", "nosniff"]);
+    expect(seen.body.equals(PNG)).toBe(true);
+    expect((await call(toolImage, { "sec-fetch-dest": "document" })).status).toBe(403);
+    expect((await call(toolImage, { "sec-fetch-site": "cross-site", "sec-fetch-dest": "image" })).status).toBe(403);
+    expect((await call(`/api/v1/sessions/${webSessionId("telegram:-1")}/tool-images/${shot.id}`)).status).toBe(404);
     cookie = "";
     expect((await call(`/api/v1/sessions/${sid}/outgoing/${html.id}`)).status).toBe(401);
+    expect((await call(toolImage, { "sec-fetch-dest": "image" })).status).toBe(401);
     await service.close();
   });
 });

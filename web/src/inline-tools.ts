@@ -34,6 +34,7 @@ function mergeTurns(known: readonly TurnStart[], read: readonly TurnStart[] = []
 /**
  * A tail read (`after`) appends what is new, by item id (a byte offset, so stable). A fresh scan (`from`) brings the
  * latest calls up to a cap: those before them that are here stay. It replaces them when the transcript is another, or shorter.
+ * A result read again may have its pictures by now (`picturesFrom`).
  */
 export function mergeTools(state: ToolsState, page: SessionTools, kind: "full" | "newer"): ToolsState {
   if (kind === "full" || page.transcript !== state.transcript) {
@@ -46,9 +47,40 @@ export function mergeTools(state: ToolsState, page: SessionTools, kind: "full" |
   const fresh = page.items.filter((item) => !seen.has(item.id));
   const end = Math.max(state.end, page.end), unreadable = state.unreadable || !!page.unreadable, turns = mergeTurns(state.turns, page.turns);
   // Nothing new (most polls while a turn runs): the same state, so the chat does not re-render for it.
-  if (!fresh.length && end === state.end && unreadable === state.unreadable && turns === state.turns) return state;
-  const items = fresh.length ? [...state.items, ...fresh].slice(-MAX_KEPT_TOOL_ITEMS) : state.items;
+  const known = withPictures(state.items, page.items);
+  if (!fresh.length && known === state.items && end === state.end && unreadable === state.unreadable && turns === state.turns) return state;
+  const items = fresh.length ? [...known, ...fresh].slice(-MAX_KEPT_TOOL_ITEMS) : known;
   return { transcript: state.transcript, end, items, complete: state.complete, unreadable, turns };
+}
+
+type ResultItem = Extract<SubagentItem, { kind: "result" }>;
+const lacksPictures = (item: SubagentItem): item is ResultItem => item.kind === "result" && !!item.images && !item.pictures;
+
+/** `items`, each result without its pictures given those `read` has for it; the same array when it has none. */
+function withPictures(items: SubagentItem[], read: readonly SubagentItem[]): SubagentItem[] {
+  const found = new Map(read.flatMap((item) => item.kind === "result" && item.pictures ? [[item.id, item.pictures] as const] : []));
+  if (!items.some((item) => lacksPictures(item) && found.has(item.id))) return items;
+  return items.map((item) => { const pictures = lacksPictures(item) ? found.get(item.id) : undefined; return pictures ? { ...item, pictures } : item; });
+}
+
+/** How long after a result its pictures may still be on their way, for a page that missed the word that they are kept. */
+const PICTURES_LATE_MS = 10 * 60_000;
+/** The recent results whose pictures this page does not have, by call. */
+export const missingPictures = (items: readonly SubagentItem[], now: number): string[] =>
+  items.flatMap((item) => lacksPictures(item) && now - (item.ts ?? 0) < PICTURES_LATE_MS ? [item.toolUseId] : []);
+
+/** A line's items are named by where it begins in the transcript. */
+const offsetOf = (item: SubagentItem) => Number.parseInt(item.id, 10);
+
+/**
+ * Where a read (`after`) begins that has the results of `calls` with their pictures: at the first one's call, which says
+ * whether its result may be shown. Undefined when none lacks them. `results`: where each result that is here lies.
+ */
+export function picturesFrom(items: readonly SubagentItem[], calls: ReadonlySet<string>): { from: number | undefined; results: ReadonlyMap<string, number> } {
+  const here = items.filter((item): item is ResultItem => item.kind === "result" && calls.has(item.toolUseId));
+  const lacking = new Set(here.filter(lacksPictures).map((item) => item.toolUseId));
+  const starts = items.flatMap((item) => item.kind === "tool" && lacking.has(item.toolUseId) ? [offsetOf(item)] : []);
+  return { from: starts.length ? Math.min(...starts) : undefined, results: new Map(here.map((item) => [item.toolUseId, offsetOf(item)])) };
 }
 
 /** A tool block in the chat, keyed so its open/closed state survives paging and live updates. */

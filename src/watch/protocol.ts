@@ -80,6 +80,8 @@ export type WatchEvent =
   /** `toolUseId` pairs a call with its end. `title`: its line as the owner's own web chat words it (`ownerToolTitle`), never for another audience. */
   | { type: "tool.start"; ts: number; sessionKey?: string; tool: string; toolUseId?: string; agent?: string; detail?: string; title?: string }
   | { type: "tool.end"; ts: number; sessionKey?: string; tool: string; toolUseId?: string; ok: boolean; durationMs?: number; agent?: string }
+  /** The pictures a call returned are kept for the web chat (web/tool-images.ts), some time after its `tool.end`. */
+  | { type: "tool.pictures"; ts: number; sessionKey: string; toolUseId: string }
   | { type: "cron.fired"; ts: number; jobId: string; name: string }
   | { type: "cron.done"; ts: number; jobId: string; name: string; ok: boolean }
   | { type: "heartbeat"; ts: number }

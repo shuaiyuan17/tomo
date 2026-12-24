@@ -323,6 +323,19 @@ describe("stripOldArchiveImages", () => {
     expect(statSync(p).mtimeMs).toBe(st.mtimeMs);
   });
 
+  it.each([["null", null], ["a number", 5], ["a string", "clean"]])("strips a file whose known-clean entry is %s, and saves the state", async (_, entry) => {
+    const p = writeArchive(OLD_ID);
+    const name = `_archive_${OLD_ID}.jsonl`;
+    mkdirSync(join(dir, "state"), { recursive: true });
+    writeFileSync(join(dir, "state", "strip.json"), JSON.stringify({ version: 1, clean: { [name]: entry } }));
+    const report = await run();
+    expect(report.errors).toEqual([]);
+    expect(report.files).toBe(1);
+    expect(readFileSync(p, "utf-8")).not.toContain(b64(40_000));
+    const saved = JSON.parse(readFileSync(join(dir, "state", "strip.json"), "utf-8")) as { clean: Record<string, unknown> };
+    expect(saved.clean[name]).toEqual({ size: statSync(p).size, mtimeMs: statSync(p).mtimeMs });
+  });
+
   it("dry run reports the same savings and writes nothing", async () => {
     const p = writeArchive(OLD_ID);
     writeArchive(OLD_ID_2);

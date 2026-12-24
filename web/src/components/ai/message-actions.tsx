@@ -17,6 +17,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { WebReaction } from "../../../../src/web/protocol.js";
 import { REACTIONS, type ShownReaction } from "../../reactions.js";
+import { quoteWords } from "../../quote-words.js";
 import { Trans, useTranslation } from "../../i18n/index.js";
 import { MOTION_MS, useAppeared, useExiting } from "../../motion.js";
 import { channelLabel, dayLabel, differentDay, messageDateTime, messageTime } from "../../message-meta.js";
@@ -144,7 +145,7 @@ export function ReactionPills({ reactions, agent, className }: { reactions: read
 export function TapbackLine({ who, reaction, quote, meta, onQuote }:
   { who: string; reaction: ShownReaction["reaction"]; quote?: string | null; meta?: ReactNode; onQuote?: () => void }) {
   const { t } = useTranslation("chat");
-  const quoted = quote ? t("reaction.quote", { quote }) : t("reaction.earlier");
+  const quoted = quote ? t("reaction.quote", { quote: quoteWords(quote) }) : t("reaction.earlier");
   const text = <><span aria-hidden="true" className="mr-1.5 text-[14px]">{reaction.emoji}</span>
     <Trans t={t} ns="chat" i18nKey="reaction.sentence" values={{ who, verb: reaction.verb, target: quoted }} components={{ who: <span className="font-medium text-foreground/80" /> }} /></>;
   return <div className="flex min-w-0 items-baseline gap-3 text-[12px] text-muted-foreground">

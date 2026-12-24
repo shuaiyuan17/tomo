@@ -2,22 +2,17 @@ import { memo, useMemo } from "react";
 import type { Link, Nodes, Parent, Root, Text as MdText } from "mdast";
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
-import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
-import { cjkFriendlyExtension } from "micromark-extension-cjk-friendly";
-import { gfmStrikethroughCjkFriendly } from "micromark-extension-cjk-friendly-gfm-strikethrough";
 import { CodeBlock, codeBlockInfo } from "./code-block.js";
 import { LINK_PROPS, safeHref } from "./links.js";
+import { nodes, syntax } from "./markdown-syntax.js";
 import { isShelfHref, ShelfLink } from "./shelf-link.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
 /** remark-gfm's parsing half: its serializers would ship on the chat's critical path and never run. */
 function remarkGfm(this: { data(): object }) {
   const data = this.data() as { micromarkExtensions?: unknown[]; fromMarkdownExtensions?: unknown[] };
-  // CommonMark leaves "**要点：**后面的话" as four asterisks (the closing pair follows a colon and runs into a
-  // word); these count CJK beside a "*", "_" or "~~" run as a space would. Strikethrough goes after gfm(), replacing its own.
-  (data.micromarkExtensions ??= []).push(gfm(), cjkFriendlyExtension(), gfmStrikethroughCjkFriendly());
-  (data.fromMarkdownExtensions ??= []).push(gfmFromMarkdown());
+  (data.micromarkExtensions ??= []).push(...syntax());
+  (data.fromMarkdownExtensions ??= []).push(...nodes());
 }
 
 function textOf(node: unknown): string {

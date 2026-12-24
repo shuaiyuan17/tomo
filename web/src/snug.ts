@@ -10,6 +10,8 @@ import { useLayoutEffect, type RefObject } from "react";
 const FILLS = "pre, table, hr";
 /** Inline boxes whose end is past their text's. */
 const PADDED = "code, [data-snug-pad]";
+/** A label for a screen reader is clipped to a pixel, but its text still measures its full width. */
+const UNSEEN = ".sr-only";
 
 const boxes = new Map<Element, Set<HTMLElement>>();
 let observer: ResizeObserver | undefined;
@@ -21,7 +23,7 @@ function lineEnd(box: HTMLElement): number | undefined {
   const range = document.createRange();
   const texts = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
   for (let node = texts.nextNode(); node; node = texts.nextNode()) {
-    if (!node.nodeValue?.trim()) continue;
+    if (!node.nodeValue?.trim() || node.parentElement?.closest(UNSEEN)) continue;
     range.selectNodeContents(node);
     const padded = node.parentElement?.closest(PADDED);
     const pad = padded && box.contains(padded) ? parseFloat(getComputedStyle(padded).paddingRight) : 0;

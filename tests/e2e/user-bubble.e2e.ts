@@ -63,7 +63,7 @@ const measure = (page: Page) => page.locator('[data-slot="user-bubble"]').evalua
   const box = el as HTMLElement, range = document.createRange(), texts = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
   let left = Infinity, right = -Infinity;
   for (let node = texts.nextNode(); node; node = texts.nextNode()) {
-    if (!node.nodeValue?.trim()) continue;
+    if (!node.nodeValue?.trim() || node.parentElement!.closest(".sr-only")) continue;
     range.selectNodeContents(node);
     const r = range.getBoundingClientRect(); left = Math.min(left, r.left); right = Math.max(right, r.right);
   }
@@ -83,6 +83,21 @@ for (const [where, viewport] of [["a desktop", { width: 1280, height: 900 }], ["
     }
   });
 }
+
+it("a reply on a phone zoomed far in is as wide as its longest line shown, not as the label only a screen reader has", async () => {
+  const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
+  const page = await open({ viewport: { width: 1280, height: 900 } });
+  store.append("dm:owner", { role: "user", channel: "web", content: '[replying to: "hi"] twelve twenty', timestamp: Date.now() });
+  await page.reload();
+  const bubbles = page.locator('[data-slot="user-bubble"]');
+  await browserExpect(bubbles).toHaveCount(TEXTS.length + 1);
+  await page.setViewportSize({ width: 160, height: 800 });
+  await painted(page, 160);
+  const label = await bubbles.last().locator(".sr-only").evaluate((el) => { const range = document.createRange(); range.selectNodeContents(el); return range.getBoundingClientRect().right; });
+  const shown = await bubbles.last().getByText("twelve twenty").evaluate((el) => { const range = document.createRange(); range.selectNodeContents(el); return range.getBoundingClientRect().right; });
+  expect(label).toBeGreaterThan(shown + 10);
+  expect((await measure(page)).at(-1)!.uneven).toBeLessThan(1.1);
+});
 
 it("a history's bubbles are painted at one width from the first frame", async () => {
   const page = await open({ viewport: { width: 1280, height: 900 } });

@@ -1049,7 +1049,7 @@ export class LiveSession implements RuntimeSession {
     if (!turn) return;
     const took = e.type === "user" && e.isReplay === true && e.uuid ? [e.uuid]
       : e.type === "command_lifecycle" && e.state === "started" && e.command_uuid ? [e.command_uuid]
-        : e.type === "assistant" || e.type === "result" ? consumedUuidsOf(event) : [];
+        : e.type === "assistant" ? consumedUuidsOf(event) : [];
     for (const uuid of took) turn.took.add(uuid);
     const parked = (this.parked?.req as Partial<MessageRequest> | undefined)?.message?.uuid;
     if (parked !== undefined && turn.took.has(parked)) await this.foldParked();
@@ -1322,7 +1322,6 @@ export class LiveSession implements RuntimeSession {
       this.currentRequest = first.req;
       this.onTurnClaimed();
       this.promotedSteerText = first.text;
-      this.parkBehindCliTurn();
     } else {
       this.clearActivityTimeout();
       this.notifyIdle();

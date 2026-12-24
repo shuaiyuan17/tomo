@@ -366,7 +366,7 @@ export class FakeQuery {
       // Every turn opens with init, naming the messages it was started with (none for one the CLI started).
       this.push({
         type: "system", subtype: "init", session_id: this.sessionId, model: "test-model", tools: [], mcp_servers: [],
-        ...(turn.inputs.length ? { user_message_uuids: [...turn.inputs] } : {}),
+        ...(turn.inputs.length && this.sdk.initNamesMessages ? { user_message_uuids: [...turn.inputs] } : {}),
       });
       if (this.latched && messages.length > 0) {
         this.latched = false;
@@ -716,6 +716,8 @@ export class ScriptedSdk {
   cancelsQueued = true;
   /** A cancel that takes a queued message out answers false all the same. */
   cancelDropsSilently = false;
+  /** `system/init` names the messages that started its turn (observed); off: never (an older CLI, assumed). */
+  initNamesMessages = true;
   /**
    * A CLI Tomo closes dies by this signal, and its stream rejects with the
    * SDK's "terminated by signal" (the SDK ends a closed child with SIGTERM,
@@ -740,6 +742,7 @@ export class ScriptedSdk {
     this.answersMcpStatus = false;
     this.cancelsQueued = true;
     this.cancelDropsSilently = false;
+    this.initNamesMessages = true;
     this.closeSignal = undefined;
     this.blocks.length = 0;
   }

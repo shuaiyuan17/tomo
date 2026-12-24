@@ -705,6 +705,22 @@ describe("a turn the CLI started itself, running ahead of a queued message (F9, 
     await expectHealthy(h);
   });
 
+  it("on a CLI whose init names no messages (older, assumed): no turn is read as the CLI's own, so a plain turn's blocks stay its own [B2]", async () => {
+    const h = createTurnHarness({ unowned: true });
+    scriptedSdk.initNamesMessages = false;
+    scriptedSdk.script([{ text: "w1" }, { result: "success" }], [{ text: "x1" }, { text: "x2" }, { result: "success" }]);
+    const warm = h.send("warm");
+    await h.settle();
+    const t = h.send("p");
+    await h.settle();
+    expect(resolvedWith(warm)).toBe("w1");
+    expect(t.shipped).toEqual(["x1", "x2"]);
+    expect(resolvedWith(t)).toBe("x1\nx2");
+    expect(h.unowned).toEqual([]);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
   it("the CLI dying while a message is parked behind its own turn: the message is retried once on a new CLI, the report's target fails [R1, B2]", async () => {
     const h = createTurnHarness({ unowned: true });
     const t = await queuedBehindCliTurn(h, [{ text: "early" }, { gate: "cli" }, { text: "late" }, REPORT_RESULT]);

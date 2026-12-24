@@ -152,10 +152,11 @@ describe("the CLI's `cancelled` frame for a stopped message, no result to come",
     await expectHealthy(h);
   });
 
-  it("the frame arriving while Stop waits on the interrupt (as observed): the turn ends then, not at the inactivity timeout [P1]", async () => {
+  it.each(["answer", "reject"] as const)("the frame arriving while Stop waits on the interrupt (as observed): the turn ends then, not at the inactivity timeout, and Stop says so whatever the interrupt then does (%s) [P1]", async (interruptAnswer) => {
     const h = createTurnHarness();
     const t = await queuedBehindCliTurn(h);
     cancelAnswering(async () => false);
+    scriptedSdk.interruptAnswer = interruptAnswer;
     scriptedSdk.gates.arm("sdk.interrupt");
     const stopped = h.stop(OWNER);
     await h.settle();
@@ -166,6 +167,8 @@ describe("the CLI's `cancelled` frame for a stopped message, no result to come",
     expect(t.replyContext.notRun).toBe(true);
     scriptedSdk.gates.release("sdk.interrupt");
     expect(await stopped).toBe(true);
+    // A refused interrupt left the CLI's own turn running.
+    scriptedSdk.gates.release("cli");
     await h.settle();
     await expectHealthy(h);
   });

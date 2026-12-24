@@ -77,6 +77,24 @@ describe("task_finish attachments", () => {
     expect(h.store.get(t.id)).toMatchObject({ status: "finished", reportSeq: 1, attachments: [{ name: "a.txt" }] });
   });
 
+  it("takes back the copies of a finish that is refused, for a later file or for unread input", async () => {
+    const filer = fakeFiler();
+    const discarded: string[][] = [];
+    const outcomes: FinishOutcome[] = [];
+    const h = harness({}, working((turn, hh) => {
+      if (outcomes.length > 0) { hh.service.finish(turn.key, "Done"); return; }
+      outcomes.push(hh.service.finish(turn.key, "Done", undefined, [{ path: "/work/a.txt" }, { path: "/secret/b" }]));
+      hh.service.relay("s1", "wait, one more thing");
+      outcomes.push(hh.service.finish(turn.key, "Done", undefined, [{ path: "/work/c.txt" }]));
+    }), { fileAttachment: filer.file, discardAttachments: (key, ids) => { expect(key).toBe("task:s1"); discarded.push([...ids]); } });
+    h.service.start();
+    spawn(h);
+    await flush();
+    expect(outcomes[0]).toMatchObject({ ok: false, attachment: expect.any(String) });
+    expect(outcomes[1]).toMatchObject({ ok: false, unread: 1 });
+    expect(discarded).toEqual([["0".repeat(31) + "1"], ["0".repeat(31) + "2"]]);
+  });
+
   it("refuses files where reports cannot carry them, and needs no filer for a report without any", async () => {
     const outcomes: FinishOutcome[] = [];
     const h = harness({}, working((turn, hh) => {
@@ -161,6 +179,18 @@ describe("fileAttachment", () => {
     expect(code(join(root, "elsewhere.txt"), join(root, "work"))).toBe("outside");
     expect(code(join(root, "work", "link.txt"), join(root, "work"))).toBe("outside");
     expect(code(join(root, "work", "..", "elsewhere.txt"), join(root, "work"))).toBe("outside");
+  }));
+
+  it("discards copies by id, only the key's own, and leaves the rest", () => withRoot((root, store) => {
+    writeFileSync(join(root, "a.txt"), "a");
+    writeFileSync(join(root, "b.txt"), "b");
+    const a = fileAttachment(store, "task:s1", join(root, "a.txt"));
+    const b = fileAttachment(store, "task:s1", join(root, "b.txt"));
+    store.discard("task:s2", [a.id]);
+    expect(store.read("task:s1", a.id)).toBeDefined();
+    store.discard("task:s1", [a.id]);
+    expect(store.read("task:s1", a.id)).toBeUndefined();
+    expect(store.read("task:s1", b.id)?.bytes.toString()).toBe("b");
   }));
 
   it("names a file by its path's last part, without control characters", () => {

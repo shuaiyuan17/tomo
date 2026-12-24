@@ -127,6 +127,27 @@ export class OutgoingMediaStore {
     return { id, type, ...named, size: bytes.length };
   }
 
+  /**
+   * Take back copies just filed that nothing will name (a finish that was then
+   * refused): their index lines, then their files. Unparseable lines are kept.
+   */
+  discard(sessionKey: string, ids: readonly string[]): void {
+    if (!this.dir || ids.length === 0) return;
+    const index = join(this.dir, "index.jsonl");
+    const lines = readFileSync(index, "utf8").split("\n").filter((line) => line.trim());
+    const gone: Entry[] = [];
+    const rest = lines.filter((line) => {
+      const entry = parseEntry(line);
+      if (!entry || entry.sessionKey !== sessionKey || !ids.includes(entry.id)) return true;
+      gone.push(entry);
+      return false;
+    });
+    if (gone.length === 0) return;
+    writeFileAtomicSync(index, rest.length ? `${rest.join("\n")}\n` : "", { mode: 0o600 });
+    this.cache = undefined;
+    for (const entry of gone) { try { unlinkSync(join(this.dir, `${entry.id}.${EXT[entry.type]}`)); } catch { /* already gone */ } }
+  }
+
   /** Index first, then files, then orphans. Unparseable lines are kept; an unreadable index throws before anything goes. */
   private prune(now: number): void {
     const dir = this.dir!;

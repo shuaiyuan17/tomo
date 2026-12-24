@@ -72,6 +72,20 @@ export class FinishGate {
     if (!record) return { ok: false, from: null };
     const filed = this.fileAttachments(record, attachments);
     if (typeof filed === "string") return { ok: false, from: record.status, attachment: filed };
+    const outcome = this.finishFiled(record, report, ownerAction, filed);
+    if (!outcome.ok) this.discard(record.sessionKey, filed);
+    return outcome;
+  }
+
+  /** The copies of a refused finish go: nothing names them, and a task refused turn after turn would fill the store. */
+  private discard(key: string, filed: readonly SubsessionAttachment[]): void {
+    if (filed.length === 0) return;
+    try { this.deps.discardAttachments?.(key, filed.map((a) => a.id)); }
+    catch (err) { log.warn({ err, key }, "Could not take back a refused report's attachments; the store prunes them by age"); }
+  }
+
+  private finishFiled(record: SubsessionRecord, report: string, ownerAction: string | undefined, filed: readonly SubsessionAttachment[]): FinishOutcome {
+    const key = record.sessionKey;
     // No attachment tags from a cloud task (see speak()).
     const localFiles = this.host.traitsOf(record).localFiles;
     const plain = (text: string) => (localFiles ? text : defuseAttachmentTags(text));
@@ -119,7 +133,7 @@ export class FinishGate {
         // Each report says afresh what it asks of the owner: none, and the last one's ask is gone too.
         if (action) { r.ownerAction = action; r.ownerActionAt = this.host.now(); }
         else { delete r.ownerAction; delete r.ownerActionAt; }
-        if (filed.length > 0) r.attachments = filed;
+        if (filed.length > 0) r.attachments = [...filed];
         else delete r.attachments;
         delete r.restored;
       },
@@ -177,8 +191,10 @@ export class FinishGate {
       catch (err) {
         if (!(err instanceof AttachmentError)) {
           log.warn({ err, id: record.id }, "Could not file a sub-session report attachment");
+          this.discard(record.sessionKey, out);
           return `attachment "${truncate(path, 200)}" could not be copied. Try again, or name it in the report instead.`;
         }
+        this.discard(record.sessionKey, out);
         return `attachment "${truncate(path, 200)}" ${REFUSED[err.code]}. Nothing was finished: call task_finish again without it (name it in the report instead), or with another file.`;
       }
       const named = title === undefined ? "" : oneLine(title, ATTACHMENT_TITLE_MAX);

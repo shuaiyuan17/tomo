@@ -557,6 +557,8 @@ describe("local HTTP boundary", () => {
     expect(shown.headers["content-type"]).toBe("image/png");
     expect(shown.headers["content-disposition"]).toBeUndefined();
     expect((await call(`/api/v1/subsessions/s1/attachments/${picture}`, { headers: { ...img, "sec-fetch-dest": "document" } })).status).toBe(403);
+    // Without the header, a picture only.
+    expect((await call(`/api/v1/subsessions/s1/attachments/${id}`, { headers: img })).status).toBe(404);
     expect((await call(`/api/v1/subsessions/s1/attachments/${picture}?groups=2`, { headers: img })).status).toBe(403);
     read.mockRestore();
   });

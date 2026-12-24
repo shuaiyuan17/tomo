@@ -696,6 +696,7 @@ export function buildAgentParts(state: AgentState) {
     hasBackgroundWork: (key) => liveSessionManager.hasBackgroundWork(key),
     isStopping: () => state.stopping,
     fileAttachment: (key, path, within) => fileAttachment(reportFiles, key, path, within),
+    discardAttachments: (key, ids) => reportFiles.discard(key, ids),
   } satisfies AllDeps<SubsessionWiringDeps>);
   ports.subsessions.set(subsessionWiring);
   /** Sub-sessions (long tasks in their own `task:` sessions); undefined while `subsessions.enabled` is off. */

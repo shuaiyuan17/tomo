@@ -51,12 +51,13 @@ export async function subsession({ res, url, params, rpc }: RequestContext): Pro
  * store under that task's key. A picture as one; anything else only ever a
  * download, sandboxed should a browser open it anyway.
  */
-export async function subsessionAttachment({ deps, res, url, params, rpc }: RequestContext): Promise<void> {
+export async function subsessionAttachment({ deps, req, res, url, params, rpc }: RequestContext): Promise<void> {
   const id = capture(params, 0);
   const fileId = capture(params, 1);
   const detail = await rpc({ method: "subsession", id, ...withGroups(url) }) as WebSubsessionDetail;
   const listed = reportAttachments(detail).find((a) => a.id === fileId);
-  if (!listed) throw new WebError(404, "media_not_found");
+  // Read without the API header (http.ts lets an <img> do that): a picture only.
+  if (!listed || (req.headers["x-tomo-request"] !== "1" && !listed.image)) throw new WebError(404, "media_not_found");
   const file = deps.data.subsessionAttachment(id, fileId);
   res.writeHead(200, { "content-type": file.type, "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff",
     ...(file.name !== undefined ? { "content-disposition": contentDisposition(listed.name), "content-security-policy": "sandbox; default-src 'none'" } : {}) });

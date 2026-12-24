@@ -66,6 +66,7 @@ export interface SubsessionWiringDeps {
   isStopping: () => boolean;
   /** Files a report attachment (SubsessionServiceDeps.fileAttachment). */
   fileAttachment: NonNullable<SubsessionServiceDeps["fileAttachment"]>;
+  discardAttachments: NonNullable<SubsessionServiceDeps["discardAttachments"]>;
 }
 
 /**
@@ -331,6 +332,7 @@ export class SubsessionWiring {
       messageWake: (parentKey) => this.deps.wakes.message(parentKey),
       opencode: this.deps.opencodeTasks,
       fileAttachment: (key, path, within) => this.deps.fileAttachment(key, path, within),
+      discardAttachments: (key, ids) => this.deps.discardAttachments(key, ids),
     } satisfies AllDeps<SubsessionServiceDeps, "now">);
   }
 

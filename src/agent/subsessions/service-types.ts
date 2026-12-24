@@ -128,6 +128,8 @@ export interface SubsessionServiceDeps {
    * Absent: reports carry no files.
    */
   fileAttachment?(key: string, path: string, within?: string): FiledAttachment;
+  /** Take back copies `fileAttachment` made for a finish that was then refused. */
+  discardAttachments?(key: string, ids: readonly string[]): void;
   /** The backend for `managed` tasks, or undefined while not set up. */
   managedBackend?(): TaskBackend | undefined;
   /** Cloud tasks' limits: the per-task spend cap (US cents), which is also each owner go-ahead's step. */

@@ -15,16 +15,23 @@
 // 400 <= y < 500 a frame from another site (its own target, as Chrome reports
 // one), y >= 500 sends p1 to another path on its own origin. A left press on
 // p2 at x >= 700, y < 100 opens p4, whose opener is p1 (not the tab shown).
+// A file <log>.sites, { url, go, frame, link }, puts p1 on real-looking sites: its
+// address at the start, the addresses each 200 <= y < 300 press goes to in
+// turn (`link`: on the release, as a link does in Chrome, not on the press), and
+// the other-target frame's address. A file <log>.go sends p1 to the address in
+// it, by itself, as of the next look at its events.
 import process from "node:process";
 import { clearInterval, setInterval, setTimeout } from "node:timers";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 
 const JPEG = "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==";
 const [logFile, ownership = "agent", extra] = process.argv.slice(2);
 const record = (entry) => { if (logFile) appendFileSync(logFile, `${JSON.stringify(entry)}\n`); };
 
+const sites = logFile && existsSync(`${logFile}.sites`) ? JSON.parse(readFileSync(`${logFile}.sites`, "utf8")) : {};
+
 const tabs = [
-  { label: "p1", targetId: "T1", url: "http://example.test/login", title: "Sign in" },
+  { label: "p1", targetId: "T1", url: sites.url ?? "http://example.test/login", title: "Sign in" },
   { label: "p9", targetId: "T9", url: "http://example.test/other", title: "Other" },
 ];
 const pages = new Map();
@@ -49,22 +56,30 @@ function page(label) {
       else if (method === "Target.getTargetInfo") {
         const tab = tabs.find((t) => t.label === label);
         return { targetInfo: { targetId: tab?.targetId, ...(tab?.opener ? { openerId: tab.opener } : {}) } };
-      } else if (method === "Input.dispatchMouseEvent" && label === "p1" && params.type === "mousePressed") {
+      } else if (method === "Input.dispatchMouseEvent" && label === "p1" && params.type === (sites.link ? "mouseReleased" : "mousePressed")) {
         const go = (url) => { tabs.find((t) => t.label === "p1").url = url; state.queue.push({ method: "Page.frameNavigated", params: { frame: { id: "F-p1", url } } }); };
         const { x, y } = params;
         if (x >= 700 && y < 100 && !tabs.some((t) => t.label === "p2")) tabs.push({ label: "p2", targetId: "T2", url: "http://example.test/popup", title: "Popup", opener: "T1" });
         else if (x >= 700 && y >= 100 && y < 200 && !tabs.some((t) => t.label === "p3")) tabs.push({ label: "p3", targetId: "T3", url: "http://example.test/unrelated", title: "Unrelated" });
-        else if (x >= 700 && y >= 200 && y < 300) go("http://other.test/next?code=secret");
+        else if (x >= 700 && y >= 200 && y < 300) go(sites.go?.shift() ?? "http://other.test/next?code=secret");
         else if (x >= 700 && y >= 300) { go("http://other.test/next"); setTimeout(() => go("http://third.test/c"), 300); }
         else if (y >= 300 && y < 400) state.queue.push({ method: "Page.frameNavigated", params: { frame: { id: "F-own", parentId: "F-p1", url: "http://example.test/frame" } } });
-        else if (y >= 400 && y < 500) state.queue.push({ method: "Target.targetInfoChanged", params: { targetInfo: { targetId: "F-widget", type: "iframe", url: "http://widget.test/c?k=1" } } });
+        else if (y >= 400 && y < 500) state.queue.push({ method: "Target.targetInfoChanged", params: { targetInfo: { targetId: "F-widget", type: "iframe", url: sites.frame ?? "http://widget.test/c?k=1" } } });
         else if (y >= 500) go("http://example.test/after");
       } else if (method === "Input.dispatchMouseEvent" && label === "p2" && params.type === "mousePressed" && params.x >= 700 && params.y < 100 && !tabs.some((t) => t.label === "p4")) {
         tabs.push({ label: "p4", targetId: "T4", url: "http://example.test/p4", title: "Opened by p1", opener: "T1" });
       }
       return {};
     },
-    async events() { return state.queue.splice(0); },
+    async events() {
+      if (label === "p1" && logFile && existsSync(`${logFile}.go`)) {
+        const url = readFileSync(`${logFile}.go`, "utf8");
+        rmSync(`${logFile}.go`);
+        tabs.find((t) => t.label === "p1").url = url;
+        state.queue.push({ method: "Page.frameNavigated", params: { frame: { id: "F-p1", url } } });
+      }
+      return state.queue.splice(0);
+    },
   };
   pages.set(label, p);
   return p;

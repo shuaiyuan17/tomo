@@ -59,26 +59,19 @@ function showStatus(deps: LoginOpenaiDeps): number {
   return 0;
 }
 
-export async function runLoginOpenai(deps: LoginOpenaiDeps): Promise<number> {
-  const { io } = deps;
-  const runtime = deps.runtimeStatus();
-  if (runtime.state !== "installed") {
-    deps.err(runtime.state === "missing"
-      ? "The OpenCode runtime is not installed. Run `tomo runtime install opencode` first."
-      : "The OpenCode runtime's install is not usable. Run `tomo runtime install opencode` first (`tomo runtime status` says what is wrong).");
-    return 1;
-  }
-  if (deps.mode === "status") return showStatus(deps);
-  const pid = deps.runningPid();
-  if (pid !== null) {
-    deps.err(`Tomo is running (PID ${pid}). Signing in to or out of ChatGPT needs Tomo stopped: run \`tomo stop\`, run this command again, then \`tomo start\`. (\`tomo login openai --status\` works while Tomo runs.)`);
-    return 1;
-  }
-  // The pid file is a courtesy for the message above; the locks are what hold.
-  // Maintenance lock first, state lock last, neither waited for: the order every holder uses.
-  const SIGN_IN_OPEN = "Another process has the OpenCode sign-in open (another `tomo login openai`, a `tomo runtime` command, or `tomo backup restore`). Let it finish and run this again.";
-  let maintenance: { release: () => void } | null = null;
-  let lock: { release: () => void } | null = null;
+type Held = { release: () => void };
+interface SignInLocks { maintenance: Held; lock: Held }
+
+const SIGN_IN_OPEN = "Another process has the OpenCode sign-in open (another `tomo login openai`, a `tomo runtime` command, or `tomo backup restore`). Let it finish and run this again.";
+
+/**
+ * Maintenance lock first, state lock last, neither waited for: the order every
+ * holder uses. The refusal when either is held or cannot be taken, with the
+ * one taken let go.
+ */
+function takeSignInLocks(deps: LoginOpenaiDeps): SignInLocks | { refusal: string } {
+  let maintenance: Held | null = null;
+  let lock: Held | null = null;
   let refusal: string | null = null;
   try {
     maintenance = deps.maintenanceLock();
@@ -95,11 +88,14 @@ export async function runLoginOpenai(deps: LoginOpenaiDeps): Promise<number> {
   if (refusal !== null || !maintenance || !lock) {
     lock?.release();
     maintenance?.release();
-    deps.err(refusal ?? "ChatGPT sign-in could not run.");
-    return 1;
+    return { refusal: refusal ?? "ChatGPT sign-in could not run." };
   }
-  // Ctrl-C while `--logout` waits for the host: the wait ends there. (A sign-in handles it itself, to cancel its attempt.)
-  const interruptible: Pick<LoginIo, "sleep" | "now"> = {
+  return { maintenance, lock };
+}
+
+/** Ctrl-C while `--logout` waits for the host: the wait ends there. (A sign-in handles it itself, to cancel its attempt.) */
+function interruptibleWait(io: LoginIo): Pick<LoginIo, "sleep" | "now"> {
+  return {
     now: io.now,
     sleep: (ms) => new Promise<void>((resolve, reject) => {
       const stop = () => reject(new Error("interrupted"));
@@ -108,6 +104,60 @@ export async function runLoginOpenai(deps: LoginOpenaiDeps): Promise<number> {
       void io.sleep(ms).then(() => { io.signal?.removeEventListener("abort", stop); resolve(); }, reject);
     }),
   };
+}
+
+/** What a sign-in attempt ended in, said; the exit code. */
+function reportSignIn(deps: LoginOpenaiDeps, result: OpenaiLoginResult): number {
+  switch (result.outcome) {
+    case "complete": {
+      const who = result.signIns.find((s) => !s.needsAuth);
+      // "Complete" with nothing stored, or only a sign-in that is already refused, is not a sign-in.
+      if (!who) {
+        deps.err("ChatGPT sign-in failed: OpenCode said it was complete, but it holds no valid sign-in.");
+        deps.err("Run `tomo login openai` to try again.");
+        return 1;
+      }
+      deps.io.out(`Signed in to ChatGPT${who.identity ? ` as ${who.identity}` : ""}.`);
+      deps.io.out("Start Tomo with `tomo start`.");
+      return 0;
+    }
+    case "failed":
+      deps.err(`ChatGPT sign-in failed: ${result.message}`);
+      deps.err("Run `tomo login openai` to try again.");
+      return 1;
+    case "expired":
+      deps.err("The sign-in was not finished in time. Run `tomo login openai` to try again.");
+      return 1;
+    case "cancelled":
+      break;
+  }
+  deps.err("Sign-in cancelled.");
+  return 130;
+}
+
+export async function runLoginOpenai(deps: LoginOpenaiDeps): Promise<number> {
+  const { io } = deps;
+  const runtime = deps.runtimeStatus();
+  if (runtime.state !== "installed") {
+    deps.err(runtime.state === "missing"
+      ? "The OpenCode runtime is not installed. Run `tomo runtime install opencode` first."
+      : "The OpenCode runtime's install is not usable. Run `tomo runtime install opencode` first (`tomo runtime status` says what is wrong).");
+    return 1;
+  }
+  if (deps.mode === "status") return showStatus(deps);
+  const pid = deps.runningPid();
+  if (pid !== null) {
+    deps.err(`Tomo is running (PID ${pid}). Signing in to or out of ChatGPT needs Tomo stopped: run \`tomo stop\`, run this command again, then \`tomo start\`. (\`tomo login openai --status\` works while Tomo runs.)`);
+    return 1;
+  }
+  // The pid file is a courtesy for the message above; the locks are what hold.
+  const taken = takeSignInLocks(deps);
+  if ("refusal" in taken) {
+    deps.err(taken.refusal);
+    return 1;
+  }
+  const { maintenance, lock } = taken;
+  const interruptible = interruptibleWait(io);
   let host: LoginHost | undefined;
   try {
     const opened = await deps.openHost();
@@ -120,32 +170,7 @@ export async function runLoginOpenai(deps: LoginOpenaiDeps): Promise<number> {
       return 0;
     }
 
-    const result = await deps.login(host, directory, { device: deps.device }, io);
-    switch (result.outcome) {
-      case "complete": {
-        const who = result.signIns.find((s) => !s.needsAuth);
-        // "Complete" with nothing stored, or only a sign-in that is already refused, is not a sign-in.
-        if (!who) {
-          deps.err("ChatGPT sign-in failed: OpenCode said it was complete, but it holds no valid sign-in.");
-          deps.err("Run `tomo login openai` to try again.");
-          return 1;
-        }
-        io.out(`Signed in to ChatGPT${who.identity ? ` as ${who.identity}` : ""}.`);
-        io.out("Start Tomo with `tomo start`.");
-        return 0;
-      }
-      case "failed":
-        deps.err(`ChatGPT sign-in failed: ${result.message}`);
-        deps.err("Run `tomo login openai` to try again.");
-        return 1;
-      case "expired":
-        deps.err("The sign-in was not finished in time. Run `tomo login openai` to try again.");
-        return 1;
-      case "cancelled":
-        break;
-    }
-    deps.err("Sign-in cancelled.");
-    return 130;
+    return reportSignIn(deps, await deps.login(host, directory, { device: deps.device }, io));
   } catch (err) {
     if (deps.mode !== "login" && io.signal?.aborted) {
       deps.err("Cancelled.");

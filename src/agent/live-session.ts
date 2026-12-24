@@ -2083,8 +2083,10 @@ export class LiveSession implements RuntimeSession {
 /**
  * A turn the owner's Stop is about while it waits behind a turn the CLI
  * started itself: the owner's own message, or a task's turn (a task is
- * stopped on the owner's behalf). Not a cron run, a heartbeat or delegate, or
- * a group's message (`ReplyContext.usage.source`, set by TurnRunner).
+ * stopped on the owner's behalf), by `ReplyContext.usage.source`. Every other
+ * source on the owner's key (a cron job's run, a harness turn, a heartbeat, a
+ * delegate's, task-relay, restart or background turn, a summoned group's
+ * message) is not the owner's to stop.
  */
 function stoppedByOwner(request: TurnRequest): boolean {
   const source = request.replyContext?.usage?.source;

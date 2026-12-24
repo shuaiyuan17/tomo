@@ -11,6 +11,7 @@ import type { ClaudeOpenRequest, ClaudeSessionRuntime } from "../../src/agent/cl
 import type { RunWithRetryRequest } from "../../src/agent/turn-runner.js";
 import type { ReplyContext } from "../../src/agent/turn-request.js";
 import type { StopOutcome } from "../../src/runtime/session.js";
+import type { UsageSource } from "../../src/usage/ledger.js";
 import { replyTo, scriptedSdk, type FakeTurn, type ScriptedSdk } from "./scripted-sdk.js";
 
 /**
@@ -104,12 +105,8 @@ interface SendOptions {
   /** A web steer: it may join only an interactive turn, and counts as handed off once queued (TurnRunner's steerJoinHooks). */
   web?: boolean;
   interactive?: boolean;
-  /**
-   * Whose turn it is (`ReplyContext.usage.source`, as TurnRunner sets it):
-   * the owner's message by default; `system` a cron run, `heartbeat` a
-   * heartbeat or delegate, `group` a group's message, `task` a task's turn.
-   */
-  from?: "owner" | "system" | "heartbeat" | "group" | "task";
+  /** Whose turn it is (`ReplyContext.usage.source`, as its caller sets it): the owner's message by default. */
+  from?: UsageSource;
 }
 
 type Deps = ConstructorParameters<typeof LiveSessionManager>[0];

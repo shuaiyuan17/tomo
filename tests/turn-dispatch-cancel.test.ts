@@ -21,6 +21,7 @@ const { STEER_MERGED, TurnInterruptedError, EMPTY_REPLY } = await import("../src
 type Harness = ReturnType<typeof createTurnHarness>;
 type Handle = ReturnType<Harness["send"]>;
 type Step = import("./helpers/scripted-sdk.js").ScriptStep;
+type UsageSource = import("../src/usage/ledger.js").UsageSource;
 
 let rejections: ReturnType<typeof trackUnhandledRejections>;
 let dropSessionsDir: () => void;
@@ -62,7 +63,7 @@ const uuidOf = (text: string) => scriptedSdk.inputsOn(OWNER).find((i) => i.text 
 const CLI_TURN: Step[] = [{ gate: "cli" }, { text: "report" }, { result: "success", uuids: "none", origin: { kind: "task-notification", runId: "r1" } }];
 
 /** A warm session (the CLI has started a turn), then `p` pulled while the CLI runs a turn it started itself: `p` waits in the CLI's queue. */
-async function queuedBehindCliTurn(h: Harness, cliSteps: Step[] = CLI_TURN, from?: "system" | "group" | "task"): Promise<Handle> {
+async function queuedBehindCliTurn(h: Harness, cliSteps: Step[] = CLI_TURN, from?: UsageSource): Promise<Handle> {
   scriptedSdk.gates.arm("sdk.pull");
   const warm = h.send("warm");
   await h.settle();
@@ -769,10 +770,14 @@ describe("a turn the CLI started itself, running ahead of a queued message (F9, 
     await expectHealthy(h);
   });
 
-  // Stop is the owner's: a cron run, a heartbeat or a group's message waiting
-  // behind the CLI's turn is not taken back; Stop ends the CLI's turn, as it
-  // did before F9, and that one runs.
-  it.each([["a cron run", "system"], ["a summoned group's message", "group"]] as const)("Stop while %s waits in Tomo's session behind the CLI's turn: the CLI's turn is interrupted, the waiting one runs [P1]", async (_name, from) => {
+  // Stop is the owner's: every other turn on the owner's key waiting behind
+  // the CLI's turn is not taken back; Stop ends the CLI's turn, as it did
+  // before F9, and that one runs. Spelled out, not read off the harness.
+  const NOT_THE_OWNERS: ReadonlyArray<readonly [string, UsageSource]> = [
+    ["a cron job's run", "cron"], ["a harness turn with no job", "system"], ["a heartbeat", "heartbeat"], ["a delegate's turn", "delegate"],
+    ["a turn working for its tasks", "task-relay"], ["a restart notice's turn", "restart"], ["a background turn", "background"], ["a summoned group's message", "group"],
+  ];
+  it.each(NOT_THE_OWNERS)("Stop while %s waits in Tomo's session behind the CLI's turn: the CLI's turn is interrupted, the waiting one runs [P1]", async (_name, from) => {
     const h = createTurnHarness({ unowned: true });
     h.send("warm");
     await h.settle();
@@ -792,7 +797,7 @@ describe("a turn the CLI started itself, running ahead of a queued message (F9, 
     await expectHealthy(h);
   });
 
-  it.each([["a cron run", "system"], ["a summoned group's message", "group"]] as const)("Stop while %s waits in the CLI's queue behind the CLI's turn: not cancelled; the CLI's turn is interrupted, the waiting one runs [P1]", async (_name, from) => {
+  it.each(NOT_THE_OWNERS)("Stop while %s waits in the CLI's queue behind the CLI's turn: not cancelled; the CLI's turn is interrupted, the waiting one runs [P1]", async (_name, from) => {
     const h = createTurnHarness({ unowned: true });
     const t = await queuedBehindCliTurn(h, [{ text: "early" }, { gate: "cli" }, { text: "late" }, REPORT_RESULT], from);
     expect(await h.stop(OWNER)).toBe(true);

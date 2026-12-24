@@ -52,7 +52,7 @@ export const common = {
   },
   context: {
     name: "上下文", heading: "上下文窗口", estimated: "估算的 token 数，最近一轮", reported: "上报的 token 数，最近一轮",
-    progress: "已用上下文 token", empty: "有一轮对话上报上下文窗口后，这里会显示用量。",
+    progress: "已用上下文 token", used: "上下文已用 {{percent}}", empty: "下次回复后显示。",
   },
   theme: { heading: "主题", label: "颜色主题", system: "跟随系统", light: "浅色", dark: "深色" },
   voice: {
@@ -65,7 +65,7 @@ export const common = {
   },
   language: { heading: "语言", default: "默认", note: "只对这个浏览器生效。“默认”会先用配置里的 locale，其次用浏览器的语言。" },
   usage: {
-    left: "还剩 {{span}}", thisWeek: "本周", more: "套餐、分模型和刷新", elapsed: "这个周期过了 {{percent}}",
+    left: "还剩 {{span}}", thisWeek: "本周", runsOut: "照这个速度，大约 {{span}}后用完，比重置早。", elapsed: "这个周期过了 {{percent}}",
     profiles: { selected: "{{name}} · 下一轮使用", available: "{{name}} · 可用", exhausted: "{{name}} · 已达上限", unknown: "{{name}} · 用量未知" },
     heading: "套餐用量", refresh: "刷新", refreshLabel: "刷新套餐用量", refreshTitle: "刷新 · {{updated}}",
     unreachable: "连不上 Tomo，拿不到用量。", locked: "连接后显示。",
@@ -75,7 +75,6 @@ export const common = {
     notUpdated: "还没更新", updatedJustNow: "刚刚更新", updated: "{{when}}更新",
     state: {
       empty: "claude.ai 没有返回用量窗口。",
-      api_key: "API key 认证没有订阅额度限制。",
       no_token: "这台机器上没有 Claude Code 登录。请用 Claude Code 登录。",
       credentials_unreadable: "读不到 Claude Code 的登录信息（钥匙串是不是锁了？）。",
       token_expired: "Claude Code 登录已过期，请重新登录。",
@@ -90,15 +89,15 @@ export const common = {
   },
   compact: {
     label: "压缩上下文", requestedLabel: "已请求压缩…", requested: "已请求…", done: "已压缩",
-    confirm: "让 {{agent}} 现在压缩上下文？", action: "压缩",
-    unverified: "Tomo 已完成，但上下文还没看到减少，可能跳过了（有任务在运行）。",
-    busy_other: "{{count}} 个任务进行中，等它们结束",
-    failed: "压缩没有完成，请再试一次。", declined: "当时有任务在运行，等结束后再试。",
+    hint: "把较早的对话压成摘要，腾出空间。", action: "压缩",
+    unverified: "还没变小，可能因为有任务在跑，先跳过了。",
+    busy_other: "有 {{count}} 个任务在跑，等跑完再压。",
+    failed: "没压完，再试一次。", declined: "刚才有任务在跑，等跑完再试。",
     error: {
-      tasks_running: "还有任务在运行，等结束后再试。",
-      epoch_changed: "Tomo 重启了，刷新页面后再试。",
-      owner_setup_required: "没有可以压缩的主人 session。",
-      other: "没能让 Tomo 压缩，请再试一次。",
+      tasks_running: "还有任务在跑，等跑完再试。",
+      epoch_changed: "Tomo 重启了，刷新页面再试。",
+      owner_setup_required: "还没有可以压缩的对话。",
+      other: "没请求上，再试一次。",
     },
   },
   command: {

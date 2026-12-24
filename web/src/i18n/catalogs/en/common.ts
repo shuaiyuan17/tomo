@@ -51,7 +51,7 @@ export const common = {
   },
   context: {
     name: "Context", heading: "Context window", estimated: "Estimated tokens, last recorded turn", reported: "Reported tokens, last recorded turn",
-    progress: "Context tokens used", empty: "Usage appears after a turn reports its context window.",
+    progress: "Context tokens used", used: "Context window, {{percent}} used", empty: "Shown after the next reply.",
   },
   theme: { heading: "Theme", label: "Color theme", system: "System theme", light: "Light theme", dark: "Dark theme" },
   voice: {
@@ -64,7 +64,7 @@ export const common = {
   },
   language: { heading: "Language", default: "Default", note: "This browser only. Default follows config locale, then the browser's language." },
   usage: {
-    left: "{{span}} left", thisWeek: "This week", more: "Plan, models and refresh", elapsed: "{{percent}} of this window has passed",
+    left: "{{span}} left", thisWeek: "This week", runsOut: "At this pace it runs out in about {{span}}, before the reset.", elapsed: "{{percent}} of this window has passed",
     profiles: { selected: "{{name}} · next turn", available: "{{name}} · available", exhausted: "{{name}} · limit reached", unknown: "{{name}} · usage unknown" },
     heading: "Plan usage", refresh: "Refresh", refreshLabel: "Refresh plan usage", refreshTitle: "Refresh · {{updated}}",
     unreachable: "Couldn't reach Tomo for usage.", locked: "Shown once connected.",
@@ -74,7 +74,6 @@ export const common = {
     notUpdated: "Not updated yet", updatedJustNow: "Updated just now", updated: "Updated {{when}}",
     state: {
       empty: "claude.ai returned no usage windows.",
-      api_key: "API-key auth has no subscription limits.",
       no_token: "No Claude Code login on this machine. Log in with Claude Code.",
       credentials_unreadable: "Couldn't read the Claude Code login (is the Keychain locked?).",
       token_expired: "The Claude Code login has expired. Log in again.",
@@ -89,14 +88,14 @@ export const common = {
   },
   compact: {
     label: "Compact context", requestedLabel: "Compact requested…", requested: "Requested…", done: "Compacted",
-    confirm: "Ask {{agent}} to compact now?", action: "Compact",
-    unverified: "Tomo finished, but no drop in context is visible yet — it may have skipped (tasks running).",
-    busy_one: "{{count}} task running — wait for it to finish", busy_other: "{{count}} tasks running — wait for them to finish",
-    failed: "The compact didn't finish. Try again.", declined: "Tasks were running — try again when they finish.",
+    hint: "Sums up older messages to free up room.", action: "Compact",
+    unverified: "It hasn't shrunk yet. Tomo may have skipped it because tasks were running.",
+    busy_one: "{{count}} task running. Wait for it to finish.", busy_other: "{{count}} tasks running. Wait for them to finish.",
+    failed: "It didn't finish. Try again.", declined: "Tasks were running. Try again when they finish.",
     error: {
-      tasks_running: "Tasks are still running — try again when they finish.",
-      epoch_changed: "Tomo restarted — reload and try again.",
-      owner_setup_required: "No owner session to compact.",
+      tasks_running: "Tasks are still running. Try again when they finish.",
+      epoch_changed: "Tomo restarted. Reload and try again.",
+      owner_setup_required: "No conversation to compact yet.",
       other: "Couldn't ask Tomo to compact. Try again.",
     },
   },

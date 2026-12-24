@@ -36,8 +36,12 @@ function read(source: string): string {
         const raw = source.slice(node.position!.start.offset, node.position!.end.offset);
         return /^`{3,}\S/.test(raw) ? node.value.replace(FENCE_LANGUAGE, "") : node.value;
       }
-      // A fence nothing closes: the whole line is taken for its language and what follows it.
-      case "code": return node.meta ?? node.lang ?? node.value;
+      // A fence nothing closes: the whole line is taken for its language and what follows it. A space right after the
+      // marks was the line break of a fence that names no language: that first word is code.
+      case "code": {
+        const named = /^(?:`{3,}|~{3,})\S/.test(source.slice(node.position!.start.offset));
+        return named ? node.meta ?? node.lang ?? node.value : [node.lang, node.meta].filter(Boolean).join(" ") || node.value;
+      }
       case "image": return node.alt ?? "";
       case "html": return node.value;
       case "list": return node.children.map((item) => {

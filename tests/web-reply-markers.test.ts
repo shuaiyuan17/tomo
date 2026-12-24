@@ -46,6 +46,11 @@ describe("a quote as shown", () => {
     expect(shown("\\*not bold\\* and a <b> tag")).toBe("*not bold* and a <b> tag");
     expect(shown("---")).toBe("---");
   });
+  it("a fence cut before its end keeps the first word of its code, and still loses its language", () => {
+    const command = `npm install ${"some-long-package ".repeat(6)}`;
+    expect(shown(`\`\`\`\n${command}\n\`\`\``)).toMatch(/^npm install some-long-package/);
+    expect(shown(`\`\`\`bash\n${command}\n\`\`\``)).toMatch(/^npm install some-long-package/);
+  });
   it("matching still goes by the excerpt as it was sent", () => {
     const quoted = msg("1", "assistant", "Run **`npm test`** first");
     const { reply } = parseReply(`${formatReplyContextMarker(quoted.content)} ok`);

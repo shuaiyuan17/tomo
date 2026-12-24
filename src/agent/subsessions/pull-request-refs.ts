@@ -351,7 +351,7 @@ function outputText(content: unknown): string {
 /**
  * The PRs one finished shell call opened (a failed call counts). gh's note
  * about an existing PR is not a link this call made; more links than create
- * commands means none.
+ * commands (a loop) are all `unsure`.
  */
 export function openedPullRequests(command: string, output: unknown): OpenedPullRequest[] {
   // Cheap first: this runs on every shell call of every task.
@@ -380,7 +380,9 @@ export function openedPullRequests(command: string, output: unknown): OpenedPull
     const all = [...found].filter(([key, entry]) => entry.ref.provider === provider && !existed.has(key)).map(([, entry]) => entry);
     // Both tools print the link on a line of its own; anything else printed it otherwise (`echo "PR: $URL"`) only if there is no such line.
     const own = all.some((entry) => entry.ownLine) ? all.filter((entry) => entry.ownLine) : all;
-    return own.length <= creates.filter((c) => c === provider).length ? own.map((entry) => ({ ...entry.ref, ...(unsure ? { unsure: true as const } : {}) })) : [];
+    // More links than create commands: a loop or a shell function ran one several times, or something else printed them.
+    const extra = own.length > creates.filter((c) => c === provider).length;
+    return own.map((entry) => ({ ...entry.ref, ...(unsure || extra ? { unsure: true as const } : {}) }));
   });
 }
 

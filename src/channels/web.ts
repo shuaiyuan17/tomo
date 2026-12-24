@@ -162,6 +162,14 @@ const VOICE_REFUSAL_STATUS: Record<Exclude<VoiceSettingsChange, { ok: true }>["r
 /** `taken`: the model is known to have this message (its own echo into a running turn). */
 /** `chat`: the space's key for a request written in one; absent: the owner's DM. */
 interface Receipt { digest: string; request: WebRequest; settled: boolean; taken?: boolean; chat?: string }
+
+/** What a delivery shows beside its text: a filed picture, or a file card. */
+interface WebAttachment { images?: string[]; files?: WebSentFile[] }
+
+/** The picture a message carries: a Telegram sticker file_id is none (only its caption shows). */
+function pictureOf(message: OutgoingMessage): string | undefined {
+  return message.photo ?? (message.sticker && /^[/~]/.test(message.sticker) ? message.sticker : undefined);
+}
 /** Snapshot bytes a request holds while its text is kept: the text and what it replied to. */
 const heldBytes = (request: { text?: string; reply?: WebReply }) =>
   (request.text !== undefined ? Buffer.byteLength(JSON.stringify(request.text)) : 0)
@@ -1124,25 +1132,9 @@ export class WebChannel implements Channel {
     if (this.tornDown || !this.ownerId || !receipt || receipt.settled || !["queued", "running", "failed"].includes(receipt.request.state)) {
       throw markDefiniteFailure(new Error("Web outlet unavailable"));
     }
-    // Copied into the outgoing store and shown by id; the path never reaches
-    // the browser. A Telegram sticker file_id shows only its caption.
-    const picture = message.photo ?? (message.sticker && /^[/~]/.test(message.sticker) ? message.sticker : undefined);
-    let images: string[] | undefined;
-    let files: WebSentFile[] | undefined;
     const sessionId = receipt.request.sessionId ?? this.ownerId;
-    if (picture) {
-      const sessionKey = sessionId === this.ownerId ? this.ownerKey() : undefined;
-      if (!this.outgoing || !sessionKey) throw markDefiniteFailure(new Error("Web attachments are not supported"));
-      try {
-        const filed = this.outgoing.file(sessionKey, [requestId, receipt.request.responseTurnId ?? ""], picture, { harnessMade });
-        if (filed.type === OUTGOING_FILE_TYPE) files = [{ id: filed.id, name: filed.name ?? "file", size: filed.size ?? 0 }];
-        else images = [filed.id];
-      } catch (err) {
-        // Not shown (private, too large, gone): the attachment is definitely
-        // undelivered; the pipeline still sends its caption as text.
-        throw markDefiniteFailure(err instanceof OutgoingMediaError ? new Error(`Web attachment refused: ${err.code}`) : err);
-      }
-    }
+    const picture = pictureOf(message);
+    const { images, files } = picture ? this.fileAttachment(picture, requestId, receipt.request, harnessMade) : {};
     if (!message.text && !images && !files) return;
     const block: Extract<WebEvent, { type: "block" }> = { type: "block", sessionId,
       requestId, turnId: receipt.request.responseTurnId, id: `${requestId}:${this.blockSeq++}`, text: message.text, at: message.saidAt ?? Date.now(), ...(images ? { images } : {}), ...(files ? { files } : {}) };
@@ -1159,6 +1151,24 @@ export class WebChannel implements Channel {
     }
     this.blocks.push(block);
     this.blockBytes += bytes;
+  }
+
+  /**
+   * Copied into the outgoing store and shown by id; the path never reaches the
+   * browser. Not shown (private, too large, gone): the attachment is definitely
+   * undelivered; the pipeline still sends its caption as text.
+   */
+  private fileAttachment(picture: string, requestId: string, request: WebRequest, harnessMade: boolean): WebAttachment {
+    const sessionId = request.sessionId ?? this.ownerId;
+    const sessionKey = sessionId === this.ownerId ? this.ownerKey() : undefined;
+    if (!this.outgoing || !sessionKey) throw markDefiniteFailure(new Error("Web attachments are not supported"));
+    try {
+      const filed = this.outgoing.file(sessionKey, [requestId, request.responseTurnId ?? ""], picture, { harnessMade });
+      if (filed.type === OUTGOING_FILE_TYPE) return { files: [{ id: filed.id, name: filed.name ?? "file", size: filed.size ?? 0 }] };
+      return { images: [filed.id] };
+    } catch (err) {
+      throw markDefiniteFailure(err instanceof OutgoingMediaError ? new Error(`Web attachment refused: ${err.code}`) : err);
+    }
   }
 
   /** Filed as harness-made: `data/voice-replies` is barred for model-named files. */

@@ -38,6 +38,8 @@ export function glideFrom(x: number, v: number): GlideState {
 
 /** Rows still sizing after a conversation opens (tool calls, pictures) show in place; a new row glides even then. */
 const OPENING_MS = 600;
+const openedAt = new WeakMap<Element, number>();
+export const stillOpening = (list: Element) => performance.now() - (openedAt.get(list) ?? -OPENING_MS) < OPENING_MS;
 /** As the Message Scroller, for which a reader within 8px of the last row's end is at the end; the stage's gap (24px) is under that. */
 const AT_END_PX = 32;
 /** In view heights: further is a blur anyway. */
@@ -64,7 +66,7 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
     const viewport = view.current, box = stage.current, list = box?.firstElementChild;
     if (!viewport || !box || !list || typeof ResizeObserver === "undefined") return;
     const main = viewport.closest("main");
-    const opened = performance.now();
+    openedAt.set(list, performance.now());
     let seen: Seen | null = null;
     /** How far past its end (`pastOf`) Safari's bounce had the list when last seen (rubber-band.ts). */
     let past = 0, pastOf = 0;
@@ -154,7 +156,7 @@ export function useChatGlide(view: RefObject<HTMLElement | null>, stage: RefObje
       if (!before || !following || reducedMotion()) return;
       // The window, the on-screen keyboard or a panel beside the chat: everything is moving already.
       if (before.width !== seen.width || before.main !== seen.main) return;
-      if (performance.now() - opened < OPENING_MS && seen.last === before.last) return;
+      if (stillOpening(list) && seen.last === before.last) return;
       if (!pos && !before.pos) return;
       // How much further up each row now is, on screen: for the composer's height, and for what came in the list. All the
       // same, as a rule; but a message that goes in above the last ones (the owner's own, not recorded yet) moves only

@@ -45,22 +45,28 @@ const KINDS: Record<ToolActivity["kind"], { icon: LucideIcon; kind: ActivityKind
   memory_list: { icon: BookOpenIcon, kind: "memoryRead" }, memory_search: { icon: SearchIcon, kind: "memorySearch" },
 };
 
-const CARD_KINDS = new Set<ToolActivity["kind"]>(["task_spawn", "task_message", "task_cancel", "send_message",
-  "todo_add", "todo_resolve", "schedule_create", "request_permission", "request_credential",
-  "memory_write", "memory_str_replace", "memory_append", "memory_move", "memory_delete"]);
-const MERGING: Partial<Record<ToolActivity["kind"], "todo" | "memory">> = {
-  todo_add: "todo", todo_resolve: "todo",
+/** What a call left behind, by kind (left-items.ts): shown under the reply, never among its steps. */
+export type LeftFamily = "task" | "note" | "cancel" | "todo" | "schedule" | "memory" | "send";
+const LEFT: Partial<Record<ToolActivity["kind"], LeftFamily>> = {
+  task_spawn: "task", task_message: "note", task_cancel: "cancel", todo_add: "todo", todo_resolve: "todo", schedule_create: "schedule", send_message: "send",
   memory_write: "memory", memory_str_replace: "memory", memory_append: "memory", memory_move: "memory", memory_delete: "memory",
 };
-export function mergesWith(previous: Pick<ToolRow, "activity" | "result">, row: Pick<ToolRow, "activity" | "result">): boolean {
-  const a = knownActivity(previous); const b = knownActivity(row);
-  return !!a && !!b && !!MERGING[a.kind] && MERGING[a.kind] === MERGING[b.kind];
-}
-/** Cards a turn shows before the rest fold under "N more activities". */
-export const MAX_TURN_CARDS = 6;
-export function isCardRow(row: Pick<ToolRow, "activity" | "result">): boolean {
+export function leftFamily(row: Pick<ToolRow, "activity" | "result">): LeftFamily | undefined {
   const activity = knownActivity(row);
-  return !!activity && CARD_KINDS.has(activity.kind);
+  return activity && LEFT[activity.kind];
+}
+/** It asks for the owner's yes: a card of its own among the steps, in the place it was asked. */
+export function isAskRow(row: Pick<ToolRow, "activity" | "result">): boolean {
+  const kind = knownActivity(row)?.kind;
+  return kind === "request_permission" || kind === "request_credential";
+}
+/** The conversation on screen, as far as a send can go to it. */
+export interface Here { sessionId?: string; ownerConversation?: boolean }
+/** A direct message to the conversation on screen is a bubble there: its call is one more step (unless it failed, or the tool noted something went wrong). */
+export function sentHere(row: Pick<ToolRow, "activity" | "result">, here: Here): boolean {
+  const activity = knownActivity(row);
+  if (activity?.kind !== "send_message" || activity.mode !== "direct" || row.result?.isError || row.result?.outcome?.note) return false;
+  return activity.toOwner ? !!here.ownerConversation : !!activity.targetId && activity.targetId === here.sessionId;
 }
 
 export function activityIcon(row: Pick<ToolRow, "activity" | "result">): LucideIcon | undefined {

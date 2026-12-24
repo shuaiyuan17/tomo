@@ -218,27 +218,9 @@ export const Sources = memo(function Sources({ sources, open, onOpenChange }: { 
 /** A page without a title: its URL without the scheme. */
 const shortUrl = (url: string) => url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
 
-export type TurnStep = Extract<ViewBlock, { kind: "tool" | "group" | "thinking" | "todos" | "sources" | "card" | "more" }>;
-const isTurnStep = (block: ViewBlock): block is TurnStep => block.kind !== "text" && block.kind !== "message";
+export type TurnStep = Extract<ViewBlock, { kind: "tool" | "group" | "thinking" | "todos" | "sources" | "card" }>;
 
-/**
- * A turn's blocks past its first MAX_TURN_CARDS cards: "4 more activities",
- * opening to them in order (cards and lines). Folded unless the reader opened it.
- */
-function MoreActivity({ block, running, choices, onChoice }: { block: Extract<ViewBlock, { kind: "more" }>; running: boolean;
-  choices: Readonly<Record<string, boolean>>; onChoice: (key: string, open: boolean) => void }) {
-  const { t } = useTranslation("activity");
-  return <TraceCollapsible data-kind="more" open={choices[block.key] ?? false} onOpenChange={(value) => onChoice(block.key, value)} className="font-sans">
-    <TraceCollapsibleTrigger>
-      <TraceLine><TraceIcon><LayersIcon /></TraceIcon><TraceTitle>{t("card.more", { count: block.cards })}</TraceTitle></TraceLine>
-    </TraceCollapsibleTrigger>
-    <TraceCollapsibleContent className="space-y-1.5 py-1">
-      {block.blocks.filter(isTurnStep).map((inner) => <TurnBlock key={"key" in inner ? inner.key : inner.row.id} block={inner} running={running} choices={choices} onChoice={onChoice} />)}
-    </TraceCollapsibleContent>
-  </TraceCollapsible>;
-}
-
-/** Whether `choices` is unchanged for every key this block (or its open children) reads. */
+/** Whether `choices` is unchanged for the key this block reads. */
 function sameTurnBlockChoice(block: TurnStep, a: Readonly<Record<string, boolean>>, b: Readonly<Record<string, boolean>>): boolean {
   if (a === b) return true;
   switch (block.kind) {
@@ -250,12 +232,9 @@ function sameTurnBlockChoice(block: TurnStep, a: Readonly<Record<string, boolean
     case "sources":
       return a[block.key] === b[block.key];
     case "card": {
-      const key = `raw:${block.rows[0].toolUseId}`;
+      const key = `raw:${block.row.toolUseId}`;
       return a[key] === b[key];
     }
-    case "more":
-      if (a[block.key] !== b[block.key]) return false;
-      return !a[block.key] || block.blocks.every((inner) => !isTurnStep(inner) || sameTurnBlockChoice(inner, a, b));
   }
 }
 
@@ -274,9 +253,8 @@ export const TurnBlock = memo(function TurnBlock({ block, running, choices, onCh
     case "todos": return <TodoList row={block.row} running={running} open={choices[block.key] ?? running} onOpenChange={(value) => onChoice(block.key, value)} />;
     case "sources": return <Sources sources={block.sources} open={choices[block.key] ?? false} onOpenChange={(value) => onChoice(block.key, value)} />;
     // A card's raw-data panel is kept open by its call (`raw:<id>`), so paging and live updates do not close it.
-    case "card": return <ActivityCard rows={block.rows} running={running} rawOpen={choices[`raw:${block.rows[0].toolUseId}`] ?? false}
-      onRawOpen={(value) => onChoice(`raw:${block.rows[0].toolUseId}`, value)} />;
-    case "more": return <MoreActivity block={block} running={running} choices={choices} onChoice={onChoice} />;
+    case "card": return <ActivityCard rows={[block.row]} running={running} rawOpen={choices[`raw:${block.row.toolUseId}`] ?? false}
+      onRawOpen={(value) => onChoice(`raw:${block.row.toolUseId}`, value)} />;
   }
 }, (before, after) =>
   before.block === after.block

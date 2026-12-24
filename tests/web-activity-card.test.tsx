@@ -6,7 +6,7 @@ import { groupRows, viewRows, type ToolRow } from "../web/src/subagent.js";
 import { ActivityCard } from "../web/src/activity-card.js";
 import { ActivityEnvProvider, publishSubsessions, type ActivityEnv } from "../web/src/activity-env.js";
 import { TurnBlock, type TurnStep } from "../web/src/tool-calls.js";
-import { isCardRow } from "../web/src/activity.js";
+import { isAskRow, leftFamily } from "../web/src/activity.js";
 import { i18n } from "../web/src/i18n/index.js";
 
 const I = (tool: string) => `mcp__tomo-internal__${tool}`;
@@ -20,6 +20,7 @@ const call = (activity: ToolActivity | undefined, result?: { outcome?: ToolOutco
     ...(result.outcome ? { outcome: result.outcome } : {}), ...(result.reason ? { reason: result.reason } : {}) }] : [])];
 };
 const row = (items: SubagentItem[]) => viewRows(items)[0] as ToolRow;
+const rowsOf = (items: SubagentItem[]) => viewRows(items) as unknown as readonly [ToolRow, ...ToolRow[]];
 const card = (r: ToolRow, opts: { running?: boolean; rawOpen?: boolean; env?: ActivityEnv } = {}) => {
   const el = createElement(ActivityCard, { rows: [r], running: opts.running ?? false, rawOpen: opts.rawOpen ?? false, onRawOpen: () => undefined });
   return renderToStaticMarkup(opts.env ? createElement(ActivityEnvProvider, { value: opts.env }, el) : el);
@@ -77,12 +78,12 @@ describe("task_spawn card", () => {
     expect(shown).toContain('data-slot="running-mark"');
     expect(shown).not.toContain("Open task");
   });
-  it("failed: the reason in the tool's own words, outlined in destructive", () => {
+  it("failed: the reason in the tool's own words, in destructive", () => {
     const shown = card(row(call(spawn, { isError: true, reason: "Too many open tasks (8).", output: "task_spawn failed: Too many open tasks (8)." })));
     expect(shown).toContain('data-state="error"');
     expect(shown).toContain("Couldn&#x27;t start the task");
     expect(shown).toContain("Too many open tasks (8).");
-    expect(shown).toContain("border-destructive");
+    expect(shown).toMatch(/text-destructive[^>]*>Too many open tasks/);
   });
 });
 
@@ -105,13 +106,11 @@ describe("task_message card", () => {
     expect(failed).toContain("No task s12.");
     expect(failed).not.toContain("The owner picked A.");
   });
-  it("a long note is clamped with Show all", () => {
+  it("a long note is there whole: its row was opened to read it", () => {
     const long = card(row(call({ ...note, text: "line\n".repeat(10) } as ToolActivity, { outcome: {} })));
-    expect(long).toContain("line-clamp-3");
-    // Padding on the clamped text itself would show the top of the line after the "…".
-    expect(/data-slot="activity-quote" class="([^"]*)"/.exec(long)![1]).not.toMatch(/\bp[yb]?-/);
-    expect(long).toContain("Show all");
-    expect(card(row(call(note, { outcome: {} })))).not.toContain("Show all");
+    expect(long).not.toContain("line-clamp");
+    expect(long.match(/line\n/g)).toHaveLength(10);
+    expect(long).not.toContain("Show all");
   });
 });
 
@@ -137,11 +136,6 @@ describe("send_message card", () => {
     expect(shown).toContain("Telegram");
     expect(shown).toContain("Poll goes out Friday.");
   });
-  it("a direct message to the conversation on screen is a one-line card (the message is the next bubble)", () => {
-    const shown = card(row(call({ ...send, target: "dm:owner", targetId: undefined, toOwner: true } as ToolActivity, { outcome: {} })), { env });
-    expect(shown).toContain("Sent to this conversation");
-    expect(shown).not.toContain("Poll goes out Friday.");
-  });
   it("delegate: says what it asked, not that it sent these words", () => {
     const shown = card(row(call({ ...send, mode: "delegate" } as ToolActivity, { outcome: {} })), { env });
     expect(shown).toContain("to write one");
@@ -153,10 +147,9 @@ describe("send_message card", () => {
     expect(failed).toContain("Couldn&#x27;t send to");
     expect(failed).toContain("Unknown target telegram:-2.");
   });
-  it("long text: clamped at six lines, and a truncated message says the raw data has more", () => {
+  it("long text is there whole, and a truncated message says the raw data has more", () => {
     const shown = card(row(call({ ...send, text: "x\n".repeat(20), textTruncated: true } as ToolActivity, { outcome: {} })), { env });
-    expect(shown).toContain("line-clamp-6");
-    expect(shown).not.toContain("Longer than shown here");
+    expect(shown).not.toContain("line-clamp");
     const short = card(row(call({ ...send, text: "short", textTruncated: true } as ToolActivity, { outcome: {} })), { env });
     expect(short).toContain("Longer than shown here");
   });
@@ -187,23 +180,26 @@ describe("the raw-data button", () => {
   });
   it("its open state is kept by the call id in the chat's choices", () => {
     const r = row(call(spawn, { outcome: { id: "s12" } }));
-    const block: TurnStep = { kind: "card", key: `card:${r.toolUseId}`, rows: [r] };
+    const block: TurnStep = { kind: "card", key: `card:${r.toolUseId}`, row: r };
     const shown = renderToStaticMarkup(createElement(TurnBlock, { block, running: false, choices: { [`raw:${r.toolUseId}`]: true }, onChoice: () => undefined }));
     expect(shown).toContain('data-slot="activity-raw"');
   });
 });
 
 describe("cards in the turn", () => {
-  it("a card splits a run of lines; it is never folded into a group", () => {
+  it("a request splits a run of lines; it is never folded into a group", () => {
     const items = [...call({ kind: "task_status", id: "s1" }, { outcome: {} }), ...call({ kind: "task_status", id: "s2" }, { outcome: {} }),
-      ...call(spawn, { outcome: { id: "s3" } }), ...call({ kind: "task_status", id: "s3" }, { outcome: {} })];
+      ...call({ kind: "request_credential", name: "token", purpose: "x" }, { outcome: {} }), ...call({ kind: "task_status", id: "s3" }, { outcome: {} })];
     expect(groupRows(viewRows(items)).map((b) => b.kind)).toEqual(["group", "card", "tool"]);
   });
-  it("only the four kinds with an activity are cards; others, unknown ones and a subagent's (no activity) stay lines", () => {
-    expect(isCardRow(row(call(spawn, { outcome: {} })))).toBe(true);
-    expect(isCardRow(row(call({ kind: "task_status", id: "s1" }, { outcome: {} })))).toBe(false);
-    expect(isCardRow(row(call(undefined, { outcome: {} })))).toBe(false);
-    expect(isCardRow(row(call({ kind: "memory_teleport" } as unknown as ToolActivity, { outcome: {} })))).toBe(false);
+  it("only a request is a card in the turn; a read, an unknown kind and a call without an activity stay lines", () => {
+    expect(isAskRow(row(call({ kind: "request_permission", path: "~/x", access: "read", reason: "y" }, { outcome: {} })))).toBe(true);
+    expect(leftFamily(row(call(spawn, { outcome: {} })))).toBe("task");
+    for (const r of [row(call({ kind: "task_status", id: "s1" }, { outcome: {} })), row(call(undefined, { outcome: {} })), row(call({ kind: "memory_teleport" } as unknown as ToolActivity, { outcome: {} })),
+      row(call({ kind: "memory_read", path: "travel.md" }, { outcome: { count: 6 } }))]) {
+      expect(isAskRow(r)).toBe(false);
+      expect(leftFamily(r)).toBeUndefined();
+    }
   });
   it("an unknown kind renders nothing as a card (the caller keeps the line)", () => {
     expect(card(row(call({ kind: "task_status", id: "s1" }, { outcome: {} })))).toBe("");
@@ -228,7 +224,6 @@ describe("a send to the conversation on screen with a problem noted", () => {
   it("keeps the full card so the note shows", () => {
     const env: ActivityEnv = { sessions: [], ownerConversation: true };
     const shown = card(row(call({ ...send, target: "dm:owner", targetId: undefined, toOwner: true } as ToolActivity, { outcome: { note: "chart.png could not be attached." } })), { env });
-    expect(shown).not.toContain("Sent to this conversation");
     expect(shown).toMatch(/text-warn[^>]*>chart.png could not be attached/);
   });
 });
@@ -251,9 +246,7 @@ describe("to-do cards", () => {
   const done: ToolActivity = { kind: "todo_resolve", id: "t-40", action: "done", evidence: "PR 689" };
   const snooze: ToolActivity = { kind: "todo_resolve", id: "t-39", action: "snooze", until: "1w", reason: "waiting on CI" };
   const cardOf = (items: SubagentItem[], running = false) => {
-    const blocks = groupRows(viewRows(items));
-    const block = blocks.find((b) => b.kind === "card");
-    return block?.kind === "card" ? renderToStaticMarkup(createElement(ActivityCard, { rows: block.rows, running, rawOpen: false, onRawOpen: () => undefined })) : "";
+    return renderToStaticMarkup(createElement(ActivityCard, { rows: rowsOf(items), running, rawOpen: false, onRawOpen: () => undefined }));
   };
   it("one add: its head, the title, next step, who it waits on and when it is reviewed", () => {
     const shown = card(row(call(add, { outcome: { id: "t-41", title: "Review the design", review: "Nov 17" } })));
@@ -285,17 +278,13 @@ describe("to-do cards", () => {
       expect(card(row(call(done, { outcome: { id: "t-40", title: "Plan · next: discuss" } })))).toContain("Plan · next: discuss");
     } finally { await i18n.changeLanguage("en"); }
   });
-  it("calls in a row merge into one card: a failed add, the retry, and closes; the head counts them", () => {
+  it("several share one card: the head counts them, and each has its line", () => {
     const items = [...call(add, { isError: true, reason: "not in the future." }), ...call(add, { outcome: { id: "t-41" } }),
       ...call(done, { outcome: { id: "t-40" } }), ...call(done, { outcome: { id: "t-38" } })];
-    const blocks = groupRows(viewRows(items));
-    expect(blocks.map((b) => b.kind)).toEqual(["card"]);
     const shown = cardOf(items);
     expect(shown).toContain("To-dos · added 1, closed 2, and 1 failed");
     expect(shown).toContain("Not added: not in the future.");
-    // Four lines: three shown, then "1 more".
-    expect(shown.match(/data-todo-line=/g)).toHaveLength(3);
-    expect(shown).toContain("1 more");
+    expect(shown.match(/data-todo-line=/g)).toHaveLength(4);
   });
   it("a merged call without a result is counted and marked, not shown as done", () => {
     const items = [...call(add, { outcome: { id: "t-41" } }), ...call(done)];
@@ -312,10 +301,6 @@ describe("to-do cards", () => {
     expect(shown).toContain('<span class="sr-only">Add (failed): </span>');
     expect(cardOf(call(done), true)).toContain('<span class="sr-only">Close (in progress): </span>');
     expect(cardOf(call(done))).toContain('<span class="sr-only">Close (no result): </span>');
-  });
-  it("a line between them keeps them apart", () => {
-    const items = [...call(add, { outcome: { id: "t-41" } }), ...call({ kind: "task_status", id: "s1" }, { outcome: {} }), ...call(done, { outcome: { id: "t-40" } })];
-    expect(groupRows(viewRows(items)).map((b) => b.kind)).toEqual(["card", "tool", "card"]);
   });
 });
 
@@ -380,40 +365,13 @@ describe("permission and credential cards", () => {
   });
 });
 
-describe("a turn with more than six cards", () => {
-  const sends = (n: number) => Array.from({ length: n }, (_, i) => call({ kind: "send_message", target: `telegram:-${i}`, mode: "direct", text: `m${i}`, chars: 2 }, { outcome: {} })).flat();
-  it("shows six; the rest of the turn, cards and lines in order, folds under one row", () => {
-    const items = [...sends(6), ...call({ kind: "task_status", id: "s1" }, { outcome: {} }), ...sends(3)];
-    const blocks = groupRows(viewRows(items));
-    expect(blocks.map((b) => b.kind)).toEqual(["card", "card", "card", "card", "card", "card", "tool", "more"]);
-    const more = blocks.at(-1)!;
-    expect(more.kind === "more" && more.cards).toBe(3);
-    const html = renderToStaticMarkup(createElement(TurnBlock, { block: more as Extract<typeof more, { kind: "more" }>, running: false, choices: {}, onChoice: () => undefined }));
-    expect(html).toContain("3 more activities");
-  });
-  it("six or fewer: nothing folds; a new turn (a message) starts the count again", () => {
-    expect(groupRows(viewRows(sends(6))).map((b) => b.kind)).not.toContain("more");
-    const items: SubagentItem[] = [...sends(4), { kind: "message", id: "m", text: "next", truncated: false }, ...sends(4)];
-    expect(groupRows(viewRows(items)).map((b) => b.kind)).not.toContain("more");
-  });
-  it("open, it shows the folded cards", () => {
-    const blocks = groupRows(viewRows(sends(7)));
-    const more = blocks.at(-1)!;
-    const html = renderToStaticMarkup(createElement(TurnBlock, { block: more as Extract<typeof more, { kind: "more" }>, running: false, choices: { [more.kind === "more" ? more.key : ""]: true }, onChoice: () => undefined }));
-    expect(html).toContain('data-activity-card="send_message"');
-  });
-});
-
 describe("memory cards", () => {
   const edit: ToolActivity = { kind: "memory_str_replace", path: "travel.md", old: "Kyoto in May", new: "Kyoto in June" };
   const created: ToolActivity = { kind: "memory_write", path: "work/cards.md", created: true, chars: 120 };
   const append: ToolActivity = { kind: "memory_append", path: "private/journal/2026-11-27.md", lines: 6 };
   const move: ToolActivity = { kind: "memory_move", from: "old.md", to: "archive/old.md" };
   const del: ToolActivity = { kind: "memory_delete", path: "scratch.md" };
-  const memCard = (items: SubagentItem[], running = false) => {
-    const block = groupRows(viewRows(items)).find((b) => b.kind === "card");
-    return block?.kind === "card" ? renderToStaticMarkup(createElement(ActivityCard, { rows: block.rows, running, rawOpen: false, onRawOpen: () => undefined })) : "";
-  };
+  const memCard = (items: SubagentItem[]) => renderToStaticMarkup(createElement(ActivityCard, { rows: rowsOf(items), running: false, rawOpen: false, onRawOpen: () => undefined }));
   it("an edit: its head, the path as a link into the Study, and old → new", () => {
     const shown = card(row(call(edit, { outcome: {} })));
     expect(shown).toContain('data-activity-card="memory_str_replace"');
@@ -446,12 +404,10 @@ describe("memory cards", () => {
   });
   it("a merged card counts a write without a result in its head", () => {
     const items = [...call(edit, { outcome: {} }), ...call(created, { outcome: {} }), ...call(move, { outcome: {} }), ...call(del)];
-    const block = groupRows(viewRows(items)).find((b) => b.kind === "card");
-    const shown = block?.kind === "card" ? renderToStaticMarkup(createElement(ActivityCard, { rows: block.rows, running: false, rawOpen: false, onRawOpen: () => undefined })) : "";
+    const shown = memCard(items);
     expect(shown).toContain("Memory · 3 changes · 1 without a result");
     const lost = [...call(edit, { isError: true, reason: "a" }), ...call(edit, { isError: true, reason: "b" }), ...call(edit, { isError: true, reason: "c" }), ...call(del)];
-    const b2 = groupRows(viewRows(lost)).find((b) => b.kind === "card");
-    const html = b2?.kind === "card" ? renderToStaticMarkup(createElement(ActivityCard, { rows: b2.rows, running: false, rawOpen: false, onRawOpen: () => undefined })) : "";
+    const html = memCard(lost);
     expect(html).toContain("Memory · 0 changes · 3 failed · 1 without a result");
   });
   it("saved over budget: the tool's note in warn", () => {
@@ -464,19 +420,13 @@ describe("memory cards", () => {
     expect(refused).toContain("travel.md changed since you read it.");
     expect(refused).not.toContain("Kyoto in June");
   });
-  it("writes in a row merge: counted head, a refused one red inside, three lines then N more; to-dos do not join them", () => {
+  it("several share one card: counted head, a refused one red inside, a line each", () => {
     const items = [...call(edit, { outcome: {} }), ...call(created, { outcome: {} }), ...call(edit, { isError: true, reason: "No such text." }), ...call(del, { outcome: {} })];
-    expect(groupRows(viewRows(items)).map((b) => b.kind)).toEqual(["card"]);
     const shown = memCard(items);
     expect(shown).toContain("Memory · 3 changes · 1 failed");
-    expect(shown.match(/data-memory-line=/g)).toHaveLength(3);
-    expect(shown).toContain("1 more");
-    const mixed = [...call(edit, { outcome: {} }), ...call({ kind: "todo_add", title: "x", next: "y", waitingOn: "me" }, { outcome: { id: "t-1" } })];
-    expect(groupRows(viewRows(mixed)).map((b) => b.kind)).toEqual(["card", "card"]);
+    expect(shown.match(/data-memory-line=/g)).toHaveLength(4);
   });
   it("reads stay lines, with what they found; the fold counts them in words", () => {
-    const read = row(call({ kind: "memory_read", path: "travel.md" }, { outcome: { count: 6 } }));
-    expect(isCardRow(read)).toBe(false);
     const items = [...call({ kind: "memory_read", path: "a.md" }, { outcome: { count: 6 } }), ...call({ kind: "memory_read", path: "b.md" }, { outcome: { count: 2 } }),
       ...call({ kind: "memory_search", query: "kyoto" }, { outcome: { count: 3 } })];
     const [block] = groupRows(viewRows(items));

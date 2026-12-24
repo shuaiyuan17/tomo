@@ -62,7 +62,7 @@ interface TurnHandle {
 }
 
 /** One Stop the test pressed through `h.stop()`, and what stood at that moment. */
-export interface StopRecord {
+interface StopRecord {
   key: string;
   /** What stopTurn answered (undefined until it does). */
   ok?: boolean;
@@ -79,7 +79,7 @@ export interface StopRecord {
 }
 
 /** One session the runtime opened: what the manager asked it to resume or create. */
-export interface OpenRecord { key: string; resumeId?: string; plannedId?: string }
+interface OpenRecord { key: string; resumeId?: string; plannedId?: string }
 
 interface SendOptions {
   key?: string;

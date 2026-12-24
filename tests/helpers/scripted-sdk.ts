@@ -100,7 +100,7 @@ const TERMINAL = (s: ScriptStep): boolean =>
   "result" in s || "throws" in s || "end" in s || "exit" in s || "signal" in s || "hang" in s;
 
 /** The SDK transport's error for a child that died (`getProcessExitError` in the bundled sdk.mjs). */
-export const exitMessage = (code: number): string => `Claude Code process exited with code ${code}`;
+const exitMessage = (code: number): string => `Claude Code process exited with code ${code}`;
 export const signalMessage = (signal: string): string => `Claude Code process terminated by signal ${signal}`;
 
 /** What the fake answers for a turn no script was queued for. */

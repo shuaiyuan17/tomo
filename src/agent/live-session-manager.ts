@@ -1465,7 +1465,13 @@ export class LiveSessionManager {
     // The same sink is safe to reuse: the decision above proved it shipped
     // nothing. Same bookkeeping as the first attempt: a retry that ends on
     // an SDK error result still ran, and its new session id must be kept.
-    const text = this.attemptPrompt(req, retry.session);
+    let text: string;
+    try {
+      text = this.attemptPrompt(req, retry.session);
+    } catch (promptErr) {
+      // Raised as is, unclassified: composing the prompt is not the session's failure.
+      return await this.settleAttempt(turn, retry, { kind: "thrown", error: promptErr });
+    }
     first.folds.settle(resumes);
     return await this.runAttempt(turn, retry, text);
   }

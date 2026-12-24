@@ -407,6 +407,31 @@ describe("await points before the hand-over", () => {
     expectNoneLost(h);
   });
 
+  it("a /rewind, then shutdown, while the R1 retry's session is being built: the turn ends rewound, not refused or cut short by the shutdown [I1, X1, R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ gate: "hold" }, { exit: 1 }]);
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.gates.arm("build.mcp");
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("build.mcp")).toBe(true);
+    const suspended = h.manager.suspendForRewind(OWNER);
+    const stopped = h.manager.stop();
+    scriptedSdk.gates.release("build.mcp");
+    await h.settle();
+    expect(await stopped).toBe(true);
+    const { stoppedTurn, release } = await suspended;
+    expect(stoppedTurn).toBe(true);
+    expect(rejectedWith(t)).toBeInstanceOf(TurnInterruptedError);
+    expect(t.rewound).toBe(true);
+    expect(t.shutdownInterrupted).toBe(false);
+    expect(scriptedSdk.inputsOn(OWNER).map((i) => i.text)).toEqual(["p"]);
+    expect(scriptedSdk.queries.every((q) => q.closed)).toBe(true);
+    release();
+    expectNoneLost(h);
+  });
+
   it("/new while the session is being built ends the turn without running it on the new conversation [I1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.gates.arm("build.mcp");

@@ -60,6 +60,8 @@ function rejectedWith(t: Handle): Error {
 const uuidOf = (text: string) => scriptedSdk.inputsOn(OWNER).find((i) => i.text === text)!.uuid;
 
 /** A turn the CLI starts itself (a background task's report), held at `cli` before its block. */
+const REPORT_RESULT_RAW = { type: "result", subtype: "success", is_error: false, num_turns: 1, origin: { kind: "task-notification", runId: "r1" }, total_cost_usd: 0, duration_ms: 1, usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } };
+const RAW_INIT = { type: "system", subtype: "init", model: "test-model", tools: [], mcp_servers: [] };
 const CLI_TURN: Step[] = [{ gate: "cli" }, { text: "report" }, { result: "success", uuids: "none", origin: { kind: "task-notification", runId: "r1" } }];
 
 /** A warm session (the CLI has started a turn), then `p` pulled while the CLI runs a turn it started itself: `p` waits in the CLI's queue. */
@@ -809,6 +811,55 @@ describe("a turn the CLI started itself, running ahead of a queued message (F9, 
     expect(t.replyContext.notRun).toBeUndefined();
     expect(h.unowned.map((u) => u.shipped)).toEqual([["early"]]);
     expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("a second turn the CLI starts itself ahead of the parked message, after the first one ended: a Stop the CLI's cancel does not answer true leaves it running [P1, F9]", async () => {
+    const h = createTurnHarness({ unowned: true });
+    const t = await queuedBehindCliTurn(h, [
+      { text: "r1" }, { gate: "g0" }, { event: REPORT_RESULT_RAW }, { gate: "mid" }, { event: RAW_INIT }, { text: "r2a" }, { gate: "cli2" }, { text: "r2b" }, REPORT_RESULT,
+    ]);
+    scriptedSdk.gates.release("g0");
+    await h.settle();
+    scriptedSdk.gates.release("mid");
+    await h.settle();
+    cancelAnswering(async () => false);
+    expect(await h.stop(OWNER)).toBe(false);
+    expect(h.stops.at(-1)!.outcome).toBe("still-running");
+    await h.settle();
+    expect(scriptedSdk.queries[0].interrupts).toEqual([]);
+    scriptedSdk.gates.release("cli2");
+    await h.settle();
+    expect(h.unowned.map((u) => u.shipped)).toEqual([["r1"], ["r2a", "r2b"]]);
+    expect(resolvedWith(t)).toBe(replyTo("p"));
+    expect(t.replyContext.stopped).toBeUndefined();
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("a Stop sent once the CLI's turn ahead ended, which a second turn the CLI started itself met instead (a receipt naming nothing still queued): the parked message then runs whole, not marked stopped [P1, F9]", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const h = createTurnHarness({ deps: { createUnownedTurnRequest: () => ({
+      onBlock: async (b: string) => { if (b === "r1") await held; },
+      resolve: () => {}, reject: () => {},
+    }) as never } });
+    const t = await queuedBehindCliTurn(h, [{ text: "r1" }, { gate: "g0" }, { event: REPORT_RESULT_RAW }, { event: RAW_INIT }, { text: "r2a" }, { gate: "cli2" }, REPORT_RESULT]);
+    scriptedSdk.gates.release("g0");
+    await h.settle();
+    const q = scriptedSdk.current(OWNER)!;
+    const interrupt = q.interrupt.bind(q);
+    Object.defineProperty(q, "interrupt", { value: async () => { await interrupt(); return {}; } });
+    cancelAnswering(async () => false);
+    // Read ahead: the first turn's result; Tomo still delivers its block.
+    expect(await h.stop(OWNER)).toBe(true);
+    release();
+    await h.settle();
+    scriptedSdk.gates.release("cli2");
+    await h.settle();
+    expect(scriptedSdk.turnsOn(OWNER).map((x) => x.end)).toEqual(["result", "interrupted", "result"]);
+    expect(resolvedWith(t)).toBe(replyTo("p"));
+    expect(t.replyContext.stopped).toBeUndefined();
     await expectHealthy(h);
   });
 

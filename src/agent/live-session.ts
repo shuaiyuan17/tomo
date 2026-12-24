@@ -991,6 +991,7 @@ export class LiveSession implements RuntimeSession {
 
     if (event.type === "result") {
       await this.handleResult(event as unknown as SdkResultLike);
+      this.mainResultsSettled++;
     }
     if ((event as { type?: string }).type === "command_lifecycle") this.handleCommandLifecycle(event as unknown as CommandLifecycleFrame);
   }
@@ -1200,8 +1201,12 @@ export class LiveSession implements RuntimeSession {
     // would resolve as an ordinary turn and a clean cron run. A turn the owner
     // stopped ends error-shaped, and that is no failure.
     const stopped = this.stopRequestedFor !== null && this.stopRequestedFor === this.currentRequest;
-    // A Stop on the request parked behind this turn is for its own turn, next.
-    if (this.stopRequestedFor !== this.parked?.req) this.stopRequestedFor = null;
+    // A Stop on the request parked behind this turn, pressed once this turn's
+    // result had arrived, is for its own turn, next. A result past those it
+    // was pressed after is a later turn's, one the CLI started itself ahead of
+    // that request (the interrupt hit it): the request, when it runs, is not stopped.
+    const forParked = this.stopRequestedFor !== null && this.stopRequestedFor === this.parked?.req;
+    if (!forParked || this.mainResultsSettled >= this.stopPastResults) this.stopRequestedFor = null;
     if (stopped) {
       this.publishSignal({ kind: "stopped" });
       if (this.currentRequest?.replyContext) this.currentRequest.replyContext.stopped = true;
@@ -1443,11 +1448,14 @@ export class LiveSession implements RuntimeSession {
   /** Requests whose cancel is in flight: its answer decides first (stop). */
   private readonly cancelling = new WeakSet<TurnRequest>();
   /**
-   * The parked request whose CLI turn ahead (the CLI's own) has ended: its
-   * result arrived, read ahead of the event loop. The CLI may already be
-   * running this request's turn, which only an interrupt stops (stop).
+   * Main-thread results read ahead of the event loop, and those it has
+   * settled: more arrived than settled means the CLI turn the loop is still
+   * on has ended (parkedMayRun).
    */
-  private aheadEndedFor: TurnRequest | null = null;
+  private mainResultsArrived = 0;
+  private mainResultsSettled = 0;
+  /** mainResultsArrived when Stop interrupted a parked request's turn: a result past it is a later turn's (handleResult). */
+  private stopPastResults = 0;
 
   /**
    * A main-thread result, as it arrives: the turns of the messages it names
@@ -1458,10 +1466,8 @@ export class LiveSession implements RuntimeSession {
    */
   private noteResultArrived(event: SDKMessage): void {
     if (event.type !== "result" || (event as { parent_tool_use_id?: string | null }).parent_tool_use_id) return;
+    this.mainResultsArrived++;
     const uuids = consumedUuidsOf(event);
-    const parked = this.parked?.req;
-    const parkedUuid = (parked as Partial<MessageRequest> | undefined)?.message?.uuid;
-    if (parked && (parkedUuid === undefined || !uuids.includes(parkedUuid))) this.aheadEndedFor = parked;
     if (uuids.length === 0) {
       if (this.currentRequest && this.whoseResult(event as unknown as SdkResultLike) === "ours") this.resultArrivedFor = this.currentRequest;
       return;
@@ -1479,6 +1485,15 @@ export class LiveSession implements RuntimeSession {
     if (this.resultArrivedFor === request) return true;
     const uuid = (request as Partial<MessageRequest>).message?.uuid;
     return uuid !== undefined && this.arrivedResultUuids.has(uuid);
+  }
+
+  /**
+   * The CLI may be running the parked request's turn now, which only an
+   * interrupt stops (stopTurnOf): read ahead of the event loop, the CLI's turn
+   * ahead has ended.
+   */
+  private parkedMayRun(request: TurnRequest): boolean {
+    return this.parked?.req === request && this.mainResultsArrived > this.mainResultsSettled;
   }
   /**
    * Soft stop (the SDK's `interrupt()`): the CLI ends the turn with a `result`,
@@ -1529,10 +1544,11 @@ export class LiveSession implements RuntimeSession {
     // that turn. Once that turn's result has arrived, the CLI may be running
     // this request's own turn: the interrupt, as for any turn of its own.
     const parked = this.alive && this.parked?.req === request;
-    if (parked && this.aheadEndedFor !== request) return this.parkedNotCancelled(request, cancel);
+    if (parked && !this.parkedMayRun(request)) return this.parkedNotCancelled(request, cancel);
     // The cancel's answer may have come after the turn ended.
     if (!this.alive || (this.currentRequest !== request && !parked) || this.resultArrived(request)) return "nothing-running";
     this.stopRequestedFor = request;
+    if (parked) this.stopPastResults = this.mainResultsArrived;
     // The CLI may have said it dropped the message before the cancel answered false, or before Stop was pressed.
     if (this.droppedByCli(request)) {
       this.settleNotRun(request, "The CLI dropped the stopped turn's message unrun; ending the turn");

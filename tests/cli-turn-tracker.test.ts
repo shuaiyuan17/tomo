@@ -48,6 +48,17 @@ describe("the CLI turn, as the event loop follows it", () => {
     expect(t.turn && { selfStarted: t.turn.selfStarted, took: [...t.turn.took] }).toEqual(expected.turn);
   });
 
+  it.each([
+    ["no init yet", [], false],
+    ["an init naming its messages", [["m1", "m2"]], true],
+    ["inits naming none (a CLI that never names them)", [[], []], false],
+    ["one naming some, then one naming none (its own turn): it still names them", [["m1"], []], true],
+  ] as const)("whether this CLI names a turn's messages on its init: %s", (_name, inits, names) => {
+    const t = new CliTurnTracker();
+    for (const named of inits) { t.handledInit(named); t.endTurn(); }
+    expect(t.initsNameMessages).toBe(names);
+  });
+
   it("a message started between turns that is no waiting request's opens nothing", () => {
     const t = new CliTurnTracker();
     t.handledInit(["m0"]); t.endTurn();

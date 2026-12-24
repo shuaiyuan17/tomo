@@ -1751,7 +1751,11 @@ export class LiveSession implements RuntimeSession {
   /**
    * Steer bookkeeping from the CLI's replay events (`--replay-user-messages`):
    * a pending steer echoed mid-turn was injected, fold it in; the promoted
-   * steer echoed at its turn's start means the rest were batched into it.
+   * steer echoed at its turn's start means the rest were batched into it,
+   * unless this CLI names on a turn's `system/init` the messages it started
+   * with (`CliTurnTracker.initsNameMessages`): those already joined
+   * (`joinTakenSteers`), and a steer it did not name waits in the CLI's queue
+   * for a turn of its own.
    */
   private matchSteerEchoes(content: unknown): void {
     if (this.pendingSteers.length === 0) return;
@@ -1767,15 +1771,18 @@ export class LiveSession implements RuntimeSession {
 
     for (const text of texts) {
       if (this.promotedSteerText !== null && text === this.promotedSteerText) {
+        // The promoted steer's own echo; a pending steer of the same text that the CLI took is named by uuid.
+        if (this.cliTurns.initsNameMessages) continue;
         log.info(
           { session: this.sessionKey, count: this.pendingSteers.length },
           "Queued steered messages batched into the promoted turn",
         );
-        // Assumed, not seen: a steer pushed after the promoted turn started
-        // is still in this list, though the CLI may not have taken it. It
-        // then settles with this turn, and `modelHolds` forgets it before
-        // its own run: errs to the safe side, as a message not held never
-        // counts as the owner's (one more approval asked, none skipped).
+        // Assumed, on a CLI that never names them: a steer pushed after the
+        // promoted turn started is still in
+        // this list, though the CLI may not have taken it. It then settles
+        // with this turn, and `modelHolds` forgets it before its own run:
+        // errs to the safe side, as a message not held never counts as the
+        // owner's (one more approval asked, none skipped).
         for (const entry of this.pendingSteers) this.joinRequest(entry.req, false);
         this.pendingSteers = [];
         return;

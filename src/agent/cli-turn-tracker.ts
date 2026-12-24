@@ -98,9 +98,12 @@ export class CliTurnTracker {
   private readonly cancelled = new BoundedSet(MESSAGE_FACTS_KEPT);
   private running: { selfStarted: boolean; took: Set<string> } | null = null;
   /** This CLI has named a turn's messages on its `system/init`: one that names none is then a turn it started itself. */
-  private initsNameMessages = false;
+  private namesAtInit = false;
   /** Messages the CLI reported `started` while no turn ran: the next init's turn is theirs, whatever it names. */
   private readonly startedBetweenTurns = new Set<string>();
+
+  /** This CLI names the messages a turn started with on its `system/init`: what a turn of ours took at its start is known, never to be assumed. */
+  get initsNameMessages(): boolean { return this.namesAtInit; }
 
   // ----- The session's slots for one request -----
 
@@ -155,8 +158,8 @@ export class CliTurnTracker {
     }
     const took = new Set([...named, ...this.startedBetweenTurns]);
     this.startedBetweenTurns.clear();
-    this.running = { selfStarted: took.size === 0 && this.initsNameMessages, took };
-    if (named.length > 0) this.initsNameMessages = true;
+    this.running = { selfStarted: took.size === 0 && this.namesAtInit, took };
+    if (named.length > 0) this.namesAtInit = true;
     return true;
   }
 

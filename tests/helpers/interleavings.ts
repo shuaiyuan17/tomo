@@ -111,13 +111,17 @@ async function act(h: TurnHarness, action: Action): Promise<void> {
 }
 
 /** Run one schedule from a fresh harness; the violations found, as codes (empty: every invariant held). */
-async function runSchedule(schedule: Array<ScheduleStep<Action>>, echo: EchoVariant): Promise<string[]> {
-  const withCliTurn = schedule.some((s) => "action" in s && s.action === "cliTurn");
+/** A scenario's setting: how the CLI echoes folds, and whether the key has an unowned-turn target even with no turn the CLI starts itself. */
+export interface ScenarioOptions { echo?: EchoVariant; unowned?: boolean }
+
+async function runSchedule(schedule: Array<ScheduleStep<Action>>, options: ScenarioOptions): Promise<string[]> {
+  const withCliTurn = options.unowned === true || schedule.some((s) => "action" in s && s.action === "cliTurn");
   scriptedSdk.reset();
   // Its own sessions dir, removed as it ends: thousands of schedules' files
   // left for the test's afterEach would outlast that hook's timeout.
   const dropSessionsDir = freshSessionsDir();
   // With a turn the CLI starts itself, an unowned-turn target, as the owner's DM has: that turn has the session meanwhile.
+  // Asked for, it also catches a turn of ours whose blocks go there (B2).
   const h = createTurnHarness({ unowned: withCliTurn });
   const unhandled: unknown[] = [];
   const onRejection = (reason: unknown) => { unhandled.push(reason); };
@@ -126,7 +130,7 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>, echo: EchoVari
     for (const g of GATES) scriptedSdk.gates.arm(g);
     if (schedule.some((s) => "action" in s && s.action === "answer")) scriptedSdk.gates.arm("sdk.interrupt");
     // Keyed: a turn rewound before the pull leaves no script for the probe to take.
-    scriptedSdk.scriptFor("p1", heldScript(echo));
+    scriptedSdk.scriptFor("p1", heldScript(options.echo ?? "as-sent"));
     h.send("p1", { interactive: true });
     await h.settle();
     for (const step of schedule) {
@@ -206,7 +210,7 @@ let liveLoop: string | undefined;
 export async function explore(
   list: Array<Array<ScheduleStep<Action>>>,
   run: { name: string; signal: AbortSignal },
-  echo: EchoVariant = "as-sent",
+  options: ScenarioOptions = {},
 ): Promise<Map<string, { count: number; example: Array<ScheduleStep<Action>> }>> {
   if (liveLoop !== undefined) throw new Error(`previous interleaving loop still live: "${liveLoop}" (it timed out); "${run.name}" did not run`);
   liveLoop = run.name;
@@ -214,7 +218,7 @@ export async function explore(
   try {
     for (const schedule of list) {
       if (run.signal.aborted) break;
-      for (const code of await runSchedule(schedule, echo)) {
+      for (const code of await runSchedule(schedule, options)) {
         const entry = seen.get(code) ?? { count: 0, example: schedule };
         entry.count++;
         seen.set(code, entry);

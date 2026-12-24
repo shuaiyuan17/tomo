@@ -311,6 +311,99 @@ describe("Stop while the result is being processed, with a steer queued behind t
   });
 });
 
+describe("a steer sent just after a promoted steer's turn started (Q5)", () => {
+  /** t's result is in and its context read held; the CLI has started s1's turn. Then s2 is steered. */
+  async function steerAfterPromotedTurnStarted(h: Harness, texts: [string, string] = ["s1", "s2"]): Promise<{ t: Handle; s1: Handle; s2: Handle }> {
+    scriptedSdk.script([{ text: "c1" }, { gate: "hold" }, { result: "success" }], [{ text: "r1" }, { gate: "hold1" }, { result: "success" }], [{ text: "r2" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    const s1 = h.steer(texts[0]);
+    await h.settle();
+    scriptedSdk.gates.arm("sdk.contextUsage");
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("sdk.contextUsage")).toBe(true);
+    expect(scriptedSdk.current(OWNER)!.runningTurn).not.toBeNull();
+    const s2 = h.steer(texts[1]);
+    await h.settle();
+    scriptedSdk.gates.release("sdk.contextUsage");
+    await h.settle();
+    return { t, s1, s2 };
+  }
+
+  it("the same with both steers saying the same words: the promoted steer's echo is its own, not the later one's [ST1, B2]", async () => {
+    const h = createTurnHarness({ unowned: true });
+    const { s1, s2 } = await steerAfterPromotedTurnStarted(h, ["ok", "ok"]);
+    expect(s2.outcome).toBeUndefined();
+    scriptedSdk.gates.release("hold1");
+    await h.settle();
+    expect([value(s1), value(s2)]).toEqual(["r1", "r2"]);
+    expect(h.unowned).toEqual([]);
+    expect(scriptedSdk.turnsOn(OWNER)).toHaveLength(3);
+    // Not checkTrace: its checkers tell messages apart by their text.
+    await expectSessionUsable(h);
+  });
+
+  it("the turn's init names only the promoted steer: the later one is not taken as batched, and runs as the turn of its own the CLI gives it [ST1, B2]", async () => {
+    const h = createTurnHarness({ unowned: true });
+    const { t, s1, s2 } = await steerAfterPromotedTurnStarted(h);
+    expect(s2.outcome).toBeUndefined();
+    scriptedSdk.gates.release("hold1");
+    await h.settle();
+    expect(value(t)).toBe("c1");
+    expect(value(s1)).toBe("r1");
+    expect(value(s2)).toBe("r2");
+    expect(h.unowned).toEqual([]);
+    expect(turnsTaking("s2")).toBe(1);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("two steers batched into the promoted turn with no echoes (replays off): the init naming both joins the second, before any frame of that turn [ST1]", async () => {
+    const h = createTurnHarness({ timeoutMs: 60_000, steering: false });
+    const t = await heldTurn(h, [{ text: "d1" }, { gate: "hold" }, { result: "success" }]);
+    scriptedSdk.script([{ gate: "hold2" }, { text: replyTo("s1\ns2") }, { result: "success" }]);
+    const s1 = h.steer("s1");
+    const s2 = h.steer("s2");
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("hold2")).toBe(true);
+    expect(s2.folded).toBe(true);
+    scriptedSdk.gates.release("hold2");
+    await h.settle();
+    expect(value(t)).toBe("d1");
+    expect(value(s1)).toBe(replyTo("s1\ns2"));
+    expect(value(s2)).toBe(STEER_MERGED);
+    expect(scriptedSdk.turnsOn(OWNER)).toHaveLength(2);
+    await expectHealthy(h);
+  });
+
+  it("an init naming none on a CLI that names them (a guard; not observed): not taken as batched either [ST1, B2]", async () => {
+    scriptedSdk.initOmits = new Set(["s1"]);
+    const h = createTurnHarness({ unowned: true });
+    const { s1, s2 } = await steerAfterPromotedTurnStarted(h);
+    scriptedSdk.gates.release("hold1");
+    await h.settle();
+    expect([value(s1), value(s2)]).toEqual(["r1", "r2"]);
+    expect(h.unowned).toEqual([]);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("an init naming nothing (a CLI that never names them): taken as batched, as before; its own turn's reply then goes to the unowned-turn target (Q5, what is left) [ST1]", async () => {
+    scriptedSdk.initNamesMessages = false;
+    const h = createTurnHarness({ unowned: true });
+    const { s1, s2 } = await steerAfterPromotedTurnStarted(h);
+    scriptedSdk.gates.release("hold1");
+    await h.settle();
+    expect(value(s1)).toBe("r1");
+    expect(value(s2)).toBe(STEER_MERGED);
+    expect(h.unowned.flatMap((u) => u.shipped)).toEqual(["r2"]);
+    await expectSessionUsable(h);
+  });
+});
+
 describe("a steer whose echo does not come back as sent", () => {
   async function foldedWithEcho(echo: import("./helpers/scripted-sdk.js").ScriptStep, steering = true, result: import("./helpers/scripted-sdk.js").ScriptStep = { result: "success" }) {
     const h = createTurnHarness({ timeoutMs: 60_000, steering });

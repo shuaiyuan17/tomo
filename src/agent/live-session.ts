@@ -372,7 +372,7 @@ export class LiveSession implements RuntimeSession {
   private async consumeEvents(): Promise<void> {
     try {
       const events = readAhead(this.q, {
-        arrived: (event) => { if (this.alive) { this.modelHolds.observe(event); this.noteResultArrived(event); } },
+        arrived: (event) => { if (this.alive) { this.modelHolds.observe(event); this.noteFrameArrived(event); } },
         ended: () => this.modelHolds.endAll(),
         close: () => this.q.close(),
       });
@@ -1369,7 +1369,7 @@ export class LiveSession implements RuntimeSession {
    * delivery): a message the CLI took, a main-thread result. One that names
    * no uuid is the current request's when attributeResult would say so.
    */
-  private noteResultArrived(event: SDKMessage): void {
+  private noteFrameArrived(event: SDKMessage): void {
     const taken = takenUuidOf(event);
     if (taken !== undefined) this.cliTurns.arrivedTaken(taken);
     if (event.type !== "result" || (event as { parent_tool_use_id?: string | null }).parent_tool_use_id) return;
@@ -1467,7 +1467,6 @@ export class LiveSession implements RuntimeSession {
         return action.outcome;
       case "settle-dropped":
         if (action.parked) this.cliTurns.markDropped(request);
-        else this.cliTurns.stopInterrupting(request, parked);
         this.settleNotRun(request, "The CLI dropped the stopped turn's message unrun; ending the turn");
         return "stopped";
       case "hard-stop":

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  CliTurnTracker, MESSAGE_FACTS_KEPT, stopStep, stopTarget, stoppedByOwner,
+  CliTurnTracker, stopStep, stopTarget, stoppedByOwner,
   type InterruptAnswer, type StopAction, type StopEntry, type StopStep, type StopView,
 } from "../src/agent/cli-turn-tracker.js";
 import type { TurnRequest } from "../src/agent/turn-request.js";
@@ -66,15 +66,16 @@ describe("the CLI turn, as the event loop follows it", () => {
   });
 });
 
-describe("one message's facts, per view", () => {
+describe("one message's facts, per view, as the decisions read them", () => {
   type Call = ["taken" | "result" | "started" | "cancelled" | "completed", string];
-  const table: Array<[string, Call[], { ahead: { taken: boolean; resultNamed: boolean }; loop: { started: boolean; cancelled: boolean }; dropped: boolean }]> = [
-    ["nothing seen", [], { ahead: { taken: false, resultNamed: false }, loop: { started: false, cancelled: false }, dropped: false }],
-    ["cancelled, never started: dropped", [["cancelled", "m"]], { ahead: { taken: false, resultNamed: false }, loop: { started: false, cancelled: true }, dropped: true }],
-    ["started then cancelled: owed its result, not dropped", [["started", "m"], ["cancelled", "m"]], { ahead: { taken: false, resultNamed: false }, loop: { started: true, cancelled: true }, dropped: false }],
-    ["cancelled after its result arrived: not dropped", [["result", "m"], ["cancelled", "m"]], { ahead: { taken: false, resultNamed: true }, loop: { started: false, cancelled: true }, dropped: false }],
-    ["taken read ahead says nothing to the loop's view", [["taken", "m"], ["cancelled", "m"]], { ahead: { taken: true, resultNamed: false }, loop: { started: false, cancelled: true }, dropped: true }],
-    ["a completed frame is not kept", [["completed", "m"]], { ahead: { taken: false, resultNamed: false }, loop: { started: false, cancelled: false }, dropped: false }],
+  // mayRun: the read-ahead view (parked); resultArrived: a result named it; dropped: the loop's view.
+  const table: Array<[string, Call[], { mayRun: boolean; resultArrived: boolean; dropped: boolean }]> = [
+    ["nothing seen", [], { mayRun: false, resultArrived: false, dropped: false }],
+    ["cancelled, never started: dropped", [["cancelled", "m"]], { mayRun: false, resultArrived: false, dropped: true }],
+    ["started then cancelled: owed its result, not dropped", [["started", "m"], ["cancelled", "m"]], { mayRun: false, resultArrived: false, dropped: false }],
+    ["cancelled after its result arrived: not dropped", [["result", "m"], ["cancelled", "m"]], { mayRun: true, resultArrived: true, dropped: false }],
+    ["taken read ahead says nothing to the loop's view", [["taken", "m"], ["cancelled", "m"]], { mayRun: true, resultArrived: false, dropped: true }],
+    ["a completed frame is not kept", [["completed", "m"]], { mayRun: false, resultArrived: false, dropped: false }],
   ];
   it.each(table)("%s", (_name, calls, expected) => {
     const t = new CliTurnTracker();
@@ -83,16 +84,8 @@ describe("one message's facts, per view", () => {
       else if (what === "result") t.arrivedResult([uuid], null);
       else expect(t.handledLifecycle(uuid, what)).toBe(what !== "completed");
     }
-    const { dropped, ...facts } = expected;
-    expect(t.factsOf("m")).toEqual(facts);
-    expect(t.droppedByCli(request("m"))).toBe(dropped);
-  });
-
-  it("keeps the newest facts, forgetting the oldest", () => {
-    const t = new CliTurnTracker();
-    for (let i = 0; i <= MESSAGE_FACTS_KEPT; i++) t.handledLifecycle(`m${i}`, "cancelled");
-    expect(t.factsOf("m0").loop.cancelled).toBe(false);
-    expect(t.factsOf(`m${MESSAGE_FACTS_KEPT}`).loop.cancelled).toBe(true);
+    const m = request("m");
+    expect({ mayRun: t.parkedMayRun(m), resultArrived: t.resultArrived(m), dropped: t.droppedByCli(m) }).toEqual(expected);
   });
 });
 
@@ -172,10 +165,12 @@ describe("Stop's marks on an attempt", () => {
     expect(t.dropEndsIt(r)).toBe(expected.dropEndsIt);
   });
 
-  it("a mark is the attempt's: a retry's request is unmarked", () => {
+  it("a drop ends only the attempt Stop asked about, not another request of the same message", () => {
     const t = new CliTurnTracker();
-    t.cover(request("m"));
-    expect(t.markOf(request("m"))).toBeUndefined();
+    const asked = request("m"); const other = request("m");
+    t.cover(asked);
+    t.handledLifecycle("m", "cancelled");
+    expect([t.dropEndsIt(asked), t.dropEndsIt(other)]).toEqual([true, false]);
   });
 });
 

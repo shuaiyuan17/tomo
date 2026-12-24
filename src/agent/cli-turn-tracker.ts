@@ -12,8 +12,8 @@ import type { MessageRequest, TurnRequest } from "./turn-request.js";
  * - read ahead (`arrived*`), as frames arrive, while the event loop may
  *   still be delivering an earlier turn's blocks;
  * - the event loop (`handled*`), as it reaches each frame.
- * A message's facts are kept per view and read per view (`MessageFacts`).
- * They are not one state per message: the CLI's frames for a message are not
+ * A message's facts are kept per view and read per view. They are not one
+ * state per message: the CLI's frames for a message are not
  * ordered across the views (a `started` read ahead can follow a `cancelled`
  * the loop has handled), and the decisions read them separately: may the CLI
  * be running it (read ahead), did the CLI drop it (the loop).
@@ -28,7 +28,7 @@ import type { MessageRequest, TurnRequest } from "./turn-request.js";
  */
 
 /** Uuids remembered per fact: far more than the turns one Stop can race. Uuids are never reused, so an old one is only forgotten, never wrong. */
-export const MESSAGE_FACTS_KEPT = 64;
+const MESSAGE_FACTS_KEPT = 64;
 
 /** A set that keeps its newest entries, by first insertion. */
 class BoundedSet {
@@ -49,14 +49,6 @@ class BoundedSet {
  * frame.
  */
 export interface CliTurn { readonly selfStarted: boolean; readonly took: ReadonlySet<string> }
-
-/** One message's facts, per view. */
-export interface MessageFacts {
-  /** Read ahead: the CLI echoed it or reported it `started`; a main-thread result named it. */
-  ahead: { taken: boolean; resultNamed: boolean };
-  /** As the event loop handled them: `command_lifecycle` `started`, `cancelled`. */
-  loop: { started: boolean; cancelled: boolean };
-}
 
 /**
  * Stop's mark on one attempt; none until Stop asks about it. Marked: Stop
@@ -201,13 +193,6 @@ export class CliTurnTracker {
   }
 
   // ----- What the views say -----
-
-  factsOf(uuid: string): MessageFacts {
-    return {
-      ahead: { taken: this.takenAhead.has(uuid), resultNamed: this.resultNamed.has(uuid) },
-      loop: { started: this.started.has(uuid), cancelled: this.cancelled.has(uuid) },
-    };
-  }
 
   /** Before the first-command window ends, Stop never asks a cancel, and an interrupt is latched. */
   get cliTurnStarted(): boolean { return this.firstTurnStarted; }
@@ -394,8 +379,7 @@ export type StopStep =
  * - `answer`: Stop returns `outcome`; `log` names the line said, if any.
  * - `settle-dropped`: the CLI dropped the message, which ends the turn
  *   stopped and not run. `parked`: marked dropped first, and no interrupt was
- *   asked. Otherwise the interrupt's slot is set first (`stopInterrupting`)
- *   and the settlement clears it.
+ *   asked.
  * - `hard-stop`: the CLI did not answer in Stop's budget: the turn ends the
  *   hard way, and Stop returns `stopped`.
  * - `interrupt`: set the interrupt's slot (`stopInterrupting`), then send the

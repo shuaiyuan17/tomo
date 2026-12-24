@@ -58,7 +58,7 @@ export function schedules<A>(gates: number, actions: readonly A[], limit: number
   return all.slice(0, limit);
 }
 
-export type Action = "steer" | "steer2" | "webSteer" | "send" | "stop" | "rewind" | "new" | "crash" | "shutdown" | "retire" | "cliTurn";
+export type Action = "steer" | "steer2" | "webSteer" | "send" | "stop" | "answer" | "rewind" | "new" | "crash" | "shutdown" | "retire" | "cliTurn";
 
 /**
  * A turn the CLI starts itself (a background task's report): one block, then
@@ -84,6 +84,8 @@ async function act(h: TurnHarness, action: Action): Promise<void> {
     case "webSteer": h.steer("w1", { web: true }); break;
     case "send": h.send("p2"); break;
     case "stop": void h.stop(OWNER); break;
+    // The CLI answers the interrupt (held at `sdk.interrupt` in a schedule that has this action).
+    case "answer": scriptedSdk.gates.release("sdk.interrupt"); break;
     case "rewind": void h.manager.suspendForRewind(OWNER).then((r) => r.release(), () => {}); break;
     case "new": h.manager.closeForNewSession(OWNER); break;
     case "crash": scriptedSdk.current(OWNER)?.crash(1); break;
@@ -114,6 +116,7 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<strin
   process.on("unhandledRejection", onRejection);
   try {
     for (const g of GATES) scriptedSdk.gates.arm(g);
+    if (schedule.some((s) => "action" in s && s.action === "answer")) scriptedSdk.gates.arm("sdk.interrupt");
     // Keyed: a turn rewound before the pull leaves no script for the probe to take.
     scriptedSdk.scriptFor("p1", heldScript());
     h.send("p1", { interactive: true });
@@ -125,6 +128,7 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<strin
     }
     for (const g of GATES) scriptedSdk.gates.release(g);
     scriptedSdk.gates.release("cli");
+    scriptedSdk.gates.release("sdk.interrupt");
     await h.settle();
     // Past every bounded wait: a stop the CLI did not take (5 s), a close's child wait (10 s).
     await vi.advanceTimersByTimeAsync(11_000);
@@ -145,7 +149,8 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<strin
  * (R3), a Stop pressed before the pull or after the result, a Stop that
  * cancelled a message in the CLI's queue or whose cancel the CLI refused (P1),
  * a message that waited in the CLI's queue behind a turn the CLI started
- * itself (B2, F9).
+ * itself (B2, F9), a Stop whose CLI died before answering it, which ended its
+ * turn stopped (P2).
  */
 function shapes(h: TurnHarness): string[] {
   const found: string[] = [];
@@ -159,6 +164,7 @@ function shapes(h: TurnHarness): string[] {
     if (s.target && s.afterResult) found.push(`shape:stop-after-result:${s.target}`);
     if (s.target && s.cancelAsked && s.interruptedTurn === undefined && s.ok) found.push(`shape:stop-cancelled-queued:${s.target}`);
     if (s.target && s.cancelAsked && s.interruptedTurn !== undefined) found.push(`shape:stop-cancel-refused:${s.target}`);
+    if (s.target && s.lost && s.ok) found.push(`shape:stop-outlived:${s.target}`);
   }
   return found;
 }

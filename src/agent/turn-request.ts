@@ -57,12 +57,16 @@ interface SteerJoin {
   onNotRun?: () => void;
 }
 /**
- * One attempt at a turn, as steers the CLI folds into it see it: `retried`
- * settles true when the manager runs the turn again on a session that resumes
- * the same conversation, false when the attempt ended any other way.
+ * How an attempt at a turn ended, for the steers the CLI folded into it:
+ * `retried` when the manager runs the turn again on a session that resumes the
+ * same conversation, `stopped` when it ended stopped as its CLI died with the
+ * owner's Stop pending (P2), `other` for any other end.
  */
+export type TurnAttemptEnd = "retried" | "stopped" | "other";
+
+/** One attempt at a turn, as steers the CLI folds into it see it. */
 export interface TurnAttempt {
-  readonly retried: Promise<boolean>;
+  readonly ended: Promise<TurnAttemptEnd>;
   /** Once retried: the retry's error if it died too, else undefined when it ended. */
   readonly retryFailed: Promise<Error | undefined>;
   /**

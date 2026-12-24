@@ -65,7 +65,12 @@ import { vi } from "vitest";
  *   answer and the frame; sdk.d.ts says the same of a cancel-pending mark);
  *   `close()` ends the stream (or,
  *   with `closeSignal`, rejects it as a child killed by that signal) and, once
- *   `sdk.childExit` passes, the child process.
+ *   `sdk.childExit` passes, the child process;
+ * - a control request (an interrupt, a cancel) still unanswered when the
+ *   query ends is rejected, as `Query.cleanup` in the bundled sdk.mjs does
+ *   (read, not observed): as the stream's error is read, or at the crash
+ *   itself with `cleanupAtCrash`, or once `sdk.cleanup` passes when armed;
+ *   `sdk.read`, armed, holds frames already sent until Tomo may read them.
  *
  * Where it is not the CLI (docs/turn-dispatch-invariants.md, "The harness"):
  * the pull is taken as the hand-off, though the SDK's sendStream may pull a
@@ -251,6 +256,8 @@ export class FakeQuery {
   readonly interrupts: number[] = [];
   /** The uuids `cancelAsyncMessage` was asked for, in order. */
   readonly cancels: string[] = [];
+  /** Control requests (an interrupt, a cancel) rejected unanswered because the query ended. */
+  lostControls = 0;
   /** The session id this CLI reports (system/init, results). */
   readonly sessionId: string;
   /** What the session asked for: `resume`, `sessionId`, replays. */
@@ -585,7 +592,10 @@ export class FakeQuery {
     if (this.closed || this.dead) return;
     if (this.running) { this.running.turn.end = "exit"; this.running.aborted = true; this.running.abort.resolve(); }
     this.exitChild(signal ? null : code, signal);
-    this.push({ __throw: new Error(signal ? signalMessage(signal) : exitMessage(code)) });
+    const err = new Error(signal ? signalMessage(signal) : exitMessage(code));
+    // The real SDK's cleanup runs as the transport fails, while frames before the error may still wait to be read.
+    if (this.sdk.cleanupAtCrash) this.failPendingControl(err);
+    this.push({ __throw: err });
   }
 
   // --- the Query surface LiveSession uses ---
@@ -600,6 +610,8 @@ export class FakeQuery {
             if (err) throw err;
             return { done: true, value: undefined };
           }
+          // Armed, frames already sent wait here: Tomo has not read them yet.
+          if (this.events.length > 0 && this.sdk.gates.isArmed("sdk.read")) await this.sdk.gates.pass("sdk.read");
           const event = this.events.shift();
           if (event === undefined) {
             await new Promise<void>((r) => { this.wake = r; });
@@ -650,8 +662,14 @@ export class FakeQuery {
     });
   }
   private failPendingControl(err: Error): void {
-    for (const reject of this.controlWaiters) reject(err);
+    const waiters = [...this.controlWaiters];
     this.controlWaiters.clear();
+    this.lostControls += waiters.length;
+    const rejectAll = () => { for (const reject of waiters) reject(err); };
+    // Armed, the rejections wait for the gate: the real SDK's cleanup and the
+    // stream's error reach Tomo in no order its code fixes.
+    if (waiters.length > 0 && this.sdk.gates.isArmed("sdk.cleanup")) void this.sdk.gates.pass("sdk.cleanup").then(rejectAll);
+    else rejectAll();
   }
 
   async interrupt(): Promise<{ still_queued: string[] }> {
@@ -662,6 +680,7 @@ export class FakeQuery {
     if (this.turns.length === 0 && !this.closed) this.latched = true;
     await this.pendingControl(this.sdk.gates.pass("sdk.interrupt"));
     if (this.sdk.interruptAnswer === "reject") throw new Error("interrupt refused");
+    if (this.sdk.interruptAnswer === "receipt-only") return { still_queued: [] };
     // A message the CLI holds but no turn took survives (SDKControlInterruptResponse.still_queued);
     // a latched one is listed too, though its turn starts aborted.
     const stillQueued = [...this.doomed.splice(0), ...this.queued.map((m) => m.uuid!)];
@@ -726,8 +745,15 @@ export class ScriptedSdk {
   private active = new Map<string, number>();
   /** Most turns running at once on one key, across every CLI of that key. */
   maxConcurrentTurnsPerKey = 0;
-  /** What an interrupt does once `sdk.interrupt` passes: end the turn (the CLI's answer) or reject. */
-  interruptAnswer: "answer" | "reject" = "answer";
+  /** `crash()` rejects pending control requests at once, before the frames ahead of its error are read (see `sdk.read`). */
+  cleanupAtCrash = false;
+  /**
+   * What an interrupt does once `sdk.interrupt` passes: end the turn (the
+   * CLI's answer), reject, or answer with an empty receipt while the turn
+   * goes on to its end (`receipt-only`: the CLI acknowledged it, its result
+   * not yet out).
+   */
+  interruptAnswer: "answer" | "reject" | "receipt-only" = "answer";
   /** Offer `mcpServerStatus()` (behind the `sdk.mcpStatus` gate): the manager's pre-turn MCP read. */
   answersMcpStatus = false;
   /** Offer `cancelAsyncMessage()` (behind the `sdk.cancel` gate), as the SDK does; off for an SDK without it. */
@@ -777,6 +803,7 @@ export class ScriptedSdk {
     this.active.clear();
     this.maxConcurrentTurnsPerKey = 0;
     this.interruptAnswer = "answer";
+    this.cleanupAtCrash = false;
     this.answersMcpStatus = false;
     this.cancelsQueued = true;
     this.cancelDropsSilently = false;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  CliTurnTracker, stopStep, stopTarget, stoppedByOwner,
+  CliTurnTracker, cliWentBeforeAnswering, stopStep, stopTarget, stoppedByOwner,
   type InterruptAnswer, type StopAction, type StopEntry, type StopStep, type StopView,
 } from "../src/agent/cli-turn-tracker.js";
 import type { TurnRequest } from "../src/agent/turn-request.js";
@@ -166,6 +166,25 @@ describe("Stop's marks on an attempt", () => {
     expect(t.dropEndsIt(r)).toBe(expected.dropEndsIt);
   });
 
+  it.each([
+    ["asked, no answer yet: pending, and a death under it is outlived", ["ask"], { pending: true, outlived: true }],
+    ["asked, then answered that the CLI keeps it: a death after is not the Stop's", ["ask", "kept"], { pending: false, outlived: false }],
+    ["asked again after such an answer: pending again", ["ask", "kept", "ask"], { pending: true, outlived: true }],
+    ["never asked (withdrawn, or no Stop): no mark", [], { pending: undefined, outlived: false }],
+  ] as const)("a pending Stop: %s", (_name, calls, expected) => {
+    const t = new CliTurnTracker();
+    const r = request("m");
+    for (const c of calls) {
+      if (c === "ask") t.asking(r);
+      else t.notPending(r);
+    }
+    expect(t.markOf(r)?.pending).toBe(expected.pending);
+    expect(t.diedWith(r)).toBe(expected.outlived);
+    expect(t.markOf(r)?.outlived === true).toBe(expected.outlived);
+    // Another request of the same message is not the one Stop asked about.
+    expect(t.diedWith(request("m"))).toBe(false);
+  });
+
   it("a drop ends only the attempt Stop asked about, not another request of the same message", () => {
     const t = new CliTurnTracker();
     const asked = request("m"); const other = request("m");
@@ -228,5 +247,33 @@ describe("Stop's steps", () => {
   ];
   it.each(table)("%s", (_name, view, step, action) => {
     expect(stopStep(view, step as never)).toEqual(action);
+  });
+
+  const lostTable: Array<[string, StopView, StopStep, StopAction]> = [
+    ["the cancel lost as the CLI went, the request still in place: outlived", current, { at: "cancel-answered", answer: "lost" }, { do: "outlived" }],
+    ["the cancel lost, parked: outlived", parked, { at: "cancel-answered", answer: "lost" }, { do: "outlived" }],
+    ["the cancel lost, the session's failure already in: outlived", { ...current, alive: false, place: "elsewhere", outlived: true }, { at: "cancel-answered", answer: "lost" }, { do: "outlived" }],
+    ["the cancel lost to a close of Tomo's: nothing left", { ...current, alive: false }, { at: "cancel-answered", answer: "lost" }, { do: "answer", outcome: "nothing-running" }],
+    ["the cancel lost after the request's result arrived: nothing left", { ...current, resultArrived: true }, { at: "cancel-answered", answer: "lost" }, { do: "answer", outcome: "nothing-running" }],
+    ["the cancel lost after the turn moved on: nothing left", { ...current, place: "elsewhere" }, { at: "cancel-answered", answer: "lost" }, { do: "answer", outcome: "nothing-running" }],
+    ["the interrupt lost as the CLI went: outlived", current, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "outlived" }],
+    ["the interrupt lost, the session's failure already in: outlived", { ...current, alive: false, place: "elsewhere", outlived: true }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "outlived" }],
+    ["the interrupt lost to a close of Tomo's: nothing left", { ...current, alive: false }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "kept", outcome: "nothing-running", why: "lost" }],
+    ["the interrupt lost after the turn moved on (its result settled stopped)", { ...current, place: "elsewhere" }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "answer", outcome: "stopped" }],
+    ["the interrupt lost, dropped meanwhile: stopped", { ...current, dropped: true }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "answer", outcome: "stopped" }],
+  ];
+  it.each(lostTable)("%s", (_name, view, step, action) => {
+    expect(stopStep(view, step as never)).toEqual(action);
+  });
+
+  it.each([
+    ["the query closed before it answered", Object.assign(new Error("Query closed before response received"), { transportError: "query_closed" }), true],
+    ["the child's exit", new Error("Claude Code process exited with code 1"), true],
+    ["the child killed by a signal", new Error("Claude Code process terminated by signal SIGKILL"), true],
+    ["a closed session", new Error("Session is closed"), true],
+    ["a refusal", new Error("interrupt refused"), false],
+    ["no Error", "boom", false],
+  ] as const)("a rejection that is the query ending, not an answer: %s → %s", (_name, err, lost) => {
+    expect(cliWentBeforeAnswering(err)).toBe(lost);
   });
 });

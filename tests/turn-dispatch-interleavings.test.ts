@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi, type TestContext } fro
  * A running turn held at seven gates (the CLI's pull of the prompt, four
  * script gates, the first block's delivery, the context read after the
  * result: `GATES` in tests/helpers/interleavings.ts) released in that order,
- * with a set of concurrent actions (steers, a second turn, Stop, /rewind,
- * /new, a crash, shutdown, a prompt retirement) placed in every position, on
+ * with a set of concurrent actions (steers, a second turn, Stop, the CLI's
+ * answer to Stop's interrupt, /rewind, /new, a crash, shutdown, a prompt
+ * retirement) placed in every position, on
  * the real manager and session over the scripted SDK. After each schedule
  * the invariants of docs/turn-dispatch-invariants.md are checked
  * (`checkTrace`); a scenario allows only the exact codes of the findings it
@@ -60,6 +61,7 @@ const REFUSED_UNTAKEN = "shape:refused-untaken";
 const STOP_CANCELLED = "shape:stop-cancelled-queued";
 const STOP_CANCEL_REFUSED = "shape:stop-cancel-refused";
 const BEHIND_CLI_TURN = "shape:behind-cli-turn";
+const STOP_OUTLIVED = "shape:stop-outlived";
 
 describe("schedules", () => {
   it("are every interleaving of the gates (in order) with every order of the actions", () => {
@@ -116,6 +118,14 @@ describe("every interleaving keeps the turn path's invariants", { timeout: Math.
 
   it("a steer, a second turn, a Stop and a crash (sampled) [R1, R3, P1, ST1]", async (run) => {
     await expectOnly(run, ["steer", "send", "stop", "crash"], [F4], [STOP_BEFORE_PULL, STOP_AFTER_RESULT]);
+  });
+
+  it("a Stop, the CLI's answer to its interrupt, and a crash: a Stop the CLI died before answering ends the turn stopped, never run again [P1, P2, R1]", async (run) => {
+    await expectOnly(run, ["stop", "answer", "crash"], [], [STOP_OUTLIVED, STOP_AFTER_RESULT]);
+  });
+
+  it("a steer, a Stop, the CLI's answer and a crash (sampled): a steer folded into the stopped turn goes with it [P2, R3, ST1]", async (run) => {
+    await expectOnly(run, ["steer", "stop", "answer", "crash"], [F4], [STOP_OUTLIVED]);
   });
 
   it("a web steer, a second turn, a /rewind and a crash (sampled) [I1, R1, ST1]", async (run) => {

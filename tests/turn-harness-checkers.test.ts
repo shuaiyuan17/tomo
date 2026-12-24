@@ -133,6 +133,10 @@ describe("each bad trace is rejected", () => {
       h.handles[0]!.replyContext.stopped = true;
       h.handles[0]!.replyContext.notRun = true;
     }, "notrun-ran:T1"],
+    ["a message whose Stop the CLI never answered, its query ending under it, run on a later CLI", (h) => {
+      // Recorded as sent to a CLI before the one that ran T3.
+      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, queued: false, afterResult: false, lost: true, cli: -1 });
+    }, "stop-rerun:T3"],
     ["a result's stats published twice", (h) => { h.stats.push({ ...h.stats.at(-1)! }); }, "stats-repeated:dm:owner"],
     ["a turn that failed with a signal, nothing shipped", (h) => {
       h.handles[2]!.shipped = [];

@@ -229,6 +229,28 @@ export class TurnInterruptedError extends Error {
   }
 }
 
+/**
+ * An error saying the CLI's child is gone: the SDK's `getProcessExitError`
+ * words its death "process exited with code N" or "process terminated by
+ * signal SIG…"; a send to a session already gone says it is closed.
+ */
+export function saysCliGone(message: string): boolean {
+  return /process (?:exited|terminated by signal)/i.test(message) || /session (?:is )?closed/i.test(message);
+}
+
+/**
+ * The CLI died under a turn with the owner's Stop pending on it
+ * (`StopMark.pending`): what the session fails that turn with, the death as
+ * its cause. The manager ends it stopped, never retried: the owner asked for
+ * it to end, and a retry would run it again on a new CLI.
+ */
+export class StopOutlivedError extends Error {
+  constructor(readonly died: Error) {
+    super(died.message, { cause: died });
+    this.name = "StopOutlivedError";
+  }
+}
+
 /** Classify a turn-ending result: null for success, else the error to reject with (an unknown `error_*` subtype included). */
 export function describeResultFailure(result: SdkResultLike, apiError?: TurnApiError): SdkResultError | null {
   const errors = result.errors ?? [];

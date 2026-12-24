@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { log } from "../logger.js";
-import type { TurnAttempt } from "./turn-request.js";
+import type { TurnAttempt, TurnAttemptEnd } from "./turn-request.js";
 
-/** A TurnAttempt its dispatch settles: the first answer stands. `settle(false)` also ends it. */
+/** A TurnAttempt its dispatch settles: the first answer stands. Any end but `retried` also ends `retryFailed`. */
 export interface SettledTurnAttempt extends TurnAttempt {
-  settle(retried: boolean): void;
+  settle(end: TurnAttemptEnd): void;
   /** The retry ended: with `err` if it died too. */
   endRetry(err?: Error): void;
   /** The dispatch is over: not retried, or its retry ended (whichever was not said yet). */
@@ -14,16 +14,16 @@ export interface SettledTurnAttempt extends TurnAttempt {
 /** `ownerShowsFailure`: the owner's turn reports its own error to the chat. */
 export function createTurnAttempt(ownerShowsFailure = false): SettledTurnAttempt {
   let shown = ownerShowsFailure;
-  let answer!: (retried: boolean) => void;
+  let answer!: (ended: TurnAttemptEnd) => void;
   let end!: (err: Error | undefined) => void;
-  const retried = new Promise<boolean>((resolve) => { answer = resolve; });
+  const ended = new Promise<TurnAttemptEnd>((resolve) => { answer = resolve; });
   const retryFailed = new Promise<Error | undefined>((resolve) => { end = resolve; });
   return {
-    retried,
+    ended,
     retryFailed,
-    settle: (value) => { answer(value); if (!value) end(undefined); },
+    settle: (value) => { answer(value); if (value !== "retried") end(undefined); },
     endRetry: (err) => { end(err); },
-    close: () => { answer(false); end(undefined); },
+    close: () => { answer("other"); end(undefined); },
     claimFailureShown: () => { const first = shown; shown = true; return first; },
   };
 }

@@ -23,6 +23,7 @@ import {
   STEER_MERGED,
   EMPTY_REPLY,
   SteerDeclinedError,
+  StopOutlivedError,
   TurnInterruptedError,
   describeResultFailure,
   type QueryResult,
@@ -41,7 +42,9 @@ import { logInformational } from "./sdk-informational.js";
 import { ReadReceiptTracker, consumedUuidsOf } from "./read-receipts.js";
 import { createClaimLock } from "../runtime/session.js";
 import { withTimeout } from "./with-timeout.js";
-import { CliTurnTracker, stopStep, stopTarget, stoppedByOwner, uuidOf, type CancelAnswer, type StopAction, type StopActionAfterInterrupt, type StopView } from "./cli-turn-tracker.js";
+import {
+  CliTurnTracker, cliWentBeforeAnswering, stopStep, stopTarget, stoppedByOwner, uuidOf, type CancelAnswer, type StopAction, type StopActionAfterInterrupt, type StopView,
+} from "./cli-turn-tracker.js";
 import type { RuntimeSession, SessionBackgroundTasks, SessionTooling, ShellCall, StopOutcome } from "../runtime/session.js";
 
 /** The SDK's per-message cancel, on its Query at runtime but not in its public types (`SDKControlCancelAsyncMessageRequest`). */
@@ -387,8 +390,10 @@ export class LiveSession implements RuntimeSession {
         // other fields (stderr, data) are not lost.
         log.warn({ thrown: err }, "SDK event loop threw a non-Error value");
       }
-      this.failTurn(err instanceof Error ? err : new Error(shortErrorMessage(err), { cause: err }));
+      // Still alive: Tomo did not close it (close() clears `alive` first).
+      this.failTurn(err instanceof Error ? err : new Error(shortErrorMessage(err), { cause: err }), this.alive);
     }
+    const cliGone = this.alive;
     this.alive = false;
     this.publishTasks(this.taskTracker.reset());
     this.notifyBackgroundIdle();
@@ -397,7 +402,7 @@ export class LiveSession implements RuntimeSession {
     // Reject anything still in flight so callers fail fast instead of
     // hanging until their timeout, and wake idle waiters so a queued send()
     // can observe the dead session.
-    this.failTurn(new Error("Session is closed"));
+    this.failTurn(new Error("Session is closed"), cliGone);
   }
 
   /** The stream ended with a cut-off reply held and no result: it ships, marked, before the turn fails. */
@@ -413,8 +418,11 @@ export class LiveSession implements RuntimeSession {
   /**
    * Reject the in-flight turn's owner plus any merged/pending steered
    * requests, clear turn state, and wake idle waiters. No-op when idle.
+   * `cliGone`: the CLI went on its own (the stream threw or ended), not by a
+   * close of Tomo's; a request with the owner's Stop pending then fails with
+   * `StopOutlivedError` (P2).
    */
-  private failTurn(err: Error): void {
+  private failTurn(err: Error, cliGone = false): void {
     this.modelHolds.endAll();
     const requests: TurnRequest[] = [];
     if (this.currentRequest) requests.push(this.currentRequest);
@@ -431,7 +439,8 @@ export class LiveSession implements RuntimeSession {
     // Not awaited: failing a turn must not wait on its owners. An async
     // handler that rejects is logged, never left unhandled.
     for (const r of requests) {
-      Promise.resolve(r.reject(err)).catch((handlerErr: unknown) => log.warn({ err: handlerErr, session: this.sessionKey }, "A turn's failure handler threw"));
+      const failure = cliGone && this.cliTurns.diedWith(r) ? new StopOutlivedError(err) : err;
+      Promise.resolve(r.reject(failure)).catch((handlerErr: unknown) => log.warn({ err: handlerErr, session: this.sessionKey }, "A turn's failure handler threw"));
     }
     this.notifyIdle();
   }
@@ -1421,7 +1430,8 @@ export class LiveSession implements RuntimeSession {
   /** Stop on a turn whose message was handed to this session: withdrawn, cancelled in the CLI's queue, or interrupted (`stopStep` decides each step). */
   private async stopTurnOf(request: TurnRequest): Promise<StopOutcome> {
     if (this.withdrawUnsentTurn(request)) return "stopped";
-    this.cliTurns.cover(request);
+    // Pending from here: a cancel or an interrupt goes to the CLI, at once, for this attempt.
+    this.cliTurns.asking(request);
     // One budget for the CLI's answers: the cancel's wait counts against the interrupt's.
     const deadline = Date.now() + STOP_ANSWER_TIMEOUT_MS;
     // A drop the CLI reports meanwhile is read once the cancel answered (below).
@@ -1438,7 +1448,8 @@ export class LiveSession implements RuntimeSession {
       (receipt) => { outcome.stillQueued = receipt?.still_queued; },
       (err: unknown) => { outcome.failed = true; outcome.err = err; },
     ), Math.max(0, deadline - Date.now()));
-    const answer = { answered, failed: outcome.failed, stillQueued: outcome.stillQueued, latchable };
+    const lost = outcome.failed && cliWentBeforeAnswering(outcome.err);
+    const answer = { answered, failed: outcome.failed, lost, stillQueued: outcome.stillQueued, latchable };
     return this.applyStop(request, parked, stopStep(this.stopView(request), { at: "interrupt-answered", answer }), outcome.err);
   }
 
@@ -1452,6 +1463,7 @@ export class LiveSession implements RuntimeSession {
       droppedByCli: this.cliTurns.droppedByCli(request),
       mayRun: place === "parked" && this.cliTurns.parkedMayRun(request),
       dropped: this.cliTurns.markOf(request)?.dropped === true,
+      outlived: this.cliTurns.markOf(request)?.outlived === true,
       uuid: uuidOf(request),
     };
   }
@@ -1462,6 +1474,7 @@ export class LiveSession implements RuntimeSession {
   private applyStop(request: TurnRequest, parked: boolean, action: StopAction, err?: unknown): StopOutcome | "interrupt" {
     switch (action.do) {
       case "answer":
+        if (action.outcome !== "stopped") this.cliTurns.notPending(request);
         if (action.log === "kept-parked") log.warn({ session: this.sessionKey }, "The CLI did not take the waiting message out of its queue; it will run");
         else if (action.log === "interrupted") log.info({ session: this.sessionKey }, "Running turn stopped at the owner's request");
         return action.outcome;
@@ -1479,9 +1492,15 @@ export class LiveSession implements RuntimeSession {
         return "interrupt";
       case "kept":
         this.cliTurns.clearStop(request);
+        this.cliTurns.notPending(request);
         if (action.why === "refused") log.warn({ err, session: this.sessionKey }, "Could not stop the running turn");
+        else if (action.why === "lost") log.info({ err, session: this.sessionKey }, "The session closed before the CLI answered the stop");
         else log.warn({ session: this.sessionKey }, "The CLI kept the turn's message through the stop; it will run");
         return action.outcome;
+      case "outlived":
+        this.cliTurns.stopInterrupting(request, parked);
+        log.warn({ err, session: this.sessionKey }, "The CLI went before it answered the stop; the turn ends stopped, not retried");
+        return "stopped";
       default: {
         const unplaced: never = action;
         throw new Error(`unplaced stop action ${JSON.stringify(unplaced)}`);
@@ -1509,6 +1528,7 @@ export class LiveSession implements RuntimeSession {
     const answer: { cancelled?: unknown; err?: unknown } = {};
     const answered = await withTimeout(cancel.call(this.q, uuid).then((cancelled) => { answer.cancelled = cancelled; }, (err: unknown) => { answer.err = err; }), Math.max(0, deadline - Date.now()));
     if (!answered) return "unanswered";
+    if (answer.err !== undefined && cliWentBeforeAnswering(answer.err)) return "lost";
     if (answer.err !== undefined) log.warn({ err: answer.err, session: this.sessionKey }, "Could not cancel the turn's queued message");
     if (answer.cancelled !== true) return "kept";
     // The CLI dropped it: no turn and no result will come for it, whatever

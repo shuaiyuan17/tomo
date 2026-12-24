@@ -30,7 +30,9 @@ import type { RuntimeSession, StopOutcome } from "../runtime/session.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
 import type { TurnAttempt } from "./turn-request.js";
 import { transcriptHoldsMessage } from "./folded-steer.js";
-import { Attempt, RequestDispatch, classifyAttemptError, retryDiedWith, type AttemptOutcome, type DispatchToken, type RetryDecision, type SessionErrorOutcome } from "./turn-attempts.js";
+import {
+  Attempt, RequestDispatch, classifyAttemptError, retryDiedWith, type AttemptOutcome, type DispatchToken, type FoldInto, type RetryDecision, type SessionErrorOutcome,
+} from "./turn-attempts.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { assertSharedProfileHistory, profileMonitorForModel, requireAvailableProfile, subscriptionFailoverEnabled } from "./subscription-routing.js";
 import type { SubscriptionProfileMonitor, SubscriptionProfile } from "./subscription-profiles.js";
@@ -1094,18 +1096,19 @@ export class LiveSessionManager {
   }
 
   /**
-   * A turn stopTurnsForGood ended: stopped, never retried, also once shutdown
-   * began (the stop was asked for). Not run when no attempt's prompt was
-   * taken. What it delivered is flushed first: NO_REPLY is a success to
+   * A turn the manager ends stopped: by stopTurnsForGood's mark (I2), or as
+   * its CLI died with the owner's Stop pending (P2). Never retried, also once
+   * shutdown began (the stop was asked for). Not run when no attempt's prompt
+   * was taken. What it delivered is flushed first: NO_REPLY is a success to
    * TurnRunner, whose success path would record nothing over it.
    */
-  private endStoppedForGood(req: RunWithRetryRequest, handedOff: boolean): string {
+  private endStopped(req: RunWithRetryRequest, handedOff: boolean, why: string): string {
     req.flushOnShutdown?.();
     if (req.replyContext) {
       req.replyContext.stopped = true;
       if (!handedOff) req.replyContext.notRun = true;
     }
-    log.info({ key: req.key, handedOff }, "Turn ended for good by its key's stop; not retried");
+    log.info({ key: req.key, handedOff }, why);
     return "NO_REPLY";
   }
 
@@ -1205,7 +1208,7 @@ export class LiveSessionManager {
     } catch (err) {
       // Only a mark on the token is the owner's: a forced compaction's
       // interrupt raises the same error.
-      if (token.interrupted === "stopped" && err instanceof TurnInterruptedError) return this.endStoppedForGood(req, turn.handOffs > 0);
+      if (token.interrupted === "stopped" && err instanceof TurnInterruptedError) return this.endStopped(req, turn.handOffs > 0, "Turn ended for good by its key's stop; not retried");
       if (token.interrupted === "rewound" && err instanceof TurnInterruptedError) req.onRewound?.();
       throw err;
     } finally {
@@ -1375,6 +1378,10 @@ export class LiveSessionManager {
         // Never retried: the turn may already have run tools, and re-running
         // it from the top would repeat them.
         return { kind: "raise", error: outcome.raised };
+      case "stop-outlived":
+        // Before its dispatch's close: a steer folded into it waits for this (`foldEnding`).
+        attempt.folds.settle("stopped");
+        return { kind: "answer", value: this.endStopped(req, turn.handOffs > 0, "The CLI died with the owner's Stop pending on the turn; ended stopped, not retried") };
       case "declined":
       case "shared-prompt-unavailable":
       case "error-result":
@@ -1436,10 +1443,13 @@ export class LiveSessionManager {
     const { key } = req;
     const err = outcome.error;
     // Awaited only for a fold: the retry's build races other turns of the key.
-    const decision: RetryDecision = turn.fold && await this.foldedIntoRetry(key, turn.fold) ? "merge-into-retry"
-      : req.hasShipped?.() ? "shipped" : "retry";
+    const decision: RetryDecision = (turn.fold && await this.foldEnding(key, turn.fold))
+      || (req.hasShipped?.() ? "shipped" : "retry");
     switch (decision) {
       case "merge-into-retry": return await this.mergedIntoRetry(req, turn.fold!.into);
+      case "merge-into-stopped":
+        log.info({ key }, "A folded steer's turn ended stopped as its CLI died; merged into it");
+        return STEER_MERGED;
       case "shipped":
         log.warn({ err, key }, "Session error after a block already shipped; refusing to retry (a retry would re-send delivered blocks)");
         throw err;
@@ -1472,7 +1482,7 @@ export class LiveSessionManager {
       // Raised as is, unclassified: composing the prompt is not the session's failure.
       return await this.settleAttempt(turn, retry, { kind: "thrown", error: promptErr });
     }
-    first.folds.settle(resumes);
+    first.folds.settle(resumes ? "retried" : "other");
     return await this.runAttempt(turn, retry, text);
   }
 
@@ -1521,18 +1531,21 @@ export class LiveSessionManager {
   /**
    * A steer the CLI folded into another request's turn, whose CLI then died
    * (R3, ST1): merged into that turn's retry when there is one and the CLI
-   * had written the steer down (the retry resumes a conversation holding it).
-   * Otherwise false: it runs as a turn of its own, once, so it is answered.
+   * had written the steer down (the retry resumes a conversation holding it);
+   * merged into that turn when it ended stopped (P2), as a steer merged into
+   * a turn the owner's Stop reached is. Otherwise none: it runs as a turn of
+   * its own, once, so it is answered.
    */
-  private async foldedIntoRetry(key: string, fold: { into?: { retried: Promise<boolean> }; uuid: string | undefined }): Promise<boolean> {
-    const retried = fold.into ? await fold.into.retried : false;
+  private async foldEnding(key: string, fold: FoldInto): Promise<"merge-into-retry" | "merge-into-stopped" | undefined> {
+    const ended = fold.into ? await fold.into.ended : "other";
+    if (ended === "stopped") return "merge-into-stopped";
     // The conversation that retry resumes (closeToResume keeps the link).
-    const sdkSessionId = retried ? this.deps.getSdkSessionId(key) : undefined;
+    const sdkSessionId = ended === "retried" ? this.deps.getSdkSessionId(key) : undefined;
     const held = !!sdkSessionId && transcriptHoldsMessage(getSdkSessionPath(sdkSessionId, config.sdkSessionsDir), fold.uuid);
-    log.info({ key, retried, held }, held
+    log.info({ key, retried: ended === "retried", held }, held
       ? "A folded steer's turn is retried on a conversation that holds it; it is answered there"
       : "A folded steer's turn ended with no retry that holds it; running it as a turn of its own");
-    return held;
+    return held ? "merge-into-retry" : undefined;
   }
 
   /**

@@ -1363,7 +1363,8 @@ export class LiveSessionManager {
       case "not-run":
         return { kind: "answer", value: outcome.response };
       case "shutdown-at-build":
-        // Nothing ran if the SDK never took the prompt; otherwise it was cut short.
+        // Refused if the SDK never took the prompt (always, for a first
+        // attempt: its build comes before its send); otherwise cut short.
         return { kind: "answer", value: this.endByShutdown(req, turn.handOffs > 0, attempt.retry ? "retry session built after stop() began" : "session built after stop() began") };
       case "not-retried":
         // A group's turn never runs on the full prompt: the original error,

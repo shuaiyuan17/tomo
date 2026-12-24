@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { askOf } from "./ask.js";
 import type { LiveBlock, ReplyPart, ToolBlock } from "./inline-tools.js";
 import { MessageBody } from "./message-body.js";
+import { HoldableMessage } from "./message-menu.js";
 import { channelLabel, messageDateTime, messageTime } from "./message-meta.js";
 import { awaitingOwner, historyBadge, pendingLabel, readReceipt } from "./pending.js";
 import { parseTapback, quoteFor, reactionKind, type ShownReaction } from "./reactions.js";
@@ -184,16 +185,18 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
     {sent?.kind === "summoned" && <Badge variant="outline" className={metaBadge} title={sendMarkerLabel(sent)}><span className="truncate">{sendMarkerLabel(sent)}</span></Badge>}
     {groupBadge}
     {badge && <Badge variant="outline" className={metaBadge}>{badge}</Badge>}</>;
+  const text = messageText(message.role, groupLine?.text ?? message.content);
+  const canAnswer = actionable && writable && live;
+  const startReply = () => actions.startReply(message), react = (kind: WebReaction) => actions.react(quoteFor(message), kind);
+  const offer = { text: actionable ? text : "", current: mine, ...(canAnswer ? { reply: startReply, react } : {}) };
   const messageActions = actionable && <MessageActions aria-label={i18n.t("chat:message.actions")} className={ownerSide ? "-my-1.5" : "-my-1.5 ml-auto self-center"}>
-    {writable && live && <>
-      <ReplyAction onReply={() => actions.startReply(message)} />
-      <ReactAction current={mine} onReact={(kind) => actions.react(quoteFor(message), kind)} /></>}
-    <CopyAction text={messageText(message.role, groupLine?.text ?? message.content)} /></MessageActions>;
+    {canAnswer && <><ReplyAction onReply={startReply} /><ReactAction current={mine} onReact={react} /></>}
+    <CopyAction text={text} /></MessageActions>;
   const userProps = { body, reply, sessionId, onQuote, sent: sentPictures(message.requestId), sizes: message.pictureSizes };
-  if (ownerSide) return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-4")}>
+  if (ownerSide) return <HoldableMessage offer={offer} id={`msg-${message.id}`} className={articleClass("mb-4")}>
     <UserMessage side="right" {...userProps}>{(above, last) => <OwnerColumn above={above} bubble={<LastPiece piece={last} reactions={reactions} agent={agent} side="right" />}
-      meta={<>{messageActions}{badges}{receipts && <ReadReceiptMark receipt={readReceipt(message.requestId, own)} agent={agent} resting={showTime || showChannel} />}{!showChannel ? [channel, time] : [time, channel]}</>} after={interruptedActions} />}</UserMessage></article>;
-  return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-7")}>
+      meta={<>{messageActions}{badges}{receipts && <ReadReceiptMark receipt={readReceipt(message.requestId, own)} agent={agent} resting={showTime || showChannel} />}{!showChannel ? [channel, time] : [time, channel]}</>} after={interruptedActions} />}</UserMessage></HoldableMessage>;
+  return <HoldableMessage offer={offer} id={`msg-${message.id}`} className={articleClass("mb-7")}>
     <div className={cn("relative flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground", ofAgent ? AGENT_HEADER : "mb-2")}>
       <span className={ofAgent ? "sr-only" : cn("min-w-0 truncate font-sans text-[13px] font-semibold text-foreground", fromOther && "max-w-[50%] shrink-0")}>{message.role === "assistant" ? agent : fromOther ? groupLine.sender : user ? i18n.t("chat:message.participant") : i18n.t("chat:message.system")}</span>{when}
       {badges}
@@ -206,7 +209,7 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
         <ReactionPills reactions={reactions} agent={agent} className="mt-1" /></>
       : <><div className={cn("markdown", message.role === "assistant" && "reading")}><MessageBody body={body} reply={reply} sessionId={sessionId} onQuote={onQuote} thinking={message.role === "assistant" ? "joined" : undefined} /></div>
         <ReactionPills reactions={reactions} agent={agent} className="mt-1" /></>}
-    {user && interruptedActions}</article>;
+    {user && interruptedActions}</HoldableMessage>;
 }, (before, after) => {
   for (const key of Object.keys(after) as Array<keyof RecordedMessageProps>) {
     if (key === "reactions") { if (!sameReactions(before.reactions, after.reactions)) return false; }

@@ -5,7 +5,7 @@ import type { TurnRequest } from "./turn-request.js";
 import type { RuntimeSession } from "../runtime/session.js";
 
 /**
- * The attempts of one dispatched turn (LiveSessionManager.dispatchTurnOnce):
+ * The attempts of one dispatched turn (LiveSessionManager.dispatchTurn):
  * the first, and at most one R1 retry (docs/turn-dispatch-invariants.md).
  * Three levels of state, each declared where it lives: the dispatch's token
  * (why the turn was ended on purpose), the request across its attempts

@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 
 /**
  * The turn path's failure, retry, stop, rewind, replace and shutdown branches
- * (LiveSessionManager.runWithRetry / dispatchTurnOnce, LiveSession), each run
+ * (LiveSessionManager.runWithRetry / dispatchTurn, LiveSession), each run
  * deterministically on the real manager and session over the scripted SDK.
  * Every test names the invariant it holds (docs/turn-dispatch-invariants.md).
  */

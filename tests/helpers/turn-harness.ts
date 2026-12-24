@@ -354,12 +354,16 @@ function transcriptHolds(sdk: ScriptedSdk, turn: FakeTurn, uuid: string): boolea
 
 /**
  * R3 for a steer the CLI folded into `turn`, which then died: it is merged
- * into that turn's retry when the owner ran again and the transcript holds
- * the steer (then it must not run again), else it runs once on its own.
+ * into that turn's retry when the owner ran again in the same conversation
+ * and the transcript holds the steer (then it must not run again), else it
+ * runs once on its own.
  */
 function foldMergesIntoRetry(sdk: ScriptedSdk, t: TurnHandle, turn: FakeTurn): boolean {
   const owner = ownerText(sdk, t.key, turn);
-  const ownerRanAgain = owner !== undefined && sdk.turnsOn(t.key).some((later) => later.n > turn.n && ownerText(sdk, t.key, later) === owner);
+  const conversation = (x: FakeTurn) => sdk.queries.find((q) => q.turns.includes(x))?.sessionId;
+  // Run again in the same conversation: a retry on a new one (its resume found none) does not hold the steer.
+  const ownerRanAgain = owner !== undefined && sdk.turnsOn(t.key).some((later) => later.n > turn.n
+    && ownerText(sdk, t.key, later) === owner && conversation(later) === conversation(turn));
   // The uuid that turn took: a run of its own later sends it under another.
   const uuids = sdk.inputsOn(t.key).filter((i) => i.text === t.prompt).map((i) => i.uuid)
     .filter((u) => turn.inputs.includes(u) || turn.echoed.includes(u) || turn.unechoed.includes(u));

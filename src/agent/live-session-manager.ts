@@ -1293,18 +1293,7 @@ export class LiveSessionManager {
         }
 
         log.warn({ err, key }, quotaRetry ? "Subscription exhausted before any work; retrying on the available profile" : "Session error, resetting and retrying");
-        // Only a true resume failure invalidates the persisted SDK session id.
-        // "Session is closed" errors mean the child process went away; the
-        // JSONL history is intact and is kept so the retry resumes it.
-        // Whether the retry resumes the conversation the first attempt ran in.
-        let resumes = !quotaRetry;
-        if (errMsg.includes("No conversation found") && !this.links.keepsLinkOnMissingConversation(key)) {
-          resumes = false;
-          this.closeLiveSession(key);
-          this.links.clearLinkKeepingOpencode(key);
-        } else if (session && !quotaRetry) {
-          this.closeToResume(key, session);
-        }
+        const resumes = this.resetForRetry(key, session, errMsg, !!quotaRetry);
 
         const retrySession = route
           ? await this.sessionForTurn(key, false, token, quotaRetry && session ? { session, firstPlannedId } : undefined)
@@ -1370,6 +1359,26 @@ export class LiveSessionManager {
    * had written the steer down (the retry resumes a conversation holding it).
    * Otherwise false: it runs as a turn of its own, once, so it is answered.
    */
+  /**
+   * Readies the key for a turn's retry; true when the retry resumes the
+   * conversation the first attempt ran in. Only a true resume failure
+   * invalidates the persisted SDK session id: "Session is closed" means the
+   * child went away, the JSONL is intact and the retry resumes it.
+   */
+  private resetForRetry(key: string, session: RuntimeSession | undefined, errMsg: string, quotaRetry: boolean): boolean {
+    if (errMsg.includes("No conversation found") && !this.links.keepsLinkOnMissingConversation(key)) {
+      // A steer that died with its turn gets here after the owner reset
+      // the key and built its retry: that session and its link are not its to drop.
+      if (!session || this.liveSessions.get(key) === session) {
+        this.closeLiveSession(key);
+        this.links.clearLinkKeepingOpencode(key);
+      }
+      return false;
+    }
+    if (session && !quotaRetry) this.closeToResume(key, session);
+    return !quotaRetry;
+  }
+
   private async foldedIntoRetry(key: string, fold: { into?: { retried: Promise<boolean> }; uuid: string | undefined }): Promise<boolean> {
     const retried = fold.into ? await fold.into.retried : false;
     // The conversation that retry resumes (closeToResume keeps the link).

@@ -585,6 +585,29 @@ describe("a steer when the CLI dies under the turn", () => {
     await expectHealthy(h);
   });
 
+  it("a steer folded into a turn that died finding no conversation: the retry starts a new one without it, the steer runs on its own, and neither drops the other's session [ST1, R1, R3]", async () => {
+    const h = createTurnHarness();
+    h.links.set(OWNER, "gone-id");
+    scriptedSdk.script(
+      [{ gate: "hold" }, { echo: true }, { tool: "Read" }, { throws: "No conversation found with session ID: gone-id" }],
+      [{ text: "h1" }, { result: "success" }],
+      [{ text: "h2" }, { result: "success" }],
+    );
+    const t = h.send("p");
+    await h.settle();
+    const s = h.steer("s");
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(value(t)).toBe("h1");
+    expect(value(s)).toBe("h2");
+    // Sent again as a steer of its own, on the retry's session: one CLI, the new conversation.
+    expect(scriptedSdk.queries.map((q) => q.inputs.map((i) => i.text))).toEqual([["p", "s"], ["p", "s"]]);
+    expect(turnsTaking("s")).toBe(2);
+    expect(h.links.get(OWNER)).toBe(scriptedSdk.sessionIdFor(OWNER));
+    expect(checkTrace(h)).toEqual([]);
+  });
+
   it.each([false, true])("a steer merged into its turn's retry, which then dies too, is told its turn failed (web %s) [ST1, R3]", async (web) => {
     const h = createTurnHarness();
     scriptedSdk.script(

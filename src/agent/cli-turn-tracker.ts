@@ -42,7 +42,7 @@ class BoundedSet {
 }
 
 /**
- * The CLI turn now running: opened by its `system/init`, which names the
+ * The CLI turn running: opened by its `system/init`, which names the
  * messages it was started with (`user_message_uuids`, none for a turn the
  * CLI started itself), closed by its result. `took`: the messages of ours it
  * has, from that init, an echo, a `command_lifecycle` `started` or a stamped
@@ -179,7 +179,7 @@ export class CliTurnTracker {
     for (const uuid of uuids) this.running.took.add(uuid);
   }
 
-  /** The CLI turn now running, if any. */
+  /** The CLI turn running, if any. */
   get turn(): CliTurn | null { return this.running; }
 
   /** A main-thread result reached the loop, or the turn failed: no CLI turn runs. */
@@ -240,7 +240,7 @@ export class CliTurnTracker {
   }
 
   /**
-   * The CLI may be running a parked request's turn now, which only an
+   * The CLI may be running a parked request's turn, which only an
    * interrupt stops: read ahead, the CLI's turn ahead of it has ended, or the
    * CLI took the message (folded in, or its own turn).
    */
@@ -279,7 +279,7 @@ export class CliTurnTracker {
   /** The request Stop's interrupt went to, until its turn's result or Stop finding it kept. */
   get stopRequestedFor(): TurnRequest | null { return this.stopFor; }
 
-  /** Stop's interrupt goes to this request; for a parked one, a result past those arrived by now is a later turn's. */
+  /** Stop's interrupt goes to this request; for a parked one, a result past those arrived so far is a later turn's. */
   stopInterrupting(request: TurnRequest, parked: boolean): void {
     this.stopFor = request;
     if (parked) this.stopPastResults = this.resultsArrived;
@@ -413,7 +413,7 @@ export type StopAction =
 export type StopActionAfterInterrupt = Exclude<StopAction, { do: "interrupt" }>;
 
 /**
- * Stop on a request Tomo's own queue no longer holds. After the cancel: a
+ * Stop on a request whose message left Tomo's own queue. After the cancel: a
  * request parked behind a CLI turn still running gets no interrupt, which
  * would end that turn and leave the message to run (observed, F9); once that
  * turn's result has arrived, the CLI may be running the request's own turn,

@@ -1442,7 +1442,7 @@ export class LiveSession implements RuntimeSession {
     return this.applyStop(request, parked, stopStep(this.stopView(request), { at: "interrupt-answered", answer }), outcome.err);
   }
 
-  /** Where the request Stop is about stands now. */
+  /** Where the request Stop is about stands, as of this step. */
   private stopView(request: TurnRequest): StopView {
     const place = this.parked?.req === request ? "parked" as const : this.currentRequest === request ? "current" as const : "elsewhere" as const;
     return {

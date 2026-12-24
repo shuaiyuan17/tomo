@@ -164,6 +164,38 @@ describe("static assets", () => {
       await bigWeb.close();
     }
   });
+  it("serves the page in the configured locale, from the compressed copy once made, and says when a new build is served; refuses a folder or an oversized file", async () => {
+    await web.close();
+    const page = `<html lang="en"><body>${"tomo ".repeat(400)}</body></html>`;
+    writeFileSync(join(root, "assets", "index.html"), page);
+    let builds = 0;
+    web = await startWebService({ assetsDir: join(root, "assets"), onNewBundle: () => { builds++; },
+      data: new WebData({ sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk"), locale: "zh-Hans" }), rpc: async () => ({ snapshot: {}, replay: null }) });
+    interface Reply { status: number; headers: IncomingMessage["headers"]; body: Buffer }
+    const raw = (path: string, encoding?: string) => new Promise<Reply>((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port: web.port, path, headers: { ...(encoding ? { "accept-encoding": encoding } : {}) } }, (res) => {
+        const parts: Buffer[] = []; res.on("data", (part: Buffer) => parts.push(part));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(parts) }));
+      });
+      req.on("error", reject); req.end();
+    });
+    const localized = page.replace('<html lang="en">', '<html lang="zh-Hans" data-tomo-locale="zh-Hans">');
+    const seen = (r: Reply) => [r.status, r.headers["content-type"], r.headers["content-encoding"], r.headers.vary, r.headers["cache-control"]];
+    const first = await raw("/", "br");
+    expect(seen(first)).toEqual([200, "text/html; charset=utf-8", "br", "accept-encoding", "no-store"]);
+    expect(brotliDecompressSync(first.body).toString()).toBe(localized);
+    const again = await raw("/", "br");
+    expect([seen(again), brotliDecompressSync(again.body).toString()]).toEqual([seen(first), localized]);
+    const plain = await raw("/");
+    expect([seen(plain), plain.body.toString()]).toEqual([[200, "text/html; charset=utf-8", undefined, "accept-encoding", "no-store"], localized]);
+    expect(builds).toBe(1);
+    writeFileSync(join(root, "assets", "index.html"), page + " ");
+    await raw("/");
+    expect(builds).toBe(2);
+    mkdirSync(join(root, "assets", "assets", "folder-abc.js"));
+    writeFileSync(join(root, "assets", "assets", "huge-abc.js"), Buffer.alloc(2 * 1024 * 1024 + 1));
+    for (const path of ["/assets/folder-abc.js", "/assets/huge-abc.js"]) expect((await raw(path)).status).toBe(404);
+  });
   it("leaves the page as built for an unset or malformed locale", () => {
     const html = Buffer.from('<html lang="en"><body></body></html>');
     expect(localizeIndexHtml(html, undefined)).toBe(html);

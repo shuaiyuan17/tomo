@@ -87,68 +87,19 @@ async function runConfig(): Promise<void> {
       process.exitCode = 1;
     }
 
-    const daemon = getDaemonStatus();
-    if (daemon.pid) {
-      const uptime = daemon.uptimeMs !== null ? `, up ${formatDuration(daemon.uptimeMs)}` : "";
-      p.log.info(`Daemon: running (PID ${daemon.pid}${uptime})`);
-    } else {
-      p.log.warn("Daemon: not running — start it with `tomo start`.");
-    }
-
-    if (configIssues.length > 0) {
-      p.log.warn(
-        `Config has ${configIssues.length} issue${configIssues.length === 1 ? "" : "s"} — the daemon will refuse to start:\n` +
-        configIssues.map((issue) => `  ✗ ${issue}`).join("\n"),
-      );
-    }
+    sayDaemonAndIssues();
 
     for (;;) {
-      // `sessions` belongs here: all its actions save.
-      const options: Array<{ value: string; label: string; hint?: string }> = readError ? [] : [
-        { value: "auth", label: "Anthropic authentication", hint: "Claude subscription or API key" },
-        { value: "model", label: "Model", hint: "set default model" },
-        { value: "owner", label: "Owner", hint: "who Tomo works for: your Telegram ID and iMessage handles" },
-        { value: "channels", label: "Channels", hint: "manage channel connections" },
-        { value: "groups", label: "Group chats", hint: "activation secret; groups are off until activated" },
-        { value: "sessions", label: "Sessions", hint: "view and configure sessions" },
-        { value: "language", label: "Language", hint: "English or 简体中文, for Tomo's own messages" },
-        { value: "proactive", label: "Proactive messages", hint: "your chat, or the app with a ping" },
-        { value: "push", label: "Push / 推送", hint: "notifications in Tomo for iOS, through a relay" },
-      ];
-      // These read no config at all, so they stay available.
-      options.push(
-        { value: "cron", label: "Scheduled tasks", hint: "cron job status" },
-        { value: "costs", label: "Cost analysis", hint: "usage and spending breakdown" },
-      );
-      if (isMacOS()) {
-        options.push({
-          value: "autostart",
-          label: "Autostart",
-          hint: isAutostartEnabled() ? "enabled" : "disabled",
-        });
-      }
-      options.push({ value: "exit", label: "Exit" });
-
       const choice = await p.select({
         message: "What would you like to configure?",
-        options,
+        options: menuOptions(readError !== null),
       });
 
       if (p.isCancel(choice) || choice === "exit") break;
 
       try {
-        if (choice === "model") await configModel();
-        if (choice === "auth") await configAnthropicAuth();
-        if (choice === "channels") await configChannels();
-        if (choice === "owner") await configOwner();
-        if (choice === "groups") await configGroups();
-        if (choice === "sessions") await configSessions();
-        if (choice === "language") await configLanguage();
-        if (choice === "proactive") await configProactiveDelivery();
-        if (choice === "push") await configPush();
-        if (choice === "cron") await configCron();
-        if (choice === "costs") await configCostAnalysis();
-        if (choice === "autostart") await configAutostart();
+        const submenu = Object.hasOwn(SUBMENUS, choice) ? SUBMENUS[choice] : undefined;
+        if (submenu) await submenu();
       } catch (err) {
         if (!(err instanceof ConfigReadError)) throw err;
         // The config went bad under a running menu: report, and offer only the
@@ -165,4 +116,67 @@ async function runConfig(): Promise<void> {
       : saved
         ? "Earlier changes in this session were saved. Fix the error above, then restart tomo for them to take effect."
         : "Config was not modified. Fix the parse error, then run `tomo config` again.");
+}
+
+/** Each menu choice's submenu. */
+const SUBMENUS: Record<string, () => Promise<void>> = {
+  model: configModel,
+  auth: configAnthropicAuth,
+  channels: configChannels,
+  owner: configOwner,
+  groups: configGroups,
+  sessions: configSessions,
+  language: configLanguage,
+  proactive: configProactiveDelivery,
+  push: configPush,
+  cron: configCron,
+  costs: configCostAnalysis,
+  autostart: configAutostart,
+};
+
+function sayDaemonAndIssues(): void {
+  const daemon = getDaemonStatus();
+  if (daemon.pid) {
+    const uptime = daemon.uptimeMs !== null ? `, up ${formatDuration(daemon.uptimeMs)}` : "";
+    p.log.info(`Daemon: running (PID ${daemon.pid}${uptime})`);
+  } else {
+    p.log.warn("Daemon: not running — start it with `tomo start`.");
+  }
+
+  if (configIssues.length > 0) {
+    p.log.warn(
+      `Config has ${configIssues.length} issue${configIssues.length === 1 ? "" : "s"} — the daemon will refuse to start:\n` +
+      configIssues.map((issue) => `  ✗ ${issue}`).join("\n"),
+    );
+  }
+}
+
+/** With the config unreadable, only the submenus that read none of it. */
+function menuOptions(unreadable: boolean): Array<{ value: string; label: string; hint?: string }> {
+  // `sessions` belongs here: all its actions save.
+  const options: Array<{ value: string; label: string; hint?: string }> = unreadable ? [] : [
+    { value: "auth", label: "Anthropic authentication", hint: "Claude subscription or API key" },
+    { value: "model", label: "Model", hint: "set default model" },
+    { value: "owner", label: "Owner", hint: "who Tomo works for: your Telegram ID and iMessage handles" },
+    { value: "channels", label: "Channels", hint: "manage channel connections" },
+    { value: "groups", label: "Group chats", hint: "activation secret; groups are off until activated" },
+    { value: "sessions", label: "Sessions", hint: "view and configure sessions" },
+    { value: "language", label: "Language", hint: "English or 简体中文, for Tomo's own messages" },
+    { value: "proactive", label: "Proactive messages", hint: "your chat, or the app with a ping" },
+    { value: "push", label: "Push / 推送", hint: "notifications in Tomo for iOS, through a relay" },
+  ];
+  // These read no config at all, so they stay available.
+  options.push(
+    { value: "cron", label: "Scheduled tasks", hint: "cron job status" },
+    { value: "costs", label: "Cost analysis", hint: "usage and spending breakdown" },
+  );
+  if (isMacOS()) {
+    options.push({
+      value: "autostart",
+      label: "Autostart",
+      hint: isAutostartEnabled() ? "enabled" : "disabled",
+    });
+  }
+  options.push({ value: "exit", label: "Exit" });
+  return options;
 }

@@ -3,7 +3,7 @@ import { reportPlace, reportTime } from "../agent/subsessions/record-helpers.js"
 import type { SubsessionEvent } from "../agent/subsessions/state-machine.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
 import { isGroupSessionKey } from "../sessions/keys.js";
-import { clipSearchQuery, type WebPullRequest, type WebSubsessionGroup, type WebSubsession, type WebSubsessionCompaction, type WebSubsessionDetail, type WebSubsessionMilestone, type WebSubsessionStatus, type WebSubsessionUpdate } from "./protocol.js";
+import { clipSearchQuery, type WebPullRequest, type WebSubsessionGroup, type WebSubsession, type WebSubsessionCompaction, type WebSubsessionDetail, type WebSubsessionDoneStep, type WebSubsessionEarlierReport, type WebSubsessionPastReport, type WebSubsessionMilestone, type WebSubsessionStatus, type WebSubsessionUpdate } from "./protocol.js";
 
 /**
  * Pure: the caller says who looks (`SubsessionViewer`), so another session's
@@ -38,7 +38,9 @@ export const ENTRY_LIMIT = 4_000;
 const OPEN = new Set<WebSubsessionStatus>(["queued", "active", "waiting"]);
 const WRITABLE = new Set<WebSubsessionStatus>(["queued", "active", "waiting", "finished"]);
 
-function clip(text: string, limit: number): { text: string; cut: boolean } {
+interface Clipped { text: string; cut: boolean }
+
+function clip(text: string, limit: number): Clipped {
   const points = Array.from(text);
   return points.length > limit ? { text: `${points.slice(0, limit).join("")}…`, cut: true } : { text, cut: false };
 }
@@ -76,6 +78,28 @@ function groupOf(record: SubsessionRecord, viewer: SubsessionViewer): WebSubsess
   return { sessionId: group.sessionId, ...(title ? { title: clip(title, TITLE_LIMIT).text } : {}) };
 }
 
+/** What the running task says of itself: background work under way, an answer being written, its model. */
+function liveMarks(record: SubsessionRecord, status: WebSubsessionStatus, live: SubsessionLive): Pick<WebSubsession, "background" | "answering" | "model"> {
+  return {
+    ...(live.background && status === "waiting" && record.waitingOn === "external" ? { background: true as const } : {}),
+    ...(live.answering && status === "finished" ? { answering: true as const } : {}),
+    ...(live.model ? { model: live.model } : {}),
+  };
+}
+
+/** Where a task runs when not here: a cloud task with its spending, or an agent by its label. */
+function backendOf(record: SubsessionRecord, live: SubsessionLive): Pick<WebSubsession, "backend" | "spentUsd" | "budgetUsd" | "agent"> {
+  if (record.backend === "managed") {
+    return {
+      backend: "managed",
+      ...(record.remote?.spentCents !== undefined ? { spentUsd: record.remote.spentCents / 100 } : {}),
+      ...(record.remote?.budgetCents ? { budgetUsd: record.remote.budgetCents / 100 } : {}),
+    };
+  }
+  if (record.backend === "acp") return { backend: "acp", agent: clip(live.agent ?? record.acp?.agent ?? "agent", AGENT_LABEL_LIMIT).text };
+  return {};
+}
+
 /** The browser's view of one record, or undefined when it is not one the viewer may see (another scope, archived). */
 export function subsessionView(record: SubsessionRecord, viewer: string | SubsessionViewer, now: number, working: boolean, live: SubsessionLive = {}): WebSubsession | undefined {
   if (record.status === "archived") return undefined;
@@ -97,15 +121,8 @@ export function subsessionView(record: SubsessionRecord, viewer: string | Subses
     ...(progress ? { progress } : {}),
     // Only an open task has a turn worth showing as running.
     working: working && OPEN.has(status),
-    ...(live.background && status === "waiting" && record.waitingOn === "external" ? { background: true as const } : {}),
-    ...(live.answering && status === "finished" ? { answering: true as const } : {}),
-    ...(live.model ? { model: live.model } : {}),
-    ...(record.backend === "managed" ? {
-      backend: "managed" as const,
-      ...(record.remote?.spentCents !== undefined ? { spentUsd: record.remote.spentCents / 100 } : {}),
-      ...(record.remote?.budgetCents ? { budgetUsd: record.remote.budgetCents / 100 } : {}),
-    } : {}),
-    ...(record.backend === "acp" ? { backend: "acp" as const, agent: clip(live.agent ?? record.acp?.agent ?? "agent", AGENT_LABEL_LIMIT).text } : {}),
+    ...liveMarks(record, status, live),
+    ...backendOf(record, live),
     createdAt: record.createdAt,
     lastActivityAt: record.lastActivityAt,
     ...(record.endedAt !== undefined ? { endedAt: record.endedAt } : {}),
@@ -215,24 +232,12 @@ export function subsessionDetail(record: SubsessionRecord, scope: string | Subse
   const brief = clip(record.brief, BRIEF_LIMIT);
   const report = record.report !== undefined ? clip(record.report, REPORT_LIMIT) : undefined;
   const updates = subsessionUpdates(record);
-  // The last `stepsDone` of them are this stretch's (progressOf counts the same ones).
-  const steps = record.doneSteps ?? [];
-  const earlier = steps.length - (record.stepsDone ?? steps.length);
-  const doneSteps = steps.map((d, i) => ({ ...d, earlier: i < earlier })).filter((d) => isTimestamp(d.at)).map((d) => ({ at: d.at, text: clip(d.text, PLAN_STEP_MAX).text, ...(d.result ? { result: clip(d.result, STEP_RESULT_MAX).text } : {}), ...(d.earlier ? { earlier: true as const } : {}) }));
-  const unread = (Array.isArray(record.earlierReports) ? record.earlierReports : []).filter((e) => !!e && typeof e.seq === "number" && typeof e.text === "string");
+  const doneSteps = doneStepsOf(record);
+  const unread = unreadReports(record);
   const earlierReports = unread.slice(-EARLIER_REPORTS_LIMIT)
-    .map((e) => { const c = clip(e.text, BRIEF_LIMIT); return { seq: e.seq, text: c.text, ...(c.cut ? { truncated: true as const } : {}) }; });
-  // Unread ones an older Tomo replaced are only in `earlierReports`: every replaced report is in this one list.
-  const kept: SubsessionPastReport[] = record.pastReports ?? [];
-  const pastReports = [...unread.filter((e) => !kept.some((p) => p.seq === e.seq)).map((e): SubsessionPastReport => ({ seq: e.seq, text: e.text })), ...kept]
-    .sort((a, b) => a.seq - b.seq).slice(-PAST_REPORTS_KEEP).map((p) => {
-      const c = clip(p.text, PAST_REPORT_MAX);
-      return { round: p.seq, ...(p.at !== undefined ? { at: p.at } : {}), ...(p.after !== undefined ? { after: p.after } : {}), text: c.text, ...(p.cut || c.cut ? { truncated: true as const } : {}) };
-    });
-  const reportAt = report ? reportTime(record) : undefined;
-  const reportAfter = report ? reportPlace(record, reportAt) : undefined;
-  const compactions = (Array.isArray(record.compactions) ? record.compactions : []).filter((c) => !!c && c.ok === true && isTimestamp(c.at))
-    .map((c): WebSubsessionCompaction => ({ at: c.at, by: c.by, ...(tokenCount(c.before) ? { before: Math.round(c.before) } : {}), ...(tokenCount(c.after) ? { after: Math.round(c.after) } : {}) }));
+    .map((e): WebSubsessionEarlierReport => { const c = clip(e.text, BRIEF_LIMIT); return { seq: e.seq, text: c.text, ...(c.cut ? { truncated: true as const } : {}) }; });
+  const pastReports = pastReportsOf(unread, record.pastReports ?? []);
+  const compactions = compactionsOf(record);
   // Not a cancelled or failed task's: it stopped, and says so.
   const plan = WRITABLE.has(view.status) && record.plan?.length ? standingPlan(record).map((step) => ({ text: clip(step.text, PLAN_STEP_MAX).text, status: step.status })) : undefined;
   return {
@@ -250,8 +255,44 @@ export function subsessionDetail(record: SubsessionRecord, scope: string | Subse
     ...(updates.length > 0 ? { updates } : {}),
     ...(typeof record.checkpoint === "string" && record.checkpoint.trim() ? { checkpoint: clip(record.checkpoint, CHECKPOINT_MAX).text } : {}),
     ...(earlierReports.length > 0 ? { earlierReports } : {}),
-    ...(report ? { report: report.text, ...(report.cut ? { reportTruncated: true } : {}), reportRound: reportNumber(record), ...(reportAt !== undefined ? { reportAt } : {}), ...(reportAfter !== undefined ? { reportAfter } : {}) } : {}),
+    ...(report ? reportFields(record, report) : {}),
     ...(pastReports.length > 0 ? { pastReports } : {}),
     ...(compactions.length > 0 ? { compactions } : {}),
   };
+}
+
+/** The last `stepsDone` of them are this stretch's (progressOf counts the same ones); the others are marked earlier. */
+function doneStepsOf(record: SubsessionRecord): WebSubsessionDoneStep[] {
+  const steps = record.doneSteps ?? [];
+  const earlier = steps.length - (record.stepsDone ?? steps.length);
+  return steps.map((d, i) => ({ ...d, earlier: i < earlier })).filter((d) => isTimestamp(d.at)).map((d) => ({ at: d.at, text: clip(d.text, PLAN_STEP_MAX).text, ...(d.result ? { result: clip(d.result, STEP_RESULT_MAX).text } : {}), ...(d.earlier ? { earlier: true as const } : {}) }));
+}
+
+interface UnreadReport { seq: number; text: string }
+
+/** Reports the owner has not read yet that a newer one replaced, as the table holds them: an entry not shaped like one is skipped. */
+function unreadReports(record: SubsessionRecord): UnreadReport[] {
+  return (Array.isArray(record.earlierReports) ? record.earlierReports : []).filter((e) => !!e && typeof e.seq === "number" && typeof e.text === "string");
+}
+
+/** Every replaced report, oldest first, within PAST_REPORTS_KEEP: unread ones an older Tomo replaced are only among the unread. */
+function pastReportsOf(unread: readonly UnreadReport[], kept: readonly SubsessionPastReport[]): WebSubsessionPastReport[] {
+  return [...unread.filter((e) => !kept.some((p) => p.seq === e.seq)).map((e): SubsessionPastReport => ({ seq: e.seq, text: e.text })), ...kept]
+    .sort((a, b) => a.seq - b.seq).slice(-PAST_REPORTS_KEEP).map((p) => {
+      const c = clip(p.text, PAST_REPORT_MAX);
+      return { round: p.seq, ...(p.at !== undefined ? { at: p.at } : {}), ...(p.after !== undefined ? { after: p.after } : {}), text: c.text, ...(p.cut || c.cut ? { truncated: true as const } : {}) };
+    });
+}
+
+/** The compactions that went through, as the table holds them. */
+function compactionsOf(record: SubsessionRecord): WebSubsessionCompaction[] {
+  return (Array.isArray(record.compactions) ? record.compactions : []).filter((c) => !!c && c.ok === true && isTimestamp(c.at))
+    .map((c): WebSubsessionCompaction => ({ at: c.at, by: c.by, ...(tokenCount(c.before) ? { before: Math.round(c.before) } : {}), ...(tokenCount(c.after) ? { after: Math.round(c.after) } : {}) }));
+}
+
+/** The current report, its round, when it was made and the conversation entry it came after. */
+function reportFields(record: SubsessionRecord, report: Clipped): Pick<WebSubsessionDetail, "report" | "reportTruncated" | "reportRound" | "reportAt" | "reportAfter"> {
+  const reportAt = reportTime(record);
+  const reportAfter = reportPlace(record, reportAt);
+  return { report: report.text, ...(report.cut ? { reportTruncated: true } : {}), reportRound: reportNumber(record), ...(reportAt !== undefined ? { reportAt } : {}), ...(reportAfter !== undefined ? { reportAfter } : {}) };
 }

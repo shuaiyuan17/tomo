@@ -4,7 +4,8 @@ import { open, realpath, type FileHandle } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import type { HttpDependencies } from "./http.js";
 import { ASSET_NAME } from "./kept-assets.js";
-import { CompressedAssets, IMMUTABLE_CACHE, localizeIndexHtml, pickEncoding, THEME_INIT_CACHE } from "./static-assets.js";
+import { CompressedAssets, IMMUTABLE_CACHE, localizeIndexHtml, pickEncoding, THEME_INIT_CACHE, type Encoding } from "./static-assets.js";
+import type { Locale } from "../i18n/locales.js";
 import { MAX_BUFFER_BYTES, WebError } from "./protocol.js";
 
 /** Public: browsers fetch them without our headers, and they reveal nothing. */
@@ -62,33 +63,40 @@ export class BundleFiles {
       if (relative === "index.html" && this.bundle !== (this.bundle = `${stat.size}:${stat.mtimeMs}`)) this.deps.onNewBundle?.();
       const locale = relative === "index.html" ? this.deps.data.locale() : undefined;
       const version = locale ? `${stat.size}:${stat.mtimeMs}:${locale}` : `${stat.size}:${stat.mtimeMs}`;
-      const requestedEncoding = pickEncoding(req.headers["accept-encoding"]);
-      // Check the compressed cache before reading the file off disk (matches startup `warm()` keys).
-      const cached = requestedEncoding && CompressedAssets.compressible(ext, stat.size)
-        ? this.compressed.peek(relative, version, requestedEncoding) : undefined;
-      let compressible: boolean;
-      let encoding: ReturnType<typeof pickEncoding>;
-      let body: Buffer;
-      if (cached) {
-        compressible = true;
-        encoding = requestedEncoding;
-        body = await cached;
-      } else {
-        const raw = await file.readFile();
-        const bytes = relative === "index.html" ? localizeIndexHtml(raw, locale) : raw;
-        compressible = CompressedAssets.compressible(ext, bytes.length);
-        encoding = compressible ? requestedEncoding : undefined;
-        body = encoding ? await this.compressed.get(relative, version, encoding, bytes) : bytes;
-      }
-      res.writeHead(200, { "content-type": ({ html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8",
-        css: "text/css; charset=utf-8", woff2: "font/woff2", svg: "image/svg+xml", ico: "image/x-icon", png: "image/png",
-        webmanifest: "application/manifest+json" } as Record<string, string>)[ext], "content-length": body.length,
+      const served: ServedFile = { handle: file, relative, ext, size: stat.size, version, locale };
+      const { body, compressible, encoding } = await this.encodedBody(served, pickEncoding(req.headers["accept-encoding"]));
+      res.writeHead(200, { "content-type": CONTENT_TYPES[ext], "content-length": body.length,
         ...(hashed ? { "cache-control": IMMUTABLE_CACHE } : themeInit ? { "cache-control": THEME_INIT_CACHE, etag } : {}),
         ...(compressible ? { vary: "accept-encoding" } : {}), ...(encoding ? { "content-encoding": encoding } : {}) });
       res.end(body);
     } finally { await file.close(); }
   }
+
+  /** The body in the encoding asked for when the file is worth compressing; the compressed cache is checked before the file is read (as startup `warm()` keys it). */
+  private async encodedBody({ handle, relative, ext, size, version, locale }: ServedFile, requestedEncoding: Encoding | undefined): Promise<EncodedBody> {
+    const cached = requestedEncoding && CompressedAssets.compressible(ext, size)
+      ? this.compressed.peek(relative, version, requestedEncoding) : undefined;
+    if (cached) return { compressible: true, encoding: requestedEncoding, body: await cached };
+    const raw = await handle.readFile();
+    const bytes = relative === "index.html" ? localizeIndexHtml(raw, locale) : raw;
+    const compressible = CompressedAssets.compressible(ext, bytes.length);
+    const encoding = compressible ? requestedEncoding : undefined;
+    return { compressible, encoding, body: encoding ? await this.compressed.get(relative, version, encoding, bytes) : bytes };
+  }
 }
+
+/**
+ * A bundle file opened for one request. The compressed cache keys it by
+ * `relative` and `version` (size and mtime, and for the page the `locale` it
+ * is localized to).
+ */
+interface ServedFile { handle: FileHandle; relative: string; ext: string; size: number; version: string; locale: Locale | undefined }
+
+interface EncodedBody { body: Buffer; compressible: boolean; encoding: Encoding | undefined }
+
+const CONTENT_TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8",
+  css: "text/css; charset=utf-8", woff2: "font/woff2", svg: "image/svg+xml", ico: "image/x-icon", png: "image/png",
+  webmanifest: "application/manifest+json" };
 
 const isBundleFile = (path: string): boolean => path.startsWith("/assets/") && ASSET_NAME.test(path.slice("/assets/".length));
 

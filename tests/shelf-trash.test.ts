@@ -232,6 +232,33 @@ describe("deleting a shelf file", () => {
     expect(existsSync(join(shelf, "a.md"))).toBe(true);
     expect(readdirSync(outside)).toEqual(["secret.md"]);
   });
+
+  it("refuses with no workspace, no shelf, a shelf that is a link, no trash, or an unreadable record", async () => {
+    const at = put("a.md");
+    const result = trashShelfFile(workspace, "a.md", at, AT);
+    if (!("trashed" in result)) throw new Error("not trashed");
+    const { id } = result.trashed;
+    expect(await restoreShelfFile(join(root, "no-workspace"), id, AT)).toEqual({ refused: "not_found" });
+    writeFileSync(join(shelf, ".trash", id, ".item.json"), "{ not json");
+    expect(await restoreShelfFile(workspace, id, AT)).toEqual({ refused: "not_found" });
+    renameSync(join(shelf, ".trash"), join(root, "kept-trash"));
+    expect(await restoreShelfFile(workspace, id, AT)).toEqual({ refused: "not_found" });
+    renameSync(shelf, join(root, "real-shelf"));
+    expect(await restoreShelfFile(workspace, id, AT)).toEqual({ refused: "not_found" });
+    symlinkSync(join(root, "real-shelf"), shelf);
+    expect(await restoreShelfFile(workspace, id, AT)).toEqual({ refused: "not_found" });
+  });
+
+  // A read-only shelf stops everyone but root.
+  it.skipIf(process.getuid?.() === 0)("fails when its folder cannot be made again", async () => {
+    const at = put("Gone/a.md");
+    const result = trashShelfFile(workspace, "Gone/a.md", at, AT);
+    if (!("trashed" in result)) throw new Error("not trashed");
+    rmSync(join(shelf, "Gone"), { recursive: true });
+    chmodSync(shelf, 0o500);
+    try { expect(await restoreShelfFile(workspace, result.trashed.id, AT)).toEqual({ refused: "failed" }); } finally { chmodSync(shelf, 0o700); }
+    expect(trashEntries()).toEqual([result.trashed.id]);
+  });
 });
 
 describe("putting a trashed file back", () => {

@@ -153,6 +153,31 @@ describe("home_check", () => {
     expect(resolveHomeFile("~/.tomo/workspace/home/v2.json", workspace)).toEqual({ name: "v2.json" });
   });
 
+  it("counts problems and warnings, says when a draft cannot be read or is not a scene, and when the starter room stays", async () => {
+    const write = (name: string, scene: unknown) => writeFileSync(join(workspace, "home", name), JSON.stringify(scene));
+    const missing = await tool().handler({ file: "gone.json" }, {});
+    expect([missing.isError, text(missing).startsWith("home_check: ")]).toEqual([true, true]);
+    write("many.json", { ...good, objects: [{ kind: "nope" }, { kind: "nope2" }, { shape: "box", smooth: true }, { shape: "box", smooth: true }] });
+    expect(text(await tool().handler({ file: "many.json", brief: true }, {})).split("\n")[0]).toBe("home_check: home/many.json: 2 problems, 3 warnings.");
+    write("list.json", []);
+    expect(text(await tool().handler({ file: "list.json" }, {}))).toContain("No floor plan: the file is not yet in the scene format.");
+    write("scene.json", { ...good, objects: [{ kind: "nope" }] });
+    expect(text(await tool().handler({ brief: true }, {}))).toMatch(/The home does not show this file; it keeps showing the starter room\.$/);
+  });
+
+  it("a picture of the last good scene, or of an earlier version, says so; and the weather outside goes with it", async () => {
+    service!.attachWeb({ publish: () => {}, available: () => true, mayShowTask: () => false });
+    const revision = service!.store.refresh().revision;
+    vi.spyOn(service!, "look").mockResolvedValue({ status: "picture", snapshot: { revision: `${revision}-old`, png: PNG, at: 0 } });
+    vi.spyOn(service!, "status").mockReturnValue({ ...service!.status(), sky: { weather: "rain", phase: "night", progress: 0.5, tempC: 4 } });
+    writeFileSync(join(workspace, "home", "scene.json"), JSON.stringify({ ...good, objects: [{ kind: "nope" }] }));
+    const lines = text(await tool().handler({}, {})).split("\n");
+    expect(lines).toContain("Picture: below, as an open Home page drew it (it may still show the previous version of the scene); because of the problems it shows the last good scene, not this file.");
+    expect(lines.at(-1)).toBe("Outside the window now: rain, night, 4 °C.");
+    vi.spyOn(service!, "status").mockReturnValue({ ...service!.status(), sky: { weather: "clear", phase: "day", progress: 0.5 } });
+    expect(text(await tool().handler({}, {})).split("\n").at(-1)).toBe("Outside the window now: clear, day.");
+  });
+
   it("without the home service there is still a check and a plan, and no picture", async () => {
     const out = text(await tool(false).handler({}, {}));
     expect(out).toContain("no problems");

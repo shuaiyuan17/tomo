@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSy
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { defaultRuntimePaths } from "../runtime-paths.js";
-import { DAEMON_STOP_TIMEOUT_MS, isPidAlive, isRecordedProcessLive, readPidFileRecord, stopRecordedDaemon } from "./pidfile.js";
+import { DAEMON_STOP_TIMEOUT_MS, isPidAlive, isRecordedProcessLive, readPidFileRecord, stopRecordedDaemon, type PidFileRecord } from "./pidfile.js";
 import { sleep } from "../sleep.js";
 import { readStartupReport, startupReportPath } from "../startup-report.js";
 import { isEnoent } from "../fs-utils.js";
@@ -140,8 +140,15 @@ export async function restartAutostart(): Promise<void> {
     try { process.kill(oldPid, "SIGTERM"); } catch { /* already dead */ }
   }
 
-  // kickstart returns once SIGTERM is sent: wait for the old process to exit
-  // and a new one to come up (see DAEMON_STOP_TIMEOUT_MS).
+  await waitForNewDaemon(oldRecord, oldPid, recordedPid, askedAt);
+}
+
+/**
+ * kickstart returns once SIGTERM is sent: waits for the old process to exit
+ * and a new one to come up (see DAEMON_STOP_TIMEOUT_MS), and throws when it
+ * does not, or when the new one already failed.
+ */
+async function waitForNewDaemon(oldRecord: PidFileRecord | null, oldPid: number | null, recordedPid: number | null, askedAt: number): Promise<void> {
   const timeoutSec = Math.round(DAEMON_STOP_TIMEOUT_MS / 1000);
   const deadline = Date.now() + DAEMON_STOP_TIMEOUT_MS;
   let waitingOn = oldPid;
@@ -158,17 +165,17 @@ export async function restartAutostart(): Promise<void> {
     if (newPid !== null && newPid !== recordedPid) return;
     // The new one already failed (a setup problem ends a start within a
     // second, before a poll sees its pid): no point waiting out the budget.
-    if (waitingOn === null || !isPidAlive(waitingOn)) {
-      const report = readStartupReport(startupReportPath(defaultRuntimePaths.tomoHome));
-      // Strictly after the request: an older failed report is the one being fixed.
-      if (report && report.startedAt >= askedAt && (report.state === "failed" || report.state === "crashed")) {
-        throw new Error("Tomo started but did not come up.");
-      }
-    }
+    if ((waitingOn === null || !isPidAlive(waitingOn)) && startFailedSince(askedAt)) throw new Error("Tomo started but did not come up.");
   }
   throw new Error(
     `Restart didn't complete within ${timeoutSec}s (old PID ${oldPid ?? "?"} still alive or no new PID file yet). Check \`tomo status\` and logs.`,
   );
+}
+
+/** Strictly after the request: an older failed report is the one being fixed. */
+function startFailedSince(askedAt: number): boolean {
+  const report = readStartupReport(startupReportPath(defaultRuntimePaths.tomoHome));
+  return !!report && report.startedAt >= askedAt && (report.state === "failed" || report.state === "crashed");
 }
 
 function readPidFile(): number | null {

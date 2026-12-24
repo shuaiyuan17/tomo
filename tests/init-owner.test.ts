@@ -393,6 +393,25 @@ describe("tomo init --force merges onto the existing config", () => {
       .toEqual({ name: "owner", telegram: ["123456789"], imessage: ["+15555550123"] });
   });
 
+  it("writes the merged keys in the order a save keeps them, and channels over something that is not an object", () => {
+    const existing = { model: "old", channels: "odd", owner: { name: "alex", note: 1, imessage: ["+15555550123"], displayName: "A" }, web: { enabled: false } };
+    const fresh = { owner: { name: "alex", telegram: ["9"], imessage: [] }, channels: { telegram: { token: TOKEN } }, city: "Oslo", auth: { method: "oauth" } };
+    const merged = mergeInitConfig(structuredClone(existing), fresh, ["telegram"]);
+    expect(JSON.stringify(merged)).toBe(JSON.stringify({
+      config: { model: "old", channels: { telegram: { token: TOKEN } }, owner: { name: "alex", note: 1, imessage: ["+15555550123"], displayName: "A", telegram: ["9"] }, web: { enabled: false }, city: "Oslo", auth: { method: "oauth" } },
+      kept: ["model", "web"], replaced: ["owner", "channels", "city", "auth"],
+    }));
+  });
+
+  it("leaves channels alone when the fresh config names none", () => {
+    const existing = { channels: { telegram: { token: "t" } }, owner: { name: "alex" } };
+    const merged = mergeInitConfig(structuredClone(existing), { owner: { name: "alex", telegram: [], imessage: [] }, model: "m" }, []);
+    expect(JSON.stringify(merged)).toBe(JSON.stringify({
+      config: { channels: { telegram: { token: "t" } }, owner: { name: "alex", telegram: [], imessage: [] }, model: "m" },
+      kept: ["channels"], replaced: ["owner", "model"],
+    }));
+  });
+
   it("a fresh install is written as built", () => {
     const { config: fresh } = buildInitConfig({ userName: "Alex", channels: ["telegram"], telegramToken: TOKEN, telegramUserId: "1", model: "m" });
     expect(mergeInitConfig(undefined, fresh, ["telegram"]).config).toEqual(fresh);

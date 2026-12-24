@@ -266,6 +266,31 @@ describe("a move from the older settings", () => {
     expect(read()).toEqual({ groupFullAccess: [OTHER], groupSandbox: { groups: {} }, groupPolicies: { [GROUP]: { preset: "owner" } } });
   });
 
+  it("full access with nothing beside it names only the local pages", () => {
+    put({ groupFullAccess: [GROUP] });
+    expect(state().move).toMatchObject({ entry: { preset: "owner" }, changes: [{ kind: "localPagesShared" }] });
+  });
+
+  it("leaves out silently what never gave anything, and drops a closed folder it could read", () => {
+    at("kept");
+    put({ groupSandbox: { groups: { [GROUP]: { extraWrite: ["~/.tomo/x"], extraRead: ["~/kept", "~/.ssh"] } } } });
+    expect(state().move).toMatchObject({ entry: { files: { read: ["~/kept"] } }, changes: [{ kind: "dropped", path: "~/.ssh" }, { kind: "localPages" }] });
+  });
+
+  it("names a sign-in once, not again for a link inside it", () => {
+    at(".config", "gh"); at(".config", "fish");
+    symlinkSync(join(home, ".config", "fish"), join(home, ".config", "gh", "hosts"));
+    put({ groupSandbox: { groups: { [GROUP]: { extraRead: ["~/.config"] } } } });
+    expect(state().move!.changes).toEqual([{ kind: "signIn", path: "~/.config/gh" }, { kind: "localPages" }]);
+  });
+
+  it("names a program in the workspace, which the group could write before", () => {
+    at(".tomo", "workspace", "tools");
+    writeFileSync(join(home, ".tomo", "workspace", "tools", "run.sh"), "");
+    put({ mcpServers: { x: { command: join(home, ".tomo", "workspace", "tools", "run.sh") } }, groupSandbox: { groups: { [GROUP]: {} } } });
+    expect(state().move!.changes).toEqual([{ kind: "readOnly", path: "~/.tomo/workspace/tools" }, { kind: "localPages" }]);
+  });
+
   it("is refused when the disk or the file makes it another move than the one shown; a plain save never moves a group", () => {
     at("reading");
     put({ groupSandbox: { groups: { [GROUP]: { extraWrite: ["~/reading"] } } } });

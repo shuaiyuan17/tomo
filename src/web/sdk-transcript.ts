@@ -51,12 +51,15 @@ export function metaModels(raw: string): unknown[] {
 /** One part of a tool result's content. Images are counted, never carried. `link`: a `search_result` block's page. */
 export type ResultPart = { type: "text"; text: string } | { type: "image" } | { type: "other"; name: string; link?: WebLink };
 
+export interface ToolUseBlock { type: "tool_use"; id?: string; name: string; input: Record<string, unknown> }
+export interface ToolResultBlock { type: "tool_result"; toolUseId: string; isError: boolean; parts: ResultPart[] }
+
 /** At its original index (item ids `<offset>:<index>`). `skip`: known, not shown; `unreadable`: unknown. */
 export type Block =
   | { type: "text"; text: string }
   | { type: "thinking"; text: string }
-  | { type: "tool_use"; id?: string; name: string; input: Record<string, unknown> }
-  | { type: "tool_result"; toolUseId: string; isError: boolean; parts: ResultPart[] }
+  | ToolUseBlock
+  | ToolResultBlock
   | { type: "image" }
   | { type: "skip" }
   | { type: "unreadable" };

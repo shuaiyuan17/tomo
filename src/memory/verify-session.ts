@@ -1,4 +1,4 @@
-import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { query, type SDKResultMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { tmpdir } from "node:os";
 import { log } from "../logger.js";
 import { buildSdkEnv } from "../agent/sdk-options.js";
@@ -80,6 +80,26 @@ export function verifyAllowedToolNames(tools: readonly RuntimeTool[]): string[] 
   return tools.map((t) => `mcp__${VERIFY_MCP_NAME}__${t.name}`);
 }
 
+/** What a result that is not a success fails the session with. The SDK's words are only matched, never kept: the reason is fixed text. */
+function resultFailure(msg: SDKResultMessage): VerifySessionError | VerifyUnavailableError {
+  const detail = msg.subtype === "success" ? msg.result : (msg as { errors?: string[] }).errors?.join("; ");
+  const kind = classify(detail ?? "");
+  if (kind === "unavailable") return new VerifyUnavailableError();
+  if (kind) return new VerifySessionError(kind);
+  return new VerifySessionError(msg.subtype === "error_max_turns" ? "max-turns" : "error");
+}
+
+/** What a session that threw fails with: its own failure as it is, else stopped or timed out (as the run says then), else what the error names. */
+function sessionFailure(err: unknown, aborted: boolean, timedOut: boolean): VerifySessionError | VerifyUnavailableError {
+  if (err instanceof VerifySessionError && err.kind !== "ended-early") return err;
+  if (aborted) return new VerifySessionError("stopped", { cause: err });
+  if (timedOut) return new VerifySessionError("timeout", { cause: err });
+  if (err instanceof VerifySessionError) return err;
+  const kind = classify(errorMessage(err));
+  if (kind === "unavailable") return new VerifyUnavailableError({ cause: err });
+  return new VerifySessionError(kind ?? "error", { cause: err });
+}
+
 export function sdkVerifySession(opts: SdkVerifySessionOptions): VerifySession {
   return async ({ systemPrompt, prompt, tools, signal }) => {
     const model = resolveModelName(opts.model) ?? opts.model;
@@ -142,27 +162,14 @@ export function sdkVerifySession(opts: SdkVerifySessionOptions): VerifySession {
         finished();
         const r = msg as unknown as SdkResultLike;
         try { opts.onUsage?.(sdkCallUsage(r, model)); } catch { /* bookkeeping only */ }
-        if (msg.subtype !== "success" || msg.is_error) {
-          const detail = msg.subtype === "success" ? msg.result : (msg as { errors?: string[] }).errors?.join("; ");
-          // The detail is only matched, never kept: the reason is fixed text.
-          const kind = classify(detail ?? "");
-          if (kind === "unavailable") throw new VerifyUnavailableError();
-          if (kind) throw new VerifySessionError(kind);
-          throw new VerifySessionError(msg.subtype === "error_max_turns" ? "max-turns" : "error");
-        }
+        if (msg.subtype !== "success" || msg.is_error) throw resultFailure(msg);
       }
       if (!gotResult) throw new VerifySessionError("ended-early");
     } catch (err) {
       if (!gotResult) {
         log.info("Memory check: a session ended without usage (no result came back; its cost is not recorded)");
       }
-      if (err instanceof VerifySessionError && err.kind !== "ended-early") throw err;
-      if (signal.aborted) throw new VerifySessionError("stopped", { cause: err });
-      if (timedOut) throw new VerifySessionError("timeout", { cause: err });
-      if (err instanceof VerifySessionError) throw err;
-      const kind = classify(errorMessage(err));
-      if (kind === "unavailable") throw new VerifyUnavailableError({ cause: err });
-      throw new VerifySessionError(kind ?? "error", { cause: err });
+      throw sessionFailure(err, signal.aborted, timedOut);
     } finally {
       finished();
       clearTimeout(timer);

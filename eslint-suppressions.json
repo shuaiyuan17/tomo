@@ -115,48 +115,12 @@
     }
   },
   "src/channels/imessage-imsg.ts": {
-    "complexity": {
-      "count": 1
-    },
     "max-lines": {
-      "count": 1
-    }
-  },
-  "src/channels/imsg-inbound-attachments.ts": {
-    "complexity": {
       "count": 1
     }
   },
   "src/channels/web.ts": {
-    "complexity": {
-      "count": 1
-    },
     "max-lines": {
-      "count": 1
-    }
-  },
-  "src/cli/backup.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/cli/config/index.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/cli/config/sessions.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/cli/db.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/cli/init-setup.ts": {
-    "complexity": {
       "count": 1
     }
   },
@@ -165,31 +129,6 @@
       "count": 1
     },
     "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/cli/login-openai.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/cli/service.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/cli/status.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/cron/store.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/home/nav.ts": {
-    "complexity": {
       "count": 1
     }
   },
@@ -203,61 +142,11 @@
       "count": 1
     }
   },
-  "src/mcp/config-edit.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/mcp/home-tools.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/memory/outside.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/memory/public-marks.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/memory/said-check.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/memory/verify-session.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/memory/verify.ts": {
     "complexity": {
       "count": 1
     },
     "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/people.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/permissions/policy-edit.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/permissions/policy-levels.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/permissions/sandbox-reload.ts": {
-    "complexity": {
       "count": 1
     }
   },
@@ -282,50 +171,12 @@
       "count": 1
     }
   },
-  "src/sessions/archive-image-strip.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/sessions/store.ts": {
-    "complexity": {
-      "count": 1
-    },
     "max-lines": {
       "count": 1
     }
   },
-  "src/shelf/trash.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/web/bundle-files.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/web/memory-view.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/web/subagent-reader.ts": {
-    "complexity": {
-      "count": 2
-    }
-  },
-  "src/web/subsessions-view.ts": {
-    "complexity": {
-      "count": 2
-    }
-  },
   "src/web/tool-line.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
-  "src/workspace/memory-reader.ts": {
     "complexity": {
       "count": 1
     }

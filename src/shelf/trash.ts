@@ -152,33 +152,14 @@ function markEntry(entry: string, id: string, moved: string, file: OrdinaryFile,
  */
 export async function restoreShelfFile(workspaceDir: string, id: string, now = Date.now(), hooks: ShelfTrashHooks = {}): Promise<ShelfRestoreResult> {
   const notFound = { refused: "not_found" } as const;
-  const match = SHELF_TRASH_ID.exec(id);
-  if (!match || Number(match[1]) + TRASH_MS <= now) return notFound;
-  let dir: string | null;
-  try { dir = shelfDirectory(workspaceDir); } catch { return notFound; }
-  if (!dir) return notFound;
-  const trash = trashDirectory(dir);
-  if (!trash) return notFound;
-  const entry = realDirectory(join(trash, id), trash);
-  if (!entry || isSuspect(entry) || !isVerified(entry, id)) return notFound;
-  const record = readRecord(join(entry, RECORD));
-  if (!record) return notFound;
-  const trashed = join(entry, record.name);
-  const file = ordinaryFile(trashed);
-  if (!file || (record.ino !== undefined && file.ino !== record.ino)) return notFound;
+  const found = trashedEntry(workspaceDir, id, now);
+  if (!found) return notFound;
+  const { dir, entry, record, trashed, file } = found;
   const failed = { refused: "failed" } as const;
-  let parent: string | undefined = dir;
-  // A folder made here for it, removed again when the file does not land in it.
-  let made: string | undefined;
-  if (record.folder !== undefined) {
-    parent = folderPath(dir, record.folder);
-    if (!parent) {
-      try { mkdirSync(join(dir, record.folder)); made = join(dir, record.folder); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") return failed; }
-      parent = folderPath(dir, record.folder);
-      if (!parent) return notFound;
-    }
-  }
+  const home = homeFolder(dir, record.folder);
+  if (home === "failed") return failed;
+  if (!home) return notFound;
+  const { parent, made } = home;
   const unmake = () => { if (made) try { rmdirSync(made); } catch { /* not empty: something else is in it now */ } };
   const target = join(parent, record.name);
   hooks.beforeLink?.();
@@ -198,6 +179,42 @@ export async function restoreShelfFile(workspaceDir: string, id: string, now = D
   const item = await shelfItemAt(parent, record.name, record.folder);
   const path = record.folder === undefined ? record.name : `${record.folder}/${record.name}`;
   return item ? { path, item } : { path };
+}
+
+/** A trash entry that may be put back: in time, in the shelf's own trash, verified and not suspect, its file the one recorded. */
+interface TrashedEntry { dir: string; entry: string; record: TrashRecord; trashed: string; file: OrdinaryFile }
+
+function trashedEntry(workspaceDir: string, id: string, now: number): TrashedEntry | undefined {
+  const match = SHELF_TRASH_ID.exec(id);
+  if (!match || Number(match[1]) + TRASH_MS <= now) return undefined;
+  let dir: string | null;
+  try { dir = shelfDirectory(workspaceDir); } catch { return undefined; }
+  if (!dir) return undefined;
+  const trash = trashDirectory(dir);
+  if (!trash) return undefined;
+  const entry = realDirectory(join(trash, id), trash);
+  if (!entry || isSuspect(entry) || !isVerified(entry, id)) return undefined;
+  const record = readRecord(join(entry, RECORD));
+  if (!record) return undefined;
+  const trashed = join(entry, record.name);
+  const file = ordinaryFile(trashed);
+  if (!file || (record.ino !== undefined && file.ino !== record.ino)) return undefined;
+  return { dir, entry, record, trashed, file };
+}
+
+/** Where a restored file goes, and the folder made for it (removed again when the file does not land in it). */
+interface HomeFolder { parent: string; made?: string }
+
+/** The shelf, or its `folder`, made again when it is gone. Undefined: that folder is not a plain folder in the shelf. */
+function homeFolder(dir: string, folder: string | undefined): HomeFolder | "failed" | undefined {
+  if (folder === undefined) return { parent: dir };
+  const parent = folderPath(dir, folder);
+  if (parent) return { parent };
+  let made: string | undefined;
+  try { mkdirSync(join(dir, folder)); made = join(dir, folder); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") return "failed"; }
+  const again = folderPath(dir, folder);
+  return again ? { parent: again, made } : undefined;
 }
 
 const sameFile = (a: { ino: number; dev: number }, b: { ino: number; dev: number }) => a.ino === b.ino && a.dev === b.dev;

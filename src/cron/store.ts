@@ -889,12 +889,16 @@ function settleInterruptedRun(job: CronJob, now: number, interruptedAt: number |
     }
     if (slot !== null && job.enabled) missed = missedSlots(job.schedule, slot, now);
   }
-  // Accumulated, never overwritten: a job interrupted again before the owner
-  // heard about the first keeps both.
-  const prior = job.interruptNotice ?? null;
-  const run: InterruptedRun = { startedAt, interruptedAt, ...(missed ? { missed } : {}) };
+  job.interruptNotice = withInterruptedRun(job.interruptNotice ?? null, { startedAt, interruptedAt, ...(missed ? { missed } : {}) });
+}
+
+/**
+ * The notice with one more run. Accumulated, never overwritten: a job
+ * interrupted again before the owner heard about the first keeps both.
+ */
+function withInterruptedRun(prior: InterruptNotice | null, run: InterruptedRun): InterruptNotice {
   const runs = [...(prior?.runs ?? []), run].slice(-MAX_INTERRUPT_NOTICE_RUNS);
-  job.interruptNotice = { seq: (prior?.seq ?? 0) + 1, count: (prior?.count ?? 0) + 1, runs };
+  return { seq: (prior?.seq ?? 0) + 1, count: (prior?.count ?? 0) + 1, runs };
 }
 
 /** Per-job cap on the interruption details kept for the owner report. */

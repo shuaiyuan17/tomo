@@ -1,10 +1,12 @@
 import { readFileSync, statSync } from "node:fs";
 import type { GroupSandboxConfig } from "../agent/group-fs-policy.js";
-import { ownerPolicyGroups, parseGroupPolicies, withoutFromDisk, type GroupPolicies } from "../config-group-policies.js";
+import { ownerPolicyGroups, parseGroupPolicies, withoutFromDisk, type GroupPolicies, type GroupPoliciesParse } from "../config-group-policies.js";
 import { configuredPrograms, placesFor, type PlacesConfig } from "./policy-places.js";
 import { groupShellAllowlistSchema, groupSandboxSchema } from "../config-group-sandbox.js";
 import { isRecord } from "../is-record.js";
 import { log } from "../logger.js";
+
+interface ConfigRead { text: string; file: Record<string, unknown> }
 
 /** What the owner is told. `refused`: the new `groupPolicies` is not in force. `restart`: it is, but for who is the owner's equal. */
 export type PolicyReloadNotice = { kind: "refused"; problems: string[] } | { kind: "restart"; groups: string[] };
@@ -64,29 +66,9 @@ export class GroupSandboxReload {
     const stamp = this.stamp();
     if (stamp === undefined || stamp === this.seen) return;
     this.seen = stamp;
-    let text: string;
-    try {
-      text = readFileSync(this.configPath, "utf-8");
-    } catch (err) {
-      // May well be over by the next call: look again then.
-      this.seen = undefined;
-      log.warn({ err }, "config.json changed but cannot be read; the group sandbox settings in force stay for now");
-      this.refused(["config.json cannot be read"]);
-      return;
-    }
-    let file: unknown;
-    try {
-      file = JSON.parse(text);
-    } catch (err) {
-      log.warn({ err }, "config.json changed but is not valid JSON; the group sandbox settings in force stay");
-      this.refused(["config.json is not valid JSON"], text);
-      return;
-    }
-    if (!isRecord(file)) {
-      log.warn("config.json changed but is not an object; the group sandbox settings in force stay");
-      this.refused(["config.json is not an object"], text);
-      return;
-    }
+    const read = this.readOrRefuse();
+    if (!read) return;
+    const { text, file } = read;
     // Only a setting that is not there is a default; an explicit null is a mistake, and changes nothing.
     const sandbox = groupSandboxSchema.safeParse(file.groupSandbox === undefined ? {} : file.groupSandbox);
     const allowlist = groupShellAllowlistSchema.safeParse(file.groupShellAllowlist === undefined ? [] : file.groupShellAllowlist);
@@ -99,14 +81,7 @@ export class GroupSandboxReload {
       return;
     }
     const programPaths = [...new Set([...this.startedWith, ...configuredPrograms(file, process.env, undefined, this.live.workspaceDir)])];
-    let policies: ReturnType<typeof parseGroupPolicies> = parseGroupPolicies(file.groupPolicies, file, placesFor({ ...this.live, programPaths }, { deep: true, file }));
-    // The start's setting, wrong by the disk in the places the start already
-    // told: again what the start made of it. Anything else is refused.
-    const start = this.live.groupPolicyStart;
-    if (!policies.ok && policies.fromDisk && start?.withheld.length && JSON.stringify(file.groupPolicies) === start.raw) {
-      const again = withoutFromDisk(policies.fromDisk);
-      if (JSON.stringify(again.withheld) === JSON.stringify(start.withheld)) policies = { ok: true, policies: again.policies };
-    }
+    const policies = this.policiesIn(file, programPaths);
     if (!policies.ok) {
       log.warn({ issues: policies.problems }, "config.json changed but its groupPolicies cannot be used; the settings in force stay");
       this.wrong = policies.problems.map((p) => `groupPolicies${p}`);
@@ -120,18 +95,67 @@ export class GroupSandboxReload {
     this.live.groupSandbox = sandbox.data;
     this.live.groupShellAllowlist = allowlist.data;
     this.live.groupPolicies = policies.policies;
-    // Against who this run treats as the owner, not the last look: a grant may
-    // have loaded this file already.
-    const owners = ownerPolicyGroups(policies.policies);
+    this.tellOwnerMoves(policies.policies, file);
+    if (same) return;
+    log.info("Group sandbox settings changed in config.json; in force from the next tool call");
+  }
+
+  /** The file, read and parsed; undefined when it cannot be, which is logged and refused (a read that failed is looked at again next call). */
+  private readOrRefuse(): ConfigRead | undefined {
+    let text: string;
+    try {
+      text = readFileSync(this.configPath, "utf-8");
+    } catch (err) {
+      // May well be over by the next call: look again then.
+      this.seen = undefined;
+      log.warn({ err }, "config.json changed but cannot be read; the group sandbox settings in force stay for now");
+      this.refused(["config.json cannot be read"]);
+      return undefined;
+    }
+    let file: unknown;
+    try {
+      file = JSON.parse(text);
+    } catch (err) {
+      log.warn({ err }, "config.json changed but is not valid JSON; the group sandbox settings in force stay");
+      this.refused(["config.json is not valid JSON"], text);
+      return undefined;
+    }
+    if (!isRecord(file)) {
+      log.warn("config.json changed but is not an object; the group sandbox settings in force stay");
+      this.refused(["config.json is not an object"], text);
+      return undefined;
+    }
+    return { text, file };
+  }
+
+  /** The file's `groupPolicies`, judged against the disk with these programs running. */
+  private policiesIn(file: Record<string, unknown>, programPaths: string[]): GroupPoliciesParse {
+    const policies = parseGroupPolicies(file.groupPolicies, file, placesFor({ ...this.live, programPaths }, { deep: true, file }));
+    // The start's setting, wrong by the disk in the places the start already
+    // told: again what the start made of it. Anything else is refused.
+    const start = this.live.groupPolicyStart;
+    if (!policies.ok && policies.fromDisk && start?.withheld.length && JSON.stringify(file.groupPolicies) === start.raw) {
+      const again = withoutFromDisk(policies.fromDisk);
+      if (JSON.stringify(again.withheld) === JSON.stringify(start.withheld)) return { ok: true, policies: again.policies };
+    }
+    return policies;
+  }
+
+  /**
+   * Tells the owner which groups' standing as the owner's equal differs from
+   * what this run treats them as (a restart settles it), or forgets the last
+   * such notice when none does. Against who this run treats as the owner, not
+   * the last look: a grant may have loaded this file already.
+   */
+  private tellOwnerMoves(policies: GroupPolicies, file: Record<string, unknown>): void {
+    const owners = ownerPolicyGroups(policies);
     const listed = Array.isArray(file.groupFullAccess) ? file.groupFullAccess as unknown[] : [];
     const running = this.live.groupFullAccess ?? [];
     for (const key of owners) this.ownersByPolicy.add(key);
-    const moved = [...new Set([...this.ownersByPolicy, ...Object.keys(policies.policies)])]
+    const moved = [...new Set([...this.ownersByPolicy, ...Object.keys(policies)])]
       .filter((key) => running.includes(key) !== (owners.includes(key) || listed.includes(key)));
     if (moved.length) this.tell({ kind: "restart", groups: moved });
     else this.told = "";
-    if (same) return;
-    log.info("Group sandbox settings changed in config.json; in force from the next tool call");
   }
 
   private stamp(): string | undefined {

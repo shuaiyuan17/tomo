@@ -170,6 +170,45 @@ describe("the web outlet files pictures instead of failing the request", () => {
     expect(store.read("dm:owner", block.files![0].id)?.bytes.toString()).toBe("# Review\n");
     await channel.stop();
   });
+  it("shows a sticker that is a path, keeps only the caption of one that is a file id, and sends nothing for nothing", async () => {
+    const { channel, events } = setup(store);
+    const requestId = randomUUID();
+    await channel.receive({ requestId, text: "a sticker" });
+    await channel.send({ chatId: requestId, text: "", sticker: write("stickers/s.png", PNG) });
+    await channel.send({ chatId: requestId, text: "caption", sticker: "CAACAgIAAxkBAAE" });
+    await channel.send({ chatId: requestId, text: "" });
+    const blocks = events.filter((e): e is Extract<WebEvent, { type: "block" }> => e.type === "block");
+    expect(blocks.map((b) => [b.text, b.images?.length ?? 0, b.files?.length ?? 0])).toEqual([["", 1, 0], ["caption", 0, 0]]);
+    await channel.stop();
+  });
+  it("refuses a picture without the outgoing store, passes on a filing error that is not a refusal, and names an unnamed file", async () => {
+    const bare = setup();
+    const first = randomUUID();
+    await bare.channel.receive({ requestId: first, text: "show me" });
+    await expect(bare.channel.send({ chatId: first, text: "x", photo: write("a.png", PNG) })).rejects.toThrow("Web attachments are not supported");
+    await bare.channel.stop();
+
+    const { channel, events } = setup(store);
+    const requestId = randomUUID();
+    await channel.receive({ requestId, text: "show me" });
+    const file = vi.spyOn(store, "file").mockImplementationOnce(() => { throw new Error("disk on fire"); });
+    await expect(channel.send({ chatId: requestId, text: "x", photo: write("b.png", PNG) })).rejects.toThrow("disk on fire");
+    file.mockImplementationOnce(() => ({ id: "f".repeat(32), type: OUTGOING_FILE_TYPE }));
+    await channel.send({ chatId: requestId, text: "", photo: write("c.bin", "c") });
+    const block = events.find((e): e is Extract<WebEvent, { type: "block" }> => e.type === "block")!;
+    expect(block.files).toEqual([{ id: "f".repeat(32), name: "file", size: 0 }]);
+    await channel.stop();
+  });
+  it("fails the request when a block cannot be published", async () => {
+    const { channel } = setup(store);
+    const requestId = randomUUID();
+    await channel.receive({ requestId, text: "hi" });
+    const publish = channel.events.publish.bind(channel.events);
+    vi.spyOn(channel.events, "publish").mockImplementation((event) => { if (event.type === "block") throw new Error("frame too large"); return publish(event); });
+    await expect(channel.send({ chatId: requestId, text: "hello" })).rejects.toThrow("frame too large");
+    expect(channel.request(requestId).state).toBe("failed");
+    await channel.stop();
+  });
   it("a voice reply is an audio file in the reply, shown by id", async () => {
     const { channel, events } = setup(store);
     const requestId = randomUUID();

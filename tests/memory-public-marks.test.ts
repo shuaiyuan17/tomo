@@ -191,6 +191,48 @@ describe("PublicMemoryMarks", () => {
     expect(marks().checks(onDiskOf(["Notes.md", "other.md"], false))!.checks).toEqual([]);
   });
 
+  it("with more moves than it reads, leaves out a finding no newer than the oldest move it read", () => {
+    // 50 001 moves elsewhere, one a millisecond, the second oldest at the finding's own time: the oldest is not read.
+    const start = NOW.getTime() - HOUR - 1;
+    // One statement, not 50 001 calls into SQLite.
+    db.run(
+      `WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM seq WHERE i < 50000)
+       INSERT INTO memory_writes (at, origin, tool, path, to_path, removed, added, verified)
+       SELECT ? + i, 'turn', 'memory_write', 'm/' || i || '.md', 'n/' || i || '.md', ?, '', 'unverified' FROM seq`,
+      start, `${SECRET} removed`,
+    );
+    check("a.md", "- a line");
+    expect(marks().checks()?.checks).toEqual([]);
+    db.run("DELETE FROM memory_writes WHERE at = ?", start);
+    expect(marks().checks()?.checks.map((c) => c.path)).toEqual(["a.md"]);
+  });
+
+  it("shows no change for a move into private/", () => {
+    write(NOW.getTime() - HOUR, "turn", "a.md", "", { toPath: "private/a.md" });
+    write(NOW.getTime() - HOUR, "turn", "b.md", "- b");
+    expect([...marks().overview()!.paths.keys()]).toEqual(["b.md"]);
+  });
+
+  it("reads no findings without the checks table", () => {
+    write(NOW.getTime() - HOUR, "turn", "b.md", "- b");
+    db.exec("DROP TABLE memory_checks");
+    expect(marks().checks()).toEqual({ checks: [], truncated: false });
+    expect([...marks().overview()!.paths]).toEqual([["b.md", { openChecks: 0, changedAt: NOW.getTime() - HOUR }]]);
+  });
+
+  it("gives no span to a finding whose lines are longer than it reads, and no last run without the runs table", () => {
+    const long = `- ${"x".repeat(9000)}`;
+    check("a.md", long);
+    check("a.md", "- short");
+    db.exec("DROP TABLE memory_runs");
+    const out = marks().file("a.md", `${long}\n- short\n`)!;
+    expect(out.checks.map(({ id: _id, createdAt: _at, ...rest }) => rest)).toEqual([
+      { lens: "temporal", verdict: "fail", status: "open" },
+      { lens: "temporal", verdict: "fail", status: "open", from: 2, to: 2 },
+    ]);
+    expect(marks().overview()?.loop).not.toHaveProperty("lastRunAt");
+  });
+
   it("reduces an origin to its kind", () => {
     expect(["turn", "outside", "pass:2026-12-13", "upkeep:2026-W50", "group:imessage_any_x", "task:s9", "weird"].map(originKind))
       .toEqual(["turn", "outside", "pass", "upkeep", "group", "task", "other"]);

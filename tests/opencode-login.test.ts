@@ -562,6 +562,23 @@ describe("tomo login openai", () => {
     }
   });
 
+  it("ends --logout at once when Ctrl-C came before its first wait", async () => {
+    const abort = new AbortController();
+    abort.abort();
+    const fake = fakeHost({ lateBy: Number.POSITIVE_INFINITY, connections: [SIGNED_IN] });
+    const s = setup({ mode: "logout", fake });
+    let sleeps = 0;
+    s.deps.io = { ...s.deps.io, signal: abort.signal, sleep: async () => { sleeps++; } };
+    expect(await runLoginOpenai(s.deps)).toBe(130);
+    expect([s.err, sleeps]).toEqual([["Cancelled."], 0]);
+  });
+
+  it("says who signed in only when the host names them", async () => {
+    const s = setup({ login: async () => ({ outcome: "complete", signIns: [{ id: "cred_2", label: "ChatGPT" }] }) });
+    expect(await runLoginOpenai(s.deps)).toBe(0);
+    expect(s.out).toEqual(["Signed in to ChatGPT.", "Start Tomo with `tomo start`."]);
+  });
+
   it("refuses to sign in or out when Tomo's maintenance lock is taken though no pid file says so: a Tomo starting, or a restore swapping data/", async () => {
     for (const mode of ["login", "logout"] as const) {
       const s = setup({ mode, maintenanceLock: () => null });

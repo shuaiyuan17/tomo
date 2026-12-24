@@ -10,7 +10,7 @@ import { SHUTDOWN_NOT_PROCESSED } from "../../src/agent/block-transcript.js";
 import type { ClaudeOpenRequest, ClaudeSessionRuntime } from "../../src/agent/claude-runtime.js";
 import type { RunWithRetryRequest } from "../../src/agent/turn-runner.js";
 import type { ReplyContext } from "../../src/agent/turn-request.js";
-import { replyTo, scriptedSdk, type FakeQuery, type FakeTurn, type ScriptedSdk } from "./scripted-sdk.js";
+import { replyTo, scriptedSdk, type FakeTurn, type ScriptedSdk } from "./scripted-sdk.js";
 
 /**
  * The real `LiveSessionManager` over the real `LiveSession`, on the scripted
@@ -304,10 +304,6 @@ function producers(sdk: ScriptedSdk, block: string): Array<{ query: number; turn
   return sdk.blocks.filter((b) => block === b.text || block.startsWith(`${b.text}\n…`));
 }
 
-function queryOfTurn(sdk: ScriptedSdk, n: number): FakeQuery | undefined {
-  return sdk.queries.find((q) => q.turns.some((t) => t.n === n));
-}
-
 function turnByNumber(sdk: ScriptedSdk, n: number): FakeTurn | undefined {
   return sdk.queries.flatMap((q) => q.turns).find((t) => t.n === n);
 }
@@ -425,15 +421,10 @@ export function checkTrace(h: TurnHarness): string[] {
         if (hit && ownerText(sdk, t.key, hit) !== t.prompt) add(`F3:interrupt-hit-next-turn:${t.id}`);
       }
     } else if (s.beforePull) {
-      // F5: Stop pressed before the CLI pulled the prompt: the turn runs
-      // whole, labelled stopped; or, retried after a crash on a new session,
-      // not even labelled; or, still untaken, is refused by shutdown later.
-      const ranWhole = turnsOwnedBy(sdk, t).some((turn) => turn.end === "result");
-      const refusedLater = t.outcome?.kind === "resolved" && t.outcome.value === SHUTDOWN_NOT_PROCESSED;
-      if (!resolvedUnstopped) { if (ranWhole) add(`F5:stop-before-pull:${t.id}`); }
-      else if (refusedLater) add(`F5:stop-before-pull:${t.id}`);
-      else if (turnsOwnedBy(sdk, t).some((turn) => (queryOfTurn(sdk, turn.n)?.n ?? -1) > s.cli)) add(`F5:stop-before-pull-lost-on-retry:${t.id}`);
-      else add(`stop-unmarked:${t.id}`);
+      // Pressed before any CLI turn took the prompt: it ends stopped, and no
+      // CLI turn runs it to its end (not on this CLI, not on a retry's).
+      if (resolvedUnstopped) add(`stop-unmarked:${t.id}`);
+      else if (turnsOwnedBy(sdk, t).some((turn) => turn.end === "result")) add(`stop-ran:${t.id}`);
     } else if (resolvedUnstopped) {
       add(`stop-unmarked:${t.id}`);
     }

@@ -33,7 +33,7 @@ const RUNS = Number(process.env.FC_RUNS ?? 150);
 /** The findings' exact codes (kinds), docs/turn-dispatch-invariants.md. Anything else fails. */
 const ALLOWED = [
   "F2:folded-chat-steer-rerun", "F3:stop-after-result", "F3:interrupt-hit-next-turn",
-  "F4:build-order", "F5:stop-before-pull", "F5:stop-before-pull-lost-on-retry", "F6:signal-not-retried",
+  "F4:build-order", "F6:signal-not-retried",
 ];
 
 /** How a turn's script goes. */

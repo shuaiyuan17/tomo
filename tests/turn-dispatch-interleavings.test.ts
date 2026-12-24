@@ -55,8 +55,7 @@ async function expectOnly(actions: Action[], allowed: string[], reaches: string[
 const F2 = "F2:folded-chat-steer-rerun";
 const F3 = "F3:stop-after-result";
 const F4 = "F4:build-order";
-const F5 = "F5:stop-before-pull";
-const F5_RETRY = "F5:stop-before-pull-lost-on-retry";
+const STOP_BEFORE_PULL = "shape:stop-before-pull";
 const REFUSED_UNTAKEN = "shape:refused-untaken";
 
 describe("schedules", () => {
@@ -78,8 +77,8 @@ describe("schedules", () => {
 // machine. A scenario cut off by a timeout would keep running beside the next
 // one on the shared scripted SDK, so it must not be cut off.
 describe("every interleaving keeps the turn path's invariants", { timeout: 120_000 }, () => {
-  it("two steers and a Stop: every steer answered once, merged or on its own; Stop gaps only as F3 and F5 [ST1, P1]", async () => {
-    await expectOnly(["steer", "steer2", "stop"], [F3, F5], [F3, F5]);
+  it("two steers and a Stop: every steer answered once, merged or on its own; Stop gaps only as F3 [ST1, P1]", async () => {
+    await expectOnly(["steer", "steer2", "stop"], [F3], [F3, STOP_BEFORE_PULL]);
   });
 
   it("a steer, a second turn and a /rewind: nothing pending, nothing shipped twice, the key usable after [I1, S1]", async () => {
@@ -91,7 +90,7 @@ describe("every interleaving keeps the turn path's invariants", { timeout: 120_0
   });
 
   it("a second turn, a retirement and a Stop [S2, P1]", async () => {
-    await expectOnly(["send", "retire", "stop"], [F3, F5]);
+    await expectOnly(["send", "retire", "stop"], [F3], [STOP_BEFORE_PULL]);
   });
 
   it("a steer, a second turn and a crash: only a folded chat steer re-run (F2) and the rebuild's order (F4) [R1, R3, ST1, S1]", async () => {
@@ -107,7 +106,7 @@ describe("every interleaving keeps the turn path's invariants", { timeout: 120_0
   });
 
   it("a steer, a second turn, a Stop and a crash (sampled) [R1, R3, P1, ST1]", async () => {
-    await expectOnly(["steer", "send", "stop", "crash"], [F2, F3, F4, F5, F5_RETRY]);
+    await expectOnly(["steer", "send", "stop", "crash"], [F2, F3, F4], [STOP_BEFORE_PULL]);
   });
 
   it("a web steer, a second turn, a /rewind and a crash (sampled) [I1, R1, ST1]", async () => {
@@ -119,6 +118,6 @@ describe("every interleaving keeps the turn path's invariants", { timeout: 120_0
   });
 
   it("a web steer, a chat steer, a Stop and shutdown (sampled) [ST3, P1, X1]", async () => {
-    await expectOnly(["webSteer", "steer", "stop", "shutdown"], [F3, F5]);
+    await expectOnly(["webSteer", "steer", "stop", "shutdown"], [F3], [STOP_BEFORE_PULL]);
   });
 });

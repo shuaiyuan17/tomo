@@ -1123,6 +1123,11 @@ export class LiveSession implements RuntimeSession {
         await m.resolve(STEER_MERGED);
       }
     }
+    this.advanceToNextTurn();
+  }
+
+  /** The current turn is over: the first pending steer owns the CLI's next turn, else the session is idle. */
+  private advanceToNextTurn(): void {
     this.mergedRequests = [];
     this.currentRequest = null;
     this.promotedSteerText = null;
@@ -1206,12 +1211,14 @@ export class LiveSession implements RuntimeSession {
   private stopRequestedFor: TurnRequest | null = null;
   /**
    * Soft stop (the SDK's `interrupt()`): the CLI ends the turn with a `result`,
-   * and the session and its tasks stay. False when nothing runs; a CLI that
-   * does not take it in time gets `interrupt(err)`.
+   * and the session and its tasks stay. A turn whose message the SDK has not
+   * pulled is taken back instead (withdrawUnsentTurn). False when nothing runs;
+   * a CLI that does not take it in time gets `interrupt(err)`.
    */
   async stop(): Promise<boolean> {
     const request = this.currentRequest;
     if (!this.alive || !request) return false;
+    if (this.withdrawUnsentTurn(request)) return true;
     this.stopRequestedFor = request;
     const outcome: { failed: boolean; err?: unknown } = { failed: false };
     const answered = await withTimeout(this.q.interrupt().catch((err: unknown) => { outcome.failed = true; outcome.err = err; }), STOP_ANSWER_TIMEOUT_MS);
@@ -1226,6 +1233,29 @@ export class LiveSession implements RuntimeSession {
       return false;
     }
     log.info({ session: this.sessionKey }, "Running turn stopped at the owner's request");
+    return true;
+  }
+
+  /**
+   * Stop pressed before the SDK pulled the turn's message: it is still Tomo's
+   * (messageGenerator), and an interrupt would not stop it, since the SDK has
+   * not seen it (and a message the CLI holds unrun survives an interrupt:
+   * `SDKControlInterruptResponse.still_queued`). Taken out of the queue, the
+   * CLI never receives it, and the turn ends stopped having run nothing.
+   * Decided on the hand-off itself, in one synchronous step with it: a
+   * message is handed off exactly when it leaves the queue. True when taken back.
+   */
+  private withdrawUnsentTurn(request: TurnRequest): boolean {
+    const { message } = request as MessageRequest;
+    const at = message ? this.inputQueue.indexOf(message) : -1;
+    if (at < 0) return false;
+    this.inputQueue.splice(at, 1);
+    this.onInputTaken.delete(message);
+    this.publishSignal({ kind: "stopped" });
+    if (request.replyContext) request.replyContext.stopped = true;
+    log.info({ session: this.sessionKey }, "Turn stopped at the owner's request before the CLI took its prompt");
+    this.advanceToNextTurn();
+    void request.resolve("NO_REPLY");
     return true;
   }
 

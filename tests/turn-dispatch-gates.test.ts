@@ -146,12 +146,15 @@ const EXPECT: Record<Action, (run: Run, point: Point) => Promise<void> | void> =
     expect(await stopped).toBe(true);
     const value = resolved(t);
     if (point === "pull") {
-      // Finding F5: the soft interrupt finds no turn (a message the CLI has
-      // not taken survives an interrupt: SDKControlInterruptResponse
-      // .still_queued), so the CLI runs the whole turn; it is labelled
-      // stopped. P1 expects the turn stopped.
-      expect(t.shipped, pinned("F5/P1")).toEqual(["x1", "x2"]);
+      // The prompt was taken back before the CLI pulled it: no CLI turn ran,
+      // no interrupt was sent, and its script is still queued.
+      expect(value).toBe("NO_REPLY");
       expect(t.replyContext.stopped).toBe(true);
+      expect(t.shipped).toEqual([]);
+      expect(t.promptHandedOff).toBe(0);
+      expect(scriptedSdk.inputsOn(OWNER).filter((i) => i.text === "p")).toEqual([]);
+      expect(scriptedSdk.queries[0].interrupts).toEqual([]);
+      expect(scriptedSdk.dropScripts()).toBe(1);
     } else if (point === "result") {
       // Finding F3: the result was in before the stop, so the turn resolves
       // as finished, not stopped, though stopTurn said true.

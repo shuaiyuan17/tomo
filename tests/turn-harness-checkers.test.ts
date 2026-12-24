@@ -93,6 +93,13 @@ describe("each bad trace is rejected", () => {
     ["a turn Stop landed on that resolved unstopped", (h) => {
       h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, afterResult: false, cli: 0 });
     }, "stop-unmarked:T3"],
+    ["a turn stopped before the CLI took its prompt that resolved unstopped", (h) => {
+      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: true, afterResult: false, cli: 0 });
+    }, "stop-unmarked:T3"],
+    ["a turn stopped before the CLI took its prompt that a CLI then ran to its end", (h) => {
+      h.handles[2]!.replyContext.stopped = true;
+      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: true, afterResult: false, cli: 0 });
+    }, "stop-ran:T3"],
     ["a turn that failed with a signal, nothing shipped", (h) => {
       h.handles[2]!.shipped = [];
       h.handles[2]!.outcome = { kind: "rejected", error: new Error("Claude Code process terminated by signal SIGKILL") };

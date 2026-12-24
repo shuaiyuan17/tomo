@@ -73,7 +73,7 @@ describe("an attempt's facts and the request's", () => {
     const req: RunWithRetryRequest = {
       key: "dm:owner", prompt: "p", replyContext,
       onBlock: async () => {},
-      onBlockRetract: (_b, _o, seq) => { retracted.push(seq); },
+      onBlockRetract: async (_b, _o, seq) => { retracted.push(seq); },
       ...extra,
     };
     return { turn: new RequestDispatch(req, { interrupted: false }, () => {}), req, retracted };

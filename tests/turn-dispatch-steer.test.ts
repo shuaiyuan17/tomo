@@ -249,7 +249,7 @@ describe("Stop while the result is being processed, with a steer queued behind t
     expect(scriptedSdk.current(OWNER)!.runningTurn).not.toBeNull();
     expect(await h.stop(OWNER)).toBe(false);
     expect(scriptedSdk.current(OWNER)!.interrupts).toEqual([]);
-    expect((h.session() as unknown as { stopRequestedFor: unknown }).stopRequestedFor).toBeNull();
+    expect((h.session() as unknown as { cliTurns: { stopRequestedFor: unknown } }).cliTurns.stopRequestedFor).toBeNull();
     scriptedSdk.gates.release("sdk.contextUsage");
     await h.settle();
     expect(value(t)).toBe("c1");

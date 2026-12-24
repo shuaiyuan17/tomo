@@ -1,0 +1,235 @@
+import { describe, expect, it } from "vitest";
+import {
+  CliTurnTracker, MESSAGE_FACTS_KEPT, stopStep, stopTarget, stoppedByOwner,
+  type InterruptAnswer, type StopAction, type StopEntry, type StopStep, type StopView,
+} from "../src/agent/cli-turn-tracker.js";
+import type { TurnRequest } from "../src/agent/turn-request.js";
+
+/**
+ * The pure state of src/agent/cli-turn-tracker.ts: what the CLI's frames
+ * say, per view, and Stop as a function of where its request stands. Each
+ * table row is (state, frame or call) → (state, action); LiveSession's I/O
+ * around them is the turn harness's (tests/turn-dispatch-*.test.ts).
+ */
+
+function request(uuid?: string, source?: string): TurnRequest {
+  return {
+    ...(uuid ? { message: { type: "user", message: { role: "user", content: "x" }, parent_tool_use_id: null, uuid } } : {}),
+    ...(source ? { replyContext: { usage: { source } } } : {}),
+    resolve: async () => {}, reject: () => {},
+  } as unknown as TurnRequest;
+}
+
+describe("the CLI turn, as the event loop follows it", () => {
+  type Frame =
+    | { init: string[] } | { between: [string, string] } | { took: string[] } | { end: true };
+  function apply(t: CliTurnTracker, frame: Frame, waiting: string[] = []): unknown {
+    if ("init" in frame) return t.handledInit(frame.init);
+    if ("between" in frame) return t.handledBetweenTurns(frame.between[0], frame.between[1], waiting);
+    if ("took" in frame) return t.turnTook(frame.took);
+    return t.endTurn();
+  }
+  const table: Array<[string, Frame[], Frame, { opened?: boolean; turn: null | { selfStarted: boolean; took: string[] } }]> = [
+    ["an init naming a message opens that message's turn", [], { init: ["m1"] }, { opened: true, turn: { selfStarted: false, took: ["m1"] } }],
+    ["an init naming none, on a CLI that never named one, is not taken for the CLI's own", [], { init: [] }, { opened: true, turn: { selfStarted: false, took: [] } }],
+    ["an init naming none, on a CLI that names them, is a turn the CLI started itself", [{ init: ["m1"] }, { end: true }], { init: [] }, { opened: true, turn: { selfStarted: true, took: [] } }],
+    ["an init mid-turn opens none and adds what it names", [{ init: ["m1"] }], { init: ["m2"] }, { opened: false, turn: { selfStarted: false, took: ["m1", "m2"] } }],
+    ["a waiting message started between turns is the next turn's, whatever its init names", [{ init: ["m0"] }, { end: true }, { between: ["m1", "started"] }], { init: [] }, { opened: true, turn: { selfStarted: false, took: ["m1"] } }],
+    ["a started one that completed between turns is not", [{ init: ["m0"] }, { end: true }, { between: ["m1", "started"] }, { between: ["m1", "completed"] }], { init: [] }, { opened: true, turn: { selfStarted: true, took: [] } }],
+    ["a turn takes what an echo or a stamped frame names", [{ init: ["m1"] }], { took: ["m2"] }, { turn: { selfStarted: false, took: ["m1", "m2"] } }],
+    ["no turn runs: taking is a no-op", [], { took: ["m2"] }, { turn: null }],
+    ["a result ends the turn", [{ init: ["m1"] }], { end: true }, { turn: null }],
+  ];
+  it.each(table)("%s", (_name, before, frame, expected) => {
+    const t = new CliTurnTracker();
+    for (const f of before) apply(t, f, ["m1"]);
+    const opened = apply(t, frame, ["m1"]);
+    if (expected.opened !== undefined) expect(opened).toBe(expected.opened);
+    expect(t.turn && { selfStarted: t.turn.selfStarted, took: [...t.turn.took] }).toEqual(expected.turn);
+  });
+
+  it("a message started between turns that is no waiting request's opens nothing", () => {
+    const t = new CliTurnTracker();
+    t.handledInit(["m0"]); t.endTurn();
+    t.handledBetweenTurns("other", "started", ["m1"]);
+    t.handledInit([]);
+    expect(t.turn?.selfStarted).toBe(true);
+  });
+
+  it("the first-command window ends with the first init the loop handled", () => {
+    const t = new CliTurnTracker();
+    expect(t.cliTurnStarted).toBe(false);
+    t.handledInit(["m1"]);
+    expect(t.cliTurnStarted).toBe(false);
+    t.handledInitFrame();
+    expect(t.cliTurnStarted).toBe(true);
+  });
+});
+
+describe("one message's facts, per view", () => {
+  type Call = ["taken" | "result" | "started" | "cancelled" | "completed", string];
+  const table: Array<[string, Call[], { ahead: { taken: boolean; resultNamed: boolean }; loop: { started: boolean; cancelled: boolean }; dropped: boolean }]> = [
+    ["nothing seen", [], { ahead: { taken: false, resultNamed: false }, loop: { started: false, cancelled: false }, dropped: false }],
+    ["cancelled, never started: dropped", [["cancelled", "m"]], { ahead: { taken: false, resultNamed: false }, loop: { started: false, cancelled: true }, dropped: true }],
+    ["started then cancelled: owed its result, not dropped", [["started", "m"], ["cancelled", "m"]], { ahead: { taken: false, resultNamed: false }, loop: { started: true, cancelled: true }, dropped: false }],
+    ["cancelled after its result arrived: not dropped", [["result", "m"], ["cancelled", "m"]], { ahead: { taken: false, resultNamed: true }, loop: { started: false, cancelled: true }, dropped: false }],
+    ["taken read ahead says nothing to the loop's view", [["taken", "m"], ["cancelled", "m"]], { ahead: { taken: true, resultNamed: false }, loop: { started: false, cancelled: true }, dropped: true }],
+    ["a completed frame is not kept", [["completed", "m"]], { ahead: { taken: false, resultNamed: false }, loop: { started: false, cancelled: false }, dropped: false }],
+  ];
+  it.each(table)("%s", (_name, calls, expected) => {
+    const t = new CliTurnTracker();
+    for (const [what, uuid] of calls) {
+      if (what === "taken") t.arrivedTaken(uuid);
+      else if (what === "result") t.arrivedResult([uuid], null);
+      else expect(t.handledLifecycle(uuid, what)).toBe(what !== "completed");
+    }
+    const { dropped, ...facts } = expected;
+    expect(t.factsOf("m")).toEqual(facts);
+    expect(t.droppedByCli(request("m"))).toBe(dropped);
+  });
+
+  it("keeps the newest facts, forgetting the oldest", () => {
+    const t = new CliTurnTracker();
+    for (let i = 0; i <= MESSAGE_FACTS_KEPT; i++) t.handledLifecycle(`m${i}`, "cancelled");
+    expect(t.factsOf("m0").loop.cancelled).toBe(false);
+    expect(t.factsOf(`m${MESSAGE_FACTS_KEPT}`).loop.cancelled).toBe(true);
+  });
+});
+
+describe("a result, read ahead and settled", () => {
+  it("one naming the message ends its turn for Stop; one naming none, only for the request given", () => {
+    const t = new CliTurnTracker();
+    const a = request("a"); const b = request("b");
+    t.arrivedResult(["a"], b);
+    expect([t.resultArrived(a), t.resultArrived(b)]).toEqual([true, false]);
+    t.arrivedResult([], b);
+    expect(t.resultArrived(b)).toBe(true);
+    t.clearResultArrived();
+    expect([t.resultArrived(a), t.resultArrived(b)]).toEqual([true, false]);
+    t.settlingResult(b);
+    expect(t.resultArrived(b)).toBe(true);
+  });
+
+  it("a parked request may run once more results arrived than settled, or once the CLI took its message", () => {
+    const t = new CliTurnTracker();
+    const p = request("p");
+    expect(t.parkedMayRun(p)).toBe(false);
+    t.arrivedResult(["x"], null);
+    expect(t.parkedMayRun(p)).toBe(true);
+    t.handledResult();
+    expect(t.parkedMayRun(p)).toBe(false);
+    t.arrivedTaken("p");
+    expect(t.parkedMayRun(p)).toBe(true);
+  });
+});
+
+describe("Stop's slot at a result", () => {
+  const table: Array<[string, (t: CliTurnTracker, cur: TurnRequest, parked: TurnRequest) => void, "cur" | "parked" | "none", { stopped: boolean; stays: boolean }]> = [
+    ["no Stop", () => {}, "cur", { stopped: false, stays: false }],
+    ["a Stop on the current turn: stopped, and the slot clears", (t, cur) => t.stopInterrupting(cur, false), "cur", { stopped: true, stays: false }],
+    ["a Stop on the parked one pressed after this result arrived stays for its own turn", (t, _c, parked) => { t.arrivedResult(["cur"], null); t.stopInterrupting(parked, true); }, "parked", { stopped: false, stays: true }],
+    ["a Stop on the parked one, past the results it was pressed after: a later turn's, cleared", (t, _c, parked) => { t.stopInterrupting(parked, true); }, "none", { stopped: false, stays: false }],
+  ];
+  it.each(table)("%s", (_name, setup, _which, expected) => {
+    const t = new CliTurnTracker();
+    const cur = request("cur"); const parked = request("parked");
+    setup(t, cur, parked);
+    expect(t.stoppedAtResult(cur, parked)).toBe(expected.stopped);
+    expect(t.stopRequestedFor !== null).toBe(expected.stays);
+  });
+
+  it("clearStop clears only its own request's", () => {
+    const t = new CliTurnTracker();
+    const a = request("a"); const b = request("b");
+    t.stopInterrupting(a, false);
+    t.clearStop(b);
+    expect(t.stopRequestedFor).toBe(a);
+    t.clearStop(a);
+    expect(t.stopRequestedFor).toBeNull();
+  });
+});
+
+describe("Stop's marks on an attempt", () => {
+  const table: Array<[string, Array<"cover" | "cancel" | "answered" | "dropped">, { mark: { cancelInFlight: boolean; dropped: boolean } | undefined; dropEndsIt: boolean }]> = [
+    ["unmarked: a drop is not the owner's", [], { mark: undefined, dropEndsIt: false }],
+    ["asked: a drop ends it", ["cover"], { mark: { cancelInFlight: false, dropped: false }, dropEndsIt: true }],
+    ["a cancel in flight decides first", ["cover", "cancel"], { mark: { cancelInFlight: true, dropped: false }, dropEndsIt: false }],
+    ["the cancel answered: a drop ends it", ["cover", "cancel", "answered"], { mark: { cancelInFlight: false, dropped: false }, dropEndsIt: true }],
+    ["dropped down the batch while its own cancel is in flight: both kept", ["cover", "cancel", "dropped"], { mark: { cancelInFlight: true, dropped: true }, dropEndsIt: false }],
+    ["covered again: the mark is kept", ["cover", "dropped", "cover"], { mark: { cancelInFlight: false, dropped: true }, dropEndsIt: true }],
+  ];
+  it.each(table)("%s", (_name, calls, expected) => {
+    const t = new CliTurnTracker();
+    const r = request("m");
+    t.handledLifecycle("m", "cancelled");
+    for (const c of calls) {
+      if (c === "cover") t.cover(r);
+      else if (c === "cancel") t.cancelling(r, true);
+      else if (c === "answered") t.cancelling(r, false);
+      else t.markDropped(r);
+    }
+    expect(t.markOf(r)).toEqual(expected.mark);
+    expect(t.dropEndsIt(r)).toBe(expected.dropEndsIt);
+  });
+
+  it("a mark is the attempt's: a retry's request is unmarked", () => {
+    const t = new CliTurnTracker();
+    t.cover(request("m"));
+    expect(t.markOf(request("m"))).toBeUndefined();
+  });
+});
+
+describe("who Stop is about", () => {
+  const base: StopEntry = { alive: true, ownersParked: false, current: "message", currentResultArrived: false, ownersClaim: false };
+  const table: Array<[string, Partial<StopEntry>, ReturnType<typeof stopTarget>]> = [
+    ["a closed session", { alive: false, ownersParked: true }, "nothing"],
+    ["the owner's message parked behind the CLI's turn", { ownersParked: true, current: "unowned", ownersClaim: true }, "parked"],
+    ["the owner's send waiting behind an unowned turn", { current: "unowned", ownersClaim: true }, "withdraw-claim"],
+    ["someone else's send waiting behind an unowned turn: the CLI's turn", { current: "unowned" }, "current"],
+    ["the owner's waiting send, behind a message's turn: that turn", { ownersClaim: true }, "current"],
+    ["an unowned turn whose result arrived", { current: "unowned", currentResultArrived: true }, "nothing"],
+    ["a turn whose result arrived", { currentResultArrived: true }, "nothing"],
+    ["no current turn", { current: "none" }, "nothing"],
+    ["a running turn", {}, "current"],
+  ];
+  it.each(table)("%s", (_name, entry, target) => {
+    expect(stopTarget({ ...base, ...entry })).toBe(target);
+  });
+
+  it.each([["owner", true], ["task", true], ["cron", false], ["heartbeat", false], [undefined, false]] as const)("a turn from %s is the owner's to stop: %s", (source, owners) => {
+    expect(stoppedByOwner(request("m", source))).toBe(owners);
+  });
+});
+
+describe("Stop's steps", () => {
+  const current: StopView = { alive: true, place: "current", resultArrived: false, droppedByCli: false, mayRun: false, dropped: false, uuid: "m" };
+  const parked: StopView = { ...current, place: "parked" };
+  const ok: InterruptAnswer = { answered: true, failed: false, latchable: false };
+  const table: Array<[string, StopView, StopStep, StopAction]> = [
+    ["cancelled in the CLI's queue", current, { at: "cancel-answered", answer: "cancelled" }, { do: "answer", outcome: "stopped" }],
+    ["parked, kept, the CLI's turn still running: no interrupt", parked, { at: "cancel-answered", answer: "kept" }, { do: "answer", outcome: "still-running", log: "kept-parked" }],
+    ["parked, kept, and the CLI dropped it", { ...parked, droppedByCli: true }, { at: "cancel-answered", answer: "kept" }, { do: "settle-dropped", parked: true }],
+    ["parked, unanswered", parked, { at: "cancel-answered", answer: "unanswered" }, { do: "hard-stop" }],
+    ["parked, and the CLI may run it: the interrupt", { ...parked, mayRun: true }, { at: "cancel-answered", answer: "kept" }, { do: "interrupt" }],
+    ["parked on a closed session", { ...parked, alive: false }, { at: "cancel-answered", answer: "kept" }, { do: "answer", outcome: "nothing-running" }],
+    ["moved on while the cancel was asked", { ...current, place: "elsewhere" }, { at: "cancel-answered", answer: "kept" }, { do: "answer", outcome: "nothing-running" }],
+    ["its result arrived while the cancel was asked", { ...current, resultArrived: true }, { at: "cancel-answered", answer: "unanswered" }, { do: "answer", outcome: "nothing-running" }],
+    ["current, and the CLI dropped it", { ...current, droppedByCli: true }, { at: "cancel-answered", answer: "kept" }, { do: "settle-dropped", parked: false }],
+    ["current, kept", current, { at: "cancel-answered", answer: "kept" }, { do: "interrupt" }],
+    ["current, unanswered: the interrupt, in what is left of the budget", current, { at: "cancel-answered", answer: "unanswered" }, { do: "interrupt" }],
+    ["interrupted", current, { at: "interrupt-answered", answer: ok }, { do: "answer", outcome: "stopped", log: "interrupted" }],
+    ["dropped while the interrupt was asked", { ...current, dropped: true }, { at: "interrupt-answered", answer: { ...ok, failed: true } }, { do: "answer", outcome: "stopped" }],
+    ["the interrupt unanswered", current, { at: "interrupt-answered", answer: { ...ok, answered: false } }, { do: "hard-stop" }],
+    ["the interrupt unanswered, its result in meanwhile", { ...current, resultArrived: true }, { at: "interrupt-answered", answer: { ...ok, answered: false } }, { do: "answer", outcome: "stopped" }],
+    ["the interrupt unanswered, the turn moved on", { ...current, place: "elsewhere" }, { at: "interrupt-answered", answer: { ...ok, answered: false } }, { do: "answer", outcome: "stopped" }],
+    ["the interrupt refused", current, { at: "interrupt-answered", answer: { ...ok, failed: true } }, { do: "kept", outcome: "still-running", why: "refused" }],
+    ["the interrupt refused by a CLI that has gone", { ...current, alive: false }, { at: "interrupt-answered", answer: { ...ok, failed: true } }, { do: "kept", outcome: "nothing-running", why: "refused" }],
+    ["the receipt lists it: it survives", current, { at: "interrupt-answered", answer: { ...ok, stillQueued: ["m"] } }, { do: "kept", outcome: "still-running", why: "survived" }],
+    ["the receipt lists another", current, { at: "interrupt-answered", answer: { ...ok, stillQueued: ["other"] } }, { do: "answer", outcome: "stopped", log: "interrupted" }],
+    ["the receipt lists it, in the first-command window: latched", current, { at: "interrupt-answered", answer: { ...ok, stillQueued: ["m"], latchable: true } }, { do: "answer", outcome: "stopped", log: "interrupted" }],
+    ["the receipt lists one, for a turn no send started", { ...current, uuid: undefined }, { at: "interrupt-answered", answer: { ...ok, stillQueued: ["m"] } }, { do: "answer", outcome: "stopped", log: "interrupted" }],
+  ];
+  it.each(table)("%s", (_name, view, step, action) => {
+    expect(stopStep(view, step as never)).toEqual(action);
+  });
+});

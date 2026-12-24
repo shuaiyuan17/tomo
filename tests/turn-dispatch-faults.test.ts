@@ -1871,6 +1871,7 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
     await h.settle();
     expect(await said).toBe(false);
     expect(h.stops.map((x) => x.outcome)).toEqual(["still-running"]);
+    expect(h.stops[0]!.resultBeforeAnswer).toBe(true);
     // P1 wants it unmarked (Stop said the CLI kept it): F15 marks it.
     expect(t.replyContext.stopped, pinned("F15/P1")).toBe(true);
     expect(checkTrace(h)).toEqual(["F15:marked-then-kept:T1"]);
@@ -1886,6 +1887,8 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
     await h.settle();
     expect(await h.stop(OWNER)).toBe(false);
     expect(h.stops[0].outcome).toBe("still-running");
+    // Refused with no result between: the harness does not record F15's shape.
+    expect(h.stops[0].resultBeforeAnswer).toBeUndefined();
     await vi.advanceTimersByTimeAsync(30_000);
     scriptedSdk.current(OWNER)!.crash(1);
     await h.settle();

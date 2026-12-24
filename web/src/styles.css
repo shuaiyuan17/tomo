@@ -651,21 +651,18 @@ body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-s
 }
 [data-message-menu]:is([data-held="press"], [data-held="open"]) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 [data-message-menu] a[href]:not([data-link-card] a) { -webkit-touch-callout: default; }
-[data-message-menu] [data-slot="turn-block"] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
-/* The hold is answered after a tenth of a second, so a tap or a scroll shows nothing: a bubble gives a little, a
-   reply (as wide as the page) takes a tint, which stays under the open menu. A file card only dims: it holds a
-   fixed preview, which a scaled ancestor would trap. */
-[data-message-menu] :is([data-slot="user-bubble"], [data-slot="user-pictures"], [data-link-card]) { transition: scale var(--motion-quick) var(--ease-soft); }
-[data-message-menu] [data-file-card] { transition: opacity var(--motion-quick) var(--ease-soft); }
-[data-message-menu]:not(.user) { transition: background-color var(--motion-quick) var(--ease-soft), box-shadow var(--motion-quick) var(--ease-soft); }
-[data-message-menu][data-held="press"]:not(.user), [data-message-menu][data-held="press"] :is([data-slot="user-bubble"], [data-slot="user-pictures"], [data-link-card], [data-file-card]) { transition-delay: 100ms; }
-[data-message-menu]:not(.user):is([data-held="press"], [data-held="open"]) { background-color: color-mix(in srgb, var(--foreground) 5%, transparent); box-shadow: 0 0 0 8px color-mix(in srgb, var(--foreground) 5%, transparent); }
-.user[data-held="press"] [data-file-card] { opacity: 0.8; }
+[data-message-menu] :is([data-slot="turn-block"], [role="dialog"]) { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+/* The hold is answered after a tenth of a second, so a tap or a scroll shows nothing: a bubble gives a little. A
+   reply and a file card only dim: a reply can be taller than the screen, and a file card holds a fixed preview,
+   which a scaled ancestor would trap. */
+[data-message-menu] :is([data-slot="user-bubble"], [data-slot="user-pictures"], [data-link-card], [data-file-card], .reading) { transition: scale var(--motion-quick) var(--ease-soft), opacity var(--motion-quick) var(--ease-soft); }
+[data-message-menu][data-held="press"] :is([data-slot="user-bubble"], [data-slot="user-pictures"], [data-link-card], [data-file-card], .reading) { transition-delay: 100ms; }
+[data-message-menu][data-held="press"] .reading, .user[data-held="press"] [data-file-card] { opacity: 0.7; }
 @media (prefers-reduced-motion: no-preference) {
   .user[data-held="press"] :is([data-slot="user-bubble"], [data-slot="user-pictures"], [data-link-card]) { scale: 0.97; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .user[data-held="press"] :is([data-slot="user-bubble"], [data-slot="user-pictures"], [data-link-card]) { opacity: 0.8; }
+  .user[data-held="press"] :is([data-slot="user-bubble"], [data-slot="user-pictures"], [data-link-card]) { opacity: 0.7; }
 }
 
 /* Home in the light theme (home-page.tsx): the room sits in a warm dusk that fades into the paper,

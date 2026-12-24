@@ -5,7 +5,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, webkit, expect as browserExpect, type Browser, type BrowserContextOptions, type Locator, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -191,7 +191,7 @@ it("Select text gives the message's text back to the reader, all of it selected,
 });
 
 it("an address in a sentence is the browser's; code adds Copy code; a link's card adds Copy link and Open link", async () => {
-  say(["assistant", "See [the map](https://example.org/map).\n\n```sh\nnpm test\n```"], ["user", "https://example.org/walks"]);
+  say(["assistant", "See [the map](https://example.org/map).\n\n```sh\nnpm test\n```"], ["user", "Shall we? https://example.org/walks"]);
   const page = await open();
   await hold(page, page.getByRole("link", { name: "the map" }));
   await browserExpect(menu(page)).toHaveCount(0);
@@ -205,6 +205,24 @@ it("an address in a sentence is the browser's; code adds Copy code; a link's car
   await browserExpect(menu(page).getByRole("menuitem")).toHaveText(["Reply", "Copy", "Select text", "Copy link", "Open link"]);
   await menu(page).getByRole("menuitem", { name: "Open link" }).click();
   expect(await page.evaluate(() => (window as typeof window & { opened: string[] }).opened)).toEqual(["https://example.org/walks"]);
+});
+
+it("a file sent alone has nothing to select; opened over the page, its text is the browser's to select, and holding it opens nothing", async () => {
+  const dir = resolve(mockConfig.workspaceDir, "memory", "incoming-files", "2026-12-09"), path = resolve(dir, "101112_web_owner_dddd0001_notes.md");
+  mkdirSync(dir, { recursive: true }); writeFileSync(path, "Bring water.");
+  say(["user", `[Sent a file: notes.md (text/markdown, 12 B) saved to ${path}. Contents not attached to this message — open the path if you need them.]`]);
+  const page = await open();
+  const card = page.locator("[data-file-card]").getByRole("button").first();
+  await hold(page, card);
+  await browserExpect(menu(page).getByRole("menuitem", { name: "Select text" })).toHaveCount(0);
+  await browserExpect(menu(page).getByRole("menuitem", { name: "Reply" })).toBeVisible();
+  await page.keyboard.press("Escape"); await browserExpect(menu(page)).toHaveCount(0);
+  await card.click();
+  const words = page.locator("[data-file-preview]").getByText("Bring water.");
+  await browserExpect(words).toBeVisible();
+  expect(await words.evaluate((el) => { const s = getComputedStyle(el.closest("[role=dialog]")!); return s.webkitUserSelect || s.userSelect; })).toBe("text");
+  await hold(page, words);
+  await browserExpect(menu(page)).toHaveCount(0);
 });
 
 it("with a pointer that hovers the buttons show as ever, a right click is the browser's, and a held finger works too", async () => {

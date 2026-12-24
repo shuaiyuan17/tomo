@@ -37,30 +37,40 @@ export function HoldableMessage({ offer, children, ...article }: { offer: Messag
   </article>;
 }
 
-/** An address in a sentence keeps the browser's menu (preview, copy, share); steps and activity cards keep their text to select. */
+/** An address in a sentence keeps the browser's menu (preview, copy, share); steps, activity cards and a file open over the page keep their text to select. */
 const leftToTheBrowser = (target: Element) => (!!target.closest("a[href]") && !target.closest("[data-link-card]"))
-  || !!target.closest("[data-slot=turn-block], [data-activity-card], [data-slot=message-actions], video, audio, iframe, input, textarea");
+  || !!target.closest("[role=dialog], [data-slot=turn-block], [data-activity-card], [data-slot=message-actions], video, audio, iframe, input, textarea");
 
 const ROW = "min-h-11 gap-3 rounded-[10px] px-3 text-[15px] [&_svg:not([class*='size-'])]:size-[18px]";
 const COPIED_MS = 700;
+/** Where a message's words are: a person's bubble, a stretch of a reply. */
+const WORDS = "[data-slot=user-bubble], .markdown";
+
+/** The menu's rows: what the message offers, and what is under the finger (code, a link's card). */
+function useRows({ offer: { reply, text }, at, hasWords, canCopy, onSelectText }: { offer: MessageOffer; at: HoldPoint; hasWords: boolean; canCopy: boolean; onSelectText: () => void }) {
+  const { t } = useTranslation("chat");
+  const code = at.target.closest("[data-slot=code-block]")?.querySelector("pre")?.textContent ?? "";
+  const link = at.target.closest("[data-link-card]")?.querySelector<HTMLAnchorElement>("a[href]")?.href;
+  return [
+    reply && { key: "reply", icon: <Reply strokeWidth={1.75} />, label: t("actions.reply"), run: reply },
+    canCopy && text && { key: "text", icon: <CopyIcon strokeWidth={1.75} />, label: t("actions.copy"), copies: text },
+    canCopy && code && { key: "code", icon: <CopyIcon strokeWidth={1.75} />, label: t("actions.copyCode"), copies: code },
+    text && hasWords && { key: "select", icon: <TextSelect strokeWidth={1.75} />, label: t("actions.selectText"), run: onSelectText },
+    canCopy && link && { key: "copy-link", icon: <Link2 strokeWidth={1.75} />, label: t("linkCard.copy"), copies: link },
+    link && { key: "open-link", icon: <ExternalLink strokeWidth={1.75} />, label: t("actions.openLink"), run: () => { window.open(link, "_blank", "noopener,noreferrer"); } },
+  ].filter((row) => !!row);
+}
 
 function MessageMenu({ message, at, open, onClose, onSelectText, offer, canCopy }: {
   message: { current: HTMLElement | null }; at: HoldPoint; open: boolean; onClose: () => void; onSelectText: () => void; offer: MessageOffer; canCopy: boolean;
 }) {
   const { t } = useTranslation("chat");
-  const { reply, react, current, text } = offer;
-  const code = at.target.closest("[data-slot=code-block]")?.querySelector("pre")?.textContent ?? "";
-  const link = at.target.closest("[data-link-card]")?.querySelector<HTMLAnchorElement>("a[href]")?.href;
+  const { react, current } = offer;
+  // A picture sent alone has a text to copy (its marker), and none to select.
+  const hasWords = open && !!message.current?.querySelector(WORDS);
   const [copied, setCopied] = useState<string>();
   const [place, setPlace] = useState<Place & { at: HoldPoint }>();
-  const rows = [
-    reply && { key: "reply", icon: <Reply strokeWidth={1.75} />, label: t("actions.reply"), run: reply },
-    canCopy && text && { key: "text", icon: <CopyIcon strokeWidth={1.75} />, label: t("actions.copy"), copies: text },
-    canCopy && code && { key: "code", icon: <CopyIcon strokeWidth={1.75} />, label: t("actions.copyCode"), copies: code },
-    text && { key: "select", icon: <TextSelect strokeWidth={1.75} />, label: t("actions.selectText"), run: onSelectText },
-    canCopy && link && { key: "copy-link", icon: <Link2 strokeWidth={1.75} />, label: t("linkCard.copy"), copies: link },
-    link && { key: "open-link", icon: <ExternalLink strokeWidth={1.75} />, label: t("actions.openLink"), run: () => { window.open(link, "_blank", "noopener,noreferrer"); } },
-  ].filter((row) => !!row);
+  const rows = useRows({ offer, at, hasWords, canCopy, onSelectText });
   useLayoutEffect(() => {
     if (!open || !message.current) return;
     setCopied(undefined);
@@ -145,7 +155,7 @@ function useSelecting(message: { current: HTMLElement | null }, on: boolean, hel
   useEffect(() => {
     const article = message.current;
     if (!on || !article) return;
-    const words = held?.closest<HTMLElement>("[data-slot=user-bubble], .markdown") ?? article.querySelector<HTMLElement>("[data-slot=user-bubble], .markdown");
+    const words = held?.closest<HTMLElement>(WORDS) ?? article.querySelector<HTMLElement>(WORDS);
     const selection = window.getSelection();
     if (words) {
       const range = document.createRange();

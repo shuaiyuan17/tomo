@@ -452,19 +452,6 @@ describe("await points before the hand-over", () => {
     await expectHealthy(h);
   });
 
-  /**
-   * The calls SubsessionWiring.stopTaskSession makes, in its order: Stop, then
-   * a poll of hasTurnInFlight every 250 ms for up to 30 s, then closeLiveSession.
-   * Copied here on the manager; not run through the sub-session wiring.
-   */
-  async function stopLikeTaskSession(h: ReturnType<typeof createTurnHarness>): Promise<boolean> {
-    const answered = await h.manager.stopTurn(OWNER).catch(() => false);
-    const deadline = Date.now() + 30_000;
-    while (h.manager.hasTurnInFlight(OWNER) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 250));
-    h.manager.closeLiveSession(OWNER);
-    return answered;
-  }
-
   /** A warm session, then `p` held in its pre-turn MCP read, where Stop finds nothing to stop. */
   async function heldInMcpRead(h: ReturnType<typeof createTurnHarness>, ...scripts: import("./helpers/scripted-sdk.js").ScriptStep[][]): Promise<Handle> {
     scriptedSdk.answersMcpStatus = true;
@@ -478,35 +465,110 @@ describe("await points before the hand-over", () => {
     return t;
   }
 
-  it("a sub-session stopped while its turn is in the pre-turn MCP read, the read ending within 30 s: the turn runs whole on the open session after the stop (finding F11, current behaviour) [R1]", async () => {
+  it("a stopped task's turn in the pre-turn MCP read, the read ending within 30 s: it ends stopped there, its prompt never reaching the CLI (F11) [R1]", async () => {
     const h = createTurnHarness();
     const t = await heldInMcpRead(h);
-    const stopping = stopLikeTaskSession(h);
+    const stopping = h.manager.stopTurnsForGood(OWNER, 30_000);
     await h.settle();
     await vi.advanceTimersByTimeAsync(5_000);
     scriptedSdk.gates.release("sdk.mcpStatus");
     await h.settle();
     await vi.advanceTimersByTimeAsync(250);
-    expect(await stopping).toBe(false);
+    await stopping;
     await h.settle();
-    // A task that was stopped should run nothing more.
-    expect(resolvedWith(t), pinned("F11")).toBe(replyTo("p"));
-    expect(scriptedSdk.queries.map((q) => q.inputs.map((i) => i.text)), pinned("F11")).toEqual([["warm", "p"]]);
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext).toMatchObject({ stopped: true, notRun: true });
+    expect(scriptedSdk.queries.map((q) => q.inputs.map((i) => i.text))).toEqual([["warm"]]);
+    expect(checkTrace(h)).toEqual([]);
   });
 
-  it("a sub-session stopped while its turn is in the pre-turn MCP read, the turn still running at 30 s: close() fails it \"Session is closed\", and it runs again from the top on a new CLI, its tool twice (finding F11, current behaviour) [R1]", async () => {
+  it("a stopped task's turn still in the pre-turn MCP read at 30 s: the close does not send it to a new CLI; it ends stopped when the read returns (F11) [R1]", async () => {
     const h = createTurnHarness();
-    const t = await heldInMcpRead(h, [{ tool: "Bash" }, { hang: true }], [{ tool: "Bash" }, { text: "h" }, { result: "success" }]);
-    const stopping = stopLikeTaskSession(h);
+    const t = await heldInMcpRead(h, [{ tool: "Bash" }, { text: "h" }, { result: "success" }]);
+    const stopping = h.manager.stopTurnsForGood(OWNER, 30_000);
     await h.settle();
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(30_250);
+    await stopping;
+    expect(h.manager.hasLiveSession(OWNER)).toBe(false);
     scriptedSdk.gates.release("sdk.mcpStatus");
     await h.settle();
-    await vi.advanceTimersByTimeAsync(25_250);
-    expect(await stopping).toBe(false);
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext).toMatchObject({ stopped: true, notRun: true });
+    expect(scriptedSdk.queries.map((q) => q.inputs.map((i) => i.text))).toEqual([["warm"]]);
+    expect(checkTrace(h)).toEqual([]);
+  });
+
+  it("a turn dispatched while a stop waits is marked too: the close ends it stopped, never retried on a new CLI (F11) [R1]", async () => {
+    const h = createTurnHarness();
+    const t = await heldInMcpRead(h);
+    const stopping = h.manager.stopTurnsForGood(OWNER, 30_000);
     await h.settle();
-    expect(resolvedWith(t), pinned("F11")).toBe("h");
-    expect(scriptedSdk.queries.map((q) => q.inputs.map((i) => i.text)), pinned("F11")).toEqual([["warm", "p"], ["p"]]);
+    // Runs a tool and hangs on the open session, past the stop's 30 s.
+    scriptedSdk.scriptFor("late", [{ tool: "Bash" }, { hang: true }]);
+    const late = h.send("late");
+    await h.settle();
+    await vi.advanceTimersByTimeAsync(30_250);
+    await stopping;
+    scriptedSdk.gates.release("sdk.mcpStatus");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(resolvedWith(late)).toBe("NO_REPLY");
+    expect(late.replyContext).toMatchObject({ stopped: true });
+    expect(late.replyContext.notRun).toBeUndefined();
+    expect(scriptedSdk.queries.map((q) => q.inputs.map((i) => i.text))).toEqual([["warm", "late"]]);
+  });
+
+  it("a stopped turn that had delivered a block, ended by the hard stop: what it delivered is flushed before it resolves stopped (F11) [R1, B1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ text: "x1" }, { tool: "Bash" }, { hang: true }]);
+    const t = h.send("p");
+    await h.settle();
+    expect(t.delivered).toEqual(["x1"]);
+    scriptedSdk.gates.arm("sdk.interrupt");
+    const stopping = h.manager.stopTurnsForGood(OWNER, 30_000);
+    await h.settle();
+    await vi.advanceTimersByTimeAsync(5_250);
+    await stopping;
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.flushedOnShutdown).toBe(1);
+    expect(t.replyContext).toMatchObject({ stopped: true });
+    expect(t.replyContext.notRun).toBeUndefined();
+    expect(scriptedSdk.queries).toHaveLength(1);
+  });
+
+  it("a /rewind that marked the turn first keeps its ending when a task stop comes after: rewound, not stopped (F11) [I1, I2]", async () => {
+    const h = createTurnHarness();
+    const t = await heldInMcpRead(h);
+    const suspended = h.manager.suspendForRewind(OWNER);
+    await h.settle();
+    const stopping = h.manager.stopTurnsForGood(OWNER, 30_000);
+    await h.settle();
+    scriptedSdk.gates.release("sdk.mcpStatus");
+    await h.settle();
+    (await suspended).release();
+    await vi.advanceTimersByTimeAsync(250);
+    await stopping;
+    expect(rejectedWith(t)).toBeInstanceOf(TurnInterruptedError);
+    expect(t.rewound).toBe(true);
+    expect(t.replyContext.stopped).toBeUndefined();
+  });
+
+  it("shutdown beginning while a task stop waits does not take over the stopped turn: it ends stopped, not refused for shutdown (F11) [I2, X1]", async () => {
+    const h = createTurnHarness();
+    const t = await heldInMcpRead(h);
+    const stopping = h.manager.stopTurnsForGood(OWNER, 30_000);
+    await h.settle();
+    h.manager.beginShutdown();
+    const shutdown = h.manager.stop();
+    await h.settle();
+    scriptedSdk.gates.release("sdk.mcpStatus");
+    await h.settle();
+    await vi.advanceTimersByTimeAsync(30_250);
+    await stopping;
+    await shutdown;
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext).toMatchObject({ stopped: true, notRun: true });
+    expect(scriptedSdk.queries.map((q) => q.inputs.map((i) => i.text))).toEqual([["warm"]]);
   });
 
   it("a /rewind during the pre-turn MCP read ends the turn before its prompt reaches the CLI [I1]", async () => {

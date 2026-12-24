@@ -118,6 +118,7 @@ Rules that cross several invariants. Same standing as the tables.
 
 **Scheduling and waits**
 
+- Cancelling a local task stops its session's turns for good (`stopTaskSession` → `LiveSessionManager.stopTurnsForGood`, up to `STOP_TIMEOUT_MS`): the turn in flight ends stopped wherever it is (its build, the pre-turn reads, waiting for the session, a retry) and is never run again on a new CLI; the soft Stop first, the close after the wait (docs/turn-dispatch-invariants.md, I2).
 - `task_message` with `interrupt` soft-stops the turn in flight (the one captured by serial before the input lands, never a compact turn). That turn is kept like a failed one, but counts no failure and makes no pause.
 - A main-session note to a finished task runs only with a slot free (S1), also one that came in during a `/compact`. That wait changes no status, so it is told: `task_message` says what the message waits for, `task_status` lists what the task has not read and why (`SubsessionService.unread`, display only), and the log has one line when the wait starts and one when it ends. Slot holders of another conversation are counted, never named.
 - A main-session note queues a `waiting(external)` task. To a `waiting(owner)` task it either lifts a harness pause (L4) or is held, reported as `held: "answer"` (a recorded question) or `"paused"`; a wait that recorded nothing fails closed. The record says who lifted a pause, the input stays `from: "main"`, and a cap pause counts again from the release.

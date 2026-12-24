@@ -23,7 +23,7 @@
  * tooling, steering, retraction.
  */
 import { renderResponseBlocks, type ResponseBlock } from "../../agent/block-render.js";
-import { EMPTY_REPLY, EXECUTION_ERROR_RESPONSE, SdkResultError, SteerDeclinedError, type QueryResult } from "../../agent/sdk-result.js";
+import { EMPTY_REPLY, EXECUTION_ERROR_RESPONSE, SdkResultError, SteerDeclinedError, TurnInterruptedError, type QueryResult } from "../../agent/sdk-result.js";
 import { DELIVERY_TIMEOUT_MS, formatTimeout, normalizeTimeoutMs, queryTimeoutError } from "../../agent/turn-timeouts.js";
 import type { ReplyContext } from "../../agent/turn-request.js";
 import { log } from "../../logger.js";
@@ -236,6 +236,7 @@ export class OpencodeSession implements RuntimeSession {
     await this.withClaimLock(async () => {
       for (;;) {
         if (!this.alive) throw new Error(SESSION_CLOSED);
+        if (turn.options.abandoned?.()) throw new TurnInterruptedError("Turn ended before it took the session.");
         if (!this.current) {
           this.unwait(turn);
           if (turn.stopRequested) {

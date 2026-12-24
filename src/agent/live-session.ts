@@ -1654,10 +1654,11 @@ export class LiveSession implements RuntimeSession {
    * synchronous step, re-tested after every wake, so exactly one claimant
    * wins; the lock keeps waiters in order.
    */
-  private async acquireTurn(req: MessageRequest): Promise<void> {
+  private async acquireTurn(req: MessageRequest, abandoned?: () => boolean): Promise<void> {
     await this.withClaimLock(async () => {
       for (;;) {
         if (!this.alive) throw new Error("Session is closed");
+        if (abandoned?.()) throw new TurnInterruptedError("Turn ended before it took the session.");
         if (!this.isBusy()) {
           this.currentRequest = req;
           this.onTurnClaimed();
@@ -1678,7 +1679,7 @@ export class LiveSession implements RuntimeSession {
   }
 
   async send(options: SendOptions): Promise<string> {
-    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext, onPromptHandedOff, onModelHolds, attempt, onNotRun } = options;
+    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext, onPromptHandedOff, onModelHolds, attempt, onNotRun, abandoned } = options;
     if (!this.alive) throw new Error("Session is closed");
 
     const content = buildContentBlocks(text, images, documents);
@@ -1707,7 +1708,7 @@ export class LiveSession implements RuntimeSession {
       };
       // Rejects only if the session dies before the claim; once claimed, the
       // turn's own resolve/reject settle this promise.
-      this.acquireTurn(req).catch(reject);
+      this.acquireTurn(req, abandoned).catch(reject);
     }).finally(() => { if (sent?.message.uuid) this.modelHolds.forget(sent.message.uuid); });
   }
 

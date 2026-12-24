@@ -3,7 +3,7 @@
 // Tomo's, each turn taking only its own execution.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReplyContext } from "../src/agent/turn-request.js";
-import { QUERY_TIMEOUT_ERROR_PREFIX, SdkResultError, SteerDeclinedError } from "../src/agent/sdk-result.js";
+import { QUERY_TIMEOUT_ERROR_PREFIX, SdkResultError, SteerDeclinedError, TurnInterruptedError } from "../src/agent/sdk-result.js";
 import type { RuntimeSession } from "../src/runtime/session.js";
 import { deny } from "../src/runtime/tool-gate.js";
 import { CLOSE_SETTLE_MS, OpencodeSession as SessionClass } from "../src/runtime/opencode/session.js";
@@ -122,6 +122,21 @@ describe("stop, interrupt and steer", () => {
     o.emit("session.execution.succeeded");
     expect(await next.done).toBe("ran");
     expect(o.prompts().map((prompt) => prompt.text)).toEqual(["the next one"]);
+  });
+
+  it("a send its dispatch abandons while it waits behind another turn never takes the session: TurnInterruptedError, its prompt never sent (a stopped task, F11)", async () => {
+    const first = await turn(o, { text: "running" });
+    let abandoned = false;
+    const waiting = o.session.send({ text: "never sent", abandoned: () => abandoned }).catch((err: Error) => err);
+    await tick();
+    abandoned = true;
+    o.emit("session.text.ended", { text: "done" });
+    o.emit("session.execution.succeeded");
+    expect(await first.done).toBe("done");
+    expect(await waiting).toBeInstanceOf(TurnInterruptedError);
+    await tick();
+    expect(o.prompts().map((prompt) => prompt.text)).toEqual(["running"]);
+    expect(o.session.isBusy()).toBe(false);
   });
 
   it("stop() before the prompt was sent: it is never sent, and the turn ends as stopped", async () => {

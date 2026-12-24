@@ -88,6 +88,17 @@ describe("readSessionTools", () => {
     expect(began(await readSessionTools(root, SDK, { after: first.end, transcript: first.transcript }))).toEqual([[`@${size}`, 3_000]]);
     expect(JSON.stringify(first.turns)).not.toContain("Look for");
   });
+  it("an interruption begins no turn, in a record that names no prompt or one whose prompt the scan did not reach", async () => {
+    const note = "[Request interrupted by user]", forTool = "[Request interrupted by user for tool use]";
+    writeFileSync(file(), line("user", 1_000, "Look", { promptId: "p1" }) + line("assistant", 1_010, [{ type: "text", text: "x".repeat(300 * 1024) }]) +
+      call("t1", "Read", { file_path: "/a" }, "A", 1_100) + call("t2", "Read", { file_path: "/b" }, "B", 1_200) +
+      line("user", 1_300, [{ type: "text", text: note }], { promptId: "p1" }) + line("user", 1_310, forTool) + line("user", 1_320, [{ type: "text", text: forTool }]) +
+      line("user", 1_400, `Why does it say "${note}"?`, { promptId: "p2" }) + line("user", 1_500, [{ type: "text", text: note }, { type: "text", text: "And go on" }]));
+    const bounded = await readSessionTools(root, SDK, { from: 1_150 });
+    expect(bounded.items.map(useId)).toEqual(["t2", "t2"]);
+    expect(bounded.turns?.map(({ at }) => at)).toEqual([1_400, 1_500]);
+    expect((await readSessionTools(root, SDK, { from: 0 })).turns?.map(({ at }) => at)).toEqual([1_000, 1_400, 1_500]);
+  });
   it("a scan that hits its item cap says it is incomplete", async () => {
     let lines = "";
     for (let i = 0; i < 500; i++) lines += call(`t${i}`, "Read", { file_path: `/f${i}` }, "ok", 1_000 + i * 10);

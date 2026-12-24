@@ -223,16 +223,23 @@ export function mayHoldToolBlocks(line: string): boolean {
   return line.includes('"tool_use"') || line.includes('"tool_result"') || line.includes(TASK_NOTIFICATION_OPEN);
 }
 
+/** What the CLI writes, as the user, where a turn was stopped: all of a record, a string or one text block. */
+const INTERRUPTION = /^\[Request interrupted by user(?: for tool use)?\]$/;
+function isInterruption(content: unknown): boolean {
+  const [block, ...more] = Array.isArray(content) ? content as Array<{ text?: unknown } | null> : [{ text: content }];
+  return !more.length && typeof block?.text === "string" && INTERRUPTION.test(block.text.trim());
+}
+
 /**
  * The prompt a turn starts with: a user record that is no tool result, nothing the CLI slipped in while one ran
  * (`isMeta`: an image's size, a skill's text) and no summary a compaction left. What reaches a running turn is an attachment.
- * `id`: the CLI's own for the prompt, which every user record of its turn carries (an interruption's note too).
+ * Nor the note an interruption leaves: it ends a turn. `id`: the CLI's own for the prompt, which every user record of its turn carries.
  */
 export function turnStart(line: string): { id?: string; at: number } | undefined {
   if (!line.includes('"type":"user"') || line.includes('"type":"tool_result"') || isSidechainLine(line)) return undefined;
-  let record: { type?: unknown; timestamp?: unknown; promptId?: unknown; isMeta?: unknown; isCompactSummary?: unknown } | null;
+  let record: { type?: unknown; timestamp?: unknown; promptId?: unknown; isMeta?: unknown; isCompactSummary?: unknown; message?: { content?: unknown } } | null;
   try { record = JSON.parse(line) as typeof record; } catch { return undefined; }
-  if (record?.type !== "user" || record.isMeta || record.isCompactSummary || typeof record.timestamp !== "string") return undefined;
+  if (record?.type !== "user" || record.isMeta || record.isCompactSummary || typeof record.timestamp !== "string" || isInterruption(record.message?.content)) return undefined;
   const at = Date.parse(record.timestamp);
   return Number.isFinite(at) ? { at, ...(typeof record.promptId === "string" && record.promptId ? { id: record.promptId } : {}) } : undefined;
 }

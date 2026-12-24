@@ -584,7 +584,7 @@ export class SessionStore {
    * is recorded in the same write on a real switch; every move clears an
    * earlier one.
    */
-  switchRuntimeLink(key: string, to: RuntimeId, seenSeq: number, startId?: string, handoff?: { sinceSeq: number; untilSeq: number; skip?: readonly number[] }): { runtime: RuntimeId; id: string | undefined; seenSeq: number | undefined } {
+  switchRuntimeLink(key: string, to: RuntimeId, seenSeq: number, startId?: string, handoff?: HandoffRequest): { runtime: RuntimeId; id: string | undefined; seenSeq: number | undefined } {
     return this.mutateRegistry("switchRuntimeLink", "link", () => {
       const fresh = { runtime: to, id: undefined, seenSeq: undefined };
       const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
@@ -600,19 +600,9 @@ export class SessionStore {
       const parked: Record<string, ParkedLink> = hasParkedLinks(entry) ? { ...(entry.parked as Record<string, ParkedLink>) } : {};
       const added: SessionEntry[] = [];
       if (activeId) {
-        const replaced = parkedLink(entry, from);
-        if (replaced && replaced.id !== activeId) {
-          const now = Date.now();
-          const retired: SessionEntry = {
-            sdkSessionId: replaced.id, channelKey: key, createdAt: now, lastActiveAt: now,
-            unlinkedAt: now, expiresAt: now + UNLINKED_TTL_MS, stats: emptyStats(),
-          };
-          setEntryRuntime(retired, from);
-          added.push(retired);
-          log.warn({ key, runtime: from, retired: replaced.id, parked: activeId }, "Two sessions of one runtime on a key (an older build linked over a parked one); the parked one is retired");
-        }
-        const baseline = entry.usageBaseline;
-        parked[from] = { id: activeId, seenSeq, ...(baseline && baseline.sdkSessionId === activeId ? { usageBaseline: baseline } : {}) };
+        const set = parkActive(entry, from, activeId, seenSeq);
+        if (set.retired) added.push(set.retired);
+        parked[from] = set.link;
       }
       delete parked[to];
       const nextId = target?.id ?? startId ?? "";
@@ -620,19 +610,13 @@ export class SessionStore {
       const moved: SessionEntry = { ...entry, sdkSessionId: nextId };
       // A stub carries no runtime (see SessionEntry.runtime).
       setEntryRuntime(moved, nextId ? to : DEFAULT_RUNTIME);
-      if (target?.usageBaseline) moved.usageBaseline = target.usageBaseline;
-      else if (nextId && !target) moved.usageBaseline = this.takeLinkBaseline(key, nextId);
+      const baseline = this.takeSwitchedBaseline(key, target, nextId);
+      if (baseline) moved.usageBaseline = baseline;
       else delete moved.usageBaseline;
       if (Object.keys(parked).length > 0) moved.parked = parked;
       else delete moved.parked;
       const switching = activeId ? from !== to : target !== undefined;
-      if (handoff && switching) {
-        moved.handoff = {
-          runtime: to, sinceSeq: handoff.sinceSeq, untilSeq: handoff.untilSeq,
-          ...(handoff.skip && handoff.skip.length > 0 ? { skip: [...handoff.skip] } : {}),
-          at: Date.now(),
-        };
-      }
+      if (handoff && switching) moved.handoff = handoffRecord(to, handoff);
       else delete moved.handoff;
       this.saveRegistryAs([...this.registry.map((e) => e === entry ? moved : e), ...added]);
       log.info({ key, from, to, parkedId: activeId || undefined, resumedId: target?.id, startedId: target ? undefined : startId }, "Session moved to another runtime");
@@ -748,6 +732,13 @@ export class SessionStore {
   private readonly pendingUsageBaselines = new Map<string, UsageBaseline>();
 
   /** The baseline a link to `sessionId` starts with: a pending landed snapshot for it, else zero. */
+  /** The baseline of the link a switch makes active: its own, parked with it; a new link's (taken from the pending ones); none for a stub. */
+  private takeSwitchedBaseline(key: string, target: ParkedLink | undefined, nextId: string): UsageBaseline | undefined {
+    if (target?.usageBaseline) return target.usageBaseline;
+    if (nextId && !target) return this.takeLinkBaseline(key, nextId);
+    return undefined;
+  }
+
   private takeLinkBaseline(key: string, sessionId: string): UsageBaseline {
     const pending = this.pendingUsageBaselines.get(key);
     this.pendingUsageBaselines.delete(key);
@@ -1351,4 +1342,37 @@ function applyUsageBaseline(entry: SessionEntry, baseline: UsageBaseline | null)
 /** The baseline of an SDK session nothing has been accounted for yet. */
 function zeroUsageBaseline(sdkSessionId: string): UsageBaseline {
   return { sdkSessionId, totalCostUsd: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheCreated: 0 }, models: {} };
+}
+
+/** What a switch hands over: the records after `sinceSeq` up to `untilSeq`, said on another runtime, less the switching turn's own (`skip`). */
+interface HandoffRequest { sinceSeq: number; untilSeq: number; skip?: readonly number[] }
+
+/** The active link as a switch parks it, and the link of its own runtime already parked that it retires (never drops: its file must still expire). */
+interface ParkedActive { link: ParkedLink; retired?: SessionEntry }
+
+function parkActive(entry: SessionEntry, from: RuntimeId, activeId: string, seenSeq: number): ParkedActive {
+  const key = entry.channelKey;
+  const replaced = parkedLink(entry, from);
+  let retired: SessionEntry | undefined;
+  if (replaced && replaced.id !== activeId) {
+    const now = Date.now();
+    retired = {
+      sdkSessionId: replaced.id, channelKey: key, createdAt: now, lastActiveAt: now,
+      unlinkedAt: now, expiresAt: now + UNLINKED_TTL_MS, stats: emptyStats(),
+    };
+    setEntryRuntime(retired, from);
+    log.warn({ key, runtime: from, retired: replaced.id, parked: activeId }, "Two sessions of one runtime on a key (an older build linked over a parked one); the parked one is retired");
+  }
+  const baseline = entry.usageBaseline;
+  const link: ParkedLink = { id: activeId, seenSeq, ...(baseline && baseline.sdkSessionId === activeId ? { usageBaseline: baseline } : {}) };
+  return retired ? { link, retired } : { link };
+}
+
+/** The hand-off owed to `to`'s session, recorded now. */
+function handoffRecord(to: RuntimeId, handoff: HandoffRequest): OwedHandoff {
+  return {
+    runtime: to, sinceSeq: handoff.sinceSeq, untilSeq: handoff.untilSeq,
+    ...(handoff.skip && handoff.skip.length > 0 ? { skip: [...handoff.skip] } : {}),
+    at: Date.now(),
+  };
 }

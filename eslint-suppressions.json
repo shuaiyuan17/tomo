@@ -208,9 +208,6 @@
     }
   },
   "src/sessions/store.ts": {
-    "complexity": {
-      "count": 1
-    },
     "max-lines": {
       "count": 1
     }

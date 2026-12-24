@@ -47,8 +47,10 @@ export type AttemptOutcome =
   | { kind: "merged"; response: string }
   /** Stop took it back before any of it ran (P1): nothing recorded. */
   | { kind: "not-run"; response: string }
-  /** The first attempt's session was built after stop() began. */
-  | { kind: "refused-at-build" }
+  /** Its session was built after shutdown began, before it sent anything (X1). */
+  | { kind: "shutdown-at-build" }
+  /** The retry's session cannot take the request: another account the monitor would not keep it on, or a group's turn on the full prompt. `error`: the first attempt's, raised. */
+  | { kind: "not-retried"; error: unknown; why: "account-not-moved" | "full-prompt" }
   /** A steer the session must not take (ST3): the caller re-queues it. */
   | { kind: "declined"; error: SteerDeclinedError }
   /** Refused before anything reached the model: the caller answers it. */
@@ -68,6 +70,44 @@ export type AttemptOutcome =
 
 /** The outcome R1 may retry. */
 export type SessionErrorOutcome = Extract<AttemptOutcome, { kind: "session-error" }>;
+
+/**
+ * What a retry that was sent died of, for the steers merged into it (R3):
+ * they are told it failed, with this. None for an answer, and for the two
+ * endings that come before anything is sent.
+ */
+export function retryDiedWith(outcome: AttemptOutcome): Error | undefined {
+  switch (outcome.kind) {
+    case "replied":
+    case "merged":
+    case "not-run":
+    case "shutdown-at-build":
+    case "not-retried":
+      return undefined;
+    case "declined":
+    case "shared-prompt-unavailable":
+    case "interrupted":
+    case "error-result":
+    case "closed-by-shutdown":
+    case "timed-out":
+    case "session-error":
+    case "thrown":
+      return outcome.error instanceof Error ? outcome.error : new Error(String(outcome.error));
+    default: {
+      const unplaced: never = outcome;
+      throw new Error(`unplaced attempt outcome ${JSON.stringify(unplaced)}`);
+    }
+  }
+}
+
+/**
+ * Whether a first attempt's session error gets a retry at all, decided before
+ * any is built (R1, R2, R3): a steer the CLI folded into a turn whose retry
+ * holds it is answered there (`merge-into-retry`); nothing is retried once a
+ * block shipped (`shipped`); else `retry`. The retry's own endings, from its
+ * build on, are attempt outcomes.
+ */
+export type RetryDecision = "merge-into-retry" | "shipped" | "retry";
 
 /** What classifying a failed attempt reads besides the error. */
 export interface ClassifyFacts {
@@ -177,6 +217,8 @@ export class Attempt {
   readonly blockCallsBefore: number;
   /** The session this attempt runs on: the last one it was handed (a failure getting the next leaves the one before). */
   session: RuntimeSession | undefined;
+  /** Handed to its session (runAttempt): only a retry that was sent can die with steers merged into it. */
+  sent = false;
   /** Stop ended this attempt with nothing of it run (TurnRequest.onNotRun). */
   ranNothing = false;
   /** The first attempt's account routing: re-checks made, the account's rejections when sent, its unwritten planned id. */

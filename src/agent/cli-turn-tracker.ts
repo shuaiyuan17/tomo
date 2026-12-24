@@ -379,7 +379,8 @@ export type StopStep =
  * - `answer`: Stop returns `outcome`; `log` names the line said, if any.
  * - `settle-dropped`: the CLI dropped the message, which ends the turn
  *   stopped and not run. `parked`: marked dropped first, and no interrupt was
- *   asked.
+ *   asked. Otherwise the interrupt's slot is set first (`stopInterrupting`)
+ *   and the settlement clears it.
  * - `hard-stop`: the CLI did not answer in Stop's budget: the turn ends the
  *   hard way, and Stop returns `stopped`.
  * - `interrupt`: set the interrupt's slot (`stopInterrupting`), then send the

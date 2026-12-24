@@ -1467,6 +1467,7 @@ export class LiveSession implements RuntimeSession {
         return action.outcome;
       case "settle-dropped":
         if (action.parked) this.cliTurns.markDropped(request);
+        else this.cliTurns.stopInterrupting(request, parked);
         this.settleNotRun(request, "The CLI dropped the stopped turn's message unrun; ending the turn");
         return "stopped";
       case "hard-stop":

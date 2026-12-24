@@ -138,6 +138,29 @@ describe("LiveSession event loop", () => {
   });
 });
 
+describe("LiveSession Stop settling a dropped message", () => {
+  // The harness reaches no state where the slot names another request at
+  // this step; main's order is pinned here (docs/turn-dispatch-invariants.md, Q10).
+  it("a settle-dropped Stop on the current request takes the interrupt's slot first, so a slot naming another request is cleared [P1] (Q10)", async () => {
+    const { session, harness } = makeSession();
+    const done = session.send({ text: "p" });
+    await waitFor(() => harness.inputs.length === 1);
+    type Inner = {
+      currentRequest: unknown;
+      cliTurns: { stopInterrupting(r: unknown, parked: boolean): void; stopRequestedFor: unknown };
+      applyStop(r: unknown, parked: boolean, action: { do: "settle-dropped"; parked: boolean }): unknown;
+    };
+    const inner = session as unknown as Inner;
+    const current = inner.currentRequest;
+    const other = { resolve: async () => {}, reject: () => {} };
+    inner.cliTurns.stopInterrupting(other, false);
+    expect(inner.applyStop(current, false, { do: "settle-dropped", parked: false })).toBe("stopped");
+    expect(inner.cliTurns.stopRequestedFor).toBeNull();
+    await expect(done).resolves.toBe("NO_REPLY");
+    session.close();
+  });
+});
+
 describe("LiveSession.interrupt (/rewind)", () => {
   it("rejects the turn with TurnInterruptedError and ships nothing the SDK hands over afterwards", async () => {
     const unownedBlocks: string[] = [];

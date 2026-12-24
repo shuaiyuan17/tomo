@@ -96,27 +96,34 @@ function* walkSteps(root: string, overBudget: () => boolean, out: MemoryScan): G
         yield;
         continue;
       }
-      let version: string | undefined;
-      let bytes = st.size;
-      let tooLarge = false;
-      try {
-        // Bounded even if the file grew since the lstat: one byte past the
-        // cap says it is over.
-        const read = readMemoryFile(join(root, rel), root, false, undefined, OUTSIDE_SCAN_MAX_FILE_BYTES + 1);
-        if (read === null) continue;
-        if ("refused" in read) { /* not known: keeps its last version */ } else if (read.partial) {
-          tooLarge = true;
-          bytes = Math.max(st.size, read.bytes.length);
-        } else {
-          version = memoryVersion(read.bytes);
-          bytes = read.bytes.length;
-        }
-      } catch { /* not known: keeps its last version */ }
-      out.files.push({ path: rel, bytes, ...(version !== undefined ? { version } : {}), ...(tooLarge ? { tooLarge: true as const } : {}) });
+      const file = scannedFile(root, rel, st.size);
+      if (!file) continue;
+      out.files.push(file);
       yield;
     }
   };
   yield* walk("", 0);
+}
+
+/** A file within the cap as read now; undefined when it is gone. One that cannot be read safely has no version: it keeps its last. */
+function scannedFile(root: string, rel: string, size: number): ScannedFile | undefined {
+  let version: string | undefined;
+  let bytes = size;
+  let tooLarge = false;
+  try {
+    // Bounded even if the file grew since the lstat: one byte past the
+    // cap says it is over.
+    const read = readMemoryFile(join(root, rel), root, false, undefined, OUTSIDE_SCAN_MAX_FILE_BYTES + 1);
+    if (read === null) return undefined;
+    if ("refused" in read) { /* not known: keeps its last version */ } else if (read.partial) {
+      tooLarge = true;
+      bytes = Math.max(size, read.bytes.length);
+    } else {
+      version = memoryVersion(read.bytes);
+      bytes = read.bytes.length;
+    }
+  } catch { /* not known: keeps its last version */ }
+  return { path: rel, bytes, ...(version !== undefined ? { version } : {}), ...(tooLarge ? { tooLarge: true as const } : {}) };
 }
 
 function startScan(memoryDir: string, now: number): { root: string; out: MemoryScan } {

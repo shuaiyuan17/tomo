@@ -422,7 +422,7 @@ export class ImsgChannel implements Channel {
       try {
         const result = await this.rpc.request("send.rich", { chat_guid: chatId, text: chunk, ...rich, part_index: 0 });
         this.recordOwnSend(chatId, result, chunk);
-        return { guid: providerGuid(result), threaded: rich.reply_to !== undefined };
+        return { guid: typeof result.guid === "string" ? result.guid : "", threaded: rich.reply_to !== undefined };
       } catch (err) {
         // A definite refusal only (see the class comment).
         if (!(err instanceof ImsgRpcResponseError)) throw err;
@@ -452,7 +452,7 @@ export class ImsgChannel implements Channel {
       text: chunk,
     });
     this.recordOwnSend(chatId, result, chunk);
-    return { guid: providerGuid(result), threaded: false };
+    return { guid: typeof result.guid === "string" ? result.guid : "", threaded: false };
   }
 
   /** Both rich-link selectors (imsg 0.13+) must be on the live bridge; this cached gate saves a doomed roundtrip per URL. */
@@ -471,7 +471,7 @@ export class ImsgChannel implements Channel {
     try {
       const result = await this.rpc.request("send.rich", { chat_guid: chatId, url });
       this.recordOwnSend(chatId, result, url);
-      return providerGuid(result);
+      return typeof result.guid === "string" ? result.guid : "";
     } catch (err) {
       if (!(err instanceof ImsgRpcResponseError)) throw err;
       log.warn({ err, chatId }, "imsg rich link send refused; falling back to plain text send");
@@ -1312,12 +1312,6 @@ interface RowAttachments extends LoadedAttachments {
 interface RowOrigin {
   senderId: string | undefined;
   service: string;
-}
-
-/** Keep the GUID an imsg send returned, when it returned one. */
-/** The GUID imsg returned for a send, "" when none. */
-function providerGuid(result: Record<string, unknown>): string {
-  return typeof result.guid === "string" ? result.guid : "";
 }
 
 /** What `send.rich` takes besides the target and text. */

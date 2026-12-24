@@ -404,6 +404,7 @@ describe("sub-session tools", () => {
     expect(buildSystemPrompt({ isGroup: true, subsessions: true })).not.toContain("## Shelf");
     expect(buildSystemPrompt({ isGroup: true, subsessions: true })).not.toContain("workspace/shelf/");
     expect(buildSubsessionPrompt({ agentName: "Tomo", ownerName: "Shuai" })).toContain(`${shelfDir} as one file`);
+    for (const prompt of [SHELF_NOTE, buildSubsessionPrompt({ agentName: "Tomo", ownerName: "Shuai" })]) expect(prompt).toContain("(a space in the path as %20)");
   });
 
   it("task_spawn's description says how to use it; when to use it is the owner prompt's DELEGATION_NOTE, said once", () => {

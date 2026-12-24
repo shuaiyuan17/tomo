@@ -1870,6 +1870,34 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
     });
   }
 
+  it("F16: two Stops' interrupts answered together, each ending the turn with a result of its own in the fake, then a second message: the second result settles that message, and its reply goes to the unowned-turn target [B2]", async () => {
+    const h = createTurnHarness({ unowned: true });
+    scriptedSdk.script([{ text: "a1" }, { gate: "hold" }, { text: "a2" }, { result: "success" }]);
+    const t = h.send("p1");
+    await h.settle();
+    scriptedSdk.gates.arm("sdk.interrupt");
+    const first = h.stop(OWNER);
+    const second = h.stop(OWNER);
+    await h.settle();
+    expect(scriptedSdk.current(OWNER)!.interrupts).toEqual([1, 1]);
+    // The first result's settling waits on the context read meanwhile, so p2 is sent behind it.
+    scriptedSdk.gates.arm("sdk.contextUsage");
+    scriptedSdk.gates.release("sdk.interrupt");
+    await h.settle();
+    expect([await first, await second]).toEqual([true, true]);
+    const t2 = h.send("p2");
+    await h.settle();
+    scriptedSdk.gates.release("sdk.contextUsage");
+    await h.settle();
+    expect(t.replyContext.stopped).toBe(true);
+    expect(scriptedSdk.current(OWNER)!.turns[0]!.results).toBe(2);
+    // B2 wants p2's reply on p2: F16 settles p2 with the first turn's second result and hands its reply to the unowned target.
+    expect(rejectedWith(t2).message, pinned("F16/B2")).toMatch(/stopped early/);
+    expect(h.unowned.flatMap((u) => u.shipped), pinned("F16/B2")).toEqual(["re:p2"]);
+    expect(checkTrace(h)).toEqual(["F16:duplicate-result:U1"]);
+    scriptedSdk.gates.release("hold");
+  });
+
   for (const ticks of [0, 1, 2, 4, 8]) {
     it(`H2 (${ticks} microtasks between): two Stops' interrupts out, the first answered and the second refused all but at once: the first said stopped, so the turn's result settles stopped [P1, P2]`, async () => {
       const h = createTurnHarness();

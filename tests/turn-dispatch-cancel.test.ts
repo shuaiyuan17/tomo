@@ -206,6 +206,8 @@ describe("the CLI's `cancelled` frame for a stopped message, no result to come",
     expect(resolvedWith(t)).toBe("NO_REPLY");
     expect(t.replyContext.stopped).toBe(true);
     expect(t.replyContext.notRun).toBe(true);
+    // Marked stopped though its Stop said still-running: the CLI's drop ended it (P1).
+    expect(checkTrace(h)).toEqual([]);
     scriptedSdk.gates.release("cli");
     await h.settle();
     await expectHealthy(h);

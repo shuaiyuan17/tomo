@@ -5,7 +5,7 @@ import { expect, vi } from "vitest";
 import { config } from "../../src/config.js";
 import { LiveSession } from "../../src/agent/live-session.js";
 import { LiveSessionManager } from "../../src/agent/live-session-manager.js";
-import { STEER_MERGED, SteerDeclinedError } from "../../src/agent/sdk-result.js";
+import { STEER_MERGED, SteerDeclinedError, TurnInterruptedError } from "../../src/agent/sdk-result.js";
 import { SHUTDOWN_NOT_PROCESSED } from "../../src/agent/block-transcript.js";
 import type { ClaudeOpenRequest, ClaudeSessionRuntime } from "../../src/agent/claude-runtime.js";
 import type { RunWithRetryRequest } from "../../src/agent/turn-runner.js";
@@ -525,16 +525,22 @@ export function checkTrace(h: TurnHarness): string[] {
 
   // B2: an unowned-turn target gets only what a turn the CLI started itself
   // said before any message of ours was folded into it, and resolves with nothing else.
+  // F16 is the one known exception: a turn before the one that said it, on
+  // the same CLI, sent two results, so the second settled a later request
+  // ahead of its own turn.
+  const afterDuplicateResult = (p: { query: number; turn: number }) => {
+    const turns = sdk.queries[p.query]?.turns ?? [];
+    const at = turns.findIndex((x) => x.n === p.turn);
+    return turns.slice(0, Math.max(0, at)).some((x) => (x.results ?? 0) > 1);
+  };
   for (const u of h.unowned) {
-    for (const b of u.shipped) {
-      const from = producers(sdk, b);
-      if (from.length > 0 && !from.some((p) => producedFor(sdk, u.key, p) === undefined)) add(`foreign-block:${u.id}:${b}`);
-    }
+    const foreign = (from: Array<{ query: number; turn: number; owner?: string }>, code: string) => {
+      if (from.length === 0 || from.some((p) => producedFor(sdk, u.key, p) === undefined)) return;
+      add(from.every(afterDuplicateResult) ? `F16:duplicate-result:${u.id}` : code);
+    };
+    for (const b of u.shipped) foreign(producers(sdk, b), `foreign-block:${u.id}:${b}`);
     if (u.outcome?.kind === "resolved") {
-      for (const line of new Set([u.outcome.value, ...u.outcome.value.split("\n")])) {
-        const from = producers(sdk, line);
-        if (from.length > 0 && !from.some((p) => producedFor(sdk, u.key, p) === undefined)) add(`foreign-reply:${u.id}`);
-      }
+      for (const line of new Set([u.outcome.value, ...u.outcome.value.split("\n")])) foreign(producers(sdk, line), `foreign-reply:${u.id}`);
     }
   }
 
@@ -595,15 +601,25 @@ export function checkTrace(h: TurnHarness): string[] {
   }
 
   // P1: a turn marked stopped had a Stop on it that answered `stopped` (or a
-  // task's stop-for-good, I2). F15 is the one known exception: its result
-  // arrived while the interrupt was held, marking it, and the CLI then refused.
+  // task's stop-for-good, I2), or ended not run because the CLI dropped its
+  // message (after a Stop asked about it, whatever that Stop answered). F15 is
+  // the one known exception: its result arrived while the interrupt was held,
+  // marking it, and the CLI then refused it or listed the message as surviving.
   for (const t of h.handles) {
     if (t.replyContext.stopped !== true || t.rewound || t.shutdownInterrupted || h.stoppedForGood.has(t.key)) continue;
+    if (t.replyContext.notRun === true && sdk.inputsOn(t.key).some((i) => i.text === t.prompt && i.cancelled)) continue;
     const on = h.stops.filter((s) => s.target === t.id);
     // A Stop still waiting for its answer may yet say `stopped`.
     if (on.some((s) => s.ok || s.outcome === undefined)) continue;
     const f15 = on.some((s) => s.outcome === "still-running" && s.interruptedTurn !== undefined && s.resultBeforeAnswer);
     add(f15 ? `F15:marked-then-kept:${t.id}` : `stop-marked-unanswered:${t.id}`);
+  }
+  // P1, P2: a Stop that said `stopped` ended its turn stopped; it never fails
+  // with an error of its own. Only one of Tomo's closes (the hard stop, /rewind,
+  // shutdown, /new: `TurnInterruptedError`) fails it in its own way.
+  for (const t of h.handles) {
+    if (t.outcome?.kind !== "rejected" || t.rewound || t.shutdownInterrupted || t.outcome.error instanceof TurnInterruptedError) continue;
+    if (h.stops.some((s) => s.ok && s.target === t.id)) add(`stop-said-failed:${t.id}`);
   }
 
   // P2: a Stop whose cancel or interrupt the CLI never answered, its query

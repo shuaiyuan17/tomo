@@ -252,6 +252,11 @@ export interface FakeTurn {
   unechoed: string[];
   /** API error frames and result errors it reported. */
   errors: string[];
+  /**
+   * Results it sent. More than one: two interrupts the fake answered before
+   * the turn's script moved on each ended it with a result of its own (F16).
+   */
+  results?: number;
 }
 
 /**
@@ -467,6 +472,7 @@ export class FakeQuery {
   /** An interrupted turn's end, as observed: the CLI's "[Request interrupted by user]" line, the result, then `cancelled` for its messages. */
   private pushInterrupted(turn: FakeTurn, step: ResultStep): void {
     this.push({ type: "user", uuid: `i${this.sdk.nextId()}`, message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } });
+    turn.results = (turn.results ?? 0) + 1;
     this.push(this.resultEvent(turn, step));
     for (const uuid of new Set(turn.inputs)) this.lifecycle(uuid, "cancelled");
   }
@@ -508,6 +514,7 @@ export class FakeQuery {
       // As observed: a message folded in is reported completed before the result, one that started the turn after it.
       const folded = this.folded.get(turn) ?? new Set<string>();
       if (!failed) for (const uuid of folded) this.lifecycle(uuid, "completed");
+      turn.results = (turn.results ?? 0) + 1;
       this.push(this.resultEvent(turn, step));
       if (!failed) for (const uuid of new Set(turn.inputs)) if (!folded.has(uuid)) this.lifecycle(uuid, "completed");
       return true;

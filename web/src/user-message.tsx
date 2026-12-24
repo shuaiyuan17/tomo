@@ -19,7 +19,7 @@ import { formatSize } from "./uploads.js";
  * frame would match); a file or a link is a card. The stack's last piece carries the reactions.
  */
 const CORNER = "rounded-[18px]";
-const CARD = `${CORNER} my-0 border-transparent bg-bubble`;
+const CARD = `${CORNER} my-0 bg-bubble`;
 
 /** A quote or a code block in the bubble keeps one 10px margin to its edge, and the corner that goes with it. */
 const INSET_CODE = "[&>[data-slot=code-block]]:-mx-2 [&>[data-slot=code-block]]:max-w-none [&>[data-slot=code-block]]:my-2.5 [&>[data-slot=code-block]]:rounded-[10px] [&>[data-slot=code-block]]:bg-card [&>[data-slot=code-block]:first-child]:mt-0 [&>[data-slot=code-block]:last-child]:mb-0";
@@ -44,7 +44,7 @@ function Pictures({ shots, missing = 0, more = 0, sticker = false }: { shots: re
   // Rows of three, with rows of two first for what three does not divide: always a full rectangle.
   const large = count % 3 === 1 ? 4 : count % 3 === 2 ? 2 : 0;
   const span = (i: number) => look === "tile" ? i < large ? "col-span-3" : "col-span-2" : undefined;
-  const gone = (i: number) => cn(CORNER, "border-transparent", span(i), look === "tile" && "aspect-square h-auto w-full");
+  const gone = (i: number) => cn(CORNER, span(i), look === "tile" && "aspect-square h-auto w-full");
   const items = <>
     {shots.map((shot, i) => <Thumbnail key={`${shot.src}:${i}`} {...shot} sticker={sticker} look={look} className={span(i)} />)}
     {Array.from({ length: missing }, (_, i) => <Placeholder key={`m${i}`} className={gone(shots.length + i)} />)}

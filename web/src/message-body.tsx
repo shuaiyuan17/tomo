@@ -57,12 +57,12 @@ function ReplyParts({ body, sessionId, onView, sent }: { body: string; sessionId
       if (part.kind === "images") return <div key={index} className="my-1.5 flex flex-wrap gap-2">
         {part.paths.map((path, i) => <Thumbnail key={path} src={mediaUrl(sessionId, path)} sent={part.paths.length === sent?.length ? sent[i] : undefined} sticker={part.sticker} onOpen={() => setViewing(mediaUrl(sessionId, path))} />)}
         {Array.from({ length: part.missing }, (_, i) => <Placeholder key={`m${i}`} />)}
-        {part.more > 0 && <span className="inline-flex h-16 items-center rounded-xl border bg-muted/50 px-3 text-[12px] text-muted-foreground">{i18n.t("chat:trace.more", { count: part.more })}</span>}
+        {part.more > 0 && <span className="inline-flex h-16 items-center rounded-lg bg-block px-3 text-[12px] text-muted-foreground">{i18n.t("chat:trace.more", { count: part.more })}</span>}
       </div>;
       if (part.files) return <div key={index} className="my-1.5 flex flex-wrap gap-2">
         {part.files.map((file, i) => <FileCard key={`${file.name}:${i}`} name={file.name} size={file.size} url={file.path ? fileUrl(sessionId, file.path) : undefined}
           pdfUrl={file.path ? filePdfUrl(sessionId, file.path) : undefined} />)}</div>;
-      return <span key={index} className="my-1 mr-1.5 inline-flex items-center gap-1.5 rounded-lg border bg-card/70 px-2 py-1 text-[12px] text-muted-foreground">
+      return <span key={index} className="my-1 mr-1.5 inline-flex items-center gap-1.5 rounded-md bg-block px-2 py-1 text-[12px] text-muted-foreground">
         <FileIcon className="size-3.5" aria-hidden="true" />{part.names.length ? part.names.join(", ") : part.label}</span>;
     })}
     <LinkCards text={body} />
@@ -83,12 +83,12 @@ export function FileCard({ name, size, url, pdfUrl, className }: { className?: s
     {file.failed ? <span className="font-sans text-[11px] text-destructive">{i18n.t("chat:file.failed")}</span>
       : size && <span className="font-sans text-[11px] text-muted-foreground tabular-nums">{size}</span>}</span>;
   if (!url) return <span role="group" aria-label={label} data-file-card=""
-    className={cn("inline-flex min-w-0 max-w-[min(280px,100%)] items-center gap-2.5 rounded-xl border bg-card/70 px-3 py-2", className)}>{icon}{caption}</span>;
+    className={cn("inline-flex min-w-0 max-w-[min(280px,100%)] items-center gap-2.5 rounded-lg bg-block px-3 py-2", className)}>{icon}{caption}</span>;
   const { kind } = file;
   const iconButton = "grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-[color,background-color,scale] hover:bg-foreground/[0.06] hover:text-foreground";
   // The press settles the open button, not the card: the card holds the (fixed) preview, which a scaled ancestor would trap.
   return <span role="group" aria-label={label} data-file-card="" data-openable=""
-    className={cn("inline-flex min-w-0 max-w-[min(320px,100%)] items-center gap-1 rounded-xl border bg-card/70 py-1 pr-1.5 pl-1", className)}>
+    className={cn("inline-flex min-w-0 max-w-[min(320px,100%)] items-center gap-1 rounded-lg bg-block py-1 pr-1.5 pl-1", className)}>
     <button type="button" onClick={() => void file.open()} aria-label={kind ? i18n.t("chat:file.preview", { name }) : i18n.t("chat:file.download", { name })}
       title={kind ? i18n.t("chat:file.previewTitle") : i18n.t("chat:file.download", { name })}
       data-press="card" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left transition-[background-color,scale] hover:bg-foreground/[0.04]">{icon}{caption}</button>
@@ -323,7 +323,7 @@ export function Thumbnail({ src, sticker, sent, local = false, look = "framed", 
   const seen = useCallback((img: HTMLImageElement | null) => { if (img?.complete && img.naturalWidth > 0) setLoaded(true); }, []);
   const [preview] = useState(local ? undefined : sent?.preview);
   const tile = look === "tile", framed = look === "framed";
-  if (failed) return <Placeholder className={framed ? undefined : cn("rounded-[18px] border-transparent", extra, tile && "aspect-square h-auto w-full")} />;
+  if (failed) return <Placeholder className={framed ? undefined : cn("rounded-[18px]", extra, tile && "aspect-square h-auto w-full")} />;
   const fit = tile ? "object-cover" : "object-contain";
   const className = cn("w-fit max-w-[min(280px,100%)] overflow-hidden rounded-xl border bg-muted/40 p-0",
     !framed && cn("rounded-[18px] border-0", (loaded || preview) && "bg-transparent"), tile && "aspect-square w-full max-w-full",
@@ -343,7 +343,7 @@ export function Thumbnail({ src, sticker, sent, local = false, look = "framed", 
 }
 
 export function Placeholder({ label, className }: { label?: string; className?: string }) {
-  return <span className={cn("inline-flex h-16 flex-col items-center justify-center gap-1 rounded-xl border bg-muted/50 px-3 text-[11px] text-muted-foreground", !label && "w-24", className)}>
+  return <span className={cn("inline-flex h-16 flex-col items-center justify-center gap-1 rounded-lg bg-block px-3 text-[11px] text-muted-foreground", !label && "w-24", className)}>
     <ImageIcon className="size-4" aria-hidden="true" />{label ?? i18n.t("chat:image.alt")}</span>;
 }
 

@@ -61,6 +61,8 @@ async function open(options: BrowserContextOptions = {}): Promise<Page> {
   await still(page);
   return page;
 }
+/** A window with room for one column of rows. */
+const ONE_COLUMN = { viewport: { width: 860, height: 820 } };
 /** Every animation on the Shelf is over and nothing of it is left. */
 async function still(page: Page) {
   await browserExpect.poll(() => page.evaluate(() => [
@@ -116,7 +118,7 @@ it("a folder's list comes in from the right as the other goes, and goes back the
 
 it("rows under a deleted one close over it, and make room again as Undo puts it back", async () => {
   notes("Alpha", "Bravo", "Charlie", "Delta");
-  const page = await open();
+  const page = await open(ONE_COLUMN);
   const [bravo, charlie] = [await top(row(page, "Bravo")), await top(row(page, "Charlie"))];
   let held = await hold(page);
   await remove(page, "Bravo");
@@ -140,9 +142,43 @@ it("rows under a deleted one close over it, and make room again as Undo puts it 
   near(await top(row(page, "Charlie")), charlie);
 });
 
+it("with room for two columns the rows read across them, and one that takes a deleted one's place slides over to it", async () => {
+  notes("Alpha", "Bravo", "Charlie", "Delta");
+  const page = await open();
+  const at = async (title: string) => (await row(page, title).boundingBox())!;
+  const [alpha, bravo, charlie] = [await at("Alpha"), await at("Bravo"), await at("Charlie")];
+  near(bravo.y, alpha.y);
+  expect(bravo.x).toBeGreaterThan(alpha.x + alpha.width);
+  near(charlie.x, alpha.x);
+  expect(charlie.y).toBeGreaterThan(alpha.y);
+  const held = await hold(page);
+  await remove(page, "Alpha");
+  await browserExpect(row(page, "Alpha")).toHaveCount(0);
+  await held.to(0);
+  near((await at("Bravo")).x, bravo.x);
+  // Charlie, on its way to another line, is caught half faded as Undo sends it back: it goes on from there.
+  await held.to(60);
+  const faded = () => row(page, "Charlie").evaluate((el) => Number(getComputedStyle(el.closest("li")!).opacity));
+  const caught = await faded();
+  expect(caught).toBeGreaterThan(0.05);
+  expect(caught).toBeLessThan(0.95);
+  await page.locator("[data-toast]").getByRole("button", { name: "Undo" }).click();
+  await browserExpect(row(page, "Alpha")).toHaveCount(1);
+  await held.to(0);
+  expect(Math.abs(await faded() - caught)).toBeLessThan(0.05);
+  await held.release();
+  await remove(page, "Alpha");
+  await browserExpect(row(page, "Alpha")).toHaveCount(0);
+  await still(page);
+  near((await at("Bravo")).x, alpha.x);
+  near((await at("Charlie")).x, bravo.x);
+  await page.setViewportSize(ONE_COLUMN.viewport);
+  await browserExpect.poll(async () => (await at("Charlie")).x - (await at("Bravo")).x).toBe(0);
+});
+
 it("a delete undone mid-way turns back from where it is", async () => {
   notes("Alpha", "Bravo", "Charlie");
-  const page = await open();
+  const page = await open(ONE_COLUMN);
   const charlie = row(page, "Charlie"), there = await top(charlie);
   const held = await hold(page);
   await remove(page, "Bravo");

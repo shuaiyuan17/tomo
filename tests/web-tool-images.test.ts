@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { pruneTools } from "../src/lcm/prune-tools.js";
 import { SessionStore } from "../src/sessions/store.js";
+import { sleep } from "../src/sleep.js";
 import { WebData } from "../src/web/data.js";
 import { imageSize, sniffImageType } from "../src/web/image-type.js";
 import { webSessionId } from "../src/web/owner.js";
@@ -122,9 +123,9 @@ describe("a tool's picture beside its call", () => {
   it("waits a moment for a result written just before its picture is filed", async () => {
     const bytes = solidPng(40, 20);
     read(OWNER, "r1", "/tmp/a.png", bytes, false, Date.now());
-    const page = tools(OWNER);
-    setTimeout(() => images.file(OWNER, "r1", [image(bytes)]), 50);
-    expect(result(await page, "r1").pictures).toHaveLength(1);
+    const filed = sleep(50).then(() => images.file(OWNER, "r1", [image(bytes)]));
+    const [page] = await Promise.all([tools(OWNER), filed]);
+    expect(result(page, "r1").pictures).toHaveLength(1);
   });
 });
 

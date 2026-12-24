@@ -247,9 +247,14 @@ function isPushDevices(src: string, dataSrc: string): boolean {
   return relative(dataSrc, src) === "push-devices.json";
 }
 
+/** Tools' pictures for the web chat: gone in 30 days anyway, and each kept backup would hold up to 200 MB of them. */
+function isToolImages(src: string, dataSrc: string): boolean {
+  return relative(dataSrc, src) === join("web", "tool-images");
+}
+
 /** What of `data/` a backup copies. */
 export function dataBackupFilter(dataSrc: string, dbPath: string): (src: string) => boolean {
-  return (src) => !isLiveDbFile(src, dbPath) && !isOpencodeData(src, dataSrc) && !isAcpData(src, dataSrc) && !isPushDevices(src, dataSrc);
+  return (src) => !isLiveDbFile(src, dbPath) && !isOpencodeData(src, dataSrc) && !isAcpData(src, dataSrc) && !isPushDevices(src, dataSrc) && !isToolImages(src, dataSrc);
 }
 
 /** A path that cannot be looked at counts as there, so the restore takes the lock. */

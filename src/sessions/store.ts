@@ -731,7 +731,6 @@ export class SessionStore {
   /** Snapshots from landed ledger rows whose SDK session was not linked yet (see setUsageBaseline). */
   private readonly pendingUsageBaselines = new Map<string, UsageBaseline>();
 
-  /** The baseline a link to `sessionId` starts with: a pending landed snapshot for it, else zero. */
   /** The baseline of the link a switch makes active: its own, parked with it; a new link's (taken from the pending ones); none for a stub. */
   private takeSwitchedBaseline(key: string, target: ParkedLink | undefined, nextId: string): UsageBaseline | undefined {
     if (target?.usageBaseline) return target.usageBaseline;
@@ -739,6 +738,7 @@ export class SessionStore {
     return undefined;
   }
 
+  /** The baseline a link to `sessionId` starts with: a pending landed snapshot for it, else zero. */
   private takeLinkBaseline(key: string, sessionId: string): UsageBaseline {
     const pending = this.pendingUsageBaselines.get(key);
     this.pendingUsageBaselines.delete(key);

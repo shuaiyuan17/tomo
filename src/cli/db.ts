@@ -127,7 +127,7 @@ dbCommand
     }, { allowNewerSchema: true });
   });
 
-/** Stores `tomo db export` can write back to their pre-SQLite file. */
+/** A store `tomo db export` can write back to its pre-SQLite file. */
 interface ExportTarget {
   file: () => string;
   /** Write the file; with `mark` (the rollback file) record that in the database. Returns the count. */
@@ -144,6 +144,7 @@ interface ExportTarget {
 /** `tomo db export`'s options, as commander hands them over. */
 interface ExportOptions { out?: string; from?: string; overwrite?: boolean }
 
+/** Stores `tomo db export` can write back to their pre-SQLite file, by the name the command takes. */
 const EXPORTS: Record<string, ExportTarget> = {
   "pending-notes": {
     file: () => join(config.sessionsDir, LEGACY_PENDING_NOTES_FILENAME),

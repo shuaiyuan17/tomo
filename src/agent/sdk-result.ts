@@ -232,12 +232,26 @@ export class TurnInterruptedError extends Error {
 }
 
 /**
- * An error saying the CLI's child is gone: the SDK's `getProcessExitError`
- * words its death "process exited with code N" or "process terminated by
- * signal SIG…"; a send to a session already gone says it is closed.
+ * An error saying the CLI's child is gone, by its text, for R1, which reads
+ * any error a session throws: it follows the SDK's wording in
+ * `getProcessExitError` ("process exited with code N", "process terminated
+ * by signal SIG…"), and Tomo's own for a send to a session already gone.
  */
 export function saysCliGone(message: string): boolean {
   return /process (?:exited|terminated by signal)/i.test(message) || /session (?:is )?closed/i.test(message);
+}
+
+/**
+ * The SDK's error for its child's death, by the `errorClass` its
+ * `getProcessExitError` sets (bundled sdk.mjs of 0.3.357): it exited non-zero
+ * or was killed by a signal. Not a death: an exit with code 0 (the stream just
+ * ends), the SDK ending the child itself (`aborted`), a failed spawn, and the
+ * "returned an error result" error it puts in place of a death after an error
+ * result, which keeps no trace of what it replaced.
+ */
+export function cliDied(err: unknown): boolean {
+  const errorClass = (err as { errorClass?: unknown } | null)?.errorClass;
+  return errorClass === "process_exited_nonzero" || errorClass === "process_killed_by_signal";
 }
 
 /**

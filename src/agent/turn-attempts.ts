@@ -109,11 +109,14 @@ export function retryDiedWith(outcome: AttemptOutcome): Error | undefined {
  * any is built (R1, R2, R3): a steer the CLI folded into a turn whose retry
  * holds it is answered there (`merge-into-retry`), and one folded into a turn
  * that ended stopped as its CLI died (P2) is merged into it, as into any
- * turn the owner stopped (`merge-into-stopped`); nothing is retried once a
- * block shipped (`shipped`); else `retry`. The retry's own endings, from its
+ * turn the owner stopped (`merge-into-stopped`); a folded steer whose turn
+ * went neither way, once shutdown began, ends as X1 ends a session error
+ * (`shutdown`): it follows its turn first, as that turn's ending decides
+ * between the two; nothing is retried once a block shipped (`shipped`); else
+ * `retry`. The retry's own endings, from its
  * build on, are attempt outcomes.
  */
-export type RetryDecision = "merge-into-retry" | "merge-into-stopped" | "shipped" | "retry";
+export type RetryDecision = "merge-into-retry" | "merge-into-stopped" | "shutdown" | "shipped" | "retry";
 
 /** What classifying a failed attempt reads besides the error. */
 export interface ClassifyFacts {

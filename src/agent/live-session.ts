@@ -25,6 +25,7 @@ import {
   SteerDeclinedError,
   StopOutlivedError,
   TurnInterruptedError,
+  cliDied,
   describeResultFailure,
   type QueryResult,
   type SdkResultLike,
@@ -373,6 +374,8 @@ export class LiveSession implements RuntimeSession {
   }
 
   private async consumeEvents(): Promise<void> {
+    // The CLI died on its own: its stream ended, or threw its death (`cliDied`), with Tomo still holding the session.
+    let died: boolean;
     try {
       const events = readAhead(this.q, {
         arrived: (event) => { if (this.alive) { this.modelHolds.observe(event); this.noteFrameArrived(event); } },
@@ -383,6 +386,7 @@ export class LiveSession implements RuntimeSession {
         await this.handleEvent(event);
       }
       await this.shipHeldBeforeFailing();
+      died = this.alive;
     } catch (err) {
       await this.shipHeldBeforeFailing();
       if (!(err instanceof Error)) {
@@ -391,9 +395,9 @@ export class LiveSession implements RuntimeSession {
         log.warn({ thrown: err }, "SDK event loop threw a non-Error value");
       }
       // Still alive: Tomo did not close it (close() clears `alive` first).
-      this.failTurn(err instanceof Error ? err : new Error(shortErrorMessage(err), { cause: err }), this.alive);
+      died = this.alive && cliDied(err);
+      this.failTurn(err instanceof Error ? err : new Error(shortErrorMessage(err), { cause: err }), died);
     }
-    const cliGone = this.alive;
     this.alive = false;
     this.publishTasks(this.taskTracker.reset());
     this.notifyBackgroundIdle();
@@ -402,7 +406,7 @@ export class LiveSession implements RuntimeSession {
     // Reject anything still in flight so callers fail fast instead of
     // hanging until their timeout, and wake idle waiters so a queued send()
     // can observe the dead session.
-    this.failTurn(new Error("Session is closed"), cliGone);
+    this.failTurn(new Error("Session is closed"), died);
   }
 
   /** The stream ended with a cut-off reply held and no result: it ships, marked, before the turn fails. */
@@ -418,11 +422,13 @@ export class LiveSession implements RuntimeSession {
   /**
    * Reject the in-flight turn's owner plus any merged/pending steered
    * requests, clear turn state, and wake idle waiters. No-op when idle.
-   * `cliGone`: the CLI went on its own (the stream threw or ended), not by a
-   * close of Tomo's; a request with the owner's Stop pending then fails with
-   * `StopOutlivedError` (P2).
+   * `cliDiedUnder`: the CLI died on its own (its stream ended, or threw the
+   * SDK's error for its child's death), not by a close of Tomo's, nor with
+   * another error (one `handleEvent` threw, a refused session, an error
+   * result in place of the death); a request with the owner's Stop pending
+   * then fails with `StopOutlivedError` (P2).
    */
-  private failTurn(err: Error, cliGone = false): void {
+  private failTurn(err: Error, cliDiedUnder = false): void {
     this.modelHolds.endAll();
     const requests: TurnRequest[] = [];
     if (this.currentRequest) requests.push(this.currentRequest);
@@ -439,7 +445,7 @@ export class LiveSession implements RuntimeSession {
     // Not awaited: failing a turn must not wait on its owners. An async
     // handler that rejects is logged, never left unhandled.
     for (const r of requests) {
-      const failure = cliGone && this.cliTurns.diedWith(r) ? new StopOutlivedError(err) : err;
+      const failure = cliDiedUnder && this.cliTurns.diedWith(r) ? new StopOutlivedError(err) : err;
       Promise.resolve(r.reject(failure)).catch((handlerErr: unknown) => log.warn({ err: handlerErr, session: this.sessionKey }, "A turn's failure handler threw"));
     }
     this.notifyIdle();
@@ -1431,8 +1437,19 @@ export class LiveSession implements RuntimeSession {
   /** Stop on a turn whose message was handed to this session: withdrawn, cancelled in the CLI's queue, or interrupted (`stopStep` decides each step). */
   private async stopTurnOf(request: TurnRequest): Promise<StopOutcome> {
     if (this.withdrawUnsentTurn(request)) return "stopped";
-    // Pending from here: a cancel or an interrupt goes to the CLI, at once, for this attempt.
+    // Asked from here: a cancel or an interrupt goes to the CLI, at once, for this attempt.
     this.cliTurns.asking(request);
+    let outcome: StopOutcome | undefined;
+    try {
+      outcome = await this.askCliToStop(request);
+      return outcome;
+    } finally {
+      this.cliTurns.answered(request, outcome);
+    }
+  }
+
+  /** The cancel, then the interrupt if `stopStep` says so: what this Stop returns. */
+  private async askCliToStop(request: TurnRequest): Promise<StopOutcome> {
     // One budget for the CLI's answers: the cancel's wait counts against the interrupt's.
     const deadline = Date.now() + STOP_ANSWER_TIMEOUT_MS;
     // A drop the CLI reports meanwhile is read once the cancel answered (below).
@@ -1474,7 +1491,6 @@ export class LiveSession implements RuntimeSession {
   private applyStop(request: TurnRequest, action: StopAction, err?: unknown): StopOutcome | "interrupt" {
     switch (action.do) {
       case "answer":
-        if (action.outcome !== "stopped") this.cliTurns.notPending(request);
         if (action.log === "kept-parked") log.warn({ session: this.sessionKey }, "The CLI did not take the waiting message out of its queue; it will run");
         else if (action.log === "interrupted") log.info({ session: this.sessionKey }, "Running turn stopped at the owner's request");
         return action.outcome;
@@ -1491,8 +1507,7 @@ export class LiveSession implements RuntimeSession {
         this.cliTurns.stopInterrupting(request);
         return "interrupt";
       case "kept":
-        this.cliTurns.clearStop(request);
-        this.cliTurns.notPending(request);
+        this.cliTurns.stopKept(request);
         if (action.why === "refused") log.warn({ err, session: this.sessionKey }, "Could not stop the running turn");
         else if (action.why === "lost") log.info({ err, session: this.sessionKey }, "The session closed before the CLI answered the stop");
         else log.warn({ session: this.sessionKey }, "The CLI kept the turn's message through the stop; it will run");
@@ -1770,18 +1785,19 @@ export class LiveSession implements RuntimeSession {
 
     for (const text of texts) {
       if (this.promotedSteerText !== null && text === this.promotedSteerText) {
-        // The promoted steer's own echo; a pending steer of the same text that the CLI took is named by uuid.
-        if (this.cliTurns.initsNameMessages) continue;
+        // The promoted steer's own echo, every block of it its own: nothing in
+        // it is another steer's. One of the same words the CLI took is named by uuid.
+        if (this.cliTurns.initsNameMessages) break;
         log.info(
           { session: this.sessionKey, count: this.pendingSteers.length },
           "Queued steered messages batched into the promoted turn",
         );
         // Assumed, on a CLI that never names them: a steer pushed after the
-        // promoted turn started is still in
-        // this list, though the CLI may not have taken it. It then settles
-        // with this turn, and `modelHolds` forgets it before its own run:
-        // errs to the safe side, as a message not held never counts as the
-        // owner's (one more approval asked, none skipped).
+        // promoted turn started is still in this list, though the CLI may not
+        // have taken it. It then settles with this turn, and `modelHolds`
+        // forgets it before its own run: errs to the safe side, as a message
+        // not held never counts as the owner's (one more approval asked, none
+        // skipped).
         for (const entry of this.pendingSteers) this.joinRequest(entry.req, false);
         this.pendingSteers = [];
         return;

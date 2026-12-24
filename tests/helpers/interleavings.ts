@@ -58,7 +58,10 @@ export function schedules<A>(gates: number, actions: readonly A[], limit: number
   return all.slice(0, limit);
 }
 
-export type Action = "steer" | "steer2" | "webSteer" | "send" | "stop" | "answer" | "rewind" | "new" | "crash" | "shutdown" | "retire" | "cliTurn";
+export type Action = "steer" | "steer2" | "webSteer" | "send" | "stop" | "stop2" | "answer" | "refuse" | "rewind" | "new" | "crash" | "shutdown" | "retire" | "cliTurn";
+
+/** Actions that answer an interrupt: a schedule with one holds every interrupt at `sdk.interrupt` until it. */
+const ANSWERS: readonly Action[] = ["answer", "refuse"];
 
 /**
  * A turn the CLI starts itself (a background task's report): one block, then
@@ -92,8 +95,12 @@ async function act(h: TurnHarness, action: Action): Promise<void> {
     case "webSteer": h.steer("w1", { web: true }); break;
     case "send": h.send("p2"); break;
     case "stop": void h.stop(OWNER); break;
-    // The CLI answers the interrupt (held at `sdk.interrupt` in a schedule that has this action).
+    // A second Stop, overlapping the first: each counts on its own (P2).
+    case "stop2": void h.stop(OWNER); break;
+    // The CLI answers every interrupt held at `sdk.interrupt`.
     case "answer": scriptedSdk.gates.release("sdk.interrupt"); break;
+    // The CLI refuses the oldest interrupt held; the others stay held.
+    case "refuse": scriptedSdk.answerOneInterrupt("reject"); break;
     case "rewind": void h.manager.suspendForRewind(OWNER).then((r) => r.release(), () => {}); break;
     case "new": h.manager.closeForNewSession(OWNER); break;
     case "crash": scriptedSdk.current(OWNER)?.crash(1); break;
@@ -128,7 +135,7 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>, options: Scena
   process.on("unhandledRejection", onRejection);
   try {
     for (const g of GATES) scriptedSdk.gates.arm(g);
-    if (schedule.some((s) => "action" in s && s.action === "answer")) scriptedSdk.gates.arm("sdk.interrupt");
+    if (schedule.some((s) => "action" in s && ANSWERS.includes(s.action))) scriptedSdk.gates.arm("sdk.interrupt");
     // Keyed: a turn rewound before the pull leaves no script for the probe to take.
     scriptedSdk.scriptFor("p1", heldScript(options.echo ?? "as-sent"));
     h.send("p1", { interactive: true });

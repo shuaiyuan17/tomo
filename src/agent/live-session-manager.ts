@@ -1390,9 +1390,13 @@ export class LiveSessionManager {
       case "closed-by-shutdown":
         return this.shutdownEnding(turn, attempt, "session closed before it took the prompt");
       case "session-error":
-        if (this.shutdownEnded(req.key, outcome)) return this.shutdownEnding(turn, attempt, "session error after shutdown began");
-        // Exactly one retry (R1).
-        return attempt.retry ? { kind: "raise", error: outcome.error } : { kind: "retry", outcome };
+        // A steer folded into another request's turn follows that turn, shutdown or not (`retryAfterSessionError` asks it first).
+        if (attempt.retry || !turn.fold) {
+          if (this.shutdownEnded(req.key, outcome)) return this.shutdownEnding(turn, attempt, "session error after shutdown began");
+          // Exactly one retry (R1).
+          if (attempt.retry) return { kind: "raise", error: outcome.error };
+        }
+        return { kind: "retry", outcome };
       case "timed-out":
         // Keep the conversation: closing kills the child, the next turn resumes.
         // Retiring it would turn one slow turn into a lost one. Repeats are
@@ -1444,12 +1448,15 @@ export class LiveSessionManager {
     const err = outcome.error;
     // Awaited only for a fold: the retry's build races other turns of the key.
     const decision: RetryDecision = (turn.fold && await this.foldEnding(key, turn.fold))
+      || (turn.fold && this.shutdownEnded(key, outcome) ? "shutdown" : undefined)
       || (req.hasShipped?.() ? "shipped" : "retry");
     switch (decision) {
       case "merge-into-retry": return await this.mergedIntoRetry(req, turn.fold!.into);
       case "merge-into-stopped":
         log.info({ key }, "A folded steer's turn ended stopped as its CLI died; merged into it");
         return STEER_MERGED;
+      case "shutdown":
+        return this.endByShutdown(req, turn.handOffs > 0, "session error after shutdown began");
       case "shipped":
         log.warn({ err, key }, "Session error after a block already shipped; refusing to retry (a retry would re-send delivered blocks)");
         throw err;

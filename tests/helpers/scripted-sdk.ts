@@ -71,6 +71,9 @@ import { vi } from "vitest";
  *   query ends is rejected, as `Query.cleanup` in the bundled sdk.mjs does
  *   (read, not observed): as the stream's error is read, or at the crash
  *   itself with `cleanupAtCrash`, or once `sdk.cleanup` passes when armed;
+ *   one sent once the child exited, before Tomo read its stream's error, is
+ *   rejected at once, as the transport's write throws (`process_not_ready`);
+ *   a child's death carries the `errorClass` the SDK gives it;
  *   `sdk.read`, armed, holds frames already sent until Tomo may read them.
  *
  * Where it is not the CLI (docs/turn-dispatch-invariants.md, "The harness"):
@@ -140,11 +143,19 @@ export type TurnScript = ScriptStep[] | ((prompt: string) => ScriptStep[]);
 const TERMINAL = (s: ScriptStep): boolean =>
   "result" in s || "throws" in s || "end" in s || "exit" in s || "signal" in s || "hang" in s;
 
-/** The SDK transport's error for a child that died (`getProcessExitError` in the bundled sdk.mjs). */
+/** The SDK transport's error for a child that died (`getProcessExitError` in the bundled sdk.mjs), with the `errorClass` it carries. */
 const exitMessage = (code: number): string => `Claude Code process exited with code ${code}`;
 export const signalMessage = (signal: string): string => `Claude Code process terminated by signal ${signal}`;
+const childDied = (code: number | null, signal?: string): Error => signal
+  ? Object.assign(new Error(signalMessage(signal)), { errorClass: "process_killed_by_signal", signal })
+  : Object.assign(new Error(exitMessage(code ?? 1)), { errorClass: "process_exited_nonzero", exitCode: code });
+/** What the SDK's transport throws on a write once its child exited (`write` in sdk.mjs: the exit cleared `ready`). */
+const notReady = (): Error => Object.assign(new Error("ProcessTransport is not ready for writing"), { transportError: "process_not_ready" });
 /** What the real SDK's `Query.cleanup` rejects a pending control request with when no stream error is given (`qF` in sdk.mjs). */
 const queryClosed = (): Error => Object.assign(new Error("Query closed before response received"), { transportError: "query_closed" });
+
+/** How the fake's CLI answers an interrupt (`ScriptedSdk.interruptAnswer`). */
+export type InterruptAnswerKind = "answer" | "reject" | "receipt-only" | "keeps";
 
 /** What the fake answers for a turn no script was queued for. */
 export const replyTo = (prompt: string): string => `re:${prompt}`;
@@ -177,6 +188,11 @@ class Gates {
   release(name: string): void {
     this.armed.delete(name);
     for (const w of this.waiters.get(name)?.splice(0) ?? []) w.resolve();
+  }
+
+  /** Lets the oldest waiter through; the gate stays armed for the rest. */
+  releaseOne(name: string): void {
+    this.waiters.get(name)?.shift()?.resolve();
   }
 
   /** Is something waiting at the gate now? */
@@ -540,12 +556,12 @@ export class FakeQuery {
     if ("signal" in step) {
       turn.end = "exit";
       this.exitChild(null, step.signal);
-      this.push({ __throw: new Error(signalMessage(step.signal)) });
+      this.push({ __throw: childDied(null, step.signal) });
       return true;
     }
     turn.end = "exit";
     this.exitChild(step.exit);
-    this.push({ __throw: new Error(exitMessage(step.exit)) });
+    this.push({ __throw: childDied(step.exit) });
     return true;
   }
 
@@ -593,7 +609,7 @@ export class FakeQuery {
     if (this.closed || this.dead) return;
     if (this.running) { this.running.turn.end = "exit"; this.running.aborted = true; this.running.abort.resolve(); }
     this.exitChild(signal ? null : code, signal);
-    const err = new Error(signal ? signalMessage(signal) : exitMessage(code));
+    const err = childDied(code, signal);
     // The real SDK's cleanup runs as the transport fails, while frames before the error may still wait to be read.
     if (this.sdk.cleanupAtCrash) this.failPendingControl(err);
     this.push({ __throw: err });
@@ -642,7 +658,7 @@ export class FakeQuery {
       this.running.abort.resolve();
     }
     const signal = this.sdk.closeSignal;
-    if (signal && !this.dead) this.closeError = new Error(signalMessage(signal));
+    if (signal && !this.dead) this.closeError = childDied(null, signal);
     const w = this.wake;
     this.wake = null;
     w?.();
@@ -676,12 +692,15 @@ export class FakeQuery {
   async interrupt(): Promise<{ still_queued: string[] }> {
     this.interrupts.push(this.running?.turn.n ?? 0);
     this.sdk.event(`sdk${this.n}:interrupt:${this.running?.turn.n ?? 0}`);
+    if (this.dead && !this.closed) throw notReady();
     // The SDK writes it behind the message it pulled, so the CLI reads the
     // two in order: sent before the first turn started, it is latched.
     if (this.turns.length === 0 && !this.closed) this.latched = true;
     await this.pendingControl(this.sdk.gates.pass("sdk.interrupt"));
-    if (this.sdk.interruptAnswer === "reject") throw new Error("interrupt refused");
-    if (this.sdk.interruptAnswer === "receipt-only") return { still_queued: [] };
+    const answer = this.sdk.interruptAnswers.shift() ?? this.sdk.interruptAnswer;
+    if (answer === "reject") throw new Error("interrupt refused");
+    if (answer === "receipt-only") return { still_queued: [] };
+    if (answer === "keeps") return { still_queued: [...(this.running?.turn.inputs ?? [])] };
     // A message the CLI holds but no turn took survives (SDKControlInterruptResponse.still_queued);
     // a latched one is listed too, though its turn starts aborted.
     const stillQueued = [...this.doomed.splice(0), ...this.queued.map((m) => m.uuid!)];
@@ -700,6 +719,7 @@ export class FakeQuery {
     return async (uuid: string) => {
       this.cancels.push(uuid);
       this.sdk.event(`sdk${this.n}:cancel`);
+      if (this.dead && !this.closed) throw notReady();
       await this.pendingControl(this.sdk.gates.pass("sdk.cancel"));
       if (this.closed || this.dead) throw queryClosed();
       const taken = this.inputs.find((i) => i.uuid === uuid);
@@ -752,9 +772,20 @@ export class ScriptedSdk {
    * What an interrupt does once `sdk.interrupt` passes: end the turn (the
    * CLI's answer), reject, or answer with an empty receipt while the turn
    * goes on to its end (`receipt-only`: the CLI acknowledged it, its result
-   * not yet out).
+   * not yet out), or answer with a receipt listing the running turn's
+   * messages as still to run, the turn going on (`keeps`).
    */
-  interruptAnswer: "answer" | "reject" | "receipt-only" = "answer";
+  interruptAnswer: InterruptAnswerKind = "answer";
+  /** One answer per interrupt, oldest first, before `interruptAnswer` (`answerOneInterrupt`). */
+  readonly interruptAnswers: InterruptAnswerKind[] = [];
+
+  /** The oldest interrupt held at `sdk.interrupt` gets `answer`; the others stay held. False when none is held. */
+  answerOneInterrupt(answer: InterruptAnswerKind): boolean {
+    if (!this.gates.isWaiting("sdk.interrupt")) return false;
+    this.interruptAnswers.push(answer);
+    this.gates.releaseOne("sdk.interrupt");
+    return true;
+  }
   /** Offer `mcpServerStatus()` (behind the `sdk.mcpStatus` gate): the manager's pre-turn MCP read. */
   answersMcpStatus = false;
   /** Offer `cancelAsyncMessage()` (behind the `sdk.cancel` gate), as the SDK does; off for an SDK without it. */
@@ -804,6 +835,7 @@ export class ScriptedSdk {
     this.active.clear();
     this.maxConcurrentTurnsPerKey = 0;
     this.interruptAnswer = "answer";
+    this.interruptAnswers.length = 0;
     this.cleanupAtCrash = false;
     this.answersMcpStatus = false;
     this.cancelsQueued = true;

@@ -141,6 +141,14 @@ describe("every interleaving keeps the turn path's invariants", { timeout: Math.
     await expectOnly(run, ["stop", "answer", "crash"], [], [STOP_OUTLIVED, STOP_AFTER_RESULT]);
   });
 
+  it("two Stops, the CLI refusing the first, and a crash (sampled): the second, unanswered at the death, ends the turn stopped, never run again [P2, R1]", async (run) => {
+    await expectOnly(run, ["stop", "stop2", "refuse", "crash"], [], [STOP_OUTLIVED]);
+  });
+
+  it("two Stops, one refused, the rest answered, and a crash (sampled) [P2, R1]", async (run) => {
+    await expectOnly(run, ["stop", "stop2", "refuse", "answer", "crash"], [], [STOP_OUTLIVED]);
+  });
+
   it("a steer, a Stop, the CLI's answer and a crash (sampled): a steer folded into the stopped turn goes with it [P2, R3, ST1]", async (run) => {
     await expectOnly(run, ["steer", "stop", "answer", "crash"], [F4], [STOP_OUTLIVED]);
   });

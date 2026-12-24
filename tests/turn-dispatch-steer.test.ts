@@ -380,6 +380,33 @@ describe("a steer sent just after a promoted steer's turn started (Q5)", () => {
     await expectHealthy(h);
   });
 
+  it("two steers sent after the promoted steer's turn started, before its echo: neither is taken as batched; the CLI runs them after it [ST1, B2]", async () => {
+    const h = createTurnHarness({ unowned: true });
+    scriptedSdk.script([{ text: "c1" }, { gate: "hold" }, { result: "success" }], [{ text: "r1" }, { gate: "hold1" }, { result: "success" }], [{ text: "r23" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    const s1 = h.steer("s1");
+    await h.settle();
+    scriptedSdk.gates.arm("sdk.contextUsage");
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("sdk.contextUsage")).toBe(true);
+    const s2 = h.steer("s2");
+    const s3 = h.steer("s3");
+    await h.settle();
+    scriptedSdk.gates.release("sdk.contextUsage");
+    await h.settle();
+    expect([s2.outcome, s3.outcome]).toEqual([undefined, undefined]);
+    scriptedSdk.gates.release("hold1");
+    await h.settle();
+    expect([value(t), value(s1)]).toEqual(["c1", "r1"]);
+    // The CLI runs the two as one batch: the first owns it, the second is merged into it.
+    expect([value(s2), value(s3)]).toEqual(["r23", STEER_MERGED]);
+    expect(h.unowned).toEqual([]);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
   it("an init naming none on a CLI that names them (a guard; not observed): not taken as batched either [ST1, B2]", async () => {
     scriptedSdk.initOmits = new Set(["s1"]);
     const h = createTurnHarness({ unowned: true });
@@ -392,7 +419,7 @@ describe("a steer sent just after a promoted steer's turn started (Q5)", () => {
     await expectHealthy(h);
   });
 
-  it("an init naming nothing (a CLI that never names them): taken as batched, as before; its own turn's reply then goes to the unowned-turn target (Q5, what is left) [ST1]", async () => {
+  it("an init naming nothing (a CLI that never names them): taken as batched into the promoted turn; its own turn's reply then goes to the unowned-turn target (Q5, what is left) [ST1]", async () => {
     scriptedSdk.initNamesMessages = false;
     const h = createTurnHarness({ unowned: true });
     const { s1, s2 } = await steerAfterPromotedTurnStarted(h);
@@ -406,6 +433,25 @@ describe("a steer sent just after a promoted steer's turn started (Q5)", () => {
 });
 
 describe("a steer whose echo does not come back as sent", () => {
+  it("a steer the CLI takes, with no echo, into a turn it started itself while no request was claimed (no unowned-turn target, the owner's message parked): it joins that turn on the CLI's word, and the parked message runs on its own [ST1, B2, F7]", async () => {
+    const h = createTurnHarness();
+    h.send("warm");
+    await h.settle();
+    scriptedSdk.current(OWNER)!.cliTurn([{ gate: "cli" }, { echo: true, silent: true, of: ["s"] }, { text: "x" }, { result: "success", uuids: "none" }]);
+    await h.settle();
+    const t = h.send("p");
+    await h.settle();
+    const st = h.steer("s");
+    await h.settle();
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    expect(value(st)).toBe(STEER_MERGED);
+    expect(value(t)).toBe(replyTo("p"));
+    expect(scriptedSdk.turnsOn(OWNER).map((x) => x.selfStarted)).toEqual([false, true, false]);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
   async function foldedWithEcho(echo: import("./helpers/scripted-sdk.js").ScriptStep, steering = true, result: import("./helpers/scripted-sdk.js").ScriptStep = { result: "success" }) {
     const h = createTurnHarness({ timeoutMs: 60_000, steering });
     const t = await heldTurn(h, [{ text: "a1" }, { gate: "hold" }, { tool: "Bash" }, echo, { toolResult: "ok" }, { text: "a2" }, result]);

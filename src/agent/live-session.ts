@@ -1421,6 +1421,7 @@ export class LiveSession implements RuntimeSession {
   }
 
   private joinRequest(req: MessageRequest, echoed: boolean): void {
+    req.onFolded?.();
     req.mirrorJoined = req.onJoined?.(this.currentRequest?.replyContext, echoed) ?? false;
     if (req.onJoined && this.currentRequest?.replyContext) this.currentRequest.replyContext.webJoined = true;
     // The joined message is now the latest one this turn answers.
@@ -1543,7 +1544,7 @@ export class LiveSession implements RuntimeSession {
    */
   async steer(options: SteerOptions): Promise<string> {
     const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience, join = {} } = options;
-    const { replyContext, onJoined, canJoin, onHandedOff, onPromptHandedOff } = join;
+    const { replyContext, onJoined, canJoin, onHandedOff, onPromptHandedOff, onFolded } = join;
     if (!this.alive) throw new Error("Session is closed");
     // Re-checked at injection with no await: missing audience evidence fails
     // closed, back to the queue (SteerDeclinedError).
@@ -1584,6 +1585,7 @@ export class LiveSession implements RuntimeSession {
         ...(onBlock ? { onBlock } : {}),
         ...(onBlockAbandoned ? { onBlockAbandoned } : {}),
         ...(onBlockRetract ? { onBlockRetract } : {}),
+        ...(onFolded ? { onFolded } : {}),
       };
       // Keyed on the text the CLI received (note included): that is what it
       // echoes back, and matchSteerEchoes compares verbatim.

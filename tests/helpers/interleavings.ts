@@ -115,13 +115,15 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<strin
 /**
  * The edge states a schedule reached, as `shape:` codes (no violation), so a
  * scenario can show it still reaches the states a fixed finding was about:
- * a turn refused by shutdown before any CLI took its prompt, a Stop pressed
- * before the pull or after the result.
+ * a turn refused by shutdown before any CLI took its prompt, a steer folded
+ * into another request's turn that then failed, a Stop pressed before the
+ * pull or after the result.
  */
 function shapes(h: TurnHarness): string[] {
   const found: string[] = [];
   for (const t of h.handles) {
     if (t.outcome?.kind === "resolved" && t.outcome.value === SHUTDOWN_NOT_PROCESSED && t.promptHandedOff === 0) found.push(`shape:refused-untaken:${t.id}`);
+    if (t.steer && t.folded && t.outcome?.kind === "rejected") found.push(`shape:folded-steer-failed:${t.id}`);
   }
   for (const s of h.stops) {
     if (s.target && s.beforePull) found.push(`shape:stop-before-pull:${s.target}`);

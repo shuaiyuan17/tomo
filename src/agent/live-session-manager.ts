@@ -1207,7 +1207,7 @@ export class LiveSessionManager {
       return await this.runTurnOnSession(key, session, steer, () => handOffs > 0 || req.replyContext?.stopped !== true, () => (steer
         ? session!.steer({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience: steerAudience, join: {
           replyContext: req.replyContext, onJoined: req.onJoined, onHandedOff: req.onHandedOff,
-          onPromptHandedOff,
+          onPromptHandedOff, onFolded: req.onFolded,
           canJoin: () => this.deps.isOwnAudienceTurn(key) } })
         : session!.send({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds })));
     } catch (err) {
@@ -1261,12 +1261,14 @@ export class LiveSessionManager {
         if (this.stopping) throw err;
 
         // No retry once anything shipped: a re-run is a new sampling, so it
-        // would repeat or swallow blocks; skipping by index is unsound. Turns
+        // would repeat or swallow blocks; skipping by index is unsound. Nor
+        // for a steer folded into another request's turn: the model has it,
+        // and that turn's retry resumes a transcript that holds it. Turns
         // that shipped nothing still retry.
         if (hasShipped?.()) {
           log.warn(
             { err, key },
-            "Session error after a block already shipped; refusing to retry (a retry would re-send delivered blocks)",
+            "Session error after the turn shipped, or for a steer folded into another turn; not retrying",
           );
           throw err;
         }

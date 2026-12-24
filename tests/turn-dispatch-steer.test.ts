@@ -377,7 +377,7 @@ describe("a steer when the CLI dies under the turn", () => {
     await expectHealthy(h);
   });
 
-  it("a chat steer the dead CLI had echoed into its turn runs again as its own turn (finding F2, current behaviour) [ST1]", async () => {
+  it("a chat steer the dead CLI had echoed into its turn is not run again: it shares the turn's fate, as a web steer does [ST1, R1]", async () => {
     const h = createTurnHarness();
     const t = await heldTurn(h, [{ gate: "hold" }, { echo: true }, { gate: "hold2" }, { exit: 1 }]);
     const s = h.steer("s");
@@ -386,19 +386,43 @@ describe("a steer when the CLI dies under the turn", () => {
     await h.settle();
     // The CLI took "s" into the running turn (echoed): the model has read it.
     expect(turnsTaking("s")).toBe(1);
+    expect(s.folded).toBe(true);
     scriptedSdk.gates.release("hold2");
     await h.settle();
-    // Current behaviour: nothing shipped, and a chat steer has no hand-off
-    // record (TurnRunner's join hooks are web-only), so the steer is retried
-    // as a turn of its own on the resumed conversation: two CLI turns took it.
-    // ST1 says one; R1 accepts a re-run only for the turn that failed.
-    expect(value(s)).toBe(replyTo("s"));
-    expect(turnsTaking("s"), pinned("F2/ST1")).toBe(2);
+    // The turn retries on a session that resumes the conversation, which
+    // holds the folded steer (the CLI writes it as a queued_command): the
+    // steer is not sent again, and its sender gets the session error.
+    expect(error(s).message).toMatch(/process exited/);
+    expect(turnsTaking("s")).toBe(1);
     expect(value(t)).toBe(replyTo("p"));
+    expect(scriptedSdk.queries[1].inputs.map((i) => i.text)).toEqual(["p"]);
+    expect(checkTrace(h)).toEqual([]);
     await expectHealthy(h);
   });
 
-  it("a chat steer merged into a turn that had already shipped a block is run again on its own, though the turn is not retried (finding F2, current behaviour) [ST1, R3]", async () => {
+  it("a chat steer batched into a promoted steer's turn is not run again either [ST1, R1]", async () => {
+    const h = createTurnHarness();
+    const t = await heldTurn(h, [{ gate: "hold" }, { text: "t1" }, { result: "success" }]);
+    scriptedSdk.script([{ gate: "hold2" }, { exit: 1 }]);
+    const a = h.steer("a");
+    await h.settle();
+    const b = h.steer("b");
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(value(t)).toBe("t1");
+    expect(b.folded).toBe(true);
+    scriptedSdk.gates.release("hold2");
+    await h.settle();
+    expect(turnsTaking("b")).toBe(1);
+    expect(error(b).message).toMatch(/process exited/);
+    expect(a.folded).toBe(false);
+    expect(value(a)).toBe(replyTo("a"));
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("a chat steer merged into a turn that had already shipped a block fails with the turn; neither is run again [ST1, R3]", async () => {
     const h = createTurnHarness();
     const t = await heldTurn(h, [{ text: "a1" }, { gate: "hold" }, { tool: "Bash" }, { echo: true }, { toolResult: "ok" }, { gate: "hold2" }, { exit: 1 }]);
     const s = h.steer("s");
@@ -408,13 +432,11 @@ describe("a steer when the CLI dies under the turn", () => {
     expect(turnsTaking("s")).toBe(1);
     scriptedSdk.gates.release("hold2");
     await h.settle();
-    // R3 holds for the turn (a1 shipped: not retried, it fails) but is kept
-    // per request: the steer's own sink shipped nothing, so it is retried as
-    // a turn of its own. ST1 expects one CLI turn to take it.
     expect(t.shipped).toEqual(["a1"]);
     expect(error(t).message).toMatch(/process exited/);
-    expect(value(s)).toBe(replyTo("s"));
-    expect(turnsTaking("s"), pinned("F2/ST1")).toBe(2);
+    expect(error(s).message).toMatch(/process exited/);
+    expect(turnsTaking("s")).toBe(1);
+    expect(scriptedSdk.queries).toHaveLength(1);
     await expectHealthy(h);
   });
 

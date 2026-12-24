@@ -31,7 +31,7 @@ const SEED = Number(process.env.FC_SEED ?? 20261223);
 const RUNS = Number(process.env.FC_RUNS ?? 150);
 
 /** The findings' exact codes (kinds), docs/turn-dispatch-invariants.md. Anything else fails. */
-const ALLOWED = ["F2:folded-chat-steer-rerun", "F4:build-order"];
+const ALLOWED = ["F4:build-order"];
 
 /** How a turn's script goes. */
 const SHAPES = ["plain", "held", "heldEcho", "crashEarly", "crashLate", "errorResult", "apiError", "streamEnd", "signal", "hang"] as const;

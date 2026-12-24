@@ -50,6 +50,8 @@ interface TurnHandle {
   joined: boolean;
   /** A web steer reached the SDK's input queue (`onHandedOff`). */
   steerHandedOff: boolean;
+  /** The CLI folded this steer into the running turn (`onFolded`, any steer). */
+  folded: boolean;
   shutdownInterrupted: boolean;
   flushedOnShutdown: number;
   rewound: boolean;
@@ -210,7 +212,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     const replyContext: ReplyContext = { turnId: id, channel: opts.web ? "web" : "telegram", ...(opts.web ? { requestId: id } : {}), ...(opts.interactive ?? opts.web ? { interactive: true } : {}) };
     let settleDone!: (o: Outcome) => void;
     const h: TurnHandle = {
-      id, key, prompt, steer, shipped: [], delivered: [], abandoned: 0, promptHandedOff: 0, joined: false, steerHandedOff: false,
+      id, key, prompt, steer, shipped: [], delivered: [], abandoned: 0, promptHandedOff: 0, joined: false, steerHandedOff: false, folded: false,
       shutdownInterrupted: false, flushedOnShutdown: 0, rewound: false, lateBlocks: [], dispatchedAt: sdk.queries.length, replyContext,
       done: new Promise<Outcome>((r) => { settleDone = r; }),
     };
@@ -227,13 +229,14 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
         h.delivered.push(block);
       },
       onBlockAbandoned: () => { h.abandoned++; },
-      // TurnRunner's rule: shipped, joined or (a web steer) handed off counts as shipped.
-      hasShipped: () => h.shipped.length > 0 || h.joined || h.steerHandedOff,
+      // TurnRunner's rule: shipped, folded or joined, or (a web steer) handed off counts as shipped.
+      hasShipped: () => h.shipped.length > 0 || h.folded || h.joined || h.steerHandedOff,
       onPromptHandedOff: () => { h.promptHandedOff++; },
       flushOnShutdown: () => { h.flushedOnShutdown++; return h.shipped.length > 0; },
       onShutdownInterrupted: () => { h.shutdownInterrupted = true; },
       onRewound: () => { h.rewound = true; },
-      // As TurnRunner: only a web request (one with a requestId) gets the join hooks.
+      // As TurnRunner: every steer records a fold; only a web request (one with a requestId) gets the join hooks.
+      ...(steer ? { onFolded: () => { h.folded = true; } } : {}),
       ...(opts.web && steer ? {
         onJoined: () => { h.joined = true; return false; },
         onHandedOff: () => { h.steerHandedOff = true; },
@@ -284,7 +287,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
 //
 // `checkTrace` reads the whole recorded trace and returns each violation as a
 // code (`<kind>:<request or block>`). A finding the tests pin today has a code
-// that names it and describes its shape exactly (`F2:…`); the same symptom
+// that names it and describes its shape exactly (`F4:…`); the same symptom
 // reached another way gets the generic code, so an allowance for a known
 // finding never hides a new bug. tests/turn-harness-checkers.test.ts holds a
 // hand-built bad trace for every code.
@@ -369,25 +372,22 @@ export function checkTrace(h: TurnHarness): string[] {
     if (t.outcome.kind === "rejected" && t.outcome.error instanceof SteerDeclinedError && !t.steer) add(`declined-not-steer:${t.id}`);
 
     // A message reaches the model in one CLI turn, or again only when a
-    // session error ended every earlier one before anything shipped (R1).
+    // session error ended every earlier one before anything shipped (R1),
+    // each of them its own: a steer folded into another request's turn
+    // shares that turn's fate and never runs again on its own (ST1, R3).
     const taking = turnsTaking(sdk, t.key, t.prompt);
     if (taking.length > 1) {
       const earlier = taking.slice(0, -1);
       const retried = earlier.every(endsInRetry)
         && !t.shipped.some((b) => producers(sdk, b).some((p) => earlier.some((e) => e.n === p.turn)));
       const ownedEarlier = earlier.every((turn) => ownerText(sdk, t.key, turn) === t.prompt);
-      // F2: a chat steer folded into another request's turn (not that turn's
-      // first message) that a session error ended, run again on its own.
-      const folded = t.steer && t.replyContext.channel !== "web" && earlier.length === 1
-        && ownerText(sdk, t.key, earlier[0]!) !== t.prompt && SESSION_ERROR_ENDS.has(earlier[0]!.end);
-      if (folded) add(`F2:folded-chat-steer-rerun:${t.id}`);
-      else if (!(retried && ownedEarlier)) add(`${t.steer ? "steer-rerun" : "rerun"}:${t.id}`);
+      if (!(retried && ownedEarlier)) add(`${t.steer ? "steer-rerun" : "rerun"}:${t.id}`);
     }
     // R1: a CLI killed by a signal before anything shipped is retried like
     // any other exit. Not retried: the one CLI turn that took it ran on the
     // CLI it was dispatched to (the newest then, or the first one built); a
     // retry runs on a later one.
-    if (t.outcome.kind === "rejected" && /terminated by signal/.test(t.outcome.error.message) && t.shipped.length === 0 && !t.steerHandedOff
+    if (t.outcome.kind === "rejected" && /terminated by signal/.test(t.outcome.error.message) && t.shipped.length === 0 && !t.steerHandedOff && !t.folded
       && taking.length === 1 && sdk.queries.find((q) => q.turns.includes(taking[0]!))?.n === Math.max(t.dispatchedAt - 1, 0)) {
       add(`unretried:${t.id}`);
     }

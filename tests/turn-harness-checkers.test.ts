@@ -126,10 +126,10 @@ describe("each bad trace is rejected", () => {
     });
   }
 
-  it("a finding's code is given only for its exact shape: a steer taken twice another way gets the generic code", async () => {
+  it("a steer folded into another request's turn that a session error ended, then taken again, is a re-run", async () => {
     const h = await trace();
-    // s1 was folded into p1's turn, which ended cleanly: not F2's shape.
-    takenAgain("s1", "exit");
+    scriptedSdk.queries[0]!.turns[0]!.end = "exit";
+    takenAgain("s1", "result");
     expect(checkTrace(h).filter((c) => c.includes("T2"))).toEqual(["steer-rerun:T2"]);
   });
 

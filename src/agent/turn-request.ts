@@ -41,6 +41,8 @@ interface SteerJoin {
   onHandedOff?: () => void;
   /** See MessageRequest.onPromptHandedOff (any steered input, not only web). */
   onPromptHandedOff?: () => void;
+  /** See TurnRequest.onFolded (any steered input, not only web). */
+  onFolded?: () => void;
 }
 /** The input fields send() and steer() share. */
 interface TurnInputOptions {
@@ -79,6 +81,12 @@ export interface TurnRequest {
   replyContext?: ReplyContext;
   /** True opts the joined request into block delivery. `echoed`: the CLI echoed its text (the model has it). */
   onJoined?: (parent: ReplyContext | undefined, echoed: boolean) => boolean;
+  /**
+   * The CLI folded this steered message into the turn running for another
+   * request (echoed, or batched into a promoted steer's turn): it is part of
+   * that turn now, and never runs as a turn of its own. Called as it joins.
+   */
+  onFolded?: () => void;
   mirrorJoined?: boolean;
   resolve: (response: string) => void | Promise<void>;
   reject: (err: Error) => void | Promise<void>;

@@ -115,7 +115,7 @@ describe("each bad trace is rejected", () => {
     ["a turn that failed with a signal, nothing shipped", (h) => {
       h.handles[2]!.shipped = [];
       h.handles[2]!.outcome = { kind: "rejected", error: new Error("Claude Code process terminated by signal SIGKILL") };
-    }, "F6:signal-not-retried:T3"],
+    }, "unretried:T3"],
   ];
 
   for (const [name, mutate, code] of cases) {

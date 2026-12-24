@@ -724,29 +724,165 @@ describe("a session replaced, retired or held mid-turn", () => {
 });
 
 describe("a CLI killed by a signal", () => {
-  it("before anything shipped, the turn fails with the signal and is not retried (finding F6, current behaviour) [R1]", async () => {
+  it("before anything shipped: retried once on a new session that resumes the same conversation, like any other exit [R1]", async () => {
     const h = createTurnHarness();
-    scriptedSdk.script([{ tool: "Bash" }, { signal: "SIGKILL" }]);
+    scriptedSdk.script([{ tool: "Bash" }, { signal: "SIGKILL" }], [{ text: "f1" }, { result: "success" }]);
     const t = h.send("p");
     await h.settle();
-    // isRecoverableSessionError knows "process exited", "session closed" and
-    // "No conversation found", not the SDK's "terminated by signal": R1
-    // expects one retry on a new session that resumes the conversation.
-    expect(rejectedWith(t).message, pinned("F6/R1")).toBe(signalMessage("SIGKILL"));
-    expect(scriptedSdk.queries, pinned("F6/R1")).toHaveLength(1);
+    expect(resolvedWith(t)).toBe("f1");
+    expect(scriptedSdk.queries).toHaveLength(2);
     expect(scriptedSdk.queries[0].transport.process.signalCode).toBe("SIGKILL");
-    expect(checkTrace(h)).toEqual(["F6:signal-not-retried:T1"]);
-    await expectSessionUsable(h);
+    expect(t.promptHandedOff).toBe(2);
+    const first = h.opens[0]!.plannedId!;
+    expect(h.opens[1]).toEqual({ key: OWNER, resumeId: first });
+    expect(h.prepared).toEqual([first]);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
   });
 
-  it("a crash by signal from outside a turn's script is the same [R1]", async () => {
+  it("a kill from outside the turn's script is the same: one retry [R1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.script([{ tool: "Bash" }, { gate: "hold" }, { result: "success" }]);
     const t = h.send("p");
     await h.settle();
     scriptedSdk.current(OWNER)!.crash(0, "SIGTERM");
     await h.settle();
-    expect(rejectedWith(t).message, pinned("F6/R1")).toBe(signalMessage("SIGTERM"));
+    expect(resolvedWith(t)).toBe(replyTo("p"));
+    expect(scriptedSdk.queries).toHaveLength(2);
+    await expectHealthy(h);
+  });
+
+  it("a kill on the retry too fails the turn with the signal: exactly one retry [R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ signal: "SIGKILL" }], [{ signal: "SIGKILL" }]);
+    const t = h.send("p");
+    await h.settle();
+    expect(rejectedWith(t).message).toBe(signalMessage("SIGKILL"));
+    expect(scriptedSdk.queries).toHaveLength(2);
+    await expectHealthy(h);
+  });
+
+  it("after a block shipped: no retry, the block is not sent again, the turn fails with the signal [R3]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ text: "g1" }, { signal: "SIGKILL" }]);
+    const t = h.send("p");
+    await h.settle();
+    expect(t.shipped).toEqual(["g1"]);
+    expect(rejectedWith(t).message).toBe(signalMessage("SIGKILL"));
+    expect(scriptedSdk.queries).toHaveLength(1);
+    await expectHealthy(h);
+  });
+});
+
+describe("a CLI Tomo closes itself, which the SDK then reports killed by a signal", () => {
+  // The SDK ends a closed child with SIGTERM (SIGKILL 5 s later), and its
+  // stream then rejects with "terminated by signal": the close must have
+  // ended the turn first, in its own way, or that would now be retried. No
+  // turn here ships a block, so nothing else stands in the retry's way.
+  beforeEach(() => { scriptedSdk.closeSignal = "SIGTERM"; });
+
+  async function heldTurn(h: Harness, steps: import("./helpers/scripted-sdk.js").ScriptStep[] = [{ tool: "Bash" }, { gate: "hold" }, { result: "success" }]): Promise<Handle> {
+    scriptedSdk.script(steps);
+    const t = h.send("p");
+    await h.settle();
+    return t;
+  }
+
+  /** The closed CLI died by the signal, and no second CLI took the turn's prompt. */
+  function expectKilledNotRetried(t: Handle): void {
+    expect(scriptedSdk.queries[0].transport.process.signalCode).toBe("SIGTERM");
+    expect(scriptedSdk.inputsOn(OWNER).filter((i) => i.text === t.prompt)).toHaveLength(1);
+  }
+
+  it("shutdown: the turn is cut short, not retried [X1, R1]", async () => {
+    const h = createTurnHarness();
+    const t = await heldTurn(h);
+    expect(await h.manager.stop()).toBe(true);
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.shutdownInterrupted).toBe(true);
+    expect(scriptedSdk.queries).toHaveLength(1);
+    expectKilledNotRetried(t);
+  });
+
+  it("/new: the turn ends interrupted, not retried [I1, R1]", async () => {
+    const h = createTurnHarness();
+    const t = await heldTurn(h);
+    h.manager.closeForNewSession(OWNER);
+    await h.settle();
+    expect(rejectedWith(t)).toBeInstanceOf(TurnInterruptedError);
+    expect(t.rewound).toBe(true);
+    expectKilledNotRetried(t);
+    await expectHealthy(h);
+  });
+
+  it("/rewind: the turn ends interrupted, not retried [I1, R1]", async () => {
+    const h = createTurnHarness();
+    const t = await heldTurn(h);
+    const { release } = await h.manager.suspendForRewind(OWNER);
+    await h.settle();
+    expect(rejectedWith(t)).toBeInstanceOf(TurnInterruptedError);
+    expect(t.rewound).toBe(true);
+    release();
+    expectKilledNotRetried(t);
+    await expectHealthy(h);
+  });
+
+  it("the inactivity timeout: the turn fails timed out, not retried; the next turn resumes [R4, R1]", async () => {
+    const h = createTurnHarness({ timeoutMs: 60_000 });
+    const t = await heldTurn(h, [{ tool: "Bash" }, { hang: true }]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await h.settle();
+    expect(rejectedWith(t).message.startsWith(QUERY_TIMEOUT_ERROR_PREFIX)).toBe(true);
+    expectKilledNotRetried(t);
+    expect(scriptedSdk.queries).toHaveLength(1);
+    await expectHealthy(h);
+    expect(scriptedSdk.queries).toHaveLength(2);
+  });
+
+  it("Stop's hard stop (the CLI left the interrupt unanswered): the turn fails stopped, not retried [P1, R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.gates.arm("sdk.interrupt");
+    const t = await heldTurn(h, [{ tool: "Bash" }, { hang: true }]);
+    const stopped = h.stop(OWNER);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await h.settle();
+    expect(await stopped).toBe(true);
+    expect(rejectedWith(t)).toBeInstanceOf(TurnInterruptedError);
+    expectKilledNotRetried(t);
+    scriptedSdk.gates.release("sdk.interrupt");
+    await expectHealthy(h);
+  });
+
+  it("a forced compaction's interrupt: the turn ends interrupted, not retried [C1, R1]", async () => {
+    const h = createTurnHarness();
+    const t = await heldTurn(h, [{ tool: "Bash" }, { hang: true }]);
+    const hold = h.manager.holdForForceCompact(OWNER)!;
+    const quiesce = h.manager.quiesceForForceCompact(hold, () => true);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await h.settle();
+    expect(await quiesce).toBe(scriptedSdk.queries[0].sessionId);
+    expect(rejectedWith(t)).toBeInstanceOf(TurnInterruptedError);
+    expectKilledNotRetried(t);
+    hold.release();
+    await expectHealthy(h);
+  });
+
+  it("a session replaced between turns (a compact reload, a retired prompt): the finished turn stays finished and the next runs once [S2, R1]", async () => {
+    const h = createTurnHarness();
+    const t = await heldTurn(h);
+    writeFileSync(getCompactTriggerPath(scriptedSdk.sessionIdFor(OWNER), config.sdkSessionsDir), "compact\n");
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(resolvedWith(t)).toBe(EMPTY_REPLY);
+    expectKilledNotRetried(t);
+    h.manager.retirePrompt(OWNER);
+    const next = h.send("p2");
+    await h.settle();
+    expect(resolvedWith(next)).toBe(replyTo("p2"));
+    expect(scriptedSdk.inputsOn(OWNER).filter((i) => i.text === "p2")).toHaveLength(1);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
   });
 });
 

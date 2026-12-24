@@ -71,11 +71,16 @@ export const IDLE_REAP_CLOSE_WAIT_MS = 10_000;
 /**
  * Lifecycle failures a reset-and-retry can fix ("No conversation found", the
  * child gone). Narrow: a retry re-runs the whole turn and its side effects.
+ * The child is gone however it died: the SDK's `getProcessExitError` says
+ * "process exited with code N" or "process terminated by signal SIG…". A
+ * close Tomo makes itself fails the turn first, with its own error
+ * (`LiveSession.close`, `interrupt`, `timeoutTurn`), so the child's death that
+ * follows reaches no request.
  */
 function isRecoverableSessionError(errMsg: string): boolean {
   return errMsg.includes("No conversation found")
     || /session (?:is )?closed/i.test(errMsg)
-    || /process exited/i.test(errMsg);
+    || /process (?:exited|terminated by signal)/i.test(errMsg);
 }
 
 /**

@@ -34,8 +34,9 @@ import { vi } from "vitest";
  * - echoes queued messages only when the session asked for replays
  *   (`extraArgs["replay-user-messages"]`, set with `steering` on);
  * - `interrupt()` ends the running turn with a stamped `error_during_execution`
- *   result (the SDK stamps every turn that ran); `close()` ends the stream and,
- *   once `sdk.childExit` passes, the child process.
+ *   result (the SDK stamps every turn that ran); `close()` ends the stream (or,
+ *   with `closeSignal`, rejects it as a child killed by that signal) and, once
+ *   `sdk.childExit` passes, the child process.
  *
  * Where it is not the CLI (docs/turn-dispatch-invariants.md, "The harness"):
  * the pull is taken as the hand-off, though the SDK's sendStream may pull a
@@ -209,6 +210,8 @@ export class FakeQuery {
   /** What the session asked for: `resume`, `sessionId`, replays. */
   readonly options: { resume?: string; sessionId?: string; replays: boolean };
   closed = false;
+  /** What the stream rejects with once closed (`ScriptedSdk.closeSignal`), delivered once. */
+  private closeError: Error | undefined;
   private events: Array<Record<string, unknown> | Sentinel> = [];
   private wake: (() => void) | null = null;
   private queued: UserMessage[] = [];
@@ -464,7 +467,12 @@ export class FakeQuery {
     return {
       next: async () => {
         for (;;) {
-          if (this.closed) return { done: true, value: undefined };
+          if (this.closed) {
+            const err = this.closeError;
+            this.closeError = undefined;
+            if (err) throw err;
+            return { done: true, value: undefined };
+          }
           const event = this.events.shift();
           if (event === undefined) {
             await new Promise<void>((r) => { this.wake = r; });
@@ -487,10 +495,12 @@ export class FakeQuery {
       this.running.aborted = true;
       this.running.abort.resolve();
     }
+    const signal = this.sdk.closeSignal;
+    if (signal && !this.dead) this.closeError = new Error(signalMessage(signal));
     const w = this.wake;
     this.wake = null;
     w?.();
-    void this.sdk.gates.pass("sdk.childExit").then(() => this.exitChild(0));
+    void this.sdk.gates.pass("sdk.childExit").then(() => signal ? this.exitChild(null, signal) : this.exitChild(0));
   }
 
   async interrupt(): Promise<{ still_queued: string[] }> {
@@ -540,6 +550,12 @@ export class ScriptedSdk {
   interruptAnswer: "answer" | "reject" = "answer";
   /** Offer `mcpServerStatus()` (behind the `sdk.mcpStatus` gate): the manager's pre-turn MCP read. */
   answersMcpStatus = false;
+  /**
+   * A CLI Tomo closes dies by this signal, and its stream rejects with the
+   * SDK's "terminated by signal" (the SDK ends a closed child with SIGTERM,
+   * then SIGKILL). Unset: the stream just ends.
+   */
+  closeSignal: string | undefined;
   /** Every text block a CLI turn produced, in order (texts are unique per test, or retried as a whole). */
   readonly blocks: ProducedBlock[] = [];
   /** Where each CLI appends its transcript (the harness sets it to the test's SDK sessions dir). */
@@ -556,6 +572,7 @@ export class ScriptedSdk {
     this.maxConcurrentTurnsPerKey = 0;
     this.interruptAnswer = "answer";
     this.answersMcpStatus = false;
+    this.closeSignal = undefined;
     this.blocks.length = 0;
   }
 

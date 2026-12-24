@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Reliability**: when the Claude CLI was killed by a signal (by the system, say, when memory runs short) before Tomo had sent any of its reply, your message failed with "Claude Code process terminated by signal". It is now sent once more on a fresh CLI that resumes the conversation, as it already was when the CLI exited on its own. A reply that had started to arrive is still not sent again.
 - **Stop**: pressed just as a reply finished (its last words already sent), Stop stopped the message you had sent after it instead, which then failed with "Something went wrong". It now says there is nothing left to stop and leaves the next message alone. A Stop the Claude CLI did not answer within 5 seconds no longer throws away a reply that finished in the meantime.
 - **Stop**: in the brief moment before the Agent SDK takes a message from Tomo (mostly as a session starts), Stop said it worked, but the whole turn then ran and was only labelled stopped. Such a message is now taken back: it never runs, is not answered again after a restart, and a message sent after it still runs. A Stop pressed a moment later still runs the message to its end, labelled stopped (not fixed yet).
 - **Shutdown**: a scheduled job or a group's waiting turn that the Agent SDK had not yet taken when Tomo stopped (behind another turn, or while Tomo checked the MCP servers before the turn) was treated as cut short: the job was marked interrupted and never re-run, and the group's turn was dropped. Both are now kept for after the restart. Chat messages were not affected.

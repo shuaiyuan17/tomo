@@ -383,9 +383,13 @@ export function checkTrace(h: TurnHarness): string[] {
       if (folded) add(`F2:folded-chat-steer-rerun:${t.id}`);
       else if (!(retried && ownedEarlier)) add(`${t.steer ? "steer-rerun" : "rerun"}:${t.id}`);
     }
-    // R1. F6: a CLI killed by a signal before anything shipped is not retried.
-    if (t.outcome.kind === "rejected" && /terminated by signal/.test(t.outcome.error.message) && t.shipped.length === 0 && !t.steerHandedOff) {
-      add(`F6:signal-not-retried:${t.id}`);
+    // R1: a CLI killed by a signal before anything shipped is retried like
+    // any other exit. Not retried: the one CLI turn that took it ran on the
+    // CLI it was dispatched to (the newest then, or the first one built); a
+    // retry runs on a later one.
+    if (t.outcome.kind === "rejected" && /terminated by signal/.test(t.outcome.error.message) && t.shipped.length === 0 && !t.steerHandedOff
+      && taking.length === 1 && sdk.queries.find((q) => q.turns.includes(taking[0]!))?.n === Math.max(t.dispatchedAt - 1, 0)) {
+      add(`unretried:${t.id}`);
     }
     // X1: reported cut short by shutdown though no CLI took the prompt.
     if (t.shutdownInterrupted && t.promptHandedOff === 0) add(`cut-short-untaken:${t.id}`);

@@ -30,7 +30,7 @@ import type { StopOutcome } from "../src/runtime/session.js";
  * message, `cancelAsyncMessage` is a no-op (the queued case is the cancel
  * tests'). The settle-dropped action is not either (no `cancelled` frame).
  *
- * `TRACKER_MODEL_STOPS=3` widens it to three Stops (minutes, not seconds).
+ * `TRACKER_MODEL_STOPS=3` widens it to three Stops (far longer: an hour's timeout).
  */
 
 type CancelKind = "kept" | "unanswered" | "lost";
@@ -245,7 +245,7 @@ describe("overlapping Stops on one turn, every ordering (the real tracker and st
     // The exemption is reached, so the search covers its shape.
     expect([...found.keys()]).toContain("F15");
     expect(runs).toBeGreaterThan(1000);
-  }, 120_000);
+  }, STOPS > 2 ? 3_600_000 : 120_000);
 
   it("finds the H2 gap when it is put back (the answer recorded a step after the decision)", () => {
     const { found } = explore(2, true);

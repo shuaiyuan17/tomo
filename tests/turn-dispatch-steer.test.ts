@@ -639,6 +639,71 @@ describe("a steer when the CLI dies under the turn", () => {
     expect(checkTrace(h)).toEqual([]);
   });
 
+  /** A turn that died with a steer folded in, written down: its retry, holding the steer merged into it, waits at `r1`. */
+  async function mergedIntoHeldRetry(web: boolean, retry: import("./helpers/scripted-sdk.js").ScriptStep[] = [{ gate: "r1" }, { text: "late" }, { result: "success" }]) {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ gate: "hold" }, { echo: true }, { tool: "Read" }, { gate: "hold2" }, { exit: 1 }], retry);
+    const t = h.send("p", { web });
+    await h.settle();
+    const s = h.steer("s", { web });
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    scriptedSdk.gates.release("hold2");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("r1")).toBe(true);
+    expect(s.outcome).toBeUndefined();
+    return { h, t, s };
+  }
+
+  it.each([false, true])("a steer merged into its turn's retry, which shutdown's stop() closes: cut short with it, as a steer merged into a first attempt is (web %s) [ST1, R3, X1]", async (web) => {
+    const { h, t, s } = await mergedIntoHeldRetry(web);
+    const stopping = h.manager.stop();
+    await h.settle();
+    scriptedSdk.gates.release("r1");
+    await h.settle();
+    await stopping;
+    await h.settle();
+    expect(value(t)).toBe("NO_REPLY");
+    expect(t.shutdownInterrupted).toBe(true);
+    expect(value(s)).toBe("NO_REPLY");
+    expect(s.shutdownInterrupted).toBe(true);
+    expect(s.replyContext.joinedFailure).toBeUndefined();
+  });
+
+  it.each([false, true])("a steer merged into its turn's retry, whose CLI dies once shutdown began: cut short with it (web %s) [ST1, R1, X1]", async (web) => {
+    const { h, t, s } = await mergedIntoHeldRetry(web);
+    h.manager.beginShutdown();
+    scriptedSdk.current(OWNER)!.crash(1);
+    await h.settle();
+    expect(value(t)).toBe("NO_REPLY");
+    expect(t.shutdownInterrupted).toBe(true);
+    expect(value(s)).toBe("NO_REPLY");
+    expect(s.shutdownInterrupted).toBe(true);
+    expect(scriptedSdk.queries).toHaveLength(2);
+  });
+
+  it.each([
+    ["/rewind", false], ["/rewind", true], ["/new", false], ["/new", true],
+  ] as const)("a steer merged into its turn's retry, which %s ends: rewound with it, no unanswered note (web %s) [ST1, R3, I1]", async (command, web) => {
+    const { h, t, s } = await mergedIntoHeldRetry(web);
+    let release: (() => void) | undefined;
+    if (command === "/rewind") {
+      const suspended = h.manager.suspendForRewind(OWNER);
+      await h.settle();
+      release = (await suspended).release;
+    } else {
+      h.manager.closeForNewSession(OWNER);
+    }
+    await h.settle();
+    expect(error(t)).toBeInstanceOf(TurnInterruptedError);
+    expect(t.rewound).toBe(true);
+    expect(error(s)).toBeInstanceOf(TurnInterruptedError);
+    expect(s.rewound).toBe(true);
+    expect(s.replyContext.joinedFailure).toBeUndefined();
+    release?.();
+  });
+
   it("a web steer the dead CLI had taken but not written down is not run again: it fails as handed off [ST1, R3]", async () => {
     const h = createTurnHarness();
     const t = await heldTurn(h, [{ gate: "hold" }, { echo: true }, { gate: "hold2" }, { exit: 1 }], { web: true });

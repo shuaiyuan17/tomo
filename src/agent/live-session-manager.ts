@@ -1127,6 +1127,18 @@ export class LiveSessionManager {
     return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, reason);
   }
 
+  /**
+   * X1 for a turn whose session ended once shutdown began: closed by stop(),
+   * or a session error once shutdown had begun (a terminal's signal kills the
+   * CLI children before stop() closes anything). Undefined otherwise.
+   */
+  private endedByShutdown(req: RunWithRetryRequest, message: string, handedOff: boolean, reason: string): string | undefined {
+    const closed = this.endClosedByShutdown(req, message, handedOff, reason);
+    if (closed !== undefined || !(this.stopping || this.shuttingDown) || !isRecoverableSessionError(message)) return closed;
+    log.warn({ key: req.key }, "Session error after shutdown began; not retrying");
+    return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, reason);
+  }
+
   private async dispatchTurn(req: RunWithRetryRequest): Promise<string> {
     const token = { interrupted: false };
     let tokens = this.dispatches.get(req.key);
@@ -1334,8 +1346,8 @@ export class LiveSessionManager {
           attempt.endRetry(retryErr instanceof Error ? retryErr : new Error(String(retryErr)));
           if (token.interrupted) throw new TurnInterruptedError();
           const retryMsg = retryErr instanceof Error && !(retryErr instanceof SdkResultError) ? retryErr.message : "";
-          const retryClosed = this.endClosedByShutdown(req, retryMsg, handedOff, "retry session closed before it took the prompt");
-          if (retryClosed !== undefined) return retryClosed;
+          const retryEnded = this.endedByShutdown(req, retryMsg, handedOff, "retry's session ended after shutdown began");
+          if (retryEnded !== undefined) return retryEnded;
           if (retryErr instanceof Error && retryErr.message.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
             log.warn({ err: retryErr, key }, "Retried query timed out; closed the live session, the conversation stays linked");
             this.closeTimedOut(key, retrySession);
@@ -1353,12 +1365,6 @@ export class LiveSessionManager {
     }
   }
 
-  /**
-   * A steer the CLI folded into another request's turn, whose CLI then died
-   * (R3, ST1): merged into that turn's retry when there is one and the CLI
-   * had written the steer down (the retry resumes a conversation holding it).
-   * Otherwise false: it runs as a turn of its own, once, so it is answered.
-   */
   /**
    * Readies the key for a turn's retry; true when the retry resumes the
    * conversation the first attempt ran in. Only a true resume failure
@@ -1379,6 +1385,12 @@ export class LiveSessionManager {
     return !quotaRetry;
   }
 
+  /**
+   * A steer the CLI folded into another request's turn, whose CLI then died
+   * (R3, ST1): merged into that turn's retry when there is one and the CLI
+   * had written the steer down (the retry resumes a conversation holding it).
+   * Otherwise false: it runs as a turn of its own, once, so it is answered.
+   */
   private async foldedIntoRetry(key: string, fold: { into?: { retried: Promise<boolean> }; uuid: string | undefined }): Promise<boolean> {
     const retried = fold.into ? await fold.into.retried : false;
     // The conversation that retry resumes (closeToResume keeps the link).
@@ -1391,14 +1403,20 @@ export class LiveSessionManager {
   }
 
   /**
-   * A steer merged into its turn's retry is answered there. If the retry dies
-   * too, it ends as a steer merged into a failed turn does (LiveSession's
-   * failTurn): a web steer fails, a chat steer resolves merged with the
-   * failure, so its sender is told it went unanswered.
+   * A steer merged into its turn's retry is answered there. A retry Tomo
+   * ended ends it as a steer merged into a first attempt so ended: rewound by
+   * /rewind or /new, cut short by shutdown. A retry that died otherwise ends
+   * it as a steer merged into a failed turn: a web steer fails, a chat steer
+   * resolves merged with the failure, so its sender is told it went unanswered.
    */
   private async mergedIntoRetry(req: RunWithRetryRequest, into: TurnAttempt | undefined): Promise<string> {
     const err = into ? await into.retryFailed : undefined;
-    if (!err) return STEER_MERGED;
+    if (!err || !into) return STEER_MERGED;
+    // dispatchTurn tells it rewound: /rewind and /new mark its token too.
+    if (err instanceof TurnInterruptedError) throw err;
+    // Taken by the CLI with that turn: cut short, never refused.
+    const ended = this.endedByShutdown(req, err instanceof SdkResultError ? "" : err.message, true, "merged into a retry shutdown ended");
+    if (ended !== undefined) return ended;
     if (req.onJoined) throw err;
     if (req.replyContext) req.replyContext.joinedFailure = { error: err, shown: false };
     return STEER_MERGED;

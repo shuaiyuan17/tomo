@@ -886,6 +886,29 @@ describe("a turn the CLI started itself, running ahead of a queued message (F9, 
     await expectHealthy(h);
   });
 
+  // Each fold signal alone is enough (observed together: echo, then
+  // `started`, then the stamped frame; with replays off, no echo).
+  it.each([
+    ["its echo alone (no lifecycle, unstamped frames)", { steering: true, noLifecycle: true, noFrameStamps: true }],
+    ["its `started` alone (replays off, unstamped frames)", { steering: false, noFrameStamps: true }],
+    ["the next frame's stamp alone (replays off, no lifecycle)", { steering: false, noLifecycle: true }],
+  ] as const)("a fold told by %s: what follows it is the message's [B2]", async (_name, knobs) => {
+    const h = createTurnHarness({ unowned: true, steering: knobs.steering });
+    if ("noLifecycle" in knobs) scriptedSdk.noLifecycle = true;
+    if ("noFrameStamps" in knobs) scriptedSdk.noFrameStamps = true;
+    const t = await queuedBehindCliTurn(h, [
+      { text: "before" }, { tool: "Bash", id: "c1" }, { gate: "cli" }, { echo: true }, { toolResult: "ok", id: "c1" },
+      { text: "after" }, { result: "success", origin: { kind: "task-notification", runId: "r1" } },
+    ]);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    expect(h.unowned.map((u) => [u.shipped, u.outcome])).toEqual([[["before"], { kind: "resolved", value: "before" }]]);
+    expect(t.shipped).toEqual(["after"]);
+    expect(resolvedWith(t)).toBe("after");
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
   it("the CLI dying while a message is parked behind its own turn: the message is retried once on a new CLI, the report's target fails [R1, B2]", async () => {
     const h = createTurnHarness({ unowned: true });
     const t = await queuedBehindCliTurn(h, [{ text: "early" }, { gate: "cli" }, { text: "late" }, REPORT_RESULT]);

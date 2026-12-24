@@ -99,6 +99,13 @@ const PRIVATE_CALLS = {
   read: { tool_name: "Read", tool_input: { file_path: `${PRIVATE_MEMORY_DIR}/secret.md` } },
   bash: { tool_name: "Bash", tool_input: { command: "cat memory/private/x" } },
   glob: { tool_name: "Glob", tool_input: { path: PRIVATE_MEMORY_DIR, pattern: "**/*.md" } },
+  // A control: the guard does not refuse every Read. It does NOT show that
+  // public memory is granted. The mocks' tree is under /tmp, which a summoned
+  // turn reads as a shared temp dir (tests/helpers/machine-temp-dir.ts), and
+  // that grant alone allows this call. That memory/MEMORY.md is read while
+  // private/ is refused, on a tree outside every temp dir, is held by
+  // "allows every control on a default group turn and on a summoned one" in
+  // tests/private-memory-gate-adversarial.test.ts.
   publicRead: { tool_name: "Read", tool_input: { file_path: `${MEMORY_DIR}/MEMORY.md` } },
 } as const;
 
@@ -127,7 +134,7 @@ function expectDeniedAsSummoned(probed: Probe): void {
   expect(probed.bash?.hookSpecificOutput?.updatedInput)
     .toEqual({ command: `SANDBOXED:${PRIVATE_CALLS.bash.tool_input.command}` });
   expect(probed.bash?.hookSpecificOutput?.permissionDecision).toBeUndefined();
-  // Public memory is still readable — the bar is on private/, not on memory.
+  // Not every Read is refused (see `publicRead` above for what this does not show).
   expect(probed.publicRead).toEqual({});
 }
 

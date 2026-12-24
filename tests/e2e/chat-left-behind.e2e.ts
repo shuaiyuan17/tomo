@@ -125,21 +125,30 @@ it("a sentence the column cuts opens to the whole of it, and where it fits there
   await page.setViewportSize({ width: 390, height: 844 });
   await browserExpect(row.getByRole("button")).toHaveCount(1);
   for (const open of [true, false]) {
-    const frames = await opener.evaluate((button, open) => new Promise<{ name: number; height: number }[]>((done) => {
-      const li = button.closest("li")!, out: { name: number; height: number }[] = [];
-      // From the row's own top: the chat may be scrolling with what grows at its end.
-      const read = () => { const { top, height } = li.getBoundingClientRect(); out.push({ name: li.querySelector("[data-slot=left-name]")!.getBoundingClientRect().top - top, height }); };
+    const { eased, before, frames } = await opener.evaluate((button, open) => new Promise<{ eased: string[]; before: number; frames: { name: number; line: number; text: number }[] }>((done) => {
+      const li = button.closest("li")!, line = button.parentElement!, frames: { name: number; line: number; text: number }[] = [], before = line.getBoundingClientRect().height;
+      const height = (el: Element | null) => el?.getBoundingClientRect().height ?? 0;
+      // The name from the row's own top: the chat may be scrolling with what grows at its end.
+      const read = () => frames.push({ name: li.querySelector("[data-slot=left-name]")!.getBoundingClientRect().top - li.getBoundingClientRect().top, line: height(line), text: height(li.querySelector(".motion-reveal")) });
+      // Read as the row changes: a machine that drops frames can be past it by the next one.
+      let eased: string[] = [];
+      new MutationObserver((_, seen) => { seen.disconnect(); eased = line.getAnimations().flatMap((a) => (a.effect as KeyframeEffect).getKeyframes().map((k) => String(k.height))); })
+        .observe(li, { attributes: true, attributeFilter: ["data-open"] });
       read(); (button as HTMLElement).click();
-      const still = () => (li.getAttribute("data-open") === "true") === open && !li.querySelector("[data-moving]") && !li.getAnimations({ subtree: true }).length;
-      const tick = () => { read(); if (out.length > 120 || (out.length > 10 && still())) done(out); else requestAnimationFrame(tick); };
+      const still = () => (li.getAttribute("data-open") === "true") === open && !li.querySelector("[data-moving]") && !line.getAnimations().length;
+      const tick = () => { read(); if (frames.length > 240 || (frames.length > 10 && still())) done({ eased, before, frames }); else requestAnimationFrame(tick); };
       requestAnimationFrame(tick);
     }), open);
-    const heights = frames.map((f) => f.height), told = heights.map((h) => h.toFixed(1)).join(" "), ends = [heights[0]!, heights.at(-1)!];
+    const told = frames.map((f) => `${f.line.toFixed(1)}+${f.text.toFixed(1)}`).join(" "), end = frames.at(-1)!;
     for (const { name } of frames) expect(name, told).toBeCloseTo(frames[0]!.name, 0);
-    // The line under the name goes as the text below it comes: the row is never shorter, or taller, than it begins and ends.
-    expect(ends[open ? 1 : 0], told).toBeGreaterThan(ends[open ? 0 : 1]! + 10);
-    expect(Math.min(...heights), told).toBeGreaterThan(Math.min(...ends) - 1);
-    expect(Math.max(...heights), told).toBeLessThan(Math.max(...ends) + 1);
+    // The line under the name goes as the text below it comes: from the height it had to the one it gets, each one way only.
+    expect(Math.abs(end.line - before), told).toBeGreaterThan(10);
+    expect(eased.map(parseFloat).map(Math.round), told).toEqual([Math.round(before), Math.round(end.line)]);
+    const way = open ? 1 : -1;
+    frames.slice(1).forEach((f, i) => {
+      expect((f.line - frames[i]!.line) * -way, told).toBeGreaterThan(-1);
+      expect((f.text - frames[i]!.text) * way, told).toBeGreaterThan(-1);
+    });
     if (open) { await browserExpect(row.locator("[data-slot=left-text]")).toHaveText(note); await browserExpect(row.locator("[data-slot=left-words]")).toHaveCount(0); }
     else await browserExpect(row.locator("[data-slot=left-words]")).toHaveText(note);
   }

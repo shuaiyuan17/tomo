@@ -509,7 +509,7 @@ describe("shutdown and the hand-off", () => {
     expect(t.shutdownInterrupted).toBe(true);
   });
 
-  it("shutdown during the pre-turn MCP read reports the turn cut short though no CLI took it (finding F1, current behaviour) [X1]", async () => {
+  it("shutdown during the pre-turn MCP read refuses the turn: no CLI took its prompt [X1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.answersMcpStatus = true;
     h.send("warm");
@@ -523,17 +523,15 @@ describe("shutdown and the hand-off", () => {
     expect(await stopped).toBe(true);
     expect(t.promptHandedOff).toBe(0);
     expect(scriptedSdk.inputsOn(OWNER).map((i) => i.text)).toEqual(["warm"]);
-    // Current behaviour: send() on the closed session throws "Session is
-    // closed", and the first attempt's catch turns any "closed" during
-    // shutdown into cutShortByShutdown without asking whether the prompt was
-    // handed off (the retry path asks). X1 expects SHUTDOWN_NOT_PROCESSED.
-    // A cron run reported cut short is never re-run; a group's deferred turn
-    // row is dropped (background-turns.ts: dropped unless refused).
-    expect(t.outcome, pinned("F1/X1")).toEqual({ kind: "resolved", value: "NO_REPLY" });
-    expect(t.shutdownInterrupted, pinned("F1/X1")).toBe(true);
+    // send() on the closed session throws "Session is closed": refused, so a
+    // cron run stays due and a group's deferred turn row is kept.
+    expect(t.outcome).toEqual({ kind: "resolved", value: SHUTDOWN_NOT_PROCESSED });
+    expect(t.shutdownInterrupted).toBe(false);
+    expect(t.flushedOnShutdown).toBe(1);
+    expect(checkTrace(h)).toEqual([]);
   });
 
-  it("shutdown while a turn waits behind a turn the CLI started itself reports it cut short though no CLI took it (finding F1, current behaviour) [X1]", async () => {
+  it("shutdown while a turn waits behind a turn the CLI started itself refuses it: no CLI took its prompt [X1]", async () => {
     const unowned: string[] = [];
     const h = createTurnHarness({
       deps: {
@@ -557,9 +555,37 @@ describe("shutdown and the hand-off", () => {
     await h.settle();
     expect(await stopped).toBe(true);
     expect(cron.promptHandedOff).toBe(0);
-    // Current behaviour, as above: X1 expects SHUTDOWN_NOT_PROCESSED.
-    expect(cron.outcome, pinned("F1/X1")).toEqual({ kind: "resolved", value: "NO_REPLY" });
-    expect(cron.shutdownInterrupted, pinned("F1/X1")).toBe(true);
+    expect(scriptedSdk.inputsOn(OWNER).map((i) => i.text)).toEqual(["warm"]);
+    expect(cron.outcome).toEqual({ kind: "resolved", value: SHUTDOWN_NOT_PROCESSED });
+    expect(cron.shutdownInterrupted).toBe(false);
+    expect(checkTrace(h)).toEqual([]);
+  });
+
+  it("shutdown while a turn waits behind a steer promoted to run next refuses it; the steer the CLI took is cut short [X1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ text: "a1" }, { gate: "hold" }, { result: "success" }]);
+    scriptedSdk.scriptFor("s", [{ gate: "s-hold" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    // Not echoed before the result: it runs as the next turn of its own.
+    const s = h.steer("s");
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("a1");
+    expect(scriptedSdk.gates.isWaiting("s-hold")).toBe(true);
+    const next = h.send("next");
+    await h.settle();
+    expect(next.outcome).toBeUndefined();
+    const stopped = h.manager.stop();
+    await h.settle();
+    expect(await stopped).toBe(true);
+    expect(s.promptHandedOff).toBe(1);
+    expect(s.shutdownInterrupted).toBe(true);
+    expect(next.promptHandedOff).toBe(0);
+    expect(next.outcome).toEqual({ kind: "resolved", value: SHUTDOWN_NOT_PROCESSED });
+    expect(next.shutdownInterrupted).toBe(false);
+    expect(checkTrace(h)).toEqual([]);
   });
 
   it("shutdown waits for a turn cut short to flush what it delivered, and closes every CLI [X2]", async () => {
@@ -745,6 +771,210 @@ describe("Stop and what the CLI answers", () => {
     await expectHealthy(h);
   });
 
+  it("a result that arrives while the CLI leaves the stop unanswered ends the turn: the hard stop neither fails it nor closes the session [P1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.gates.arm("sdk.interrupt");
+    scriptedSdk.gates.arm("sdk.contextUsage");
+    scriptedSdk.script([{ text: "q1" }, { gate: "hold" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    const stopped = h.stop(OWNER);
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("sdk.contextUsage")).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await h.settle();
+    expect(await stopped).toBe(true);
+    expect(scriptedSdk.queries[0].closed).toBe(false);
+    scriptedSdk.gates.release("sdk.contextUsage");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("q1");
+    expect(t.replyContext.stopped).toBe(true);
+    scriptedSdk.gates.release("sdk.interrupt");
+    await expectHealthy(h);
+  });
+
+  it("a foreign result arriving during the owner's turn does not mark it over: Stop still ends that turn [P1, A1]", async () => {
+    const h = createTurnHarness();
+    const foreign = { type: "result", subtype: "success", is_error: false, num_turns: 1, origin: { kind: "task-notification", runId: "r9" }, session_id: "x", total_cost_usd: 0, duration_ms: 1, usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } };
+    scriptedSdk.script([{ text: "x1" }, { event: foreign }, { gate: "hold" }, { text: "x2" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("hold")).toBe(true);
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    expect(scriptedSdk.queries[0].interrupts).toHaveLength(1);
+    expect(resolvedWith(t)).toBe("x1");
+    expect(t.replyContext.stopped).toBe(true);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("a subagent's result naming the owner's message does not mark the turn over: Stop still ends it [P1]", async () => {
+    const h = createTurnHarness();
+    const sub: Record<string, unknown> = { type: "result", subtype: "success", is_error: false, num_turns: 1, parent_tool_use_id: "t1", session_id: "x", total_cost_usd: 0, duration_ms: 1, usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } };
+    scriptedSdk.script([{ text: "x1" }, { gate: "named" }, { event: sub }, { gate: "hold" }, { text: "x2" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    sub.user_message_uuids = [scriptedSdk.inputsOn(OWNER)[0]!.uuid];
+    scriptedSdk.gates.release("named");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("hold")).toBe(true);
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    expect(scriptedSdk.queries[0].interrupts).toHaveLength(1);
+    expect(t.replyContext.stopped).toBe(true);
+    await expectHealthy(h);
+  });
+
+  it("the second run of a message resent after a refused login is one Stop can end [P1, R2]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script(
+      [{ apiError: "authentication_failed", text: "Not logged in" }, { result: "success" }],
+      [{ text: "d1" }, { gate: "hold" }, { text: "d2" }, { result: "success" }],
+    );
+    const t = h.send("p");
+    await h.settle();
+    expect(scriptedSdk.inputsOn(OWNER).filter((i) => i.text === "p")).toHaveLength(2);
+    expect(scriptedSdk.gates.isWaiting("hold")).toBe(true);
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    expect(scriptedSdk.queries[0].interrupts).toHaveLength(1);
+    expect(resolvedWith(t)).toBe("d1");
+    expect(t.replyContext.stopped).toBe(true);
+    await expectHealthy(h);
+  });
+
+  it("Stop pressed in the same tick the CLI's pull is released is decided first: the prompt never reaches the CLI, the turn resolves stopped [P1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.gates.arm("sdk.pull");
+    scriptedSdk.scriptFor("p", [{ text: "x1" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("sdk.pull")).toBe(true);
+    scriptedSdk.gates.release("sdk.pull");
+    // No await between: the pull resumes only after Stop has decided.
+    const stopped = h.stop(OWNER);
+    await h.settle();
+    expect(await stopped).toBe(true);
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext.stopped).toBe(true);
+    expect(t.promptHandedOff).toBe(0);
+    expect(scriptedSdk.inputsOn(OWNER)).toEqual([]);
+    expect(scriptedSdk.queries[0].interrupts).toEqual([]);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("a turn Stop took back publishes no stats: the previous turn's cost is not counted again [P1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.gates.arm("sdk.pull");
+    scriptedSdk.scriptFor("p1", [{ text: "a1" }, { result: "success" }]);
+    const first = h.send("p1");
+    await h.settle();
+    // Let the CLI pull p1, then hold its next pull: p2 waits in the input queue.
+    scriptedSdk.gates.release("sdk.pull");
+    scriptedSdk.gates.arm("sdk.pull");
+    await h.settle();
+    expect(resolvedWith(first)).toBe("a1");
+    expect(h.stats).toHaveLength(1);
+    scriptedSdk.scriptFor("p2", [{ text: "a2" }, { result: "success" }]);
+    const second = h.send("p2");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("sdk.pull")).toBe(true);
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    expect(resolvedWith(second)).toBe("NO_REPLY");
+    expect(second.promptHandedOff).toBe(0);
+    expect(h.stats).toHaveLength(1);
+    scriptedSdk.gates.release("sdk.pull");
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("Stop pressed after the hand-off is sent to the CLI as the interrupt, not taken back; the turn it started ends stopped [P1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.gates.arm("sdk.pull");
+    scriptedSdk.scriptFor("p", [{ text: "x1" }, { gate: "hold" }, { text: "x2" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.gates.release("sdk.pull");
+    await h.settle();
+    expect(t.promptHandedOff).toBe(1);
+    const stopped = h.stop(OWNER);
+    await h.settle();
+    expect(await stopped).toBe(true);
+    expect(scriptedSdk.queries[0].interrupts).toEqual([scriptedSdk.turnsOn(OWNER)[0]!.n]);
+    expect(resolvedWith(t)).toBe("x1");
+    expect(t.replyContext.stopped).toBe(true);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("Stop pressed after the pull but before the CLI starts the turn: the interrupt finds no turn and the turn runs whole, labelled stopped (finding F8, current behaviour) [P1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.gates.arm("sdk.pull");
+    scriptedSdk.scriptFor("p", [{ text: "x1" }, { gate: "hold" }, { text: "x2" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.gates.release("sdk.pull");
+    // Only microtasks: Stop lands once the hand-off has happened, before the CLI's turn starts.
+    while (t.promptHandedOff === 0) await Promise.resolve();
+    const stopped = h.stop(OWNER);
+    await h.settle();
+    expect(await stopped).toBe(true);
+    expect(scriptedSdk.queries[0].interrupts).toEqual([0]);
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    // The message was the SDK's, not Tomo's, so it is not taken back; the
+    // interrupt reached the CLI before the turn it starts (a message the CLI
+    // holds unrun survives: SDKControlInterruptResponse.still_queued). P1
+    // expects the turn stopped.
+    expect(resolvedWith(t), pinned("F8/P1")).toBe("x1\nx2");
+    expect(t.replyContext.stopped).toBe(true);
+    expect(checkTrace(h), pinned("F8/P1")).toEqual(["stop-ran:T1"]);
+    await expectHealthy(h);
+  });
+
+  it("a steer queued behind a prompt Stop took back runs as the next turn of its own [P1, ST1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.gates.arm("sdk.pull");
+    const t = h.send("p");
+    await h.settle();
+    const s = h.steer("s");
+    await h.settle();
+    expect(s.outcome).toBeUndefined();
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext.stopped).toBe(true);
+    scriptedSdk.gates.release("sdk.pull");
+    await h.settle();
+    expect(resolvedWith(s)).toBe(replyTo("s"));
+    expect(s.replyContext.stopped).toBeUndefined();
+    expect(scriptedSdk.inputsOn(OWNER).map((i) => i.text)).toEqual(["s"]);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("a turn Stop took back before the pull is not run by the retry when the CLI then dies [P1, R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.gates.arm("sdk.pull");
+    const t = h.send("p");
+    await h.settle();
+    expect(await h.stop(OWNER)).toBe(true);
+    scriptedSdk.current(OWNER)!.crash(1);
+    scriptedSdk.gates.release("sdk.pull");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext.stopped).toBe(true);
+    expect(scriptedSdk.queries).toHaveLength(1);
+    expect(scriptedSdk.inputsOn(OWNER)).toEqual([]);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
   it("a stop the CLI refuses answers false; the turn goes on to its end, not marked stopped [P1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.interruptAnswer = "reject";
@@ -762,6 +992,38 @@ describe("Stop and what the CLI answers", () => {
 });
 
 describe("results the SDK leaves unstamped", () => {
+  it("Stop while an unstamped result is being settled answers false and sends no interrupt; the turn resolves as finished [P1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ text: "u1" }, { result: "success", uuids: "none" }]);
+    scriptedSdk.gates.arm("sdk.contextUsage");
+    const t = h.send("p");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("sdk.contextUsage")).toBe(true);
+    expect(await h.stop(OWNER)).toBe(false);
+    expect(scriptedSdk.queries[0].interrupts).toEqual([]);
+    scriptedSdk.gates.release("sdk.contextUsage");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("u1");
+    expect(t.replyContext.stopped).toBeUndefined();
+    await expectHealthy(h);
+  });
+
+  it("Stop while an unstamped result waits behind a block still being delivered answers false and sends no interrupt [P1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ text: "u1" }, { result: "success", uuids: "none" }]);
+    scriptedSdk.gates.arm("sink.block");
+    const t = h.send("p");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("sink.block")).toBe(true);
+    expect(await h.stop(OWNER)).toBe(false);
+    expect(scriptedSdk.queries[0].interrupts).toEqual([]);
+    scriptedSdk.gates.release("sink.block");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("u1");
+    expect(t.replyContext.stopped).toBeUndefined();
+    await expectHealthy(h);
+  });
+
   it("a zeroed error result (a crashed worker's: no uuids, no turns) ends the turn as failed, not retried [R2, A1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.script([{ result: "error_during_execution", zeroed: true }]);

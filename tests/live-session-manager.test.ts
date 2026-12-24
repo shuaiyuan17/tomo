@@ -2325,7 +2325,8 @@ describe("LiveSessionManager.runWithRetry", () => {
     const manager = new LiveSessionManager(makeDeps());
     let release!: () => void;
     const parked = new Promise<void>((r) => { release = r; });
-    mockState.sendImpl = async () => { await parked; throw new Error("Session is closed"); };
+    // The CLI took the prompt: closed under it by shutdown, it is cut short.
+    mockState.sendImpl = async (_prompt, session) => { session.sendArgs[0].onPromptHandedOff!(); await parked; throw new Error("Session is closed"); };
     const events: string[] = [];
 
     const turn = manager.runWithRetry({
@@ -2343,6 +2344,27 @@ describe("LiveSessionManager.runWithRetry", () => {
     expect(events).toEqual(["flush", "resolved:NO_REPLY"]);
   });
 
+  it("a first attempt shutdown closes before the CLI took its prompt is not processed, not cut short", async () => {
+    const manager = new LiveSessionManager(makeDeps());
+    let release!: () => void;
+    const parked = new Promise<void>((r) => { release = r; });
+    mockState.sendImpl = async () => { await parked; throw new Error("Session is closed"); };
+    const events: string[] = [];
+    const turn = manager.runWithRetry({
+      key: "telegram:1",
+      prompt: "hi",
+      flushOnShutdown: () => { events.push("flush"); return false; },
+      onShutdownInterrupted: () => { events.push("cut short"); },
+    });
+    await flushMicrotasks();
+    const stopping = manager.stop();
+    release();
+    await stopping;
+    events.push(`resolved:${await turn}`);
+    expect(events).toEqual(["flush", `resolved:${SHUTDOWN_NOT_PROCESSED}`]);
+    expect(mockState.instances).toHaveLength(1);
+  });
+
   it("keeps draining turns that join the in-flight set after the first snapshot", async () => {
     // Admission is closed, so a late arrival should be unreachable — this
     // is defence in depth, and it is injected directly for exactly that
@@ -2357,7 +2379,7 @@ describe("LiveSessionManager.runWithRetry", () => {
     let releaseLate!: () => void;
     const late = new Promise<void>((r) => { releaseLate = r; });
     let lateFlushed = false;
-    mockState.sendImpl = async () => { await first; throw new Error("Session is closed"); };
+    mockState.sendImpl = async (_prompt, session) => { session.sendArgs[0].onPromptHandedOff!(); await first; throw new Error("Session is closed"); };
 
     const turn = manager.runWithRetry({
       key: "telegram:1",
@@ -2399,7 +2421,7 @@ describe("LiveSessionManager.runWithRetry", () => {
     let release!: () => void;
     const parked = new Promise<void>((r) => { release = r; });
     let flushed = false;
-    mockState.sendImpl = async () => { await parked; throw new Error("Session is closed"); };
+    mockState.sendImpl = async (_prompt, session) => { session.sendArgs[0].onPromptHandedOff!(); await parked; throw new Error("Session is closed"); };
 
     const turn = manager.runWithRetry({
       key: "telegram:1",
@@ -2458,6 +2480,35 @@ describe("LiveSessionManager.runWithRetry", () => {
     // completed turn's, so a first turn that fails is still resumable.
     expect(deps.setSdkSessionId).toHaveBeenCalledWith("telegram:1", expect.any(String));
     expect(deps.updateStats).toHaveBeenCalledWith("telegram:1", expect.objectContaining({ costUsd: 0.2 }));
+  });
+
+  it("records nothing for a turn Stop ended before the runtime took its prompt: the last result is the previous turn's (OpenCode's stop-before-send too)", async () => {
+    const deps = makeDeps();
+    const manager = new LiveSessionManager(deps);
+    const previous = { costUsd: 0.4, inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0, contextUsed: 0, contextMax: 0 };
+    mockState.sendImpl = async (_prompt, session) => { session.lastResult = previous; return "first"; };
+    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "one" })).resolves.toBe("first");
+    expect(deps.updateStats).toHaveBeenCalledTimes(1);
+    vi.mocked(deps.setSdkSessionId).mockClear();
+
+    // Stopped while still queued: resolved stopped, the prompt never handed off.
+    const replyContext: { stopped?: boolean } = {};
+    mockState.sendImpl = async () => { replyContext.stopped = true; return "NO_REPLY"; };
+    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "two", replyContext } as never)).resolves.toBe("NO_REPLY");
+    expect(deps.updateStats).toHaveBeenCalledTimes(1);
+    expect(deps.setSdkSessionId).not.toHaveBeenCalled();
+
+    // Stopped after the hand-off: the turn ran, and its result is recorded.
+    const ranContext: { stopped?: boolean } = {};
+    mockState.sendImpl = async (_prompt, session) => {
+      session.sendArgs.at(-1)!.onPromptHandedOff!();
+      session.lastResult = { ...previous, costUsd: 0.1 };
+      ranContext.stopped = true;
+      return "NO_REPLY";
+    };
+    await expect(manager.runWithRetry({ key: "telegram:1", prompt: "three", replyContext: ranContext } as never)).resolves.toBe("NO_REPLY");
+    expect(deps.updateStats).toHaveBeenCalledTimes(2);
+    expect(deps.updateStats).toHaveBeenLastCalledWith("telegram:1", expect.objectContaining({ costUsd: 0.1 }));
   });
 
   it("records a retry attempt that ends on an SDK error result", async () => {

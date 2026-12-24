@@ -1099,6 +1099,19 @@ export class LiveSessionManager {
     return "NO_REPLY";
   }
 
+  /**
+   * A turn whose session shutdown closed under it (`message` holds "closed"):
+   * cut short if the SDK pulled its prompt, in any attempt, else refused (X1,
+   * docs/turn-dispatch-invariants.md). Undefined when it is not that. The one
+   * decision for the first attempt and the retry: an untaken prompt can meet
+   * the close while it waits in `acquireTurn`, during the pre-turn awaits, or
+   * before the CLI pulls it.
+   */
+  private endClosedByShutdown(req: RunWithRetryRequest, message: string, handedOff: boolean, reason: string): string | undefined {
+    if (!this.stopping || !message.includes("closed")) return undefined;
+    return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, reason);
+  }
+
   private async dispatchTurn(req: RunWithRetryRequest): Promise<string> {
     const token = { interrupted: false };
     let tokens = this.dispatches.get(req.key);
@@ -1132,10 +1145,12 @@ export class LiveSessionManager {
     });
     const onBlockRetract = req.onBlockRetract;
 
-    // Did the SDK take the prompt, in any attempt?
+    // Did the SDK take the prompt, in any attempt? `handOffs`: how many attempts it did.
     let handedOff = false;
+    let handOffs = 0;
     const onPromptHandedOff = () => {
       handedOff = true;
+      handOffs++;
       if (req.transcriptSeqs) this.links.promptHandedOff(key, req.transcriptSeqs);
       req.onPromptHandedOff?.();
     };
@@ -1184,7 +1199,7 @@ export class LiveSessionManager {
         bound.sent = true;
       }
       const sessionPrompt = this.links.handoffPrompt(req, session, this.promptNotes.promptFor(key, req.contextNote, session, prompt));
-      return await this.runTurnOnSession(key, session, steer, () => (steer
+      return await this.runTurnOnSession(key, session, steer, () => handOffs > 0 || req.replyContext?.stopped !== true, () => (steer
         ? session!.steer({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience: steerAudience, join: {
           replyContext: req.replyContext, onJoined: req.onJoined, onHandedOff: req.onHandedOff,
           onPromptHandedOff,
@@ -1220,9 +1235,8 @@ export class LiveSessionManager {
       // so (isResumeMissing); give it the phrase the retry path matches on.
       const errMsg = err instanceof SdkResultError && err.isResumeMissing ? "No conversation found" : err instanceof Error ? err.message : "";
 
-      if (this.stopping && errMsg.includes("closed")) {
-        return this.cutShortByShutdown(req);
-      }
+      const closedByShutdown = this.endClosedByShutdown(req, errMsg, handedOff, "session closed before it took the prompt");
+      if (closedByShutdown !== undefined) return closedByShutdown;
 
       if (errMsg.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
         // Keep the conversation: closing kills the child, the next turn resumes.
@@ -1288,18 +1302,19 @@ export class LiveSessionManager {
         // an SDK error result still ran, and its new session id must be kept.
         const retryPrompt = this.links.handoffPrompt(req, retrySession, this.promptNotes.promptFor(key, req.contextNote, retrySession, prompt));
         const earlierCalls = blockCalls;
+        const earlierHandOffs = handOffs;
         const retryRetract = onBlockRetract && ((block: string, outgoing: string, seq: number) => onBlockRetract(block, outgoing, seq + earlierCalls));
         try {
-          return await this.runTurnOnSession(key, retrySession, false, () =>
+          return await this.runTurnOnSession(key, retrySession, false, () => handOffs > earlierHandOffs || req.replyContext?.stopped !== true, () =>
             retrySession.send({ text: retryPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract: retryRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds }));
         } catch (retryErr) {
           // Ended as a first attempt would be: by /rewind, by shutdown, or by
           // its own timeout (closed the same way, so the turn after it waits
           // for this child too).
           if (token.interrupted) throw new TurnInterruptedError();
-          if (this.stopping && retryErr instanceof Error && !(retryErr instanceof SdkResultError) && retryErr.message.includes("closed")) {
-            return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "retry session closed before it took the prompt");
-          }
+          const retryMsg = retryErr instanceof Error && !(retryErr instanceof SdkResultError) ? retryErr.message : "";
+          const retryClosed = this.endClosedByShutdown(req, retryMsg, handedOff, "retry session closed before it took the prompt");
+          if (retryClosed !== undefined) return retryClosed;
           if (retryErr instanceof Error && retryErr.message.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
             log.warn({ err: retryErr, key }, "Retried query timed out; closed the live session, the conversation stays linked");
             this.closeTimedOut(key, retrySession);
@@ -1465,13 +1480,17 @@ export class LiveSessionManager {
   /**
    * Run one attempt and do its bookkeeping whenever the turn happened: a
    * response or an SDK error result (its id and stats are kept, or it could not
-   * resume). A steer merged into another turn records nothing. Every other
-   * rejection is a session error for the retry logic.
+   * resume). A steer merged into another turn records nothing, and neither
+   * does a turn Stop ended before the SDK took its prompt (`ran` false): the
+   * session's last result is still the previous turn's, and publishing it
+   * would count that turn's cost again. Every other rejection is a session
+   * error for the retry logic.
    */
   private async runTurnOnSession(
     key: string,
     session: RuntimeSession,
     steer: boolean,
+    ran: () => boolean,
     attempt: () => Promise<string>,
   ): Promise<string> {
     let response: string;
@@ -1490,6 +1509,7 @@ export class LiveSessionManager {
       throw err;
     }
     if (steer && response === STEER_MERGED) return response;
+    if (!ran()) return response;
     this.recordTurnCompletion(key, session);
     return response;
   }

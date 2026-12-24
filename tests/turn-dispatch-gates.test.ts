@@ -16,7 +16,7 @@ vi.mock("../src/agent/sdk-options.js", async () => (await import("./helpers/scri
 const { scriptedSdk, replyTo } = await import("./helpers/scripted-sdk.js");
 const {
   createTurnHarness, useTurnClock, trackUnhandledRejections, expectNoneLost, expectDeliveredAtMostOnce, expectRepliesOwned,
-  expectSessionUsable, expectSerialisedPerKey, expectNoTimersLeft, pinned, freshSessionsDir, OWNER,
+  expectSessionUsable, expectSerialisedPerKey, expectNoTimersLeft, freshSessionsDir, OWNER,
 } = await import("./helpers/turn-harness.js");
 const { TurnInterruptedError } = await import("../src/agent/sdk-result.js");
 const { SHUTDOWN_NOT_PROCESSED } = await import("../src/agent/block-transcript.js");
@@ -143,20 +143,25 @@ function rejected(t: Handle): Error {
 const EXPECT: Record<Action, (run: Run, point: Point) => Promise<void> | void> = {
   // P1: the soft stop keeps the session; the turn resolves as stopped.
   async stop({ t, stopped }, point) {
-    expect(await stopped).toBe(true);
+    // After the result there is nothing left to stop.
+    expect(await stopped).toBe(point !== "result");
     const value = resolved(t);
     if (point === "pull") {
-      // Finding F5: the soft interrupt finds no turn (a message the CLI has
-      // not taken survives an interrupt: SDKControlInterruptResponse
-      // .still_queued), so the CLI runs the whole turn; it is labelled
-      // stopped. P1 expects the turn stopped.
-      expect(t.shipped, pinned("F5/P1")).toEqual(["x1", "x2"]);
+      // The prompt was taken back before the CLI pulled it: no CLI turn ran,
+      // no interrupt was sent, and its script is still queued.
+      expect(value).toBe("NO_REPLY");
       expect(t.replyContext.stopped).toBe(true);
+      expect(t.shipped).toEqual([]);
+      expect(t.promptHandedOff).toBe(0);
+      expect(scriptedSdk.inputsOn(OWNER).filter((i) => i.text === "p")).toEqual([]);
+      expect(scriptedSdk.queries[0].interrupts).toEqual([]);
+      expect(scriptedSdk.dropScripts()).toBe(1);
     } else if (point === "result") {
-      // Finding F3: the result was in before the stop, so the turn resolves
-      // as finished, not stopped, though stopTurn said true.
+      // The result was in before the stop: the turn resolves as finished, and
+      // no interrupt went to the CLI.
       expect(value).toContain("x2");
-      expect(t.replyContext.stopped, pinned("F3/P1")).toBeUndefined();
+      expect(t.replyContext.stopped).toBeUndefined();
+      expect(scriptedSdk.queries[0].interrupts).toEqual([]);
     } else {
       expect(t.replyContext.stopped).toBe(true);
       expect(t.shipped).toEqual(SHIPPED_AT[point]);
@@ -185,18 +190,16 @@ const EXPECT: Record<Action, (run: Run, point: Point) => Promise<void> | void> =
   // X1: shutdown answers every turn: refused if the CLI never had it, cut short if it did.
   async shutdown({ t, stopped }, point) {
     expect(await stopped).toBe(true);
-    expect(resolved(t)).toBe("NO_REPLY");
-    expect(t.shutdownInterrupted).toBe(true);
     expect(t.flushedOnShutdown).toBe(1);
     if (point === "pull") {
-      // Finding F1, current behaviour: the CLI never took the prompt
-      // (promptHandedOff 0), yet the turn is reported cut short (NO_REPLY,
-      // onShutdownInterrupted) instead of refused (SHUTDOWN_NOT_PROCESSED),
-      // which the retry path does for the same state. X1 expects refused.
+      // The CLI never took the prompt: refused, never reported cut short.
       expect(t.promptHandedOff).toBe(0);
-      expect(t.outcome, pinned("F1/X1")).not.toEqual({ kind: "resolved", value: SHUTDOWN_NOT_PROCESSED });
+      expect(resolved(t)).toBe(SHUTDOWN_NOT_PROCESSED);
+      expect(t.shutdownInterrupted).toBe(false);
     } else {
       expect(t.promptHandedOff).toBe(1);
+      expect(resolved(t)).toBe("NO_REPLY");
+      expect(t.shutdownInterrupted).toBe(true);
     }
     expect(scriptedSdk.queries.every((q) => q.closed)).toBe(true);
   },

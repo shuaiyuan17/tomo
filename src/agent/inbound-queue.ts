@@ -211,6 +211,7 @@ export class InboundQueue {
         },
         onPromptHandedOff: () => { progress.handedOff = true; this.deps.custody.markStarted(routedKey, inboxIds); },
         rewound: () => { progress.unconsumed = false; },
+        stopped: () => { progress.unconsumed = false; },
       }
       : undefined;
     let requeued = false;

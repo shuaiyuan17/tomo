@@ -284,6 +284,40 @@ describe("a cron run cut short by graceful shutdown is not recorded as finished"
   });
 });
 
+describe("a cron run shutdown refuses after the session took it but before the CLI did", () => {
+  it("is rolled back: still due, not interrupted, and runs after the restart [X1]", async () => {
+    const { agent, path, store, addDue } = await setup();
+    const job = addDue("held", "once", "HELD-CRON");
+    // Held in the pre-turn MCP read until shutdown has closed the session:
+    // the turn has its session, the prompt is not yet handed to it.
+    let reached!: () => void;
+    const atRead = new Promise<void>((resolve) => { reached = resolve; });
+    agentInternals(agent).liveSessionManager.mcp.beforeTurn = async (_key, session) => {
+      reached();
+      await waitFor(() => expect(session.isAlive()).toBe(false));
+    };
+    const scheduler = new CronScheduler(agent, store);
+    scheduler.start();
+    await atRead;
+    expect(new CronStore(path).get(job.id)!.lastRunId).toBeTruthy();
+
+    scheduler.stop();
+    await agent.stop();
+    await waitFor(() => {
+      const s = new CronStore(path).get(job.id)!;
+      expect(s.lastRunId).toBe(s.lastCompletedRunId);
+    });
+    expect(mockSdk.promptsBySession.some((p) => p.text.includes("HELD-CRON"))).toBe(false);
+    const after = new CronStore(path);
+    expect(after.get(job.id)!.lastStatus).toBeNull();
+    expect(after.get(job.id)!.enabled).toBe(true);
+    expect(after.getDueJobs().map((j) => j.id)).toContain(job.id);
+
+    const next = await restartWith(path);
+    expect(next.turns).toEqual([expect.stringContaining("HELD-CRON")]);
+  });
+});
+
 /** The session the cron turn is running on, as the mock SDK saw it. */
 const runningKey = () => mockSdk.promptsBySession.at(-1)!.sessionKey;
 
@@ -373,6 +407,35 @@ describe("a cron run the owner stopped is not recorded as finished", () => {
       const kept = new CronStore(path).get(job.id)!;
       expect(kept.enabled).toBe(false);
       expect(kept.nextRunAt).toBeNull();
+    } finally { scheduler.stop(); await agent.stop(); }
+  });
+
+  it("a one-shot Stop took back before the SDK pulled its prompt never ran, and is parked like any stopped run [P1]", async () => {
+    // The seed turn's pull goes through; the next waits, so the cron prompt stays in the session's input queue.
+    let pulls = 0;
+    let allowPull!: () => void;
+    const held = new Promise<void>((resolve) => { allowPull = resolve; });
+    mockSdk.beforePull = () => (++pulls >= 2 ? held : Promise.resolve());
+    const { agent, path, store, addDue } = await setup();
+    const job = addDue("reminder", "once", "UNSENT-CRON");
+    const queued = () => (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { inputQueue: unknown[] }> })
+      .liveSessions.get("telegram:12345")?.inputQueue.length ?? 0;
+    const notices: string[] = [];
+    vi.spyOn(agent, "notifyOwner").mockImplementation(async (text: string) => { notices.push(text); return true; });
+    const scheduler = new CronScheduler(agent, store);
+    scheduler.start();
+    try {
+      await waitFor(() => expect(queued()).toBe(1));
+      await expect(agent.stopTurn("telegram:12345")).resolves.toBe(true);
+      expect(mockSdk.interrupts).toBe(0);
+      await interruptedOnDisk(path, job.id);
+      allowPull();
+      const kept = new CronStore(path).get(job.id)!;
+      expect(kept.enabled).toBe(false);
+      expect(kept.nextRunAt).toBeNull();
+      await waitFor(() => expect(notices).toHaveLength(1));
+      await tick(scheduler);
+      expect(mockSdk.promptsBySession.some((p) => p.text.includes("UNSENT-CRON"))).toBe(false);
     } finally { scheduler.stop(); await agent.stop(); }
   });
 

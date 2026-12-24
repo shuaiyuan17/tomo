@@ -11,8 +11,15 @@ import type { TurnFailure } from "./failure.js";
 import type { SubsessionStore, TransitionOutcome } from "./store.js";
 import type { PauseKind, SubsessionRecord, SubsessionStatus } from "./types.js";
 
-/** task_finish's outcome: `unread` when it was refused for input the task has not read. */
-export type FinishOutcome = TransitionOutcome | { ok: false; from: SubsessionStatus | null; record?: SubsessionRecord; refused?: string; unread: number };
+/** task_finish's outcome: `unread` when it was refused for input the task has not read; `attachment` when a file it attached was refused (why, for the task). */
+export type FinishOutcome = TransitionOutcome
+  | { ok: false; from: SubsessionStatus | null; record?: SubsessionRecord; refused?: string; unread: number }
+  | { ok: false; from: SubsessionStatus | null; attachment: string };
+
+/** Why a file task_finish attached was not filed (`file` in SubsessionServiceDeps.fileAttachment). */
+export type AttachmentRefusal = "private" | "missing" | "too_large" | "outside";
+/** A file filed for a report: its copy's id, its own name and size, whether it is a picture. */
+export interface FiledAttachment { id: string; name: string; size: number; image: boolean }
 
 /** How a task turn ended, as the agent's turn runner saw it. */
 export interface TaskTurnOutcome {
@@ -113,6 +120,16 @@ export interface SubsessionServiceDeps {
    * backoff while one stays unread.
    */
   messageWake?(parentKey: string): void;
+  /**
+   * Copy a file task_finish attaches into the web view's store under the
+   * task's key, judged as a file the task's turn in flight sends (private
+   * memory, Tomo's own data and sign-ins never; a group's task only what it
+   * may read), and inside `within` when given. Throws an `AttachmentError`.
+   * Absent: reports carry no files.
+   */
+  fileAttachment?(key: string, path: string, within?: string): FiledAttachment;
+  /** Take back copies `fileAttachment` made for a finish that was then refused. */
+  discardAttachments?(key: string, ids: readonly string[]): void;
   /** The backend for `managed` tasks, or undefined while not set up. */
   managedBackend?(): TaskBackend | undefined;
   /** Cloud tasks' limits: the per-task spend cap (US cents), which is also each owner go-ahead's step. */

@@ -208,15 +208,18 @@ function headerExemption(req: IncomingMessage): HeaderExemption | undefined {
   if (/^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/(?:media(?:\?|$)|(?:outgoing|tool-images)\/[a-f0-9]{32}$)/.test(url)
     // The page adds `?r=<revision>` so a replaced picture is fetched again; the query is otherwise ignored.
     || /^\/api\/v1\/home\/assets\/[^/?#]+(?:\?[^#]*)?$/.test(url)
+    // A picture a sub-session's report carries (its route checks the task's view lists it, and serves a file that is not a picture only with the header).
+    || /^\/api\/v1\/subsessions\/s[1-9]\d{0,8}\/attachments\/[a-f0-9]{32}(?:\?groups=1)?$/.test(url)
     // A link card's picture, sound or map tile (link-preview/service.ts), fetched by the server for the page.
     || /^\/api\/v1\/link-(?:assets\/[a-f0-9]{32}|tiles\/\d{1,2}\/\d{1,6}\/\d{1,6})$/.test(url)) return "media";
   // A Shelf page cannot send our header either: exempt only as a same-origin
   // iframe navigation of the shelf file or PDF route, served under its CSP.
   // A browser sending no Sec-Fetch-Dest is not exempt.
   // A PDF in a chat (a file card's preview) loads the same way, from the
-  // session's PDF route: the same gates as its file and outgoing routes,
+  // session's PDF route, or a report's file from its own: the same gates as the file and outgoing routes,
   // served only when the bytes are a PDF, with shelfPdfCsp.
-  if (dest === "iframe" && (/^\/api\/v1\/shelf\/(?:file|pdf)\?[^#]*$/.test(url) || /^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/pdf\?[^#]*$/.test(url))) return "frame";
+  if (dest === "iframe" && (/^\/api\/v1\/shelf\/(?:file|pdf)\?[^#]*$/.test(url) || /^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/pdf\?[^#]*$/.test(url)
+    || /^\/api\/v1\/subsessions\/s[1-9]\d{0,8}\/attachments\/[a-f0-9]{32}\/pdf\?[^#]*$/.test(url))) return "frame";
   // A shelf video, read by the page's <video> (which cannot send the header
   // either, and asks in ranges): a same-origin video read only. Served only
   // for a video name, as a video type with nosniff (api/shelf.ts shelfVideo).

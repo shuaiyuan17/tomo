@@ -144,7 +144,7 @@ describe("the owner's task on a listed OpenCode model", () => {
     // The sub-session's own prompt, not the owner's.
     const staticPrompt = buildSubsessionPrompt({ agentName: mockConfig.agentName ?? "Tomo", ownerName: "owner" });
     expect(turn.system.join("\n")).toContain(staticPrompt.slice(0, 120));
-    expect(turn.system.join("\n")).toContain("task_finish(report, owner_action?)");
+    expect(turn.system.join("\n")).toContain("task_finish(report, owner_action?, attachments?)");
     // The task's tools: its own, not the owner's conversation's.
     expect(turn.tools).toEqual(["shell", "tomo-internal_memory_write", "tomo-internal_task_finish", "write"]);
     expect(sessions(agent).getSessionLink("task:s1")).toEqual({ runtime: "opencode", id: turn.sessionID });

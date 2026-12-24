@@ -26,7 +26,7 @@ import { OwnerAsk } from "./owner-ask.js";
 import { TaskSpeech } from "./task-speech.js";
 import { TaskNotices } from "./task-notices.js";
 import { TaskProgress } from "./task-progress.js";
-import { FinishGate } from "./finish-gate.js";
+import { FinishGate, type AttachmentInput } from "./finish-gate.js";
 import { BACKGROUND_WAIT_REASON, CheckBacks } from "./check-backs.js";
 import { TableUpkeep } from "./table-upkeep.js";
 import { OwnTurnGate } from "./own-turn-gate.js";
@@ -460,7 +460,7 @@ export class SubsessionService {
   checkpoint(key: string, summary: string): SubsessionRecord | undefined { return this.progress.checkpoint(key, summary); }
 
   /** task_finish, refused while input the turn does not carry is pending (FinishGate.finish). */
-  finish(key: string, report: string, ownerAction?: string): FinishOutcome { return this.finishing.finish(key, report, ownerAction); }
+  finish(key: string, report: string, ownerAction?: string, attachments?: readonly AttachmentInput[]): FinishOutcome { return this.finishing.finish(key, report, ownerAction, attachments); }
 
   reopen(key: string): TransitionOutcome {
     const record = this.store.byKey(key);

@@ -74,14 +74,19 @@ function ReplyParts({ body, sessionId, onView, sent }: { body: string; sessionId
  * With `url` (the session's route for it) the card opens it (useFileOpener);
  * Download is always there.
  */
-export function FileCard({ name, size, url, pdfUrl, className }: { className?: string; name: string; size?: string; url?: string; /** The session's PDF route for it, to frame a PDF. */ pdfUrl?: string }) {
+/** `title`: what to call it, shown above its name (the name still names the download). `expired`: the server no longer has it; give no `url`. */
+export function FileCard({ name, title, size, url, pdfUrl, expired = false, className }: { className?: string; expired?: boolean; name: string; title?: string | undefined; size?: string; url?: string; /** The session's PDF route for it, to frame a PDF. */ pdfUrl?: string }) {
   const file = useFileOpener(name, url, undefined, pdfUrl);
-  const label = size ? i18n.t("chat:file.labelSize", { name, size }) : i18n.t("chat:file.label", { name });
+  const shown = title ?? name;
+  const label = expired ? i18n.t("chat:file.expiredLabel", { name: shown }) : size ? i18n.t("chat:file.labelSize", { name: shown, size }) : i18n.t("chat:file.label", { name: shown });
   const icon = <FileIcon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />;
+  // The name gives way when they do not fit, never the size.
+  const last = expired ? i18n.t("chat:file.expired") : size;
   const caption = <span className="flex min-w-0 flex-1 flex-col leading-tight">
-    <span className="truncate font-sans text-[13px] text-foreground">{name}</span>
+    <span className={cn("truncate font-sans text-[13px]", expired ? "text-muted-foreground" : "text-foreground")}>{shown}</span>
     {file.failed ? <span className="font-sans text-[11px] text-destructive">{i18n.t("chat:file.failed")}</span>
-      : size && <span className="font-sans text-[11px] text-muted-foreground tabular-nums">{size}</span>}</span>;
+      : (title || last) && <span className="flex min-w-0 font-sans text-[11px] text-muted-foreground tabular-nums">
+        {title && <span className="truncate">{name}</span>}{last && <span className="shrink-0 whitespace-pre">{title ? ` · ${last}` : last}</span>}</span>}</span>;
   if (!url) return <span role="group" aria-label={label} data-file-card=""
     className={cn("inline-flex min-w-0 max-w-[min(280px,100%)] items-center gap-2.5 rounded-lg bg-block px-3 py-2", className)}>{icon}{caption}</span>;
   const { kind } = file;
@@ -282,9 +287,10 @@ function FilePreview({ name, preview, onClose, onDownload, onVideoFailed }:
   const tall = pdf || !!shown?.page;
   const body = previewBody(shown, pdf, name, onVideoFailed);
   const iconButton = "grid size-8 place-items-center rounded-lg text-muted-foreground transition-[color,background-color,scale] hover:bg-foreground/[0.06] hover:text-foreground";
-  return <div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:file.preview", { name })} onClick={onClose} data-file-preview=""
+  // On <body>: a card can sit in a panel whose own transform would hold a fixed overlay inside it (the Tasks rail).
+  return createPortal(<div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:file.preview", { name })} onClick={onClose} data-file-preview=""
     data-state={motion.shown ? "open" : "closed"}
-    className="group/dialog fixed inset-0 z-50 flex items-center justify-center overscroll-contain bg-black/60 p-4 transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0 sm:p-8">
+    className="group/dialog fixed inset-0 z-50 flex items-center justify-center overscroll-contain select-text bg-black/60 p-4 transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0 sm:p-8">
     <div ref={panel} onClick={(e) => e.stopPropagation()} data-preview-panel=""
       className={cn("flex max-h-[88vh] w-full max-w-[860px] flex-col overflow-hidden rounded-xl border bg-background shadow-2xl transition-[opacity,scale] duration-[180ms] group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0",
         tall && "h-[88vh] max-w-[1100px]")}>
@@ -298,7 +304,7 @@ function FilePreview({ name, preview, onClose, onDownload, onVideoFailed }:
         {i18n.t("chat:file.truncated", { shown: formatSize(PREVIEW_LIMIT), size: formatSize(shown.blob?.size ?? 0) })}</p>}
       <div className={cn("min-h-24 flex-1", (pdf && shown.frame) || shown?.video || shown?.page ? "overflow-hidden" : "overflow-auto")}>{body}</div>
     </div>
-  </div>;
+  </div>, document.body);
 }
 
 const sentUrl = (sessionId: string, id: string) => `/api/v1/sessions/${sessionId}/outgoing/${id}`;

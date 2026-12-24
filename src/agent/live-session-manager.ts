@@ -1338,15 +1338,13 @@ export class LiveSessionManager {
   /**
    * What an attempt's outcome means, given the request's history: the one
    * place that answers, refuses, cuts short, retries or rethrows. Every
-   * ending but the retry is final: the steers the CLI folded into this
-   * request's turns learn it is not retried (R3) in the same tick.
+   * ending but the retry is final.
    */
   private async settleAttempt(turn: RequestDispatch, attempt: Attempt, outcome: AttemptOutcome): Promise<string> {
     // A retry that died tells the steers merged into it first, with what it died of.
     if (attempt.earlier && "error" in outcome) attempt.earlier.folds.endRetry(outcome.error instanceof Error ? outcome.error : new Error(String(outcome.error)));
     const ending = this.endingOf(turn, attempt, outcome);
     if (ending.retry) return await this.retryAfterSessionError(turn, attempt, ending.retry);
-    turn.close();
     if ("error" in ending) throw ending.error;
     return ending.value;
   }
@@ -1406,49 +1404,40 @@ export class LiveSessionManager {
     const { req, token } = turn;
     const { key } = req;
     const err = outcome.error;
-    // Final unless the retry runs (its own settlement is): the attempts close
-    // here, in the tick this ends in, not only when the dispatch unwinds, as a
-    // steer folded into the turn waits on them, racing other turns of the key.
-    let retrying = false;
-    try {
-      if (turn.fold && await this.foldedIntoRetry(key, turn.fold)) return await this.mergedIntoRetry(req, turn.fold.into);
-      // No retry once anything shipped: a re-run is a new sampling, so it
-      // would repeat or swallow blocks; skipping by index is unsound. Turns
-      // that shipped nothing still retry.
-      if (req.hasShipped?.()) {
-        log.warn({ err, key }, "Session error after a block already shipped; refusing to retry (a retry would re-send delivered blocks)");
-        throw err;
-      }
-      log.warn({ err, key }, outcome.quota ? "Subscription exhausted before any work; retrying on the available profile" : "Session error, resetting and retrying");
-      const resumes = this.resetForRetry(key, first.session, outcome.message, outcome.quota);
-      const route = first.session && this.subscriptionRoutes.get(first.session);
-      const retrySession = route
-        ? await this.sessionForTurn(key, false, token, outcome.quota && first.session ? { session: first.session, firstPlannedId: first.firstPlannedId } : undefined)
-        : await this.getOrCreateLiveSession(key, turn.abandoned);
-      // Stopped by /rewind, or by shutdown, while it was getting its session
-      // (begun upstream, too: the CLI on a fresh session would only be cut short).
-      if (turn.abandoned()) throw new TurnInterruptedError();
-      // Nothing ran if the SDK never took the prompt; otherwise it was cut short.
-      if (this.shutdownBegan()) return this.endByShutdown(req, turn.handOffs > 0, "retry session built after stop() began");
-      if (outcome.quota && !this.movesAccount(route!, retrySession)) throw err;
-      // Never the full prompt for a group's turn: no retry then, and the
-      // original error, since the first attempt may have reached the model.
-      if (this.lacksRequiredSharedPrompt(key, retrySession) || this.foreignTurnOnOpencode(key, retrySession)) {
-        log.warn({ key }, "Not retrying a group's turn: the replacement session has the full prompt");
-        throw err;
-      }
-      // The same sink is safe to reuse: the guard above proved it shipped
-      // nothing. Same bookkeeping as the first attempt: a retry that ends on
-      // an SDK error result still ran, and its new session id must be kept.
-      const text = this.attemptPrompt(req, retrySession);
-      const retry = turn.begin();
-      retry.session = retrySession;
-      first.folds.settle(resumes);
-      retrying = true;
-      return await this.runAttempt(turn, retry, retrySession, text);
-    } finally {
-      if (!retrying) turn.close();
+    if (turn.fold && await this.foldedIntoRetry(key, turn.fold)) return await this.mergedIntoRetry(req, turn.fold.into);
+    // No retry once anything shipped: a re-run is a new sampling, so it
+    // would repeat or swallow blocks; skipping by index is unsound. Turns
+    // that shipped nothing still retry.
+    if (req.hasShipped?.()) {
+      log.warn({ err, key }, "Session error after a block already shipped; refusing to retry (a retry would re-send delivered blocks)");
+      throw err;
     }
+    log.warn({ err, key }, outcome.quota ? "Subscription exhausted before any work; retrying on the available profile" : "Session error, resetting and retrying");
+    const resumes = this.resetForRetry(key, first.session, outcome.message, outcome.quota);
+    const route = first.session && this.subscriptionRoutes.get(first.session);
+    const retrySession = route
+      ? await this.sessionForTurn(key, false, token, outcome.quota && first.session ? { session: first.session, firstPlannedId: first.firstPlannedId } : undefined)
+      : await this.getOrCreateLiveSession(key, turn.abandoned);
+    // Stopped by /rewind, or by shutdown, while it was getting its session
+    // (begun upstream, too: the CLI on a fresh session would only be cut short).
+    if (turn.abandoned()) throw new TurnInterruptedError();
+    // Nothing ran if the SDK never took the prompt; otherwise it was cut short.
+    if (this.shutdownBegan()) return this.endByShutdown(req, turn.handOffs > 0, "retry session built after stop() began");
+    if (outcome.quota && !this.movesAccount(route!, retrySession)) throw err;
+    // Never the full prompt for a group's turn: no retry then, and the
+    // original error, since the first attempt may have reached the model.
+    if (this.lacksRequiredSharedPrompt(key, retrySession) || this.foreignTurnOnOpencode(key, retrySession)) {
+      log.warn({ key }, "Not retrying a group's turn: the replacement session has the full prompt");
+      throw err;
+    }
+    // The same sink is safe to reuse: the guard above proved it shipped
+    // nothing. Same bookkeeping as the first attempt: a retry that ends on
+    // an SDK error result still ran, and its new session id must be kept.
+    const text = this.attemptPrompt(req, retrySession);
+    const retry = turn.begin();
+    retry.session = retrySession;
+    first.folds.settle(resumes);
+    return await this.runAttempt(turn, retry, retrySession, text);
   }
 
   /** A quota retry's session is on another account, one the monitor keeps it on. */

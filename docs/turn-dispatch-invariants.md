@@ -32,6 +32,8 @@ Where another task can run in the middle of a turn. The harness has a named gate
 | `LiveSession.close` | the child exiting | `sdk.childExit` |
 | retry | the second build, after a session error | `build.mcp` armed again |
 
+Between two await points, within one burst of microtasks, the order in which different requests' endings, callbacks and CLI closes land is not specified, and no invariant reads it: a refactor may move one of them past another (F4 is the same freedom at the shared build). The differential trace (`tests/helpers/turn-trace.ts`: every callback, pull, turn, interrupt, close, link, stat and Stop answer in one `events` sequence) tells such a reorder from a change in what a request came to.
+
 ## Invariants
 
 Tests: **F** `tests/turn-dispatch-faults.test.ts`, **G** `tests/turn-dispatch-gates.test.ts` (six actions at six points), **St** `tests/turn-dispatch-steer.test.ts`, **C** `tests/turn-dispatch-cancel.test.ts` (Stop's cancel), **I** `tests/turn-dispatch-interleavings.test.ts`, **M** `tests/turn-dispatch-model.test.ts` (random sequences, exactly `FC_RUNS` runs), **S** `tests/force-compact-stretch-model.test.ts`, **K** `tests/turn-harness-checkers.test.ts` (each checker rejects a hand-built bad trace). Older unit tests are named by file. A code in backticks is the `checkTrace` violation code that reports a break (tests/helpers/turn-harness.ts).

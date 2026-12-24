@@ -33,7 +33,7 @@ export const common = {
     instructionsPlaceholder: "What this space is for, and how to answer here.",
     instructionsNote: "The conversation goes on; replies follow the new instructions from your next message.",
     saved: "Saved. They apply from your next message.",
-    rename: "Rename…", changeIcon: "Change icon…", delete: "Delete…",
+    model: "Model…", rename: "Rename…", changeIcon: "Change icon…", delete: "Delete…",
     iconLabel: "Icon", iconDefault: "Default icon", iconTyped: "Or type an emoji", iconFor: "Icon for {{title}}",
     icons: {
       pen: "Pen", notebook: "Notebook", briefcase: "Briefcase", book: "Book", graduation: "Graduation cap", palette: "Palette",

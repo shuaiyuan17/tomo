@@ -148,7 +148,7 @@ export interface WebHomeAccess {
 /** The agent side of the Study's Model page (see Agent.webModelView / switchModelFromWeb). */
 export interface WebModelAccess {
   view(key: string): Omit<WebModelView, "sessionId" | "writable">;
-  switch(key: string, model: string, from: string): ModelSwitchOutcome;
+  switch(key: string, model: string | null, from: string): ModelSwitchOutcome;
 }
 /** HTTP status of each refused model switch; the reason is the error code. */
 const MODEL_REFUSAL_STATUS: Record<ModelSwitchRefusal, number> = {
@@ -1076,23 +1076,36 @@ export class WebChannel implements Channel {
   /** The Tasks panel's rule: any group, the owner conversation's DM key, never a sub-session's own tasks. */
   mayShowTask(key: string): boolean { return !isTaskSessionKey(key) && this.taskRouter()(key) !== undefined; }
 
+  /**
+   * Whose model the browser may switch. The owner's DM, and the owner's spaces:
+   * nobody else is in one, only the owner's login reaches it, and the choice
+   * is stored under its own key. A group is other people's too (its model is
+   * set by the owner's `/model` in the group, or its policy), and a
+   * sub-session's is fixed when it starts.
+   */
+  private maySwitchModel(key: string, owner: boolean): boolean {
+    return owner || isSpaceSessionKey(key);
+  }
+
   /** The model a browser session runs on and what it could switch to. Groups read it, never switch it. */
   model(sessionId: string): WebModelView {
     if (!this.models) throw new WebError(503, "service_unavailable");
     const { key, owner } = this.visibleKey(sessionId);
-    return { sessionId, writable: owner, ...this.models.view(key) };
+    return { sessionId, writable: this.maySwitchModel(key, owner), ...this.models.view(key) };
   }
 
   /**
    * Through the shared /model switch. `from` is the model the owner reviewed:
    * another current model refuses (409 model_changed), as does a turn in
-   * flight. Nothing persists on a refusal.
+   * flight. Nothing persists on a refusal. `model` null, for a space only: follow
+   * the default.
    */
-  switchModel(sessionId: string, model: string, from: string): WebModelChangeResult {
+  switchModel(sessionId: string, model: string | null, from: string): WebModelChangeResult {
     if (!this.models) throw new WebError(503, "service_unavailable");
     if (this.tornDown) throw new WebError(503, "ingress_closed");
     const { key, owner } = this.visibleKey(sessionId);
-    if (!owner) throw new WebError(403, "owner_dm_only");
+    if (!this.maySwitchModel(key, owner)) throw new WebError(403, "owner_dm_only");
+    if (model === null && !isSpaceSessionKey(key)) throw new WebError(400, "invalid_model_change");
     const outcome = this.models.switch(key, model, from);
     if (!outcome.ok) throw new WebError(MODEL_REFUSAL_STATUS[outcome.reason], outcome.reason);
     if (outcome.changed) {

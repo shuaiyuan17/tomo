@@ -5,7 +5,7 @@ export const model = {
     summon_active: "A group is summoned into this conversation, and that model cannot take a group's messages. Dismiss it in the group first; nothing was changed.",
     model_changed: "The model changed since this page loaded. The page has been refreshed; review it and try again.",
     unknown_model: "That is not a model name {{agent}} recognises. Use an alias from the list or a full model id.",
-    owner_dm_only: "Only your own conversation can be switched from the browser.",
+    owner_dm_only: "Only your own conversation and spaces can be switched from the browser.",
     owner_setup_required: "No owner is configured yet.",
     epoch_changed: "{{agent}} restarted since this page loaded. The page has been refreshed; review it and try again.",
     persist_failed: "config.json could not be written, so the model is unchanged.",
@@ -28,7 +28,7 @@ export const model = {
   readOnly: "Groups are read-only here. To change a group's model, send /model in that group.",
   offline: "Switching is available while connected.",
   switched: "Switched from {{from}} to {{to}}. The next message runs on it.", unchanged: "Already on {{model}}; nothing changed.",
-  from: "From", to: "To", switching: "Switching…", switch: "Switch model", options: "Models", active: "Active",
+  from: "From", to: "To", switching: "Switching…", switch: "Switch model", options: "Models", active: "Active", follow: "Follow default",
   other: "Another model", otherPlaceholder: "Model id, e.g. claude-opus-4-8", switchOther: "Switch…",
   otherHint: "Any direct Claude model id is accepted; it is checked before anything is saved.",
 } as const;

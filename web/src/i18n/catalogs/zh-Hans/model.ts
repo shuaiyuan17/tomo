@@ -7,7 +7,7 @@ export const model = {
     summon_active: "有群召唤了这个对话，而这个模型不能处理群消息。请先在群里 /dismiss，什么都没改。",
     model_changed: "页面加载后模型已经变了。页面已刷新，看一下再试。",
     unknown_model: "{{agent}} 不认识这个模型名。请用列表里的别名或完整的模型 id。",
-    owner_dm_only: "只有你自己的对话能在浏览器里切换。",
+    owner_dm_only: "只有你自己的对话和 space 能在浏览器里切换。",
     owner_setup_required: "还没有配置主人。",
     epoch_changed: "页面加载后 {{agent}} 重启过。页面已刷新，看一下再试。",
     persist_failed: "写不进 config.json，模型没有改。",
@@ -30,7 +30,7 @@ export const model = {
   readOnly: "群在这里是只读的。要改群的模型，在那个群里发送 /model。",
   offline: "连接后才能切换。",
   switched: "已从 {{from}} 切换到 {{to}}，下一条消息开始生效。", unchanged: "已经是 {{model}}，没有变化。",
-  from: "从", to: "到", switching: "切换中…", switch: "切换模型", options: "模型", active: "当前",
+  from: "从", to: "到", switching: "切换中…", switch: "切换模型", options: "模型", active: "当前", follow: "跟随默认",
   other: "其他模型", otherPlaceholder: "模型 id，比如 claude-opus-4-8", switchOther: "切换…",
   otherHint: "可以填任何 Claude 模型 id，保存前会先检查。",
 } satisfies Translation<typeof en>;

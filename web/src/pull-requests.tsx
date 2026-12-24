@@ -72,7 +72,7 @@ function CiMark({ ci }: { ci: WebPullRequest["ci"] }) {
     <circle cx="12" cy="12" r="9" strokeOpacity="0.28" /><path d="M12 3a9 9 0 0 1 9 9" strokeLinecap="round" /></svg>;
 }
 
-const CHIP = "inline-flex h-5 items-center gap-1 rounded-[6px] bg-foreground/[0.07] pr-[7px] pl-[5px] text-[11px] leading-none whitespace-nowrap text-foreground/82 tabular-nums";
+const CHIP = "inline-flex h-5 items-center gap-1 rounded-[6px] bg-foreground/[0.06] pr-[7px] pl-[5px] text-[11px] leading-none whitespace-nowrap text-foreground/82 tabular-nums";
 
 /**
  * A row's chips. They stand beside the row's button, not in it (a link in a

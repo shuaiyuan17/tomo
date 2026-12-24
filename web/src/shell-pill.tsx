@@ -13,7 +13,7 @@ import { i18n } from "./i18n/index.js";
  */
 export function ShellPill({ command, className }: { command: string; className?: string }) {
   const prose = isProseDescription(command);
-  return <span data-shell-label className={cn("inline-flex max-w-full min-w-0 items-center gap-1 rounded-[6px] bg-foreground/[0.07] px-1.5 py-0.5 align-middle leading-[18px] font-normal",
+  return <span data-shell-label className={cn("inline-flex max-w-full min-w-0 items-center gap-1 rounded-[6px] bg-foreground/[0.06] px-1.5 py-0.5 align-middle leading-[18px] font-normal",
     prose ? "items-start text-[12px]" : "font-mono text-[11.5px]", className)}>
     <TerminalIcon data-task-icon="shell" className={cn("size-3 shrink-0 text-muted-foreground", prose && "mt-[3px]")} aria-hidden="true" /><span className={prose ? "min-w-0 [overflow-wrap:anywhere]" : "truncate"}>{shellLabel(command)}</span></span>;
 }

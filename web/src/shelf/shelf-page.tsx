@@ -544,6 +544,7 @@ function Missing({ name }: { name: string }) {
  * after another; arrived at once, they are simply there. What comes, goes or
  * moves later is glide.tsx's (`data-glide`; an item is a row of its section,
  * so one that is pinned leaves one place and comes in at the other).
+ * Rows stand in two columns where there is room, read across.
  */
 function ShelfList({ sections, folders, marks, listFolder, view, sort, folder, name, select, enter }: {
   sections: readonly ShelfSection[]; folders: readonly WebShelfFolder[]; marks?: ReadonlyMap<string, ShelfMarks>; listFolder: string | null; view: ShelfView; sort: ShelfSort;
@@ -568,9 +569,9 @@ function ShelfList({ sections, folders, marks, listFolder, view, sort, folder, n
     </nav>}
     <div data-glide="start" />
     {sections.map(({ key, items }) => <section key={key} aria-labelledby={key === "all" || key === "results" ? undefined : `shelf-${key}`}
-      aria-label={key === "all" ? (sort === "size" ? t("section.bySize") : t("section.byName")) : key === "results" ? t("search.results", { count: items.length }) : undefined} data-shelf-section={key} className="mb-6 last:mb-0">
+      aria-label={key === "all" ? (sort === "size" ? t("section.bySize") : t("section.byName")) : key === "results" ? t("search.results", { count: items.length }) : undefined} data-shelf-section={key} className="@container mb-6 last:mb-0">
       {key !== "all" && key !== "results" && <h2 data-glide={`${key}|`} id={`shelf-${key}`} className="m-0 mb-1.5 px-3 text-[12px] font-medium text-muted-foreground">{t(`week.${key}`)}</h2>}
-      <ul className={cn("m-0 list-none p-0", grid ? "grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-3 max-phone:grid-cols-2 max-phone:gap-2" : "flex flex-col gap-px")}>
+      <ul className={cn("m-0 list-none p-0", grid ? "grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-3 max-phone:grid-cols-2 max-phone:gap-2" : "grid grid-cols-1 gap-px @min-[720px]:grid-cols-2 @min-[720px]:gap-x-3")}>
         {items.map((item) => row(key, item))}
       </ul>
     </section>)}

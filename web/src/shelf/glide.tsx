@@ -11,7 +11,8 @@ import { EASE_SOFT, MOTION_MS, reducedMotion } from "../motion.js";
  * and `data-*` the page finds rows by, so nothing takes it for a row.
  *
  * What takes part is marked: `data-glide` (a key, unique in the list) on rows, headings, folder tags and the two
- * ends of the list; `data-glide-card` too where it moves on its own in both directions (a grid's card, a tag).
+ * ends of the list; `data-glide-card` too where it moves on its own in both directions (a grid's card, a tag). Rows
+ * in two columns move as cards do.
  */
 
 const STEPS = glideSteps({ x: 100, v: 0 });
@@ -62,13 +63,19 @@ function shotOf(root: HTMLElement, signature: string): Shot {
   const boxes = new Map<string, Box>();
   const checks: Box[] = [];
   let indent: number | null = null;
+  const lists = new Map<Element, boolean>();
   for (const node of root.querySelectorAll<HTMLElement>("[data-glide]")) {
     const box = boxOf(node, node.dataset.glide);
+    if (!box.card && node.matches("li")) {
+      const list = node.parentElement!;
+      if (!lists.has(list)) lists.set(list, getComputedStyle(list).gridTemplateColumns.includes(" "));
+      box.card = lists.get(list)!;
+    }
     boxes.set(box.key, box);
     if (!view || !shows(box, view)) continue;
     const check = node.querySelector<HTMLElement>("[data-shelf-check]");
     if (check) checks.push(boxOf(check, box.key));
-    const face: HTMLElement | null = indent === null && !box.card ? node.querySelector<HTMLElement>("[data-glide-face]") : null;
+    const face: HTMLElement | null = indent === null ? node.querySelector<HTMLElement>("[data-glide-face]") : null;
     if (face) indent = face.getBoundingClientRect().left - box.left;
   }
   const title = one("[data-glide-title]"), section = one("[data-glide-section]");
@@ -243,9 +250,11 @@ export class ShelfGlide extends Component<GlideProps> {
         if (box.card && shows(box, view)) { this.play(box.node, { opacity: [0, 1] }, { ...FADE_IN, delay: CARD_WAIT_MS }, "backwards"); this.play(box.node, { transform: [`scale(${CARD_SCALE})`, "none"] }, SPRING); }
         continue;
       }
-      const dy = from.top - box.top, dx = box.card ? from.left - box.left - sideways : 0;
+      // Either way: a list may go between one column and two.
+      const card = box.card || from.card;
+      const dy = from.top - box.top, dx = card ? from.left - box.left - sideways : 0;
       // To another line of the grid or the tags: not across the others, but out of one place and into the other.
-      if (box.card && Math.abs(dx) >= 1 && Math.abs(dy) >= 1) { if (shows(box, view)) this.play(box.node, { opacity: [0, 1] }, FADE_IN); continue; }
+      if (card && Math.abs(dx) >= 1 && Math.abs(dy) >= 1) { if (shows(box, view)) this.play(box.node, { opacity: [0, 1] }, FADE_IN); continue; }
       if (shows(box, view)) this.slide(box.node, within(dx, view.width), within(dy, far));
       else if (shows(from, was.view!)) this.slide(box.node, dx, dy, 0, dy - within(dy, far));
       const at = opacity.get(box.key) ?? 1;
@@ -296,7 +305,7 @@ export class ShelfGlide extends Component<GlideProps> {
     }
     if (was.indent === null || now.indent === null) return;
     const seen = (box: Box) => { const from = was.boxes.get(box.key); return shows(box, now.view!) || (!!from && shows(from, was.view!)); };
-    for (const box of now.boxes.values()) if (!box.card && seen(box)) for (const face of box.node.querySelectorAll("[data-glide-face]")) this.slide(face, was.indent - now.indent);
+    for (const box of now.boxes.values()) if (seen(box)) for (const face of box.node.querySelectorAll("[data-glide-face]")) this.slide(face, was.indent - now.indent);
   }
 
   override render() {

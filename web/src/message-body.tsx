@@ -290,7 +290,7 @@ function FilePreview({ name, preview, onClose, onDownload, onVideoFailed }:
   // On <body>: a card can sit in a panel whose own transform would hold a fixed overlay inside it (the Tasks rail).
   return createPortal(<div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:file.preview", { name })} onClick={onClose} data-file-preview=""
     data-state={motion.shown ? "open" : "closed"}
-    className="group/dialog fixed inset-0 z-50 flex items-center justify-center overscroll-contain bg-black/60 p-4 transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0 sm:p-8">
+    className="group/dialog fixed inset-0 z-50 flex items-center justify-center overscroll-contain select-text bg-black/60 p-4 transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0 sm:p-8">
     <div ref={panel} onClick={(e) => e.stopPropagation()} data-preview-panel=""
       className={cn("flex max-h-[88vh] w-full max-w-[860px] flex-col overflow-hidden rounded-xl border bg-background shadow-2xl transition-[opacity,scale] duration-[180ms] group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0",
         tall && "h-[88vh] max-w-[1100px]")}>

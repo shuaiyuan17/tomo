@@ -34,6 +34,8 @@ describe("transcriptHoldsMessage", () => {
       { type: "api-request-blob", body: `{"messages":[{"uuid":"${U}"}]}` },
       { type: "user", uuid: "other", parentUuid: U },
       { type: "attachment", attachment: { type: "queued_command", source_uuid: "other" } },
+      // Another message's attachment, whose text happens to name this uuid.
+      { type: "attachment", attachment: { type: "queued_command", source_uuid: "other", prompt: `see ${U}` } },
     ]);
     expect(transcriptHoldsMessage(path, U)).toBe(false);
   });

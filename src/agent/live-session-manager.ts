@@ -526,7 +526,7 @@ export class LiveSessionManager {
         stoppedTurn ||= busy;
         droppedMessages = busy ? session.steeredRequestCount() : 0;
         this.dropSession(key, session);
-        session.interrupt(new TurnInterruptedError());
+        session.interrupt(new TurnInterruptedError("Turn stopped by /rewind."));
         if (!await withTimeout(session.whenEventLoopDone(), Math.max(0, deadline - Date.now()))) {
           log.warn({ key, timeoutMs }, "Rewind: the stopped session's event loop did not end in time; continuing");
         }
@@ -621,7 +621,7 @@ export class LiveSessionManager {
     if (!beforeClose()) return null;
     if (stillBusy && session?.isAlive()) {
       log.warn({ key, idleTimeoutMs }, "Forced compaction: the running turn did not end in time; interrupting it");
-      session.interrupt(new TurnInterruptedError());
+      session.interrupt(new TurnInterruptedError("Turn stopped for a forced compaction."));
     }
     const sdkSessionId = session?.getSessionId() ?? this.deps.getSdkSessionId(key) ?? null;
     this.promptNotes.forgetFull(key);

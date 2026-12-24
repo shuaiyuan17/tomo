@@ -227,6 +227,7 @@ describe("a steer against each state of the turn", () => {
     const { droppedMessages, release } = await suspended;
     expect(droppedMessages).toBe(2);
     for (const r of [t, merged, pending]) expect(error(r)).toBeInstanceOf(TurnInterruptedError);
+    expect(error(t).message).toBe("Turn stopped by /rewind.");
     release();
     await expectHealthy(h);
   });

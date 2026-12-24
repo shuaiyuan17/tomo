@@ -218,12 +218,14 @@ export class SharedPromptUnavailableError extends Error {
 }
 
 /**
- * The owner stopped this turn (/rewind): never retried (it would repeat what
- * ran) and nothing delivered. Its message must not match the manager's
- * "session closed" patterns.
+ * The turn was ended on purpose (/rewind, /new, a stopped task, a forced
+ * compaction's interrupt): never retried (it would repeat what ran) and
+ * nothing delivered. The default text names none of them, as a turn that
+ * finds its dispatch's mark does not know which set it; a caller that knows
+ * says so. Its message must not match the manager's "session closed" patterns.
  */
 export class TurnInterruptedError extends Error {
-  constructor(message = "Turn stopped by /rewind.") {
+  constructor(message = "Turn stopped.") {
     super(message);
     this.name = "TurnInterruptedError";
   }

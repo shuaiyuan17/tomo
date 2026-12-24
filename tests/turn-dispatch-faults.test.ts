@@ -445,6 +445,24 @@ describe("await points before the hand-over", () => {
     await expectHealthy(h);
   });
 
+  it("/new while the R1 retry's session is being built ends the turn rewound, its error naming no /rewind (Q7) [I1, R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { exit: 1 }]);
+    const t = h.send("p");
+    scriptedSdk.gates.arm("build.mcp");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("build.mcp")).toBe(true);
+    h.manager.closeForNewSession(OWNER);
+    scriptedSdk.gates.release("build.mcp");
+    await h.settle();
+    const err = rejectedWith(t);
+    expect(err).toBeInstanceOf(TurnInterruptedError);
+    expect(err.message).not.toMatch(/rewind/);
+    expect(t.rewound).toBe(true);
+    expect(scriptedSdk.queries.flatMap((q) => q.inputs.map((i) => i.text))).toEqual(["p"]);
+    await expectHealthy(h);
+  });
+
   it("a prompt retirement during the build discards that session and the turn runs on a fresh build [S2]", async () => {
     const h = createTurnHarness();
     scriptedSdk.gates.arm("build.mcp");

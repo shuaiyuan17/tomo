@@ -257,6 +257,23 @@ describe("the CLI's `cancelled` frame for a stopped message, no result to come",
     await expectHealthy(h);
   });
 
+  it("a `cancelled` frame for the message of a turn no Stop asked about: left alone, the turn answers [P1]", async () => {
+    const h = createTurnHarness();
+    h.send("warm");
+    await h.settle();
+    scriptedSdk.scriptFor("p", [{ gate: "g" }, { text: "x" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.current(OWNER)!.lifecycle(uuidOf("p"), "cancelled");
+    await h.settle();
+    expect(t.outcome).toBeUndefined();
+    scriptedSdk.gates.release("g");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("x");
+    expect(t.replyContext.stopped).toBeUndefined();
+    await expectHealthy(h);
+  });
+
   it("a `cancelled` frame for another message changes nothing [P1]", async () => {
     const h = createTurnHarness();
     h.send("warm");

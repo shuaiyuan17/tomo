@@ -67,7 +67,7 @@ describe("edges: space, then one step of fill; a shadow only on what floats, a l
   });
 
   it("a code block and a reaction are a fill: no border, no shadow, no strip over the code", () => {
-    const code = renderToStaticMarkup(createElement(CodeBlock, { language: "ts", code: "let a;" }, "let a;"));
+    const code = renderToStaticMarkup(createElement(CodeBlock, { language: "ts", code: "let a;", children: "let a;" }));
     for (const slot of ["code-block", "code-block-header", "code-block-copy-button"]) {
       const list = classes(code, `data-slot="${slot}"`);
       expect(list.length, slot).toBeGreaterThan(0);

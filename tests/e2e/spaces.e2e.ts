@@ -28,7 +28,8 @@ beforeEach(async () => {
   watchBus.reset();
   mockConfig.identities = [{ name: "owner", channels: { telegram: "test-owner" }, replyPolicy: "last-active" }];
   agent = new Agent();
-  channel = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces() });
+  channel = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces(), ownerKey: () => "dm:owner",
+    models: { view: (key) => agent.webModelView(key), switch: (key, model, from) => agent.switchModelFromWeb(key, model, from) } });
   supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0 });
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
   await channel.start();
@@ -288,3 +289,68 @@ for (const scheme of ["light", "dark"] as const) {
     await page.screenshot({ path: `${SHOTS}/spaces-phone-picker-${scheme}.png` });
   });
 }
+
+for (const phone of [false, true]) {
+  it(`switches a space's model from its menu, and only that space's (${phone ? "phone" : "wide"})`, async () => {
+    mockConfig.model = "claude-opus-5-6";
+    await open(phone ? 390 : 1440, phone ? 844 : 900, "light", phone);
+    const drawer = async () => { if (phone) { await page.getByRole("button", { name: /menu/i }).first().click(); await page.waitForTimeout(400); } };
+    const row = () => spaces().getByRole("button", { name: "Rewrite", exact: true });
+    const menu = async () => { if (phone) await longPress(row()); else await page.getByRole("button", { name: "Rewrite: more" }).click(); };
+    const item = page.getByRole("menuitem", { name: /^Model…/ });
+    const choice = (name: RegExp) => page.getByRole("listitem").getByRole("button", { name });
+    await drawer();
+    await newSpace("Rewrite", "Pen");
+    await drawer();
+    await menu();
+    await browserExpect(item).toHaveText("Model…Opus 5.6");
+    await item.click();
+    await browserExpect(choice(/^Follow default/)).toHaveAttribute("aria-current", "true");
+    await choice(/^Sonnet 5\.6/).click();
+    await browserExpect(page.getByText("Switch to Sonnet 5.6 (fast)?")).toBeVisible();
+    await browserExpect(page.getByRole("button", { name: "Switch model" })).toBeFocused();
+    // Nothing is saved before the confirm.
+    expect(agent.webModelView("space:c1").overridden).toBe(false);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await page.getByRole("button", { name: "Switch model" }).click();
+    await browserExpect(page.getByText("Switch to Sonnet 5.6 (fast)?")).toHaveCount(0);
+    expect(agent.webModelView("space:c1")).toMatchObject({ overridden: true, model: { id: "claude-sonnet-5-6" } });
+    expect(agent.webModelView("dm:owner").overridden).toBe(false);
+
+    await menu();
+    await browserExpect(item).toHaveText("Model…Sonnet 5.6");
+    await item.click();
+    await browserExpect(choice(/^Sonnet 5\.6/)).toHaveAttribute("aria-current", "true");
+    await choice(/^Follow default/).click();
+    await page.getByRole("button", { name: "Switch model" }).click();
+    await browserExpect(page.getByRole("button", { name: "Switch model" })).toHaveCount(0);
+    expect(agent.webModelView("space:c1").overridden).toBe(false);
+  });
+}
+
+it("switches the open space's model on the Study's Model page, where the owner's conversation has no default to follow", async () => {
+  mockConfig.model = "claude-opus-5-6";
+  await open(1440, 900);
+  await newSpace("Rewrite", "Pen");
+  await page.evaluate(() => { location.hash = "study/model"; });
+  await browserExpect(page.getByText("Model · Rewrite")).toBeVisible();
+  const follow = page.getByRole("button", { name: /^Follow default/ });
+  await browserExpect(follow).toHaveAttribute("aria-current", "true");
+  await page.getByRole("button", { name: /^Haiku 5\.5/ }).click();
+  await page.getByRole("button", { name: "Switch model" }).click();
+  await browserExpect(page.getByText(/^Switched from/)).toBeVisible();
+  await browserExpect(follow).not.toHaveAttribute("aria-current", "true");
+  expect(agent.webModelView("space:c1").model.id).toBe("claude-haiku-5-5");
+  await follow.click();
+  await page.getByRole("button", { name: "Switch model" }).click();
+  await browserExpect(follow).toHaveAttribute("aria-current", "true");
+  // The default's own row, kept as a choice: nothing changes under the conversation, so nothing to confirm.
+  await page.getByRole("button", { name: /^Opus 5\.6/ }).click();
+  await browserExpect(follow).not.toHaveAttribute("aria-current", "true");
+  expect(agent.webModelView("space:c1")).toMatchObject({ overridden: true, model: { id: "claude-opus-5-6" } });
+
+  await page.locator("#sidebar").getByRole("button", { name: "Conversation", exact: true }).click();
+  await page.evaluate(() => { location.hash = "study/model"; });
+  await browserExpect(page.getByText(/^Chosen for this|^The default from/)).toHaveText("The default from config.json.");
+  await browserExpect(follow).toHaveCount(0);
+});

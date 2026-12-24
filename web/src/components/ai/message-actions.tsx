@@ -26,12 +26,13 @@ import { channelLabel, dayLabel, differentDay, messageDateTime, messageTime } fr
 
 /**
  * A message's actions: quiet until the message is hovered or holds focus (the
- * article carries `group/message`), always shown where there is no hover.
- * An open picker keeps them up.
+ * article carries `group/message`). An open picker keeps them up. Where there is
+ * no hover a held finger opens the message's menu instead (message-menu.tsx), and
+ * these are there for a screen reader and the keyboard only (styles.css).
  */
 export function MessageActions({ className, children, ...props }: ComponentProps<"div">) {
   return <div role="toolbar" aria-orientation="horizontal" data-slot="message-actions"
-    className={cn("flex items-center gap-0.5 fade-0 transition-[--fade] duration-150 group-hover/message:fade-100 group-focus-within/message:fade-100 has-[[data-state=open]]:fade-100 [@media(hover:none)]:fade-70",
+    className={cn("flex items-center gap-0.5 fade-0 transition-[--fade] duration-150 group-hover/message:fade-100 group-focus-within/message:fade-100 has-[[data-state=open]]:fade-100",
       className)} {...props}>{children}</div>;
 }
 

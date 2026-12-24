@@ -4,19 +4,19 @@ import type { WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Progress } from "@/components/ui/progress";
 import { SelectionPill, selectionContent, thumb } from "@/components/ui/selection-pill";
 import { Tip } from "@/components/ui/tooltip";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { View } from "./app-header.js";
 import { CompactButton } from "./compact-button.js";
+import { MeterRow } from "./meter-row.js";
 import { PlanUsage } from "./plan-usage.js";
 import { SpacesSection } from "./spaces.js";
 import { pickerSessions as pickerList } from "./session-order.js";
 import type { Theme } from "./theme.js";
 import { useWebSelector, type WebState, type WebStore } from "./use-web.js";
 import { useTranslation } from "./i18n/index.js";
-import { formatNumber } from "./i18n/format.js";
+import { formatCompact, formatNumber } from "./i18n/format.js";
 import { useIntro } from "./intro.js";
 import { cn } from "@/lib/utils";
 
@@ -169,18 +169,16 @@ const ContextWindowView = memo(function ContextWindowView({ session, bootstrap, 
   const { t } = useTranslation();
   const usage = session?.stats;
   const ownerId = bootstrap?.ownerId;
-  return <section className="mt-7 px-0.5" aria-labelledby="context-heading">
-    <div className="mb-2 flex items-center justify-between gap-2"><p className="eyebrow m-0" id="context-heading">{t("context.heading")}</p>
-      <CompactButton bootstrap={bootstrap} refresh={refreshBootstrap} ownerSession={!!session && session.id === ownerId}
-        running={running} request={compact} /></div>
-    {usage?.contextMax ? <>
-      <p className="mb-2 text-base tabular-nums" title={usage.contextEstimated ? t("context.estimated") : t("context.reported")}>
-        {usage.contextEstimated ? "~" : ""}{formatNumber(usage.contextUsed)} <span className="text-xs text-muted-foreground">/ {formatNumber(usage.contextMax)}</span></p>
-      <Progress max={usage.contextMax} value={Math.min(usage.contextUsed, usage.contextMax)} aria-label={t("context.progress")}
-        className={cn("h-1.5 bg-foreground/[0.08]", usage.contextUsed / usage.contextMax >= 0.95 ? "[&>[data-slot=progress-indicator]]:bg-destructive" : usage.contextUsed / usage.contextMax >= 0.8 && "[&>[data-slot=progress-indicator]]:bg-warn")} />
-    </> : <>
-      <p className="mb-2 text-base tabular-nums">{t("context.unavailable")}</p>
-      <p className="mt-2 text-[12.5px] leading-relaxed text-muted-foreground">{t("context.empty")}</p>
-    </>}
+  const share = usage?.contextMax ? usage.contextUsed / usage.contextMax : undefined;
+  return <section className="group/context relative mt-7 px-0.5" aria-labelledby="context-heading">
+    <h2 className="sr-only" id="context-heading">{t("context.heading")}</h2>
+    <MeterRow name={t("context.name")} label={t("context.progress")}
+      detail={<span className="inline-flex items-baseline gap-2">
+        <CompactButton bootstrap={bootstrap} refresh={refreshBootstrap} ownerSession={!!session && session.id === ownerId}
+          running={running} request={compact} />
+        {usage?.contextMax ? `${usage.contextEstimated ? "~" : ""}${formatCompact(usage.contextUsed, 0)}` : null}</span>}
+      title={usage?.contextMax ? `${formatNumber(usage.contextUsed)} / ${formatNumber(usage.contextMax)}${t("format.separator")}${usage.contextEstimated ? t("context.estimated") : t("context.reported")}` : t("context.empty")}
+      value={share === undefined ? "—" : formatNumber(Math.min(1, share), { style: "percent" })} percent={share === undefined ? undefined : share * 100}
+      tone={share === undefined || share < 0.8 ? undefined : share >= 0.95 ? "destructive" : "warn"} />
   </section>;
 });

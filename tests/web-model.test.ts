@@ -16,6 +16,8 @@ import { webSessionId } from "../src/web/owner.js";
 import { startWebHttp } from "../src/web/http.js";
 import { WebData } from "../src/web/data.js";
 import { SessionStore } from "../src/sessions/store.js";
+import { spaceService } from "../src/spaces/service.js";
+import { SpaceStore } from "../src/spaces/store.js";
 import type { WebBootstrap, WebEvent, WebModelView } from "../src/web/protocol.js";
 import { sdkOptions } from "../src/agent/sdk-options.js";
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
@@ -154,9 +156,11 @@ describe("model switch from the web (agent side)", () => {
 
 const owner = { name: "owner", telegram: ["test-owner"], imessage: [] as string[] };
 const GROUP = "telegram:-100777";
+const SPACE = "space:c1";
+const TASK = "task:s1";
 
 function fakeModels(overrides = new Map<string, string>()) {
-  const switched: Array<[string, string, string]> = [];
+  const switched: Array<[string, string | null, string]> = [];
   const access: WebModelAccess = {
     view: (key) => describeSessionModel(overrides, key, false),
     switch: (key, model, from) => {
@@ -164,8 +168,9 @@ function fakeModels(overrides = new Map<string, string>()) {
       if (model === "bad") return { ok: false, reason: "unknown_model" };
       if (model === "busy") return { ok: false, reason: "turn_in_flight", model };
       const previous = overrides.get(key) ?? mockConfig.model;
-      overrides.set(key, model);
-      return { ok: true, model, previous, changed: previous !== model };
+      if (model === null) overrides.delete(key); else overrides.set(key, model);
+      const now = model ?? mockConfig.model;
+      return { ok: true, model: now, previous, changed: previous !== now };
     },
   };
   return { access, switched };
@@ -206,7 +211,7 @@ describe("model switch over HTTP", () => {
   let cookie = "";
   let boot: WebBootstrap;
   let base: string;
-  let switched: Array<[string, string, string]>;
+  let switched: Array<[string, string | null, string]>;
   const token = "tomo_web_" + "e".repeat(64);
   const get = (p: string) => fetch(base + "/api/v1" + p, { headers: { "x-tomo-request": "1", "sec-fetch-site": "same-origin", cookie } });
   const post = async (body: unknown, headers: Record<string, string> = {}) => {
@@ -224,10 +229,14 @@ describe("model switch over HTTP", () => {
     store.touchSession("dm:owner"); store.touchSession(GROUP);
     const models = fakeModels();
     switched = models.switched;
-    channel = new WebChannel(owner, new WatchBus(), { models: models.access, ownerKey: () => "dm:owner", sessionKeys: () => ["dm:owner", GROUP] });
+    const spaces = new SpaceStore(root);
+    spaces.create("Rewrite");
+    store.touchSession(TASK);
+    channel = new WebChannel(owner, new WatchBus(), { models: models.access, ownerKey: () => "dm:owner", sessionKeys: () => ["dm:owner", GROUP, TASK],
+      spaces: spaceService({ store: spaces, retireSession: () => {}, forgetSettings: () => {} }) });
     channel.onMessage(async () => true);
     service = await startWebHttp(0, { accessToken: token, assetsDir: root,
-      data: new WebData({ cronDbPath: join(root, "jobs.json"), sessionsDir, sdkSessionsDir, owner }),
+      data: new WebData({ cronDbPath: join(root, "jobs.json"), sessionsDir, sdkSessionsDir, owner, tomoHome: root }),
       subscribe: (fn) => channel.events.subscribe(fn), rpc: async (rpc) => {
         if (rpc.method === "snapshot") return { snapshot: channel.snapshot(), replay: null };
         if (rpc.method === "epoch") return channel.events.epoch;
@@ -251,11 +260,14 @@ describe("model switch over HTTP", () => {
   });
 
   // The write gate (Origin, CSRF, JSON, epoch) is tested for every route in web-http.test.ts.
-  it("requires confirm: true, no extra fields and the owner's conversation", async () => {
+  it("requires confirm: true, no extra fields and a conversation that is the owner's alone", async () => {
     const body = { sessionId: boot.ownerId, model: "haiku", from: mockConfig.model, confirm: true };
     expect((await post({ ...body, confirm: undefined })).value).toEqual({ error: "invalid_model_change" });
     expect((await post({ ...body, extra: 1 })).status).toBe(400);
-    expect(await post({ ...body, sessionId: webSessionId(GROUP) })).toEqual({ status: 403, value: { error: "owner_dm_only" } });
+    expect(await post({ ...body, model: null })).toEqual({ status: 400, value: { error: "invalid_model_change" } });
+    for (const key of [GROUP, TASK, "space:c2", "dm:other"]) for (const model of ["haiku", null]) {
+      expect(await post({ ...body, model, sessionId: webSessionId(key) })).toEqual({ status: 403, value: { error: "owner_dm_only" } });
+    }
     expect(switched).toEqual([]);
   });
 
@@ -265,6 +277,14 @@ describe("model switch over HTTP", () => {
     const ok = await post({ sessionId: boot.ownerId, model: "claude-haiku-5-5", from: mockConfig.model, confirm: true });
     expect(ok).toMatchObject({ status: 200, value: { status: "switched", model: { id: "claude-haiku-5-5" } } });
     expect(switched.at(-1)).toEqual(["dm:owner", "claude-haiku-5-5", mockConfig.model]);
+  });
+
+  it("switches one of the owner's spaces, and puts it back on the default", async () => {
+    const sessionId = webSessionId(SPACE);
+    expect(await (await get(`/models?session=${sessionId}`)).json()).toMatchObject({ writable: true, overridden: false });
+    expect(await post({ sessionId, model: "claude-haiku-5-5", from: mockConfig.model, confirm: true })).toMatchObject({ status: 200, value: { status: "switched" } });
+    expect(await post({ sessionId, model: null, from: "claude-haiku-5-5", confirm: true })).toMatchObject({ status: 200, value: { status: "switched", model: { id: mockConfig.model } } });
+    expect(switched).toEqual([[SPACE, "claude-haiku-5-5", mockConfig.model], [SPACE, null, "claude-haiku-5-5"]]);
   });
 });
 

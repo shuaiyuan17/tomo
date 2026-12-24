@@ -7,17 +7,15 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useAgentName } from "./agent-name.js";
-import { ApiError, mutate } from "./api.js";
-import { effortText, modelErrorRefreshes, modelErrorText, pickTarget, switchCopy } from "./model-picker.js";
+import { effortText, modelErrorText, pickTarget, spaceChoices, switchCopy, type ModelTarget } from "./model-picker.js";
 import { useResource } from "./study-data.js";
 import { reducedMotion, useWaitShown } from "./motion.js";
 import { useTranslation } from "./i18n/index.js";
+import { useModelSwitch } from "./use-model-switch.js";
 import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 
-type ModelRef = { id: string; label: string };
-
 /**
- * The selected conversation's model, and (owner conversation only) a switch:
+ * The selected conversation's model, and (the owner's conversation and spaces) a switch:
  * pick a listed model or type an id, confirm, and the next message runs on
  * it. The confirm is inline, not a Radix dialog: a modal overlay injects a
  * style the CSP refuses.
@@ -26,15 +24,15 @@ export function ModelPage({ session, reload, mutator }: { session?: WebSession; 
   const agent = useAgentName();
   const { t } = useTranslation(["model", "common", "study"]);
   const [resource, refetch] = useResource<WebModelView>(session ? `/models?session=${encodeURIComponent(session.id)}` : null, reload);
-  const [target, setTarget] = useState<ModelRef | null>(null);
+  const [target, setTarget] = useState<ModelTarget | null>(null);
   const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
-  /** The refusal code (worded at render); null: none. */
-  const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<WebModelChangeResult | null>(null);
   const confirmCard = useRef<HTMLElement>(null);
   const confirmButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => { setTarget(null); setResult(null); setError(null); setDraft(""); }, [session?.id]);
+  // A view still loaded for the previously selected conversation is not shown as this one's.
+  const view = resource.state === "ready" && resource.value.sessionId === session?.id ? resource.value : undefined;
+  const { save, busy, error, clearError } = useModelSwitch(view, mutator.bootstrap, mutator.refresh, refetch);
+  useEffect(() => { setTarget(null); setResult(null); clearError(); setDraft(""); }, [session?.id, clearError]);
   useEffect(() => {
     if (!target) return;
     confirmCard.current?.scrollIntoView?.({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
@@ -43,25 +41,20 @@ export function ModelPage({ session, reload, mutator }: { session?: WebSession; 
   // Loading, or still the previously selected conversation's view: the page fades in once a skeleton had shown.
   const fade = useWaitShown(!!session && (resource.state === "loading" || (resource.state === "ready" && resource.value.sessionId !== session.id)));
   if (!session) return <Empty icon={<MessageSquare strokeWidth={1.75} />}>{t("study:chooseConversation")}</Empty>;
-  // A view still loaded for the previously selected conversation is not shown as this one's.
-  const view = resource.state === "ready" && resource.value.sessionId === session.id ? resource.value : undefined;
   if (!view) return <Status resource={resource.state === "ready" ? { state: "loading" } : resource} />;
   const canSwitch = view.writable && mutator.live && !!mutator.bootstrap;
-  const choose = (next: ModelRef) => { setResult(null); setError(null); setTarget(next); };
-  const cancel = () => { if (!busy) { setTarget(null); setError(null); } };
-  const confirm = async () => {
-    if (!target || !mutator.bootstrap) return;
-    setBusy(true); setError(null);
-    try {
-      const value = await mutate<WebModelChangeResult>("/models", "POST",
-        { sessionId: view.sessionId, model: target.id, from: view.model.id, confirm: true }, mutator.bootstrap, mutator.refresh);
-      setResult(value); setTarget(null); setDraft(""); refetch();
-    } catch (err) {
-      const code = err instanceof ApiError ? err.code : "unavailable";
-      setError(code);
-      if (modelErrorRefreshes(code)) refetch();
-    } finally { setBusy(false); }
+  const commit = async (next: ModelTarget) => {
+    const value = await save(next);
+    if (value) { setResult(value); setTarget(null); setDraft(""); }
   };
+  const space = session.kind === "space";
+  const choices = space ? spaceChoices(view) : view.options.map(({ id, label }): ModelTarget & { active: boolean } => ({ id, label, active: id === view.model.id }));
+  const choose = (next: ModelTarget) => {
+    setResult(null); clearError();
+    // Only whether a space follows the default changes: nothing to weigh, so nothing to confirm.
+    if (space && next.id === view.model.id) void commit(next); else setTarget(next);
+  };
+  const cancel = () => { if (!busy) { setTarget(null); clearError(); } };
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const next = pickTarget(view, draft);
@@ -80,9 +73,11 @@ export function ModelPage({ session, reload, mutator }: { session?: WebSession; 
       {view.busy && view.writable && <p className={cn(meta, "mt-2 mb-0")}>{t("busy", { agent })}</p>}
       {!view.writable && <p className={cn(meta, "mt-2 mb-0")}>{t("readOnly")}</p>}
       {view.writable && !mutator.live && <p className={cn(meta, "mt-2 mb-0")}>{t("offline")}</p>}
-      {result && <p className="mt-3 mb-0 text-[13px]" role="status">{result.status === "switched"
+      {/* With the model unchanged, the line above already says whether it follows the default. */}
+      {result && !(result.status === "switched" && result.model.id === result.previous.id) && <p className="mt-3 mb-0 text-[13px]" role="status">{result.status === "switched"
         ? t("switched", { from: result.previous.label, to: result.model.label })
         : t("unchanged", { model: result.model.label })}</p>}
+      {error !== null && !target && <p className="mt-3 mb-0 text-[13px] text-destructive" role="alert">{modelErrorText(error, agent)}</p>}
     </section>
 
     {target && copy && <section ref={confirmCard} role="group" aria-labelledby="model-confirm-title" className={cn(card, "motion-enter rounded-2xl px-6 py-5")}
@@ -97,21 +92,21 @@ export function ModelPage({ session, reload, mutator }: { session?: WebSession; 
       {error !== null && <Alert variant="destructive" className="mt-3"><AlertCircle aria-hidden="true" /><AlertDescription>{modelErrorText(error, agent)}</AlertDescription></Alert>}
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="outline" className="rounded-xl" disabled={busy} onClick={cancel}>{t("common:action.cancel")}</Button>
-        <Button ref={confirmButton} className="rounded-xl" disabled={busy || error !== null || !canSwitch} onClick={() => void confirm()}>{busy ? t("switching") : t("switch")}</Button>
+        <Button ref={confirmButton} className="rounded-xl" disabled={busy || error !== null || !canSwitch} onClick={() => void commit(target)}>{busy ? t("switching") : t("switch")}</Button>
       </div>
     </section>}
 
     <section className={cn(card, "px-6 py-5")} aria-labelledby="model-options">
       <p className="eyebrow mb-2" id="model-options">{t("options")}</p>
-      <ul className="m-0 list-none divide-y p-0">{view.options.map((option) => {
-        const active = option.id === view.model.id;
-        return <li key={option.id}>
+      <ul className="m-0 list-none divide-y p-0">{choices.map(({ active, ...choice }) => {
+        const aliases = view.options.find((option) => option.id === choice.id)?.aliases ?? [];
+        return <li key={choice.follow ? "default" : choice.id}>
           <button type="button" data-press="row" disabled={!canSwitch || active || busy} aria-current={active ? "true" : undefined}
-            onClick={() => choose({ id: option.id, label: option.label })}
+            onClick={() => choose(choice)}
             className="grid w-full grid-cols-[minmax(0,1fr)_auto_20px] items-center gap-3 rounded-lg px-2 py-2.5 text-left text-[13px] enabled:hover:bg-foreground/[0.05] disabled:cursor-default max-phone:grid-cols-[minmax(0,1fr)_20px]">
-            <span className="min-w-0"><span className="block truncate">{option.label}</span>
-              <span className={meta}>{option.aliases.join(" · ")}</span></span>
-            <span className="font-mono text-xs text-muted-foreground max-phone:hidden">{option.id}</span>
+            <span className="min-w-0"><span className="block truncate">{choice.follow ? t("follow") : choice.label}</span>
+              <span className={meta}>{choice.follow ? choice.label : aliases.join(" · ")}</span></span>
+            <span className="font-mono text-xs text-muted-foreground max-phone:hidden">{choice.id}</span>
             <span className="flex justify-end">{active && <Check className="size-4 text-primary" strokeWidth={2} aria-label={t("active")} />}</span>
           </button></li>;
       })}</ul>

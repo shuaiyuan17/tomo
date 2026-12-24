@@ -33,7 +33,7 @@ export const common = {
     instructionsPlaceholder: "What this space is for, and how to answer here.",
     instructionsNote: "The conversation goes on; replies follow the new instructions from your next message.",
     saved: "Saved. They apply from your next message.",
-    rename: "Rename…", changeIcon: "Change icon…", delete: "Delete…",
+    model: "Model…", rename: "Rename…", changeIcon: "Change icon…", delete: "Delete…",
     iconLabel: "Icon", iconDefault: "Default icon", iconTyped: "Or type an emoji", iconFor: "Icon for {{title}}",
     icons: {
       pen: "Pen", notebook: "Notebook", briefcase: "Briefcase", book: "Book", graduation: "Graduation cap", palette: "Palette",
@@ -50,8 +50,8 @@ export const common = {
     },
   },
   context: {
-    heading: "Context window", estimated: "Estimated tokens, last recorded turn", reported: "Reported tokens, last recorded turn",
-    progress: "Context tokens used", unavailable: "Unavailable", empty: "Usage appears after a turn reports its context window.",
+    name: "Context", heading: "Context window", estimated: "Estimated tokens, last recorded turn", reported: "Reported tokens, last recorded turn",
+    progress: "Context tokens used", empty: "Usage appears after a turn reports its context window.",
   },
   theme: { heading: "Theme", label: "Color theme", system: "System theme", light: "Light theme", dark: "Dark theme" },
   voice: {
@@ -64,10 +64,10 @@ export const common = {
   },
   language: { heading: "Language", default: "Default", note: "This browser only. Default follows config locale, then the browser's language." },
   usage: {
+    left: "{{span}} left", thisWeek: "This week", more: "Plan, models and refresh", elapsed: "{{percent}} of this window has passed",
     profiles: { selected: "{{name}} · next turn", available: "{{name}} · available", exhausted: "{{name}} · limit reached", unknown: "{{name}} · usage unknown" },
     heading: "Plan usage", refresh: "Refresh", refreshLabel: "Refresh plan usage", refreshTitle: "Refresh · {{updated}}",
     unreachable: "Couldn't reach Tomo for usage.", locked: "Shown once connected.",
-    byModel_one: "By model ({{count}})", byModel_other: "By model ({{count}})",
     stale: "{{notice}} Showing the last reading.", rowLabel: "{{title}} usage",
     scoped: "{{window}} · {{scope}}", fiveHour: "5-hour", sevenDay: "7-day", now: "now",
     resetsIn: "Resets in {{span}}", resettingNow: "Resetting now", resetsInInline: "resets in {{span}}", resettingNowInline: "resetting now",

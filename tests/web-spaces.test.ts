@@ -6,7 +6,8 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, SessionStore, drainQueue, installAgentTestHooks, mockConfig, mockSdk, mockWorkspace, useRealAdmission, waitFor, agentInternals } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, SessionStore, agentEnv, drainQueue, installAgentTestHooks, mockConfig, mockSdk, mockWorkspace, useRealAdmission, waitFor, agentInternals } from "./helpers/agent-harness.js";
+import { keepListedOverrides, parseModelSettings } from "../src/config/models.js";
 import { ContinuityRunner } from "../src/continuity.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
 import { isStorableSessionKey } from "../src/cron/scope.js";
@@ -287,11 +288,148 @@ describe("a space", () => {
     expect(await refusal(web.receive({ requestId, text: "same text", targetId: spaceId }))).toBe("ok");
   });
 
-  it("shows its model on the Study's Model page, read-only", () => {
-    web.createSpace("Rewrite");
-    const withModels = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces(), models: { view: () => ({ current: "opus" }) as never, switch: () => ({ ok: true, changed: false }) as never } });
-    expect(withModels.model(spaceId)).toMatchObject({ sessionId: spaceId, writable: false });
-    expect(() => withModels.switchModel(spaceId, "sonnet", "opus")).toThrow("owner_dm_only");
+});
+
+describe("a space's own model", () => {
+  const GROUP = "telegram:-100777";
+  const TASK = "task:s1";
+  const SONNET = "claude-sonnet-5-6";
+  const HAIKU = "claude-haiku-5-5";
+  const saved = () => JSON.parse(readFileSync(agentEnv.configFilePath, "utf8")) as Record<string, unknown>;
+  /** The model each session the SDK started for a key was given. */
+  const ranOn = (key: string) => mockSdk.optionsBySession.filter((o) => o.sessionKey === key).map((o) => (o.options as { model?: string }).model);
+  const channelFor = (made: Agent) => new WebChannel(mockConfig.owner, undefined, { spaces: made.webSpaces(), ownerKey: () => "dm:owner", sessionKeys: () => ["dm:owner", GROUP, TASK],
+    models: { view: (key) => made.webModelView(key), switch: (key, model, from) => made.switchModelFromWeb(key, model, from) } });
+  const say = async (text: string, targetId?: string) => { await web.receive({ requestId: randomUUID(), text, ...(targetId ? { targetId } : {}) }); await drainQueue(agent); };
+  /** The daemon stopped and started again, its config read from the file as a start reads it. */
+  const restart = async () => {
+    await agent.stop();
+    const read = parseModelSettings(saved());
+    keepListedOverrides(read, "dm:owner");
+    mockConfig.sessionModelOverrides = read.sessionModelOverrides;
+    agent = new Agent();
+    web = channelFor(agent);
+    agent.addChannel(new MockChannel("telegram")); agent.addChannel(web);
+  };
+  const other = webSessionId("space:c2");
+
+  beforeEach(async () => {
+    writeFileSync(agentEnv.configFilePath, JSON.stringify({ city: "Lisbon" }) + "\n");
+    await agent.stop();
+    agent = new Agent();
+    web = channelFor(agent);
+    agent.addChannel(new MockChannel("telegram")); agent.addChannel(web);
+    web.createSpace("Rewrite"); web.createSpace("Notes");
+    mockSdk.responseFn = () => ["ok"];
+  });
+
+  it("starts on the default, and a switch is that space's alone: its conversation goes on, the owner's and another space's stay", async () => {
+    const before = web.model(spaceId);
+    expect(before).toMatchObject({ writable: true, overridden: false, model: { id: mockConfig.model }, defaultModel: { id: mockConfig.model } });
+    expect(before.options).toEqual(web.model(web.ownerId!).options);
+    mockSdk.nextResult = { session_id: "sdk-space" } as never;
+    await say("one", spaceId);
+    expect(web.switchModel(spaceId, "sonnet", before.model.id)).toMatchObject({ status: "switched", model: { id: SONNET } });
+    expect(saved()).toEqual({ city: "Lisbon", sessionModelOverrides: { [SPACE]: SONNET } });
+    await say("two", spaceId); await say("hi"); await say("hello", other);
+    expect(ranOn(SPACE)).toEqual([mockConfig.model, SONNET]);
+    expect((mockSdk.optionsBySession.filter((o) => o.sessionKey === SPACE).at(-1)!.options as { resume?: string }).resume).toBe("sdk-space");
+    expect(store().get(SPACE).messages.map((m) => m.content)).toEqual(["one", "ok", "two", "ok"]);
+    expect(ranOn("dm:owner")).toEqual([mockConfig.model]);
+    expect(ranOn("space:c2")).toEqual([mockConfig.model]);
+    for (const id of [web.ownerId!, other]) expect(web.model(id)).toMatchObject({ overridden: false, model: { id: mockConfig.model } });
+  });
+
+  it("keeps its model over a restart", async () => {
+    web.switchModel(spaceId, HAIKU, mockConfig.model);
+    await restart();
+    expect(web.model(spaceId)).toMatchObject({ overridden: true, model: { id: HAIKU } });
+    await say("one", spaceId);
+    expect(ranOn(SPACE)).toEqual([HAIKU]);
+  });
+
+  it("goes back to following the default, leaving nothing in the config", async () => {
+    web.switchModel(spaceId, HAIKU, mockConfig.model);
+    expect(web.switchModel(spaceId, null, HAIKU)).toMatchObject({ status: "switched", model: { id: mockConfig.model }, previous: { id: HAIKU } });
+    expect(saved()).toEqual({ city: "Lisbon", sessionModelOverrides: {} });
+    expect(web.model(spaceId)).toMatchObject({ overridden: false, model: { id: mockConfig.model } });
+    expect(web.switchModel(spaceId, null, mockConfig.model).status).toBe("unchanged");
+    await say("one", spaceId);
+    expect(ranOn(SPACE)).toEqual([mockConfig.model]);
+    await restart();
+    expect(web.model(spaceId).overridden).toBe(false);
+  });
+
+  it("can hold on to the model that is the default now, without a restart of its session", async () => {
+    await say("one", spaceId);
+    const live = () => agentInternals(agent).liveSessionManager.hasLiveSession(SPACE);
+    expect(web.switchModel(spaceId, mockConfig.model, mockConfig.model).status).toBe("switched");
+    expect(web.model(spaceId).overridden).toBe(true);
+    expect(saved().sessionModelOverrides).toEqual({ [SPACE]: mockConfig.model });
+    expect(live()).toBe(true);
+    expect(web.switchModel(spaceId, mockConfig.model, mockConfig.model).status).toBe("unchanged");
+    // The owner's conversation, which has no such pair of choices, writes nothing.
+    expect(web.switchModel(web.ownerId!, mockConfig.model, mockConfig.model).status).toBe("unchanged");
+    expect(web.switchModel(spaceId, null, mockConfig.model).status).toBe("switched");
+    expect(saved()).toEqual({ city: "Lisbon", sessionModelOverrides: {} });
+    expect(live()).toBe(true);
+  });
+
+  it("is refused while the space replies, for a page out of date, and for an unknown name: nothing written", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    mockSdk.responseFn = async () => { await held; return ["done"]; };
+    const running = say("slow", spaceId);
+    await waitFor(() => expect(web.model(spaceId).busy).toBe(true));
+    expect(() => web.switchModel(spaceId, HAIKU, mockConfig.model)).toThrow(expect.objectContaining({ status: 409, code: "turn_in_flight" }));
+    expect(() => web.switchModel(spaceId, null, mockConfig.model)).not.toThrow();
+    release(); await running;
+    expect(() => web.switchModel(spaceId, HAIKU, SONNET)).toThrow(expect.objectContaining({ code: "model_changed" }));
+    expect(() => web.switchModel(spaceId, null, SONNET)).toThrow(expect.objectContaining({ code: "model_changed" }));
+    expect(() => web.switchModel(spaceId, "not a model", mockConfig.model)).toThrow(expect.objectContaining({ code: "unknown_model" }));
+    expect(saved()).toEqual({ city: "Lisbon" });
+  });
+
+  it("takes its settings out of the config when the space is deleted, and nobody else's", async () => {
+    web.switchModel(spaceId, HAIKU, mockConfig.model);
+    web.switchModel(other, SONNET, mockConfig.model);
+    writeFileSync(agentEnv.configFilePath, JSON.stringify({ ...saved(), sessionEffortOverrides: { [SPACE]: "low" } }));
+    mockConfig.sessionEffortOverrides = { [SPACE]: "low" };
+    web.deleteSpace(spaceId);
+    expect(saved()).toEqual({ city: "Lisbon", sessionModelOverrides: { "space:c2": SONNET }, sessionEffortOverrides: {} });
+    expect(mockConfig.sessionModelOverrides).toEqual({ "space:c2": SONNET });
+    expect(mockConfig.sessionEffortOverrides).toEqual({});
+    expect(agent.webModelView(SPACE).overridden).toBe(false);
+    expect(web.model(other)).toMatchObject({ overridden: true, model: { id: SONNET } });
+    // Deleted, it is nothing the browser may switch.
+    expect(() => web.switchModel(spaceId, HAIKU, mockConfig.model)).toThrow(expect.objectContaining({ code: "session_not_found" }));
+    // One that never chose writes nothing.
+    web.createSpace("Plain");
+    const untouched = readFileSync(agentEnv.configFilePath, "utf8");
+    web.deleteSpace(webSessionId("space:c3"));
+    expect(readFileSync(agentEnv.configFilePath, "utf8")).toBe(untouched);
+  });
+
+  it("alone can be put back on the default: the owner's conversation is refused, its choice kept", () => {
+    web.switchModel(web.ownerId!, HAIKU, mockConfig.model);
+    expect(() => web.switchModel(web.ownerId!, null, HAIKU)).toThrow(expect.objectContaining({ status: 400, code: "invalid_model_change" }));
+    expect(saved().sessionModelOverrides).toEqual({ "dm:owner": HAIKU });
+    expect(web.model(web.ownerId!)).toMatchObject({ overridden: true, model: { id: HAIKU } });
+  });
+
+  it("is still deleted when config.json cannot be written", () => {
+    web.switchModel(spaceId, HAIKU, mockConfig.model);
+    writeFileSync(agentEnv.configFilePath, "{ not json\n");
+    expect(web.deleteSpace(spaceId)).toEqual({ ok: true });
+    expect(readFileSync(agentEnv.configFilePath, "utf8")).toBe("{ not json\n");
+  });
+
+  it("opens the switch to no group and no sub-session", () => {
+    expect(web.model(webSessionId(GROUP)).writable).toBe(false);
+    expect(() => web.switchModel(webSessionId(GROUP), HAIKU, mockConfig.model)).toThrow(expect.objectContaining({ status: 403, code: "owner_dm_only" }));
+    expect(() => web.switchModel(webSessionId(GROUP), null, mockConfig.model)).toThrow(expect.objectContaining({ status: 403, code: "owner_dm_only" }));
+    for (const key of [TASK, "space:c9"]) expect(() => web.switchModel(webSessionId(key), HAIKU, mockConfig.model)).toThrow(expect.objectContaining({ status: 404, code: "session_not_found" }));
+    expect(saved()).toEqual({ city: "Lisbon" });
   });
 });
 

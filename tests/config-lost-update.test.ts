@@ -11,6 +11,7 @@ const TEST_HOME = mkdtempSync(join(tmpdir(), "tomo-config-lost-update-"));
 vi.stubEnv("HOME", TEST_HOME);
 vi.resetModules();
 const { CONFIG_PATH, loadConfig, saveConfig } = await import("../src/cli/config/shared.js");
+const { forgetSessionSettings } = await import("../src/agent/model-switch.js");
 if (!CONFIG_PATH.startsWith(TEST_HOME + "/")) {
   throw new Error(`refusing to run: CONFIG_PATH ${CONFIG_PATH} is outside the temp HOME ${TEST_HOME}`);
 }
@@ -67,6 +68,17 @@ describe("config.json lost updates between `tomo config` and the daemon", () => 
     ui.model = "claude-sonnet-5-5";
     saveConfig(ui);
     expect(disk()).toEqual({ model: "claude-sonnet-5-5", litellm });
+  });
+
+  it("a save from a menu open while the only space with settings was deleted does not bring them back", () => {
+    writeDisk({ sessionModelOverrides: { "space:c1": "claude-haiku-5-5" }, sessionEffortOverrides: { "space:c1": "low" } });
+    const ui = loadConfig();
+    forgetSessionSettings(new Map(), "space:c1");
+    // The menu changes the same maps for another session.
+    (ui.sessionModelOverrides as Record<string, string>)["dm:owner"] = "claude-sonnet-5-6";
+    (ui.sessionEffortOverrides as Record<string, string>)["dm:owner"] = "high";
+    saveConfig(ui);
+    expect(disk()).toEqual({ sessionModelOverrides: { "dm:owner": "claude-sonnet-5-6" }, sessionEffortOverrides: { "dm:owner": "high" } });
   });
 
   it("the user's own edit wins on the field they changed, and a field they deleted stays deleted", () => {

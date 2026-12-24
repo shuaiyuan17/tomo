@@ -53,6 +53,20 @@ export function resetLabel(window: WebUsageWindow, now: number, inline = false):
   if (inline) return ms <= 0 ? i18n.t("common:usage.resettingNowInline") : i18n.t("common:usage.resetsInInline", { span: formatSpan(ms) });
   return ms <= 0 ? i18n.t("common:usage.resettingNow") : i18n.t("common:usage.resetsIn", { span: formatSpan(ms) });
 }
+/** "3d 9h left": the sidebar's short form of {@link resetLabel}. */
+export function leftLabel(window: WebUsageWindow, now: number): string | undefined {
+  if (window.resetsAt === null) return undefined;
+  const ms = window.resetsAt - now;
+  return ms <= 0 ? i18n.t("common:usage.resettingNowInline") : i18n.t("common:usage.left", { span: formatSpan(ms) });
+}
+const WINDOW_MS = { session: 5 * 3_600_000, weekly: 7 * 86_400_000 } as const;
+/** How much of the window's own time has gone, 0 to 100; undefined when it cannot be told. */
+export function elapsedPercent(window: WebUsageWindow, now: number): number | undefined {
+  const span = window.group === "session" || window.group === "weekly" ? WINDOW_MS[window.group] : undefined;
+  if (!span || window.resetsAt === null) return undefined;
+  const left = window.resetsAt - now;
+  return left <= 0 || left > span ? undefined : (1 - left / span) * 100;
+}
 export function updatedLabel(updatedAt: number | null, now: number): string {
   if (updatedAt === null) return i18n.t("common:usage.notUpdated");
   const ms = Math.max(0, now - updatedAt);

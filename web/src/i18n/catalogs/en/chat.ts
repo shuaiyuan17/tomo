@@ -22,7 +22,7 @@ export const chat = {
     sources: "Sources", newTab: " (opens in a new tab)",
     unreadable: "Some entries could not be read.", toolsUnreadable: "Some tool calls could not be read",
   },
-  actions: { reply: "Reply", copy: "Copy", copied: "Copied", copyCode: "Copy code", react: "React", reactions: "Reactions" },
+  actions: { reply: "Reply", copy: "Copy", copied: "Copied", copyCode: "Copy code", react: "React", reactions: "Reactions", selectText: "Select text", openLink: "Open link" },
   reaction: {
     label: { love: "Love", like: "Like", dislike: "Dislike", laugh: "Ha ha", emphasize: "Emphasize", question: "Question" },
     verb: { love: "loved", like: "liked", dislike: "disliked", laugh: "laughed at", emphasize: "emphasized", question: "questioned", other: "reacted to" },

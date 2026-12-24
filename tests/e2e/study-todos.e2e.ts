@@ -160,7 +160,7 @@ it("on a touch screen the row's buttons are there to tap, and a long press opens
   await browserExpect(row("t-1")).toHaveCount(0);
   expect(store.list().map((item) => item.id)).toEqual(["t-2", "t-3"]);
   const title = row("t-2").getByText("Build the trellis");
-  await title.dispatchEvent("pointerdown", { pointerType: "touch", clientX: 100, clientY: 100 });
+  await title.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: true, clientX: 100, clientY: 100 });
   await browserExpect(page.getByRole("menu").getByRole("menuitem", { name: "Chat about this" })).toBeVisible();
   await title.dispatchEvent("pointerup", { pointerType: "touch" });
 });

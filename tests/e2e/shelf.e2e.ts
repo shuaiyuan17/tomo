@@ -744,7 +744,7 @@ it("a right click or a long press inside an item's open note is the note's, neve
   await browserExpect(note).toHaveText("Some words to select.");
   await note.click({ button: "right" });
   const at = (await note.boundingBox())!;
-  const touch = { pointerType: "touch", bubbles: true, clientX: at.x + 10, clientY: at.y + 5 };
+  const touch = { pointerType: "touch", isPrimary: true, bubbles: true, clientX: at.x + 10, clientY: at.y + 5 };
   await note.dispatchEvent("pointerdown", touch);
   await page.waitForTimeout(700);
   await note.dispatchEvent("pointerup", touch);
@@ -764,7 +764,7 @@ it("a finger held on an item opens its menu, and the tap that ends the hold open
   const menu = page.getByRole("menu");
   const plan = page.locator('[data-shelf-path="trip/plan.md"]');
   const at = (await plan.boundingBox())!;
-  const touch = { pointerType: "touch", bubbles: true, clientX: at.x + 40, clientY: at.y + at.height / 2 };
+  const touch = { pointerType: "touch", isPrimary: true, bubbles: true, clientX: at.x + 40, clientY: at.y + at.height / 2 };
   await plan.dispatchEvent("pointerdown", touch);
   await browserExpect(menu.getByRole("menuitem", { name: "Copy link" })).toBeVisible();
   await plan.dispatchEvent("pointerup", touch);

@@ -49,13 +49,19 @@ export function CompactButton({ bootstrap, refresh, ownerSession, running, reque
       errorTimer.current = setTimeout(() => setError(null), COMPACT_NOTICE_MS);
     }
   };
-  return <span className="relative">
+  // Out of the way until the row is pointed at or focused; a touch screen has neither, so it stays, dimmed.
+  const quiet = !open && error === null && (button.state === "busy" || (button.state === "ready" && !button.note));
+  // Its notes hang from the row (the nearest positioned box), not from here: numbers stand to its right.
+  return <span className={cn("inline-flex items-center gap-1 transition-[--fade]", quiet ? "fade-0 group-hover/context:fade-100 focus-within:fade-100 pointer-coarse:fade-70 [@media(hover:none)]:fade-70" : "fade-100")}>
+    {/* In the row, before the icon: a narrow sidebar never lays them over the name. */}
+    {button.state === "requested" && <span className="text-[11px] whitespace-nowrap"><span className="shimmer">{t("compact.requested")}</span></span>}
+    {button.state === "done" && <span role="status" className="text-[11px] whitespace-nowrap text-muted-foreground">{t("compact.done")}</span>}
     <Popover open={open} onOpenChange={setOpen}>
       <Tip label={button.label}>
         <span className="inline-flex">
           <PopoverTrigger asChild>
             <Button variant="ghost" size="icon" aria-label={button.label} disabled={button.state === "busy" || button.state === "requested"}
-              className={cn("-my-1 size-7 rounded-lg text-muted-foreground max-phone:-my-2 max-phone:size-9 hover:bg-foreground/[0.07] hover:text-foreground disabled:opacity-40 [&_svg:not([class*='size-'])]:size-3.5",
+              className={cn("-my-1 size-7 translate-y-0.5 rounded-lg text-muted-foreground max-phone:-my-2 max-phone:size-9 hover:bg-foreground/[0.07] hover:text-foreground disabled:opacity-40 [&_svg:not([class*='size-'])]:size-3.5",
                 button.state === "requested" && "disabled:opacity-100")}>
               <FoldVertical strokeWidth={1.75} className={cn(button.state === "requested" && "animate-pulse")} /></Button>
           </PopoverTrigger>
@@ -69,9 +75,7 @@ export function CompactButton({ bootstrap, refresh, ownerSession, running, reque
         </div>
       </PopoverContent>
     </Popover>
-    {button.state === "requested" && <span className="absolute top-1/2 right-full mr-1 -translate-y-1/2 text-[11px] whitespace-nowrap"><span className="shimmer">{t("compact.requested")}</span></span>}
-    {button.state === "done" && <span role="status" className="absolute top-1/2 right-full mr-1 -translate-y-1/2 text-[11px] whitespace-nowrap text-muted-foreground">{t("compact.done")}</span>}
-    {button.state === "ready" && button.note && error === null && <span role="status" className="absolute top-7 right-0 z-10 w-52 rounded-lg max-[800px]:w-44 border bg-popover px-2 py-1.5 text-[11.5px] text-muted-foreground shadow-sm">{button.note}</span>}
-    {error !== null && <span role="status" className="absolute top-7 right-0 z-10 w-52 rounded-lg max-[800px]:w-44 border bg-popover px-2 py-1.5 text-[11.5px] text-muted-foreground shadow-sm">{compactError(error)}</span>}
+    {button.state === "ready" && button.note && error === null && <span role="status" className="absolute top-9 right-0 z-10 w-52 rounded-lg max-[800px]:w-44 border bg-popover px-2 py-1.5 text-[11.5px] text-muted-foreground shadow-sm">{button.note}</span>}
+    {error !== null && <span role="status" className="absolute top-9 right-0 z-10 w-52 rounded-lg max-[800px]:w-44 border bg-popover px-2 py-1.5 text-[11.5px] text-muted-foreground shadow-sm">{compactError(error)}</span>}
   </span>;
 }

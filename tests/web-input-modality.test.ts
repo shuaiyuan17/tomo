@@ -39,6 +39,15 @@ describe("input modality", () => {
     expect(inputModality()).toBe("pointer");
   });
 
+  it("says what kind of pointer was last over the page, before it presses", () => {
+    const over = (pointerType: string, type = "pointerover") => { document.body.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType })); return document.documentElement.getAttribute("data-pointer"); };
+    expect(over("mouse")).toBe("mouse");
+    expect(over("touch", "pointerdown")).toBe("touch");
+    expect(over("pen")).toBe("pen");
+    stop();
+    expect(over("mouse")).toBe("pen");
+  });
+
   it("listens for touchstart, passively, so iOS Safari applies :active (the press styles) to what a finger is on", () => {
     const calls: Array<[string, AddEventListenerOptions | boolean | undefined]> = [];
     const doc = { documentElement: document.createElement("html"), addEventListener: (type: string, _: unknown, options?: AddEventListenerOptions | boolean) => calls.push([type, options]), removeEventListener: () => {} } as unknown as Document;

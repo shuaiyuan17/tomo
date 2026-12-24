@@ -1043,16 +1043,16 @@ export interface WebModelView {
   overridden: boolean;
   /** The reasoning effort the session starts with, and where it comes from (src/agent/effort.ts). */
   effort: { level: "low" | "medium" | "high" | "xhigh" | "max" | null; source: "session" | "global" | "sdk-default" };
-  /** Only the owner's conversation can be switched from the browser; groups are read-only. */
+  /** The owner's conversation and spaces can be switched from the browser; groups are read-only. */
   writable: boolean;
   /** A turn is in flight; a switch is refused (409 turn_in_flight) until it ends. */
   busy: boolean;
   options: WebModelOption[];
 }
-/** A confirmed model switch of the owner's conversation (POST /models). `from`: the model id the page showed. */
-export const modelChangeSchema = z.object({ sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/), model: z.string().trim().min(1).max(200),
+/** A confirmed model switch of the owner's conversation or a space (POST /models). `model` null (a space only): drop its own choice and follow the default. `from`: the model id the page showed. */
+export const modelChangeSchema = z.object({ sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/), model: z.string().trim().min(1).max(200).nullable(),
   from: z.string().min(1).max(200), confirm: z.literal(true) }).strict();
-/** `unchanged`: it already ran on that model; nothing was written or restarted. */
+/** `unchanged`: nothing was written or restarted. `switched` with `model` equal to `previous`: only whether it follows the default changed. */
 export interface WebModelChangeResult { status: "switched" | "unchanged"; model: { id: string; label: string }; previous: { id: string; label: string } }
 /** The language voice messages are transcribed and spoken in (config voice.language), and the ones this Mac offers (GET /voice). */
 export interface WebVoiceSettings {
@@ -1189,9 +1189,9 @@ export const rpcSchema = z.discriminatedUnion("method", [
     taskId: z.string().regex(BOARD_TASK_ID), action: z.enum(TASK_ACTIONS) }).strict(),
   /** The model of a browser session (the Study's Model page). */
   z.object({ method: z.literal("model"), sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict(),
-  /** Switch the owner conversation's model; `from` is the model the owner reviewed. */
+  /** Switch the model of the owner's conversation or a space; `from` is the model the owner reviewed. */
   z.object({ method: z.literal("model-switch"), epoch: z.uuid(), sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-    model: z.string().trim().min(1).max(200), from: z.string().min(1).max(200) }).strict(),
+    model: z.string().trim().min(1).max(200).nullable(), from: z.string().min(1).max(200) }).strict(),
   /** The voice language and the ones offered (WebVoiceSettings). */
   z.object({ method: z.literal("voice") }).strict(),
   /** Set config voice.language; one of the offered locales. */

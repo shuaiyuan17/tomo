@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  CliTurnTracker, stopStep, stopTarget, stoppedByOwner,
-  type InterruptAnswer, type StopAction, type StopEntry, type StopStep, type StopView,
+  CliTurnTracker, cliWentBeforeAnswering, stopStep, stopTarget, stoppedByOwner,
+  type InterruptAnswer, type StopAction, type StopAsk, type StopEntry, type StopStep, type StopView,
 } from "../src/agent/cli-turn-tracker.js";
 import type { TurnRequest } from "../src/agent/turn-request.js";
 
@@ -46,6 +46,17 @@ describe("the CLI turn, as the event loop follows it", () => {
     const opened = apply(t, frame, ["m1"]);
     if (expected.opened !== undefined) expect(opened).toBe(expected.opened);
     expect(t.turn && { selfStarted: t.turn.selfStarted, took: [...t.turn.took] }).toEqual(expected.turn);
+  });
+
+  it.each([
+    ["no init yet", [], false],
+    ["an init naming its messages", [["m1", "m2"]], true],
+    ["inits naming none (a CLI that never names them)", [[], []], false],
+    ["one naming some, then one naming none (its own turn): it still names them", [["m1"], []], true],
+  ] as const)("whether this CLI names a turn's messages on its init: %s", (_name, inits, names) => {
+    const t = new CliTurnTracker();
+    for (const named of inits) { t.handledInit(named); t.endTurn(); }
+    expect(t.initsNameMessages).toBe(names);
   });
 
   it("a message started between turns that is no waiting request's opens nothing", () => {
@@ -119,10 +130,11 @@ describe("a result, read ahead and settled", () => {
 describe("Stop's slot at a result", () => {
   const table: Array<[string, (t: CliTurnTracker, cur: TurnRequest, parked: TurnRequest) => void, "cur" | "parked" | "none", { stopped: boolean; stays: boolean }]> = [
     ["no Stop", () => {}, "cur", { stopped: false, stays: false }],
-    ["a Stop on the current turn: stopped, and the slot clears", (t, cur) => t.stopInterrupting(cur, false), "cur", { stopped: true, stays: false }],
-    ["a Stop on the parked one pressed after this result arrived stays for its own turn", (t, _c, parked) => { t.arrivedResult(["cur"], null); t.stopInterrupting(parked, true); }, "parked", { stopped: false, stays: true }],
-    ["a Stop settling another request as dropped takes the slot, then clears it: the current's result is not stopped", (t, cur) => { t.stopInterrupting(cur, false); const r = request("r"); t.stopInterrupting(r, false); t.clearStop(r); }, "cur", { stopped: false, stays: false }],
-    ["a Stop on the parked one, past the results it was pressed after: a later turn's, cleared", (t, _c, parked) => { t.stopInterrupting(parked, true); }, "none", { stopped: false, stays: false }],
+    ["a Stop on the current turn: stopped, and the slot clears", (t, cur) => t.stopInterrupting(cur), "cur", { stopped: true, stays: false }],
+    ["a Stop on the parked one pressed after this result arrived stays for its own turn", (t, _c, parked) => { t.arrivedResult(["cur"], null); t.stopInterrupting(parked); }, "parked", { stopped: false, stays: true }],
+    ["a Stop settling another request as dropped takes the slot, then clears it: the current's result is not stopped", (t, cur) => { t.stopInterrupting(cur); const r = request("r"); t.stopInterrupting(r); t.clearStop(r); }, "cur", { stopped: false, stays: false }],
+    ["a Stop on the parked one, past the results it was pressed after: a later turn's, cleared", (t, _c, parked) => { t.stopInterrupting(parked); }, "none", { stopped: false, stays: false }],
+    ["a Stop on a request still current, pressed after this result arrived, which the loop then parks: stays for its own turn, whatever an earlier Stop left", (t, _c, parked) => { t.arrivedResult(["before"], null); t.stopInterrupting(request("earlier")); t.handledResult(); t.arrivedResult(["cur"], null); t.stopInterrupting(parked); }, "parked", { stopped: false, stays: true }],
   ];
   it.each(table)("%s", (_name, setup, _which, expected) => {
     const t = new CliTurnTracker();
@@ -132,10 +144,48 @@ describe("Stop's slot at a result", () => {
     expect(t.stopRequestedFor !== null).toBe(expected.stays);
   });
 
+  // Each step: a Stop asks with only its cancel out ("cancel"), a Stop asks and its interrupt goes out ("interrupt"),
+  // or the oldest Stop still asking answers this. The last Stop asking then finds the request kept.
+  type KeptStep = "cancel" | "interrupt" | "stopped" | "still-running";
+  it.each([
+    ["this Stop alone, its interrupt answered: the slot clears", ["interrupt"], false],
+    ["another Stop asking with its interrupt out: the slot stays", ["interrupt", "interrupt"], true],
+    ["another Stop asking with only its cancel out: the slot clears", ["cancel", "interrupt"], false],
+    ["another answered stopped: the slot stays", ["interrupt", "stopped", "interrupt"], true],
+    ["another answered kept before: the slot clears", ["interrupt", "still-running", "interrupt"], false],
+    ["this Stop with only its cancel out, another's interrupt out: the slot stays", ["interrupt", "cancel"], true],
+  ] as const satisfies ReadonlyArray<readonly [string, readonly KeptStep[], boolean]>)("a Stop that finds the request kept: %s", (_name, steps, stays) => {
+    const t = new CliTurnTracker();
+    const r = request("r");
+    const asks: StopAsk[] = [];
+    for (const step of steps as readonly KeptStep[]) {
+      if (step === "cancel") asks.push(t.asking(r));
+      else if (step === "interrupt") { const ask = t.asking(r); t.stopInterrupting(r, ask); asks.push(ask); }
+      else t.answered(r, asks.shift()!, step);
+    }
+    const last = asks.at(-1)!;
+    t.stopKept(r, last);
+    expect(t.stopRequestedFor === r).toBe(stays);
+  });
+
+  it("a Stop's ask ends once: a second answer for it changes nothing, and another request's ask is not this one's", () => {
+    const t = new CliTurnTracker();
+    const r = request("r"); const other = request("r");
+    const a = t.asking(r); const b = t.asking(r);
+    t.answered(r, a, "still-running");
+    t.answered(r, a, "stopped");
+    expect(t.markOf(r)?.saidStopped).toBeUndefined();
+    expect(t.stopPending(r)).toBe(true);
+    t.answered(other, b, "stopped");
+    expect(t.markOf(other)).toBeUndefined();
+    t.answered(r, b, "still-running");
+    expect(t.stopPending(r)).toBe(false);
+  });
+
   it("clearStop clears only its own request's", () => {
     const t = new CliTurnTracker();
     const a = request("a"); const b = request("b");
-    t.stopInterrupting(a, false);
+    t.stopInterrupting(a);
     t.clearStop(b);
     expect(t.stopRequestedFor).toBe(a);
     t.clearStop(a);
@@ -164,6 +214,36 @@ describe("Stop's marks on an attempt", () => {
     }
     expect(t.markOf(r)).toEqual(expected.mark);
     expect(t.dropEndsIt(r)).toBe(expected.dropEndsIt);
+  });
+
+  // Each step: one Stop asks ("ask"), or the oldest Stop still asking returns this (none asking: nothing to answer).
+  type Step = "ask" | "stopped" | "still-running" | "nothing-running" | "threw";
+  it.each([
+    ["asked, no answer yet: pending, and a death under it is outlived", ["ask"], true],
+    ["asked, then answered that the CLI keeps it: a death after is not the Stop's", ["ask", "still-running"], false],
+    ["asked, then nothing left to stop: not pending", ["ask", "nothing-running"], false],
+    ["asked, and its Stop threw before it returned: not pending", ["ask", "threw"], false],
+    ["asked again after such an answer: pending again", ["ask", "still-running", "ask"], true],
+    ["answered stopped: pending for good, the owner was told it stopped", ["ask", "stopped"], true],
+    ["answered stopped, then a later Stop kept: still pending", ["ask", "stopped", "ask", "still-running"], true],
+    ["two Stops asked, the first kept: the second is still asked, pending", ["ask", "ask", "still-running"], true],
+    ["two Stops asked, both kept: not pending", ["ask", "ask", "still-running", "still-running"], false],
+    ["two Stops asked, the first kept, the second stopped: pending", ["ask", "ask", "still-running", "stopped"], true],
+    ["never asked (withdrawn, or no Stop): no mark", [], false],
+    ["an answer no ask counted changes nothing", ["still-running", "ask"], true],
+  ] as const satisfies ReadonlyArray<readonly [string, readonly Step[], boolean]>)("a pending Stop: %s", (_name, calls, outlived) => {
+    const t = new CliTurnTracker();
+    const r = request("m");
+    const asks: StopAsk[] = [];
+    for (const c of calls as readonly Step[]) {
+      if (c === "ask") asks.push(t.asking(r));
+      else { const ask = asks.shift(); if (ask) t.answered(r, ask, c === "threw" ? undefined : c); }
+    }
+    expect(t.stopPending(r)).toBe(outlived);
+    expect(t.diedWith(r)).toBe(outlived);
+    expect(t.markOf(r)?.outlived === true).toBe(outlived);
+    // Another request of the same message is not the one Stop asked about.
+    expect(t.diedWith(request("m"))).toBe(false);
   });
 
   it("a drop ends only the attempt Stop asked about, not another request of the same message", () => {
@@ -228,5 +308,58 @@ describe("Stop's steps", () => {
   ];
   it.each(table)("%s", (_name, view, step, action) => {
     expect(stopStep(view, step as never)).toEqual(action);
+  });
+
+  const lostTable: Array<[string, StopView, StopStep, StopAction]> = [
+    ["the cancel lost as the CLI went, the request still in place: outlived", current, { at: "cancel-answered", answer: "lost" }, { do: "outlived" }],
+    ["the cancel lost, parked: outlived", parked, { at: "cancel-answered", answer: "lost" }, { do: "outlived" }],
+    ["the cancel lost, the session's failure already in: outlived", { ...current, alive: false, place: "elsewhere", outlived: true }, { at: "cancel-answered", answer: "lost" }, { do: "outlived" }],
+    ["the cancel lost to a close of Tomo's: nothing left", { ...current, alive: false }, { at: "cancel-answered", answer: "lost" }, { do: "answer", outcome: "nothing-running" }],
+    ["the cancel lost after the request's result arrived: nothing left", { ...current, resultArrived: true }, { at: "cancel-answered", answer: "lost" }, { do: "answer", outcome: "nothing-running" }],
+    ["the cancel lost after the turn moved on: nothing left", { ...current, place: "elsewhere" }, { at: "cancel-answered", answer: "lost" }, { do: "answer", outcome: "nothing-running" }],
+    ["the interrupt lost as the CLI went: outlived", current, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "outlived" }],
+    ["the interrupt lost, the session's failure already in: outlived", { ...current, alive: false, place: "elsewhere", outlived: true }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "outlived" }],
+    ["the interrupt lost to a close of Tomo's: nothing left", { ...current, alive: false }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "kept", outcome: "nothing-running", why: "lost" }],
+    ["the interrupt lost after the turn moved on (its result settled stopped)", { ...current, place: "elsewhere" }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "answer", outcome: "stopped" }],
+    ["the interrupt lost after its turn ended stopped (its result settled so), the CLI gone (crashed between): stopped, as the turn ended", { ...current, alive: false, place: "elsewhere", endedStopped: true }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "answer", outcome: "stopped" }],
+    ["the interrupt lost after the turn moved on, the CLI gone, its turn not ended stopped: nothing left", { ...current, alive: false, place: "elsewhere" }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "kept", outcome: "nothing-running", why: "lost" }],
+    ["the interrupt lost, dropped meanwhile: stopped", { ...current, dropped: true }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "answer", outcome: "stopped" }],
+  ];
+
+  // The CLI died with a Stop pending, and the attempt ended stopped: every Stop still asked answers so, whatever its answer.
+  const dead: StopView = { ...current, alive: false, place: "elsewhere", outlived: true };
+  const outlivedTable: Array<[string, StopStep, StopAction]> = [
+    ["the interrupt refused", { at: "interrupt-answered", answer: { ...ok, failed: true } }, { do: "outlived" }],
+    ["the receipt lists it", { at: "interrupt-answered", answer: { ...ok, stillQueued: ["m"] } }, { do: "outlived" }],
+    ["the interrupt unanswered", { at: "interrupt-answered", answer: { ...ok, answered: false } }, { do: "outlived" }],
+    ["the interrupt answered", { at: "interrupt-answered", answer: ok }, { do: "outlived" }],
+    ["the cancel kept", { at: "cancel-answered", answer: "kept" }, { do: "outlived" }],
+    ["the cancel unanswered", { at: "cancel-answered", answer: "unanswered" }, { do: "outlived" }],
+    ["the cancel took it out: stopped all the same", { at: "cancel-answered", answer: "cancelled" }, { do: "answer", outcome: "stopped" }],
+  ];
+  it.each(outlivedTable)("read after the death it outlived: %s", (_name, step, action) => {
+    expect(stopStep(dead, step as never)).toEqual(action);
+  });
+  it.each(lostTable)("%s", (_name, view, step, action) => {
+    expect(stopStep(view, step as never)).toEqual(action);
+  });
+
+  const transport = (message: string, transportError: string) => Object.assign(new Error(message), { transportError });
+  const sdkError = (message: string, errorClass: string) => Object.assign(new Error(message), { errorClass });
+  it.each([
+    ["the query closed before it answered", transport("Query closed before response received", "query_closed"), true],
+    ["written to a child already killed or exited", transport("Cannot write to terminated process", "process_gone"), true],
+    ["written to a child that exited with an error", transport("Cannot write to process that exited with error: Claude Code process exited with code 1", "process_gone"), true],
+    ["a write to the child's stdin that threw", transport("Failed to write to process stdin: EPIPE", "process_gone"), true],
+    ["written once the child's exit cleared the transport", transport("ProcessTransport is not ready for writing", "process_not_ready"), true],
+    ["the child's exit (the stream's error)", sdkError("Claude Code process exited with code 1", "process_exited_nonzero"), true],
+    ["the child killed by a signal (the stream's error)", sdkError("Claude Code process terminated by signal SIGKILL", "process_killed_by_signal"), true],
+    ["the CLI's refusal", sdkError("interrupt refused", "control_request_failed"), false],
+    ["the death's words with no field: read as a refusal", new Error("Claude Code process exited with code 1"), false],
+    ["a refusal with no field", new Error("interrupt refused"), false],
+    ["another transport error", transport("ProcessTransport output stream not available", "process_output_missing"), false],
+    ["no Error", "boom", false],
+  ] as const)("a rejection that is the query ending, not an answer: %s → %s", (_name, err, lost) => {
+    expect(cliWentBeforeAnswering(err)).toBe(lost);
   });
 });

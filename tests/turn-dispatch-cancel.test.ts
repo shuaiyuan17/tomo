@@ -206,6 +206,8 @@ describe("the CLI's `cancelled` frame for a stopped message, no result to come",
     expect(resolvedWith(t)).toBe("NO_REPLY");
     expect(t.replyContext.stopped).toBe(true);
     expect(t.replyContext.notRun).toBe(true);
+    // Marked stopped though its Stop said still-running: the CLI's drop ended it (P1).
+    expect(checkTrace(h)).toEqual([]);
     scriptedSdk.gates.release("cli");
     await h.settle();
     await expectHealthy(h);
@@ -424,20 +426,69 @@ describe("a cancel racing the rest of the turn path", () => {
     expect(scriptedSdk.queries[0].interrupts).toEqual([]);
   });
 
-  it("the CLI crashing while the cancel is in flight: the SDK rejects the cancel, Stop says it could not stop, and the turn is retried once on a new CLI (F10) [P1, R1]", async () => {
+  for (const cleanupLate of [false, true]) {
+    it(`the CLI crashing while the cancel is in flight${cleanupLate ? ", its rejection reaching Stop after the session's failure" : ""}: Stop says it stopped, and the turn ends stopped, never retried on a new CLI (P2) [P1, P2, R1]`, async () => {
+      const h = createTurnHarness();
+      const t = await queuedBehindCliTurn(h);
+      scriptedSdk.gates.arm("sdk.cancel");
+      if (cleanupLate) scriptedSdk.gates.arm("sdk.cleanup");
+      const stopped = h.stop(OWNER);
+      await h.settle();
+      scriptedSdk.current(OWNER)!.crash(0, "SIGKILL");
+      await h.settle();
+      if (cleanupLate) {
+        // The session's failure came first: the turn has already ended stopped.
+        expect(resolvedWith(t)).toBe("NO_REPLY");
+        scriptedSdk.gates.release("sdk.cleanup");
+        await h.settle();
+      }
+      scriptedSdk.gates.release("sdk.cancel");
+      await h.settle();
+      expect(await stopped).toBe(true);
+      expect(h.stops.at(-1)!.outcome).toBe("stopped");
+      expect(resolvedWith(t)).toBe("NO_REPLY");
+      // Handed to the CLI, so not "not run", though it waited behind the CLI's own turn.
+      expect(t.replyContext).toMatchObject({ stopped: true });
+      expect(t.replyContext.notRun).toBeUndefined();
+      expect(scriptedSdk.queries).toHaveLength(1);
+      expect(checkTrace(h)).toEqual([]);
+      await expectHealthy(h);
+    });
+  }
+
+  it("the CLI crashing while the cancel of the parked message is in flight, the rejection reaching Stop before the stream's error is read: Stop says stopped at once, not that the CLI kept it, and the turn ends stopped [P1, P2, R1]", async () => {
     const h = createTurnHarness();
     const t = await queuedBehindCliTurn(h);
+    scriptedSdk.cleanupAtCrash = true;
     scriptedSdk.gates.arm("sdk.cancel");
     const stopped = h.stop(OWNER);
     await h.settle();
-    scriptedSdk.current(OWNER)!.crash(0, "SIGKILL");
+    scriptedSdk.gates.arm("sdk.read");
+    scriptedSdk.current(OWNER)!.crash(1);
     await h.settle();
+    expect(await stopped).toBe(true);
+    expect(h.stops.at(-1)!.outcome).toBe("stopped");
+    expect(t.outcome).toBeUndefined();
+    scriptedSdk.gates.release("sdk.read");
     scriptedSdk.gates.release("sdk.cancel");
     await h.settle();
-    expect(await stopped).toBe(false);
-    // The session died under the Stop, and its turn goes on to the R1 retry.
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext.stopped).toBe(true);
+    expect(scriptedSdk.queries).toHaveLength(1);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("the boundary: a Stop the CLI answered by keeping the parked message leaves nothing pending, so a crash after it is retried as any session error is [P1, R1]", async () => {
+    const h = createTurnHarness();
+    const t = await queuedBehindCliTurn(h);
+    cancelAnswering(() => Promise.resolve(false));
+    expect(await h.stop(OWNER)).toBe(false);
     expect(h.stops.at(-1)!.outcome).toBe("still-running");
+    scriptedSdk.current(OWNER)!.crash(1);
+    await h.settle();
     expect(resolvedWith(t)).toBe(replyTo("p"));
+    expect(t.replyContext.stopped).toBeUndefined();
     expect(scriptedSdk.queries).toHaveLength(2);
     await expectHealthy(h);
   });

@@ -20,7 +20,7 @@ import {
   agentState,
 } from "./helpers/agent-harness.js";
 import { OWNER_NOTICE_WINDOW_MS } from "../src/agent/owner-error-notice.js";
-import { TurnInterruptedError } from "../src/agent/sdk-result.js";
+import { StopOutlivedError, TurnInterruptedError } from "../src/agent/sdk-result.js";
 
 installAgentTestHooks();
 
@@ -373,6 +373,19 @@ describe("owner notice for errors kept out of a chat", () => {
     await waitFor(() => expect(tg.delivered).toHaveLength(1));
     expect(tg.delivered[0].chatId).toBe(OWNER_CHAT);
     expect(tg.delivered[0].text).toContain("A background task turn in group \"Team\"");
+    await agent.stop();
+  });
+
+  it("a background turn the owner stopped, whose CLI then died with the Stop pending, is not reported (P2)", async () => {
+    const { agent, tg } = await setup();
+    await tg.simulateMessage(makeMsg({ chatId: "-100group", text: "@tomo hi", isGroup: true, isMentioned: true, chatTitle: "Team" }));
+    await drainQueue(agent);
+    tg.clearDelivered();
+    const internals = agentInternals(agent).backgroundTurns;
+    const died = Object.assign(new Error("Claude Code process exited with code 1"), { errorClass: "process_exited_nonzero" });
+
+    await internals.createUnownedTurnRequest("telegram:-100group")!.reject(new StopOutlivedError(died));
+    await expectNoChangeFor(() => expect(tg.delivered).toEqual([]));
     await agent.stop();
   });
 

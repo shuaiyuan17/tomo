@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { QUERY_TIMEOUT_ERROR_PREFIX, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, TurnInterruptedError } from "../src/agent/sdk-result.js";
-import { RequestDispatch, classifyAttemptError, type ClassifyFacts } from "../src/agent/turn-attempts.js";
+import { QUERY_TIMEOUT_ERROR_PREFIX, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, StopOutlivedError, TurnInterruptedError } from "../src/agent/sdk-result.js";
+import { RequestDispatch, classifyAttemptError, retryDiedWith, type ClassifyFacts } from "../src/agent/turn-attempts.js";
 import type { RunWithRetryRequest } from "../src/agent/turn-runner.js";
 import type { ReplyContext } from "../src/agent/turn-request.js";
 
@@ -42,6 +42,10 @@ describe("classifyAttemptError", () => {
     ["a closed session", closed, first, "session-error"],
     ["a session closed by stop()", closed, { ...first, stopping: true }, "closed-by-shutdown"],
     ["a session closed by stop(), on the retry", closed, { ...retry, stopping: true }, "closed-by-shutdown"],
+    ["a CLI that died with the owner's Stop pending", new StopOutlivedError(exited), first, "stop-outlived"],
+    ["the same on the retry", new StopOutlivedError(killed), retry, "stop-outlived"],
+    ["the same once shutdown began: the Stop's ending stands", new StopOutlivedError(closed), { ...first, stopping: true }, "stop-outlived"],
+    ["the same, its token marked: the mark's ending", new StopOutlivedError(exited), { ...first, interrupted: true }, "interrupted"],
     ["the inactivity timeout", timedOut, first, "timed-out"],
     ["anything else", new Error("disk full"), first, "thrown"],
     ["a thrown value that is no Error", "boom", first, "thrown"],
@@ -59,6 +63,11 @@ describe("classifyAttemptError", () => {
     // Unmarked (a forced compaction's interrupt): the error itself, on either attempt.
     const unmarked = classifyAttemptError(rewound, retry);
     expect(unmarked.kind === "interrupted" && unmarked.raised).toBe(rewound);
+  });
+
+  it("a retry that ended stopped as its CLI died tells the steers merged into it no failure: they went with a stopped turn", () => {
+    expect(retryDiedWith(classifyAttemptError(new StopOutlivedError(exited), retry))).toBeUndefined();
+    expect(retryDiedWith(classifyAttemptError(exited, retry))).toBe(exited);
   });
 
   it("gives a missing conversation the phrase the retry's reset matches on", () => {
@@ -145,7 +154,30 @@ describe("an attempt's facts and the request's", () => {
     const a = turn.begin();
     const b = turn.begin();
     turn.close();
-    expect(await a.folds.retried).toBe(false);
+    expect(await a.folds.ended).toBe("other");
     expect(await b.folds.retryFailed).toBeUndefined();
+  });
+
+  it("an attempt's end, once said, stands: stopped is not turned into other by the close, and ends the retry's wait", async () => {
+    const { turn } = dispatch();
+    const a = turn.begin();
+    a.folds.settle("stopped");
+    turn.close();
+    expect(await a.folds.ended).toBe("stopped");
+    expect(await a.folds.retryFailed).toBeUndefined();
+  });
+
+  it("retried, an attempt's retry wait lasts until the retry ends", async () => {
+    const { turn } = dispatch();
+    const a = turn.begin();
+    a.folds.settle("retried");
+    let failed: Error | undefined | "waiting" = "waiting";
+    void a.folds.retryFailed.then((err) => { failed = err; });
+    await Promise.resolve();
+    expect(failed).toBe("waiting");
+    a.folds.endRetry(exited);
+    await Promise.resolve();
+    expect(failed).toBe(exited);
+    expect(await a.folds.ended).toBe("retried");
   });
 });

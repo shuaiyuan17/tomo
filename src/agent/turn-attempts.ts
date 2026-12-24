@@ -1,4 +1,6 @@
-import { QUERY_TIMEOUT_ERROR_PREFIX, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, TurnInterruptedError } from "./sdk-result.js";
+import {
+  QUERY_TIMEOUT_ERROR_PREFIX, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, StopOutlivedError, TurnInterruptedError, saysCliGone,
+} from "./sdk-result.js";
 import { createTurnAttempt, type SettledTurnAttempt } from "./folded-steer.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
 import type { TurnRequest } from "./turn-request.js";
@@ -23,16 +25,13 @@ export type DispatchToken = { interrupted: false | "rewound" | "stopped" };
 /**
  * Lifecycle failures a reset-and-retry can fix ("No conversation found", the
  * child gone). Narrow: a retry re-runs the whole turn and its side effects.
- * The child is gone however it died: the SDK's `getProcessExitError` says
- * "process exited with code N" or "process terminated by signal SIG…". A
+ * The child is gone however it died (`saysCliGone`). A
  * close Tomo makes itself fails the turn first, with its own error
  * (`LiveSession.close`, `interrupt`, `timeoutTurn`), so the child's death that
  * follows reaches no request.
  */
 function isRecoverableSessionError(errMsg: string): boolean {
-  return errMsg.includes("No conversation found")
-    || /session (?:is )?closed/i.test(errMsg)
-    || /process (?:exited|terminated by signal)/i.test(errMsg);
+  return errMsg.includes("No conversation found") || saysCliGone(errMsg);
 }
 
 /**
@@ -57,6 +56,8 @@ export type AttemptOutcome =
   | { kind: "shared-prompt-unavailable"; error: SharedPromptUnavailableError }
   /** Ended on purpose (I1, I2): by its token's mark, or a TurnInterruptedError. `raised`: what the dispatch throws. */
   | { kind: "interrupted"; error: unknown; raised: TurnInterruptedError }
+  /** Its CLI died with the owner's Stop pending on it (`StopOutlivedError`, P2): ended stopped, never retried. */
+  | { kind: "stop-outlived"; error: StopOutlivedError }
   /** The turn ended on its own with an error result (R2): never retried. */
   | { kind: "error-result"; error: SdkResultError }
   /** Its session closed by stop() (X1). */
@@ -73,8 +74,10 @@ export type SessionErrorOutcome = Extract<AttemptOutcome, { kind: "session-error
 
 /**
  * What a retry that was sent died of, for the steers merged into it (R3):
- * they are told it failed, with this. None for an answer, and for the two
- * endings that come before anything is sent.
+ * they are told it failed, with this. None for an answer, for the two
+ * endings that come before anything is sent, and for a retry that ended
+ * stopped (P2): the steers merged into it went with it, as with any turn the
+ * owner's Stop reached.
  */
 export function retryDiedWith(outcome: AttemptOutcome): Error | undefined {
   switch (outcome.kind) {
@@ -83,6 +86,7 @@ export function retryDiedWith(outcome: AttemptOutcome): Error | undefined {
     case "not-run":
     case "shutdown-at-build":
     case "not-retried":
+    case "stop-outlived":
       return undefined;
     case "declined":
     case "shared-prompt-unavailable":
@@ -103,11 +107,16 @@ export function retryDiedWith(outcome: AttemptOutcome): Error | undefined {
 /**
  * Whether a first attempt's session error gets a retry at all, decided before
  * any is built (R1, R2, R3): a steer the CLI folded into a turn whose retry
- * holds it is answered there (`merge-into-retry`); nothing is retried once a
- * block shipped (`shipped`); else `retry`. The retry's own endings, from its
+ * holds it is answered there (`merge-into-retry`), and one folded into a turn
+ * that ended stopped as its CLI died (P2) is merged into it, as into any
+ * turn the owner stopped (`merge-into-stopped`); a folded steer whose turn
+ * went neither way, once shutdown began, ends as X1 ends a session error
+ * (`shutdown`): it follows its turn first, as that turn's ending decides
+ * between the two; nothing is retried once a block shipped (`shipped`); else
+ * `retry`. The retry's own endings, from its
  * build on, are attempt outcomes.
  */
-export type RetryDecision = "merge-into-retry" | "shipped" | "retry";
+export type RetryDecision = "merge-into-retry" | "merge-into-stopped" | "shutdown" | "shipped" | "retry";
 
 /** What classifying a failed attempt reads besides the error. */
 export interface ClassifyFacts {
@@ -134,6 +143,8 @@ export function classifyAttemptError(err: unknown, facts: ClassifyFacts): Attemp
   if (err instanceof TurnInterruptedError && !(facts.retry && facts.interrupted)) return { kind: "interrupted", error: err, raised: err };
   if (facts.interrupted) return { kind: "interrupted", error: err, raised: new TurnInterruptedError() };
   if (err instanceof SharedPromptUnavailableError) return { kind: "shared-prompt-unavailable", error: err };
+  // Before shutdown's rules, as a stopped task's turn is (I2): the owner asked for this ending.
+  if (err instanceof StopOutlivedError) return { kind: "stop-outlived", error: err };
   const resumeMissing = !facts.retry && err instanceof SdkResultError && err.isResumeMissing;
   if (err instanceof SdkResultError && !resumeMissing && !facts.quotaRetry) {
     return facts.retry && err.message.includes(QUERY_TIMEOUT_ERROR_PREFIX) ? { kind: "timed-out", error: err } : { kind: "error-result", error: err };

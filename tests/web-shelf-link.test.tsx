@@ -12,7 +12,8 @@ import { shelfLinkItem, shelfLinkTargets, ShelfLinksInline } from "../web/src/sh
 const item = (name: string, kind: WebShelfItem["kind"], folder?: string): WebShelfItem =>
   ({ name, kind, title: name, size: 10, updatedAt: 1, ...(folder ? { folder } : {}) });
 const LISTING: WebShelf = {
-  items: [item("notes.md", "markdown"), item("deck.html", "page"), item("album-compare.png", "image")],
+  items: [item("notes.md", "markdown"), item("deck.html", "page"), item("album-compare.png", "image"),
+    item("海边 旅行 清单.html", "page"), item("方案 (1).pdf", "pdf")],
   folders: [{ name: "年会MV", count: 1, updatedAt: 1, items: [item("年会MV_分镜方案.md", "markdown", "年会MV")] }],
 };
 
@@ -116,6 +117,39 @@ describe("a shelf:// link in a message", () => {
     const cards = host.querySelectorAll<HTMLElement>("[data-shelf-link]");
     expect([...cards].map((c) => c.dataset.shelfLink)).toEqual(["missing", "missing"]);
     expect(fetched).toEqual([]);
+  });
+  it.each([
+    ["spaces", "海边 旅行 清单.html"],
+    ["spaces and parentheses", "方案 (1).pdf"],
+  ])("a path written as the file is named, with %s, is the same card", async (_what, name) => {
+    await show(`看这个：[**旅行**清单](shelf://${name})（两版）`);
+    expect(card()?.dataset.shelfLink).toBe("found");
+    expect(card()?.textContent).toContain("旅行清单");
+    expect(card()?.textContent).toContain(name);
+    expect(host.textContent).not.toContain("shelf://");
+    expect(host.textContent).toMatch(/^看这个：.*（两版）$/);
+  });
+  it("while it streams in, it is the text so far and then the card, never a link to part of the path", async () => {
+    const link = "[Plan](shelf://方案 (1).pdf)";
+    for (let end = "[Plan](".length; end < link.length; end++) {
+      await act(async () => root.render(createElement(MessageBody, { body: link.slice(0, end), sessionId: "s1" })));
+      expect(host.querySelector("[data-shelf-link], a, em, strong")).toBeNull();
+      expect(host.textContent).toBe(link.slice(0, end).trimEnd());
+    }
+    await show(link);
+    expect(card()?.dataset.shelfLink).toBe("found");
+  });
+  it("a path with spaces out of the Shelf is not found and asks the server for nothing", async () => {
+    await show("[a](shelf://../my notes.md) [b](shelf:///etc/my notes.md) [c](shelf://a b/c d/e f.md) [d](shelf://%2e%2e/%2e%2e/my notes.md)");
+    const cards = host.querySelectorAll<HTMLElement>("[data-shelf-link]");
+    expect([...cards].map((c) => c.dataset.shelfLink)).toEqual(["missing", "missing", "missing", "missing"]);
+    expect(fetched).toEqual([]);
+  });
+  it("in code it stays as written, and a space still ends any other address", async () => {
+    await show("`[a](shelf://方案 (1).pdf)`\n\n```\n[b](shelf://方案 (1).pdf)\n```\n\n[c](https://example.com/a b.pdf) [d](file:///a b.pdf)");
+    expect(card()).toBeNull();
+    expect([...host.querySelectorAll("code")].map((c) => c.textContent?.trim())).toEqual(["[a](shelf://方案 (1).pdf)", "[b](shelf://方案 (1).pdf)"]);
+    expect(host.textContent).toContain("[c](https://example.com/a b.pdf) [d](file:///a b.pdf)");
   });
   it("only shelf:// is a Shelf link: a path in the text or another scheme stays as it was", async () => {
     await show("It is in shelf/notes.md or notes.md, [here](file:///notes.md), [site](https://example.com/notes.md)");

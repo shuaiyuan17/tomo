@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type TestContext } from "vitest";
 
 /**
  * A running turn held at seven gates (the CLI's pull of the prompt, four
@@ -38,9 +38,9 @@ afterEach(() => { vi.useRealTimers(); dropSessionsDir(); });
  * to reach them, when a kind in `reaches` (a finding's code, or a `shape:`
  * code, which is never a violation) never shows.
  */
-async function expectOnly(actions: Action[], allowed: string[], reaches: string[] = []): Promise<void> {
+async function expectOnly(run: TestContext, actions: Action[], allowed: string[], reaches: string[] = []): Promise<void> {
   const list = schedules(GATES.length, actions, LIMIT, SEED);
-  const seen = await explore(list);
+  const seen = await explore(list, { name: run.task.name, signal: run.signal });
   const kind = (code: string) => code.replace(/:[^:]*$/, "");
   const unexpected = [...seen].filter(([code]) => !code.startsWith("shape:") && !allowed.includes(kind(code)));
   expect(
@@ -71,53 +71,51 @@ describe("schedules", () => {
   });
 });
 
-// Each scenario takes well under a second; the timeout is for a loaded CI
-// machine. A scenario cut off by a timeout would keep running beside the next
-// Each scenario takes well under a second; the timeout is for a loaded CI
-// machine. A scenario cut off by a timeout would keep running beside the next
-// one on the shared scripted SDK, so it must not be cut off.
-describe("every interleaving keeps the turn path's invariants", { timeout: 120_000 }, () => {
-  it("two steers and a Stop: every steer answered once, merged or on its own; Stop ends only the turn it was pressed on [ST1, P1]", async () => {
-    await expectOnly(["steer", "steer2", "stop"], [], [STOP_BEFORE_PULL, STOP_AFTER_RESULT]);
+// A sampled scenario takes a few seconds; the timeout, scaled with LIMIT, is
+// for a loaded machine. One that still times out stops at its next schedule
+// (explore), and the scenario after it fails naming it while it runs.
+describe("every interleaving keeps the turn path's invariants", { timeout: Math.max(120_000, LIMIT * 250) }, () => {
+  it("two steers and a Stop: every steer answered once, merged or on its own; Stop ends only the turn it was pressed on [ST1, P1]", async (run) => {
+    await expectOnly(run, ["steer", "steer2", "stop"], [], [STOP_BEFORE_PULL, STOP_AFTER_RESULT]);
   });
 
-  it("a steer, a second turn and a /rewind: nothing pending, nothing shipped twice, the key usable after [I1, S1]", async () => {
-    await expectOnly(["steer", "send", "rewind"], []);
+  it("a steer, a second turn and a /rewind: nothing pending, nothing shipped twice, the key usable after [I1, S1]", async (run) => {
+    await expectOnly(run, ["steer", "send", "rewind"], []);
   });
 
-  it("a web steer, a chat steer and /new [ST1, ST3, I1]", async () => {
-    await expectOnly(["webSteer", "steer", "new"], []);
+  it("a web steer, a chat steer and /new [ST1, ST3, I1]", async (run) => {
+    await expectOnly(run, ["webSteer", "steer", "new"], []);
   });
 
-  it("a second turn, a retirement and a Stop [S2, P1]", async () => {
-    await expectOnly(["send", "retire", "stop"], [], [STOP_BEFORE_PULL, STOP_AFTER_RESULT]);
+  it("a second turn, a retirement and a Stop [S2, P1]", async (run) => {
+    await expectOnly(run, ["send", "retire", "stop"], [], [STOP_BEFORE_PULL, STOP_AFTER_RESULT]);
   });
 
-  it("a steer, a second turn and a crash: only a folded chat steer re-run (F2) and the rebuild's order (F4) [R1, R3, ST1, S1]", async () => {
-    await expectOnly(["steer", "send", "crash"], [F2, F4], [F2]);
+  it("a steer, a second turn and a crash: only a folded chat steer re-run (F2) and the rebuild's order (F4) [R1, R3, ST1, S1]", async (run) => {
+    await expectOnly(run, ["steer", "send", "crash"], [F2, F4], [F2]);
   });
 
-  it("a steer, a crash and shutdown: only F2; a turn no CLI took is refused, never cut short [X1, X2, R1]", async () => {
-    await expectOnly(["steer", "crash", "shutdown"], [F2], [F2, REFUSED_UNTAKEN]);
+  it("a steer, a crash and shutdown: only F2; a turn no CLI took is refused, never cut short [X1, X2, R1]", async (run) => {
+    await expectOnly(run, ["steer", "crash", "shutdown"], [F2], [F2, REFUSED_UNTAKEN]);
   });
 
-  it("a second turn waiting on the session, a steer and shutdown: refused if no CLI took it, cut short if one did [X1]", async () => {
-    await expectOnly(["send", "steer", "shutdown"], [], [REFUSED_UNTAKEN]);
+  it("a second turn waiting on the session, a steer and shutdown: refused if no CLI took it, cut short if one did [X1]", async (run) => {
+    await expectOnly(run, ["send", "steer", "shutdown"], [], [REFUSED_UNTAKEN]);
   });
 
-  it("a steer, a second turn, a Stop and a crash (sampled) [R1, R3, P1, ST1]", async () => {
-    await expectOnly(["steer", "send", "stop", "crash"], [F2, F4], [STOP_BEFORE_PULL, STOP_AFTER_RESULT]);
+  it("a steer, a second turn, a Stop and a crash (sampled) [R1, R3, P1, ST1]", async (run) => {
+    await expectOnly(run, ["steer", "send", "stop", "crash"], [F2, F4], [STOP_BEFORE_PULL, STOP_AFTER_RESULT]);
   });
 
-  it("a web steer, a second turn, a /rewind and a crash (sampled) [I1, R1, ST1]", async () => {
-    await expectOnly(["webSteer", "send", "rewind", "crash"], [F4]);
+  it("a web steer, a second turn, a /rewind and a crash (sampled) [I1, R1, ST1]", async (run) => {
+    await expectOnly(run, ["webSteer", "send", "rewind", "crash"], [F4]);
   });
 
-  it("two steers, a retirement and /new (sampled) [ST1, S2, I1]", async () => {
-    await expectOnly(["steer", "steer2", "retire", "new"], []);
+  it("two steers, a retirement and /new (sampled) [ST1, S2, I1]", async (run) => {
+    await expectOnly(run, ["steer", "steer2", "retire", "new"], []);
   });
 
-  it("a web steer, a chat steer, a Stop and shutdown (sampled) [ST3, P1, X1]", async () => {
-    await expectOnly(["webSteer", "steer", "stop", "shutdown"], [], [STOP_BEFORE_PULL, STOP_AFTER_RESULT]);
+  it("a web steer, a chat steer, a Stop and shutdown (sampled) [ST3, P1, X1]", async (run) => {
+    await expectOnly(run, ["webSteer", "steer", "stop", "shutdown"], [], [STOP_BEFORE_PULL, STOP_AFTER_RESULT]);
   });
 });

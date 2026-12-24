@@ -143,14 +143,37 @@ export async function violations(h: TurnHarness, shutdown: boolean): Promise<str
 }
 
 /** Every distinct violation set seen over the schedules, with how often and one schedule that shows it. */
-export async function explore(list: Array<Array<ScheduleStep<Action>>>): Promise<Map<string, { count: number; example: Array<ScheduleStep<Action>> }>> {
+/**
+ * The scenario whose schedule loop is running. A loop a test timeout cut off
+ * is not cancelled by vitest: it would go on driving the shared scripted SDK
+ * and the fake clock under the next scenario, which would then report
+ * violations it did not cause.
+ */
+let liveLoop: string | undefined;
+
+/**
+ * Runs every schedule of `list` and tallies the codes. Stops between
+ * schedules once `run.signal` fires (the test timed out), and refuses to
+ * start while another scenario's loop is still running.
+ */
+export async function explore(
+  list: Array<Array<ScheduleStep<Action>>>,
+  run: { name: string; signal: AbortSignal },
+): Promise<Map<string, { count: number; example: Array<ScheduleStep<Action>> }>> {
+  if (liveLoop !== undefined) throw new Error(`previous interleaving loop still live: "${liveLoop}" (it timed out); "${run.name}" did not run`);
+  liveLoop = run.name;
   const seen = new Map<string, { count: number; example: Array<ScheduleStep<Action>> }>();
-  for (const schedule of list) {
-    for (const code of await runSchedule(schedule)) {
-      const entry = seen.get(code) ?? { count: 0, example: schedule };
-      entry.count++;
-      seen.set(code, entry);
+  try {
+    for (const schedule of list) {
+      if (run.signal.aborted) break;
+      for (const code of await runSchedule(schedule)) {
+        const entry = seen.get(code) ?? { count: 0, example: schedule };
+        entry.count++;
+        seen.set(code, entry);
+      }
     }
+  } finally {
+    liveLoop = undefined;
   }
   return seen;
 }

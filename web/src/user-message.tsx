@@ -22,7 +22,7 @@ const CORNER = "rounded-[18px]";
 const CARD = `${CORNER} my-0 border-transparent bg-bubble`;
 
 /** A quote or a code block in the bubble keeps one 10px margin to its edge, and the corner that goes with it. */
-const INSET_CODE = "[&>[data-slot=code-block]]:-mx-2 [&>[data-slot=code-block]]:max-w-none [&>[data-slot=code-block]]:my-2.5 [&>[data-slot=code-block]]:rounded-[10px] [&>[data-slot=code-block]:first-child]:mt-0 [&>[data-slot=code-block]:last-child]:mb-0";
+const INSET_CODE = "[&>[data-slot=code-block]]:-mx-2 [&>[data-slot=code-block]]:max-w-none [&>[data-slot=code-block]]:my-2.5 [&>[data-slot=code-block]]:rounded-[10px] [&>[data-slot=code-block]]:bg-card [&>[data-slot=code-block]:first-child]:mt-0 [&>[data-slot=code-block]:last-child]:mb-0";
 
 /** What this tab still holds of a message on its way. */
 export interface LocalAttachments { images?: readonly string[]; files: ReadonlyArray<{ name: string; size?: number }>; ask?: Ask }
@@ -82,7 +82,7 @@ export function UserMessage({ side, body, reply, sessionId, onQuote, sent, sizes
   if (local?.images?.length) add(<Pictures shots={local.images.map((src, i) => ({ src, sent: sent?.[i], local: true }))} />);
   if (local?.files.length) add(<Files>{local.files.map((file, i) => <FileCard key={i} name={file.name} size={file.size === undefined ? undefined : formatSize(file.size)} className={CARD} />)}</Files>);
   parts.forEach((part, i) => add(piece(part, i === firstText)));
-  if (hide) add(<LinkCards text={body} className="my-0 max-w-full gap-1.5 [&_[data-link-card]>*]:rounded-[18px] [&>[data-link-card=loading]]:rounded-[18px]" />);
+  if (hide) add(<LinkCards text={body} className="my-0 max-w-full gap-1.5 [&_[data-link-card]>*]:rounded-[18px] [&_[data-link-card]>*]:bg-bubble [&>[data-link-card=loading]]:rounded-[18px] [&>[data-link-card=loading]]:bg-bubble" />);
 
   function piece(part: MessagePart, quotes: boolean): ReactNode {
     switch (part.kind) {

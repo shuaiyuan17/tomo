@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ReactionPills } from "../web/src/components/ai/message-actions.js";
+import { CodeBlock } from "../web/src/code-block.js";
+import { REACTIONS } from "../web/src/reactions.js";
 
 /** The look the owner picked from before/after sheets: kept from drifting back. */
 const web = resolve(import.meta.dirname, "../web/src");
@@ -46,12 +51,45 @@ describe("small type", () => {
   });
 });
 
-describe("markdown", () => {
-  it("a table sits in a rounded frame with lines inside only; inline code has a faint ring", () => {
-    expect(css).toMatch(/\.markdown table \{ @apply [^;]*rounded-xl border border-separate border-spacing-0/);
-    expect(css).toMatch(/\.markdown td, \.markdown th \{ @apply border-0 border-r border-b/);
-    expect(css).toMatch(/\.markdown tr > :last-child \{ @apply border-r-0; \}/);
-    expect(css).toMatch(/\.markdown tbody tr:last-child > td \{ @apply border-b-0; \}/);
-    expect(css).toMatch(/\.markdown :not\(pre\) > code \{ @apply [^;]*ring-1 ring-foreground\/\[0\.06\] ring-inset/);
+describe("edges: space, then one step of fill; a shadow only on what floats, a line only between rows", () => {
+  const classes = (html: string, marker: string) => new RegExp(`<[a-z]+[^>]*${marker}[^>]*>`).exec(html)?.[0].match(/ class="([^"]*)"/)?.[1].split(/\s+/) ?? [];
+  const framed = (list: string[]) => list.filter((name) => /^(?:border(?:-[trblxy])?|shadow(?:-.*)?|ring-1)$/.test(name));
+
+  it("a table has hairlines between its rows and nothing else; inline code has only its fill", () => {
+    const rule = (selector: string) => new RegExp(`^  ${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{ @apply ([^;]*);`, "m").exec(css)?.[1].split(/\s+/) ?? [];
+    expect(rule(".markdown table")).toContain("overflow-x-auto");
+    expect(framed(rule(".markdown table"))).toEqual([]);
+    expect(rule(".markdown td, .markdown th")).toEqual(expect.arrayContaining(["border-0", "border-b"]));
+    expect(rule(".markdown td, .markdown th")).not.toContain("border-r");
+    expect(rule(".markdown tbody tr:last-child > td")).toEqual(["border-b-0"]);
+    expect(rule(".markdown :not(pre) > code")).toContain("bg-foreground/[0.07]");
+    expect(framed(rule(".markdown :not(pre) > code"))).toEqual([]);
+  });
+
+  it("a code block and a reaction are a fill: no border, no shadow, no strip over the code", () => {
+    const code = renderToStaticMarkup(createElement(CodeBlock, { language: "ts", code: "let a;" }, "let a;"));
+    for (const slot of ["code-block", "code-block-header", "code-block-copy-button"]) {
+      const list = classes(code, `data-slot="${slot}"`);
+      expect(list.length, slot).toBeGreaterThan(0);
+      expect(framed(list), slot).toEqual([]);
+    }
+    const pill = classes(renderToStaticMarkup(createElement(ReactionPills, { reactions: [{ from: "you", reaction: REACTIONS[0] }], agent: "Tomo" })), 'role="img"');
+    expect(pill).toContain("rounded-full");
+    expect(framed(pill)).toEqual([]);
+  });
+
+  it("code reads on its fill in both themes: every syntax colour at 4.5:1 or more", () => {
+    const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const lum = (c: number[]) => { const [r, g, b] = c.map((v) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const contrast = (a: number[], b: number[]) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+    const share = Number(/--block: color-mix\(in srgb, var\(--foreground\) ([\d.]+)%, var\(--background\)\)/.exec(css)![1]) / 100;
+    for (const theme of [/^:root \{([\s\S]*?)^\}/m, /^\.dark \{([\s\S]*?)^\}/m]) {
+      const block = theme.exec(css)![1];
+      const value = (name: string) => rgb(new RegExp(`--${name}: (#[0-9a-f]{6})`).exec(block)![1]);
+      const paper = value("background"), fill = value("foreground").map((v, i) => v * share + paper[i] * (1 - share));
+      const tokens = [...block.matchAll(/--(tok-[a-z]+):/g)].map((m) => m[1]);
+      expect(tokens.length).toBeGreaterThan(6);
+      for (const name of [...tokens, "foreground", "muted-foreground"]) expect(contrast(value(name), fill), name).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

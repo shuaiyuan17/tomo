@@ -72,10 +72,12 @@
   --warn: #93591a; /* ≥ 4.5:1 for the small usage percentages */
   --pr-open: #526346; /* a pull request open, or its checks passed; merged: the two colours GitHub taught everybody, in this palette */
   --pr-merged: #75598a;
-  /* Code syntax tokens on --card (#fbf8f1): ≥ 4.5:1 contrast, tuned to the paper palette. */
+  /* A block to read in the chat (code, a link): one step of fill, no edge. Both themes: it resolves on <html>. */
+  --block: color-mix(in srgb, var(--foreground) 5%, var(--background));
+  /* Code syntax tokens on --block and --card: ≥ 4.5:1 contrast, tuned to the paper palette. */
   --tok-kw: #7c3f68;
   --tok-str: #476437;
-  --tok-com: #7c7267;
+  --tok-com: #6c6257;
   --tok-num: #9c4b23;
   --tok-fn: #2d5e94;
   --tok-type: #2a6f5e;
@@ -85,6 +87,8 @@
   --radius: 0.75rem;
   /* Serif for the brand and Tomo's replies; Chinese always in PingFang (sans). */
   --font-serif: "Source Serif 4", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+  /* The day a stretch of the chat opens with: the one line of Chinese set in a serif, at a title's size. */
+  --font-day: "Source Serif 4", "Songti SC", "Noto Serif CJK SC", "PingFang SC", sans-serif;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", monospace;
   --surface: var(--background);
@@ -120,10 +124,10 @@
   --warn: #e0a15a;
   --pr-open: #a3b98c;
   --pr-merged: #bda0cf;
-  /* Code syntax tokens on --card (#27231f): ≥ 4.5:1 contrast, muted to match dark paper. */
+  /* Code syntax tokens on --block and --card: ≥ 4.5:1 contrast, muted to match dark paper. */
   --tok-kw: #d19ec2;
   --tok-str: #a8c28a;
-  --tok-com: #8c8174;
+  --tok-com: #9a8e80;
   --tok-num: #dfa06c;
   --tok-fn: #88b4e3;
   --tok-type: #7ec2ac;
@@ -168,7 +172,7 @@
     --pr-merged: #bda0cf;
     --tok-kw: #d19ec2;
     --tok-str: #a8c28a;
-    --tok-com: #8c8174;
+    --tok-com: #9a8e80;
     --tok-num: #dfa06c;
     --tok-fn: #88b4e3;
     --tok-type: #7ec2ac;
@@ -237,6 +241,7 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --font-serif: var(--font-serif);
+  --font-day: var(--font-day);
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
   --animate-shimmer: shimmer 2s linear infinite;
@@ -343,7 +348,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .markdown ul { @apply list-disc pl-6; }
   .markdown ol { @apply list-decimal pl-6; }
   .markdown ul:has(> li > input) { @apply list-none pl-1; }
-  /* Long code lines scroll, never wrap (the block is on the card colour, see code-block.tsx). */
+  /* Long code lines scroll, never wrap (the block brings its own fill, see code-block.tsx). */
   .markdown pre { @apply my-3 max-w-full overflow-auto rounded-lg bg-muted px-4 py-3 text-[13.5px] leading-[1.6]; overflow-wrap: normal; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
   .markdown pre code { @apply text-[1em]; }
   .tok-kw { color: var(--tok-kw); }
@@ -356,17 +361,16 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .tok-add { color: var(--tok-add); }
   .tok-del { color: var(--tok-del); }
   .markdown code { @apply font-mono text-[0.86em]; }
-  .markdown :not(pre) > code { @apply rounded-[5px] bg-foreground/[0.07] px-[0.35em] py-[0.1em] ring-1 ring-foreground/[0.06] ring-inset; }
+  .markdown :not(pre) > code { @apply rounded-[6px] bg-foreground/[0.07] px-[0.35em] py-[0.1em]; }
   /* Inside your own bubble the chip darkens against the bubble. */
   .message.user .markdown :not(pre) > code { @apply bg-foreground/[0.08]; }
-  /* Tables: a rounded frame like a card, hairlines inside it only, a left-aligned header on a tint; a
-     cell never breaks a word mid-way (the table scrolls sideways instead). */
-  .markdown table { @apply my-4 block w-fit max-w-full overflow-x-auto rounded-xl border border-separate border-spacing-0 bg-card/50 text-[0.9em] leading-normal; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
-  .markdown td, .markdown th { @apply border-0 border-r border-b px-3 py-1.5 text-left align-top; overflow-wrap: normal; }
-  .markdown tr > :last-child { @apply border-r-0; }
-  .markdown tbody tr { @apply transition-colors hover:bg-foreground/[0.025]; }
+  /* Tables: rows with a hairline between them, no frame and no grid; a cell never breaks a word mid-way
+     (the table scrolls sideways instead). The lines are ink, not the border colour, to show on a bubble too. */
+  .markdown table { @apply my-4 block w-fit max-w-full overflow-x-auto border-separate border-spacing-0 text-[0.9em] leading-normal; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
+  .markdown td, .markdown th { @apply border-0 border-b border-foreground/[0.12] py-2 pr-7 pl-0 text-left align-top; overflow-wrap: normal; }
+  .markdown tr > :last-child { @apply pr-0; }
   .markdown tbody tr:last-child > td { @apply border-b-0; }
-  .markdown th { @apply bg-foreground/[0.04] font-semibold; }
+  .markdown th { @apply pb-1.5 font-sans text-[12px] font-medium text-muted-foreground; }
   .markdown blockquote { @apply my-4 border-l-2 border-primary/40 pl-4 text-muted-foreground; }
   .markdown hr { @apply my-6 border-t; }
   .markdown li { @apply my-1; }
@@ -478,12 +482,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 @keyframes md-edge { from { --md-edge: 0; } to { --md-edge: 1; } }
 @supports (animation-timeline: scroll()) {
   .markdown pre, .markdown table { animation: md-edge linear both; animation-timeline: scroll(self inline); animation-range: calc(100% - 2.5rem) 100%; }
-  .markdown pre { mask-image: linear-gradient(to left, rgb(0 0 0 / var(--md-edge)), #000 2.5rem); }
-  /* The table's frame stays whole: the fade is drawn inside its border, the border ring kept opaque. */
-  .markdown table {
-    mask-image: linear-gradient(to left, rgb(0 0 0 / var(--md-edge)), #000 2.5rem), linear-gradient(#000 0 0), linear-gradient(#000 0 0);
-    mask-clip: padding-box, padding-box, border-box; mask-origin: padding-box, padding-box, border-box; mask-composite: add, exclude, add;
-  }
+  .markdown pre, .markdown table { mask-image: linear-gradient(to left, rgb(0 0 0 / var(--md-edge)), #000 2.5rem); }
 }
 
 @keyframes viz-grow { from { transform: scaleY(0); } }
@@ -601,6 +600,8 @@ body.rail-resizing, body.rail-resizing * { cursor: col-resize !important; user-s
 /* A background says which colour lies under the text on it (the shimmer's veil is cut from it), whatever variant sets it. */
 @utility bg-background { --surface: var(--background); --hovered: initial; --pressed: initial; }
 @utility bg-card { --surface: var(--card); --hovered: initial; --pressed: initial; }
+@utility bg-block { background-color: var(--block); --surface: var(--block); --hovered: initial; --pressed: initial; }
+@utility bg-bubble { --surface: var(--bubble); --hovered: initial; --pressed: initial; }
 @utility bg-popover { --surface: var(--popover); --hovered: initial; --pressed: initial; }
 @utility bg-sidebar-surface { background-color: var(--sidebar-surface); --surface: var(--sidebar-surface); --hovered: initial; --pressed: initial; }
 @utility fade-* { --fade: calc(--value(integer) / 100); opacity: var(--fade); }

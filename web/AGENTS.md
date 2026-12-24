@@ -6,6 +6,10 @@ Strict React/TypeScript, Tailwind v4, shadcn/ui components (`src/components/ui`,
 - No literal text in JSX or user-visible attributes: it comes from a catalog.
 - **A lazy view loads through `chunk()`** (`src/chunk.ts`) and `lazyView()` (`src/lazy-view.ts`, not `React.lazy`: a preloaded view would sit behind an empty placeholder for 300 ms) inside a `ChunkBoundary`, never a bare `import()`: the server may be restarting or have a newer build. Something new that holds unsent input outside a text field must hold back `reloadWhenSafe` (`src/safe-reload.ts`).
 
+## Edges
+
+What sets things apart, in this order, and no further than it takes: **space** between siblings; **one step of fill** for a region or a block to read (code, a link: `bg-block`; a chip: `bg-foreground/[0.07]`), with no edge; **a shadow** only on what floats over the page and goes away (a menu, a dialog), with no edge; **a 1px line** only between the rows of one list or table, and round a field to type in. Never two of them on one thing. The bar at the side is markdown's block quote alone. Corners: 6px small parts, 10px controls, 12px blocks, 16–18px bubbles and panels. Older surfaces (the Study's cards, activity cards) are not there yet.
+
 ## Motion
 
 - **Motion (npm `motion`) is the one animation library.** Anything that springs, can be interrupted, follows a gesture or animates layout uses it (overlays, the Study's tab underline, selection highlights, the image viewer's paging, the screen window's throw). Decorative fades and entrances may stay CSS (the `motion-*` classes in `src/styles.css`). Never install animate-ui (MIT + Commons Clause, incompatible with publishing on npm); its effects may be reimplemented.

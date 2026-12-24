@@ -25,6 +25,7 @@ import { useTakeoverNotice } from "./takeover-open.js";
 import { pendingKey } from "./inline-tools.js";
 import { applyRestored, dismissAfterAcceptedSend, draftAfterSend, HELD_SEND_MS, missingAttachments, pressedContent, samePressed, type PressedContent, resendAfterDraftChange, resendAfterSend, streamOutcome, type Resend } from "./pending.js";
 import { quoteFor } from "./reactions.js";
+import { quoteWords } from "./reply.js";
 import { clearHandedDraft, handedDraft, keepDraft } from "./safe-reload.js";
 import { keepSentPictures } from "./sent-pictures.js";
 import { SuggestionChip } from "./suggestion-chip.js";
@@ -543,7 +544,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
       <Reply className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
       <div className="min-w-0 flex-1 border-l-2 border-muted-foreground/40 pl-2.5">
         <span className="block text-[10.5px] font-medium tracking-[0.02em] text-muted-foreground">{i18n.t("chat:composer.replyingTo", { who: say(replyingTo.who) })}</span>
-        <span className="block truncate text-[12.5px] leading-snug text-foreground/80">{replyingTo.text || i18n.t("chat:reaction.earlier")}</span></div>
+        <span className="block truncate text-[12.5px] leading-snug text-foreground/80">{replyingTo.text ? quoteWords(replyingTo.text) : i18n.t("chat:reaction.earlier")}</span></div>
       <Tip label={i18n.t("chat:composer.cancelReplyTitle")}>
         <Button type="button" variant="ghost" size="icon" aria-label={i18n.t("chat:composer.cancelReply")} onClick={() => { setReplyingTo(null); input.current?.focus(); }}
           className="size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground"><X className="size-3.5" strokeWidth={2} /></Button>

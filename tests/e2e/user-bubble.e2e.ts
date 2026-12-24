@@ -63,7 +63,7 @@ const measure = (page: Page) => page.locator('[data-slot="user-bubble"]').evalua
   const box = el as HTMLElement, range = document.createRange(), texts = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
   let left = Infinity, right = -Infinity;
   for (let node = texts.nextNode(); node; node = texts.nextNode()) {
-    if (!node.nodeValue?.trim()) continue;
+    if (!node.nodeValue?.trim() || node.parentElement!.closest(".sr-only")) continue;
     range.selectNodeContents(node);
     const r = range.getBoundingClientRect(); left = Math.min(left, r.left); right = Math.max(right, r.right);
   }

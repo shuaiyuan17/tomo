@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseSendMarker, sendMarkerLabel } from "../web/src/send-marker.js";
-import { findQuoted, messageText, parseReply, quotableText } from "../web/src/reply.js";
+import { findQuoted, messageText, parseReply, quotableText, quoteWords } from "../web/src/reply.js";
 import { parseTapback, quoteFor, reactionKind } from "../web/src/reactions.js";
 import { formatReactionMarker, formatReplyContextMarker } from "../src/channels/text-utils.js";
 import { messageInputSchema, type HistoryMessage } from "../src/web/protocol.js";
@@ -11,6 +11,30 @@ import { messageInputSchema, type HistoryMessage } from "../src/web/protocol.js"
 
 const msg = (id: string, role: HistoryMessage["role"], content: string, extra: Partial<HistoryMessage> = {}): HistoryMessage =>
   ({ id, role, content, timestamp: Number(id), channel: "web", ...extra });
+
+describe("a quote as shown", () => {
+  const shown = (text: string) => quoteWords(parseReply(`${formatReplyContextMarker(text)} yes`).reply!.excerpt!);
+  it("is words, not markdown source: code, a fence the cut left open, bold, links, a heading, a list, a table", () => {
+    expect(shown("Found it. `tasks.e2e.ts` waits for:\n\n```ts\n// tests/e2e/tasks.e2e.ts\nawait x;\n```")).toMatch(/^Found it\. tasks\.e2e\.ts waits for: \/\/ tests.*…$/);
+    expect(shown("**Total:** see [the plan](/p), ~~old~~ _new_")).toBe("Total: see the plan, old new");
+    expect(shown("**要点：**后面的话，**很重要")).toBe("要点：后面的话，**很重要");
+    expect(shown("Run **`npm test` first**")).toBe("Run npm test first");
+    expect(shown("## Plan\n\n- one\n- two")).toBe("Plan - one - two");
+    expect(shown("| Mover | Price |\n| --- | ---: |\n| Bay | $900 |")).toBe("Mover Price Bay $900");
+    expect(shown(`**${"long ".repeat(30)}**`)).toMatch(/^long long.*…$/);
+    expect(shown(`See [the plan](https://example.com/${"x".repeat(80)})`)).toBe("See the plan");
+  });
+  it("leaves plain text alone, and what is in code to the letter", () => {
+    for (const text of ["2 * 3 * 4 = 24", "snake_case_name and other_name", "Settings > General", "issue #733 and C # too", "a | b", "[1, 2, 3]", "~/notes and ~/work"]) expect(shown(text)).toBe(text);
+    expect(shown("Use `a*b*c` and `__init__`")).toBe("Use a*b*c and __init__");
+    expect(shown("```\nnpm test\n```")).toBe("npm test");
+  });
+  it("matching still goes by the excerpt as it was sent", () => {
+    const quoted = msg("1", "assistant", "Run **`npm test`** first");
+    const { reply } = parseReply(`${formatReplyContextMarker(quoted.content)} ok`);
+    expect(findQuoted([quoted, msg("2", "user", "ok")], 1, reply!)?.id).toBe("1");
+  });
+});
 
 describe("reply context", () => {
   it("parses an excerpt cut with an ellipsis and keeps only the real reply as the body", () => {

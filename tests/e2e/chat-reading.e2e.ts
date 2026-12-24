@@ -38,7 +38,7 @@ afterEach(async () => { await Promise.all(browser?.contexts().map((context) => c
 async function open(options: BrowserContextOptions = { viewport: { width: 1440, height: 900 } }): Promise<Page> {
   const page = await browser.newPage(options);
   await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
-  await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
+  await browserExpect(page.locator('[data-connection="live"]')).toBeVisible();
   return page;
 }
 
@@ -84,4 +84,15 @@ it("the jump-to-latest pill sits at the right edge of the reading column, in lin
     // …so it is nowhere near the middle of the column, where it covered the line being read.
     expect(box.x).toBeGreaterThan(composer.x + composer.width / 2);
   }
+});
+
+it("a reply in Chinese is set in one family, digits and names too; in English it keeps the serif", async () => {
+  store.append("dm:owner", { role: "assistant", channel: "web", content: "## Plan 4.2\n\nLeave at 9:00.", timestamp: Date.now() - 1000 });
+  const faces = async (locale: string) => {
+    const page = await open({ viewport: { width: 1440, height: 900 }, locale });
+    const reply = page.locator(".message.assistant .markdown").last();
+    return Promise.all(["p", "h2"].map((tag) => reply.locator(tag).evaluate((el) => getComputedStyle(el).fontFamily)));
+  };
+  for (const face of await faces("en-US")) expect(face).toContain("Source Serif 4");
+  for (const face of await faces("zh-CN")) expect(face).not.toContain("Source Serif 4");
 });

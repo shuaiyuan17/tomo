@@ -13,6 +13,7 @@ import type { ReplyContext } from "../../src/agent/turn-request.js";
 import type { StopOutcome } from "../../src/runtime/session.js";
 import type { UsageSource } from "../../src/usage/ledger.js";
 import { replyTo, scriptedSdk, type FakeTurn, type ScriptedSdk } from "./scripted-sdk.js";
+import { traceHarness } from "./turn-trace.js";
 
 /**
  * The real `LiveSessionManager` over the real `LiveSession`, on the scripted
@@ -107,6 +108,8 @@ interface SendOptions {
   interactive?: boolean;
   /** Whose turn it is (`ReplyContext.usage.source`, as its caller sets it): the owner's message by default. */
   from?: UsageSource;
+  /** `silentDelivery`: its blocks are not the interactive reply (a background report's turn). */
+  silent?: boolean;
 }
 
 type Deps = ConstructorParameters<typeof LiveSessionManager>[0];
@@ -168,9 +171,10 @@ async function settle(rounds = 12): Promise<void> {
 function scriptedRuntime(timeoutMs: number, steering: boolean, opens: OpenRecord[], prepared: string[]): ClaudeSessionRuntime {
   return {
     name: "claude",
-    prepareResume: ({ resumeId }) => { prepared.push(resumeId); },
+    prepareResume: ({ resumeId }) => { prepared.push(resumeId); scriptedSdk.event(`prepare:${resumeId}`); },
     open(request: ClaudeOpenRequest): LiveSession {
       request.onModel("test-model");
+      scriptedSdk.event(`open:${request.key}:${request.resumeId ?? "-"}:${request.plannedId ?? "-"}`);
       opens.push({ key: request.key, ...(request.resumeId ? { resumeId: request.resumeId } : {}), ...(request.plannedId ? { plannedId: request.plannedId } : {}) });
       const options = {
         env: { TOMO_SESSION_KEY: request.key },
@@ -209,10 +213,10 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
   const deps: Deps = {
     buildIdentityPrompt: () => "prompt",
     getSdkSessionId: (key: string) => links.get(key),
-    setSdkSessionId: (key: string, id: string) => { links.set(key, id); },
-    clearSdkSessionId: (key: string) => { links.delete(key); },
+    setSdkSessionId: (key: string, id: string) => { sdk.event(`link:${key}:${id}`); links.set(key, id); },
+    clearSdkSessionId: (key: string) => { sdk.event(`unlink:${key}`); links.delete(key); },
     getUsageBaseline: async () => { await sdk.gates.pass("build.baseline"); return undefined; },
-    updateStats: (key, result) => { stats.push({ key, result }); },
+    updateStats: (key, result) => { sdk.event(`stats:${key}`); stats.push({ key, result }); },
     getSessionMessages: () => [],
     getModelOverride: () => undefined,
     createInternalMcpServer: () => ({} as ReturnType<Deps["createInternalMcpServer"]>),
@@ -226,13 +230,13 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
       const u: UnownedHandle = { id: `U${unowned.length + 1}`, key, shipped: [] };
       unowned.push(u);
       return {
-        onBlock: (block: string) => { u.shipped.push(block); },
-        resolve: (value: string) => { u.outcome ??= { kind: "resolved", value }; },
-        reject: (error: Error) => { u.outcome ??= { kind: "rejected", error }; },
+        onBlock: (block: string) => { sdk.event(`${u.id}:block:${block}`); u.shipped.push(block); },
+        resolve: (value: string) => { sdk.event(`${u.id}:resolve:${value}`); u.outcome ??= { kind: "resolved", value }; },
+        reject: (error: Error) => { sdk.event(`${u.id}:reject:${error.message}`); u.outcome ??= { kind: "rejected", error }; },
       };
     },
     maybeNudgeCompact: () => {},
-    handleTurnComplete: (key: string) => { completions.push(key); },
+    handleTurnComplete: (key: string) => { sdk.event(`complete:${key}`); completions.push(key); },
     refreshExternalMcpToken: async () => "refreshed" as const,
     ...options.deps,
   };
@@ -256,29 +260,32 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
       prompt,
       steer,
       replyContext,
+      ...(opts.silent ? { silentDelivery: true } : {}),
       onBlock: async (block: string) => {
         if (h.outcome) h.lateBlocks.push(block);
+        sdk.event(`${id}:ship:${block}`);
         h.shipped.push(block);
         await sdk.gates.pass("sink.block");
+        sdk.event(`${id}:delivered:${block}`);
         h.delivered.push(block);
       },
-      onBlockAbandoned: () => { h.abandoned++; },
+      onBlockAbandoned: () => { sdk.event(`${id}:abandoned`); h.abandoned++; },
       // TurnRunner's rule: shipped or joined, or (a web steer) handed off counts as shipped.
       hasShipped: () => h.shipped.length > 0 || h.joined || h.steerHandedOff,
-      onPromptHandedOff: () => { h.promptHandedOff++; },
-      flushOnShutdown: () => { h.flushedOnShutdown++; return h.shipped.length > 0; },
-      onShutdownInterrupted: () => { h.shutdownInterrupted = true; },
-      onRewound: () => { h.rewound = true; },
+      onPromptHandedOff: () => { sdk.event(`${id}:handoff`); h.promptHandedOff++; },
+      flushOnShutdown: () => { sdk.event(`${id}:flush`); h.flushedOnShutdown++; return h.shipped.length > 0; },
+      onShutdownInterrupted: () => { sdk.event(`${id}:shutdownInterrupted`); h.shutdownInterrupted = true; },
+      onRewound: () => { sdk.event(`${id}:rewound`); h.rewound = true; },
       // Every steer records a fold (the manager calls it); as TurnRunner, only a web request (one with a requestId) gets the join hooks.
-      ...(steer ? { onFolded: () => { h.folded = true; } } : {}),
+      ...(steer ? { onFolded: () => { sdk.event(`${id}:folded`); h.folded = true; } } : {}),
       ...(opts.web && steer ? {
-        onJoined: () => { h.joined = true; return false; },
-        onHandedOff: () => { h.steerHandedOff = true; },
+        onJoined: () => { sdk.event(`${id}:joined`); h.joined = true; return false; },
+        onHandedOff: () => { sdk.event(`${id}:steerHandedOff`); h.steerHandedOff = true; },
       } : {}),
     };
     void manager.runWithRetry(req).then(
-      (value) => { h.outcome = { kind: "resolved", value }; settleDone(h.outcome); },
-      (error: Error) => { h.outcome = { kind: "rejected", error }; settleDone(h.outcome); },
+      (value) => { sdk.event(`${id}:resolved:${value}`); h.outcome = { kind: "resolved", value }; settleDone(h.outcome); },
+      (error: Error) => { sdk.event(`${id}:rejected:${error.name}:${error.message}`); h.outcome = { kind: "rejected", error }; settleDone(h.outcome); },
     );
     return h;
   };
@@ -310,14 +317,16 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     stops.push(record);
     const before = q?.interrupts.length ?? 0;
     const cancelsBefore = q?.cancels.length ?? 0;
+    sdk.event(`stop:${key}:pressed`);
     record.outcome = await manager.stopTurn(key);
+    sdk.event(`stop:${key}:${record.outcome}`);
     record.ok = record.outcome === "stopped";
     if (q && q.interrupts.length > before) record.interruptedTurn = q.interrupts[before];
     if (q && q.cancels.length > cancelsBefore) record.cancelAsked = true;
     return record.ok === true;
   };
 
-  return {
+  const harness: TurnHarness = {
     manager, sdk, deps, handles, unowned, links, completions, opens, prepared, stops, stats,
     send: (prompt, opts) => run(prompt, false, opts),
     steer: (prompt, opts) => run(prompt, true, opts),
@@ -325,6 +334,8 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     session: (key = OWNER) => sessionOf(key),
     settle: () => settle(),
   };
+  traceHarness(harness, () => checkTrace(harness));
+  return harness;
 }
 
 // --- invariant checkers -----------------------------------------------------

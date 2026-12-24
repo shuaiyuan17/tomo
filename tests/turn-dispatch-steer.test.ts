@@ -249,7 +249,7 @@ describe("Stop while the result is being processed, with a steer queued behind t
     expect(scriptedSdk.current(OWNER)!.runningTurn).not.toBeNull();
     expect(await h.stop(OWNER)).toBe(false);
     expect(scriptedSdk.current(OWNER)!.interrupts).toEqual([]);
-    expect((h.session() as unknown as { stopRequestedFor: unknown }).stopRequestedFor).toBeNull();
+    expect((h.session() as unknown as { cliTurns: { stopRequestedFor: unknown } }).cliTurns.stopRequestedFor).toBeNull();
     scriptedSdk.gates.release("sdk.contextUsage");
     await h.settle();
     expect(value(t)).toBe("c1");
@@ -640,8 +640,8 @@ describe("a steer when the CLI dies under the turn", () => {
   });
 
   /** A turn that died with a steer folded in, written down: its retry, holding the steer merged into it, waits at `r1`. */
-  async function mergedIntoHeldRetry(web: boolean, retry: import("./helpers/scripted-sdk.js").ScriptStep[] = [{ gate: "r1" }, { text: "late" }, { result: "success" }], interactive?: boolean) {
-    const h = createTurnHarness();
+  async function mergedIntoHeldRetry(web: boolean, retry: import("./helpers/scripted-sdk.js").ScriptStep[] = [{ gate: "r1" }, { text: "late" }, { result: "success" }], interactive?: boolean, timeoutMs?: number) {
+    const h = createTurnHarness(timeoutMs === undefined ? {} : { timeoutMs });
     scriptedSdk.script([{ gate: "hold" }, { echo: true }, { tool: "Read" }, { gate: "hold2" }, { exit: 1 }], retry);
     const t = h.send("p", { web, ...(interactive === undefined ? {} : { interactive }) });
     await h.settle();
@@ -655,6 +655,30 @@ describe("a steer when the CLI dies under the turn", () => {
     expect(s.outcome).toBeUndefined();
     return { h, t, s };
   }
+
+  it.each([
+    ["an error result", false], ["an error result", true], ["the inactivity timeout", false], ["the inactivity timeout", true],
+  ] as const)("a steer merged into its turn's retry, which ends on %s: told its turn failed, with that error (web %s) [ST1, R2, R3, R4]", async (ending, web) => {
+    const timeout = ending === "the inactivity timeout";
+    const { h, t, s } = await mergedIntoHeldRetry(web, [{ gate: "r1" }, timeout ? { hang: true } : { result: "error_during_execution" }], undefined, timeout ? 60_000 : undefined);
+    scriptedSdk.gates.release("r1");
+    await h.settle();
+    if (timeout) {
+      await vi.advanceTimersByTimeAsync(60_000);
+      await h.settle();
+    }
+    const failure = error(t);
+    expect(failure.message).toMatch(timeout ? /^Query timed out/ : /^Something went wrong/);
+    expect(t.shutdownInterrupted).toBe(false);
+    if (web) {
+      expect(error(s)).toBe(failure);
+    } else {
+      expect(value(s)).toBe(STEER_MERGED);
+      expect(s.replyContext.joinedFailure?.error).toBe(failure);
+    }
+    expect(scriptedSdk.queries).toHaveLength(2);
+    expect(checkTrace(h)).toEqual([]);
+  });
 
   it.each([false, true])("a steer merged into its turn's retry, which shutdown's stop() closes: cut short with it, as a steer merged into a first attempt is (web %s) [ST1, R3, X1]", async (web) => {
     const { h, t, s } = await mergedIntoHeldRetry(web);

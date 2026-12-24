@@ -2080,7 +2080,6 @@ export class LiveSession implements RuntimeSession {
   }
 }
 
-/** Stop ended this request with nothing of its attempt run (TurnRequest.onNotRun). */
 /**
  * A turn the owner's Stop is about while it waits behind a turn the CLI
  * started itself: the owner's own message, or a task's turn (a task is
@@ -2092,6 +2091,7 @@ function stoppedByOwner(request: TurnRequest): boolean {
   return source === "owner" || source === "task";
 }
 
+/** Stop ended this request with nothing of its attempt run (TurnRequest.onNotRun). */
 function markStoppedNotRun(request: TurnRequest): void {
   if (request.replyContext) request.replyContext.stopped = true;
   request.onNotRun?.();

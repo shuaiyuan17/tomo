@@ -67,6 +67,26 @@ export function elapsedPercent(window: WebUsageWindow, now: number): number | un
   const left = window.resetsAt - now;
   return left <= 0 || left > span ? undefined : (1 - left / span) * 100;
 }
+/** Before this much of the week has gone, a busy first day says nothing about the rest. */
+const PACE_MIN_MS = 86_400_000;
+/** Closer to the reset than this is a tie (percentages come rounded). */
+const PACE_MARGIN_MS = 3_600_000;
+/**
+ * How long until the week is used up at the pace so far, only when that is
+ * before it resets. `readAt`: when the percentage was read.
+ */
+export function runsOutIn(window: WebUsageWindow, readAt: number, now: number): number | undefined {
+  const { percent, resetsAt } = window;
+  if (window.group !== "weekly" || percent === null || percent <= 0 || percent >= 100 || resetsAt === null) return undefined;
+  const gone = readAt - (resetsAt - WINDOW_MS.weekly);
+  if (gone < PACE_MIN_MS || resetsAt <= now) return undefined;
+  const outAt = readAt + (100 - percent) * gone / percent;
+  return outAt > now && outAt <= resetsAt - PACE_MARGIN_MS ? outAt - now : undefined;
+}
+/** An estimate, so coarser than {@link formatSpan}: whole hours up to two days. */
+export function paceLabel(ms: number): string {
+  return ms >= 3_600_000 && ms < 48 * 3_600_000 ? formatUnit(Math.round(ms / 3_600_000), "hour") : formatSpan(ms);
+}
 export function updatedLabel(updatedAt: number | null, now: number): string {
   if (updatedAt === null) return i18n.t("common:usage.notUpdated");
   const ms = Math.max(0, now - updatedAt);
@@ -100,7 +120,6 @@ export function windowTitle(window: WebUsageWindow): string {
 
 const MESSAGES = {
   empty: "common:usage.state.empty",
-  api_key: "common:usage.state.api_key",
   no_token: "common:usage.state.no_token",
   credentials_unreadable: "common:usage.state.credentials_unreadable",
   token_expired: "common:usage.state.token_expired",
@@ -111,9 +130,10 @@ const MESSAGES = {
   http_error: "common:usage.state.http_error",
   bad_response: "common:usage.state.bad_response",
   unavailable: "common:usage.state.unavailable",
-} as const satisfies Record<Exclude<WebUsage["state"], "ok">, string>;
+} as const satisfies Record<Exclude<WebUsage["state"], "ok" | "api_key">, string>;
+/** Why there are no numbers. None with an API key: it has no plan to show. */
 export function usageNotice(usage: WebUsage): string | undefined {
-  return usage.state === "ok" ? undefined : i18n.t(MESSAGES[usage.state]);
+  return usage.state === "ok" || usage.state === "api_key" ? undefined : i18n.t(MESSAGES[usage.state]);
 }
 
 /** One request at a time; only the latest one's answer counts. */

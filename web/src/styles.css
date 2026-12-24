@@ -27,6 +27,8 @@
 }
 
 @custom-variant dark (&:where(.dark, .dark *));
+/* Too short to hold the sidebar's ends still and scroll only its middle. */
+@custom-variant short (@media (height < 520px));
 /* Focus rings are for the keyboard: after a click or a tap (`data-input="pointer"` on <html>,
    input-modality.ts) a control that gets focus back from a closing overlay shows none, in every
    browser. Text fields keep theirs: you type there. An outline or a ring (box-shadow) takes no room. */

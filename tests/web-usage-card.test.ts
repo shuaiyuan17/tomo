@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSpan, isWarn, localizeUsage, nextUsageDelay, planName, RequestGate, USAGE_MARGIN_MS, USAGE_MIN_GAP_MS, USAGE_RETRY_MS, resetLabel, splitWindows, updatedLabel, usageNotice, windowTitle } from "../web/src/usage.js";
+import { paceLabel, runsOutIn, formatSpan, isWarn, localizeUsage, nextUsageDelay, planName, RequestGate, USAGE_MARGIN_MS, USAGE_MIN_GAP_MS, USAGE_RETRY_MS, resetLabel, splitWindows, updatedLabel, usageNotice, windowTitle } from "../web/src/usage.js";
 import type { WebUsage, WebUsageWindow } from "../src/web/protocol.js";
 
 /** The server's cache of a good read (USAGE_TTL_MS, pinned in web-usage.test.ts). */
@@ -78,10 +78,42 @@ describe("Plan usage card helpers", () => {
   });
   it("has a distinct notice per failure", () => {
     const base = { windows: [], fetchedAt: 0, updatedAt: null, nextRefreshAt: 0, expiresAt: 0, serverNow: 0 };
-    const states: WebUsage["state"][] = ["empty", "api_key", "no_token", "credentials_unreadable", "token_expired", "refresh_pending", "unauthorized", "network", "timeout", "http_error", "bad_response", "unavailable"];
+    const states: WebUsage["state"][] = ["empty", "no_token", "credentials_unreadable", "token_expired", "refresh_pending", "unauthorized", "network", "timeout", "http_error", "bad_response", "unavailable"];
     const notices = states.map((state) => usageNotice({ ...base, state }));
     expect(new Set(notices).size).toBe(states.length);
-    expect(usageNotice({ ...base, state: "ok" })).toBeUndefined();
+    expect([usageNotice({ ...base, state: "ok" }), usageNotice({ ...base, state: "api_key" })]).toEqual([undefined, undefined]);
+  });
+});
+
+describe("running out before the reset", () => {
+  const H = 3_600_000, WEEK = 7 * 24 * H;
+  const week = (percent: number | null, o: Partial<WebUsageWindow> = {}): WebUsageWindow => ({ id: "w", label: "", group: "weekly", scoped: false, percent, resetsAt: WEEK, active: true, elevated: false, ...o });
+  /** Read and looked at `hours` into the week. */
+  const at = (hours: number, percent: number | null, o?: Partial<WebUsageWindow>) => runsOutIn(week(percent, o), hours * H, hours * H);
+
+  it("projects the pace so far: half gone in a quarter of the week is out in another quarter", () => {
+    expect(at(42, 50)! / H).toBeCloseTo(42);
+    expect(at(99, 82)! / H).toBeCloseTo(21.73, 1);
+  });
+  it("says nothing on pace or slower, nor within an hour of the reset", () => {
+    expect([at(84, 49), at(84, 50)]).toEqual([undefined, undefined]);
+    // 100 hours in: out at 167 h is an hour early, a hair slower is not.
+    expect(at(100, 100 * 100 / 167)! / H).toBeCloseTo(67);
+    expect(at(100, 100 * 100 / 167.1)).toBeUndefined();
+  });
+  it("says nothing in the first day, however fast it went", () => {
+    expect(at(23.9, 60)).toBeUndefined();
+    expect(at(24, 60)! / H).toBeCloseTo(16);
+  });
+  it("says nothing with nothing used, all of it used, no number, no reset, a reset passed, or another kind of window", () => {
+    expect([at(84, 0), at(84, 100), at(84, null), at(84, 90, { resetsAt: null }), at(169, 90), at(84, 90, { group: "session" })]).toEqual(Array(6).fill(undefined));
+  });
+  it("counts from when the number was read, and stops once that moment has passed", () => {
+    expect(runsOutIn(week(50), 42 * H, 52 * H)! / H).toBeCloseTo(32);
+    expect(runsOutIn(week(50), 42 * H, 84 * H)).toBeUndefined();
+  });
+  it("is worded in whole hours up to two days", () => {
+    expect([paceLabel(40 * 60_000), paceLabel(21.7 * H), paceLabel(47.9 * H), paceLabel(51 * H)]).toEqual(["40m", "22h", "48h", "2d 3h"]);
   });
 });
 

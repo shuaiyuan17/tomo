@@ -335,11 +335,14 @@ it("chats over real HTTP/CSRF/IPC/SSE and preserves history, themes, accessibili
   await browserExpect(page.getByText("Reply in progress")).toHaveCount(0);
   await browserExpect(page.getByRole("checkbox", { name: "Completed task" })).toBeChecked();
   await browserExpect(page.getByRole("checkbox", { name: "Completed task" })).toBeDisabled();
-  const context = page.getByRole("region", { name: "Context window" });
+  await page.getByRole("button", { name: "Context window, 3% used" }).click();
+  const context = page.getByRole("dialog", { name: "Context window" });
   await browserExpect(context.locator("[data-meter-row]")).toHaveAttribute("title", /^5,000 \/ 200,000/);
   const meter = page.getByRole("progressbar", { name: "Context tokens used" });
   await browserExpect(meter).toHaveAttribute("aria-valuenow", "2.5");
   await browserExpect(meter).toHaveAttribute("aria-valuemax", "100");
+  await page.keyboard.press("Escape");
+  await browserExpect(context).toHaveCount(0);
   expect(provider.delivered).toHaveLength(0);
   expect(mockSdk.promptsBySession.map((p) => p.sessionKey)).toEqual(["dm:owner"]);
   expect(requests.some((request) => new URL(request).hostname === "example.invalid")).toBe(false);
@@ -655,15 +658,17 @@ it("shows the Plan usage card with a named state and a refresh button", async ()
   await browserExpect(card.getByRole("button", { name: "Refresh plan usage" })).toHaveAttribute("title", /Not updated yet/);
 });
 
-it("asks Tomo to compact from the context card, after a confirm; greyed out while tasks run", async () => {
+it("asks Tomo to compact from the context ring; greyed out while tasks run", async () => {
   mockSdk.responseFn = () => "NO_REPLY";
+  await page.getByRole("button", { name: /^Context window/ }).click();
   const button = page.getByRole("button", { name: "Compact context" });
   await browserExpect(button).toBeEnabled();
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [{ taskId: "a1", taskType: "local_agent", description: "x", ambient: false, background: true, startedAt: Date.now() }] });
-  await browserExpect(page.getByRole("button", { name: "1 task running — wait for it to finish" })).toBeDisabled();
+  await browserExpect(button).toBeDisabled();
+  await browserExpect(page.getByText("1 task running. Wait for it to finish.")).toBeVisible();
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [] });
-  await page.getByRole("button", { name: "Compact context" }).click();
-  await page.getByRole("button", { name: "Compact", exact: true }).click();
+  await browserExpect(button).toBeEnabled();
+  await button.click();
   await browserExpect.poll(() => mockSdk.promptsBySession.length).toBe(1);
   // The turn finished but the mock's context did not drop: reported as unverified, never as "Compacted".
   await browserExpect(page.getByText(/may have skipped/)).toBeVisible();

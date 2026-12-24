@@ -30,7 +30,7 @@ import type { StopOutcome } from "../src/runtime/session.js";
  * message, `cancelAsyncMessage` is a no-op (the queued case is the cancel
  * tests'). The settle-dropped action is not either (no `cancelled` frame).
  *
- * `TRACKER_MODEL_STOPS=3` widens it to three Stops (far longer: an hour's timeout).
+ * `TRACKER_MODEL_STOPS=3` widens it to three Stops (minutes; its timeout is an hour).
  */
 
 type CancelKind = "kept" | "unanswered" | "lost";

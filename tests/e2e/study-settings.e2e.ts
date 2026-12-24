@@ -54,6 +54,15 @@ it("the Config page's Settings: a live key saved at once, a restart key confirme
 
   // A restart key: asked first; Cancel writes nothing; Save marks it and offers Restart.
   const thinking = settings.getByRole("switch", { name: "Show thinking" });
+  // Its thumb rests the same 1px from the track's end, off here and on once saved.
+  const gaps = async () => {
+    await page.waitForTimeout(300); // the thumb's travel is a transition
+    return thinking.evaluate((track) => {
+      const o = track.getBoundingClientRect(), t = track.querySelector("[data-slot=switch-thumb]")!.getBoundingClientRect();
+      return [t.left - o.left, o.right - t.right, t.top - o.top, o.bottom - t.bottom].map((n) => Math.round(n * 10) / 10);
+    });
+  };
+  expect(await gaps()).toEqual([1, 15, 1, 1]);
   await thinking.click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
   await browserExpect(thinking).not.toBeChecked();
@@ -62,6 +71,7 @@ it("the Config page's Settings: a live key saved at once, a restart key confirme
   await page.keyboard.press("Space");
   await page.getByRole("alertdialog").getByRole("button", { name: "Save" }).click();
   await browserExpect(thinking).toBeChecked();
+  expect(await gaps()).toEqual([15, 1, 1, 1]);
   await browserExpect(settings.locator("[data-setting=showThinking]")).toContainText("After restart");
   await browserExpect(page.getByText("Some settings take effect after a restart.")).toBeVisible();
   await browserExpect(page.getByRole("button", { name: "Restart Tomo" })).toBeVisible();

@@ -761,6 +761,7 @@ export class LiveSession implements RuntimeSession {
     // Counted for every call, tracked or not: `seq` must match the sink's count.
     const seq = this.nextBlockCall(req);
     shippedTo?.push({ req, text: rendered.text, outgoing, seq });
+    this.cliTurns.shipped(req);
     await this.deliverCompletedBlock(req, rendered.text, outgoing, at);
     // Browser clients share the same owner session: one web outlet per block,
     // even when several requests joined. Provider delivery remains unchanged.
@@ -1461,10 +1462,17 @@ export class LiveSession implements RuntimeSession {
     // Read as it is sent: the latched turn's own `system/init` may come before the receipt.
     const latchable = !this.cliTurns.cliTurnStarted;
     const outcome: { failed: boolean; err?: unknown; stillQueued?: readonly string[] } = { failed: false };
-    const answered = await withTimeout(this.q.interrupt().then(
-      (receipt) => { outcome.stillQueued = receipt?.still_queued; },
-      (err: unknown) => { outcome.failed = true; outcome.err = err; },
-    ), Math.max(0, deadline - Date.now()));
+    // Out until it settles or Stop's budget runs out: another Stop's "kept" leaves this one's slot be (`stopKept`).
+    this.cliTurns.interruptOut(request, true);
+    let answered: boolean;
+    try {
+      answered = await withTimeout(this.q.interrupt().then(
+        (receipt) => { outcome.stillQueued = receipt?.still_queued; },
+        (err: unknown) => { outcome.failed = true; outcome.err = err; },
+      ), Math.max(0, deadline - Date.now()));
+    } finally {
+      this.cliTurns.interruptOut(request, false);
+    }
     const lost = outcome.failed && cliWentBeforeAnswering(outcome.err);
     const answer = { answered, failed: outcome.failed, lost, stillQueued: outcome.stillQueued, latchable };
     return this.applyStop(request, stopStep(this.stopView(request), { at: "interrupt-answered", answer }), outcome.err);
@@ -1481,6 +1489,7 @@ export class LiveSession implements RuntimeSession {
       mayRun: place === "parked" && this.cliTurns.parkedMayRun(request),
       dropped: this.cliTurns.markOf(request)?.dropped === true,
       outlived: this.cliTurns.markOf(request)?.outlived === true,
+      settledStopped: this.cliTurns.markOf(request)?.settledStopped === true,
       uuid: uuidOf(request),
     };
   }

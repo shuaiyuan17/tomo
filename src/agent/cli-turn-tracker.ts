@@ -70,11 +70,16 @@ export interface CliTurn { readonly selfStarted: boolean; readonly took: Readonl
  * sent again (`diedWith`). A rejection that the CLI went (the SDK rejecting
  * what was asked as the query ended) is not an answer: that Stop stays asked
  * until it settles on `outlived`. `outlived`: the CLI died with a Stop
- * pending, so every Stop still asked answers `stopped`. All three are absent
+ * pending, so every Stop still asked answers `stopped`. `saidStopped` drops
+ * once the request's own turn ships a block after it (`shipped`): that Stop
+ * did not take, and a death from then on is what it would be with no Stop.
+ * `interrupting` counts the Stops whose interrupt is out, each of which set
+ * the slot (`stopInterrupting`). `settledStopped`: the request's result
+ * settled as stopped (Stop's slot named it). All of these are absent
  * on a mark no Stop asked the CLI about (a steer promoted behind a withdrawn
  * one).
  */
-export interface StopMark { cancelInFlight: boolean; dropped: boolean; asked?: number; saidStopped?: boolean; outlived?: boolean }
+export interface StopMark { cancelInFlight: boolean; dropped: boolean; asked?: number; saidStopped?: boolean; outlived?: boolean; interrupting?: number; settledStopped?: boolean }
 
 export class CliTurnTracker {
   // ----- The session, read ahead of the event loop -----
@@ -320,14 +325,28 @@ export class CliTurnTracker {
   }
 
   /**
-   * One Stop found the request kept: its slot clears, unless another Stop on
-   * the request still waits for the CLI's answer, or one answered `stopped`
-   * (this Stop is still counted until `answered`).
+   * One Stop found the request kept: its slot clears, unless another Stop's
+   * interrupt of the request is out (that Stop set the slot and its answer
+   * is still to come), or one answered `stopped`. A Stop with only its cancel
+   * out has set no slot, and keeps none.
    */
   stopKept(request: TurnRequest): void {
     const mark = this.marks.get(request);
-    if ((mark?.asked ?? 0) > 1 || mark?.saidStopped === true) return;
+    if ((mark?.interrupting ?? 0) > 0 || mark?.saidStopped === true) return;
     this.clearStop(request);
+  }
+
+  /** A Stop's interrupt of this request went out (true), or came back, answered or not (false). */
+  interruptOut(request: TurnRequest, out: boolean): void {
+    this.cover(request);
+    const mark = this.marks.get(request)!;
+    mark.interrupting = Math.max(0, (mark.interrupting ?? 0) + (out ? 1 : -1));
+  }
+
+  /** The request's own turn shipped a block: a `stopped` answer before it did not take. */
+  shipped(request: TurnRequest): void {
+    const mark = this.marks.get(request);
+    if (mark?.saidStopped) mark.saidStopped = false;
   }
 
   /**
@@ -340,6 +359,10 @@ export class CliTurnTracker {
    */
   stoppedAtResult(current: TurnRequest | null, parked: TurnRequest | undefined): boolean {
     const stopped = this.stopFor !== null && this.stopFor === current;
+    if (stopped) {
+      const mark = this.marks.get(current);
+      if (mark) mark.settledStopped = true;
+    }
     const forParked = this.stopFor !== null && this.stopFor === parked;
     if (!forParked || this.resultsSettled >= this.stopPastResults) this.stopFor = null;
     return stopped;
@@ -453,6 +476,8 @@ export interface StopView {
   dropped: boolean;
   /** Its mark says the CLI died with a Stop pending (`diedWith`): the dispatch ends it stopped, and every Stop still asked answers so. */
   outlived?: boolean;
+  /** Its mark says its result settled as stopped (`stoppedAtResult`). */
+  settledStopped?: boolean;
   uuid: string | undefined;
 }
 
@@ -472,7 +497,7 @@ export type StopStep =
  *   hard way, and Stop returns `stopped`.
  * - `interrupt`: set the interrupt's slot (`stopInterrupting`), then send the
  *   soft interrupt.
- * - `kept`: the turn runs on: Stop's slot is cleared (`stopKept`: not while another Stop on it is asked or said `stopped`) and Stop returns `outcome`.
+ * - `kept`: the turn runs on: Stop's slot is cleared (`stopKept`: not while another Stop's interrupt of it is out, or one said `stopped`) and Stop returns `outcome`.
  * - `outlived`: the CLI went, or is going, before it answered: the
  *   interrupt's slot is set (a result already on its way settles stopped);
  *   Stop returns `stopped`, which keeps the mark pending, so the session's
@@ -551,10 +576,13 @@ function afterInterrupt(view: StopView, answer: InterruptAnswer): StopActionAfte
   }
   if (answer.lost) {
     if (outlives(view)) return { do: "outlived" };
-    // Tomo closed the session (its own close ends the query): nothing is
-    // left to stop. Alive, the turn ended while the interrupt was asked,
-    // its result settled stopped (Stop's slot).
-    return view.alive ? { do: "answer", outcome: "stopped" } : { do: "kept", outcome: "nothing-running", why: "lost" };
+    // The turn ended while the interrupt was asked, its result settled
+    // stopped (Stop's slot), and the CLI then went before it answered: so
+    // it is, as the owner is told. Otherwise, alive, the same reading;
+    // gone, Tomo closed the session (its own close ends the query, and fails
+    // the turn first): nothing is left to stop.
+    if (view.settledStopped || view.alive) return { do: "answer", outcome: "stopped" };
+    return { do: "kept", outcome: "nothing-running", why: "lost" };
   }
   // Refused, and the CLI keeps running the turn; nothing is left once the session is gone.
   if (answer.failed) return { do: "kept", outcome: view.alive ? "still-running" : "nothing-running", why: "refused" };

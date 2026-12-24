@@ -1818,6 +1818,44 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
     await expectHealthy(h);
   });
 
+  it("an interrupt the CLI acknowledged, the turn then running on and shipping a block, then the CLI dying: the Stop did not take, so the turn fails as a turn that shipped and died does, not stopped [P2, R1, R3]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.interruptAnswer = "receipt-only";
+    scriptedSdk.script([{ tool: "Bash" }, { gate: "hold" }, { text: "later" }, { hang: true }]);
+    const t = h.send("p");
+    await h.settle();
+    expect(await h.stop(OWNER)).toBe(true);
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(t.delivered).toEqual(["later"]);
+    scriptedSdk.current(OWNER)!.crash(1);
+    await h.settle();
+    expect(rejectedWith(t).message).toMatch(/exited with code 1/);
+    expect(t.replyContext.stopped).toBeUndefined();
+    expect(scriptedSdk.queries).toHaveLength(1);
+    await expectHealthy(h);
+  });
+
+  it("the turn's result arriving while Stop's interrupt is held, then the CLI dying before it answers: Stop says stopped, as the turn ended [P1, P2]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { gate: "hold" }, { text: "done" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.gates.arm("sdk.interrupt");
+    const said = h.stop(OWNER);
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("done");
+    expect(t.replyContext.stopped).toBe(true);
+    scriptedSdk.current(OWNER)!.crash(1);
+    await h.settle();
+    expect(await said).toBe(true);
+    expect(checkTrace(h)).toEqual([]);
+    scriptedSdk.gates.release("sdk.interrupt");
+    await expectHealthy(h);
+  });
+
   it("the boundary: an interrupt a live CLI refused leaves nothing pending, so a crash long after is retried as any session error is [P1, R1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.interruptAnswer = "reject";
@@ -2097,6 +2135,52 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
     await h.settle();
     expect(await second).toBe(true);
     expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("two Stops, the first's interrupt refused while the second's cancel is still out (no interrupt of its own yet): the first's slot clears, so the turn that then runs to its result is not marked stopped [P1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { gate: "hold" }, { text: "done" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.gates.arm("sdk.interrupt");
+    const first = h.stop(OWNER);
+    await h.settle();
+    scriptedSdk.gates.arm("sdk.cancel");
+    const second = h.stop(OWNER);
+    await h.settle();
+    expect(scriptedSdk.current(OWNER)!.interrupts).toHaveLength(1);
+    scriptedSdk.answerOneInterrupt("reject");
+    await h.settle();
+    expect(await first).toBe(false);
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("done");
+    expect(t.replyContext.stopped).toBeUndefined();
+    scriptedSdk.gates.release("sdk.cancel");
+    await h.settle();
+    expect(await second).toBe(false);
+    expect(h.stops.map((x) => x.outcome)).toEqual(["still-running", "nothing-running"]);
+    expect(checkTrace(h)).toEqual([]);
+    scriptedSdk.gates.release("sdk.interrupt");
+    await expectHealthy(h);
+  });
+
+  it("a Stop that throws before it answers (the SDK's interrupt throwing as it is called) leaves nothing pending: a crash after it is retried as any session error is [P2, R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { gate: "hold" }, { hang: true }], [{ text: "again" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    const q = scriptedSdk.current(OWNER)!;
+    Object.defineProperty(q, "interrupt", { value: () => { throw new Error("interrupt threw"); } });
+    await expect(h.stop(OWNER)).rejects.toThrow("interrupt threw");
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    q.crash(1);
+    await h.settle();
+    expect(resolvedWith(t)).toBe("again");
+    expect(t.replyContext.stopped).toBeUndefined();
+    expect(scriptedSdk.queries).toHaveLength(2);
     await expectHealthy(h);
   });
 

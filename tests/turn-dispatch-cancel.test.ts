@@ -239,6 +239,28 @@ describe("a cancel racing the rest of the turn path", () => {
     await expectHealthy(h);
   });
 
+  it("Stop on the next message, sent while the CLI's own turn still runs: that one is cancelled too, and the CLI's turn is left alone [P1]", async () => {
+    const h = createTurnHarness();
+    const t = await queuedBehindCliTurn(h, [{ gate: "cli" }, { result: "success", uuids: "none", origin: { kind: "task-notification", runId: "r1" } }]);
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    expect(t.replyContext.notRun).toBe(true);
+    // The session is idle to Tomo; the CLI is still on its own turn, so `n` waits in its queue.
+    const n = h.send("n");
+    await h.settle();
+    expect(n.promptHandedOff).toBe(1);
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    expect(resolvedWith(n)).toBe("NO_REPLY");
+    expect(n.replyContext.notRun).toBe(true);
+    expect(scriptedSdk.queries[0].interrupts).toEqual([]);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    expect(scriptedSdk.turnsOn(OWNER).filter((x) => x.inputs.includes(uuidOf("p")) || x.inputs.includes(uuidOf("n")))).toEqual([]);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
   it("a second Stop while the first one's cancel is in flight: one cancel takes it out, no interrupt [P1]", async () => {
     const h = createTurnHarness();
     const t = await queuedBehindCliTurn(h);

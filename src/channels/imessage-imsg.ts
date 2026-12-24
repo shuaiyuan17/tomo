@@ -389,60 +389,14 @@ export class ImsgChannel implements Channel {
     // Parts of this text already on the phone, so a failure can say whether
     // anything went out (markNothingSent) or how much (markPartsSent).
     let sentParts = 0;
+    // Only the first chunk carries the reply or effect: continuations read as one message.
+    const richParams = richSendParams(message);
     try {
       for (const [i, chunk] of chunks.entries()) {
-        // Only the first chunk carries the reply or effect: continuations read
-        // as one message.
-        const richParams = i === 0 && (message.replyTo || message.effect)
-          ? {
-            ...(message.replyTo ? { reply_to: message.replyTo } : {}),
-            ...(message.effect ? { effect: message.effect } : {}),
-          }
-          : null;
-        if (richParams && this.rpc.currentCapabilities.advancedFeatures && bridgeAddressable) {
-          try {
-            const result = await this.rpc.request("send.rich", {
-              chat_guid: chatId,
-              text: chunk,
-              ...richParams,
-              part_index: 0,
-            });
-            sentParts++;
-            this.recordOwnSend(chatId, result, chunk);
-            pushGuid(ids, result);
-            if (message.replyTo) threaded = true;
-            continue;
-          } catch (err) {
-            // A definite refusal only (see the class comment).
-            if (!(err instanceof ImsgRpcResponseError)) throw err;
-            log.warn({ err, chatId }, "imsg rich send refused; falling back to plain send");
-          }
-        } else if (richParams && bridgeAddressable) {
-          // Bridge down per the snapshot: plain (the effect is dropped), with a
-          // rate-limited re-probe for the next send.
-          this.rpc.maybeReprobeCapabilities();
-        } else if (isBareHttpUrl(chunk) && bridgeAddressable) {
-          // A lone URL goes as a rich link preview when the bridge supports it;
-          // url mode takes no other params, hence a separate branch.
-          if (this.richLinksSupported()) {
-            const guid = await this.trySendRichLink(chatId, chunk.trim());
-            if (guid !== false) { sentParts++; if (guid) ids.push(guid); continue; }
-          } else {
-            // Missing rich-link selectors heal with a Messages relaunch on a newer bridge: hence evenIfBridged.
-            this.rpc.maybeReprobeCapabilities({ evenIfBridged: true });
-            log.info(
-              { chatId, ...this.rpc.capabilityGateDiagnosis(null, ["urlPreviewMessage", "sendRichLinkAction"]) },
-              "imsg rich link preview unavailable; sending the URL as plain text",
-            );
-          }
-        }
-        const result = await this.rpc.request("send", {
-          ...this.imsgTarget(chatId),
-          text: chunk,
-        });
+        const part = await this.sendPart(chatId, chunk, i === 0 ? richParams : null, bridgeAddressable);
         sentParts++;
-        this.recordOwnSend(chatId, result, chunk);
-        pushGuid(ids, result);
+        if (part.guid) ids.push(part.guid);
+        if (part.threaded) threaded = true;
       }
     } catch (err) {
       // Only an RPC error response proves the failing call sent nothing; with
@@ -456,6 +410,49 @@ export class ImsgChannel implements Channel {
     const unthreaded = message.replyTo && !threaded;
     if (!unthreaded && ids.length === 0) return undefined;
     return { ...(unthreaded ? { threaded: false } : {}), ...(ids.length > 0 ? { messageIds: ids } : {}) };
+  }
+
+  /**
+   * One part of a text, by the richest route the bridge and target allow; a
+   * definite refusal of a rich route falls back to the plain `send`, which
+   * carries neither the reply nor the effect.
+   */
+  private async sendPart(chatId: string, chunk: string, rich: RichSendParams | null, bridgeAddressable: boolean): Promise<SentPart> {
+    if (rich && this.rpc.currentCapabilities.advancedFeatures && bridgeAddressable) {
+      try {
+        const result = await this.rpc.request("send.rich", { chat_guid: chatId, text: chunk, ...rich, part_index: 0 });
+        this.recordOwnSend(chatId, result, chunk);
+        return { guid: providerGuid(result), threaded: rich.reply_to !== undefined };
+      } catch (err) {
+        // A definite refusal only (see the class comment).
+        if (!(err instanceof ImsgRpcResponseError)) throw err;
+        log.warn({ err, chatId }, "imsg rich send refused; falling back to plain send");
+      }
+    } else if (rich && bridgeAddressable) {
+      // Bridge down per the snapshot: plain (the effect is dropped), with a
+      // rate-limited re-probe for the next send.
+      this.rpc.maybeReprobeCapabilities();
+    } else if (isBareHttpUrl(chunk) && bridgeAddressable) {
+      // A lone URL goes as a rich link preview when the bridge supports it;
+      // url mode takes no other params, hence a separate branch.
+      if (this.richLinksSupported()) {
+        const guid = await this.trySendRichLink(chatId, chunk.trim());
+        if (guid !== false) return { guid, threaded: false };
+      } else {
+        // Missing rich-link selectors heal with a Messages relaunch on a newer bridge: hence evenIfBridged.
+        this.rpc.maybeReprobeCapabilities({ evenIfBridged: true });
+        log.info(
+          { chatId, ...this.rpc.capabilityGateDiagnosis(null, ["urlPreviewMessage", "sendRichLinkAction"]) },
+          "imsg rich link preview unavailable; sending the URL as plain text",
+        );
+      }
+    }
+    const result = await this.rpc.request("send", {
+      ...this.imsgTarget(chatId),
+      text: chunk,
+    });
+    this.recordOwnSend(chatId, result, chunk);
+    return { guid: providerGuid(result), threaded: false };
   }
 
   /** Both rich-link selectors (imsg 0.13+) must be on the live bridge; this cached gate saves a doomed roundtrip per URL. */
@@ -474,7 +471,7 @@ export class ImsgChannel implements Channel {
     try {
       const result = await this.rpc.request("send.rich", { chat_guid: chatId, url });
       this.recordOwnSend(chatId, result, url);
-      return typeof result.guid === "string" ? result.guid : "";
+      return providerGuid(result);
     } catch (err) {
       if (!(err instanceof ImsgRpcResponseError)) throw err;
       log.warn({ err, chatId }, "imsg rich link send refused; falling back to plain text send");
@@ -1318,9 +1315,22 @@ interface RowOrigin {
 }
 
 /** Keep the GUID an imsg send returned, when it returned one. */
-function pushGuid(ids: string[], result: Record<string, unknown>): void {
-  if (typeof result.guid === "string" && result.guid) ids.push(result.guid);
+/** The GUID imsg returned for a send, "" when none. */
+function providerGuid(result: Record<string, unknown>): string {
+  return typeof result.guid === "string" ? result.guid : "";
 }
+
+/** What `send.rich` takes besides the target and text. */
+interface RichSendParams { reply_to?: string; effect?: string }
+
+/** Null: the message asks for neither a reply target nor an effect, so the plain `send` is enough. */
+function richSendParams(message: OutgoingMessage): RichSendParams | null {
+  if (!message.replyTo && !message.effect) return null;
+  return { ...(message.replyTo ? { reply_to: message.replyTo } : {}), ...(message.effect ? { effect: message.effect } : {}) };
+}
+
+/** One part on the phone: the provider's GUID ("" when none), and whether it carried the reply target. */
+interface SentPart { guid: string; threaded: boolean }
 
 /**
  * `retry_safe` in the error data says so itself (true only for `not_started`);

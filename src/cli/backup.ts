@@ -730,7 +730,7 @@ function printRecoveryHints(err: StagedRestoreError): void {
 /** What a restore holds from before its leftover sweep to its end. */
 interface RestoreLocks { release(): void }
 
-/** The restore's locks, or null when one is held elsewhere (said, and the command exits). */
+/** The restore's locks, or null when one is held elsewhere (said; the caller exits). */
 function takeRestoreLocks(): RestoreLocks | null {
   // Taken before the leftover sweep and held across the prompt: the sweep
   // would move back a copy another restore parked mid-swap.
@@ -740,7 +740,6 @@ function takeRestoreLocks(): RestoreLocks | null {
   } catch (err) {
     if (err instanceof RestoreLockHeldError) {
       console.error(`Cannot restore: ${err.message}.`);
-      process.exit(1);
       return null;
     }
     throw err;
@@ -752,7 +751,6 @@ function takeRestoreLocks(): RestoreLocks | null {
   if (!maintenanceLock) {
     releaseRestoreLock();
     console.error(`Cannot restore: ${maintenanceLockBusyMessage(maintenanceLockPath(TOMO_HOME), opencodeSignInMayBeOpen(TOMO_HOME))}`);
-    process.exit(1);
     return null;
   }
 
@@ -773,7 +771,6 @@ function takeRestoreLocks(): RestoreLocks | null {
     maintenanceLock.release();
     releaseRestoreLock();
     console.error(`Cannot restore: ${opencodeBusy}.`);
-    process.exit(1);
     return null;
   }
   const heldOpencodeLock = opencodeLock;
@@ -801,7 +798,7 @@ function printLeftovers(leftovers: readonly Leftover[]): void {
 /**
  * The nested sessions leg, as a second transaction (see sessionsNested).
  * A failure leaves the legs before it restored and this one not, and says so;
- * false then (the command exits).
+ * false then (the caller exits).
  */
 function restoreNestedSessions(sessionsLeg: RestoreLeg, sessionsSrc: string, sessionsDest: string): boolean {
   try {
@@ -812,7 +809,6 @@ function restoreNestedSessions(sessionsLeg: RestoreLeg, sessionsSrc: string, ses
     console.error("\nRestore INCOMPLETE. The other components were restored; the transcripts were");
     console.error(`not. The backup's copy is at ${sessionsSrc}; this install reads them from`);
     console.error(`${sessionsDest}.`);
-    process.exit(1);
     return false;
   }
 }
@@ -820,7 +816,7 @@ function restoreNestedSessions(sessionsLeg: RestoreLeg, sessionsSrc: string, ses
 /**
  * The workspace, in its own transaction, last: a custom workspace can contain
  * `~/.tomo`. A failure leaves it as it was and does not roll back the `legs`
- * restored before it; false then (the command exits).
+ * restored before it, and says so; false then (the caller exits).
  */
 function restoreWorkspaceLast(workspaceSrc: string, legs: readonly RestoreLeg[]): boolean {
   if (!existsSync(workspaceSrc)) return true;
@@ -842,7 +838,6 @@ function restoreWorkspaceLast(workspaceSrc: string, legs: readonly RestoreLeg[])
       console.error("the workspace was not, and is as it was before.");
     }
     console.error(`The backup's copy is at ${workspaceSrc}.`);
-    process.exit(1);
     return false;
   }
 }
@@ -875,7 +870,10 @@ backupCommand
     }
 
     const locks = takeRestoreLocks();
-    if (!locks) return;
+    if (!locks) {
+      process.exit(1);
+      return;
+    }
 
     try {
       console.log(`Restore from: ${backup.path}`);
@@ -947,8 +945,11 @@ backupCommand
         return;
       }
 
-      if (sessionsLeg && sessionsNested && !restoreNestedSessions(sessionsLeg, sessionsSrc, sessionsDest)) return;
-      if (!restoreWorkspaceLast(join(backup.path, "workspace"), legs)) return;
+      if ((sessionsLeg && sessionsNested && !restoreNestedSessions(sessionsLeg, sessionsSrc, sessionsDest))
+        || !restoreWorkspaceLast(join(backup.path, "workspace"), legs)) {
+        process.exit(1);
+        return;
+      }
 
       console.log("\nRestore complete.");
     } finally {

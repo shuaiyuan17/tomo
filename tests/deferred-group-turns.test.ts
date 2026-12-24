@@ -480,7 +480,7 @@ describe("a group's background turn while the owner's session is busy", () => {
     const delegated = first.agent.toolPorts.send.delegateToSession("shuai", "TAKEN-BACK", GROUP);
     await waitFor(() => expect(queued()).toBe(1));
     expect(rows()).toHaveLength(1);
-    await expect(first.agent.stopTurn(OWNER)).resolves.toBe(true);
+    await expect(first.agent.stopTurn(OWNER)).resolves.toBe("stopped");
     await delegated;
     await drainQueue(first.agent);
     expect(rows()).toEqual([]);

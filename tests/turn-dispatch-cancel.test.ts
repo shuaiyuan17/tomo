@@ -92,6 +92,7 @@ describe("a cancel that does not answer true: the interrupt, as before", () => {
     const t = await queuedBehindCliTurn(h);
     cancelAnswering(async () => { throw new Error("Unsupported control request subtype: cancel_async_message"); });
     expect(await h.stop(OWNER)).toBe(false);
+    expect(h.stops.at(-1)!.outcome).toBe("still-running");
     await h.settle();
     expect(scriptedSdk.queries[0].interrupts).toHaveLength(1);
     expect(resolvedWith(t)).toBe(replyTo("p"));
@@ -104,6 +105,7 @@ describe("a cancel that does not answer true: the interrupt, as before", () => {
     const t = await queuedBehindCliTurn(h);
     cancelAnswering(async () => undefined);
     expect(await h.stop(OWNER)).toBe(false);
+    expect(h.stops.at(-1)!.outcome).toBe("still-running");
     await h.settle();
     expect(scriptedSdk.queries[0].interrupts).toHaveLength(1);
     expect(resolvedWith(t)).toBe(replyTo("p"));
@@ -179,6 +181,7 @@ describe("the CLI's `cancelled` frame for a stopped message, no result to come",
     cancelAnswering(async () => false);
     scriptedSdk.interruptAnswer = "reject";
     expect(await h.stop(OWNER)).toBe(false);
+    expect(h.stops.at(-1)!.outcome).toBe("still-running");
     await h.settle();
     expect(t.outcome).toBeUndefined();
     scriptedSdk.current(OWNER)!.dropQueued(uuidOf("p"));
@@ -200,6 +203,7 @@ describe("the CLI's `cancelled` frame for a stopped message, no result to come",
       cancelAnswering(async () => false);
       scriptedSdk.interruptAnswer = "reject";
       expect(await h.stop(OWNER)).toBe(false);
+      expect(h.stops.at(-1)!.outcome).toBe("still-running");
       await h.settle();
       for (const text of order) scriptedSdk.current(OWNER)!.dropQueued(uuidOf(text));
       await h.settle();
@@ -221,6 +225,7 @@ describe("the CLI's `cancelled` frame for a stopped message, no result to come",
     cancelAnswering(async () => false);
     scriptedSdk.interruptAnswer = "reject";
     expect(await h.stop(OWNER)).toBe(false);
+    expect(h.stops.at(-1)!.outcome).toBe("still-running");
     await h.settle();
     for (const text of ["s1", "s2", "p"]) scriptedSdk.current(OWNER)!.dropQueued(uuidOf(text));
     await h.settle();
@@ -241,6 +246,7 @@ describe("the CLI's `cancelled` frame for a stopped message, no result to come",
     // A Stop the CLI refuses: the turn runs on, and Stop asked about it.
     scriptedSdk.interruptAnswer = "reject";
     expect(await h.stop(OWNER)).toBe(false);
+    expect(h.stops.at(-1)!.outcome).toBe("still-running");
     scriptedSdk.gates.arm("sink.block");
     scriptedSdk.gates.release("g0");
     await h.settle();
@@ -395,12 +401,13 @@ describe("a cancel racing the rest of the turn path", () => {
     scriptedSdk.gates.release("sdk.cancel");
     await h.settle();
     expect(await stopped).toBe(false);
+    expect(h.stops.at(-1)!.outcome).toBe("nothing-running");
     expect(await shutdown).toBe(true);
     expect(resolvedWith(t)).toBe("NO_REPLY");
     expect(scriptedSdk.queries[0].interrupts).toEqual([]);
   });
 
-  it("the CLI crashing while the cancel is in flight: Stop answers false, the turn is retried once on a new CLI [P1, R1]", async () => {
+  it("the CLI crashing while the cancel is in flight: the SDK rejects the cancel, Stop says it could not stop, and the turn is retried once on a new CLI (F10) [P1, R1]", async () => {
     const h = createTurnHarness();
     const t = await queuedBehindCliTurn(h);
     scriptedSdk.gates.arm("sdk.cancel");
@@ -411,6 +418,8 @@ describe("a cancel racing the rest of the turn path", () => {
     scriptedSdk.gates.release("sdk.cancel");
     await h.settle();
     expect(await stopped).toBe(false);
+    // The session died under the Stop, and its turn goes on to the R1 retry.
+    expect(h.stops.at(-1)!.outcome).toBe("still-running");
     expect(resolvedWith(t)).toBe(replyTo("p"));
     expect(scriptedSdk.queries).toHaveLength(2);
     await expectHealthy(h);
@@ -429,6 +438,7 @@ describe("a cancel racing the rest of the turn path", () => {
     release();
     await h.settle();
     expect(await stopped).toBe(false);
+    expect(h.stops.at(-1)!.outcome).toBe("nothing-running");
     expect(rejectedWith(t)).toBeInstanceOf(TurnInterruptedError);
     expect(t.rewound).toBe(true);
     await expectHealthy(h);

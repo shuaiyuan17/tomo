@@ -335,7 +335,7 @@ describe("a cron run the owner stopped is not recorded as finished", () => {
     scheduler.start();
     try {
       await waitFor(() => expect(runs.started).toBe(1));
-      await expect(agent.stopTurn(runningKey())).resolves.toBe(true);
+      await expect(agent.stopTurn(runningKey())).resolves.toBe("stopped");
       expect(mockSdk.interrupts).toBe(1);
       runs.release("too late");
 
@@ -434,7 +434,7 @@ describe("a cron run the owner stopped is not recorded as finished", () => {
     scheduler.start();
     try {
       await waitFor(() => expect(queued()).toBe(1));
-      await expect(agent.stopTurn("telegram:12345")).resolves.toBe(true);
+      await expect(agent.stopTurn("telegram:12345")).resolves.toBe("stopped");
       expect(mockSdk.interrupts).toBe(0);
       await interruptedOnDisk(path, job.id);
       allowPull();
@@ -481,7 +481,7 @@ describe("a cron run the owner stopped is not recorded as finished", () => {
       mockSdk.queryControllers.at(-1)!.fail("Claude Code process exited with code 1");
       await waitFor(() => expect(mockSdk.queryControllers.length).toBe(queries + 1));
       await waitFor(() => expect(queued()).toBe(1));
-      await expect(agent.stopTurn("telegram:12345")).resolves.toBe(true);
+      await expect(agent.stopTurn("telegram:12345")).resolves.toBe("stopped");
       await interruptedOnDisk(path, job.id);
       allowPull();
       const kept = new CronStore(path).get(job.id)!;
@@ -510,7 +510,7 @@ describe("a cron run the owner stopped is not recorded as finished", () => {
     scheduler.start();
     try {
       await waitFor(() => expect(queued()).toBe(1));
-      await expect(agent.stopTurn("telegram:12345")).resolves.toBe(true);
+      await expect(agent.stopTurn("telegram:12345")).resolves.toBe("stopped");
       await waitFor(() => {
         const s = new CronStore(path).get(job.id)!;
         expect(s.lastRunId).toBe(s.lastCompletedRunId);
@@ -536,7 +536,7 @@ describe("a cron run the owner stopped is not recorded as finished", () => {
 
   it("a turn that was not stopped reports nothing, and Stop with nothing running stops nothing", async () => {
     const { agent, tg } = await setup();
-    await expect(agent.stopTurn("dm:owner")).resolves.toBe(false);
+    await expect(agent.stopTurn("dm:owner")).resolves.toBe("nothing-running");
     const onStopped = vi.fn();
     mockSdk.responseFn = () => "done";
     await expect(agent.handleCronMessage("do it", "telegram:12345", { waitForHandoff: true, onStopped })).resolves.toBe(true);

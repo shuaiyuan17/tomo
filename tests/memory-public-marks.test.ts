@@ -31,11 +31,11 @@ function write(at: number, origin: string, path: string, added: string, opts: { 
     at, origin, path, opts.toPath ?? null, `${SECRET} removed`, added, opts.verified ?? "unverified",
   );
 }
-function check(path: string, lines: string | null, status = "open", lens = "temporal") {
+function check(path: string, lines: string | null, status = "open", lens = "temporal", createdAt = NOW.getTime() - HOUR) {
   db.run(
     `INSERT INTO memory_checks (created_at, write_ids, first_write_at, path, lines, lens, verdict, reason, evidence, status, resolution)
      VALUES (?, '[]', ?, ?, ?, ?, 'fail', ?, ?, ?, ?)`,
-    NOW.getTime() - HOUR, NOW.getTime() - 2 * HOUR, path, lines, lens, `${SECRET} reason`, `${SECRET} evidence`, status, `${SECRET} resolution`,
+    createdAt, createdAt - HOUR, path, lines, lens, `${SECRET} reason`, `${SECRET} evidence`, status, `${SECRET} resolution`,
   );
 }
 const marks = () => new PublicMemoryMarks(dbPath, () => NOW);
@@ -191,9 +191,12 @@ describe("PublicMemoryMarks", () => {
     expect(marks().checks(onDiskOf(["Notes.md", "other.md"], false))!.checks).toEqual([]);
   });
 
-  it("with more moves than it reads, leaves out a finding no newer than the oldest move it read", () => {
+  // An insert of 50 001 rows and two reads of as many: MOVES_MAX is fixed in the module, so the cut is not
+  // reached with fewer. About 0.3 s alone; on a loaded machine that real work can pass the default 5 s.
+  it("with more moves than it reads, leaves out a finding no newer than the oldest move it read", { timeout: 30_000 }, () => {
     // 50 001 moves elsewhere, one a millisecond, the second oldest at the finding's own time: the oldest is not read.
-    const start = NOW.getTime() - HOUR - 1;
+    // Older than the 7 days of changes shown, so the moves are read as moves only, never again as recent writes.
+    const start = NOW.getTime() - 8 * 24 * HOUR;
     // One statement, not 50 001 calls into SQLite.
     db.run(
       `WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM seq WHERE i < 50000)
@@ -201,7 +204,7 @@ describe("PublicMemoryMarks", () => {
        SELECT ? + i, 'turn', 'memory_write', 'm/' || i || '.md', 'n/' || i || '.md', ?, '', 'unverified' FROM seq`,
       start, `${SECRET} removed`,
     );
-    check("a.md", "- a line");
+    check("a.md", "- a line", "open", "temporal", start + 1);
     expect(marks().checks()?.checks).toEqual([]);
     db.run("DELETE FROM memory_writes WHERE at = ?", start);
     expect(marks().checks()?.checks.map((c) => c.path)).toEqual(["a.md"]);

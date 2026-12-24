@@ -101,6 +101,11 @@ export interface SendOptions extends TurnInputOptions {
   onPromptHandedOff?: () => void;
   /** See TurnRequest.onNotRun. */
   onNotRun?: () => void;
+  /**
+   * The dispatch ended this turn while it waited for the session (its token):
+   * asked before the claim, true rejects with TurnInterruptedError, so it never runs.
+   */
+  abandoned?: () => boolean;
 }
 /** Arguments to LiveSession.steer(). */
 export interface SteerOptions extends TurnInputOptions {

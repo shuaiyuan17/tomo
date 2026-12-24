@@ -10,6 +10,7 @@ import { SHUTDOWN_NOT_PROCESSED } from "../../src/agent/block-transcript.js";
 import type { ClaudeOpenRequest, ClaudeSessionRuntime } from "../../src/agent/claude-runtime.js";
 import type { RunWithRetryRequest } from "../../src/agent/turn-runner.js";
 import type { ReplyContext } from "../../src/agent/turn-request.js";
+import type { StopOutcome } from "../../src/runtime/session.js";
 import { replyTo, scriptedSdk, type FakeTurn, type ScriptedSdk } from "./scripted-sdk.js";
 
 /**
@@ -68,6 +69,8 @@ interface TurnHandle {
 interface StopRecord {
   key: string;
   /** What stopTurn answered (undefined until it does). */
+  outcome?: StopOutcome;
+  /** The answer was `stopped`. */
   ok?: boolean;
   /** The request the session held as its turn's owner when Stop was pressed. */
   target?: string;
@@ -271,10 +274,11 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     stops.push(record);
     const before = q?.interrupts.length ?? 0;
     const cancelsBefore = q?.cancels.length ?? 0;
-    record.ok = await manager.stopTurn(key);
+    record.outcome = await manager.stopTurn(key);
+    record.ok = record.outcome === "stopped";
     if (q && q.interrupts.length > before) record.interruptedTurn = q.interrupts[before];
     if (q && q.cancels.length > cancelsBefore) record.cancelAsked = true;
-    return record.ok;
+    return record.ok === true;
   };
 
   return {

@@ -3,7 +3,7 @@
 // Tomo's, each turn taking only its own execution.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReplyContext } from "../src/agent/turn-request.js";
-import { QUERY_TIMEOUT_ERROR_PREFIX, SdkResultError, SteerDeclinedError } from "../src/agent/sdk-result.js";
+import { QUERY_TIMEOUT_ERROR_PREFIX, SdkResultError, SteerDeclinedError, TurnInterruptedError } from "../src/agent/sdk-result.js";
 import type { RuntimeSession } from "../src/runtime/session.js";
 import { deny } from "../src/runtime/tool-gate.js";
 import { CLOSE_SETTLE_MS, OpencodeSession as SessionClass } from "../src/runtime/opencode/session.js";
@@ -70,12 +70,12 @@ describe("stop, interrupt and steer", () => {
   afterEach(() => { o.session.close(); });
 
   it("stop() interrupts the execution, and the turn resolves with what was said, marked stopped; the session stays", async () => {
-    expect(await o.session.stop()).toBe(false);
+    expect(await o.session.stop()).toBe("nothing-running");
     const replyContext: ReplyContext = { turnId: "t1", channel: "telegram" };
     const t = await turn(o, { text: "long job", replyContext });
     o.emit("session.text.ended", { text: "Starting." });
     await tick();
-    expect(await o.session.stop()).toBe(true);
+    expect(await o.session.stop()).toBe("stopped");
     expect(o.interrupts()).toBe(1);
     expect(t.settled()).toBe("pending");
     o.emit("session.execution.interrupted", { reason: "user" });
@@ -96,7 +96,7 @@ describe("stop, interrupt and steer", () => {
     const replyContext: ReplyContext = { turnId: "t1", channel: "telegram" };
     const t = await turn(o, { text: "long job", replyContext });
     o.host.interruptError = new Error("host busy");
-    expect(await o.session.stop()).toBe(false);
+    expect(await o.session.stop()).toBe("still-running");
     o.host.interruptError = undefined;
     o.emit("session.execution.interrupted", { reason: "other" });
     await expect(t.done).rejects.toBeInstanceOf(SdkResultError);
@@ -107,7 +107,7 @@ describe("stop, interrupt and steer", () => {
     const replyContext: ReplyContext = { turnId: "t-now", channel: "telegram" };
     const onNotRun = vi.fn();
     const done = o.session.send({ text: "never sent", replyContext, onNotRun });
-    expect(await o.session.stop()).toBe(true);
+    expect(await o.session.stop()).toBe("stopped");
     expect(await done).toBe("NO_REPLY");
     expect(replyContext.stopped).toBe(true);
     // This attempt ran nothing (whether the request did is the dispatch's: ReplyContext.notRun).
@@ -116,12 +116,27 @@ describe("stop, interrupt and steer", () => {
     expect(o.prompts()).toEqual([]);
     expect(o.session.isBusy()).toBe(false);
     // Nothing to stop now.
-    expect(await o.session.stop()).toBe(false);
+    expect(await o.session.stop()).toBe("nothing-running");
     const next = await turn(o, { text: "the next one" });
     o.emit("session.text.ended", { text: "ran" });
     o.emit("session.execution.succeeded");
     expect(await next.done).toBe("ran");
     expect(o.prompts().map((prompt) => prompt.text)).toEqual(["the next one"]);
+  });
+
+  it("a send its dispatch abandons while it waits behind another turn never takes the session: TurnInterruptedError, its prompt never sent (a stopped task, F11)", async () => {
+    const first = await turn(o, { text: "running" });
+    let abandoned = false;
+    const waiting = o.session.send({ text: "never sent", abandoned: () => abandoned }).catch((err: Error) => err);
+    await tick();
+    abandoned = true;
+    o.emit("session.text.ended", { text: "done" });
+    o.emit("session.execution.succeeded");
+    expect(await first.done).toBe("done");
+    expect(await waiting).toBeInstanceOf(TurnInterruptedError);
+    await tick();
+    expect(o.prompts().map((prompt) => prompt.text)).toEqual(["running"]);
+    expect(o.session.isBusy()).toBe(false);
   });
 
   it("stop() before the prompt was sent: it is never sent, and the turn ends as stopped", async () => {
@@ -131,7 +146,7 @@ describe("stop, interrupt and steer", () => {
     for (let i = 0; i < 50 && !o.session.isBusy(); i++) await Promise.resolve();
     expect(o.session.isBusy()).toBe(true);
     expect(o.prompts()).toEqual([]);
-    expect(await o.session.stop()).toBe(true);
+    expect(await o.session.stop()).toBe("stopped");
     expect(await done).toBe("NO_REPLY");
     expect(replyContext.stopped).toBe(true);
     // This attempt ran nothing (whether the request did is the dispatch's: ReplyContext.notRun).
@@ -148,7 +163,7 @@ describe("stop, interrupt and steer", () => {
     const done = o.session.send({ text: "hi" });
     await tick();
     expect(o.prompts()).toHaveLength(1);
-    expect(await o.session.stop()).toBe(true);
+    expect(await o.session.stop()).toBe("stopped");
     expect(o.interrupts()).toBe(1);
     admit();
     await tick();
@@ -191,7 +206,7 @@ describe("stop, interrupt and steer", () => {
     await tick();
     o.host.promptError = new Error("connection reset");
     // A Stop whose interrupt came before the host reported anything is repeated now.
-    expect(await o.session.stop()).toBe(true);
+    expect(await o.session.stop()).toBe("stopped");
     admit();
     await tick();
     expect(o.interrupts()).toBe(2);
@@ -724,7 +739,7 @@ describe("a turn takes only its own execution (session.ts, A TURN TAKES ONLY ITS
     await tick();
     const before = o.interrupts();
     const t = await sent("hello");
-    expect(await o.session.stop()).toBe(true);
+    expect(await o.session.stop()).toBe("stopped");
     expect(o.interrupts()).toBe(before + 1);
     // That interrupt hit the foreign execution: its end is no turn's.
     o.emit("session.inbox.delivered", { inboxID: "msg_compaction" });
@@ -760,7 +775,7 @@ describe("a turn takes only its own execution (session.ts, A TURN TAKES ONLY ITS
     expect(o.interrupts()).toBe(before + 2);
     release();
     o.host.interruptGate = undefined;
-    await expect(stopping).resolves.toBe(true);
+    await expect(stopping).resolves.toBe("stopped");
     o.emit("session.execution.interrupted", { reason: "user" });
     await expect(t.done).resolves.toBe("NO_REPLY");
   });
@@ -775,7 +790,7 @@ describe("a turn takes only its own execution (session.ts, A TURN TAKES ONLY ITS
     o.emit("session.inbox.delivered", { inboxID: "msg_unknown" });
     await tick();
     // Told only once the prompt's id is back: the Stop comes meanwhile.
-    expect(await o.session.stop()).toBe(true);
+    expect(await o.session.stop()).toBe("stopped");
     admit();
     await tick();
     // That execution was not the turn's: its end is no turn's.

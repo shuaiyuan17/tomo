@@ -9,7 +9,7 @@ import { SessionStore } from "../src/sessions/store.js";
 import { WebChannel } from "../src/channels/web.js";
 import { webSessionId } from "../src/web/owner.js";
 import { checkRequest, CsrfTokens } from "../src/web/security.js";
-import type { WebBootstrap } from "../src/web/protocol.js";
+import type { WebBootstrap, WebStopResult } from "../src/web/protocol.js";
 import { request, type IncomingMessage } from "node:http";
 import { API_HEADERS, startWebService, WEB_TEST_TOKEN, type Headers, type WebService } from "./helpers/web-http.js";
 import { MAX_BUFFER_BYTES } from "../src/web/protocol.js";
@@ -526,15 +526,15 @@ describe("local HTTP boundary", () => {
     expect(JSON.parse(newer.text)).toEqual({ error: "subsession_newer_report" });
   });
   it("stop reaches the owner conversation's running turn", async () => {
-    const stop = vi.fn(async (_key: string) => true);
+    const stop = vi.fn(async (_key: string): Promise<WebStopResult["outcome"]> => "stopped");
     (channel as unknown as { stopTurn: typeof stop }).stopTurn = stop;
     const post = (headers: Headers) => call("/api/v1/stop", { method: "POST", headers, body: "{}" });
     const ok = await post(mutationHeaders());
     expect(ok.status).toBe(200);
-    expect(JSON.parse(ok.text)).toEqual({ stopped: true });
+    expect(JSON.parse(ok.text)).toEqual({ stopped: true, outcome: "stopped" });
     expect(stop).toHaveBeenCalledWith("dm:owner");
-    stop.mockResolvedValueOnce(false);
-    expect(JSON.parse((await post(mutationHeaders())).text)).toEqual({ stopped: false });
+    stop.mockResolvedValueOnce("nothing-running");
+    expect(JSON.parse((await post(mutationHeaders())).text)).toEqual({ stopped: false, outcome: "nothing-running" });
   });
   it("a task action needs the owner conversation, and reaches the task by its id", async () => {
     const stop = vi.fn(async (_key: string, _taskId: string) => true);

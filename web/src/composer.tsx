@@ -16,7 +16,7 @@ import { AttachmentTray } from "./attachment-tray.js";
 import { glideFrom, glideMs, glideSteps } from "./chat-glide.js";
 import { reducedMotion } from "./motion.js";
 import { createCompositionGuard } from "./compose-keys.js";
-import { composerStatus, composerStatusIsProblem, composerStatusSpoken, requestMessage, requestStamp, useCompletedSettle, type ComposerNote, type OwnSend } from "./composer-status.js";
+import { composerStatus, composerStatusIsProblem, composerStatusSpoken, requestMessage, requestStamp, stopNote, stopOutcomeOf, useCompletedSettle, type ComposerNote, type OwnSend } from "./composer-status.js";
 import type { SentAttachments } from "./conversation-rows.js";
 import { CredentialCard } from "./credential-card.js";
 import { PermissionCard, PermissionGranted, type GrantedPermission } from "./permission-card.js";
@@ -504,8 +504,8 @@ export const Composer = memo(function Composer({ handle, store, session, session
     if (!bootstrap || stopping) return;
     setStopping(true); setFeedback(deferred.t("chat:composer.stopping"));
     try {
-      const { stopped } = await stopTurn(bootstrap, store.refreshBootstrap, session?.kind === "space" ? session.id : undefined);
-      if (!stopped) { setStopping(false); setFeedback(deferred.t("chat:composer.nothingToStop")); }
+      const note = stopNote(stopOutcomeOf(await stopTurn(bootstrap, store.refreshBootstrap, session?.kind === "space" ? session.id : undefined)));
+      if (note) { setStopping(false); setFeedback(note.text, note.warn); }
     } catch { setStopping(false); setFeedback(deferred.t("chat:composer.stopFailed"), true); }
   };
 

@@ -6,6 +6,7 @@
  */
 import type { SubsessionRecord } from "./types.js";
 import type { TaskTurnOutcome } from "./service-types.js";
+import type { StopOutcome } from "../../runtime/session.js";
 
 /** What a backend is asked about: the record's identity (and, for one that keeps state on it, the record). */
 export type BackendRecord = Pick<SubsessionRecord, "id" | "sessionKey"> & Partial<SubsessionRecord>;
@@ -87,7 +88,7 @@ export interface TaskBackend {
 export interface LocalBackendDeps {
   runTaskTurn(key: string, prompt: string, opts: { bare: boolean }): Promise<TaskTurnOutcome>;
   stopSession(key: string, timeoutMs: number): Promise<void>;
-  stopTurn?(key: string): Promise<boolean>;
+  stopTurn?(key: string): Promise<StopOutcome>;
   closeSession?(key: string): void;
   hasTurnInFlight?(key: string): boolean;
   hasBackgroundWork?(key: string): boolean;
@@ -112,7 +113,8 @@ export class LocalBackend implements TaskBackend {
   }
 
   interruptTurn(record: BackendRecord): Promise<boolean> {
-    return this.deps.stopTurn?.(record.sessionKey) ?? Promise.resolve(false);
+    if (!this.deps.stopTurn) return Promise.resolve(false);
+    return this.deps.stopTurn(record.sessionKey).then((outcome) => outcome === "stopped");
   }
 
   close(record: BackendRecord): void {

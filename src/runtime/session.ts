@@ -79,6 +79,13 @@ export interface SessionTooling {
 export interface ShellCall { command: string; startedAt: number }
 
 /**
+ * What Stop did: ended the turn (`stopped`), found nothing of the session's to
+ * stop (`nothing-running`), or could not stop a turn that will still run
+ * (`still-running`: the runtime refused, or kept the message through it).
+ */
+export type StopOutcome = "stopped" | "nothing-running" | "still-running";
+
+/**
  * `stop()` ends the turn and keeps the session; `interrupt(err)` fails the
  * turn with `err` and closes the session; `close()` retires it with no reason.
  */
@@ -90,8 +97,8 @@ export interface RuntimeSession {
    * merged, or its own follow-up turn's reply; SteerDeclinedError when it may not join.
    */
   steer(options: RuntimeSteerOptions): Promise<string>;
-  /** The owner's Stop: the running turn ends at its next checkpoint as a clean result; the session and its background tasks stay. False when nothing is running. */
-  stop(): Promise<boolean>;
+  /** The owner's Stop: the running turn ends at its next checkpoint as a clean result; the session and its background tasks stay. */
+  stop(): Promise<StopOutcome>;
   /** Stop the turn in flight and retire the session: every request it holds rejects with `err`, never the generic "Session is closed". */
   interrupt(err: Error): void;
   /** Retire the session, synchronously: the turn in flight rejects and an open delivery is given up before this returns. */

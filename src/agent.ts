@@ -5,6 +5,7 @@ import { config, RESTART_REASON_FILE } from "./config.js";
 import { storeRecallSource } from "./mcp/recall-tools.js";
 import { isSpaceSessionKey } from "./sessions/keys.js";
 import type { SessionMessage } from "./sessions/types.js";
+import type { StopOutcome } from "./runtime/session.js";
 import type { WebSpaceAccess, WebSubsessionAccess } from "./channels/web.js";
 import type { VoiceReplier } from "./voice/reply.js";
 import { DOORBELL_SHUTDOWN_TIMEOUT_MS } from "./agent/doorbell.js";
@@ -256,8 +257,8 @@ export class Agent {
     return this.parts.sessionAccess.isPrivateMemoryBarred(sessionKey);
   }
 
-  /** Stop the session's running turn at the owner's request (web Stop). False when nothing runs. */
-  stopTurn(sessionKey: string): Promise<boolean> {
+  /** Stop the session's running turn at the owner's request (web Stop). */
+  stopTurn(sessionKey: string): Promise<StopOutcome> {
     return this.parts.liveSessionManager.stopTurn(sessionKey);
   }
 

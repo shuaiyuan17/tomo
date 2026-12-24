@@ -1,6 +1,7 @@
 import { DEFAULT_SUBSESSIONS, type SubsessionConfig } from "../../src/config/subsessions.js";
 import { SubsessionService } from "../../src/agent/subsessions/service.js";
 import { type SubsessionServiceDeps, type TaskTurnOutcome } from "../../src/agent/subsessions/service-types.js";
+import type { StopOutcome } from "../../src/runtime/session.js";
 import { SubsessionStore } from "../../src/agent/subsessions/store.js";
 
 /**
@@ -47,8 +48,8 @@ export interface SubsessionHarness {
   stopped: string[];
   /** stopTurn calls (task_message's interrupt), by task key. */
   turnStops: string[];
-  /** stopTurn's answer: true once it stopped the turn in flight (default: no turn to stop). */
-  onStopTurn?: (key: string) => boolean;
+  /** stopTurn's answer: true for `stopped`, false for `nothing-running`, or the outcome itself (default: no turn to stop). */
+  onStopTurn?: (key: string) => boolean | StopOutcome;
   closed: string[];
   context: Map<string, { used: number; estimated: boolean; max?: number }>;
   /** Enabled cron jobs per task key. */
@@ -197,7 +198,11 @@ export function subsessionHarness(opts: SubsessionHarnessOptions): SubsessionHar
     cronJobCount: (key) => { h.onCronCount?.(key); return h.cronUnknown ? undefined : h.cron.get(key) ?? 0; },
     removeCronJobs: (key) => { h.cron.delete(key); },
     stopSession: async (key) => { h.stopped.push(key); },
-    stopTurn: async (key) => { h.turnStops.push(key); return h.onStopTurn?.(key) ?? false; },
+    stopTurn: async (key) => {
+      h.turnStops.push(key);
+      const answer = h.onStopTurn?.(key) ?? false;
+      return typeof answer === "string" ? answer : answer ? "stopped" : "nothing-running";
+    },
     hasTurnInFlight: () => h.inFlight,
     closeSession: (key) => { h.closed.push(key); },
     hasBackgroundWork: (key) => h.background.has(key),

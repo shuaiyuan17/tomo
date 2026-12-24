@@ -26,7 +26,7 @@ import { ClaudeRuntime, type ClaudeSessionRuntime } from "./claude-runtime.js";
 import type { RuntimeId } from "../runtime/ids.js";
 import type { ModelRef } from "../runtime/model-ref.js";
 import type { PreparedOpencodeSession } from "../runtime/opencode/index.js";
-import type { RuntimeSession } from "../runtime/session.js";
+import type { RuntimeSession, StopOutcome } from "../runtime/session.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
 import type { ReplyContext, TurnAttempt, TurnRequest } from "./turn-request.js";
 import { createTurnAttempt, transcriptHoldsMessage } from "./folded-steer.js";
@@ -41,6 +41,7 @@ import { PromptContextNotes } from "./prompt-context-notes.js";
 import { PromptRetirement, TASK_REPORT_WAIT_MS } from "./prompt-retirement.js";
 import { SessionLinkStore } from "./session-link-store.js";
 import { SessionSkills } from "./session-skills.js";
+import { sleep } from "../sleep.js";
 
 import type { ForceCompactHold, LiveSessionManagerDeps } from "./live-session-manager-deps.js";
 
@@ -55,6 +56,15 @@ export const PROMPT_VARIANT_SWITCH_POLL_MS = 1_000;
 
 /** Upper bound on how long /rewind waits for a stopped session to wind down. */
 const REWIND_SUSPEND_TIMEOUT_MS = 10_000;
+/** How often stopTurnsForGood looks whether the stopped turns have ended. */
+const STOP_POLL_MS = 250;
+
+/**
+ * One dispatched turn's mark, read at its next step: why it was ended on
+ * purpose, never to be retried. `rewound`: /rewind or /new (`onRewound`);
+ * `stopped`: stopTurnsForGood (the turn ends stopped).
+ */
+type DispatchToken = { interrupted: false | "rewound" | "stopped" };
 /** How long a forced compaction lets a turn already running on the session finish before interrupting it. */
 const FORCE_COMPACT_IDLE_WAIT_MS = 5 * 60_000;
 
@@ -147,9 +157,9 @@ export class LiveSessionManager {
   private sessionHolds = new Map<string, Promise<void>>();
   /**
    * Turns inside dispatchTurn, per key, from dispatch on (wider than isBusy()).
-   * suspendForRewind marks each interrupted so it ends at its next step.
+   * suspendForRewind, /new and stopTurnsForGood mark each so it ends at its next step.
    */
-  private dispatches = new Map<string, Set<{ interrupted: boolean }>>();
+  private dispatches = new Map<string, Set<DispatchToken>>();
   /**
    * Per-key generation, bumped by suspendForRewind, a forced compaction's
    * hold, /new and retirePrompt. A build that sees it (or the SDK id it resumes) changed
@@ -238,16 +248,28 @@ export class LiveSessionManager {
   }
 
   /**
-   * Soft-stop the key's running turn; false when nothing runs. A stop the CLI
-   * did not take becomes the hard stop: the session is then kept closing until
-   * its child exits, so the next turn does not resume beside a live writer.
+   * Soft-stop the key's running turn. A stop the CLI did not answer becomes
+   * the hard stop: the session is then kept closing until its child exits, so
+   * the next turn does not resume beside a live writer. A turn dispatched but
+   * not yet on the session (its build, the pre-turn reads) is one Stop cannot
+   * reach and that will still run: `still-running`, never `nothing-running`.
    */
-  async stopTurn(key: string): Promise<boolean> {
+  async stopTurn(key: string): Promise<StopOutcome> {
     const live = this.liveSessions.get(key);
-    if (!live?.isAlive() || !live.isBusy()) return false;
-    const stopped = await live.stop();
+    if (!live?.isAlive() || !live.isBusy()) return this.hasTurnToRun(key) ? "still-running" : "nothing-running";
+    const outcome = await live.stop();
     if (!live.isAlive()) this.closeToResume(key, live);
-    return stopped;
+    // The session died under the Stop: a turn on the key nothing ended goes
+    // on to its R1 retry. Only then: right after a result arrives its token
+    // is still there, and that turn has nothing left to run.
+    if (outcome === "nothing-running" && !live.isAlive() && !this.stopping && this.hasTurnToRun(key)) return "still-running";
+    return outcome;
+  }
+
+  /** A dispatched turn on the key that nothing has ended (no /rewind, /new or task stop marked it). */
+  private hasTurnToRun(key: string): boolean {
+    for (const token of this.dispatches.get(key) ?? []) if (!token.interrupted) return true;
+    return false;
   }
 
   /**
@@ -490,7 +512,7 @@ export class LiveSessionManager {
       this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
       const deadline = Date.now() + timeoutMs;
       const dispatched = [...(this.dispatches.get(key) ?? [])];
-      for (const token of dispatched) token.interrupted = true;
+      for (const token of dispatched) token.interrupted = "rewound";
       // A session still being built finishes first (bounded): createLiveSession
       // re-checks the hold before publishing and closes it, so its CLI child
       // is already exiting when the caller waits for the transcript to go
@@ -1039,9 +1061,53 @@ export class LiveSessionManager {
     // A build under way (its prompt already read) must not publish into the new conversation.
     this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
     this.links.discardUnwrittenSwitch(key);
-    for (const token of this.dispatches.get(key) ?? []) token.interrupted = true;
+    for (const token of this.dispatches.get(key) ?? []) token.interrupted = "rewound";
     if (!this.closingWait(key)) this.liveSessions.get(key)?.interrupt(new TurnInterruptedError("Turn stopped by /new."));
     this.closeLiveSession(key);
+  }
+
+  /**
+   * End every turn on the key for good (a stopped task): each ends stopped
+   * and none is retried (R1). Every dispatched turn is marked (its token) and
+   * ends at its next step wherever it is: its session's build, the pre-turn
+   * reads, waiting in acquireTurn, a retry, or a session error. The running
+   * one gets the soft Stop first; whatever is still in flight after
+   * `timeoutMs` (at once, when the soft Stop could not end it) gets the hard
+   * stop, the session's close, marked again first so a turn dispatched
+   * meanwhile is not retried on a new CLI either.
+   */
+  async stopTurnsForGood(key: string, timeoutMs: number): Promise<void> {
+    this.markStoppedForGood(key);
+    const outcome = await this.stopTurn(key).catch((): StopOutcome => "still-running");
+    // A turn the soft Stop could not end gets the close at once.
+    const deadline = outcome === "still-running" ? Date.now() : Date.now() + timeoutMs;
+    while (this.hasTurnInFlight(key) && Date.now() < deadline) await sleep(STOP_POLL_MS);
+    if (this.hasTurnInFlight(key)) log.warn({ key }, "A stopped turn did not end in time; closing its session");
+    this.markStoppedForGood(key);
+    // A build still under way is discarded when it finishes (createLiveSession), as for /new: no CLI is left on the key.
+    this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
+    this.closeLiveSession(key);
+  }
+
+  /** A /rewind or /new already marking a token keeps its own ending. */
+  private markStoppedForGood(key: string): void {
+    for (const token of this.dispatches.get(key) ?? []) if (!token.interrupted) token.interrupted = "stopped";
+  }
+
+  /**
+   * A turn stopTurnsForGood ended: stopped, never retried, also once shutdown
+   * began (the stop was asked for). Not run when no attempt's prompt was
+   * taken. What it delivered is flushed first: NO_REPLY is a success to
+   * TurnRunner, whose success path would record nothing over it.
+   */
+  private endStoppedForGood(req: RunWithRetryRequest, handedOff: boolean): string {
+    req.flushOnShutdown?.();
+    if (req.replyContext) {
+      req.replyContext.stopped = true;
+      if (!handedOff) req.replyContext.notRun = true;
+    }
+    log.info({ key: req.key, handedOff }, "Turn ended for good by its key's stop; not retried");
+    return "NO_REPLY";
   }
 
   /** Close the key's session and drop it at once (/new, a stopped task). */
@@ -1140,17 +1206,20 @@ export class LiveSessionManager {
   }
 
   private async dispatchTurn(req: RunWithRetryRequest): Promise<string> {
-    const token = { interrupted: false };
+    const token: DispatchToken = { interrupted: false };
     let tokens = this.dispatches.get(req.key);
     if (!tokens) this.dispatches.set(req.key, tokens = new Set());
     tokens.add(token);
     const endHandoffTurn = this.links.beginTurn(req);
+    // Did the SDK take the prompt, in any attempt?
+    const handOff = { taken: false };
     try {
-      return await this.dispatchTurnOnce(req, token);
+      return await this.dispatchTurnOnce(req, token, handOff);
     } catch (err) {
-      // Only suspendForRewind and closeForNewSession mark the token: a forced compaction's
-      // interrupt raises the same error, and is not the owner's stop.
-      if (token.interrupted && err instanceof TurnInterruptedError) req.onRewound?.();
+      // Only a mark on the token is the owner's: a forced compaction's
+      // interrupt raises the same error.
+      if (token.interrupted === "stopped" && err instanceof TurnInterruptedError) return this.endStoppedForGood(req, handOff.taken);
+      if (token.interrupted === "rewound" && err instanceof TurnInterruptedError) req.onRewound?.();
       throw err;
     } finally {
       endHandoffTurn?.();
@@ -1159,7 +1228,7 @@ export class LiveSessionManager {
     }
   }
 
-  private async dispatchTurnOnce(req: RunWithRetryRequest, token: { interrupted: boolean }): Promise<string> {
+  private async dispatchTurnOnce(req: RunWithRetryRequest, token: DispatchToken, handOff: { taken: boolean }): Promise<string> {
     const { key, prompt, images, documents, steer = false, steerAudience, onBlockAbandoned, hasShipped, origin, silentDelivery } = req;
     // onBlockRetract's `seq` indexes the sink's onBlock calls for the whole
     // request, but a retry's session counts its own from zero. Counted here
@@ -1172,16 +1241,16 @@ export class LiveSessionManager {
     });
     const onBlockRetract = req.onBlockRetract;
 
-    // Did the SDK take the prompt, in any attempt? `handOffs`: how many attempts it did.
-    let handedOff = false;
+    // `handOffs`: how many attempts the SDK took the prompt in.
     let handOffs = 0;
     const onPromptHandedOff = () => {
-      handedOff = true;
+      handOff.taken = true;
       handOffs++;
       if (req.transcriptSeqs) this.links.promptHandedOff(key, req.transcriptSeqs);
       req.onPromptHandedOff?.();
     };
     const onModelHolds = req.onModelHolds;
+    const abandoned = () => token.interrupted !== false;
     const notRun = notRunTracker(req.replyContext);
     // Told to steers the CLI folds into this turn: whether it runs again (R3).
     // As LiveSession decides it for steers merged into a turn that fails.
@@ -1239,7 +1308,7 @@ export class LiveSessionManager {
           replyContext: req.replyContext, onJoined: req.onJoined, onHandedOff: req.onHandedOff,
           onPromptHandedOff, onFolded, onNotRun: notRun.onNotRun,
           canJoin: () => this.deps.isOwnAudienceTurn(key) }, attempt })
-        : session!.send({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds, attempt, onNotRun: notRun.onNotRun })));
+        : session!.send({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds, attempt, onNotRun: notRun.onNotRun, abandoned })));
     } catch (err) {
       // Declined before injection: nothing ran. The caller re-queues it.
       if (err instanceof SteerDeclinedError) throw err;
@@ -1270,7 +1339,7 @@ export class LiveSessionManager {
       // so (isResumeMissing); give it the phrase the retry path matches on.
       const errMsg = err instanceof SdkResultError && err.isResumeMissing ? "No conversation found" : err instanceof Error ? err.message : "";
 
-      const closedByShutdown = this.endClosedByShutdown(req, errMsg, handedOff, "session closed before it took the prompt");
+      const closedByShutdown = this.endClosedByShutdown(req, errMsg, handOff.taken, "session closed before it took the prompt");
       if (closedByShutdown !== undefined) return closedByShutdown;
 
       if (errMsg.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
@@ -1290,7 +1359,7 @@ export class LiveSessionManager {
         // either: that would unlink the resume id and start the owner over.
         if (this.stopping || this.shuttingDown) {
           log.warn({ err, key }, "Session error after shutdown began; not retrying");
-          return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "session error after shutdown began");
+          return handOff.taken ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "session error after shutdown began");
         }
 
         if (fold && await this.foldedIntoRetry(key, fold)) return await this.mergedIntoRetry(req, fold.into);
@@ -1311,13 +1380,13 @@ export class LiveSessionManager {
 
         const retrySession = route
           ? await this.sessionForTurn(key, false, token, quotaRetry && session ? { session, firstPlannedId } : undefined)
-          : await this.getOrCreateLiveSession(key, () => token.interrupted);
+          : await this.getOrCreateLiveSession(key, () => token.interrupted !== false);
         // Stopped by /rewind, or by shutdown, while it was getting its session
         // (begun upstream, too: the CLI on a fresh session would only be cut short).
         if (token.interrupted) throw new TurnInterruptedError();
         if (this.stopping || this.shuttingDown) {
           // Nothing ran if the SDK never took the prompt; otherwise it was cut short.
-          return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "retry session built after stop() began");
+          return handOff.taken ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "retry session built after stop() began");
         }
         // Never the full prompt for a group's turn: no retry then, and the
         // original error, since the first attempt may have reached the model.
@@ -1340,7 +1409,7 @@ export class LiveSessionManager {
         attempt.settle(resumes);
         try {
           return await this.runTurnOnSession(key, retrySession, false, () => !notRun.attemptRanNothing() && (handOffs > earlierHandOffs || req.replyContext?.stopped !== true), () =>
-            retrySession.send({ text: retryPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract: retryRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds, attempt: retryAttempt, onNotRun: notRun.onNotRun }));
+            retrySession.send({ text: retryPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract: retryRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds, attempt: retryAttempt, onNotRun: notRun.onNotRun, abandoned }));
         } catch (retryErr) {
           // Ended as a first attempt would be: by /rewind, by shutdown, or by
           // its own timeout (closed the same way, so the turn after it waits
@@ -1348,7 +1417,7 @@ export class LiveSessionManager {
           attempt.endRetry(retryErr instanceof Error ? retryErr : new Error(String(retryErr)));
           if (token.interrupted) throw new TurnInterruptedError();
           const retryMsg = retryErr instanceof Error && !(retryErr instanceof SdkResultError) ? retryErr.message : "";
-          const retryEnded = this.endedByShutdown(req, retryMsg, handedOff, "retry's session ended after shutdown began");
+          const retryEnded = this.endedByShutdown(req, retryMsg, handOff.taken, "retry's session ended after shutdown began");
           if (retryEnded !== undefined) return retryEnded;
           if (retryErr instanceof Error && retryErr.message.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
             log.warn({ err: retryErr, key }, "Retried query timed out; closed the live session, the conversation stays linked");
@@ -1442,11 +1511,11 @@ export class LiveSessionManager {
    * means to join; one needing the shared prompt is declined (SteerDeclinedError).
    */
   private async sessionForTurn(
-    key: string, steer: boolean, token: { interrupted: boolean }, retry?: { session: RuntimeSession; firstPlannedId?: string },
+    key: string, steer: boolean, token: DispatchToken, retry?: { session: RuntimeSession; firstPlannedId?: string },
   ): Promise<RuntimeSession> {
     let deadline: number | undefined;
     for (;;) {
-      const session = await this.getOrCreateLiveSession(key, () => token.interrupted);
+      const session = await this.getOrCreateLiveSession(key, () => token.interrupted !== false);
       // A dead session (discarded by a rewind or by shutdown) and a turn a
       // rewind stopped are the caller's to end. Not `stopping` with a live
       // session: the caller comes back here for as long as a group's turn has
@@ -1543,7 +1612,7 @@ export class LiveSessionManager {
    * the reaper's check it ignores its own turn's dispatch, names a rewind or
    * compaction hold, and stores a missing id now instead of waiting.
    */
-  private variantSwitchBlocker(key: string, session: RuntimeSession, own: { interrupted: boolean }): string | undefined {
+  private variantSwitchBlocker(key: string, session: RuntimeSession, own: DispatchToken): string | undefined {
     if (session.isBusy()) return "a turn is running";
     // No prompt-stale check: only a dm: session switches variants, and it is
     // compacted by LCM, so the identity sweep never retires it.

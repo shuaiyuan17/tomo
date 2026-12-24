@@ -63,8 +63,8 @@ export class BundleFiles {
       if (relative === "index.html" && this.bundle !== (this.bundle = `${stat.size}:${stat.mtimeMs}`)) this.deps.onNewBundle?.();
       const locale = relative === "index.html" ? this.deps.data.locale() : undefined;
       const version = locale ? `${stat.size}:${stat.mtimeMs}:${locale}` : `${stat.size}:${stat.mtimeMs}`;
-      const asset: AssetVersion = { relative, ext, size: stat.size, version };
-      const { body, compressible, encoding } = await this.encodedBody(file, asset, locale, pickEncoding(req.headers["accept-encoding"]));
+      const served: ServedFile = { handle: file, relative, ext, size: stat.size, version, locale };
+      const { body, compressible, encoding } = await this.encodedBody(served, pickEncoding(req.headers["accept-encoding"]));
       res.writeHead(200, { "content-type": CONTENT_TYPES[ext], "content-length": body.length,
         ...(hashed ? { "cache-control": IMMUTABLE_CACHE } : themeInit ? { "cache-control": THEME_INIT_CACHE, etag } : {}),
         ...(compressible ? { vary: "accept-encoding" } : {}), ...(encoding ? { "content-encoding": encoding } : {}) });
@@ -73,12 +73,11 @@ export class BundleFiles {
   }
 
   /** The body in the encoding asked for when the file is worth compressing; the compressed cache is checked before the file is read (as startup `warm()` keys it). */
-  private async encodedBody(file: FileHandle, { relative, ext, size, version }: AssetVersion, locale: Locale | undefined,
-    requestedEncoding: Encoding | undefined): Promise<EncodedBody> {
+  private async encodedBody({ handle, relative, ext, size, version, locale }: ServedFile, requestedEncoding: Encoding | undefined): Promise<EncodedBody> {
     const cached = requestedEncoding && CompressedAssets.compressible(ext, size)
       ? this.compressed.peek(relative, version, requestedEncoding) : undefined;
     if (cached) return { compressible: true, encoding: requestedEncoding, body: await cached };
-    const raw = await file.readFile();
+    const raw = await handle.readFile();
     const bytes = relative === "index.html" ? localizeIndexHtml(raw, locale) : raw;
     const compressible = CompressedAssets.compressible(ext, bytes.length);
     const encoding = compressible ? requestedEncoding : undefined;
@@ -86,8 +85,12 @@ export class BundleFiles {
   }
 }
 
-/** A bundle file as the compressed cache keys it. */
-interface AssetVersion { relative: string; ext: string; size: number; version: string }
+/**
+ * A bundle file opened for one request. The compressed cache keys it by
+ * `relative` and `version` (size and mtime, and for the page the `locale` it
+ * is localized to).
+ */
+interface ServedFile { handle: FileHandle; relative: string; ext: string; size: number; version: string; locale: Locale | undefined }
 
 interface EncodedBody { body: Buffer; compressible: boolean; encoding: Encoding | undefined }
 

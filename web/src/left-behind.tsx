@@ -1,15 +1,19 @@
-import { Fragment, memo, useRef, type ReactNode } from "react";
+import { memo, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { TFunction } from "i18next";
-import { ArrowUpRightIcon, BanIcon, CalendarClockIcon, CircleCheckIcon, CornerDownRightIcon, ListChecksIcon, NotebookPenIcon, PlusIcon, SendIcon, type LucideIcon } from "lucide-react";
-import type { ToolActivity, ToolOutcome } from "../../src/web/protocol.js";
+import { ArrowUpRightIcon, BanIcon, BracesIcon, CalendarClockIcon, CircleCheckIcon, CornerDownRightIcon, ListChecksIcon, NotebookPenIcon, PlusIcon, SendIcon, type LucideIcon } from "lucide-react";
+import type { ToolActivity } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
-import { ActivityCard, quietState, runsOnce, scheduleBadge, sendName, stateOf, when, type CardState } from "./activity-card.js";
 import { knownActivity, type LeftFamily } from "./activity.js";
 import { useActivityEnv, useSubsessionById, type ActivityEnv } from "./activity-env.js";
 import type { LeftBlock } from "./inline-tools.js";
+import { isMemory, LeftDetail, MemoryPath, OpenTask } from "./left-detail.js";
+import { addsMore, editSides, joined, plainWords, quietState, runsOnce, sendName, stateOf, taskLatest, timing, todoSays, type CallState } from "./left-facts.js";
 import { useGiveWay } from "./left-glide.js";
 import { leftItems, type LeftItem } from "./left-items.js";
+import { useToggleHeight } from "./motion.js";
+import { RawPanel } from "./raw-call.js";
+import { ShelfLinksInline } from "./shelf-link.js";
 import type { ToolRow } from "./subagent.js";
 import { stateLabel, subsessionState } from "./subsessions.js";
 import { useTranslation } from "./i18n/index.js";
@@ -18,9 +22,7 @@ import { useTranslation } from "./i18n/index.js";
 
 // i18n-dynamic: activity:row.kind.*
 // i18n-dynamic: activity:row.many.*
-// i18n-dynamic: activity:row.todo.*
 // i18n-dynamic: activity:card.lineState.*
-// i18n-dynamic: activity:card.todoWaiting.*
 
 type T = TFunction<["activity", "common"]>;
 
@@ -31,12 +33,9 @@ const KIND = { task: "activity:row.kind.task", note: "activity:row.kind.note", c
 const MANY = { task: "activity:row.many.task", note: "activity:row.many.note", cancel: "activity:row.many.cancel", todo: "activity:row.many.todo",
   schedule: "activity:row.many.schedule", memory: "activity:row.many.memory", send: "activity:row.many.send" } as const;
 const STATE = { running: "activity:card.lineState.running", unknown: "activity:card.lineState.unknown", error: "activity:card.lineState.error" } as const;
-const WAITING = { me: "activity:card.todoWaiting.me", owner: "activity:card.todoWaiting.owner", external: "activity:card.todoWaiting.external" } as const;
-const RESOLVED = { done: "activity:row.todo.done", drop: "activity:row.todo.drop", snooze: "activity:row.todo.snooze", handoff: "activity:row.todo.handoff" } as const;
 
 const fileName = (path: string) => path.split("/").at(-1) || path;
 const Mono = ({ children }: { children: string }) => <span className="font-mono text-[12px]">{children}</span>;
-const firstLine = (text: string) => text.trim().split("\n")[0] ?? "";
 
 /** What was done, for a screen reader: on screen the icon and the words' own marks say it. None where the name says it. */
 function done(activity: ToolActivity, once: boolean, t: T): string | undefined {
@@ -87,30 +86,22 @@ function failedName(row: ToolRow, env: ActivityEnv, t: T): ReactNode {
   return <>{t("activity:row.failed")}{thing(row, env, t)}</>;
 }
 
-/** Where the task has got to now, in a word: no step and no shimmer, so nothing in a finished turn keeps moving. */
-function TaskState({ id }: { id: string }) {
+/** Where a task has got to: its state, and the step it is on or what came of it. No shimmer, so nothing in a finished turn keeps moving. */
+function TaskNow({ id }: { id: string }) {
   const { t } = useTranslation(["activity", "common"]);
   const task = useSubsessionById(id);
-  return task ? <>{stateLabel(quietState(subsessionState(task)))}{t("common:format.separator")}</> : null;
+  if (!task) return task === null ? <>{t("activity:card.taskGone")}</> : null;
+  const latest = taskLatest(task);
+  return <>{joined(t, stateLabel(quietState(subsessionState(task))), latest && plainWords(latest))}</>;
 }
 
-const joined = (t: T, ...list: Array<string | false | undefined>) => list.filter(Boolean).join(t("common:format.separator"));
-
-/** What became of a to-do: it was done, dropped or put off, and why. */
-function resolution(activity: Extract<ToolActivity, { kind: "todo_resolve" }>, outcome: ToolOutcome | undefined, t: T): string {
-  const until = activity.action === "snooze" ? outcome?.review ?? activity.until : undefined;
-  return joined(t, Object.hasOwn(RESOLVED, activity.action) && t(RESOLVED[activity.action]), until && t("activity:card.todoUntil", { date: until }),
-    activity.evidence ?? activity.reason ?? activity.next);
-}
-function timing(activity: Extract<ToolActivity, { kind: "schedule_create" }>, outcome: ToolOutcome | undefined, t: T): string {
-  const once = runsOnce(activity, outcome);
-  return joined(t, scheduleBadge(activity, outcome, once) ?? activity.schedule,
-    once ? t("activity:row.once") : outcome?.nextRunAt !== undefined && t("activity:card.nextRun", { when: when(outcome.nextRunAt) }));
-}
 /** What a call that went through did to a memory file. */
 function memoryChange(activity: ToolActivity, t: T): ReactNode {
   switch (activity.kind) {
-    case "memory_str_replace": return <><s className="decoration-muted-foreground/60">{activity.old}</s> → {activity.new}</>;
+    case "memory_str_replace": {
+      const { removed, added } = editSides(activity);
+      return <>{removed && <s className="decoration-muted-foreground/60">{removed}</s>}{removed && added && " → "}{added && (removed ? added : `+ ${added}`)}</>;
+    }
     case "memory_append": return t("activity:row.lines", { count: activity.lines });
     case "memory_write": return activity.created ? t("activity:row.newFile") : t("activity:row.rewritten");
     case "memory_move": return <>→ {activity.to}</>;
@@ -119,21 +110,25 @@ function memoryChange(activity: ToolActivity, t: T): ReactNode {
   }
 }
 /** The sentence after a thing's name. Only what is known: a call without a result claims no change. */
-function sentence(row: ToolRow, state: CardState, t: T): ReactNode {
+function sentence(row: ToolRow, state: CallState, t: T): ReactNode {
   const activity = knownActivity(row), outcome = row.result?.outcome;
   switch (activity?.kind) {
-    case "task_spawn": return <>{outcome?.id && <TaskState id={outcome.id} />}{firstLine(activity.brief)}</>;
-    case "task_message": return activity.text;
-    case "task_cancel": return activity.reason;
-    case "todo_add": return joined(t, t("activity:card.todoNext", { next: activity.next }), t(WAITING[activity.waitingOn]));
-    case "todo_resolve": return state === "done" ? resolution(activity, outcome, t) : undefined;
+    case "task_spawn": return outcome?.id ? <TaskNow id={outcome.id} /> : undefined;
+    case "task_message": return plainWords(activity.text);
+    case "task_cancel": return activity.reason && plainWords(activity.reason);
+    case "todo_add": case "todo_resolve": return joined(t, ...todoSays(activity, outcome, state, t).map(plainWords));
     case "schedule_create": return timing(activity, outcome, t);
-    case "send_message": return activity.text || joined(t, ...(activity.media ?? []), !!activity.stickers && t("activity:card.stickers", { count: activity.stickers }));
+    case "send_message": return activity.text ? plainWords(activity.text) : joined(t, ...(activity.media ?? []), !!activity.stickers && t("activity:card.stickers", { count: activity.stickers }));
     default: return activity && state === "done" ? memoryChange(activity, t) : undefined;
   }
 }
+/** The sentence says a thing of its own, which opening the row does not give again in full: it stays, whole. */
+const stays = (row: ToolRow, failed: boolean) => {
+  const activity = knownActivity(row);
+  return !failed && (activity?.kind === "task_spawn" || activity?.kind === "schedule_create" || (isMemory(activity) && activity.kind !== "memory_str_replace" && activity.kind !== "memory_move"));
+};
 /** What to know first: no result, or it returned without doing what its name says. The words after it stay in view, so it is short; the whole of it is inside. */
-function caveat(row: ToolRow, state: CardState, t: T): ReactNode {
+function caveat(row: ToolRow, state: CallState, t: T): ReactNode {
   const outcome = row.result?.outcome;
   if (state === "unknown") return t("activity:row.noResult");
   if (outcome?.delivery === "held") return <span className="text-warn">{t("activity:row.held")}</span>;
@@ -157,66 +152,152 @@ function Names({ item, running }: { item: LeftItem; running: boolean }) {
   </>;
 }
 
-interface RowProps { item: LeftItem; running: boolean; open: boolean; onOpen: () => void }
-
-/** The row's button: its name, then what follows it, on the same line; narrow, under the name unless both fit on its line. */
-function Shell({ icon: Icon, failed = false, working, open, onPress, name, children, end }: {
-  icon: LucideIcon; failed?: boolean; working: boolean; /** Absent: it leads elsewhere. */ open?: boolean; onPress: () => void; name: ReactNode; children?: ReactNode; end?: ReactNode;
-}) {
-  return <button type="button" data-press="row" aria-expanded={open} onClick={onPress}
-    className="flex w-full min-w-0 cursor-pointer items-start gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[13px] leading-5 outline-none focus-visible:ring-2 focus-visible:ring-ring/60 @max-[520px]:py-[7px]">
-    <Icon aria-hidden="true" className={cn("mt-[3px] size-3.5 shrink-0", failed ? "text-destructive" : "text-muted-foreground")} />
-    <span className="flex min-w-0 flex-auto items-baseline gap-x-2.5 @max-[520px]:flex-wrap">
-      <span data-slot="left-name" className={cn("max-w-[60cqw] flex-none truncate @max-[520px]:max-w-full", failed ? "text-destructive" : "text-foreground", working && "shimmer")}>{name}</span>
-      {children}
-    </span>
-    {end}
-  </button>;
+/** Whether the column cut the row's name or its sentence. Only asked (`watch`) of a closed row that opens for nothing else, and remembered while it is open. */
+function useCut(row: RefObject<HTMLElement | null>, watch: boolean): boolean {
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const parts = watch ? [...row.current?.querySelectorAll("[data-slot=left-name], [data-slot=left-words]") ?? []] : [];
+    if (!parts.length) return;
+    const measure = () => setCut(parts.some((el) => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight + 1));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    for (const part of parts) observer.observe(part);
+    return () => observer.disconnect();
+  });
+  return cut;
 }
 
-function MergedRow({ item, running, open, onOpen }: RowProps) {
+interface Heading {
+  icon: LucideIcon; failed?: boolean; working: boolean; name: ReactNode;
+  /** What follows the name; open, only what the whole of it below does not say. */ words?: ReactNode; wordsClass: string; hidden?: ReactNode;
+  /** It leads elsewhere instead of opening. */ goes?: () => void;
+  /** Opening it adds something, whatever the column's width. */ more: boolean;
+}
+
+/** A row of several: its kind, how many, their names. Opened, each has its own line. */
+function useMerged(item: LeftItem, running: boolean, open: boolean): Heading {
   const { t } = useTranslation(["activity", "common"]);
   const working = item.rows.some((row) => stateOf(row, running) === "running");
-  return <Shell icon={ICONS[item.family]} working={working} open={open} onPress={onOpen}
-    name={<>{t(MANY[item.family])}<span className="ml-1.5 text-muted-foreground tabular-nums">{item.rows.length}</span></>}>
-    {working && <span className="sr-only">{t(STATE.running)}</span>}
-    <span data-slot="left-words" className="flex min-w-0 gap-x-2 text-[12.5px] text-muted-foreground"><Names item={item} running={running} /></span>
-  </Shell>;
+  return { icon: ICONS[item.family], working, more: true,
+    name: <>{t(MANY[item.family])}<span className="ml-1.5 text-muted-foreground tabular-nums">{item.rows.length}</span></>,
+    hidden: working && <span className="sr-only">{t(STATE.running)}</span>, words: !open && <Names item={item} running={running} />, wordsClass: "flex gap-x-2 text-muted-foreground" };
 }
 
 /** What a row's icon says on screen, in words: its kind, and where the call has got to when that is not "done". */
-function saidOf(row: ToolRow, family: LeftFamily, state: CardState, t: T): string | undefined {
+function saidOf(row: ToolRow, family: LeftFamily, state: CallState, t: T): string | undefined {
   const activity = knownActivity(row);
   if (state !== "done") return t("activity:row.sr", { kind: t(KIND[family]), state: t(STATE[state]) });
   return activity && done(activity, activity.kind === "schedule_create" && runsOnce(activity, row.result?.outcome), t);
 }
+const Said = ({ what, t }: { what: string | undefined; t: T }) => what ? <span className="sr-only">{t("activity:row.said", { what })}</span> : null;
 
-/** Words sent to somebody always show, two lines of them. */
-const wordsClass = (family: LeftFamily, failed: boolean) => cn("min-w-0 text-[12.5px] @max-[520px]:leading-[18px]", failed ? "text-destructive" : "text-muted-foreground",
-  family === "send" && !failed ? "line-clamp-2 [overflow-wrap:anywhere]" : "truncate");
+/** The task a call's row is about, when it is listed. One it started lives in the Tasks rail: `goes` leads there. One not listed (any more, or yet) has nowhere to go, and opens as the rest do. */
+function useTaskOf(row: ToolRow, failed: boolean) {
+  const { openTask } = useActivityEnv();
+  const activity = knownActivity(row), started = activity?.kind === "task_spawn" && !failed;
+  const id = started ? row.result?.outcome?.id : activity?.kind === "task_cancel" ? activity.id : undefined;
+  const task = useSubsessionById(id);
+  return { task, goes: started && id && task && openTask ? () => openTask(id) : undefined };
+}
+/** Words sent to somebody always show, two lines of them; everything else has one, until it is opened. */
+const wordsClass = (family: LeftFamily, failed: boolean, whole: boolean) => cn(failed ? "text-destructive" : "text-muted-foreground",
+  !whole && (family === "send" && !failed ? "line-clamp-2 [overflow-wrap:anywhere]" : "truncate"), whole && "[overflow-wrap:anywhere]");
 
-function SingleRow({ item: { family, failed, rows: [row] }, running, open, onOpen }: RowProps) {
+function useSingle({ family, failed, rows: [row] }: LeftItem, running: boolean, open: boolean): Heading {
   const { t } = useTranslation(["activity", "common"]);
   const env = useActivityEnv();
-  const activity = knownActivity(row), state = stateOf(row, running);
-  // A task lives in the Tasks rail: its row goes there. One that is not listed (any more, or yet) has nowhere to go, and opens as the rest do.
-  const taskId = !failed && activity?.kind === "task_spawn" ? row.result?.outcome?.id : undefined;
-  const listed = !!useSubsessionById(taskId);
-  const goes = taskId && listed && env.openTask;
-  const said = saidOf(row, family, state, t);
-  const first = failed ? undefined : caveat(row, state, t), words = failed ? row.result?.reason : sentence(row, state, t);
-  return <Shell icon={activity?.kind === "todo_add" ? PlusIcon : ICONS[family]} failed={failed} working={state === "running"} open={goes ? undefined : open}
-    onPress={goes ? () => goes(taskId) : onOpen}
-    name={<>{said && <span className="sr-only">{t("activity:row.said", { what: said })}</span>}{failed ? failedName(row, env, t) : thing(row, env, t)}</>}
-    end={goes && <><span className="sr-only">{t("activity:card.openTask")}</span><ArrowUpRightIcon aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" /></>}>
-    {(first || words) && <span data-slot="left-words" className={wordsClass(family, failed)}>{first}{first && words ? t("common:format.separator") : null}{words}</span>}
-  </Shell>;
+  const { task, goes } = useTaskOf(row, failed);
+  const state = stateOf(row, running), opened = open && !goes;
+  // What to know first stays when it opens: it is the row's state, not a part of the text.
+  const first = failed ? undefined : caveat(row, state, t);
+  const says = failed ? row.result?.reason : sentence(row, state, t), rest = opened && !stays(row, failed) ? undefined : says;
+  return { icon: knownActivity(row)?.kind === "todo_add" ? PlusIcon : ICONS[family], failed, working: state === "running", goes, more: addsMore(row, state, task, t),
+    name: <><Said what={saidOf(row, family, state, t)} t={t} />{failed ? failedName(row, env, t) : thing(row, env, t)}</>,
+    words: (first || rest) && <>{first}{first && rest ? t("common:format.separator") : null}{rest}</>, wordsClass: wordsClass(family, failed, opened) };
+}
+
+/** One of several, opened: its name, what stays in sight of it, and the whole of it. */
+function Part({ row, family, running }: { row: ToolRow; family: LeftFamily; running: boolean }) {
+  const { t } = useTranslation(["activity", "common"]);
+  const env = useActivityEnv(), activity = knownActivity(row), state = stateOf(row, running);
+  const id = activity?.kind === "task_spawn" ? row.result?.outcome?.id : undefined, listed = !!useSubsessionById(id) && !!env.openTask;
+  const memory = isMemory(activity) ? activity : undefined;
+  const first = caveat(row, state, t), words = stays(row, false) && sentence(row, state, t);
+  return <li data-left-part={activity?.kind} className="flex flex-col gap-1">
+    <p className="m-0 text-[13px] leading-5 text-foreground [overflow-wrap:anywhere]">
+      <Said what={saidOf(row, family, state, t)} t={t} />{memory ? <MemoryPath activity={memory} state={state} /> : thing(row, env, t)}
+      {(first || words) && <span className="ml-2.5 text-[12.5px] text-muted-foreground">{first}{first && words ? t("common:format.separator") : null}{words}</span>}</p>
+    {id && listed ? <OpenTask id={id} /> : <LeftDetail row={row} state={state} path={false} />}
+  </li>;
 }
 
 /** One surface a row, a step of the page's own colour: named, for the shimmer that runs over it. */
-const FILL = "bg-(--surface) [--surface:color-mix(in_srgb,var(--foreground)_5%,var(--background))] hover:[--surface:color-mix(in_srgb,var(--foreground)_8%,var(--background))]";
+const FILL = "bg-(--surface) [--surface:color-mix(in_srgb,var(--foreground)_5%,var(--background))]";
+const FILL_LEADS = "hover:[--surface:color-mix(in_srgb,var(--foreground)_8%,var(--background))]";
 const FILL_OPEN = "bg-(--surface) [--surface:color-mix(in_srgb,var(--foreground)_8%,var(--background))]";
 const FILL_FAILED = "bg-(--surface) [--surface:color-mix(in_srgb,var(--destructive)_7%,var(--background))]";
+
+interface RowProps { item: LeftItem; running: boolean; entering: boolean; open: boolean; rawOpen: boolean; onOpen: (open: boolean) => void; onRawOpen: (open: boolean) => void }
+
+/** The raw data of what a row stands for, at the end of the row while it is open. */
+function RawButton({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => void }) {
+  const { t } = useTranslation("activity");
+  return <button type="button" data-press="icon" aria-label={t("card.raw")} title={open ? t("card.rawHide") : t("card.raw")} aria-expanded={open} onClick={() => onOpen(!open)}
+    className={cn("mt-1 mr-1.5 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-[--fade,scale] hover:bg-foreground/[0.06] hover:text-foreground",
+      "focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none pointer-coarse:-mt-px pointer-coarse:mr-0.5 pointer-coarse:size-9", open && "bg-foreground/[0.06]")}>
+    <BracesIcon className="size-3.5" aria-hidden="true" /></button>;
+}
+
+/** The row's own line: its name, then what follows it, on the same line; narrow, under the name unless both fit on its line. A button when it opens or leads somewhere. */
+function RowLine({ heading: { icon: Icon, failed, working, name, words, hidden, wordsClass, goes }, nameId, opens, open, onOpen }: {
+  heading: Heading; nameId: string; opens: boolean; open: boolean; onOpen: (open: boolean) => void;
+}) {
+  const { t } = useTranslation("activity");
+  const line = <>
+    <Icon aria-hidden="true" className={cn("mt-[3px] size-3.5 shrink-0", failed ? "text-destructive" : "text-muted-foreground")} />
+    <span className={cn("flex min-w-0 flex-auto items-baseline gap-x-2.5", open ? "flex-wrap" : "@max-[520px]:flex-wrap")}>
+      <span id={nameId} data-slot="left-name" className={cn(open ? "max-w-full [overflow-wrap:anywhere]" : "max-w-[60cqw] flex-none truncate @max-[520px]:max-w-full",
+        failed ? "text-destructive" : "text-foreground", working && "shimmer")}>{name}</span>
+      {hidden}
+      {words && <span data-slot="left-words" className={cn("min-w-0 text-[12.5px] @max-[520px]:leading-[18px]", wordsClass)}>{words}</span>}
+    </span>
+    {goes && <><span className="sr-only">{t("card.openTask")}</span><ArrowUpRightIcon aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground" /></>}
+  </>;
+  const box = "flex w-full min-w-0 items-start gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[13px] leading-5 @max-[520px]:py-[7px]";
+  if (!goes && !opens) return <div data-slot="left-row" className={box}>{line}</div>;
+  return <button type="button" data-press="row" data-slot="left-row" aria-expanded={goes ? undefined : open} onClick={goes ?? (() => onOpen(!open))}
+    className={cn(box, "cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/60")}>{line}</button>;
+}
+
+/**
+ * A row, and under it what it opens to. The row is the heading of that: opened, it keeps the thing's name, its raw data
+ * is at its end, and the sentence goes where the whole text says it. One that has nothing to add does not open.
+ */
+function Row({ item, heading, running, entering, open: chosen, rawOpen, onOpen, onRawOpen }: RowProps & { heading: Heading }) {
+  const { failed, goes, more } = heading;
+  const top = useRef<HTMLDivElement>(null), nameId = useId();
+  const open = chosen && !goes, cut = useCut(top, !open && !more && !goes), opens = more || cut || open;
+  useToggleHeight(top, open);
+  // As wide as its words; open, as wide as the reply, until what it opened to has closed.
+  return <li data-left={item.family} data-failed={failed || undefined} data-open={open || undefined}
+    className={cn("max-w-full min-w-0 rounded-[10px] transition-[background-color] duration-(--motion-quick) has-[.motion-reveal]:self-stretch",
+      failed ? FILL_FAILED : open ? FILL_OPEN : cn(FILL, (goes || opens) && FILL_LEADS), entering && "motion-enter")}>
+    <div ref={top} className="flex min-w-0 items-start">
+      <RowLine heading={heading} nameId={nameId} opens={opens} open={open} onOpen={onOpen} />
+      {open && <RawButton open={rawOpen} onOpen={onRawOpen} />}
+    </div>
+    <Collapsible open={open}><CollapsibleContent className="pr-3 pb-2.5 pl-8">
+      <section role="group" aria-labelledby={nameId} data-slot="left-body">
+        {item.rows.length > 1 ? <ul className="m-0 list-none space-y-2.5 p-0 pt-0.5">{item.rows.map((row) => <Part key={row.id} row={row} family={item.family} running={running} />)}</ul>
+          : <LeftDetail row={item.rows[0]} state={stateOf(item.rows[0], running)} />}
+        <Collapsible open={rawOpen}><CollapsibleContent><RawPanel rows={item.rows} /></CollapsibleContent></Collapsible>
+      </section>
+    </CollapsibleContent></Collapsible>
+  </li>;
+}
+const MergedRow = (props: RowProps) => <Row {...props} heading={useMerged(props.item, props.running, props.open)} />;
+const SingleRow = (props: RowProps) => <Row {...props} heading={useSingle(props.item, props.running, props.open)} />;
 
 export interface LeftBehindProps {
   block: LeftBlock; running: boolean;
@@ -230,24 +311,15 @@ export const LeftBehind = memo(function LeftBehind({ block, running, under, ente
   const { t } = useTranslation("activity");
   const box = useRef<HTMLDivElement>(null);
   useGiveWay(box, block.key);
-  // Each opens by its first call, and so does its raw data: paging, live updates and the reply being recorded close nothing.
-  const raw = (row: ToolRow) => { const key = `raw:${row.toolUseId}`; return { rawOpen: choices[key] ?? false, onRawOpen: (value: boolean) => onChoice(key, value) }; };
   return <div ref={box} data-slot="left-behind" className={cn("@container mx-auto mb-[22px] max-w-[740px] font-sans", under === "words" ? "-mt-2.5" : under === "step" && "-mt-2")}>
-    <ul aria-label={t("row.list")} className="m-0 flex list-none flex-col items-start gap-[3px] p-0 @max-[520px]:items-stretch">
+    {/* A Shelf link is a chip in its line: a card would be a block of its own inside the row. */}
+    <ShelfLinksInline value={true}><ul aria-label={t("row.list")} className="m-0 flex list-none flex-col items-start gap-[3px] p-0 @max-[520px]:items-stretch">
       {leftItems(block.calls).map((item) => {
-        const key = `left:${item.key}`, open = choices[key] ?? false, [first] = item.rows, Row = item.rows.length > 1 ? MergedRow : SingleRow;
-        const together = item.family === "todo" || item.family === "memory";
-        // As wide as its words; open, as wide as the reply, until what it opened to has closed.
-        return <li key={item.key} data-left={item.family} data-failed={item.failed || undefined} data-open={open || undefined}
-          className={cn("max-w-full min-w-0 rounded-[10px] transition-[background-color] duration-(--motion-quick) has-[.motion-reveal]:self-stretch", item.failed ? FILL_FAILED : open ? FILL_OPEN : FILL,
-            entering?.has(callKey(first)) && "motion-enter")}>
-          <Row item={item} running={running} open={open} onOpen={() => onChoice(key, !open)} />
-          <Collapsible open={open}><CollapsibleContent className="space-y-3 pt-0.5 pr-3 pb-2.5 pl-8">
-            {together ? <ActivityCard rows={item.rows} running={running} {...raw(first)} />
-              : item.rows.map((row) => <Fragment key={row.id}><ActivityCard rows={[row]} running={running} {...raw(row)} /></Fragment>)}
-          </CollapsibleContent></Collapsible>
-        </li>;
+        // Each opens by its first call, and so does its raw data: paging, live updates and the reply being recorded close nothing.
+        const key = `left:${item.key}`, raw = `raw:${item.key}`, Item = item.rows.length > 1 ? MergedRow : SingleRow;
+        return <Item key={item.key} item={item} running={running} entering={entering?.has(callKey(item.rows[0])) ?? false} open={choices[key] ?? false} rawOpen={choices[raw] ?? false}
+          onOpen={(open) => onChoice(key, open)} onRawOpen={(open) => onChoice(raw, open)} />;
       })}
-    </ul>
+    </ul></ShelfLinksInline>
   </div>;
 });

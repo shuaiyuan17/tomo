@@ -124,9 +124,9 @@ describe("toolOutcome reads what the real tools return", () => {
     const store = new MemoryStore({ memoryDir: join(dir, "memory"), historyDir: join(dir, "history") });
     const tools = buildMemoryTools({ store: () => store, access: () => ({ privateBarred: false, canWrite: true, canWriteCore: true }) });
     const topic = "---\ndescription: Trips\n---\nKyoto in May\n";
-    // A new file outside private/ carries the "group chats can read it" note after "Saved …"; the card shows it.
+    // The reminder that group chats can read a new file is Tomo's to act on: nothing went wrong.
     expect(toolOutcome(I("memory_write"), textOf(await run(tools, "memory_write", { path: "travel.md", content: topic, if_version: "new" }))))
-      .toEqual({ note: expect.stringContaining("group chats can read it") });
+      .toEqual({});
     expect(toolOutcome(I("memory_str_replace"), textOf(await run(tools, "memory_str_replace", { path: "travel.md", old: "May", new: "June" })))).toEqual({});
     expect(toolOutcome(I("memory_append"), textOf(await run(tools, "memory_append", { path: "travel.md", content: "Osaka after\n" })))).toEqual({});
     expect(toolOutcome(I("memory_read"), textOf(await run(tools, "memory_read", { path: "travel.md" })))).toEqual({ count: 6 });
@@ -143,9 +143,9 @@ describe("toolOutcome reads what the real tools return", () => {
     const refused = await run(tools, "memory_str_replace", { path: "nope.md", old: "a", new: "b" });
     expect(refused.isError).toBe(true);
     expect(failureReason(I("memory_str_replace"), textOf(refused))).not.toMatch(/^memory_str_replace/);
-    // Over its budget: saved, with the tool's note.
+    // Over its budget: saved, with the tool's note, and without the reminders after it.
     const big = await run(tools, "memory_write", { path: "MEMORY.md", content: "- line\n".repeat(210), if_version: "new" });
-    expect(toolOutcome(I("memory_write"), textOf(big))).toMatchObject({ note: expect.stringMatching(/budget/) });
+    expect(toolOutcome(I("memory_write"), textOf(big))).toEqual({ note: expect.stringMatching(/^MEMORY\.md is now 210 lines.*over its.*budget: move details into topic files when you can\.$/) });
   });
 
   it("pet tools: an egg or a full pet is a no-op, a feed is its mood", async () => {
@@ -210,6 +210,16 @@ describe("toolActivity reads the raw input", () => {
     expect(toolActivity(I("send_message"), { target: "dm:owner", mode: "delegate", message: "Send them MEDIA:/tmp/b.pdf" })).toMatchObject({ text: "Send them MEDIA:/tmp/b.pdf" });
     expect(toolActivity(I("send_message"), { target: "dm:owner", mode: "delegate", message: "Send them MEDIA:/tmp/b.pdf" })).not.toHaveProperty("media");
   });
+  it("send_message: that it went to the app is no warning; whatever else the tool notes is", () => {
+    const outcome = (notes: string) => toolOutcome(I("send_message"), `OK (direct). ${notes}`);
+    const routed = "Note: this went to the owner's conversation in the app and web UI (they last wrote from there), not to their imessage chat (a notification tells them, unless they are at the web UI). Pictures and files still went to that chat.";
+    const failed = "Note: one attachment could not be sent (chart.png). Fix the path or send the attachment separately.";
+    expect(outcome(routed)).toEqual({});
+    expect(outcome(failed)).toEqual({ note: failed });
+    expect(outcome(`${failed} ${routed}`)).toEqual({ note: failed });
+    expect(outcome("Note: effect \"slam\" was ignored.")).toEqual({ note: "Note: effect \"slam\" was ignored." });
+    expect(toolOutcome(I("send_message"), "OK (delegate).")).toEqual({});
+  });
   it("scrubs a secret in a text field", () => {
     const activity = toolActivity(I("task_message"), { id: "s1", text: "use sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH" });
     expect(activity?.kind === "task_message" && activity.text).not.toContain("abcdefghijklmnop");
@@ -259,10 +269,10 @@ describe("the main chat's tool items carry activity and outcome", () => {
       .not.toHaveProperty("activity");
   });
   it("memory tools read their input: clipped snippets, line counts, a new file", () => {
-    expect(toolActivity(I("memory_write"), { path: "a.md", content: "x\ny", if_version: "new" })).toEqual({ kind: "memory_write", path: "a.md", created: true, chars: 3 });
+    expect(toolActivity(I("memory_write"), { path: "a.md", content: "x\ny", if_version: "new" })).toEqual({ kind: "memory_write", path: "a.md", created: true, chars: 3, added: "x\ny" });
     expect(toolActivity(I("memory_write"), { path: "a.md", content_file: "/w/tmp/a.md", if_version: "new" })).toEqual({ kind: "memory_write", path: "a.md", created: true });
-    expect(toolActivity(I("memory_str_replace"), { path: "a.md", old: "o".repeat(200), new: "n" })).toMatchObject({ old: "o".repeat(80), new: "n" });
-    expect(toolActivity(I("memory_append"), { path: "j.md", content: "a\nb\nc\n", create: true })).toEqual({ kind: "memory_append", path: "j.md", lines: 3 });
+    expect(toolActivity(I("memory_str_replace"), { path: "a.md", old: "o".repeat(200), new: "n" })).toMatchObject({ old: "o".repeat(80), new: "n", removed: "o".repeat(200), added: "n" });
+    expect(toolActivity(I("memory_append"), { path: "j.md", content: "a\nb\nc\n", create: true })).toEqual({ kind: "memory_append", path: "j.md", lines: 3, added: "a\nb\nc" });
     // A path the card cannot show exactly is not linked.
     expect(toolActivity(I("memory_delete"), { path: "work/my  notes.md" })).toMatchObject({ pathAltered: true });
     expect(toolActivity(I("memory_delete"), { path: " work/a.md " })).not.toHaveProperty("pathAltered");
@@ -270,6 +280,19 @@ describe("the main chat's tool items carry activity and outcome", () => {
     expect(toolActivity(I("memory_move"), { from: "a.md", to: "work/../b.md" })).toMatchObject({ pathAltered: true });
     expect(toolActivity(I("memory_move"), { from: "a.md", to: "b.md" })).toEqual({ kind: "memory_move", from: "a.md", to: "b.md" });
     expect(toolActivity(I("memory_search"), { query: "kyoto" })).toEqual({ kind: "memory_search", query: "kyoto" });
+  });
+  it("a memory edit names the lines that changed, not the ones around them", () => {
+    const edit = (old: string, now: string) => toolActivity(I("memory_str_replace"), { path: "a.md", old, new: now });
+    expect(edit("## Food\n- chicken\n- cupboard", "## Food\n- salmon\n- two bags\n- cupboard")).toMatchObject({ removed: "- chicken", added: "- salmon\n- two bags" });
+    expect(edit("a\nb\nc", "a\nc")).toMatchObject({ removed: "b" });
+    expect(edit("a\nb\nc", "a\nc")).not.toHaveProperty("added");
+    expect(edit("a", "a\n\n  b")).toMatchObject({ added: "  b" });
+    expect(edit("a", "a\na")).toMatchObject({ added: "a" });
+    expect(toolActivity(I("memory_append"), { path: "a.md", content: "line\n".repeat(900) })).toMatchObject({ lines: 900, linesTruncated: true });
+    registerSecretValue("first-half\nsecond-half", "two-lines");
+    try {
+      expect(JSON.stringify(edit("x\nfirst-half\nsecond-half", "x\nnew"))).not.toMatch(/first-half|second-half/);
+    } finally { clearSecretValuesForTests(); }
   });
   it("a group: a memory call has no activity and keeps only its path, wherever it points", () => {
     for (const input of [{ path: "private/notes.md", old: "secret", new: "x" }, { path: "./Private/../private/a.md", old: "s", new: "x" },

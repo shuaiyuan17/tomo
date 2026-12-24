@@ -61,14 +61,14 @@ const show = (rows: ToolRow[], { running = false, choices = {}, env }: { running
   return renderToStaticMarkup(createElement(ActivityEnvProvider, { value: env ?? { sessions: [] } }, el));
 };
 /** As a screen reader has it, a row each. */
-const read = (html: string) => (html.match(/<li [\s\S]*?<\/button>/g) ?? []).map((row) => row.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
+const read = (html: string) => (html.match(/<li data-left=[\s\S]*?<\/(?:button|div)>/g) ?? []).map((row) => row.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
 const task = (id: string, over: Partial<WebSubsession> = {}) => ({ id, title: "x", status: "active", working: true, createdAt: 0, lastActivityAt: 0, ...over }) as WebSubsession;
 afterEach(async () => { publishSubsessions([], false); await i18n.changeLanguage("en"); });
 
 describe("LeftBehind: a row a thing", () => {
   it("each kind: what was done (to a screen reader), its name, one sentence", () => {
     expect(read(show([spawn("a"), send("m"), add("b"), close("c")]))).toEqual([
-      "Started a task: Task a Find it", "To telegram:-m Words m", "Added a to-do: Todo b next: ask · waiting on you", "Closed a to-do: Todo c Closed · sent it"]);
+      "Started a task: Task a", "To telegram:-m Words m", "Added a to-do: Todo b next: ask · waiting on you", "Closed a to-do: Todo c Closed · sent it"]);
     expect(read(show([memory("a"), call("b", { kind: "memory_str_replace", path: "x/home.md", old: "chicken", new: "salmon" }),
       call("c", { kind: "task_message", id: "s13", text: "use the cheap one" }), call("d", { kind: "schedule_create", name: "Water", schedule: "0 9 * * *", message: "m" }, { outcome: { lifecycle: "once" } })])))
       .toEqual(["Added to memory: a.md +1 line", "Edited memory: home.md chicken → salmon", "Note to s13 use the cheap one", "Scheduled a task · once: Water 0 9 * * * · once"]);
@@ -110,28 +110,156 @@ describe("LeftBehind: a row a thing", () => {
   it("running: the name shimmers, and it is said", () => {
     const html = show([spawn("a", null)], { running: true });
     expect(html).toMatch(/data-slot="left-name" class="[^"]*shimmer/);
-    expect(read(html)).toEqual(["Task (in progress): Task a Find it"]);
+    expect(read(html)).toEqual(["Task (in progress): Task a"]);
     expect(show([spawn("a")], { running: true })).not.toContain("shimmer");
   });
   it("a task's row leads to the Tasks rail, with where it has got to; not listed any more, or with no rail, it opens like the rest", () => {
-    publishSubsessions([task("s1")]);
+    publishSubsessions([task("s1", { step: "Read the lease" })]);
     const env: ActivityEnv = { sessions: [], openTask: () => undefined }, row = spawn("a", { outcome: { id: "s1" } });
     const leads = show([row], { env });
     expect(leads).toContain("Open task");
     expect(leads).not.toContain("aria-expanded");
-    expect(leads).toContain("Working · Find it");
+    expect(leads).toContain("Working · Read the lease");
     expect(show([row])).toContain('aria-expanded="false"');
     publishSubsessions([]);
     expect(show([row], { env })).toContain('aria-expanded="false"');
   });
-  it("open: all of it, with the raw data one more press away", () => {
-    const rows = [add("a"), add("b"), add("c"), add("d"), add("e")];
-    const html = show(rows, { choices: { "left:a": true } });
-    expect(html).toContain('aria-expanded="true"');
-    expect(html.match(/data-todo-line=/g)).toHaveLength(5);
-    expect(html).toContain('aria-label="Raw data"');
+});
+
+/** The rows with the first of them open: what it opens to, as a screen reader has it, and the markup. */
+const opened = (row: ToolRow, env?: ActivityEnv) => {
+  const html = show([row], { choices: { [`left:${row.toolUseId}`]: true }, env });
+  return { html, line: read(html)[0], body: (/data-slot="left-detail"[^>]*>([\s\S]*)<\/section>/.exec(html)?.[1] ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() };
+};
+const opens = (row: ToolRow) => show([row]).includes("aria-expanded");
+
+describe("opened: what the row does not say, and nothing it does", () => {
+  const LONG = "Use the cheap one.\n\n- one\n- two, see [the list](https://example.com/list)";
+  const note = call("n", { kind: "task_message", id: "s13", text: LONG });
+  it("the row is the heading: no second one, the sentence gone from it, the whole text once, rendered, on the row's own colour", () => {
+    expect(read(show([note]))).toEqual(["Note to s13 Use the cheap one. one two, see the list"]);
+    const { html, line, body } = opened(note);
+    expect(line).toBe("Note to s13");
+    expect(body).toBe("Use the cheap one. one two, see the list");
+    expect(html).toContain('href="https://example.com/list"');
+    expect(html).not.toMatch(/Passed a note|\]\(https/);
+    // One icon and one surface: nothing inside has a fill of its own.
+    expect(html.match(/<svg/g)).toHaveLength(2);
+    expect(/data-slot="left-detail"[\s\S]*/.exec(html)![0]).not.toMatch(/ bg-foreground/);
+    // What it opened to is named by the row.
+    const id = /<span id="([^"]+)" data-slot="left-name"/.exec(html)![1];
+    expect(html).toContain(`role="group" aria-labelledby="${id}"`);
+  });
+  it("the raw data button is at the end of the row, only while it is open, and opens the calls' data under the rest", () => {
+    expect(show([note])).not.toContain('aria-label="Raw data"');
+    const { html } = opened(note);
+    expect(html.indexOf('aria-label="Raw data"')).toBeGreaterThan(html.indexOf('data-slot="left-row"'));
+    expect(html.indexOf('aria-label="Raw data"')).toBeLessThan(html.indexOf('data-slot="left-body"'));
     expect(html).not.toContain('data-slot="activity-raw"');
-    expect(show(rows, { choices: { "left:a": true, "raw:a": true } })).toContain('data-slot="activity-raw"');
-    expect(show(rows)).not.toContain('aria-label="Raw data"');
+    const raw = show([note], { choices: { "left:n": true, "raw:n": true } });
+    expect(raw.indexOf('data-slot="activity-raw"')).toBeGreaterThan(raw.indexOf('data-slot="left-detail"'));
+  });
+  it("a row that has said it all is no button", () => {
+    for (const row of [call("a", { kind: "task_message", id: "s1", text: "go **on**" }), send("m"), close("c"), call("b", { kind: "task_cancel", id: "s1", reason: "moot" }), add("d"), add("e", lost), memory("f", lost),
+      memory("g"), call("h", { kind: "memory_write", path: "a.md" }), call("i", { kind: "memory_delete", path: "a.md" }), call("j", { kind: "memory_move", from: "a.md", to: "b.md" })]) {
+      expect(opens(row), row.name).toBe(false);
+      expect(show([row]), row.name).not.toContain("<button");
+    }
+    expect(opens(add("x", { outcome: { review: "Nov 17" } }))).toBe(true);
+    expect(opens(call("y", { kind: "task_message", id: "s1", text: "go on" }, { outcome: { delivery: "queued" } }))).toBe(true);
+    expect(opens(call("z", { kind: "task_message", id: "s1", text: "word ".repeat(100) }))).toBe(true);
+  });
+  it("a memory edit: the lines taken out and put in, told apart by sign and strike and said in words; its path once, a link", () => {
+    const edit = call("e", { kind: "memory_str_replace", path: "home/pets.md", old: "- food: chicken", new: "- food: salmon - two bags", removed: "- food: chicken", added: "- food: salmon\n- two bags" });
+    expect(read(show([edit]))).toEqual(["Edited memory: pets.md food: chicken → food: salmon two bags"]);
+    const { html, line, body } = opened(edit);
+    expect(line).toBe("Edited memory: pets.md");
+    expect(body).toBe("memory/home/pets.md Removed: − - food: chicken Added: + - food: salmon + - two bags");
+    expect(html.match(/home\/pets\.md<\/a>/g)).toHaveLength(1);
+    expect(html).toContain('href="#study/memory/home%2Fpets.md"');
+    expect(html).toMatch(/<del [^>]*data-lines="removed"[\s\S]*line-through[\s\S]*<\/del><ins [^>]*data-lines="added"/);
+  });
+  it("lines added, a new file, a file rewritten whole; private or altered paths are no link; more than fits says so", () => {
+    expect(opened(call("a", { kind: "memory_append", path: "private/j.md", lines: 2, added: "one\ntwo" })).body).toBe("memory/private/j.md Added: + one + two");
+    expect(opened(call("a", { kind: "memory_append", path: "private/j.md", lines: 2, added: "one\ntwo" })).html).not.toContain("href=");
+    expect(opened(call("a", { kind: "memory_append", path: "my notes.md", pathAltered: true, lines: 1, added: "one", linesTruncated: true })).html).not.toContain("href=");
+    expect(opened(call("a", { kind: "memory_append", path: "a.md", lines: 1, added: "one", linesTruncated: true })).body).toContain("Longer than shown here");
+    expect(opened(call("a", { kind: "memory_write", path: "a.md", created: true, added: "one" })).body).toBe("memory/a.md Added: + one");
+    // Which of its lines are new is not known: none is marked.
+    expect(opened(call("a", { kind: "memory_write", path: "a.md", added: "one" })).body).toBe("memory/a.md one Whole file replaced; the old version is kept 30 days");
+  });
+  it("without a result, or refused, no line is claimed to have changed", () => {
+    for (const result of [null, lost]) {
+      const row = call("a", { kind: "memory_append", path: "a.md", lines: 1, added: "one" }, result);
+      expect(opens(row)).toBe(false);
+      expect(opened(row).html).not.toContain("data-lines");
+    }
+  });
+  it("a message: its links, what it carried, the channel, and what went wrong in warn", () => {
+    const sent = call("m", { kind: "send_message", target: "telegram:-2", mode: "direct", text: "Map below", chars: 9, media: ["map.png"], replyTo: "where?", stickers: 2 }, { outcome: { note: "map.png could not be sent" } });
+    expect(read(show([sent]))).toEqual(["To telegram:-2 with a warning · Map below"]);
+    const { html, line, body } = opened(sent);
+    expect(line).toBe("To telegram:-2 with a warning");
+    expect(body).toBe("Map below map.png 2 stickers Reply to “where?” Telegram map.png could not be sent");
+    expect(html).toMatch(/text-warn[^>]*>map\.png could not be sent/);
+    expect(opened(call("d", { kind: "send_message", target: "telegram:-2", mode: "delegate", text: "Say hi", chars: 6 })).body).toContain("this is what it was asked");
+  });
+  it("failed: the reason in full, then what did not go through", () => {
+    const { line, body, html } = opened(send("m", lost));
+    expect(line).toBe("Message (failed): Not sent to telegram:-m");
+    expect(body).toBe("chat not found Words m Telegram");
+    expect(html).toMatch(/text-destructive[^>]*>chat not found/);
+  });
+  it("a schedule keeps when it runs on the row and adds what it will do; an interval and a cron in words", () => {
+    const job = (outcome: ToolOutcome) => call("j", { kind: "schedule_create", name: "Water", schedule: "every 2h", message: "Drink", session: "telegram:-2", sessionId: "w1" }, { outcome });
+    const { html, line, body } = opened(job({ id: "c7", everyMs: 7_200_000 }), { sessions: [{ id: "w1", title: "Club" } as ActivityEnv["sessions"][number]] });
+    expect(line).toBe("Scheduled a task · recurring: Water every 2 hours");
+    expect(body).toBe("Drink To Club Open in Cron");
+    expect(html).toContain('href="#study/cron/c7"');
+    expect(read(show([job({ id: "c7", cron: "0 9 * * *", tz: "Europe/Paris" })]))[0]).toContain("0 9 * * * (Europe/Paris)");
+    expect(read(show([job({ id: "c7", firesOnce: true, nextRunAt: Date.UTC(2026, 10, 15, 20) })]))[0]).toMatch(/· once: Water Nov 15, .* · once$/);
+  });
+  it("a to-do adds its date, or how often it was put off", () => {
+    expect(opened(add("a", { outcome: { review: "Nov 17" } })).body).toBe("next: ask · waiting on you · review Nov 17");
+    expect(opened(add("a", { outcome: { review: "Nov 1", due: true } })).body).toContain("due Nov 1");
+    expect(opened(call("s", { kind: "todo_resolve", id: "t-1", action: "snooze", until: "1w", reason: "CI" }, { outcome: { title: "x", review: "Dec 4", snoozes: 2, maxSnoozes: 3 } })).body).toBe("Snoozed · until Dec 4 · CI · snoozed 2 of 3");
+    // An action from a newer daemon is not put into words.
+    expect(() => opened(call("s", { kind: "todo_resolve", id: "t-1", action: "archive" } as never))).not.toThrow();
+  });
+  it("a row of several: a name and the whole of each, one raw data button for all", () => {
+    const rows = [add("a"), close("b"), add("c"), add("d"), add("e")], html = show(rows, { choices: { "left:a": true, "raw:a": true } });
+    expect(html.match(/data-left-part=/g)).toHaveLength(5);
+    expect(html.match(/aria-label="Raw data"/g)).toHaveLength(1);
+    expect(read(html)).toEqual(["To-dos 5"]);
+    expect(html).toContain("Closed a to-do:");
+    expect(html).toContain("Closed · sent it");
+    // Each call's data is in it.
+    for (const row of rows) expect(html).toContain(`>${row.toolUseId}</span>`);
+    const files = ["a", "b", "c", "d", "e"].map((id) => call(id, { kind: "memory_append", path: `notes/${id}.md`, lines: 1, added: `line ${id}` }));
+    const memories = show(files, { choices: { "left:a": true } });
+    // A path stands for the name.
+    for (const id of ["a", "b"]) expect(memories.match(new RegExp(`${id}\\.md<`, "g"))).toHaveLength(1);
+    expect(memories.match(/data-lines="added"/g)).toHaveLength(5);
+  });
+  it("several tasks: where each has got to, and the way to it", () => {
+    publishSubsessions([task("s1", { step: "Read the lease" })]);
+    const env: ActivityEnv = { sessions: [], openTask: () => undefined };
+    const html = show([spawn("a", { outcome: { id: "s1" } }), spawn("b", { outcome: { id: "s2" } }), send("m"), send("n"), send("o")], { choices: { "left:a": true }, env });
+    expect(html).toContain("Working · Read the lease");
+    expect(html.match(/data-press="control"/g)).toHaveLength(1);
+    expect(html).toContain("No longer in the task list");
+    expect(html).toContain("then more");
+  });
+});
+
+describe("a task's row says where it has got to", () => {
+  const env: ActivityEnv = { sessions: [], openTask: () => undefined }, row = spawn("a", { outcome: { id: "s1" } });
+  const says = (over: Partial<WebSubsession>) => { publishSubsessions([task("s1", over)]); return read(show([row], { env }))[0]; };
+  it("the step it is on, what came of it, or only its state; never its brief, nor what it asks", () => {
+    expect(says({ step: "Write `tests`" })).toBe("Started a task: Task a Working · Write tests Open task");
+    expect(says({})).toBe("Started a task: Task a Working Open task");
+    expect(says({ status: "finished", working: false, result: "**All three** answered", ownerAction: "Pick one", reportSeq: 1 })).toBe("Started a task: Task a Done · All three answered Open task");
+    expect(says({ status: "waiting", working: false, waitingOn: "owner" })).toBe("Started a task: Task a Waiting Open task");
+    expect(says({ status: "cancelled", working: false, step: "x" })).toBe("Started a task: Task a Cancelled Open task");
   });
 });

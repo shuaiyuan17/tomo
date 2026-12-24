@@ -128,6 +128,8 @@ export interface WebSubsession {
   ask?: string;
   /** What it is doing now: the plan step it marked in progress (task_plan). */
   step?: string;
+  /** Finished: what came of it, the first line its report says it in. Absent from an older Tomo. */
+  result?: string;
   /** How far its plan has got: steps done since it was started (or last reopened), of those and the ones ahead. Open tasks with a plan set in this stretch only. */
   progress?: { done: number; total: number };
   /** A turn is running on it right now. */
@@ -334,17 +336,18 @@ export type ToolActivity =
    * `path` relative to memory/. `old` / `new` clipped to 80 characters.
    * `pathAltered`: the shown path is not exact, so it is not a link.
    */
-  | { kind: "memory_write"; path: string; pathAltered?: true; created?: true; chars?: number }
-  | { kind: "memory_str_replace"; path: string; pathAltered?: true; old: string; new: string }
-  | { kind: "memory_append"; path: string; pathAltered?: true; lines: number }
+  /** `added` / `removed`: the lines themselves, as in the file (`linesTruncated`: there are more). Absent when the call does not hold them (`content_file`), and from an older Tomo. */
+  | { kind: "memory_write"; path: string; pathAltered?: true; created?: true; chars?: number; added?: string; linesTruncated?: true }
+  | { kind: "memory_str_replace"; path: string; pathAltered?: true; old: string; new: string; removed?: string; added?: string; linesTruncated?: true }
+  | { kind: "memory_append"; path: string; pathAltered?: true; lines: number; added?: string; linesTruncated?: true }
   | { kind: "memory_move"; from: string; to: string; pathAltered?: true }
   | { kind: "memory_delete"; path: string; pathAltered?: true }
   | { kind: "memory_read"; path: string; pathAltered?: true }
-  | { kind: "memory_list"; prefix?: string }
-  | { kind: "memory_search"; query: string };
+  | { kind: "memory_list"; prefix?: string } | { kind: "memory_search"; query: string };
 /**
  * What a successful internal tool result says happened (src/web/activity.ts).
- * `noop`: it returned normally but nothing happened.
+ * `noop`: it returned normally but nothing happened. `note`: it went through, and
+ * something about it went wrong (never a plain remark on how it went).
  */
 export interface ToolOutcome {
   id?: string; status?: string; count?: number; note?: string; noop?: string;

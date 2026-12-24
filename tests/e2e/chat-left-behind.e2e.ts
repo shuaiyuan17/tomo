@@ -20,6 +20,8 @@ const I = "mcp__tomo-internal__";
 const spawn = (id: string, title: string): Call => ({ id, tool: "task_spawn", input: { title, brief: `Do ${title}` }, out: `Started ${id} (active). Its messages show as [${id} · ${title}].` });
 const add = (id: string, title: string): Call => ({ id, tool: "todo_add", input: { title, next: "look", waiting_on: "me", review_in: "1d" }, out: `Added ${id} ${title} · next: look · waiting on me · review Nov 15` });
 const send = (id: string, message: string, failed = false): Call => ({ id, tool: "send_message", input: { target: `telegram:-${id}`, mode: "direct", message }, out: failed ? "send_message failed: the bot was removed from this chat." : "OK (direct).", failed });
+/** More than the two lines a message has on its row. */
+const LONG_WORDS = "On my way, and bringing the maps. ".repeat(12).trim();
 const bash = (id: string, description: string): Call => ({ id, tool: "Bash", input: { command: "true", description }, out: "ok" });
 const called = ({ id, tool, input }: Call) => ["assistant", { type: "tool_use", id, name: tool === "Bash" ? tool : I + tool, input }] as const;
 const returned = ({ id, out, failed }: Call) => ["user", { type: "tool_result", tool_use_id: id, content: out, ...(failed ? { is_error: true } : {}) }] as const;
@@ -73,25 +75,28 @@ it("a turn that did twelve things: the failed one first and red, one row a kind,
 
 /** (Safari on a Mac goes to buttons with Option held, unless set otherwise.) */
 const tab = process.env.CHAT_MOTION_BROWSER === "webkit" ? "Alt+Tab" : "Tab";
-it("the keyboard goes from row to row, opens one under itself and closes it; its raw data is inside", async () => {
+it("the keyboard goes from row to row, opens one under itself and closes it; its raw data is at its end; one with nothing to add is no stop", async () => {
   const t = Date.now() - 60_000;
-  record([["user", "Two things.", t], ["assistant", "Done.", t + 9_000]], [[add("t-1", "Call the vet"), t + 1_000], [send("7", "On my way"), t + 2_000]]);
+  record([["user", "Two things.", t], ["assistant", "Done.", t + 9_000]], [[add("t-1", "Call the vet"), t + 1_000], [send("8", "Short"), t + 1_500], [send("7", LONG_WORDS), t + 2_000]]);
   await page.reload();
-  await browserExpect(rows()).toHaveCount(2);
-  const [first, second] = [rows().nth(0), rows().nth(1)];
+  await browserExpect(rows()).toHaveCount(3);
+  const [first, second, third] = [rows().nth(0), rows().nth(1), rows().nth(2)];
+  // All of it is on its row.
+  await browserExpect(second).toContainText("Short");
+  await browserExpect(second.getByRole("button")).toHaveCount(0);
   const opener = first.getByRole("button", { name: /^Added a to-do: Call the vet/ });
   await opener.focus();
   await page.keyboard.press(tab);
-  await browserExpect(second.getByRole("button", { name: /To telegram:-7 On my way/ })).toBeFocused();
+  await browserExpect(third.getByRole("button", { name: /To telegram:-7 On my way/ })).toBeFocused();
   await page.keyboard.press(`Shift+${tab}`);
   await browserExpect(opener).toBeFocused();
   const narrow = (await first.boundingBox())!, below = (await second.boundingBox())!;
   await page.keyboard.press("Enter");
   await browserExpect(opener).toHaveAttribute("aria-expanded", "true");
-  await browserExpect(first.getByRole("group", { name: "Added a to-do" })).toContainText("review Nov 15");
+  await browserExpect(first.getByRole("group", { name: /^Added a to-do: Call the vet/ })).toContainText("review Nov 15");
   // Once it has opened all the way: the row below has gone down by as much as this one grew.
   const grown = async () => (await first.boundingBox())!.height - narrow.height;
-  await browserExpect.poll(async () => { const by = await grown(); await page.waitForTimeout(100); return by > 40 && by === await grown(); }).toBe(true);
+  await browserExpect.poll(async () => { const by = await grown(); await page.waitForTimeout(100); return by > 20 && by === await grown(); }).toBe(true);
   const opened = (await first.boundingBox())!;
   await shot("opened");
   expect(opened.y).toBeCloseTo(narrow.y, 0);
@@ -107,6 +112,37 @@ it("the keyboard goes from row to row, opens one under itself and closes it; its
   await browserExpect(opener).toHaveAttribute("aria-expanded", "false");
   await browserExpect(first.getByRole("button", { name: "Raw data" })).toHaveCount(0);
   await browserExpect.poll(async () => (await first.boundingBox())!.width).toBeCloseTo(narrow.width, 0);
+});
+
+it("a sentence the column cuts opens to the whole of it, and where it fits there is nothing to open; opening and closing, the row's name stays put and no frame jumps", async () => {
+  const t = Date.now() - 60_000, note = "Use the cheaper model from the next step on, and one sentence a change";
+  record([["user", "Tell it.", t], ["assistant", "Told.", t + 9_000]], [[{ id: "n1", tool: "task_message", input: { id: "s13", text: note }, out: "Passed to s13." }, t + 1_000], [send("7", LONG_WORDS), t + 2_000]]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload();
+  const row = rows().first(), opener = row.locator("[data-slot=left-row]");
+  await browserExpect(row).toContainText(note);
+  await browserExpect(row.getByRole("button")).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await browserExpect(row.getByRole("button")).toHaveCount(1);
+  for (const open of [true, false]) {
+    const frames = await opener.evaluate((button, open) => new Promise<{ name: number; height: number }[]>((done) => {
+      const li = button.closest("li")!, out: { name: number; height: number }[] = [];
+      // From the row's own top: the chat may be scrolling with what grows at its end.
+      const read = () => { const { top, height } = li.getBoundingClientRect(); out.push({ name: li.querySelector("[data-slot=left-name]")!.getBoundingClientRect().top - top, height }); };
+      read(); (button as HTMLElement).click();
+      const still = () => (li.getAttribute("data-open") === "true") === open && !li.querySelector("[data-moving]") && !li.getAnimations({ subtree: true }).length;
+      const tick = () => { read(); if (out.length > 120 || (out.length > 10 && still())) done(out); else requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
+    }), open);
+    const heights = frames.map((f) => f.height), told = heights.map((h) => h.toFixed(1)).join(" "), ends = [heights[0]!, heights.at(-1)!];
+    for (const { name } of frames) expect(name, told).toBeCloseTo(frames[0]!.name, 0);
+    // The line under the name goes as the text below it comes: the row is never shorter, or taller, than it begins and ends.
+    expect(ends[open ? 1 : 0], told).toBeGreaterThan(ends[open ? 0 : 1]! + 10);
+    expect(Math.min(...heights), told).toBeGreaterThan(Math.min(...ends) - 1);
+    expect(Math.max(...heights), told).toBeLessThan(Math.max(...ends) + 1);
+    if (open) { await browserExpect(row.locator("[data-slot=left-text]")).toHaveText(note); await browserExpect(row.locator("[data-slot=left-words]")).toHaveCount(0); }
+    else await browserExpect(row.locator("[data-slot=left-words]")).toHaveText(note);
+  }
 });
 
 const pause = (ms = 30) => new Promise((done) => setTimeout(done, ms));

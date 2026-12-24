@@ -129,8 +129,8 @@ export function ReactionPills({ reactions, agent, className }: { reactions: read
       const label = shown.pending ? t("reaction.sending", { sentence: said }) : said;
       const reactionKey = `${shown.from}:${shown.reaction.kind}`;
       return <span key={pill} role={exiting ? undefined : "img"} aria-label={exiting ? undefined : label} aria-hidden={exiting || undefined} title={label}
-        className={cn(exiting ? "motion-pop-out" : fresh.has(reactionKey) && "motion-enter", "inline-flex h-6 min-w-6 max-w-full items-center justify-center gap-1 rounded-full border bg-card px-1.5 text-[13px] leading-none shadow-xs",
-          shown.from === "agent" && "border-primary/30 bg-primary/10", shown.pending && "opacity-60")}>
+        className={cn(exiting ? "motion-pop-out" : fresh.has(reactionKey) && "motion-enter", "inline-flex h-6 min-w-6 max-w-full items-center justify-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--foreground)_8%,var(--background))] px-1.5 text-[13px] leading-none ring-2 ring-background",
+          shown.from === "agent" && "bg-[color-mix(in_srgb,var(--primary)_12%,var(--background))]", shown.pending && "opacity-60")}>
         <span aria-hidden="true" className="shrink-0">{shown.reaction.emoji}</span>
         {shown.from === "agent" && <span aria-hidden="true" className="min-w-0 truncate font-sans text-[11px] font-medium text-muted-foreground">{agent}</span>}
         {when && <time aria-hidden="true" data-slot="reaction-when" dateTime={new Date(shown.at!).toISOString()} title={messageDateTime(shown.at!)}

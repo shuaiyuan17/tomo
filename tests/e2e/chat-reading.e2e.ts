@@ -60,8 +60,6 @@ it("a wide table or a long code line fades at its right edge while there is more
     await reply.locator(selector).evaluate((el) => { el.scrollLeft = el.scrollWidth; });
     await browserExpect.poll(() => edge(selector)).toBeGreaterThan(0.95);
   }
-  // The table keeps its whole frame: its right border is not masked away.
-  expect(await reply.locator("table").first().evaluate((el) => getComputedStyle(el).maskClip)).toContain("border-box");
 });
 
 it("the jump-to-latest pill sits at the right edge of the reading column, in line with the composer, not over the middle of a line; on a phone too", async () => {

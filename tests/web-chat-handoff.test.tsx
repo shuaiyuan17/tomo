@@ -8,8 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { WebRequest } from "../src/web/protocol.js";
-import { LiveReply, PendingMessage, ThinkingDots, type RowActions } from "../web/src/conversation-rows.js";
+import type { HistoryMessage, WebRequest } from "../src/web/protocol.js";
+import { LiveReply, parseHistory, PendingMessage, RecordedMessage, ThinkingDots, type RowActions } from "../web/src/conversation-rows.js";
 import { Thinking } from "../web/src/tool-calls.js";
 import { ReactionPills } from "../web/src/components/ai/message-actions.js";
 import { REACTIONS } from "../web/src/reactions.js";
@@ -51,6 +51,22 @@ describe("a streamed reply", () => {
     expect(first).toContain("Tomo");
     expect(later).not.toContain(">Tomo<");
     expect(later).toMatch(/class="[^"]*-mt-7/);
+  });
+});
+
+describe("the agent's name over a reply", () => {
+  it("is for a screen reader only, live and recorded alike, under the same gap; anyone else's still shows", () => {
+    const header = (html: string, name: string) => { const host = document.createElement("div"); host.innerHTML = html; return [...host.querySelectorAll("span")].find((el) => el.textContent === name)!; };
+    const block = { id: "b1", requestId: "r1", sessionId: "dm:owner", text: "Hello." } as Parameters<typeof LiveReply>[0]["block"];
+    const live = header(renderToStaticMarkup(createElement(LiveReply, { block, enter: false, agent: "Tomo", sessionId: "dm:owner" })), "Tomo");
+    const row = (message: HistoryMessage) => { const [{ parsed }] = parseHistory([message]); return renderToStaticMarkup(createElement(RecordedMessage, { message, parsed, reactions: [], pilled: false, showTime: false, showChannel: false,
+      flash: false, confirming: false, receipts: true, agent: "Tomo", group: false, writable: true, live: false, sessionId: "dm:owner", actions })); };
+    const recorded = header(row({ id: "1", role: "assistant", channel: "web", content: "Hello.", timestamp: 1 }), "Tomo");
+    expect(live.className).toBe("sr-only");
+    expect(recorded.className).toBe("sr-only");
+    expect(live.parentElement!.className).toBe(recorded.parentElement!.className);
+    const friend = header(row({ id: "2", role: "user", channel: "imessage", content: "[group: Hikers] Robin: 8 works", timestamp: 1, group: { title: "Hikers", sender: "Robin", text: "8 works" } } as HistoryMessage), "Robin");
+    expect(friend.className).not.toContain("sr-only");
   });
 });
 

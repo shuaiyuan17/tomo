@@ -108,7 +108,8 @@ export function forgetLinkAnswers(): void { answers.clear(); }
 
 // ---- the cards ------------------------------------------------------------------------------
 
-const CARD = "relative block w-[340px] max-w-full overflow-hidden rounded-xl border bg-card text-left font-sans text-foreground no-underline shadow-(--shadow-card)";
+/** Its link's focus ring is drawn inside: the card clips what is outside it. */
+const CARD = "relative block w-[340px] max-w-full overflow-hidden rounded-lg bg-block text-left font-sans text-foreground no-underline [&>a:first-child]:rounded-[inherit] [&>a:first-child]:-outline-offset-2";
 const HEIGHT = { page: "h-[88px]", music: "h-[88px]", place: "h-[196px]" } as const;
 
 function LinkCard({ url, kind, sessionId }: { url: string; kind: LinkKind; sessionId: string }) {
@@ -151,12 +152,11 @@ function CardImage({ src, className, children }: { src?: string; className?: str
 /** A link with nothing to show: the card it would have had, with the address in full where the title goes. */
 function PlainCard({ url, kind, className }: { url: string; kind: LinkKind["kind"]; className: string }) {
   const host = sourceHost(url);
-  const icon = kind === "music" ? <Music2 className="size-6" strokeWidth={1.5} /> : kind === "place" ? <MapPin className="size-6" strokeWidth={1.5} /> : <Globe className="size-6" strokeWidth={1.5} />;
   return <div className={cn(CARD, className, "group/card flex", kind === "place" && "flex-col")}>
     <a href={url} {...LINK_PROPS} data-press="card" aria-label={i18n.t("chat:linkCard.open", { title: url, site: host })}
       className={cn("flex min-h-0 min-w-0 flex-1 text-inherit no-underline transition-[background-color,scale] hover:bg-foreground/[0.025]", kind === "place" && "flex-col")}>
-      <span aria-hidden="true" className={cn("grid shrink-0 place-items-center bg-foreground/[0.05] text-muted-foreground/60", kind === "place" ? "h-[128px] border-b" : "aspect-square h-full border-r")}>{icon}</span>
-      <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 py-2 pr-10 pl-3.5">
+      {kind === "place" && <span aria-hidden="true" className="grid h-[128px] shrink-0 place-items-center bg-foreground/[0.05] text-muted-foreground/60"><MapPin className="size-6" strokeWidth={1.5} /></span>}
+      <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 py-2 pr-10 pl-4">
         <span className="truncate text-[13px] leading-snug font-medium">{host}</span>
         <span className="line-clamp-2 text-[12px] leading-snug break-all text-muted-foreground">{url}</span>
       </span>
@@ -170,11 +170,11 @@ function PageCard({ preview, className }: { preview: Extract<WebLinkPreview, { k
   return <div className={cn(CARD, className, "group/card flex")}>
     <a href={preview.url} {...LINK_PROPS} data-press="card" aria-label={i18n.t("chat:linkCard.open", { title: preview.title, site })}
       className="flex min-w-0 flex-1 text-inherit no-underline transition-[background-color,scale] hover:bg-foreground/[0.025]">
-      <CardImage src={preview.image} className="aspect-square h-full border-r"><Globe className="size-6" strokeWidth={1.5} /></CardImage>
+      {preview.image && <CardImage src={preview.image} className="aspect-square h-full"><Globe className="size-6" strokeWidth={1.5} /></CardImage>}
       <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 py-2 pr-10 pl-3.5">
         <span className="line-clamp-2 text-[13px] leading-[1.35] font-medium">{preview.title}</span>
         {preview.description && <span className="truncate text-[12px] leading-snug text-muted-foreground">{preview.description}</span>}
-        <span className="truncate text-[11px] leading-snug text-muted-foreground/80">{site}</span>
+        <span className="truncate text-[11px] leading-snug text-muted-foreground">{site}</span>
       </span>
     </a>
     <CopyLink url={preview.url} />
@@ -198,7 +198,7 @@ function CopyLink({ url, className }: { url: string; className?: string }) {
   return <>
     <button type="button" data-press="icon" data-copy-link="" aria-label={label} title={label}
       onClick={() => { navigator.clipboard.writeText(url).then(() => setCopied(true), () => {}); }}
-      className={cn("absolute top-2 right-2 z-[1] grid size-7 place-items-center rounded-md bg-card/90 text-muted-foreground fade-0 shadow-[0_0_0_1px_var(--border)] transition-[--fade,color,scale] hover:text-foreground focus-visible:fade-100 group-hover/card:fade-100 group-focus-within/card:fade-100 [@media(hover:none)]:fade-100",
+      className={cn("absolute top-2 right-2 z-[1] grid size-7 place-items-center rounded-[6px] bg-(--surface)/90 text-muted-foreground fade-0 transition-[--fade,color,scale] hover:text-foreground focus-visible:fade-100 group-hover/card:fade-100 group-focus-within/card:fade-100 [@media(hover:none)]:fade-100",
         copied && "fade-100", className)}>
       <IconSwap swap={copied ? "copied" : "copy"}>{copied ? <Check className="size-3.5" strokeWidth={2} /> : <Link2 className="size-3.5" strokeWidth={1.75} />}</IconSwap>
     </button>
@@ -215,11 +215,11 @@ function MusicCard({ preview, className }: { preview: Extract<WebLinkPreview, { 
   return <div className={cn(CARD, className, "group/card flex")}>
     <a href={preview.url} {...LINK_PROPS} data-press="card" aria-label={i18n.t("chat:linkCard.open", { title: preview.title, site })}
       className="flex min-w-0 flex-1 text-inherit no-underline transition-[background-color,scale] hover:bg-foreground/[0.025]">
-      <CardImage src={preview.image} className="aspect-square h-full border-r"><Music2 className="size-6" strokeWidth={1.5} /></CardImage>
+      {preview.image && <CardImage src={preview.image} className="aspect-square h-full"><Music2 className="size-6" strokeWidth={1.5} /></CardImage>}
       <span className={cn("flex min-w-0 flex-1 flex-col justify-center gap-0.5 py-2 pl-3.5", preview.audio ? "pr-14" : "pr-3.5")}>
         <span className="truncate text-[13.5px] leading-snug font-medium">{preview.title}</span>
         {meta && <span className="truncate text-[12px] leading-snug text-muted-foreground">{meta}</span>}
-        <span className="truncate text-[11px] leading-snug text-muted-foreground/80">{site}</span>
+        <span className="truncate text-[11px] leading-snug text-muted-foreground">{site}</span>
       </span>
     </a>
     {preview.audio && <PreviewButton src={preview.audio} title={preview.title} />}
@@ -279,7 +279,7 @@ function PlaceCard({ preview, className }: { preview: Extract<WebLinkPreview, { 
   return <div className={cn(CARD, className, "group/card flex flex-col")}>
     <a href={preview.url} {...LINK_PROPS} data-press="card" aria-label={i18n.t("chat:linkCard.open", { title: name, site })}
       className="flex min-h-0 flex-1 flex-col text-inherit no-underline transition-[background-color,scale] hover:bg-foreground/[0.025]">
-      <span aria-hidden="true" className="relative block h-[128px] shrink-0 overflow-hidden border-b bg-foreground/[0.05]">
+      <span aria-hidden="true" className="relative block h-[128px] shrink-0 overflow-hidden bg-foreground/[0.05]">
         {point ? <><Tiles lat={point.lat} lng={point.lng} /><Pin /></>
           : <span aria-hidden="true" className="absolute inset-0 grid place-items-center text-muted-foreground/60"><MapPin className="size-6" strokeWidth={1.5} /></span>}
       </span>

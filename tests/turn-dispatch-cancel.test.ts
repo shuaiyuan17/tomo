@@ -863,6 +863,53 @@ describe("a turn the CLI started itself, running ahead of a queued message (F9, 
     await expectHealthy(h);
   });
 
+  it.each(["is refused", "lists the message as still queued"] as const)("two Stops on a parked message: the first's interrupt %s after the second settled it as dropped by the CLI, and the first still answers stopped [P1]", async (answer) => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const h = createTurnHarness({ deps: { createUnownedTurnRequest: () => ({
+      onBlock: async (b: string) => { if (b === "r1") await held; },
+      resolve: () => {}, reject: () => {},
+    }) as never } });
+    const t = await queuedBehindCliTurn(h, [{ text: "r1" }, { gate: "g0" }, { event: REPORT_RESULT_RAW }, { event: RAW_INIT }, { text: "r2a" }, { gate: "cli2" }, REPORT_RESULT]);
+    scriptedSdk.gates.release("g0");
+    await h.settle();
+    const q = scriptedSdk.current(OWNER)!;
+    const p = uuidOf("p");
+    let answerInterrupt!: () => void;
+    const interruptAnswered = new Promise<void>((r) => { answerInterrupt = r; });
+    let interrupts = 0;
+    Object.defineProperty(q, "interrupt", { value: async () => {
+      interrupts++;
+      await interruptAnswered;
+      if (answer === "is refused") throw new Error("interrupt refused");
+      return { still_queued: [p] };
+    } });
+    let answerSecondCancel!: () => void;
+    const secondCancelAnswered = new Promise<void>((r) => { answerSecondCancel = r; });
+    const asked = cancelAnswering(async () => { if (asked.length > 1) await secondCancelAnswered; return false; });
+    // Read ahead, the first turn's result: the CLI may be running the message, so the first Stop interrupts.
+    const first = h.stop(OWNER);
+    await h.settle();
+    expect(interrupts).toBe(1);
+    // The loop reaches that result and a second turn the CLI started itself: the message waits behind it.
+    release();
+    await h.settle();
+    const second = h.stop(OWNER);
+    await h.settle();
+    q.dropQueued(p);
+    await h.settle();
+    answerSecondCancel();
+    expect(await second).toBe(true);
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext).toMatchObject({ stopped: true, notRun: true });
+    answerInterrupt();
+    expect(await first).toBe(true);
+    scriptedSdk.gates.release("cli2");
+    await h.settle();
+    await expectHealthy(h);
+  });
+
   it.each(["its echo", "`started`"] as const)("a Stop once %s, read ahead, says the CLI took the parked message: the interrupt, as on a turn of its own [P1, F9]", async (signal) => {
     let release!: () => void;
     const held = new Promise<void>((r) => { release = r; });

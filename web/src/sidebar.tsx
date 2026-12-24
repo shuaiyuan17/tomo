@@ -8,15 +8,13 @@ import { SelectionPill, selectionContent, thumb } from "@/components/ui/selectio
 import { Tip } from "@/components/ui/tooltip";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { View } from "./app-header.js";
-import { CompactButton } from "./compact-button.js";
-import { MeterRow } from "./meter-row.js";
+import { ContextDial } from "./context-dial.js";
 import { PlanUsage } from "./plan-usage.js";
 import { SpacesSection } from "./spaces.js";
 import { pickerSessions as pickerList } from "./session-order.js";
 import type { Theme } from "./theme.js";
-import { useWebSelector, type WebState, type WebStore } from "./use-web.js";
+import { useWebSelector, type WebStore } from "./use-web.js";
 import { useTranslation } from "./i18n/index.js";
-import { formatCompact, formatNumber } from "./i18n/format.js";
 import { useIntro } from "./intro.js";
 import { cn } from "@/lib/utils";
 
@@ -28,8 +26,10 @@ const NAVIGATION = [["conversation", "nav.conversation", MessageCircle], ["home"
 
 /**
  * The sidebar: where to go (conversation, Home, the Shelf, the Study), which
- * conversation, its context window, plan usage and the theme. At phone width
- * it is a drawer (a modal layer) behind the top bar's menu button.
+ * conversation, its context window, plan usage and the theme. The places and
+ * the foot stay put; the conversations between them scroll, or the whole
+ * sidebar where the window is too short for that (`short:`). At phone width it
+ * is a drawer (a modal layer) behind the top bar's menu button.
  */
 export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, drawer, drawerShown, drawerMounted, phone, inert, sessions, ownerId, session, onSelect, onOpenSpace, closeDrawer, theme, onTheme, store }: {
   sidebarRef: Ref<HTMLElement>; view: View; onNavigate: (view: View) => void;
@@ -53,7 +53,7 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
   return <aside ref={sidebarRef} id="sidebar" data-intro="shell" data-state={(drawerShown ?? drawer) ? "open" : "closed"} {...(drawer ? { role: "dialog", "aria-modal": true } : {})}
     className={`flex w-(--sidebar-w) shrink-0 flex-col gap-1 overflow-y-auto bg-sidebar-surface px-4 pt-4 pb-4 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin] max-overlay:px-3.5 max-[800px]:px-3 max-phone:fixed max-phone:top-(--app-header) max-phone:bottom-0 max-phone:left-0 max-phone:z-30 max-phone:w-[min(320px,86vw)] max-phone:bg-background max-phone:px-4 max-phone:pt-4 max-phone:pb-[max(1.25rem,env(safe-area-inset-bottom))] max-phone:shadow-2xl max-phone:data-[state=closed]:-translate-x-full max-phone:data-[state=closed]:shadow-none${drawerMounted ? " max-phone:transition-[translate,box-shadow] max-phone:duration-[220ms]" : ""}`}
     aria-label={t("sidebar.label")} inert={inert || (phone && !drawer)} aria-hidden={phone && !drawer ? true : undefined}>
-    <nav aria-label={t("sidebar.workspace")} data-intro="title" className="isolate mb-6 flex flex-col gap-0.5">
+    <nav aria-label={t("sidebar.workspace")} data-intro="title" className="isolate mb-6 flex shrink-0 flex-col gap-0.5">
       {NAVIGATION.map(([target, label, Icon]) =>
         <Button key={label} variant="ghost" data-press="row" aria-current={currentPlace === target ? "page" : undefined} onClick={() => { onNavigate(target); if (drawer) closeDrawer(false); }}
           className="relative h-8 justify-start gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground aria-[current=page]:bg-transparent aria-[current=page]:font-medium aria-[current=page]:text-foreground max-phone:h-10 max-phone:text-[14px]">
@@ -62,18 +62,20 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
     </nav>
     {/* What was loaded (the conversations, the context window, plan usage): the entrance's last layer. */}
     <div {...intro} className={cn("flex grow flex-col gap-1", intro.className)}>
-      <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
-        <p className="eyebrow">{t("sidebar.conversations")}</p>
-        <span id="session-label" className="sr-only">{t("sidebar.session")}</span>
-        {session?.kind === "group" && <Badge variant="outline" className="rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground">{t("sidebar.readOnly")}</Badge>}
+      {/* Its edges reach past the rows: the ring's tap target, focus rings and the scrollbar stay clear of the clip. */}
+      <div data-testid="sidebar-scroll" className="-mx-3 -mt-3 flex min-h-36 shrink grow basis-0 flex-col gap-1 overflow-y-auto px-3 pt-3 pb-5 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin] [mask-image:linear-gradient(to_bottom,black_calc(100%-20px),transparent)] short:flex-none short:overflow-visible short:[mask-image:none]">
+        <div className="relative mb-2 flex h-5 shrink-0 items-center gap-2 px-0.5">
+          <p className="eyebrow mr-auto truncate">{t("sidebar.conversations")}</p>
+          <span id="session-label" className="sr-only">{t("sidebar.session")}</span>
+          {session?.kind === "group" && <Badge variant="outline" className="rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground">{t("sidebar.readOnly")}</Badge>}
+          {session && <ConnectedContextDial session={session} store={store} />}
+        </div>
+        <SessionPicker sessions={sessions} ownerId={ownerId} session={session} onSelect={onSelect} drawer={drawer} closeDrawer={closeDrawer} />
+        {session?.kind === "group" && <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{t("sidebar.groupNote")}</p>}
+        <SpacesSection store={store} sessions={sessions} current={currentSpace} pill={navPill} onOpen={(id) => { onOpenSpace(id); if (drawer) closeDrawer(false); }} />
       </div>
-      <SessionPicker sessions={sessions} ownerId={ownerId} session={session} onSelect={onSelect} drawer={drawer} closeDrawer={closeDrawer} />
-      {session?.kind === "group" && <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{t("sidebar.groupNote")}</p>}
-      <SpacesSection store={store} sessions={sessions} current={currentSpace} pill={navPill} onOpen={(id) => { onOpenSpace(id); if (drawer) closeDrawer(false); }} />
-      <ConnectedContextWindow session={session} store={store} />
       <ConnectedPlanUsage store={store} />
-      {/* Theme: pinned to the bottom of the sidebar (and of the phone drawer). */}
-      <div className="mt-auto flex items-center justify-between gap-3 px-0.5 pt-6 max-phone:mt-6">
+      <div className="mt-auto flex shrink-0 items-center justify-between gap-3 px-0.5 pt-4">
         <span className="eyebrow">{t("theme.heading")}</span>
         <ToggleGroup type="single" data-theme-toggle aria-label={t("theme.label")} value={theme} onValueChange={(value) => { if (value) onTheme(value as Theme); }}
           className="isolate rounded-xl bg-foreground/[0.05] p-0.5 max-phone:rounded-[13px]">
@@ -149,7 +151,7 @@ function ConnectedPlanUsage({ store }: { store: WebStore }) {
   return <PlanUsage ready={ready} locked={locked} live={live} epoch={epoch} />;
 }
 
-function ConnectedContextWindow({ session, store }: { session?: WebSession; store: WebStore }) {
+function ConnectedContextDial({ session, store }: { session: WebSession; store: WebStore }) {
   const bootstrap = useWebSelector(store, (s) => s.bootstrap);
   const compact = useWebSelector(store, (s) => s.compact);
   const running = useWebSelector(store, (s) => {
@@ -159,26 +161,6 @@ function ConnectedContextWindow({ session, store }: { session?: WebSession; stor
     for (const task of s.tasks) if (task.sessionId === ownerId && task.state === "running" && !task.ambient) count++;
     return count;
   });
-  return <ContextWindowView session={session} bootstrap={bootstrap} refreshBootstrap={store.refreshBootstrap} compact={compact} running={running} />;
+  // Keyed: a popover left open does not carry over to another conversation.
+  return <ContextDial key={session.id} session={session} bootstrap={bootstrap} refresh={store.refreshBootstrap} running={running} request={compact} />;
 }
-
-/** The selected conversation's context window, with Compact for the owner's own. */
-const ContextWindowView = memo(function ContextWindowView({ session, bootstrap, refreshBootstrap, compact, running }: {
-  session?: WebSession; bootstrap: WebState["bootstrap"]; refreshBootstrap: WebStore["refreshBootstrap"]; compact: WebState["compact"]; running: number;
-}) {
-  const { t } = useTranslation();
-  const usage = session?.stats;
-  const ownerId = bootstrap?.ownerId;
-  const share = usage?.contextMax ? usage.contextUsed / usage.contextMax : undefined;
-  return <section className="group/context relative mt-7 px-0.5" aria-labelledby="context-heading">
-    <h2 className="sr-only" id="context-heading">{t("context.heading")}</h2>
-    <MeterRow name={t("context.name")} label={t("context.progress")}
-      detail={<span className="inline-flex items-baseline gap-2">
-        <CompactButton bootstrap={bootstrap} refresh={refreshBootstrap} ownerSession={!!session && session.id === ownerId}
-          running={running} request={compact} />
-        {usage?.contextMax ? `${usage.contextEstimated ? "~" : ""}${formatCompact(usage.contextUsed, 0)}` : null}</span>}
-      title={usage?.contextMax ? `${formatNumber(usage.contextUsed)} / ${formatNumber(usage.contextMax)}${t("format.separator")}${usage.contextEstimated ? t("context.estimated") : t("context.reported")}` : t("context.empty")}
-      value={share === undefined ? "—" : formatNumber(Math.min(1, share), { style: "percent" })} percent={share === undefined ? undefined : share * 100}
-      tone={share === undefined || share < 0.8 ? undefined : share >= 0.95 ? "destructive" : "warn"} />
-  </section>;
-});

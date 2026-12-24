@@ -19,7 +19,7 @@ import type { SkillList } from "../workspace/skills-dir.js";
 import type { UsageLedgerRow } from "../usage/ledger.js";
 import { SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
 import { DELIVERY_TIMEOUT_MS } from "./turn-timeouts.js";
-import { QUERY_TIMEOUT_ERROR_PREFIX, STEER_MERGED, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, TurnInterruptedError, type QueryResult } from "./sdk-result.js";
+import { STEER_MERGED, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, TurnInterruptedError, type QueryResult } from "./sdk-result.js";
 import { spawnDenial } from "./spawn-gate.js";
 import { usesLcmCompact } from "./sdk-options.js";
 import { ClaudeRuntime, type ClaudeSessionRuntime } from "./claude-runtime.js";
@@ -28,8 +28,9 @@ import type { ModelRef } from "../runtime/model-ref.js";
 import type { PreparedOpencodeSession } from "../runtime/opencode/index.js";
 import type { RuntimeSession, StopOutcome } from "../runtime/session.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
-import type { ReplyContext, TurnAttempt, TurnRequest } from "./turn-request.js";
-import { createTurnAttempt, transcriptHoldsMessage } from "./folded-steer.js";
+import type { TurnAttempt } from "./turn-request.js";
+import { transcriptHoldsMessage } from "./folded-steer.js";
+import { Attempt, RequestDispatch, classifyAttemptError, retryDiedWith, type AttemptOutcome, type DispatchToken, type RetryDecision, type SessionErrorOutcome } from "./turn-attempts.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { assertSharedProfileHistory, profileMonitorForModel, requireAvailableProfile, subscriptionFailoverEnabled } from "./subscription-routing.js";
 import type { SubscriptionProfileMonitor, SubscriptionProfile } from "./subscription-profiles.js";
@@ -59,12 +60,6 @@ const REWIND_SUSPEND_TIMEOUT_MS = 10_000;
 /** How often stopTurnsForGood looks whether the stopped turns have ended. */
 const STOP_POLL_MS = 250;
 
-/**
- * One dispatched turn's mark, read at its next step: why it was ended on
- * purpose, never to be retried. `rewound`: /rewind or /new (`onRewound`);
- * `stopped`: stopTurnsForGood (the turn ends stopped).
- */
-type DispatchToken = { interrupted: false | "rewound" | "stopped" };
 /** How long a forced compaction lets a turn already running on the session finish before interrupting it. */
 const FORCE_COMPACT_IDLE_WAIT_MS = 5 * 60_000;
 
@@ -81,21 +76,6 @@ export const SDK_CLI_KILL_MS = 7_000;
 export const IDLE_REAP_CLOSE_WAIT_MS = 10_000;
 
 /**
- * Lifecycle failures a reset-and-retry can fix ("No conversation found", the
- * child gone). Narrow: a retry re-runs the whole turn and its side effects.
- * The child is gone however it died: the SDK's `getProcessExitError` says
- * "process exited with code N" or "process terminated by signal SIG…". A
- * close Tomo makes itself fails the turn first, with its own error
- * (`LiveSession.close`, `interrupt`, `timeoutTurn`), so the child's death that
- * follows reaches no request.
- */
-function isRecoverableSessionError(errMsg: string): boolean {
-  return errMsg.includes("No conversation found")
-    || /session (?:is )?closed/i.test(errMsg)
-    || /process (?:exited|terminated by signal)/i.test(errMsg);
-}
-
-/**
  * How long shutdown waits for in-flight turns to flush their block transcripts.
  * Insurance (close() settles turns synchronously): under the per-block delivery
  * timeout and the ~10s SIGTERM grace, past which SIGKILL loses those entries.
@@ -103,6 +83,15 @@ function isRecoverableSessionError(errMsg: string): boolean {
 export const SHUTDOWN_FLUSH_TIMEOUT_MS = Math.min(DELIVERY_TIMEOUT_MS, 5_000);
 /** How long shutdown waits for a hot-mount already inside `setMcpServers` before closing its session. */
 export const SHUTDOWN_MCP_DRAIN_TIMEOUT_MS = 2_000;
+
+/** A session bound to a subscription profile: its account, the monitor, the rejections seen, whether it sent a turn. */
+type SubscriptionRoute = { profile: SubscriptionProfile; monitor: SubscriptionProfileMonitor; rejections: number; sent: boolean };
+
+/** What `endingOf` makes of an attempt's outcome: the request's answer, an error raised, or the R1 retry. */
+type AttemptEnding =
+  | { kind: "answer"; value: string }
+  | { kind: "raise"; error: unknown }
+  | { kind: "retry"; outcome: SessionErrorOutcome };
 
 /**
  * Owns the live-session lifecycle: creation (resume and pre-resume repair), the
@@ -136,7 +125,7 @@ export class LiveSessionManager {
   readonly links: SessionLinks;
   /** Live sessions built with the SHARED prompt variant (dm: keys only). Absent: the full prompt. */
   private sharedPrompt = new WeakSet<RuntimeSession>();
-  private readonly subscriptionRoutes = new WeakMap<RuntimeSession, { profile: SubscriptionProfile; monitor: SubscriptionProfileMonitor; rejections: number; sent: boolean }>();
+  private readonly subscriptionRoutes = new WeakMap<RuntimeSession, SubscriptionRoute>();
   /** Which subscription profile each conversation runs on. A conversation keeps its account;
    *  only a new conversation (or, with the failover flag, an exhausted account) picks again. */
   private readonly profileBinding = new ProfileBindings(config.dbPath && config.dbPath !== ":memory:" ? join(dirname(config.dbPath), "profile-bindings.json") : undefined);
@@ -1190,29 +1179,14 @@ export class LiveSessionManager {
     return "NO_REPLY";
   }
 
-  /**
-   * A turn whose session shutdown closed under it (`message` holds "closed"):
-   * cut short if the SDK pulled its prompt, in any attempt, else refused (X1,
-   * docs/turn-dispatch-invariants.md). Undefined when it is not that. The one
-   * decision for the first attempt and the retry: an untaken prompt can meet
-   * the close while it waits in `acquireTurn`, during the pre-turn awaits, or
-   * before the CLI pulls it.
-   */
-  private endClosedByShutdown(req: RunWithRetryRequest, message: string, handedOff: boolean, reason: string): string | undefined {
-    if (!this.stopping || !message.includes("closed")) return undefined;
+  /** X1 for a turn that met shutdown: cut short if the SDK pulled its prompt, in any attempt, else refused. */
+  private endByShutdown(req: RunWithRetryRequest, handedOff: boolean, reason: string): string {
     return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, reason);
   }
 
-  /**
-   * X1 for a turn whose session ended once shutdown began: closed by stop(),
-   * or a session error once shutdown had begun (a terminal's signal kills the
-   * CLI children before stop() closes anything). Undefined otherwise.
-   */
-  private endedByShutdown(req: RunWithRetryRequest, message: string, handedOff: boolean, reason: string): string | undefined {
-    const closed = this.endClosedByShutdown(req, message, handedOff, reason);
-    if (closed !== undefined || !(this.stopping || this.shuttingDown) || !isRecoverableSessionError(message)) return closed;
-    log.warn({ key: req.key }, "Session error after shutdown began; not retrying");
-    return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, reason);
+  /** A session error once shutdown began, upstream (beginShutdown) or here: X1's ending, never a retry. */
+  private shutdownBegan(): boolean {
+    return this.stopping || this.shuttingDown;
   }
 
   private async dispatchTurn(req: RunWithRetryRequest): Promise<string> {
@@ -1221,229 +1195,307 @@ export class LiveSessionManager {
     if (!tokens) this.dispatches.set(req.key, tokens = new Set());
     tokens.add(token);
     const endHandoffTurn = this.links.beginTurn(req);
-    // Did the SDK take the prompt, in any attempt?
-    const handOff = { taken: false };
+    const turn = new RequestDispatch(req, token, () => {
+      if (req.transcriptSeqs) this.links.promptHandedOff(req.key, req.transcriptSeqs);
+      req.onPromptHandedOff?.();
+    });
     try {
-      return await this.dispatchTurnOnce(req, token, handOff);
+      // The request's attempts: the first, then at most one R1 retry (settleAttempt).
+      return await this.runFirstAttempt(turn, turn.begin());
     } catch (err) {
       // Only a mark on the token is the owner's: a forced compaction's
       // interrupt raises the same error.
-      if (token.interrupted === "stopped" && err instanceof TurnInterruptedError) return this.endStoppedForGood(req, handOff.taken);
+      if (token.interrupted === "stopped" && err instanceof TurnInterruptedError) return this.endStoppedForGood(req, turn.handOffs > 0);
       if (token.interrupted === "rewound" && err instanceof TurnInterruptedError) req.onRewound?.();
       throw err;
     } finally {
+      // Every way this dispatch ends: no retry for what was folded in; a retry that ran, ended.
+      turn.close();
       endHandoffTurn?.();
       tokens.delete(token);
       if (tokens.size === 0 && this.dispatches.get(req.key) === tokens) this.dispatches.delete(req.key);
     }
   }
 
-  private async dispatchTurnOnce(req: RunWithRetryRequest, token: DispatchToken, handOff: { taken: boolean }): Promise<string> {
-    const { key, prompt, images, documents, steer = false, steerAudience, onBlockAbandoned, hasShipped, origin, silentDelivery } = req;
-    // onBlockRetract's `seq` indexes the sink's onBlock calls for the whole
-    // request, but a retry's session counts its own from zero. Counted here
-    // so the retry's are shifted past the first attempt's (blocks it handed
-    // over and the sink filtered, so nothing shipped and the retry was allowed).
-    let blockCalls = 0;
-    const onBlock = req.onBlock && (async (block: string, outgoing?: string, at?: number): Promise<void> => {
-      blockCalls++;
-      await req.onBlock!(block, outgoing, at);
-    });
-    const onBlockRetract = req.onBlockRetract;
-
-    // `handOffs`: how many attempts the SDK took the prompt in.
-    let handOffs = 0;
-    const onPromptHandedOff = () => {
-      handOff.taken = true;
-      handOffs++;
-      if (req.transcriptSeqs) this.links.promptHandedOff(key, req.transcriptSeqs);
-      req.onPromptHandedOff?.();
-    };
-    const onModelHolds = req.onModelHolds;
-    const abandoned = () => token.interrupted !== false;
-    const notRun = notRunTracker(req.replyContext);
-    // Told to steers the CLI folds into this turn: whether it runs again (R3).
-    // As LiveSession decides it for steers merged into a turn that fails.
-    const ownerShowsFailure = req.replyContext?.interactive === true && !silentDelivery;
-    const attempt = createTurnAttempt(ownerShowsFailure);
-    const retryAttempt = createTurnAttempt(ownerShowsFailure);
-    let fold: Parameters<NonNullable<TurnRequest["onFolded"]>>[0] | undefined;
-    const onFolded: TurnRequest["onFolded"] = (f) => { fold = f; req.onFolded?.(); };
-
-    let session: RuntimeSession | undefined;
-    let profileRechecks = 0;
-    let rejectionsAtSend = 0;
-    let firstPlannedId: string | undefined;
+  /**
+   * The first attempt: its session found here (a failure finding it ends the
+   * attempt like any other), then `runAttempt`. Everything from the last
+   * await to the hand-over is checked with no await: a compact may have
+   * rewritten the file, and a group's turn may have registered on the key,
+   * during the waits.
+   */
+  private async runFirstAttempt(turn: RequestDispatch, attempt: Attempt): Promise<string> {
+    const { key } = turn.req;
+    let text: string;
     try {
       for (;;) {
-        session = await this.sessionForTurn(key, steer, token);
+        const session = attempt.session = await this.sessionForTurn(key, attempt.steer, turn.token);
         // Stopped by /rewind while it was still getting its session.
-        if (token.interrupted) throw new TurnInterruptedError();
+        if (turn.abandoned()) throw new TurnInterruptedError();
         // Shutdown closed the session mid-build: refuse, or the "Session is
         // closed" from send() would record this prompt as a silent turn.
-        if (this.stopping && !session.isAlive()) {
-          return this.refuseForShutdown(req, "session built after stop() began");
-        }
+        if (this.stopping && !session.isAlive()) return await this.settleAttempt(turn, attempt, { kind: "shutdown-at-build" });
         // A steer joins a turn already running; a fresh turn first settles MCP.
-        if (!steer && session.isAlive() && !session.isBusy()) {
+        if (!attempt.steer && session.isAlive() && !session.isBusy()) {
           await this.mcp.beforeTurn(key, session);
           await this.skills.preTurn(key, session);
         }
-        if (token.interrupted) throw new TurnInterruptedError();
-        // Everything from here to the hand-over is checked with no await: a
-        // compact may have rewritten the file, and a group's turn may have
-        // registered on the key, during the waits above.
-        this.refuseForeignTurn(key, session, steer);
-        if (steer && this.deps.refusesSteer?.(key)) throw new SteerDeclinedError();
-        const route = this.subscriptionRoutes.get(session);
-        // Re-checked at most twice: a busy session that cannot switch right now must not spin here.
-        if (route && profileRechecks < 2 && route.monitor.choose(route.profile.name, subscriptionFailoverEnabled())?.name !== route.profile.name) {
-          profileRechecks++;
-          if (steer) throw new SteerDeclinedError();
-          continue;
-        }
-        if (this.reloadDueBeforeTurn(key, session)) continue; // getOrCreateLiveSession reloads it
-        if (!this.lacksRequiredSharedPrompt(key, session)) break;
-        if (steer) throw new SteerDeclinedError();
+        if (this.readyForPrompt(turn, attempt, session)) break;
       }
-      const bound = this.subscriptionRoutes.get(session);
-      if (bound) {
-        rejectionsAtSend = bound.rejections;
-        if (!bound.sent) firstPlannedId = this.linkStore.plannedId(session);
-        bound.sent = true;
-      }
-      const sessionPrompt = this.links.handoffPrompt(req, session, this.promptNotes.promptFor(key, req.contextNote, session, prompt));
-      return await this.runTurnOnSession(key, session, steer, () => !notRun.attemptRanNothing() && (handOffs > 0 || req.replyContext?.stopped !== true), () => (steer
-        ? session!.steer({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience: steerAudience, join: {
-          replyContext: req.replyContext, onJoined: req.onJoined, onHandedOff: req.onHandedOff,
-          onPromptHandedOff, onFolded, onNotRun: notRun.onNotRun,
-          canJoin: () => this.deps.isOwnAudienceTurn(key) }, attempt })
-        : session!.send({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds, attempt, onNotRun: notRun.onNotRun, abandoned })));
+      this.noteAccountSend(attempt, attempt.session);
+      text = this.attemptPrompt(turn.req, attempt.session);
     } catch (err) {
-      // Declined before injection: nothing ran. The caller re-queues it.
-      if (err instanceof SteerDeclinedError) throw err;
-      // Stopped on purpose by /rewind. Never retried: the turn may already
-      // have run tools, and re-running it from the top would repeat them.
-      // Whatever it failed with (a "Session is closed" from a send that had
-      // not yet claimed the session included), it ends as interrupted.
-      if (err instanceof TurnInterruptedError) throw err;
-      if (token.interrupted) throw new TurnInterruptedError();
-      // Refused before anything reached the model. The caller answers it.
-      if (err instanceof SharedPromptUnavailableError) throw err;
-      // An error result is no session error: already recorded, and never
-      // retried (blocks may have shipped). Exceptions: a resume that found no
-      // conversation (isResumeMissing) and the quota retry below.
-      const route = session && this.subscriptionRoutes.get(session);
-      const emptyLimitError = !steer && err instanceof SdkResultError && err.apiError?.kind === "rate_limit" && err.apiError.nothingRan;
-      if (route && emptyLimitError && route.rejections === rejectionsAtSend && subscriptionFailoverEnabled()) {
-        // Some CLI failures end before a rate_limit_event arrives. A generic
-        // 429 alone is not enough: ask for this account's actual windows.
-        await route.monitor.refresh();
+      return await this.attemptFailed(turn, attempt, err);
+    }
+    return await this.runAttempt(turn, attempt, text);
+  }
+
+  /**
+   * The first attempt's session, after its waits: throws what refuses the
+   * turn, false to look again (another account, a reload due), true to send.
+   */
+  private readyForPrompt(turn: RequestDispatch, attempt: Attempt, session: RuntimeSession): boolean {
+    const { key } = turn.req;
+    const { steer } = attempt;
+    if (turn.abandoned()) throw new TurnInterruptedError();
+    this.refuseForeignTurn(key, session, steer);
+    if (steer && this.deps.refusesSteer?.(key)) throw new SteerDeclinedError();
+    const route = this.subscriptionRoutes.get(session);
+    // Re-checked at most twice: a busy session that cannot switch right now must not spin here.
+    if (route && attempt.profileRechecks < 2 && route.monitor.choose(route.profile.name, subscriptionFailoverEnabled())?.name !== route.profile.name) {
+      attempt.profileRechecks++;
+      if (steer) throw new SteerDeclinedError();
+      return false;
+    }
+    if (this.reloadDueBeforeTurn(key, session)) return false; // getOrCreateLiveSession reloads it
+    if (!this.lacksRequiredSharedPrompt(key, session)) return true;
+    if (steer) throw new SteerDeclinedError();
+    return false;
+  }
+
+  /** The first attempt's send on an account-routed session: the rejections so far, and a first send's unwritten planned id (the quota retry may reuse it). */
+  private noteAccountSend(attempt: Attempt, session: RuntimeSession): void {
+    const bound = this.subscriptionRoutes.get(session);
+    if (!bound) return;
+    attempt.rejectionsAtSend = bound.rejections;
+    if (!bound.sent) attempt.firstPlannedId = this.linkStore.plannedId(session);
+    bound.sent = true;
+  }
+
+  /** The prompt as it goes to this session: its memory note and any runtime hand-off. */
+  private attemptPrompt(req: RunWithRetryRequest, session: RuntimeSession): string {
+    return this.links.handoffPrompt(req, session, this.promptNotes.promptFor(req.key, req.contextNote, session, req.prompt));
+  }
+
+  /**
+   * One attempt on its session (`attempt.session`): the send (or, a first
+   * attempt of a steer, the steer) through `runTurnOnSession`, its outcome,
+   * and what that means (`settleAttempt`). The first attempt and the retry
+   * differ here only in the `Attempt`'s data.
+   */
+  private async runAttempt(turn: RequestDispatch, attempt: Attempt, text: string): Promise<string> {
+    const { req } = turn;
+    const session = attempt.session!;
+    const { key, images, documents, steerAudience, onBlockAbandoned, origin, silentDelivery, onModelHolds } = req;
+    const { onBlock, onPromptHandedOff } = turn;
+    const onBlockRetract = attempt.onBlockRetract();
+    const { onNotRun } = attempt;
+    attempt.sent = true;
+    let outcome: AttemptOutcome;
+    try {
+      outcome = await this.runTurnOnSession(key, session, attempt.steer, attempt.ran, () => (attempt.steer
+        ? session.steer({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience: steerAudience, join: {
+          replyContext: req.replyContext, onJoined: req.onJoined, onHandedOff: req.onHandedOff,
+          onPromptHandedOff, onFolded: turn.onFolded, onNotRun,
+          canJoin: () => this.deps.isOwnAudienceTurn(key) }, attempt: attempt.folds })
+        : session.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds, attempt: attempt.folds, onNotRun, abandoned: turn.abandoned })));
+    } catch (err) {
+      return await this.attemptFailed(turn, attempt, err);
+    }
+    return await this.settleAttempt(turn, attempt, outcome);
+  }
+
+  /**
+   * A failed attempt: its outcome (`classifyAttemptError`), settled. Only a first
+   * attempt, not a steer, on an exhausted account another can take is a
+   * quota retry: some CLI failures end before a rate_limit_event arrives, and
+   * a generic 429 alone is not enough, so this account's windows are asked
+   * first. The token is read after that read: an interruption landing during
+   * it ends the turn (F12).
+   */
+  private async attemptFailed(turn: RequestDispatch, attempt: Attempt, err: unknown): Promise<string> {
+    const route = attempt.session && this.subscriptionRoutes.get(attempt.session);
+    const emptyLimitError = !attempt.retry && !attempt.steer && !turn.abandoned() && err instanceof SdkResultError && err.apiError?.kind === "rate_limit" && err.apiError.nothingRan;
+    if (route && emptyLimitError && route.rejections === attempt.rejectionsAtSend && subscriptionFailoverEnabled()) await route.monitor.refresh();
+    const alternative = emptyLimitError && route?.monitor.choose(route.profile.name, subscriptionFailoverEnabled());
+    const quotaRetry = !!route && !!alternative && alternative.name !== route.profile.name
+      && route.monitor.rows().some((row) => row.profile.name === route.profile.name && row.state === "exhausted");
+    return await this.settleAttempt(turn, attempt, classifyAttemptError(err, { retry: attempt.retry, interrupted: turn.abandoned(), stopping: this.stopping, quotaRetry }));
+  }
+
+  /**
+   * What an attempt's outcome means, given the request's history (`endingOf`,
+   * the one switch): an answer, an error raised, or the R1 retry.
+   */
+  private async settleAttempt(turn: RequestDispatch, attempt: Attempt, outcome: AttemptOutcome): Promise<string> {
+    // A retry that was sent and died tells the steers merged into it first,
+    // with what it died of (R3); one that ended before it was sent has none.
+    const died = attempt.earlier && attempt.sent ? retryDiedWith(outcome) : undefined;
+    if (died) attempt.earlier!.folds.endRetry(died);
+    const ending = this.endingOf(turn, attempt, outcome);
+    switch (ending.kind) {
+      case "answer": return ending.value;
+      case "raise": throw ending.error;
+      case "retry": return await this.retryAfterSessionError(turn, attempt, ending.outcome);
+      default: {
+        const unplaced: never = ending;
+        throw new Error(`unplaced attempt ending ${JSON.stringify(unplaced)}`);
       }
-      const alternative = emptyLimitError && route?.monitor.choose(route.profile.name, subscriptionFailoverEnabled());
-      const quotaRetry = route && alternative && alternative.name !== route.profile.name
-        && route.monitor.rows().some((row) => row.profile.name === route.profile.name && row.state === "exhausted");
-      if (err instanceof SdkResultError && !err.isResumeMissing && !quotaRetry) throw err;
+    }
+  }
 
-      // A missing-conversation result reaches here only with every error saying
-      // so (isResumeMissing); give it the phrase the retry path matches on.
-      const errMsg = err instanceof SdkResultError && err.isResumeMissing ? "No conversation found" : err instanceof Error ? err.message : "";
-
-      const closedByShutdown = this.endClosedByShutdown(req, errMsg, handOff.taken, "session closed before it took the prompt");
-      if (closedByShutdown !== undefined) return closedByShutdown;
-
-      if (errMsg.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
+  /** Every way an attempt ends, in one exhaustive switch over its outcome. */
+  private endingOf(turn: RequestDispatch, attempt: Attempt, outcome: AttemptOutcome): AttemptEnding {
+    const { req } = turn;
+    switch (outcome.kind) {
+      case "replied":
+      case "merged":
+      case "not-run":
+        return { kind: "answer", value: outcome.response };
+      case "shutdown-at-build":
+        // Refused if the SDK never took the prompt (always, for a first
+        // attempt: its build comes before its send); otherwise cut short.
+        return { kind: "answer", value: this.endByShutdown(req, turn.handOffs > 0, attempt.retry ? "retry session built after stop() began" : "session built after stop() began") };
+      case "not-retried":
+        // A group's turn never runs on the full prompt: the original error,
+        // since the first attempt may have reached the model.
+        if (outcome.why === "full-prompt") log.warn({ key: req.key }, "Not retrying a group's turn: the replacement session has the full prompt");
+        return { kind: "raise", error: outcome.error };
+      case "interrupted":
+        // Never retried: the turn may already have run tools, and re-running
+        // it from the top would repeat them.
+        return { kind: "raise", error: outcome.raised };
+      case "declined":
+      case "shared-prompt-unavailable":
+      case "error-result":
+      case "thrown":
+        return { kind: "raise", error: outcome.error };
+      case "closed-by-shutdown":
+        return this.shutdownEnding(turn, attempt, "session closed before it took the prompt");
+      case "session-error":
+        if (this.shutdownEnded(req.key, outcome)) return this.shutdownEnding(turn, attempt, "session error after shutdown began");
+        // Exactly one retry (R1).
+        return attempt.retry ? { kind: "raise", error: outcome.error } : { kind: "retry", outcome };
+      case "timed-out":
         // Keep the conversation: closing kills the child, the next turn resumes.
         // Retiring it would turn one slow turn into a lost one. Repeats are
         // bounded where turns start (MAX_FAIL_STREAK for a task).
-        log.warn({ err, key }, "Query timed out; closed the live session, the conversation stays linked and resumes on the next turn");
-        this.closeTimedOut(key, session);
-        throw err;
+        log.warn({ err: outcome.error, key: req.key }, attempt.retry
+          ? "Retried query timed out; closed the live session, the conversation stays linked"
+          : "Query timed out; closed the live session, the conversation stays linked and resumes on the next turn");
+        this.closeTimedOut(req.key, attempt.session);
+        return { kind: "raise", error: outcome.error };
+      default: {
+        const unplaced: never = outcome;
+        throw new Error(`unplaced attempt outcome ${JSON.stringify(unplaced)}`);
       }
-
-      // Session error: reset and retry once.
-      if (quotaRetry || isRecoverableSessionError(errMsg)) {
-        // Once shutdown began, upstream (a terminal's signal kills the CLI
-        // children while Agent.stop is still awaiting) or here: X1's outcome,
-        // not a retry on a CLI that would only be cut short. Not a reset
-        // either: that would unlink the resume id and start the owner over.
-        if (this.stopping || this.shuttingDown) {
-          log.warn({ err, key }, "Session error after shutdown began; not retrying");
-          return handOff.taken ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "session error after shutdown began");
-        }
-
-        if (fold && await this.foldedIntoRetry(key, fold)) return await this.mergedIntoRetry(req, fold.into);
-
-        // No retry once anything shipped: a re-run is a new sampling, so it
-        // would repeat or swallow blocks; skipping by index is unsound. Turns
-        // that shipped nothing still retry.
-        if (hasShipped?.()) {
-          log.warn(
-            { err, key },
-            "Session error after a block already shipped; refusing to retry (a retry would re-send delivered blocks)",
-          );
-          throw err;
-        }
-
-        log.warn({ err, key }, quotaRetry ? "Subscription exhausted before any work; retrying on the available profile" : "Session error, resetting and retrying");
-        const resumes = this.resetForRetry(key, session, errMsg, !!quotaRetry);
-
-        const retrySession = route
-          ? await this.sessionForTurn(key, false, token, quotaRetry && session ? { session, firstPlannedId } : undefined)
-          : await this.getOrCreateLiveSession(key, () => token.interrupted !== false);
-        // Stopped by /rewind, or by shutdown, while it was getting its session
-        // (begun upstream, too: the CLI on a fresh session would only be cut short).
-        if (token.interrupted) throw new TurnInterruptedError();
-        if (this.stopping || this.shuttingDown) {
-          // Nothing ran if the SDK never took the prompt; otherwise it was cut short.
-          return handOff.taken ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "retry session built after stop() began");
-        }
-        // Never the full prompt for a group's turn: no retry then, and the
-        // original error, since the first attempt may have reached the model.
-        if (quotaRetry) {
-          const retryRoute = this.subscriptionRoutes.get(retrySession);
-          if (!retryRoute || retryRoute.profile.name === route.profile.name
-            || retryRoute.monitor.choose(retryRoute.profile.name, subscriptionFailoverEnabled())?.name !== retryRoute.profile.name) throw err;
-        }
-        if (this.lacksRequiredSharedPrompt(key, retrySession) || this.foreignTurnOnOpencode(key, retrySession)) {
-          log.warn({ key }, "Not retrying a group's turn: the replacement session has the full prompt");
-          throw err;
-        }
-        // The same sink is safe to reuse: the guard above proved it shipped
-        // nothing. Same bookkeeping as the first attempt: a retry that ends on
-        // an SDK error result still ran, and its new session id must be kept.
-        const retryPrompt = this.links.handoffPrompt(req, retrySession, this.promptNotes.promptFor(key, req.contextNote, retrySession, prompt));
-        const earlierCalls = blockCalls;
-        const retryRetract = onBlockRetract && ((block: string, outgoing: string, seq: number) => onBlockRetract(block, outgoing, seq + earlierCalls));
-        const earlierHandOffs = notRun.nextAttempt(handOffs);
-        attempt.settle(resumes);
-        try {
-          return await this.runTurnOnSession(key, retrySession, false, () => !notRun.attemptRanNothing() && (handOffs > earlierHandOffs || req.replyContext?.stopped !== true), () =>
-            retrySession.send({ text: retryPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract: retryRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds, attempt: retryAttempt, onNotRun: notRun.onNotRun, abandoned }));
-        } catch (retryErr) {
-          // Ended as a first attempt would be: by /rewind, by shutdown, or by
-          // its own timeout (closed the same way, so the turn after it waits
-          // for this child too). Steers merged into it are told it died.
-          attempt.endRetry(retryErr instanceof Error ? retryErr : new Error(String(retryErr)));
-          if (token.interrupted) throw new TurnInterruptedError();
-          const retryMsg = retryErr instanceof Error && !(retryErr instanceof SdkResultError) ? retryErr.message : "";
-          const retryEnded = this.endedByShutdown(req, retryMsg, handOff.taken, "retry's session ended after shutdown began");
-          if (retryEnded !== undefined) return retryEnded;
-          if (retryErr instanceof Error && retryErr.message.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
-            log.warn({ err: retryErr, key }, "Retried query timed out; closed the live session, the conversation stays linked");
-            this.closeTimedOut(key, retrySession);
-          }
-          throw retryErr;
-        }
-      }
-
-      throw err;
-    } finally {
-      // Every other way this dispatch ends: no retry for what was folded in;
-      // a retry that ran, ended.
-      attempt.close();
-      retryAttempt.close();
     }
+  }
+
+  /** X1's ending: cut short if the SDK pulled the prompt, in any attempt, else refused. */
+  private shutdownEnding(turn: RequestDispatch, attempt: Attempt, firstAttemptReason: string): AttemptEnding {
+    const reason = attempt.retry ? "retry's session ended after shutdown began" : firstAttemptReason;
+    return { kind: "answer", value: this.endByShutdown(turn.req, turn.handOffs > 0, reason) };
+  }
+
+  /**
+   * X1's rule for a failure, shared with a steer merged into a retry: its
+   * session closed by stop(), or a session error once shutdown began
+   * (upstream, too), ends it by shutdown, never a retry nor a reset (that
+   * would unlink the resume id and start the owner over).
+   */
+  private shutdownEnded(key: string, outcome: AttemptOutcome): boolean {
+    if (outcome.kind === "closed-by-shutdown") return true;
+    if (outcome.kind !== "session-error" || !this.shutdownBegan()) return false;
+    log.warn({ err: outcome.error, key }, "Session error after shutdown began; not retrying");
+    return true;
+  }
+
+  /**
+   * R1 after the first attempt's session error. First whether there is a
+   * retry (`RetryDecision`): a steer the CLI folded into another request's
+   * turn goes with that turn's retry when it holds the steer; nothing is
+   * retried once a block shipped, as a re-run is a new sampling that would
+   * repeat or swallow blocks (skipping by index is unsound). Else the key is
+   * reset and the request runs once more, as a turn of its own, on a session
+   * that resumes the conversation (or another account's, for a quota retry).
+   * From its build on the retry is an attempt: how it ends is `endingOf`'s.
+   */
+  private async retryAfterSessionError(turn: RequestDispatch, first: Attempt, outcome: SessionErrorOutcome): Promise<string> {
+    const { req, token } = turn;
+    const { key } = req;
+    const err = outcome.error;
+    // Awaited only for a fold: the retry's build races other turns of the key.
+    const decision: RetryDecision = turn.fold && await this.foldedIntoRetry(key, turn.fold) ? "merge-into-retry"
+      : req.hasShipped?.() ? "shipped" : "retry";
+    switch (decision) {
+      case "merge-into-retry": return await this.mergedIntoRetry(req, turn.fold!.into);
+      case "shipped":
+        log.warn({ err, key }, "Session error after a block already shipped; refusing to retry (a retry would re-send delivered blocks)");
+        throw err;
+      case "retry": break;
+      default: {
+        const unplaced: never = decision;
+        throw new Error(`unplaced retry decision ${String(unplaced)}`);
+      }
+    }
+    log.warn({ err, key }, outcome.quota ? "Subscription exhausted before any work; retrying on the available profile" : "Session error, resetting and retrying");
+    const resumes = this.resetForRetry(key, first.session, outcome.message, outcome.quota);
+    const route = first.session && this.subscriptionRoutes.get(first.session);
+    const retry = turn.begin();
+    try {
+      retry.session = route
+        ? await this.sessionForTurn(key, false, token, outcome.quota && first.session ? { session: first.session, firstPlannedId: first.firstPlannedId } : undefined)
+        : await this.getOrCreateLiveSession(key, turn.abandoned);
+    } catch (buildErr) {
+      return await this.settleAttempt(turn, retry, { kind: "thrown", error: buildErr });
+    }
+    const unsent = this.retryUnsent(turn, outcome, route, retry.session);
+    if (unsent) return await this.settleAttempt(turn, retry, unsent);
+    // The same sink is safe to reuse: the decision above proved it shipped
+    // nothing. Same bookkeeping as the first attempt: a retry that ends on
+    // an SDK error result still ran, and its new session id must be kept.
+    let text: string;
+    try {
+      text = this.attemptPrompt(req, retry.session);
+    } catch (promptErr) {
+      // Raised as is, unclassified: composing the prompt is not the session's failure.
+      return await this.settleAttempt(turn, retry, { kind: "thrown", error: promptErr });
+    }
+    first.folds.settle(resumes);
+    return await this.runAttempt(turn, retry, text);
+  }
+
+  /** How the retry ends before it sends, once its session is built; none when it sends. */
+  private retryUnsent(turn: RequestDispatch, outcome: SessionErrorOutcome, route: SubscriptionRoute | undefined, session: RuntimeSession): AttemptOutcome | undefined {
+    const { key } = turn.req;
+    // Stopped by /rewind, or by shutdown, while it was getting its session
+    // (begun upstream, too: the CLI on a fresh session would only be cut short).
+    if (turn.abandoned()) {
+      const raised = new TurnInterruptedError();
+      return { kind: "interrupted", error: raised, raised };
+    }
+    if (this.shutdownBegan()) return { kind: "shutdown-at-build" };
+    if (outcome.quota && !this.movesAccount(route!, session)) return { kind: "not-retried", error: outcome.error, why: "account-not-moved" };
+    if (this.lacksRequiredSharedPrompt(key, session) || this.foreignTurnOnOpencode(key, session)) return { kind: "not-retried", error: outcome.error, why: "full-prompt" };
+    return undefined;
+  }
+
+  /** A quota retry's session is on another account, one the monitor keeps it on. */
+  private movesAccount(route: { profile: SubscriptionProfile }, retrySession: RuntimeSession): boolean {
+    const retryRoute = this.subscriptionRoutes.get(retrySession);
+    return !!retryRoute && retryRoute.profile.name !== route.profile.name
+      && retryRoute.monitor.choose(retryRoute.profile.name, subscriptionFailoverEnabled())?.name === retryRoute.profile.name;
   }
 
   /**
@@ -1486,18 +1538,18 @@ export class LiveSessionManager {
   /**
    * A steer merged into its turn's retry is answered there. A retry Tomo
    * ended ends it as a steer merged into a first attempt so ended: rewound by
-   * /rewind or /new, cut short by shutdown. A retry that died otherwise ends
-   * it as a steer merged into a failed turn: a web steer fails, a chat steer
-   * resolves merged with the failure, so its sender is told it went unanswered.
+   * /rewind or /new, cut short by shutdown (`shutdownEnded`: taken by the CLI
+   * with that turn, never refused). A retry that died otherwise ends it as a
+   * steer merged into a failed turn: a web steer fails, a chat steer resolves
+   * merged with the failure, so its sender is told it went unanswered.
    */
   private async mergedIntoRetry(req: RunWithRetryRequest, into: TurnAttempt | undefined): Promise<string> {
     const err = into ? await into.retryFailed : undefined;
     if (!err || !into) return STEER_MERGED;
+    const failed = classifyAttemptError(err, { retry: true, interrupted: false, stopping: this.stopping, quotaRetry: false });
     // dispatchTurn tells it rewound: /rewind and /new mark its token too.
-    if (err instanceof TurnInterruptedError) throw err;
-    // Taken by the CLI with that turn: cut short, never refused.
-    const ended = this.endedByShutdown(req, err instanceof SdkResultError ? "" : err.message, true, "merged into a retry shutdown ended");
-    if (ended !== undefined) return ended;
+    if (failed.kind === "interrupted") throw failed.raised;
+    if (this.shutdownEnded(req.key, failed)) return this.cutShortByShutdown(req);
     if (req.onJoined) throw err;
     if (req.replyContext) req.replyContext.joinedFailure = { error: err, shown: into.claimFailureShown() };
     return STEER_MERGED;
@@ -1669,7 +1721,7 @@ export class LiveSessionManager {
     steer: boolean,
     ran: () => boolean,
     attempt: () => Promise<string>,
-  ): Promise<string> {
+  ): Promise<Extract<AttemptOutcome, { response: string }>> {
     let response: string;
     try {
       response = await attempt();
@@ -1685,10 +1737,10 @@ export class LiveSessionManager {
       }
       throw err;
     }
-    if (steer && response === STEER_MERGED) return response;
-    if (!ran()) return response;
+    if (steer && response === STEER_MERGED) return { kind: "merged", response };
+    if (!ran()) return { kind: "not-run", response };
     this.recordTurnCompletion(key, session);
-    return response;
+    return { kind: "replied", response };
   }
 
   /** Post-turn bookkeeping: capture a new SDK id, persist stats, reload after an external compact, check context pressure. */
@@ -1826,25 +1878,4 @@ export class LiveSessionManager {
       if (timer) clearTimeout(timer);
     }
   }
-}
-
-/**
- * Stop's "nothing ran", per attempt and per request. An attempt that ended
- * with nothing run (`onNotRun`) publishes no stats. The request ran nothing
- * (`ReplyContext.notRun`) only if no attempt before it was handed off either:
- * the R1 retry's prompt taken back after the first attempt's tools ran is
- * stopped, not not run, or cron would hide a partly run job.
- */
-function notRunTracker(replyContext: ReplyContext | undefined) {
-  let ranNothing = false;
-  let handOffsBefore = 0;
-  return {
-    onNotRun: (): void => {
-      ranNothing = true;
-      if (handOffsBefore === 0 && replyContext) replyContext.notRun = true;
-    },
-    attemptRanNothing: (): boolean => ranNothing,
-    /** The retry starts, after `handOffs` hand-offs by the attempts before it. */
-    nextAttempt: (handOffs: number): number => { ranNothing = false; handOffsBefore = handOffs; return handOffs; },
-  };
 }

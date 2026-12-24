@@ -185,7 +185,7 @@ it("on a phone the sidebar is a drawer behind the top-left button: navigation, c
   for (const name of ["Conversation", "The Study"]) await browserExpect(drawer.getByRole("button", { name, exact: true })).toBeVisible();
   await browserExpect(drawer.getByRole("button", { name: /^Session/ })).toBeVisible();
   await browserExpect(drawer.getByText("Plan usage", { exact: true })).toBeVisible();
-  await browserExpect(drawer.getByText("Context window", { exact: true })).toBeVisible();
+  await browserExpect(drawer.getByRole("button", { name: /^Context window/ })).toBeVisible();
   await browserExpect(drawer.getByRole("radio", { name: "Dark theme" })).toBeVisible();
   await browserExpect.poll(() => boxValue(drawer, "x")).toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

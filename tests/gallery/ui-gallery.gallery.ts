@@ -961,7 +961,8 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
       watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [] });
       try {
         await page.waitForTimeout(300);
-        await page.getByRole("button", { name: "Compact context" }).click({ timeout: 5000 });
+        await page.getByRole("button", { name: /^Context window/ }).click({ timeout: 5000 });
+        await page.getByRole("button", { name: "Compact context" }).waitFor();
         await snap();
         await page.keyboard.press("Escape");
       } finally { publishTasks(); }

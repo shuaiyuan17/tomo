@@ -44,7 +44,7 @@ import { ReadReceiptTracker, consumedUuidsOf } from "./read-receipts.js";
 import { createClaimLock } from "../runtime/session.js";
 import { withTimeout } from "./with-timeout.js";
 import {
-  CliTurnTracker, cliWentBeforeAnswering, stopStep, stopTarget, stoppedByOwner, uuidOf, type CancelAnswer, type StopAction, type StopActionAfterInterrupt, type StopView,
+  CliTurnTracker, cliWentBeforeAnswering, stopStep, stopTarget, stoppedByOwner, uuidOf, type CancelAnswer, type StopAction, type StopActionAfterInterrupt, type StopAsk, type StopView,
 } from "./cli-turn-tracker.js";
 import type { RuntimeSession, SessionBackgroundTasks, SessionTooling, ShellCall, StopOutcome } from "../runtime/session.js";
 
@@ -761,7 +761,6 @@ export class LiveSession implements RuntimeSession {
     // Counted for every call, tracked or not: `seq` must match the sink's count.
     const seq = this.nextBlockCall(req);
     shippedTo?.push({ req, text: rendered.text, outgoing, seq });
-    this.cliTurns.shipped(req);
     await this.deliverCompletedBlock(req, rendered.text, outgoing, at);
     // Browser clients share the same owner session: one web outlet per block,
     // even when several requests joined. Provider delivery remains unchanged.
@@ -1439,43 +1438,36 @@ export class LiveSession implements RuntimeSession {
   private async stopTurnOf(request: TurnRequest): Promise<StopOutcome> {
     if (this.withdrawUnsentTurn(request)) return "stopped";
     // Asked from here: a cancel or an interrupt goes to the CLI, at once, for this attempt.
-    this.cliTurns.asking(request);
-    let outcome: StopOutcome | undefined;
+    const ask = this.cliTurns.asking(request);
     try {
-      outcome = await this.askCliToStop(request);
-      return outcome;
+      return await this.askCliToStop(request, ask);
     } finally {
-      this.cliTurns.answered(request, outcome);
+      // Only for a throw before Stop decided: applyStop ends the ask as it decides (a no-op then).
+      this.cliTurns.answered(request, ask, undefined);
     }
   }
 
   /** The cancel, then the interrupt if `stopStep` says so: what this Stop returns. */
-  private async askCliToStop(request: TurnRequest): Promise<StopOutcome> {
+  private async askCliToStop(request: TurnRequest, ask: StopAsk): Promise<StopOutcome> {
     // One budget for the CLI's answers: the cancel's wait counts against the interrupt's.
     const deadline = Date.now() + STOP_ANSWER_TIMEOUT_MS;
     // A drop the CLI reports meanwhile is read once the cancel answered (below).
     this.cliTurns.cancelling(request, true);
     let cancel: CancelAnswer;
     try { cancel = await this.cancelQueuedTurn(request, deadline); } finally { this.cliTurns.cancelling(request, false); }
-    const next = this.applyStop(request, stopStep(this.stopView(request), { at: "cancel-answered", answer: cancel }));
+    const next = this.applyStop(request, ask, stopStep(this.stopView(request), { at: "cancel-answered", answer: cancel }));
     if (next !== "interrupt") return next;
     // Read as it is sent: the latched turn's own `system/init` may come before the receipt.
     const latchable = !this.cliTurns.cliTurnStarted;
     const outcome: { failed: boolean; err?: unknown; stillQueued?: readonly string[] } = { failed: false };
-    // Out until it settles or Stop's budget runs out: another Stop's "kept" leaves this one's slot be (`stopKept`).
-    this.cliTurns.interruptOut(request, true);
-    let answered: boolean;
-    try {
-      answered = await withTimeout(this.q.interrupt().then(
-        (receipt) => { outcome.stillQueued = receipt?.still_queued; },
-        (err: unknown) => { outcome.failed = true; outcome.err = err; },
-      ), Math.max(0, deadline - Date.now()));
-    } finally {
-      this.cliTurns.interruptOut(request, false);
-    }
+    const answered = await withTimeout(this.q.interrupt().then(
+      (receipt) => { outcome.stillQueued = receipt?.still_queued; },
+      (err: unknown) => { outcome.failed = true; outcome.err = err; },
+    ), Math.max(0, deadline - Date.now()));
+    // No await from here to the answer recorded: another Stop's step never reads this one half-settled.
     const lost = outcome.failed && cliWentBeforeAnswering(outcome.err);
     const answer = { answered, failed: outcome.failed, lost, stillQueued: outcome.stillQueued, latchable };
-    return this.applyStop(request, stopStep(this.stopView(request), { at: "interrupt-answered", answer }), outcome.err);
+    return this.applyStop(request, ask, stopStep(this.stopView(request), { at: "interrupt-answered", answer }), outcome.err);
   }
 
   /** Where the request Stop is about stands, as of this step. */
@@ -1489,47 +1481,45 @@ export class LiveSession implements RuntimeSession {
       mayRun: place === "parked" && this.cliTurns.parkedMayRun(request),
       dropped: this.cliTurns.markOf(request)?.dropped === true,
       outlived: this.cliTurns.markOf(request)?.outlived === true,
-      settledStopped: this.cliTurns.markOf(request)?.settledStopped === true,
+      endedStopped: request.replyContext?.stopped === true,
       uuid: uuidOf(request),
     };
   }
 
-  /** Does what Stop decided (`stopStep`): what Stop returns, or "interrupt" to send it. */
-  private applyStop(request: TurnRequest, action: StopActionAfterInterrupt, err?: unknown): StopOutcome;
-  private applyStop(request: TurnRequest, action: StopAction, err?: unknown): StopOutcome | "interrupt";
-  private applyStop(request: TurnRequest, action: StopAction, err?: unknown): StopOutcome | "interrupt" {
+  /**
+   * Does what Stop decided (`stopStep`): what Stop returns, or "interrupt" to
+   * send it. The tracker's part, with this Stop's answer recorded, comes
+   * first (`settleStop`, one synchronous step): the slot and the mark another
+   * Stop or the session's failure reads next are already this Stop's answer.
+   */
+  private applyStop(request: TurnRequest, ask: StopAsk, action: StopActionAfterInterrupt, err?: unknown): StopOutcome;
+  private applyStop(request: TurnRequest, ask: StopAsk, action: StopAction, err?: unknown): StopOutcome | "interrupt";
+  private applyStop(request: TurnRequest, ask: StopAsk, action: StopAction, err?: unknown): StopOutcome | "interrupt" {
+    const done = this.cliTurns.settleStop(request, ask, action);
     switch (action.do) {
       case "answer":
         if (action.log === "kept-parked") log.warn({ session: this.sessionKey }, "The CLI did not take the waiting message out of its queue; it will run");
         else if (action.log === "interrupted") log.info({ session: this.sessionKey }, "Running turn stopped at the owner's request");
-        return action.outcome;
+        break;
       case "settle-dropped":
-        if (action.parked) this.cliTurns.markDropped(request);
-        else this.cliTurns.stopInterrupting(request);
         this.settleNotRun(request, "The CLI dropped the stopped turn's message unrun; ending the turn");
-        return "stopped";
+        break;
       case "hard-stop":
         log.warn({ session: this.sessionKey, waitedMs: STOP_ANSWER_TIMEOUT_MS }, "The CLI did not answer the stop in time; ending the turn and closing the session");
         this.interrupt(new TurnInterruptedError("Turn stopped by the owner."));
-        return "stopped";
+        break;
       case "interrupt":
-        this.cliTurns.stopInterrupting(request);
-        return "interrupt";
+        break;
       case "kept":
-        this.cliTurns.stopKept(request);
         if (action.why === "refused") log.warn({ err, session: this.sessionKey }, "Could not stop the running turn");
         else if (action.why === "lost") log.info({ err, session: this.sessionKey }, "The session closed before the CLI answered the stop");
         else log.warn({ session: this.sessionKey }, "The CLI kept the turn's message through the stop; it will run");
-        return action.outcome;
+        break;
       case "outlived":
-        this.cliTurns.stopInterrupting(request);
         log.warn({ err, session: this.sessionKey }, "The CLI went before it answered the stop; the turn ends stopped, not retried");
-        return "stopped";
-      default: {
-        const unplaced: never = action;
-        throw new Error(`unplaced stop action ${JSON.stringify(unplaced)}`);
-      }
+        break;
     }
+    return done;
   }
 
   /**

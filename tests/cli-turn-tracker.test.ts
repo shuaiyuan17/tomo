@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CliTurnTracker, cliWentBeforeAnswering, stopStep, stopTarget, stoppedByOwner,
-  type InterruptAnswer, type StopAction, type StopEntry, type StopStep, type StopView,
+  type InterruptAnswer, type StopAction, type StopAsk, type StopEntry, type StopStep, type StopView,
 } from "../src/agent/cli-turn-tracker.js";
 import type { TurnRequest } from "../src/agent/turn-request.js";
 
@@ -144,57 +144,42 @@ describe("Stop's slot at a result", () => {
     expect(t.stopRequestedFor !== null).toBe(expected.stays);
   });
 
-  it("a result settled as stopped is on that request's mark, and only when it was", () => {
-    const t = new CliTurnTracker();
-    const cur = request("cur"); const other = request("other");
-    t.asking(cur); t.asking(other);
-    expect(t.stoppedAtResult(cur, undefined)).toBe(false);
-    expect(t.markOf(cur)?.settledStopped).toBeUndefined();
-    t.stopInterrupting(cur);
-    expect(t.stoppedAtResult(cur, undefined)).toBe(true);
-    expect(t.markOf(cur)?.settledStopped).toBe(true);
-    expect(t.markOf(other)?.settledStopped).toBeUndefined();
-  });
-
-  // Each step: a Stop asks and its interrupt goes out ("interrupt"), a Stop asks with only its cancel out ("cancel"),
-  // an interrupt comes back ("back"), the oldest Stop asked returns this, or the request's turn ships a block.
-  type KeptStep = "interrupt" | "cancel" | "back" | "stopped" | "still-running" | "ship";
+  // Each step: a Stop asks with only its cancel out ("cancel"), a Stop asks and its interrupt goes out ("interrupt"),
+  // or the oldest Stop still asking answers this. The last Stop asking then finds the request kept.
+  type KeptStep = "cancel" | "interrupt" | "stopped" | "still-running";
   it.each([
-    ["this Stop's own interrupt, back: the slot clears", ["interrupt", "back"], false],
-    ["another Stop's interrupt out: the slot stays", ["interrupt", "interrupt", "back"], true],
-    ["another Stop with only its cancel out: the slot clears", ["interrupt", "cancel", "back"], false],
-    ["another answered stopped: the slot stays", ["interrupt", "back", "stopped", "interrupt", "back"], true],
-    ["another answered stopped, then the turn shipped a block: the slot clears", ["interrupt", "back", "stopped", "ship", "interrupt", "back"], false],
-    ["another answered kept before: the slot clears", ["interrupt", "back", "still-running", "interrupt", "back"], false],
+    ["this Stop alone, its interrupt answered: the slot clears", ["interrupt"], false],
+    ["another Stop asking with its interrupt out: the slot stays", ["interrupt", "interrupt"], true],
+    ["another Stop asking with only its cancel out: the slot clears", ["cancel", "interrupt"], false],
+    ["another answered stopped: the slot stays", ["interrupt", "stopped", "interrupt"], true],
+    ["another answered kept before: the slot clears", ["interrupt", "still-running", "interrupt"], false],
+    ["this Stop with only its cancel out, another's interrupt out: the slot stays", ["interrupt", "cancel"], true],
   ] as const satisfies ReadonlyArray<readonly [string, readonly KeptStep[], boolean]>)("a Stop that finds the request kept: %s", (_name, steps, stays) => {
     const t = new CliTurnTracker();
     const r = request("r");
+    const asks: StopAsk[] = [];
     for (const step of steps as readonly KeptStep[]) {
-      if (step === "interrupt") { t.asking(r); t.stopInterrupting(r); t.interruptOut(r, true); }
-      else if (step === "cancel") t.asking(r);
-      else if (step === "back") t.interruptOut(r, false);
-      else if (step === "ship") t.shipped(r);
-      else t.answered(r, step);
+      if (step === "cancel") asks.push(t.asking(r));
+      else if (step === "interrupt") { const ask = t.asking(r); t.stopInterrupting(r, ask); asks.push(ask); }
+      else t.answered(r, asks.shift()!, step);
     }
-    t.stopKept(r);
+    const last = asks.at(-1)!;
+    t.stopKept(r, last);
     expect(t.stopRequestedFor === r).toBe(stays);
   });
 
-  it.each([
-    ["answered stopped, nothing shipped since: still pending", ["stopped"], true],
-    ["answered stopped, then the turn shipped a block: that Stop did not take, not pending", ["stopped", "ship"], false],
-    ["a block shipped while another Stop is still asked: that one keeps it pending", ["stopped", "ask", "ship"], true],
-    ["shipped, then a new Stop answered stopped: pending again", ["stopped", "ship", "ask", "stopped"], true],
-  ] as const)("a stopped answer and a shipped block: %s", (_name, steps, pending) => {
+  it("a Stop's ask ends once: a second answer for it changes nothing, and another request's ask is not this one's", () => {
     const t = new CliTurnTracker();
-    const r = request("r");
-    t.asking(r);
-    for (const step of steps) {
-      if (step === "ask") t.asking(r);
-      else if (step === "ship") t.shipped(r);
-      else t.answered(r, step);
-    }
-    expect(t.stopPending(r)).toBe(pending);
+    const r = request("r"); const other = request("r");
+    const a = t.asking(r); const b = t.asking(r);
+    t.answered(r, a, "still-running");
+    t.answered(r, a, "stopped");
+    expect(t.markOf(r)?.saidStopped).toBeUndefined();
+    expect(t.stopPending(r)).toBe(true);
+    t.answered(other, b, "stopped");
+    expect(t.markOf(other)).toBeUndefined();
+    t.answered(r, b, "still-running");
+    expect(t.stopPending(r)).toBe(false);
   });
 
   it("clearStop clears only its own request's", () => {
@@ -231,7 +216,7 @@ describe("Stop's marks on an attempt", () => {
     expect(t.dropEndsIt(r)).toBe(expected.dropEndsIt);
   });
 
-  // Each step: one Stop asks ("ask"), or the oldest Stop still asked returns this.
+  // Each step: one Stop asks ("ask"), or the oldest Stop still asking returns this (none asking: nothing to answer).
   type Step = "ask" | "stopped" | "still-running" | "nothing-running" | "threw";
   it.each([
     ["asked, no answer yet: pending, and a death under it is outlived", ["ask"], true],
@@ -249,9 +234,10 @@ describe("Stop's marks on an attempt", () => {
   ] as const satisfies ReadonlyArray<readonly [string, readonly Step[], boolean]>)("a pending Stop: %s", (_name, calls, outlived) => {
     const t = new CliTurnTracker();
     const r = request("m");
+    const asks: StopAsk[] = [];
     for (const c of calls as readonly Step[]) {
-      if (c === "ask") t.asking(r);
-      else t.answered(r, c === "threw" ? undefined : c);
+      if (c === "ask") asks.push(t.asking(r));
+      else { const ask = asks.shift(); if (ask) t.answered(r, ask, c === "threw" ? undefined : c); }
     }
     expect(t.stopPending(r)).toBe(outlived);
     expect(t.diedWith(r)).toBe(outlived);
@@ -335,8 +321,8 @@ describe("Stop's steps", () => {
     ["the interrupt lost, the session's failure already in: outlived", { ...current, alive: false, place: "elsewhere", outlived: true }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "outlived" }],
     ["the interrupt lost to a close of Tomo's: nothing left", { ...current, alive: false }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "kept", outcome: "nothing-running", why: "lost" }],
     ["the interrupt lost after the turn moved on (its result settled stopped)", { ...current, place: "elsewhere" }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "answer", outcome: "stopped" }],
-    ["the interrupt lost after its result settled stopped, the CLI gone (crashed between): stopped, as the turn ended", { ...current, alive: false, place: "elsewhere", settledStopped: true }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "answer", outcome: "stopped" }],
-    ["the interrupt lost after the turn moved on, the CLI gone, its result not settled stopped: nothing left", { ...current, alive: false, place: "elsewhere" }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "kept", outcome: "nothing-running", why: "lost" }],
+    ["the interrupt lost after its turn ended stopped (its result settled so), the CLI gone (crashed between): stopped, as the turn ended", { ...current, alive: false, place: "elsewhere", endedStopped: true }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "answer", outcome: "stopped" }],
+    ["the interrupt lost after the turn moved on, the CLI gone, its turn not ended stopped: nothing left", { ...current, alive: false, place: "elsewhere" }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "kept", outcome: "nothing-running", why: "lost" }],
     ["the interrupt lost, dropped meanwhile: stopped", { ...current, dropped: true }, { at: "interrupt-answered", answer: { ...ok, failed: true, lost: true } }, { do: "answer", outcome: "stopped" }],
   ];
 

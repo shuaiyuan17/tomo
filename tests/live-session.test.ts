@@ -147,14 +147,14 @@ describe("LiveSession Stop settling a dropped message", () => {
     await waitFor(() => harness.inputs.length === 1);
     type Inner = {
       currentRequest: unknown;
-      cliTurns: { stopInterrupting(r: unknown): void; stopRequestedFor: unknown };
-      applyStop(r: unknown, action: { do: "settle-dropped"; parked: boolean }): unknown;
+      cliTurns: { stopInterrupting(r: unknown): void; stopRequestedFor: unknown; asking(r: unknown): object };
+      applyStop(r: unknown, ask: object, action: { do: "settle-dropped"; parked: boolean }): unknown;
     };
     const inner = session as unknown as Inner;
     const current = inner.currentRequest;
     const other = { resolve: async () => {}, reject: () => {} };
     inner.cliTurns.stopInterrupting(other);
-    expect(inner.applyStop(current, { do: "settle-dropped", parked: false })).toBe("stopped");
+    expect(inner.applyStop(current, inner.cliTurns.asking(current), { do: "settle-dropped", parked: false })).toBe("stopped");
     expect(inner.cliTurns.stopRequestedFor).toBeNull();
     await expect(done).resolves.toBe("NO_REPLY");
     session.close();

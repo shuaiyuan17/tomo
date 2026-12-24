@@ -1818,23 +1818,83 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
     await expectHealthy(h);
   });
 
-  it("an interrupt the CLI acknowledged, the turn then running on and shipping a block, then the CLI dying: the Stop did not take, so the turn fails as a turn that shipped and died does, not stopped [P2, R1, R3]", async () => {
+  // The known cost of a `stopped` answer that stands (P2): a turn that ran on after it and
+  // shipped text, then died, ends stopped with no error notice. Shipped after the answer on
+  // the event loop is not produced after it in the CLI, as H1 and H3 show.
+  it("H1: a block the CLI sent before the interrupt's receipt, shipped only after Stop said stopped (the channel slow on the one before), then the CLI dying: the turn ends stopped [P2]", async () => {
     const h = createTurnHarness();
     scriptedSdk.interruptAnswer = "receipt-only";
-    scriptedSdk.script([{ tool: "Bash" }, { gate: "hold" }, { text: "later" }, { hang: true }]);
+    scriptedSdk.gates.arm("sink.block");
+    scriptedSdk.script([{ text: "a" }, { text: "b" }, { hang: true }]);
     const t = h.send("p");
     await h.settle();
     expect(await h.stop(OWNER)).toBe(true);
-    scriptedSdk.gates.release("hold");
+    scriptedSdk.gates.release("sink.block");
     await h.settle();
-    expect(t.delivered).toEqual(["later"]);
+    expect(t.delivered).toEqual(["a", "b"]);
     scriptedSdk.current(OWNER)!.crash(1);
     await h.settle();
-    expect(rejectedWith(t).message).toMatch(/exited with code 1/);
-    expect(t.replyContext.stopped).toBeUndefined();
+    expectEndedStopped(h, t);
     expect(scriptedSdk.queries).toHaveLength(1);
     await expectHealthy(h);
   });
+
+  for (const ackFirst of [true, false]) {
+    it(`H3: the interrupt took (its receipt ${ackFirst ? "before" : "after"} the cut-off reply it causes, held as cut off), Stop said stopped, the CLI dying before the result: the turn ends stopped, the cut-off reply shipped [P2]`, async () => {
+      const h = createTurnHarness();
+      scriptedSdk.interruptAnswer = "receipt-only";
+      scriptedSdk.script([{ tool: "Bash" }, { gate: "hold" }, { text: "half a sente", aborted: true }, { hang: true }]);
+      const t = h.send("p");
+      await h.settle();
+      let said: boolean;
+      if (ackFirst) {
+        said = await h.stop(OWNER);
+        scriptedSdk.gates.release("hold");
+        await h.settle();
+      } else {
+        scriptedSdk.gates.arm("sdk.interrupt");
+        const pending = h.stop(OWNER);
+        await h.settle();
+        scriptedSdk.gates.release("hold");
+        await h.settle();
+        scriptedSdk.answerOneInterrupt("receipt-only");
+        said = await pending;
+      }
+      expect(said).toBe(true);
+      scriptedSdk.current(OWNER)!.crash(1);
+      await h.settle();
+      expectEndedStopped(h, t);
+      expect(t.delivered).toEqual(["half a sente\n…(reply cut off)"]);
+      scriptedSdk.gates.release("sdk.interrupt");
+      await expectHealthy(h);
+    });
+  }
+
+  for (const ticks of [0, 1, 2, 4, 8]) {
+    it(`H2 (${ticks} microtasks between): two Stops' interrupts out, the first answered and the second refused all but at once: the first said stopped, so the turn's result settles stopped [P1, P2]`, async () => {
+      const h = createTurnHarness();
+      scriptedSdk.script([{ text: "a" }, { gate: "hold" }, { text: "b" }, { result: "success" }]);
+      const t = h.send("p");
+      await h.settle();
+      scriptedSdk.gates.arm("sdk.interrupt");
+      const first = h.stop(OWNER);
+      await h.settle();
+      const second = h.stop(OWNER);
+      await h.settle();
+      expect(scriptedSdk.current(OWNER)!.interrupts).toHaveLength(2);
+      scriptedSdk.answerOneInterrupt("answer");
+      for (let i = 0; i < ticks; i++) await Promise.resolve();
+      scriptedSdk.answerOneInterrupt("reject");
+      await h.settle();
+      expect([await first, await second]).toEqual([true, false]);
+      scriptedSdk.gates.release("hold");
+      await h.settle();
+      expect(t.replyContext.stopped).toBe(true);
+      expect(checkTrace(h)).toEqual([]);
+      scriptedSdk.gates.release("sdk.interrupt");
+      await expectHealthy(h);
+    });
+  }
 
   it("the turn's result arriving while Stop's interrupt is held, then the CLI dying before it answers: Stop says stopped, as the turn ended [P1, P2]", async () => {
     const h = createTurnHarness();

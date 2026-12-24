@@ -135,11 +135,6 @@
       "count": 1
     }
   },
-  "src/cli/backup.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/cli/config/index.ts": {
     "complexity": {
       "count": 1

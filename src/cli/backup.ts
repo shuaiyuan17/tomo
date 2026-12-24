@@ -30,6 +30,7 @@ import {
   restoreLegsStaged,
   StagedRestoreError,
   sweepRestoreLeftovers,
+  type Leftover,
   type RestoreLeg,
   type StagedRestoreIo,
 } from "./backup-restore.js";
@@ -726,6 +727,126 @@ function printRecoveryHints(err: StagedRestoreError): void {
   if (first) console.error(`  rm -rf "${first.dest}" && mv "${first.preRestore}" "${first.dest}"`);
 }
 
+/** What a restore holds from before its leftover sweep to its end. */
+interface RestoreLocks { release(): void }
+
+/** The restore's locks, or null when one is held elsewhere (said, and the command exits). */
+function takeRestoreLocks(): RestoreLocks | null {
+  // Taken before the leftover sweep and held across the prompt: the sweep
+  // would move back a copy another restore parked mid-swap.
+  let releaseRestoreLock: () => void;
+  try {
+    releaseRestoreLock = acquireRestoreLock(TOMO_HOME);
+  } catch (err) {
+    if (err instanceof RestoreLockHeldError) {
+      console.error(`Cannot restore: ${err.message}.`);
+      process.exit(1);
+      return null;
+    }
+    throw err;
+  }
+  // And the lock the daemon holds for its whole life (src/db/lock.ts): a
+  // daemon launchd respawns mid-restore waits for it, then sees the restored
+  // tree. The pid check above only gives the friendlier message.
+  const maintenanceLock = acquireMaintenanceLock(maintenanceLockPath(TOMO_HOME));
+  if (!maintenanceLock) {
+    releaseRestoreLock();
+    console.error(`Cannot restore: ${maintenanceLockBusyMessage(maintenanceLockPath(TOMO_HOME), opencodeSignInMayBeOpen(TOMO_HOME))}`);
+    process.exit(1);
+    return null;
+  }
+
+  // data/opencode is copied into the staged data/ and must not change before
+  // the swap, so its lock is taken too (only when there is something of
+  // OpenCode's). Never waited for.
+  let opencodeLock: { release: () => void } | null = null;
+  let opencodeBusy: string | null = null;
+  try {
+    if (hasOpencode(TOMO_HOME)) {
+      opencodeLock = acquireOpencodeLock(TOMO_HOME);
+      if (!opencodeLock) opencodeBusy = opencodeLockBusyMessage(TOMO_HOME).replace("run this again", "restore again");
+    }
+  } catch (err) {
+    opencodeBusy = errorMessage(err);
+  }
+  if (opencodeBusy !== null) {
+    maintenanceLock.release();
+    releaseRestoreLock();
+    console.error(`Cannot restore: ${opencodeBusy}.`);
+    process.exit(1);
+    return null;
+  }
+  const heldOpencodeLock = opencodeLock;
+  return {
+    release: () => {
+      heldOpencodeLock?.release();
+      maintenanceLock.release();
+      releaseRestoreLock();
+    },
+  };
+}
+
+function printLeftovers(leftovers: readonly Leftover[]): void {
+  if (leftovers.length === 0) return;
+  console.log("Found leftovers from an interrupted restore:");
+  for (const item of leftovers) {
+    console.log(`  ${item.recovered ? "[recovered]" : "[left in place]"} ${item.path}`);
+  }
+  for (const item of leftovers.filter((l) => l.recovered)) {
+    console.log(`  ${item.label} was missing and has been restored from the copy above.`);
+  }
+  console.log("Anything still listed is safe to delete once you have checked it.\n");
+}
+
+/**
+ * The nested sessions leg, as a second transaction (see sessionsNested).
+ * A failure leaves the legs before it restored and this one not, and says so;
+ * false then (the command exits).
+ */
+function restoreNestedSessions(sessionsLeg: RestoreLeg, sessionsSrc: string, sessionsDest: string): boolean {
+  try {
+    restoreLegsStaged([sessionsLeg], RESTORE_PROGRESS);
+    return true;
+  } catch (err) {
+    console.error(`  [fail] sessions/: ${(err as Error).message}`);
+    console.error("\nRestore INCOMPLETE. The other components were restored; the transcripts were");
+    console.error(`not. The backup's copy is at ${sessionsSrc}; this install reads them from`);
+    console.error(`${sessionsDest}.`);
+    process.exit(1);
+    return false;
+  }
+}
+
+/**
+ * The workspace, in its own transaction, last: a custom workspace can contain
+ * `~/.tomo`. A failure leaves it as it was and does not roll back the `legs`
+ * restored before it; false then (the command exits).
+ */
+function restoreWorkspaceLast(workspaceSrc: string, legs: readonly RestoreLeg[]): boolean {
+  if (!existsSync(workspaceSrc)) return true;
+  try {
+    restoreWorkspaceFromBackup(workspaceSrc, config.workspaceDir, RESTORE_PROGRESS);
+    return true;
+  } catch (err) {
+    console.error(`  [fail] workspace/: ${(err as Error).message}`);
+    const done = legs.map((leg) => leg.label);
+    console.error(
+      done.length > 0
+        ? `\nRestore INCOMPLETE. ${done.join(", ")} ${done.length === 1 ? "was" : "were"} restored;`
+        : "\nRestore INCOMPLETE. This backup carried no config.json, data/, sessions/ or sdk-sessions/;",
+    );
+    if (err instanceof StagedRestoreError && !err.rollbackClean) {
+      console.error("the workspace was not.");
+      printRecoveryHints(err);
+    } else {
+      console.error("the workspace was not, and is as it was before.");
+    }
+    console.error(`The backup's copy is at ${workspaceSrc}.`);
+    process.exit(1);
+    return false;
+  }
+}
+
 backupCommand
   .command("restore <date>")
   .description("Restore from a backup (e.g. 2026-04-10_1430)")
@@ -753,51 +874,8 @@ backupCommand
       return;
     }
 
-    // Taken before the leftover sweep and held across the prompt: the sweep
-    // would move back a copy another restore parked mid-swap.
-    let releaseRestoreLock: () => void;
-    try {
-      releaseRestoreLock = acquireRestoreLock(TOMO_HOME);
-    } catch (err) {
-      if (err instanceof RestoreLockHeldError) {
-        console.error(`Cannot restore: ${err.message}.`);
-        process.exit(1);
-        return;
-      }
-      throw err;
-    }
-    // And the lock the daemon holds for its whole life (src/db/lock.ts): a
-    // daemon launchd respawns mid-restore waits for it, then sees the restored
-    // tree. The pid check above only gives the friendlier message.
-    const maintenanceLock = acquireMaintenanceLock(maintenanceLockPath(TOMO_HOME));
-    if (!maintenanceLock) {
-      releaseRestoreLock();
-      console.error(`Cannot restore: ${maintenanceLockBusyMessage(maintenanceLockPath(TOMO_HOME), opencodeSignInMayBeOpen(TOMO_HOME))}`);
-      process.exit(1);
-      return;
-    }
-
-    // data/opencode is copied into the staged data/ and must not change before
-    // the swap, so its lock is taken too (only when there is something of
-    // OpenCode's). Never waited for.
-    let opencodeLock: { release: () => void } | null = null;
-    let opencodeBusy: string | null = null;
-    try {
-      if (hasOpencode(TOMO_HOME)) {
-        opencodeLock = acquireOpencodeLock(TOMO_HOME);
-        if (!opencodeLock) opencodeBusy = opencodeLockBusyMessage(TOMO_HOME).replace("run this again", "restore again");
-      }
-    } catch (err) {
-      opencodeBusy = errorMessage(err);
-    }
-    if (opencodeBusy !== null) {
-      maintenanceLock.release();
-      releaseRestoreLock();
-      console.error(`Cannot restore: ${opencodeBusy}.`);
-      process.exit(1);
-      return;
-    }
-    const heldOpencodeLock = opencodeLock;
+    const locks = takeRestoreLocks();
+    if (!locks) return;
 
     try {
       console.log(`Restore from: ${backup.path}`);
@@ -818,16 +896,7 @@ backupCommand
           { label: "workspace/", dest: workspaceRestoreDest(config.workspaceDir) },
         ],
       );
-      if (leftovers.length > 0) {
-        console.log("Found leftovers from an interrupted restore:");
-        for (const item of leftovers) {
-          console.log(`  ${item.recovered ? "[recovered]" : "[left in place]"} ${item.path}`);
-        }
-        for (const item of leftovers.filter((l) => l.recovered)) {
-          console.log(`  ${item.label} was missing and has been restored from the copy above.`);
-        }
-        console.log("Anything still listed is safe to delete once you have checked it.\n");
-      }
+      printLeftovers(leftovers);
 
       const ok = await confirm("Proceed?");
       if (!ok) {
@@ -878,51 +947,11 @@ backupCommand
         return;
       }
 
-      // The nested sessions leg, as a second transaction (see sessionsNested).
-      // A failure leaves the legs above restored and this one not, and says so.
-      if (sessionsLeg && sessionsNested) {
-        try {
-          restoreLegsStaged([sessionsLeg], RESTORE_PROGRESS);
-        } catch (err) {
-          console.error(`  [fail] sessions/: ${(err as Error).message}`);
-          console.error("\nRestore INCOMPLETE. The other components were restored; the transcripts were");
-          console.error(`not. The backup's copy is at ${sessionsSrc}; this install reads them from`);
-          console.error(`${sessionsDest}.`);
-          process.exit(1);
-          return;
-        }
-      }
-
-      // Its own transaction, last: a custom workspace can contain `~/.tomo`. A
-      // failure leaves it as it was and does not roll back the others.
-      const workspaceSrc = join(backup.path, "workspace");
-      if (existsSync(workspaceSrc)) {
-        try {
-          restoreWorkspaceFromBackup(workspaceSrc, config.workspaceDir, RESTORE_PROGRESS);
-        } catch (err) {
-          console.error(`  [fail] workspace/: ${(err as Error).message}`);
-          const done = legs.map((leg) => leg.label);
-          console.error(
-            done.length > 0
-              ? `\nRestore INCOMPLETE. ${done.join(", ")} ${done.length === 1 ? "was" : "were"} restored;`
-              : "\nRestore INCOMPLETE. This backup carried no config.json, data/, sessions/ or sdk-sessions/;",
-          );
-          if (err instanceof StagedRestoreError && !err.rollbackClean) {
-            console.error("the workspace was not.");
-            printRecoveryHints(err);
-          } else {
-            console.error("the workspace was not, and is as it was before.");
-          }
-          console.error(`The backup's copy is at ${workspaceSrc}.`);
-          process.exit(1);
-          return;
-        }
-      }
+      if (sessionsLeg && sessionsNested && !restoreNestedSessions(sessionsLeg, sessionsSrc, sessionsDest)) return;
+      if (!restoreWorkspaceLast(join(backup.path, "workspace"), legs)) return;
 
       console.log("\nRestore complete.");
     } finally {
-      heldOpencodeLock?.release();
-      maintenanceLock.release();
-      releaseRestoreLock();
+      locks.release();
     }
   });

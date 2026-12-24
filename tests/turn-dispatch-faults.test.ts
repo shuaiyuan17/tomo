@@ -409,6 +409,12 @@ describe("await points before the hand-over", () => {
     expect(scriptedSdk.queries).toHaveLength(1);
     expect(resolvedWith(a)).toBe(replyTo("pa"));
     expect(resolvedWith(b)).toBe(replyTo("pb"));
+    // Finding F4, current behaviour: the turn that started the build resumes
+    // after the one that joined it (it awaits startCreate()'s wrapper, the
+    // joiner the build itself), so the later turn claims the session first.
+    // S1 expects dispatch order ("pa" first). The agent's session queue keeps
+    // two plain turns of a key from meeting here; a steer or a retry does not.
+    expect(scriptedSdk.inputsOn(OWNER).map((i) => i.text)).toEqual(["pb", "pa"]);
     await expectHealthy(h);
   });
 
@@ -447,6 +453,231 @@ describe("await points before the hand-over", () => {
     expect(rejectedWith(t)).toBeInstanceOf(TurnInterruptedError);
     expect(t.rewound).toBe(true);
     expect(t.promptHandedOff).toBe(0);
+    await expectHealthy(h);
+  });
+});
+
+describe("shutdown and the hand-off", () => {
+  it("shutdown during the retry's rebuild refuses a turn whose prompt no CLI ever took [X1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.gates.arm("sdk.pull");
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.gates.arm("build.mcp");
+    scriptedSdk.current(OWNER)!.crash(1);
+    await h.settle();
+    const stopped = h.manager.stop();
+    scriptedSdk.gates.release("build.mcp");
+    await h.settle();
+    expect(await stopped).toBe(true);
+    expect(resolvedWith(t)).toBe(SHUTDOWN_NOT_PROCESSED);
+    expect(t.promptHandedOff).toBe(0);
+    expect(t.shutdownInterrupted).toBe(false);
+  });
+
+  it("shutdown during the retry's rebuild reports a turn the first CLI took as cut short [X1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ gate: "hold" }, { exit: 1 }]);
+    scriptedSdk.gates.arm("build.mcp");
+    scriptedSdk.gates.release("build.mcp");
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.gates.arm("build.mcp");
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    const stopped = h.manager.stop();
+    scriptedSdk.gates.release("build.mcp");
+    await h.settle();
+    expect(await stopped).toBe(true);
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.promptHandedOff).toBe(1);
+    expect(t.shutdownInterrupted).toBe(true);
+  });
+
+  it("shutdown during the pre-turn MCP read reports the turn cut short though no CLI took it (finding F1, current behaviour) [X1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.answersMcpStatus = true;
+    h.send("warm");
+    await h.settle();
+    scriptedSdk.gates.arm("sdk.mcpStatus");
+    const t = h.send("p");
+    await h.settle();
+    const stopped = h.manager.stop();
+    scriptedSdk.gates.release("sdk.mcpStatus");
+    await h.settle();
+    expect(await stopped).toBe(true);
+    expect(t.promptHandedOff).toBe(0);
+    expect(scriptedSdk.inputsOn(OWNER).map((i) => i.text)).toEqual(["warm"]);
+    // Current behaviour: send() on the closed session throws "Session is
+    // closed", and the first attempt's catch turns any "closed" during
+    // shutdown into cutShortByShutdown without asking whether the prompt was
+    // handed off (the retry path asks). X1 expects SHUTDOWN_NOT_PROCESSED.
+    // A cron run reported cut short is never re-run; a group's deferred turn
+    // row is dropped (background-turns.ts: dropped unless refused).
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.shutdownInterrupted).toBe(true);
+  });
+
+  it("shutdown while a turn waits behind a turn the CLI started itself reports it cut short though no CLI took it (finding F1, current behaviour) [X1]", async () => {
+    const unowned: string[] = [];
+    const h = createTurnHarness({
+      deps: {
+        createUnownedTurnRequest: () => ({
+          replyContext: { turnId: "cli", channel: "telegram" },
+          onBlock: async (b: string) => { unowned.push(b); },
+          resolve: () => {},
+          reject: () => {},
+        }),
+      },
+    });
+    h.send("warm");
+    await h.settle();
+    scriptedSdk.current(OWNER)!.cliTurn([{ text: "report" }, { gate: "hold" }, { result: "success", uuids: "none", origin: { kind: "task-notification", runId: "r1" } }]);
+    await h.settle();
+    expect(unowned).toEqual(["report"]);
+    expect(h.manager.isBusy(OWNER)).toBe(true);
+    const cron = h.send("cron job");
+    await h.settle();
+    const stopped = h.manager.stop();
+    await h.settle();
+    expect(await stopped).toBe(true);
+    expect(cron.promptHandedOff).toBe(0);
+    // Current behaviour, as above: X1 expects SHUTDOWN_NOT_PROCESSED.
+    expect(resolvedWith(cron)).toBe("NO_REPLY");
+    expect(cron.shutdownInterrupted).toBe(true);
+  });
+
+  it("shutdown waits for a turn cut short to flush what it delivered, and closes every CLI [X2]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ text: "m1" }, { gate: "hold" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    expect(await h.manager.stop()).toBe(true);
+    expect(t.flushedOnShutdown).toBe(1);
+    expect(t.delivered).toEqual(["m1"]);
+    expect(scriptedSdk.queries.every((q) => q.closed)).toBe(true);
+    expect(h.completions).toEqual([OWNER]);
+  });
+});
+
+describe("a session replaced, retired or held mid-turn", () => {
+  it("a compact that rewrote the file during a turn reloads the session at the turn's end; the next turn resumes on a new CLI [S2]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ text: "n1" }, { gate: "hold" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    writeFileSync(getCompactTriggerPath(scriptedSdk.sessionIdFor(OWNER), config.sdkSessionsDir), "compact\n");
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("n1");
+    expect(scriptedSdk.queries[0].closed).toBe(true);
+    await expectHealthy(h);
+    expect(scriptedSdk.queries).toHaveLength(2);
+  });
+
+  it("that reload waits while a steer promoted from the turn is still running on the session [S2]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ text: "o1" }, { gate: "hold" }, { result: "success" }], [{ text: "o2" }, { gate: "hold2" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    const s = h.steer("s");
+    await h.settle();
+    writeFileSync(getCompactTriggerPath(scriptedSdk.sessionIdFor(OWNER), config.sdkSessionsDir), "compact\n");
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("o1");
+    expect(s.delivered).toEqual(["o2"]);
+    expect(scriptedSdk.queries[0].closed).toBe(false);
+    scriptedSdk.gates.release("hold2");
+    await h.settle();
+    expect(resolvedWith(s)).toBe("o2");
+    expect(scriptedSdk.queries[0].closed).toBe(true);
+    await expectHealthy(h);
+  });
+
+  it("a forced compaction waits for the running turn to end, then closes the CLI before it hands back the id; turns sent meanwhile wait for the hold [C1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ text: "q1" }, { gate: "hold" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    const hold = h.manager.holdForForceCompact(OWNER)!;
+    expect(hold).not.toBeNull();
+    let quiesced: string | null | undefined;
+    void h.manager.quiesceForForceCompact(hold, () => true).then((id) => { quiesced = id; });
+    const waiting = h.send("after");
+    await h.settle();
+    expect(quiesced).toBeUndefined();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("q1");
+    expect(quiesced).toBe(scriptedSdk.sessionIdFor(OWNER));
+    expect(scriptedSdk.queries[0].closed).toBe(true);
+    expect(waiting.outcome).toBeUndefined();
+    expect(scriptedSdk.inputsOn(OWNER).map((i) => i.text)).toEqual(["p"]);
+    hold.release();
+    await h.settle();
+    expect(resolvedWith(waiting)).toBe(replyTo("after"));
+    expect(scriptedSdk.queries).toHaveLength(2);
+    await expectHealthy(h);
+  });
+
+  it("a forced compaction interrupts a turn that outlives its wait; the turn ends interrupted, not rewound [C1, I1]", async () => {
+    const h = createTurnHarness();
+    h.send("warm");
+    await h.settle();
+    scriptedSdk.script([{ text: "r1" }, { hang: true }]);
+    const t = h.send("p");
+    await h.settle();
+    const hold = h.manager.holdForForceCompact(OWNER)!;
+    const quiesce = h.manager.quiesceForForceCompact(hold, () => true);
+    await h.settle();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await h.settle();
+    expect(await quiesce).toBe(scriptedSdk.sessionIdFor(OWNER));
+    expect(rejectedWith(t)).toBeInstanceOf(TurnInterruptedError);
+    expect(t.rewound).toBe(false);
+    hold.release();
+    await expectHealthy(h);
+  });
+
+  it("a forced compaction whose CLI does not exit in time rewrites nothing and keeps the key held until it does [C1]", async () => {
+    const h = createTurnHarness();
+    h.send("warm");
+    await h.settle();
+    scriptedSdk.gates.arm("sdk.childExit");
+    const hold = h.manager.holdForForceCompact(OWNER)!;
+    const quiesce = h.manager.quiesceForForceCompact(hold, () => true);
+    await h.settle();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await quiesce).toBeNull();
+    hold.release();
+    const waiting = h.send("after");
+    await h.settle();
+    expect(waiting.outcome).toBeUndefined();
+    scriptedSdk.gates.release("sdk.childExit");
+    await h.settle();
+    expect(resolvedWith(waiting)).toBe(replyTo("after"));
+    await expectHealthy(h);
+  });
+
+  it("a compact reservation is refused while a background task runs, and while its report is owed [C2]", async () => {
+    const h = createTurnHarness();
+    const bg = (tasks: Array<{ task_id: string; run_id: string }>) => ({ event: { type: "system", subtype: "background_tasks_changed", tasks } });
+    scriptedSdk.script([{ tool: "Bash" }, bg([{ task_id: "k1", run_id: "run1" }]), { text: "s1" }, { result: "success" }]);
+    h.send("p");
+    await h.settle();
+    const sid = scriptedSdk.sessionIdFor(OWNER);
+    expect(h.manager.reserveCompact(OWNER, sid)).toMatchObject({ ok: false, reason: "background-tasks" });
+    scriptedSdk.current(OWNER)!.cliTurn([bg([]), { gate: "hold" }, { result: "success", uuids: "none" }]);
+    await h.settle();
+    expect(h.manager.reserveCompact(OWNER, sid)).toMatchObject({ ok: false, reason: "awaiting-task-report" });
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    scriptedSdk.current(OWNER)!.cliTurn([{ text: "task done" }, { result: "success", uuids: "none", origin: { kind: "task-notification", runId: "run1" } }]);
+    await h.settle();
+    const reservation = h.manager.reserveCompact(OWNER, sid);
+    expect(reservation).toMatchObject({ ok: true });
+    h.manager.finishCompact(reservation);
     await expectHealthy(h);
   });
 });

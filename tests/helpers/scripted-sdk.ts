@@ -208,7 +208,7 @@ export class FakeQuery {
     }
   }
 
-  private async runTurn(messages: UserMessage[], echoFirst: boolean): Promise<void> {
+  private async runTurn(messages: UserMessage[], echoFirst: boolean, own?: ScriptStep[]): Promise<void> {
     const turn: FakeTurn = { n: this.sdk.nextTurnNumber(), inputs: messages.map((m) => m.uuid!), echoed: [] };
     this.turns.push(turn);
     for (const m of messages) {
@@ -221,7 +221,8 @@ export class FakeQuery {
     try {
       if (echoFirst) for (const m of messages) this.echo(turn, m);
       const prompt = messages.map(messageText).join("\n");
-      const steps = this.sdk.takeScript(prompt);
+      const steps = own ? [...own] : this.sdk.takeScript(prompt);
+      for (const step of own ?? []) if ("gate" in step) this.sdk.gates.arm(step.gate);
       if (!steps.some(TERMINAL)) steps.push({ result: "success" });
       for (const step of steps) {
         if (running.aborted || this.closed) break;
@@ -344,6 +345,16 @@ export class FakeQuery {
     for (const fn of this.exitListeners.splice(0)) fn();
   }
 
+  /**
+   * A turn the CLI starts on its own (a background task's report): no input,
+   * no uuid, run now on `steps`. Ignored while a turn runs, as the CLI would
+   * queue it.
+   */
+  cliTurn(steps: ScriptStep[]): void {
+    if (this.running || this.closed) return;
+    void this.runTurn([], false, steps);
+  }
+
   /** Crash the CLI now, whatever it is doing: the child exits and the stream rejects. */
   crash(code = 1): void {
     if (this.closed) return;
@@ -453,8 +464,8 @@ export class ScriptedSdk {
     }
   }
 
-  /** Scripts not yet taken by a turn. */
-  get pendingScripts(): number { return this.scripts.length; }
+  /** Drop the scripts no turn took; how many there were. */
+  dropScripts(): number { return this.scripts.splice(0).length; }
 
   takeScript(prompt: string): ScriptStep[] {
     const s = this.scripts.shift();

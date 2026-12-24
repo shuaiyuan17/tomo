@@ -28,7 +28,7 @@ import type { ModelRef } from "../runtime/model-ref.js";
 import type { PreparedOpencodeSession } from "../runtime/opencode/index.js";
 import type { RuntimeSession } from "../runtime/session.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
-import type { ReplyContext, TurnRequest } from "./turn-request.js";
+import type { ReplyContext, TurnAttempt, TurnRequest } from "./turn-request.js";
 import { createTurnAttempt, transcriptHoldsMessage } from "./folded-steer.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { assertSharedProfileHistory, profileMonitorForModel, requireAvailableProfile, subscriptionFailoverEnabled } from "./subscription-routing.js";
@@ -1279,7 +1279,7 @@ export class LiveSessionManager {
           return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "session error after shutdown began");
         }
 
-        if (fold && await this.foldedIntoRetry(key, fold)) return STEER_MERGED;
+        if (fold && await this.foldedIntoRetry(key, fold)) return await this.mergedIntoRetry(req, fold.into);
 
         // No retry once anything shipped: a re-run is a new sampling, so it
         // would repeat or swallow blocks; skipping by index is unsound. Turns
@@ -1332,9 +1332,8 @@ export class LiveSessionManager {
         // an SDK error result still ran, and its new session id must be kept.
         const retryPrompt = this.links.handoffPrompt(req, retrySession, this.promptNotes.promptFor(key, req.contextNote, retrySession, prompt));
         const earlierCalls = blockCalls;
-        const earlierHandOffs = handOffs;
         const retryRetract = onBlockRetract && ((block: string, outgoing: string, seq: number) => onBlockRetract(block, outgoing, seq + earlierCalls));
-        notRun.nextAttempt(earlierHandOffs);
+        const earlierHandOffs = notRun.nextAttempt(handOffs);
         attempt.settle(resumes);
         try {
           return await this.runTurnOnSession(key, retrySession, false, () => !notRun.attemptRanNothing() && (handOffs > earlierHandOffs || req.replyContext?.stopped !== true), () =>
@@ -1342,7 +1341,8 @@ export class LiveSessionManager {
         } catch (retryErr) {
           // Ended as a first attempt would be: by /rewind, by shutdown, or by
           // its own timeout (closed the same way, so the turn after it waits
-          // for this child too).
+          // for this child too). Steers merged into it are told it died.
+          attempt.endRetry(retryErr instanceof Error ? retryErr : new Error(String(retryErr)));
           if (token.interrupted) throw new TurnInterruptedError();
           const retryMsg = retryErr instanceof Error && !(retryErr instanceof SdkResultError) ? retryErr.message : "";
           const retryClosed = this.endClosedByShutdown(req, retryMsg, handedOff, "retry session closed before it took the prompt");
@@ -1357,9 +1357,10 @@ export class LiveSessionManager {
 
       throw err;
     } finally {
-      // Every other way this dispatch ends: no retry for what was folded in.
-      attempt.settle(false);
-      retryAttempt.settle(false);
+      // Every other way this dispatch ends: no retry for what was folded in;
+      // a retry that ran, ended.
+      attempt.close();
+      retryAttempt.close();
     }
   }
 
@@ -1378,6 +1379,20 @@ export class LiveSessionManager {
       ? "A folded steer's turn is retried on a conversation that holds it; it is answered there"
       : "A folded steer's turn ended with no retry that holds it; running it as a turn of its own");
     return held;
+  }
+
+  /**
+   * A steer merged into its turn's retry is answered there. If the retry dies
+   * too, it ends as a steer merged into a failed turn does (LiveSession's
+   * failTurn): a web steer fails, a chat steer resolves merged with the
+   * failure, so its sender is told it went unanswered.
+   */
+  private async mergedIntoRetry(req: RunWithRetryRequest, into: TurnAttempt | undefined): Promise<string> {
+    const err = into ? await into.retryFailed : undefined;
+    if (!err) return STEER_MERGED;
+    if (req.onJoined) throw err;
+    if (req.replyContext) req.replyContext.joinedFailure = { error: err, shown: false };
+    return STEER_MERGED;
   }
 
   /** A live session with the full prompt, on a key whose turn in flight may only run on the shared one. */
@@ -1722,6 +1737,6 @@ function notRunTracker(replyContext: ReplyContext | undefined) {
     },
     attemptRanNothing: (): boolean => ranNothing,
     /** The retry starts, after `handOffs` hand-offs by the attempts before it. */
-    nextAttempt: (handOffs: number): void => { ranNothing = false; handOffsBefore = handOffs; },
+    nextAttempt: (handOffs: number): number => { ranNothing = false; handOffsBefore = handOffs; return handOffs; },
   };
 }

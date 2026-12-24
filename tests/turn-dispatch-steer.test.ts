@@ -585,6 +585,37 @@ describe("a steer when the CLI dies under the turn", () => {
     await expectHealthy(h);
   });
 
+  it.each([false, true])("a steer merged into its turn's retry, which then dies too, is told its turn failed (web %s) [ST1, R3]", async (web) => {
+    const h = createTurnHarness();
+    scriptedSdk.script(
+      [{ gate: "hold" }, { echo: true }, { tool: "Read" }, { gate: "hold2" }, { exit: 1 }],
+      [{ gate: "r1" }, { exit: 1 }],
+    );
+    const t = h.send("p", { web });
+    await h.settle();
+    const s = h.steer("s", { web });
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    scriptedSdk.gates.release("hold2");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("r1")).toBe(true);
+    // Merged into the retry, so it waits on it.
+    expect(s.outcome).toBeUndefined();
+    scriptedSdk.gates.release("r1");
+    await h.settle();
+    expect(error(t).message).toMatch(/exited/);
+    if (web) {
+      expect(error(s).message).toMatch(/exited/);
+    } else {
+      expect(value(s)).toBe(STEER_MERGED);
+      expect(s.replyContext.joinedFailure?.error.message).toMatch(/exited/);
+      expect(s.replyContext.joinedFailure?.shown).toBe(false);
+    }
+    expect(turnsTaking("s")).toBe(1);
+    expect(checkTrace(h)).toEqual([]);
+  });
+
   it("a web steer the dead CLI had taken but not written down is not run again: it fails as handed off [ST1, R3]", async () => {
     const h = createTurnHarness();
     const t = await heldTurn(h, [{ gate: "hold" }, { echo: true }, { gate: "hold2" }, { exit: 1 }], { web: true });

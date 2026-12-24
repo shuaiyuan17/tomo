@@ -59,7 +59,11 @@ interface SteerJoin {
  * settles true when the manager runs the turn again on a session that resumes
  * the same conversation, false when the attempt ended any other way.
  */
-export interface TurnAttempt { readonly retried: Promise<boolean> }
+export interface TurnAttempt {
+  readonly retried: Promise<boolean>;
+  /** Once retried: the retry's error if it died too, else undefined when it ended. */
+  readonly retryFailed: Promise<Error | undefined>;
+}
 /** The input fields send() and steer() share. */
 interface TurnInputOptions {
   text: string;

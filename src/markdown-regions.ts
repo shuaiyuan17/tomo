@@ -3,6 +3,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import { log } from "./logger.js";
+import { shelfLinkSyntax } from "./markdown-shelf-link.js";
 
 /**
  * Where a message's markdown has code and links, by a CommonMark + GFM parse
@@ -37,7 +38,7 @@ const recent = new Map<string, MarkdownRegions | null>();
 const RECENT_MAX = 8;
 
 function parse(text: string): MarkdownRegions {
-  const tree: Root = fromMarkdown(text, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  const tree: Root = fromMarkdown(text, { extensions: [gfm(), shelfLinkSyntax()], mdastExtensions: [gfmFromMarkdown()] });
   const regions: MarkdownRegions = { code: [], links: [] };
   const visit = (node: Nodes): void => {
     const start = node.position?.start.offset;

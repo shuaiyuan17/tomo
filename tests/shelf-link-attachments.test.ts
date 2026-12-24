@@ -99,6 +99,52 @@ describe("planShelfLinks", () => {
     expect(owner(`see [${name}](${href})`)).toMatchObject({ text: `see ${name}`, files: [] });
   });
 
+  it.each([
+    ["spaces", "海边 旅行 清单.html", "海边 旅行 清单.html"],
+    ["spaces in a folder's file", "Reports/q3 notes.md", "Reports/q3 notes.md"],
+    ["paired parentheses", "方案(1).pdf", "方案(1).pdf"],
+    ["spaces and paired parentheses", "方案 (1).pdf", "方案 (1).pdf"],
+    ["markup characters", "a _b_ *c* d.md", "a _b_ *c* d.md"],
+    ["an escaped parenthesis", "a 1\\).md", "a 1).md"],
+    ["a title after it", "方案 (1).pdf \"Plan\"", "方案 (1).pdf"],
+  ])("sends the file when its path is written as it is named (%s)", (_what, path, file) => {
+    const real = join(shelf, file);
+    writeFileSync(real, "x");
+    const plan = owner(`Here: [the **file**](shelf://${path}) (as asked)`)!;
+    expect(plan.text).toBe("Here: 📎 the file (as asked)");
+    expect(plan.files.map((f) => f.realPath)).toEqual([real]);
+    plan.cleanup();
+    expect(planShelfLinks(`[f](shelf://${path})`, { workspaceDir: ws, copyDir, attach: false })).toMatchObject({ text: "f", files: [] });
+  });
+
+  it.each([
+    ["climbing out", "shelf://../my notes.md"],
+    ["climbing out of a folder", "shelf://Reports/../../my notes.md"],
+    ["a folder with a space climbed out of", "shelf://My folder/../../my notes.md"],
+    ["encoded climb", "shelf://%2E%2E/my notes.md"],
+    ["absolute", "shelf:///etc/my notes.md"],
+    ["too deep", "shelf://Reports/x y/my notes.md"],
+    ["a link out of the shelf", "shelf://a link.md"],
+    ["a leading space", "shelf:// plan.html"],
+    ["the trash", "shelf://.trash/my notes.md"],
+  ])("a path with spaces passes the same checks (%s)", (_what, href) => {
+    writeFileSync(join(ws, "my notes.md"), "not on the shelf");
+    mkdirSync(join(shelf, "Reports", "x y"), { recursive: true });
+    mkdirSync(join(shelf, "My folder"), { recursive: true });
+    mkdirSync(join(shelf, ".trash"), { recursive: true });
+    writeFileSync(join(shelf, "Reports", "x y", "my notes.md"), "deep");
+    writeFileSync(join(shelf, ".trash", "my notes.md"), "deleted");
+    if (!existsSync(join(shelf, "a link.md"))) symlinkSync(join(ws, "outside.md"), join(shelf, "a link.md"));
+    expect(owner(`see [words](${href})`)).toMatchObject({ text: "see words", files: [] });
+    expect(copies()).toEqual([]);
+  });
+
+  it("an address left open does not take the next link with it", () => {
+    const plan = owner("[a](shelf://a (1.pdf), [plan](shelf://plan.html)) and [b](shelf://b c")!;
+    expect(plan.text).toBe("[a](shelf://a (1.pdf), 📎 plan) and [b](shelf://b c");
+    plan.cleanup();
+  });
+
   it("refuses a file over the Shelf's size limit", () => {
     const big = join(shelf, "big.bin");
     writeFileSync(big, Buffer.alloc(MAX_SHELF_FILE_BYTES + 1));
@@ -118,6 +164,8 @@ describe("planShelfLinks", () => {
     ["inline code across lines", "Write `the\n[x](shelf://plan.html)\nlink` like this."],
     ["a fenced block", "```\n[x](shelf://plan.html)\n```"],
     ["an indented code block", "Example:\n\n    [x](shelf://plan.html)"],
+    ["inline code, with a space", "Write `[x](shelf://my plan.html)` like this."],
+    ["a fenced block, with a space", "```\n[x](shelf://my plan.html)\n```"],
   ])("leaves a link in %s as written", (_what, text) => {
     expect(owner(text)).toBeUndefined();
   });

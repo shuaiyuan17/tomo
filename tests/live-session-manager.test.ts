@@ -3561,6 +3561,26 @@ describe("Claude subscription selection at a turn boundary", () => {
     expect(mockState.instances).toHaveLength(exhausted ? 2 : 1);
   });
 
+  it.each([false, true])("a /new landing while an empty 429 asks the account's windows ends the turn rewound, with no second CLI (window exhausted: %s) [I1] (F12)", async (exhausted) => {
+    const { manager, monitor, setPrimaryPercent } = await setup({ failover: true });
+    const refresh = monitor.refresh.bind(monitor);
+    let failed = false;
+    monitor.refresh = async () => {
+      if (failed) manager.closeForNewSession(key);
+      await refresh();
+    };
+    mockState.sendImpl = async (_prompt, session) => {
+      if (session !== mockState.instances[0]) return "retried";
+      if (exhausted) setPrimaryPercent(100);
+      failed = true;
+      throw new SdkResultError("quota", "error_during_execution", [], 1, { kind: "rate_limit", nothingRan: true });
+    };
+    const onRewound = vi.fn();
+    await expect(manager.runWithRetry({ key, prompt: "x", onRewound })).rejects.toMatchObject({ name: "TurnInterruptedError" });
+    expect(onRewound).toHaveBeenCalledOnce();
+    expect(mockState.instances).toHaveLength(1);
+  });
+
   it.each([true, false])("retries a rejected window once only when the SDK confirms no work ran (%s)", async (nothingRan) => {
     const { manager, deps } = await setup({ failover: true });
     const sent: string[] = [];

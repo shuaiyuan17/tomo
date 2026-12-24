@@ -812,6 +812,45 @@ describe("a turn the CLI started itself, running ahead of a queued message (F9, 
     await expectHealthy(h);
   });
 
+  it.each([
+    ["another command the CLI started and ended", "other-ended"],
+    ["another command the CLI started, not yet ended", "other-open"],
+    ["the waiting message reported started, then dropped (read, not observed)", "own-dropped"],
+  ] as const)("between turns, %s: the next turn the CLI starts itself is not the waiting message's [B2, F9]", async (_name, how) => {
+    const h = createTurnHarness({ unowned: true });
+    scriptedSdk.gates.arm("sdk.pull");
+    h.send("warm");
+    await h.settle();
+    scriptedSdk.gates.release("sdk.pull");
+    scriptedSdk.gates.arm("sdk.pull");
+    await h.settle();
+    const q = scriptedSdk.current(OWNER)!;
+    if (how !== "own-dropped") {
+      q.lifecycle("local-cmd", "started");
+      if (how === "other-ended") q.lifecycle("local-cmd", "completed");
+      await h.settle();
+    }
+    const t = h.send("p");
+    await h.settle();
+    if (how === "own-dropped") {
+      // Its uuid, while the SDK has yet to pull it: from the session's own request.
+      const live = (h.manager as unknown as { liveSessions: Map<string, { currentRequest: { message: { uuid: string } } }> }).liveSessions.get(OWNER)!;
+      const uuid = live.currentRequest.message.uuid;
+      q.lifecycle(uuid, "started");
+      q.lifecycle(uuid, "cancelled");
+      await h.settle();
+    }
+    q.cliTurn([{ text: "early" }, { gate: "cli" }, { text: "late" }, REPORT_RESULT]);
+    scriptedSdk.gates.release("sdk.pull");
+    await h.settle();
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    expect(h.unowned.map((u) => u.shipped)).toEqual([["early", "late"]]);
+    expect(t.shipped).toEqual([replyTo("p")]);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
   // A sub-session's turn is the owner's work: its Stop is the owner's.
   it.each(["in Tomo's session", "in the CLI's queue"] as const)("Stop while a sub-session's turn waits %s behind the CLI's turn: taken back as the owner's own, never run; no interrupt [P1]", async (where) => {
     const h = createTurnHarness({ unowned: true });

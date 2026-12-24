@@ -1052,7 +1052,12 @@ export class LiveSession implements RuntimeSession {
     }
     const turn = this.cliTurn;
     if (!turn) {
-      if (e.type === "command_lifecycle" && e.state === "started" && e.command_uuid) this.startedBetweenTurns.add(e.command_uuid);
+      // Only the waiting request's message counts: a command started and ended between turns opens none.
+      if (e.type === "command_lifecycle" && e.command_uuid) {
+        const waiting = [this.currentRequest, this.parked?.req].map((r): string | undefined => (r as Partial<MessageRequest> | null | undefined)?.message?.uuid);
+        if (e.state === "started" && waiting.includes(e.command_uuid)) this.startedBetweenTurns.add(e.command_uuid);
+        else if (e.state === "completed" || e.state === "cancelled") this.startedBetweenTurns.delete(e.command_uuid);
+      }
       return;
     }
     const took = e.type === "user" && e.isReplay === true && e.uuid ? [e.uuid]

@@ -180,6 +180,7 @@ describe("who Stop is about", () => {
     ["a closed session", { alive: false, ownersParked: true }, "nothing"],
     ["the owner's message parked behind the CLI's turn", { ownersParked: true, current: "unowned", ownersClaim: true }, "parked"],
     ["the owner's send waiting behind an unowned turn", { current: "unowned", ownersClaim: true }, "withdraw-claim"],
+    ["the owner's send waiting behind an unowned turn whose result arrived: withdrawn, not nothing", { current: "unowned", ownersClaim: true, currentResultArrived: true }, "withdraw-claim"],
     ["someone else's send waiting behind an unowned turn: the CLI's turn", { current: "unowned" }, "current"],
     ["the owner's waiting send, behind a message's turn: that turn", { ownersClaim: true }, "current"],
     ["an unowned turn whose result arrived", { current: "unowned", currentResultArrived: true }, "nothing"],

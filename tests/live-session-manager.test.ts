@@ -3581,6 +3581,24 @@ describe("Claude subscription selection at a turn boundary", () => {
     expect(mockState.instances).toHaveLength(1);
   });
 
+  it("an empty 429 on the R1 retry is never a quota move: the windows are not asked, it fails with the 429, no third CLI [R1]", async () => {
+    const { manager, monitor, setPrimaryPercent } = await setup({ failover: true });
+    const refresh = monitor.refresh.bind(monitor);
+    // Counted from the retry's 429: its session's build asks them on its own.
+    let askedAfter429 = 0;
+    let failed = false;
+    monitor.refresh = async () => { if (failed) askedAfter429++; await refresh(); };
+    mockState.sendImpl = async (_prompt, session) => {
+      if (session === mockState.instances[0]) throw new Error("Session is closed");
+      setPrimaryPercent(100);
+      failed = true;
+      throw new SdkResultError("quota", "error_during_execution", [], 1, { kind: "rate_limit", nothingRan: true });
+    };
+    await expect(manager.runWithRetry({ key, prompt: "x" })).rejects.toThrow("quota");
+    expect(askedAfter429).toBe(0);
+    expect(mockState.instances).toHaveLength(2);
+  });
+
   it.each([true, false])("retries a rejected window once only when the SDK confirms no work ran (%s)", async (nothingRan) => {
     const { manager, deps } = await setup({ failover: true });
     const sent: string[] = [];

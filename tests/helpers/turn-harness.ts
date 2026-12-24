@@ -108,6 +108,8 @@ interface SendOptions {
   interactive?: boolean;
   /** Whose turn it is (`ReplyContext.usage.source`, as its caller sets it): the owner's message by default. */
   from?: UsageSource;
+  /** `silentDelivery`: its blocks are not the interactive reply (a background report's turn). */
+  silent?: boolean;
 }
 
 type Deps = ConstructorParameters<typeof LiveSessionManager>[0];
@@ -258,6 +260,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
       prompt,
       steer,
       replyContext,
+      ...(opts.silent ? { silentDelivery: true } : {}),
       onBlock: async (block: string) => {
         if (h.outcome) h.lateBlocks.push(block);
         sdk.event(`${id}:ship:${block}`);

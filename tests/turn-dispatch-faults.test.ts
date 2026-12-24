@@ -250,6 +250,22 @@ describe("the retry policy (one reset-and-retry, only for session errors, never 
     });
   }
 
+  it.each([false, true])("a steer that ran a turn of its own, retried: the retry is a send, with the request's delivery (silent: %s) [R1]", async (silent) => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { exit: 1 }], [{ gate: "retry.turn" }, { text: "f1" }, { result: "success" }]);
+    scriptedSdk.gates.arm("retry.turn");
+    const t = h.steer("p", { interactive: true, silent });
+    await h.settle();
+    expect(scriptedSdk.queries).toHaveLength(2);
+    expect(scriptedSdk.gates.isWaiting("retry.turn")).toBe(true);
+    // A steer into an idle session is sent as a plain interactive turn: only a send carries silentDelivery.
+    expect(h.manager.isInteractiveTurn(OWNER)).toBe(!silent);
+    scriptedSdk.gates.release("retry.turn");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("f1");
+    await expectHealthy(h);
+  });
+
   it("a session error on the retry too fails the turn with the retry's error: exactly one retry [R1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.script([{ exit: 1 }], [{ exit: 2 }]);
@@ -557,6 +573,24 @@ describe("await points before the hand-over", () => {
     expect(scriptedSdk.queries).toHaveLength(2);
     expect(scriptedSdk.queries[1].closed).toBe(true);
     expect(scriptedSdk.queries.flatMap((q) => q.inputs.map((i) => i.text))).toEqual(["p"]);
+  });
+
+  it("a stopped task's R1 retry running on its new CLI, refusing the soft Stop: the close ends it stopped, not failed as a closed session (F11) [R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { exit: 1 }], [{ tool: "Bash" }, { hang: true }]);
+    const t = h.send("p");
+    await h.settle();
+    expect(scriptedSdk.queries).toHaveLength(2);
+    scriptedSdk.interruptAnswer = "reject";
+    const stopping = h.manager.stopTurnsForGood(OWNER, 30_000);
+    await h.settle();
+    await vi.advanceTimersByTimeAsync(30_250);
+    await stopping;
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext.stopped).toBe(true);
+    expect(scriptedSdk.queries[1].closed).toBe(true);
+    expect(scriptedSdk.queries).toHaveLength(2);
   });
 
   it("a turn dispatched while a stop waits is marked too: the close ends it stopped, never retried on a new CLI (F11) [R1]", async () => {

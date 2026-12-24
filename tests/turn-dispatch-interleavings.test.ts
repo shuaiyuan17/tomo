@@ -56,7 +56,10 @@ describe("schedules", () => {
   });
 });
 
-describe("every interleaving keeps the turn path's invariants", () => {
+// Each scenario takes well under a second; the timeout is for a loaded CI
+// machine. A scenario cut off by a timeout would keep running beside the next
+// one on the shared scripted SDK, so it must not be cut off.
+describe("every interleaving keeps the turn path's invariants", { timeout: 120_000 }, () => {
   // Three actions: all 210 schedules each.
   it("two steers and a stop: every steer answered once, merged or on its own [ST1, P1]", async () => {
     await expectOnly(["steer", "steer2", "stop"], []);

@@ -13,6 +13,10 @@
  * Out: `BridgeOutput`. The first connection is the only one ever served; when
  * it closes, or none comes within `connectMs`, or `maxMs` passes, the bridge
  * stops the screencast, removes its socket and returns.
+ *
+ * Whether two origins are one site takes the Public Suffix List, which this
+ * script does not carry: it asks the web process (`ask`, `answer`;
+ * src/browser-takeover/same-site.ts), and no answer counts as another site.
  */
 
 /** What the bridge is told when it starts. */
@@ -22,7 +26,7 @@ export interface BridgeParams {
   /** The space's id and the tab's target id when the owner was asked: a space or tab now under those names that is not these is refused. */
   spaceId: string;
   targetId: string;
-  /** The tab's origin when the owner was asked: a tab elsewhere now starts held, showing both. */
+  /** The tab's origin when the owner was asked: a tab on another site now starts held, showing both. */
   origin: string;
   socket: string;
   /** The bridge ends after this long whatever happens. */
@@ -72,12 +76,14 @@ export type BridgeInput =
   | { t: "url" }
   /** Go on after a hold: only the hold shown (its navigation and origin) is lifted, never a later one. */
   | { t: "resume"; v: number; origin: string }
+  /** The web process's answer to `ask`; it never comes from the viewer. */
+  | { t: "answer"; id: number; same: boolean }
   | { t: "stop" };
 
 /**
- * Why input is held: the main frame went to another origin (`origin`), the
- * view moved to a tab the page opened (`tab`), a frame loaded from an origin
- * not seen on this site (`frame`), the tab was elsewhere when the bridge
+ * Why input is held: the main frame went to another site (`origin`), the
+ * view moved to a tab the page opened (`tab`), a frame loaded from another
+ * site not seen on this one (`frame`), the tab was on another site when the bridge
  * started (`start`, `from`: the origin when asked), or input came for a page
  * the owner had not seen yet (`stale`).
  */
@@ -94,6 +100,8 @@ export type BridgeOutput =
   | { t: "dialog-closed" }
   | { t: "hold"; url: string; origin: string; reason: BridgeHoldReason; v: number; from?: string }
   | { t: "resumed"; v: number }
+  /** Are these two origins the same site? */
+  | { t: "ask"; id: number; from: string; to: string }
   | { t: "gone" }
   | { t: "stopped"; url: string; label: string; reason: string }
   | { t: "error"; code: string };
@@ -120,14 +128,17 @@ interface BridgeState {
   /** Mouse buttons pressed through the bridge, released if the viewer goes. */
   pressed: Set<string>;
   lastPointer: { x: number; y: number };
-  /** The origin the owner is working on; a main-frame load elsewhere holds input until they say go on. */
+  /** The origin the owner is working on (it follows the page within its site); a main-frame load on another site holds input until they say go on. */
   origin: string;
-  /** Frame origins seen on this site (there at the start, or gone on with): a frame from any other holds input. */
+  /** Frame origins seen on this site (there at the start, or gone on with): a frame from any other holds input, unless it is the page's own site. */
   frames: Set<string>;
   /** Navigations of the shown tab so far (and tab moves, and holding frame loads): what `v` counts. */
   nav: number;
   /** Input is held until the owner goes on from exactly this: the tab, navigation and origin the hold showed. */
   held?: { targetId: string; v: number; origin: string; reason: BridgeHoldReason; out: BridgeOutput };
+  /** Questions put to the web process so far, and the one waiting for its answer. */
+  asked: number;
+  asking?: { id: number; done(same: boolean): void };
   /** Input and the tab's events, one at a time in order: no input is sent past a navigation not yet looked at. */
   queue: Promise<void>;
   finish(reason: string): void;
@@ -138,9 +149,27 @@ function bridgeSend(b: BridgeState, value: BridgeOutput): boolean {
   return b.client.write(`${JSON.stringify(value)}\n`);
 }
 
-/** A URL's origin ("" when it has none): what a navigation is judged by. */
+/** A URL's origin ("" when it has none). */
 function bridgeOrigin(url: string): string {
   try { const parsed = new URL(url); return parsed.origin === "null" ? `${parsed.protocol}${parsed.pathname}` : parsed.origin; } catch { return ""; }
+}
+
+/**
+ * Whether `origin` is the site the owner is working on. Asked from within the
+ * queue, so nothing reaches the page meanwhile; the answer comes past it
+ * (`bridgeServe`).
+ */
+async function bridgeSameSite(b: BridgeState, origin: string): Promise<boolean> {
+  if (origin === b.origin) return true;
+  if (!b.client || b.client.destroyed) return false;
+  const id = ++b.asked;
+  const same = await new Promise<boolean>((resolve) => {
+    const timer = b.env.setTimeout(() => resolve(false), 2_000);
+    b.asking = { id, done: (answer) => { b.env.clearTimeout(timer); resolve(answer); } };
+    bridgeSend(b, { t: "ask", id, from: b.origin, to: origin });
+  });
+  b.asking = undefined;
+  return same;
 }
 
 /**
@@ -182,6 +211,7 @@ async function bridgeFrame(b: BridgeState, url: string): Promise<void> {
   if (origin === b.origin || b.frames.has(origin)) return;
   // Shown already: an iframe's target reports the same address more than once.
   if (b.held?.reason === "frame" && b.held.origin === origin) return;
+  if (await bridgeSameSite(b, origin)) return;
   b.nav++;
   await bridgeHold(b, url, "frame");
 }
@@ -371,14 +401,16 @@ async function bridgeEvents(b: BridgeState): Promise<void> {
   }
 }
 
-/** The shown tab's main frame loaded `url`: one more navigation; another origin holds input, and so does any load while held. */
+/** The shown tab's main frame loaded `url`: one more navigation; another site holds input, and so does any load while held. */
 async function bridgeNavigated(b: BridgeState, url: string): Promise<void> {
   b.nav++;
   b.current.url = url;
   bridgeSend(b, { t: "url", url, label: b.current.label, v: b.nav });
-  const elsewhere = bridgeOrigin(url) !== b.origin;
+  const origin = bridgeOrigin(url);
+  const elsewhere = !await bridgeSameSite(b, origin);
   // Held already: the newer hold says the page changed again (a frame's hold no longer describes it).
   if (elsewhere || b.held) await bridgeHold(b, url, elsewhere ? "origin" : b.held!.reason === "frame" ? "stale" : b.held!.reason);
+  else b.origin = origin;
 }
 
 /** The tab list's address for the shown tab: a change within the page (history.pushState) is shown, one to another origin counts as a navigation. */
@@ -422,6 +454,8 @@ function bridgeServe(b: BridgeState): import("node:net").Server {
     b.served = true;
     b.client = socket;
     let buffer = "";
+    // First in the queue: no input goes ahead of it.
+    void bridgeRun(b, () => bridgeStartedOn(b));
     socket.setEncoding("utf8");
     socket.on("data", (chunk: string) => {
       buffer += chunk;
@@ -432,6 +466,9 @@ function bridgeServe(b: BridgeState): import("node:net").Server {
         buffer = buffer.slice(end + 1);
         let value: unknown;
         try { value = JSON.parse(line); } catch { continue; }
+        const answer = value as { t?: unknown; id?: unknown; same?: unknown } | null;
+        // The queue is waiting for it, so it cannot wait in the queue.
+        if (answer?.t === "answer") { if (b.asking && b.asking.id === answer.id) b.asking.done(answer.same === true); continue; }
         // A click's press and release must not cross, nor input and a navigation.
         void bridgeRun(b, () => bridgeInput(b, value)).catch(() => { bridgeSend(b, { t: "error", code: "input_failed" }); });
       }
@@ -440,8 +477,14 @@ function bridgeServe(b: BridgeState): import("node:net").Server {
     socket.on("close", () => { void bridgeRelease(b).finally(() => b.finish("disconnected")); });
     socket.on("error", () => {});
     bridgeSend(b, { t: "ready", url: b.current.url, label: b.current.label, v: b.nav });
-    if (b.held) bridgeSend(b, b.held.out);
   });
+}
+
+/** Moved to another site since the owner was asked: they see from where to where before anything reaches it. */
+async function bridgeStartedOn(b: BridgeState): Promise<void> {
+  const origin = bridgeOrigin(b.current.url);
+  if (await bridgeSameSite(b, origin)) b.origin = origin;
+  else await bridgeHold(b, b.current.url, "start", b.origin);
 }
 
 async function bridgeMain(params: BridgeParams, env: BridgeEnv): Promise<string> {
@@ -462,15 +505,13 @@ async function bridgeMain(params: BridgeParams, env: BridgeEnv): Promise<string>
     params, env, task, ignored: new Set(tabs.filter((t) => t.targetId !== first.targetId).map((t) => t.targetId)), allowed: [{ label: first.label, targetId: first.targetId }],
     current: { label: first.label, targetId: first.targetId, page: task.page(first.label), url: first.url },
     served: false, streaming: false, ended: false, endReason: "stopped", seq: 0, lastFrameAt: 0, pressed: new Set(), lastPointer: { x: 0, y: 0 },
-    origin: params.origin, frames: new Set(), nav: 0, queue: Promise.resolve(),
+    origin: params.origin, frames: new Set(), nav: 0, asked: 0, queue: Promise.resolve(),
     finish: (reason) => finish(reason),
   };
   // Events from before the owner was asked are not news; the frames there now are what the page is.
   await b.current.page.cdp("Page.enable").catch(() => {});
   await b.current.page.events().catch(() => []);
   await bridgeSeedFrames(b);
-  // Moved on since the owner was asked: they see from where to where before anything reaches it.
-  if (bridgeOrigin(first.url) !== params.origin) await bridgeHold(b, first.url, "start", params.origin);
   const server = bridgeServe(b);
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(params.socket, () => resolve()); });
   try { env.fs.chmodSync(params.socket, 0o600); } catch { /* The directory is private already. */ }
@@ -479,7 +520,8 @@ async function bridgeMain(params: BridgeParams, env: BridgeEnv): Promise<string>
   void (async () => {
     let tabsAt = 0;
     while (!b.ended) {
-      try {
+      // Until the web process is there to answer `ask`, the tab's events wait in its buffer.
+      if (b.served) try {
         await bridgeRun(b, async () => {
           await bridgeEvents(b);
           if (env.now() - tabsAt >= 1000) { tabsAt = env.now(); await bridgeTabs(b); }
@@ -502,7 +544,7 @@ async function bridgeMain(params: BridgeParams, env: BridgeEnv): Promise<string>
 }
 
 /** Every part of the bridge, sent as source; none may reference anything but its arguments and these. */
-const BRIDGE_PARTS = [bridgeSend, bridgeOrigin, bridgeHold, bridgeRun, bridgeSeedFrames, bridgeFrame, bridgeNavigated, bridgeUrlSeen, bridgeAck, bridgeCast, bridgeShot, bridgeRelease, bridgeSwitch, bridgeNum, bridgeStr, bridgeInput, bridgeForShownPage, bridgeMouse, bridgeKey, bridgeResume, bridgeEvents, bridgeTabs, bridgeServe, bridgeMain];
+const BRIDGE_PARTS = [bridgeSend, bridgeOrigin, bridgeSameSite, bridgeHold, bridgeRun, bridgeSeedFrames, bridgeFrame, bridgeNavigated, bridgeUrlSeen, bridgeAck, bridgeCast, bridgeShot, bridgeRelease, bridgeSwitch, bridgeNum, bridgeStr, bridgeInput, bridgeForShownPage, bridgeMouse, bridgeKey, bridgeResume, bridgeEvents, bridgeTabs, bridgeStartedOn, bridgeServe, bridgeMain];
 
 /** The text piped to `ego-browser nodejs`: the bridge with its parameters baked in (ego's runtime has no env of ours). */
 export function bridgeScript(params: BridgeParams): string {

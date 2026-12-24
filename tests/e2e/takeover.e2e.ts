@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -141,6 +141,22 @@ it("the page going to another site holds input until the owner goes on", async (
   await browserExpect(hold).toBeHidden();
   await page.keyboard.type("y");
   await vi.waitFor(() => expect(calls().filter((c) => c.method === "Input.dispatchKeyEvent" && c.params?.type === "keyDown").map((c) => c.params!.text)).toEqual(["y"]));
+});
+
+it("the page moving within its site shows the new address and keeps taking input, with nothing to confirm", async () => {
+  askedUrl = "https://login.example.com/start";
+  writeFileSync(`${egoLog}.sites`, JSON.stringify({ url: askedUrl, link: true, go: ["https://account.music.example.com/authorize?code=secret"] }));
+  await service.request({ sessionKey: "dm:owner", requester: { kind: "owner" }, space: "shop", tab: "p1", reason: "sign in" });
+  await page.getByTestId("takeover-card").getByRole("button", { name: "Take over" }).click();
+  const viewer = page.getByRole("dialog", { name: "Browser takeover" });
+  const picture = viewer.getByTestId("takeover-picture");
+  await browserExpect(picture).toBeVisible();
+  const box = (await picture.boundingBox())!;
+  await page.mouse.click(box.x + (750 / 800) * box.width, box.y + (250 / 600) * box.height);
+  await browserExpect(viewer.getByTestId("takeover-url")).toHaveText("https://account.music.example.com/authorize");
+  await page.keyboard.type("y");
+  await vi.waitFor(() => expect(calls().filter((c) => c.method === "Input.dispatchKeyEvent" && c.params?.type === "keyDown").map((c) => c.params!.text)).toEqual(["y"]));
+  await browserExpect(viewer.getByRole("alertdialog")).toHaveCount(0);
 });
 
 it("a page that changed since the request: nothing opens, and the owner is told", async () => {

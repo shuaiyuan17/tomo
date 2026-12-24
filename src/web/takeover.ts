@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { inheritedEnv } from "../child-env.js";
 import { bridgeScript, type BridgeInput, type BridgeOutput } from "../browser-takeover/bridge.js";
 import { findEgoBrowser } from "../browser-takeover/ego.js";
+import { sameSite } from "../browser-takeover/same-site.js";
 import { shownOrigin, shownUrl } from "../browser-takeover/service.js";
 import { WebError } from "./protocol.js";
 import type { WebTakeoverEvent, WebTakeoverInputEvent, WebTakeoverTarget, WebTakeoverTicket } from "./takeover-protocol.js";
@@ -102,6 +103,7 @@ function socketBridge(socket: Socket, gone: Promise<void>, cleanup: () => void):
       buffer = buffer.slice(end + 1);
       let message: BridgeOutput;
       try { message = JSON.parse(line) as BridgeOutput; } catch { continue; }
+      if (message.t === "ask") { socket.write(`${JSON.stringify({ t: "answer", id: message.id, same: sameSite(message.from, message.to) } satisfies BridgeInput)}\n`); continue; }
       if (message.t === "ready" || message.t === "url" || message.t === "tab" || message.t === "stopped") last = { url: message.url, label: message.label };
       for (const fn of listeners) { try { fn(message); } catch { /* One listener never stops the others. */ } }
     }

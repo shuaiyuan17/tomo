@@ -109,7 +109,7 @@ export class CliTurnTracker {
 
   /** The request whose turn the owner asked to stop (the interrupt went to it); its result is a clean end, not a failure. */
   private stopFor: TurnRequest | null = null;
-  /** `resultsArrived` when Stop interrupted a parked request's turn: a result past it is a later turn's. Set only then, read only for a Stop on the parked request. */
+  /** `resultsArrived` when Stop's interrupt went out: for a Stop on the parked request, a result past it is a later turn's. Set with every interrupt, as a request current then may be parked before its turn's result (the loop handles a turn the CLI started itself after reading it). */
   private stopPastResults = 0;
   /** The request whose result has arrived naming no uuid (read ahead), or is being settled (the loop's awaits on it). */
   private resultFor: TurnRequest | null = null;
@@ -297,10 +297,10 @@ export class CliTurnTracker {
   /** The request Stop's interrupt went to, until its turn's result or Stop finding it kept. */
   get stopRequestedFor(): TurnRequest | null { return this.stopFor; }
 
-  /** Stop's interrupt goes to this request; for a parked one, a result past those arrived so far is a later turn's. */
-  stopInterrupting(request: TurnRequest, parked: boolean): void {
+  /** Stop's interrupt goes to this request; should it be parked at a result, one past those arrived so far is a later turn's. */
+  stopInterrupting(request: TurnRequest): void {
     this.stopFor = request;
-    if (parked) this.stopPastResults = this.resultsArrived;
+    this.stopPastResults = this.resultsArrived;
   }
 
   /** The request's turn ended, or Stop found it kept: no Stop is pending for it. */

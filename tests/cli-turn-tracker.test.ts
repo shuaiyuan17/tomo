@@ -130,10 +130,11 @@ describe("a result, read ahead and settled", () => {
 describe("Stop's slot at a result", () => {
   const table: Array<[string, (t: CliTurnTracker, cur: TurnRequest, parked: TurnRequest) => void, "cur" | "parked" | "none", { stopped: boolean; stays: boolean }]> = [
     ["no Stop", () => {}, "cur", { stopped: false, stays: false }],
-    ["a Stop on the current turn: stopped, and the slot clears", (t, cur) => t.stopInterrupting(cur, false), "cur", { stopped: true, stays: false }],
-    ["a Stop on the parked one pressed after this result arrived stays for its own turn", (t, _c, parked) => { t.arrivedResult(["cur"], null); t.stopInterrupting(parked, true); }, "parked", { stopped: false, stays: true }],
-    ["a Stop settling another request as dropped takes the slot, then clears it: the current's result is not stopped", (t, cur) => { t.stopInterrupting(cur, false); const r = request("r"); t.stopInterrupting(r, false); t.clearStop(r); }, "cur", { stopped: false, stays: false }],
-    ["a Stop on the parked one, past the results it was pressed after: a later turn's, cleared", (t, _c, parked) => { t.stopInterrupting(parked, true); }, "none", { stopped: false, stays: false }],
+    ["a Stop on the current turn: stopped, and the slot clears", (t, cur) => t.stopInterrupting(cur), "cur", { stopped: true, stays: false }],
+    ["a Stop on the parked one pressed after this result arrived stays for its own turn", (t, _c, parked) => { t.arrivedResult(["cur"], null); t.stopInterrupting(parked); }, "parked", { stopped: false, stays: true }],
+    ["a Stop settling another request as dropped takes the slot, then clears it: the current's result is not stopped", (t, cur) => { t.stopInterrupting(cur); const r = request("r"); t.stopInterrupting(r); t.clearStop(r); }, "cur", { stopped: false, stays: false }],
+    ["a Stop on the parked one, past the results it was pressed after: a later turn's, cleared", (t, _c, parked) => { t.stopInterrupting(parked); }, "none", { stopped: false, stays: false }],
+    ["a Stop on a request still current, pressed after this result arrived, which the loop then parks: stays for its own turn, whatever an earlier Stop left", (t, _c, parked) => { t.arrivedResult(["before"], null); t.stopInterrupting(request("earlier")); t.handledResult(); t.arrivedResult(["cur"], null); t.stopInterrupting(parked); }, "parked", { stopped: false, stays: true }],
   ];
   it.each(table)("%s", (_name, setup, _which, expected) => {
     const t = new CliTurnTracker();
@@ -146,7 +147,7 @@ describe("Stop's slot at a result", () => {
   it("clearStop clears only its own request's", () => {
     const t = new CliTurnTracker();
     const a = request("a"); const b = request("b");
-    t.stopInterrupting(a, false);
+    t.stopInterrupting(a);
     t.clearStop(b);
     expect(t.stopRequestedFor).toBe(a);
     t.clearStop(a);

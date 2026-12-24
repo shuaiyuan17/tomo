@@ -1439,8 +1439,7 @@ export class LiveSession implements RuntimeSession {
     this.cliTurns.cancelling(request, true);
     let cancel: CancelAnswer;
     try { cancel = await this.cancelQueuedTurn(request, deadline); } finally { this.cliTurns.cancelling(request, false); }
-    const parked = this.alive && this.parked?.req === request;
-    const next = this.applyStop(request, parked, stopStep(this.stopView(request), { at: "cancel-answered", answer: cancel }));
+    const next = this.applyStop(request, stopStep(this.stopView(request), { at: "cancel-answered", answer: cancel }));
     if (next !== "interrupt") return next;
     // Read as it is sent: the latched turn's own `system/init` may come before the receipt.
     const latchable = !this.cliTurns.cliTurnStarted;
@@ -1451,7 +1450,7 @@ export class LiveSession implements RuntimeSession {
     ), Math.max(0, deadline - Date.now()));
     const lost = outcome.failed && cliWentBeforeAnswering(outcome.err);
     const answer = { answered, failed: outcome.failed, lost, stillQueued: outcome.stillQueued, latchable };
-    return this.applyStop(request, parked, stopStep(this.stopView(request), { at: "interrupt-answered", answer }), outcome.err);
+    return this.applyStop(request, stopStep(this.stopView(request), { at: "interrupt-answered", answer }), outcome.err);
   }
 
   /** Where the request Stop is about stands, as of this step. */
@@ -1469,10 +1468,10 @@ export class LiveSession implements RuntimeSession {
     };
   }
 
-  /** Does what Stop decided (`stopStep`): what Stop returns, or "interrupt" to send it. `parked`: the request was parked when its cancel answered. */
-  private applyStop(request: TurnRequest, parked: boolean, action: StopActionAfterInterrupt, err?: unknown): StopOutcome;
-  private applyStop(request: TurnRequest, parked: boolean, action: StopAction, err?: unknown): StopOutcome | "interrupt";
-  private applyStop(request: TurnRequest, parked: boolean, action: StopAction, err?: unknown): StopOutcome | "interrupt" {
+  /** Does what Stop decided (`stopStep`): what Stop returns, or "interrupt" to send it. */
+  private applyStop(request: TurnRequest, action: StopActionAfterInterrupt, err?: unknown): StopOutcome;
+  private applyStop(request: TurnRequest, action: StopAction, err?: unknown): StopOutcome | "interrupt";
+  private applyStop(request: TurnRequest, action: StopAction, err?: unknown): StopOutcome | "interrupt" {
     switch (action.do) {
       case "answer":
         if (action.outcome !== "stopped") this.cliTurns.notPending(request);
@@ -1481,7 +1480,7 @@ export class LiveSession implements RuntimeSession {
         return action.outcome;
       case "settle-dropped":
         if (action.parked) this.cliTurns.markDropped(request);
-        else this.cliTurns.stopInterrupting(request, parked);
+        else this.cliTurns.stopInterrupting(request);
         this.settleNotRun(request, "The CLI dropped the stopped turn's message unrun; ending the turn");
         return "stopped";
       case "hard-stop":
@@ -1489,7 +1488,7 @@ export class LiveSession implements RuntimeSession {
         this.interrupt(new TurnInterruptedError("Turn stopped by the owner."));
         return "stopped";
       case "interrupt":
-        this.cliTurns.stopInterrupting(request, parked);
+        this.cliTurns.stopInterrupting(request);
         return "interrupt";
       case "kept":
         this.cliTurns.clearStop(request);
@@ -1499,7 +1498,7 @@ export class LiveSession implements RuntimeSession {
         else log.warn({ session: this.sessionKey }, "The CLI kept the turn's message through the stop; it will run");
         return action.outcome;
       case "outlived":
-        this.cliTurns.stopInterrupting(request, parked);
+        this.cliTurns.stopInterrupting(request);
         log.warn({ err, session: this.sessionKey }, "The CLI went before it answered the stop; the turn ends stopped, not retried");
         return "stopped";
       default: {

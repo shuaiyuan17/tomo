@@ -108,7 +108,8 @@ export const WEB_REQUEST_QUOTE_LIMIT = 200;
  */
 export interface HistoryMessage extends Omit<SessionMessage, "groupOrigin"> { id: string; group?: WebGroupLine; pictureSizes?: Record<string, [width: number, height: number]> }
 interface WebGroupLine { title?: string; sender: string; owner?: true; text: string }
-export interface HistoryPage { messages: HistoryMessage[]; nextCursor: string | null; revision?: string }
+/** `previous`: the message before this page's first, without its words, to tell its turn's tool calls from the next one's (`saidAt`: when a reply's last words were written). Set exactly with `nextCursor`; absent from an older daemon. */
+export interface HistoryPage { messages: HistoryMessage[]; nextCursor: string | null; previous?: { id: string; role: HistoryMessage["role"]; at: number; saidAt?: number }; revision?: string }
 type WebTaskState = "running" | "completed" | "failed" | "stopped" | "ended";
 /** As the Tasks rail lists them: never archived ones; ended ones for SUBSESSION_ENDED_VISIBLE_MS. */
 export type WebSubsessionStatus = "queued" | "active" | "waiting" | "finished" | "cancelled" | "failed";
@@ -389,10 +390,10 @@ export type CallItem = Extract<SubagentItem, { kind: "tool" | "todos" }>;
 export interface SubagentBrief { text: string; truncated: boolean }
 /** Complete lines only: page back with `before=start`, tail with `after=end`. `unreadable`: lines not recognised. */
 export interface SubagentPage { items: SubagentItem[]; start: number; end: number; size: number; hasEarlier: boolean; unreadable?: number }
-/** Read on with `after=end&transcript=…`; `complete`: the scan reached the requested time or the start. */
-export interface SessionTools { items: SubagentItem[]; end: number; transcript: string; complete: boolean;
-  /** Lines read for this answer that the reader did not recognise. */
-  unreadable?: number }
+/** Read on with `after=end&transcript=…`; `complete`: the scan reached the requested time or the start; `unreadable`: lines read for this answer that the reader did not recognise. */
+export interface SessionTools { items: SubagentItem[]; end: number; transcript: string; complete: boolean; unreadable?: number;
+  /** The turns that began in the lines read, in order: each prompt's line (`offset`, as in an item's id `<offset>:<index>`) and time. Absent when none did, and from an older daemon. */
+  turns?: Array<{ id: string; offset: number; at: number }> }
 /** The end of a shell/Monitor task's output (SDK `get_task_output`: at most the last 8 KiB). */
 export interface TaskOutput { output: string; size: number }
 /** One subscription usage window for the Plan usage card. */

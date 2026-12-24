@@ -7,7 +7,7 @@ const EMPTY: HistoryPage = { messages: [], nextCursor: null };
 /** More messages than this, and the older ones may go back to what "Load earlier" reads (`letGo`). Two pages: one stays. */
 const MAX_LOADED = 200;
 /** Where the latest page read begins, and the cursor to what is before it. */
-type Tail = { id: string; cursor: string };
+type Tail = { id: string; cursor: string; previous?: HistoryPage["previous"] };
 /** The messages let go, by the ids that say a request, or a turn's reply, is recorded: `history` no longer does. */
 export type Gone = { sent: ReadonlySet<string>; replies: ReadonlySet<string> };
 export const NOTHING_GONE: Gone = { sent: new Set(), replies: new Set() };
@@ -59,16 +59,16 @@ export function mergeLatest(old: HistoryPage, page: HistoryPage): HistoryPage {
   const messages = [...old.messages.filter((m) => !ids.has(m.id)), ...fresh];
   // The cursor belongs to whichever holds the first message.
   const [first] = old.messages;
-  const nextCursor = !first || ids.has(first.id) ? page.nextCursor : old.nextCursor;
-  const same = nextCursor === old.nextCursor && messages.length === old.messages.length && messages.every((m, i) => m === old.messages[i]);
-  return same ? old : { revision: page.revision, messages, nextCursor };
+  const { nextCursor, previous } = !first || ids.has(first.id) ? page : old;
+  const same = nextCursor === old.nextCursor && previous?.id === old.previous?.id && messages.length === old.messages.length && messages.every((m, i) => m === old.messages[i]);
+  return same ? old : { revision: page.revision, messages, nextCursor, ...(previous ? { previous } : {}) };
 }
 
 /** A page arriving after the loaded history moved on (new revision, reconnect) is dropped. */
 export function mergeOlder(old: HistoryPage, page: HistoryPage, cursor: string): HistoryPage {
   if (old.nextCursor !== cursor || old.revision !== page.revision) return old;
   const known = new Set(old.messages.map((m) => m.id));
-  return { revision: page.revision, messages: [...page.messages.filter((m) => !known.has(m.id)), ...old.messages], nextCursor: page.nextCursor };
+  return { revision: page.revision, messages: [...page.messages.filter((m) => !known.has(m.id)), ...old.messages], nextCursor: page.nextCursor, ...(page.previous ? { previous: page.previous } : {}) };
 }
 
 /** The message a long history would begin with once cut to the latest page; undefined when it is short enough. One that was loaded whole goes on from the latest page's cursor too. */
@@ -106,7 +106,7 @@ export function useHistory(sessionId: string, revision: number) {
         const pending = old.status === "loading-older" && old.history.nextCursor === next.nextCursor;
         const status = pending ? "loading-older" : "ready";
         const [first] = page.messages;
-        const tail = first && page.nextCursor !== null ? { id: first.id, cursor: page.nextCursor } : null;
+        const tail = first && page.nextCursor !== null ? { id: first.id, cursor: page.nextCursor, previous: page.previous } : null;
         const sameTail = tail?.id === old.tail?.id && tail?.cursor === old.tail?.cursor;
         return old.history === next && old.status === status && sameTail ? old : { ...old, history: next, status, tail: sameTail ? old.tail : tail };
       });
@@ -146,7 +146,7 @@ export function useHistory(sessionId: string, revision: number) {
       if (m.role === "user") { if (m.requestId) sent.add(m.requestId); }
       else for (const id of [m.requestId, m.turnId]) if (id) replies.add(id);
     }
-    return { ...old, history: { ...old.history, messages: old.history.messages.slice(at), nextCursor: old.tail!.cursor }, gone: { sent, replies } };
+    return { ...old, history: { ...old.history, messages: old.history.messages.slice(at), nextCursor: old.tail!.cursor, previous: old.tail!.previous }, gone: { sent, replies } };
   }), []);
   return useMemo(() => ({ history, status, reload, loadOlder, cut, letGo, gone }), [history, status, reload, loadOlder, cut, letGo, gone]);
 }

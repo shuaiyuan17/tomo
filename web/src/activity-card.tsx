@@ -3,7 +3,7 @@ import type { TFunction } from "i18next";
 import { ArrowRightIcon, BracesIcon, FilePlusIcon, FileXIcon, FolderInputIcon, NotebookPenIcon, PencilLineIcon, TextCursorInputIcon, CircleCheckIcon, CircleHelpIcon, ClockIcon, FileIcon, PlusIcon, Trash2Icon, UserRoundIcon } from "lucide-react";
 import type { ToolActivity, ToolOutcome, WebSubsession } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
-import { Collapsible, CollapsibleContent, Reveal } from "@/components/ui/collapsible";
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { ToolSection } from "@/components/ai/tool";
 import { CopyButton } from "./code-block.js";
 import { IdPill } from "./id-pill.js";
@@ -21,10 +21,13 @@ import { formatDate, formatList } from "./i18n/format.js";
 
 // i18n-dynamic: activity:card.*
 
-/** Activity cards: docs/web-ui.md, "Activity cards". One component for every kind. */
+/**
+ * One of Tomo's own calls in full: docs/web-ui.md, "What a turn left behind". A request for the owner's yes is a card
+ * among the turn's steps; everything else is what a row under the reply opens to (left-behind.tsx), without a frame.
+ */
 
 /** `unknown`: no result and the turn is over (interrupted, or not loaded): no claim either way. */
-type CardState = "running" | "done" | "error" | "unknown";
+export type CardState = "running" | "done" | "error" | "unknown";
 
 const HEADS = {
   spawn: { running: "card.spawning", unknown: "card.spawning", error: "card.spawnFailed", done: "card.spawn" },
@@ -60,7 +63,7 @@ function stateOfAll(rows: readonly ToolRow[], running: boolean): CardState {
   if (states.every((state) => state === "error")) return "error";
   return states.includes("done") ? "done" : states.includes("unknown") ? "unknown" : "error";
 }
-const stateOf = (row: ToolRow, running: boolean): CardState => row.result?.isError ? "error" : row.result ? "done" : running ? "running" : "unknown";
+export const stateOf = (row: ToolRow, running: boolean): CardState => row.result?.isError ? "error" : row.result ? "done" : running ? "running" : "unknown";
 
 function Head({ k, values }: { k: string; values?: Record<string, string> }) {
   const { t } = useTranslation("activity");
@@ -68,7 +71,19 @@ function Head({ k, values }: { k: string; values?: Record<string, string> }) {
     components={{ id: <IdPill id={values?.id ?? ""} className="mx-0.5 align-[1px]" />, b: <b className="font-medium text-foreground" /> }} />;
 }
 
-function Quote({ text, lines, plain: bare, truncated }: { text: string; lines: 2 | 3 | 6; plain?: boolean; truncated?: boolean }) {
+const quoted = "m-0 whitespace-pre-wrap [overflow-wrap:anywhere]";
+/** The whole text, for a row somebody opened to read it. */
+function FullText({ text, plain: bare, truncated }: { text: string; plain?: boolean; truncated?: boolean }) {
+  const { t } = useTranslation("activity");
+  return <div className={bare ? "mt-1" : "mt-2"}>
+    <p data-slot="activity-quote" className={cn(quoted, bare ? "text-[12.5px] leading-relaxed text-muted-foreground"
+      : "rounded-[8px] bg-foreground/[0.05] px-3 py-2 text-[13px] leading-relaxed text-foreground")}>{text}</p>
+    {truncated && <p className="m-0 mt-1 text-[11.5px] text-muted-foreground">{t("card.longer")}</p>}
+  </div>;
+}
+
+/** A request's reason: its first lines, and the rest on demand. */
+function Quote({ text, lines }: { text: string; lines: 2 | 3 }) {
   const { t } = useTranslation("activity");
   const [open, setOpen] = useState(false);
   // A first guess; once laid out, whether the clamp actually cut it.
@@ -85,16 +100,10 @@ function Quote({ text, lines, plain: bare, truncated }: { text: string; lines: 2
     return () => observer.disconnect();
   }, [text, open]);
   useToggleHeight(ref, open, { clamp: true });
-  return <div className={bare ? "mt-1" : "mt-2"}>
-    {/* Padding on the box, not the clamped text: a clamp hides overflow only past its own padding. */}
-    <div className={bare ? undefined : "rounded-[10px] bg-foreground/[0.05] px-3 py-2"}>
-      <p ref={ref} data-slot="activity-quote" className={cn("m-0 whitespace-pre-wrap [overflow-wrap:anywhere]",
-        bare ? "text-[12.5px] leading-relaxed text-muted-foreground" : "text-[13px] leading-relaxed text-foreground",
-        !open && (lines === 2 ? "line-clamp-2" : lines === 3 ? "line-clamp-3" : "line-clamp-6"))}>{text}</p>
-    </div>
+  return <div className="mt-1">
+    <p ref={ref} data-slot="activity-quote" className={cn(quoted, "text-[12.5px] leading-relaxed text-muted-foreground", !open && (lines === 2 ? "line-clamp-2" : "line-clamp-3"))}>{text}</p>
     {long && <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
       className="mt-1 rounded px-1 text-[11.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">{open ? t("card.showLess") : t("card.showAll")}</button>}
-    {truncated && (open || !long) && <p className="m-0 mt-1 text-[11.5px] text-muted-foreground">{t("card.longer")}</p>}
   </div>;
 }
 
@@ -125,18 +134,18 @@ function RawCall({ row }: { row: ToolRow }) {
   </div>;
 }
 
-function RawPanel({ rows }: { rows: readonly ToolRow[] }) {
+function RawPanel({ rows, framed }: { rows: readonly ToolRow[]; framed: boolean }) {
   const { t } = useTranslation("activity");
-  return <div data-slot="activity-raw" className="space-y-3 border-t bg-foreground/[0.02] px-3.5 py-3">
+  return <div data-slot="activity-raw" className={cn("space-y-3", framed ? "border-t bg-foreground/[0.02] px-3.5 py-3" : "pt-2.5")}>
     {rows.map((row) => <RawCall key={row.id} row={row} />)}
     <p className="m-0 font-mono text-[10.5px] text-muted-foreground">{t("card.rawNote")}</p>
   </div>;
 }
 
 /** `rawOpen` is kept by the chat (by call id) so paging and live updates do not close it. */
-function Card({ rows, state, head, children, footer, rawOpen, onRawOpen, compact }: {
+function Card({ rows, state, head, children, footer, rawOpen, onRawOpen, framed = false }: {
   rows: readonly [ToolRow, ...ToolRow[]]; state: CardState; head: { k: string; values?: Record<string, string> }; children?: ReactNode; footer?: ReactNode;
-  rawOpen: boolean; onRawOpen: (open: boolean) => void; compact?: boolean;
+  rawOpen: boolean; onRawOpen: (open: boolean) => void; /** A request: a card in the turn, not the inside of a row. */ framed?: boolean;
 }) {
   const { t } = useTranslation(["activity", "chat"]);
   const row = rows[0];
@@ -145,8 +154,8 @@ function Card({ rows, state, head, children, footer, rawOpen, onRawOpen, compact
   const time = state === "running" ? elapsedSince(row.ts, now) : callDuration(row);
   const headId = useId();
   return <section role="group" aria-labelledby={headId} data-activity-card={row.activity?.kind} data-state={state}
-    className={cn("group/card w-[min(560px,100%)] overflow-hidden rounded-lg border bg-card font-sans", state === "error" && "border-destructive/35")}>
-    <div className={cn("px-3.5", compact ? "py-2" : "pt-2.5 pb-3")}>
+    className={cn("group/card min-w-0 font-sans", framed && "w-[min(560px,100%)] overflow-hidden rounded-lg border bg-card", framed && state === "error" && "border-destructive/35")}>
+    <div className={framed ? "px-3.5 pt-2.5 pb-3" : undefined}>
       <div className="flex min-w-0 items-center gap-2 text-[12px] text-muted-foreground">
         <span aria-hidden="true" className={cn("grid size-4 shrink-0 place-items-center [&_svg]:size-3.5", state === "error" && "text-destructive")}><Icon /></span>
         <span id={headId} className={cn("min-w-0 flex-1 truncate", state === "error" && "text-destructive", state === "running" && "shimmer")}><Head {...head} /></span>
@@ -154,16 +163,17 @@ function Card({ rows, state, head, children, footer, rawOpen, onRawOpen, compact
         {state === "error" && <span className="sr-only">{t("chat:trace.failed")}</span>}
         {time && <span className="shrink-0 tabular-nums">{time}</span>}
         <button type="button" data-press="icon" aria-label={t("card.raw")} title={rawOpen ? t("card.rawHide") : t("card.raw")} aria-expanded={rawOpen} onClick={() => onRawOpen(!rawOpen)}
-          className={cn("-my-1 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground fade-0 transition-[--fade,scale] hover:bg-foreground/[0.06] hover:text-foreground hover:fade-100",
-            "group-hover/card:fade-100 focus-visible:fade-100 focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none pointer-coarse:size-9 pointer-coarse:-my-2.5 pointer-coarse:fade-100 [@media(hover:none)]:fade-100",
+          className={cn("-my-1 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-[--fade,scale] hover:bg-foreground/[0.06] hover:text-foreground",
+            "focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none pointer-coarse:size-9 pointer-coarse:-my-2.5",
+            framed && "fade-0 group-hover/card:fade-100 hover:fade-100 focus-visible:fade-100 pointer-coarse:fade-100 [@media(hover:none)]:fade-100",
             rawOpen && "bg-foreground/[0.06] fade-100")}>
           <BracesIcon className="size-3.5" aria-hidden="true" /></button>
       </div>
       {children}
       {state === "unknown" && <p className="m-0 mt-2 text-[12px] text-muted-foreground">{t("card.unknown")}</p>}
     </div>
-    {footer && state === "done" && <div className="flex min-w-0 items-center gap-2 border-t px-3.5 py-2 text-[12px] text-muted-foreground">{footer}</div>}
-    <Collapsible open={rawOpen}><CollapsibleContent><RawPanel rows={rows} /></CollapsibleContent></Collapsible>
+    {footer && state === "done" && <div className={cn("flex min-w-0 items-center gap-2 text-[12px] text-muted-foreground", framed ? "border-t px-3.5 py-2" : "pt-2")}>{footer}</div>}
+    <Collapsible open={rawOpen}><CollapsibleContent><RawPanel rows={rows} framed={framed} /></CollapsibleContent></Collapsible>
   </section>;
 }
 
@@ -175,7 +185,8 @@ function Warn({ children }: { children: ReactNode }) {
   return <p className="m-0 mt-2 text-[12.5px] text-warn [overflow-wrap:anywhere]">{children}</p>;
 }
 
-function quietState(state: SubsessionShownState): Exclude<SubsessionShownState, "waitingOwner" | "needsYou"> {
+/** What a task asks reaches the owner through the main session already: no second alert in the chat. */
+export function quietState(state: SubsessionShownState): Exclude<SubsessionShownState, "waitingOwner" | "needsYou"> {
   return state === "waitingOwner" ? "waiting" : state === "needsYou" ? "finished" : state;
 }
 
@@ -184,7 +195,6 @@ function TaskFooter({ task }: { task: WebSubsession | null | undefined }) {
   const { openTask } = useActivityEnv();
   if (task === undefined) return null;
   if (task === null) return <span>{t("card.taskGone")}</span>;
-  // What a task asks reaches the owner through the main session already: no second alert on the card.
   const state = quietState(subsessionState(task));
   const say = stateLabel(state);
   const extra = state !== "finished" && isOpenSubsession(task) ? task.step : undefined;
@@ -209,7 +219,7 @@ function SpawnCard({ row, state, raw }: CardProps & { row: ToolRow & { activity:
   return <Card rows={[row]} state={state} head={head} {...raw} footer={id ? <TaskFooter task={task} /> : undefined}>
     <p className="m-0 mt-1.5 text-[13.5px] leading-snug font-medium text-foreground [overflow-wrap:anywhere]">
       {id && <IdPill id={id} className="mr-1.5 align-[1px]" />}{activity.title}<ModelBadge model={task?.model ?? activity.model} className="ml-1.5" /></p>
-    {state === "error" ? <Reason row={row} /> : <Quote text={activity.brief} lines={2} plain truncated={activity.briefTruncated} />}
+    {state === "error" ? <Reason row={row} /> : <FullText text={activity.brief} plain truncated={activity.briefTruncated} />}
   </Card>;
 }
 
@@ -221,7 +231,7 @@ function NoteCard({ row, state, raw }: CardProps & { row: ToolRow & { activity: 
   const values = { id: activity.id };
   const head = { k: held && state === "done" ? HEADS.note.held : HEADS.note[state], values };
   return <Card rows={[row]} state={state} head={head} {...raw}>
-    {state === "error" ? <Reason row={row} /> : <Quote text={activity.text} lines={3} truncated={activity.textTruncated} />}
+    {state === "error" ? <Reason row={row} /> : <FullText text={activity.text} truncated={activity.textTruncated} />}
     {held && outcome.noop && <Warn>{outcome.noop}</Warn>}
     {outcome?.delivery === "queued" && <p className="m-0 mt-2 text-[12px] text-muted-foreground">{t("card.noteQueued")}</p>}
     {outcome?.delivery === "released" && <p className="m-0 mt-2 text-[12px] text-muted-foreground">{t("card.noteReleased")}</p>}
@@ -244,7 +254,7 @@ function CancelCard({ row, state, raw }: CardProps & { row: ToolRow & { activity
 const CHANNELS = ["telegram", "imessage", "web"] as const;
 type SendActivity = Extract<ToolActivity, { kind: "send_message" }>;
 /** Where a send went, by the conversation's title when it has one, else the target as the tool wrote it. */
-function sendName(activity: SendActivity, env: ActivityEnv): string {
+export function sendName(activity: SendActivity, env: ActivityEnv): string {
   const session = activity.targetId ? env.sessions.find((s) => s.id === activity.targetId) : undefined;
   return session?.title || activity.target;
 }
@@ -253,11 +263,6 @@ function sendChannel(activity: SendActivity, t: TFunction<"activity">): string |
   const [prefix] = activity.target.split(":");
   const via = CHANNELS.find((c) => c === prefix);
   return !activity.toOwner && via ? t(`card.via.${via}`) : undefined;
-}
-/** A direct message to the conversation on screen is its next bubble: the card only says so (unless the tool noted something went wrong). */
-function sentHere(activity: SendActivity, state: CardState, noted: boolean, env: ActivityEnv): boolean {
-  if (activity.mode !== "direct" || state !== "done" || noted) return false;
-  return activity.toOwner ? !!env.ownerConversation : !!activity.targetId && activity.targetId === env.sessionId;
 }
 /** A send's heads by state: a delegate asks, a direct send sends; either says "you" when it went to the owner. */
 function sendHeads(activity: SendActivity): Record<CardState, string> {
@@ -270,14 +275,13 @@ function SendCard({ row, state, raw }: CardProps & { row: ToolRow & { activity: 
   const activity = row.activity;
   const channel = sendChannel(activity, t);
   const values = { name: sendName(activity, env) };
-  if (sentHere(activity, state, !!row.result?.outcome?.note, env)) return <Card rows={[row]} state={state} head={{ k: "card.sentHere" }} {...raw} compact />;
   const delegate = activity.mode === "delegate";
   const k = sendHeads(activity)[state];
   return <Card rows={[row]} state={state} head={{ k, values }} {...raw}>
     {channel && <span className="sr-only"> · {channel}</span>}
     {channel && <p aria-hidden="true" className="m-0 -mt-0.5 pl-6 text-[11.5px] text-muted-foreground">{channel}</p>}
     {state === "error" ? <Reason row={row} /> : <>
-      {activity.text && <Quote text={activity.text} lines={6} truncated={activity.textTruncated} />}
+      {activity.text && <FullText text={activity.text} truncated={activity.textTruncated} />}
       {delegate && <p className="m-0 mt-1.5 text-[12px] text-muted-foreground">{t("card.delegateNote")}</p>}
       {(activity.media?.length || activity.stickers || activity.replyTo || activity.effect) && <div className="mt-2 flex flex-wrap gap-1.5">
         {activity.media?.map((file, i) => <Chip key={`m${i}`}><FileIcon className="size-3" aria-hidden="true" />{file}</Chip>)}
@@ -355,28 +359,7 @@ function TodoLine({ row, state, alone }: { row: TodoRow; state: CardState; alone
   </li>;
 }
 
-/** The lines past the first few, shown on "N more": they open below them, and close back. */
-function MoreLines({ open, children }: { open: boolean; children: ReactNode }) {
-  return <Reveal open={open}><ul className="m-0 mt-1 list-none space-y-1 p-0">{children}</ul></Reveal>;
-}
-
-/** Lines a to-do card shows before "N more". */
-const TODO_LINES = 3;
-
-/** A card's lines: the first few, then the rest behind "N more", which turns into "Show less". */
-function ExpandableLines<R>({ rows, line }: { rows: readonly R[]; line: (row: R) => ReactNode }) {
-  const { t } = useTranslation("activity");
-  const [all, setAll] = useState(false);
-  return <>
-    <ul className="m-0 mt-1.5 list-none space-y-1 p-0">{rows.slice(0, TODO_LINES).map(line)}</ul>
-    <MoreLines open={all}>{rows.slice(TODO_LINES).map(line)}</MoreLines>
-    {rows.length > TODO_LINES && <button type="button" onClick={() => setAll((v) => !v)} aria-expanded={all}
-      className="mt-1 rounded px-1 text-[11.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
-      {all ? t("card.showLess") : t("card.moreLines", { count: rows.length - TODO_LINES })}</button>}
-  </>;
-}
-
-/** to-do calls in a row: one card, a line each (the first three, then "N more"). */
+/** A row's to-do calls, a line each. */
 function TodoCard({ rows, running, raw }: { rows: readonly [TodoRow, ...TodoRow[]]; running: boolean; raw: CardProps["raw"] }) {
   const { t } = useTranslation("activity");
   const states = rows.map((row) => stateOf(row, running));
@@ -398,7 +381,7 @@ function TodoCard({ rows, running, raw }: { rows: readonly [TodoRow, ...TodoRow[
   } else head = { k: HEADS.todos[state] };
   const line = (row: TodoRow) => <TodoLine key={row.id} row={row} state={stateOf(row, running)} alone={rows.length === 1} />;
   return <Card rows={rows} state={state} head={head} {...raw}>
-    <ExpandableLines rows={rows} line={line} />
+    <ul className="m-0 mt-1.5 list-none space-y-1 p-0">{rows.map(line)}</ul>
   </Card>;
 }
 
@@ -411,11 +394,13 @@ function every(ms: number): string {
   return i18n.t("activity:card.everySeconds", { count: Math.max(1, Math.round(ms / 1000)) });
 }
 /** A time the page names in the reader's own zone and language: "Nov 15, 8:30 AM". */
-const when = (at: number) => formatDate(at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+export const when = (at: number) => formatDate(at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 type ScheduleActivity = Extract<ToolActivity, { kind: "schedule_create" }>;
+/** A date (even kept after it ran), or any job deleted after its first run (`once: true`, also with a cron or an interval). */
+export const runsOnce = (activity: ScheduleActivity, outcome: ToolOutcome | undefined) => outcome ? !!outcome.firesOnce || outcome.lifecycle === "once" : !!activity.once;
 /** The schedule on the card's badge: a one-off's time (none before it is known), else the interval in words, else the cron (in its zone), else as asked. */
-function scheduleBadge(activity: ScheduleActivity, outcome: ToolOutcome | undefined, once: boolean): string | undefined {
+export function scheduleBadge(activity: ScheduleActivity, outcome: ToolOutcome | undefined, once: boolean): string | undefined {
   if (once) return outcome?.nextRunAt ? when(outcome.nextRunAt) : undefined;
   if (outcome?.everyMs) return every(outcome.everyMs);
   if (outcome?.cron) return `${outcome.cron}${outcome.tz ? ` (${outcome.tz})` : ""}`;
@@ -431,8 +416,7 @@ function ScheduleCard({ row, state, raw }: CardProps & { row: ToolRow & { activi
   const env = useActivityEnv();
   const activity = row.activity;
   const outcome = row.result?.outcome;
-  // Once: a date (even kept after it ran), or any job deleted after its first run (`once: true`, also with a cron or an interval).
-  const once = outcome ? !!outcome.firesOnce || outcome.lifecycle === "once" : !!activity.once;
+  const once = runsOnce(activity, outcome);
   const head = { k: (once ? HEADS.scheduleOnce : HEADS.scheduleRecurring)[state], values: { name: activity.name } };
   const target = scheduleTarget(activity, env);
   const badge = scheduleBadge(activity, outcome, once);
@@ -447,7 +431,7 @@ function ScheduleCard({ row, state, raw }: CardProps & { row: ToolRow & { activi
   return <Card rows={[row]} state={state} head={head} {...raw} footer={footer}>
     <p className="m-0 mt-1.5 text-[13.5px] leading-snug font-medium text-foreground [overflow-wrap:anywhere]">{activity.name}
       {badge && state !== "error" && <span className={cn("ml-1.5 inline-block rounded-md border px-1.5 align-[1px] text-[11px] font-normal text-muted-foreground", mono && "font-mono")}>{badge}</span>}</p>
-    {state === "error" ? <Reason row={row} /> : <Quote text={activity.message} lines={2} plain truncated={activity.messageTruncated} />}
+    {state === "error" ? <Reason row={row} /> : <FullText text={activity.message} plain truncated={activity.messageTruncated} />}
   </Card>;
 }
 
@@ -456,11 +440,11 @@ function PermissionCard({ row, state, raw }: CardProps & { row: ToolRow & { acti
   const activity = row.activity;
   const status = row.result?.outcome?.status;
   const footer = status === "pending" ? <span>{t("card.permissionPending")}</span> : status === "already_allowed" ? <span>{t("card.permissionAllowed")}</span> : undefined;
-  return <Card rows={[row]} state={state} head={{ k: HEADS.permission[state] }} {...raw} footer={footer}>
+  return <Card rows={[row]} state={state} head={{ k: HEADS.permission[state] }} {...raw} framed footer={footer}>
     <p className="m-0 mt-1.5 flex min-w-0 items-center gap-1.5 text-[13px] text-foreground">
       <span className="shrink-0 rounded-md border px-1.5 text-[11px] text-muted-foreground">{t(ACCESS[activity.access])}</span>
       <span className="min-w-0 truncate font-mono text-[12.5px]" title={activity.path}>{activity.path}</span></p>
-    {state === "error" ? <Reason row={row} /> : <Quote text={`“${activity.reason}”`} lines={3} plain />}
+    {state === "error" ? <Reason row={row} /> : <Quote text={`“${activity.reason}”`} lines={3} />}
   </Card>;
 }
 
@@ -470,9 +454,9 @@ function CredentialCard({ row, state, raw }: CardProps & { row: ToolRow & { acti
   const channel = row.result?.outcome?.channel;
   const named = channel && (CHANNELS as readonly string[]).includes(channel) ? t(`card.via.${channel as (typeof CHANNELS)[number]}`) : channel;
   const footer = state === "done" ? <span>{named ? `${t("card.askedOn", { channel: named })} · ` : ""}{t("card.credentialNote")}</span> : undefined;
-  return <Card rows={[row]} state={state} head={{ k: HEADS.credential[state] }} {...raw} footer={footer}>
+  return <Card rows={[row]} state={state} head={{ k: HEADS.credential[state] }} {...raw} framed footer={footer}>
     <p className="m-0 mt-1.5 font-mono text-[13px] text-foreground [overflow-wrap:anywhere]">{activity.name}</p>
-    {state === "error" ? <Reason row={row} /> : <Quote text={activity.purpose} lines={2} plain />}
+    {state === "error" ? <Reason row={row} /> : <Quote text={activity.purpose} lines={2} />}
   </Card>;
 }
 
@@ -537,7 +521,7 @@ function MemoryLine({ row, state }: { row: MemoryRow; state: CardState }) {
   </li>;
 }
 
-/** Memory writes in a row: one card, a line each (the first three, then "N more"); a refused one is a red line in it. */
+/** A row's memory writes, a line each. */
 function MemoryCard({ rows, running, raw }: { rows: readonly [MemoryRow, ...MemoryRow[]]; running: boolean; raw: CardProps["raw"] }) {
   const { t } = useTranslation("activity");
   const states = rows.map((row) => stateOf(row, running));
@@ -557,13 +541,13 @@ function MemoryCard({ rows, running, raw }: { rows: readonly [MemoryRow, ...Memo
   }
   const line = (row: MemoryRow) => <MemoryLine key={row.id} row={row} state={stateOf(row, running)} />;
   return <Card rows={rows} state={state} head={head} {...raw}>
-    <ExpandableLines rows={rows} line={line} />
+    <ul className="m-0 mt-1.5 list-none space-y-1 p-0">{rows.map(line)}</ul>
   </Card>;
 }
 
 interface CardProps { row: ToolRow; state: CardState; raw: { rawOpen: boolean; onRawOpen: (open: boolean) => void } }
 
-/** A card for `rows` (one call, or a run of the same kind), or null when they are not a card's (the caller shows lines). */
+/** `rows` in full: one call, or several to-dos or memory writes. Null for any other kind. */
 export const ActivityCard = memo(function ActivityCard({ rows, running, rawOpen, onRawOpen }: { rows: readonly [ToolRow, ...ToolRow[]]; running: boolean; rawOpen: boolean; onRawOpen: (open: boolean) => void }) {
   const [row, ...rest] = rows;
   const activity = knownActivity(row);

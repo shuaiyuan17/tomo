@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect } from "vitest";
-import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
+import { chromium, webkit, expect as browserExpect, type Browser, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
@@ -31,7 +31,7 @@ export let url: string;
 
 export function useChatPage(): void {
   installAgentTestHooks();
-  beforeAll(async () => { browser = await chromium.launch(); });
+  beforeAll(async () => { browser = await (process.env.CHAT_MOTION_BROWSER === "webkit" ? webkit : chromium).launch(); });
   afterAll(async () => { await browser?.close(); });
   beforeEach(async () => {
     watchBus.reset();

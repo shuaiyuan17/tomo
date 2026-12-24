@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { expect as browserExpect, type Page } from "@playwright/test";
+import { expect as browserExpect, type Locator, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -13,6 +13,12 @@ import { browser, channel, page, url, useChatPage } from "./chat-harness.js";
 import { watchBus } from "../../src/watch/bus.js";
 import { solidPng } from "../helpers/png.js";
 import { expectSlide, frames, slideFrames } from "../helpers/motion-frames.js";
+
+/** One flick: another still on its way when the test goes on would scroll what it looks at. */
+async function toTheTop(history: Locator): Promise<void> {
+  await page.mouse.wheel(0, -200_000);
+  await browserExpect.poll(() => history.evaluate((el) => el.scrollTop)).toBe(0);
+}
 
 /** Reading the conversation: entrances, tool calls and traces, scrolling and Load earlier, the jump pill, bubbles, a phone's width. Shared setup: chat-harness.ts. */
 useChatPage();
@@ -164,7 +170,7 @@ it("calls the agent by its IDENTITY.md name (re-read on edit); the product keeps
   rmSync(resolve(mockConfig.workspaceDir, "IDENTITY.md"), { force: true });
 });
 
-it("Tomo's own tools read as cards with raw data; a long pane's copy button without a clipboard selects all of it", async () => {
+it("what Tomo's own tools left behind opens to a card with raw data; a long pane's copy button without a clipboard selects all of it", async () => {
   const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
   store.setSdkSessionId("dm:owner", "sdk-activity");
   const t = Date.now() - 60_000;
@@ -181,35 +187,21 @@ it("Tomo's own tools read as cards with raw data; a long pane's copy button with
     line("user", t + 2_100, [{ type: "tool_result", tool_use_id: "a2", content: long }]));
   await page.reload();
   const history = page.getByLabel("Conversation history");
-  // task_spawn is a card (it splits the run, so the Read is its own line); raw data behind its {} button.
+  // task_spawn is a row under the reply; what it opens to has the raw data behind its {} button.
+  const started = { name: /^Started a task: Cards/ };
+  await browserExpect(history.getByRole("button", started)).toContainText("Build the cards");
+  await history.getByRole("button", started).click();
   const card = history.getByRole("group", { name: /Started a task/ });
   await browserExpect(card).toContainText("Cards");
   await browserExpect(card).toContainText("Build the cards");
   expect(await history.textContent()).not.toContain("mcp__tomo-internal");
-  // The {} button: out of sight until the card is hovered or the button has keyboard focus.
   const raw = card.getByRole("button", { name: "Raw data" });
-  const opacity = () => raw.evaluate((el) => getComputedStyle(el).opacity);
-  await page.mouse.move(0, 0);
-  await browserExpect.poll(opacity).toBe("0");
-  await card.hover();
-  await browserExpect.poll(opacity).toBe("1");
-  await page.mouse.move(0, 0);
-  await browserExpect.poll(opacity).toBe("0");
-  await raw.focus();
-  await browserExpect.poll(opacity).toBe("1");
-  await raw.blur();
-  // A touch screen has no hover: there it is always shown.
-  const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-  await touch.goto(`${url}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
-  const touchRaw = touch.getByLabel("Conversation history").getByRole("group", { name: /Started a task/ }).getByRole("button", { name: "Raw data" });
-  await browserExpect.poll(() => touchRaw.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
-  await touch.close();
   await raw.click();
   await browserExpect(card.locator("[data-slot=activity-raw]")).toContainText("mcp__tomo-internal__task_spawn");
   await browserExpect(card.locator("[data-slot=activity-raw]")).toContainText("Started s12 (active).");
   await history.getByRole("button", { name: /Read \/repo\/long\.txt/ }).click();
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }));
-  await history.getByRole("button", { name: "Copy Output" }).last().click();
+  await history.getByRole("button", { name: "Copy Output" }).first().click();
   await browserExpect.poll(() => page.evaluate(() => window.getSelection()?.toString() ?? "")).toContain("line 59 of a long file");
 });
 
@@ -466,7 +458,7 @@ it("Load earlier does not move the first shown message when the earlier page end
   const earlier = page.getByRole("button", { name: "Load earlier messages" });
   await browserExpect(earlier).toBeVisible();
   await history.hover();
-  await browserExpect.poll(async () => { await page.mouse.wheel(0, -20_000); return history.evaluate((el) => el.scrollTop); }).toBe(0);
+  await toTheTop(history);
   const article = history.locator("article.message").filter({ hasText: /^.*Message 30\b/ }).first();
   const top = () => article.evaluate((el) => Math.round(el.getBoundingClientRect().top));
   const before = await top();
@@ -497,7 +489,7 @@ it("Load earlier keeps the reader's place, and a row growing above the view does
   const earlier = page.getByRole("button", { name: "Load earlier messages" });
   await browserExpect(earlier).toBeVisible();
   await history.hover();
-  await browserExpect.poll(async () => { await page.mouse.wheel(0, -20_000); return history.evaluate((el) => el.scrollTop); }).toBe(0);
+  await toTheTop(history);
   const firstRow = () => history.evaluate((el) => {
     const view = el.getBoundingClientRect();
     const row = [...el.querySelectorAll<HTMLElement>("[data-message-id]")].find((r) => r.getBoundingClientRect().bottom > view.top)!;

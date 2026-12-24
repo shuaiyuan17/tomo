@@ -63,6 +63,31 @@ describe("readSessionTools", () => {
     await expect(readSessionTools(root, SDK, { after: -1, transcript: first.transcript })).rejects.toMatchObject({ code: "invalid_cursor" });
   });
 
+  it("says where each turn began: at its prompt, not at what comes into a running one", async () => {
+    const began = (page: { turns?: Array<{ id: string; at: number }> }) => page.turns?.map(({ id, at }) => [id, at]);
+    const attachment = (ms: number) => JSON.stringify({ type: "attachment", timestamp: at(ms), attachment: { type: "queued_command", prompt: "And the car?" } }) + "\n";
+    writeFileSync(file(),
+      line("user", 1_000, [{ type: "text", text: 'Look for "type":"tool_result" in it' }], { promptId: "p1" }) +
+      call("t1", "Read", { file_path: "/a.png" }, "A", 1_100) +
+      line("user", 1_200, "[Image: original 10x10]", { isMeta: true }) +
+      attachment(1_250) +
+      line("user", 1_300, "The story so far", { isCompactSummary: true }) +
+      line("user", 1_400, "Go on", { isSidechain: true, promptId: "p9" }) +
+      call("t2", "Read", { file_path: "/b" }, "B", 1_500) +
+      line("user", 1_600, [{ type: "text", text: "[Request interrupted by user]" }], { promptId: "p1" }) +
+      line("user", 2_000, "<task-notification><task-id>x</task-id><status>completed</status><summary>Done</summary></task-notification>", { promptId: "p2" }));
+    const first = await readSessionTools(root, SDK, { from: 0 });
+    expect(began(first)).toEqual([["p1", 1_000], ["p2", 2_000]]);
+    // Each in its place among the calls, by the same offsets.
+    const places = first.items.flatMap((item) => item.kind === "tool" ? [Number(item.id.split(":")[0])] : []);
+    expect(first.turns![0]!.offset).toBeLessThan(places[0]!);
+    expect(first.turns![1]!.offset).toBeGreaterThan(places[1]!);
+    // A tail read brings the ones it met; a CLI that names no prompt has them by their place.
+    const { size } = statSync(file());
+    appendFileSync(file(), line("user", 3_000, "Next"));
+    expect(began(await readSessionTools(root, SDK, { after: first.end, transcript: first.transcript }))).toEqual([[`@${size}`, 3_000]]);
+    expect(JSON.stringify(first.turns)).not.toContain("Look for");
+  });
   it("a scan that hits its item cap says it is incomplete", async () => {
     let lines = "";
     for (let i = 0; i < 500; i++) lines += call(`t${i}`, "Read", { file_path: `/f${i}` }, "ok", 1_000 + i * 10);

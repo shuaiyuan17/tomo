@@ -3,7 +3,7 @@ import { open, realpath, type FileHandle } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join, sep } from "node:path";
 import { callTitle, PAGE_BYTES, readLine, readWindow, type ToolRedaction } from "./subagent-reader.js";
-import { isSidechainLine, mayHoldToolBlocks, reportUnreadable, SDK_SESSION_ID, sessionTranscriptFile, todoList, type Problem } from "./sdk-transcript.js";
+import { isSidechainLine, mayHoldToolBlocks, reportUnreadable, SDK_SESSION_ID, sessionTranscriptFile, todoList, turnStart, type Problem } from "./sdk-transcript.js";
 import { redactDescription, redactText, redactToolInput } from "./redact-command.js";
 import { isPrivateMemoryAccess } from "../agent/private-memory-access.js";
 import { isMemoryCheckTool } from "../agent/tool-summary.js";
@@ -11,6 +11,8 @@ import type { CallItem, SessionTools, SubagentItem } from "./protocol.js";
 import { failureReason, toolOutcome } from "./activity.js";
 import { activityTitle, toolLineText, type ActivityT } from "./tool-line.js";
 import { ownerT } from "../i18n/index.js";
+
+type TurnStart = NonNullable<SessionTools["turns"]>[number];
 
 /**
  * Tool calls of a conversation's current SDK transcript for the chat to show
@@ -193,7 +195,7 @@ export async function readSessionTools(sdkSessionsDir: string, sdkSessionId: str
     if (!stat.isFile()) return EMPTY;
     const lines = new ToolLines(path, scope);
     const read = query.after !== undefined ? await readAfter(fd, stat.size, query.after, lines, scope) : await readLatest(fd, stat.size, query.from ?? 0, lines, scope.owner);
-    return { items: read.items, end: read.end, transcript: token, complete: read.complete, ...lines.flagged() };
+    return { items: read.items, end: read.end, transcript: token, complete: read.complete, ...lines.turns(), ...lines.flagged() };
   } finally { await fd.close(); }
 }
 
@@ -205,13 +207,23 @@ export async function readSessionTools(sdkSessionsDir: string, sdkSessionId: str
 class ToolLines {
   private readonly problems: Problem[] = [];
   private unreadable = 0;
+  private readonly starts: TurnStart[] = [];
 
   constructor(private readonly path: string, private readonly scope: PrivateScope) {}
 
   read(line: { text: string; offset: number }): SubagentItem[] {
+    const start = turnStart(line.text);
+    if (start) this.starts.push({ id: start.id ?? `@${line.offset}`, offset: line.offset, at: start.at });
     const result = toolLine(line.text, line.offset, this.scope);
     if (result.problems.length) { this.unreadable++; this.problems.push(...result.problems); }
     return result.items;
+  }
+
+  /** Each turn once, at the first of its prompt's records; the newest are kept. */
+  turns(): { turns?: TurnStart[] } {
+    const seen = new Set<string>();
+    const turns = this.starts.sort((a, b) => a.offset - b.offset).filter(({ id }) => !seen.has(id) && seen.add(id)).slice(-MAX_TOOL_ITEMS);
+    return turns.length ? { turns } : {};
   }
 
   flagged(): { unreadable?: number } {

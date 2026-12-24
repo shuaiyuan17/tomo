@@ -31,6 +31,8 @@ export class HistoryReadError extends Error {
  * line's attachments; the route removes it before sending.
  */
 export interface HistoryRecord extends Omit<SessionMessage, "groupOrigin"> { id: string; group?: SummonedGroupLine; groupChat?: string }
+/** The record before a page's first (protocol.ts, HistoryPage). */
+export interface PreviousRecord { id: string; role: SessionMessage["role"]; at: number; saidAt?: number }
 interface CandidateRecord {
   fileName: string;
   ordinal: number;
@@ -47,6 +49,8 @@ interface CandidateRecord {
   group?: SummonedGroupLine;
   groupChat?: string;
 }
+const recordId = ({ fileName, ordinal, line }: Pick<CandidateRecord, "fileName" | "ordinal" | "line">) =>
+  createHash("sha256").update(`${fileName}:${ordinal}:${line}`).digest("base64url");
 const position = (m: { timestamp: number; order: number }) => ({ time: m.timestamp, order: m.order });
 const compare = (a: { time: number; order: number }, b: { time: number; order: number }) =>
   a.time - b.time || a.order - b.order;
@@ -55,7 +59,7 @@ const compare = (a: { time: number; order: number }, b: { time: number; order: n
  * sets. Records keep their own identities even when sidecar seqs collide. */
 export async function readHistoryPage(
   dirs: { sessionsDir: string; sdkSessionsDir: string }, key: string, cursor?: string,
-): Promise<{ messages: HistoryRecord[]; nextCursor: string | null; revision: string }> {
+): Promise<{ messages: HistoryRecord[]; nextCursor: string | null; previous?: PreviousRecord; revision: string }> {
   const before = cursor ? parseCursor(cursor) : undefined;
   const files = SessionStore.readHistoryFiles(dirs.sessionsDir, dirs.sdkSessionsDir, key).reverse();
   if (files.length > 1024) throw new HistoryReadError("history_too_large");
@@ -170,17 +174,15 @@ class HistoryScan {
     if (tail.length > 101) tail.pop();
   }
 
-  page(revision: string): { messages: HistoryRecord[]; nextCursor: string | null; revision: string } {
+  page(revision: string): { messages: HistoryRecord[]; nextCursor: string | null; previous?: PreviousRecord; revision: string } {
     const { tail } = this;
     const selected = tail.slice(0, 100).reverse();
     const [oldest] = selected;
-    // Hash only the selected page, not every scanned line.
-    const messages: HistoryRecord[] = selected.map(({ fileName, ordinal, line, order: _order, ...message }) => {
-      const id = createHash("sha256").update(`${fileName}:${ordinal}:${line}`).digest("base64url");
-      return { id, ...message };
-    });
+    const previous = tail[100];
+    // Hash only the selected page (and the record before it), not every scanned line.
+    const messages: HistoryRecord[] = selected.map(({ fileName, ordinal, line, order: _order, ...message }) => ({ id: recordId({ fileName, ordinal, line }), ...message }));
     if (Buffer.byteLength(JSON.stringify(messages)) > 2 * 1024 * 1024) throw new HistoryReadError("history_too_large");
-    return { messages, revision, nextCursor: tail.length > 100 && oldest !== undefined
+    return { messages, revision, ...(previous ? { previous: { id: recordId(previous), role: previous.role, at: previous.timestamp, ...(previous.said ? { saidAt: previous.said.at(-1)!.at } : {}) } } : {}), nextCursor: previous && oldest !== undefined
       ? Buffer.from(JSON.stringify({ v: CURSOR_VERSION, ...position(oldest), revision })).toString("base64url") : null };
   }
 }

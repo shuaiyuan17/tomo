@@ -1096,7 +1096,7 @@ export class LiveSessionManager {
 
   /**
    * A turn stopTurnsForGood ended: stopped, never retried, also once shutdown
-   * began (the stop is the owner's). Not run when no attempt's prompt was
+   * began (the stop was asked for). Not run when no attempt's prompt was
    * taken. What it delivered is flushed first: NO_REPLY is a success to
    * TurnRunner, whose success path would record nothing over it.
    */

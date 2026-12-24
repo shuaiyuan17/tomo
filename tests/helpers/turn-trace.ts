@@ -51,7 +51,7 @@ function normalized(value: unknown): unknown {
   return walk(value, new Set());
 }
 
-/** What one harness observed: requests, unowned targets, Stops, sessions opened, links, stats, and every CLI the fake ran. */
+/** What one harness observed: requests, unowned targets, Stops, sessions opened, links, stats, every CLI the fake ran, and all of it in one order (`events`). */
 function traceOf(h: TurnHarness, codes: string[]): unknown {
   return normalized({
     handles: h.handles.map(({ done: _done, ...t }) => t),
@@ -67,6 +67,7 @@ function traceOf(h: TurnHarness, codes: string[]): unknown {
       inputs: q.inputs, turns: q.turns, interrupts: q.interrupts, cancels: q.cancels,
     })),
     blocks: scriptedSdk.blocks,
+    events: scriptedSdk.events,
     codes,
   });
 }

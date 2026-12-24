@@ -338,6 +338,7 @@ export class FakeQuery {
         msg.uuid = uuid;
         const steered = this.running !== null || this.queued.length > 0;
         this.inputs.push({ uuid, text: messageText(msg), steered, ...(this.running?.turn.selfStarted ? { behindCliTurn: true as const } : {}) });
+        this.sdk.event(`sdk${this.n}:pull:${messageText(msg)}`);
         // Pulled after the child died: the SDK's write fails, no turn takes it.
         if (this.dead) return;
         this.lifecycle(uuid, "queued");
@@ -356,6 +357,7 @@ export class FakeQuery {
     const turn: FakeTurn = { n: this.sdk.nextTurnNumber(), inputs: messages.map((m) => m.uuid!), selfStarted: messages.length === 0, echoed: [], unechoed: [], errors: [] };
     this.unstamped.set(turn, [...turn.inputs]);
     this.turns.push(turn);
+    this.sdk.event(`sdk${this.n}:turn${turn.n}`);
     for (const m of messages) {
       const taken = this.inputs.find((i) => i.uuid === m.uuid);
       if (taken) taken.turn = turn.n;
@@ -619,6 +621,7 @@ export class FakeQuery {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.sdk.event(`sdk${this.n}:close`);
     this.failPendingControl(queryClosed());
     if (this.running) {
       this.running.turn.end ??= "closed";
@@ -653,6 +656,7 @@ export class FakeQuery {
 
   async interrupt(): Promise<{ still_queued: string[] }> {
     this.interrupts.push(this.running?.turn.n ?? 0);
+    this.sdk.event(`sdk${this.n}:interrupt:${this.running?.turn.n ?? 0}`);
     // The SDK writes it behind the message it pulled, so the CLI reads the
     // two in order: sent before the first turn started, it is latched.
     if (this.turns.length === 0 && !this.closed) this.latched = true;
@@ -675,6 +679,7 @@ export class FakeQuery {
     if (!this.sdk.cancelsQueued) return undefined;
     return async (uuid: string) => {
       this.cancels.push(uuid);
+      this.sdk.event(`sdk${this.n}:cancel`);
       await this.pendingControl(this.sdk.gates.pass("sdk.cancel"));
       if (this.closed || this.dead) throw queryClosed();
       const taken = this.inputs.find((i) => i.uuid === uuid);
@@ -749,9 +754,20 @@ export class ScriptedSdk {
   sessionsDir: string | undefined;
   /** Called first thing in `reset()`: what this run recorded is still there (turn-trace.ts writes it out). */
   beforeReset: (() => void) | undefined;
+  /**
+   * What the fake and the harness saw, in the one order it happened: pulls,
+   * turns, interrupts, cancels and closes here, the requests' callbacks, links,
+   * stats and Stop's answers from the turn harness. For a differential check.
+   */
+  readonly events: string[] = [];
+
+  event(what: string): void {
+    this.events.push(what);
+  }
 
   reset(): void {
     this.beforeReset?.();
+    this.events.length = 0;
     this.gates = new Gates();
     this.queries.length = 0;
     this.scripts = [];

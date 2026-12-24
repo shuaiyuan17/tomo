@@ -140,11 +140,6 @@
       "count": 1
     }
   },
-  "src/cli/config/sessions.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/cli/init.ts": {
     "complexity": {
       "count": 1

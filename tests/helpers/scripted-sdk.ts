@@ -48,7 +48,13 @@ import { vi } from "vitest";
  *   runs, no result), and is false for one a turn took; before the CLI's first
  *   turn it is false and drops the message when its turn would start, with no
  *   turn and no result. These two observed on the CLI of SDK 0.3.357
- *   (docs/turn-dispatch-invariants.md, F8); `close()` ends the stream (or,
+ *   (docs/turn-dispatch-invariants.md, F8), as is the `command_lifecycle`
+ *   `cancelled` frame each drop sends (only that state is modelled; the
+ *   CLI also sends `queued`, `started`, `completed`); with `cancelDropsSilently`
+ *   a queued message is dropped but the answer is false (observed for a
+ *   message the CLI had just dequeued, there with an interrupt between the
+ *   answer and the frame; sdk.d.ts says the same of a cancel-pending mark);
+ *   `close()` ends the stream (or,
  *   with `closeSignal`, rejects it as a child killed by that signal) and, once
  *   `sdk.childExit` passes, the child process.
  *
@@ -90,9 +96,10 @@ export type ScriptStep =
    * A tool boundary: every message waiting in the CLI's queue is taken into
    * this turn and echoed. `silent`: taken with no echo (a lost replay frame);
    * `text`: echoed with other text than was sent; `origin`: the echo carries
-   * one (the CLI folding a queued message into a task-notification turn).
+   * one (the CLI folding a queued message into a task-notification turn);
+   * `of`: only the queued messages with these texts are taken (the rest wait).
    */
-  | { echo: true; silent?: true; text?: string; origin?: { kind: string; runId?: string } }
+  | { echo: true; silent?: true; text?: string; origin?: { kind: string; runId?: string }; of?: string[] }
   /** Wait here until the test releases the gate (armed when the script is queued). */
   | { gate: string }
   | ResultStep
@@ -267,6 +274,21 @@ export class FakeQuery {
     void this.pump();
   }
 
+  /** The CLI drops a queued message on its own account: out of the queue, its `cancelled` frame, no turn, no result. */
+  dropQueued(uuid: string): void {
+    const at = this.queued.findIndex((m) => m.uuid === uuid);
+    if (at < 0) return;
+    this.queued.splice(at, 1);
+    const taken = this.inputs.find((i) => i.uuid === uuid);
+    if (taken) taken.cancelled = true;
+    this.lifecycle(uuid, "cancelled");
+  }
+
+  /** A `command_lifecycle` frame for a message, as the CLI sends them. */
+  lifecycle(commandUuid: string, state: "queued" | "started" | "completed" | "cancelled"): void {
+    this.push({ type: "command_lifecycle", command_uuid: commandUuid, state, uuid: `lc${this.sdk.nextId()}`, session_id: this.sessionId });
+  }
+
   /** Is a turn running on this CLI now? */
   get busy(): boolean { return this.running !== null; }
 
@@ -305,6 +327,7 @@ export class FakeQuery {
 
   private async runTurn(taken: UserMessage[], echoFirst: boolean, own?: ScriptStep[]): Promise<void> {
     const messages = taken.filter((m) => !this.cancelPending.has(m.uuid!));
+    for (const m of taken) if (this.cancelPending.has(m.uuid!)) this.lifecycle(m.uuid!, "cancelled");
     if (messages.length === 0 && taken.length > 0) return;
     const turn: FakeTurn = { n: this.sdk.nextTurnNumber(), inputs: messages.map((m) => m.uuid!), echoed: [], unechoed: [], errors: [] };
     this.turns.push(turn);
@@ -390,7 +413,9 @@ export class FakeQuery {
       return true;
     }
     if ("echo" in step) {
-      for (const m of this.queued.splice(0)) {
+      const take = step.of ? this.queued.filter((m) => step.of!.includes(messageText(m))) : this.queued.splice(0);
+      if (step.of) this.queued = this.queued.filter((m) => !take.includes(m));
+      for (const m of take) {
         turn.inputs.push(m.uuid!);
         this.echo(turn, m, step);
         this.unflushed.push(`${JSON.stringify({ type: "attachment", uuid: `q${id()}`, sessionId: this.sessionId, attachment: { type: "queued_command", prompt: messageText(m), source_uuid: m.uuid } })}\n`);
@@ -579,7 +604,8 @@ export class FakeQuery {
       if (at >= 0) {
         this.queued.splice(at, 1);
         if (taken) taken.cancelled = true;
-        return true;
+        this.lifecycle(uuid, "cancelled");
+        return !this.sdk.cancelDropsSilently;
       }
       if (this.turns.length === 0) {
         this.cancelPending.add(uuid);
@@ -623,6 +649,8 @@ export class ScriptedSdk {
   answersMcpStatus = false;
   /** Offer `cancelAsyncMessage()` (behind the `sdk.cancel` gate), as the SDK does; off for an SDK without it. */
   cancelsQueued = true;
+  /** A cancel that takes a queued message out answers false all the same. */
+  cancelDropsSilently = false;
   /**
    * A CLI Tomo closes dies by this signal, and its stream rejects with the
    * SDK's "terminated by signal" (the SDK ends a closed child with SIGTERM,
@@ -646,6 +674,7 @@ export class ScriptedSdk {
     this.interruptAnswer = "answer";
     this.answersMcpStatus = false;
     this.cancelsQueued = true;
+    this.cancelDropsSilently = false;
     this.closeSignal = undefined;
     this.blocks.length = 0;
   }

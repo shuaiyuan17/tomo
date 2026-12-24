@@ -58,7 +58,10 @@ export function schedules<A>(gates: number, actions: readonly A[], limit: number
   return all.slice(0, limit);
 }
 
-export type Action = "steer" | "steer2" | "webSteer" | "send" | "stop" | "rewind" | "new" | "crash" | "shutdown" | "retire";
+export type Action = "steer" | "steer2" | "webSteer" | "send" | "stop" | "rewind" | "new" | "crash" | "shutdown" | "retire" | "cliTurn";
+
+/** A turn the CLI starts itself (a background task's report), held at `cli` until the schedule ends; no block, so F9 stays out of it. */
+const CLI_TURN: import("./scripted-sdk.js").ScriptStep[] = [{ gate: "cli" }, { result: "success", uuids: "none", origin: { kind: "task-notification", runId: "r1" } }];
 
 /** The owner's turn every schedule runs against: four script gates around two blocks and a tool round that takes steers in. */
 function heldScript(): import("./scripted-sdk.js").ScriptStep[] {
@@ -80,6 +83,8 @@ async function act(h: TurnHarness, action: Action): Promise<void> {
     case "crash": scriptedSdk.current(OWNER)?.crash(1); break;
     case "shutdown": void h.manager.stop(); break;
     case "retire": h.manager.retirePrompt(OWNER); break;
+    // Ignored by the CLI while a turn runs: it starts only on an idle CLI.
+    case "cliTurn": scriptedSdk.current(OWNER)?.cliTurn(CLI_TURN); break;
   }
 }
 
@@ -105,6 +110,7 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<strin
       await h.settle();
     }
     for (const g of GATES) scriptedSdk.gates.release(g);
+    scriptedSdk.gates.release("cli");
     await h.settle();
     // Past every bounded wait: a stop the CLI did not take (5 s), a close's child wait (10 s).
     await vi.advanceTimersByTimeAsync(11_000);
@@ -122,7 +128,8 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<strin
  * scenario can show it still reaches the states a fixed finding was about:
  * a turn refused by shutdown before any CLI took its prompt, a steer folded
  * into another request's turn that then died, answered by a turn of its own
- * (R3), a Stop pressed before the pull or after the result.
+ * (R3), a Stop pressed before the pull or after the result, a Stop that
+ * cancelled a message in the CLI's queue or whose cancel the CLI refused (P1).
  */
 function shapes(h: TurnHarness): string[] {
   const found: string[] = [];
@@ -133,6 +140,8 @@ function shapes(h: TurnHarness): string[] {
   for (const s of h.stops) {
     if (s.target && s.beforePull) found.push(`shape:stop-before-pull:${s.target}`);
     if (s.target && s.afterResult) found.push(`shape:stop-after-result:${s.target}`);
+    if (s.target && s.cancelAsked && s.interruptedTurn === undefined && s.ok) found.push(`shape:stop-cancelled-queued:${s.target}`);
+    if (s.target && s.cancelAsked && s.interruptedTurn !== undefined) found.push(`shape:stop-cancel-refused:${s.target}`);
   }
   return found;
 }

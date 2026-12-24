@@ -79,6 +79,8 @@ interface StopRecord {
   afterResult: boolean;
   /** The CLI turn the interrupt landed on (0: none running), once it was sent. */
   interruptedTurn?: number;
+  /** Stop asked the CLI to cancel the target's message (`cancelAsyncMessage`). */
+  cancelAsked?: boolean;
   /** The CLI Stop was sent to (`FakeQuery.n`; -1: none built). */
   cli: number;
 }
@@ -268,8 +270,10 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     record.cli = q?.n ?? -1;
     stops.push(record);
     const before = q?.interrupts.length ?? 0;
+    const cancelsBefore = q?.cancels.length ?? 0;
     record.ok = await manager.stopTurn(key);
     if (q && q.interrupts.length > before) record.interruptedTurn = q.interrupts[before];
+    if (q && q.cancels.length > cancelsBefore) record.cancelAsked = true;
     return record.ok;
   };
 
@@ -477,6 +481,8 @@ export function checkTrace(h: TurnHarness): string[] {
     if (hit && ownerText(sdk, t.key, hit) !== t.prompt) add(`stop-hit-other:${t.id}`);
     // A prompt still in Tomo's queue is taken back: no interrupt, which could only reach another turn.
     if (s.queued && s.interruptedTurn !== undefined) add(`stop-withdrawn-interrupt:${t.id}`);
+    // Ended as not run (taken back, or cancelled in the CLI's queue): no CLI turn may have run it.
+    if (t.replyContext.notRun && turnsOwnedBy(sdk, t).length > 0) add(`notrun-ran:${t.id}`);
     if (s.afterResult) {
       // Pressed after the result there is nothing left to stop: it answers false.
       add(`stop-after-result:${t.id}`);

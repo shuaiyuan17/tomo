@@ -8,6 +8,7 @@ import { redactDescription, redactText, redactToolInput } from "./redact-command
 import { isPrivateMemoryAccess } from "../agent/private-memory-access.js";
 import { isMemoryCheckTool } from "../agent/tool-summary.js";
 import type { CallItem, SessionTools, SubagentItem } from "./protocol.js";
+import type { ToolPicture } from "./tool-images.js";
 import { failureReason, toolOutcome } from "./activity.js";
 import { activityTitle, toolLineText, type ActivityT } from "./tool-line.js";
 import { ownerT } from "../i18n/index.js";
@@ -32,7 +33,8 @@ export const PRIVATE_HIDDEN = "[private memory content hidden]";
 export const UNPAIRED_HIDDEN = "(output hidden — call not in view)";
 
 /** `owner`: the owner's DM, nothing withheld (secrets still redacted). Every other conversation keeps the withholding. */
-export interface PrivateScope { workspaceDir?: string; owner?: boolean }
+export interface PrivateScope { workspaceDir?: string; owner?: boolean; /** The pictures kept of a call's result (tool-images.ts). */ pictures?: PicturesOf }
+type PicturesOf = (toolUseId: string) => ToolPicture[];
 function redaction(scope: PrivateScope): ToolRedaction {
   // The memory check's two tools are withheld even in the owner's own chat:
   // their input keeps the outcome only, their output is hidden (stricter
@@ -136,9 +138,10 @@ const knownCall = (item: CallItem): KnownCall => ({ private: item.kind === "tool
  * On the server, before sending: a call that reached memory/private has its
  * output replaced whole; a result with no known call is hidden. `owner`:
  * nothing withheld. `known`: calls from an `after` read's look-back. Tomo's
- * own tools also get `outcome` or `reason` (activity.ts).
+ * own tools also get `outcome` or `reason` (activity.ts). `pictures` is asked
+ * only for a result that is shown, so a withheld one never names its pictures.
  */
-export function pairOutputs(items: SubagentItem[], known: ReadonlyMap<string, KnownCall> = new Map(), owner = false): SubagentItem[] {
+export function pairOutputs(items: SubagentItem[], known: ReadonlyMap<string, KnownCall> = new Map(), owner = false, pictures?: PicturesOf): SubagentItem[] {
   const calls = new Map(known);
   for (const item of items) if (isCallItem(item)) calls.set(item.toolUseId, knownCall(item));
   return items.map((item) => {
@@ -152,17 +155,28 @@ export function pairOutputs(items: SubagentItem[], known: ReadonlyMap<string, Kn
       delete hidden.sources;
       return { ...hidden, output: PRIVATE_HIDDEN, truncated: false };
     }
-    if (owner) return call ? withOutcome(item, call.name) : item;
+    if (owner) return withPictures(call ? withOutcome(item, call.name) : item, pictures);
     // A withheld output is replaced whole: not even how many images or links it held.
     const rest = { ...item };
     delete rest.images;
     delete rest.sources;
     if (call === undefined) return { ...rest, output: UNPAIRED_HIDDEN, truncated: false };
-    return call.private ? { ...rest, output: PRIVATE_HIDDEN, truncated: false } : withOutcome(item, call.name);
+    return call.private ? { ...rest, output: PRIVATE_HIDDEN, truncated: false } : withPictures(withOutcome(item, call.name), pictures);
   });
 }
 
-function withOutcome(item: Extract<SubagentItem, { kind: "result" }>, name: string): SubagentItem {
+/** What pruning leaves in place of a result (lcm/prune-tools.ts). */
+const PRUNED = /^\[pruned — [^\]\n]*\]$/;
+
+function withPictures(item: ResultItem, of: PicturesOf | undefined): SubagentItem {
+  const pictures = of?.(item.toolUseId) ?? [];
+  if (!pictures.length) return item;
+  // Pruned since: the picture says more than the note standing for it.
+  return { ...item, pictures, ...(PRUNED.test(item.output) ? { output: "" } : {}) };
+}
+
+type ResultItem = Extract<SubagentItem, { kind: "result" }>;
+function withOutcome(item: ResultItem, name: string): ResultItem {
   if (item.isError) { const reason = failureReason(name, item.output); return reason ? { ...item, reason } : item; }
   const outcome = toolOutcome(name, item.output);
   return outcome ? { ...item, outcome } : item;
@@ -194,7 +208,7 @@ export async function readSessionTools(sdkSessionsDir: string, sdkSessionId: str
     const stat = await fd.stat();
     if (!stat.isFile()) return EMPTY;
     const lines = new ToolLines(path, scope);
-    const read = query.after !== undefined ? await readAfter(fd, stat.size, query.after, lines, scope) : await readLatest(fd, stat.size, query.from ?? 0, lines, scope.owner);
+    const read = query.after !== undefined ? await readAfter(fd, stat.size, query.after, lines, scope) : await readLatest(fd, stat.size, query.from ?? 0, lines, scope);
     return { items: read.items, end: read.end, transcript: token, complete: read.complete, ...lines.turns(), ...lines.flagged() };
   } finally { await fd.close(); }
 }
@@ -247,7 +261,7 @@ async function readAfter(fd: FileHandle, size: number, after: number, lines: Too
   const inPage = new Set(items.flatMap((item) => isCallItem(item) ? [item.toolUseId] : []));
   const wanted = new Set(items.flatMap((item) => item.kind === "result" && !inPage.has(item.toolUseId) ? [item.toolUseId] : []));
   const known = await callsBefore(fd, size, after, wanted, scope);
-  return { items: pairOutputs(items, known, scope.owner), end: cursor, complete: true };
+  return { items: pairOutputs(items, known, scope.owner, scope.pictures), end: cursor, complete: true };
 }
 
 /** The calls named in `wanted`, looked for backwards from `after` within PAIR_LOOKBACK_BYTES. */
@@ -270,7 +284,7 @@ async function callsBefore(fd: FileHandle, size: number, after: number, wanted: 
 }
 
 /** The latest calls at or after `from`, read backwards from the end, up to the caps, with their results. */
-async function readLatest(fd: FileHandle, size: number, from: number, lines: ToolLines, owner: boolean | undefined): Promise<Omit<SessionTools, "transcript">> {
+async function readLatest(fd: FileHandle, size: number, from: number, lines: ToolLines, scope: PrivateScope): Promise<Omit<SessionTools, "transcript">> {
   const pages: SubagentItem[][] = [];
   let end: number | undefined;
   let hi = size;
@@ -291,5 +305,5 @@ async function readLatest(fd: FileHandle, size: number, from: number, lines: Too
   const kept = new Set(tools.slice(-MAX_TOOL_ITEMS / 2).map((item) => item.toolUseId));
   const items = all.filter((item) => (isCallItem(item) || item.kind === "result") && kept.has(item.toolUseId));
   // Incomplete: the scan stopped at a cap before reaching `from`, or found more calls than it keeps.
-  return { items: pairOutputs(items, undefined, owner), end: end ?? 0, complete: (reached || hi === 0) && tools.length <= MAX_TOOL_ITEMS / 2 };
+  return { items: pairOutputs(items, undefined, scope.owner, scope.pictures), end: end ?? 0, complete: (reached || hi === 0) && tools.length <= MAX_TOOL_ITEMS / 2 };
 }

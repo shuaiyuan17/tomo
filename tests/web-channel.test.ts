@@ -177,10 +177,13 @@ describe("WebChannel", () => {
     bus.publish({ type: "tool.start", sessionKey: "dm:owner", tool: "Read", toolUseId: "t3", agent: "Explore", title: "a subagent's" });
     bus.publish({ type: "tool.end", sessionKey: "dm:owner", tool: "Read", toolUseId: "t3", agent: "Explore", ok: true });
     bus.publish({ type: "tool.end", sessionKey: "dm:owner", tool: "Bash", toolUseId: "t1", ok: true });
+    bus.publish({ type: "tool.pictures", sessionKey: "telegram:-1", toolUseId: "t2" });
+    bus.publish({ type: "tool.pictures", sessionKey: "dm:peer", toolUseId: "t4" });
     expect(events).toEqual([
       { type: "tool", sessionId: webSessionId("dm:owner"), tool: "Bash", toolUseId: "t1", state: "started", title: "Look in on the cat" },
       { type: "tool", sessionId: webSessionId("telegram:-1"), tool: "Bash", toolUseId: "t2", state: "started" },
       { type: "tool", sessionId: webSessionId("dm:owner"), tool: "Bash", toolUseId: "t1", state: "completed" },
+      { type: "tool-pictures", sessionId: webSessionId("telegram:-1"), toolUseId: "t2" },
     ]);
   });
   it("forwards only safe attributed activity and isolates observers/lifecycle failures", async () => {

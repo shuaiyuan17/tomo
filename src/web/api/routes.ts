@@ -76,6 +76,7 @@ export const ROUTES: readonly Route[] = [
   { method: "GET", path: /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/file$/, gate: "read", handle: files.inboundFile },
   { method: "GET", path: /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/pdf$/, gate: "read", handle: files.sessionPdf },
   { method: "GET", path: /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/outgoing\/([a-f0-9]{32})$/, gate: "read", handle: files.outgoing },
+  { method: "GET", path: /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/tool-images\/([a-f0-9]{32})$/, gate: "read", handle: files.toolImage },
   { method: "GET", path: /^\/api\/v1\/uploads\/([a-f0-9]{32})$/, gate: "owner-read", handle: files.stagedUpload },
   { method: "POST", path: "/api/v1/uploads", gate: "csrf", contentType: "application/octet-stream", handle: files.upload },
   { method: "DELETE", path: /^\/api\/v1\/uploads\/([a-f0-9]{32})$/, gate: "csrf", handle: files.discardStagedUpload },

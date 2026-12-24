@@ -13,7 +13,7 @@ const RESUME_RECONNECT_MS = 5_000;
 interface ConnectableStore {
   getState(): WebState;
   setState(updater: (old: WebState) => WebState): void;
-  emitToolEvent(sessionId: string): void;
+  emitToolEvent(sessionId: string, picturesOf?: string): void;
 }
 
 function without<T>(record: Record<string, T>, key: string): Record<string, T> {
@@ -73,6 +73,7 @@ function applyEvent(event: WebEvent, store: ConnectableStore, refresh: () => voi
       });
       emitToolEvent(event.sessionId);
       break;
+    case "tool-pictures": emitToolEvent(event.sessionId, event.toolUseId); break;
     case "turn": {
       const { sessionId, status } = event;
       setState((old) => {

@@ -64,6 +64,7 @@ export interface ClaudeOpenRequest {
   /** An agent was started or resumed, and by which call (`task_started`). */
   onAgentStarted?: LiveSessionSettings["onAgentStarted"];
   onToolAnswered?: LiveSessionSettings["onToolAnswered"];
+  onToolContent?: LiveSessionSettings["onToolContent"];
   noteSandboxedCall?: SessionContext["noteSandboxedCall"];
   onMcpElicitation: NonNullable<SessionContext["onMcpElicitation"]>;
   /** Late-bound: reads the session this request opens. */
@@ -160,6 +161,7 @@ export class ClaudeRuntime implements ClaudeSessionRuntime {
       ...(request.onSubscriptionLimit ? { onSubscriptionLimit: request.onSubscriptionLimit } : {}),
       ...(request.onAgentStarted ? { onAgentStarted: request.onAgentStarted } : {}),
       ...(request.onToolAnswered ? { onToolAnswered: request.onToolAnswered } : {}),
+      ...(request.onToolContent ? { onToolContent: request.onToolContent } : {}),
       onToolResult: request.onToolResult,
       ...(resumeId ? { resumeFrom: { sdkSessionId: resumeId, baseline: resumeBaseline } } : {}),
       ...(request.recordUsage ? { recordUsage: request.recordUsage } : {}),

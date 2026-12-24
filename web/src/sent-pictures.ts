@@ -12,10 +12,10 @@ const THUMB_PX = 280;
 const byRequest = new Map<string, Array<SentPicture | undefined>>();
 const MAX_KEPT = 64;
 
-/** How large a picture of this natural size shows as a thumbnail. */
-export function thumbSize(naturalWidth: number, naturalHeight: number, max = THUMB_PX): { width: number; height: number } | undefined {
+/** How large a picture of this natural size shows as a thumbnail of at most `max` by `maxHeight`. */
+export function thumbSize(naturalWidth: number, naturalHeight: number, max = THUMB_PX, maxHeight = max): { width: number; height: number } | undefined {
   if (!(naturalWidth > 0 && naturalHeight > 0)) return undefined;
-  const scale = Math.min(1, max / naturalWidth, max / naturalHeight);
+  const scale = Math.min(1, max / naturalWidth, maxHeight / naturalHeight);
   return { width: Math.round(naturalWidth * scale), height: Math.round(naturalHeight * scale) };
 }
 

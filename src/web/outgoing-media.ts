@@ -26,25 +26,26 @@ export const MAX_OUTGOING_FILE_BYTES = MAX_FILE_BYTES;
 const ID = /^[a-f0-9]{32}$/;
 /** The store's type for a file that is not a picture. */
 export const OUTGOING_FILE_TYPE = "application/octet-stream";
-const EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/heic": "heic", [OUTGOING_FILE_TYPE]: "bin" };
+export const EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/heic": "heic", [OUTGOING_FILE_TYPE]: "bin" };
 /** `MEDIA:web:<id>`, `MEDIA:web:file:<id>:<bytes>:<name>` (name sanitised) or `MEDIA:web:gone`. */
 const WEB_MEDIA_TOKEN = "MEDIA:web:";
-export interface OutgoingFiled { id: string; type: string; name?: string; size?: number }
+export interface OutgoingFiled { id: string; type: string; name?: string; size?: number; width?: number; height?: number }
 const tokenFor = (entry: OutgoingFiled) => entry.type === OUTGOING_FILE_TYPE
   ? `${WEB_MEDIA_TOKEN}file:${entry.id}:${entry.size ?? 0}:${entry.name ?? "file"}` : `${WEB_MEDIA_TOKEN}${entry.id}`;
 
 export function outgoingImagesDir(workspaceDir: string): string { return join(workspaceDir, "memory", "outgoing-images"); }
 
-interface Entry { id: string; type: string; sessionKey: string; keys: string[]; at: number; name?: string; size?: number }
+/** One line of a store's index. */
+export interface Entry { id: string; type: string; sessionKey: string; keys: string[]; at: number; name?: string; size?: number; width?: number; height?: number }
 interface Retention { maxAgeMs: number; maxBytes: number }
 const RETENTION: Retention = { maxAgeMs: 90 * 24 * 60 * 60 * 1000, maxBytes: 1024 * 1024 * 1024 };
 const PRUNE_EVERY_MS = 24 * 60 * 60 * 1000;
 /** A stored picture or file: `<id>.<ext>`. */
-const STORED = /^([a-f0-9]{32})\.[a-z]+$/;
+export const STORED = /^([a-f0-9]{32})\.[a-z]+$/;
 /** An unindexed file younger than this may be a `file()` between its two writes. */
-const ORPHAN_MIN_AGE_MS = 60 * 60 * 1000;
+export const ORPHAN_MIN_AGE_MS = 60 * 60 * 1000;
 
-function parseEntry(line: string): Entry | undefined {
+export function parseEntry(line: string): Entry | undefined {
   try {
     const e = JSON.parse(line) as Entry;
     if (typeof e?.id === "string" && ID.test(e.id) && EXT[e.type] && typeof e.sessionKey === "string" && Array.isArray(e.keys)
@@ -52,7 +53,7 @@ function parseEntry(line: string): Entry | undefined {
   } catch { /* a torn last line */ }
   return undefined;
 }
-const keyOf = (sessionKey: string, turn: string, path: string) => createHash("sha256").update(`${sessionKey}\0${turn}\0${path}`).digest("hex");
+export const keyOf = (sessionKey: string, turn: string, path: string) => createHash("sha256").update(`${sessionKey}\0${turn}\0${path}`).digest("hex");
 /** A leading `~` as the home directory. Concatenated, not `join`ed: `..` stays for the kernel-order resolve below. */
 const expand = (path: string) => (path === "~" || path.startsWith("~/") ? `${homedir().replace(/\/+$/, "")}${path.slice(1)}` : path);
 
@@ -61,7 +62,7 @@ export class OutgoingMediaError extends Error {
 }
 
 export class OutgoingMediaStore {
-  private cache?: { stamp: string; entries: Entry[] };
+  private cache?: { stamp: string; byId: Map<string, Entry>; byKey: Map<string, Entry> };
   private lastPrune = 0;
   constructor(
     private readonly dir: string | undefined,
@@ -158,30 +159,32 @@ export class OutgoingMediaStore {
   }
 
   /** The index, re-read when it changes (the web process reads what the daemon writes). */
-  private entries(): Entry[] {
-    if (!this.dir) return [];
+  private entries(): { byId: ReadonlyMap<string, Entry>; byKey: ReadonlyMap<string, Entry> } {
+    const none = { byId: new Map<string, Entry>(), byKey: new Map<string, Entry>() };
+    if (!this.dir) return none;
     const path = join(this.dir, "index.jsonl");
     let stamp: string;
-    try { const stat = statSync(path); stamp = `${stat.mtimeMs}:${stat.size}`; } catch { return []; }
-    if (this.cache?.stamp === stamp) return this.cache.entries;
-    const entries: Entry[] = [];
+    try { const stat = statSync(path); stamp = `${stat.mtimeMs}:${stat.size}`; } catch { return none; }
+    if (this.cache?.stamp === stamp) return this.cache;
+    const { byId, byKey } = none;
     for (const line of readFileSync(path, "utf8").split("\n")) {
       const entry = line ? parseEntry(line) : undefined;
-      if (entry) entries.push(entry);
+      if (!entry) continue;
+      byId.set(entry.id, entry);
+      // Filed again under the same key: the latest one is what it means.
+      for (const key of entry.keys) byKey.set(key, entry);
     }
-    this.cache = { stamp, entries };
-    return entries;
+    this.cache = { stamp, byId, byKey };
+    return this.cache;
   }
 
   /** What a turn's tag was filed as, if anything. */
   lookup(sessionKey: string, turns: readonly (string | undefined)[], path: string): OutgoingFiled | undefined {
-    const keys = new Set(turns.filter((t): t is string => !!t).map((turn) => keyOf(sessionKey, turn, path.trim())));
-    if (!keys.size) return undefined;
-    const entries = this.entries();
-    for (let i = entries.length - 1; i >= 0; i--) {
-      const e = entries[i];
-      if (e !== undefined && e.sessionKey === sessionKey && e.keys.some((k) => keys.has(k))) return { id: e.id, type: e.type, ...(e.name !== undefined ? { name: e.name, size: e.size } : {}) };
-    }
+    const { byKey } = this.entries();
+    const found = turns.flatMap((turn) => (turn ? byKey.get(keyOf(sessionKey, turn, path.trim())) : undefined) ?? [])
+      .filter((entry) => entry.sessionKey === sessionKey);
+    const e = found.reduce<Entry | undefined>((latest, entry) => latest && latest.at > entry.at ? latest : entry, undefined);
+    if (e) return { id: e.id, type: e.type, ...(e.name !== undefined ? { name: e.name, size: e.size } : {}), ...(e.width !== undefined ? { width: e.width, height: e.height } : {}) };
     return undefined;
   }
 
@@ -211,8 +214,8 @@ export class OutgoingMediaStore {
   /** Only `sessionKey`'s own; a file comes with its name, for a download. */
   read(sessionKey: string, id: string): { type: string; bytes: Buffer; name?: string } | undefined {
     if (!this.dir || !ID.test(id)) return undefined;
-    const entry = this.entries().find((e) => e.id === id && e.sessionKey === sessionKey);
-    if (!entry) return undefined;
+    const entry = this.entries().byId.get(id);
+    if (entry?.sessionKey !== sessionKey) return undefined;
     const name = `${id}.${EXT[entry.type]}`;
     const path = join(this.dir, name);
     let fd: number | undefined;

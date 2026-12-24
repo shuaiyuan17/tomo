@@ -201,6 +201,8 @@ export interface LiveSessionManagerDeps {
   createUnownedTurnRequest(key: string): TurnRequest | undefined;
   /** Observe persisted SDK tool-result events for daemon control handshakes. */
   handleToolResult?(key: string, toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall): void;
+  /** Keep the pictures of a main-thread call's result for the web view (`record`: what its transcript line holds). Must return at once and not throw. */
+  fileToolImages?(key: string, toolUseId: string, content: unknown, record: readonly unknown[]): void;
   /** A turn on this session just finished (successfully or with an SDK error). */
   handleTurnComplete?(key: string): void;
   /** A compact ran on the session during the turn that just ended. */

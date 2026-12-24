@@ -1503,6 +1503,7 @@ export class WebChannel implements Channel {
         // A subagent's calls are its own task's: they would stand in for the call that started it.
         if (!event.agent) this.publishTool(sessionId, event);
         break;
+      case "tool.pictures": this.events.publish({ type: "tool-pictures", sessionId, toolUseId: event.toolUseId.slice(0, 128) }); break;
       default: break;
     }
   }

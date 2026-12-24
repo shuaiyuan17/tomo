@@ -115,6 +115,8 @@ export interface LiveSessionSettings {
   onAgentStarted?: (callId: string | undefined, agentId: string) => void;
   /** The stream has the result of this tool call. */
   onToolAnswered?: (callId: string, failed: boolean) => void;
+  /** A main-thread call's result came. `record`: what its transcript line holds. Must return at once and not throw. */
+  onToolContent?: (callId: string, content: unknown, record: readonly unknown[]) => void;
 }
 
 /**
@@ -261,6 +263,7 @@ export class LiveSession implements RuntimeSession {
   private onInformational: LiveSessionSettings["onInformational"];
   private onAgentStarted: LiveSessionSettings["onAgentStarted"];
   private onToolAnswered: LiveSessionSettings["onToolAnswered"];
+  private onToolContent: LiveSessionSettings["onToolContent"];
   // tool_use_id → tool name, to label tool_result log lines (the result event
   // carries only the use id).
   private pendingToolNames = new Map<string, string>();
@@ -300,6 +303,7 @@ export class LiveSession implements RuntimeSession {
     this.onSubscriptionLimit = settings.onSubscriptionLimit;
     this.onAgentStarted = settings.onAgentStarted;
     this.onToolAnswered = settings.onToolAnswered;
+    this.onToolContent = settings.onToolContent;
     this.usage = new SessionUsageMeter({
       sessionKey,
       recordUsage: settings.recordUsage,
@@ -942,7 +946,7 @@ export class LiveSession implements RuntimeSession {
     }
 
     if (event.type === "user" && event.message?.content && Array.isArray(event.message.content)) {
-      this.logToolResults(event.message.content);
+      this.logToolResults(event.message.content, undefined, event.tool_use_result);
     }
 
     this.handleSystemEvent(event);
@@ -1526,7 +1530,7 @@ export class LiveSession implements RuntimeSession {
     });
   }
 
-  private logToolResults(content: unknown[], agent?: string): void {
+  private logToolResults(content: unknown[], agent?: string, structured?: unknown): void {
     for (const block of content) {
       if (block && typeof block === "object" && "type" in block && block.type === "tool_result") {
         const tr = block as { tool_use_id?: string; content?: unknown; is_error?: boolean };
@@ -1539,6 +1543,7 @@ export class LiveSession implements RuntimeSession {
           this.pendingToolStarts.delete(tr.tool_use_id);
           this.subagentTypeById.delete(tr.tool_use_id);
           try { this.onToolAnswered?.(tr.tool_use_id, tr.is_error === true); } catch (err) { log.warn({ err, session: this.sessionKey }, "Tool-answered callback threw"); }
+          if (!agent) this.onToolContent?.(tr.tool_use_id, tr.content, [content, structured]);
         }
         const summary = summarizeToolResult(tr.content, name);
         log.info(

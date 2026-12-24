@@ -55,6 +55,9 @@ export function useModalLayer(active: boolean, container: RefObject<HTMLElement 
       // Pressed in a popover or menu open over the layer, which took it: Escape closes that one alone, Tab stays in it.
       // By where it was pressed: a tooltip takes Escape too, from wherever the focus is.
       if (event.defaultPrevented && event.target instanceof Element && event.target.closest("[data-radix-popper-content-wrapper]")) return;
+      // Pressed in another modal opened from this layer (the picture viewer, a file's preview): its keys are its own.
+      const modal = event.target instanceof Element ? event.target.closest('[aria-modal="true"]') : null;
+      if (modal && container.current && modal !== container.current && !modal.contains(container.current)) return;
       if (event.key === "Escape") { event.preventDefault(); close.current(); return; }
       if (event.key === "Tab" && container.current) trapTab(container.current, event);
     };

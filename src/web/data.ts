@@ -24,7 +24,7 @@ import { IMAGE_HEAD_BYTES, imageSize, sniffImageType } from "./image-type.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "./outgoing-media.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 export { sniffImageType };
-import { WebError, type SessionTools, type WebShelf, type WebShelfItem, type WebShelfTrashed, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodoItem, type WebTodoResolution, type WebTodoResolve, type WebTodos } from "./protocol.js";
+import { WebError, type SessionTools, type WebShelf, type WebSubsessionAttachment, type WebSubsessionDetail, type WebShelfItem, type WebShelfTrashed, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodoItem, type WebTodoResolution, type WebTodoResolve, type WebTodos } from "./protocol.js";
 import { readWebTodos, webTodo, webTodoResolution } from "./todos-view.js";
 import { OWNER_DROP_REASON, TodoChangedError, TodoRuleError, TodoStore, TodoStoreError, todosDirIn, type TodoItem } from "../todos/store.js";
 import { canSeeTodo } from "../todos/format.js";
@@ -816,6 +816,21 @@ export class WebData {
     const file = isWellFormedTaskId(taskId) ? this.outgoing.read(taskSessionKey(taskId), mediaId) : undefined;
     if (!file) throw new WebError(404, "media_not_found");
     return file;
+  }
+
+  /** subsessionAttachment's file, when its bytes are a PDF's. */
+  subsessionAttachmentPdf(taskId: string, mediaId: string): Buffer {
+    const { bytes } = this.subsessionAttachment(taskId, mediaId);
+    if (!isPdfBytes(bytes)) throw new WebError(404, "media_not_found");
+    return bytes;
+  }
+
+  /** The task's view with each report file the store no longer has marked `gone`. */
+  markGoneAttachments(detail: WebSubsessionDetail): WebSubsessionDetail {
+    const marked = (files: WebSubsessionAttachment[]) => files.map((a) => this.outgoing.has(taskSessionKey(detail.id), a.id) ? a : { ...a, gone: true as const });
+    return { ...detail,
+      ...(detail.attachments ? { attachments: marked(detail.attachments) } : {}),
+      ...(detail.pastReports ? { pastReports: detail.pastReports.map((p) => p.attachments ? { ...p, attachments: marked(p.attachments) } : p) } : {}) };
   }
 
   /** A picture a tool returned in a session the catalog shows, by the id `tools` gave with its call. */

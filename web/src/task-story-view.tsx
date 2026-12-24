@@ -82,15 +82,16 @@ const Report = ({ id, report }: { id: string; report: StoryReport }) => <>
   <div className={prose}><Text>{report.truncated ? i18n.t("tasks:brief.truncated", { text: report.text }) : report.text}</Text></div>
   {report.attachments?.length ? <ReportFiles id={id} files={report.attachments} /> : null}</>;
 
-const attachmentUrl = (id: string, fileId: string) => `/api/v1/subsessions/${encodeURIComponent(id)}/attachments/${fileId}?${SUBSESSION_GROUPS}`;
-/** The files a report carries: a picture as one (opened in the viewer), anything else as a file card. */
+const attachmentUrl = (id: string, fileId: string, route = "") => `/api/v1/subsessions/${encodeURIComponent(id)}/attachments/${fileId}${route}?${SUBSESSION_GROUPS}`;
+/** The files a report carries: a picture as one (opened in the viewer), anything else as a file card, as is a picture the server no longer has. */
 function ReportFiles({ id, files }: { id: string; files: readonly WebSubsessionAttachment[] }) {
   const [viewing, setViewing] = useState<string>();
-  const pictures = files.filter((file) => file.image).map((file) => attachmentUrl(id, file.id));
+  const pictures = files.filter((file) => file.image && !file.gone).map((file) => attachmentUrl(id, file.id));
   return <div data-testid="subsession-attachments" className="mt-2.5 flex flex-wrap items-start gap-2">
-    {files.map((file) => file.image
+    {files.map((file) => file.gone ? <FileCard key={file.id} name={file.name} title={file.title} expired />
+      : file.image
       ? <Thumbnail key={file.id} src={attachmentUrl(id, file.id)} sticker={false} onOpen={() => setViewing(attachmentUrl(id, file.id))} />
-      : <FileCard key={file.id} name={file.name} title={file.title} size={formatSize(file.size)} url={attachmentUrl(id, file.id)} />)}
+      : <FileCard key={file.id} name={file.name} title={file.title} size={formatSize(file.size)} url={attachmentUrl(id, file.id)} pdfUrl={attachmentUrl(id, file.id, "/pdf")} />)}
     {pictures.length > 0 && <Lightbox src={viewing} pictures={pictures} onShow={setViewing} onClose={() => setViewing(undefined)} />}
   </div>;
 }

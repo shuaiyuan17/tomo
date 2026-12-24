@@ -10,6 +10,7 @@ import {
   type AcpTaskState,
   ATTACHMENTS_MAX,
   type SubsessionAttachment,
+  type SubsessionEarlierReport,
   OWNER_MESSAGE_IDS_KEEP,
   OWNER_MESSAGE_MARKER,
   PAUSE_KINDS,
@@ -633,8 +634,9 @@ function parseRecord(raw: unknown, index: number): SubsessionRecord {
     ...(r.restored === true && !TERMINAL_STATUSES.has(status) ? { restored: true } : {}),
     ...(typeof r.activeAtOwnerInputMs === "number" && Number.isFinite(r.activeAtOwnerInputMs) ? { activeAtOwnerInputMs: r.activeAtOwnerInputMs } : { activeAtOwnerInputMs: undefined }),
     ...(Array.isArray(r.earlierReports)
-      ? { earlierReports: (r.earlierReports as unknown[]).filter((e): e is { seq: number; text: string } =>
-        !!e && typeof e === "object" && typeof (e as { seq?: unknown }).seq === "number" && typeof (e as { text?: unknown }).text === "string") }
+      ? { earlierReports: (r.earlierReports as unknown[]).filter((e): e is SubsessionEarlierReport =>
+        !!e && typeof e === "object" && typeof (e as { seq?: unknown }).seq === "number" && typeof (e as { text?: unknown }).text === "string")
+        .map(({ attachments: files, ...e }) => { const attachments = parseAttachments(files); return { ...e, ...(attachments ? { attachments } : {}) }; }) }
       : { earlierReports: undefined }),
     ...parseReportFacts(r),
     ...(r.handedBack === true ? { handedBack: true } : { handedBack: undefined }),

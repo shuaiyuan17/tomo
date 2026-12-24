@@ -1,5 +1,5 @@
 /** Pure helpers over a task record and its inputs; each edits only the record it is given, where it says so. */
-import { MAIN_RELEASABLE_PAUSES, OWNER_MESSAGE_MARKER, PAST_REPORTS_KEEP, PAST_REPORT_MAX, PENDING_INPUT_MAX, QUOTA_PASS_FALLBACK_MS, appendInput, isTimestamp, lastInputSeq, needsOwner, type InputOrigin, type SubsessionConversationEntry, type SubsessionInput, type SubsessionPlanStep, type SubsessionRecord } from "./types.js";
+import { MAIN_RELEASABLE_PAUSES, OWNER_MESSAGE_MARKER, PAST_REPORTS_KEEP, PAST_REPORT_MAX, PENDING_INPUT_MAX, QUOTA_PASS_FALLBACK_MS, appendInput, isTimestamp, lastInputSeq, needsOwner, type InputOrigin, type SubsessionAttachment, type SubsessionConversationEntry, type SubsessionInput, type SubsessionPlanStep, type SubsessionRecord } from "./types.js";
 import { truncate } from "../../truncate.js";
 
 /** Is the question standing after a transition the same one (same note) as before it? */
@@ -110,6 +110,11 @@ export function hasPendingInput(record: SubsessionRecord): string | undefined {
 
 /** How many of a task's recorded decisions its report note repeats to the owning session. */
 const REPORT_NOTE_DECISIONS = 5;
+
+/** One file a report carries, for the owning session: what it is called and where it is. */
+export function attachmentLine(a: SubsessionAttachment): string {
+  return `- ${a.title ? `${a.title} (${a.name})` : a.name}: ${a.path}`;
+}
 
 /** The newest task_update decisions and plan reasons, for the report note. */
 export function decisionLines(record: SubsessionRecord): string[] {

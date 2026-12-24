@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { flush } from "./helpers/subsession-harness.js";
@@ -95,6 +95,46 @@ describe("task_finish attachments", () => {
     expect(discarded).toEqual([["0".repeat(31) + "1"], ["0".repeat(31) + "2"]]);
   });
 
+  it("copies nothing when any path is not absolute, whichever comes first", async () => {
+    const filer = fakeFiler();
+    let outcome: FinishOutcome | undefined;
+    const h = harness({}, working((turn, hh) => {
+      outcome = hh.service.finish(turn.key, "Done", undefined, [{ path: "/work/a.txt" }, { path: "notes/b.txt" }]);
+    }), { fileAttachment: filer.file });
+    h.service.start();
+    spawn(h);
+    await flush();
+    expect(outcome).toMatchObject({ ok: false, attachment: expect.stringContaining('"notes/b.txt" is not an absolute path') });
+    expect(filer.asked).toEqual([]);
+  });
+
+  it("a report replaced before it was told keeps its files in its own note, in task_status and in the web view", async () => {
+    const filer = fakeFiler();
+    const h = harness({}, working((turn, hh) => { hh.service.finish(turn.key, "Report 1", undefined, [{ path: "/work/a.txt", title: "First" }]); }), { fileAttachment: filer.file });
+    h.noteWriteFails = 1;
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    expect(h.store.get(t.id)).toMatchObject({ reportSeq: 1, reportDelivered: false });
+    h.onTurn = working((turn, hh) => { hh.service.reopen(turn.key); hh.service.finish(turn.key, "Report 2"); });
+    expect(h.service.relay(t.id, "one more thing").ok).toBe(true);
+    await flush();
+    const kept = { id: "0".repeat(31) + "1", name: "a.txt", title: "First", size: 10, path: "/work/a.txt" };
+    expect(h.store.get(t.id)?.earlierReports).toEqual([{ seq: 1, text: "Report 1", noted: true, attachments: [kept] }]);
+    const note = (seq: number) => h.notes.get("dm:owner")!.find((n) => n.includes(`name="s1#${seq}"`));
+    expect(note(1)).toContain("- First (a.txt): /work/a.txt");
+    expect(note(2)).not.toContain("/work/a.txt");
+    expect(formatTaskDetail(h.store.get(t.id)!)).toContain("Report 1\nFiles attached to it:\n- First (a.txt): /work/a.txt");
+    // Without the copy kept for display, the web view still has them.
+    h.store.update(t.id, (r) => {
+      delete r.pastReports;
+      (r.earlierReports![0]!.attachments as unknown[]).push({ id: "../etc", name: "x", size: 1, path: "/x" });
+    });
+    const record = h.store.get(t.id)!;
+    expect(record.earlierReports?.[0]?.attachments).toEqual([kept]);
+    expect(subsessionDetail(record, "dm:owner", Date.now(), false)!.pastReports?.[0]?.attachments).toEqual([{ id: kept.id, name: "a.txt", title: "First", size: 10 }]);
+  });
+
   it("refuses files where reports cannot carry them, and needs no filer for a report without any", async () => {
     const outcomes: FinishOutcome[] = [];
     const h = harness({}, working((turn, hh) => {
@@ -146,8 +186,8 @@ describe("task_finish attachments", () => {
 
 describe("fileAttachment", () => {
   const withRoot = (run: (root: string, store: OutgoingMediaStore) => void) => {
-    const root = mkdtempSync(join(tmpdir(), "tomo-attach-"));
-    try { run(root, new OutgoingMediaStore(join(root, "store"), { isPrivate: (_key, path) => path.includes("/private/") })); }
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "tomo-attach-")));
+    try { run(root, new OutgoingMediaStore(join(root, "store"), { isPrivate: (_key, path) => path.startsWith(join(root, "private")) })); }
     finally { rmSync(root, { recursive: true, force: true }); }
   };
 

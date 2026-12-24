@@ -11,7 +11,8 @@ import { webSessionId } from "../src/web/owner.js";
 import { checkRequest, CsrfTokens } from "../src/web/security.js";
 import type { WebBootstrap, WebStopResult } from "../src/web/protocol.js";
 import { request, type IncomingMessage } from "node:http";
-import { API_HEADERS, startWebService, WEB_TEST_TOKEN, type Headers, type WebService } from "./helpers/web-http.js";
+import { OutgoingMediaStore, outgoingImagesDir } from "../src/web/outgoing-media.js";
+import { API_HEADERS, channelRpc, startWebService, WEB_TEST_TOKEN, type Headers, type WebService } from "./helpers/web-http.js";
 import { MAX_BUFFER_BYTES } from "../src/web/protocol.js";
 import type { MessageHandler } from "../src/channels/types.js";
 
@@ -560,6 +561,53 @@ describe("local HTTP boundary", () => {
     // Without the header, a picture only.
     expect((await call(`/api/v1/subsessions/s1/attachments/${id}`, { headers: img })).status).toBe(404);
     expect((await call(`/api/v1/subsessions/s1/attachments/${picture}?groups=2`, { headers: img })).status).toBe(403);
+    read.mockRestore();
+  });
+  it("marks a report's file the store no longer has as gone, on the task's detail only", async () => {
+    const workspaceDir = join(root, "workspace");
+    const store = new OutgoingMediaStore(outgoingImagesDir(workspaceDir));
+    const filed = (key: string, name: string) => { writeFileSync(join(root, name), name); return { id: store.file(key, [], join(root, name)).id, name, size: name.length }; };
+    const kept = filed("task:s1", "kept.txt"), pruned = filed("task:s1", "pruned.txt"), unlinked = filed("task:s1", "unlinked.txt"), others = filed("task:s2", "others.txt");
+    store.discard("task:s1", [pruned.id]);
+    rmSync(join(outgoingImagesDir(workspaceDir), `${unlinked.id}.bin`));
+    const task = { id: "s1", title: "T", status: "finished" as const, working: false, createdAt: 1, lastActivityAt: 1, activeMs: 0, revision: 2, writable: true };
+    const detail = { ...task, brief: "b", conversation: [], report: "r", attachments: [kept, pruned], pastReports: [{ round: 1, text: "old", attachments: [unlinked, kept, others] }, { round: 2, text: "none" }] };
+    (channel as unknown as { subsessionAccess: unknown }).subsessionAccess = { list: () => ({ available: true, tasks: [task] }), get: () => detail, message: vi.fn() };
+    const has = vi.spyOn(OutgoingMediaStore.prototype, "has");
+    const own = await startWebService({ accessToken, externalOrigin, now: () => now, assetsDir: join(root, "assets"), uploadsDir: join(root, "uploads"),
+      data: new WebData({ sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk"), owner: { name: "owner", telegram: ["test-owner"], imessage: [] }, cronDbPath: join(root, "jobs.json"), workspaceDir }),
+      subscribe: (fn) => channel.events.subscribe(fn), rpc: channelRpc(channel, {
+        subsessions: () => channel.subsessionList(undefined, {}), subsession: (input: { id: string }) => channel.subsession(input.id, {}) }) });
+    try {
+      expect((await own.call("/api/v1/subsessions")).status).toBe(200);
+      expect(has).not.toHaveBeenCalled();
+      const shown = JSON.parse((await own.call("/api/v1/subsessions/s1")).text) as typeof detail;
+      expect(shown.attachments).toEqual([kept, { ...pruned, gone: true }]);
+      expect(shown.pastReports).toEqual([{ round: 1, text: "old", attachments: [{ ...unlinked, gone: true }, kept, { ...others, gone: true }] }, { round: 2, text: "none" }]);
+      const status = async (id: string) => (await own.call(`/api/v1/subsessions/s1/attachments/${id}`, { headers: { "sec-fetch-dest": "empty" } })).status;
+      expect([await status(kept.id), await status(pruned.id), await status(unlinked.id)]).toEqual([200, 404, 404]);
+    } finally { has.mockRestore(); await own.close(); }
+  });
+  it("frames a report's PDF only when the task lists it, by its name and its bytes; a fetch only asks", async () => {
+    const pdf = "a".repeat(32), fake = "b".repeat(32), text = "c".repeat(32);
+    const task = { id: "s1", title: "T", status: "finished" as const, working: false, createdAt: 1, lastActivityAt: 1, activeMs: 0, revision: 2, writable: true };
+    const detail = { ...task, brief: "b", conversation: [], report: "r", attachments: [{ id: pdf, name: "报告.pdf", size: 9 }, { id: fake, name: "fake.pdf", size: 2 }, { id: text, name: "a.txt", size: 9 }] };
+    (channel as unknown as { subsessionAccess: unknown }).subsessionAccess = { list: () => ({ available: true, tasks: [task] }), get: () => detail, message: vi.fn() };
+    const read = vi.spyOn(WebData.prototype, "subsessionAttachment").mockImplementation((_task, id) => ({ type: "application/octet-stream", bytes: Buffer.from(id === fake ? "hi" : "%PDF-1.4\n"), name: "x" }));
+    const url = (id: string) => `/api/v1/subsessions/s1/attachments/${id}/pdf?groups=1`;
+    const frame = { "x-tomo-request": undefined, "sec-fetch-dest": "iframe", "sec-fetch-mode": "navigate" };
+    const framed = await call(url(pdf), { headers: frame });
+    expect(framed.status).toBe(200);
+    expect(framed.text).toBe("%PDF-1.4\n");
+    expect(framed.headers).toMatchObject({ "content-type": "application/pdf", "x-content-type-options": "nosniff", "cache-control": "no-store" });
+    expect(framed.headers["content-disposition"]).toMatch(/^inline;/);
+    expect(framed.headers["content-security-policy"]).toContain("sandbox");
+    expect((await call(`${url(pdf)}&viewer=webkit`, { headers: frame })).headers["content-security-policy"]).not.toContain("sandbox");
+    const asked = await call(url(pdf));
+    expect([asked.status, asked.text]).toEqual([204, ""]);
+    for (const id of [fake, text, "d".repeat(32)]) expect((await call(url(id), { headers: frame })).status).toBe(404);
+    expect((await call(url(pdf), { headers: { ...frame, "sec-fetch-site": "cross-site" } })).status).toBe(403);
+    expect((await call(url(pdf), { headers: { ...frame, "sec-fetch-dest": "document" } })).status).toBe(403);
     read.mockRestore();
   });
   it("stop reaches the owner conversation's running turn", async () => {

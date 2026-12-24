@@ -242,6 +242,15 @@ export class OutgoingMediaStore {
     return { content: out + defuse(content.slice(from)), ids };
   }
 
+  /** Is `sessionKey`'s copy still here? Its bytes are not read. False only for one known gone: a store that cannot be read does not say so. */
+  has(sessionKey: string, id: string): boolean {
+    if (!this.dir) return false;
+    try {
+      const entry = this.entries().byId.get(id);
+      return entry?.sessionKey === sessionKey && lstatSync(join(this.dir, `${id}.${EXT[entry.type]}`)).isFile();
+    } catch (err) { return !isEnoent(err); }
+  }
+
   /** Only `sessionKey`'s own; a file comes with its name, for a download. */
   read(sessionKey: string, id: string): { type: string; bytes: Buffer; name?: string } | undefined {
     if (!this.dir || !ID.test(id)) return undefined;

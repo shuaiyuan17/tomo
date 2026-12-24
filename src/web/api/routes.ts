@@ -87,6 +87,7 @@ export const ROUTES: readonly Route[] = [
   { method: "GET", path: "/api/v1/subsessions", gate: "read", handle: tasks.subsessions },
   { method: "GET", path: new RegExp(`^/api/v1/subsessions/(${SUBSESSION})$`), gate: "read", handle: tasks.subsession },
   { method: "GET", path: new RegExp(`^/api/v1/subsessions/(${SUBSESSION})/attachments/([a-f0-9]{32})$`), gate: "read", handle: tasks.subsessionAttachment },
+  { method: "GET", path: new RegExp(`^/api/v1/subsessions/(${SUBSESSION})/attachments/([a-f0-9]{32})/pdf$`), gate: "read", handle: tasks.subsessionAttachmentPdf },
   { method: "POST", path: new RegExp(`^/api/v1/subsessions/(${SUBSESSION})/messages$`), gate: "csrf", handle: tasks.messageSubsession },
   { method: "POST", path: new RegExp(`^/api/v1/subsessions/(${SUBSESSION})/done$`), gate: "csrf", handle: tasks.markSubsessionDone },
 

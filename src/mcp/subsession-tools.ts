@@ -12,6 +12,7 @@ import { scrubDeep, scrubKnownSecrets } from "../credentials/redactor.js";
 import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import { isDmSessionKey } from "../sessions/keys.js";
+import { attachmentLine } from "../agent/subsessions/record-helpers.js";
 
 export { SUBSESSION_SELF_TOOL_NAMES, SUBSESSION_TASK_TOOL_NAMES } from "./task-tool-names.js";
 
@@ -80,9 +81,9 @@ export function formatTaskDetail(r: SubsessionRecord, now = Date.now(), backgrou
     ...(withBrief ? briefLines(r) : []),
     ...(r.checkpoint ? ["Checkpoint:", r.checkpoint] : []),
     ...section("Compactions (newest last):", (r.compactions ?? []).slice(-3).map(compactionLine)),
-    ...(r.earlierReports ?? []).flatMap((e) => [`Earlier report #${e.seq} (replaced by a later one before it was read):`, e.text]),
+    ...(r.earlierReports ?? []).flatMap((e) => [`Earlier report #${e.seq} (replaced by a later one before it was read):`, e.text, ...section("Files attached to it:", (e.attachments ?? []).map(attachmentLine))]),
     ...(r.report ? [r.reportSeq ? `Report #${r.reportSeq}:` : "Report:", r.report] : []),
-    ...section("Files attached to the report:", r.report ? (r.attachments ?? []).map((a) => `- ${a.title ? `${a.title} (${a.name})` : a.name}: ${a.path}`) : []),
+    ...section("Files attached to the report:", r.report ? (r.attachments ?? []).map(attachmentLine) : []),
     ...(r.askViaMain ? ["Question waiting for your answer (task_message):", r.askViaMain.text] : []),
     ...section("Messages to the owner (newest last):", r.sent.slice(-5).map((m) => `- ${iso(m.at)}${viaLabel(m.via)}: ${m.text}`)),
     ...section("Recent status changes:", r.transitions.slice(-5).map((t) => `- ${iso(t.at)}: ${t.from ?? "(new)"} → ${t.to} on ${t.event}${t.reason ? ` (${t.reason})` : ""}`)),

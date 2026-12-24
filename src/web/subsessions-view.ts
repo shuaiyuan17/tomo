@@ -279,7 +279,7 @@ function doneStepsOf(record: SubsessionRecord): WebSubsessionDoneStep[] {
   return steps.map((d, i) => ({ ...d, earlier: i < earlier })).filter((d) => isTimestamp(d.at)).map((d) => ({ at: d.at, text: clip(d.text, PLAN_STEP_MAX).text, ...(d.result ? { result: clip(d.result, STEP_RESULT_MAX).text } : {}), ...(d.earlier ? { earlier: true as const } : {}) }));
 }
 
-interface UnreadReport { seq: number; text: string }
+type UnreadReport = Pick<SubsessionPastReport, "seq" | "text" | "attachments">;
 
 /** Reports the owner has not read yet that a newer one replaced, as the table holds them: an entry not shaped like one is skipped. */
 function unreadReports(record: SubsessionRecord): UnreadReport[] {
@@ -288,7 +288,7 @@ function unreadReports(record: SubsessionRecord): UnreadReport[] {
 
 /** Every replaced report, oldest first, within PAST_REPORTS_KEEP: unread ones an older Tomo replaced are only among the unread. */
 function pastReportsOf(unread: readonly UnreadReport[], kept: readonly SubsessionPastReport[]): WebSubsessionPastReport[] {
-  return [...unread.filter((e) => !kept.some((p) => p.seq === e.seq)).map((e): SubsessionPastReport => ({ seq: e.seq, text: e.text })), ...kept]
+  return [...unread.filter((e) => !kept.some((p) => p.seq === e.seq)).map((e): SubsessionPastReport => ({ seq: e.seq, text: e.text, ...(e.attachments ? { attachments: e.attachments } : {}) })), ...kept]
     .sort((a, b) => a.seq - b.seq).slice(-PAST_REPORTS_KEEP).map((p) => {
       const c = clip(p.text, PAST_REPORT_MAX);
       const attachments = attachmentsOf(p.attachments);

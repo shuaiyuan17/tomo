@@ -5,10 +5,10 @@
  */
 import { log } from "../../logger.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../../tomo-event.js";
-import { decisionLines, reportNoteName } from "./record-helpers.js";
+import { attachmentLine, decisionLines, reportNoteName } from "./record-helpers.js";
 import type { SubsessionServiceDeps } from "./service-types.js";
 import type { SubsessionStore } from "./store.js";
-import { needsOwner, reportNumber, type SubsessionRecord } from "./types.js";
+import { needsOwner, reportNumber, type SubsessionAttachment, type SubsessionRecord } from "./types.js";
 import { truncate } from "../../truncate.js";
 
 export const REPORT_NOTE_EXCERPT = 600;
@@ -26,12 +26,11 @@ export interface ReportDeliveryHost {
 }
 
 /** The files the report carries: where they are, and how the owner gets them. */
-function attachmentLines(record: SubsessionRecord): string[] {
-  const files = record.attachments ?? [];
+function attachmentLines(files: readonly SubsessionAttachment[] = []): string[] {
   if (files.length === 0) return [];
   return [
     `Files attached to it (the owner can open each from the task, in the web and iOS apps):`,
-    ...files.map((a) => `- ${a.title ? `${a.title} (${a.name})` : a.name}: ${a.path}`),
+    ...files.map(attachmentLine),
     "To send one with your message in a chat, add a MEDIA: line with its path.",
   ];
 }
@@ -96,7 +95,7 @@ export class ReportDelivery {
       excerpt,
       ...decisionLines(record),
       ...(earlier.length > 0 ? [`Its earlier report${earlier.length === 1 ? "" : "s"} ${earlier.join(", ")} ${earlier.length === 1 ? "is" : "are"} kept too: task_status shows ${earlier.length === 1 ? "it" : "them"}.`] : []),
-      ...attachmentLines(record),
+      ...attachmentLines(record.attachments),
       needsOwner(record)
         ? `It needs the owner to: ${needsOwner(record)!.replace(/[.。]+$/, "")}. Tell them. The task shows as "Needs you" until they do it: once they say it is done (or no longer needed), call task_done("${record.id}", ${reportNumber(record)}). Their own message to the task clears it too.`
         : "It needs nothing from the owner.",
@@ -164,6 +163,7 @@ export class ReportDelivery {
         : this.deps.queuePendingNote(record.parentKey, formatTomoEvent("subsession-report", neutralizeTomoEventTags([
           `Sub-session ${record.id} ("${record.title}") finished earlier. Its report #${e.seq}, replaced by a later one before it was read:`,
           e.text.length > REPORT_NOTE_EXCERPT ? `${e.text.slice(0, REPORT_NOTE_EXCERPT - 1)}… (read the whole report with task_status)` : e.text,
+          ...attachmentLines(e.attachments),
         ].join("\n")), { name }));
       if (!ok) return false;
     }

@@ -195,6 +195,8 @@ export interface SubsessionAttachment {
 export const ATTACHMENTS_MAX = 10;
 /** task_finish's attachment `title`: one line. */
 export const ATTACHMENT_TITLE_MAX = 120;
+/** An unread report a later one replaced, whole, with its files. `noted`: its note was written. */
+export interface SubsessionEarlierReport { seq: number; text: string; noted?: boolean; attachments?: SubsessionAttachment[] }
 export const PAST_REPORTS_KEEP = 5;
 /** Characters of a replaced report that are kept. */
 export const PAST_REPORT_MAX = 8_000;
@@ -275,8 +277,8 @@ export interface SubsessionRecord {
   attachments?: SubsessionAttachment[];
   /** Counts the task's reports (a finished task can be woken and finish again); its report note is named by it. Read through `reportNumber`. */
   reportSeq?: number;
-  /** Unread reports a later task_finish replaced, oldest first, kept until read. `noted`: its note was written. */
-  earlierReports?: Array<{ seq: number; text: string; noted?: boolean }>;
+  /** Unread reports a later task_finish replaced, oldest first, kept until read. */
+  earlierReports?: SubsessionEarlierReport[];
   /** When the current report was made. Unset on an older record: its last `finish` transition says. */
   reportAt?: number;
   /** The conversation's last seq when the current report was made: the report comes after that entry. Unset on an older record. */

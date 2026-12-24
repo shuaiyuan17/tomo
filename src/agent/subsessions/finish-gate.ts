@@ -120,7 +120,7 @@ export class FinishGate {
         // Delivered, by the record or by a mark still owed (its note was written; only the mark's write failed).
         const delivered = r.reportDelivered || (this.host.reports.markOwed.has(r.id) && this.host.reports.markOwed.get(r.id) === r.reportSeq);
         if (r.report !== undefined && previous > 0 && (!delivered || this.host.reports.reportNotePending({ ...r, reportSeq: previous }))) {
-          kept.push({ seq: previous, text: r.report, ...(delivered ? { noted: true } : {}) });
+          kept.push({ seq: previous, text: r.report, ...(delivered ? { noted: true } : {}), ...(r.attachments?.length ? { attachments: r.attachments } : {}) });
         }
         r.earlierReports = kept.length > 0 ? kept : undefined;
         keepPastReport(r, previous);
@@ -168,8 +168,8 @@ export class FinishGate {
   /**
    * Copies each file into the store before the report is written, so a refusal
    * leaves the task able to fix its call. One that cannot be filed refuses the
-   * whole call (the text says which and why); copies already made are left for
-   * the store's pruning.
+   * whole call (the text says which and why) and takes back the copies already
+   * made; a path that is not absolute refuses it before any copy.
    */
   private fileAttachments(record: SubsessionRecord, wanted: readonly AttachmentInput[]): SubsessionAttachment[] | string {
     if (wanted.length === 0) return [];
@@ -177,13 +177,15 @@ export class FinishGate {
     const file = this.deps.fileAttachment;
     if (!file) return "files can't be attached here (no workspace to keep them in). Name them in the report instead.";
     if (wanted.length > ATTACHMENTS_MAX) return `at most ${ATTACHMENTS_MAX} files can be attached; put the rest in one folder on the Shelf, or name them in the report.`;
-    const out: SubsessionAttachment[] = [];
-    const seen = new Set<string>();
+    // One file per path: the first title given for it stands.
+    const titles = new Map<string, string | undefined>();
     for (const { path: given, title } of wanted) {
       const path = given.trim();
-      if (seen.has(path)) continue;
-      seen.add(path);
       if (!path.startsWith("/") && !path.startsWith("~/")) return `attachment "${truncate(path, 200)}" is not an absolute path.`;
+      if (!titles.has(path)) titles.set(path, title);
+    }
+    const out: SubsessionAttachment[] = [];
+    for (const [path, title] of titles) {
       // An agent CLI task may write only inside its working directory: only what is there is its to send.
       const within = record.acp?.cwd;
       let filed;

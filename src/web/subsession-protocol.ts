@@ -19,6 +19,6 @@ export type WebSubsessionUpdate =
   /** `reason`: why it was cancelled or failed, when the record says. */
   | { at: number; kind: "milestone"; milestone: WebSubsessionMilestone; reason?: string };
 export interface WebSubsessionEarlierReport { seq: number; text: string; truncated?: true }
-/** A file a report carries (task_finish `attachments`), served by `GET /api/v1/subsessions/<task id>/attachments/<id>`; `image`: a picture (else a download). */
-export interface WebSubsessionAttachment { id: string; name: string; title?: string; size: number; image?: true }
+/** A file a report carries (task_finish `attachments`), served by `GET /api/v1/subsessions/<task id>/attachments/<id>`; `image`: a picture (else a download). `gone`: the store no longer has it (pruned by age or size), so there is nothing to open. */
+export interface WebSubsessionAttachment { id: string; name: string; title?: string; size: number; image?: true; gone?: true }
 export interface WebSubsessionPastReport { round: number; at?: number; after?: number; text: string; truncated?: true; attachments?: WebSubsessionAttachment[] }

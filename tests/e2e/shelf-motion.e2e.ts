@@ -156,7 +156,20 @@ it("with room for two columns the rows read across them, and one that takes a de
   await browserExpect(row(page, "Alpha")).toHaveCount(0);
   await held.to(0);
   near((await at("Bravo")).x, bravo.x);
+  // Charlie, on its way to another line, is caught half faded as Undo sends it back: it goes on from there.
+  await held.to(60);
+  const faded = () => row(page, "Charlie").evaluate((el) => Number(getComputedStyle(el.closest("li")!).opacity));
+  const caught = await faded();
+  expect(caught).toBeGreaterThan(0.05);
+  expect(caught).toBeLessThan(0.95);
+  await page.locator("[data-toast]").getByRole("button", { name: "Undo" }).click();
+  await browserExpect(row(page, "Alpha")).toHaveCount(1);
+  await held.to(0);
+  expect(Math.abs(await faded() - caught)).toBeLessThan(0.05);
   await held.release();
+  await remove(page, "Alpha");
+  await browserExpect(row(page, "Alpha")).toHaveCount(0);
+  await still(page);
   near((await at("Bravo")).x, alpha.x);
   near((await at("Charlie")).x, bravo.x);
   await page.setViewportSize(ONE_COLUMN.viewport);

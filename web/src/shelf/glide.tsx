@@ -253,11 +253,11 @@ export class ShelfGlide extends Component<GlideProps> {
       // Either way: a list may go between one column and two.
       const card = box.card || from.card;
       const dy = from.top - box.top, dx = card ? from.left - box.left - sideways : 0;
+      const at = opacity.get(box.key) ?? 1;
       // To another line of the grid or the tags: not across the others, but out of one place and into the other.
-      if (card && Math.abs(dx) >= 1 && Math.abs(dy) >= 1) { if (shows(box, view)) this.play(box.node, { opacity: [0, 1] }, FADE_IN); continue; }
+      if (card && Math.abs(dx) >= 1 && Math.abs(dy) >= 1) { if (shows(box, view)) this.play(box.node, { opacity: [at < 1 ? at : 0, 1] }, FADE_IN); continue; }
       if (shows(box, view)) this.slide(box.node, within(dx, view.width), within(dy, far));
       else if (shows(from, was.view!)) this.slide(box.node, dx, dy, 0, dy - within(dy, far));
-      const at = opacity.get(box.key) ?? 1;
       if (at < 1 && shows(box, view)) this.play(box.node, { opacity: [at, 1] }, FADE_IN);
     }
   }

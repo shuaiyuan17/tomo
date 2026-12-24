@@ -53,9 +53,9 @@ function error(t: Handle): Error {
   return (t.outcome as { error: Error }).error;
 }
 
-/** How many CLI turns took a message with this text (echoed in, or started with it). */
+/** How many CLI turns took the message `text` (echoed in, or started with it). */
 function turnsTaking(text: string): number {
-  const uuids = scriptedSdk.inputsOn(OWNER).filter((i) => i.text.includes(text)).map((i) => i.uuid);
+  const uuids = scriptedSdk.inputsOn(OWNER).filter((i) => i.text === text).map((i) => i.uuid);
   return scriptedSdk.turnsOn(OWNER).filter((turn) => uuids.some((u) => turn.inputs.includes(u) || turn.echoed.includes(u))).length;
 }
 

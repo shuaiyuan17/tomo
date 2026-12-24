@@ -432,6 +432,7 @@ export class ScriptedSdk {
   gates = new Gates();
   readonly queries: FakeQuery[] = [];
   private scripts: TurnScript[] = [];
+  private keyed = new Map<string, ScriptStep[]>();
   private ids = 0;
   private turnNumbers = 0;
   private active = new Map<string, number>();
@@ -447,6 +448,7 @@ export class ScriptedSdk {
     this.gates = new Gates();
     this.queries.length = 0;
     this.scripts = [];
+    this.keyed.clear();
     this.ids = 0;
     this.turnNumbers = 0;
     this.active.clear();
@@ -464,10 +466,26 @@ export class ScriptedSdk {
     }
   }
 
+  /**
+   * The script for the first turn whose batch starts with `prompt`, ahead of
+   * the queue: a test whose turns may reach the CLI out of order still gives
+   * each its own. Taken once; its gates are armed now.
+   */
+  scriptFor(prompt: string, steps: ScriptStep[]): void {
+    for (const step of steps) if ("gate" in step) this.gates.arm(step.gate);
+    this.keyed.set(prompt, steps);
+  }
+
   /** Drop the scripts no turn took; how many there were. */
   dropScripts(): number { return this.scripts.splice(0).length; }
 
   takeScript(prompt: string): ScriptStep[] {
+    const first = prompt.split("\n")[0]!;
+    const own = this.keyed.get(first);
+    if (own) {
+      this.keyed.delete(first);
+      return [...own];
+    }
     const s = this.scripts.shift();
     if (!s) return defaultScript(prompt);
     const steps = typeof s === "function" ? s(prompt) : [...s];

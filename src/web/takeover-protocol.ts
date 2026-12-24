@@ -46,7 +46,7 @@ export type WebTakeoverInputEvent = z.infer<typeof takeoverInputEventSchema>;
 /** `nav`: the newest page `v` the view had shown when it sent these; input for an older page is dropped. */
 export const takeoverInputSchema = z.object({ viewer: z.string().regex(/^[A-Za-z0-9_-]{22}$/), nav: z.number().int().min(0).max(1e9),
   events: z.array(takeoverInputEventSchema).min(1).max(64) }).strict();
-/** Why input is held (src/browser-takeover/bridge.ts, BridgeHoldReason). */
+/** Why input is held (src/browser-takeover/bridge.ts, BridgeHoldReason); going elsewhere within the same site does not hold. */
 type WebTakeoverHoldReason = "origin" | "tab" | "frame" | "start" | "stale";
 /**
  * One event of GET /takeovers/<id>/stream. `viewer` comes first: the key input

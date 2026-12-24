@@ -198,11 +198,6 @@
       "count": 1
     }
   },
-  "src/memory/public-marks.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/memory/verify-session.ts": {
     "complexity": {
       "count": 1

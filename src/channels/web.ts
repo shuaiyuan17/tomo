@@ -1097,13 +1097,15 @@ export class WebChannel implements Channel {
   /**
    * Through the shared /model switch. `from` is the model the owner reviewed:
    * another current model refuses (409 model_changed), as does a turn in
-   * flight. Nothing persists on a refusal. `model` null: follow the default.
+   * flight. Nothing persists on a refusal. `model` null, for a space only: follow
+   * the default.
    */
   switchModel(sessionId: string, model: string | null, from: string): WebModelChangeResult {
     if (!this.models) throw new WebError(503, "service_unavailable");
     if (this.tornDown) throw new WebError(503, "ingress_closed");
     const { key, owner } = this.visibleKey(sessionId);
     if (!this.maySwitchModel(key, owner)) throw new WebError(403, "owner_dm_only");
+    if (model === null && !isSpaceSessionKey(key)) throw new WebError(400, "invalid_model_change");
     const outcome = this.models.switch(key, model, from);
     if (!outcome.ok) throw new WebError(MODEL_REFUSAL_STATUS[outcome.reason], outcome.reason);
     if (outcome.changed) {

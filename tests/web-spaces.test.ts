@@ -351,7 +351,7 @@ describe("a space's own model", () => {
   it("goes back to following the default, leaving nothing in the config", async () => {
     web.switchModel(spaceId, HAIKU, mockConfig.model);
     expect(web.switchModel(spaceId, null, HAIKU)).toMatchObject({ status: "switched", model: { id: mockConfig.model }, previous: { id: HAIKU } });
-    expect(saved()).toEqual({ city: "Lisbon" });
+    expect(saved()).toEqual({ city: "Lisbon", sessionModelOverrides: {} });
     expect(web.model(spaceId)).toMatchObject({ overridden: false, model: { id: mockConfig.model } });
     expect(web.switchModel(spaceId, null, mockConfig.model).status).toBe("unchanged");
     await say("one", spaceId);
@@ -371,7 +371,7 @@ describe("a space's own model", () => {
     // The owner's conversation, which has no such pair of choices, writes nothing.
     expect(web.switchModel(web.ownerId!, mockConfig.model, mockConfig.model).status).toBe("unchanged");
     expect(web.switchModel(spaceId, null, mockConfig.model).status).toBe("switched");
-    expect(saved()).toEqual({ city: "Lisbon" });
+    expect(saved()).toEqual({ city: "Lisbon", sessionModelOverrides: {} });
     expect(live()).toBe(true);
   });
 
@@ -396,7 +396,7 @@ describe("a space's own model", () => {
     writeFileSync(agentEnv.configFilePath, JSON.stringify({ ...saved(), sessionEffortOverrides: { [SPACE]: "low" } }));
     mockConfig.sessionEffortOverrides = { [SPACE]: "low" };
     web.deleteSpace(spaceId);
-    expect(saved()).toEqual({ city: "Lisbon", sessionModelOverrides: { "space:c2": SONNET } });
+    expect(saved()).toEqual({ city: "Lisbon", sessionModelOverrides: { "space:c2": SONNET }, sessionEffortOverrides: {} });
     expect(mockConfig.sessionModelOverrides).toEqual({ "space:c2": SONNET });
     expect(mockConfig.sessionEffortOverrides).toEqual({});
     expect(agent.webModelView(SPACE).overridden).toBe(false);
@@ -408,6 +408,13 @@ describe("a space's own model", () => {
     const untouched = readFileSync(agentEnv.configFilePath, "utf8");
     web.deleteSpace(webSessionId("space:c3"));
     expect(readFileSync(agentEnv.configFilePath, "utf8")).toBe(untouched);
+  });
+
+  it("alone can be put back on the default: the owner's conversation is refused, its choice kept", () => {
+    web.switchModel(web.ownerId!, HAIKU, mockConfig.model);
+    expect(() => web.switchModel(web.ownerId!, null, HAIKU)).toThrow(expect.objectContaining({ status: 400, code: "invalid_model_change" }));
+    expect(saved().sessionModelOverrides).toEqual({ "dm:owner": HAIKU });
+    expect(web.model(web.ownerId!)).toMatchObject({ overridden: true, model: { id: HAIKU } });
   });
 
   it("is still deleted when config.json cannot be written", () => {

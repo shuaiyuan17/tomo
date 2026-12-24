@@ -1046,7 +1046,7 @@ export interface WebModelView {
   busy: boolean;
   options: WebModelOption[];
 }
-/** A confirmed model switch of the owner's conversation or a space (POST /models). `model` null: drop its own choice and follow the default. `from`: the model id the page showed. */
+/** A confirmed model switch of the owner's conversation or a space (POST /models). `model` null (a space only): drop its own choice and follow the default. `from`: the model id the page showed. */
 export const modelChangeSchema = z.object({ sessionId: z.string().regex(/^[A-Za-z0-9_-]{43}$/), model: z.string().trim().min(1).max(200).nullable(),
   from: z.string().min(1).max(200), confirm: z.literal(true) }).strict();
 /** `unchanged`: nothing was written or restarted. `switched` with `model` equal to `previous`: only whether it follows the default changed. */

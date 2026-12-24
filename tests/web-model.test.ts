@@ -264,6 +264,7 @@ describe("model switch over HTTP", () => {
     const body = { sessionId: boot.ownerId, model: "haiku", from: mockConfig.model, confirm: true };
     expect((await post({ ...body, confirm: undefined })).value).toEqual({ error: "invalid_model_change" });
     expect((await post({ ...body, extra: 1 })).status).toBe(400);
+    expect(await post({ ...body, model: null })).toEqual({ status: 400, value: { error: "invalid_model_change" } });
     for (const key of [GROUP, TASK, "space:c2", "dm:other"]) for (const model of ["haiku", null]) {
       expect(await post({ ...body, model, sessionId: webSessionId(key) })).toEqual({ status: 403, value: { error: "owner_dm_only" } });
     }

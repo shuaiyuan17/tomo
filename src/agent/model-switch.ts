@@ -192,7 +192,12 @@ function persistModelOverride(key: string, model: string | undefined): boolean {
 
 type PerSessionField = "sessionModelOverrides" | "sessionEffortOverrides";
 
-/** Take `key` out of the per-session maps of config.json; without an entry there, nothing is written. */
+/**
+ * Take `key` out of the per-session maps of config.json; without an entry
+ * there, nothing is written. An emptied map stays as `{}`: with the field gone,
+ * a `tomo config` menu open meanwhile would write its old copy back whole
+ * (`threeWayMerge` merges two objects entry by entry, not one and an absence).
+ */
 function removeFromConfigFile(key: string, fields: readonly PerSessionField[]): void {
   mkdirSync(dirname(CONFIG_PATH), { recursive: true });
   withConfigLockSync(CONFIG_PATH, () => {
@@ -202,7 +207,6 @@ function removeFromConfigFile(key: string, fields: readonly PerSessionField[]): 
       const entries = cfg[field] as Record<string, unknown> | undefined;
       if (!entries || !Object.hasOwn(entries, key)) continue;
       delete entries[key];
-      if (Object.keys(entries).length === 0) delete cfg[field];
       changed = true;
     }
     if (!changed) return;

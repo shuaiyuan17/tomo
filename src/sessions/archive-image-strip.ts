@@ -382,14 +382,8 @@ export async function stripOldArchiveImages(opts: StripArchivesOptions): Promise
   const report: StripArchivesReport = {
     dryRun, candidates: 0, files: 0, images: 0, bytesBefore: 0, bytesAfter: 0, savedBytes: 0, notCanonicalLines: 0, skipped: [], errors: [],
   };
-  let names: string[];
-  try {
-    names = await readdir(opts.sessionsDir);
-  } catch (err) {
-    if (isEnoent(err)) return report;
-    throw err;
-  }
-  names.sort();
+  const names = await sortedNames(opts.sessionsDir);
+  if (!names) return report;
   if (!dryRun) await sweepStaleTmp(opts.sessionsDir, names, now);
 
   const state = await readState(opts.statePath);
@@ -406,7 +400,7 @@ export async function stripOldArchiveImages(opts: StripArchivesOptions): Promise
     if (st.mtimeMs > cutoff) { report.skipped.push({ file: name, reason: "recent" }); continue; }
     report.candidates++;
     const known = state.clean[name];
-    if (known && known.size === st.size && known.mtimeMs === st.mtimeMs) {
+    if (sameVersion(known, st)) {
       nextClean[name] = known;
       report.skipped.push({ file: name, reason: "known-clean" });
       continue;
@@ -427,28 +421,49 @@ export async function stripOldArchiveImages(opts: StripArchivesOptions): Promise
         report.bytesBefore += res.bytesBefore;
         report.bytesAfter += res.bytesAfter;
       }
-      if (!dryRun) {
-        if (res.images === 0) {
-          nextClean[name] = { size: st.size, mtimeMs: st.mtimeMs };
-        } else if (res.replaced && res.after) {
-          // Read under the archive lock, in the same critical section as the
-          // rename: exactly the bytes this run wrote, no later append.
-          nextClean[name] = res.after;
-        }
-      }
+      const clean = dryRun ? undefined : cleanAfterStrip(res, st);
+      if (clean) nextClean[name] = clean;
     } catch (err) {
       report.errors.push({ file: name, error: errorMessage(err) });
     }
   }
   report.savedBytes = report.bytesBefore - report.bytesAfter;
-  if (!dryRun && opts.statePath && !opts.signal?.aborted) {
-    try {
-      await writeState(opts.statePath, { version: 1, clean: nextClean });
-    } catch (err) {
-      log.warn({ err, statePath: opts.statePath }, "Could not save the archive image-strip state");
-    }
-  }
+  if (!dryRun && opts.statePath && !opts.signal?.aborted) await saveState(opts.statePath, { version: 1, clean: nextClean });
   return report;
+}
+
+/** The sessions folder's names, sorted; null when there is no folder. */
+async function sortedNames(dir: string): Promise<string[] | null> {
+  try {
+    return (await readdir(dir)).sort();
+  } catch (err) {
+    if (isEnoent(err)) return null;
+    throw err;
+  }
+}
+
+type FileVersion = CleanState["clean"][string];
+
+/** `known` is the file as it is now, by size and mtime. */
+function sameVersion(known: FileVersion | undefined, st: FileVersion): known is FileVersion {
+  return known !== undefined && known.size === st.size && known.mtimeMs === st.mtimeMs;
+}
+
+/** What the state remembers as clean after a strip: the file as it was, when it had nothing to strip; else the copy this run published. */
+function cleanAfterStrip(res: FileStripResult, st: FileVersion): FileVersion | undefined {
+  if (res.images === 0) return { size: st.size, mtimeMs: st.mtimeMs };
+  // Read under the archive lock, in the same critical section as the
+  // rename: exactly the bytes this run wrote, no later append.
+  return res.replaced ? res.after : undefined;
+}
+
+/** A state that cannot be saved only makes the next run slower: logged, not thrown. */
+async function saveState(path: string, state: CleanState): Promise<void> {
+  try {
+    await writeState(path, state);
+  } catch (err) {
+    log.warn({ err, statePath: path }, "Could not save the archive image-strip state");
+  }
 }
 
 /** Where the daemon and the CLI keep the known-clean state. */

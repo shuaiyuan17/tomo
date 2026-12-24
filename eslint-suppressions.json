@@ -207,11 +207,6 @@
       "count": 1
     }
   },
-  "src/sessions/archive-image-strip.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/sessions/store.ts": {
     "complexity": {
       "count": 1

@@ -1,15 +1,15 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, RefreshCw } from "lucide-react";
 import type { WebRateLimit, WebUsage } from "../../src/web/protocol.js";
 import { rateLimitNotice } from "./composer-status.js";
 import { api } from "./api.js";
-import { useTranslation } from "./i18n/index.js";
+import { i18n, useTranslation } from "./i18n/index.js";
+import { MeterRow } from "./meter-row.js";
 import { formatNumber } from "./i18n/format.js";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
-import { isWarn, windowForLimit, localizeUsage, planName, nextUsageDelay, RequestGate, resetLabel, splitWindows, updatedLabel, usageNotice, windowTitle, type UsageSchedule } from "./usage.js";
+import { elapsedPercent, isWarn, leftLabel, windowForLimit, localizeUsage, planName, nextUsageDelay, RequestGate, splitWindows, updatedLabel, usageNotice, windowTitle, type UsageSchedule } from "./usage.js";
 
 /**
  * Claude subscription usage (the same numbers as `/usage`). Loads on open,
@@ -121,44 +121,56 @@ export const PlanUsage = memo(function PlanUsage({ ready, locked, live, epoch }:
     void load(true);
   }, [liveKey, ready, load]);
   const { main, scoped } = useMemo(() => splitWindows(usage?.windows ?? []), [usage?.windows]);
-  // A bar for the same limit says its percentage and reset: the line leaves them to it (one number per limit).
-  const liveNotice = usage?.profiles ? undefined : rateLimitNotice(live, now, !!windowForLimit(live?.limit, main));
+  // A row for the same limit turns to the warning colour and says its percentage: the sentence is then for a screen
+  // reader only, until the limit is reached.
+  const limited = usage?.profiles || !live || live.status === "allowed" ? undefined : windowForLimit(live.limit, main);
+  const liveNotice = usage?.profiles ? undefined : rateLimitNotice(live, now, !!limited);
   const notice = failed ? t("usage.unreachable") : usage && usageNotice(usage);
-  return <section className="mt-7 px-0.5" aria-labelledby="usage-heading">
-    <div className="mb-2 flex items-center justify-between gap-2">
-      <p className="eyebrow m-0" id="usage-heading">{t("usage.heading")}{usage?.plan ? <span className="normal-case tracking-normal">{t("format.separator")}{planName(usage.plan)}</span> : null}</p>
-      <Button variant="ghost" size="icon" aria-label={t("usage.refreshLabel")} title={usage ? t("usage.refreshTitle", { updated: updatedLabel(usage.updatedAt, now) }) : t("usage.refresh")} disabled={loading || !ready} onClick={() => void load(true)}
-        className="-my-1 size-7 rounded-lg text-muted-foreground max-phone:-my-2 max-phone:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-3.5">
-        <RefreshCw className={cn(spinning && "animate-spin")} onAnimationIteration={() => { if (!loading) setSpinning(false); }} strokeWidth={1.75} /></Button>
-    </div>
-    {liveNotice && <p className="m-0 mb-3 text-[12px] leading-relaxed font-medium text-warn" role="status">{liveNotice}</p>}
+  const refresh = <Button variant="ghost" size="icon" aria-label={t("usage.refreshLabel")} title={usage ? t("usage.refreshTitle", { updated: updatedLabel(usage.updatedAt, now) }) : t("usage.refresh")} disabled={loading || !ready} onClick={() => void load(true)}
+    className="-my-1.5 size-7 shrink-0 rounded-lg text-muted-foreground max-phone:-my-2 max-phone:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-3.5">
+    <RefreshCw className={cn(spinning && "animate-spin")} onAnimationIteration={() => { if (!loading) setSpinning(false); }} strokeWidth={1.75} /></Button>;
+  const status = <p className="m-0 min-w-0 text-[12px] leading-relaxed text-muted-foreground" role="status">{notice && (usage?.stale ? t("usage.stale", { notice }) : notice)}</p>;
+  /** The last row's name opens the rest: per model, the plan, when it was read, read again. */
+  const last = main.at(-1);
+  const row = (window: Window, name: ReactNode, compact = false) => <UsageRow key={window.id} title={rowTitle(window)} name={name} window={window} now={now} warned={window === limited} compact={compact} />;
+  return <section className="mt-[18px] px-0.5" aria-labelledby="usage-heading">
+    <h2 className="sr-only" id="usage-heading">{t("usage.heading")}</h2>
+    {liveNotice && <p className={cn("m-0 mb-3 text-[12px] leading-relaxed font-medium text-warn", limited && live?.status !== "rejected" && "sr-only")} role="status">{liveNotice}</p>}
     {!usage && !failed && <p className="m-0 text-[13px] text-muted-foreground" role="status">{locked ? t("usage.locked") : t("state.loading")}</p>}
-    {usage?.profiles?.map((p) => <div key={p.name} className="mb-3 space-y-2">
+    {usage?.profiles?.map((p) => <div key={p.name} className="mb-4 space-y-3">
       <p className="m-0 break-words text-[13px] font-medium">{p.selected ? t("usage.profiles.selected", { name: p.name })
         : p.state === "exhausted" ? t("usage.profiles.exhausted", { name: p.name })
         : p.state === "available" ? t("usage.profiles.available", { name: p.name }) : t("usage.profiles.unknown", { name: p.name })}</p>
-      {p.windows.map((w) => <UsageRow key={w.id} title={windowTitle(w)} window={w} now={now} />)}
+      {p.windows.map((w) => row(w, rowTitle(w)))}
     </div>)}
-    {main.length > 0 && <div className="space-y-3">{main.map((window) => <UsageRow key={window.id} title={windowTitle(window)} window={window} now={now} />)}</div>}
-    {scoped.length > 0 && <Collapsible className="group/models mt-3">
-      <CollapsibleTrigger className="flex items-center gap-1 rounded-md px-0.5 py-0.5 text-[12px] max-phone:-my-2 max-phone:py-2.5 text-muted-foreground transition-colors hover:text-foreground">
-        <ChevronRight className="size-3.5 transition-transform group-data-[state=open]/models:rotate-90" />{t("usage.byModel", { count: scoped.length })}</CollapsibleTrigger>
-      <CollapsibleContent><div className="space-y-3 pt-2.5">{scoped.map((window) => <UsageRow key={window.id} title={windowTitle(window)} window={window} now={now} compact />)}</div></CollapsibleContent>
+    {last && <Collapsible className="group/usage space-y-[18px]">
+      {main.map((window) => row(window, window !== last ? rowTitle(window) : <CollapsibleTrigger
+        className="group/more inline-flex items-center gap-1 rounded-md transition-colors hover:text-foreground max-phone:-my-3 max-phone:py-3" title={t("usage.more")}>
+        {rowTitle(window)}<ChevronRight aria-hidden="true" className="size-3 text-muted-foreground fade-0 transition-[--fade,rotate] group-hover/more:fade-100 group-focus-visible/more:fade-100 group-data-[state=open]/usage:rotate-90 group-data-[state=open]/usage:fade-100 pointer-coarse:fade-100 [@media(hover:none)]:fade-100" /></CollapsibleTrigger>))}
+      <CollapsibleContent><div className="space-y-3.5">
+        {scoped.map((window) => row(window, rowTitle(window), true))}
+        <div className="flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
+          <span className="min-w-0 truncate">{[usage?.plan && planName(usage.plan), usage && updatedLabel(usage.updatedAt, now)].filter(Boolean).join(t("format.separator"))}</span>{refresh}</div>
+      </div></CollapsibleContent>
     </Collapsible>}
-    {notice && <p className={cn("m-0 text-[12px] leading-relaxed text-muted-foreground", main.length && "mt-3")} role="status">{usage?.stale ? t("usage.stale", { notice }) : notice}</p>}
+    {/* Only per-model limits: nothing to open them from, so they stand by themselves. */}
+    {!last && scoped.length > 0 && <div className="mb-3 space-y-3.5">{scoped.map((window) => row(window, rowTitle(window)))}</div>}
+    {last ? notice && <div className="mt-3">{status}</div> : (usage || failed) && <div className="flex items-start justify-between gap-2">{status}{refresh}</div>}
   </section>;
 });
 
-function UsageRow({ title, window, now, compact }: { title: string; window: WebUsage["windows"][number]; now: number; compact?: boolean }) {
+type Window = WebUsage["windows"][number];
+
+/** The plan's week is "This week" here; everything else as the rest of the page names it. */
+function rowTitle(window: Window): string {
+  return !window.scoped && window.group === "weekly" ? i18n.t("common:usage.thisWeek") : windowTitle(window);
+}
+
+function UsageRow({ title, name, window, now, warned, compact }: { title: string; name: ReactNode; window: Window; now: number; warned?: boolean; compact?: boolean }) {
   const { t } = useTranslation();
-  const warn = isWarn(window);
-  const reset = resetLabel(window, now, true);
-  return <div>
-    <div className="mb-1.5 flex items-baseline justify-between gap-2">
-      <span className={cn("min-w-0 truncate text-[13px]", compact && "text-[12px]")}>{title}{reset && <span className="ml-2 text-[11px] text-muted-foreground">{reset}</span>}</span>
-      <span className={cn("text-[13px] tabular-nums", warn ? "font-medium text-warn" : "text-muted-foreground")}>{window.percent === null ? "—" : formatNumber(Math.round(window.percent) / 100, { style: "percent" })}</span>
-    </div>
-    {window.percent !== null && <Progress max={100} value={Math.min(100, Math.max(0, window.percent))} aria-label={t("usage.rowLabel", { title })}
-      className={cn("h-1.5 bg-foreground/[0.08]", warn && "[&>[data-slot=progress-indicator]]:bg-warn")} />}
-  </div>;
+  const mark = elapsedPercent(window, now);
+  const percent = (value: number) => formatNumber(Math.round(value) / 100, { style: "percent" });
+  return <MeterRow name={name} compact={compact} label={t("usage.rowLabel", { title })} mark={mark} title={mark === undefined ? undefined : t("usage.elapsed", { percent: percent(mark) })}
+    detail={leftLabel(window, now)} value={window.percent === null ? "—" : percent(window.percent)} percent={window.percent ?? undefined}
+    tone={warned || isWarn(window) ? "warn" : undefined} />;
 }

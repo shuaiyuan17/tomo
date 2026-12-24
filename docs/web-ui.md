@@ -182,13 +182,14 @@ Scrolling never moves you against your intent.
 
 ### Sidebar: context and plan usage
 
+- One line a measure over a hairline bar (`meter-row.tsx`), no headings but a screen reader's: name, detail, percentage. Exact tokens are in the title.
 - Context uses the persisted `contextUsed` / `contextMax`, as the CLI does; estimates are labelled; a missing window is unavailable.
-- **Compact context** (fold icon by the context window, owner only): after a confirm, `POST /api/v1/compact-request` (CSRF, epoch, owner) queues the automatic nudge's housekeeping event (`context-nudge`, name `compact`, delivery suppressed) noting the owner asked from the web; Tomo runs the lcm compact skill. Refused (409 `tasks_running`, button greyed) while the owner session has running non-ambient tasks; a second request while one is outstanding answers `already_requested`. "Requested…" until context clearly drops or ten minutes pass.
-- **Plan usage** (under the context window): the subscription windows `/usage` prints (5-hour and 7-day with bar, percentage, time to reset; per-model under "By model"), read with the same reader (Claude Code's OAuth login).
+- **Compact context** (fold icon in the context row, owner only; shown while the row is pointed at or focused, dimmed on touch): after a confirm, `POST /api/v1/compact-request` (CSRF, epoch, owner) queues the automatic nudge's housekeeping event (`context-nudge`, name `compact`, delivery suppressed) noting the owner asked from the web; Tomo runs the lcm compact skill. Refused (409 `tasks_running`, button greyed) while the owner session has running non-ambient tasks; a second request while one is outstanding answers `already_requested`. "Requested…" until context clearly drops or ten minutes pass.
+- **Plan usage** (under the context window): the subscription windows `/usage` prints (5-hour and this week, with bar, percentage, time left; a tick on the bar is how far the window itself has run). The last row's name opens the rest: per model, the plan, when it was read, refresh. Read with the same reader (Claude Code's OAuth login).
   - Cached in the daemon 10 minutes (a failed read too), however many pages are open; refresh forces a read at most every 30 s. On 429 nothing asks (refresh included) for 10 minutes (never less than the cache), doubled per consecutive 429 up to 30, or `Retry-After` within that.
   - A visible tab asks again when its copy expires, and at once when the tab or window comes back after that; a hidden tab asks nothing. A new epoch (restart, account switch) drops the numbers and reads again.
   - 80% or more in warn. Failures are named (no login, expired login, network, timeout, endpoint error, unreadable); the last good numbers stay.
-  - The SDK's live `rate_limit_event` shows at once ("5-hour limit almost reached · 91% · resets in 2h 00m" or "… reached") and re-reads the bars; nothing while usage is allowed.
+  - The SDK's live `rate_limit_event` shows at once ("5-hour limit almost reached · 91% · resets in 2h 00m" or "… reached") and re-reads the bars; nothing while usage is allowed. With a row for that limit, "almost" is the row in warn and the sentence is a screen reader's only.
 
 ### Spaces
 

@@ -871,6 +871,21 @@ describe("a turn the CLI started itself, running ahead of a queued message (F9, 
     });
   });
 
+  it("a reply the CLI's turn left cut off before the fold goes to the target, with its mark, not to the message folded in after it [B2]", async () => {
+    const h = createTurnHarness({ unowned: true });
+    const t = await queuedBehindCliTurn(h, [
+      { text: "cut", aborted: true }, { gate: "cli" }, { echo: true }, { text: "after" }, { result: "success", origin: { kind: "task-notification", runId: "r1" } },
+    ]);
+    expect(h.unowned.map((u) => u.shipped)).toEqual([[]]);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    expect(h.unowned.map((u) => u.shipped)).toEqual([["cut\n…(reply cut off)"]]);
+    expect(t.shipped).toEqual(["after"]);
+    expect(resolvedWith(t)).toBe("after");
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
   it("the CLI dying while a message is parked behind its own turn: the message is retried once on a new CLI, the report's target fails [R1, B2]", async () => {
     const h = createTurnHarness({ unowned: true });
     const t = await queuedBehindCliTurn(h, [{ text: "early" }, { gate: "cli" }, { text: "late" }, REPORT_RESULT]);

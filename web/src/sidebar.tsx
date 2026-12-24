@@ -170,12 +170,12 @@ const ContextWindowView = memo(function ContextWindowView({ session, bootstrap, 
   const usage = session?.stats;
   const ownerId = bootstrap?.ownerId;
   const share = usage?.contextMax ? usage.contextUsed / usage.contextMax : undefined;
-  return <section className="group/context mt-7 px-0.5" aria-labelledby="context-heading">
+  return <section className="group/context relative mt-7 px-0.5" aria-labelledby="context-heading">
     <h2 className="sr-only" id="context-heading">{t("context.heading")}</h2>
     <MeterRow name={t("context.name")} label={t("context.progress")}
       detail={<span className="inline-flex items-baseline gap-2">
-        <span className="translate-y-0.5"><CompactButton bootstrap={bootstrap} refresh={refreshBootstrap} ownerSession={!!session && session.id === ownerId}
-          running={running} request={compact} /></span>
+        <CompactButton bootstrap={bootstrap} refresh={refreshBootstrap} ownerSession={!!session && session.id === ownerId}
+          running={running} request={compact} />
         {usage?.contextMax ? `${usage.contextEstimated ? "~" : ""}${formatCompact(usage.contextUsed, 0)}` : null}</span>}
       title={usage?.contextMax ? `${formatNumber(usage.contextUsed)} / ${formatNumber(usage.contextMax)}${t("format.separator")}${usage.contextEstimated ? t("context.estimated") : t("context.reported")}` : t("context.empty")}
       value={share === undefined ? "—" : formatNumber(Math.min(1, share), { style: "percent" })} percent={share === undefined ? undefined : share * 100}

@@ -16,6 +16,7 @@ import { SpaceStore, type Space } from "../spaces/store.js";
 import { readSubsessionParents, readSubsessionTitles } from "../agent/subsessions/store.js";
 import { groupPolicyEntrySchema } from "../config-group-policies.js";
 import { isRecord } from "../is-record.js";
+import { sleep } from "../sleep.js";
 import { groupSpending } from "../permissions/group-policy.js";
 import { webSessionId } from "./owner.js";
 import { imageSessionSegment, isImageFiledFor } from "../channels/imageStore.js";
@@ -24,7 +25,7 @@ import { IMAGE_HEAD_BYTES, imageSize, sniffImageType } from "./image-type.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "./outgoing-media.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 export { sniffImageType };
-import { WebError, type SessionTools, type WebShelf, type WebShelfItem, type WebShelfTrashed, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodoItem, type WebTodoResolution, type WebTodoResolve, type WebTodos } from "./protocol.js";
+import { WebError, type SessionTools, type WebShelf, type WebShelfItem, type WebShelfTrashed, type SubagentBrief, type SubagentItem, type SubagentPage, type WebCatalog, type WebContext, type WebTodoItem, type WebTodoResolution, type WebTodoResolve, type WebTodos } from "./protocol.js";
 import { readWebTodos, webTodo, webTodoResolution } from "./todos-view.js";
 import { OWNER_DROP_REASON, TodoChangedError, TodoRuleError, TodoStore, TodoStoreError, todosDirIn, type TodoItem } from "../todos/store.js";
 import { canSeeTodo } from "../todos/format.js";
@@ -39,6 +40,7 @@ import { MemoryView, type MemoryViewContext } from "./memory-view.js";
 import { AgentNameReader } from "../workspace/agent-name.js";
 import { readSubagentBrief, readSubagentModel, readSubagentPage, SubagentReadError } from "./subagent-reader.js";
 import { readSessionTools, SessionToolsError } from "./session-tools.js";
+import { ToolImages, toolImagesDir } from "./tool-images.js";
 import { readHomeAsset } from "../home/files.js";
 import { makeShelfFolder, purgeShelfTrash, removeEmptyShelfFolder, restoreShelfFile, trashShelfFile } from "../shelf/trash.js";
 import { livePins, readShelfPins, setShelfPin } from "../shelf/pins.js";
@@ -237,6 +239,11 @@ function sessionActivity(entry: SessionEntry | undefined): Pick<WebCatalog["sess
   };
 }
 
+/** The CLI writes a result's line and hands it to the daemon, which files its picture, at about the same time. */
+const PICTURE_FILED_MS = 250;
+/** A result written this moment whose picture is not filed yet: the page reads a line once, so it would never show it. */
+const pictureOnItsWay = (item: SubagentItem) => item.kind === "result" && !!item.images && !item.pictures && Math.abs(Date.now() - (item.ts ?? 0)) < 2_000;
+
 /** Runs in the web process. Never imports the live Agent or starts services. */
 export class WebData {
   readonly memory?: MemoryReader;
@@ -247,11 +254,13 @@ export class WebData {
   readonly cron: WebCron;
   readonly config?: WebConfigReader;
   private readonly outgoing: OutgoingMediaStore;
+  private readonly toolImages: ToolImages;
   private readonly agent: AgentNameReader;
   private readonly ownerActions: OwnerActionLog;
   constructor(private readonly options: WebDataOptions) {
     this.ownerActions = new OwnerActionLog(options.cronDbPath);
     this.outgoing = new OutgoingMediaStore(options.workspaceDir ? outgoingImagesDir(options.workspaceDir) : undefined);
+    this.toolImages = new ToolImages(options.tomoHome ? toolImagesDir(options.tomoHome) : undefined);
     this.agent = new AgentNameReader({ configured: options.agentName, workspaceDir: options.workspaceDir });
     if (options.workspaceDir) {
       this.memory = new MemoryReader(options.workspaceDir);
@@ -808,6 +817,14 @@ export class WebData {
     return file;
   }
 
+  /** A picture a tool returned in a session the catalog shows, by the id `tools` gave with its call. */
+  toolImage(id: string, imageId: string): { type: string; bytes: Buffer } {
+    const key = this.catalog().keys.get(id);
+    const file = key && this.toolImages.read(key, imageId);
+    if (!file) throw new WebError(404, "media_not_found");
+    return file;
+  }
+
   /** outgoingFile's gate, a `.pdf` name and `%PDF-` bytes. */
   outgoingPdf(id: string, mediaId: string): { bytes: Buffer; name: string } {
     const file = this.outgoingFile(id, mediaId);
@@ -823,7 +840,14 @@ export class WebData {
     const entry = SessionStore.readSnapshot(this.options.sessionsDir, this.options.sdkSessionsDir).find((e) => e.channelKey === key);
     // The owner's DM shows its calls whole; a group's withhold what reaches private memory (session-tools.ts).
     const owner = id === catalog.ownerId && !isGroupSessionKey(key);
-    try { return await readSessionTools(this.options.sdkSessionsDir, (entry && claudeSessionId(entry)) || undefined, query, { workspaceDir: this.options.workspaceDir, owner }); }
+    const read = () => readSessionTools(this.options.sdkSessionsDir, (entry && claudeSessionId(entry)) || undefined, query,
+      { workspaceDir: this.options.workspaceDir, owner, pictures: (toolUseId) => this.toolImages.of(key, toolUseId) });
+    try {
+      const page = await read();
+      if (!page.items.some(pictureOnItsWay)) return page;
+      await sleep(PICTURE_FILED_MS);
+      return await read();
+    }
     catch (error) {
       if (error instanceof SessionToolsError) throw new WebError(error.code === "invalid_cursor" ? 400 : 409, error.code);
       throw error;

@@ -71,6 +71,13 @@ export function outgoing({ deps, res, params }: RequestContext): void {
   res.end(file.bytes);
 }
 
+/** A picture a tool returned, for the step that shows it. */
+export function toolImage({ deps, res, params }: RequestContext): void {
+  const file = deps.data.toolImage(capture(params, 0), capture(params, 1));
+  res.writeHead(200, { "content-type": file.type, "content-length": file.bytes.length, "cache-control": "no-store", "x-content-type-options": "nosniff" });
+  res.end(file.bytes);
+}
+
 /** A staged upload, for a page restoring its tray after a reload. */
 export function stagedUpload({ deps, res, params }: RequestContext): void {
   const uploadId = capture(params, 0);

@@ -1,4 +1,5 @@
 import type { SubagentItem, SubagentPage, TodoEntry, ToolActivity, ToolOutcome, WebSource } from "../../src/web/protocol.js";
+import type { ToolPicture } from "../../src/web/tool-images.js";
 import { safeHref } from "./links.js";
 import { i18n } from "./i18n/index.js";
 import { formatUnit, formatUnitPair } from "./i18n/format.js";
@@ -15,8 +16,8 @@ export interface ToolRow {
   sources?: WebSource[];
   /** One of Tomo's own tools (activity.ts): the row is a sentence, not the raw call. */
   activity?: ToolActivity;
-  /** `images`: never served; the row shows a chip. */
-  result?: { output: string; truncated: boolean; isError: boolean; images?: number; ts?: number; sources?: WebSource[]; outcome?: ToolOutcome; reason?: string };
+  /** `images`: how many the output held; those not in `pictures` show as a chip. */
+  result?: { output: string; truncated: boolean; isError: boolean; images?: number; pictures?: ToolPicture[]; ts?: number; sources?: WebSource[]; outcome?: ToolOutcome; reason?: string };
 }
 export interface ThinkingRow { kind: "thinking"; id: string; text: string; truncated: boolean }
 /** `failed`: the call errored, so the list did not change. */
@@ -134,7 +135,7 @@ function viewRow(item: SubagentItem, result: ResultItem | undefined): ViewRow | 
     case "tool": return { kind: "tool", id: item.id, toolUseId: item.toolUseId, name: item.name, summary: item.summary, input: item.input, inputTruncated: item.inputTruncated,
       ...(item.prose ? { prose: true as const } : {}), ...(item.ts !== undefined ? { ts: item.ts } : {}), ...(item.sources ? { sources: item.sources } : {}),
       ...(item.activity ? { activity: item.activity } : {}),
-      ...(result ? { result: { output: result.output, truncated: result.truncated, isError: result.isError, ...(result.images ? { images: result.images } : {}),
+      ...(result ? { result: { output: result.output, truncated: result.truncated, isError: result.isError, ...(result.images ? { images: result.images } : {}), ...(result.pictures ? { pictures: result.pictures } : {}),
         ...(result.ts !== undefined ? { ts: result.ts } : {}), ...(result.sources ? { sources: result.sources } : {}),
         ...(result.outcome ? { outcome: result.outcome } : {}), ...(result.reason ? { reason: result.reason } : {}) } } : {}) };
     default: return undefined;

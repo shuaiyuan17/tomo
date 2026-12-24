@@ -6,6 +6,7 @@ import type { CronRunStatus, CronSchedule } from "../cron/types.js";
 import type { HomeScene } from "../home/scene.js";
 import type { HomeStatus } from "../home/status.js";
 import type { ShelfKind, ShelfRef } from "../shelf/files.js";
+import type { ToolPicture } from "./tool-images.js";
 import type { Locale } from "../i18n/locales.js";
 import type { ContextSection } from "../lcm/stats.js";
 import type { SummaryBlock } from "../lcm/summary-reader.js";
@@ -376,9 +377,8 @@ export type SubagentItem =
     activity?: ToolActivity;
     /** Server-side only (session-tools.ts): the call reached memory/private, so its output is withheld. Never sent. */
     privateOutput?: boolean }
-  /** `images`: image blocks in the output, counted and never served (the view shows a chip). `sources`: a WebSearch result's links. */
-  | { kind: "result"; id: string; toolUseId: string; output: string; truncated: boolean; isError: boolean; images?: number; ts?: number;
-    sources?: WebSource[];
+  /** `images`: image blocks in the output, counted (those not in `pictures` show as a chip). `pictures`: main chat only. `sources`: a WebSearch result's links. */
+  | { kind: "result"; id: string; toolUseId: string; output: string; truncated: boolean; isError: boolean; images?: number; pictures?: ToolPicture[]; ts?: number; sources?: WebSource[];
     /** An internal tool's result, read (main chat only, where the call is paired on the server). `reason`: a failure without its "x failed: " prefix. */
     outcome?: ToolOutcome; reason?: string }
   /** A TodoWrite call, parsed: the whole list as the agent wrote it (at most MAX_TODOS entries; `more` says how many were left out). */

@@ -87,6 +87,7 @@ import type { ReplyContext } from "./turn-request.js";
 import { turnRan } from "./turn-outcome.js";
 import { TurnRunner, type TurnRunnerDeps } from "./turn-runner.js";
 import { TurnScope, type TurnScopeDeps } from "./turn-scope.js";
+import { ToolImages, toolImagesDir } from "../web/tool-images.js";
 import { openInbox, openRouter, openRunningAgents, openSessionStore, quarantineNotice } from "./store-wiring.js";
 
 /** How long a group's turn waits for the owner's session when `inboxReplayMaxAgeMinutes` is 0 (which only turns off replay). */
@@ -366,6 +367,11 @@ export function buildAgentParts(state: AgentState) {
     subsessionsNow()?.noteOpenedPullRequests(sessionKey, opened, call.startedAt);
     ports.subsessions.get().pullRequestsNoted();
   };
+  const toolImages = new ToolImages(toolImagesDir(config.tomoHome));
+  /** Only for the conversations whose steps the web chat shows: nobody could look at a sub-session's. */
+  const fileToolImages = (sessionKey: string, toolUseId: string, content: unknown): void => {
+    if (config.web?.enabled && (isDmSessionKey(sessionKey) || isGroupSessionKey(sessionKey))) toolImages.file(sessionKey, toolUseId, content);
+  };
   /** Group metadata for the system prompt; undefined for a non-group session. */
   const groupContext = (sessionKey: string): { chatTitle?: string; participants?: string[]; isPassive: boolean; strictDelivery?: boolean } | undefined => {
     if (!isGroupSessionKey(sessionKey)) return undefined;
@@ -424,6 +430,7 @@ export function buildAgentParts(state: AgentState) {
     handleMcpElicitation: (key, request) => mcpAuthPrompts.handleMcpElicitation(key, request),
     createUnownedTurnRequest: (key) => ports.harnessTurns.get().createUnownedTurnRequest(key),
     handleToolResult: (key, toolName, content, isError, turn, call) => handleToolResult(key, toolName, content, isError, turn, call),
+    fileToolImages,
     // End-of-turn restart fallback (see RestartCoordinator).
     handleTurnComplete: (key) => { restarts.handleTurnComplete(key); },
     onCompacted: (key) => contextNudger.noteCompacted(key),

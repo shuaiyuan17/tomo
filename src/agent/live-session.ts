@@ -106,6 +106,8 @@ export interface LiveSessionSettings {
   onAgentStarted?: (callId: string | undefined, agentId: string) => void;
   /** The stream has the result of this tool call. */
   onToolAnswered?: (callId: string, failed: boolean) => void;
+  /** A main-thread call's result came, before its `tool.end` goes out. Must not throw. */
+  onToolContent?: (callId: string, content: unknown) => void;
 }
 
 /**
@@ -252,6 +254,7 @@ export class LiveSession implements RuntimeSession {
   private onInformational: LiveSessionSettings["onInformational"];
   private onAgentStarted: LiveSessionSettings["onAgentStarted"];
   private onToolAnswered: LiveSessionSettings["onToolAnswered"];
+  private onToolContent: LiveSessionSettings["onToolContent"];
   // tool_use_id → tool name, to label tool_result log lines (the result event
   // carries only the use id).
   private pendingToolNames = new Map<string, string>();
@@ -291,6 +294,7 @@ export class LiveSession implements RuntimeSession {
     this.onSubscriptionLimit = settings.onSubscriptionLimit;
     this.onAgentStarted = settings.onAgentStarted;
     this.onToolAnswered = settings.onToolAnswered;
+    this.onToolContent = settings.onToolContent;
     this.usage = new SessionUsageMeter({
       sessionKey,
       recordUsage: settings.recordUsage,
@@ -1394,6 +1398,7 @@ export class LiveSession implements RuntimeSession {
           this.pendingToolStarts.delete(tr.tool_use_id);
           this.subagentTypeById.delete(tr.tool_use_id);
           try { this.onToolAnswered?.(tr.tool_use_id, tr.is_error === true); } catch (err) { log.warn({ err, session: this.sessionKey }, "Tool-answered callback threw"); }
+          if (!agent) this.onToolContent?.(tr.tool_use_id, tr.content);
         }
         const summary = summarizeToolResult(tr.content, name);
         log.info(

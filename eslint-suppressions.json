@@ -225,11 +225,6 @@
       "count": 1
     }
   },
-  "src/workspace/memory-reader.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "web/src/chat-glide.ts": {
     "complexity": {
       "count": 1

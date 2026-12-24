@@ -14,6 +14,27 @@ export interface MemoryEntry { path: string; kind: "directory" | "file" }
 export interface MemoryFile { path: string; content: string; modifiedAt: number; /** Lines linking into memory/private/, withheld. */ hiddenLines: number }
 export interface MemoryScan { files: Array<{ path: string; modifiedAt: number; bytes: number }>; dirs: string[]; truncated: boolean; missing: boolean }
 const MAX_FILE = 256 * 1024;
+/** A folder chain as {@link MemoryReader} checked it, root first: compared again later to tell it was not swapped. */
+type FolderChain = Array<{ path: string; dev: number; ino: number }>;
+/** A folder's entries as far as they were read; `cut` when it stopped short. */
+interface Listing { items: Dirent[]; cut: boolean }
+interface Judged { files: MemoryScan["files"]; dirs: string[]; cut: boolean }
+
+/**
+ * Reads `path` entry by entry, never more than the scan may still take (`room` more entries, until
+ * `deadline`): a folder of a million entries is not listed whole.
+ */
+async function listFolder(path: string, top: boolean, room: number, deadline: number): Promise<Listing> {
+  const items: Dirent[] = [];
+  const handle = await opendir(path);
+  for await (const item of handle) {
+    // private/ by its spelled name is not even counted: the scan's limits must not tell it is there.
+    if (top && item.name.toLowerCase() === PRIVATE_MEMORY_SUBDIR) continue;
+    items.push(item);
+    if (items.length > room || Date.now() > deadline) return { items, cut: true };
+  }
+  return { items, cut: false };
+}
 /** What {@link MemoryReader.head} reads by default: room for a frontmatter block. */
 const HEAD_BYTES = 8 * 1024;
 
@@ -41,7 +62,7 @@ export class MemoryReader {
     if (parts.some((p) => !p || p === "." || p === "..") || parts.length > MEMORY_PATH_MAX_DEPTH) throw new MemoryReadError("invalid_path");
     return parts;
   }
-  private async ancestors(parts: string[]) {
+  private async ancestors(parts: string[]): Promise<FolderChain> {
     const paths = [this.root, ...parts.slice(0, -1).map((_, i) => join(this.root, ...parts.slice(0, i + 1)))];
     return Promise.all(paths.map(async (path) => {
       const stat = await lstat(path);
@@ -108,39 +129,19 @@ export class MemoryReader {
       const walk = async (relative: string, depth: number): Promise<void> => {
         if (files.length + dirs.length >= max || Date.now() > deadline) { truncated = true; return; }
         const chain = [...relative.split("/").filter(Boolean), "index.md"];
-        let before: Awaited<ReturnType<typeof this.ancestors>>;
-        let directory: Dirent[];
+        let before: FolderChain;
+        let listing: Listing;
         try {
           before = await this.ancestors(chain);
-          // Read entry by entry, never more than the scan may still take: a folder of a million entries is not listed whole.
-          directory = [];
-          const handle = await opendir(join(this.root, relative));
-          for await (const item of handle) {
-            // private/ by its spelled name is not even counted: the scan's limits must not tell it is there.
-            if (!relative && item.name.toLowerCase() === PRIVATE_MEMORY_SUBDIR) continue;
-            directory.push(item);
-            if (files.length + dirs.length + directory.length > max || Date.now() > deadline) { truncated = true; break; }
-          }
+          listing = await listFolder(join(this.root, relative), !relative, max - files.length - dirs.length, deadline);
         } catch (error) {
           // A subfolder gone between its parent's listing and its own: left out, the answer partial.
           if (depth > 0 && isEnoent(error)) { truncated = true; return; }
           throw error;
         }
-        const found: { files: MemoryScan["files"]; dirs: string[] } = { files: [], dirs: [] };
-        // What was listed is judged whole (it is already bounded by the entry limit), so a listing that ran
-        // out of time still yields what it saw.
-        for (const item of directory) {
-          if (files.length + dirs.length + found.files.length + found.dirs.length >= max) { truncated = true; break; }
-          const path = relative ? `${relative}/${item.name}` : item.name;
-          if (item.isSymbolicLink()) continue;
-          if (item.isDirectory()) { if (!this.isPrivate(path)) found.dirs.push(path); continue; }
-          if (!item.isFile() || !/\.md$/i.test(item.name)) continue;
-          let stat;
-          try { stat = await lstat(join(this.root, path)); } catch (error) { if (isEnoent(error)) continue; throw error; }
-          // nlink: a second name for a private file's bytes. Judged after lstat, by where the entry really is.
-          if (!stat.isFile() || stat.nlink !== 1 || this.isPrivate(path)) continue;
-          found.files.push({ path, modifiedAt: stat.mtimeMs, bytes: stat.size });
-        }
+        if (listing.cut) truncated = true;
+        const found = await this.judgeListed(relative, listing.items, max - files.length - dirs.length);
+        if (found.cut) truncated = true;
         const after = await this.ancestors(chain);
         if (before.some((item, i) => item.dev !== after[i]?.dev || item.ino !== after[i]?.ino)) throw new MemoryReadError("invalid_path");
         files.push(...found.files.sort((x, y) => x.path.localeCompare(y.path)));
@@ -163,6 +164,27 @@ export class MemoryReader {
       if (error instanceof MemoryReadError) throw error;
       throw new MemoryReadError("unavailable");
     }
+  }
+  /**
+   * What of a folder's listing the scan shows, at most `room` entries: its public subfolders, and its public
+   * Markdown files that are the only name for their bytes. What was listed is judged whole (it is already
+   * bounded by the entry limit), so a listing that ran out of time still yields what it saw.
+   */
+  private async judgeListed(relative: string, directory: readonly Dirent[], room: number): Promise<Judged> {
+    const found: Judged = { files: [], dirs: [], cut: false };
+    for (const item of directory) {
+      if (found.files.length + found.dirs.length >= room) { found.cut = true; break; }
+      const path = relative ? `${relative}/${item.name}` : item.name;
+      if (item.isSymbolicLink()) continue;
+      if (item.isDirectory()) { if (!this.isPrivate(path)) found.dirs.push(path); continue; }
+      if (!item.isFile() || !/\.md$/i.test(item.name)) continue;
+      let stat;
+      try { stat = await lstat(join(this.root, path)); } catch (error) { if (isEnoent(error)) continue; throw error; }
+      // nlink: a second name for a private file's bytes. Judged after lstat, by where the entry really is.
+      if (!stat.isFile() || stat.nlink !== 1 || this.isPrivate(path)) continue;
+      found.files.push({ path, modifiedAt: stat.mtimeMs, bytes: stat.size });
+    }
+    return found;
   }
   async tree(): Promise<{ entries: MemoryEntry[]; truncated: boolean; missing: boolean }> {
     const entries: MemoryEntry[] = []; let truncated = false; const deadline = Date.now() + 500;

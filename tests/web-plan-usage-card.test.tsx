@@ -12,6 +12,8 @@ const TTL = 10 * 60_000;
 let percent = 10;
 /** A 7-day row too, at this percentage, when set. */
 let weekly: number | undefined;
+/** Only a per-model limit is returned. */
+let scopedOnly = false;
 /** The request fails. */
 let failing = false;
 /** Accounts to switch between, when set. */
@@ -23,7 +25,7 @@ vi.mock("../web/src/api.js", async (importOriginal) => ({
     if (failing) return Promise.reject(new Error("away"));
     const now = Date.now();
     return Promise.resolve({ state: "ok", plan: "max", fetchedAt: now, updatedAt: now, nextRefreshAt: now, expiresAt: now + TTL, serverNow: now,
-      windows: [window("five_hour", "session", percent), ...(weekly === undefined ? [] : [window("seven_day", "weekly", weekly)])], ...profiles ? { profiles } : {} } satisfies WebUsage);
+      windows: scopedOnly ? [{ ...window("opus", "weekly", 44), scoped: true, kind: "weekly_scoped", model: "Opus" }] : [window("five_hour", "session", percent), ...(weekly === undefined ? [] : [window("seven_day", "weekly", weekly)])], ...profiles ? { profiles } : {} } satisfies WebUsage);
   },
 }));
 const { PlanUsage } = await import("../web/src/plan-usage.js");
@@ -40,7 +42,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   await i18n.changeLanguage("en");
-  asked.length = 0; percent = 10; weekly = undefined; failing = false; hidden = false; profiles = undefined;
+  asked.length = 0; percent = 10; weekly = undefined; scopedOnly = false; failing = false; hidden = false; profiles = undefined;
   Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
@@ -118,6 +120,13 @@ describe("the warning and the bar say one percentage for one limit", () => {
 });
 
 describe("the quiet rows", () => {
+  it("only per-model limits: they stand by themselves, refresh beside them", async () => {
+    scopedOnly = true;
+    await draw();
+    expect(shown()).toMatch(/^Opus.*44%/);
+    expect(host.querySelector("[aria-label='Refresh plan usage']")).not.toBeNull();
+  });
+
   it("a tick on the bar says how far the window has run, and the week's name opens the plan and the refresh", async () => {
     weekly = 20;
     await draw();

@@ -11,15 +11,18 @@ export function MeterRow({ name, detail, value, percent, tone, mark, label, titl
   name: ReactNode; detail?: ReactNode; value: string;
   /** No bar without one. */
   percent?: number;
-  tone?: "warn" | "destructive"; mark?: number; label: string; title?: string; compact?: boolean;
+  tone?: "warn" | "destructive"; mark?: number; label: string;
+  /** The exact figures behind the row: its hover title, and read out after it. */
+  title?: string; compact?: boolean;
 }) {
   return <div data-meter-row="" title={title}>
     <div className={cn("flex items-baseline justify-between gap-2 text-[13px]", compact && "text-[12px]")}>
-      <span className="min-w-0 truncate">{name}</span>
+      <span className="min-w-0 truncate" title={typeof name === "string" ? name : undefined}>{name}</span>
       <span className="flex shrink-0 items-baseline gap-2 tabular-nums">
         {detail && <span className="text-[12px] text-muted-foreground">{detail}</span>}
-        <span className={cn(tone === "warn" && "text-warn", tone === "destructive" && "text-destructive")}>{value}</span>
+        <span className={cn(tone && "font-medium", tone === "warn" && "text-warn", tone === "destructive" && "text-destructive")}>{value}</span>
       </span>
+      {title && <span className="sr-only">{title}</span>}
     </div>
     {percent !== undefined && <div className="relative mt-2">
       <Progress max={100} value={Math.min(100, Math.max(0, percent))} aria-label={label}

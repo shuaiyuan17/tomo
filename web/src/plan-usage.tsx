@@ -153,6 +153,8 @@ export const PlanUsage = memo(function PlanUsage({ ready, locked, live, epoch }:
           <span className="min-w-0 truncate">{[usage?.plan && planName(usage.plan), usage && updatedLabel(usage.updatedAt, now)].filter(Boolean).join(t("format.separator"))}</span>{refresh}</div>
       </div></CollapsibleContent>
     </Collapsible>}
+    {/* Only per-model limits: nothing to open them from, so they stand by themselves. */}
+    {!last && scoped.length > 0 && <div className="mb-3 space-y-3.5">{scoped.map((window) => row(window, rowTitle(window)))}</div>}
     {last ? notice && <div className="mt-3">{status}</div> : (usage || failed) && <div className="flex items-start justify-between gap-2">{status}{refresh}</div>}
   </section>;
 });

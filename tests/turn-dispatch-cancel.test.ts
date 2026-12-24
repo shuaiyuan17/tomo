@@ -14,7 +14,7 @@ vi.mock("../src/agent/sdk-options.js", async () => (await import("./helpers/scri
 const { scriptedSdk, replyTo } = await import("./helpers/scripted-sdk.js");
 const {
   createTurnHarness, useTurnClock, trackUnhandledRejections, expectNoneLost, expectDeliveredAtMostOnce, expectRepliesOwned,
-  expectSessionUsable, expectSerialisedPerKey, expectNoTimersLeft, pinned, freshSessionsDir, checkTrace, OWNER,
+  expectSessionUsable, expectSerialisedPerKey, expectNoTimersLeft, freshSessionsDir, checkTrace, OWNER,
 } = await import("./helpers/turn-harness.js");
 const { STEER_MERGED, TurnInterruptedError } = await import("../src/agent/sdk-result.js");
 
@@ -86,30 +86,43 @@ function cancelAnswering(answer: (uuid: string) => Promise<unknown>): string[] {
   return asked;
 }
 
-describe("a cancel that does not answer true: the interrupt, as before", () => {
-  it("a cancel that throws falls back to the interrupt; the message is not marked not run [P1]", async () => {
+describe("a cancel that does not answer true", () => {
+  const NOT_TRUE: Array<[string, () => Promise<unknown>]> = [
+    ["throws", async () => { throw new Error("Unsupported control request subtype: cancel_async_message"); }],
+    ["answers something other than true (no `cancelled` in the response)", async () => undefined],
+  ];
+
+  // Behind the CLI's own turn an interrupt would end that turn and leave the
+  // message to run (observed, F9): none is sent, and Stop says it could not stop it.
+  it.each(NOT_TRUE)("a cancel that %s, the message waiting behind the CLI's own turn: no interrupt, the message runs after that turn, not marked not run [P1, F9]", async (_name, answer) => {
     const h = createTurnHarness();
     const t = await queuedBehindCliTurn(h);
-    cancelAnswering(async () => { throw new Error("Unsupported control request subtype: cancel_async_message"); });
+    cancelAnswering(answer);
     expect(await h.stop(OWNER)).toBe(false);
     expect(h.stops.at(-1)!.outcome).toBe("still-running");
     await h.settle();
-    expect(scriptedSdk.queries[0].interrupts).toHaveLength(1);
+    expect(scriptedSdk.queries[0].interrupts).toEqual([]);
+    expect(t.outcome).toBeUndefined();
+    scriptedSdk.gates.release("cli");
+    await h.settle();
     expect(resolvedWith(t)).toBe(replyTo("p"));
     expect(t.replyContext.notRun).toBeUndefined();
     await expectHealthy(h);
   });
 
-  it("a cancel that answers something other than true (no `cancelled` in the response) falls back to the interrupt [P1]", async () => {
+  it.each(NOT_TRUE)("a cancel that %s on a message whose own turn runs: the interrupt stops that turn, as before [P1]", async (_name, answer) => {
     const h = createTurnHarness();
-    const t = await queuedBehindCliTurn(h);
-    cancelAnswering(async () => undefined);
-    expect(await h.stop(OWNER)).toBe(false);
-    expect(h.stops.at(-1)!.outcome).toBe("still-running");
+    h.send("warm");
     await h.settle();
-    expect(scriptedSdk.queries[0].interrupts).toHaveLength(1);
-    expect(resolvedWith(t)).toBe(replyTo("p"));
-    expect(t.replyContext.notRun).toBeUndefined();
+    scriptedSdk.scriptFor("p", [{ text: "x1" }, { gate: "hold" }, { text: "x2" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    cancelAnswering(answer);
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    expect(scriptedSdk.queries[0].interrupts).toEqual([scriptedSdk.turnsOn(OWNER).at(-1)!.n]);
+    expect(resolvedWith(t)).toBe("x1");
+    expect(t.replyContext.stopped).toBe(true);
     await expectHealthy(h);
   });
 
@@ -154,22 +167,23 @@ describe("the CLI's `cancelled` frame for a stopped message, no result to come",
     await expectHealthy(h);
   });
 
-  it.each(["answer", "reject"] as const)("the frame arriving while Stop waits on the interrupt (as observed): the turn ends then, not at the inactivity timeout, and Stop says so whatever the interrupt then does (%s) [P1]", async (interruptAnswer) => {
+  it("the frame arriving while the cancel's false answer is still on its way: the turn ends then, not at the inactivity timeout, and Stop says it stopped it, with no interrupt [P1]", async () => {
     const h = createTurnHarness();
     const t = await queuedBehindCliTurn(h);
-    cancelAnswering(async () => false);
-    scriptedSdk.interruptAnswer = interruptAnswer;
-    scriptedSdk.gates.arm("sdk.interrupt");
+    let answer!: (v: boolean) => void;
+    cancelAnswering(() => new Promise<boolean>((r) => { answer = r; }));
     const stopped = h.stop(OWNER);
     await h.settle();
-    expect(t.outcome).toBeUndefined();
     scriptedSdk.current(OWNER)!.dropQueued(uuidOf("p"));
+    await h.settle();
+    // Read once the cancel answers: its answer decides first.
+    expect(t.outcome).toBeUndefined();
+    answer(false);
+    expect(await stopped).toBe(true);
     await h.settle();
     expect(resolvedWith(t)).toBe("NO_REPLY");
     expect(t.replyContext.notRun).toBe(true);
-    scriptedSdk.gates.release("sdk.interrupt");
-    expect(await stopped).toBe(true);
-    // A refused interrupt left the CLI's own turn running.
+    expect(scriptedSdk.queries[0].interrupts).toEqual([]);
     scriptedSdk.gates.release("cli");
     await h.settle();
     await expectHealthy(h);
@@ -327,7 +341,7 @@ describe("the CLI's `cancelled` frame for a stopped message, no result to come",
 describe("a cancel racing the rest of the turn path", () => {
   it("a cancel answered true after the turn moved on leaves the turn now running alone [P1]", async () => {
     const h = createTurnHarness();
-    // A CLI turn with no block of its own (F9 would hand it to `p`).
+    // A CLI turn with no block of its own, so only the turn's own reply is read.
     const t = await queuedBehindCliTurn(h, [{ gate: "cli" }, { result: "success", uuids: "none", origin: { kind: "task-notification", runId: "r1" } }]);
     let answer!: (v: boolean) => void;
     cancelAnswering(() => new Promise<boolean>((r) => { answer = r; }));
@@ -457,26 +471,100 @@ describe("a cancel racing the rest of the turn path", () => {
     await h.settle();
     expect(resolvedWith(t)).toBe("NO_REPLY");
     expect(t.replyContext.notRun).toBe(true);
-    expect(resolvedWith(s)).toBe(STEER_MERGED);
+    // Merged into the CLI's turn, it resolves with that turn.
+    expect(s.outcome).toBeUndefined();
     scriptedSdk.gates.release("cli");
     await h.settle();
+    expect(resolvedWith(s)).toBe(STEER_MERGED);
     expectNoneLost(h);
     await expectSessionUsable(h, OWNER);
   });
 });
 
-describe("a turn the CLI started itself, running ahead of a queued message (finding F9, current behaviour)", () => {
-  it("its blocks go to the owner's request whose message waits behind it [B2]", async () => {
-    const h = createTurnHarness();
-    const t = await queuedBehindCliTurn(h, [{ text: "early" }, { gate: "cli" }, { text: "late" }, { result: "success", uuids: "none", origin: { kind: "task-notification", runId: "r1" } }]);
-    expect(t.shipped, pinned("F9/B2")).toEqual(["early"]);
+describe("a turn the CLI started itself, running ahead of a queued message (F9, fixed) [B2, P1]", () => {
+  const REPORT_RESULT: Step = { result: "success", uuids: "none", origin: { kind: "task-notification", runId: "r1" } };
+
+  it("its blocks and its reply go to the unowned-turn target, never to the request whose message waits behind it; that one gets its own turn [B2]", async () => {
+    const h = createTurnHarness({ unowned: true });
+    const t = await queuedBehindCliTurn(h, [{ text: "early" }, { gate: "cli" }, { text: "late" }, REPORT_RESULT]);
+    expect(t.shipped).toEqual([]);
+    expect(h.unowned.map((u) => u.shipped)).toEqual([["early"]]);
     scriptedSdk.gates.release("cli");
     await h.settle();
-    expect(checkTrace(h), pinned("F9/B2")).toContain("foreign-block:T2:early");
+    expect(h.unowned.map((u) => [u.shipped, u.outcome])).toEqual([[["early", "late"], { kind: "resolved", value: "early\nlate" }]]);
+    expect(t.shipped).toEqual([replyTo("p")]);
+    expect(resolvedWith(t)).toBe(replyTo("p"));
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
   });
 
-  it("…and, once Stop cancelled that message, to the steer promoted after it [B2]", async () => {
+  it("a message sent after the CLI's turn opened, before its first block (the order observed): it waits behind that turn too [B2]", async () => {
+    const h = createTurnHarness({ unowned: true });
+    h.send("warm");
+    await h.settle();
+    scriptedSdk.current(OWNER)!.cliTurn([{ gate: "cli" }, { text: "report" }, REPORT_RESULT]);
+    await h.settle();
+    // Only the CLI's init so far: nothing claimed the session.
+    expect(h.manager.isBusy(OWNER)).toBe(false);
+    const t = h.send("p");
+    await h.settle();
+    expect(t.promptHandedOff).toBe(1);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    expect(h.unowned.map((u) => u.shipped)).toEqual([["report"]]);
+    expect(t.shipped).toEqual([replyTo("p")]);
+    expect(resolvedWith(t)).toBe(replyTo("p"));
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("…with no unowned-turn target for the key (as a group's may have none): the report reaches no request, and the message's reply is its own [B2]", async () => {
     const h = createTurnHarness();
+    const t = await queuedBehindCliTurn(h, [{ text: "early" }, { gate: "cli" }, { text: "late" }, REPORT_RESULT]);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    expect(t.shipped).toEqual([replyTo("p")]);
+    expect(resolvedWith(t)).toBe(replyTo("p"));
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("folded into the CLI's turn at its tool boundary (observed): what came before is the target's, the rest and the result the message's [B2]", async () => {
+    const h = createTurnHarness({ unowned: true });
+    const t = await queuedBehindCliTurn(h, [
+      { text: "before" }, { tool: "Bash", id: "c1" }, { gate: "cli" }, { echo: true }, { toolResult: "ok", id: "c1" },
+      { text: "after" }, { result: "success", origin: { kind: "task-notification", runId: "r1" } },
+    ]);
+    expect(h.unowned.map((u) => u.shipped)).toEqual([["before"]]);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    expect(h.unowned.map((u) => [u.shipped, u.outcome])).toEqual([[["before"], { kind: "resolved", value: "before" }]]);
+    expect(t.shipped).toEqual(["after"]);
+    expect(resolvedWith(t)).toBe("after");
+    expect(scriptedSdk.turnsOn(OWNER)).toHaveLength(2);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("Stop once the CLI's turn has said something: the waiting message is cancelled in the CLI's queue, that turn runs on to its target, no interrupt [P1, B2]", async () => {
+    const h = createTurnHarness({ unowned: true });
+    const t = await queuedBehindCliTurn(h, [{ text: "early" }, { gate: "cli" }, { text: "late" }, REPORT_RESULT]);
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext.stopped).toBe(true);
+    expect(t.replyContext.notRun).toBe(true);
+    expect(scriptedSdk.queries[0].interrupts).toEqual([]);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    expect(h.unowned.map((u) => u.shipped)).toEqual([["early", "late"]]);
+    expect(t.shipped).toEqual([]);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("…and the steer promoted after the cancelled message waits behind that turn too: the report is never its [B2, P1, ST1]", async () => {
+    const h = createTurnHarness({ unowned: true });
     const t = await queuedBehindCliTurn(h);
     const s = h.steer("s");
     await h.settle();
@@ -485,7 +573,147 @@ describe("a turn the CLI started itself, running ahead of a queued message (find
     expect(resolvedWith(t)).toBe("NO_REPLY");
     scriptedSdk.gates.release("cli");
     await h.settle();
-    expect(s.shipped, pinned("F9/B2")).toEqual(["report", replyTo("s")]);
-    expect(checkTrace(h), pinned("F9/B2")).toContain("foreign-block:T3:report");
+    expect(h.unowned.map((u) => u.shipped)).toEqual([["report"]]);
+    expect(s.shipped).toEqual([replyTo("s")]);
+    expect(resolvedWith(s)).toBe(replyTo("s"));
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("…and a second Stop then cancels that steer as well: the CLI's turn is never interrupted [P1, ST1]", async () => {
+    const h = createTurnHarness({ unowned: true });
+    const t = await queuedBehindCliTurn(h);
+    const s = h.steer("s");
+    await h.settle();
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    expect([t, s].map(resolvedWith)).toEqual(["NO_REPLY", "NO_REPLY"]);
+    expect([t, s].map((x) => x.replyContext.notRun)).toEqual([true, true]);
+    expect(scriptedSdk.queries[0].interrupts).toEqual([]);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    expect(h.unowned.map((u) => u.shipped)).toEqual([["report"]]);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("Stop while a send waits in Tomo's session behind the CLI's turn (which has the session): the send is taken back, never run; the CLI's turn runs on, not interrupted [P1]", async () => {
+    const h = createTurnHarness({ unowned: true });
+    h.send("warm");
+    await h.settle();
+    scriptedSdk.current(OWNER)!.cliTurn([{ text: "early" }, { gate: "cli" }, { text: "late" }, REPORT_RESULT]);
+    await h.settle();
+    const t = h.send("p");
+    await h.settle();
+    expect(t.promptHandedOff).toBe(0);
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext.stopped).toBe(true);
+    expect(t.replyContext.notRun).toBe(true);
+    expect(scriptedSdk.queries[0].interrupts).toEqual([]);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    expect(h.unowned.map((u) => [u.shipped, u.outcome?.kind])).toEqual([[["early", "late"], "resolved"]]);
+    expect(scriptedSdk.inputsOn(OWNER).map((i) => i.text)).not.toContain("p");
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("shutdown while a message the CLI took waits behind the CLI's own turn: cut short, nothing of the report is its [X1, B2]", async () => {
+    const h = createTurnHarness({ unowned: true });
+    const t = await queuedBehindCliTurn(h, [{ text: "early" }, { gate: "cli" }, REPORT_RESULT]);
+    expect(await h.manager.stop()).toBe(true);
+    await h.settle();
+    expect(h.unowned.map((u) => u.shipped)).toEqual([["early"]]);
+    expect(t.shipped).toEqual([]);
+    expect(t.shutdownInterrupted).toBe(true);
+    expect(checkTrace(h)).toEqual([]);
+  });
+
+  it.each(["rewind", "new"] as const)("a %s while a message is parked behind the CLI's own turn ends it rewound, never retried [I1]", async (how) => {
+    const h = createTurnHarness({ unowned: true });
+    const t = await queuedBehindCliTurn(h, [{ text: "early" }, { gate: "cli" }, REPORT_RESULT]);
+    if (how === "rewind") (await h.manager.suspendForRewind(OWNER)).release();
+    else h.manager.closeForNewSession(OWNER);
+    await h.settle();
+    expect(rejectedWith(t)).toBeInstanceOf(TurnInterruptedError);
+    expect(t.rewound).toBe(true);
+    expect(t.shipped).toEqual([]);
+    expect(scriptedSdk.queries).toHaveLength(1);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    await expectHealthy(h);
+  });
+
+  it("an init naming none of ours mid-turn (read, not observed: a CLI may send one again) opens no turn: the turn's blocks stay its own [B2]", async () => {
+    const h = createTurnHarness({ unowned: true });
+    h.send("warm");
+    await h.settle();
+    scriptedSdk.scriptFor("p", [
+      { text: "x1" }, { event: { type: "system", subtype: "init", session_id: "s", model: "test-model", tools: [], mcp_servers: [] } }, { text: "x2" }, { result: "success" },
+    ]);
+    const t = h.send("p");
+    await h.settle();
+    expect(t.shipped).toEqual(["x1", "x2"]);
+    expect(resolvedWith(t)).toBe("x1\nx2");
+    expect(h.unowned).toEqual([]);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("…with no unowned-turn target, the send claims the session at once and waits in the CLI's queue: Stop cancels it there, no interrupt [P1, B2]", async () => {
+    const h = createTurnHarness();
+    h.send("warm");
+    await h.settle();
+    scriptedSdk.current(OWNER)!.cliTurn([{ text: "early" }, { gate: "cli" }, { text: "late" }, REPORT_RESULT]);
+    await h.settle();
+    const t = h.send("p");
+    await h.settle();
+    expect(t.promptHandedOff).toBe(1);
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext.notRun).toBe(true);
+    expect(scriptedSdk.queries[0].cancels).toHaveLength(1);
+    expect(scriptedSdk.queries[0].interrupts).toEqual([]);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    expect(t.shipped).toEqual([]);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("a Stop whose cancel the CLI answered false, then the CLI's drop of that message: it ends not run then, still no interrupt [P1]", async () => {
+    const h = createTurnHarness({ unowned: true });
+    const t = await queuedBehindCliTurn(h);
+    cancelAnswering(async () => false);
+    expect(await h.stop(OWNER)).toBe(false);
+    expect(h.stops.at(-1)!.outcome).toBe("still-running");
+    await h.settle();
+    expect(t.outcome).toBeUndefined();
+    scriptedSdk.current(OWNER)!.dropQueued(uuidOf("p"));
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.replyContext.notRun).toBe(true);
+    expect(scriptedSdk.queries[0].interrupts).toEqual([]);
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    expect(h.unowned.map((u) => u.shipped)).toEqual([["report"]]);
+    await expectHealthy(h);
+  });
+
+  it("the CLI dying while a message is parked behind its own turn: the message is retried once on a new CLI, the report's target fails [R1, B2]", async () => {
+    const h = createTurnHarness({ unowned: true });
+    const t = await queuedBehindCliTurn(h, [{ text: "early" }, { gate: "cli" }, { text: "late" }, REPORT_RESULT]);
+    scriptedSdk.current(OWNER)!.crash(1);
+    await h.settle();
+    expect(resolvedWith(t)).toBe(replyTo("p"));
+    expect(h.unowned.map((u) => u.outcome?.kind)).toEqual(["rejected"]);
+    expect(scriptedSdk.queries).toHaveLength(2);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
   });
 });

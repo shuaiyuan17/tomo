@@ -60,8 +60,14 @@ export function schedules<A>(gates: number, actions: readonly A[], limit: number
 
 export type Action = "steer" | "steer2" | "webSteer" | "send" | "stop" | "rewind" | "new" | "crash" | "shutdown" | "retire" | "cliTurn";
 
-/** A turn the CLI starts itself (a background task's report), held at `cli` until the schedule ends; no block, so F9 stays out of it. */
-const CLI_TURN: import("./scripted-sdk.js").ScriptStep[] = [{ gate: "cli" }, { result: "success", uuids: "none", origin: { kind: "task-notification", runId: "r1" } }];
+/**
+ * A turn the CLI starts itself (a background task's report): one block, then
+ * held at `cli` until the schedule ends, then another and its result. Its
+ * blocks belong to no request (B2): the harness's unowned-turn target takes them.
+ */
+const CLI_TURN: import("./scripted-sdk.js").ScriptStep[] = [
+  { text: "report1" }, { gate: "cli" }, { text: "report2" }, { result: "success", uuids: "none", origin: { kind: "task-notification", runId: "r1" } },
+];
 
 /** The owner's turn every schedule runs against: four script gates around two blocks and a tool round that takes steers in. */
 function heldScript(): import("./scripted-sdk.js").ScriptStep[] {
@@ -83,18 +89,26 @@ async function act(h: TurnHarness, action: Action): Promise<void> {
     case "crash": scriptedSdk.current(OWNER)?.crash(1); break;
     case "shutdown": void h.manager.stop(); break;
     case "retire": h.manager.retirePrompt(OWNER); break;
-    // Ignored by the CLI while a turn runs: it starts only on an idle CLI.
-    case "cliTurn": scriptedSdk.current(OWNER)?.cliTurn(CLI_TURN); break;
+    // Ignored by the CLI while a turn runs: it starts only on an idle CLI. And
+    // only on one that ran a turn of ours: the background task it reports was
+    // started by one, and dies with its CLI.
+    case "cliTurn": {
+      const cli = scriptedSdk.current(OWNER);
+      if (cli && cli.turns.length > 0) cli.cliTurn(CLI_TURN);
+      break;
+    }
   }
 }
 
 /** Run one schedule from a fresh harness; the violations found, as codes (empty: every invariant held). */
 async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<string[]> {
+  const withCliTurn = schedule.some((s) => "action" in s && s.action === "cliTurn");
   scriptedSdk.reset();
   // Its own sessions dir, removed as it ends: thousands of schedules' files
   // left for the test's afterEach would outlast that hook's timeout.
   const dropSessionsDir = freshSessionsDir();
-  const h = createTurnHarness();
+  // With a turn the CLI starts itself, an unowned-turn target, as the owner's DM has: that turn has the session meanwhile.
+  const h = createTurnHarness({ unowned: withCliTurn });
   const unhandled: unknown[] = [];
   const onRejection = (reason: unknown) => { unhandled.push(reason); };
   process.on("unhandledRejection", onRejection);
@@ -129,11 +143,14 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<strin
  * a turn refused by shutdown before any CLI took its prompt, a steer folded
  * into another request's turn that then died, answered by a turn of its own
  * (R3), a Stop pressed before the pull or after the result, a Stop that
- * cancelled a message in the CLI's queue or whose cancel the CLI refused (P1).
+ * cancelled a message in the CLI's queue or whose cancel the CLI refused (P1),
+ * a message that waited in the CLI's queue behind a turn the CLI started
+ * itself (B2, F9).
  */
 function shapes(h: TurnHarness): string[] {
   const found: string[] = [];
   for (const t of h.handles) {
+    if (scriptedSdk.inputsOn(t.key).some((i) => i.text === t.prompt && i.behindCliTurn)) found.push(`shape:behind-cli-turn:${t.id}`);
     if (t.outcome?.kind === "resolved" && t.outcome.value === SHUTDOWN_NOT_PROCESSED && t.promptHandedOff === 0) found.push(`shape:refused-untaken:${t.id}`);
     if (t.steer && t.folded && t.outcome?.kind === "resolved" && t.outcome.value !== STEER_MERGED && t.outcome.value !== SHUTDOWN_NOT_PROCESSED) found.push(`shape:folded-steer-rerun:${t.id}`);
   }

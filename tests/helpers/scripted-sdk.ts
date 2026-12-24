@@ -25,12 +25,19 @@ import { vi } from "vitest";
  *   turn by an `{ echo: true }` step (a tool boundary), and otherwise starts
  *   the next turn after the result, all queued messages in one batch, each
  *   echoed first;
- * - stamps each frame and result with the uuids of the messages its turn took;
- * - starts its first turn with a `system/init` frame carrying its session id
- *   (the resumed id, `options.resume`, else the planned one,
- *   `options.sessionId`, else a new id per CLI process), after writing the
- *   turn's message to the transcript (`<sessionsDir>/<id>.jsonl`), as the CLI
- *   does before init;
+ * - stamps each result with the uuids of the messages its turn took, and only
+ *   the first assistant frame after the turn took a message (observed: a later
+ *   frame of the same turn is unstamped);
+ * - opens every turn with a `system/init` frame carrying its session id (the
+ *   resumed id, `options.resume`, else the planned one, `options.sessionId`,
+ *   else a new id per CLI process) and the uuids of the messages that started
+ *   it (`user_message_uuids`; none for a turn the CLI started itself, `cliTurn`),
+ *   after writing the turn's message to the transcript
+ *   (`<sessionsDir>/<id>.jsonl`), as the CLI does before init;
+ * - sends `command_lifecycle` for each message: `queued` at the pull,
+ *   `started` before the init of the turn it starts or after the echo that
+ *   folds it into a running one, `completed` after a successful result,
+ *   `cancelled` after an interrupted turn's result or for a dropped message;
  * - writes a message folded in by an `{ echo: true }` step to the transcript
  *   as a `queued_command` attachment (`source_uuid`: its uuid) only at the
  *   turn's next model frame (text, thinking, a tool call, an API error, the
@@ -39,18 +46,19 @@ import { vi } from "vitest";
  *   turn is written one user line per message (not observed);
  * - echoes queued messages only when the session asked for replays
  *   (`extraArgs["replay-user-messages"]`, set with `steering` on);
- * - `interrupt()` ends the running turn with a stamped `error_during_execution`
- *   result (the SDK stamps every turn that ran) and answers with the queued
- *   messages, which survive it (`still_queued`); before the CLI's first turn
+ * - `interrupt()` ends the running turn with a "[Request interrupted by user]"
+ *   user frame and a stamped `error_during_execution` result (the SDK stamps
+ *   every turn that ran) and answers with the queued messages, which survive it
+ *   (`still_queued`; a turn the CLI started itself is ended the same way,
+ *   observed, F9); before the CLI's first turn
  *   it is latched instead: that turn starts already aborted, its message
  *   echoed, no output, the same result;
  * - `cancelAsyncMessage(uuid)` takes a queued message out (true; it never
  *   runs, no result), and is false for one a turn took; before the CLI's first
  *   turn it is false and drops the message when its turn would start, with no
  *   turn and no result. These two observed on the CLI of SDK 0.3.357
- *   (docs/turn-dispatch-invariants.md, F8), as is the `command_lifecycle`
- *   `cancelled` frame each drop sends (only that state is modelled; the
- *   CLI also sends `queued`, `started`, `completed`); with `cancelDropsSilently`
+ *   (docs/turn-dispatch-invariants.md, F8, F9), as is the `command_lifecycle`
+ *   `cancelled` frame each drop sends; with `cancelDropsSilently`
  *   a queued message is dropped but the answer is false (observed for a
  *   message the CLI had just dequeued, there with an interrupt between the
  *   answer and the frame; sdk.d.ts says the same of a cancel-pending mark);
@@ -61,7 +69,10 @@ import { vi } from "vitest";
  * Where it is not the CLI (docs/turn-dispatch-invariants.md, "The harness"):
  * the pull is taken as the hand-off, though the SDK's sendStream may pull a
  * message it never writes; a script plays in one burst of microtasks unless a
- * gate holds it; there are no background tasks, only what a script says.
+ * gate holds it; there are no background tasks, only what a script says (a
+ * turn the CLI starts itself is `cliTurn`, with none of the `task_*` frames
+ * that precede it); `command_lifecycle` is sent with steering off as well
+ * (observed only with it on).
  */
 
 type ApiErrorKind =
@@ -201,13 +212,15 @@ function messageText(msg: UserMessage): string {
   return content.map((b: { type?: string; text?: string }) => (b?.type === "text" ? b.text ?? "" : "")).join("");
 }
 
-/** One input the fake took from a session, and what became of it. */
-export interface TakenInput { uuid: string; text: string; steered: boolean; turn?: number; cancelled?: true }
+/** One input the fake took from a session, and what became of it. `behindCliTurn`: pulled while a turn the CLI started itself ran. */
+export interface TakenInput { uuid: string; text: string; steered: boolean; turn?: number; cancelled?: true; behindCliTurn?: true }
 
 /** One turn the fake ran on a session. */
 export interface FakeTurn {
   n: number;
   inputs: string[];
+  /** Started by the CLI itself (a background task's report): no message of ours started it. */
+  selfStarted: boolean;
   /** How it ended. */
   end?: "result" | "error-result" | "interrupted" | "throws" | "end" | "exit" | "closed";
   echoed: string[];
@@ -217,8 +230,12 @@ export interface FakeTurn {
   errors: string[];
 }
 
-/** A text block a CLI turn produced: which turn of which CLI. */
-export interface ProducedBlock { text: string; query: number; turn: number }
+/**
+ * A text block a CLI turn produced: which turn of which CLI, and the uuid of
+ * the message whose turn it was then (its first message; for a turn the CLI
+ * started itself, the first message folded into it so far, else none).
+ */
+export interface ProducedBlock { text: string; query: number; turn: number; owner?: string }
 
 type Sentinel = { __throw: Error } | { __end: true };
 
@@ -246,7 +263,6 @@ export class FakeQuery {
   private exitListeners: Array<() => void> = [];
   /** The child is gone: nothing more is pulled, run or emitted. */
   private dead = false;
-  private initSent = false;
   /** Transcript lines the CLI holds until the turn's next model frame (folded messages). */
   private unflushed: string[] = [];
   /** An interrupt came before the first turn: that turn starts aborted. */
@@ -316,9 +332,10 @@ export class FakeQuery {
         const uuid = msg.uuid ?? `u${this.sdk.nextId()}`;
         msg.uuid = uuid;
         const steered = this.running !== null || this.queued.length > 0;
-        this.inputs.push({ uuid, text: messageText(msg), steered });
+        this.inputs.push({ uuid, text: messageText(msg), steered, ...(this.running?.turn.selfStarted ? { behindCliTurn: true as const } : {}) });
         // Pulled after the child died: the SDK's write fails, no turn takes it.
         if (this.dead) return;
+        this.lifecycle(uuid, "queued");
         if (this.running || this.queued.length > 0) { this.queued.push(msg); continue; }
         void this.runTurn([msg], false);
       }
@@ -331,7 +348,8 @@ export class FakeQuery {
     const messages = taken.filter((m) => !this.cancelPending.has(m.uuid!));
     for (const m of taken) if (this.cancelPending.has(m.uuid!)) this.lifecycle(m.uuid!, "cancelled");
     if (messages.length === 0 && taken.length > 0) return;
-    const turn: FakeTurn = { n: this.sdk.nextTurnNumber(), inputs: messages.map((m) => m.uuid!), echoed: [], unechoed: [], errors: [] };
+    const turn: FakeTurn = { n: this.sdk.nextTurnNumber(), inputs: messages.map((m) => m.uuid!), selfStarted: messages.length === 0, echoed: [], unechoed: [], errors: [] };
+    this.unstamped.set(turn, [...turn.inputs]);
     this.turns.push(turn);
     for (const m of messages) {
       const taken = this.inputs.find((i) => i.uuid === m.uuid);
@@ -344,16 +362,18 @@ export class FakeQuery {
     this.sdk.turnStarted(this.key);
     try {
       for (const m of messages) this.writeTranscript({ type: "user", uuid: m.uuid, sessionId: this.sessionId });
-      if (!this.initSent) {
-        this.initSent = true;
-        this.push({ type: "system", subtype: "init", session_id: this.sessionId, model: "test-model", tools: [], mcp_servers: [] });
-      }
+      for (const m of messages) this.lifecycle(m.uuid!, "started");
+      // Every turn opens with init, naming the messages it was started with (none for one the CLI started).
+      this.push({
+        type: "system", subtype: "init", session_id: this.sessionId, model: "test-model", tools: [], mcp_servers: [],
+        ...(turn.inputs.length ? { user_message_uuids: [...turn.inputs] } : {}),
+      });
       if (this.latched && messages.length > 0) {
         this.latched = false;
         this.doomed = messages.map((m) => m.uuid!);
         for (const m of messages) this.echo(turn, m);
         turn.end = "interrupted";
-        this.push(this.resultEvent(turn, { result: "error_during_execution", isError: true }));
+        this.pushInterrupted(turn, { result: "error_during_execution", isError: true });
         return;
       }
       if (echoFirst) for (const m of messages) this.echo(turn, m);
@@ -403,6 +423,22 @@ export class FakeQuery {
     return uuids.length ? { user_message_uuids: uuids, user_message_uuid: uuids.at(-1) } : {};
   }
 
+  /** Messages a turn took that no assistant frame has named yet. */
+  private readonly unstamped = new WeakMap<FakeTurn, string[]>();
+
+  /** An assistant frame names the messages taken since the last one that did: the first frame of a turn, the first after a fold (observed); the rest are unstamped. */
+  private frameStamp(turn: FakeTurn): Record<string, unknown> {
+    const uuids = this.unstamped.get(turn)?.splice(0) ?? [];
+    return uuids.length ? { user_message_uuids: uuids, user_message_uuid: uuids.at(-1) } : {};
+  }
+
+  /** An interrupted turn's end, as observed: the CLI's "[Request interrupted by user]" line, the result, then `cancelled` for its messages. */
+  private pushInterrupted(turn: FakeTurn, step: ResultStep): void {
+    this.push({ type: "user", uuid: `i${this.sdk.nextId()}`, message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } });
+    this.push(this.resultEvent(turn, step));
+    for (const uuid of new Set(turn.inputs)) this.lifecycle(uuid, "cancelled");
+  }
+
   /** One step; true when the turn is over. */
   private async play(step: ScriptStep, turn: FakeTurn, running: { abort: Deferred; aborted: boolean }): Promise<boolean> {
     const id = () => `${this.sdk.nextId()}`;
@@ -419,7 +455,10 @@ export class FakeQuery {
       if (step.of) this.queued = this.queued.filter((m) => !take.includes(m));
       for (const m of take) {
         turn.inputs.push(m.uuid!);
+        this.unstamped.get(turn)?.push(m.uuid!);
         this.echo(turn, m, step);
+        // After its echo, as observed for a message folded into a turn the CLI started itself.
+        this.lifecycle(m.uuid!, "started");
         this.unflushed.push(`${JSON.stringify({ type: "attachment", uuid: `q${id()}`, sessionId: this.sessionId, attachment: { type: "queued_command", prompt: messageText(m), source_uuid: m.uuid } })}\n`);
       }
       return false;
@@ -431,17 +470,18 @@ export class FakeQuery {
       turn.end = failed ? "error-result" : "result";
       turn.errors.push(...step.errors ?? []);
       this.push(this.resultEvent(turn, step));
+      if (!failed) for (const uuid of new Set(turn.inputs)) this.lifecycle(uuid, "completed");
       return true;
     }
     if ("apiError" in step) {
       turn.errors.push(step.apiError);
-      this.push({ type: "assistant", uuid: `a${id()}`, error: step.apiError, ...this.stamp(turn), message: { id: `m${id()}`, role: "assistant", content: [{ type: "text", text: step.text ?? `API Error: ${step.apiError}` }] } });
+      this.push({ type: "assistant", uuid: `a${id()}`, error: step.apiError, ...this.frameStamp(turn), message: { id: `m${id()}`, role: "assistant", content: [{ type: "text", text: step.text ?? `API Error: ${step.apiError}` }] } });
       return false;
     }
     if ("text" in step) {
-      this.sdk.produced(step.text, this.n, turn.n);
+      this.sdk.produced(step.text, this.n, turn.n, turn.inputs[0]);
       this.push({
-        type: "assistant", uuid: step.uuid ?? `a${id()}`, ...this.stamp(turn),
+        type: "assistant", uuid: step.uuid ?? `a${id()}`, ...this.frameStamp(turn),
         ...(step.aborted ? { aborted: true } : {}),
         ...(step.supersedes ? { supersedes: step.supersedes } : {}),
         message: { id: `m${id()}`, role: "assistant", content: [{ type: "text", text: step.text }] },
@@ -449,11 +489,11 @@ export class FakeQuery {
       return false;
     }
     if ("thinking" in step) {
-      this.push({ type: "assistant", uuid: `a${id()}`, ...this.stamp(turn), message: { id: `m${id()}`, role: "assistant", content: [{ type: "thinking", thinking: step.thinking, signature: "s" }] } });
+      this.push({ type: "assistant", uuid: `a${id()}`, ...this.frameStamp(turn), message: { id: `m${id()}`, role: "assistant", content: [{ type: "thinking", thinking: step.thinking, signature: "s" }] } });
       return false;
     }
     if ("tool" in step) {
-      this.push({ type: "assistant", uuid: `a${id()}`, ...this.stamp(turn), message: { id: `m${id()}`, role: "assistant", content: [{ type: "tool_use", id: step.id ?? `t${id()}`, name: step.tool, input: step.input ?? {} }] } });
+      this.push({ type: "assistant", uuid: `a${id()}`, ...this.frameStamp(turn), message: { id: `m${id()}`, role: "assistant", content: [{ type: "tool_use", id: step.id ?? `t${id()}`, name: step.tool, input: step.input ?? {} }] } });
       return false;
     }
     if ("toolResult" in step) {
@@ -488,7 +528,7 @@ export class FakeQuery {
 
   private resultEvent(turn: FakeTurn, step: ResultStep): Record<string, unknown> {
     const stamp = step.zeroed || step.uuids === "none" ? {} : Array.isArray(step.uuids) ? { user_message_uuids: step.uuids } : this.stamp(turn);
-    if (step.text !== undefined) this.sdk.produced(step.text, this.n, turn.n);
+    if (step.text !== undefined) this.sdk.produced(step.text, this.n, turn.n, turn.inputs[0]);
     return {
       type: "result",
       subtype: step.result,
@@ -613,7 +653,7 @@ export class FakeQuery {
     running.aborted = true;
     running.turn.end = "interrupted";
     running.abort.resolve();
-    this.push(this.resultEvent(running.turn, { result: "error_during_execution", isError: true, ...(running.origin ? { origin: running.origin } : {}) }));
+    this.pushInterrupted(running.turn, { result: "error_during_execution", isError: true, ...(running.origin ? { origin: running.origin } : {}) });
     return { still_queued: stillQueued };
   }
 
@@ -704,7 +744,7 @@ export class ScriptedSdk {
     this.blocks.length = 0;
   }
 
-  produced(text: string, query: number, turn: number): void { this.blocks.push({ text, query, turn }); }
+  produced(text: string, query: number, turn: number, owner?: string): void { this.blocks.push({ text, query, turn, ...(owner !== undefined ? { owner } : {}) }); }
 
   /** Queue scripts for the next turns, in order, across every session. Their gates are armed now. */
   script(...scripts: TurnScript[]): void {

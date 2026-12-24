@@ -88,6 +88,14 @@ interface StopRecord {
   cli: number;
 }
 
+/** The unowned-turn target of one turn no request started (a turn the CLI started itself), with `unowned: true`. */
+interface UnownedHandle {
+  id: string;
+  key: string;
+  shipped: string[];
+  outcome?: Outcome;
+}
+
 /** One session the runtime opened: what the manager asked it to resume or create. */
 interface OpenRecord { key: string; resumeId?: string; plannedId?: string }
 
@@ -108,6 +116,8 @@ export interface TurnHarness {
   sdk: ScriptedSdk;
   deps: Deps;
   handles: TurnHandle[];
+  /** The unowned-turn targets the sessions claimed (only with `unowned: true`; else a turn no request started reaches none). */
+  unowned: UnownedHandle[];
   /** The registry's SDK id per key, as the manager stored it. */
   links: Map<string, string>;
   /** Keys handleTurnComplete was called for, in order. */
@@ -177,12 +187,18 @@ function scriptedRuntime(timeoutMs: number, steering: boolean, opens: OpenRecord
   };
 }
 
-export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: number; steering?: boolean } = {}): TurnHarness {
+/**
+ * `unowned`: a turn no request started (one the CLI started itself) goes to a
+ * recorded unowned-turn target (`h.unowned`), as the owner's DM does in
+ * production; without it such a turn has none, as a key with no delivery target.
+ */
+export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: number; steering?: boolean; unowned?: boolean } = {}): TurnHarness {
   const sdk = scriptedSdk;
   sdk.sessionsDir = config.sdkSessionsDir;
   const links = new Map<string, string>();
   const completions: string[] = [];
   const handles: TurnHandle[] = [];
+  const unowned: UnownedHandle[] = [];
   const opens: OpenRecord[] = [];
   const prepared: string[] = [];
   const stops: StopRecord[] = [];
@@ -202,7 +218,16 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     isOwnAudienceTurn: () => true,
     scopedCallerKey: (key: string) => key,
     handleMcpElicitation: async () => ({ action: "decline" as const }),
-    createUnownedTurnRequest: () => undefined,
+    createUnownedTurnRequest: (key: string) => {
+      if (!options.unowned) return undefined;
+      const u: UnownedHandle = { id: `U${unowned.length + 1}`, key, shipped: [] };
+      unowned.push(u);
+      return {
+        onBlock: (block: string) => { u.shipped.push(block); },
+        resolve: (value: string) => { u.outcome ??= { kind: "resolved", value }; },
+        reject: (error: Error) => { u.outcome ??= { kind: "rejected", error }; },
+      };
+    },
     maybeNudgeCompact: () => {},
     handleTurnComplete: (key: string) => { completions.push(key); },
     refreshExternalMcpToken: async () => "refreshed" as const,
@@ -255,10 +280,13 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
   };
 
   const stop = async (key = OWNER): Promise<boolean> => {
-    // The owner as the session holds it: read from its private field, so the
-    // record says what Stop really landed on.
-    const held = sessionOf(key) as unknown as { currentRequest?: { replyContext?: ReplyContext; message?: unknown }; inputQueue: unknown[] } | undefined;
-    const current = held?.currentRequest;
+    // The owner as the session holds it: read from its private fields, so the
+    // record says what Stop really landed on (a message parked behind a turn
+    // the CLI started itself, or a send waiting behind one, before that turn).
+    type Held = { replyContext?: ReplyContext; message?: unknown };
+    const held = sessionOf(key) as unknown as { currentRequest?: Held | null; parked?: { req: Held } | null; waitingClaim?: { req: Held } | null; inputQueue: unknown[] } | undefined;
+    const running = held?.currentRequest;
+    const current = held?.parked?.req ?? (running && running.message === undefined && held?.waitingClaim ? held.waitingClaim.req : running);
     const target = handles.find((t) => t.id === current?.replyContext?.turnId);
     const turns = target ? turnsOwnedBy(sdk, target) : [];
     const record: StopRecord = {
@@ -282,7 +310,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
   };
 
   return {
-    manager, sdk, deps, handles, links, completions, opens, prepared, stops, stats,
+    manager, sdk, deps, handles, unowned, links, completions, opens, prepared, stops, stats,
     send: (prompt, opts) => run(prompt, false, opts),
     steer: (prompt, opts) => run(prompt, true, opts),
     stop,
@@ -318,8 +346,13 @@ function turnsTaking(sdk: ScriptedSdk, key: string, text: string): FakeTurn[] {
 }
 
 /** The CLI turns that produced a delivered block: its text, or its text and the cut-off mark (`withCutOffMark`: a new line, then "…"). */
-function producers(sdk: ScriptedSdk, block: string): Array<{ query: number; turn: number }> {
+function producers(sdk: ScriptedSdk, block: string): Array<{ query: number; turn: number; owner?: string }> {
   return sdk.blocks.filter((b) => block === b.text || block.startsWith(`${b.text}\n…`));
+}
+
+/** The prompt of the message whose turn a block was produced in (none: a turn the CLI started itself, before any message of ours was folded in). */
+function producedFor(sdk: ScriptedSdk, key: string, p: { owner?: string }): string | undefined {
+  return p.owner === undefined ? undefined : sdk.inputsOn(key).find((i) => i.uuid === p.owner)?.text;
 }
 
 function turnByNumber(sdk: ScriptedSdk, n: number): FakeTurn | undefined {
@@ -379,10 +412,8 @@ export function checkTrace(h: TurnHarness): string[] {
   const { sdk } = h;
   const found = new Set<string>();
   const add = (code: string) => { found.add(code); };
-  const owned = (t: TurnHandle, turnN: number) => {
-    const turn = turnByNumber(sdk, turnN);
-    return turn !== undefined && ownerText(sdk, t.key, turn) === t.prompt;
-  };
+  // B2: whose a block is, as the CLI turn stood when it was produced.
+  const owned = (t: TurnHandle, p: { owner?: string }) => producedFor(sdk, t.key, p) === t.prompt;
 
   // A result's stats are published once: again would count its cost twice.
   const published = new Set<object>();
@@ -399,13 +430,13 @@ export function checkTrace(h: TurnHarness): string[] {
     // B2: every block a request gets came from a CLI turn it owns.
     for (const b of t.shipped) {
       const from = producers(sdk, b);
-      if (from.length > 0 && !from.some((p) => owned(t, p.turn))) add(`foreign-block:${t.id}:${b}`);
+      if (from.length > 0 && !from.some((p) => owned(t, p))) add(`foreign-block:${t.id}:${b}`);
     }
     // B2: the reply text a request resolves with is made of its own turns' blocks.
     if (t.outcome.kind === "resolved") {
       for (const line of new Set([t.outcome.value, ...t.outcome.value.split("\n")])) {
         const from = producers(sdk, line);
-        if (from.length > 0 && !from.some((p) => owned(t, p.turn))) add(`foreign-reply:${t.id}`);
+        if (from.length > 0 && !from.some((p) => owned(t, p))) add(`foreign-reply:${t.id}`);
       }
     }
     if (t.outcome.kind === "resolved" && t.outcome.value === STEER_MERGED) {
@@ -448,6 +479,21 @@ export function checkTrace(h: TurnHarness): string[] {
     if (t.shutdownInterrupted && t.promptHandedOff === 0) add(`cut-short-untaken:${t.id}`);
     // X1: refused by shutdown though a CLI took the prompt (it may have acted).
     if (t.outcome.kind === "resolved" && t.outcome.value === SHUTDOWN_NOT_PROCESSED && t.promptHandedOff > 0) add(`refused-taken:${t.id}`);
+  }
+
+  // B2: an unowned-turn target gets only what a turn the CLI started itself
+  // said before any message of ours was folded into it, and resolves with nothing else.
+  for (const u of h.unowned) {
+    for (const b of u.shipped) {
+      const from = producers(sdk, b);
+      if (from.length > 0 && !from.some((p) => producedFor(sdk, u.key, p) === undefined)) add(`foreign-block:${u.id}:${b}`);
+    }
+    if (u.outcome?.kind === "resolved") {
+      for (const line of new Set([u.outcome.value, ...u.outcome.value.split("\n")])) {
+        const from = producers(sdk, line);
+        if (from.length > 0 && !from.some((p) => producedFor(sdk, u.key, p) === undefined)) add(`foreign-reply:${u.id}`);
+      }
+    }
   }
 
   // B2: a block reaches one request.

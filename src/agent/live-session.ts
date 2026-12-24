@@ -45,6 +45,8 @@ import type { RuntimeSession, SessionBackgroundTasks, SessionTooling, ShellCall,
 
 /** The SDK's per-message cancel, on its Query at runtime but not in its public types (`SDKControlCancelAsyncMessageRequest`). */
 interface CancelsQueuedMessages { cancelAsyncMessage(uuid: string): Promise<boolean> }
+/** What Stop's cancel came to: taken out of the CLI's queue, not (or never asked), or no answer within Stop's budget. */
+type CancelAnswer = "cancelled" | "kept" | "unanswered";
 
 /**
  * How long the owner's Stop waits for the CLI to answer (its cancel, then its
@@ -171,6 +173,29 @@ export class LiveSession implements RuntimeSession {
   // The request that owns the in-flight turn: its callbacks receive the
   // turn's collected blocks and it resolves with the turn's full response.
   private currentRequest: TurnRequest | null = null;
+  /**
+   * A request whose message waits in the CLI's queue behind a turn the CLI
+   * started itself (parkBehindCliTurn); `text`, a promoted steer's. The CLI's
+   * turn has the session meanwhile (currentRequest: the unowned-turn target,
+   * or none), and this one takes it back when that turn ends, or when the CLI
+   * folds the message into it (foldParked).
+   */
+  private parked: { req: TurnRequest; text: string | null } | null = null;
+  /**
+   * The CLI turn now running, as its frames tell (docs/turn-dispatch-invariants.md,
+   * F9; observed on the CLI of SDK 0.3.357): opened by its `system/init`, which
+   * names the messages it was started with (`user_message_uuids`, none for a
+   * turn the CLI started itself), closed by its result. `took`: the messages
+   * of ours it has, from that init, an echo, a `command_lifecycle` `started`
+   * or a stamped frame.
+   */
+  private cliTurn: { selfStarted: boolean; took: Set<string> } | null = null;
+  /** This CLI has named a turn's messages on its `system/init`: one that names none is a turn it started itself. */
+  private initsNameMessages = false;
+  /** A claimant waiting in acquireTurn for the session, and how to wake it (stop takes it back). */
+  private waitingClaim: { req: MessageRequest; wake: () => void } | null = null;
+  /** Claimants Stop took back while they waited: acquireTurn leaves them unclaimed. */
+  private readonly withdrawnClaims = new WeakSet<TurnRequest>();
   /** Whether the turn now in flight has produced any top-level assistant frame. */
   private turnSawAssistant = false;
   /** The CLI's API error text while it is the turn's last top-level assistant frame; never a reply (handleEvent). */
@@ -405,8 +430,11 @@ export class LiveSession implements RuntimeSession {
     this.modelHolds.endAll();
     const requests: TurnRequest[] = [];
     if (this.currentRequest) requests.push(this.currentRequest);
+    if (this.parked) requests.push(this.parked.req);
     requests.push(...this.mergedRequests, ...this.pendingSteers.map((e) => e.req));
     this.currentRequest = null;
+    this.parked = null;
+    this.cliTurn = null;
     this.resultArrivedFor = null;
     this.mergedRequests = [];
     this.pendingSteers = [];
@@ -563,7 +591,7 @@ export class LiveSession implements RuntimeSession {
    * still run as a follow-up turn after the current one resolves.
    */
   isBusy(): boolean {
-    return this.currentRequest !== null || this.mergedRequests.length > 0 || this.pendingSteers.length > 0;
+    return this.currentRequest !== null || this.parked !== null || this.mergedRequests.length > 0 || this.pendingSteers.length > 0;
   }
 
   /** The actual current turn, not a user request queued/merged behind system work. */
@@ -857,6 +885,10 @@ export class LiveSession implements RuntimeSession {
       return;
     }
 
+    // Whose CLI turn is running, before this frame is routed.
+    await this.followCliTurn(event);
+    if (event.type === "result") this.cliTurn = null;
+
     // Which of our messages this turn has consumed so far: each is reported
     // once, the first frame that names it. Observability only.
     if (event.type === "assistant") this.publishRead(event);
@@ -978,11 +1010,89 @@ export class LiveSession implements RuntimeSession {
     if (!seen) return;
     seen.add(uuid);
     while (seen.size > ARRIVED_RESULTS_KEPT) seen.delete(seen.values().next().value!);
-    const request = this.currentRequest;
-    if (request && this.stopCovered.has(request) && !this.cancelling.has(request) && this.droppedByCli(request)) {
-      this.droppedRequests.add(request);
-      this.settleNotRun(request, "The CLI dropped the stopped turn's message unrun; ending the turn");
+    for (const request of [this.parked?.req, this.currentRequest]) {
+      if (request && this.stopCovered.has(request) && !this.cancelling.has(request) && this.droppedByCli(request)) {
+        this.droppedRequests.add(request);
+        this.settleNotRun(request, "The CLI dropped the stopped turn's message unrun; ending the turn");
+      }
     }
+  }
+
+  /**
+   * Which CLI turn is running, from the frames that say (observed on the CLI
+   * of SDK 0.3.357, docs/turn-dispatch-invariants.md F9): every turn opens
+   * with `system/init`, naming the messages that started it, none for a turn
+   * the CLI started itself (a background task's report); a message the CLI
+   * folds into a running turn is echoed, then reported `started`, and the
+   * next frame is stamped with it. A request whose message waits behind a
+   * turn the CLI started is parked (its frames are not its own); folded in,
+   * it takes the turn over from there.
+   */
+  private async followCliTurn(event: SDKMessage): Promise<void> {
+    const e = event as { type?: string; subtype?: string; isReplay?: boolean; uuid?: string; command_uuid?: string; state?: string };
+    if (e.type === "system" && e.subtype === "init") {
+      const named = consumedUuidsOf(event);
+      // An init before the running turn's result opens no turn (read, not
+      // observed: a CLI may send one again mid-turn); the CLI starts a turn
+      // of its own only when idle.
+      if (this.cliTurn) {
+        for (const uuid of named) this.cliTurn.took.add(uuid);
+        return;
+      }
+      // Read only on a CLI that names them: an older one naming none would make every turn look like its own.
+      this.cliTurn = { selfStarted: named.length === 0 && this.initsNameMessages, took: new Set(named) };
+      if (named.length > 0) this.initsNameMessages = true;
+      this.parkBehindCliTurn();
+      return;
+    }
+    const turn = this.cliTurn;
+    if (!turn) return;
+    const took = e.type === "user" && e.isReplay === true && e.uuid ? [e.uuid]
+      : e.type === "command_lifecycle" && e.state === "started" && e.command_uuid ? [e.command_uuid]
+        : e.type === "assistant" || e.type === "result" ? consumedUuidsOf(event) : [];
+    for (const uuid of took) turn.took.add(uuid);
+    const parked = (this.parked?.req as Partial<MessageRequest> | undefined)?.message?.uuid;
+    if (parked !== undefined && turn.took.has(parked)) await this.foldParked();
+  }
+
+  /**
+   * The current request's message waits behind a turn the CLI started itself
+   * (that turn's init named none of ours, or it was claimed while one ran):
+   * it is set aside until that turn ends, which has the session meanwhile.
+   */
+  private parkBehindCliTurn(): void {
+    const turn = this.cliTurn;
+    const req = this.currentRequest;
+    const uuid = (req as Partial<MessageRequest> | null)?.message?.uuid;
+    if (!turn?.selfStarted || !req || uuid === undefined || turn.took.has(uuid) || this.parked) return;
+    this.parked = { req, text: this.promotedSteerText };
+    this.currentRequest = null;
+    this.promotedSteerText = null;
+    log.info({ session: this.sessionKey }, "The CLI started a turn of its own ahead of the waiting message; its frames are not that message's");
+  }
+
+  /**
+   * The CLI folded the parked message into its own turn: what that turn said
+   * so far was the unowned target's, which ends there; the rest is the
+   * parked request's, and so is the result, which names it.
+   */
+  private async foldParked(): Promise<void> {
+    const parked = this.parked;
+    if (!parked) return;
+    // A cut-off reply the turn went on past goes out to the target it was written for.
+    if (this.heldPartial) await this.flushHeldPartial();
+    if (this.parked !== parked || !this.alive) return;
+    const unowned = this.currentRequest;
+    const said = renderResponseBlocks(this.parts, this.showThinking).text;
+    this.parked = null;
+    this.resetTurnBlocks();
+    this.droppedThinkingThisTurn = false;
+    this.unownedTurnDropLogged = false;
+    this.currentRequest = parked.req;
+    this.promotedSteerText = parked.text;
+    this.onTurnClaimed();
+    log.info({ session: this.sessionKey }, "The CLI folded the waiting message into its own turn; the rest of the turn is that message's");
+    if (unowned) await unowned.resolve(said || "NO_REPLY");
   }
 
   /** The CLI reported this request's message cancelled, never started, and no result for it arrived. */
@@ -1184,13 +1294,26 @@ export class LiveSession implements RuntimeSession {
     this.advanceToNextTurn();
   }
 
-  /** The current turn is over: the first pending steer owns the CLI's next turn, else the session is idle. */
+  /**
+   * The current turn is over: a request parked behind it (a turn the CLI
+   * started itself) owns the CLI's next turn, else the first pending steer,
+   * else the session is idle.
+   */
   private advanceToNextTurn(): void {
     this.mergedRequests = [];
     this.currentRequest = null;
     this.resultArrivedFor = null;
     this.promotedSteerText = null;
 
+    const parked = this.parked;
+    if (parked) {
+      this.parked = null;
+      this.currentRequest = parked.req;
+      this.promotedSteerText = parked.text;
+      this.onTurnClaimed();
+      this.refreshActivityTimeout();
+      return;
+    }
     const [first, ...rest] = this.pendingSteers;
     if (first !== undefined) {
       // Steers that missed this turn run next: the first owns that turn, the
@@ -1199,6 +1322,7 @@ export class LiveSession implements RuntimeSession {
       this.currentRequest = first.req;
       this.onTurnClaimed();
       this.promotedSteerText = first.text;
+      this.parkBehindCliTurn();
     } else {
       this.clearActivityTimeout();
       this.notifyIdle();
@@ -1354,17 +1478,27 @@ export class LiveSession implements RuntimeSession {
    * drops the message with no result, so it is never sent then.
    */
   async stop(): Promise<StopOutcome> {
+    if (!this.alive) return "nothing-running";
+    // The owner's message waits behind a turn the CLI started itself (F9):
+    // Stop is about that message, and the CLI's turn is left to run.
+    if (this.parked) return this.stopTurnOf(this.parked.req);
     const request = this.currentRequest;
-    if (!this.alive || !request || this.resultArrived(request)) return "nothing-running";
+    if (request && !(request as Partial<MessageRequest>).message && this.waitingClaim) return this.withdrawWaitingClaim();
+    if (!request || this.resultArrived(request)) return "nothing-running";
+    return this.stopTurnOf(request);
+  }
+
+  private async stopTurnOf(request: TurnRequest): Promise<StopOutcome> {
     if (this.withdrawUnsentTurn(request)) return "stopped";
     this.stopCovered.add(request);
     // One budget for the CLI's answers: the cancel's wait counts against the interrupt's.
     const deadline = Date.now() + STOP_ANSWER_TIMEOUT_MS;
     // A drop the CLI reports meanwhile is read once the cancel answered (below).
     this.cancelling.add(request);
-    let cancelled: boolean;
-    try { cancelled = await this.cancelQueuedTurn(request, deadline); } finally { this.cancelling.delete(request); }
-    if (cancelled) return "stopped";
+    let cancel: CancelAnswer;
+    try { cancel = await this.cancelQueuedTurn(request, deadline); } finally { this.cancelling.delete(request); }
+    if (cancel === "cancelled") return "stopped";
+    if (this.alive && this.parked?.req === request) return this.parkedNotCancelled(request, cancel);
     // The cancel's answer may have come after the turn ended.
     if (!this.alive || this.currentRequest !== request || this.resultArrived(request)) return "nothing-running";
     this.stopRequestedFor = request;
@@ -1426,27 +1560,68 @@ export class LiveSession implements RuntimeSession {
    * only of an SDK that offers it. Taken out, the message never runs: the turn
    * ends stopped having run nothing, as withdrawUnsentTurn's does.
    */
-  private async cancelQueuedTurn(request: TurnRequest, deadline: number): Promise<boolean> {
+  private async cancelQueuedTurn(request: TurnRequest, deadline: number): Promise<CancelAnswer> {
     const uuid = (request as Partial<MessageRequest>).message?.uuid;
     const cancel = (this.q as Partial<CancelsQueuedMessages>).cancelAsyncMessage;
-    if (!this.cliTurnStarted || uuid === undefined) return false;
+    if (!this.cliTurnStarted || uuid === undefined) return "kept";
     if (typeof cancel !== "function") {
       if (!warnedNoCancel) log.warn({ session: this.sessionKey }, "The SDK has no cancelAsyncMessage: Stop interrupts instead, which a message waiting behind another turn survives");
       warnedNoCancel = true;
-      return false;
+      return "kept";
     }
     const answer: { cancelled?: unknown; err?: unknown } = {};
-    await withTimeout(cancel.call(this.q, uuid).then((cancelled) => { answer.cancelled = cancelled; }, (err: unknown) => { answer.err = err; }), Math.max(0, deadline - Date.now()));
-    if (answer.err !== undefined) log.warn({ err: answer.err, session: this.sessionKey }, "Could not cancel the turn's queued message; interrupting instead");
-    if (answer.cancelled !== true) return false;
+    const answered = await withTimeout(cancel.call(this.q, uuid).then((cancelled) => { answer.cancelled = cancelled; }, (err: unknown) => { answer.err = err; }), Math.max(0, deadline - Date.now()));
+    if (!answered) return "unanswered";
+    if (answer.err !== undefined) log.warn({ err: answer.err, session: this.sessionKey }, "Could not cancel the turn's queued message");
+    if (answer.cancelled !== true) return "kept";
     // The CLI dropped it: no turn and no result will come for it, whatever
     // Tomo's state now says.
-    if (this.currentRequest !== request) {
+    if (this.currentRequest !== request && this.parked?.req !== request) {
       log.warn({ session: this.sessionKey }, "Cancelled a queued message whose turn had already moved on");
-      return true;
+      return "cancelled";
     }
     this.settleNotRun(request, "Turn stopped at the owner's request while its prompt waited in the CLI's queue");
-    return true;
+    return "cancelled";
+  }
+
+  /**
+   * Stop on a message parked behind a turn the CLI started itself, which the
+   * cancel did not take out. An interrupt would end the CLI's turn and leave
+   * the message to run (observed, F9), so none is sent: the CLI dropping the
+   * message (its `cancelled` frame) still ends it; a CLI that did not answer
+   * gets the hard stop, as an unanswered interrupt does; else it will run.
+   */
+  private parkedNotCancelled(request: TurnRequest, cancel: CancelAnswer): StopOutcome {
+    if (this.droppedByCli(request)) {
+      this.droppedRequests.add(request);
+      this.settleNotRun(request, "The CLI dropped the stopped turn's message unrun; ending the turn");
+      return "stopped";
+    }
+    if (cancel === "unanswered") {
+      log.warn({ session: this.sessionKey, waitedMs: STOP_ANSWER_TIMEOUT_MS }, "The CLI did not answer the stop in time; ending the turn and closing the session");
+      this.interrupt(new TurnInterruptedError("Turn stopped by the owner."));
+      return "stopped";
+    }
+    log.warn({ session: this.sessionKey }, "The CLI did not take the waiting message out of its queue; it will run");
+    return "still-running";
+  }
+
+  /**
+   * Stop while a turn the CLI started itself has the session and a send waits
+   * in acquireTurn behind it: the send is taken back, never run (as
+   * withdrawUnsentTurn's), and the CLI's turn runs on. An interrupt would end
+   * that turn and leave the send to run whole.
+   */
+  private withdrawWaitingClaim(): StopOutcome {
+    const claim = this.waitingClaim!;
+    this.waitingClaim = null;
+    this.withdrawnClaims.add(claim.req);
+    this.publishSignal({ kind: "stopped" });
+    markStoppedNotRun(claim.req);
+    log.info({ session: this.sessionKey }, "Turn stopped at the owner's request while it waited behind a turn the CLI started itself");
+    void claim.req.resolve("NO_REPLY");
+    claim.wake();
+    return "stopped";
   }
 
   /**
@@ -1480,14 +1655,29 @@ export class LiveSession implements RuntimeSession {
     markStoppedNotRun(request);
     if (this.stopRequestedFor === request) this.stopRequestedFor = null;
     log.info({ session: this.sessionKey }, why);
-    const merged = this.mergedRequests;
-    this.advanceToNextTurn();
-    void request.resolve("NO_REPLY");
-    for (const m of merged) void m.resolve(STEER_MERGED);
+    let next: TurnRequest | null;
+    if (this.parked?.req === request) {
+      // The CLI's own turn runs on, steers joined to it included; the first
+      // steer queued behind this message now waits behind that turn.
+      const [first, ...rest] = this.pendingSteers;
+      this.parked = first ? { req: first.req, text: first.text } : null;
+      if (first) this.pendingSteers = rest;
+      if (!this.isBusy()) {
+        this.clearActivityTimeout();
+        this.notifyIdle();
+      }
+      void request.resolve("NO_REPLY");
+      next = this.parked?.req ?? null;
+    } else {
+      const merged = this.mergedRequests;
+      this.advanceToNextTurn();
+      void request.resolve("NO_REPLY");
+      for (const m of merged) void m.resolve(STEER_MERGED);
+      next = this.parked?.req ?? this.currentRequest;
+    }
     // A steer promoted behind it may have been dropped with it, in one batch
     // (read, not observed): its own `cancelled` frame ends it too, before or
     // after this, and so on down the steers waiting behind it.
-    const next = this.currentRequest;
     if (!next || next === request) return;
     this.stopCovered.add(next);
     if (this.droppedByCli(next)) {
@@ -1662,6 +1852,8 @@ export class LiveSession implements RuntimeSession {
       for (;;) {
         if (!this.alive) throw new Error("Session is closed");
         if (abandoned?.()) throw new TurnInterruptedError("Turn ended before it took the session.");
+        // Stop took it back while it waited (withdrawWaitingClaim): settled there.
+        if (this.withdrawnClaims.has(req)) return;
         if (!this.isBusy()) {
           this.currentRequest = req;
           this.onTurnClaimed();
@@ -1671,12 +1863,18 @@ export class LiveSession implements RuntimeSession {
           this.turnHadModelFrame = false;
           this.refreshActivityTimeout();
           this.pushOwnTurn(req);
+          // Claimed while a turn the CLI started itself runs, before its first block: it waits behind it.
+          this.parkBehindCliTurn();
           return;
         }
         // Steered messages can keep the session busy past the turn the
         // agent-level queue serialized against (they may run as a follow-up
         // turn).
-        await new Promise<void>((resolve) => this.idleWaiters.push(resolve));
+        await new Promise<void>((resolve) => {
+          this.idleWaiters.push(resolve);
+          this.waitingClaim = { req, wake: resolve };
+        });
+        if (this.waitingClaim?.req === req) this.waitingClaim = null;
       }
     });
   }

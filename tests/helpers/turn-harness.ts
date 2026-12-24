@@ -13,6 +13,7 @@ import type { ReplyContext } from "../../src/agent/turn-request.js";
 import type { StopOutcome } from "../../src/runtime/session.js";
 import type { UsageSource } from "../../src/usage/ledger.js";
 import { replyTo, scriptedSdk, type FakeTurn, type ScriptedSdk } from "./scripted-sdk.js";
+import { traceHarness } from "./turn-trace.js";
 
 /**
  * The real `LiveSessionManager` over the real `LiveSession`, on the scripted
@@ -317,7 +318,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     return record.ok === true;
   };
 
-  return {
+  const harness: TurnHarness = {
     manager, sdk, deps, handles, unowned, links, completions, opens, prepared, stops, stats,
     send: (prompt, opts) => run(prompt, false, opts),
     steer: (prompt, opts) => run(prompt, true, opts),
@@ -325,6 +326,8 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     session: (key = OWNER) => sessionOf(key),
     settle: () => settle(),
   };
+  traceHarness(harness, () => checkTrace(harness));
+  return harness;
 }
 
 // --- invariant checkers -----------------------------------------------------

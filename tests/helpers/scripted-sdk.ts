@@ -747,8 +747,11 @@ export class ScriptedSdk {
   readonly blocks: ProducedBlock[] = [];
   /** Where each CLI appends its transcript (the harness sets it to the test's SDK sessions dir). */
   sessionsDir: string | undefined;
+  /** Called first thing in `reset()`: what this run recorded is still there (turn-trace.ts writes it out). */
+  beforeReset: (() => void) | undefined;
 
   reset(): void {
+    this.beforeReset?.();
     this.gates = new Gates();
     this.queries.length = 0;
     this.scripts = [];

@@ -17,10 +17,12 @@ export interface ReplyContext { turnId: string; channel: string; requestId?: str
    */
   stopped?: boolean;
   /**
-   * With `stopped`: no attempt of this request reached a CLI's turn. Stop took
-   * it back before the SDK pulled its message, or out of the CLI's queue, and
-   * no earlier attempt (one a session error ended before the R1 retry) had
-   * been handed off. What its prompt carried was not read. Set by the
+   * With `stopped`: no CLI did any work on this request. Stop ended its last
+   * send unrun (taken back before the SDK pulled it, or dropped from the CLI's
+   * queue), and no earlier dispatch attempt (one a session error ended before
+   * the R1 retry) had been handed off. A send the CLI refused before any work
+   * and LiveSession resent (a refused login) is the same attempt: handed off,
+   * yet nothing read it. What its prompt carried was not read. Set by the
    * dispatch, which knows the request's hand-offs (see `onNotRun` for one attempt).
    */
   notRun?: boolean;

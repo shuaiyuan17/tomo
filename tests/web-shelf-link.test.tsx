@@ -145,6 +145,12 @@ describe("a shelf:// link in a message", () => {
     expect([...cards].map((c) => c.dataset.shelfLink)).toEqual(["missing", "missing", "missing", "missing"]);
     expect(fetched).toEqual([]);
   });
+  it("an image written to a Shelf path with a space stays as written: only a link is a Shelf link", async () => {
+    await show("![照片](shelf://海边 旅行 清单.html) and [here](shelf://海边 旅行 清单.html)");
+    expect(host.textContent).toContain("![照片](shelf://海边 旅行 清单.html)");
+    expect(host.textContent).not.toContain("[here](");
+  });
+
   it("in code it stays as written, and a space still ends any other address", async () => {
     await show("`[a](shelf://方案 (1).pdf)`\n\n```\n[b](shelf://方案 (1).pdf)\n```\n\n[c](https://example.com/a b.pdf) [d](file:///a b.pdf)");
     expect(card()).toBeNull();

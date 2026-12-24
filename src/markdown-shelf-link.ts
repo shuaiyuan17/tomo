@@ -49,13 +49,16 @@ const tail = { tokenize: tokenizeTail, partial: true };
 
 const tokenize: Tokenize = function (effects, ok, nok) {
   const starts = this._labelStarts ?? [];
-  const label = starts.filter((start) => !start._balanced).at(-1);
+  // Closed ones off the end, as the parser's own link end drops them: never a scan of all that are open.
+  while (starts.at(-1)?._balanced) starts.pop();
+  const label = starts.at(-1);
   let matched = 0;
   let depth = 0;
   let previous: Code = null;
 
   const start: State = (code) => {
-    if (!label || label._inactive) return nok(code);
+    // An image is no Shelf link: left to the parser, it stays as written.
+    if (!label || label._inactive || label.type !== "labelLink") return nok(code);
     effects.enter("labelEnd");
     effects.enter("labelMarker");
     effects.consume(code);

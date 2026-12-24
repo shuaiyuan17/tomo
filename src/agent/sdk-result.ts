@@ -256,7 +256,7 @@ export function cliDied(err: unknown): boolean {
 
 /**
  * The CLI died under a turn with the owner's Stop pending on it
- * (`StopMark.pending`): what the session fails that turn with, the death as
+ * (`CliTurnTracker.stopPending`): what the session fails that turn with, the death as
  * its cause. The manager ends it stopped, never retried: the owner asked for
  * it to end, and a retry would run it again on a new CLI.
  */

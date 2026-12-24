@@ -230,11 +230,6 @@
       "count": 1
     }
   },
-  "src/web/bundle-files.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/web/tool-line.ts": {
     "complexity": {
       "count": 1

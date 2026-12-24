@@ -137,6 +137,15 @@ describe("each bad trace is rejected", () => {
       // Recorded as sent to a CLI before the one that ran T3.
       h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, queued: false, afterResult: false, lost: true, cli: -1 });
     }, "stop-rerun:T3"],
+    ["a turn marked stopped with no Stop on it", (h) => { h.handles[2]!.replyContext.stopped = true; }, "stop-marked-unanswered:T3"],
+    ["a turn marked stopped whose only Stop said the CLI kept it", (h) => {
+      h.handles[2]!.replyContext.stopped = true;
+      h.stops.push({ key: OWNER, outcome: "still-running", ok: false, target: "T3", beforePull: false, queued: false, afterResult: false, cli: 0 });
+    }, "stop-marked-unanswered:T3"],
+    ["a turn marked stopped whose Stop found nothing running", (h) => {
+      h.handles[2]!.replyContext.stopped = true;
+      h.stops.push({ key: OWNER, outcome: "nothing-running", ok: false, target: "T3", beforePull: false, queued: false, afterResult: false, cli: 0 });
+    }, "stop-marked-unanswered:T3"],
     ["a result's stats published twice", (h) => { h.stats.push({ ...h.stats.at(-1)! }); }, "stats-repeated:dm:owner"],
     ["a turn that failed with a signal, nothing shipped", (h) => {
       h.handles[2]!.shipped = [];
@@ -151,6 +160,25 @@ describe("each bad trace is rejected", () => {
       expect(checkTrace(h)).toContain(code);
     });
   }
+
+  it("a turn marked stopped passes when a Stop on it said stopped, one is still unanswered, or a task's stop-for-good marked its key; F15's shape is named, and only it", async () => {
+    const marked = async (stop?: Partial<Harness["stops"][number]>, forGood = false) => {
+      const h = await trace();
+      h.handles[2]!.replyContext.stopped = true;
+      if (stop) h.stops.push({ key: OWNER, target: "T3", beforePull: false, queued: false, afterResult: false, cli: 0, ...stop });
+      if (forGood) h.stoppedForGood.add(OWNER);
+      return checkTrace(h).filter((c) => c.includes("marked"));
+    };
+    expect(await marked({ outcome: "stopped", ok: true })).toEqual([]);
+    expect(await marked({})).toEqual([]);
+    expect(await marked(undefined, true)).toEqual([]);
+    // The result arrived while the interrupt was held, then the CLI refused it.
+    expect(await marked({ outcome: "still-running", ok: false, interruptedTurn: 0, resultBeforeAnswer: true })).toEqual(["F15:marked-then-kept:T3"]);
+    // Refused with no result between, or with no interrupt sent (the cancel kept it): not F15.
+    expect(await marked({ outcome: "still-running", ok: false, interruptedTurn: 0 })).toEqual(["stop-marked-unanswered:T3"]);
+    expect(await marked({ outcome: "still-running", ok: false, resultBeforeAnswer: true })).toEqual(["stop-marked-unanswered:T3"]);
+    expect(await marked({ outcome: "nothing-running", ok: false, interruptedTurn: 0, resultBeforeAnswer: true })).toEqual(["stop-marked-unanswered:T3"]);
+  });
 
   it("what a turn the CLI started itself says after a message of ours was folded into it is that message's, and before, the unowned target's", async () => {
     const h = await trace();

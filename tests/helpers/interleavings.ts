@@ -58,7 +58,7 @@ export function schedules<A>(gates: number, actions: readonly A[], limit: number
   return all.slice(0, limit);
 }
 
-export type Action = "steer" | "steer2" | "webSteer" | "send" | "stop" | "stop2" | "answer" | "refuse" | "rewind" | "new" | "crash" | "shutdown" | "retire" | "cliTurn";
+export type Action = "steer" | "steer2" | "webSteer" | "send" | "stop" | "stop2" | "stopHeld" | "cancelBack" | "answer" | "refuse" | "rewind" | "new" | "crash" | "shutdown" | "retire" | "cliTurn";
 
 /** Actions that answer an interrupt: a schedule with one holds every interrupt at `sdk.interrupt` until it. */
 const ANSWERS: readonly Action[] = ["answer", "refuse"];
@@ -97,6 +97,10 @@ async function act(h: TurnHarness, action: Action): Promise<void> {
     case "stop": void h.stop(OWNER); break;
     // A second Stop, overlapping the first: each counts on its own (P2).
     case "stop2": void h.stop(OWNER); break;
+    // A Stop whose cancel the CLI is slow to answer: every cancel from here is held at `sdk.cancel` until `cancelBack`,
+    // so this Stop sends no interrupt meanwhile (its slot is not set) while others are answered.
+    case "stopHeld": scriptedSdk.gates.arm("sdk.cancel"); void h.stop(OWNER); break;
+    case "cancelBack": scriptedSdk.gates.release("sdk.cancel"); break;
     // The CLI answers every interrupt held at `sdk.interrupt`.
     case "answer": scriptedSdk.gates.release("sdk.interrupt"); break;
     // The CLI refuses the oldest interrupt held; the others stay held.
@@ -147,6 +151,7 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>, options: Scena
     }
     for (const g of GATES) scriptedSdk.gates.release(g);
     scriptedSdk.gates.release("cli");
+    scriptedSdk.gates.release("sdk.cancel");
     scriptedSdk.gates.release("sdk.interrupt");
     await h.settle();
     // Past every bounded wait: a stop the CLI did not take (5 s), a close's child wait (10 s).

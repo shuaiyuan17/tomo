@@ -1856,6 +1856,28 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
     await expectHealthy(h);
   });
 
+  it("F15: the turn's result arriving while Stop's interrupt is held, then the CLI refusing it: Stop says still-running, yet the turn that ran whole is marked stopped [P1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { gate: "hold" }, { text: "done" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.gates.arm("sdk.interrupt");
+    const said = h.stop(OWNER);
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("done");
+    scriptedSdk.answerOneInterrupt("reject");
+    await h.settle();
+    expect(await said).toBe(false);
+    expect(h.stops.map((x) => x.outcome)).toEqual(["still-running"]);
+    // P1 wants it unmarked (Stop said the CLI kept it): F15 marks it.
+    expect(t.replyContext.stopped, pinned("F15/P1")).toBe(true);
+    expect(checkTrace(h)).toEqual(["F15:marked-then-kept:T1"]);
+    scriptedSdk.gates.release("sdk.interrupt");
+    await expectHealthy(h);
+  });
+
   it("the boundary: an interrupt a live CLI refused leaves nothing pending, so a crash long after is retried as any session error is [P1, R1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.interruptAnswer = "reject";

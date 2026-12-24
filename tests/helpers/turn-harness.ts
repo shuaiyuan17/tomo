@@ -92,6 +92,8 @@ interface StopRecord {
   lost?: boolean;
   /** The CLI Stop was sent to (`FakeQuery.n`; -1: none built). */
   cli: number;
+  /** The target's turn ended with a result after Stop was pressed and before it answered (its interrupt held meanwhile). */
+  resultBeforeAnswer?: boolean;
 }
 
 /** The unowned-turn target of one turn no request started (a turn the CLI started itself), with `unowned: true`. */
@@ -136,6 +138,8 @@ export interface TurnHarness {
   opens: OpenRecord[];
   prepared: string[];
   stops: StopRecord[];
+  /** Keys a task's stop-for-good marked (`stopTurnsForGood`, I2): their turns end stopped with no Stop's answer. */
+  stoppedForGood: Set<string>;
   /** Each `updateStats` call (what `turn.stats` publishes), with the result object it read. */
   stats: Array<{ key: string; result: object }>;
   send(prompt: string, opts?: SendOptions): TurnHandle;
@@ -245,6 +249,9 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     ...options.deps,
   };
   const manager = new LiveSessionManager(deps, scriptedRuntime(options.timeoutMs ?? 10 * 60_000, options.steering ?? true, opens, prepared));
+  const stoppedForGood = new Set<string>();
+  const stopForGood = manager.stopTurnsForGood.bind(manager);
+  manager.stopTurnsForGood = (key, ...rest) => { stoppedForGood.add(key); return stopForGood(key, ...rest); };
   const sessionOf = (key: string) => (manager as unknown as { liveSessions: Map<string, LiveSession> }).liveSessions.get(key);
 
   const run = (prompt: string, steer: boolean, opts: SendOptions = {}): TurnHandle => {
@@ -325,6 +332,8 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     sdk.event(`stop:${key}:pressed`);
     record.outcome = await manager.stopTurn(key);
     sdk.event(`stop:${key}:${record.outcome}`);
+    const ended = target ? turnsOwnedBy(sdk, target).at(-1)?.end : undefined;
+    if (!record.afterResult && (ended === "result" || ended === "error-result")) record.resultBeforeAnswer = true;
     record.ok = record.outcome === "stopped";
     if (q && q.interrupts.length > before) record.interruptedTurn = q.interrupts[before];
     if (q && q.cancels.length > cancelsBefore) record.cancelAsked = true;
@@ -333,7 +342,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
   };
 
   const harness: TurnHarness = {
-    manager, sdk, deps, handles, unowned, links, completions, opens, prepared, stops, stats,
+    manager, sdk, deps, handles, unowned, links, completions, opens, prepared, stops, stoppedForGood, stats,
     send: (prompt, opts) => run(prompt, false, opts),
     steer: (prompt, opts) => run(prompt, true, opts),
     stop,
@@ -583,6 +592,18 @@ export function checkTrace(h: TurnHarness): string[] {
     } else if (resolvedUnstopped) {
       add(`stop-unmarked:${t.id}`);
     }
+  }
+
+  // P1: a turn marked stopped had a Stop on it that answered `stopped` (or a
+  // task's stop-for-good, I2). F15 is the one known exception: its result
+  // arrived while the interrupt was held, marking it, and the CLI then refused.
+  for (const t of h.handles) {
+    if (t.replyContext.stopped !== true || t.rewound || t.shutdownInterrupted || h.stoppedForGood.has(t.key)) continue;
+    const on = h.stops.filter((s) => s.target === t.id);
+    // A Stop still waiting for its answer may yet say `stopped`.
+    if (on.some((s) => s.ok || s.outcome === undefined)) continue;
+    const f15 = on.some((s) => s.outcome === "still-running" && s.interruptedTurn !== undefined && s.resultBeforeAnswer);
+    add(f15 ? `F15:marked-then-kept:${t.id}` : `stop-marked-unanswered:${t.id}`);
   }
 
   // P2: a Stop whose cancel or interrupt the CLI never answered, its query

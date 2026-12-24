@@ -1,0 +1,676 @@
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
+import { vi } from "vitest";
+
+/**
+ * A scripted stand-in for the Agent SDK's `query()`, for running the REAL
+ * `LiveSession` and `LiveSessionManager` (tests/helpers/turn-harness.ts) with
+ * every turn declared by the test and every boundary a named gate.
+ *
+ * Loaded from a `vi.mock` factory with a dynamic import, so it imports nothing
+ * a test file mocks (the SDK, config, the logger):
+ *
+ *   vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/scripted-sdk.js")).scriptedSdkModuleMock());
+ *
+ * Deterministic by construction: no timers, no randomness (ids are counters;
+ * a new conversation's id is the manager's), and the only I/O is the
+ * transcript line each turn appends under `sessionsDir`. Everything moves on
+ * promises the test resolves.
+ *
+ * What the fake does, as the CLI does:
+ * - pulls input from the prompt generator eagerly (the pull is the hand-off:
+ *   `onPromptHandedOff` fires), unless the `sdk.pull` gate is held;
+ * - a message pulled while no turn runs starts one, on the next queued script;
+ *   one pulled while a turn runs waits in the CLI's queue, is echoed into the
+ *   turn by an `{ echo: true }` step (a tool boundary), and otherwise starts
+ *   the next turn after the result, all queued messages in one batch, each
+ *   echoed first;
+ * - stamps each frame and result with the uuids of the messages its turn took;
+ * - starts its first turn with a `system/init` frame carrying its session id
+ *   (the resumed id, `options.resume`, else the planned one,
+ *   `options.sessionId`, else a new id per CLI process), after writing the
+ *   turn's message to the transcript (`<sessionsDir>/<id>.jsonl`), as the CLI
+ *   does before init;
+ * - echoes queued messages only when the session asked for replays
+ *   (`extraArgs["replay-user-messages"]`, set with `steering` on);
+ * - `interrupt()` ends the running turn with a stamped `error_during_execution`
+ *   result (the SDK stamps every turn that ran); `close()` ends the stream and,
+ *   once `sdk.childExit` passes, the child process.
+ *
+ * Where it is not the CLI (docs/turn-dispatch-invariants.md, "The harness"):
+ * the pull is taken as the hand-off, though the SDK's sendStream may pull a
+ * message it never writes; a script plays in one burst of microtasks unless a
+ * gate holds it; there are no background tasks, only what a script says.
+ */
+
+type ApiErrorKind =
+  | "authentication_failed" | "rate_limit" | "overloaded" | "invalid_request"
+  | "server_error" | "max_output_tokens" | "billing_error" | "unknown";
+
+export interface ResultStep {
+  result: "success" | "error_during_execution" | "error_max_turns" | "error_max_budget_usd";
+  isError?: boolean;
+  errors?: string[];
+  numTurns?: number;
+  /** The result's own text (`result`), shipped by LiveSession only when no frame carried text. */
+  text?: string;
+  /** Stamp other uuids than the turn's own ("none": unstamped, as an older CLI or a CLI-started turn). */
+  uuids?: "none" | string[];
+  /**
+   * A zeroed result, as the SDK reports a session-scoped failure with no
+   * triggering send (a crashed worker): no uuids, no turns, no usage.
+   */
+  zeroed?: true;
+  origin?: { kind: string; runId?: string };
+}
+
+/** One step of a turn's script. */
+export type ScriptStep =
+  | { text: string; aborted?: boolean; uuid?: string; supersedes?: string[] }
+  | { thinking: string }
+  | { tool: string; id?: string; input?: Record<string, unknown> }
+  | { toolResult: string; id?: string; isError?: boolean }
+  | { apiError: ApiErrorKind; text?: string }
+  /**
+   * A tool boundary: every message waiting in the CLI's queue is taken into
+   * this turn and echoed. `silent`: taken with no echo (a lost replay frame);
+   * `text`: echoed with other text than was sent; `origin`: the echo carries
+   * one (the CLI folding a queued message into a task-notification turn).
+   */
+  | { echo: true; silent?: true; text?: string; origin?: { kind: string; runId?: string } }
+  /** Wait here until the test releases the gate (armed when the script is queued). */
+  | { gate: string }
+  | ResultStep
+  /** The event stream rejects with this message (an SDK or transport error). */
+  | { throws: string }
+  /** The event stream ends with no result. */
+  | { end: true }
+  /** The CLI process exits with this code: the stream rejects as the SDK's transport does. */
+  | { exit: number }
+  /** The CLI process is killed by this signal: the SDK's message is "terminated by signal <name>". */
+  | { signal: string }
+  /** The turn never ends on its own (an interrupt, close or crash ends it). */
+  | { hang: true }
+  | { event: Record<string, unknown> };
+
+/** A turn's script, or a function of the text the turn was started with. */
+export type TurnScript = ScriptStep[] | ((prompt: string) => ScriptStep[]);
+
+const TERMINAL = (s: ScriptStep): boolean =>
+  "result" in s || "throws" in s || "end" in s || "exit" in s || "signal" in s || "hang" in s;
+
+/** The SDK transport's error for a child that died (`getProcessExitError` in the bundled sdk.mjs). */
+const exitMessage = (code: number): string => `Claude Code process exited with code ${code}`;
+export const signalMessage = (signal: string): string => `Claude Code process terminated by signal ${signal}`;
+
+/** What the fake answers for a turn no script was queued for. */
+export const replyTo = (prompt: string): string => `re:${prompt}`;
+
+/** The default turn: one text block answering the prompt, then success. */
+const defaultScript = (prompt: string): ScriptStep[] => [{ text: replyTo(prompt) }, { result: "success" }];
+
+interface Deferred { promise: Promise<void>; resolve: () => void }
+function deferred(): Deferred {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
+/**
+ * Named gates. `pass(name)` waits while the gate is armed; `release(name)`
+ * opens it (for every waiter, and for later passes until it is armed again).
+ * `reached(name)` resolves once something waits at, or has passed, the gate.
+ */
+class Gates {
+  private armed = new Set<string>();
+  private waiters = new Map<string, Deferred[]>();
+  private seen = new Map<string, Deferred>();
+  /** Every pass in order, for a failing test's trace. */
+  readonly log: string[] = [];
+
+  arm(name: string): void { this.armed.add(name); }
+  isArmed(name: string): boolean { return this.armed.has(name); }
+
+  release(name: string): void {
+    this.armed.delete(name);
+    for (const w of this.waiters.get(name)?.splice(0) ?? []) w.resolve();
+  }
+
+  /** Is something waiting at the gate now? */
+  isWaiting(name: string): boolean { return (this.waiters.get(name)?.length ?? 0) > 0; }
+
+  reached(name: string): Promise<void> { return this.seenOf(name).promise; }
+
+  async pass(name: string, cancel?: Promise<void>): Promise<void> {
+    this.log.push(name);
+    this.seenOf(name).resolve();
+    if (!this.armed.has(name)) return;
+    const w = deferred();
+    const list = this.waiters.get(name) ?? [];
+    list.push(w);
+    this.waiters.set(name, list);
+    await (cancel ? Promise.race([w.promise, cancel]) : w.promise);
+  }
+
+  private seenOf(name: string): Deferred {
+    let d = this.seen.get(name);
+    if (!d) this.seen.set(name, d = deferred());
+    return d;
+  }
+}
+
+interface UserMessage { uuid?: string; message?: { content?: unknown }; priority?: string }
+
+/** The query options the fake reads. */
+interface QueryOptions {
+  env?: Record<string, string>;
+  resume?: string;
+  sessionId?: string;
+  extraArgs?: Record<string, string | null>;
+}
+
+/** The text of a user message as the CLI would echo it. */
+function messageText(msg: UserMessage): string {
+  const content = msg.message?.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((b: { type?: string; text?: string }) => (b?.type === "text" ? b.text ?? "" : "")).join("");
+}
+
+/** One input the fake took from a session, and what became of it. */
+export interface TakenInput { uuid: string; text: string; steered: boolean; turn?: number }
+
+/** One turn the fake ran on a session. */
+export interface FakeTurn {
+  n: number;
+  inputs: string[];
+  /** How it ended. */
+  end?: "result" | "error-result" | "interrupted" | "throws" | "end" | "exit" | "closed";
+  echoed: string[];
+  /** Folded in with no echo, or with another text (`{ echo, silent | text }`). */
+  unechoed: string[];
+  /** API error frames and result errors it reported. */
+  errors: string[];
+}
+
+/** A text block a CLI turn produced: which turn of which CLI. */
+export interface ProducedBlock { text: string; query: number; turn: number }
+
+type Sentinel = { __throw: Error } | { __end: true };
+
+/** One fake `Query` (one LiveSession's CLI). */
+export class FakeQuery {
+  readonly key: string;
+  readonly inputs: TakenInput[] = [];
+  readonly turns: FakeTurn[] = [];
+  readonly interrupts: number[] = [];
+  /** The session id this CLI reports (system/init, results). */
+  readonly sessionId: string;
+  /** What the session asked for: `resume`, `sessionId`, replays. */
+  readonly options: { resume?: string; sessionId?: string; replays: boolean };
+  closed = false;
+  private events: Array<Record<string, unknown> | Sentinel> = [];
+  private wake: (() => void) | null = null;
+  private queued: UserMessage[] = [];
+  private running: { turn: FakeTurn; abort: Deferred; aborted: boolean } | null = null;
+  /** What `transport.process` answers: LiveSession waits on it in whenClosed(). */
+  readonly transport: { process: { exitCode: number | null; signalCode: string | null; once(ev: string, fn: () => void): void } };
+  private exitListeners: Array<() => void> = [];
+  /** The child is gone: nothing more is pulled, run or emitted. */
+  private dead = false;
+  private initSent = false;
+  readonly n: number;
+
+  constructor(private readonly sdk: ScriptedSdk, private readonly prompt: AsyncGenerator<UserMessage>, key: string, options: QueryOptions) {
+    this.key = key;
+    this.n = sdk.queries.length;
+    this.options = {
+      ...(options.resume ? { resume: options.resume } : {}),
+      ...(options.sessionId ? { sessionId: options.sessionId } : {}),
+      replays: options.extraArgs !== undefined && "replay-user-messages" in options.extraArgs,
+    };
+    this.sessionId = options.resume ?? options.sessionId ?? `sdk-${key}-${sdk.nextId()}`;
+    this.transport = {
+      process: {
+        exitCode: null,
+        signalCode: null,
+        once: (_ev: string, fn: () => void) => { this.exitListeners.push(fn); },
+      },
+    };
+    void this.pump();
+  }
+
+  /** Is a turn running on this CLI now? */
+  get busy(): boolean { return this.running !== null; }
+
+  /** The turn running now, if any. */
+  get runningTurn(): FakeTurn | null { return this.running?.turn ?? null; }
+
+  private push(event: Record<string, unknown> | Sentinel): void {
+    if (this.dead && !("__throw" in event)) return;
+    this.events.push(event);
+    const w = this.wake;
+    this.wake = null;
+    w?.();
+  }
+
+  private async pump(): Promise<void> {
+    try {
+      for (;;) {
+        await this.sdk.gates.pass("sdk.pull");
+        if (this.closed) return;
+        const next = await this.prompt.next();
+        if (next.done || this.closed) return;
+        const msg = next.value;
+        const uuid = msg.uuid ?? `u${this.sdk.nextId()}`;
+        msg.uuid = uuid;
+        const steered = this.running !== null || this.queued.length > 0;
+        this.inputs.push({ uuid, text: messageText(msg), steered });
+        // Pulled after the child died: the SDK's write fails, no turn takes it.
+        if (this.dead) return;
+        if (this.running || this.queued.length > 0) { this.queued.push(msg); continue; }
+        void this.runTurn([msg], false);
+      }
+    } catch {
+      // The generator was closed under the pull: the session is gone.
+    }
+  }
+
+  private async runTurn(messages: UserMessage[], echoFirst: boolean, own?: ScriptStep[]): Promise<void> {
+    const turn: FakeTurn = { n: this.sdk.nextTurnNumber(), inputs: messages.map((m) => m.uuid!), echoed: [], unechoed: [], errors: [] };
+    this.turns.push(turn);
+    for (const m of messages) {
+      const taken = this.inputs.find((i) => i.uuid === m.uuid);
+      if (taken) taken.turn = turn.n;
+    }
+    const running = { turn, abort: deferred(), aborted: false };
+    this.running = running;
+    this.sdk.turnStarted(this.key);
+    try {
+      if (this.sdk.sessionsDir && messages.length > 0) {
+        appendFileSync(join(this.sdk.sessionsDir, `${this.sessionId}.jsonl`), `${JSON.stringify({ type: "user", uuid: messages[0]!.uuid, sessionId: this.sessionId })}\n`);
+      }
+      if (!this.initSent) {
+        this.initSent = true;
+        this.push({ type: "system", subtype: "init", session_id: this.sessionId, model: "test-model", tools: [], mcp_servers: [] });
+      }
+      if (echoFirst) for (const m of messages) this.echo(turn, m);
+      const prompt = messages.map(messageText).join("\n");
+      const steps = own ? [...own] : this.sdk.takeScript(prompt);
+      for (const step of own ?? []) if ("gate" in step) this.sdk.gates.arm(step.gate);
+      if (!steps.some(TERMINAL)) steps.push({ result: "success" });
+      for (const step of steps) {
+        if (running.aborted || this.closed) break;
+        const done = await this.play(step, turn, running);
+        if (done) break;
+      }
+    } finally {
+      if (this.running === running) this.running = null;
+      this.sdk.turnEnded(this.key);
+    }
+    if (!this.closed && !this.dead && this.queued.length > 0 && turn.end !== "throws" && turn.end !== "exit" && turn.end !== "end") {
+      // Without replays the next batch is taken silently, as an echo step's would be.
+      void this.runTurn(this.queued.splice(0), true);
+    }
+  }
+
+  private echo(turn: FakeTurn, m: UserMessage, how: { silent?: true; text?: string; origin?: { kind: string; runId?: string } } = {}): void {
+    const taken = this.inputs.find((i) => i.uuid === m.uuid);
+    if (taken) taken.turn = turn.n;
+    if (how.silent || !this.options.replays) { turn.unechoed.push(m.uuid!); return; }
+    if (how.text !== undefined) turn.unechoed.push(m.uuid!);
+    else turn.echoed.push(m.uuid!);
+    this.push({
+      type: "user", isReplay: true, uuid: m.uuid,
+      ...(how.origin ? { origin: how.origin } : {}),
+      message: { role: "user", content: how.text ?? m.message?.content ?? "" },
+    });
+  }
+
+  private stamp(turn: FakeTurn): Record<string, unknown> {
+    const uuids = [...turn.inputs, ...turn.echoed];
+    return uuids.length ? { user_message_uuids: uuids, user_message_uuid: uuids.at(-1) } : {};
+  }
+
+  /** One step; true when the turn is over. */
+  private async play(step: ScriptStep, turn: FakeTurn, running: { abort: Deferred; aborted: boolean }): Promise<boolean> {
+    const id = () => `${this.sdk.nextId()}`;
+    if ("gate" in step) {
+      await this.sdk.gates.pass(step.gate, running.abort.promise);
+      return false;
+    }
+    if ("hang" in step) {
+      await running.abort.promise;
+      return true;
+    }
+    if ("echo" in step) {
+      for (const m of this.queued.splice(0)) {
+        turn.inputs.push(m.uuid!);
+        this.echo(turn, m, step);
+      }
+      return false;
+    }
+    // Before `text`: these steps carry a `text` too.
+    if ("result" in step) {
+      const failed = step.result !== "success" || step.isError === true;
+      turn.end = failed ? "error-result" : "result";
+      turn.errors.push(...step.errors ?? []);
+      this.push(this.resultEvent(turn, step));
+      return true;
+    }
+    if ("apiError" in step) {
+      turn.errors.push(step.apiError);
+      this.push({ type: "assistant", uuid: `a${id()}`, error: step.apiError, ...this.stamp(turn), message: { id: `m${id()}`, role: "assistant", content: [{ type: "text", text: step.text ?? `API Error: ${step.apiError}` }] } });
+      return false;
+    }
+    if ("text" in step) {
+      this.sdk.produced(step.text, this.n, turn.n);
+      this.push({
+        type: "assistant", uuid: step.uuid ?? `a${id()}`, ...this.stamp(turn),
+        ...(step.aborted ? { aborted: true } : {}),
+        ...(step.supersedes ? { supersedes: step.supersedes } : {}),
+        message: { id: `m${id()}`, role: "assistant", content: [{ type: "text", text: step.text }] },
+      });
+      return false;
+    }
+    if ("thinking" in step) {
+      this.push({ type: "assistant", uuid: `a${id()}`, ...this.stamp(turn), message: { id: `m${id()}`, role: "assistant", content: [{ type: "thinking", thinking: step.thinking, signature: "s" }] } });
+      return false;
+    }
+    if ("tool" in step) {
+      this.push({ type: "assistant", uuid: `a${id()}`, ...this.stamp(turn), message: { id: `m${id()}`, role: "assistant", content: [{ type: "tool_use", id: step.id ?? `t${id()}`, name: step.tool, input: step.input ?? {} }] } });
+      return false;
+    }
+    if ("toolResult" in step) {
+      this.push({ type: "user", uuid: `r${id()}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: step.id ?? "t", content: step.toolResult, is_error: step.isError === true }] } });
+      return false;
+    }
+    if ("event" in step) {
+      this.push(step.event);
+      return false;
+    }
+    if ("throws" in step) {
+      turn.end = "throws";
+      this.push({ __throw: new Error(step.throws) });
+      return true;
+    }
+    if ("end" in step) {
+      turn.end = "end";
+      this.push({ __end: true });
+      return true;
+    }
+    if ("signal" in step) {
+      turn.end = "exit";
+      this.exitChild(null, step.signal);
+      this.push({ __throw: new Error(signalMessage(step.signal)) });
+      return true;
+    }
+    turn.end = "exit";
+    this.exitChild(step.exit);
+    this.push({ __throw: new Error(exitMessage(step.exit)) });
+    return true;
+  }
+
+  private resultEvent(turn: FakeTurn, step: ResultStep): Record<string, unknown> {
+    const stamp = step.zeroed || step.uuids === "none" ? {} : Array.isArray(step.uuids) ? { user_message_uuids: step.uuids } : this.stamp(turn);
+    if (step.text !== undefined) this.sdk.produced(step.text, this.n, turn.n);
+    return {
+      type: "result",
+      subtype: step.result,
+      is_error: step.isError ?? step.result !== "success",
+      ...(step.errors ? { errors: step.errors } : {}),
+      num_turns: step.zeroed ? 0 : step.numTurns ?? 1,
+      ...(step.text !== undefined ? { result: step.text } : {}),
+      ...(step.origin ? { origin: step.origin } : {}),
+      session_id: this.sessionId,
+      total_cost_usd: 0,
+      duration_ms: step.zeroed ? 0 : 1,
+      usage: step.zeroed
+        ? { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+        : { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      ...stamp,
+    };
+  }
+
+  private exitChild(code: number | null, signal?: string): void {
+    this.dead = true;
+    if (this.transport.process.exitCode !== null || this.transport.process.signalCode !== null) return;
+    this.transport.process.exitCode = code;
+    this.transport.process.signalCode = signal ?? null;
+    for (const fn of this.exitListeners.splice(0)) fn();
+  }
+
+  /**
+   * A turn the CLI starts on its own (a background task's report): no input,
+   * no uuid, run now on `steps`. Ignored while a turn runs, as the CLI would
+   * queue it.
+   */
+  cliTurn(steps: ScriptStep[]): void {
+    if (this.running || this.closed || this.dead) return;
+    void this.runTurn([], false, steps);
+  }
+
+  /** Crash the CLI now, whatever it is doing: the child exits (or is killed by `signal`) and the stream rejects. */
+  crash(code = 1, signal?: string): void {
+    if (this.closed || this.dead) return;
+    if (this.running) { this.running.turn.end = "exit"; this.running.aborted = true; this.running.abort.resolve(); }
+    this.exitChild(signal ? null : code, signal);
+    this.push({ __throw: new Error(signal ? signalMessage(signal) : exitMessage(code)) });
+  }
+
+  // --- the Query surface LiveSession uses ---
+
+  [Symbol.asyncIterator](): AsyncIterator<Record<string, unknown>> {
+    return {
+      next: async () => {
+        for (;;) {
+          if (this.closed) return { done: true, value: undefined };
+          const event = this.events.shift();
+          if (event === undefined) {
+            await new Promise<void>((r) => { this.wake = r; });
+            continue;
+          }
+          if ("__throw" in event) throw event.__throw;
+          if ("__end" in event) return { done: true, value: undefined };
+          return { done: false, value: event };
+        }
+      },
+      return: async () => { this.close(); return { done: true, value: undefined }; },
+    };
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    if (this.running) {
+      this.running.turn.end ??= "closed";
+      this.running.aborted = true;
+      this.running.abort.resolve();
+    }
+    const w = this.wake;
+    this.wake = null;
+    w?.();
+    void this.sdk.gates.pass("sdk.childExit").then(() => this.exitChild(0));
+  }
+
+  async interrupt(): Promise<{ still_queued: string[] }> {
+    this.interrupts.push(this.running?.turn.n ?? 0);
+    await this.sdk.gates.pass("sdk.interrupt");
+    if (this.sdk.interruptAnswer === "reject") throw new Error("interrupt refused");
+    // A message the CLI holds but no turn took survives (SDKControlInterruptResponse.still_queued).
+    const stillQueued = this.queued.map((m) => m.uuid!);
+    const running = this.running;
+    if (!running || this.closed) return { still_queued: stillQueued };
+    running.aborted = true;
+    running.turn.end = "interrupted";
+    running.abort.resolve();
+    this.push(this.resultEvent(running.turn, { result: "error_during_execution", isError: true }));
+    return { still_queued: stillQueued };
+  }
+
+  async getContextUsage(): Promise<{ totalTokens: number; maxTokens: number; percentage: number; categories: Array<{ name: string; tokens: number }> }> {
+    await this.sdk.gates.pass("sdk.contextUsage");
+    return { totalTokens: 1000, maxTokens: 200_000, percentage: 0.5, categories: [{ name: "conversation", tokens: 1000 }] };
+  }
+
+  get mcpServerStatus(): (() => Promise<unknown[]>) | undefined {
+    if (!this.sdk.answersMcpStatus) return undefined;
+    return async () => { await this.sdk.gates.pass("sdk.mcpStatus"); return []; };
+  }
+
+  async stopTask(): Promise<void> {}
+  async backgroundTasks(): Promise<boolean> { return false; }
+  async setMcpServers(servers: Record<string, unknown>): Promise<{ added: string[]; removed: string[]; errors: Record<string, string> }> {
+    return { added: Object.keys(servers), removed: [], errors: {} };
+  }
+}
+
+/** The fake SDK's state for one test: scripts, gates, every query and what ran on it. */
+export class ScriptedSdk {
+  gates = new Gates();
+  readonly queries: FakeQuery[] = [];
+  private scripts: TurnScript[] = [];
+  private keyed = new Map<string, ScriptStep[]>();
+  private ids = 0;
+  private turnNumbers = 0;
+  private active = new Map<string, number>();
+  /** Most turns running at once on one key, across every CLI of that key. */
+  maxConcurrentTurnsPerKey = 0;
+  /** What an interrupt does once `sdk.interrupt` passes: end the turn (the CLI's answer) or reject. */
+  interruptAnswer: "answer" | "reject" = "answer";
+  /** Offer `mcpServerStatus()` (behind the `sdk.mcpStatus` gate): the manager's pre-turn MCP read. */
+  answersMcpStatus = false;
+  /** Every text block a CLI turn produced, in order (texts are unique per test, or retried as a whole). */
+  readonly blocks: ProducedBlock[] = [];
+  /** Where each CLI appends its transcript (the harness sets it to the test's SDK sessions dir). */
+  sessionsDir: string | undefined;
+
+  reset(): void {
+    this.gates = new Gates();
+    this.queries.length = 0;
+    this.scripts = [];
+    this.keyed.clear();
+    this.ids = 0;
+    this.turnNumbers = 0;
+    this.active.clear();
+    this.maxConcurrentTurnsPerKey = 0;
+    this.interruptAnswer = "answer";
+    this.answersMcpStatus = false;
+    this.blocks.length = 0;
+  }
+
+  produced(text: string, query: number, turn: number): void { this.blocks.push({ text, query, turn }); }
+
+  /** Queue scripts for the next turns, in order, across every session. Their gates are armed now. */
+  script(...scripts: TurnScript[]): void {
+    for (const s of scripts) {
+      if (Array.isArray(s)) for (const step of s) if ("gate" in step) this.gates.arm(step.gate);
+      this.scripts.push(s);
+    }
+  }
+
+  /**
+   * The script for the first turn whose batch starts with `prompt`, ahead of
+   * the queue: a test whose turns may reach the CLI out of order still gives
+   * each its own. Taken once; its gates are armed now.
+   */
+  scriptFor(prompt: string, steps: ScriptStep[]): void {
+    for (const step of steps) if ("gate" in step) this.gates.arm(step.gate);
+    this.keyed.set(prompt, steps);
+  }
+
+  /** Drop the scripts no turn took; how many there were. */
+  dropScripts(): number { return this.scripts.splice(0).length; }
+
+  takeScript(prompt: string): ScriptStep[] {
+    const first = prompt.split("\n")[0]!;
+    const own = this.keyed.get(first);
+    if (own) {
+      this.keyed.delete(first);
+      return [...own];
+    }
+    const s = this.scripts.shift();
+    if (!s) return defaultScript(prompt);
+    const steps = typeof s === "function" ? s(prompt) : [...s];
+    for (const step of steps) if ("gate" in step && typeof s === "function") this.gates.arm(step.gate);
+    return steps;
+  }
+
+  /** The newest CLI built for `key`. */
+  current(key: string): FakeQuery | undefined {
+    return [...this.queries].reverse().find((q) => q.key === key);
+  }
+
+  /** The session id of the newest CLI built for `key`. */
+  sessionIdFor(key: string): string {
+    const q = this.current(key);
+    if (!q) throw new Error(`no CLI was built for ${key}`);
+    return q.sessionId;
+  }
+
+  nextId(): number { return ++this.ids; }
+  nextTurnNumber(): number { return ++this.turnNumbers; }
+
+  turnStarted(key: string): void {
+    const n = (this.active.get(key) ?? 0) + 1;
+    this.active.set(key, n);
+    this.maxConcurrentTurnsPerKey = Math.max(this.maxConcurrentTurnsPerKey, n);
+  }
+
+  turnEnded(key: string): void { this.active.set(key, (this.active.get(key) ?? 1) - 1); }
+
+  /** Every turn run on `key`, oldest first, across its CLIs. */
+  turnsOn(key: string): FakeTurn[] { return this.queries.filter((q) => q.key === key).flatMap((q) => q.turns); }
+
+  /** Every input taken on `key`, across its CLIs. */
+  inputsOn(key: string): TakenInput[] { return this.queries.filter((q) => q.key === key).flatMap((q) => q.inputs); }
+}
+
+/**
+ * The modules a turn-harness test file mocks besides the SDK, for the manager
+ * and the session alone (no workspace, no store):
+ *
+ *   vi.mock("../src/config.js", async () => (await import("./helpers/scripted-sdk.js")).turnConfigModuleMock());
+ *   vi.mock("../src/logger.js", async () => (await import("./helpers/scripted-sdk.js")).turnLoggerModuleMock());
+ *   vi.mock("../src/agent/sdk-options.js", async () => (await import("./helpers/scripted-sdk.js")).turnSdkOptionsModuleMock());
+ *
+ * The SDK sessions dir is a fresh temp dir (compact triggers are looked for
+ * there); the idle reaper is off.
+ */
+export async function turnConfigModuleMock() {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  return {
+    config: {
+      sdkSessionsDir: mkdtempSync(join(tmpdir(), "tomo-turn-harness-")),
+      liveSessionTimeoutMs: 10 * 60_000,
+      liveSessionIdleTimeoutMs: 0,
+      showThinking: false,
+      lcm: { blockSpawnAtPct: 80 },
+    },
+  };
+}
+
+export function turnLoggerModuleMock() {
+  return { log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } };
+}
+
+export function turnSdkOptionsModuleMock() {
+  return { usesLcmCompact: () => true, sdkOptions: () => ({}) };
+}
+
+/** The one fake per test file (vitest isolates files); `reset()` per test. */
+export const scriptedSdk = new ScriptedSdk();
+
+export function scriptedSdkModuleMock() {
+  return {
+    query: vi.fn(({ prompt, options = {} }: { prompt: AsyncGenerator<UserMessage>; options?: QueryOptions }) => {
+      const q = new FakeQuery(scriptedSdk, prompt, options.env?.TOMO_SESSION_KEY ?? "", options);
+      scriptedSdk.queries.push(q);
+      return q;
+    }),
+    createSdkMcpServer: vi.fn((opts: { name: string }) => ({ type: "sdk", name: opts.name, instance: {} })),
+    tool: vi.fn((name: string, description: string, inputSchema: unknown, handler: unknown) => ({ name, description, inputSchema, handler })),
+  };
+}

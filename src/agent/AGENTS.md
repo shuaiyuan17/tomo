@@ -10,6 +10,8 @@ Rules that cross files; module headers hold the detail. Sub-sessions: `subsessio
 
 ## Live sessions
 
+What the turn path keeps true, where, and which test holds it: `docs/turn-dispatch-invariants.md`. The harness for it (scripted SDK, gates at every await point, every interleaving): `tests/helpers/turn-harness.ts`.
+
 - **Several subscriptions** (`experimental.subscriptionProfiles`, off; `auth.profiles`, 2–8): a new conversation takes the account with most room and stays; moving off a full one is `experimental.subscriptionFailover` (off: terms-of-service risk), never for a busy session. A missing `get_usage` reading never blocks or moves a turn, nor means spare capacity. Profiles share the SDK session ID and only the workspace transcript. A mid-turn limit gets one retry, only on a confirmed account-wide five-hour or weekly rejection with no work run and nothing shipped.
 - **A live session is a CLI child plus its stdio MCP servers.** `reapIdleSessions` (`liveSessionIdleTimeoutMs`, 60 min, 0 off) closes one only with no turn in any phase, live task (ambient watchers included), task report due, pending compact, MCP reconnect, or SDK id the registry has not stored.
 - **A reaped or prompt-retired session stays in the map, closing, until its child exits** (`whenClosed`, bounded by `IDLE_REAP_CLOSE_WAIT_MS` > the SDK's close-to-SIGKILL time), since the child may still append: the next message waits then resumes (re-checking any rewind hold per wake), `/rewind` waits to snapshot, compact reservations are refused, the prompt sweep skips it.

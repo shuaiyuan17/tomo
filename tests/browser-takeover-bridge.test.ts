@@ -315,6 +315,27 @@ describe("the takeover bridge", () => {
     expect(typed()).toEqual([]);
   });
 
+  it("a page that never stops moving within its site does not keep input, or the stop behind it, waiting", async () => {
+    let n = 0;
+    const { seen, send, stop } = await bridgeAsking({ url: "https://www.example.com/", frame: "https://auth.example.com/widget" }, (ask, answer) => {
+      writeFileSync(`${logPath}.go`, `https://w${++n}.example.com/`);
+      answer(ask.id, true);
+    });
+    send(loadFrame(0), text("typed", 0));
+    await vi.waitFor(() => expect(seen.find((m) => m.t === "hold")).toMatchObject({ reason: "stale" }), { timeout: 5_000 });
+    await stop();
+    expect(typed()).toEqual([]);
+  });
+
+  it("asks once about a frame of the page's own site, however often it loads", async () => {
+    const { seen, send, stop } = await bridgeAsking({ url: "https://www.example.com/", frame: "https://auth.example.com/widget" }, (ask, answer) => answer(ask.id, true));
+    send(loadFrame(0), loadFrame(0), loadFrame(0), text("typed", 0));
+    await vi.waitFor(() => expect(typed()).toHaveLength(1), { timeout: 5_000 });
+    await stop();
+    expect(seen.filter((m) => m.t === "ask")).toHaveLength(1);
+    expect(seen.some((m) => m.t === "hold")).toBe(false);
+  });
+
   it.each([
     ["the site's own", "http://www.example.com/frame", false],
     ["one gone on with", "http://widget.example.org/", true],

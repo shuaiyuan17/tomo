@@ -211,7 +211,7 @@ async function bridgeFrame(b: BridgeState, url: string): Promise<void> {
   if (origin === b.origin || b.frames.has(origin)) return;
   // Shown already: an iframe's target reports the same address more than once.
   if (b.held?.reason === "frame" && b.held.origin === origin) return;
-  if (await bridgeSameSite(b, origin)) return;
+  if (await bridgeSameSite(b, origin)) { b.frames.add(origin); return; }
   b.nav++;
   await bridgeHold(b, url, "frame");
 }
@@ -327,12 +327,15 @@ async function bridgeForShownPage(b: BridgeState, m: Record<string, unknown>): P
   const move = (m.t === "mouse" && m.type !== "down" && m.type !== "up") || m.t === "wheel";
   // A navigation that already happened counts before this input (a pointer move needs no such care).
   // Waiting for an `ask` gives the page time to go on: look again until a look waited for nothing.
-  if (!move) {
-    let asked: number;
-    do { asked = b.asked; await bridgeEvents(b); } while (b.asked !== asked && !b.held);
+  // A page that keeps asking is not waited out (a stop is queued behind this input): the input is dropped.
+  let settled = move;
+  for (let looks = 0; !settled && !b.held && looks < 5; looks++) {
+    const asked = b.asked;
+    await bridgeEvents(b);
+    settled = b.asked === asked;
   }
   if (b.held) return false;
-  if (m.v === b.nav) return true;
+  if (settled && m.v === b.nav) return true;
   if (!move) await bridgeHold(b, b.current.url, "stale");
   return false;
 }

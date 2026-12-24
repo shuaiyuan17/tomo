@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, vi } from "vitest";
@@ -229,13 +229,13 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
         h.delivered.push(block);
       },
       onBlockAbandoned: () => { h.abandoned++; },
-      // TurnRunner's rule: shipped, folded or joined, or (a web steer) handed off counts as shipped.
-      hasShipped: () => h.shipped.length > 0 || h.folded || h.joined || h.steerHandedOff,
+      // TurnRunner's rule: shipped or joined, or (a web steer) handed off counts as shipped.
+      hasShipped: () => h.shipped.length > 0 || h.joined || h.steerHandedOff,
       onPromptHandedOff: () => { h.promptHandedOff++; },
       flushOnShutdown: () => { h.flushedOnShutdown++; return h.shipped.length > 0; },
       onShutdownInterrupted: () => { h.shutdownInterrupted = true; },
       onRewound: () => { h.rewound = true; },
-      // As TurnRunner: every steer records a fold; only a web request (one with a requestId) gets the join hooks.
+      // Every steer records a fold (the manager calls it); as TurnRunner, only a web request (one with a requestId) gets the join hooks.
       ...(steer ? { onFolded: () => { h.folded = true; } } : {}),
       ...(opts.web && steer ? {
         onJoined: () => { h.joined = true; return false; },
@@ -331,6 +331,37 @@ function endsInRetry(turn: FakeTurn): boolean {
     || turn.errors.includes("authentication_failed");
 }
 
+/**
+ * Whether the CLI wrote this message into the transcript of the conversation
+ * `turn` ran in: a user line with its uuid, or a folded message's
+ * `queued_command` attachment. Read independently of the code under test.
+ */
+function transcriptHolds(sdk: ScriptedSdk, turn: FakeTurn, uuid: string): boolean {
+  const q = sdk.queries.find((query) => query.turns.includes(turn));
+  if (!q || !sdk.sessionsDir) return false;
+  let text: string;
+  try { text = readFileSync(join(sdk.sessionsDir, `${q.sessionId}.jsonl`), "utf8"); } catch { return false; }
+  return text.split("\n").some((line) => {
+    if (!line) return false;
+    const e = JSON.parse(line) as { type?: string; uuid?: string; attachment?: { type?: string; source_uuid?: string } };
+    return e.type === "user" ? e.uuid === uuid : e.attachment?.type === "queued_command" && e.attachment.source_uuid === uuid;
+  });
+}
+
+/**
+ * R3 for a steer the CLI folded into `turn`, which then died: it is merged
+ * into that turn's retry when the owner ran again and the transcript holds
+ * the steer (then it must not run again), else it runs once on its own.
+ */
+function foldMergesIntoRetry(sdk: ScriptedSdk, t: TurnHandle, turn: FakeTurn): boolean {
+  const owner = ownerText(sdk, t.key, turn);
+  const ownerRanAgain = owner !== undefined && sdk.turnsOn(t.key).some((later) => later.n > turn.n && ownerText(sdk, t.key, later) === owner);
+  // The uuid that turn took: a run of its own later sends it under another.
+  const uuids = sdk.inputsOn(t.key).filter((i) => i.text === t.prompt).map((i) => i.uuid)
+    .filter((u) => turn.inputs.includes(u) || turn.echoed.includes(u) || turn.unechoed.includes(u));
+  return ownerRanAgain && uuids.some((u) => transcriptHolds(sdk, turn, u));
+}
+
 /** Every violation in the recorded trace, as codes. */
 export function checkTrace(h: TurnHarness): string[] {
   const { sdk } = h;
@@ -366,22 +397,32 @@ export function checkTrace(h: TurnHarness): string[] {
       }
     }
     if (t.outcome.kind === "resolved" && t.outcome.value === STEER_MERGED) {
+      const took = turnsTaking(sdk, t.key, t.prompt);
       if (!t.steer) add(`merged-not-steer:${t.id}`);
-      else if (turnsTaking(sdk, t.key, t.prompt).length === 0) add(`merged-untaken:${t.id}`);
+      else if (took.length === 0) add(`merged-untaken:${t.id}`);
+      // R3: merged into a turn that died, so only into its retry, which must resume a conversation holding it.
+      else if (took.every((turn) => SESSION_ERROR_ENDS.has(turn.end)) && !took.some((turn) => foldMergesIntoRetry(sdk, t, turn))) add(`merged-lost:${t.id}`);
     }
     if (t.outcome.kind === "rejected" && t.outcome.error instanceof SteerDeclinedError && !t.steer) add(`declined-not-steer:${t.id}`);
 
     // A message reaches the model in one CLI turn, or again only when a
     // session error ended every earlier one before anything shipped (R1),
-    // each of them its own: a steer folded into another request's turn
-    // shares that turn's fate and never runs again on its own (ST1, R3).
+    // each of them its own; or a steer folded into another request's turn
+    // that died runs once on its own, unless that turn's retry holds it (R3).
     const taking = turnsTaking(sdk, t.key, t.prompt);
     if (taking.length > 1) {
       const earlier = taking.slice(0, -1);
       const retried = earlier.every(endsInRetry)
         && !t.shipped.some((b) => producers(sdk, b).some((p) => earlier.some((e) => e.n === p.turn)));
       const ownedEarlier = earlier.every((turn) => ownerText(sdk, t.key, turn) === t.prompt);
-      if (!(retried && ownedEarlier)) add(`${t.steer ? "steer-rerun" : "rerun"}:${t.id}`);
+      const foldRerun = t.steer && t.folded && earlier.length === 1 && SESSION_ERROR_ENDS.has(earlier[0]!.end)
+        && ownerText(sdk, t.key, taking.at(-1)!) === t.prompt && !foldMergesIntoRetry(sdk, t, earlier[0]!);
+      if (!(retried && ownedEarlier) && !foldRerun) add(`${t.steer ? "steer-rerun" : "rerun"}:${t.id}`);
+    }
+    // R3: a chat steer folded into a turn that died is answered, merged or on its own, never failed with that death.
+    if (t.steer && t.folded && !t.steerHandedOff && !t.joined && t.outcome.kind === "rejected" && taking.length === 1
+      && SESSION_ERROR_ENDS.has(taking[0]!.end) && /process (?:exited|terminated by signal)/.test(t.outcome.error.message)) {
+      add(`folded-unanswered:${t.id}`);
     }
     // R1: a CLI killed by a signal before anything shipped is retried like
     // any other exit. Not retried: the one CLI turn that took it ran on the

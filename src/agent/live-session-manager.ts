@@ -28,6 +28,8 @@ import type { ModelRef } from "../runtime/model-ref.js";
 import type { PreparedOpencodeSession } from "../runtime/opencode/index.js";
 import type { RuntimeSession } from "../runtime/session.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
+import type { TurnRequest } from "./turn-request.js";
+import { createTurnAttempt, transcriptHoldsMessage } from "./folded-steer.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { assertSharedProfileHistory, profileMonitorForModel, requireAvailableProfile, subscriptionFailoverEnabled } from "./subscription-routing.js";
 import type { SubscriptionProfileMonitor, SubscriptionProfile } from "./subscription-profiles.js";
@@ -1167,6 +1169,11 @@ export class LiveSessionManager {
       req.onPromptHandedOff?.();
     };
     const onModelHolds = req.onModelHolds;
+    // Told to steers the CLI folds into this turn: whether it runs again (R3).
+    const attempt = createTurnAttempt();
+    const retryAttempt = createTurnAttempt();
+    let fold: Parameters<NonNullable<TurnRequest["onFolded"]>>[0] | undefined;
+    const onFolded: TurnRequest["onFolded"] = (f) => { fold = f; req.onFolded?.(); };
 
     let session: RuntimeSession | undefined;
     let profileRechecks = 0;
@@ -1214,9 +1221,9 @@ export class LiveSessionManager {
       return await this.runTurnOnSession(key, session, steer, () => req.replyContext?.notRun !== true && (handOffs > 0 || req.replyContext?.stopped !== true), () => (steer
         ? session!.steer({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience: steerAudience, join: {
           replyContext: req.replyContext, onJoined: req.onJoined, onHandedOff: req.onHandedOff,
-          onPromptHandedOff, onFolded: req.onFolded,
-          canJoin: () => this.deps.isOwnAudienceTurn(key) } })
-        : session!.send({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds })));
+          onPromptHandedOff, onFolded,
+          canJoin: () => this.deps.isOwnAudienceTurn(key) }, attempt })
+        : session!.send({ text: sessionPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds, attempt })));
     } catch (err) {
       // Declined before injection: nothing ran. The caller re-queues it.
       if (err instanceof SteerDeclinedError) throw err;
@@ -1270,15 +1277,15 @@ export class LiveSessionManager {
           return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "session error after shutdown began");
         }
 
+        if (fold && await this.foldedIntoRetry(key, fold)) return STEER_MERGED;
+
         // No retry once anything shipped: a re-run is a new sampling, so it
-        // would repeat or swallow blocks; skipping by index is unsound. Nor
-        // for a steer folded into another request's turn: the model has it,
-        // and that turn's retry resumes a transcript that holds it. Turns
+        // would repeat or swallow blocks; skipping by index is unsound. Turns
         // that shipped nothing still retry.
         if (hasShipped?.()) {
           log.warn(
             { err, key },
-            "Session error after the turn shipped, or for a steer folded into another turn; not retrying",
+            "Session error after a block already shipped; refusing to retry (a retry would re-send delivered blocks)",
           );
           throw err;
         }
@@ -1287,7 +1294,10 @@ export class LiveSessionManager {
         // Only a true resume failure invalidates the persisted SDK session id.
         // "Session is closed" errors mean the child process went away; the
         // JSONL history is intact and is kept so the retry resumes it.
+        // Whether the retry resumes the conversation the first attempt ran in.
+        let resumes = !quotaRetry;
         if (errMsg.includes("No conversation found") && !this.links.keepsLinkOnMissingConversation(key)) {
+          resumes = false;
           this.closeLiveSession(key);
           this.links.clearLinkKeepingOpencode(key);
         } else if (session && !quotaRetry) {
@@ -1321,9 +1331,10 @@ export class LiveSessionManager {
         const earlierCalls = blockCalls;
         const earlierHandOffs = handOffs;
         const retryRetract = onBlockRetract && ((block: string, outgoing: string, seq: number) => onBlockRetract(block, outgoing, seq + earlierCalls));
+        attempt.settle(resumes);
         try {
           return await this.runTurnOnSession(key, retrySession, false, () => req.replyContext?.notRun !== true && (handOffs > earlierHandOffs || req.replyContext?.stopped !== true), () =>
-            retrySession.send({ text: retryPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract: retryRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds }));
+            retrySession.send({ text: retryPrompt, images, documents, onBlock, onBlockAbandoned, onBlockRetract: retryRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds, attempt: retryAttempt }));
         } catch (retryErr) {
           // Ended as a first attempt would be: by /rewind, by shutdown, or by
           // its own timeout (closed the same way, so the turn after it waits
@@ -1341,7 +1352,28 @@ export class LiveSessionManager {
       }
 
       throw err;
+    } finally {
+      // Every other way this dispatch ends: no retry for what was folded in.
+      attempt.settle(false);
+      retryAttempt.settle(false);
     }
+  }
+
+  /**
+   * A steer the CLI folded into another request's turn, whose CLI then died
+   * (R3, ST1): merged into that turn's retry when there is one and the CLI
+   * had written the steer down (the retry resumes a conversation holding it).
+   * Otherwise false: it runs as a turn of its own, once, so it is answered.
+   */
+  private async foldedIntoRetry(key: string, fold: { into?: { retried: Promise<boolean> }; uuid: string | undefined }): Promise<boolean> {
+    const retried = fold.into ? await fold.into.retried : false;
+    // The conversation that retry resumes (closeToResume keeps the link).
+    const sdkSessionId = retried ? this.deps.getSdkSessionId(key) : undefined;
+    const held = !!sdkSessionId && transcriptHoldsMessage(getSdkSessionPath(sdkSessionId, config.sdkSessionsDir), fold.uuid);
+    log.info({ key, retried, held }, held
+      ? "A folded steer's turn is retried on a conversation that holds it; it is answered there"
+      : "A folded steer's turn ended with no retry that holds it; running it as a turn of its own");
+    return held;
   }
 
   /** A live session with the full prompt, on a key whose turn in flight may only run on the shared one. */

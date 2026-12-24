@@ -1501,7 +1501,7 @@ export class LiveSession implements RuntimeSession {
   }
 
   private joinRequest(req: MessageRequest, echoed: boolean): void {
-    req.onFolded?.();
+    req.onFolded?.({ into: this.currentRequest?.attempt, uuid: req.message.uuid });
     req.mirrorJoined = req.onJoined?.(this.currentRequest?.replyContext, echoed) ?? false;
     if (req.onJoined && this.currentRequest?.replyContext) this.currentRequest.replyContext.webJoined = true;
     // The joined message is now the latest one this turn answers.
@@ -1586,7 +1586,7 @@ export class LiveSession implements RuntimeSession {
   }
 
   async send(options: SendOptions): Promise<string> {
-    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext, onPromptHandedOff, onModelHolds } = options;
+    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext, onPromptHandedOff, onModelHolds, attempt } = options;
     if (!this.alive) throw new Error("Session is closed");
 
     const content = buildContentBlocks(text, images, documents);
@@ -1609,6 +1609,7 @@ export class LiveSession implements RuntimeSession {
         ...(silentDelivery ? { silentDelivery } : {}),
         ...(onPromptHandedOff ? { onPromptHandedOff } : {}),
         ...(onModelHolds ? { onModelHolds } : {}),
+        ...(attempt ? { attempt } : {}),
         replyContext,
       };
       // Rejects only if the session dies before the claim; once claimed, the
@@ -1623,7 +1624,7 @@ export class LiveSession implements RuntimeSession {
    * when merged, else with that turn's response. A plain send() when idle.
    */
   async steer(options: SteerOptions): Promise<string> {
-    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience, join = {} } = options;
+    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience, attempt, join = {} } = options;
     const { replyContext, onJoined, canJoin, onHandedOff, onPromptHandedOff, onFolded } = join;
     if (!this.alive) throw new Error("Session is closed");
     // Re-checked at injection with no await: missing audience evidence fails
@@ -1631,7 +1632,7 @@ export class LiveSession implements RuntimeSession {
     if (replyContext?.channel === "web" && (!this.isBusy() || !this.isInteractiveTurn() || canJoin?.() !== true)) {
       throw new SteerDeclinedError();
     }
-    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff, ...(onModelHolds ? { onModelHolds } : {}) });
+    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff, ...(onModelHolds ? { onModelHolds } : {}), ...(attempt ? { attempt } : {}) });
 
     // A suppressed turn never delivers its reply text, so the note travels with
     // the message saying where to answer: the asker's chat (a summoned group's
@@ -1666,6 +1667,7 @@ export class LiveSession implements RuntimeSession {
         ...(onBlockAbandoned ? { onBlockAbandoned } : {}),
         ...(onBlockRetract ? { onBlockRetract } : {}),
         ...(onFolded ? { onFolded } : {}),
+        ...(attempt ? { attempt } : {}),
       };
       // Keyed on the text the CLI received (note included): that is what it
       // echoes back, and matchSteerEchoes compares verbatim.

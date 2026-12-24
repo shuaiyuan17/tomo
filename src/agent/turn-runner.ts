@@ -52,7 +52,7 @@ export interface RunWithRetryRequest {
   onJoined?: TurnRequest["onJoined"];
   /** See SteerJoin.onHandedOff. */
   onHandedOff?: () => void;
-  /** See TurnRequest.onFolded. */
+  /** Called as the CLI folds this steer into another request's turn (TurnRequest.onFolded). Observers only. */
   onFolded?: () => void;
   /** See MessageRequest.onPromptHandedOff. May fire once per attempt. */
   onPromptHandedOff?: () => void;
@@ -82,7 +82,7 @@ export interface RunWithRetryRequest {
   /** A block handed to `onBlock` was superseded by the SDK: take it back where
    *  the channel can (LiveSession's TurnRequest.onBlockRetract). */
   onBlockRetract?: (block: string, outgoing: string, seq: number) => Promise<void>;
-  /** True once `onBlock` attempted a send, or a steer is part of another request's turn: never re-run on a session error. */
+  /** True once `onBlock` attempted a send, or a web steer reached the SDK: never re-run on a session error. */
   hasShipped?: () => boolean;
   /**
    * Shutdown is about to turn this turn's "Session is closed" into a bare
@@ -249,8 +249,6 @@ export interface TurnSpec {
   /** The transcript seqs of this turn's own input records (RunWithRetryRequest.transcriptSeqs). */
   transcriptSeqs?: readonly number[];
   joined?: boolean;
-  /** A steer the CLI folded into the running turn (TurnRequest.onFolded): it shares that turn's fate. */
-  folded?: boolean;
   /** Owner web input reached the SDK's input queue (steer). From then on it
    *  may have run, echo or not: never retried, and a failure is reported as
    *  "outcome unknown", not as a definite failure. */
@@ -714,14 +712,13 @@ export class TurnRunner {
       onBlock: sink.onBlock,
       onBlockAbandoned: sink.onBlockAbandoned,
       onBlockRetract: sink.onBlockRetract,
-      // Never re-run on a session error: a turn whose blocks went out, a
-      // steer the CLI folded into another request's turn (that turn's retry
-      // resumes a transcript that holds it), and a web steer once it is in
-      // the SDK's input queue. A prompt the SDK pulled but whose turn shipped
-      // nothing is not counted: R1 sends it again (docs/turn-dispatch-invariants.md, Q2).
-      hasShipped: () => spec.joined === true || spec.folded === true || spec.handedOff === true || sink.hasShipped(),
+      // Never re-run on a session error: a turn whose blocks went out, and a
+      // web steer once it is in the SDK's input queue. A prompt the SDK pulled
+      // but whose turn shipped nothing is not counted: R1 sends it again
+      // (docs/turn-dispatch-invariants.md, Q2). A chat steer the CLI folded
+      // into another request's turn is the manager's to settle (R3).
+      hasShipped: () => spec.joined === true || spec.handedOff === true || sink.hasShipped(),
       replyContext: spec.replyContext,
-      ...(reply?.steer ? { onFolded: () => { spec.folded = true; } } : {}),
       ...(spec.requestId && reply?.steer ? steerJoinHooks(spec) : {}),
       onPromptHandedOff: () => { spec.promptTaken = true; spec.onPromptHandedOff?.(); }, onModelHolds: spec.onModelHolds,
       ...(spec.onRewound ? { onRewound: spec.onRewound } : {}),

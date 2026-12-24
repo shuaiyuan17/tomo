@@ -48,8 +48,14 @@ interface SteerJoin {
   /** See MessageRequest.onPromptHandedOff (any steered input, not only web). */
   onPromptHandedOff?: () => void;
   /** See TurnRequest.onFolded (any steered input, not only web). */
-  onFolded?: () => void;
+  onFolded?: TurnRequest["onFolded"];
 }
+/**
+ * One attempt at a turn, as steers the CLI folds into it see it: `retried`
+ * settles true when the manager runs the turn again on a session that resumes
+ * the same conversation, false when the attempt ended any other way.
+ */
+export interface TurnAttempt { readonly retried: Promise<boolean> }
 /** The input fields send() and steer() share. */
 interface TurnInputOptions {
   text: string;
@@ -67,6 +73,8 @@ interface TurnInputOptions {
    * failure, not when the reply is delivered.
    */
   onModelHolds?: OnModelHolds;
+  /** This attempt, handed to steers folded into its turn (TurnRequest.onFolded). */
+  attempt?: TurnAttempt;
 }
 /** Arguments to LiveSession.send(). */
 export interface SendOptions extends TurnInputOptions {
@@ -90,9 +98,13 @@ export interface TurnRequest {
   /**
    * The CLI folded this steered message into the turn running for another
    * request (echoed, or batched into a promoted steer's turn): it is part of
-   * that turn now, and never runs as a turn of its own. Called as it joins.
+   * that turn now. Called as it joins, with that turn's attempt (none for a
+   * turn no send started) and this message's uuid, which the CLI's transcript
+   * carries once it wrote the message down.
    */
-  onFolded?: () => void;
+  onFolded?: (fold: { into: TurnAttempt | undefined; uuid: string | undefined }) => void;
+  /** See TurnInputOptions.attempt. */
+  attempt?: TurnAttempt;
   mirrorJoined?: boolean;
   resolve: (response: string) => void | Promise<void>;
   reject: (err: Error) => void | Promise<void>;

@@ -42,10 +42,10 @@ async function trace(): Promise<Harness> {
 }
 
 /** A CLI turn taking `text` again, after the trace, ending as `end`. */
-function takenAgain(text: string, end: "result" | "exit"): void {
+function takenAgain(text: string, end: "result" | "exit", n = 99): void {
   const q = scriptedSdk.queries[0]!;
-  q.inputs.push({ uuid: `again-${text}`, text, steered: false, turn: 99 });
-  q.turns.push({ n: 99, inputs: [`again-${text}`], echoed: [], unechoed: [], errors: [], end });
+  q.inputs.push({ uuid: `again-${text}`, text, steered: false, turn: n });
+  q.turns.push({ n, inputs: [`again-${text}`], echoed: [], unechoed: [], errors: [], end });
 }
 
 describe("the clean trace", () => {
@@ -126,11 +126,34 @@ describe("each bad trace is rejected", () => {
     });
   }
 
-  it("a steer folded into another request's turn that a session error ended, then taken again, is a re-run", async () => {
+  // In the clean trace the CLI wrote s1 down (its queued_command line) at the
+  // frame after the echo; these end p1's turn by a session error instead.
+  it("a steer folded into a turn a session error ended, which was not run again, may run once on its own", async () => {
     const h = await trace();
     scriptedSdk.queries[0]!.turns[0]!.end = "exit";
     takenAgain("s1", "result");
+    expect(checkTrace(h).filter((c) => c.includes("T2"))).toEqual([]);
+  });
+
+  it("…but not when that turn was retried on a conversation holding it: then it is a re-run", async () => {
+    const h = await trace();
+    scriptedSdk.queries[0]!.turns[0]!.end = "exit";
+    takenAgain("p1", "result", 98);
+    takenAgain("s1", "result");
     expect(checkTrace(h).filter((c) => c.includes("T2"))).toEqual(["steer-rerun:T2"]);
+  });
+
+  it("a steer resolved merged into a turn that died, with no retry to merge into, is lost", async () => {
+    const h = await trace();
+    scriptedSdk.queries[0]!.turns[0]!.end = "exit";
+    expect(checkTrace(h).filter((c) => c.includes("T2"))).toEqual(["merged-lost:T2"]);
+  });
+
+  it("a chat steer folded into a turn that died, failed with that death and never run again, is unanswered", async () => {
+    const h = await trace();
+    scriptedSdk.queries[0]!.turns[0]!.end = "exit";
+    h.handles[1]!.outcome = { kind: "rejected", error: new Error("Claude Code process exited with code 1") };
+    expect(checkTrace(h).filter((c) => c.includes("T2"))).toEqual(["folded-unanswered:T2"]);
   });
 
   it("the expect* wrappers fail on the codes they cover", async () => {

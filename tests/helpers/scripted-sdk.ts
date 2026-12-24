@@ -31,6 +31,12 @@ import { vi } from "vitest";
  *   `options.sessionId`, else a new id per CLI process), after writing the
  *   turn's message to the transcript (`<sessionsDir>/<id>.jsonl`), as the CLI
  *   does before init;
+ * - writes a message folded in by an `{ echo: true }` step to the transcript
+ *   as a `queued_command` attachment (`source_uuid`: its uuid) only at the
+ *   turn's next model frame (text, thinking, a tool call, an API error, the
+ *   result): a CLI killed between the echo and that frame leaves no line for
+ *   it (both observed on the CLI of SDK 0.3.357, R3); a batch that starts a
+ *   turn is written one user line per message (not observed);
  * - echoes queued messages only when the session asked for replays
  *   (`extraArgs["replay-user-messages"]`, set with `steering` on);
  * - `interrupt()` ends the running turn with a stamped `error_during_execution`
@@ -232,6 +238,8 @@ export class FakeQuery {
   /** The child is gone: nothing more is pulled, run or emitted. */
   private dead = false;
   private initSent = false;
+  /** Transcript lines the CLI holds until the turn's next model frame (folded messages). */
+  private unflushed: string[] = [];
   /** An interrupt came before the first turn: that turn starts aborted. */
   private latched = false;
   /** The messages of the turn the latch aborted, which its receipt lists. */
@@ -310,9 +318,7 @@ export class FakeQuery {
     this.running = running;
     this.sdk.turnStarted(this.key);
     try {
-      if (this.sdk.sessionsDir && messages.length > 0) {
-        appendFileSync(join(this.sdk.sessionsDir, `${this.sessionId}.jsonl`), `${JSON.stringify({ type: "user", uuid: messages[0]!.uuid, sessionId: this.sessionId })}\n`);
-      }
+      for (const m of messages) this.writeTranscript({ type: "user", uuid: m.uuid, sessionId: this.sessionId });
       if (!this.initSent) {
         this.initSent = true;
         this.push({ type: "system", subtype: "init", session_id: this.sessionId, model: "test-model", tools: [], mcp_servers: [] });
@@ -358,6 +364,15 @@ export class FakeQuery {
     });
   }
 
+  private writeTranscript(line: Record<string, unknown>): void {
+    if (this.sdk.sessionsDir) appendFileSync(join(this.sdk.sessionsDir, `${this.sessionId}.jsonl`), `${JSON.stringify(line)}\n`);
+  }
+
+  private flushTranscript(): void {
+    if (!this.sdk.sessionsDir || this.unflushed.length === 0) return;
+    appendFileSync(join(this.sdk.sessionsDir, `${this.sessionId}.jsonl`), this.unflushed.splice(0).join(""));
+  }
+
   private stamp(turn: FakeTurn): Record<string, unknown> {
     const uuids = [...turn.inputs, ...turn.echoed];
     return uuids.length ? { user_message_uuids: uuids, user_message_uuid: uuids.at(-1) } : {};
@@ -378,9 +393,11 @@ export class FakeQuery {
       for (const m of this.queued.splice(0)) {
         turn.inputs.push(m.uuid!);
         this.echo(turn, m, step);
+        this.unflushed.push(`${JSON.stringify({ type: "attachment", uuid: `q${id()}`, sessionId: this.sessionId, attachment: { type: "queued_command", prompt: messageText(m), source_uuid: m.uuid } })}\n`);
       }
       return false;
     }
+    if ("result" in step || "apiError" in step || "text" in step || "thinking" in step || "tool" in step) this.flushTranscript();
     // Before `text`: these steps carry a `text` too.
     if ("result" in step) {
       const failed = step.result !== "success" || step.isError === true;

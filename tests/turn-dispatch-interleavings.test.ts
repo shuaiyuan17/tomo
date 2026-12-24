@@ -52,7 +52,7 @@ async function expectOnly(run: TestContext, actions: Action[], allowed: string[]
   }
 }
 
-const FOLDED_FAILED = "shape:folded-steer-failed";
+const FOLDED_RERUN = "shape:folded-steer-rerun";
 const STOP_AFTER_RESULT = "shape:stop-after-result";
 const F4 = "F4:build-order";
 const STOP_BEFORE_PULL = "shape:stop-before-pull";
@@ -91,12 +91,12 @@ describe("every interleaving keeps the turn path's invariants", { timeout: Math.
     await expectOnly(run, ["send", "retire", "stop"], [], [STOP_BEFORE_PULL, STOP_AFTER_RESULT]);
   });
 
-  it("a steer, a second turn and a crash: a folded steer fails with its turn and is never re-run; only the rebuild's order (F4) [R1, R3, ST1, S1]", async (run) => {
-    await expectOnly(run, ["steer", "send", "crash"], [F4], [FOLDED_FAILED]);
+  it("a steer, a second turn and a crash: a folded steer whose turn shipped is answered once on its own; only the rebuild's order (F4) [R1, R3, ST1, S1]", async (run) => {
+    await expectOnly(run, ["steer", "send", "crash"], [F4], [FOLDED_RERUN]);
   });
 
-  it("a steer, a crash and shutdown: a folded steer is never re-run; a turn no CLI took is refused, never cut short [X1, X2, R1]", async (run) => {
-    await expectOnly(run, ["steer", "crash", "shutdown"], [], [FOLDED_FAILED, REFUSED_UNTAKEN]);
+  it("a steer, a crash and shutdown: a folded steer is answered once on its own; a turn no CLI took is refused, never cut short [X1, X2, R1, R3]", async (run) => {
+    await expectOnly(run, ["steer", "crash", "shutdown"], [], [FOLDED_RERUN, REFUSED_UNTAKEN]);
   });
 
   it("a second turn waiting on the session, a steer and shutdown: refused if no CLI took it, cut short if one did [X1]", async (run) => {

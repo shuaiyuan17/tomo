@@ -1283,21 +1283,15 @@ describe("TurnRunner: what a turn hands the session and does with its answer", (
     }
   });
 
-  it("a steer, chat or web, counts as shipped once the CLI folded it into another turn; a turn that is not a steer gets no fold hook [ST1, R3]", async () => {
-    for (const requestId of [undefined, "req-2"]) {
-      const seen: boolean[] = [];
-      const h = makeHarness(async (req) => {
-        seen.push(req.hasShipped!());
-        req.onFolded!();
-        seen.push(req.hasShipped!());
-        return STEER_MERGED;
-      });
-      await h.runner.runTurn(replySpec(h, { ...(requestId ? { requestId } : {}), delivery: { kind: "reply", channel: h.channel, chatId: "123", steer: true } }));
-      expect(seen).toEqual([false, true]);
-    }
-    const h = makeHarness(async () => "ok");
-    await h.runner.runTurn(replySpec(h));
-    expect("onFolded" in h.prompts[0]!).toBe(false);
+  it("a chat steer the CLI folded into another turn is not counted as shipped: whether it runs again is the manager's (R3) [ST1, R3]", async () => {
+    const seen: boolean[] = [];
+    const h = makeHarness(async (req) => {
+      req.onFolded?.();
+      seen.push(req.hasShipped!());
+      return STEER_MERGED;
+    });
+    await h.runner.runTurn(replySpec(h, { delivery: { kind: "reply", channel: h.channel, chatId: "123", steer: true } }));
+    expect(seen).toEqual([false]);
   });
 
   it("passes the spec's rewind hook on, and none when the spec has none", async () => {

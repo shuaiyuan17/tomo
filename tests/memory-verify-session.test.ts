@@ -108,6 +108,22 @@ describe("the check session", () => {
     expect((spawn as Error).message).not.toContain("SDK-WORDS");
   });
 
+  it("an error result that says nothing, and a throw it cannot place, are plain errors; a run stopped before it began is stopped", async () => {
+    fake.next = async function* () { yield { type: "result", subtype: "error_during_execution", is_error: true }; };
+    const silent = await sdkVerifySession({ model: "sonnet" })(input).catch((e: unknown) => e);
+    expect([silent instanceof VerifySessionError, (silent as InstanceType<typeof VerifySessionError>).kind]).toEqual([true, "error"]);
+    fake.next = async function* () { yield await Promise.reject(new Error("SDK-WORDS something odd")); };
+    const odd = await sdkVerifySession({ model: "sonnet" })(input).catch((e: unknown) => e);
+    expect([(odd as InstanceType<typeof VerifySessionError>).kind, (odd as Error).message]).toEqual(["error", VERIFY_SESSION_REASONS.error]);
+    const stopped = new AbortController();
+    stopped.abort();
+    fake.next = (args: QueryArgs) => (async function* () {
+      yield await new Promise((_, reject) => { if (args.options.abortController.signal.aborted) reject(new Error("aborted")); });
+    })();
+    const early = await sdkVerifySession({ model: "sonnet" })({ ...input, signal: stopped.signal }).catch((e: unknown) => e);
+    expect((early as InstanceType<typeof VerifySessionError>).kind).toBe("stopped");
+  });
+
   it("provider trouble (overload, limits, the network) is its own kind: the night stops", async () => {
     for (const text of ["API Error: 529 overloaded_error", "Claude AI usage limit reached", "rate_limit_error"]) {
       fake.next = async function* () { yield { type: "result", subtype: "success", is_error: true, result: text }; };

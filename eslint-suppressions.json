@@ -255,11 +255,6 @@
       "count": 1
     }
   },
-  "src/web/memory-view.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/web/tool-line.ts": {
     "complexity": {
       "count": 1

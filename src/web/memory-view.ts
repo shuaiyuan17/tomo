@@ -125,6 +125,8 @@ const isReadme = (path: string) => lower(basename(path)) === "readme.md";
 type ScannedFile = MemoryScan["files"][number];
 type PeopleRecords = Map<string, { record: PersonRecord; modifiedAt: number }>;
 type MarkOf = (path: string) => PublicPathMarks | undefined;
+interface PageCards { files: WebMemoryFileCard[]; truncated: boolean }
+interface SubfolderCounts { folders: WebMemoryFolderPage["folders"]; truncated: boolean }
 type OverviewFolder = WebMemoryFolder & { names: string[]; readme?: ScannedFile };
 type CoreCard = NonNullable<WebMemoryOverview["you"]["core"]>;
 
@@ -333,7 +335,6 @@ export class MemoryView {
     if (!path || !Number.isFinite(offset)) throw new MemoryReadError("invalid_path");
     // Its own entries first, so a deep subfolder can never crowd them out.
     const scan = await this.reader.scan(path, { entries: 5000, ms: 500, depth: 0 });
-    let truncated = scan.truncated;
     const own = [...scan.files];
     const dated = isDated(own.map((f) => basename(f.path)));
     // The README first (it says what the folder is), then newest first: by name when dated, else by time.
@@ -343,8 +344,20 @@ export class MemoryView {
     let description: string | undefined;
     if (readme) description = parseDescription((await this.reader.head(readme.path).catch(() => undefined))?.content ?? "");
     const page = own.slice(offset, offset + FOLDER_PAGE);
-    const files: WebMemoryFileCard[] = [];
     const marked = this.marks?.paths(onDiskOf(own.map((f) => f.path), !scan.truncated && await this.ignoresCase()));
+    const listed = await this.pageCards(page, marked);
+    const counted = await this.subfolderCounts(scan.dirs);
+    return {
+      path, ...(description ? { description: clip(description) } : {}), dated, total: own.length, files: listed.files, folders: counted.folders,
+      ...(offset + FOLDER_PAGE < own.length ? { nextCursor: String(offset + FOLDER_PAGE) } : {}),
+      truncated: scan.truncated || listed.truncated || counted.truncated,
+    };
+  }
+
+  /** A card for each file of a folder's page, in order; `truncated` when one would not open as listed. */
+  private async pageCards(page: readonly ScannedFile[], marked: Map<string, PublicPathMarks> | undefined): Promise<PageCards> {
+    const files: WebMemoryFileCard[] = [];
+    let truncated = false;
     for (const file of page) {
       let error: MemoryReadError | undefined;
       const read = await this.reader.head(file.path).catch((caught: unknown) => {
@@ -357,20 +370,21 @@ export class MemoryView {
       addMarks(card, marked?.get(file.path));
       files.push(card);
     }
-    // Each subfolder counted on its own, within what is left of one budget.
+    return { files, truncated };
+  }
+
+  /** Each subfolder counted on its own, within what is left of one budget; `truncated` when one was not counted whole. */
+  private async subfolderCounts(dirs: readonly string[]): Promise<SubfolderCounts> {
     const deadline = Date.now() + 500;
     const folders: WebMemoryFolderPage["folders"] = [];
-    for (const dir of scan.dirs) {
+    let truncated = false;
+    for (const dir of dirs) {
       const left = deadline - Date.now();
       const inside = left > 0 ? await this.reader.scan(dir, { entries: 2000, ms: left }).catch(() => undefined) : undefined;
       if (!inside || inside.truncated) truncated = true;
       folders.push({ path: dir, files: inside?.files.length ?? 0, modifiedAt: Math.max(0, ...(inside?.files ?? []).map((f) => f.modifiedAt)) });
     }
-    return {
-      path, ...(description ? { description: clip(description) } : {}), dated, total: own.length, files, folders,
-      ...(offset + FOLDER_PAGE < own.length ? { nextCursor: String(offset + FOLDER_PAGE) } : {}),
-      truncated,
-    };
+    return { folders, truncated };
   }
 
   /** `/memory/file` with where the page files it, its description and, for a people record, the parsed card. */

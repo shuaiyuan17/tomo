@@ -27,7 +27,8 @@ import { vi } from "vitest";
  *   echoed first;
  * - stamps each result with the uuids of the messages its turn took, and only
  *   the first assistant frame after the turn took a message (observed: a later
- *   frame of the same turn is unstamped);
+ *   frame of the same turn is unstamped), but not the one after a fold into a
+ *   turn a message of ours started (observed once: unstamped);
  * - opens every turn with a `system/init` frame carrying its session id (the
  *   resumed id, `options.resume`, else the planned one, `options.sessionId`,
  *   else a new id per CLI process) and the uuids of the messages that started
@@ -78,10 +79,8 @@ import { vi } from "vitest";
  * gate holds it; there are no background tasks, only what a script says (a
  * turn the CLI starts itself is `cliTurn`, with none of the `task_*` frames
  * that precede it). Invented, not observed: a turn started by several queued
- * messages names them all on its init; the first frame after a fold into a
- * turn a message of ours started is stamped (observed only for a fold into
- * one the CLI started itself); `cancelled` after an interrupted turn's result
- * for a message folded into it.
+ * messages names them all on its init; `cancelled` after an interrupted
+ * turn's result for a message folded into it.
  */
 
 type ApiErrorKind =
@@ -442,7 +441,7 @@ export class FakeQuery {
   /** Messages a turn took that no assistant frame has named yet. */
   private readonly unstamped = new WeakMap<FakeTurn, string[]>();
 
-  /** An assistant frame names the messages taken since the last one that did: the first frame of a turn, the first after a fold (observed); the rest are unstamped. */
+  /** An assistant frame names the messages taken since the last one that did: the first frame of a turn, the first after a fold into a turn the CLI started itself (observed); the rest are unstamped. */
   private frameStamp(turn: FakeTurn): Record<string, unknown> {
     const uuids = this.unstamped.get(turn)?.splice(0) ?? [];
     if (this.sdk.noFrameStamps) return {};
@@ -472,7 +471,9 @@ export class FakeQuery {
       if (step.of) this.queued = this.queued.filter((m) => !take.includes(m));
       for (const m of take) {
         turn.inputs.push(m.uuid!);
-        this.unstamped.get(turn)?.push(m.uuid!);
+        // The next frame is stamped with it only in a turn the CLI started
+        // itself; in one a message of ours started, unstamped (each observed once).
+        if (turn.selfStarted) this.unstamped.get(turn)?.push(m.uuid!);
         if (!this.folded.has(turn)) this.folded.set(turn, new Set());
         this.folded.get(turn)!.add(m.uuid!);
         this.echo(turn, m, step);

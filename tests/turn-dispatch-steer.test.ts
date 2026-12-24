@@ -312,9 +312,9 @@ describe("Stop while the result is being processed, with a steer queued behind t
 });
 
 describe("a steer whose echo does not come back as sent", () => {
-  async function foldedWithEcho(echo: import("./helpers/scripted-sdk.js").ScriptStep, steering = true) {
+  async function foldedWithEcho(echo: import("./helpers/scripted-sdk.js").ScriptStep, steering = true, result: import("./helpers/scripted-sdk.js").ScriptStep = { result: "success" }) {
     const h = createTurnHarness({ timeoutMs: 60_000, steering });
-    const t = await heldTurn(h, [{ text: "a1" }, { gate: "hold" }, { tool: "Bash" }, echo, { toolResult: "ok" }, { text: "a2" }, { result: "success" }]);
+    const t = await heldTurn(h, [{ text: "a1" }, { gate: "hold" }, { tool: "Bash" }, echo, { toolResult: "ok" }, { text: "a2" }, result]);
     const s = h.steer("s");
     await h.settle();
     scriptedSdk.gates.release("hold");
@@ -322,24 +322,100 @@ describe("a steer whose echo does not come back as sent", () => {
     return { h, t, s };
   }
 
-  for (const [name, echo] of [
+  const ECHOES = [
     ["no echo at all (a lost replay frame)", { echo: true, silent: true }],
     ["an echo with other text than was sent", { echo: true, text: "s, reworded" }],
-  ] as const) {
-    it(`${name}: the CLI folded it in, the session waits for a turn of its own that never comes, and it fails at the inactivity timeout (finding F7, current behaviour) [ST1]`, async () => {
+  ] as const;
+
+  for (const [name, echo] of ECHOES) {
+    it(`${name}: the CLI's \`started\` for it says it took it, and it joins the turn (F7) [ST1]`, async () => {
+      scriptedSdk.noFrameStamps = true;
       const { h, t, s } = await foldedWithEcho(echo);
       expect(value(t)).toBe("a1\na2");
+      expect(value(s)).toBe(STEER_MERGED);
       expect(turnsTaking("s")).toBe(1);
-      // The session promoted it to run next and waits for its turn.
-      expect(s.outcome, pinned("F7/ST1")).toBeUndefined();
-      expect(h.manager.isBusy(OWNER)).toBe(true);
-      await vi.advanceTimersByTimeAsync(60_000);
-      await h.settle();
-      expect(error(s).message, pinned("F7/ST1")).toMatch(/timed out/);
-      expect(scriptedSdk.current(OWNER)!.closed).toBe(true);
-      await expectSessionUsable(h);
+      expect(scriptedSdk.turnsOn(OWNER)).toHaveLength(1);
+      expect(checkTrace(h)).toEqual([]);
+      await expectHealthy(h);
+    });
+
+    it(`${name}, and no \`started\` either: the result naming it says so, and it joins the turn there (F7) [ST1]`, async () => {
+      scriptedSdk.noLifecycle = true;
+      scriptedSdk.noFrameStamps = true;
+      const { h, t, s } = await foldedWithEcho(echo);
+      expect(value(t)).toBe("a1\na2");
+      expect(value(s)).toBe(STEER_MERGED);
+      expect(scriptedSdk.turnsOn(OWNER)).toHaveLength(1);
+      expect(checkTrace(h)).toEqual([]);
+      await expectHealthy(h);
     });
   }
+
+  it("two steers folded at one boundary, nothing naming them before the result: the result names both, and both join there [ST1]", async () => {
+    scriptedSdk.noLifecycle = true;
+    scriptedSdk.noFrameStamps = true;
+    const h = createTurnHarness({ timeoutMs: 60_000 });
+    const t = await heldTurn(h, [{ text: "a1" }, { gate: "hold" }, { tool: "Bash" }, { echo: true, silent: true }, { toolResult: "ok" }, { text: "a2" }, { result: "success" }]);
+    const s1 = h.steer("s1");
+    const s2 = h.steer("s2");
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(value(t)).toBe("a1\na2");
+    expect([value(s1), value(s2)]).toEqual([STEER_MERGED, STEER_MERGED]);
+    expect(scriptedSdk.turnsOn(OWNER)).toHaveLength(1);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("one steer taken on its `started`, a second sent after the tool round: only the first joins; the second runs as a turn of its own [ST1]", async () => {
+    scriptedSdk.noFrameStamps = true;
+    const h = createTurnHarness({ timeoutMs: 60_000 });
+    const t = await heldTurn(h, [{ text: "a1" }, { gate: "hold" }, { tool: "Bash" }, { echo: true, silent: true }, { toolResult: "ok" }, { gate: "hold2" }, { text: "a2" }, { result: "success" }]);
+    const s1 = h.steer("s1");
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    const s2 = h.steer("s2");
+    await h.settle();
+    scriptedSdk.gates.release("hold2");
+    await h.settle();
+    expect(value(t)).toBe("a1\na2");
+    expect(value(s1)).toBe(STEER_MERGED);
+    expect(value(s2)).toBe(replyTo("s2"));
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("a web steer taken so is joined as the CLI took it: its receipt says the model has it [ST1]", async () => {
+    scriptedSdk.noFrameStamps = true;
+    const h = createTurnHarness({ timeoutMs: 60_000 });
+    const t = await heldTurn(h, [{ text: "a1" }, { gate: "hold" }, { tool: "Bash" }, { echo: true, silent: true }, { toolResult: "ok" }, { text: "a2" }, { result: "success" }], { web: true, interactive: true });
+    const s = h.steer("s", { web: true });
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(value(t)).toBe("a1\na2");
+    expect(value(s)).toBe(STEER_MERGED);
+    expect(s.joined).toBe(true);
+    expect(s.joinedEchoed).toBe(true);
+    await expectHealthy(h);
+  });
+
+  it("nothing from the CLI naming it (no echo, no `started`, an unstamped result): it still waits for a turn of its own that never comes, and fails at the inactivity timeout (finding F7, what is left of it) [ST1]", async () => {
+    scriptedSdk.noLifecycle = true;
+    scriptedSdk.noFrameStamps = true;
+    const { h, t, s } = await foldedWithEcho({ echo: true, silent: true }, true, { result: "success", uuids: "none" });
+    expect(value(t)).toBe("a1\na2");
+    expect(turnsTaking("s")).toBe(1);
+    expect(s.outcome, pinned("F7/ST1")).toBeUndefined();
+    expect(h.manager.isBusy(OWNER)).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await h.settle();
+    expect(error(s).message, pinned("F7/ST1")).toMatch(/timed out/);
+    expect(scriptedSdk.current(OWNER)!.closed).toBe(true);
+    await expectSessionUsable(h);
+  });
 
   it("an echo carrying a task-notification origin is still matched: the steer joins the turn [ST1]", async () => {
     const { h, t, s } = await foldedWithEcho({ echo: true, origin: { kind: "task-notification", runId: "r1" } });
@@ -348,13 +424,12 @@ describe("a steer whose echo does not come back as sent", () => {
     await expectHealthy(h);
   });
 
-  it("with steering off the CLI echoes nothing, so a steer injected anyway waits as above; ingress never steers then (config.steering gates both paths) [ST1]", async () => {
-    const { h, s } = await foldedWithEcho({ echo: true }, false);
+  it("with steering off the CLI echoes nothing, but its `started` (sent with replays off too, F9) says it took a steer injected anyway, which joins; ingress never steers then (config.steering gates both paths) [ST1]", async () => {
+    const { h, t, s } = await foldedWithEcho({ echo: true }, false);
     expect(scriptedSdk.current(OWNER)!.options.replays).toBe(false);
-    expect(s.outcome).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(60_000);
-    await h.settle();
-    expect(error(s).message).toMatch(/timed out/);
+    expect(value(t)).toBe("a1\na2");
+    expect(value(s)).toBe(STEER_MERGED);
+    await expectHealthy(h);
   });
 });
 

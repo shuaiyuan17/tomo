@@ -120,7 +120,7 @@ export interface SteerOptions extends TurnInputOptions {
 }
 export interface TurnRequest {
   replyContext?: ReplyContext;
-  /** True opts the joined request into block delivery. `echoed`: the CLI echoed its text (the model has it). */
+  /** True opts the joined request into block delivery. `echoed`: the CLI named it as taken (its echo, its `started`, a frame or result naming it): the model has it, not assumed from a batch. */
   onJoined?: (parent: ReplyContext | undefined, echoed: boolean) => boolean;
   /**
    * The CLI folded this steered message into the turn running for another

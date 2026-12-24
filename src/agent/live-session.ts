@@ -884,6 +884,7 @@ export class LiveSession implements RuntimeSession {
 
     // Whose CLI turn is running, before this frame is routed.
     await this.followCliTurn(event);
+    this.joinTakenSteers(event);
     if (event.type === "result") this.cliTurns.endTurn();
 
     // Which of our messages this turn has consumed so far: each is reported
@@ -1729,6 +1730,24 @@ export class LiveSession implements RuntimeSession {
     if (this.currentRequest?.replyContext && req.replyContext?.fromApp) this.currentRequest.replyContext.fromApp = true;
     this.mergedRequests.push(req);
   }
+  /**
+   * A pending steer the running CLI turn took joins it, on the evidence a
+   * send's turn is followed by (`followCliTurn`): its echo, its `started`,
+   * a frame or the result naming it. Without this a steer folded in with no
+   * echo matching its text (none at all, or other text) waited for a turn of
+   * its own the CLI would never start, until the inactivity timeout (F7).
+   * `echoed` for the web receipt: the CLI named it, so it took it.
+   */
+  private joinTakenSteers(event: SDKMessage): void {
+    const took = this.cliTurns.turn?.took;
+    if (!took || this.pendingSteers.length === 0) return;
+    const taken = this.pendingSteers.filter((entry) => entry.req.message.uuid !== undefined && took.has(entry.req.message.uuid));
+    if (taken.length === 0) return;
+    this.pendingSteers = this.pendingSteers.filter((entry) => !taken.includes(entry));
+    for (const entry of taken) this.joinRequest(entry.req, true);
+    log.info({ session: this.sessionKey, count: taken.length, frame: event.type }, "Steered message joined the in-flight turn");
+  }
+
   /**
    * Steer bookkeeping from the CLI's replay events (`--replay-user-messages`):
    * a pending steer echoed mid-turn was injected, fold it in; the promoted

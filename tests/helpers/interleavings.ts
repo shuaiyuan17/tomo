@@ -69,10 +69,18 @@ const CLI_TURN: import("./scripted-sdk.js").ScriptStep[] = [
   { text: "report1" }, { gate: "cli" }, { text: "report2" }, { result: "success", uuids: "none", origin: { kind: "task-notification", runId: "r1" } },
 ];
 
+/**
+ * How the CLI echoes the steers it folds in at the tool round: as sent, not
+ * at all (a lost replay frame), or with other text (F7: the CLI's `started`
+ * and the result still name them).
+ */
+export type EchoVariant = "as-sent" | "silent" | "reworded";
+
 /** The owner's turn every schedule runs against: four script gates around two blocks and a tool round that takes steers in. */
-function heldScript(): import("./scripted-sdk.js").ScriptStep[] {
+function heldScript(echo: EchoVariant): import("./scripted-sdk.js").ScriptStep[] {
+  const step = echo === "silent" ? { echo: true as const, silent: true as const } : echo === "reworded" ? { echo: true as const, text: "reworded" } : { echo: true as const };
   return [
-    { gate: "g1" }, { text: "a1" }, { gate: "g2" }, { tool: "Bash", id: "t1" }, { echo: true },
+    { gate: "g1" }, { text: "a1" }, { gate: "g2" }, { tool: "Bash", id: "t1" }, step,
     { toolResult: "ok", id: "t1" }, { gate: "g3" }, { text: "a2" }, { gate: "g4" }, { result: "success" },
   ];
 }
@@ -103,7 +111,7 @@ async function act(h: TurnHarness, action: Action): Promise<void> {
 }
 
 /** Run one schedule from a fresh harness; the violations found, as codes (empty: every invariant held). */
-async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<string[]> {
+async function runSchedule(schedule: Array<ScheduleStep<Action>>, echo: EchoVariant): Promise<string[]> {
   const withCliTurn = schedule.some((s) => "action" in s && s.action === "cliTurn");
   scriptedSdk.reset();
   // Its own sessions dir, removed as it ends: thousands of schedules' files
@@ -118,7 +126,7 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<strin
     for (const g of GATES) scriptedSdk.gates.arm(g);
     if (schedule.some((s) => "action" in s && s.action === "answer")) scriptedSdk.gates.arm("sdk.interrupt");
     // Keyed: a turn rewound before the pull leaves no script for the probe to take.
-    scriptedSdk.scriptFor("p1", heldScript());
+    scriptedSdk.scriptFor("p1", heldScript(echo));
     h.send("p1", { interactive: true });
     await h.settle();
     for (const step of schedule) {
@@ -198,6 +206,7 @@ let liveLoop: string | undefined;
 export async function explore(
   list: Array<Array<ScheduleStep<Action>>>,
   run: { name: string; signal: AbortSignal },
+  echo: EchoVariant = "as-sent",
 ): Promise<Map<string, { count: number; example: Array<ScheduleStep<Action>> }>> {
   if (liveLoop !== undefined) throw new Error(`previous interleaving loop still live: "${liveLoop}" (it timed out); "${run.name}" did not run`);
   liveLoop = run.name;
@@ -205,7 +214,7 @@ export async function explore(
   try {
     for (const schedule of list) {
       if (run.signal.aborted) break;
-      for (const code of await runSchedule(schedule)) {
+      for (const code of await runSchedule(schedule, echo)) {
         const entry = seen.get(code) ?? { count: 0, example: schedule };
         entry.count++;
         seen.set(code, entry);

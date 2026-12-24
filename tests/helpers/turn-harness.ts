@@ -51,6 +51,8 @@ interface TurnHandle {
   promptHandedOff: number;
   /** A web steer joined a running turn (`onJoined`), echoed or batched. */
   joined: boolean;
+  /** Joined on the CLI's word that it took it (`onJoined`'s `echoed`), not assumed from a batch. */
+  joinedEchoed: boolean;
   /** A web steer reached the SDK's input queue (`onHandedOff`). */
   steerHandedOff: boolean;
   /** The CLI folded this steer into the running turn (`onFolded`, any steer). */
@@ -253,7 +255,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     let settleDone!: (o: Outcome) => void;
     const h: TurnHandle = {
       id, key, prompt, steer, shipped: [], delivered: [], abandoned: 0, promptHandedOff: 0, joined: false, steerHandedOff: false, folded: false,
-      shutdownInterrupted: false, flushedOnShutdown: 0, rewound: false, lateBlocks: [], dispatchedAt: sdk.queries.length, replyContext,
+      joinedEchoed: false, shutdownInterrupted: false, flushedOnShutdown: 0, rewound: false, lateBlocks: [], dispatchedAt: sdk.queries.length, replyContext,
       done: new Promise<Outcome>((r) => { settleDone = r; }),
     };
     handles.push(h);
@@ -281,7 +283,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
       // Every steer records a fold (the manager calls it); as TurnRunner, only a web request (one with a requestId) gets the join hooks.
       ...(steer ? { onFolded: () => { sdk.event(`${id}:folded`); h.folded = true; } } : {}),
       ...(opts.web && steer ? {
-        onJoined: () => { sdk.event(`${id}:joined`); h.joined = true; return false; },
+        onJoined: (_parent, echoed) => { sdk.event(`${id}:joined`); h.joined = true; h.joinedEchoed = echoed; return false; },
         onHandedOff: () => { sdk.event(`${id}:steerHandedOff`); h.steerHandedOff = true; },
       } : {}),
     };

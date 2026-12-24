@@ -1309,9 +1309,10 @@ export class LiveSessionManager {
         const retrySession = route
           ? await this.sessionForTurn(key, false, token, quotaRetry && session ? { session, firstPlannedId } : undefined)
           : await this.getOrCreateLiveSession(key, () => token.interrupted);
-        // Stopped by /rewind, or by shutdown, while it was getting its session.
+        // Stopped by /rewind, or by shutdown, while it was getting its session
+        // (begun upstream, too: the CLI on a fresh session would only be cut short).
         if (token.interrupted) throw new TurnInterruptedError();
-        if (this.stopping) {
+        if (this.stopping || this.shuttingDown) {
           // Nothing ran if the SDK never took the prompt; otherwise it was cut short.
           return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "retry session built after stop() began");
         }

@@ -493,6 +493,17 @@ export class Agent {
   }
 
   /**
+   * Shutdown has begun, before anything awaits: a CLI that dies from here on
+   * is not retried (a terminal's signal kills the CLI children directly). The
+   * signal handler calls it before the parts it stops ahead of `stop()`;
+   * `stop()` calls it for every other caller. Turns are still admitted until
+   * `stop()` closes ingestion.
+   */
+  beginShutdown(): void {
+    this.parts.liveSessionManager.beginShutdown();
+  }
+
+  /**
    * Shut down in phases ordered by what each can lose: (1) `closeIngestion()`
    * on every channel before any await; (2) `quiesce()`, letting parses in
    * progress land (a row refused now is lost, not replayed); (3) drain the
@@ -510,7 +521,7 @@ export class Agent {
     // Before any await too: a terminal's signal kills the CLI children
     // directly, and a turn whose CLI dies before liveSessionManager.stop()
     // below must not be retried on a new one.
-    this.parts.liveSessionManager.beginShutdown();
+    this.beginShutdown();
     // First, before any await: a refused message stays with its channel
     // (imsg keeps its cursor, Telegram sends an unconfirmed update again).
     for (const ch of this.state.channels) {

@@ -788,6 +788,23 @@ describe("a CLI that dies once shutdown began, before the manager closed anythin
     expect(scriptedSdk.queries).toHaveLength(1);
   });
 
+  it("dying just before shutdown began, its retry's session still building: cut short, the retry not run on the new CLI [X1, R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { gate: "hold" }, { exit: 1 }]);
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.gates.arm("build.mcp");
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("build.mcp")).toBe(true);
+    h.manager.beginShutdown();
+    scriptedSdk.gates.release("build.mcp");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("NO_REPLY");
+    expect(t.shutdownInterrupted).toBe(true);
+    expect(scriptedSdk.queries[1]?.inputs ?? []).toEqual([]);
+  });
+
   it("before it took the prompt: refused as never processed, not retried [X1, R1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.gates.arm("sdk.pull");

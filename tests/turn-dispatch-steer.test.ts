@@ -442,6 +442,66 @@ describe("a steer when the CLI dies under the turn", () => {
     await expectSessionUsable(h);
   });
 
+  it("a chat steer folded in and written down, shutdown's stop() landing while the turn's retry session builds: cut short, not merged into a retry that never runs [ST1, R3, X1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ gate: "hold" }, { echo: true }, { tool: "Read" }, { gate: "hold2" }, { exit: 1 }]);
+    const t = h.send("p");
+    await h.settle();
+    const s = h.steer("s");
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    scriptedSdk.gates.arm("build.mcp");
+    scriptedSdk.gates.release("hold2");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("build.mcp")).toBe(true);
+    const stopped = h.manager.stop();
+    scriptedSdk.gates.release("build.mcp");
+    await h.settle();
+    await stopped;
+    await h.settle();
+    expect(t.shutdownInterrupted).toBe(true);
+    expect(s.outcome).toEqual({ kind: "resolved", value: "NO_REPLY" });
+    expect(s.shutdownInterrupted).toBe(true);
+  });
+
+  it("a folded steer whose CLI dies once shutdown began: cut short with its turn, not run on a fresh CLI [ST1, R3, X1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ gate: "hold" }, { echo: true }, { gate: "hold2" }, { exit: 1 }]);
+    const t = h.send("p");
+    await h.settle();
+    const s = h.steer("s");
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    h.manager.beginShutdown();
+    scriptedSdk.gates.release("hold2");
+    await h.settle();
+    expect(scriptedSdk.queries).toHaveLength(1);
+    expect(t.shutdownInterrupted).toBe(true);
+    expect(s.shutdownInterrupted).toBe(true);
+  });
+
+  it("a steer whose turn's retry started before shutdown began is merged into it, though shutdown begins as it learns so [ST1, R3, X1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ gate: "hold" }, { echo: true }, { tool: "Read" }, { gate: "hold2" }, { exit: 1 }]);
+    const t = h.send("p");
+    await h.settle();
+    const s = h.steer("s");
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    // Shutdown begins in the tick the retry starts, before the steer learns of the retry: the retry runs, and holds it.
+    const manager = h.manager as unknown as { runTurnOnSession: (...args: unknown[]) => Promise<string> };
+    const run = manager.runTurnOnSession.bind(h.manager);
+    manager.runTurnOnSession = (...args: unknown[]) => { h.manager.beginShutdown(); manager.runTurnOnSession = run; return run(...args); };
+    scriptedSdk.gates.release("hold2");
+    await h.settle();
+    expect(value(s)).toBe(STEER_MERGED);
+    expect(value(t)).toBe(replyTo("p"));
+    expect(turnsTaking("s")).toBe(1);
+  });
+
   it("two chat steers batched into a promoted steer's turn: both merged into its retry, the transcript holding each [ST1, R3]", async () => {
     const h = createTurnHarness();
     const t = await heldTurn(h, [{ gate: "hold" }, { text: "t1" }, { result: "success" }]);

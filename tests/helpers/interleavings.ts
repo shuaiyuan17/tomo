@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import { replyTo, scriptedSdk } from "./scripted-sdk.js";
 import { checkTrace, createTurnHarness, OWNER, type TurnHarness } from "./turn-harness.js";
+import { SHUTDOWN_NOT_PROCESSED } from "../../src/agent/block-transcript.js";
 
 /**
  * Systematic interleaving for the turn harness: a running turn held at seven
@@ -10,7 +11,8 @@ import { checkTrace, createTurnHarness, OWNER, type TurnHarness } from "./turn-h
  * action placed anywhere among them), or a reproducible seeded sample when
  * there are too many. After each run the invariants are checked
  * (`checkTrace`) and their violations returned as codes, so a test can say
- * which it allows (a known finding, by its exact code) and fail on any other.
+ * which it allows (a known finding, by its exact code) and fail on any other;
+ * beside them, `shape:` codes say which edge states the schedule reached.
  */
 
 /** The gates every schedule releases, in this order. */
@@ -103,11 +105,29 @@ async function runSchedule(schedule: Array<ScheduleStep<Action>>): Promise<strin
     // Past every bounded wait: a stop the CLI did not take (5 s), a close's child wait (10 s).
     await vi.advanceTimersByTimeAsync(11_000);
     await h.settle();
-    const codes = await violations(h, schedule.some((s) => "action" in s && s.action === "shutdown"));
+    const codes = [...shapes(h), ...await violations(h, schedule.some((s) => "action" in s && s.action === "shutdown"))];
     return unhandled.length ? [...codes, `unhandled-rejection:${String(unhandled[0])}`] : codes;
   } finally {
     process.off("unhandledRejection", onRejection);
   }
+}
+
+/**
+ * The edge states a schedule reached, as `shape:` codes (no violation), so a
+ * scenario can show it still reaches the states a fixed finding was about:
+ * a turn refused by shutdown before any CLI took its prompt, a Stop pressed
+ * before the pull or after the result.
+ */
+function shapes(h: TurnHarness): string[] {
+  const found: string[] = [];
+  for (const t of h.handles) {
+    if (t.outcome?.kind === "resolved" && t.outcome.value === SHUTDOWN_NOT_PROCESSED && t.promptHandedOff === 0) found.push(`shape:refused-untaken:${t.id}`);
+  }
+  for (const s of h.stops) {
+    if (s.target && s.beforePull) found.push(`shape:stop-before-pull:${s.target}`);
+    if (s.target && s.afterResult) found.push(`shape:stop-after-result:${s.target}`);
+  }
+  return found;
 }
 
 /** The trace's violations, then (unless the manager was stopped) a probe turn that must run and answer for itself, with no timer left. */

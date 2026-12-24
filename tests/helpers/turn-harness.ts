@@ -6,6 +6,7 @@ import { config } from "../../src/config.js";
 import { LiveSession } from "../../src/agent/live-session.js";
 import { LiveSessionManager } from "../../src/agent/live-session-manager.js";
 import { STEER_MERGED, SteerDeclinedError } from "../../src/agent/sdk-result.js";
+import { SHUTDOWN_NOT_PROCESSED } from "../../src/agent/block-transcript.js";
 import type { ClaudeOpenRequest, ClaudeSessionRuntime } from "../../src/agent/claude-runtime.js";
 import type { RunWithRetryRequest } from "../../src/agent/turn-runner.js";
 import type { ReplyContext } from "../../src/agent/turn-request.js";
@@ -376,10 +377,10 @@ export function checkTrace(h: TurnHarness): string[] {
     if (t.outcome.kind === "rejected" && /terminated by signal/.test(t.outcome.error.message) && t.shipped.length === 0 && !t.steerHandedOff) {
       add(`F6:signal-not-retried:${t.id}`);
     }
-    // X1. F1: reported cut short by shutdown though no CLI took the prompt.
-    if (t.shutdownInterrupted && t.promptHandedOff === 0) {
-      add(taking.length === 0 ? `F1:cut-short-before-hand-off:${t.id}` : `cut-short-untaken:${t.id}`);
-    }
+    // X1: reported cut short by shutdown though no CLI took the prompt.
+    if (t.shutdownInterrupted && t.promptHandedOff === 0) add(`cut-short-untaken:${t.id}`);
+    // X1: refused by shutdown though a CLI took the prompt (it may have acted).
+    if (t.outcome.kind === "resolved" && t.outcome.value === SHUTDOWN_NOT_PROCESSED && t.promptHandedOff > 0) add(`refused-taken:${t.id}`);
   }
 
   // B2: a block reaches one request.
@@ -426,9 +427,11 @@ export function checkTrace(h: TurnHarness): string[] {
     } else if (s.beforePull) {
       // F5: Stop pressed before the CLI pulled the prompt: the turn runs
       // whole, labelled stopped; or, retried after a crash on a new session,
-      // not even labelled.
+      // not even labelled; or, still untaken, is refused by shutdown later.
       const ranWhole = turnsOwnedBy(sdk, t).some((turn) => turn.end === "result");
+      const refusedLater = t.outcome?.kind === "resolved" && t.outcome.value === SHUTDOWN_NOT_PROCESSED;
       if (!resolvedUnstopped) { if (ranWhole) add(`F5:stop-before-pull:${t.id}`); }
+      else if (refusedLater) add(`F5:stop-before-pull:${t.id}`);
       else if (turnsOwnedBy(sdk, t).some((turn) => (queryOfTurn(sdk, turn.n)?.n ?? -1) > s.cli)) add(`F5:stop-before-pull-lost-on-retry:${t.id}`);
       else add(`stop-unmarked:${t.id}`);
     } else if (resolvedUnstopped) {

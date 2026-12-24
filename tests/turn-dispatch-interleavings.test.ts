@@ -35,13 +35,14 @@ afterEach(() => { vi.useRealTimers(); dropSessionsDir(); });
 /**
  * Runs the schedules of `actions`; fails on a violation whose kind (its code
  * without the request id) is not in `allowed`, and, so the explorer is known
- * to reach them, when a kind in `reaches` never shows.
+ * to reach them, when a kind in `reaches` (a finding's code, or a `shape:`
+ * code, which is never a violation) never shows.
  */
 async function expectOnly(actions: Action[], allowed: string[], reaches: string[] = []): Promise<void> {
   const list = schedules(GATES.length, actions, LIMIT, SEED);
   const seen = await explore(list);
   const kind = (code: string) => code.replace(/:[^:]*$/, "");
-  const unexpected = [...seen].filter(([code]) => !allowed.includes(kind(code)));
+  const unexpected = [...seen].filter(([code]) => !code.startsWith("shape:") && !allowed.includes(kind(code)));
   expect(
     unexpected.map(([code, { count, example }]) => `${code} ×${count}, e.g. ${describeSchedule(example)}`),
     `${list.length} schedules of [${actions.join(", ")}] (TURN_SEED=${SEED} TURN_LIMIT=${LIMIT})`,
@@ -51,12 +52,12 @@ async function expectOnly(actions: Action[], allowed: string[], reaches: string[
   }
 }
 
-const F1 = "F1:cut-short-before-hand-off";
 const F2 = "F2:folded-chat-steer-rerun";
 const F3 = "F3:stop-after-result";
 const F4 = "F4:build-order";
 const F5 = "F5:stop-before-pull";
 const F5_RETRY = "F5:stop-before-pull-lost-on-retry";
+const REFUSED_UNTAKEN = "shape:refused-untaken";
 
 describe("schedules", () => {
   it("are every interleaving of the gates (in order) with every order of the actions", () => {
@@ -97,12 +98,12 @@ describe("every interleaving keeps the turn path's invariants", { timeout: 120_0
     await expectOnly(["steer", "send", "crash"], [F2, F4], [F2]);
   });
 
-  it("a steer, a crash and shutdown: only F2, and a turn cut short before its hand-off (F1) [X1, X2, R1]", async () => {
-    await expectOnly(["steer", "crash", "shutdown"], [F1, F2], [F1, F2]);
+  it("a steer, a crash and shutdown: only F2; a turn no CLI took is refused, never cut short [X1, X2, R1]", async () => {
+    await expectOnly(["steer", "crash", "shutdown"], [F2], [F2, REFUSED_UNTAKEN]);
   });
 
-  it("a second turn waiting on the session, a steer and shutdown: only F1 [X1]", async () => {
-    await expectOnly(["send", "steer", "shutdown"], [F1], [F1]);
+  it("a second turn waiting on the session, a steer and shutdown: refused if no CLI took it, cut short if one did [X1]", async () => {
+    await expectOnly(["send", "steer", "shutdown"], [], [REFUSED_UNTAKEN]);
   });
 
   it("a steer, a second turn, a Stop and a crash (sampled) [R1, R3, P1, ST1]", async () => {
@@ -118,6 +119,6 @@ describe("every interleaving keeps the turn path's invariants", { timeout: 120_0
   });
 
   it("a web steer, a chat steer, a Stop and shutdown (sampled) [ST3, P1, X1]", async () => {
-    await expectOnly(["webSteer", "steer", "stop", "shutdown"], [F1, F3, F5]);
+    await expectOnly(["webSteer", "steer", "stop", "shutdown"], [F3, F5]);
   });
 });

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Shutdown**: a message, scheduled job or group turn still waiting for the Claude CLI to take it when Tomo stopped (behind another turn, or while Tomo checked the MCP servers before the turn) was recorded as cut short: a cron run was marked interrupted and never re-run, and a group's waiting turn was dropped. It is now left for after the restart, as one that had not reached the session yet already was.
 - **Group sandbox (security)**: a group could have Tomo write a `CLAUDE.md` or `AGENTS.md` in a subfolder of the workspace, which your own session then loaded as instructions the next time it read a file there. **Behaviour change:** those names (and their `.local` variants) are not a group's to write in any folder, by the file tools or the shell, so a group's shell cannot clone or unpack a project that ships one.
 - **Reliability**: a `/restart` whose helper process cannot start no longer takes the daemon down; the browser takeover log and the update-check cache are replaced atomically; a delivery sink that throws while a block is given up on no longer stops a session's close.
 - **Context management**: a rollup or prune is no longer refused for up to 10 minutes after the last background shell was stopped, or after a task's report was read inside a turn already running. A report still on its way holds it as before, a stopped subagent's included.

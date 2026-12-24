@@ -436,6 +436,35 @@ describe("a group's background turn while the owner's session is busy", () => {
     await second.agent.stop();
   });
 
+  it("shutdown closing the session before the CLI took its prompt keeps the row: it runs after the restart [X1]", async () => {
+    const first = await boot();
+    await first.tg.simulateMessage(ownerMsg("seed hello"));
+    await drainQueue(first.agent);
+    internals(first.agent).router.summonGroup("telegram", GROUP_CHAT);
+    // Held in the pre-turn MCP read until shutdown has closed the session:
+    // the session is built, the prompt not yet handed to it.
+    let reached!: () => void;
+    const atRead = new Promise<void>((resolve) => { reached = resolve; });
+    agentInternals(first.agent).liveSessionManager.mcp.beforeTurn = async (_key, session) => {
+      reached();
+      await waitFor(() => expect(session.isAlive()).toBe(false));
+    };
+    const delegated = first.agent.toolPorts.send.delegateToSession("shuai", "HELD-AT-SHUTDOWN", GROUP);
+    await atRead;
+    expect(rows()).toHaveLength(1);
+    await first.agent.stop();
+    await delegated;
+    expect(ran("HELD-AT-SHUTDOWN")).toEqual([]);
+    expect(rows()).toHaveLength(1);
+
+    const second = await boot();
+    internals(second.agent).deferredTurns.poll();
+    await drainQueue(second.agent);
+    expect(ran("HELD-AT-SHUTDOWN")).toEqual([{ session: OWNER, shared: true }]);
+    expect(rows()).toEqual([]);
+    await second.agent.stop();
+  });
+
   it("a row that could not be deleted when the turn ran is deleted later, not run again", async () => {
     const { agent, state, poll } = await busyWithSummon();
     await agent.toolPorts.send.delegateToSession("shuai", "DELETE-FAILS", GROUP);

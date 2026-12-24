@@ -19,6 +19,7 @@ const {
   expectSerialisedPerKey, OWNER,
 } = await import("./helpers/turn-harness.js");
 const { STEER_MERGED } = await import("../src/agent/sdk-result.js");
+const { SHUTDOWN_NOT_PROCESSED } = await import("../src/agent/block-transcript.js");
 type Harness = ReturnType<typeof createTurnHarness>;
 
 let dropSessionsDir: () => void;
@@ -86,6 +87,9 @@ describe("each bad trace is rejected", () => {
       h.handles[2]!.shutdownInterrupted = true;
       h.handles[2]!.promptHandedOff = 0;
     }, "cut-short-untaken:T3"],
+    ["a turn refused by shutdown after a CLI took its prompt", (h) => {
+      h.handles[2]!.outcome = { kind: "resolved", value: SHUTDOWN_NOT_PROCESSED };
+    }, "refused-taken:T3"],
     ["a turn Stop landed on that resolved unstopped", (h) => {
       h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, afterResult: false, cli: 0 });
     }, "stop-unmarked:T3"],

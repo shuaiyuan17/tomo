@@ -509,7 +509,7 @@ describe("shutdown and the hand-off", () => {
     expect(t.shutdownInterrupted).toBe(true);
   });
 
-  it("shutdown during the pre-turn MCP read reports the turn cut short though no CLI took it (finding F1, current behaviour) [X1]", async () => {
+  it("shutdown during the pre-turn MCP read refuses the turn: no CLI took its prompt [X1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.answersMcpStatus = true;
     h.send("warm");
@@ -523,17 +523,15 @@ describe("shutdown and the hand-off", () => {
     expect(await stopped).toBe(true);
     expect(t.promptHandedOff).toBe(0);
     expect(scriptedSdk.inputsOn(OWNER).map((i) => i.text)).toEqual(["warm"]);
-    // Current behaviour: send() on the closed session throws "Session is
-    // closed", and the first attempt's catch turns any "closed" during
-    // shutdown into cutShortByShutdown without asking whether the prompt was
-    // handed off (the retry path asks). X1 expects SHUTDOWN_NOT_PROCESSED.
-    // A cron run reported cut short is never re-run; a group's deferred turn
-    // row is dropped (background-turns.ts: dropped unless refused).
-    expect(t.outcome, pinned("F1/X1")).toEqual({ kind: "resolved", value: "NO_REPLY" });
-    expect(t.shutdownInterrupted, pinned("F1/X1")).toBe(true);
+    // send() on the closed session throws "Session is closed": refused, so a
+    // cron run stays due and a group's deferred turn row is kept.
+    expect(t.outcome).toEqual({ kind: "resolved", value: SHUTDOWN_NOT_PROCESSED });
+    expect(t.shutdownInterrupted).toBe(false);
+    expect(t.flushedOnShutdown).toBe(1);
+    expect(checkTrace(h)).toEqual([]);
   });
 
-  it("shutdown while a turn waits behind a turn the CLI started itself reports it cut short though no CLI took it (finding F1, current behaviour) [X1]", async () => {
+  it("shutdown while a turn waits behind a turn the CLI started itself refuses it: no CLI took its prompt [X1]", async () => {
     const unowned: string[] = [];
     const h = createTurnHarness({
       deps: {
@@ -557,9 +555,37 @@ describe("shutdown and the hand-off", () => {
     await h.settle();
     expect(await stopped).toBe(true);
     expect(cron.promptHandedOff).toBe(0);
-    // Current behaviour, as above: X1 expects SHUTDOWN_NOT_PROCESSED.
-    expect(cron.outcome, pinned("F1/X1")).toEqual({ kind: "resolved", value: "NO_REPLY" });
-    expect(cron.shutdownInterrupted, pinned("F1/X1")).toBe(true);
+    expect(scriptedSdk.inputsOn(OWNER).map((i) => i.text)).toEqual(["warm"]);
+    expect(cron.outcome).toEqual({ kind: "resolved", value: SHUTDOWN_NOT_PROCESSED });
+    expect(cron.shutdownInterrupted).toBe(false);
+    expect(checkTrace(h)).toEqual([]);
+  });
+
+  it("shutdown while a turn waits behind a steer promoted to run next refuses it; the steer the CLI took is cut short [X1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ text: "a1" }, { gate: "hold" }, { result: "success" }]);
+    scriptedSdk.scriptFor("s", [{ gate: "s-hold" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    // Not echoed before the result: it runs as the next turn of its own.
+    const s = h.steer("s");
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("a1");
+    expect(scriptedSdk.gates.isWaiting("s-hold")).toBe(true);
+    const next = h.send("next");
+    await h.settle();
+    expect(next.outcome).toBeUndefined();
+    const stopped = h.manager.stop();
+    await h.settle();
+    expect(await stopped).toBe(true);
+    expect(s.promptHandedOff).toBe(1);
+    expect(s.shutdownInterrupted).toBe(true);
+    expect(next.promptHandedOff).toBe(0);
+    expect(next.outcome).toEqual({ kind: "resolved", value: SHUTDOWN_NOT_PROCESSED });
+    expect(next.shutdownInterrupted).toBe(false);
+    expect(checkTrace(h)).toEqual([]);
   });
 
   it("shutdown waits for a turn cut short to flush what it delivered, and closes every CLI [X2]", async () => {

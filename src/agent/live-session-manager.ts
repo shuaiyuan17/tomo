@@ -1099,6 +1099,19 @@ export class LiveSessionManager {
     return "NO_REPLY";
   }
 
+  /**
+   * A turn whose session shutdown closed under it (`message` holds "closed"):
+   * cut short if a CLI took its prompt, in any attempt, else refused (X1,
+   * docs/turn-dispatch-invariants.md). Undefined when it is not that. The one
+   * decision for the first attempt and the retry: an untaken prompt can meet
+   * the close while it waits in `acquireTurn`, during the pre-turn awaits, or
+   * before the CLI pulls it.
+   */
+  private endClosedByShutdown(req: RunWithRetryRequest, message: string, handedOff: boolean, reason: string): string | undefined {
+    if (!this.stopping || !message.includes("closed")) return undefined;
+    return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, reason);
+  }
+
   private async dispatchTurn(req: RunWithRetryRequest): Promise<string> {
     const token = { interrupted: false };
     let tokens = this.dispatches.get(req.key);
@@ -1220,9 +1233,8 @@ export class LiveSessionManager {
       // so (isResumeMissing); give it the phrase the retry path matches on.
       const errMsg = err instanceof SdkResultError && err.isResumeMissing ? "No conversation found" : err instanceof Error ? err.message : "";
 
-      if (this.stopping && errMsg.includes("closed")) {
-        return this.cutShortByShutdown(req);
-      }
+      const closedByShutdown = this.endClosedByShutdown(req, errMsg, handedOff, "session closed before it took the prompt");
+      if (closedByShutdown !== undefined) return closedByShutdown;
 
       if (errMsg.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
         // Keep the conversation: closing kills the child, the next turn resumes.
@@ -1297,9 +1309,9 @@ export class LiveSessionManager {
           // its own timeout (closed the same way, so the turn after it waits
           // for this child too).
           if (token.interrupted) throw new TurnInterruptedError();
-          if (this.stopping && retryErr instanceof Error && !(retryErr instanceof SdkResultError) && retryErr.message.includes("closed")) {
-            return handedOff ? this.cutShortByShutdown(req) : this.refuseForShutdown(req, "retry session closed before it took the prompt");
-          }
+          const retryMsg = retryErr instanceof Error && !(retryErr instanceof SdkResultError) ? retryErr.message : "";
+          const retryClosed = this.endClosedByShutdown(req, retryMsg, handedOff, "retry session closed before it took the prompt");
+          if (retryClosed !== undefined) return retryClosed;
           if (retryErr instanceof Error && retryErr.message.includes(QUERY_TIMEOUT_ERROR_PREFIX)) {
             log.warn({ err: retryErr, key }, "Retried query timed out; closed the live session, the conversation stays linked");
             this.closeTimedOut(key, retrySession);

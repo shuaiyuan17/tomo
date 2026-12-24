@@ -185,18 +185,16 @@ const EXPECT: Record<Action, (run: Run, point: Point) => Promise<void> | void> =
   // X1: shutdown answers every turn: refused if the CLI never had it, cut short if it did.
   async shutdown({ t, stopped }, point) {
     expect(await stopped).toBe(true);
-    expect(resolved(t)).toBe("NO_REPLY");
-    expect(t.shutdownInterrupted).toBe(true);
     expect(t.flushedOnShutdown).toBe(1);
     if (point === "pull") {
-      // Finding F1, current behaviour: the CLI never took the prompt
-      // (promptHandedOff 0), yet the turn is reported cut short (NO_REPLY,
-      // onShutdownInterrupted) instead of refused (SHUTDOWN_NOT_PROCESSED),
-      // which the retry path does for the same state. X1 expects refused.
+      // The CLI never took the prompt: refused, never reported cut short.
       expect(t.promptHandedOff).toBe(0);
-      expect(t.outcome, pinned("F1/X1")).not.toEqual({ kind: "resolved", value: SHUTDOWN_NOT_PROCESSED });
+      expect(resolved(t)).toBe(SHUTDOWN_NOT_PROCESSED);
+      expect(t.shutdownInterrupted).toBe(false);
     } else {
       expect(t.promptHandedOff).toBe(1);
+      expect(resolved(t)).toBe("NO_REPLY");
+      expect(t.shutdownInterrupted).toBe(true);
     }
     expect(scriptedSdk.queries.every((q) => q.closed)).toBe(true);
   },

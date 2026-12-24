@@ -452,6 +452,25 @@ describe("await points before the hand-over", () => {
     await expectHealthy(h);
   });
 
+  it("a stopped sub-session's closeLiveSession during the pre-turn MCP read: the turn is retried on a new session and runs (finding F11, current behaviour) [R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.answersMcpStatus = true;
+    h.send("warm");
+    await h.settle();
+    scriptedSdk.gates.arm("sdk.mcpStatus");
+    const t = h.send("p");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("sdk.mcpStatus")).toBe(true);
+    // What stopTaskSession does: Stop finds no turn the session holds yet (false), then it closes the session.
+    expect(await h.manager.stopTurn(OWNER)).toBe(false);
+    h.manager.closeLiveSession(OWNER);
+    scriptedSdk.gates.release("sdk.mcpStatus");
+    await h.settle();
+    // A task that was stopped should run nothing more; this one's turn runs on a fresh CLI.
+    expect(resolvedWith(t), pinned("F11")).toBe(replyTo("p"));
+    expect(scriptedSdk.queries.map((q) => q.inputs.map((i) => i.text)), pinned("F11")).toEqual([["warm"], ["p"]]);
+  });
+
   it("a /rewind during the pre-turn MCP read ends the turn before its prompt reaches the CLI [I1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.answersMcpStatus = true;

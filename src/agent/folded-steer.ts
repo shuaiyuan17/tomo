@@ -29,7 +29,7 @@ export function createTurnAttempt(): SettledTurnAttempt {
  * Whether the CLI's transcript at `path` holds the message `uuid`: as a user
  * line of its own (a message that began a turn), or as the `queued_command`
  * attachment the CLI writes for a message folded in mid-turn (`source_uuid`).
- * Observed with the CLI SDK 0.3.357 runs: a SIGKILL right after the fold's
+ * Observed with the CLI of SDK 0.3.357, one run each: a SIGKILL right after the fold's
  * echo left neither line, and the resumed model did not know the message; a
  * kill at the next model frame left the attachment, and it did. A file that is
  * missing or unreadable holds nothing: the message then runs on its own, which

@@ -106,3 +106,23 @@ it("on a phone the page's name fits whole in the top bar, beside every toggle (t
   await at(800, 800);
   expect(await page.locator("header a[href='/'] > span").evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(20);
 });
+
+it("the header has no line, and over the pinned sidebar it is the sidebar's colour, exactly as wide, at each of its widths", async () => {
+  for (const width of [1440, 900, 700]) {
+    await at(width, 800);
+    const seen = await page.evaluate(() => {
+      const header = getComputedStyle(document.querySelector('[data-testid="app-header"]')!);
+      const sidebar = document.querySelector("#sidebar")!;
+      return { line: header.borderBottomWidth, fill: header.backgroundImage, title: getComputedStyle(document.querySelector('[data-testid="header-title"]')!).display,
+        width: sidebar.getBoundingClientRect().width, colour: getComputedStyle(sidebar).backgroundColor };
+    });
+    expect(seen.line, `${width}`).toBe("0px");
+    expect(seen.fill, `${width}`).toContain(`${seen.colour} ${seen.width}px`);
+    expect(seen.title, `${width}`).toBe("none");
+  }
+  // On a phone the sidebar is a drawer: the bar is plain and says where you are.
+  await at(390, 844);
+  const header = page.getByTestId("app-header");
+  expect(await header.evaluate((el) => getComputedStyle(el).backgroundImage)).toBe("none");
+  await browserExpect(page.getByTestId("header-title")).toBeVisible();
+});

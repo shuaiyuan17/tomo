@@ -62,13 +62,16 @@ export function rowHidden(role: HistoryMessage["role"], parsed: ParsedMessage, p
   return role === "assistant" && parsed.body.trim() === "NO_REPLY";
 }
 
+/** A day opens with its name, as a title. Smaller on a phone, where it takes no more height than a line of a reply. */
 export const DayDivider = memo(function DayDivider({ label }: { label: string }) {
-  return <div role="separator" aria-label={label} className="mx-auto mb-6 flex max-w-[740px] items-center gap-3 text-[11px] font-medium tracking-[0.02em] text-muted-foreground">
-    <span aria-hidden="true" className="h-px flex-1 bg-border" /><span aria-hidden="true">{label}</span><span aria-hidden="true" className="h-px flex-1 bg-border" /></div>;
+  return <div role="separator" data-slot="day-divider" aria-label={label} className="mx-auto mt-10 mb-5 max-w-[740px] font-day text-[24px] leading-[1.3] tracking-[-0.01em] text-foreground max-phone:mt-7 max-phone:mb-3 max-phone:text-[20px]">
+    <span aria-hidden="true">{label}</span></div>;
 });
 
 /** Cut short rather than widen the row: a summoned message's names a whole session key. */
-const metaBadge = "min-w-0 shrink self-center rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground";
+const metaBadge = "min-w-0 shrink self-center rounded-[6px] border-transparent bg-foreground/[0.07] tracking-[0.02em] text-[11px] font-normal text-muted-foreground";
+/** Over the agent's words: what has no bubble and stands on the left is the agent's, so its name is only for a screen reader. Live and recorded alike. */
+const AGENT_HEADER = "mb-1";
 const smallButton = "h-7 rounded-lg text-xs";
 
 function InterruptedActions({ request, agent, writable, confirming, actions }: { request?: WebRequest; agent: string; writable: boolean; confirming: boolean; actions: RowActions }) {
@@ -165,6 +168,7 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
       {interruptedActions}</article>;
   }
   const user = message.role === "user";
+  const ofAgent = message.role === "assistant";
   const mine = reactions.find((r) => r.from !== "agent")?.reaction.kind;
   const actionable = message.role !== "tool_summary";
   // The request alone decides the badge and receipt (helpers take the request list).
@@ -190,7 +194,8 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
     <UserMessage side="right" {...userProps}>{(above, last) => <OwnerColumn above={above} bubble={<LastPiece piece={last} reactions={reactions} agent={agent} side="right" />}
       meta={<>{messageActions}{badges}{receipts && <ReadReceiptMark receipt={readReceipt(message.requestId, own)} agent={agent} resting={showTime || showChannel} />}{!showChannel ? [channel, time] : [time, channel]}</>} after={interruptedActions} />}</UserMessage></article>;
   return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-7")}>
-    <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className={cn("min-w-0 truncate font-sans text-[13px] font-semibold text-foreground", fromOther && "max-w-[50%] shrink-0")}>{message.role === "assistant" ? agent : fromOther ? groupLine.sender : user ? i18n.t("chat:message.participant") : i18n.t("chat:message.system")}</span>{when}
+    <div className={cn("relative flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground", ofAgent ? AGENT_HEADER : "mb-2")}>
+      <span className={ofAgent ? "sr-only" : cn("min-w-0 truncate font-sans text-[13px] font-semibold text-foreground", fromOther && "max-w-[50%] shrink-0")}>{message.role === "assistant" ? agent : fromOther ? groupLine.sender : user ? i18n.t("chat:message.participant") : i18n.t("chat:message.system")}</span>{when}
       {badges}
       {messageActions}</div>
     {user ? <UserMessage side="left" {...userProps}>{(above, last) => <div className="flex max-w-[85%] flex-col items-start">{above}<LastPiece piece={last} reactions={reactions} agent={agent} side="left" /></div>}</UserMessage>
@@ -259,7 +264,7 @@ export const LiveReply = memo(function LiveReply({ block, enter, continued = fal
 }) {
   const { t } = useTranslation("chat");
   return <article className={cn("message assistant mx-auto mb-7 max-w-[740px]", continued && !afterStep && "-mt-7", enter && "motion-enter")}>
-    {!continued && <div className="mb-2 flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground"><span className="min-w-0 truncate font-sans text-[13px] font-semibold text-foreground">{agent}</span><span>{t("message.inProgress")}</span></div>}
+    {!continued && <div className={cn("relative flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground", AGENT_HEADER)}><span className="sr-only">{agent}</span><span>{t("message.inProgress")}</span></div>}
     <div className="markdown reading"><MessageBody body={[block.text, ...(block.images ?? []).map((id) => `MEDIA:web:${id}`),
       ...(block.files ?? []).map((file) => `MEDIA:web:file:${file.id}:${file.size}:${file.name}`)].filter(Boolean).join("\n")} sessionId={sessionId} thinking="block" /></div></article>;
 });
@@ -283,7 +288,7 @@ export function ThinkingDots({ afterTapback = false }: { afterTapback?: boolean 
  */
 export function HistorySkeleton({ label }: { label: string }) {
   const bar = "h-3 rounded-full bg-foreground/[0.07]";
-  const lines = (widths: string[]) => <div className="mb-8"><div className={cn(bar, "mb-4 w-14")} />
+  const lines = (widths: string[]) => <div className="mb-8">
     {widths.map((width, i) => <div key={i} className={cn(bar, "mb-3", width)} />)}</div>;
   return <div role="status" data-slot="history-skeleton" className="motion-wait mx-auto w-full max-w-[740px] pt-1">
     <span className="sr-only">{label}</span>

@@ -10,6 +10,7 @@ import { formatSize } from "./uploads.js";
 import { dragDismisses, placeDrag, releaseDrag, useDragDismiss } from "./drag-dismiss.js";
 import { trapTab } from "./layers.js";
 import { entrance, FADE, pointerVelocity, SPRING, useMountedFor } from "./motion.js";
+import { quoteWords } from "./quote-words.js";
 import type { ReplyContext } from "./reply.js";
 import type { SentPicture } from "./sent-pictures.js";
 import { splitThinking } from "./thinking.js";
@@ -657,15 +658,15 @@ function LightboxDownload({ name, save }: { name: string; save: () => void }) {
     className="absolute top-[max(1rem,env(safe-area-inset-top))] right-[calc(max(1rem,env(safe-area-inset-right))+3rem)] z-10 grid size-10 place-items-center rounded-xl bg-black/40 text-white transition-[background-color,scale] hover:bg-black/60"><Download className="size-[18px]" /></button>;
 }
 
-/** The message a reply quotes: one or two muted lines; clickable when the original is in view. */
+/** The message a reply quotes: one or two muted lines over the reply, a hairline between; clickable when the original is in view. */
 export function ReplyQuote({ reply, onClick }: { reply: ReplyContext; onClick?: () => void }) {
   const label = reply.verb === "reacting" ? i18n.t("chat:reply.reacting") : i18n.t("chat:reply.replying");
   const content = <>
-    <span className="block text-[10.5px] font-medium tracking-[0.02em] text-muted-foreground">{label}</span>
-    <span data-snug-pad="" className="line-clamp-2 text-[12.5px] leading-snug whitespace-pre-line text-muted-foreground">{reply.excerpt ?? i18n.t("chat:reaction.earlier")}</span>
+    <span className="sr-only">{label} </span>
+    <span data-snug-pad="" className="line-clamp-2 text-[12.5px] leading-snug whitespace-pre-line">{reply.excerpt ? quoteWords(reply.excerpt) : i18n.t("chat:reaction.earlier")}</span>
   </>;
-  const className = "-mx-2 mb-2 block w-[calc(100%+1rem)] rounded-[10px] bg-foreground/[0.05] px-2 py-1.5 text-left";
+  const className = "mb-1.5 block w-full border-b border-foreground/10 pb-1.5 text-left text-muted-foreground last:border-b-0 last:pb-0 [&+*]:mt-1.5";
   return onClick
-    ? <button type="button" data-press="row" onClick={onClick} title={i18n.t("chat:reaction.showOriginal")} className={cn(className, "cursor-pointer transition-colors hover:bg-foreground/[0.07]")}>{content}</button>
-    : <div className={className}>{content}</div>;
+    ? <button type="button" data-slot="reply-quote" onClick={onClick} title={i18n.t("chat:reaction.showOriginal")} className={cn(className, "cursor-pointer transition-colors hover:text-foreground")}>{content}</button>
+    : <div data-slot="reply-quote" className={className}>{content}</div>;
 }

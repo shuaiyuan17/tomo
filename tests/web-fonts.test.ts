@@ -38,6 +38,13 @@ describe("web fonts", () => {
     expect(varValue("--font-sans")).toContain('"PingFang SC"');
   });
 
+  it("code falls back to Menlo before the browser's own monospace, which is Courier in Chrome on a Mac", () => {
+    const mono = varValue("--font-mono").split(",").map((name) => name.trim());
+    expect(mono[0]).toBe("ui-monospace");
+    expect(mono).toContain("Menlo");
+    expect(mono.at(-1)).toBe("monospace");
+  });
+
   it("Tomo's replies use the serif reading style; user messages do not", () => {
     const noop = () => {};
     const actions = { startReply: noop, react: noop, resend: noop, dismiss: noop, confirmDismiss: noop, showMessage: noop };

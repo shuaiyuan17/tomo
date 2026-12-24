@@ -325,12 +325,11 @@ it("keeps the rail's content centred, gap for gap, and both input bars' placehol
 
   // A phone shows the rail as a dialog, not a complementary landmark.
   const panel = () => page.locator("#tasks-rail");
-  /** How far `selector`'s box is from the rail's inner edges, left and right (the rail's border not counted). */
+  /** How far `selector`'s box is from the edges of the panel it is on, left and right, and from the rail's (`edge`). */
   const gaps = (selector: string) => page.evaluate((sel) => {
-    const aside = document.getElementById("tasks-rail")!;
-    const r = aside.getBoundingClientRect(); const inner = { left: r.left + aside.clientLeft, right: r.left + aside.clientLeft + aside.clientWidth };
+    const inner = document.querySelector("#tasks-rail [data-slot=tasks-panel]")!.getBoundingClientRect();
     const box = document.querySelector(sel)!.getBoundingClientRect();
-    return { left: box.left - inner.left, right: inner.right - box.right };
+    return { left: box.left - inner.left, right: inner.right - box.right, edge: box.left - document.getElementById("tasks-rail")!.getBoundingClientRect().left };
   }, selector);
   /** A field's placeholder line, centre to centre with its bar: the line box sits at the top of the content box. */
   const offCentre = (selector: string) => page.evaluate((sel) => {
@@ -343,9 +342,9 @@ it("keeps the rail's content centred, gap for gap, and both input bars' placehol
   }, selector);
   // Polled: the view slides in, and only once it has settled is a gap what it stays.
   const centred = async (selector: string) => {
-    let last = { left: 0, right: 0 };
+    let last = { left: 0, right: 0, edge: 0 };
     await browserExpect.poll(async () => { last = await gaps(selector); return Math.abs(last.left - last.right); }, { message: `${selector} centred`, timeout: 3000 }).toBeLessThanOrEqual(1);
-    expect(last.left).toBeGreaterThan(8);
+    expect(last.edge).toBeGreaterThan(8);
   };
   const placeholderCentred = async (selector: string) => {
     const m = await offCentre(selector);
@@ -445,13 +444,13 @@ it("a task whose report asks the owner something leads the rail with what it ask
   // Each is listed once (its old row closes up and goes), and "Sub-sessions" has nobody left to show.
   await browserExpect(rail().locator('[data-subsession-row="s1"]')).toHaveCount(1);
   await browserExpect(rail().getByTestId("subsessions")).toHaveCount(0);
-  // What it asks is the row's body, at the size of a title; its title is the small line above, on one line.
+  // Its title is first, at the size of every row's; what it asks is under it, smaller, and not cut.
   const sizes = await asking.locator('[data-subsession-row="s2"]').evaluate((li) => {
-    const body = li.querySelector<HTMLElement>("[data-row-detail]")!, small = li.querySelector<HTMLElement>("[data-row-title]")!;
-    return { body: getComputedStyle(body).fontSize, small: getComputedStyle(small).fontSize, smallLines: Math.round(small.getBoundingClientRect().height / 16.5),
-      above: small.getBoundingClientRect().bottom <= body.getBoundingClientRect().top + 1, bodyLines: Math.round(body.getBoundingClientRect().height / 19.5) };
+    const title = li.querySelector<HTMLElement>("[data-row-title]")!, meta = li.querySelector<HTMLElement>("[data-row-meta]")!, ask = li.querySelector<HTMLElement>("[data-row-detail]")!;
+    return { title: getComputedStyle(title).fontSize, ask: getComputedStyle(ask).fontSize,
+      above: title.getBoundingClientRect().bottom <= meta.getBoundingClientRect().top + 1, cut: meta.scrollHeight - meta.clientHeight > 1 };
   });
-  expect(sizes).toEqual({ body: "13px", small: "11px", smallLines: 1, above: true, bodyLines: 3 });
+  expect(sizes).toEqual({ title: "13px", ask: "12px", above: true, cut: false });
   // The button now counts those that ask, in the warn colour, and says so to a screen reader.
   await browserExpect(badge).toHaveAttribute("data-badge", "asking");
   await browserExpect(badge).toHaveText("2");

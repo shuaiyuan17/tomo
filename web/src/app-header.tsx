@@ -4,7 +4,6 @@ import { AnimatePresence, m } from "motion/react";
 import { Button } from "@/components/ui/button";
 import { RollingCount } from "@/components/ui/icon-swap";
 import { Kbd } from "@/components/ui/kbd";
-import { Separator } from "@/components/ui/separator";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { WebConnection } from "./use-web.js";
@@ -55,7 +54,7 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
   // The count the page loads with just shows; one that changes after rolls.
   const settled = useSettled(connection === "live");
   const badge = tasksBadge(tasks);
-  return <header ref={headerRef} data-testid="app-header" data-intro="shell" className="relative z-10 flex h-(--app-header) shrink-0 items-center gap-3 border-b px-5 pt-[env(safe-area-inset-top)] max-overlay:px-4 max-phone:gap-2 max-phone:px-2.5">
+  return <header ref={headerRef} data-testid="app-header" data-intro="shell" className="relative z-10 flex h-(--app-header) shrink-0 items-center gap-3 px-5 pt-[env(safe-area-inset-top)] phone:bg-[linear-gradient(to_right,var(--sidebar-surface)_var(--sidebar-w),transparent_var(--sidebar-w))] max-overlay:px-4 max-phone:gap-2 max-phone:px-2.5">
     <Tip label={t("header.menu")} side="bottom">
       <Button ref={menu.ref} variant="ghost" size="icon" aria-expanded={menu.pressed} aria-controls="sidebar" aria-label={t("header.menuLabel")}
         onClick={menu.onToggle}
@@ -63,8 +62,8 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
     </Tip>
     <a className="flex shrink-0 items-center gap-1.5 font-serif text-[21px] leading-none tracking-[-0.8px] text-foreground no-underline" href="/" aria-label={t("header.homeLink")}>
       <Mark className="size-6" /><span className="max-phone:sr-only">tomo<span className="text-primary">.</span></span></a>
-    <Separator orientation="vertical" className="h-4" />
-    <span data-testid="header-title" data-intro="title" className="min-w-0 truncate text-[13px] text-muted-foreground" title={title}>{title}</span>
+    {/* The sidebar marks the page where it is pinned; on a phone it is a drawer. */}
+    <span data-testid="header-title" data-intro="title" className="min-w-0 truncate text-[13px] text-muted-foreground phone:hidden" title={title}>{title}</span>
     <div className="ml-auto flex shrink-0 items-center gap-0.5 max-phone:gap-2 pointer-coarse:gap-2">
       {onCommand && <Tip label={<span className="inline-flex items-center gap-1.5">{t("command.trigger")}<Kbd className="h-4 border-background/25 bg-background/15 px-1 text-[10px] text-background">{COMMAND_SHORTCUT}</Kbd></span>} side="bottom">
         <Button type="button" variant="ghost" size="sm" aria-label={t("command.trigger")} onClick={onCommand}

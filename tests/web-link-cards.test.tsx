@@ -95,6 +95,20 @@ describe("the page's answers", () => {
     expect(html).toContain("h-[88px]");
     expect(html).toContain('href="https://a.test/post"');
     expect(html).toContain(">https://a.test/post</span>");
+    expect(html).not.toContain("<svg");
+  });
+
+  it("a page's card is one block with no edge; without a picture there is no empty place for one", async () => {
+    const card = async (url: string, image?: string) => {
+      serve([json({ kind: "page", url, title: "A post", ...(image ? { image } : {}) })]);
+      await ask("s1", url, 0);
+      return renderToStaticMarkup(createElement(LinkCardsEnabled.Provider, { value: { sessionId: "s1" } }, createElement(LinkCards, { text: `read ${url}` })));
+    };
+    const bare = await card("https://a.test/bare"), pictured = await card("https://a.test/pictured", "/api/v1/link-assets/x");
+    expect(bare).toContain("A post");
+    expect(bare).not.toContain("aspect-square");
+    expect(pictured).toContain("aspect-square");
+    for (const html of [bare, pictured]) expect(html).not.toMatch(/[" ](?:border(?:-[rb])?|shadow-[^ "]+)[" ]/);
   });
 
   it("leaves the same links out of the text whatever the answers", async () => {

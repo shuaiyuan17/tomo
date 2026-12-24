@@ -3,6 +3,8 @@ import { CalendarClock, ChevronRight, Repeat } from "lucide-react";
 import type { WebCronJob } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
 import { formatUntil, upcomingJobs } from "./scheduled.js";
+import { cn } from "@/lib/utils";
+import { RAIL_HEADING } from "./rail-scroll.js";
 import { cronJobHash, useResource } from "./study-data.js";
 import { useTranslation } from "./i18n/index.js";
 
@@ -33,14 +35,14 @@ export const ScheduledSection = memo(function ScheduledSection({ revision, onNav
   const jobs = useMemo(() => (resource.state === "ready" ? upcomingJobs(resource.value.jobs) : []), [resource]);
   if (!jobs.length) return null;
   const go = (hash: string) => { window.location.hash = hash; onNavigate?.(); };
-  return <section className="mt-3 border-t pt-3 pr-2.5" aria-labelledby="scheduled-heading">
-    <h3 id="scheduled-heading" className="eyebrow mb-1 px-2.5">{t("scheduled.heading")}</h3>
+  return <section className="mt-4 pr-2.5" aria-labelledby="scheduled-heading">
+    <h3 id="scheduled-heading" className={cn(RAIL_HEADING, "px-2.5")}>{t("scheduled.heading")}</h3>
     <ul className="m-0 list-none space-y-0.5 p-0">{jobs.map((job) => {
       const oneShot = job.schedule.kind === "at" || job.deleteAfterRun;
       const Icon = oneShot ? CalendarClock : Repeat;
       return <li key={job.id}>
         <button type="button" data-press="row" onClick={() => go(cronJobHash(job.id))} title={`${job.scheduleLabel}\n${job.sessionKey}`}
-          className="block w-full cursor-pointer rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-foreground/[0.06] focus-visible:outline-offset-0">
+          className="block w-full cursor-pointer rounded-md px-2.5 py-2 text-left transition-colors hover:bg-foreground/[0.06] focus-visible:outline-offset-0">
           <span className="block text-[13px] leading-normal font-medium [overflow-wrap:anywhere]">{job.name}</span>
           <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
             <time dateTime={new Date(job.nextRunAt!).toISOString()} className="tabular-nums">{formatUntil(job.nextRunAt!, now)}</time>

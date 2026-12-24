@@ -72,7 +72,7 @@ function CiMark({ ci }: { ci: WebPullRequest["ci"] }) {
     <circle cx="12" cy="12" r="9" strokeOpacity="0.28" /><path d="M12 3a9 9 0 0 1 9 9" strokeLinecap="round" /></svg>;
 }
 
-const CHIP = "inline-flex h-5 items-center gap-1 rounded-[7px] border bg-card pr-[7px] pl-[5px] text-[11px] leading-none whitespace-nowrap text-foreground/82 tabular-nums";
+const CHIP = "inline-flex h-5 items-center gap-1 rounded-[6px] bg-foreground/[0.06] pr-[7px] pl-[5px] text-[11px] leading-none whitespace-nowrap text-foreground/82 tabular-nums";
 
 /**
  * A row's chips. They stand beside the row's button, not in it (a link in a
@@ -86,9 +86,9 @@ export function PullRequestChips({ list, onOpenRow }: { list: readonly WebPullRe
   return <div data-testid="pull-request-chips" onClick={onOpenRow} className="flex cursor-pointer flex-wrap gap-1 pt-[5px] pr-2.5 pb-2 pl-8">
     {shown.map((pr) => { const { Icon, tone, state, ci } = lookOf(pr); const label = pullRequestLabel(pr);
       return <a key={pr.url} href={pr.url} {...LINK_PROPS} onClick={(event) => event.stopPropagation()} aria-label={label} title={label} data-pull-request={pr.number} data-state={state ? pr.state : undefined}
-        className={cn(CHIP, "transition-colors hover:border-foreground/25 hover:text-foreground")}>
+        className={cn(CHIP, "transition-colors hover:bg-foreground/[0.12] hover:text-foreground")}>
         <Icon aria-hidden="true" className={cn("size-[11.5px] shrink-0", tone)} strokeWidth={2.2} /><span>{pullRequestNumber(pr)}</span>{ci ? <CiMark ci={pr.ci} /> : null}</a>; })}
-    {more > 0 ? <span data-testid="pull-requests-more" title={t("subsession.pullRequest.more", { count: more })} className={cn(CHIP, "pl-[7px] text-muted-foreground")}>
+    {more > 0 ? <span data-testid="pull-requests-more" title={t("subsession.pullRequest.more", { count: more })} className={cn(CHIP, "pl-[7px]")}>
       <span aria-hidden="true">+{formatNumber(more)}</span><span className="sr-only">{t("subsession.pullRequest.more", { count: more })}</span></span> : null}
   </div>;
 }
@@ -116,7 +116,7 @@ export function PullRequestRow({ list }: { list: readonly WebPullRequest[] | und
     {rows.map((pr) => { const { Icon, tone, state, ci } = lookOf(pr); const detail = pullRequestDetail(pr);
       return <li key={pr.url} className="flex">
         <a href={pr.url} {...LINK_PROPS} aria-label={detail} title={detail} data-pull-request={pr.number} data-state={state ? pr.state : undefined}
-          className={cn(CHIP, "transition-colors hover:border-foreground/25 hover:text-foreground")}>
+          className={cn(CHIP, "transition-colors hover:bg-foreground/[0.12] hover:text-foreground")}>
           <Icon aria-hidden="true" className={cn("size-[11.5px] shrink-0", tone)} strokeWidth={2.2} /><span>{pullRequestNumber(pr)}</span>{ci ? <CiMark ci={pr.ci} /> : null}
           {/* Where there is no hover to say what it is called (a touch screen), the chip says it. */}
           <span data-pull-request-title className="hidden max-w-[15em] truncate text-foreground/80 pointer-coarse:inline-block">{pr.title ?? projectOf(pr.url)}</span></a></li>; })}

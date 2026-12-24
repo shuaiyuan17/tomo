@@ -37,6 +37,8 @@
   /* The top bar: 45px on every screen, plus the status bar's inset on a phone. Layers that sit
      under it (the drawers, the Tasks rail and the chat beside Home on narrow screens) start here. */
   --app-header: calc(45px + env(safe-area-inset-top));
+  /* The pinned sidebar. The top bar's left end takes its colour over the same width, so the two read as one plane. */
+  --sidebar-w: 272px;
   color-scheme: light;
   --background: #f4efe6;
   --sidebar-surface: #efe9dd; /* half a step below the page: the sidebar reads as its own plane without a rule */
@@ -69,7 +71,7 @@
   --ring: #526346;
   --shimmer-base: #70665d;
   --shimmer-glint: #c3cfaf;
-  --warn: #93591a; /* ≥ 4.5:1 for the small usage percentages */
+  --warn: #875015; /* ≥ 4.5:1 as small text, on the Tasks panel and a hovered row of it too */
   --pr-open: #526346; /* a pull request open, or its checks passed; merged: the two colours GitHub taught everybody, in this palette */
   --pr-merged: #75598a;
   /* A block to read in the chat (code, a link): one step of fill, no edge. Both themes: it resolves on <html>. */
@@ -93,6 +95,8 @@
   --font-mono: ui-monospace, "SFMono-Regular", monospace;
   --surface: var(--background);
 }
+@media (width < 1024px) { :root { --sidebar-w: 232px; } }
+@media (width < 800px) { :root { --sidebar-w: 204px; } }
 .dark {
   color-scheme: dark;
   --background: #1e1c1b;

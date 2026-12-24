@@ -244,7 +244,7 @@ function Brief({ base }: { base: string }) {
   }, [base]);
   const { t } = useTranslation("tasks");
   if (!brief) return null;
-  return <section aria-label={t("brief.heading")} className="mx-2.5 mb-2.5 rounded-lg border bg-card/70 px-2.5 py-2">
+  return <section aria-label={t("brief.heading")} className="mx-2.5 mb-2.5 rounded-lg bg-card/70 px-2.5 py-2">
     <div className="mb-1 flex items-center justify-between gap-2">
       <p className="m-0 text-[10.5px] font-medium tracking-[0.08em] text-muted-foreground uppercase">{t("brief.heading")}</p>
       <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}

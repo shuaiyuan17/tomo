@@ -13,7 +13,7 @@ import { taskRecord } from "./helpers/subsession-record.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// A sub-session's row in the Tasks rail: two lines, and one that asks the owner something leads the rail with what it asks.
+// A sub-session's row in the Tasks rail: its title, then one small line; one that asks the owner something says it there and leads the rail.
 let host: HTMLElement;
 let root: Root;
 beforeEach(async () => { await i18n.changeLanguage("en"); host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
@@ -74,26 +74,24 @@ describe("a sub-session's row", () => {
     expect(codex.button.title).toContain("Codex gpt-6-luna");
   });
 
-  it("turns around when it asks the owner something: what it asks is the body, its id and title the small line above", () => {
+  it("keeps its title first when it asks the owner something: what it asks is under it, the one thing in the warn colour", () => {
     const ask = "PR #412 is green: look at the screenshots, then merge it";
     const { item, one } = row({ status: "finished", working: false, ownerAction: ask, reportSeq: 1 });
     expect(item.dataset.asks).toBe("true");
-    const body = one("[data-row-detail]")!;
-    expect(drawn(body)).toBe(ask);
-    // At the title's size, three lines at most; the state is said to a screen reader before it.
-    expect(body.className).toContain("text-[13px]");
-    expect(body.className).toContain("line-clamp-3");
-    expect(body.className).toContain("text-foreground");
-    expect(drawn(body)).toBe(ask);
+    const title = one("[data-row-title]")!;
+    expect(title.textContent).toBe("Retry offline pack downloads");
+    // Over or not, it is still the owner's to deal with: the title is not dimmed.
+    expect(title.className).not.toContain("text-muted-foreground");
+    const meta = one("[data-row-meta]")!;
+    expect(title.compareDocumentPosition(meta) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(drawn(meta)).toBe(`s7 · ${ask}`);
+    expect(meta.className).toContain("line-clamp-4");
+    expect(one("[data-row-detail]")!.className).toContain("text-warn");
+    expect(meta.querySelectorAll(".text-warn")).toHaveLength(1);
     // To a screen reader: the state, then what it asks, said once, as one sentence of the catalog.
-    expect(heard(body)).toBe(`Needs you: ${ask}`);
-    const small = one("[data-row-title]")!;
-    expect(small.textContent).toBe("s7 · Retry offline pack downloads");
-    // The dot between the parts is decoration; a screen reader has a space there, not the two run together.
-    expect(heard(small)).toBe("s7 Retry offline pack downloads");
-    expect(small.className).toContain("truncate");
-    expect(small.parentElement!.className).toContain("text-[11px]");
-    expect(small.nextElementSibling).toBe(one("[data-row-last-active]"));
+    expect(heard(one("[data-row-detail]")!)).toBe(`Needs you: ${ask}`);
+    expect(heard(meta)).toBe(`s7 Needs you: ${ask}`);
+    expect(meta.nextElementSibling).toBe(one("[data-row-last-active]"));
     // No button of its own in the row: only the row itself, which opens it.
     expect(item.querySelectorAll("button")).toHaveLength(1);
   });
@@ -141,8 +139,8 @@ describe("the rail's groups", () => {
     // First in the rail: before every other row.
     const first = host.querySelector<HTMLElement>("[data-subsession-row], [data-task-row]")!;
     expect(first.dataset.subsessionRow).toBe("s2");
-    // The group's label is in the warn colour, as the marks of its rows.
-    expect(asking.querySelector("[data-rail-group]")!.className).toContain("text-warn");
+    // Every group's label looks the same: the colour is for what is asked.
+    expect(new Set([...host.querySelectorAll<HTMLElement>("[data-rail-group]")].map((el) => el.className)).size).toBe(1);
   });
 
   it("shows no group for nobody: none that asks, or all of them", () => {

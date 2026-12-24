@@ -144,7 +144,7 @@ it("a title has a line of its own, two at most; the time and the background tag 
   const label = rail().locator("[data-rail-group]").filter({ hasText: "Test group" });
   await browserExpect(label).toHaveText("Test group · group");
   expect(await label.evaluate((el) => { const name = el.firstElementChild as HTMLElement; const style = getComputedStyle(name);
-    return [style.whiteSpace, style.textOverflow, getComputedStyle(el.lastElementChild!).flexShrink, getComputedStyle(el).textTransform]; })).toEqual(["nowrap", "ellipsis", "0", "uppercase"]);
+    return [style.whiteSpace, style.textOverflow, getComputedStyle(el.lastElementChild!).flexShrink, getComputedStyle(el).textTransform]; })).toEqual(["nowrap", "ellipsis", "0", "none"]);
 });
 
 it("a small line that wraps never leaves a \"·\" at a line's end or start; an opened task's model badge never takes the title's last word to its line", async () => {

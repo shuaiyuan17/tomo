@@ -21,7 +21,7 @@ import { SubsessionView, type SubsessionDone, type SubsessionSend } from "./subs
 import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "./status-mark.js";
 import { PullRequestChips } from "./pull-requests.js";
 import { AgentMark, CloudMark, agentModelLabel } from "./model-badge.js";
-import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
+import { RAIL_HEADING, RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { useMinutesSince, useNow } from "./use-now.js";
 
 const loadSubagentView = chunk(() => import("./subagent-view.js"));
@@ -116,7 +116,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
       <Switch size="sm" checked={showAmbient} onCheckedChange={setShowAmbient} /></label>}
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={listGutter} className={cn("min-h-0 flex-1 overflow-y-auto pt-1 focus-visible:outline-offset-0", RAIL_SCROLL)} tabIndex={0} aria-label={t("list")}>
-        {sections.length === 0 ? <Empty className="mx-1 my-2 border-dashed bg-transparent px-4 py-6 shadow-none">
+        {sections.length === 0 ? <Empty className="mx-1 my-2 border-0 bg-transparent px-4 py-6 shadow-none">
           <EmptyHeader>
             <EmptyMedia variant="icon" className="size-8 rounded-lg [&_svg:not([class*='size-'])]:size-4"><ListChecks strokeWidth={1.75} /></EmptyMedia>
             <EmptyDescription className="text-[12.5px]">{t("empty")}</EmptyDescription>
@@ -124,7 +124,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
         </Empty>
           : <>
             {answered.length > 0 && <div className="mb-4" data-testid="subsessions-asking">
-              <GroupHeading tone="text-warn">{t("subsession.asking")}</GroupHeading>
+              <GroupHeading>{t("subsession.asking")}</GroupHeading>
               <ul className="m-0 list-none space-y-0.5 p-0">
                 {answered.map(({ item: task, exiting }) => <SubsessionCard key={task.id} task={task} motion={subMotion(task.id, exiting, arrived)} onOpen={() => setOpenedSub(task.id)} />)}
               </ul>
@@ -145,7 +145,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
           </div>}
           {inGroups.length > 0 && <div className="[&+&]:mt-4" data-testid="subsessions-groups">
             <button type="button" data-press="row" data-testid="subsessions-groups-toggle" aria-expanded={showGroups} onClick={() => setShowGroups((old) => !old)}
-              className="eyebrow mt-1 mb-1 flex w-full cursor-pointer items-center gap-1 rounded-lg px-2.5 text-left transition-colors hover:text-foreground focus-visible:outline-offset-0">
+              className={cn(RAIL_HEADING, "flex w-full cursor-pointer items-center gap-1 rounded-md px-2.5 text-left transition-colors hover:text-foreground focus-visible:outline-offset-0")}>
               <ChevronRight aria-hidden="true" className={cn("-ml-0.5 size-3 shrink-0 transition-transform", showGroups && "rotate-90")} />{t("subsession.inGroups", { count: inGroups.length, n: formatNumber(inGroups.length) })}</button>
             <Collapsible open={showGroups}><CollapsibleContent>
               <ul className="m-0 list-none space-y-0.5 p-0">
@@ -160,7 +160,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
           </>}
         {footer}
       </div>
-      <div aria-hidden="true" className="pointer-events-none absolute top-0 right-2 left-0 h-3 bg-linear-to-t from-transparent to-background" />
+      <div aria-hidden="true" className="pointer-events-none absolute top-0 right-2 left-0 h-3 bg-linear-to-t from-transparent to-(--surface)" />
     </div>
   </section>;
 }
@@ -171,16 +171,16 @@ const INDENT = 16;
 const lineX = (level: number, depth: number) => (level - depth) * INDENT + 1;
 
 /** A section's label: the conversation its tasks belong to, or "Sub-sessions". One line; a long group name is cut (its `tag` never is), and whole in its tooltip. */
-function GroupHeading({ children, tag, tone }: { children: ReactNode; tag?: string; /** A colour of its own (the group that asks the owner). */ tone?: string }) {
+function GroupHeading({ children, tag }: { children: ReactNode; tag?: string }) {
   const text = useRef<HTMLSpanElement>(null);
-  return <p data-rail-group className={cn("eyebrow mt-1 mb-1 flex min-w-0 px-2.5", tone)}>
+  return <p data-rail-group className={cn(RAIL_HEADING, "flex min-w-0 px-2.5")}>
     <span ref={text} className="truncate" onMouseEnter={() => { const el = text.current; if (el) el.title = el.scrollWidth > el.clientWidth ? el.textContent ?? "" : ""; }}>{children}</span>
     {tag && <span className="shrink-0 whitespace-pre">{tag}</span>}</p>;
 }
 
 /** A row that opens or closes a fold ("N earlier", "N shell commands done"): its chevron sits in the marks' column. */
-const FOLD_ROW = "flex w-full cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-offset-0";
-const ROW = "flex w-full cursor-pointer gap-2 rounded-xl px-2.5 py-2 text-left transition-[background-color,opacity] duration-200 hover:bg-foreground/[0.06] focus-visible:outline-offset-0";
+const FOLD_ROW = "flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-offset-0";
+const ROW = "flex w-full cursor-pointer gap-2 rounded-md px-2.5 py-2 text-left transition-[background-color,opacity] duration-200 hover:bg-foreground/[0.06] focus-visible:outline-offset-0";
 
 /**
  * A subagent's or a command's row: its state's mark, its title on a line of its own (two at most,
@@ -298,9 +298,9 @@ function useRowFocusKept(groups: string) {
  * opened task have it. The state is always in the row's text, for a screen reader even where it is
  * not drawn.
  *
- * One that asks the owner something (waiting for them, or its report needs them) turns around:
- * what it asks is the body, at the title's size (three lines at most), and its id and title are
- * the small line above. Opens as a chat.
+ * One that asks the owner something (waiting for them, or its report needs them) reads the same way:
+ * what it asks stands where the step would, in the warn colour (nothing else in the rail's text has
+ * it), a size up and four lines at most. Opens as a chat.
  */
 export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motion }: { task: WebSubsession; onOpen: () => void;
   /** The entrance or exit it plays (the rail's lists set it). */ motion?: string }) {
@@ -319,33 +319,37 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
   const step = open ? task.step : undefined;
   // At work on a step, the mark and the step say it; any other state is said in words.
   const quiet = (state === "working" || state === "active") && step !== undefined;
-  const ask = subsessionAsk(task);
   // A group's task names its group (its chat's name), cut short; whole in the hover text.
   const groupName = task.group ? subsessionGroupName(task.group) : undefined;
   const group = groupName !== undefined ? <><span data-row-group className="inline-block max-w-[9em] truncate align-bottom font-medium">{groupName}</span>{DOT}</> : null;
   return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} data-subsession-row={task.id} data-asks={asks || undefined}
-    className={cn(chips && "rounded-xl transition-[background-color] duration-200 hover:bg-foreground/[0.06]", motion)}>
+    className={cn(chips && "rounded-md transition-[background-color] duration-200 hover:bg-foreground/[0.06]", motion)}>
     <button type="button" data-press="row" onClick={onOpen} title={[task.title, groupName !== undefined ? t("subsession.inGroup", { group: groupName }) : undefined, model, t("subsession.openTitle", { id: task.id })].filter(Boolean).join("\n\n")} className={cn(ROW, chips && "pb-0 hover:bg-transparent")}>
       <StatusMark status={subsessionMark(state)} progress={task.progress} />
-      {asks ? <span className="block min-w-0 flex-1">
-        <span className="flex min-h-[19.5px] items-center gap-2 text-[11px] leading-normal text-muted-foreground">
-          <span data-row-title className="min-w-0 flex-1 truncate">{group}{id}{DOT}{task.title}</span>{time}</span>
-        <span data-row-detail className="mt-px line-clamp-3 text-[13px] leading-normal text-foreground [overflow-wrap:anywhere]">
-          {ask === undefined ? <span data-row-state>{label}</span>
-            : <><span data-row-state className="sr-only">{t("subsession.asks", { state: label, ask })}</span><span aria-hidden="true">{ask}</span></>}</span>
-      </span> : <span className="block min-w-0 flex-1">
-        <span data-row-title className={cn("line-clamp-2 min-w-0 text-[13px] leading-normal font-medium [overflow-wrap:anywhere]", !open && "text-muted-foreground")}>{task.title}</span>
+      <span className="block min-w-0 flex-1">
+        <span data-row-title className={cn("line-clamp-2 min-w-0 text-[13px] leading-normal font-medium [overflow-wrap:anywhere]", !open && !asks && "text-muted-foreground")}>{task.title}</span>
         <span className="mt-px flex min-w-0 items-baseline gap-2 text-[11px] leading-normal text-muted-foreground tabular-nums">
-          <span data-row-meta className="block min-w-0 flex-1 truncate">
-            {group}{id}{where ? <>{DOT}{where}</> : null}
-            {quiet ? <span data-row-state className="sr-only"> {label}</span> : <>{DOT}<span data-row-state className={cn(isWorkingState(state) && "shimmer")}>{label}</span></>}
-            {step !== undefined ? <>{DOT}<span data-row-detail>{step}</span></> : null}</span>
+          {asks ? <span data-row-meta className="line-clamp-4 min-w-0 flex-1 [overflow-wrap:anywhere]">{group}{id}{DOT}<Asked task={task} /></span>
+            : <span data-row-meta className="block min-w-0 flex-1 truncate">
+              {group}{id}{where ? <>{DOT}{where}</> : null}
+              {quiet ? <span data-row-state className="sr-only"> {label}</span> : <>{DOT}<span data-row-state className={cn(isWorkingState(state) && "shimmer")}>{label}</span></>}
+              {step !== undefined ? <>{DOT}<span data-row-detail>{step}</span></> : null}</span>}
           {time}</span>
-      </span>}
+      </span>
     </button>
     {chips ? <PullRequestChips list={task.pullRequests!} onOpenRow={onOpen} /> : null}
   </li>;
 });
+
+/** What a row asks, in the warn colour; to a screen reader the state and the ask are one sentence. */
+function Asked({ task }: { task: WebSubsession }) {
+  const { t } = useTranslation("tasks");
+  const label = subsessionStateLabel(task);
+  const ask = subsessionAsk(task);
+  return <span data-row-detail className="text-[12px] text-warn">
+    {ask === undefined ? <span data-row-state>{label}</span>
+      : <><span data-row-state className="sr-only">{t("subsession.asks", { state: label, ask })}</span><span aria-hidden="true">{ask}</span></>}</span>;
+}
 
 /** A cloud task's spend, for its cloud's hover text. */
 function cloudSpend(task: WebSubsession): { spentUsd?: number; budgetUsd?: number } {

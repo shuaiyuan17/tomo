@@ -36,8 +36,9 @@ import { vi } from "vitest";
  *   (`<sessionsDir>/<id>.jsonl`), as the CLI does before init;
  * - sends `command_lifecycle` for each message: `queued` at the pull,
  *   `started` before the init of the turn it starts or after the echo that
- *   folds it into a running one, `completed` after a successful result,
- *   `cancelled` after an interrupted turn's result or for a dropped message;
+ *   folds it into a running one, `completed` after a successful result (one
+ *   folded in: just before it), `cancelled` after an interrupted turn's
+ *   result or for a dropped message;
  * - writes a message folded in by an `{ echo: true }` step to the transcript
  *   as a `queued_command` attachment (`source_uuid`: its uuid) only at the
  *   turn's next model frame (text, thinking, a tool call, an API error, the
@@ -71,7 +72,11 @@ import { vi } from "vitest";
  * message it never writes; a script plays in one burst of microtasks unless a
  * gate holds it; there are no background tasks, only what a script says (a
  * turn the CLI starts itself is `cliTurn`, with none of the `task_*` frames
- * that precede it).
+ * that precede it). Invented, not observed: a turn started by several queued
+ * messages names them all on its init; the first frame after a fold into a
+ * turn a message of ours started is stamped (observed only for a fold into
+ * one the CLI started itself); `cancelled` after an interrupted turn's result
+ * for a message folded into it.
  */
 
 type ApiErrorKind =
@@ -423,6 +428,8 @@ export class FakeQuery {
     return uuids.length ? { user_message_uuids: uuids, user_message_uuid: uuids.at(-1) } : {};
   }
 
+  /** Messages an echo step folded into a turn already running. */
+  private readonly folded = new WeakMap<FakeTurn, Set<string>>();
   /** Messages a turn took that no assistant frame has named yet. */
   private readonly unstamped = new WeakMap<FakeTurn, string[]>();
 
@@ -457,6 +464,8 @@ export class FakeQuery {
       for (const m of take) {
         turn.inputs.push(m.uuid!);
         this.unstamped.get(turn)?.push(m.uuid!);
+        if (!this.folded.has(turn)) this.folded.set(turn, new Set());
+        this.folded.get(turn)!.add(m.uuid!);
         this.echo(turn, m, step);
         // After its echo, as observed for a message folded into a turn the CLI started itself.
         this.lifecycle(m.uuid!, "started");
@@ -470,8 +479,11 @@ export class FakeQuery {
       const failed = step.result !== "success" || step.isError === true;
       turn.end = failed ? "error-result" : "result";
       turn.errors.push(...step.errors ?? []);
+      // As observed: a message folded in is reported completed before the result, one that started the turn after it.
+      const folded = this.folded.get(turn) ?? new Set<string>();
+      if (!failed) for (const uuid of folded) this.lifecycle(uuid, "completed");
       this.push(this.resultEvent(turn, step));
-      if (!failed) for (const uuid of new Set(turn.inputs)) this.lifecycle(uuid, "completed");
+      if (!failed) for (const uuid of new Set(turn.inputs)) if (!folded.has(uuid)) this.lifecycle(uuid, "completed");
       return true;
     }
     if ("apiError" in step) {

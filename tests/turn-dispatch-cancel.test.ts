@@ -721,6 +721,54 @@ describe("a turn the CLI started itself, running ahead of a queued message (F9, 
     await expectHealthy(h);
   });
 
+  // The CLI's turn ended and started the parked message's own while the event
+  // loop still delivers that turn's last block: a cancel finds the message
+  // taken, and only an interrupt stops its turn now.
+  it.each([
+    ["before the CLI's turn has ended: no interrupt, which would end that turn; Stop says it could not stop the message", false],
+    ["once that turn's result has arrived (read ahead of the event loop): the interrupt stops the message's own turn", true],
+  ] as const)("a Stop whose cancel the CLI answers false, %s [P1, F9]", async (_name, ended) => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const report: string[] = [];
+    const h = createTurnHarness({ deps: { createUnownedTurnRequest: () => ({
+      onBlock: async (b: string) => { report.push(b); if (b === "late") await held; },
+      resolve: () => {}, reject: () => {},
+    }) as never } });
+    scriptedSdk.scriptFor("p", [{ gate: "mine" }, { text: "pp" }, { result: "success" }]);
+    const t = await queuedBehindCliTurn(h, [{ text: "early" }, { gate: "cli" }, { text: "late" }, REPORT_RESULT]);
+    if (ended) {
+      scriptedSdk.gates.release("cli");
+      await h.settle();
+      // The CLI has started the message's own turn; Tomo is still delivering "late".
+      expect(scriptedSdk.turnsOn(OWNER).map((x) => [x.selfStarted, x.end ?? "running"])).toEqual([[false, "result"], [true, "result"], [false, "running"]]);
+    } else {
+      cancelAnswering(async () => false);
+    }
+    const stopped = await h.stop(OWNER);
+    await h.settle();
+    release();
+    scriptedSdk.gates.release("cli");
+    await h.settle();
+    scriptedSdk.gates.release("mine");
+    await h.settle();
+    expect(report).toEqual(["early", "late"]);
+    if (ended) {
+      expect(stopped).toBe(true);
+      expect(scriptedSdk.queries[0].interrupts).toHaveLength(1);
+      expect(scriptedSdk.turnsOn(OWNER).at(-1)!.end).toBe("interrupted");
+      expect(t.replyContext.stopped).toBe(true);
+      expect(t.shipped).toEqual([]);
+    } else {
+      expect(stopped).toBe(false);
+      expect(h.stops.at(-1)!.outcome).toBe("still-running");
+      expect(scriptedSdk.queries[0].interrupts).toEqual([]);
+      expect(resolvedWith(t)).toBe("pp");
+      expect(t.replyContext.stopped).toBeUndefined();
+    }
+    await expectHealthy(h);
+  });
+
   it("the CLI dying while a message is parked behind its own turn: the message is retried once on a new CLI, the report's target fails [R1, B2]", async () => {
     const h = createTurnHarness({ unowned: true });
     const t = await queuedBehindCliTurn(h, [{ text: "early" }, { gate: "cli" }, { text: "late" }, REPORT_RESULT]);

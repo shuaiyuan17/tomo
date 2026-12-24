@@ -1186,7 +1186,8 @@ export class LiveSession implements RuntimeSession {
     // would resolve as an ordinary turn and a clean cron run. A turn the owner
     // stopped ends error-shaped, and that is no failure.
     const stopped = this.stopRequestedFor !== null && this.stopRequestedFor === this.currentRequest;
-    this.stopRequestedFor = null;
+    // A Stop on the request parked behind this turn is for its own turn, next.
+    if (this.stopRequestedFor !== this.parked?.req) this.stopRequestedFor = null;
     if (stopped) {
       this.publishSignal({ kind: "stopped" });
       if (this.currentRequest?.replyContext) this.currentRequest.replyContext.stopped = true;
@@ -1427,6 +1428,12 @@ export class LiveSession implements RuntimeSession {
   private readonly stopCovered = new WeakSet<TurnRequest>();
   /** Requests whose cancel is in flight: its answer decides first (stop). */
   private readonly cancelling = new WeakSet<TurnRequest>();
+  /**
+   * The parked request whose CLI turn ahead (the CLI's own) has ended: its
+   * result arrived, read ahead of the event loop. The CLI may already be
+   * running this request's turn, which only an interrupt stops (stop).
+   */
+  private aheadEndedFor: TurnRequest | null = null;
 
   /**
    * A main-thread result, as it arrives: the turns of the messages it names
@@ -1438,6 +1445,9 @@ export class LiveSession implements RuntimeSession {
   private noteResultArrived(event: SDKMessage): void {
     if (event.type !== "result" || (event as { parent_tool_use_id?: string | null }).parent_tool_use_id) return;
     const uuids = consumedUuidsOf(event);
+    const parked = this.parked?.req;
+    const parkedUuid = (parked as Partial<MessageRequest> | undefined)?.message?.uuid;
+    if (parked && (parkedUuid === undefined || !uuids.includes(parkedUuid))) this.aheadEndedFor = parked;
     if (uuids.length === 0) {
       if (this.currentRequest && this.whoseResult(event as unknown as SdkResultLike) === "ours") this.resultArrivedFor = this.currentRequest;
       return;
@@ -1497,9 +1507,13 @@ export class LiveSession implements RuntimeSession {
     let cancel: CancelAnswer;
     try { cancel = await this.cancelQueuedTurn(request, deadline); } finally { this.cancelling.delete(request); }
     if (cancel === "cancelled") return "stopped";
-    if (this.alive && this.parked?.req === request) return this.parkedNotCancelled(request, cancel);
+    // Parked behind a CLI turn still running: no interrupt, which would end
+    // that turn. Once that turn's result has arrived, the CLI may be running
+    // this request's own turn: the interrupt, as for any turn of its own.
+    const parked = this.alive && this.parked?.req === request;
+    if (parked && this.aheadEndedFor !== request) return this.parkedNotCancelled(request, cancel);
     // The cancel's answer may have come after the turn ended.
-    if (!this.alive || this.currentRequest !== request || this.resultArrived(request)) return "nothing-running";
+    if (!this.alive || (this.currentRequest !== request && !parked) || this.resultArrived(request)) return "nothing-running";
     this.stopRequestedFor = request;
     // The CLI may have said it dropped the message before the cancel answered false, or before Stop was pressed.
     if (this.droppedByCli(request)) {
@@ -1518,7 +1532,7 @@ export class LiveSession implements RuntimeSession {
       // A result that arrived meanwhile ended the turn, settled as stopped
       // (stopRequestedFor): failing it now, and closing the session, would
       // throw away a finished reply.
-      if (this.currentRequest === request && !this.resultArrived(request)) {
+      if ((this.currentRequest === request || this.parked?.req === request) && !this.resultArrived(request)) {
         log.warn({ session: this.sessionKey, waitedMs: STOP_ANSWER_TIMEOUT_MS }, "The CLI did not answer the stop in time; ending the turn and closing the session");
         this.interrupt(new TurnInterruptedError("Turn stopped by the owner."));
       }

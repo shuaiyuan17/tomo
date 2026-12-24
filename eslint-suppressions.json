@@ -163,11 +163,6 @@
       "count": 1
     }
   },
-  "src/cli/service.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/cli/status.ts": {
     "complexity": {
       "count": 1

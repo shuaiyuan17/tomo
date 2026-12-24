@@ -1,0 +1,125 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`a task's detail, field by field > earlier and past reports, done steps across stretches 1`] = `
+"{
+ "id": "s1",
+ "title": "Task",
+ "status": "finished",
+ "working": false,
+ "createdAt": 1799992800000,
+ "lastActivityAt": 1799999940000,
+ "endedAt": 1799996400000,
+ "activeMs": 1000,
+ "revision": 3,
+ "writable": true,
+ "brief": "Do the thing.",
+ "conversation": [],
+ "doneSteps": [
+  {
+   "at": 1799989200000,
+   "text": "old",
+   "earlier": true
+  },
+  {
+   "at": 1799996400000,
+   "text": "new",
+   "result": "ok",
+   "earlier": true
+  }
+ ],
+ "earlierReports": [
+  {
+   "seq": 2,
+   "text": "eeeeeeee…(8001)",
+   "truncated": true
+  },
+  {
+   "seq": 3,
+   "text": "three"
+  }
+ ],
+ "pastReports": [
+  {
+   "round": 0,
+   "text": "zero"
+  },
+  {
+   "round": 1,
+   "text": "one"
+  },
+  {
+   "round": 2,
+   "text": "eeeeeeee…(8001)",
+   "truncated": true
+  },
+  {
+   "round": 3,
+   "at": 1799992800000,
+   "after": 4,
+   "text": "three kept",
+   "truncated": true
+  }
+ ]
+}"
+`;
+
+exports[`a task's detail, field by field > the waiting reason, a checkpoint, a plan, compactions and the report's round and place 1`] = `
+"{
+ "id": "s1",
+ "title": "Task",
+ "status": "waiting",
+ "waitingOn": "owner",
+ "step": "first",
+ "progress": {
+  "done": 0,
+  "total": 2
+ },
+ "working": true,
+ "createdAt": 1799992800000,
+ "lastActivityAt": 1799999940000,
+ "activeMs": 1000,
+ "revision": 3,
+ "writable": true,
+ "brief": "Do the thing.",
+ "quote": [
+  "a quoted line"
+ ],
+ "waitingReason": "Which one?",
+ "conversation": [
+  {
+   "seq": 1,
+   "at": 1799996400000,
+   "from": "owner",
+   "kind": "message",
+   "text": "hi",
+   "files": 2
+  }
+ ],
+ "plan": [
+  {
+   "text": "first",
+   "status": "in_progress"
+  },
+  {
+   "text": "second",
+   "status": "pending"
+  }
+ ],
+ "checkpoint": "  half done  ",
+ "report": "rrrrrrrr…(20001)",
+ "reportTruncated": true,
+ "reportRound": 1,
+ "compactions": [
+  {
+   "at": 1799996400000,
+   "by": "auto",
+   "before": 5000
+  },
+  {
+   "at": 1799996400000,
+   "by": "owner",
+   "after": 1001
+  }
+ ]
+}"
+`;

@@ -127,8 +127,8 @@ dbCommand
     }, { allowNewerSchema: true });
   });
 
-/** Stores `tomo db export` can write back to their pre-SQLite file. */
-const EXPORTS: Record<string, {
+/** A store `tomo db export` can write back to its pre-SQLite file. */
+interface ExportTarget {
   file: () => string;
   /** Write the file; with `mark` (the rollback file) record that in the database. Returns the count. */
   write: (db: TomoDb, out: string, mark: boolean) => number;
@@ -139,7 +139,13 @@ const EXPORTS: Record<string, {
   replaceable?: (path: string) => boolean;
   /** What to tell the operator after a rollback export. */
   rollbackNotes: string[];
-}> = {
+}
+
+/** `tomo db export`'s options, as commander hands them over. */
+interface ExportOptions { out?: string; from?: string; overwrite?: boolean }
+
+/** Stores `tomo db export` can write back to their pre-SQLite file, by the name the command takes. */
+const EXPORTS: Record<string, ExportTarget> = {
   "pending-notes": {
     file: () => join(config.sessionsDir, LEGACY_PENDING_NOTES_FILENAME),
     write: (db, out, mark) => exportPendingNotesToFile(db, out, { mark }),
@@ -186,15 +192,13 @@ dbCommand
   .option("--out <path>", "Write a copy here instead (never the file the older Tomo reads)")
   .option("--from <path>", "Read this database file instead (e.g. a moved-aside copy); needs --out")
   .option("--overwrite", "Overwrite an existing --out file")
-  .action((store: string, opts: { out?: string; from?: string; overwrite?: boolean }) => {
+  .action((store: string, opts: ExportOptions) => {
     const target = EXPORTS[store];
     if (!target) fail(`Unknown store "${store}". Stores: ${Object.keys(EXPORTS).join(", ")}`);
     if (process.env[TOMO_SESSION_KEY_ENV]?.trim()) fail("`tomo db export` is an operator command; run it from a terminal, not an agent's shell.");
     const rollbackFile = target.file();
-    // Tomo imports the rollback file at its next start, replacing the table:
-    // only a plain export from the live database, Tomo stopped, may write it.
-    if (opts.from && !opts.out) fail("--from needs --out: a copy from another database never goes to the file Tomo imports.");
-    if (opts.out && canonical(opts.out) === canonical(rollbackFile)) fail(`--out may not be ${rollbackFile}; run the export without --out to write it.`);
+    const refused = exportOptionsProblem(opts, rollbackFile);
+    if (refused) fail(refused);
     const rollback = !opts.out;
     const out = opts.out ?? rollbackFile;
     if (rollback) refuseWhileRunning();
@@ -202,25 +206,11 @@ dbCommand
     // below cannot go stale before the write: a respawned daemon waits.
     const lock = rollback ? takeMaintenanceLock() : null;
     try {
-      const taken = existsSync(out) && !(rollback && (target.replaceable?.(out) ?? false));
-      if (taken && !(opts.overwrite && !rollback)) {
-        fail(rollback
-          ? `${out} already exists (an export already ran, or an older Tomo wrote it). Start this Tomo once to import it, or move it away first.`
-          : `${out} already exists; pass --overwrite to replace it.`);
-      }
+      const taken = takenOutProblem(target, out, rollback, opts.overwrite);
+      if (taken) fail(taken);
       const path = opts.from ?? config.dbPath;
       if (!existsSync(path)) fail(`No database at ${path}.`);
-      let count: number;
-      try {
-        const db = openTomoDb(path, rollback ? {} : { readOnly: true, allowNewerSchema: true });
-        try {
-          count = target.write(db, out, rollback);
-        } finally {
-          db.close();
-        }
-      } catch (err) {
-        fail(`Could not export from ${path}: ${(err as Error).message}`);
-      }
+      const count = exportOrFail(target, path, out, rollback);
       if (rollback) {
         console.log(`Wrote ${count} ${target.noun} to ${out}${target.marks ? "; the database is marked exported" : ""}.`);
         console.log("To roll back: install the older Tomo and start it; it reads this file.");
@@ -232,6 +222,40 @@ dbCommand
       lock?.release();
     }
   });
+
+/**
+ * Why `--from` and `--out` cannot be taken as given. Tomo imports the rollback
+ * file at its next start, replacing the table: only a plain export from the
+ * live database, Tomo stopped, may write it.
+ */
+function exportOptionsProblem(opts: ExportOptions, rollbackFile: string): string | undefined {
+  if (opts.from && !opts.out) return "--from needs --out: a copy from another database never goes to the file Tomo imports.";
+  if (opts.out && canonical(opts.out) === canonical(rollbackFile)) return `--out may not be ${rollbackFile}; run the export without --out to write it.`;
+  return undefined;
+}
+
+/** Why the export may not write `out`: something is there it may not replace. */
+function takenOutProblem(target: ExportTarget, out: string, rollback: boolean, overwrite: boolean | undefined): string | undefined {
+  const taken = existsSync(out) && !(rollback && (target.replaceable?.(out) ?? false));
+  if (!taken || (overwrite && !rollback)) return undefined;
+  return rollback
+    ? `${out} already exists (an export already ran, or an older Tomo wrote it). Start this Tomo once to import it, or move it away first.`
+    : `${out} already exists; pass --overwrite to replace it.`;
+}
+
+/** The count written; a database that cannot be opened or read ends the command. A rollback export opens it writable, to mark it. */
+function exportOrFail(target: ExportTarget, path: string, out: string, rollback: boolean): number {
+  try {
+    const db = openTomoDb(path, rollback ? {} : { readOnly: true, allowNewerSchema: true });
+    try {
+      return target.write(db, out, rollback);
+    } finally {
+      db.close();
+    }
+  } catch (err) {
+    fail(`Could not export from ${path}: ${(err as Error).message}`);
+  }
+}
 
 dbCommand
   .command("repair")

@@ -32,6 +32,17 @@ describe("editMcpServers", () => {
     expect(readFileSync(file, "utf8")).toBe("{ not json");
   });
 
+  it("refuses an mcpServers that is not an object, and turning on or off an entry that is not one", () => {
+    writeFileSync(file, JSON.stringify({ mcpServers: ["docs"] }));
+    expect(editMcpServers(file, backup, { op: "add", servers: { notes: { command: "notes-mcp" } } })).toEqual({ ok: false, error: "config_unreadable" });
+    const servers = { docs: "https://docs.example/mcp" };
+    writeFileSync(file, JSON.stringify({ mcpServers: servers }));
+    expect(editMcpServers(file, backup, { op: "set-enabled", name: "docs", enabled: false, from: digest(servers, "docs") }))
+      .toEqual({ ok: false, error: "mcp_invalid", name: "docs", problem: "the entry is not an object" });
+    expect(read()).toEqual({ mcpServers: servers });
+    expect(existsSync(backup)).toBe(false);
+  });
+
   it("refuses over a config symlink whose target is gone, and writes through a working one", () => {
     symlinkSync(join(dir, "unmounted", "config.json"), file);
     expect(editMcpServers(file, backup, { op: "add", servers: { notes: { command: "notes-mcp" } } })).toEqual({ ok: false, error: "config_unreadable" });

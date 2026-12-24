@@ -44,6 +44,8 @@ const paths = vi.hoisted(() => {
     failRestoreFromPreRestore: false,
     /** Make lstat of this path fail with EIO — "unreadable", not "absent". */
     failLstatWhenPathEndsWith: null as string | null,
+    /** Fail the rename that swaps a staged copy in over this destination. */
+    failSwapInWhenDestEndsWith: null as string | null,
   };
 });
 
@@ -112,6 +114,9 @@ vi.mock("node:fs", async (orig) => {
       if (paths.failParkWhenSrcEndsWith && t.includes(".pre-restore-") && f.endsWith(paths.failParkWhenSrcEndsWith)) {
         throw errno("EPERM", `EPERM: operation not permitted, rename '${f}'`);
       }
+      if (paths.failSwapInWhenDestEndsWith && f.includes(".restoring-") && t.endsWith(paths.failSwapInWhenDestEndsWith)) {
+        throw errno("EPERM", `EPERM: operation not permitted, rename '${f}'`);
+      }
       if (paths.failRestoreFromPreRestore && f.includes(".pre-restore-")) {
         throw errno("EROFS", `EROFS: read-only file system, rename '${f}'`);
       }
@@ -126,7 +131,7 @@ function errno(code: string, message: string): NodeJS.ErrnoException {
   return err;
 }
 
-const { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } =
+const { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } =
   await import("node:fs");
 const actualCopy = (from: string, to: string): void => cpSync(from, to, { recursive: true, dereference: false });
 const { backupCommand, setPromptOutput } = await import("../src/cli/backup.js");
@@ -154,6 +159,7 @@ function resetInjections(): void {
   paths.failParkWhenSrcEndsWith = null;
   paths.failRestoreFromPreRestore = false;
   paths.failLstatWhenPathEndsWith = null;
+  paths.failSwapInWhenDestEndsWith = null;
 }
 
 /** Two source trees and two live trees, each with a distinguishable marker. */
@@ -950,6 +956,58 @@ describe("tomo backup restore — rollback and leftovers, end to end", () => {
     // ...and the staged legs really are in place, which is why it is incomplete
     // rather than failed.
     expect(readFileSync(join(paths.tomoHome, "data", "restored.txt"), "utf-8")).toBe("from backup");
+  });
+});
+
+describe("tomo backup restore — what it says when part of it fails", () => {
+  beforeEach(() => { cliFixture(); });
+
+  it("lists a parked copy it leaves in place beside a live path", async () => {
+    const parked = join(paths.tomoHome, "data.pre-restore-20260101-000000-4242");
+    mkdirSync(parked, { recursive: true });
+    const { logs } = await runRestore(VALID, ["n\n"]);
+    expect(logs).toContain(`  [left in place] ${parked}`);
+    expect(logs).not.toContain("  data/ was missing and has been restored from the copy above.");
+    expect(existsSync(parked)).toBe(true);
+  });
+
+  it("says the transcripts were not restored when the sessions/ leg inside data/ fails, the rest restored", async () => {
+    mkdirSync(join(validDir, "sessions"), { recursive: true });
+    writeFileSync(join(validDir, "sessions", "dm_owner.jsonl"), "{}\n");
+    paths.failCopyWhenSrcEndsWith = join(VALID, "sessions");
+    // The restore reads the backup by its real path.
+    const backupSessions = join(realpathSync(validDir), "sessions");
+    const { errors, exitCodes } = await runRestore(VALID);
+    expect(exitCodes).toEqual([1]);
+    expect(errors.slice(-4)).toEqual([
+      `  [fail] sessions/: ENOSPC: no space left on device, copyfile '${backupSessions}'`,
+      "\nRestore INCOMPLETE. The other components were restored; the transcripts were",
+      `not. The backup's copy is at ${backupSessions}; this install reads them from`,
+      `${join(paths.tomoHome, "data", "sessions")}.`,
+    ]);
+    expect(readFileSync(restoredMarker, "utf-8")).toBe("from backup");
+  });
+
+  it("names the one leg restored, or none, when the workspace fails", async () => {
+    rmSync(join(validDir, "data"), { recursive: true });
+    rmSync(join(validDir, "sdk-sessions"), { recursive: true });
+    paths.failCopyWhenSrcEndsWith = join(VALID, "workspace");
+    const one = await runRestore(VALID);
+    expect(one.errors).toContain("\nRestore INCOMPLETE. config.json was restored;");
+    rmSync(join(validDir, "config.json"));
+    const none = await runRestore(VALID);
+    expect(none.errors).toContain("\nRestore INCOMPLETE. This backup carried no config.json, data/, sessions/ or sdk-sessions/;");
+    expect(none.errors.at(-1)).toBe(`The backup's copy is at ${join(realpathSync(validDir), "workspace")}.`);
+  });
+
+  it("says where the workspace is when it could not be put back", async () => {
+    paths.failSwapInWhenDestEndsWith = join(paths.tomoHome, "workspace");
+    paths.failRestoreFromPreRestore = true;
+    const { errors, exitCodes } = await runRestore(VALID);
+    expect(exitCodes).toEqual([1]);
+    const text = errors.join("\n");
+    expect(text).toContain("\nRestore INCOMPLETE. config.json, data/, sdk-sessions/ were restored;\nthe workspace was not.\n\nSome components could NOT be rolled back:");
+    expect(text).not.toContain("is as it was before");
   });
 });
 

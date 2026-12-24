@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -25,6 +25,7 @@ import { getSdkSessionPath } from "../src/sessions/index.js";
 import { makeSessionStore } from "./helpers/session-store-fixtures.js";
 import { SessionStore } from "../src/sessions/store.js";
 import { holdFileLockAsLiveOwner } from "./helpers/lock-fixtures.js";
+import { log } from "../src/logger.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "tomo-test-archive-strip-"));
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
@@ -322,6 +323,19 @@ describe("stripOldArchiveImages", () => {
     expect(statSync(p).mtimeMs).toBe(st.mtimeMs);
   });
 
+  it.each([["null", null], ["a number", 5], ["a string", "clean"]])("strips a file whose known-clean entry is %s, and saves the state", async (_, entry) => {
+    const p = writeArchive(OLD_ID);
+    const name = `_archive_${OLD_ID}.jsonl`;
+    mkdirSync(join(dir, "state"), { recursive: true });
+    writeFileSync(join(dir, "state", "strip.json"), JSON.stringify({ version: 1, clean: { [name]: entry } }));
+    const report = await run();
+    expect(report.errors).toEqual([]);
+    expect(report.files).toBe(1);
+    expect(readFileSync(p, "utf-8")).not.toContain(b64(40_000));
+    const saved = JSON.parse(readFileSync(join(dir, "state", "strip.json"), "utf-8")) as { clean: Record<string, unknown> };
+    expect(saved.clean[name]).toEqual({ size: statSync(p).size, mtimeMs: statSync(p).mtimeMs });
+  });
+
   it("dry run reports the same savings and writes nothing", async () => {
     const p = writeArchive(OLD_ID);
     writeArchive(OLD_ID_2);
@@ -348,6 +362,39 @@ describe("stripOldArchiveImages", () => {
     await run();
     expect(existsSync(stale)).toBe(false);
     expect(existsSync(fresh)).toBe(true);
+  });
+
+  it("reports nothing for a sessions folder not there, and fails for one that cannot be listed", async () => {
+    const report = await run({ sessionsDir: join(dir, "none") });
+    expect(report).toEqual({ dryRun: false, candidates: 0, files: 0, images: 0, bytesBefore: 0, bytesAfter: 0, savedBytes: 0, notCanonicalLines: 0, skipped: [], errors: [] });
+    writeFileSync(join(dir, "a-file"), "");
+    await expect(run({ sessionsDir: join(dir, "a-file") })).rejects.toMatchObject({ code: "ENOTDIR" });
+  });
+
+  it("passes over an archive name that names nothing or a folder, and stops (saving no state) once aborted", async () => {
+    symlinkSync(join(dir, "nowhere"), archivePath(OLD_ID_2));
+    mkdirSync(archivePath(RECENT_ID));
+    const p = writeArchive(OLD_ID);
+    const bytes = readFileSync(p);
+    const stopped = new AbortController();
+    stopped.abort();
+    const report = await run({ signal: stopped.signal });
+    expect([report.candidates, report.skipped, report.errors]).toEqual([0, [], []]);
+    expect(readFileSync(p).equals(bytes)).toBe(true);
+    expect(existsSync(join(dir, "state"))).toBe(false);
+    const ran = await run();
+    expect([ran.candidates, ran.files, ran.skipped, ran.errors]).toEqual([1, 1, [], []]);
+  });
+
+  it("a state file that cannot be saved is logged, and the run's report stands", async () => {
+    writeArchive(OLD_ID);
+    writeFileSync(join(dir, "state"), "a file where the state folder goes");
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    try {
+      const report = await run();
+      expect([report.files, report.errors]).toEqual([1, []]);
+      expect(warn.mock.calls.map((c) => c[1])).toEqual(["Could not save the archive image-strip state"]);
+    } finally { warn.mockRestore(); }
   });
 
   it("keeps the file's permissions", async () => {

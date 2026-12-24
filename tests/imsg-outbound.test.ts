@@ -196,6 +196,32 @@ describe("imsg outbound send", () => {
     expect(recent[0]).toMatchObject({ id: "sent-guid-1", text: "hello", fromMe: true });
     await channel.stop();
   });
+
+  it("reports the provider id of each part, whichever route it took", async () => {
+    let n = 0;
+    const { channel } = makeChannel({
+      caps: CAPS_RICHLINK,
+      responder: (req, child) => {
+        if (req.method === "watch.subscribe") return child.respond(req.id, { subscription: 1 });
+        child.respond(req.id, { ok: true, guid: `g${++n}` });
+      },
+    });
+    await channel.start();
+
+    expect(await channel.send({ chatId: DM_GUID, text: "https://example.com/a" })).toEqual({ messageIds: ["g1"] });
+    expect(await channel.send({ chatId: DM_GUID, text: "boom", effect: "impact" })).toEqual({ messageIds: ["g2"] });
+    expect(await channel.send({ chatId: DM_GUID, text: "plain" })).toEqual({ messageIds: ["g3"] });
+    await channel.stop();
+  });
+
+  it("sends nothing and reports nothing for an empty text with no reply target", async () => {
+    const { channel, requests } = makeChannel({ caps: CAPS_FULL });
+    await channel.start();
+
+    expect(await channel.send({ chatId: DM_GUID, text: "" })).toBeUndefined();
+    expect(requests().filter((r) => r.method === "send" || r.method === "send.rich")).toHaveLength(0);
+    await channel.stop();
+  });
 });
 
 // Any JSON-RPC error response is a DEFINITE refusal: the channel falls back to

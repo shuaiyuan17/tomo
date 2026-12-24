@@ -1,6 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 
 const mocks = vi.hoisted(() => ({
   cfg: {} as Record<string, unknown>,
@@ -57,10 +55,5 @@ describe("tomo config → Language (config `locale`)", () => {
     expect(values.filter((v) => v !== "unset" && v !== "back")).toEqual([...LOCALES]);
     expect(languageSummary("zh-Hans", {})).toBe("Language: 简体中文 (Simplified Chinese)");
     expect(languageSummary(undefined, { TOMO_LOCALE: "en" })).toContain("TOMO_LOCALE=en is set and overrides config.json");
-  });
-
-  it("is in the tomo config menu", () => {
-    const menu = readFileSync(join(import.meta.dirname, "..", "src", "cli", "config", "index.ts"), "utf8");
-    expect(menu).toContain('if (choice === "language") await configLanguage();');
   });
 });

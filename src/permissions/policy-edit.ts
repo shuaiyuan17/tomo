@@ -17,7 +17,7 @@ import { groupShellAllowlistSchema, groupSandboxSchema } from "../config-group-s
 import { backupFileIfExistsSync, isEnoent, rewriteTargetSync, writeJsonAtomicSync } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { MAX_CONFIG_BYTES } from "../mcp/config-edit.js";
-import { groupPolicyProblems, pathWithin, policyPathProblem, type GroupPolicyEntry, type PolicyPlaces, type PolicyProblem } from "./policy-config.js";
+import { groupPolicyProblems, pathWithin, policyPathProblem, type GroupPolicyEntry, type GroupPolicyPreset, type PolicyPlaces, type PolicyProblem } from "./policy-config.js";
 import { canonicalPolicy, policyOpenings, type PolicyOpening } from "./policy-levels.js";
 import { configuredPrograms, placesFor, signInPaths, type PlacesConfig } from "./policy-places.js";
 
@@ -119,47 +119,79 @@ function olderAsPolicy(file: File, key: string): GroupPolicyEntry {
 
 /** A move of `key` to `groupPolicies`: the closest entry that can be used, and what is different about it. */
 function moveOf(file: File, key: string, config: PolicyEditConfig, places: PolicyPlaces, otherGroups: boolean): PolicyMove {
-  const proposal = (entry: GroupPolicyEntry, changes: PolicyMoveChange[]): PolicyMove => ({ entry, changes, id: digest([entry, changes]) });
   const handover: PolicyMoveChange[] = otherGroups ? [{ kind: "handover" }] : [];
   const now = olderAsPolicy(file, key);
   const old = oldEntryOf(file, key);
-  if (now.preset) {
-    const listed = strings(old?.extraRead).length > 0 || strings(old?.extraWrite).length > 0;
-    const trusted = old ? old.unsandboxed === true : strings(file.groupShellAllowlist).includes(key);
-    return proposal(now, [
-      ...(now.preset === "owner" ? (trusted || listed ? [{ kind: "sharedTurns" as const }] : []) : listed ? [{ kind: "folderList" as const }] : []),
-      { kind: "localPagesShared" }, ...handover]);
-  }
+  if (now.preset) return proposal(now, [...presetMoveChanges(now.preset, old, file, key), { kind: "localPagesShared" }, ...handover]);
+  const kept = foldersKept(now.files?.write ?? [], now.files?.read ?? [], config, places);
+  const home = homedir();
+  const changes: PolicyMoveChange[] = [...kept.changes,
+    ...signInsWithin([...kept.read, ...kept.write], places, home).map((path): PolicyMoveChange => ({ kind: "signIn", path: tildeShort(path, home) })),
+    ...workspacePrograms(places).map((path): PolicyMoveChange => ({ kind: "readOnly", path: tildeShort(path, home) })),
+    { kind: "localPages" }, ...handover];
+  const { read, write } = kept;
+  const files = { ...(read.length ? { read } : {}), ...(write.length ? { write } : {}) };
+  return proposal(Object.keys(files).length ? { files } : {}, changes);
+}
+
+function proposal(entry: GroupPolicyEntry, changes: PolicyMoveChange[]): PolicyMove {
+  return { entry, changes, id: digest([entry, changes]) };
+}
+
+/** What a group the older settings trust wholly loses besides: its folder list, or what counted on turns shared with another chat. */
+function presetMoveChanges(preset: GroupPolicyPreset, old: OldEntry | undefined, file: File, key: string): PolicyMoveChange[] {
+  const listed = strings(old?.extraRead).length > 0 || strings(old?.extraWrite).length > 0;
+  const trusted = old ? old.unsandboxed === true : strings(file.groupShellAllowlist).includes(key);
+  if (preset === "owner") return trusted || listed ? [{ kind: "sharedTurns" }] : [];
+  return listed ? [{ kind: "folderList" }] : [];
+}
+
+/** The older folders a policy keeps, and what becomes of each one it cannot keep as it was. */
+interface FoldersKept {
+  read: string[];
+  write: string[];
+  changes: PolicyMoveChange[];
+}
+
+/** Written folders first, then read ones. */
+function foldersKept(written: readonly string[], readable: readonly string[], config: PolicyEditConfig, places: PolicyPlaces): FoldersKept {
   const changes: PolicyMoveChange[] = [];
   const read: string[] = [];
   const write: string[] = [];
   /** What the older settings take but have never given: nothing is lost with it. */
   const gaveNothing = (p: string) => !isValidExtraPath(p) || reachesTomoHome(expandTilde(p), config.tomoHome, config.workspaceDir);
-  for (const path of now.files?.write ?? []) {
+  for (const path of written) {
     if (gaveNothing(path)) continue;
     if (policyPathProblem(path, "write", places) === null) write.push(path);
     else if (policyPathProblem(path, "read", places) === null) { read.push(path); changes.push({ kind: "readOnly", path }); }
     else changes.push({ kind: "dropped", path });
   }
-  for (const path of now.files?.read ?? []) {
+  for (const path of readable) {
     if (gaveNothing(path)) continue;
     if (policyPathProblem(path, "read", places) === null) read.push(path);
     else changes.push({ kind: "dropped", path });
   }
+  return { read, write, changes };
+}
+
+/** The sign-ins the folders reach, each named once: not again for a place inside another. */
+function signInsWithin(folders: string[], places: PolicyPlaces, home: string): string[] {
   const real = (p: string) => places.real(expandTilde(p)) ?? expandTilde(p);
-  const given = [...read, ...write].map(real);
-  const home = homedir();
-  const short = (p: string) => (p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p);
+  const given = folders.map(real);
   // The older settings close the keychains and ~/.ssh as well: no change.
   const before = [join(home, ".ssh"), join(home, "Library", "Keychains")];
   const signIns = signInPaths(home).paths.filter((p) => !before.includes(p) && existsSync(p) && given.some((dir) => pathWithin(real(p), dir)));
-  for (const path of signIns) if (!signIns.some((other) => other !== path && pathWithin(path, other))) changes.push({ kind: "signIn", path: short(path) });
-  // What Tomo runs from inside the workspace, which every group can write: closed to a group with a policy.
-  for (const path of places.runsLater) if (pathWithin(path, places.workspaceDir) && !pathWithin(places.workspaceDir, path)
-    && !places.readOnly.some((dir) => pathWithin(path, dir)) && existsSync(path)) changes.push({ kind: "readOnly", path: short(path) });
-  changes.push({ kind: "localPages" }, ...handover);
-  const files = { ...(read.length ? { read } : {}), ...(write.length ? { write } : {}) };
-  return proposal(Object.keys(files).length ? { files } : {}, changes);
+  return signIns.filter((path) => !signIns.some((other) => other !== path && pathWithin(path, other)));
+}
+
+/** What Tomo runs from inside the workspace, which every group can write: closed to a group with a policy. */
+function workspacePrograms(places: PolicyPlaces): string[] {
+  return places.runsLater.filter((path) => pathWithin(path, places.workspaceDir) && !pathWithin(places.workspaceDir, path)
+    && !places.readOnly.some((dir) => pathWithin(path, dir)) && existsSync(path));
+}
+
+function tildeShort(path: string, home: string): string {
+  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
 
 function shapeProblems(error: { issues: ReadonlyArray<{ path: PropertyKey[]; message: string }> }): PolicyProblem[] {

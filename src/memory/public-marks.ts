@@ -116,71 +116,11 @@ export class PublicMemoryMarks {
 
   /** The tables' metadata (no write's text; a finding's quote, bounded, kept in this module). */
   private snapshot(db: TomoDb, tables: Set<string>, onDisk?: OnDisk): Snapshot {
-    // The newest moves, in order: a path is where its file went after them. A row older than the oldest
-    // move read might have moved since without our knowing: when the history was cut, such rows are left out.
-    const moveRows = db.all<{ id: number; at: number; path: string; to_path: string }>(
-      "SELECT id, at, path, to_path FROM memory_writes WHERE to_path IS NOT NULL ORDER BY at DESC, id DESC LIMIT ?", MOVES_MAX + 1);
-    const movesCut = moveRows.length > MOVES_MAX;
-    const oldestKept = moveRows[MOVES_MAX - 1];
-    const knownSince = movesCut && oldestKept ? Number(oldestKept.at) : -Infinity;
-    // Matched case-folded (a disk may ignore case), each remembering its exact source.
-    const moves = new Map<string, Array<{ id: number; at: number; from: string; to: string }>>();
-    for (const m of moveRows.slice(0, MOVES_MAX).reverse()) {
-      const key = foldPath(String(m.path));
-      const list = moves.get(key) ?? [];
-      list.push({ id: Number(m.id), at: Number(m.at), from: String(m.path), to: String(m.to_path) });
-      moves.set(key, list);
-    }
-    const after = (a: { at: number; id: number }, b: { at: number; id: number }) => a.at > b.at || (a.at === b.at && a.id > b.id);
-    /** Undefined (never shown) whenever it cannot be told: private, gone, too long a chain, older than the moves read, a case-only move. */
-    const resolve = (path: string, at: number, id: number): string | undefined => {
-      // At the oldest move read or before it, a move not read could apply (even one in that same millisecond).
-      if (at <= knownSince) return undefined;
-      let here = path; let from = { at, id };
-      for (let hop = 0; hop <= MOVE_HOPS; hop++) {
-        if (!here || isPrivateMemoryPath(here)) return undefined;
-        const next = moves.get(foldPath(here))?.find((m) => after(m, from));
-        if (!next) return onDisk ? onDisk(here) : here;
-        if (next.from !== here) return undefined;
-        here = next.to; from = next;
-      }
-      return undefined;
-    };
-    const since = this.now().getTime() - PUBLIC_MARKS_CHANGED_DAYS * DAY_MS;
-    const writes: Write[] = [];
-    const writeRows = db.all<{ id: number; at: number; origin: string; path: string; to_path: string | null; verified: string }>(
-      "SELECT id, at, origin, path, to_path, verified FROM memory_writes WHERE at >= ? ORDER BY at DESC, id DESC LIMIT ?", since, ROWS_MAX,
-    );
-    for (const w of writeRows) {
-      // A move out of private/ says nothing about its old place; on its new one it is a change, with no lines.
-      if (isPrivateMemoryPath(String(w.path))) continue;
-      const path = resolve(String(w.to_path ?? w.path), Number(w.at), Number(w.id));
-      if (path) writes.push({ id: Number(w.id), at: Number(w.at), origin: String(w.origin), path, verified: String(w.verified), move: w.to_path !== null });
-    }
-    const checks: Check[] = [];
-    if (tables.has("memory_checks")) {
-      const checkRows = db.all<{ id: number; created_at: number; path: string; quote: string | null; quote_length: number | null; lens: string; verdict: string; status: string }>(
-        `SELECT id, created_at, path, substr(lines, 1, ?) AS quote, length(lines) AS quote_length, lens, verdict, status FROM memory_checks
-         WHERE status IN ('open', 'parked', 'waiting-owner') ORDER BY created_at DESC, id DESC LIMIT ?`, QUOTE_MAX, ROWS_MAX,
-      );
-      for (const c of checkRows) {
-        const status = statusOf(String(c.status));
-        // A finding is on the file as it was when it was made: followed through the moves made since. A move of its
-        // name in its very millisecond could be before or after it (the two tables' ids do not say): not shown.
-        const sameMs = moves.get(foldPath(String(c.path)))?.some((m) => m.at === Number(c.created_at));
-        const path = status && !sameMs ? resolve(String(c.path), Number(c.created_at), -1) : undefined;
-        if (!status || !path) continue;
-        const quote = c.quote === null ? null : String(c.quote);
-        // The core withholds its lines into private/: a finding on one (or one that cannot be told) is not shown.
-        if (isCoreMemoryPath(path) && (quote === null || Number(c.quote_length) > QUOTE_MAX || quote.split("\n").some(isPrivateIndexLine))) continue;
-        checks.push({ id: Number(c.id), createdAt: Number(c.created_at), path, lines: Number(c.quote_length) > QUOTE_MAX ? null : quote, lens: String(c.lens), verdict: String(c.verdict), status });
-      }
-    }
-    let lastRunAt: number | undefined;
-    if (tables.has("memory_runs")) {
-      const run = db.get<{ ended_at: number | null }>("SELECT ended_at FROM memory_runs WHERE job = 'verify' AND outcome = 'done' AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1");
-      if (run?.ended_at) lastRunAt = Number(run.ended_at);
-    }
+    const { moves, knownSince } = readMoves(db);
+    const resolve = resolverThrough(moves, knownSince, onDisk);
+    const writes = readWrites(db, this.now().getTime() - PUBLIC_MARKS_CHANGED_DAYS * DAY_MS, resolve);
+    const checks = tables.has("memory_checks") ? readChecks(db, moves, resolve) : [];
+    const lastRunAt = tables.has("memory_runs") ? lastVerifyRun(db) : undefined;
     // No "partial" flag from these limits: whether rows were left out depends on private rows too, which the page
     // must not learn about. The limits are far above a week's writes or the findings ever open at once.
     return { writes, checks, ...(lastRunAt !== undefined ? { lastRunAt } : {}) };
@@ -244,6 +184,97 @@ export class PublicMemoryMarks {
       return { checks: checks.slice(0, CHECK_LIST_MAX), truncated: checks.length > CHECK_LIST_MAX };
     });
   }
+}
+
+interface Move { id: number; at: number; from: string; to: string }
+/** Moves by their source, case-folded (a disk may ignore case), oldest first, each remembering its exact source. */
+type Moves = Map<string, Move[]>;
+/** Where a path written at (`at`, `id`) is now; undefined when that cannot be told. */
+type Resolve = (path: string, at: number, id: number) => string | undefined;
+
+interface MovesRead { moves: Moves; knownSince: number }
+
+/**
+ * The newest moves, in order: a path is where its file went after them. A row
+ * older than the oldest move read might have moved since without our knowing:
+ * when the history was cut, `knownSince` is the time at or before which such
+ * rows are left out.
+ */
+function readMoves(db: TomoDb): MovesRead {
+  const moveRows = db.all<{ id: number; at: number; path: string; to_path: string }>(
+    "SELECT id, at, path, to_path FROM memory_writes WHERE to_path IS NOT NULL ORDER BY at DESC, id DESC LIMIT ?", MOVES_MAX + 1);
+  const movesCut = moveRows.length > MOVES_MAX;
+  const oldestKept = moveRows[MOVES_MAX - 1];
+  const knownSince = movesCut && oldestKept ? Number(oldestKept.at) : -Infinity;
+  const moves: Moves = new Map();
+  for (const m of moveRows.slice(0, MOVES_MAX).reverse()) {
+    const key = foldPath(String(m.path));
+    const list = moves.get(key) ?? [];
+    list.push({ id: Number(m.id), at: Number(m.at), from: String(m.path), to: String(m.to_path) });
+    moves.set(key, list);
+  }
+  return { moves, knownSince };
+}
+
+/** Undefined (never shown) whenever it cannot be told: private, gone, too long a chain, older than the moves read, a case-only move. */
+function resolverThrough(moves: Moves, knownSince: number, onDisk: OnDisk | undefined): Resolve {
+  const after = (a: { at: number; id: number }, b: { at: number; id: number }) => a.at > b.at || (a.at === b.at && a.id > b.id);
+  return (path, at, id) => {
+    // At the oldest move read or before it, a move not read could apply (even one in that same millisecond).
+    if (at <= knownSince) return undefined;
+    let here = path; let from = { at, id };
+    for (let hop = 0; hop <= MOVE_HOPS; hop++) {
+      if (!here || isPrivateMemoryPath(here)) return undefined;
+      const next = moves.get(foldPath(here))?.find((m) => after(m, from));
+      if (!next) return onDisk ? onDisk(here) : here;
+      if (next.from !== here) return undefined;
+      here = next.to; from = next;
+    }
+    return undefined;
+  };
+}
+
+/** The writes since `since`, newest first, at the path each file is at now. */
+function readWrites(db: TomoDb, since: number, resolve: Resolve): Write[] {
+  const writes: Write[] = [];
+  const writeRows = db.all<{ id: number; at: number; origin: string; path: string; to_path: string | null; verified: string }>(
+    "SELECT id, at, origin, path, to_path, verified FROM memory_writes WHERE at >= ? ORDER BY at DESC, id DESC LIMIT ?", since, ROWS_MAX,
+  );
+  for (const w of writeRows) {
+    // A move out of private/ says nothing about its old place; on its new one it is a change, with no lines.
+    if (isPrivateMemoryPath(String(w.path))) continue;
+    const path = resolve(String(w.to_path ?? w.path), Number(w.at), Number(w.id));
+    if (path) writes.push({ id: Number(w.id), at: Number(w.at), origin: String(w.origin), path, verified: String(w.verified), move: w.to_path !== null });
+  }
+  return writes;
+}
+
+/** The findings still to be handled, newest first, on the file each is on now; none on the core's withheld lines. */
+function readChecks(db: TomoDb, moves: Moves, resolve: Resolve): Check[] {
+  const checks: Check[] = [];
+  const checkRows = db.all<{ id: number; created_at: number; path: string; quote: string | null; quote_length: number | null; lens: string; verdict: string; status: string }>(
+    `SELECT id, created_at, path, substr(lines, 1, ?) AS quote, length(lines) AS quote_length, lens, verdict, status FROM memory_checks
+     WHERE status IN ('open', 'parked', 'waiting-owner') ORDER BY created_at DESC, id DESC LIMIT ?`, QUOTE_MAX, ROWS_MAX,
+  );
+  for (const c of checkRows) {
+    const status = statusOf(String(c.status));
+    // A finding is on the file as it was when it was made: followed through the moves made since. A move of its
+    // name in its very millisecond could be before or after it (the two tables' ids do not say): not shown.
+    const sameMs = moves.get(foldPath(String(c.path)))?.some((m) => m.at === Number(c.created_at));
+    const path = status && !sameMs ? resolve(String(c.path), Number(c.created_at), -1) : undefined;
+    if (!status || !path) continue;
+    const quote = c.quote === null ? null : String(c.quote);
+    // The core withholds its lines into private/: a finding on one (or one that cannot be told) is not shown.
+    if (isCoreMemoryPath(path) && (quote === null || Number(c.quote_length) > QUOTE_MAX || quote.split("\n").some(isPrivateIndexLine))) continue;
+    checks.push({ id: Number(c.id), createdAt: Number(c.created_at), path, lines: Number(c.quote_length) > QUOTE_MAX ? null : quote, lens: String(c.lens), verdict: String(c.verdict), status });
+  }
+  return checks;
+}
+
+/** When the last verify run that finished ended. */
+function lastVerifyRun(db: TomoDb): number | undefined {
+  const run = db.get<{ ended_at: number | null }>("SELECT ended_at FROM memory_runs WHERE job = 'verify' AND outcome = 'done' AND ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 1");
+  return run?.ended_at ? Number(run.ended_at) : undefined;
 }
 
 function pathsOf(data: Snapshot): Map<string, PublicPathMarks> {

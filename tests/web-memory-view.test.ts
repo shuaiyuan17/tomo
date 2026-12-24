@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -210,6 +210,61 @@ describe("one folder", () => {
     expect(page.files.map((f) => f.path)).toEqual(["projects/z.md"]);
     expect(page.folders).toEqual([expect.objectContaining({ path: "projects/deep", files: 41 })]);
     expect(page.truncated).toBe(false);
+  });
+
+  it("lists a file too large to describe (the README too), leaves out one that will not open, and counts a subfolder it cannot scan as none", async () => {
+    put("projects/README.md", topic("Design notes"));
+    put("projects/big.md", topic("Big"), 3_000_000);
+    put("projects/gone.md", topic("Gone"), 2_000_000);
+    put("projects/ok.md", topic("Fine"), 1_000_000);
+    put("projects/odd/a.md", "a");
+    put("projects/wide/b.md", "b");
+    class Failing extends MemoryReader {
+      override async head(path: string, bytes?: number) {
+        if (path === "projects/README.md") throw new MemoryReadError("limit");
+        if (path === "projects/big.md") throw new MemoryReadError("limit");
+        if (path === "projects/gone.md") throw new MemoryReadError("unavailable");
+        return super.head(path, bytes);
+      }
+      override async scan(dir = "", limits: { entries?: number; ms?: number; depth?: number } = {}) {
+        if (dir === "projects/odd") throw new MemoryReadError("unavailable");
+        if (dir === "projects/wide") return { ...(await super.scan(dir, limits)), truncated: true };
+        return super.scan(dir, limits);
+      }
+    }
+    const page = await new MemoryView(new Failing(root), () => context).folder("projects", null);
+    expect(page).not.toHaveProperty("description");
+    expect(page.files.map((f) => [f.path, f.description ?? null])).toEqual([["projects/README.md", null], ["projects/big.md", null], ["projects/ok.md", "Fine"]]);
+    expect(page.folders.map((f) => [f.path, f.files])).toEqual([["projects/odd", 0], ["projects/wide", 1]]);
+    expect(page.truncated).toBe(true);
+  });
+
+  it("does not scan the subfolders left once the half second for them is spent", async () => {
+    put("projects/a-slow/x.md", "x");
+    put("projects/b-late/y.md", "y");
+    const realNow = Date.now.bind(Date);
+    let skew = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + skew);
+    class Slow extends MemoryReader {
+      override async scan(dir = "", limits: { entries?: number; ms?: number; depth?: number } = {}) {
+        const out = await super.scan(dir, limits);
+        if (dir === "projects/a-slow") skew = 1000;
+        return out;
+      }
+    }
+    try {
+      const page = await new MemoryView(new Slow(root), () => context).folder("projects", null);
+      expect(page.folders.map((f) => [f.path, f.files, f.modifiedAt])).toEqual([["projects/a-slow", 1, expect.any(Number)], ["projects/b-late", 0, 0]]);
+      expect(page.truncated).toBe(true);
+    } finally { clock.mockRestore(); }
+  });
+
+  it("gives up a page whose file read fails for another reason", async () => {
+    put("projects/a.md", topic("A"));
+    class Broken extends MemoryReader {
+      override async head(): Promise<never> { throw new Error("disk on fire"); }
+    }
+    await expect(new MemoryView(new Broken(root), () => context).folder("projects", null)).rejects.toThrow("disk on fire");
   });
 
   it("sorts a dated folder by date, newest first, and pages", async () => {

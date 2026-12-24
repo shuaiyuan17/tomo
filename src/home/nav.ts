@@ -121,35 +121,58 @@ export function buildNavGrid(scene: HomeScene, options: NavOptions = {}): NavGri
   const cols = Math.max(1, Math.ceil(w / cell - 1e-9));
   const rows = Math.max(1, Math.ceil(d / cell - 1e-9));
   const origin: FloorPoint = [-w / 2, -d / 2];
-  const blocked = new Uint8Array(cols * rows);
-  // A cell's sides: x from x0(c) to x0(c + 1), z likewise.
-  const x0 = (c: number) => origin[0] + c * cell;
-  const z0 = (r: number) => origin[1] + r * cell;
-  const EPS = 1e-9;
+  const frame: GridFrame = { cell, cols, rows, origin, room: [w, d] };
+  const blocked = blockedByWalls(frame, radius);
+  const placement = options.placement ?? placeScene(scene);
+  for (const footprint of obstacles(placement, headroom)) blockAround(blocked, frame, footprint, radius);
+  const { region, regionSizes } = regionsOf(blocked, cols, rows);
+  return { cell, radius, headroom, cols, rows, origin, blocked, region, regionSizes, hurdles: obstacles(placement, Infinity), room: [w, d] };
+}
 
+/** The grid laid over the room: `origin` is the outer corner of cell 0, `room` its width and depth. */
+interface GridFrame { cell: number; cols: number; rows: number; origin: FloorPoint; room: FloorPoint }
+
+const GRID_EPS = 1e-9;
+/** A cell's sides: x from cellX(c) to cellX(c + 1), z likewise. */
+const cellX = (frame: GridFrame, c: number) => frame.origin[0] + c * frame.cell;
+const cellZ = (frame: GridFrame, r: number) => frame.origin[1] + r * frame.cell;
+
+/** 1 for each cell any of which is within `radius` of a wall. */
+function blockedByWalls(frame: GridFrame, radius: number): Uint8Array {
+  const { cols, rows, origin, room: [w, d] } = frame;
+  const blocked = new Uint8Array(cols * rows);
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      if (x0(c) < origin[0] + radius - EPS || x0(c + 1) > w / 2 - radius + EPS || z0(r) < origin[1] + radius - EPS || z0(r + 1) > d / 2 - radius + EPS) blocked[r * cols + c] = 1;
+      if (cellX(frame, c) < origin[0] + radius - GRID_EPS || cellX(frame, c + 1) > w / 2 - radius + GRID_EPS
+        || cellZ(frame, r) < origin[1] + radius - GRID_EPS || cellZ(frame, r + 1) > d / 2 - radius + GRID_EPS) blocked[r * cols + c] = 1;
     }
   }
-  const placement = options.placement ?? placeScene(scene);
-  const found = obstacles(placement, headroom);
-  for (const { min, max } of found) {
-    const c0 = Math.max(0, Math.floor((min[0] - radius - origin[0]) / cell));
-    const c1 = Math.min(cols - 1, Math.floor((max[0] + radius - origin[0]) / cell));
-    const r0 = Math.max(0, Math.floor((min[1] - radius - origin[1]) / cell));
-    const r1 = Math.min(rows - 1, Math.floor((max[1] + radius - origin[1]) / cell));
-    for (let r = r0; r <= r1; r++) {
-      for (let c = c0; c <= c1; c++) {
-        // Nearest gap between the cell's square and the footprint (0 when they touch or overlap).
-        const dx = Math.max(min[0] - x0(c + 1), 0, x0(c) - max[0]);
-        const dz = Math.max(min[1] - z0(r + 1), 0, z0(r) - max[1]);
-        const overlaps = min[0] < x0(c + 1) - EPS && max[0] > x0(c) + EPS && min[1] < z0(r + 1) - EPS && max[1] > z0(r) + EPS;
-        if (overlaps || dx * dx + dz * dz < radius * radius) blocked[r * cols + c] = 1;
-      }
-    }
-  }
+  return blocked;
+}
 
+/** Sets `blocked` to 1 for each cell any of which is within `radius` of the footprint. */
+function blockAround(blocked: Uint8Array, frame: GridFrame, { min, max }: Footprint, radius: number): void {
+  const { cell, cols, rows, origin } = frame;
+  const c0 = Math.max(0, Math.floor((min[0] - radius - origin[0]) / cell));
+  const c1 = Math.min(cols - 1, Math.floor((max[0] + radius - origin[0]) / cell));
+  const r0 = Math.max(0, Math.floor((min[1] - radius - origin[1]) / cell));
+  const r1 = Math.min(rows - 1, Math.floor((max[1] + radius - origin[1]) / cell));
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      const left = cellX(frame, c), right = cellX(frame, c + 1), back = cellZ(frame, r), front = cellZ(frame, r + 1);
+      // Nearest gap between the cell's square and the footprint (0 when they touch or overlap).
+      const dx = Math.max(min[0] - right, 0, left - max[0]);
+      const dz = Math.max(min[1] - front, 0, back - max[1]);
+      const overlaps = min[0] < right - GRID_EPS && max[0] > left + GRID_EPS && min[1] < front - GRID_EPS && max[1] > back + GRID_EPS;
+      if (overlaps || dx * dx + dz * dz < radius * radius) blocked[r * cols + c] = 1;
+    }
+  }
+}
+
+/** The 4-connected regions of the free cells: each cell's region (-1 where blocked), and each region's size. */
+type Regions = Pick<NavGrid, "region" | "regionSizes">;
+
+function regionsOf(blocked: Uint8Array, cols: number, rows: number): Regions {
   const region = new Int32Array(cols * rows).fill(-1);
   const regionSizes: number[] = [];
   for (let start = 0; start < blocked.length; start++) {
@@ -171,7 +194,7 @@ export function buildNavGrid(scene: HomeScene, options: NavOptions = {}): NavGri
     }
     regionSizes.push(size);
   }
-  return { cell, radius, headroom, cols, rows, origin, blocked, region, regionSizes, hurdles: obstacles(placement, Infinity), room: [w, d] };
+  return { region, regionSizes };
 }
 
 /** The cell under a floor point, or -1 outside the grid. */

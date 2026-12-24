@@ -70,13 +70,13 @@ async function find(targets: readonly ShelfTarget[], fresh: boolean): Promise<Fo
 }
 
 const extensionOf = (name: string) => /\.([a-z0-9]{1,8})$/i.exec(name)?.[1] ?? "";
-const box = "inline-flex min-w-0 max-w-[min(320px,100%)] items-center gap-1 rounded-xl border bg-card/70 align-middle";
+const box = "inline-flex min-w-0 max-w-[min(320px,100%)] items-center gap-1 rounded-lg bg-block align-middle";
 
 /** Whether a link to a Shelf file is a chip in the line of text (a task's narrow view) instead of a card. */
 export const ShelfLinksInline = createContext(false);
 /** Sized in em, no taller than the line it stands in: a line with one is as high as its neighbours. */
-const CHIP = "relative inline-flex h-[1.55em] max-w-full items-center gap-[0.35em] rounded-[7px] border bg-card pr-[0.55em] pl-[0.4em] align-[-0.22em] font-sans text-[0.92em] leading-none font-normal text-foreground/82";
-const CHIP_BUTTON = "text-left transition-[color,border-color,scale] hover:border-foreground/25 hover:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-y-1 pointer-coarse:after:inset-x-0";
+const CHIP = "relative inline-flex h-[1.55em] max-w-full items-center gap-[0.35em] rounded-[6px] bg-block pr-[0.55em] pl-[0.4em] align-[-0.22em] font-sans text-[0.92em] leading-none font-normal text-foreground/82";
+const CHIP_BUTTON = "text-left transition-[color,background-color,scale] hover:bg-foreground/[0.09] hover:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-y-1 pointer-coarse:after:inset-x-0";
 const CHIP_ICON = "size-[1.05em] shrink-0 text-muted-foreground";
 const CHIP_NOTE = "shrink-0 whitespace-nowrap";
 

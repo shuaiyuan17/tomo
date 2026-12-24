@@ -891,6 +891,22 @@ describe("Stop and what the CLI answers", () => {
 });
 
 describe("results the SDK leaves unstamped", () => {
+  it("Stop while an unstamped result is being settled answers false and sends no interrupt; the turn resolves as finished [P1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ text: "u1" }, { result: "success", uuids: "none" }]);
+    scriptedSdk.gates.arm("sdk.contextUsage");
+    const t = h.send("p");
+    await h.settle();
+    expect(scriptedSdk.gates.isWaiting("sdk.contextUsage")).toBe(true);
+    expect(await h.stop(OWNER)).toBe(false);
+    expect(scriptedSdk.queries[0].interrupts).toEqual([]);
+    scriptedSdk.gates.release("sdk.contextUsage");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("u1");
+    expect(t.replyContext.stopped).toBeUndefined();
+    await expectHealthy(h);
+  });
+
   it("a zeroed error result (a crashed worker's: no uuids, no turns) ends the turn as failed, not retried [R2, A1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.script([{ result: "error_during_execution", zeroed: true }]);

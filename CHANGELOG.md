@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Stop**: pressed just as a reply finished (its last words already sent), Stop stopped the message you had sent after it instead, which then failed with "Something went wrong". It now says there is nothing left to stop and leaves the next message alone.
 - **Stop**: pressed before the Claude CLI had taken the message (Tomo still holding it for the session), Stop said it worked, but the whole turn then ran and was only labelled stopped. The message is now taken back before the CLI sees it, and the turn ends stopped having run nothing; a message sent after it still runs.
 - **Shutdown**: a message, scheduled job or group turn still waiting for the Claude CLI to take it when Tomo stopped (behind another turn, or while Tomo checked the MCP servers before the turn) was recorded as cut short: a cron run was marked interrupted and never re-run, and a group's waiting turn was dropped. It is now left for after the restart, as one that had not reached the session yet already was.
 - **Group sandbox (security)**: a group could have Tomo write a `CLAUDE.md` or `AGENTS.md` in a subfolder of the workspace, which your own session then loaded as instructions the next time it read a file there. **Behaviour change:** those names (and their `.local` variants) are not a group's to write in any folder, by the file tools or the shell, so a group's shell cannot clone or unpack a project that ships one.

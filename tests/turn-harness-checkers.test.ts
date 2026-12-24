@@ -100,6 +100,13 @@ describe("each bad trace is rejected", () => {
       h.handles[2]!.replyContext.stopped = true;
       h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: true, afterResult: false, cli: 0 });
     }, "stop-ran:T3"],
+    ["a Stop pressed after the turn's result that answered true", (h) => {
+      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, afterResult: true, cli: 0 });
+    }, "stop-after-result:T3"],
+    ["a Stop whose interrupt ended another request's CLI turn", (h) => {
+      const p1Turn = scriptedSdk.queries[0]!.turns[0]!.n;
+      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, afterResult: false, interruptedTurn: p1Turn, cli: 0 });
+    }, "stop-hit-other:T3"],
     ["a turn that failed with a signal, nothing shipped", (h) => {
       h.handles[2]!.shipped = [];
       h.handles[2]!.outcome = { kind: "rejected", error: new Error("Claude Code process terminated by signal SIGKILL") };

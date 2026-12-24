@@ -71,7 +71,7 @@ interface StopRecord {
   target?: string;
   /** No CLI turn had taken the target's prompt yet. */
   beforePull: boolean;
-  /** A CLI turn of the target had already ended with a result. */
+  /** The target's latest CLI turn had already ended with a result (one resent after a refused login starts another). */
   afterResult: boolean;
   /** The CLI turn the interrupt landed on (0: none running), once it was sent. */
   interruptedTurn?: number;
@@ -251,7 +251,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
       key,
       ...(target ? { target: target.id } : {}),
       beforePull: target !== undefined && !sdk.inputsOn(key).some((i) => i.text === target.prompt && i.turn !== undefined),
-      afterResult: turns.some((t) => t.end === "result" || t.end === "error-result"),
+      afterResult: turns.at(-1)?.end === "result" || turns.at(-1)?.end === "error-result",
       cli: -1,
     };
     const q = sdk.current(key);
@@ -413,13 +413,12 @@ export function checkTrace(h: TurnHarness): string[] {
     // Another ending came first: shutdown cut the turn short, or a rewind took it.
     if (t.shutdownInterrupted || t.rewound) continue;
     const resolvedUnstopped = t.outcome?.kind === "resolved" && t.replyContext.stopped !== true;
+    // Its interrupt ended another request's CLI turn (after the result, the CLI may be running the next one).
+    const hit = s.interruptedTurn ? turnByNumber(sdk, s.interruptedTurn) : undefined;
+    if (hit && ownerText(sdk, t.key, hit) !== t.prompt) add(`stop-hit-other:${t.id}`);
     if (s.afterResult) {
-      // F3: Stop pressed after the result, during result processing.
-      if (resolvedUnstopped) add(`F3:stop-after-result:${t.id}`);
-      if (s.interruptedTurn) {
-        const hit = turnByNumber(sdk, s.interruptedTurn);
-        if (hit && ownerText(sdk, t.key, hit) !== t.prompt) add(`F3:interrupt-hit-next-turn:${t.id}`);
-      }
+      // Pressed after the result there is nothing left to stop: it answers false.
+      add(`stop-after-result:${t.id}`);
     } else if (s.beforePull) {
       // Pressed before any CLI turn took the prompt: it ends stopped, and no
       // CLI turn runs it to its end (not on this CLI, not on a retry's).

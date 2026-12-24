@@ -38,7 +38,7 @@ import { buildContentBlocks, isTextBlock, isThinkingBlock, isToolUseBlock } from
 import { isTaskSystemMessage, TaskTracker, type TaskChange, type TaskSystemMessage } from "./task-tracker.js";
 import { sdkSignalOf, type SdkErrorKind, type SdkSignal } from "./sdk-signals.js";
 import { logInformational } from "./sdk-informational.js";
-import { ReadReceiptTracker } from "./read-receipts.js";
+import { ReadReceiptTracker, consumedUuidsOf } from "./read-receipts.js";
 import { createClaimLock } from "../runtime/session.js";
 import { withTimeout } from "./with-timeout.js";
 import type { RuntimeSession, SessionBackgroundTasks, SessionTooling, ShellCall } from "../runtime/session.js";
@@ -48,6 +48,8 @@ import type { RuntimeSession, SessionBackgroundTasks, SessionTooling, ShellCall 
  * turn is ended the hard way, so a Stop always returns.
  */
 const STOP_ANSWER_TIMEOUT_MS = 5_000;
+/** Client uuids of arrived results remembered for Stop: far more than the turns one Stop can race. */
+const ARRIVED_RESULTS_KEPT = 64;
 
 import type { MessageRequest, ReplyContext, SendOptions, SteerOptions, TurnRequest, UnownedTurnFactory } from "./turn-request.js";
 
@@ -344,7 +346,7 @@ export class LiveSession implements RuntimeSession {
   private async consumeEvents(): Promise<void> {
     try {
       const events = readAhead(this.q, {
-        arrived: (event) => { if (this.alive) this.modelHolds.observe(event); },
+        arrived: (event) => { if (this.alive) { this.modelHolds.observe(event); this.noteResultArrived(event); } },
         ended: () => this.modelHolds.endAll(),
         close: () => this.q.close(),
       });
@@ -392,6 +394,7 @@ export class LiveSession implements RuntimeSession {
     if (this.currentRequest) requests.push(this.currentRequest);
     requests.push(...this.mergedRequests, ...this.pendingSteers.map((e) => e.req));
     this.currentRequest = null;
+    this.resultArrivedFor = null;
     this.mergedRequests = [];
     this.pendingSteers = [];
     this.promotedSteerText = null;
@@ -999,6 +1002,7 @@ export class LiveSession implements RuntimeSession {
   /** The end of a turn: a `result` event that belongs to this session's current turn. */
   private async handleResult(result: SdkResultLike): Promise<void> {
     if (this.attributeResult(result) === "foreign") return;
+    this.resultArrivedFor = this.currentRequest;
     this.turnSawAssistant = false;
     this.publishTasks(this.taskTracker.endTurn());
 
@@ -1130,6 +1134,7 @@ export class LiveSession implements RuntimeSession {
   private advanceToNextTurn(): void {
     this.mergedRequests = [];
     this.currentRequest = null;
+    this.resultArrivedFor = null;
     this.promotedSteerText = null;
 
     const [first, ...rest] = this.pendingSteers;
@@ -1162,6 +1167,8 @@ export class LiveSession implements RuntimeSession {
     // not the one that already ended (attributeResult).
     if (owner.message.uuid) this.modelHolds.forget(owner.message.uuid);
     owner.message = { ...owner.message, uuid: randomUUID() };
+    // Its second run is one Stop can end.
+    this.resultArrivedFor = null;
     this.pushOwnTurn(owner);
     this.refreshActivityTimeout();
     return true;
@@ -1210,14 +1217,44 @@ export class LiveSession implements RuntimeSession {
   /** The request whose turn the owner asked to stop; its result is a clean end, not a failure. */
   private stopRequestedFor: TurnRequest | null = null;
   /**
+   * The request whose result is being settled (handleResult's awaits: the
+   * context read, the held reply), unstamped results included.
+   */
+  private resultArrivedFor: TurnRequest | null = null;
+  /**
+   * The client uuids main-thread results named as they arrived, before the
+   * event loop reaches them (it may be waiting on a block's delivery). Uuids
+   * are never reused, so an old one is only kept, never wrong; bounded.
+   */
+  private readonly arrivedResultUuids = new Set<string>();
+
+  /** A main-thread result, as it arrives: the turns of the messages it names are over. */
+  private noteResultArrived(event: SDKMessage): void {
+    if (event.type !== "result" || (event as { parent_tool_use_id?: string | null }).parent_tool_use_id) return;
+    for (const uuid of consumedUuidsOf(event)) this.arrivedResultUuids.add(uuid);
+    while (this.arrivedResultUuids.size > ARRIVED_RESULTS_KEPT) this.arrivedResultUuids.delete(this.arrivedResultUuids.values().next().value!);
+  }
+
+  /**
+   * The request's CLI turn is over: its result arrived or is being settled.
+   * Stop then has nothing to end, and the CLI may already be running the next
+   * turn (a queued steer's), which an interrupt would end instead.
+   */
+  private resultArrived(request: TurnRequest): boolean {
+    if (this.resultArrivedFor === request) return true;
+    const uuid = (request as Partial<MessageRequest>).message?.uuid;
+    return uuid !== undefined && this.arrivedResultUuids.has(uuid);
+  }
+  /**
    * Soft stop (the SDK's `interrupt()`): the CLI ends the turn with a `result`,
    * and the session and its tasks stay. A turn whose message the SDK has not
-   * pulled is taken back instead (withdrawUnsentTurn). False when nothing runs;
-   * a CLI that does not take it in time gets `interrupt(err)`.
+   * pulled is taken back instead (withdrawUnsentTurn). False when nothing runs,
+   * also once the turn's result has arrived (resultArrived); a CLI that does
+   * not take it in time gets `interrupt(err)`.
    */
   async stop(): Promise<boolean> {
     const request = this.currentRequest;
-    if (!this.alive || !request) return false;
+    if (!this.alive || !request || this.resultArrived(request)) return false;
     if (this.withdrawUnsentTurn(request)) return true;
     this.stopRequestedFor = request;
     const outcome: { failed: boolean; err?: unknown } = { failed: false };

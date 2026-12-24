@@ -233,7 +233,7 @@ describe("a steer against each state of the turn", () => {
 });
 
 describe("Stop while the result is being processed, with a steer queued behind the turn", () => {
-  it("the interrupt lands on the steer's turn, which fails, and the stopped turn resolves as finished (finding F3, current behaviour) [P1, ST1]", async () => {
+  it("Stop answers false and sends no interrupt: the finished turn resolves as finished, and the steer's turn runs normally [P1, ST1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.script([{ text: "c1" }, { gate: "hold" }, { result: "success" }], [{ text: "s1" }, { gate: "hold2" }, { result: "success" }]);
     const t = h.send("p");
@@ -247,19 +247,66 @@ describe("Stop while the result is being processed, with a steer queued behind t
     // The CLI has started the steer's turn; the session still reads the
     // context usage for the turn whose result is in.
     expect(scriptedSdk.current(OWNER)!.runningTurn).not.toBeNull();
-    const stopped = h.stop(OWNER);
-    await h.settle();
+    expect(await h.stop(OWNER)).toBe(false);
+    expect(scriptedSdk.current(OWNER)!.interrupts).toEqual([]);
+    expect((h.session() as unknown as { stopRequestedFor: unknown }).stopRequestedFor).toBeNull();
     scriptedSdk.gates.release("sdk.contextUsage");
     await h.settle();
+    expect(value(t)).toBe("c1");
+    expect(t.replyContext.stopped).toBeUndefined();
     scriptedSdk.gates.release("hold2");
     await h.settle();
-    expect(await stopped).toBe(true);
-    // P1 expects the turn Stop was pressed on to end stopped, and nothing else.
+    expect(value(s)).toBe("s1");
+    expect(s.replyContext.stopped).toBeUndefined();
+    expect(checkTrace(h)).toEqual([]);
+    await expectSessionUsable(h);
+  });
+
+  it("the same while a block is still being delivered and the result waits behind it: Stop answers false, the steer's turn runs [P1, ST1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ gate: "hold" }, { text: "c1" }, { result: "success" }], [{ text: "s1" }, { gate: "hold2" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    const s = h.steer("s");
+    await h.settle();
+    scriptedSdk.gates.arm("sink.block");
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    // c1's delivery holds the event loop; the result arrived behind it, and
+    // the CLI has started the steer's turn.
+    expect(scriptedSdk.gates.isWaiting("sink.block")).toBe(true);
+    expect(scriptedSdk.current(OWNER)!.runningTurn).not.toBeNull();
+    expect(t.outcome).toBeUndefined();
+    expect(await h.stop(OWNER)).toBe(false);
+    expect(scriptedSdk.current(OWNER)!.interrupts).toEqual([]);
+    scriptedSdk.gates.release("sink.block");
+    await h.settle();
     expect(value(t)).toBe("c1");
-    expect(t.replyContext.stopped, pinned("F3/P1")).toBeUndefined();
-    expect(error(s), pinned("F3/P1")).toBeInstanceOf(SdkResultError);
-    expect(s.shipped).toEqual(["s1"]);
-    expect(checkTrace(h)).toEqual(["F3:interrupt-hit-next-turn:T1", "F3:stop-after-result:T1"]);
+    expect(t.replyContext.stopped).toBeUndefined();
+    scriptedSdk.gates.release("hold2");
+    await h.settle();
+    expect(value(s)).toBe("s1");
+    expect(checkTrace(h)).toEqual([]);
+    await expectSessionUsable(h);
+  });
+
+  it("once the turn it was pressed on has resolved, Stop reaches the steer's turn, which ends stopped [P1, ST1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ text: "c1" }, { gate: "hold" }, { result: "success" }], [{ text: "s1" }, { gate: "hold2" }, { text: "s2" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    const s = h.steer("s");
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(value(t)).toBe("c1");
+    expect(await h.stop(OWNER)).toBe(true);
+    await h.settle();
+    expect(value(s)).toBe("s1");
+    expect(s.replyContext.stopped).toBe(true);
+    expect(t.replyContext.stopped).toBeUndefined();
+    expect(checkTrace(h)).toEqual([]);
+    scriptedSdk.gates.release("hold2");
     await expectSessionUsable(h);
   });
 });

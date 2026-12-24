@@ -16,7 +16,7 @@ vi.mock("../src/agent/sdk-options.js", async () => (await import("./helpers/scri
 const { scriptedSdk, replyTo } = await import("./helpers/scripted-sdk.js");
 const {
   createTurnHarness, useTurnClock, trackUnhandledRejections, expectNoneLost, expectDeliveredAtMostOnce, expectRepliesOwned,
-  expectSessionUsable, expectSerialisedPerKey, expectNoTimersLeft, pinned, freshSessionsDir, OWNER,
+  expectSessionUsable, expectSerialisedPerKey, expectNoTimersLeft, freshSessionsDir, OWNER,
 } = await import("./helpers/turn-harness.js");
 const { TurnInterruptedError } = await import("../src/agent/sdk-result.js");
 const { SHUTDOWN_NOT_PROCESSED } = await import("../src/agent/block-transcript.js");
@@ -143,7 +143,8 @@ function rejected(t: Handle): Error {
 const EXPECT: Record<Action, (run: Run, point: Point) => Promise<void> | void> = {
   // P1: the soft stop keeps the session; the turn resolves as stopped.
   async stop({ t, stopped }, point) {
-    expect(await stopped).toBe(true);
+    // After the result there is nothing left to stop.
+    expect(await stopped).toBe(point !== "result");
     const value = resolved(t);
     if (point === "pull") {
       // The prompt was taken back before the CLI pulled it: no CLI turn ran,
@@ -156,10 +157,11 @@ const EXPECT: Record<Action, (run: Run, point: Point) => Promise<void> | void> =
       expect(scriptedSdk.queries[0].interrupts).toEqual([]);
       expect(scriptedSdk.dropScripts()).toBe(1);
     } else if (point === "result") {
-      // Finding F3: the result was in before the stop, so the turn resolves
-      // as finished, not stopped, though stopTurn said true.
+      // The result was in before the stop: the turn resolves as finished, and
+      // no interrupt went to the CLI.
       expect(value).toContain("x2");
-      expect(t.replyContext.stopped, pinned("F3/P1")).toBeUndefined();
+      expect(t.replyContext.stopped).toBeUndefined();
+      expect(scriptedSdk.queries[0].interrupts).toEqual([]);
     } else {
       expect(t.replyContext.stopped).toBe(true);
       expect(t.shipped).toEqual(SHIPPED_AT[point]);

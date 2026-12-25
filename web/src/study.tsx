@@ -1,9 +1,7 @@
-import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, Lock, MessageSquare, RefreshCw, SlidersHorizontal } from "lucide-react";
-import type { WebConfigField, WebConfigView, WebContext, WebSession } from "../../src/web/protocol.js";
-import { Badge } from "@/components/ui/badge";
+import { Fragment, useId, useLayoutEffect, useRef, useState } from "react";
+import { ChevronDown, MessageSquare, RefreshCw } from "lucide-react";
+import type { WebContext, WebSession } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { SelectionPill, selectionContent } from "@/components/ui/selection-pill";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -21,15 +19,13 @@ import { ModelPage } from "./study-model.js";
 import { Mcp } from "./study-mcp.js";
 import { Skills } from "./study-skills.js";
 import { Groups } from "./groups/groups-page.js";
-import { SettingsCard } from "./study-settings.js";
+import { Config } from "./study-config.js";
 import { Machine } from "./study-machine.js";
-import { formatWhen, studyLabel, STUDY_GROUPS, useResource, type StudyPage } from "./study-data.js";
+import { studyLabel, STUDY_GROUPS, useResource, type StudyPage } from "./study-data.js";
 import { formatNumber } from "./i18n/format.js";
-import { i18n, useTranslation } from "./i18n/index.js";
+import { useTranslation } from "./i18n/index.js";
 
-import { card, Empty, meta, Status, StudyHeader, type Mutator } from "./study-ui.js";
-import { LanguageSetting } from "./language-setting.js";
-import { VoiceSetting } from "./voice-setting.js";
+import { Empty, Status, StudyHeader, type Mutator } from "./study-ui.js";
 import { useArrival } from "./motion.js";
 
 // i18n-dynamic: study:intro.*
@@ -150,52 +146,4 @@ function Context({ session, reload }: { session?: WebSession; reload: number }) 
   const [resource] = useResource<WebContext>(session ? `/sessions/${session.id}/context` : null, reload);
   if (!session) return <Empty icon={<MessageSquare strokeWidth={1.75} />}>{t("chooseConversation")}</Empty>;
   return <Status resource={resource}>{resource.state === "ready" && <ContextView value={resource.value} title={session.title} />}</Status>;
-}
-
-function formatValue(field: WebConfigField): ReactNode {
-  const t = i18n.getFixedT(null, "study");
-  if (field.secret) return <span className="flex items-center gap-1.5 text-muted-foreground"><Lock className="size-3" />
-    {!field.set ? t("config.notSet") : field.length !== undefined ? <><span aria-hidden="true" className="font-mono tracking-widest">•••</span><span className="sr-only">{t("config.hidden")}</span><span className="font-mono text-[11px]">{t("config.chars", { count: field.length })}</span></> : t("config.set")}</span>;
-  const value = field.value;
-  if (value === undefined || value === null || value === "") return <span className="text-muted-foreground">—</span>;
-  if (Array.isArray(value)) return value.length ? <span className="font-mono text-xs [overflow-wrap:anywhere]">{value.map(String).join(", ")}</span> : <span className="text-muted-foreground">{t("config.empty")}</span>;
-  if (typeof value === "boolean") return <Badge variant={value ? "secondary" : "outline"} className="rounded-md font-mono text-[11px] font-normal">{String(value)}</Badge>;
-  if (typeof value === "object") return <span className="text-muted-foreground">{t("config.empty")}</span>;
-  return <span className="font-mono text-xs [overflow-wrap:anywhere]">{String(value)}</span>;
-}
-
-function Config({ reload, mutator }: { reload: number; mutator: Mutator }) {
-  const { t } = useTranslation(["study", "common"]);
-  const [resource] = useResource<WebConfigView>("/config", reload);
-  const value = resource.state === "ready" ? resource.value : undefined;
-  const groups = useMemo(() => {
-    const map = new Map<string, WebConfigField[]>();
-    for (const field of value?.fields ?? []) {
-      const [top, ...below] = field.path;
-      const group = top !== undefined && below.length ? top : "general";
-      let bucket = map.get(group);
-      if (!bucket) { bucket = []; map.set(group, bucket); }
-      bucket.push(field);
-    }
-    return [...map].sort(([a], [b]) => a === "general" ? -1 : b === "general" ? 1 : a.localeCompare(b));
-  }, [value]);
-  return <>
-    <LanguageSetting />
-    <VoiceSetting reload={reload} mutator={mutator} />
-    <SettingsCard reload={reload} mutator={mutator} />
-    <Status resource={resource} empty={value?.missing ? <Empty icon={<SlidersHorizontal strokeWidth={1.75} />}>{t("config.missing")}</Empty> : undefined}>
-    {value && <>
-      <p className={cn(meta, "mt-0 mb-4")}>{t("config.note", { when: formatWhen(value.modifiedAt) })}</p>
-      <div className="space-y-3">{groups.map(([group, fields], index) => <Collapsible key={group} defaultOpen={index < 3} className={cn(card, "overflow-hidden")}>
-        <CollapsibleTrigger data-press="row" className="group flex w-full cursor-pointer items-center gap-2 px-5 py-3.5 text-left transition-colors hover:bg-foreground/[0.04]">
-          <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
-          <span className="text-[14px] font-medium">{group === "general" ? t("config.general") : group}</span><span className={cn(meta, "ml-auto")}>{fields.length}</span></CollapsibleTrigger>
-        <CollapsibleContent><dl className="m-0 divide-y border-t px-5">{fields.map((field) =>
-          <div key={field.path.join(".")} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4 py-2.5 text-[13px] max-phone:grid-cols-1 max-phone:gap-1">
-            <dt className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{(group === "general" ? field.path : field.path.slice(1)).join(".")}</dt>
-            <dd className="m-0 min-w-0">{formatValue(field)}</dd></div>)}</dl></CollapsibleContent>
-      </Collapsible>)}</div>
-      {value.truncated && <p className={cn(meta, "mt-3")}>{t("config.truncated")}</p>}
-    </>}
-  </Status></>;
 }

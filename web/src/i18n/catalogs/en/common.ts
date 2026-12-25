@@ -55,14 +55,14 @@ export const common = {
   },
   theme: { heading: "Theme", label: "Color theme", system: "System theme", light: "Light theme", dark: "Dark theme" },
   voice: {
-    heading: "Voice messages", note: "Voice messages are transcribed on this Mac in this language, and a voice reply is spoken in it. Applies to the next voice message.",
+    heading: "Voice messages", language: "Spoken language", note: "Transcribed on this Mac in this language, and voice replies spoken in it, from the next message on.",
     unavailable: "On-device speech recognition isn't available on this Mac; set voice.language in config.json.",
     preparing: "Getting speech recognition ready on this Mac (first use)…",
     offline: "Shown once connected.", unreadable: "Couldn't read the voice setting.", loading: "Loading…",
     error: { speechUnavailable: "Speech recognition isn't available on this Mac.", unsupported: "This Mac can't transcribe that language.",
       restarted: "Tomo restarted. Reload the page and try again.", unavailable: "Couldn't save. Try again." },
   },
-  language: { heading: "Language", default: "Default", note: "This browser only. Default follows config locale, then the browser's language." },
+  language: { section: "This browser", heading: "Language", default: "Default", note: "Default follows Tomo's language, then the browser's own." },
   usage: {
     left: "{{span}} left", thisWeek: "This week", runsOut: "At this pace it runs out in about {{span}}, before the reset.", elapsed: "{{percent}} of this window has passed",
     profiles: { selected: "{{name}} · next turn", available: "{{name}} · available", exhausted: "{{name}} · limit reached", unknown: "{{name}} · usage unknown" },

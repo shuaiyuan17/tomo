@@ -3,10 +3,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { WebSetting, WebSettings } from "../src/web/protocol.js";
-import { SettingsCard } from "../web/src/study-settings.js";
+import { StudySettings } from "../web/src/study-settings.js";
 import type { Mutator } from "../web/src/study-ui.js";
 
-/** The Settings card (web/src/study-settings.tsx): a change shows at once and goes back when the save is refused. */
+/** The Config page's Settings (web/src/study-settings.tsx): a change shows at once and goes back when the save is refused. */
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root;
@@ -39,7 +39,7 @@ const mutator = { live: true, bootstrap: { csrfToken: "c", epoch: "e" }, refresh
 const toggle = () => host.querySelector<HTMLButtonElement>("[data-setting=notifyOwnerOnSuppressedErrors] [role=switch]")!;
 
 it("a live switch turns at once, and turns back with the reason when the save fails", async () => {
-  await act(async () => root.render(createElement(SettingsCard, { reload: 0, mutator })));
+  await act(async () => root.render(createElement(StudySettings, { reload: 0, mutator })));
   await vi.waitFor(() => expect(toggle()).not.toBeNull());
   expect(toggle().getAttribute("aria-checked")).toBe("true");
   await act(async () => toggle().click());
@@ -52,7 +52,7 @@ it("a live switch turns at once, and turns back with the reason when the save fa
 });
 
 it("keeps the new value when the save is written", async () => {
-  await act(async () => root.render(createElement(SettingsCard, { reload: 0, mutator })));
+  await act(async () => root.render(createElement(StudySettings, { reload: 0, mutator })));
   await vi.waitFor(() => expect(toggle()).not.toBeNull());
   await act(async () => toggle().click());
   await act(async () => answer({ ok: true, setting: { ...notify, value: false, running: false } }));
@@ -60,14 +60,14 @@ it("keeps the new value when the save is written", async () => {
   expect(host.querySelector("[data-setting=notifyOwnerOnSuppressedErrors] [role=alert]")).toBeNull();
 });
 
-it("keeps the card and says Tomo is restarting while the daemon is away, rather than going blank", async () => {
-  await act(async () => root.render(createElement(SettingsCard, { reload: 0, mutator })));
+it("keeps the settings and says Tomo is restarting while the daemon is away, rather than going blank", async () => {
+  await act(async () => root.render(createElement(StudySettings, { reload: 0, mutator })));
   await vi.waitFor(() => expect(host.textContent).toContain("Some settings take effect after a restart."));
   await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === "Restart Tomo")!.click());
   await act(async () => [...document.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")].find((b) => b.textContent === "Restart Tomo")!.click());
   away = true;
   // The page reads again (as the restart poll does) and meets the daemon away.
-  await act(async () => root.render(createElement(SettingsCard, { reload: 1, mutator })));
+  await act(async () => root.render(createElement(StudySettings, { reload: 1, mutator })));
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
   expect(host.querySelector("[data-setting=showThinking]")).not.toBeNull();
   expect(host.textContent).toContain("Restarting Tomo.");

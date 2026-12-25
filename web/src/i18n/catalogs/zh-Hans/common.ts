@@ -56,14 +56,14 @@ export const common = {
   },
   theme: { heading: "主题", label: "颜色主题", system: "跟随系统", light: "浅色", dark: "深色" },
   voice: {
-    heading: "语音消息", note: "收到的语音会在这台 Mac 上按这个语言转成文字，回复的语音也用这个语言。从下一条语音开始生效。",
+    heading: "语音消息", language: "语音语言", note: "语音在这台 Mac 上按这个语言转成文字，语音回复也用它，从下一条语音开始。",
     unavailable: "这台 Mac 不支持本机语音识别；可以在 config.json 里设置 voice.language。",
     preparing: "正在这台 Mac 上准备语音识别（第一次使用）…",
     offline: "连接后显示。", unreadable: "读取不到语音设置。", loading: "加载中…",
     error: { speechUnavailable: "这台 Mac 不支持语音识别。", unsupported: "这台 Mac 不能识别这个语言。",
       restarted: "Tomo 已重启，刷新页面后再试。", unavailable: "保存失败，请再试一次。" },
   },
-  language: { heading: "语言", default: "默认", note: "只对这个浏览器生效。“默认”会先用配置里的 locale，其次用浏览器的语言。" },
+  language: { section: "这个浏览器", heading: "语言", default: "默认", note: "“默认”会先用 Tomo 的语言，其次用浏览器自己的语言。" },
   usage: {
     left: "还剩 {{span}}", thisWeek: "本周", runsOut: "照这个速度，大约 {{span}}后用完，比重置早。", elapsed: "这个周期过了 {{percent}}",
     profiles: { selected: "{{name}} · 下一轮使用", available: "{{name}} · 可用", exhausted: "{{name}} · 已达上限", unknown: "{{name}} · 用量未知" },

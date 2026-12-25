@@ -35,7 +35,9 @@ describe("shadcn UI upgrades", () => {
     const html = renderToStaticMarkup(createElement(LanguageSetting));
     expect(html).not.toContain("<select");
     expect(html).toContain('id="language-picker"');
-    expect(html).toContain('data-slot="card"');
+    // A row of the Config page's list, not a card of its own.
+    expect(html).toContain('data-setting="language"');
+    expect(html).not.toContain('data-slot="card"');
     expect(html).toContain("Default");
   });
 

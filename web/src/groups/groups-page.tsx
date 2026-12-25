@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AlertCircle, ChevronsUpDown, Users } from "lucide-react";
 import { policySettings } from "../../../src/permissions/policy-config.js";
 import { policyLevel, type PolicyOpening } from "../../../src/permissions/policy-levels.js";
@@ -6,14 +6,16 @@ import type { WebGroupPolicies, WebGroupPolicy, WebGroupPolicySaveResult } from 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { SelectionPill, selectionContent } from "@/components/ui/selection-pill";
+import { cn } from "@/lib/utils";
 import { api, ApiError, mutate } from "../api.js";
 import { useTranslation } from "../i18n/index.js";
 import { deferred, type Message, type MessageKey } from "../i18n/message.js";
 import "../i18n/ns-groups.js";
 import { holdReload } from "../safe-reload.js";
 import { useResource, useRestartPolling } from "../study-data.js";
-import { McpRestartNotice } from "../study-mcp.js";
-import { Empty, Status, type Mutator } from "../study-ui.js";
+import { Chip, RestartStrip, selectField, type ChipTone } from "../study-form.js";
+import { Empty, gutter, Status, type Mutator } from "../study-ui.js";
 import { foldersOf, nothingToSave } from "./draft.js";
 import { GroupEditor, serverLabel, type Draft, type Refused, type Typed } from "./editor.js";
 
@@ -40,8 +42,8 @@ const goTo = (id: string) => { window.location.hash = `study/groups/${id}`; };
 
 /**
  * What each group chat may do on this machine (config.json `groupPolicies`):
- * the groups on the left, the chosen one's settings beside them; on a phone,
- * the groups in a menu on top. The daemon checks and writes
+ * the groups on the left, the chosen one's settings beside them; where the
+ * page's column has no room for both, the groups in a menu on top. The daemon checks and writes
  * (src/permissions/policy-edit.ts); what the page checks is to say it sooner.
  */
 export function Groups({ reload, mutator, focus }: { reload: number; mutator: Mutator; focus: string | null }) {
@@ -88,9 +90,11 @@ export function Groups({ reload, mutator, focus }: { reload: number; mutator: Mu
     const names = policyLevel(group.entry) !== "basic" || servers === "all" ? [] : [...foldersOf(group.entry).map((f) => f.path.split("/").at(-1)!), ...servers.map(serverLabel)];
     return [level, ...names.slice(0, 2), ...(names.length > 2 ? [t("more_count", { count: names.length - 2 })] : [])].join(" · ");
   };
-  const tags = (group: WebGroupPolicy): string[] => [
-    ...((draftOf(group) && !draftOf(group)!.saved) || typedIn(typed, group.id) ? [t("tag.unsaved")] : []), ...(group.source === "older" ? [t("tag.older")] : []),
-    ...(group.problems.length ? [t("tag.problem")] : group.restart ? [t("tag.restart")] : [])];
+  const tags = (group: WebGroupPolicy): Array<{ text: string; tone: ChipTone }> => [
+    ...((draftOf(group) && !draftOf(group)!.saved) || typedIn(typed, group.id) ? [{ text: t("tag.unsaved"), tone: "warn" as const }] : []),
+    ...(group.source === "older" ? [{ text: t("tag.older"), tone: "quiet" as const }] : []),
+    ...(group.problems.length ? [{ text: t("tag.problem"), tone: "bad" as const }] : group.restart ? [{ text: t("tag.restart"), tone: "warn" as const }] : [])];
+  const chips = (group: WebGroupPolicy) => tags(group).map((tag) => <Chip key={tag.text} tone={tag.tone}>{tag.text}</Chip>);
 
   const send = async (group: WebGroupPolicy, path: string, method: "PATCH" | "POST", body: object): Promise<Failure | { error: string } | undefined> => {
     if (!mutator.bootstrap) return { error: "unavailable" };
@@ -129,28 +133,34 @@ export function Groups({ reload, mutator, focus }: { reload: number; mutator: Mu
   const pickedId = picked?.id;
   useEffect(() => { const panel = section.current?.closest("[role=tabpanel]"); if (panel) panel.scrollTop = 0; }, [pickedId]);
   const writable = mutator.live && !!mutator.bootstrap;
+  const pill = useId();
   return <Status resource={resource} empty={value?.readable && !groups.length ? <Empty icon={<Users strokeWidth={1.75} />}>{t("empty")}</Empty> : undefined}>
-    {value && !value.readable ? <Alert variant="destructive"><AlertCircle aria-hidden="true" /><AlertDescription>{t("problem.config")}</AlertDescription></Alert> : value && <>
-    {!value.inForce && <Alert variant="destructive" className="mb-4 rounded-xl"><AlertCircle aria-hidden="true" /><AlertDescription className="text-[13px]">{t("problem.notInForce")}
-      <span className="block font-mono text-[11px] [overflow-wrap:anywhere]">{value.problems[0]}</span></AlertDescription></Alert>}
-    <div className="grid grid-cols-[220px_minmax(0,1fr)] gap-10 max-[900px]:gap-6 max-phone:grid-cols-1 max-phone:gap-4">
-      <nav aria-label={t("list")} className="sticky top-0 max-h-[calc(100dvh-10rem)] self-start overflow-y-auto max-phone:hidden"><ul className="m-0 list-none space-y-0.5 p-0">{groups.map((g) => <li key={g.id}>
+    {value && !value.readable ? <Alert variant="destructive" className="mx-3 w-auto"><AlertCircle aria-hidden="true" /><AlertDescription>{t("problem.config")}</AlertDescription></Alert> : value && <>
+    {!value.inForce && <Alert variant="destructive" className="mx-3 mb-5 w-auto"><AlertCircle aria-hidden="true" /><AlertDescription className="text-[13px]">{t("problem.notInForce")}
+      <span className="mt-0.5 block font-mono text-[11px] leading-[17px] [overflow-wrap:anywhere]">{value.problems[0]}</span></AlertDescription></Alert>}
+    {/* Side by side only where the column holds both; else the list is the menu above the settings. */}
+    <div className="grid grid-cols-1 gap-3 @min-[760px]/study:grid-cols-[208px_minmax(0,1fr)] @min-[760px]/study:gap-7">
+      <nav aria-label={t("list")} className="sticky top-0 hidden max-h-[calc(100dvh-10rem)] self-start overflow-y-auto @min-[760px]/study:block"><ul className="isolate m-0 list-none space-y-px p-0">{groups.map((g) => <li key={g.id}>
         <button type="button" data-press="row" aria-current={g.id === picked?.id ? "true" : undefined} onClick={() => goTo(g.id)}
-          className="flex w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-3 py-2 text-left text-foreground hover:bg-foreground/[0.04] aria-[current=true]:bg-foreground/[0.08]">
-          <span className="min-w-0 flex-1"><span className="block truncate text-[13px]">{named(g)}</span><span className="mt-0.5 block truncate text-[11.5px] text-muted-foreground">{summary(g)}</span></span>
-          {tags(g).length > 0 && <span className="flex shrink-0 flex-col items-end gap-0.5">{tags(g).map((tag) => <span key={tag} className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-[11px] leading-tight text-muted-foreground">{tag}</span>)}</span>}</button></li>)}</ul></nav>
-      <DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button variant="outline" aria-label={`${t("choose")}: ${picked ? named(picked) : ""}`} className="hidden h-11 w-full justify-between rounded-xl bg-card px-4 text-[14px] font-normal max-phone:flex">
-        <span className="truncate">{picked ? named(picked) : t("choose")}</span><ChevronsUpDown aria-hidden="true" className="size-3.5 text-muted-foreground" /></Button></DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="max-h-[60vh] w-(--radix-dropdown-menu-trigger-width) overflow-y-auto rounded-xl p-1"><DropdownMenuRadioGroup value={picked?.id} onValueChange={goTo}>
-          {groups.map((g) => <DropdownMenuRadioItem key={g.id} value={g.id} className="rounded-lg py-2"><span className="min-w-0"><span className="block truncate text-[14px]">{named(g)}</span>
-            <span className="block truncate text-[12px] text-muted-foreground">{[summary(g), ...tags(g)].join(" · ")}</span></span></DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>
-      {picked ? <section ref={section} aria-label={named(picked)} className="min-w-0 pr-2">
-        <h2 className="m-0 mb-3 truncate font-serif text-[22px] leading-snug font-normal max-phone:hidden">{named(picked)}</h2>
-        {(picked.restart || restarting) && <McpRestartNotice mutator={mutator} started={restarting} onRestarted={onRestarted} notice={picked.restart ? t(`restart.${picked.restart === "access" && picked.entry.preset !== "owner" ? "stillOwner" : picked.restart}`) : undefined} />}
-        {picked.unreadable ? <p role="alert" className="m-0 text-[13px] text-destructive">{t("problem.unreadable")}<span className="mt-1 block font-mono text-[11px] [overflow-wrap:anywhere]">{picked.problems[0]?.message}</span></p>
+          className="relative flex w-full cursor-pointer items-center gap-2 rounded-[10px] border-0 bg-transparent px-3 py-2 text-left text-foreground outline-none transition-colors hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset aria-[current=true]:hover:bg-transparent">
+          {g.id === picked?.id && <SelectionPill layoutId={pill} selected={g.id} radius={10} className="bg-foreground/[0.08]" />}
+          <span className={cn(selectionContent, "min-w-0 flex-1")}><span className="block truncate text-[13.5px] leading-5 font-medium">{named(g)}</span><span className="block truncate text-[12px] leading-[17px] text-muted-foreground">{summary(g)}</span></span>
+          {tags(g).length > 0 && <span className={cn(selectionContent, "flex shrink-0 flex-col items-end gap-0.5")}>{chips(g)}</span>}</button></li>)}</ul></nav>
+      <div className={cn(gutter, "min-w-0 @min-[760px]/study:hidden")}>
+        <DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button variant="outline" aria-label={`${t("choose")}: ${picked ? named(picked) : ""}`} className={cn(selectField, "w-full max-w-full @min-[480px]/study:w-auto @min-[480px]/study:min-w-64")}>
+          <span className="flex min-w-0 items-center gap-2"><span className="truncate font-medium">{picked ? named(picked) : t("choose")}</span>{picked && chips(picked)}</span>
+          <ChevronsUpDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" /></Button></DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="max-h-[60vh] w-(--radix-dropdown-menu-trigger-width) max-w-[calc(100vw-2rem)] min-w-64 overflow-y-auto rounded-xl p-1"><DropdownMenuRadioGroup value={picked?.id} onValueChange={goTo}>
+            {groups.map((g) => <DropdownMenuRadioItem key={g.id} value={g.id} className="rounded-lg py-2"><span className="min-w-0"><span className="block truncate text-[13.5px]">{named(g)}</span>
+              <span className="block truncate text-[12px] text-muted-foreground">{[summary(g), ...tags(g).map((tag) => tag.text)].join(" · ")}</span></span></DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>
+      </div>
+      {picked ? <section ref={section} aria-label={named(picked)} className="min-w-0">
+        <h2 className={cn(gutter, "m-0 mb-3 hidden truncate text-[16px] leading-6 font-semibold @min-[760px]/study:block")}>{named(picked)}</h2>
+        {(picked.restart || restarting) && <RestartStrip className="mb-3" mutator={mutator} started={restarting} onRestarted={onRestarted} notice={picked.restart ? t(`restart.${picked.restart === "access" && picked.entry.preset !== "owner" ? "stillOwner" : picked.restart}`) : undefined} />}
+        {picked.unreadable ? <p role="alert" className={cn(gutter, "m-0 text-[13px] leading-5 text-destructive")}>{t("problem.unreadable")}<span className="mt-1 block font-mono text-[11px] leading-[17px] [overflow-wrap:anywhere]">{picked.problems[0]?.message}</span></p>
           : <GroupEditor key={picked.id} group={picked} title={named(picked)} servers={value.servers} draft={draftOf(picked)} onDraft={(draft) => onDraft(picked.id, draft)} typed={typed.get(picked.id)} onTyped={(next) => onTyped(picked.id, next)}
             writable={writable} save={(draft, accepted) => save(picked, draft, accepted)} move={() => move(picked)} />}
-      </section> : <p className="m-0 text-[13px] text-muted-foreground">{t("missing")}</p>}
+      </section> : <p className={cn(gutter, "m-0 text-[13px] text-muted-foreground")}>{t("missing")}</p>}
     </div></>}
   </Status>;
 }

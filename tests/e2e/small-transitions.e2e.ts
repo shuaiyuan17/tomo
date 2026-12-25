@@ -122,13 +122,13 @@ it("the done log's fold: it opens and closes through the heights between, and to
   expect(values.at(-1)).toBeCloseTo(closed, 0);
 });
 
-it("a collapsible toggled mid-way turns back from where it is, not from the start", async () => {
+it("a disclosure (a cron job's form, under its row) toggled mid-way turns back from where it is, not from the start", async () => {
   const page = await open("study/cron");
   const row = page.locator("li[id^=cron-job-]").first();
   await browserExpect(row).toBeVisible();
   const before = (await row.boundingBox())!.height;
   // Its full height, open.
-  const trigger = row.locator("[data-slot=collapsible-trigger]");
+  const trigger = row.locator("button[aria-label^=Edit]");
   await trigger.click();
   await browserExpect.poll(() => boxValue(row, "height")).toBeGreaterThan(before + 10);
   await page.waitForTimeout(400);
@@ -136,7 +136,7 @@ it("a collapsible toggled mid-way turns back from where it is, not from the star
   await trigger.click();
   await browserExpect.poll(() => boxValue(row, "height")).toBeCloseTo(before, 0);
   const turned = await sample(page, height("li[id^=cron-job-]"), () => page.evaluate(() => {
-    const trigger = document.querySelector<HTMLButtonElement>("li[id^=cron-job-] [data-slot=collapsible-trigger]")!;
+    const trigger = document.querySelector<HTMLButtonElement>("li[id^=cron-job-] button[aria-label^=Edit]")!;
     trigger.click(); setTimeout(() => trigger.click(), 80);
   }));
   const values = turned.filter((v): v is number => v !== null);

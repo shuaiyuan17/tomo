@@ -23,7 +23,7 @@ beforeEach(() => {
 });
 afterEach(async () => { await browser?.close(); await agent?.stop(); });
 
-it("the Study's Cron page edits a job in its card and adds one, by keyboard, through the cron store", async () => {
+it("the Study's Cron page edits a job under its row and adds one, by keyboard, through the cron store", async () => {
   const dbPath = resolve(mockConfig.tomoHome, "data", "tomo.db");
   const store = new CronStore(dbPath);
   const job = store.add({ name: "Morning briefing", schedule: { kind: "every", everyMs: 3_600_000 }, message: "Summarise the news", sessionKey: "dm:owner" });
@@ -42,7 +42,7 @@ it("the Study's Cron page edits a job in its card and adds one, by keyboard, thr
   const row = study.locator(`#cron-job-${job.id}`);
   await browserExpect(row.getByRole("heading", { name: "Morning briefing" })).toBeVisible();
 
-  // Edit opens the form in the card, focus in its name; Esc closes it and gives the focus back.
+  // Edit opens the form under the row, focus in its name; Esc closes it and gives the focus back.
   const edit = row.getByRole("button", { name: "Edit Morning briefing" });
   await edit.click();
   const form = row.getByTestId("cron-editor");
@@ -51,7 +51,7 @@ it("the Study's Cron page edits a job in its card and adds one, by keyboard, thr
   await browserExpect(form).toHaveCount(0);
   await browserExpect(edit).toBeFocused();
 
-  // A new name, then every weekday at 7:30, saved with Enter: the card shows it at once.
+  // A new name, then every weekday at 7:30, saved with Enter: the row shows it at once.
   await page.keyboard.press("Enter");
   await browserExpect(form.getByLabel("Name")).toBeFocused();
   await page.keyboard.press("ControlOrMeta+A");
@@ -80,7 +80,9 @@ it("the Study's Cron page edits a job in its card and adds one, by keyboard, thr
   expect(new CronStore(dbPath).get(job.id)!.schedule).toEqual({ kind: "cron", expr: "30 7 * * 1-5", tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
 
   // A new job: refused until it has a name, then added for the owner's conversation and listed.
-  await study.getByRole("button", { name: "New job" }).click();
+  const newJob = study.getByRole("button", { name: "New job" });
+  await newJob.click();
+  await browserExpect(newJob).toHaveAttribute("aria-expanded", "true");
   const add = study.getByRole("form", { name: "New job" });
   await add.getByRole("button", { name: "Add job" }).click();
   await browserExpect(add.getByRole("alert")).toHaveText("Give it a name.");
@@ -92,6 +94,8 @@ it("the Study's Cron page edits a job in its card and adds one, by keyboard, thr
   await browserExpect(add.getByTestId("cron-preview")).toHaveText("Every 45 minutes");
   await add.getByLabel("Message").press("ControlOrMeta+Enter");
   await browserExpect(add).toHaveCount(0);
+  // The form took the focus with it: it is back on the button that opened it.
+  await browserExpect(newJob).toBeFocused();
   await browserExpect(study.getByRole("heading", { name: "Stretch" })).toBeVisible();
   const added = new CronStore(dbPath).list().find((j) => j.name === "Stretch")!;
   expect(added).toMatchObject({ sessionKey: "dm:owner", enabled: true, schedule: { kind: "every", everyMs: 45 * 60_000 }, message: "Time to stand up and stretch" });

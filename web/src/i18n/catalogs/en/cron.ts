@@ -1,7 +1,9 @@
 /** The Study's Cron page. */
 export const cron = {
-  status: { interrupted: "Interrupted", error: "Last run failed", empty: "Last run gave no reply", ok: "Last run ok", never: "Not run yet" },
-  paused: "Paused", oneShot: "One-shot", nextRun: "Next run", lastRun: "Last run", statusLabel: "Status", message: "Message",
+  status: { interrupted: "Interrupted", error: "Last run failed", empty: "Last run gave no reply", ok: "Last run ok" },
+  paused: "Paused", oneShot: "One-shot", nextRun: "Next run", lastRun: "Last run", lastAt: "{{status}} ({{when}})", message: "Message",
+  messageMore: "Show the whole message", messageLess: "Show less of the message",
+  summary: { scheduled: "{{count}} scheduled", paused: "{{count}} paused" },
   empty: "No scheduled jobs.", gone: "That job is no longer scheduled.",
   error: {
     cron_changed: "This job changed since you opened it. The list has been refreshed; review it and try again.",

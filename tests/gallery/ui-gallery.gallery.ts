@@ -200,7 +200,7 @@ function seedWorkspace(store: SessionStore): string {
   // The jobs live in Tomo's database (cron_jobs), so the store opens its path.
   const cronPath = mockConfig.dbPath;
   const cron = new CronStore(cronPath);
-  cron.add({ name: "Morning brief", schedule: { kind: "cron", expr: "30 8 * * *" }, message: "Send the morning brief", sessionKey: "dm:owner" });
+  cron.add({ name: "Morning brief", schedule: { kind: "cron", expr: "30 8 * * *" }, message: "Send the morning brief: today's calendar, the weather for the walk to work, and anything that came in overnight and needs an answer before nine.\n\nKeep it to five lines. Skip the weather at weekends.", sessionKey: "dm:owner" });
   cron.add({ name: "Water the seedlings — check the soil moisture in all three beds first", schedule: { kind: "every", everyMs: 3 * 3_600_000 }, message: "Remind me to water", sessionKey: "dm:owner" });
   cron.add({ name: "Dentist reminder", schedule: { kind: "at", at: new Date(Date.now() + 2 * 3_600_000).toISOString() }, message: "Dentist at 4", sessionKey: "dm:owner", deleteAfterRun: true });
   cron.add({ name: "Book club poll", schedule: { kind: "cron", expr: "0 18 * * 5" }, message: "Post poll", sessionKey: "telegram:-2" });
@@ -209,8 +209,8 @@ function seedWorkspace(store: SessionStore): string {
   editJobs(cronPath, (jobs) => {
     const byName = (name: string) => jobs.find((j) => j.name === name) ?? {};
     for (const job of jobs) { if (typeof job.createdAt === "number") job.createdAt = BASE - 7 * 86_400_000; }
-    Object.assign(byName("Morning brief"), { nextRunAt: Date.UTC(2026, 10, 15, 16, 30) });
-    Object.assign(byName("Water the seedlings — check the soil moisture in all three beds first"), { nextRunAt: BASE + 3 * 3_600_000 });
+    Object.assign(byName("Morning brief"), { nextRunAt: Date.UTC(2026, 10, 15, 16, 30), lastStatus: "ok", lastRunAt: BASE - 2 * 3_600_000 });
+    Object.assign(byName("Water the seedlings — check the soil moisture in all three beds first"), { nextRunAt: BASE + 3 * 3_600_000, lastStatus: "error", lastRunAt: BASE - 26 * 3_600_000 });
     Object.assign(byName("Dentist reminder"), { nextRunAt: BASE + 2 * 3_600_000, schedule: { kind: "at", at: new Date(BASE + 2 * 3_600_000).toISOString() } });
     Object.assign(byName("Book club poll"), { enabled: false, nextRunAt: Date.UTC(2026, 10, 21, 2, 0) });
     Object.assign(byName("Parked one-shot"), { enabled: false, lastStatus: "interrupted", lastRunAt: BASE - 3_600_000, interruptedAt: BASE - 3_600_000, nextRunAt: null });
@@ -1226,13 +1226,21 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
     await snap();
     await page.getByRole("button", { name: "Cancel" }).filter({ visible: true }).first().click();
   });
+  // The end of the list: the broken entry, and the servers only a live session reports (a plugin's among them).
+  await s("study", "mcp-end", async (snap) => {
+    await page.goto(`${url}/#study/mcp`);
+    await page.getByText("from plugin deploy-tools").filter({ visible: true }).first().waitFor();
+    await page.getByRole("tabpanel").filter({ visible: true }).first().evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await page.waitForTimeout(300);
+    await snap();
+  });
   await s("study", "mcp-tools", async (snap) => {
     await page.goto(`${url}/#study/mcp`);
-    await page.getByText("3 tools").filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: "3 tools" }).filter({ visible: true }).first().click();
+    await page.locator("[data-mcp-tools-dialog]").waitFor();
     await page.waitForTimeout(400);
-    // The whole panel: the plugin's server and the broken entry sit below the fold.
-    await page.getByText("from plugin deploy-tools").filter({ visible: true }).first().scrollIntoViewIfNeeded();
     await snap();
+    await page.keyboard.press("Escape");
   });
   await s("study", "mcp-signin", async (snap) => {
     await page.goto(`${url}/#study/mcp`);
@@ -1270,6 +1278,37 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
     await page.waitForTimeout(400);
     await snap();
     await page.keyboard.press("Escape");
+  });
+  await s("study", "cron-edit", async (snap) => {
+    await page.goto(`${url}/#study/cron`);
+    await page.getByText("Dentist reminder", { exact: true }).filter({ visible: true }).first().waitFor();
+    await page.getByRole("button", { name: "Edit Morning brief" }).filter({ visible: true }).first().click();
+    await page.getByTestId("cron-editor").filter({ visible: true }).first().waitFor();
+    await page.waitForTimeout(400);
+    await snap();
+    await page.keyboard.press("Escape");
+  });
+  await s("study", "cron-new", async (snap) => {
+    await page.goto(`${url}/#study/cron`);
+    await page.getByText("Dentist reminder", { exact: true }).filter({ visible: true }).first().waitFor();
+    await page.getByRole("button", { name: "New job" }).filter({ visible: true }).first().click();
+    const form = page.getByRole("form", { name: "New job" }).filter({ visible: true }).first();
+    await form.getByLabel("Name").fill("Stretch");
+    await form.getByLabel("Message").fill("Time to stand up and stretch");
+    await page.waitForTimeout(400);
+    await snap();
+    await page.keyboard.press("Escape");
+  });
+  // A job linked to (`#study/cron/<jobId>`, as the Tasks rail's Scheduled list does): scrolled to, its row tinted for a moment.
+  await s("study", "cron-linked", async (snap) => {
+    await page.goto(`${url}/#study/cron`);
+    const row = page.locator("li[id^=cron-job-]").filter({ hasText: "Book club poll" }).filter({ visible: true }).first();
+    await row.waitFor();
+    const id = (await row.getAttribute("id"))!.slice("cron-job-".length);
+    await page.goto(`${url}/#study/cron/${id}`);
+    await page.locator("li[aria-current=true]").filter({ visible: true }).first().waitFor();
+    await page.waitForTimeout(500);
+    await snap();
   });
   await s("study", "cron-confirm", async (snap) => {
     await page.goto(`${url}/#study/cron`);

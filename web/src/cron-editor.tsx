@@ -45,7 +45,7 @@ function noteOf(problem: Problem | null, error: string | null, t: TFunction<["cr
 }
 
 /**
- * A job's name, schedule and message, in place: inside its card to edit it
+ * A job's name, schedule and message, in place: under its row to edit it
  * (`job`), or at the top of the list for a new one (for the owner's own
  * conversation). Saved as one request; the list is read again after it.
  * Enter in a one-line field or ⌘/Ctrl+Enter anywhere saves; Esc cancels.
@@ -137,7 +137,7 @@ export function CronEditor({ job, mutator, onSaved, onCancel, onStale }: { job?:
             <ToggleGroup type="multiple" value={draft.days.map(String)} onValueChange={(values) => set({ days: values.map(Number) })} aria-labelledby={`${id}-days`}
               className="flex flex-wrap gap-1">
               {WEEK.map((day) => <ToggleGroupItem key={day} value={String(day)} aria-label={formatDate(new Date(2026, 0, 4 + day), { weekday: "long" })}
-                className="size-9 min-w-9 rounded-full! border border-border px-0 text-[12px] font-normal text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground data-[state=on]:border-foreground data-[state=on]:bg-foreground data-[state=on]:text-background max-phone:size-10">
+                className="size-9 min-w-9 rounded-full! bg-foreground/[0.06] px-0 text-[12px] font-normal text-muted-foreground hover:bg-foreground/[0.1] hover:text-foreground data-[state=on]:bg-foreground data-[state=on]:text-background max-phone:size-10">
                 {formatDate(new Date(2026, 0, 4 + day), { weekday: "narrow" })}</ToggleGroupItem>)}
             </ToggleGroup>
           </div>

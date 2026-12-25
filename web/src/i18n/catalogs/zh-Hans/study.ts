@@ -99,6 +99,7 @@ export const study = {
     origin: { turn: "当轮写入", pass: "每日整理", upkeep: "每周整理", group: "群里写入", task: "子任务写入", outside: "工具外改动", other: "写入" },
   },
   mcp: {
+    group: { config: "config.json 里的", live: "来自运行中的 session" },
     status: { connected: "已连接", failed: "失败", needsAuth: "需要登录", pending: "连接中", disabled: "已停用", noAnswer: "没有响应" },
     oauth: { loginRequired: "需要登录", authPending: "登录中", authFailed: "登录失败" },
     reconnect: {
@@ -119,7 +120,7 @@ export const study = {
     fromPlugin: "来自 plugin {{plugin}}",
     login: {
       action: "登录", again: "重新登录", starting: "正在打开…", open: "打开登录页",
-      waiting: "在新标签页里完成登录，完成后这张卡片会自己更新。在另一台设备上登录的？把浏览器最后停在的网址贴到这里。",
+      waiting: "在新标签页里完成登录，完成后这个页面会自己更新。在另一台设备上登录的？把浏览器最后停在的网址贴到这里。",
       pastePlaceholder: "http://127.0.0.1:…/callback?code=…", pasteLabel: "浏览器最后停在的网址", pasteAction: "完成",
       pasteCompleted: "已登录。", pasteUsed: "这次登录已经完成过了。", pasteNotMatched: "这不是登录跳转的网址。请贴完整网址，要带 code= 和 state=。",
       pasteUnknown: "没有在等这个网址的登录。点“登录”重新开始。", pasteAmbiguous: "有不止一个登录在等，请贴带 state= 的完整网址。",

@@ -97,6 +97,7 @@ export const study = {
     origin: { turn: "written in a conversation", pass: "daily tidy-up", upkeep: "weekly upkeep", group: "written in a group", task: "written by a task", outside: "changed outside the tools", other: "written" },
   },
   mcp: {
+    group: { config: "In config.json", live: "From live sessions" },
     status: { connected: "Connected", failed: "Failed", needsAuth: "Needs sign-in", pending: "Connecting", disabled: "Disabled", noAnswer: "Did not answer" },
     oauth: { loginRequired: "Sign-in needed", authPending: "Sign-in pending", authFailed: "Sign-in failed" },
     reconnect: {
@@ -117,7 +118,7 @@ export const study = {
     fromPlugin: "from plugin {{plugin}}",
     login: {
       action: "Sign in", again: "Sign in again", starting: "Opening…", open: "Open the sign-in page",
-      waiting: "Finish signing in in the new tab; this card updates once it is done. Signing in on another device? Paste the address the browser ended on here.",
+      waiting: "Finish signing in in the new tab; this page updates once it is done. Signing in on another device? Paste the address the browser ended on here.",
       pastePlaceholder: "http://127.0.0.1:…/callback?code=…", pasteLabel: "The address the browser ended on", pasteAction: "Finish",
       pasteCompleted: "Signed in.", pasteUsed: "That sign-in was already finished.", pasteNotMatched: "That is not a sign-in address. Paste the whole address, with code= and state=.",
       pasteUnknown: "No sign-in is waiting for that address. Start again with Sign in.", pasteAmbiguous: "More than one sign-in is waiting; paste the whole address, with state=.",

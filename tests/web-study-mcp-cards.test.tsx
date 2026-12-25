@@ -21,7 +21,7 @@ vi.mock("../web/src/api.js", async (importOriginal) => ({
 const { Study } = await import("../web/src/study.js");
 const { i18n } = await import("../web/src/i18n/index.js");
 
-/** The MCP card says why a server is not working, what it offers, where it came from, and when a change waits for a restart. */
+/** The MCP row says why a server is not working, what it offers, where it came from, and when a change waits for a restart. */
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
@@ -37,7 +37,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 const server = (name: string, extra: Partial<WebMcpServer> = {}): WebMcpServer => ({
   name, enabled: true, type: "stdio", oauth: false, timeout: null, alwaysLoad: false, configured: [], target: null, problem: null, ...extra });
-const card = (name: string) => [...host.querySelectorAll("li")].find((li) => li.querySelector("h2")?.textContent === name)!;
+const card = (name: string) => [...host.querySelectorAll("li")].find((li) => li.querySelector("h3")?.textContent === name)!;
 
 async function show(view: WebMcpView, reload = 0) {
   answers.set("/mcp", view);
@@ -58,6 +58,34 @@ describe("an MCP card", () => {
     expect(card("remote").textContent).toContain("api.example.com");
     expect(card("notes").textContent).toContain("2 tools");
     expect(card("notes").textContent).not.toContain("Reason");
+    // Each state has a mark of its own shape in front of the name.
+    const mark = (name: string) => card(name).querySelector("[data-status-mark]")!.getAttribute("data-status-mark");
+    expect([mark("broken"), mark("remote"), mark("notes")]).toEqual(["failed", "failed", "active"]);
+  });
+
+  it("opens a server's tools in a dialog: each by name, what it does, and whether it only reads or can destroy", async () => {
+    await show({ missing: false, servers: [server("notes", { target: "notes-mcp" })], removed: [],
+      live: { available: true, oauth: [], sessions: [{ sessionId: "owner", connections: [{ name: "notes", status: "connected" }] }],
+        tools: [{ server: "notes", tools: [{ name: "search_notes", description: "Find notes.", readOnly: true }, { name: "delete_note", destructive: true }] }] } });
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    const open = card("notes").querySelector<HTMLButtonElement>("[data-mcp-tools]")!;
+    expect(open.textContent).toBe("2 tools");
+    await act(async () => { open.click(); });
+    const dialog = document.querySelector<HTMLElement>("[role=dialog]")!;
+    expect(dialog.querySelector("[data-slot=dialog-title]")!.textContent).toBe("notes");
+    expect([...dialog.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["search_notesread-onlyFind notes.", "delete_notedestructive"]);
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })); });
+    expect(document.querySelector("[role=dialog][data-state=open]")).toBeNull();
+  });
+
+  it("marks a server that needs sign-in, one that is off, and one nothing is known of, each in its own way", async () => {
+    await show({ missing: false, removed: [], servers: [server("calendar", { type: "http", oauth: true }), server("off", { enabled: false }), server("quiet")],
+      live: { available: true, oauth: [{ name: "calendar", oauth: "login-required" }], sessions: [{ sessionId: "owner", connections: [{ name: "calendar", status: "needs-auth" }] }] } });
+    const mark = (name: string) => card(name).querySelector("[data-status-mark]")!.getAttribute("data-status-mark");
+    expect([mark("calendar"), mark("off"), mark("quiet")]).toEqual(["needsYou", "stopped", "queued"]);
+    // The session's own words say it needs sign-in: the token's state does not say so a second time.
+    expect(card("calendar").textContent).toContain("Needs sign-in");
+    expect(card("calendar").textContent).not.toContain("Sign-in needed");
   });
 
   it("names a plugin's server by its own name and says which plugin brought it", async () => {

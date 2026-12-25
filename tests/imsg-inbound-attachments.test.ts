@@ -65,6 +65,24 @@ describe("imsg inbound message mapping", () => {
     });
   });
 
+  it("drops the placeholder iMessage puts in the text for each attachment, keeping the words around it", async () => {
+    await withTempDir("tomo-imsg-att-", async (dir) => {
+      const imgPath = join(dir, "photo.png");
+      writeFileSync(imgPath, PNG_BYTES);
+      const { channel, children, handler } = await startChannel();
+      const attachments = [{ filename: "photo.png", transfer_name: "photo.png", mime_type: "image/png", original_path: imgPath, total_bytes: 8, missing: false, is_sticker: false }];
+      children[0].notifyMessage(inboundMessage({ guid: "img-placeholder-1", text: "\uFFFC", attachments }));
+      children[0].notifyMessage(inboundMessage({ id: 9002, guid: "img-placeholder-2", text: "\uFFFClook at this", attachments }));
+      // Its attachment did not come through: still a message.
+      children[0].notifyMessage(inboundMessage({ id: 9003, guid: "img-placeholder-3", text: "\uFFFC", attachments: [] }));
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(3));
+      expect(handler.mock.calls.map(([msg]) => msg.text)).toEqual(["[Sent an image]", "[Sent an image] look at this", "\uFFFC"]);
+      // The words alone end the text: a message for a task keeps the markers in front of them.
+      expect(handler.mock.calls[1]![0].rawText).toBe("look at this");
+      await channel.stop();
+    });
+  });
+
   it("prefers the converted attachment flavor when present", async () => {
     await withTempDir("tomo-imsg-att-", async (dir) => {
       const convertedPath = join(dir, "photo.png");

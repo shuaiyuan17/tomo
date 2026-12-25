@@ -54,11 +54,11 @@ function day(back: number): string {
 }
 const longDay = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
 
-it("sits between Model and Cron, opens on today, and a picked day survives a reload", async () => {
+it("sits with what is running, between Cron and Machine, opens on today, and a picked day survives a reload", async () => {
   await boot({});
   const page = await open({ viewport: { width: 1280, height: 900 } }, "study/todos");
   const tabs = await page.getByRole("tab").allTextContents();
-  expect(tabs.slice(tabs.indexOf("Model"), tabs.indexOf("Model") + 3)).toEqual(["Model", "Cost", "Cron"]);
+  expect(tabs.slice(tabs.indexOf("Cron"), tabs.indexOf("Cron") + 3)).toEqual(["Cron", "Cost", "Machine"]);
   await page.getByRole("tab", { name: "Cost" }).click();
   await browserExpect(page).toHaveURL(/#study\/cost$/);
   await browserExpect(page.getByRole("heading", { level: 1, name: "Cost" })).toBeVisible();
@@ -110,6 +110,45 @@ it("an empty ledger says nothing is recorded yet, with no quota bar", async () =
   const page = await open({ viewport: { width: 1280, height: 900 } });
   await browserExpect(page.getByText("Nothing recorded yet")).toBeVisible();
   await browserExpect(page.locator("#study").getByRole("region", { name: "Plan usage" })).toHaveCount(0);
+});
+
+it("the picked day leads, with the calendar beside its total where there is room and under it on a phone; picking another day moves what is under it once", async () => {
+  await boot({});
+  const boxes = (target: Page) => target.evaluate(() => {
+    const box = (el: Element | null) => { const r = el!.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
+    return { total: box(document.querySelector('[data-testid="day-cost"]')), calendar: box(document.querySelector('#study section[aria-label="Ten weeks"]')),
+      chart: box(document.querySelector('#study [role="group"][aria-label="Cost by hour"]')) };
+  });
+  const page = await open({ viewport: { width: 1280, height: 900 } });
+  await browserExpect(page.getByRole("region", { name: longDay(day(0)) }).getByTestId("day-cost")).toBeVisible();
+  const wide = await boxes(page);
+  expect(wide.calendar.left).toBeGreaterThan(wide.total.right);
+  expect(wide.calendar.top).toBeLessThan(wide.total.bottom);
+  // The day's chart runs under both, across the column.
+  expect(wide.chart.top).toBeGreaterThan(Math.max(wide.total.bottom, wide.calendar.bottom));
+  expect(wide.chart.right).toBeGreaterThan(wide.calendar.left);
+
+  // While the next day loads, the chart and lists keep their room: the sections under them go to their new place, never up and back.
+  const who = "#study section[aria-label='Who started it']";
+  await page.evaluate((selector) => {
+    const state = { tops: [] as number[], stop: false };
+    (window as typeof window & { tops$: typeof state }).tops$ = state;
+    const tick = () => { state.tops.push(Math.round(document.querySelector(selector)!.getBoundingClientRect().top)); if (!state.stop) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }, who);
+  await page.locator(`[data-day="${day(1)}"]`).click();
+  await browserExpect(page.getByRole("region", { name: longDay(day(1)) }).getByTestId("day-cost")).toBeVisible();
+  await page.waitForTimeout(300);
+  const tops = await page.evaluate(() => { const state = (window as typeof window & { tops$: { tops: number[]; stop: boolean } }).tops$; state.stop = true; return state.tops; });
+  expect(new Set(tops).size).toBeLessThanOrEqual(2);
+  expect(tops.filter((top, i) => i > 0 && top !== tops[i - 1])).toHaveLength(tops[0] === tops.at(-1) ? 0 : 1);
+
+  const phone = await open({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  await browserExpect(phone.getByTestId("day-cost")).toBeVisible();
+  const narrow = await boxes(phone);
+  expect(narrow.calendar.top).toBeGreaterThan(narrow.total.bottom);
+  expect(narrow.chart.top).toBeGreaterThan(narrow.calendar.bottom);
+  expect(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
 it("a ledger a few days old shows those days and leaves the rest of the calendar blank; on a phone too", async () => {
@@ -198,40 +237,44 @@ it("Refresh turns its icon a whole turn (never snapping back from halfway); a pa
   expect(tops.every((v) => v === null || v <= 0)).toBe(true);
 });
 
-it("the tab underline is drawn at its own width (not a 1px bar stretched), and a page opened on a phone brings its tab into view", async () => {
+it("the index's highlight comes to rest on the picked page's row, and on a phone the page is picked from the title's menu", async () => {
   await boot({});
   const page = await open({ viewport: { width: 1280, height: 900 } }, "study/todos");
   await page.getByRole("tab", { name: "Cost" }).click();
-  const underline = page.locator("[data-slot=tabs-indicator]");
+  const pill = page.locator('#study [role="tablist"] [data-slot="selection-pill"]');
   await browserExpect(page.getByRole("tab", { name: "Cost" })).toHaveAttribute("data-state", "active");
-  // Once the glide (a spring) has settled, no transform is left on the bar and it is the tab's width.
-  // Polled as a whole: the layout animation can start a frame after the tab turns active, so a single
+  // Once the glide (a spring) has settled, no transform is left on the highlight and it is the row's own box.
+  // Polled as a whole: the layout animation can start a frame after the row turns active, so a single
   // "no transform" reading may come before it, and a read just after can catch its last frames.
-  // A scaled 1px bar stretches its rounded ends into a long smear; this bar is its real width, so it settles.
-  const drawn = () => underline.evaluate((bar: HTMLElement) => {
+  const drawn = () => pill.evaluate((el: HTMLElement) => {
     const tab = document.querySelector<HTMLElement>('[role="tab"][data-state="active"]')!.getBoundingClientRect();
-    const box = bar.getBoundingClientRect();
-    const style = getComputedStyle(bar);
-    const want = Math.round(tab.width) - 12;
-    // Its own layout width too (a bar stretched by the separate `scale` property keeps `transform: none`).
-    return { transform: style.transform, scale: style.scale, width: Math.round(box.width) - want, laid: bar.offsetWidth - want,
-      left: Math.round(box.left - tab.left) };
+    const box = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return { transform: style.transform, scale: style.scale, left: Math.round(box.left - tab.left), top: Math.round(box.top - tab.top),
+      width: Math.round(box.width - tab.width), height: Math.round(box.height - tab.height) };
   });
-  const settled = { transform: "none", scale: "none", width: 0, laid: 0, left: 6 };
+  const settled = { transform: "none", scale: "none", left: 0, top: 0, width: 0, height: 0 };
   // Settled and still so 300 ms later: a match read before the glide began is not taken for the end of it.
   await browserExpect.poll(async () => {
     const first = await drawn();
     await page.waitForTimeout(300);
     return [first, await drawn()];
   }, { timeout: 8_000 }).toEqual([settled, settled]);
+  // One highlight, on one row.
+  await browserExpect(pill).toHaveCount(1);
 
+  // A phone has no room for the index: the page's name is the menu of pages, in the same groups.
   const phone = await open(IPHONE_14, "study/cron");
-  await browserExpect(phone.getByRole("tab", { name: "Cron" })).toHaveAttribute("data-state", "active");
-  const seen = await phone.getByRole("tab", { name: "Cron" }).evaluate((tab) => {
-    const strip = tab.closest('[role="tablist"]')!.getBoundingClientRect(), box = tab.getBoundingClientRect();
-    return box.left >= strip.left && box.right <= strip.right;
-  });
-  expect(seen).toBe(true);
-  // Only sideways: the page itself did not move.
+  await browserExpect(phone.locator('#study [role="tablist"]')).toBeHidden();
+  const menu = phone.locator("#study [data-study-pages]");
+  await browserExpect(menu).toHaveText("Cron");
+  await menu.click();
+  await browserExpect(phone.getByRole("menuitemradio", { name: "Cron" })).toHaveAttribute("aria-checked", "true");
+  await browserExpect(phone.getByRole("menuitemradio")).toHaveCount(11);
+  await phone.getByRole("menuitemradio", { name: "Cost" }).click();
+  await browserExpect(phone).toHaveURL(/#study\/cost$/);
+  await browserExpect(menu).toHaveText("Cost");
+  await browserExpect(phone.locator('[data-testid="day-cost"]')).toBeVisible();
+  // The page itself did not move.
   expect(await phone.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
 });

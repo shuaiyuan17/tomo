@@ -33,7 +33,9 @@ const show = async (view: WebSkillsView) => {
   await act(async () => root.render(createElement(Study, { page: "skills", onPage: () => {}, reload, mutator: {} as never })));
 };
 const cards = () => [...host.querySelectorAll("[data-skills-group]")].flatMap((group) => [...group.querySelectorAll("li")].map((li) => ({
-  group: group.querySelector("h2")!.textContent, title: li.querySelector("h3")!.textContent, text: li.querySelector("p")!.textContent })));
+  group: group.querySelector("h2")!.parentElement!.textContent, title: li.querySelector("[data-skill-name]")!.textContent, text: li.querySelector("[data-skill-text]")!.textContent })));
+/** The reading dialog is rendered beside the page, in the body. */
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
 
 describe("the Skills page", () => {
   it("is a Study page with its own link", () => {
@@ -56,7 +58,7 @@ describe("the Skills page", () => {
     expect(host.textContent).toContain("~/.tomo/workspace/.claude/skills/");
   });
 
-  it("groups many skills by where they come from, and offers the rest of a long description", async () => {
+  it("groups many skills by where they come from, and a row opens the whole description", async () => {
     const long = "Walk through the week. ".repeat(10).trim();
     await show({ source: "live", noLive: null, truncated: false, folder: null, skills: [
       { name: "zeta:b", description: "z", plugin: "zeta" }, { name: "alpha:a", description: "a", plugin: "alpha" }, { name: "zeta:a", description: "z", plugin: "zeta" },
@@ -64,25 +66,21 @@ describe("the Skills page", () => {
     expect([...host.querySelectorAll("[data-skills-group]")].map((g) => [g.getAttribute("data-skills-group"), g.querySelectorAll("li").length]))
       .toEqual([["own", 2], ["built-in", 1], ["plugin:alpha", 1], ["plugin:zeta", 2]]);
     expect(cards().map((c) => c.title)).toEqual(["budget", "notes", "tomo-lcm", "a", "a", "b"]);
-    const more = [...host.querySelectorAll("button")].find((b) => b.textContent === "More")!;
-    expect(more.getAttribute("aria-expanded")).toBe("false");
-    expect(more.previousElementSibling!.className).toContain("line-clamp-3");
-    await act(async () => more.click());
-    expect(more.textContent).toBe("Less");
-    expect(more.previousElementSibling!.className).not.toContain("line-clamp-3");
-    expect(host.querySelectorAll("[data-skills-group] button").length).toBe(1);
-  });
-
-  it("offers the rest of a short description that still overflows its card", async () => {
-    const proto = HTMLElement.prototype;
-    const scroll = Object.getOwnPropertyDescriptor(proto, "scrollHeight");
-    Object.defineProperty(proto, "scrollHeight", { configurable: true, get() { return (this as HTMLElement).tagName === "P" ? 120 : 0; } });
-    try {
-      await show({ source: "live", noLive: null, truncated: false, folder: null, skills: [{ name: "budget", description: "短い説明だが幅の狭いカードでは三行を超える", plugin: null }] });
-      expect([...host.querySelectorAll("[data-skills-group] button")].map((b) => b.textContent)).toEqual(["More"]);
-    } finally {
-      if (scroll) Object.defineProperty(proto, "scrollHeight", scroll); else delete (proto as { scrollHeight?: number }).scrollHeight;
-    }
+    // In the list a description is cut to two lines, every row the same height; the row opens all of it.
+    const row = host.querySelector<HTMLButtonElement>('[data-skill="notes"]')!;
+    expect(row.querySelector("[data-skill-text]")!.className).toContain("line-clamp-2");
+    expect(row.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(dialog()).toBeNull();
+    await act(async () => row.click());
+    expect(dialog()!.querySelector("h2")!.textContent).toBe("notes");
+    expect(dialog()!.textContent).toContain(long);
+    expect(dialog()!.textContent).toContain("Yours");
+    expect(dialog()!.querySelector("[data-skill-dialog] p:last-child")!.className).not.toContain("line-clamp");
+    // A plugin's skill says which plugin brought it.
+    await act(async () => dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-skill="alpha:a"]')!.click());
+    expect(dialog()!.textContent).toContain("From plugin alpha");
+    await act(async () => dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
   });
 
   it("says when the list comes from the folder, and when the folder cannot be read", async () => {

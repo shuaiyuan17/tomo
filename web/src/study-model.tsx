@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AlertCircle, Check, Cpu, MessageSquare } from "lucide-react";
 import type { WebModelChangeResult, WebModelView, WebSession } from "../../src/web/protocol.js";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Tip } from "@/components/ui/tooltip";
@@ -12,7 +11,9 @@ import { useResource } from "./study-data.js";
 import { reducedMotion, useWaitShown } from "./motion.js";
 import { useTranslation } from "./i18n/index.js";
 import { useModelSwitch } from "./use-model-switch.js";
-import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
+import { Empty, gutter, meta, panel, row, SectionHeading, Status, type Mutator } from "./study-ui.js";
+
+const formButton = "h-8 rounded-lg px-3 text-[13px] max-phone:h-9";
 
 /**
  * The selected conversation's model, and (the owner's conversation and spaces) a switch:
@@ -61,68 +62,79 @@ export function ModelPage({ session, reload, mutator }: { session?: WebSession; 
     if (next) choose(next);
   };
   const copy = target ? switchCopy(view.model, target) : undefined;
-  return <div className={cn("space-y-5", fade && "motion-fade")}>
-    <section className={cn(card, "px-6 py-5")} aria-labelledby="model-current">
-      <p className="eyebrow" id="model-current">{t("current", { title: session.title })}</p>
-      <p className="mt-2 mb-1 text-2xl">{view.model.label}</p>
-      <p className="m-0 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{view.model.id}</p>
-      <p className="mt-3 mb-0 text-[13px] text-muted-foreground">{view.overridden
+  const note = "mt-2 mb-0 text-[13px] leading-5 text-muted-foreground";
+  return <div className={cn("space-y-[22px]", fade && "motion-fade")}>
+    <section className={gutter} aria-label={t("current", { title: session.title })}>
+      <p className="m-0 truncate text-[13px] leading-5 text-muted-foreground">{session.title}</p>
+      <p className="mt-1.5 mb-0 font-serif text-[28px] leading-[1.15] tracking-[-0.3px] [overflow-wrap:anywhere]">{view.model.label}</p>
+      <p className="mt-1 mb-0 font-mono text-[12px] leading-[18px] text-muted-foreground [overflow-wrap:anywhere]">{view.model.id}</p>
+      <p className="mt-3 mb-0 text-[13px] leading-5 text-muted-foreground">{view.overridden
         ? t("overridden", { model: view.defaultModel.label })
         : t("default")}</p>
-      <Tip label={t("effortTitle")} align="start"><p className={cn(meta, "mt-2 mb-0 w-fit")}>{t("effortLine", { effort: effortText(view.effort) })}</p></Tip>
-      {view.busy && view.writable && <p className={cn(meta, "mt-2 mb-0")}>{t("busy", { agent })}</p>}
-      {!view.writable && <p className={cn(meta, "mt-2 mb-0")}>{t("readOnly")}</p>}
-      {view.writable && !mutator.live && <p className={cn(meta, "mt-2 mb-0")}>{t("offline")}</p>}
+      <Tip label={t("effortTitle")} align="start"><p className="m-0 w-fit text-[13px] leading-5 text-muted-foreground">{t("effortLine", { effort: effortText(view.effort) })}</p></Tip>
+      {view.busy && view.writable && <p className={note}>{t("busy", { agent })}</p>}
+      {!view.writable && <p className={note}>{t("readOnly")}</p>}
+      {view.writable && !mutator.live && <p className={note}>{t("offline")}</p>}
       {/* With the model unchanged, the line above already says whether it follows the default. */}
-      {result && !(result.status === "switched" && result.model.id === result.previous.id) && <p className="mt-3 mb-0 text-[13px]" role="status">{result.status === "switched"
-        ? t("switched", { from: result.previous.label, to: result.model.label })
-        : t("unchanged", { model: result.model.label })}</p>}
-      {error !== null && !target && <p className="mt-3 mb-0 text-[13px] text-destructive" role="alert">{modelErrorText(error, agent)}</p>}
+      {result && !(result.status === "switched" && result.model.id === result.previous.id) && <p className="mt-3 mb-0 flex items-start gap-1.5 text-[13px] leading-5" role="status">
+        {result.status === "switched" && <Check className="mt-[3px] size-3.5 shrink-0 text-primary" strokeWidth={2.25} aria-hidden="true" />}
+        <span>{result.status === "switched"
+          ? t("switched", { from: result.previous.label, to: result.model.label })
+          : t("unchanged", { model: result.model.label })}</span></p>}
+      {error !== null && !target && <p className="mt-3 mb-0 text-[13px] leading-5 text-destructive" role="alert">{modelErrorText(error, agent)}</p>}
     </section>
 
-    {target && copy && <section ref={confirmCard} role="group" aria-labelledby="model-confirm-title" className={cn(card, "motion-enter rounded-2xl px-6 py-5")}
+    {target && copy && <section ref={confirmCard} role="group" aria-labelledby="model-confirm-title" className={cn(panel, "motion-enter px-3 py-3.5")}
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); cancel(); } }}>
-      <h2 id="model-confirm-title" className="mt-0 mb-2 font-serif text-[22px] leading-snug font-normal">{copy.title}</h2>
-      <p className="mt-0 mb-3 text-[13px] leading-relaxed text-muted-foreground">{copy.body}</p>
-      <dl className="m-0 grid grid-cols-[56px_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-xl bg-muted px-4 py-3 text-[13px]">
-        <dt className={meta}>{t("from")}</dt><dd className="m-0">{view.model.label} <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{view.model.id}</span></dd>
-        <dt className={meta}>{t("to")}</dt><dd className="m-0">{target.label === target.id ? <span className="font-mono text-xs [overflow-wrap:anywhere]">{target.id}</span>
-          : <>{target.label} <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{target.id}</span></>}</dd>
+      <h2 id="model-confirm-title" className="m-0 text-[15px] leading-6 font-semibold">{copy.title}</h2>
+      <p className="mt-1 mb-3 text-[13px] leading-relaxed text-muted-foreground">{copy.body}</p>
+      <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px] leading-5">
+        <dt className="text-muted-foreground">{t("from")}</dt><dd className="m-0">{view.model.label} <span className="font-mono text-[12px] text-muted-foreground [overflow-wrap:anywhere]">{view.model.id}</span></dd>
+        <dt className="text-muted-foreground">{t("to")}</dt><dd className="m-0">{target.label === target.id ? <span className="font-mono text-[12px] [overflow-wrap:anywhere]">{target.id}</span>
+          : <><span className="font-medium">{target.label}</span> <span className="font-mono text-[12px] text-muted-foreground [overflow-wrap:anywhere]">{target.id}</span></>}</dd>
       </dl>
-      {error !== null && <Alert variant="destructive" className="mt-3"><AlertCircle aria-hidden="true" /><AlertDescription>{modelErrorText(error, agent)}</AlertDescription></Alert>}
+      {error !== null && <p role="alert" className="mt-3 mb-0 flex items-start gap-1.5 text-[13px] leading-5 text-destructive"><AlertCircle className="mt-[3px] size-3.5 shrink-0" strokeWidth={2} aria-hidden="true" /><span>{modelErrorText(error, agent)}</span></p>}
       <div className="mt-4 flex justify-end gap-2">
-        <Button variant="outline" className="rounded-xl" disabled={busy} onClick={cancel}>{t("common:action.cancel")}</Button>
-        <Button ref={confirmButton} className="rounded-xl" disabled={busy || error !== null || !canSwitch} onClick={() => void commit(target)}>{busy ? t("switching") : t("switch")}</Button>
+        <Button variant="ghost" className={cn(formButton, "hover:bg-foreground/[0.07] dark:hover:bg-foreground/[0.07]")} disabled={busy} onClick={cancel}>{t("common:action.cancel")}</Button>
+        <Button ref={confirmButton} className={formButton} disabled={busy || error !== null || !canSwitch} onClick={() => void commit(target)}>{busy ? t("switching") : t("switch")}</Button>
       </div>
     </section>}
 
-    <section className={cn(card, "px-6 py-5")} aria-labelledby="model-options">
-      <p className="eyebrow mb-2" id="model-options">{t("options")}</p>
-      <ul className="m-0 list-none divide-y p-0">{choices.map(({ active, ...choice }) => {
+    <section aria-labelledby="model-options">
+      <SectionHeading id="model-options">{t("options")}</SectionHeading>
+      <ul className="m-0 list-none p-0">{choices.map(({ active, ...choice }) => {
         const aliases = view.options.find((option) => option.id === choice.id)?.aliases ?? [];
-        return <li key={choice.follow ? "default" : choice.id}>
+        const caption = choice.follow ? choice.label : aliases.join(" · ");
+        return <li key={choice.follow ? "default" : choice.id} className="flex min-w-0">
           <button type="button" data-press="row" disabled={!canSwitch || active || busy} aria-current={active ? "true" : undefined}
             onClick={() => choose(choice)}
-            className="grid w-full grid-cols-[minmax(0,1fr)_auto_20px] items-center gap-3 rounded-lg px-2 py-2.5 text-left text-[13px] enabled:hover:bg-foreground/[0.05] disabled:cursor-default max-phone:grid-cols-[minmax(0,1fr)_20px]">
-            <span className="min-w-0"><span className="block truncate">{choice.follow ? t("follow") : choice.label}</span>
-              <span className={meta}>{choice.follow ? choice.label : aliases.join(" · ")}</span></span>
-            <span className="font-mono text-xs text-muted-foreground max-phone:hidden">{choice.id}</span>
-            <span className="flex justify-end">{active && <Check className="size-4 text-primary" strokeWidth={2} aria-label={t("active")} />}</span>
+            className={cn(row, "grid min-w-0 flex-1 grid-cols-[18px_minmax(0,1fr)_auto] items-start gap-x-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset enabled:cursor-pointer enabled:hover:bg-foreground/[0.05] disabled:cursor-default")}>
+            {/* A ring where a click chooses; where nothing can be chosen, only the current one is marked. */}
+            <span aria-hidden="true" className={cn("mt-px grid size-[18px] place-items-center rounded-full", active ? "bg-primary text-primary-foreground" : view.writable && "border-[1.5px] border-muted-foreground/45")}>
+              {active && <Check className="size-3" strokeWidth={3} />}</span>
+            <span className="min-w-0">
+              <span className={cn("block truncate text-[13px] leading-5", active && "font-medium")}>{choice.follow ? t("follow") : choice.label}</span>
+              {caption && <span className={cn(meta, "block truncate")}>{caption}</span>}
+              <span className={cn(meta, "block truncate font-mono @min-[520px]/study:hidden")}>{choice.id}</span>
+            </span>
+            <span className="self-center font-mono text-[12px] text-muted-foreground @max-[519px]/study:hidden">{choice.id}</span>
+            {active && <span className="sr-only">{t("active")}</span>}
           </button></li>;
       })}</ul>
-      {view.writable && <form onSubmit={submit} className="mt-4 border-t pt-4">
-        <label htmlFor="model-other" className="mb-1.5 block text-[13px]">{t("other")}</label>
-        <div className="flex gap-2">
-          {/* text-base below md: a focused input under 16px makes iOS Safari zoom the page. */}
-          <InputGroup className="flex-1">
-            <InputGroupAddon align="inline-start"><Cpu strokeWidth={1.75} aria-hidden="true" /></InputGroupAddon>
-            <InputGroupInput id="model-other" value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={200} autoComplete="off" spellCheck={false}
-              placeholder={t("otherPlaceholder")} disabled={!canSwitch || busy} className="px-2 font-mono" />
-          </InputGroup>
-          <Button type="submit" variant="outline" className="h-10 rounded-xl" disabled={!canSwitch || busy || !draft.trim()}>{t("switchOther")}</Button>
-        </div>
-        <p className={cn(meta, "mt-2 mb-0")}>{t("otherHint")}</p>
-      </form>}
     </section>
+
+    {view.writable && <form onSubmit={submit}>
+      <label htmlFor="model-other" className={cn(gutter, "mb-1.5 block text-[12px] leading-[18px] font-medium text-muted-foreground")}>{t("other")}</label>
+      <div className={cn(gutter, "flex max-w-[560px] gap-2")}>
+        {/* text-base below md: a focused input under 16px makes iOS Safari zoom the page. */}
+        <InputGroup className="flex-1 shadow-none">
+          <InputGroupAddon align="inline-start"><Cpu strokeWidth={1.75} aria-hidden="true" /></InputGroupAddon>
+          <InputGroupInput id="model-other" value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={200} autoComplete="off" spellCheck={false}
+            placeholder={t("otherPlaceholder")} disabled={!canSwitch || busy} className="px-2 font-mono" />
+        </InputGroup>
+        <Button type="submit" variant="ghost" className="h-10 rounded-xl bg-foreground/[0.07] px-4 hover:bg-foreground/[0.11] dark:hover:bg-foreground/[0.11]" disabled={!canSwitch || busy || !draft.trim()}>{t("switchOther")}</Button>
+      </div>
+      <p className={cn(meta, gutter, "mt-2 mb-0")}>{t("otherHint")}</p>
+    </form>}
   </div>;
 }

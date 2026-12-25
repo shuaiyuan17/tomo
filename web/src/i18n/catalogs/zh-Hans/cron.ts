@@ -2,8 +2,10 @@ import type { Translation } from "../../../../../src/i18n/catalog.js";
 import type { cron as en } from "../en/cron.js";
 
 export const cron = {
-  status: { interrupted: "被中断", error: "上次运行失败", empty: "上次运行没有回复", ok: "上次运行正常", never: "还没运行过" },
-  paused: "已暂停", oneShot: "一次性", nextRun: "下次运行", lastRun: "上次运行", statusLabel: "状态", message: "消息",
+  status: { interrupted: "被中断", error: "上次运行失败", empty: "上次运行没有回复", ok: "上次运行正常" },
+  paused: "已暂停", oneShot: "一次性", nextRun: "下次运行", lastRun: "上次运行", lastAt: "{{status}}（{{when}}）", message: "消息",
+  messageMore: "展开完整消息", messageLess: "收起消息",
+  summary: { scheduled: "{{count}} 个在计划中", paused: "{{count}} 个已暂停" },
   empty: "没有定时任务。", gone: "这个任务已经不在计划里了。",
   error: {
     cron_changed: "打开后这个任务被改过。列表已刷新，看一下再试。",

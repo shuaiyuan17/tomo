@@ -1,8 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import type { WebMachine, WebMachineProcess, WebMachineVolume } from "../../src/web/protocol.js";
-import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { SelectionPill, selectionContent } from "@/components/ui/selection-pill";
+import { SelectionPill, selectionContent, thumb } from "@/components/ui/selection-pill";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { useAgentName } from "./agent-name.js";
@@ -12,7 +11,7 @@ import { machine as enMachine } from "./i18n/catalogs/en/machine.js";
 import { machine as zhMachine } from "./i18n/catalogs/zh-Hans/machine.js";
 import { BUSY_PERCENT, bytes, duration, FULL_PERCENT, percent, sortProcesses, traces, volumePercent, type TracePoint } from "./machine.js";
 import { useResource } from "./study-data.js";
-import { card, meta, Status } from "./study-ui.js";
+import { gutter, meta, SectionHeading, Status } from "./study-ui.js";
 import { useNow } from "./use-now.js";
 
 registerNamespace("machine", enMachine, zhMachine);
@@ -27,10 +26,14 @@ const POLL_MS = 5_000;
 const STALE_MS = 20_000;
 
 const clock = (at: number) => formatDate(at, { hour: "numeric", minute: "2-digit" });
-const WARN = "rounded-md border-warn/40 bg-warn/10 text-[11px] text-warn";
-const ALARM = "rounded-md border-destructive/40 bg-destructive/10 text-[11px] text-destructive";
-const QUIET = "rounded-md text-[11px] font-normal text-muted-foreground";
-const figure = "m-0 font-serif text-[28px] leading-tight tracking-[-0.5px] tabular-nums";
+/** A state or a role in a word, on one step of fill. */
+const chip = "rounded-md px-1.5 text-[11.5px] leading-[18px] whitespace-nowrap";
+const QUIET = cn(chip, "bg-foreground/[0.07] text-muted-foreground");
+const WARN = cn(chip, "bg-warn/[0.13] font-medium text-warn");
+const figure = "m-0 text-[24px] leading-8 font-semibold tracking-[-0.02em] tabular-nums";
+const thin = "h-[3px] bg-foreground/[0.09]";
+const warnBar = "[&>[data-slot=progress-indicator]]:bg-warn";
+const alarmBar = "[&>[data-slot=progress-indicator]]:bg-destructive";
 
 /**
  * The Study's Machine page: how busy the machine Tomo runs on is, and with
@@ -47,18 +50,19 @@ export function Machine({ reload }: { reload: number }) {
     return () => { clearInterval(timer); document.removeEventListener("visibilitychange", ask); };
   }, [refetch]);
   const value = resource.state === "ready" ? resource.value : undefined;
-  return <Status resource={resource}>{value && <div className="viz space-y-4">
-    <div className="grid grid-cols-2 gap-4 max-[800px]:grid-cols-1">
+  return <Status resource={resource}>{value && <div className="viz space-y-[22px]">
+    <p className={cn(gutter, "mt-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] leading-5 text-muted-foreground")}>
+      <span>{value.uptimeSeconds === null ? t("uptimeUnknown") : t("uptime", { duration: duration(value.uptimeSeconds) })}</span>
+      <Freshness value={value} />
+    </p>
+    {/* Side by side only where each curve keeps enough width to be read. */}
+    <div className="grid grid-cols-1 gap-x-8 gap-y-[22px] @min-[500px]/study:grid-cols-2">
       <Cpu value={value} />
       <Memory value={value} />
     </div>
     <Disks volumes={value.volumes} />
     <Processes value={value} />
-    <footer className={cn(meta, "flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1")}>
-      <Freshness value={value} />
-      <span>{value.uptimeSeconds === null ? t("uptimeUnknown") : t("uptime", { duration: duration(value.uptimeSeconds) })}</span>
-      <span>{t("refreshNote")}</span>
-    </footer>
+    <p className={cn(meta, gutter, "m-0")}>{t("refreshNote")}</p>
   </div>}</Status>;
 }
 
@@ -76,13 +80,14 @@ function Freshness({ value }: { value: WebMachine }) {
   }, []);
   const now = useNow(true);
   if (now - Math.max(got.current.at, shownAt) < STALE_MS) return null;
-  return <Badge variant="outline" role="status" className={WARN}>{t("stale", { time: clock(got.current.at) })}</Badge>;
+  return <span role="status" className={WARN}>{t("stale", { time: clock(got.current.at) })}</span>;
 }
 
-function Panel({ title, aside, children, className }: { title: string; aside?: ReactNode; children: ReactNode; className?: string }) {
-  return <section aria-label={title} className={cn(card, "min-w-0 px-6 py-5 max-phone:px-4 max-phone:py-4", className)}>
-    <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-3 gap-y-1.5"><h2 className="eyebrow m-0">{title}</h2>{aside}</div>
-    {children}
+/** One figure of the machine: its name with its state beside it, then the figure, its meter, its caption and its hour. */
+function Gauge({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
+  return <section aria-label={title} className="min-w-0">
+    <SectionHeading note={note}>{title}</SectionHeading>
+    <div className={gutter}>{children}</div>
   </section>;
 }
 
@@ -90,32 +95,43 @@ function Cpu({ value }: { value: WebMachine }) {
   const { t } = useTranslation("machine");
   const { cpu, load } = value;
   const one = (n: number) => formatNumber(n, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
-  return <Panel title={t("cpu.title")} aside={cpu.percent !== null && cpu.percent >= BUSY_PERCENT && <Badge variant="outline" className={WARN}>{t("cpu.busy")}</Badge>}>
-    <p className={cn(figure, "mt-1")} data-testid="machine-cpu">{cpu.percent === null ? <Missing /> : percent(Math.round(cpu.percent))}</p>
-    <p className={cn(meta, "mt-1.5 mb-0 flex flex-wrap gap-x-2 tabular-nums")}>
-      {cpu.cores !== null && <span>{t("cpu.cores", { count: cpu.cores })}</span>}
+  const busy = cpu.percent !== null && cpu.percent >= BUSY_PERCENT;
+  return <Gauge title={t("cpu.title")} note={busy && <span className="shrink-0 text-warn">{t("cpu.busy")}</span>}>
+    <p className={figure} data-testid="machine-cpu">{cpu.percent === null ? <Missing /> : percent(Math.round(cpu.percent))}</p>
+    {cpu.percent === null ? <NoMeter />
+      : <Progress value={Math.min(100, cpu.percent)} aria-label={t("cpu.meter")} className={cn(thin, "mt-1.5 [&>[data-slot=progress-indicator]]:bg-(--series-1)", busy && warnBar)} />}
+    <p className={cn(meta, "mt-2 mb-0 flex flex-wrap gap-x-1.5 tabular-nums")}>
+      {cpu.cores !== null && <><span>{t("cpu.cores", { count: cpu.cores })}</span><span aria-hidden="true">·</span></>}
       <span title={load ? t("cpu.loadHint") : undefined}>{load ? t("cpu.load", { one: one(load[0]), five: one(load[1]), fifteen: one(load[2]) }) : t("cpu.noLoad")}</span>
     </p>
     <Hour view={value} field="cpuPercent" color="var(--series-1)" label={t("history.cpuLabel")} />
-  </Panel>;
+  </Gauge>;
 }
 
 function Memory({ value }: { value: WebMachine }) {
   const { t } = useTranslation("machine");
   const { memory, swap } = value;
   const level = memory.pressure ?? "unknown";
-  return <Panel title={t("memory.title")} aside={<Badge variant="outline" className={level === "critical" ? ALARM : level === "warning" ? WARN : QUIET}>{t(`memory.pressure.${level}`)}</Badge>}>
-    <p className={cn(figure, "mt-1")} data-testid="machine-memory">{memory.usedBytes === null || memory.totalBytes === null ? <Missing />
-      : <>{bytes(memory.usedBytes, 1024)} <span className="text-sm text-muted-foreground">/ {bytes(memory.totalBytes, 1024)}</span></>}</p>
-    <p className={cn(meta, "mt-1.5 mb-0 tabular-nums")}>{!swap ? t("memory.swapUnknown") : swap.totalBytes === 0 ? t("memory.noSwap")
+  const known = memory.usedBytes !== null && memory.totalBytes !== null && memory.totalBytes > 0;
+  return <Gauge title={t("memory.title")} note={<span className={cn("shrink-0", level === "critical" ? "text-destructive" : level === "warning" && "text-warn")}>{t(`memory.pressure.${level}`)}</span>}>
+    <p className={figure} data-testid="machine-memory">{memory.usedBytes === null || memory.totalBytes === null ? <Missing />
+      : <>{bytes(memory.usedBytes, 1024)} <span className="text-[13px] leading-none font-normal tracking-normal text-muted-foreground">/ {bytes(memory.totalBytes, 1024)}</span></>}</p>
+    {!known ? <NoMeter /> : <Progress value={Math.min(100, memory.usedBytes! / memory.totalBytes! * 100)} aria-label={t("memory.meter")}
+      className={cn(thin, "mt-1.5 [&>[data-slot=progress-indicator]]:bg-(--series-3)", level === "warning" && warnBar, level === "critical" && alarmBar)} />}
+    <p className={cn(meta, "mt-2 mb-0 tabular-nums")}>{!swap ? t("memory.swapUnknown") : swap.totalBytes === 0 ? t("memory.noSwap")
       : t("memory.swap", { used: bytes(swap.usedBytes, 1024), total: bytes(swap.totalBytes, 1024) })}</p>
     <Hour view={value} field="memoryPercent" color="var(--series-3)" label={t("history.memoryLabel")} />
-  </Panel>;
+  </Gauge>;
+}
+
+/** The empty track of a figure the machine does not give: the two figures' curves stay on one line. */
+function NoMeter() {
+  return <div aria-hidden="true" className={cn(thin, "mt-1.5 rounded-full")} />;
 }
 
 function Missing() {
   const { t } = useTranslation("machine");
-  return <span className="font-sans text-base tracking-normal text-muted-foreground">{t("unavailable")}</span>;
+  return <span className="text-[15px] leading-none font-normal tracking-normal text-muted-foreground">{t("unavailable")}</span>;
 }
 
 /** The last hour of one figure, on a fixed 0–100% scale so the two curves read alike. Pointer, touch or arrow keys pick a reading. */
@@ -145,7 +161,7 @@ function Hour({ view, field, color, label }: { view: WebMachine; field: "cpuPerc
   };
   const say = (point: TracePoint) => t("history.point", { time: clock(point.at), value: percent(Math.round(point.value)) });
   const dot = active ?? last;
-  return <div className="mt-4">
+  return <div className="mt-3.5">
     <div role="slider" tabIndex={0} aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(dot?.value ?? 0)} aria-valuetext={dot ? say(dot) : t("history.none")}
       onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setPicked(null)} onBlur={() => setPicked(null)} onKeyDown={step}
       className="relative h-16 touch-pan-y rounded-sm outline-offset-4">
@@ -157,8 +173,8 @@ function Hour({ view, field, color, label }: { view: WebMachine; field: "cpuPerc
         </g>)}
       </svg>
       {active && <span aria-hidden="true" className="absolute inset-y-0 w-px bg-foreground/25" style={{ left: `${x(active.at)}%` }} />}
-      {dot && <span aria-hidden="true" className="absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-card" style={{ left: `${x(dot.at)}%`, top: `${y(dot.value)}%`, background: color }} />}
-      {active && <span role="tooltip" className="pointer-events-none absolute bottom-full z-10 mb-1 rounded-md border bg-popover px-2 py-1 text-[11px] whitespace-nowrap tabular-nums shadow-md"
+      {dot && <span aria-hidden="true" className="absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-background" style={{ left: `${x(dot.at)}%`, top: `${y(dot.value)}%`, background: color }} />}
+      {active && <span role="tooltip" className="pointer-events-none absolute bottom-full z-10 mb-1 rounded-md bg-popover px-2 py-1 text-[11.5px] whitespace-nowrap tabular-nums shadow-md"
         style={x(active.at) > 50 ? { right: `${100 - x(active.at)}%` } : { left: `${x(active.at)}%` }}>{say(active)}</span>}
     </div>
     <div className={cn(meta, "mt-1.5 flex justify-between")} aria-hidden="true"><span>{t("history.start")}</span><span>{t("history.now")}</span></div>
@@ -168,30 +184,32 @@ function Hour({ view, field, color, label }: { view: WebMachine; field: "cpuPerc
 
 function Disks({ volumes }: { volumes: WebMachineVolume[] }) {
   const { t } = useTranslation("machine");
-  return <Panel title={t("disks.title")}>
-    <ul className="m-0 mt-3 list-none space-y-4 p-0">{volumes.map((volume, index) => {
+  return <section aria-label={t("disks.title")} className="min-w-0">
+    <SectionHeading>{t("disks.title")}</SectionHeading>
+    <ul className="m-0 list-none p-0">{volumes.map((volume, index) => {
       const full = volumePercent(volume);
       const name = volume.roles.includes("system") ? t("disks.system") : volume.name ?? t("disks.unread");
-      return <li key={`${volume.name}-${volume.roles.join()}-${index}`}>
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span className="text-[13px] font-medium [overflow-wrap:anywhere]">{name}</span>
-          {volume.roles.map((role) => role !== "system" && <Badge key={role} variant="outline" className={QUIET}>{t(`disks.role.${role}`)}</Badge>)}
-          {full !== null && full >= FULL_PERCENT && <Badge variant="outline" className={WARN}>{t("disks.nearlyFull")}</Badge>}
-          <span className="ml-auto text-[12px] text-muted-foreground tabular-nums">{full === null ? t("unavailable")
+      const nearlyFull = full !== null && full >= FULL_PERCENT;
+      return <li key={`${volume.name}-${volume.roles.join()}-${index}`} className="px-3 py-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="text-[13px] leading-5 font-medium [overflow-wrap:anywhere]">{name}</span>
+          {volume.roles.map((role) => role !== "system" && <span key={role} className={QUIET}>{t(`disks.role.${role}`)}</span>)}
+          {nearlyFull && <span className={WARN}>{t("disks.nearlyFull")}</span>}
+          <span className={cn(meta, "ml-auto tabular-nums")}>{full === null ? t("unavailable")
             : t("disks.free", { free: bytes(volume.freeBytes!, 1000), total: bytes(volume.totalBytes!, 1000) })}</span>
         </div>
-        {full !== null && <div className="mt-2 flex items-center gap-3">
-          <Progress value={full} aria-label={t("disks.usedLabel", { name, percent: percent(Math.round(full)) })}
-            className={cn("h-1.5", full >= FULL_PERCENT && "bg-warn/20 [&>[data-slot=progress-indicator]]:bg-warn")} />
-          <span className={cn(meta, "shrink-0 tabular-nums")}>{t("disks.used", { percent: percent(Math.round(full)) })}</span>
+        {full !== null && <div className="mt-1.5 flex items-center gap-3">
+          <Progress value={full} aria-label={t("disks.usedLabel", { name, percent: percent(Math.round(full)) })} className={cn(thin, nearlyFull && warnBar)} />
+          <span className={cn(meta, "w-[4.25rem] shrink-0 text-right tabular-nums", nearlyFull && "text-warn")}>{t("disks.used", { percent: percent(Math.round(full)) })}</span>
         </div>}
       </li>;
     })}</ul>
-  </Panel>;
+  </section>;
 }
 
 const SORTS = ["cpu", "memory"] as const;
-const row = "grid grid-cols-[minmax(0,1fr)_4rem_5.5rem] items-baseline gap-x-3 px-6 max-phone:grid-cols-[minmax(0,1fr)_3rem_4.75rem] max-phone:gap-x-2 max-phone:px-4";
+/** One line of the table; the lines between rows are the table's own. */
+const line = "grid grid-cols-[minmax(0,1fr)_4rem_5.5rem] items-baseline gap-x-3 max-phone:grid-cols-[minmax(0,1fr)_3rem_4.75rem] max-phone:gap-x-2";
 
 function Processes({ value }: { value: WebMachine }) {
   const { t } = useTranslation("machine");
@@ -201,23 +219,23 @@ function Processes({ value }: { value: WebMachine }) {
   const { processes, tomo, cpu } = value;
   const shown = useMemo(() => sortProcesses(processes ?? [], by), [processes, by]);
   const cell = (column: typeof by) => cn("text-right text-[13px] tabular-nums", column !== by && "text-muted-foreground");
-  return <section aria-label={t("processes.title")} className={cn(card, "min-w-0 overflow-hidden pb-2")}>
-    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-6 pt-4 pb-3 max-phone:px-4">
-      <h2 className="eyebrow m-0">{t("processes.title")}</h2>
-      {processes && <ToggleGroup type="single" value={by} onValueChange={(next) => next && setBy(next as typeof by)} variant="outline" size="sm" aria-label={t("processes.sortLabel")} className="isolate">
-        {SORTS.map((sort, i) => <ToggleGroupItem key={sort} value={sort} className="relative h-7 px-2.5 text-[12px] focus:z-auto focus-visible:z-auto data-[state=on]:bg-transparent">
-          {by === sort && <SelectionPill layoutId={pill} selected={sort} className="bg-accent"
-            radius={i === 0 ? { topLeft: 9, bottomLeft: 9, topRight: 0, bottomRight: 0 } : { topLeft: 0, bottomLeft: 0, topRight: 9, bottomRight: 9 }} />}
+  return <section aria-label={t("processes.title")} className="min-w-0">
+    <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1 pr-3">
+      <SectionHeading className="mb-0">{t("processes.title")}</SectionHeading>
+      {processes && <ToggleGroup type="single" value={by} onValueChange={(next) => next && setBy(next as typeof by)} aria-label={t("processes.sortLabel")} className="isolate rounded-lg bg-foreground/[0.05] p-0.5">
+        {SORTS.map((sort) => <ToggleGroupItem key={sort} value={sort}
+          className="relative h-6 rounded-[6px]! px-2.5 text-[12px] font-normal text-muted-foreground focus:z-auto focus-visible:z-auto hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:font-medium data-[state=on]:text-foreground pointer-coarse:h-8">
+          {by === sort && <SelectionPill layoutId={pill} selected={sort} radius={6} className={thumb} />}
           <span className={selectionContent}>{sort === "cpu" ? t("processes.byCpu") : t("processes.byMemory")}</span></ToggleGroupItem>)}
       </ToggleGroup>}
     </div>
-    {!processes ? <p className="m-0 px-6 pb-3 text-[13px] text-muted-foreground max-phone:px-4">{t("processes.unavailable")}</p> : <div role="table" aria-label={t("processes.title")}>
-      <div role="row" className={cn(row, meta, "pb-1.5")}><span role="columnheader">{t("processes.name")}</span><span role="columnheader" className="text-right">{t("processes.byCpu")}</span><span role="columnheader" className="text-right">{t("processes.byMemory")}</span></div>
-      {tomo && <div role="row" data-testid="machine-tomo" className={cn(row, "bg-primary/[0.07] py-2.5")}>
-        <span role="cell" className="text-[13px] font-medium">{t("processes.tomo", { agent })} <span className={cn(meta, "font-normal")}>{t("processes.tomoCount", { count: tomo.count })}</span></span>
-        <span role="cell" className={cell("cpu")}>{percent(tomo.cpuPercent)}</span><span role="cell" className={cell("memory")}>{bytes(tomo.memoryBytes, 1024)}</span>
+    {!processes ? <p className={cn(gutter, "m-0 mt-1 text-[13px] leading-5 text-muted-foreground")}>{t("processes.unavailable")}</p> : <div role="table" aria-label={t("processes.title")} className="mx-3 mt-1 divide-y divide-foreground/[0.08]">
+      <div role="row" className={cn(line, meta, "pb-1.5")}><span role="columnheader">{t("processes.name")}</span><span role="columnheader" className="text-right">{t("processes.byCpu")}</span><span role="columnheader" className="text-right">{t("processes.byMemory")}</span></div>
+      {tomo && <div role="row" data-testid="machine-tomo" className={cn(line, "py-2")}>
+        <span role="cell" className="text-[13px] leading-5 font-medium">{t("processes.tomo", { agent })} <span className={cn(meta, "font-normal")}>{t("processes.tomoCount", { count: tomo.count })}</span></span>
+        <span role="cell" className={cn(cell("cpu"), "font-medium")}>{percent(tomo.cpuPercent)}</span><span role="cell" className={cn(cell("memory"), "font-medium")}>{bytes(tomo.memoryBytes, 1024)}</span>
       </div>}
-      {shown.map((process) => <div key={process.pid} role="row" data-pid={process.pid} className={cn(row, "py-2")}>
+      {shown.map((process) => <div key={process.pid} role="row" data-pid={process.pid} className={cn(line, "py-2")}>
         <ProcessName process={process} />
         <span role="cell" className={cell("cpu")} title={cpu.cores ? t("processes.cpuHint", { percent: percent(process.cpuPercent * cpu.cores) }) : undefined}>{percent(process.cpuPercent)}</span>
         <span role="cell" className={cell("memory")}>{bytes(process.memoryBytes, 1024)}</span>
@@ -232,8 +250,8 @@ function ProcessName({ process: { name, kind, session } }: { process: WebMachine
     : session.kind === "task" ? session.title ? t("processes.task", { id: session.taskId ?? "", title: session.title }) : session.taskId
     : session.title ?? (session.kind === "group" ? t("processes.group") : t("processes.otherSession"));
   return <div role="cell" className="min-w-0">
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="min-w-0 truncate font-mono text-[12.5px]">{name}</span>
-      {kind && <Badge variant="secondary" className={cn("rounded-md px-1.5 py-0 text-[11px] font-normal", kind !== "helper" && "bg-primary/10 text-primary")}>{t(`processes.kind.${kind}`)}</Badge>}</div>
-    {whose && <p className="mt-0.5 mb-0 truncate text-[12px] text-muted-foreground" title={whose}>{whose}</p>}
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5"><span className="min-w-0 truncate font-mono text-[12.5px] leading-5">{name}</span>
+      {kind && <span className={kind === "helper" ? QUIET : cn(chip, "bg-primary/[0.12] text-primary")}>{t(`processes.kind.${kind}`)}</span>}</div>
+    {whose && <p className={cn(meta, "m-0 truncate")} title={whose}>{whose}</p>}
   </div>;
 }

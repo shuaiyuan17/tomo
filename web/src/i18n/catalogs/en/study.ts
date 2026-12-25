@@ -14,6 +14,7 @@ export const study = {
     groups: "What each group chat may do on this machine.",
     config: "This browser's language, and the saved config.json. Only known non-sensitive text is shown; everything else is hidden.",
   },
+  group: { conversation: "This conversation", running: "Running", setup: "Setup" }, choosePage: "{{page}}: choose a page",
   refresh: "Refresh", sections: "Study sections", chooseConversation: "Choose a conversation in the sidebar.",
   error: {
     memory_not_found: "That file is not available.", memory_limit: "That file is too large to show here.",
@@ -36,14 +37,13 @@ export const study = {
     },
     sectionNote: {
       you: "What every conversation carries", groups: "What group chats saved, by group name", folders: "A folder's README says what it holds",
-      other: "What fits no section", people_one: "{{count}} person", people_other: "{{count}} people",
-      topics_one: "{{count}} file · newest first", topics_other: "{{count}} files · newest first",
+      other: "What fits no section", topics: "Newest first",
     },
     self: {
       title: "Core self", note: "What every conversation is built from",
       role: { soul: "{{agent}}'s personality and values", agent: "How {{agent}} works", identity: "Name and who {{agent}} is", continuity: "What {{agent}} does with free time" },
       missing: "Not created yet · the built-in default is used", unreadable: "Can't be opened here: it is a link, not a file", tooLarge: "Too large to edit here",
-      empty: "This file is empty.", edit: "Edit", editing: "Editing {{name}}", save: "Save", saving: "Saving…", saved: "Saved",
+      empty: "This file is empty.", lines_one: "{{count}} line", lines_other: "{{count}} lines", edit: "Edit", editing: "Editing {{name}}", save: "Save", saving: "Saving…", saved: "Saved",
       keys: "⌘S to save · Esc to cancel", loadLatest: "Load the latest version",
       reloadNote: "Saving reloads conversations at their next idle point (up to 2 hours if an agent is still running).",
       continuityNote: "Saved changes apply from the next free-time run.",
@@ -96,6 +96,7 @@ export const study = {
     origin: { turn: "written in a conversation", pass: "daily tidy-up", upkeep: "weekly upkeep", group: "written in a group", task: "written by a task", outside: "changed outside the tools", other: "written" },
   },
   mcp: {
+    group: { config: "In config.json", live: "From live sessions" },
     status: { connected: "Connected", failed: "Failed", needsAuth: "Needs sign-in", pending: "Connecting", disabled: "Disabled", noAnswer: "Did not answer" },
     oauth: { loginRequired: "Sign-in needed", authPending: "Sign-in pending", authFailed: "Sign-in failed" },
     reconnect: {
@@ -116,7 +117,7 @@ export const study = {
     fromPlugin: "from plugin {{plugin}}",
     login: {
       action: "Sign in", again: "Sign in again", starting: "Opening…", open: "Open the sign-in page",
-      waiting: "Finish signing in in the new tab; this card updates once it is done. Signing in on another device? Paste the address the browser ended on here.",
+      waiting: "Finish signing in in the new tab; this page updates once it is done. Signing in on another device? Paste the address the browser ended on here.",
       pastePlaceholder: "http://127.0.0.1:…/callback?code=…", pasteLabel: "The address the browser ended on", pasteAction: "Finish",
       pasteCompleted: "Signed in.", pasteUsed: "That sign-in was already finished.", pasteNotMatched: "That is not a sign-in address. Paste the whole address, with code= and state=.",
       pasteUnknown: "No sign-in is waiting for that address. Start again with Sign in.", pasteAmbiguous: "More than one sign-in is waiting; paste the whole address, with state=.",
@@ -187,7 +188,7 @@ export const study = {
   },
   config: {
     notSet: "Not set", hidden: "Hidden", chars_one: "{{count}} char", chars_other: "{{count}} chars", set: "Set", empty: "empty",
-    missing: "No config.json yet.", general: "general",
+    heading: "Saved config.json", missing: "No config.json yet.", general: "general",
     note: "Read-only · saved {{when}} · values the daemon is running with may differ until it restarts.",
     truncated: "Only the first 500 settings are listed.",
   },
@@ -200,6 +201,14 @@ export const study = {
     option: {
       chat: "Your chat", app: "The app, with a ping", appOnly: "The app only", unset: "Default",
       en: "English", zhHans: "简体中文", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max",
+    },
+    hint: {
+      proactiveDelivery: "Scheduled replies, reports and notices it sends on its own", model: "For conversations that have not picked one",
+      effort: "How hard it thinks before it answers. Default leaves that to the model",
+      locale: "Its notices and command replies, and this page where a browser has not picked", city: "For the weather: Home's sky, and its free time",
+      showThinking: "Its thinking is sent to the chat as well as its reply", steering: "What you send mid-reply reaches it at once. Off: it waits for the reply to end",
+      notifyOwnerOnSuppressedErrors: "A failure kept out of a chat, as in a group or a scheduled job, is reported to you",
+      continuity: "Time of its own now and then, to reflect, tidy memory or prepare something",
     },
     afterRestart: "After restart", setBy: "Set by {{env}}",
     cityPlaceholder: "Not set", save: "Save",

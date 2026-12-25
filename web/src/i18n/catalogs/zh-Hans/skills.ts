@@ -10,7 +10,6 @@ export const skills = {
   },
   noDescription: "没有描述。",
   group: { own: "你的", builtIn: "内置", plugin: "来自插件" },
-  more: "展开", less: "收起",
   truncated: "只列出了前 {{shown}} 个 skill。",
   empty: "还没有 skill。",
   howToAdd: "要添加 skill，把含 <file>SKILL.md</file> 的文件夹放进 <path>{{folder}}</path>，或者直接让 {{agent}} 帮你装。下一条消息起生效。",

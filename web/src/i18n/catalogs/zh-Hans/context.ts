@@ -7,10 +7,9 @@ export const context = {
   meterValue: "已用 {{percent}}，{{state}}", segmentTitle: "{{name}}：{{tokens}} token",
   window: {
     heading: "上下文窗口 · {{title}}", recorded: "最近记录于 {{when}}", notRecorded: "还没有记录过对话",
-    unavailable: "有一轮对话上报上下文窗口后才能显示。", share: "占窗口 {{percent}}",
+    unavailable: "有一轮对话上报上下文窗口后才能显示。",
     tokens: "<used>{{used}}</used> / <max>{{max}}</max> token",
     estimated: "上一轮结束时的估算值", reported: "上一轮结束时模型上报的值",
-    reservedNote: "留给压缩用",
   },
   stretches: {
     heading: "对话记录中最大的几段",

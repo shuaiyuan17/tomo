@@ -8,7 +8,6 @@ export const skills = {
   },
   noDescription: "No description.",
   group: { own: "Yours", builtIn: "Built in", plugin: "From plugin" },
-  more: "More", less: "Less",
   truncated: "Only the first {{shown}} skills are listed.",
   empty: "No skills yet.",
   howToAdd: "To add a skill, put a folder with a <file>SKILL.md</file> in <path>{{folder}}</path>, or just ask {{agent}} to install it. Changes are picked up on the next message.",

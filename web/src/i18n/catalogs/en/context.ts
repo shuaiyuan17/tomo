@@ -5,10 +5,9 @@ export const context = {
   meterValue: "{{percent}} used, {{state}}", segmentTitle: "{{name}}: {{tokens}} tokens",
   window: {
     heading: "Context window · {{title}}", recorded: "Last recorded {{when}}", notRecorded: "No turn recorded yet",
-    unavailable: "Unavailable until a turn reports its context window.", share: "{{percent}} of the window",
+    unavailable: "Unavailable until a turn reports its context window.",
     tokens: "<used>{{used}}</used> of <max>{{max}}</max> tokens",
     estimated: "Estimated at the end of the last turn", reported: "Reported by the model at the end of the last turn",
-    reservedNote: "kept for compaction",
   },
   stretches: {
     heading: "Largest stretches of the transcript",

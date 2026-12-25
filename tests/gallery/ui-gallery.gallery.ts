@@ -42,8 +42,9 @@ import { OutgoingMediaStore, outgoingImagesDir } from "../../src/web/outgoing-me
 import { buildFilePath, formatFileMarker } from "../../src/channels/fileStore.js";
 import { buildDocumentPath, formatDocumentMarker } from "../../src/channels/documentStore.js";
 import { uploadsDir } from "../../src/web/uploads.js";
-import type { WebPermissionRequest, WebPullRequest, WebSubsession } from "../../src/web/protocol.js";
+import type { WebPermissionRequest, WebPullRequest, WebSetting, WebSubsession } from "../../src/web/protocol.js";
 import { machineFixture } from "../helpers/machine-fixture.js";
+import { memoryChecksFixture, memoryFileFixture, memoryOverviewFixture, memoryPersonFixture } from "../helpers/memory-fixture.js";
 import { mcpEntryFingerprints } from "../../src/mcp/external-config.js";
 
 /** A sub-session API path as the page asks for it (`?groups=1`, see `SUBSESSION_GROUPS`), for `page.route`. */
@@ -200,7 +201,7 @@ function seedWorkspace(store: SessionStore): string {
   // The jobs live in Tomo's database (cron_jobs), so the store opens its path.
   const cronPath = mockConfig.dbPath;
   const cron = new CronStore(cronPath);
-  cron.add({ name: "Morning brief", schedule: { kind: "cron", expr: "30 8 * * *" }, message: "Send the morning brief", sessionKey: "dm:owner" });
+  cron.add({ name: "Morning brief", schedule: { kind: "cron", expr: "30 8 * * *" }, message: "Send the morning brief: today's calendar, the weather for the walk to work, and anything that came in overnight and needs an answer before nine.\n\nKeep it to five lines. Skip the weather at weekends.", sessionKey: "dm:owner" });
   cron.add({ name: "Water the seedlings — check the soil moisture in all three beds first", schedule: { kind: "every", everyMs: 3 * 3_600_000 }, message: "Remind me to water", sessionKey: "dm:owner" });
   cron.add({ name: "Dentist reminder", schedule: { kind: "at", at: new Date(Date.now() + 2 * 3_600_000).toISOString() }, message: "Dentist at 4", sessionKey: "dm:owner", deleteAfterRun: true });
   cron.add({ name: "Book club poll", schedule: { kind: "cron", expr: "0 18 * * 5" }, message: "Post poll", sessionKey: "telegram:-2" });
@@ -209,8 +210,8 @@ function seedWorkspace(store: SessionStore): string {
   editJobs(cronPath, (jobs) => {
     const byName = (name: string) => jobs.find((j) => j.name === name) ?? {};
     for (const job of jobs) { if (typeof job.createdAt === "number") job.createdAt = BASE - 7 * 86_400_000; }
-    Object.assign(byName("Morning brief"), { nextRunAt: Date.UTC(2026, 10, 15, 16, 30) });
-    Object.assign(byName("Water the seedlings — check the soil moisture in all three beds first"), { nextRunAt: BASE + 3 * 3_600_000 });
+    Object.assign(byName("Morning brief"), { nextRunAt: Date.UTC(2026, 10, 15, 16, 30), lastStatus: "ok", lastRunAt: BASE - 2 * 3_600_000 });
+    Object.assign(byName("Water the seedlings — check the soil moisture in all three beds first"), { nextRunAt: BASE + 3 * 3_600_000, lastStatus: "error", lastRunAt: BASE - 26 * 3_600_000 });
     Object.assign(byName("Dentist reminder"), { nextRunAt: BASE + 2 * 3_600_000, schedule: { kind: "at", at: new Date(BASE + 2 * 3_600_000).toISOString() } });
     Object.assign(byName("Book club poll"), { enabled: false, nextRunAt: Date.UTC(2026, 10, 21, 2, 0) });
     Object.assign(byName("Parked one-shot"), { enabled: false, lastStatus: "interrupted", lastRunAt: BASE - 3_600_000, interruptedAt: BASE - 3_600_000, nextRunAt: null });
@@ -510,6 +511,7 @@ async function boot(options: { conversation: boolean }): Promise<void> {
     compact: (key, settled) => theAgent.requestOwnerCompact(key, settled),
     stop: (key) => theAgent.stopTurn(key),
     models: { view: (key) => theAgent.webModelView(key), switch: (key, model, from) => theAgent.switchModelFromWeb(key, model, from) },
+    voice: { view: async () => ({ language: "en-US", locales: ["en-US", "en-GB", "zh-CN", "ja-JP"] }), set: async (language) => ({ ok: true, changed: true, settings: { language, locales: ["en-US", "en-GB", "zh-CN", "ja-JP"] } }) },
     home: { view: () => theHome.web(), snapshot: (input) => theHome.deliverSnapshot(input) },
     permissions: { current: () => permissionRequests, revoke: () => "unknown",
       decide: (id, decision) => {
@@ -541,6 +543,8 @@ async function boot(options: { conversation: boolean }): Promise<void> {
     mcpReconnect: async () => "reconnected",
     mcpLogin: { start: async () => ({ url: "about:blank#authorize", reused: false }), complete: async () => ({ status: "completed", server: "calendar" }) },
     groupPolicyPage: theAgent.groupPolicyPage,
+    // The Config page's Settings: one waiting for a restart, one set by an environment variable. Writes nothing.
+    settings: { view: () => ({ ok: true, settings: gallerySettings }), save: (key, value) => ({ ok: true, setting: { ...gallerySettings.find((setting) => setting.key === key)!, value } }) },
     // Writes nothing: the gallery's config.json stays as seeded.
     mcpEdit: (edit) => edit.op === "add" ? { ok: true, names: Object.keys(edit.servers) } : { ok: true, names: [edit.name] },
 
@@ -635,6 +639,18 @@ interface SnapOptions {
   target?: Page;
 }
 type Snap = (options?: SnapOptions) => Promise<void>;
+
+const gallerySettings: WebSetting[] = [
+  { key: "proactiveDelivery", value: "app", running: "app", apply: "live", pending: false, options: [{ value: "chat" }, { value: "app" }, { value: "app-only" }] },
+  { key: "model", value: "claude-opus-5-6", running: "claude-opus-5-6", apply: "restart", pending: false, options: [{ value: "claude-opus-5-6", label: "Opus 5.6" }, { value: "claude-sonnet-5-2", label: "Sonnet 5.2" }] },
+  { key: "effort", value: null, running: null, apply: "restart", pending: false, options: [{ value: "low" }, { value: "medium" }, { value: "high" }] },
+  { key: "locale", value: null, running: null, apply: "restart", pending: false, options: [{ value: "en" }, { value: "zh-Hans" }] },
+  { key: "showThinking", value: true, running: false, apply: "restart", pending: true },
+  { key: "steering", value: true, running: true, apply: "restart", pending: false },
+  { key: "notifyOwnerOnSuppressedErrors", value: true, running: true, apply: "live", pending: false },
+  { key: "continuity", value: false, running: false, apply: "restart", pending: false },
+  { key: "city", value: "Lisbon", running: "Lisbon", apply: "restart", env: "TOMO_CITY", pending: false },
+];
 
 /**
  * One gallery step. Runs only when the shot's name passes the filter; a failure (a selector that
@@ -1000,9 +1016,37 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
       await page.waitForTimeout(900);
       if (tab === "cost") await page.locator('[data-testid="day-cost"]').waitFor();
       if (tab === "cron") await page.getByText("Dentist reminder", { exact: true }).filter({ visible: true }).first().waitFor();
+      if (tab === "groups") await page.getByTestId("group-editor").waitFor();
+      if (tab === "config") await page.getByRole("region", { name: "Settings" }).waitFor();
       await snap();
     });
   }
+  await s("study", "skills-open", async (snap) => {
+    await reset(page, "#study/skills");
+    await page.locator('[data-skill="trip-planner"]').click();
+    await page.locator("[data-skill-dialog]").waitFor();
+    await page.waitForTimeout(400);
+    await snap();
+    await page.keyboard.press("Escape");
+    await page.locator("[data-skill-dialog]").waitFor({ state: "detached" });
+  });
+  // Where the index has no room beside the page, it is the menu behind the page's name.
+  if (vp === "tablet" || vp === "phone") await s("study", "pages-menu", async (snap) => {
+    await reset(page, "#study/todos");
+    await page.locator("[data-study-pages]").click();
+    await page.locator('[data-study-page="memory"]').waitFor();
+    await page.waitForTimeout(300);
+    await snap();
+    await page.keyboard.press("Escape");
+  });
+  // The saved config.json under the settings: its folds and the table of the first ones.
+  await s("study", "config-saved", async (snap) => {
+    await page.goto(`${url}/#study/config`);
+    // The panel's own scroll: scrollIntoView would move the page under it too.
+    await page.getByRole("region", { name: "Saved config.json" }).evaluate((el) => { const panel = el.closest("[role=tabpanel]")!; panel.scrollTop += el.getBoundingClientRect().top - panel.getBoundingClientRect().top - 8; });
+    await page.waitForTimeout(300);
+    await snap();
+  });
   await s("study", "todos-menu", async (snap) => {
     await reset(page, "#study/todos");
     await page.locator("[data-todo-more]").first().click();
@@ -1026,13 +1070,104 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
     await snap();
     await page.keyboard.press("Escape");
   });
-  // A persona file open in the editor: the reload note above the whole file.
+  // A persona file as it is read, then open in the editor: the whole file, and what saving does under it.
+  await s("study", "memory-self", async (snap) => {
+    await page.goto(`${url}/#study/memory/~self~SOUL.md`);
+    await page.locator("[data-memory-self-view]").waitFor();
+    await snap();
+  });
   await s("study", "memory-self-edit", async (snap) => {
     await page.goto(`${url}/#study/memory/~self~SOUL.md`);
     await page.locator("[data-memory-self-edit]").click();
     await page.locator("[data-memory-self-note]").waitFor();
     await snap();
   });
+  // A rollup block opened to read: its period, what it is, and its summary.
+  await s("study", "context-rollup", async (snap) => {
+    await page.goto(`${url}/#study/context`);
+    await page.locator("[data-rollup]").first().click();
+    await page.locator("[data-rollup-dialog]").waitFor();
+    await page.waitForTimeout(300);
+    await snap();
+    await page.keyboard.press("Escape");
+  });
+  // A window filling up, known only as an estimate: the state's colour, and the rows shown as the earlier reading they are.
+  await s("study", "context-estimate", async (snap) => {
+    await page.goto(`${url}/#study/todos`);
+    const [answer] = await Promise.all([page.waitForResponse((response) => /\/sessions\/[^/]+\/context$/.test(response.url())), page.goto(`${url}/#study/context`)]);
+    const reading = await answer.json();
+    await page.route("**/api/v1/sessions/*/context", (route) => route.fulfill({ json: { ...reading, used: 172_000, estimated: true } }));
+    try {
+      await page.getByRole("button", { name: "Refresh" }).click();
+      await page.locator("[data-stale-breakdown]").waitFor();
+      await snap();
+    } finally { await page.unroute("**/api/v1/sessions/*/context"); }
+  });
+  // A listed model in use and another one picked: the current one's mark, and the switch waiting to be confirmed.
+  await s("study", "model-confirm", async (snap) => {
+    await page.goto(`${url}/#study/todos`);
+    const [answer] = await Promise.all([page.waitForResponse((response) => response.url().includes("/api/v1/models?")), page.goto(`${url}/#study/model`)]);
+    const view = await answer.json();
+    await page.route("**/api/v1/models?*", (route) => route.fulfill({ json: { ...view, model: { id: view.options[0].id, label: view.options[0].label }, overridden: true } }));
+    try {
+      await page.getByRole("button", { name: "Refresh" }).click();
+      await page.locator("#study [aria-current=true]").waitFor();
+      await page.getByRole("button", { name: /^Haiku/ }).click();
+      await page.getByRole("button", { name: "Switch model" }).waitFor();
+      await snap();
+      await page.keyboard.press("Escape");
+    } finally { await page.unroute("**/api/v1/models?*"); }
+  });
+  // A group's model: read-only here, so the list marks the current one and offers no choice. The gallery's agent
+  // has no model for the fixture group, so the owner's view stands in, as the server gives a group's.
+  await s("study", "model-group", async (snap) => {
+    await page.goto(`${url}/#study/todos`);
+    const [answer] = await Promise.all([page.waitForResponse((response) => response.url().includes("/api/v1/models?")), page.goto(`${url}/#study/model`)]);
+    const view = await answer.json();
+    const group = await open(vp, theme);
+    try {
+      await group.route("**/api/v1/models?*", (route) => route.fulfill({ json: { ...view, sessionId: new URL(route.request().url()).searchParams.get("session"),
+        model: { id: view.options[1].id, label: view.options[1].label }, writable: false } }));
+      if (phone) await group.locator('button[aria-controls="sidebar"]').click();
+      await group.locator('button[aria-labelledby="session-label session-value"]').click();
+      await group.getByRole("menuitemradio", { name: /climbing/ }).click();
+      if (phone) await group.keyboard.press("Escape");
+      await group.goto(`${url}/#study/model`);
+      await group.getByRole("region", { name: /^Model · / }).waitFor();
+      await snap({ target: group });
+    } finally { await group.close(); }
+  });
+  // Memory with something in every section, a file with the loop's marks, a people record and the findings:
+  // stood in for, so the seeded workspace (and every other surface reading it) stays as it is.
+  const memoryRoutes = async () => {
+    await page.route("**/api/v1/memory/overview", (route) => route.fulfill({ json: memoryOverviewFixture(BASE) }));
+    await page.route("**/api/v1/memory/checks", (route) => route.fulfill({ json: memoryChecksFixture(BASE) }));
+    await page.route("**/api/v1/memory/file?*", (route) => route.fulfill({ json: route.request().url().includes("people") ? memoryPersonFixture(BASE) : memoryFileFixture(BASE) }));
+  };
+  // Loaded afresh: a page already on Memory keeps the overview it read.
+  const memoryOpen = async (hash: string) => { await page.goto(`${url}/${hash}`); await page.reload(); await browserExpect(page.locator('[data-connection="live"]')).toBeAttached(); };
+  const memoryUnroute = async () => { for (const path of ["overview", "checks", "file?*"]) await page.unroute(`**/api/v1/memory/${path}`); await page.setViewportSize(VIEWPORTS[vp]); };
+  await s("study", "memory-full", async (snap) => {
+    await memoryRoutes();
+    await page.setViewportSize({ width: VIEWPORTS[vp].width, height: phone ? 3300 : vp === "tablet" ? 2100 : 1900 });
+    try {
+      await memoryOpen("#study/memory");
+      await page.locator("[data-memory-home]").waitFor();
+      await snap();
+    } finally { await memoryUnroute(); }
+  });
+  for (const [state, hash, ready] of [["memory-file", "coffee.md", '[data-memory-file="coffee.md"] .memory-line-check'], ["memory-person", "people%2Fmika.md", "[data-memory-person-fields]"],
+    ["memory-findings", "~checks", "[data-memory-checks]"]] as const) {
+    await s("study", state, async (snap) => {
+      await memoryRoutes();
+      if (state === "memory-file") await page.setViewportSize({ width: VIEWPORTS[vp].width, height: phone ? 1500 : 1100 });
+      try {
+        await memoryOpen(`#study/memory/${hash}`);
+        await page.locator(ready).waitFor();
+        await snap();
+      } finally { await memoryUnroute(); }
+    });
+  }
   // The machine's own figures are stood in for: the real ones would differ in every run. Tall enough for the whole page.
   await s("study", "machine", async (snap) => {
     await page.route("**/api/v1/machine", (route) => route.fulfill({ json: machineFixture(BASE) }));
@@ -1049,6 +1184,78 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
     await page.locator('[data-testid="day-cost"]').waitFor();
     await page.getByRole("region", { name: "Groups", exact: true }).evaluate((el) => el.scrollIntoView({ block: "center" }));
     await page.waitForTimeout(300);
+    await snap();
+  });
+  // A group on the older settings: shown as it is, with the offer to move it.
+  await s("study", "groups-older", async (snap) => {
+    await page.goto(`${url}/#study/groups`);
+    const inList = page.getByRole("navigation", { name: "Groups" }).getByRole("button", { name: /Book club/ });
+    await page.getByTestId("group-editor").waitFor();
+    if (await inList.isVisible()) await inList.click();
+    else { await page.getByRole("button", { name: /^Group:/ }).click(); await page.getByRole("menuitemradio", { name: /Book club/ }).click(); }
+    await page.getByRole("button", { name: "Move…" }).waitFor();
+    await snap();
+  });
+  // A folder being typed in, not added yet.
+  await s("study", "groups-add-folder", async (snap) => {
+    await page.goto(`${url}/#study/groups`);
+    const editor = page.getByTestId("group-editor");
+    await editor.getByRole("button", { name: "Add folder", exact: true }).click();
+    await editor.getByRole("textbox", { name: /^Folders/ }).fill("~/Projects/garden");
+    await page.waitForTimeout(300);
+    await snap();
+    await editor.getByRole("textbox", { name: /^Folders/ }).press("Escape");
+  });
+  // The servers a group may be given, and the field for one by name.
+  await s("study", "groups-add-server", async (snap) => {
+    await page.goto(`${url}/#study/groups`);
+    await page.getByTestId("group-editor").getByRole("button", { name: "Add server" }).click();
+    await page.getByRole("textbox", { name: "Or type a name" }).waitFor();
+    await snap();
+  });
+  // A wider level asks first, with what it opens.
+  await s("study", "groups-confirm", async (snap) => {
+    await page.goto(`${url}/#study/groups`);
+    const editor = page.getByTestId("group-editor");
+    await editor.getByRole("radio", { name: "This Mac" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("alertdialog").waitFor();
+    await snap();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Cancel" }).filter({ visible: true }).first().click();
+  });
+  // A past day picked from the calendar, with a column's tooltip; then its costliest turns beside its models, one opened.
+  const costDay = async () => {
+    const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
+    const date = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, "0")}-${String(yesterday.getDate()).padStart(2, "0")}`;
+    await page.goto(`${url}/#study/cost/${date}`);
+    await page.locator(`[data-day="${date}"][aria-pressed="true"]`).waitFor();
+    await page.locator('[data-testid="day-cost"]').waitFor();
+  };
+  await s("study", "cost-day", async (snap) => {
+    await costDay();
+    await page.locator("[data-col]").nth(11).focus();
+    await page.getByRole("tooltip").waitFor();
+    await page.waitForTimeout(400);
+    await snap();
+  });
+  await s("study", "cost-day-lists", async (snap) => {
+    await costDay();
+    await page.getByRole("list", { name: "Cost by model" }).first().getByRole("button").first().click();
+    await page.getByRole("list", { name: "Costliest turns" }).evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(400);
+    await snap();
+  });
+  // The last 30 days, a model opened to who started its turns, its turns and tokens.
+  await s("study", "cost-month", async (snap) => {
+    await page.goto(`${url}/#study/cost`);
+    await page.locator('[data-testid="day-cost"]').waitFor();
+    const who = page.getByRole("region", { name: "Who started it" });
+    await who.getByRole("radio", { name: "30 days" }).click();
+    await page.getByRole("region", { name: "By model" }).getByText("last 30 days").waitFor();
+    await page.getByRole("region", { name: "By model" }).getByRole("button").first().click();
+    await who.evaluate((el) => { el.scrollIntoView({ block: "start" }); el.closest("[role=tabpanel]")?.scrollBy(0, -28); });
+    await page.waitForTimeout(400);
     await snap();
   });
   await s("study", "groups-conflict", async (snap) => {
@@ -1089,13 +1296,21 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
     await snap();
     await page.getByRole("button", { name: "Cancel" }).filter({ visible: true }).first().click();
   });
+  // The end of the list: the broken entry, and the servers only a live session reports (a plugin's among them).
+  await s("study", "mcp-end", async (snap) => {
+    await page.goto(`${url}/#study/mcp`);
+    await page.getByText("from plugin deploy-tools").filter({ visible: true }).first().waitFor();
+    await page.getByRole("tabpanel").filter({ visible: true }).first().evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await page.waitForTimeout(300);
+    await snap();
+  });
   await s("study", "mcp-tools", async (snap) => {
     await page.goto(`${url}/#study/mcp`);
-    await page.getByText("3 tools").filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: "3 tools" }).filter({ visible: true }).first().click();
+    await page.locator("[data-mcp-tools-dialog]").waitFor();
     await page.waitForTimeout(400);
-    // The whole panel: the plugin's server and the broken entry sit below the fold.
-    await page.getByText("from plugin deploy-tools").filter({ visible: true }).first().scrollIntoViewIfNeeded();
     await snap();
+    await page.keyboard.press("Escape");
   });
   await s("study", "mcp-signin", async (snap) => {
     await page.goto(`${url}/#study/mcp`);
@@ -1133,6 +1348,37 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
     await page.waitForTimeout(400);
     await snap();
     await page.keyboard.press("Escape");
+  });
+  await s("study", "cron-edit", async (snap) => {
+    await page.goto(`${url}/#study/cron`);
+    await page.getByText("Dentist reminder", { exact: true }).filter({ visible: true }).first().waitFor();
+    await page.getByRole("button", { name: "Edit Morning brief" }).filter({ visible: true }).first().click();
+    await page.getByTestId("cron-editor").filter({ visible: true }).first().waitFor();
+    await page.waitForTimeout(400);
+    await snap();
+    await page.keyboard.press("Escape");
+  });
+  await s("study", "cron-new", async (snap) => {
+    await page.goto(`${url}/#study/cron`);
+    await page.getByText("Dentist reminder", { exact: true }).filter({ visible: true }).first().waitFor();
+    await page.getByRole("button", { name: "New job" }).filter({ visible: true }).first().click();
+    const form = page.getByRole("form", { name: "New job" }).filter({ visible: true }).first();
+    await form.getByLabel("Name").fill("Stretch");
+    await form.getByLabel("Message").fill("Time to stand up and stretch");
+    await page.waitForTimeout(400);
+    await snap();
+    await page.keyboard.press("Escape");
+  });
+  // A job linked to (`#study/cron/<jobId>`, as the Tasks rail's Scheduled list does): scrolled to, its row tinted for a moment.
+  await s("study", "cron-linked", async (snap) => {
+    await page.goto(`${url}/#study/cron`);
+    const row = page.locator("li[id^=cron-job-]").filter({ hasText: "Book club poll" }).filter({ visible: true }).first();
+    await row.waitFor();
+    const id = (await row.getAttribute("id"))!.slice("cron-job-".length);
+    await page.goto(`${url}/#study/cron/${id}`);
+    await page.locator("li[aria-current=true]").filter({ visible: true }).first().waitFor();
+    await page.waitForTimeout(500);
+    await snap();
   });
   await s("study", "cron-confirm", async (snap) => {
     await page.goto(`${url}/#study/cron`);

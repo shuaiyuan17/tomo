@@ -2,14 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { ChevronsUpDown, Mic } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { WebVoiceSettings } from "../../src/web/protocol.js";
 import { ApiError, mutate } from "./api.js";
 import { useTranslation } from "./i18n/index.js";
 import { cn } from "@/lib/utils";
 import { useResource } from "./study-data.js";
-import { card, meta, type Mutator } from "./study-ui.js";
+import { selectField, SettingRow } from "./study-form.js";
+import { meta, type Mutator } from "./study-ui.js";
 
 /** A locale's name in the page's language, with its code ("Chinese (China) · zh-CN"). */
 export function voiceLocaleLabel(locale: string, uiLanguage: string): string {
@@ -30,7 +30,7 @@ function voiceErrorText(code: string, t: TFunction<"common">): string {
   }
 }
 
-/** The card's note: why it cannot be picked (unreadable, being prepared, no on-device speech, offline), else what it does (also while it loads). */
+/** The row's note: why it cannot be picked (unreadable, being prepared, no on-device speech, offline), else what it does (also while it loads). */
 function voiceNote(unreadable: boolean, loaded: boolean, preparing: boolean, available: boolean, live: boolean, t: TFunction<"common">): string {
   if (unreadable) return t("voice.unreadable");
   if (!loaded) return t("voice.note");
@@ -39,13 +39,13 @@ function voiceNote(unreadable: boolean, loaded: boolean, preparing: boolean, ava
   return live ? t("voice.note") : t("voice.offline");
 }
 
-/** How soon a card whose speech helper is still being built asks again. */
+/** How soon a row whose speech helper is still being built asks again. */
 const VOICE_PREPARING_RETRY_MS = 5_000;
 
 /**
- * The voice message language (config `voice.language`), in the Study's Config
- * tab: voice messages are transcribed on this Mac in it, and a voice reply is
- * spoken in it. A pick is saved to config.json and used from the next voice
+ * The voice message language (config `voice.language`), a row of the Study's
+ * Config page: voice messages are transcribed on this Mac in it, and a voice
+ * reply is spoken in it. A pick is saved to config.json and used from the next voice
  * message on. Read-only when on-device speech is not available.
  */
 export function VoiceSetting({ reload, mutator }: { reload: number; mutator: Mutator }) {
@@ -77,38 +77,29 @@ export function VoiceSetting({ reload, mutator }: { reload: number; mutator: Mut
     } finally { setBusy(false); refetch(); }
   };
   const note = voiceNote(resource.state === "error", !!view, preparing, !!locales, mutator.live, t);
-  return <Card className={cn(card, "mb-4")} aria-labelledby="voice-heading">
-    <CardHeader className="items-center gap-x-6 gap-y-2 pb-4 max-phone:grid-cols-1">
-      <div className="min-w-0">
-        <CardTitle id="voice-heading" className="text-[14px]">{t("voice.heading")}</CardTitle>
-        <CardDescription className={cn(meta, "mt-1 mb-0")}>{note}</CardDescription>
-        {error && <p role="alert" className={cn(meta, "mt-1 mb-0 text-destructive")}>{voiceErrorText(error, t)}</p>}
-      </div>
-      <CardAction className="self-center max-phone:col-start-1 max-phone:row-start-auto max-phone:mt-1 max-phone:justify-self-start">
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild disabled={!canPick}>
-            <Button ref={trigger} id="voice-picker" variant="outline" aria-labelledby="voice-heading voice-value" disabled={!canPick}
-              className="h-9 min-w-36 justify-between gap-2 rounded-lg bg-card px-3 text-[13px] font-normal shadow-xs hover:bg-accent max-phone:h-10">
-              <span id="voice-value" className="flex min-w-0 items-center gap-2">
-                <Mic className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                <span className="truncate">{view ? voiceLocaleLabel(view.language, i18n.language) : resource.state === "error" ? "—" : t("voice.loading")}</span>
-              </span>
-              <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            </Button>
-          </DropdownMenuTrigger>
-          {options && view && <DropdownMenuContent align="end" className="max-h-80 min-w-(--radix-dropdown-menu-trigger-width) overflow-y-auto rounded-xl p-1"
-            onPointerDown={() => { pickedByPointer.current = true; }}
-            onKeyDown={() => { pickedByPointer.current = false; }}
-            onCloseAutoFocus={(event) => {
-              if (pickedByPointer.current) { event.preventDefault(); trigger.current?.focus({ focusVisible: false } as FocusOptions); }
-              pickedByPointer.current = false;
-            }}>
-            <DropdownMenuRadioGroup value={view.language} onValueChange={(value) => { void pick(value); }}>
-              {options.map((locale) => <DropdownMenuRadioItem key={locale} value={locale} className="rounded-lg py-2 text-[13px]">{voiceLocaleLabel(locale, i18n.language)}</DropdownMenuRadioItem>)}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>}
-        </DropdownMenu>
-      </CardAction>
-    </CardHeader>
-  </Card>;
+  return <SettingRow data-setting="voice" name={t("voice.language")} nameId="voice-heading" hint={<span data-voice-note="">{note}</span>} control={
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild disabled={!canPick}>
+        <Button ref={trigger} id="voice-picker" variant="outline" aria-labelledby="voice-section voice-heading voice-value" disabled={!canPick} className={cn(selectField, "max-w-full min-w-40")}>
+          <span id="voice-value" className="flex min-w-0 items-center gap-2">
+            <Mic className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            <span className="truncate">{view ? voiceLocaleLabel(view.language, i18n.language) : resource.state === "error" ? "—" : t("voice.loading")}</span>
+          </span>
+          <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      {options && view && <DropdownMenuContent align="end" className="max-h-80 min-w-(--radix-dropdown-menu-trigger-width) overflow-y-auto rounded-xl p-1"
+        onPointerDown={() => { pickedByPointer.current = true; }}
+        onKeyDown={() => { pickedByPointer.current = false; }}
+        onCloseAutoFocus={(event) => {
+          if (pickedByPointer.current) { event.preventDefault(); trigger.current?.focus({ focusVisible: false } as FocusOptions); }
+          pickedByPointer.current = false;
+        }}>
+        <DropdownMenuRadioGroup value={view.language} onValueChange={(value) => { void pick(value); }}>
+          {options.map((locale) => <DropdownMenuRadioItem key={locale} value={locale} className="rounded-lg py-2 text-[13px]">{voiceLocaleLabel(locale, i18n.language)}</DropdownMenuRadioItem>)}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>}
+    </DropdownMenu>}>
+    {error && <p role="alert" className={cn(meta, "mt-1 mb-0 text-destructive")}>{voiceErrorText(error, t)}</p>}
+  </SettingRow>;
 }

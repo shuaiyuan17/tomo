@@ -69,6 +69,11 @@ describe("the list", () => {
       group("g6", null, {}),
     ]);
     expect(list()).toEqual(["GardenBasic · garden · a · +2", "Family · 0002Basic", "Book clubThis MacOld settings", "ServerSame as meNeeds a restart", "Family · 0005BasicNot in use", "Unnamed group · 0006Basic"]);
+    // One highlight for the list, in the picked group's row; the menu that stands in for the list names the same group.
+    const pills = [...host.querySelectorAll('nav[aria-label="Groups"] [data-slot=selection-pill]')];
+    expect(pills.map((pill) => pill.closest("button")!.getAttribute("aria-current"))).toEqual(["true"]);
+    expect(pills[0]!.closest("li")!.textContent).toContain("Garden");
+    expect(host.querySelector('button[aria-label="Group: Garden"]')).not.toBeNull();
   });
   it("says when nothing of the file is in force, and when the file cannot be read", async () => {
     await show([group("g1", "Garden", {})], "g1", { inForce: false, problems: ["groupPolicies: x"] });

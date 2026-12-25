@@ -1,20 +1,21 @@
-import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, ChevronRight, ExternalLink, LogIn, Lock, Plug, RefreshCw, RotateCw, TriangleAlert, Wrench } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { AlertCircle, ExternalLink, LogIn, Lock, Plug, PlugZap, RotateCw, TriangleAlert, Wrench } from "lucide-react";
 import { ApiError, mutate } from "./api.js";
 import type { WebMcpLoginCompleteResult, WebMcpLoginResult, WebMcpOAuthState, WebMcpReconnectResult, WebMcpServer, WebMcpTool, WebMcpView, WebRestartResult } from "../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useResource, useRestartPolling } from "./study-data.js";
 import { listMotion, measureExit, useAppeared, useExiting } from "./motion.js";
 import { McpAdd, McpEntryControls } from "./study-mcp-edit.js";
+import { StatusMark, type MarkStatus } from "./status-mark.js";
 import { useTranslation } from "./i18n/index.js";
 import { deferred, say, type Message, type MessageKey } from "./i18n/message.js";
-import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
+import { Empty, gutter, iconButton, meta, panel, row, SectionHeading, Status, type Mutator } from "./study-ui.js";
 
 // i18n-dynamic: study:mcp.status.*
 // i18n-dynamic: study:mcp.oauth.*
@@ -22,7 +23,16 @@ import { card, Empty, meta, Status, type Mutator } from "./study-ui.js";
 // i18n-dynamic: study:mcp.restart.*
 // i18n-dynamic: study:mcp.login.*
 
-const MCP_TONE: Record<string, string> = { connected: "bg-primary", failed: "bg-destructive", "needs-auth": "bg-destructive/70", pending: "bg-muted-foreground", disabled: "bg-border" };
+/**
+ * A connection state as a row's mark and the colour of its word. Each has a shape of its own (status-mark.tsx):
+ * connected a dot, failed a cross, needing sign-in the "!" badge, disabled a dash, and anything not known yet
+ * (connecting, no answer) a ring. Listed worst first: a row's mark is the worst state any session reports.
+ */
+const MCP_STATE: Array<[status: string, mark: MarkStatus, word: string]> = [
+  ["failed", "failed", "text-destructive"], ["needs-auth", "needsYou", "text-warn"], ["pending", "queued", "text-muted-foreground"],
+  ["connected", "active", "text-foreground/85"], ["disabled", "stopped", "text-muted-foreground"],
+];
+const stateOf = (status: string) => MCP_STATE.find(([name]) => name === status);
 const MCP_LABEL: Record<string, "mcp.status.connected" | "mcp.status.failed" | "mcp.status.needsAuth" | "mcp.status.pending" | "mcp.status.disabled"> = {
   connected: "mcp.status.connected", failed: "mcp.status.failed", "needs-auth": "mcp.status.needsAuth", pending: "mcp.status.pending", disabled: "mcp.status.disabled" };
 const MCP_OAUTH = { ready: null, "login-required": "mcp.oauth.loginRequired", "auth-pending": "mcp.oauth.authPending", "auth-failed": "mcp.oauth.authFailed" } as const satisfies Record<WebMcpOAuthState, string | null>;
@@ -32,7 +42,13 @@ const MCP_RECONNECT = {
 const MCP_RESTART_ERROR: Record<string, string> = {
   session_busy: "study:mcp.restart.busy", epoch_changed: "study:mcp.restart.alreadyRestarted",
 };
-const badge = "rounded-md text-[11px] font-normal tracking-[0.02em]";
+/** A chip: a server's transport and what is not the default about it (`warn`: it waits for a restart), a tool's marks. */
+function Chip({ tone, children }: { tone?: "warn" | "destructive"; children: ReactNode }) {
+  return <span data-chip="" className={cn("shrink-0 rounded-md px-1.5 text-[11.5px] leading-5 whitespace-nowrap",
+    tone === "warn" ? "bg-warn/[0.13] text-warn" : tone === "destructive" ? "bg-destructive/[0.1] text-destructive" : "bg-foreground/[0.07] text-muted-foreground")}>{children}</span>;
+}
+/** A small button that is not the row's main thing to do: one step of fill, no edge. */
+const quietButton = "h-8 rounded-lg bg-foreground/[0.07] px-3 text-[12px] hover:bg-foreground/[0.11] dark:hover:bg-foreground/[0.11] pointer-coarse:h-9";
 
 function pluginServer(name: string): { plugin: string; server: string } | null {
   const match = /^plugin:([^:]+):(.+)$/.exec(name);
@@ -44,8 +60,8 @@ function isCommandNotFound(error: string): boolean {
   return /^Executable not found in \$PATH/i.test(error) || /\bENOENT\b.*\bspawn\b|\bspawn\b.*\bENOENT\b/.test(error);
 }
 
-/** On the owner conversation's live session. */
-function McpReconnect({ server, mutator, onDone }: { server: string; mutator: Mutator; onDone: () => void }) {
+/** Reconnect on the owner conversation's live session: the button at the row's end, and what came of it for the row to say. */
+function useReconnect(server: string, mutator: Mutator, onDone: () => void) {
   const { t } = useTranslation(["study", "common"]);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Message | null>(null);
@@ -61,14 +77,16 @@ function McpReconnect({ server, mutator, onDone }: { server: string; mutator: Mu
         : code === "epoch_changed" ? "study:mcp.reconnect.restarted" : "study:mcp.reconnect.unavailable"));
     } finally { setBusy(false); }
   };
-  return <span className="inline-flex items-center gap-2">
-    <Button variant="outline" size="sm" className="h-7 rounded-lg px-2.5 text-[12px]" disabled={busy || !mutator.bootstrap || !mutator.live} onClick={() => void run()}>
-      <RefreshCw className={cn("size-3", busy && "animate-spin")} />{busy ? t("mcp.reconnect.running") : t("mcp.reconnect.action")}</Button>
-    {note && <span className={meta} role="status">{say(note)}</span>}</span>;
+  const label = busy ? t("mcp.reconnect.running") : t("mcp.reconnect.action");
+  const button = <Tip label={label}>
+    <button type="button" data-press="icon" data-mcp-reconnect="" aria-label={label} disabled={busy || !mutator.bootstrap || !mutator.live} onClick={() => void run()}
+      className={cn(iconButton, "disabled:pointer-events-none disabled:opacity-50")}><PlugZap className={cn("size-4", busy && "animate-pulse")} strokeWidth={1.75} aria-hidden="true" /></button>
+  </Tip>;
+  return { button, note };
 }
 
-/** When config.json differs from what the daemon loaded; Restart is confirmed first (it restarts all of Tomo). */
-export function McpRestartNotice({ mutator, started, onRestarted, notice }: { mutator: Mutator; started: boolean; onRestarted: () => void; /** What waits for it, when it is not the MCP servers. */ notice?: string }) {
+/** When config.json differs from what the daemon loaded: one strip of fill with what waits and the way to apply it. Restart is confirmed first (it restarts all of Tomo). */
+export function McpRestartNotice({ mutator, started, onRestarted, notice, className = "mb-4" }: { mutator: Mutator; started: boolean; onRestarted: () => void; /** What waits for it, when it is not the MCP servers. */ notice?: string; className?: string }) {
   const { t } = useTranslation(["study", "common"]);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -83,10 +101,10 @@ export function McpRestartNotice({ mutator, started, onRestarted, notice }: { mu
       setError(err instanceof ApiError ? err.code : "unavailable");
     } finally { setBusy(false); }
   };
-  return <Alert className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl">
-    <RotateCw aria-hidden="true" />
-    <AlertDescription className="min-w-0 flex-1 text-[13px]">{started ? t("mcp.restart.started") : notice ?? t("mcp.restart.notice")}</AlertDescription>
-    {!started && <Button size="sm" className="h-8 rounded-lg px-3 text-[12px]" disabled={!mutator.bootstrap || !mutator.live} onClick={() => { setError(null); setOpen(true); }}>
+  return <div role="alert" data-restart-notice="" className={cn(panel, "flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 pr-2.5 pl-3", className)}>
+    <RotateCw className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+    <p className="m-0 min-w-0 flex-1 basis-60 text-[13px] leading-5">{started ? t("mcp.restart.started") : notice ?? t("mcp.restart.notice")}</p>
+    {!started && <Button size="sm" className="ml-auto h-8 rounded-lg px-3 text-[12px] pointer-coarse:h-9" disabled={!mutator.bootstrap || !mutator.live} onClick={() => { setError(null); setOpen(true); }}>
       {t("mcp.restart.action")}</Button>}
     <AlertDialog open={open} busy={busy} onOpenChange={(next) => { if (!next && !busy) { setOpen(false); setError(null); } }}>
       <AlertDialogContent>
@@ -102,7 +120,7 @@ export function McpRestartNotice({ mutator, started, onRestarted, notice }: { mu
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  </Alert>;
+  </div>;
 }
 
 const MCP_LOGIN_ERROR: Record<string, MessageKey> = {
@@ -153,44 +171,143 @@ function McpSignIn({ server, mutator, onStarted }: { server: string; mutator: Mu
     } finally { setBusy(false); }
   };
   return <div className="mt-2 space-y-2">
-    <div className="flex flex-wrap items-center gap-2">
-      <Button size="sm" className="h-7 rounded-lg px-2.5 text-[12px]" disabled={busy || !mutator.bootstrap || !mutator.live} onClick={() => void start()}>
+    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+      <Button size="sm" className="h-7 rounded-lg px-2.5 text-[12px] pointer-coarse:h-9" disabled={busy || !mutator.bootstrap || !mutator.live} onClick={() => void start()}>
         <LogIn className="size-3" />{busy && !url ? t("mcp.login.starting") : url ? t("mcp.login.again") : t("mcp.login.action")}</Button>
       {url && <a href={url} target="_blank" rel="noopener noreferrer" className={cn(meta, "inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground")}>
         {t("mcp.login.open")}<ExternalLink className="size-3" /></a>}
-      {note && <span className={meta} role="status">{say(note)}</span>}
+      {note && <span className={cn(meta, "[overflow-wrap:anywhere]")} role="status">{say(note)}</span>}
     </div>
     {url && <>
-      <p className={cn(meta, "m-0")}>{t("mcp.login.waiting")}</p>
+      <p className={cn(meta, "m-0 max-w-xl")}>{t("mcp.login.waiting")}</p>
       <form className="flex max-w-xl gap-2" onSubmit={(event) => { event.preventDefault(); void paste(); }}>
-        <Input value={redirect} onChange={(event) => setRedirect(event.target.value)} className="h-8 text-[12px]" spellCheck={false} autoComplete="off"
+        <Input value={redirect} onChange={(event) => setRedirect(event.target.value)} className="h-8 rounded-lg text-[12px] md:text-[12px] pointer-coarse:h-9" spellCheck={false} autoComplete="off"
           placeholder={t("mcp.login.pastePlaceholder")} aria-label={t("mcp.login.pasteLabel")} />
-        <Button type="submit" variant="outline" size="sm" className="h-8 rounded-lg px-3 text-[12px]" disabled={busy || !redirect.trim()}>{t("mcp.login.pasteAction")}</Button>
+        <Button type="submit" variant="ghost" size="sm" className={quietButton} disabled={busy || !redirect.trim()}>{t("mcp.login.pasteAction")}</Button>
       </form>
     </>}
   </div>;
 }
 
-function McpTools({ tools }: { tools: WebMcpTool[] }) {
+/** What a server offers: the count on its row, and the list (up to 100, each with what it does) to read in a dialog. */
+function McpTools({ server, tools }: { server: string; tools: WebMcpTool[] }) {
   const { t } = useTranslation(["study", "common"]);
   const [open, setOpen] = useState(false);
-  return <Collapsible open={open} onOpenChange={setOpen} className="mt-2">
-    <CollapsibleTrigger className={cn(meta, "group inline-flex items-center gap-1 rounded-md hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring")}>
-      <ChevronRight className="size-3 transition-transform group-data-[state=open]:rotate-90" /><Wrench className="size-3" />{t("mcp.tools.count", { count: tools.length })}
-    </CollapsibleTrigger>
-    <CollapsibleContent>
-      <ul className="m-0 mt-2 list-none space-y-1.5 border-l pl-3 p-0">{tools.map((tool) => <li key={tool.name} className="text-[12px] leading-snug">
-        <span className="font-mono">{tool.name}</span>
-        {tool.readOnly && <Badge variant="outline" className={cn(badge, "ml-1.5 h-4 px-1 text-[10.5px]")}>{t("mcp.tools.readOnly")}</Badge>}
-        {tool.destructive && <Badge variant="outline" className={cn(badge, "ml-1.5 h-4 border-destructive/40 px-1 text-[10.5px] text-destructive")}>{t("mcp.tools.destructive")}</Badge>}
-        {tool.description && <span className="block text-muted-foreground [overflow-wrap:anywhere]">{tool.description}</span>}
-      </li>)}</ul>
-    </CollapsibleContent>
-  </Collapsible>;
+  return <>
+    <button type="button" data-press="control" data-mcp-tools={server} aria-haspopup="dialog" onClick={() => setOpen(true)}
+      className="relative -mx-1.5 inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] text-muted-foreground outline-none transition-[background-color,color,scale] hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1.5">
+      <Wrench className="size-3" strokeWidth={1.75} aria-hidden="true" />{t("mcp.tools.count", { count: tools.length })}</button>
+    <Dialog open={open} onOpenChange={setOpen} closeLabel={t("common:action.close")} title={<span className="font-mono text-[15px]">{server}</span>}>
+      <div data-mcp-tools-dialog={server}>
+        <p className={cn(meta, "m-0 mb-1.5")}>{t("mcp.tools.count", { count: tools.length })}</p>
+        {/* One list to read down: a line between its rows. */}
+        <ul className="m-0 list-none divide-y p-0">{tools.map((tool) => <li key={tool.name} className="py-2.5 last:pb-0">
+          <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1"><span className="font-mono text-[13px] leading-5 font-medium [overflow-wrap:anywhere]">{tool.name}</span>
+            {tool.readOnly && <Chip>{t("mcp.tools.readOnly")}</Chip>}
+            {tool.destructive && <Chip tone="destructive">{t("mcp.tools.destructive")}</Chip>}</p>
+          {tool.description && <p className="mt-0.5 mb-0 text-[13px] leading-[19px] text-muted-foreground [overflow-wrap:anywhere]">{tool.description}</p>}
+        </li>)}</ul>
+      </div>
+    </Dialog>
+  </>;
 }
 
 interface Row { name: string; server?: WebMcpServer; removed?: boolean }
 const rowName = (row: Row) => row.name;
+
+/**
+ * One server: a mark for its state, its name and what is not the default about it, where it runs, what the live
+ * sessions say of it (and why it failed, in words), then what can be done: sign in, look at its tools, and at
+ * the row's end reconnect, turn it off, remove it.
+ */
+function McpRow({ item: { name, server, removed }, value, ownerId, tools, mutator, refetch, onSignIn, exiting, motion }: { item: Row; value: WebMcpView; ownerId?: string | null;
+  tools?: WebMcpTool[]; mutator: Mutator; refetch: () => void; onSignIn: () => void; exiting: boolean; motion?: string }) {
+  const { t } = useTranslation(["study", "common"]);
+  const live = value.live.sessions.flatMap((s) => s.connections === null ? [{ sessionId: s.sessionId, status: "unknown", error: undefined as string | undefined }]
+    : s.connections.filter((c) => c.name === name).map((c) => ({ sessionId: s.sessionId, status: c.status as string, error: c.error })));
+  const oauth = value.live.oauth.find((entry) => entry.name === name)?.oauth;
+  const oauthKey = oauth ? MCP_OAUTH[oauth] : null;
+  const enabled = server?.enabled ?? true;
+  const ownerLive = value.live.sessions.some((s) => s.sessionId === ownerId);
+  const ownerReports = live.some((item) => item.sessionId === ownerId && item.status !== "unknown" && item.status !== "disabled");
+  // The owner conversation's reason first, else any session's.
+  const error = (live.find((item) => item.sessionId === ownerId && item.error) ?? live.find((item) => item.error))?.error;
+  const plugin = pluginServer(name);
+  const needsAuth = live.some((item) => item.status === "needs-auth");
+  const reconnect = useReconnect(name, mutator, refetch);
+  /** Why turning it on or off did not go through. */
+  const [refusal, setRefusal] = useState<Message | null>(null);
+  // Why it is not in any session, in a sentence; null: the sessions' own words.
+  const notLive = server?.problem ? t("mcp.notLoadedProblem") : removed ? t("mcp.removedNote") : !enabled ? t("mcp.notLoadedDisabled")
+    : server?.pending === "added" ? t("mcp.pendingNote")
+    : !live.length ? (!value.live.available ? t("mcp.statusUnknown") : value.live.sessions.length ? t("mcp.notLoaded") : t("mcp.noSession")) : null;
+  const worst = MCP_STATE.find(([status]) => live.some((item) => item.status === status))?.[1];
+  const mark: MarkStatus = server?.problem ? "failed" : removed || !enabled ? "stopped" : server?.pending === "added" ? "queued"
+    : worst === "failed" ? "failed" : worst === "needsYou" || oauth === "login-required" || oauth === "auth-failed" ? "needsYou" : worst ?? "queued";
+  const caption = "mb-0 text-[12px] leading-[17px] [overflow-wrap:anywhere]";
+  return <li ref={exiting ? measureExit : undefined} inert={exiting || undefined} data-mcp-server={name} className={cn("rounded-[10px]", motion)}>
+    <div className={cn(row, "grid grid-cols-[14px_minmax(0,1fr)_auto] items-start gap-x-3 pr-2 transition-colors hover:bg-foreground/[0.04]")}>
+      <StatusMark status={mark} />
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <h3 className={cn("m-0 min-w-0 font-mono text-[13px] leading-5 font-medium [overflow-wrap:anywhere]", (!enabled || removed) && "text-muted-foreground")}>{plugin ? plugin.server : name}</h3>
+        {server ? <>
+          <Chip>{server.type}</Chip>
+          {!server.enabled && <Chip>{t("mcp.disabled")}</Chip>}
+          {server.oauth && <Chip>OAuth</Chip>}
+          {server.alwaysLoad && <Chip>{t("mcp.alwaysLoaded")}</Chip>}
+          {server.pending && <Chip tone="warn">{server.pending === "added" ? t("mcp.pending.added") : t("mcp.pending.changed")}</Chip>}
+        </> : removed ? <Chip tone="warn">{t("mcp.pending.removed")}</Chip>
+          : plugin ? <Chip>{t("mcp.fromPlugin", { plugin: plugin.plugin })}</Chip>
+            : <Chip>{t("mcp.sessionProvided")}</Chip>}
+      </div>
+      <div className="col-start-3 row-span-2 row-start-1 -my-1 flex shrink-0 items-center gap-0.5 self-start @max-[640px]/study:row-span-1 pointer-coarse:-my-2">
+        {ownerLive && ownerReports && reconnect.button}
+        {server && <McpEntryControls server={server} mutator={mutator} onDone={refetch} onRefused={setRefusal} />}
+      </div>
+      <div className="col-start-2 row-start-2 min-w-0 @max-[640px]/study:col-end-4">
+        {server && <p className={cn(meta, "mt-0.5 mb-0 flex flex-wrap items-center gap-x-1.5")}>
+          {server.target && <span className="font-mono text-[11.5px] [overflow-wrap:anywhere]">{server.target}</span>}
+          {/* The dot goes with what follows it, so a line never ends on one. */}
+          <span className="inline-flex min-w-0 items-baseline gap-x-1.5">{server.target && <span aria-hidden="true">·</span>}
+            {server.configured.length > 0 && <Lock className="size-3 shrink-0 self-center" aria-hidden="true" />}
+            <span className="min-w-0">{server.configured.length ? t("mcp.configured", { names: server.configured.join(" · ") }) : t("mcp.noSettings")}{server.timeout !== null && t("mcp.timeout", { seconds: server.timeout })}</span></span></p>}
+        <div className="mt-1 flex flex-wrap items-center gap-x-3.5 gap-y-0.5 text-[13px] leading-5">
+          {notLive ? <span className="text-muted-foreground">{notLive}</span>
+            : <ul className="m-0 flex list-none flex-wrap gap-x-3.5 gap-y-0.5 p-0">{live.map((item) => {
+              const session = item.sessionId === ownerId ? (live.length > 1 ? t("mcp.yourConversation") : "") : item.sessionId.slice(0, 6);
+              return <li key={item.sessionId} data-mcp-status={item.status} className="flex items-baseline gap-1.5">
+                <span className={stateOf(item.status)?.[2] ?? "text-muted-foreground"}>{t(MCP_LABEL[item.status] ?? "mcp.status.noAnswer")}</span>
+                {session && <span className={meta}>{session}</span>}</li>;
+            })}</ul>}
+          {tools?.length ? <McpTools server={plugin ? plugin.server : name} tools={tools} /> : null}
+        </div>
+        {server?.problem && <p className={cn(caption, "mt-1 flex items-start gap-1.5 text-destructive")}><AlertCircle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+          <span className="min-w-0">{t("mcp.problem", { problem: server.problem })}</span></p>}
+        {server?.missingEnv?.length ? <p className={cn(caption, "mt-1 flex items-start gap-1.5 text-warn")}><TriangleAlert className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+          <span className="min-w-0">{t("mcp.missingEnv", { names: server.missingEnv.join(", ") })}</span></p> : null}
+        {error && !server?.problem && <p data-mcp-reason="" className={cn(caption, "mt-0.5 text-destructive")}>
+          {isCommandNotFound(error) ? server?.target ? t("mcp.error.commandNotFound", { command: server.target }) : t("mcp.error.commandNotFoundBare") : t("mcp.error.reason", { error })}</p>}
+        {/* Not when a session's own words above already say it needs sign-in. */}
+        {oauthKey && !(oauth === "login-required" && needsAuth) && <p className={cn(meta, "mt-0.5 mb-0")}>{t(oauthKey)}</p>}
+        {(oauthKey || (server?.oauth && needsAuth)) && server && !server.pending && <McpSignIn server={name} mutator={mutator} onStarted={onSignIn} />}
+        {!server?.oauth && needsAuth && server && <p className={cn(meta, "mt-0.5 mb-0")}>{t("mcp.login.needsOauthBlock")}</p>}
+        {reconnect.note && <p className={cn(meta, "mt-1 mb-0")} role="status">{say(reconnect.note)}</p>}
+        {refusal && <p className={cn(caption, "mt-1 text-destructive")} role="alert">{say(refusal)}</p>}
+      </div>
+    </div>
+  </li>;
+}
+
+/** One group of servers under its label; a server that left stays while it fades, and the group goes with its last one. */
+function Group({ id, heading, rows, children }: { id: string; heading: string; rows: Row[]; children: (item: Row, exiting: boolean, motion?: string) => ReactNode }) {
+  const appeared = useAppeared(rows.map(rowName), `mcp-${id}`);
+  const shown = useExiting(rows, rowName);
+  if (!shown.length) return null;
+  return <section aria-labelledby={`mcp-${id}`} data-mcp-group={id}>
+    <SectionHeading id={`mcp-${id}`} count={rows.length}>{heading}</SectionHeading>
+    <ul className="m-0 list-none p-0">{shown.map(({ item, exiting }) => children(item, exiting, listMotion(exiting, appeared.has(item.name))))}</ul>
+  </section>;
+}
 
 export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mutator; ownerId?: string | null }) {
   const { t } = useTranslation(["study", "common"]);
@@ -207,77 +324,28 @@ export function Mcp({ reload, mutator, ownerId }: { reload: number; mutator: Mut
     }, 3_000);
     return () => clearInterval(timer);
   }, [watchingSince, refetch]);
-  // Configured servers, then those removed from the file but still loaded, then those only a live session reports (tomo-internal, plugins).
-  const rows = useMemo((): Row[] => {
-    if (!value) return [];
+  // The servers of config.json (then those removed from the file but still loaded), and those only a live session reports (tomo-internal, plugins).
+  const groups = useMemo((): { config: Row[]; live: Row[] } => {
+    if (!value) return { config: [], live: [] };
     const known = new Set(value.servers.map((server) => server.name));
     const removed = (value.removed ?? []).filter((name) => !known.has(name));
     for (const name of removed) known.add(name);
     const extra = [...new Set(value.live.sessions.flatMap((s) => (s.connections ?? []).map((c) => c.name)))].filter((name) => !known.has(name)).sort();
-    return [...value.servers.map((server) => ({ name: server.name, server })), ...removed.map((name) => ({ name, removed: true })), ...extra.map((name) => ({ name }))];
+    return { config: [...value.servers.map((server) => ({ name: server.name, server })), ...removed.map((name) => ({ name, removed: true }))], live: extra.map((name) => ({ name })) };
   }, [value]);
-  const appeared = useAppeared(rows.map(rowName), "mcp");
-  const shown = useExiting(rows, rowName);
-  const ownerLive = !!value?.live.sessions.some((s) => s.sessionId === ownerId);
+  const none = !groups.config.length && !groups.live.length;
   const restartNeeded = !!value && (value.restartNeeded ?? (value.servers.some((server) => server.pending) || (value.removed?.length ?? 0) > 0));
   const tools = useMemo(() => new Map((value?.live.tools ?? []).map((entry) => [entry.server, entry.tools])), [value]);
-  return <>{value && <McpAdd mutator={mutator} onAdded={refetch} />}<Status resource={resource} empty={value && !shown.length ? <Empty icon={<Plug strokeWidth={1.75} />}>{value.live.available && !value.live.sessions.length
-    ? t("mcp.emptyNoSession")
-    : t("mcp.empty")}</Empty> : undefined}>
+  const note = cn(gutter, "mt-0 mb-[18px] text-[13px] leading-5 text-muted-foreground");
+  return <>{value && <McpAdd mutator={mutator} onAdded={refetch} />}<Status resource={resource}>
     {value && <>
-      {(restartNeeded || restarting) && <McpRestartNotice mutator={mutator} started={restarting} onRestarted={onRestarted} />}
-      {!value.live.available ? <p className={cn(meta, "mt-0 mb-3")}>{t("mcp.liveUnavailable")}</p>
-        : !value.live.sessions.length && <p className={cn(meta, "mt-0 mb-3")}>{t("mcp.noLiveSession")}</p>}
-      <ul className="m-0 list-none space-y-3 p-0">{shown.map(({ item: { name, server, removed }, exiting }) => {
-        const live = value.live.sessions.flatMap((s) => s.connections === null ? [{ sessionId: s.sessionId, status: "unknown", error: undefined as string | undefined }]
-          : s.connections.filter((c) => c.name === name).map((c) => ({ sessionId: s.sessionId, status: c.status as string, error: c.error })));
-        const oauth = value.live.oauth.find((entry) => entry.name === name)?.oauth;
-        const oauthKey = oauth ? MCP_OAUTH[oauth] : null;
-        const enabled = server?.enabled ?? true;
-        const ownerReports = live.some((item) => item.sessionId === ownerId && item.status !== "unknown" && item.status !== "disabled");
-        // The owner conversation's reason first, else any session's.
-        const error = (live.find((item) => item.sessionId === ownerId && item.error) ?? live.find((item) => item.error))?.error;
-        const plugin = pluginServer(name);
-        const serverTools = tools.get(name);
-        return <li key={name} ref={exiting ? measureExit : undefined} inert={exiting || undefined}
-          className={cn(card, "px-5 py-4", (!enabled || removed) && "opacity-75", listMotion(exiting, appeared.has(name)))}>
-          <div className="flex flex-wrap items-center gap-2"><h2 className="m-0 font-mono text-[14px] font-medium [overflow-wrap:anywhere]">{plugin ? plugin.server : name}</h2>
-            {server ? <>
-              <Badge variant="outline" className={badge}>{server.type}</Badge>
-              {!server.enabled && <Badge variant="outline" className={badge}>{t("mcp.disabled")}</Badge>}
-              {server.oauth && <Badge variant="outline" className={badge}>OAuth</Badge>}
-              {server.alwaysLoad && <Badge variant="outline" className={badge}>{t("mcp.alwaysLoaded")}</Badge>}
-              {server.pending && <Badge variant="secondary" className={badge}>{server.pending === "added" ? t("mcp.pending.added") : t("mcp.pending.changed")}</Badge>}
-            </> : removed ? <Badge variant="secondary" className={badge}>{t("mcp.pending.removed")}</Badge>
-              : plugin ? <Badge variant="outline" className={badge}>{t("mcp.fromPlugin", { plugin: plugin.plugin })}</Badge>
-                : <Badge variant="outline" className={badge}>{t("mcp.sessionProvided")}</Badge>}
-            <span className="ml-auto inline-flex flex-wrap items-center justify-end gap-2">
-              {ownerLive && ownerReports && <McpReconnect server={name} mutator={mutator} onDone={refetch} />}
-              {server && <McpEntryControls server={server} mutator={mutator} onDone={refetch} />}</span></div>
-          {server && <p className={cn(meta, "mt-1.5 mb-0 flex flex-wrap items-center gap-x-1.5")}>
-            {server.target && <span className="font-mono normal-case [overflow-wrap:anywhere]">{server.target}</span>}
-            {server.target && <span aria-hidden="true">·</span>}
-            {server.configured.length ? <><Lock className="size-3" />{t("mcp.configured", { names: server.configured.join(" · ") })}</> : t("mcp.noSettings")}
-            {server.timeout !== null && <>{t("mcp.timeout", { seconds: server.timeout })}</>}</p>}
-          {server?.problem && <p className="mt-2 mb-0 flex items-start gap-1.5 text-[13px] text-destructive"><AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-            <span className="[overflow-wrap:anywhere]">{t("mcp.problem", { problem: server.problem })}</span></p>}
-          {server?.missingEnv?.length ? <p className="mt-2 mb-0 flex items-start gap-1.5 text-[13px] text-warn"><TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-            <span className="[overflow-wrap:anywhere]">{t("mcp.missingEnv", { names: server.missingEnv.join(", ") })}</span></p> : null}
-          <div className="mt-3 text-[13px]">{server?.problem ? <span className="text-muted-foreground">{t("mcp.notLoadedProblem")}</span>
-            : removed ? <span className="text-muted-foreground">{t("mcp.removedNote")}</span>
-            : !enabled ? <span className="text-muted-foreground">{t("mcp.notLoadedDisabled")}</span>
-            : server?.pending === "added" ? <span className="text-muted-foreground">{t("mcp.pendingNote")}</span>
-            : !live.length ? <span className="text-muted-foreground">{!value.live.available ? t("mcp.statusUnknown") : value.live.sessions.length ? t("mcp.notLoaded") : t("mcp.noSession")}</span>
-            : <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0">{live.map((item) => <li key={item.sessionId} className="flex items-center gap-1.5">
-              <i className={cn("size-1.5 rounded-full", MCP_TONE[item.status] ?? "bg-border")} /><span>{t(MCP_LABEL[item.status] ?? "mcp.status.noAnswer")}</span>
-              <span className={meta}>{item.sessionId === ownerId ? (live.length > 1 ? t("mcp.yourConversation") : "") : item.sessionId.slice(0, 6)}</span></li>)}</ul>}
-            {error && !server?.problem && <p className="mt-1.5 mb-0 text-[12px] text-destructive [overflow-wrap:anywhere]">
-              {isCommandNotFound(error) ? server?.target ? t("mcp.error.commandNotFound", { command: server.target }) : t("mcp.error.commandNotFoundBare") : t("mcp.error.reason", { error })}</p>}
-            {oauthKey && <p className={cn(meta, "mt-1.5 mb-0")}>{t(oauthKey)}</p>}
-            {(oauthKey || (server?.oauth && live.some((item) => item.status === "needs-auth"))) && server && !server.pending && <McpSignIn server={name} mutator={mutator} onStarted={() => setWatchingSince(Date.now())} />}
-            {!server?.oauth && live.some((item) => item.status === "needs-auth") && server && <p className={cn(meta, "mt-1.5 mb-0")}>{t("mcp.login.needsOauthBlock")}</p>}
-            {serverTools?.length ? <McpTools tools={serverTools} /> : null}</div>
-        </li>;
-      })}</ul></>}
+      {!none && (restartNeeded || restarting) && <McpRestartNotice mutator={mutator} started={restarting} onRestarted={onRestarted} />}
+      {none ? null : !value.live.available ? <p className={note}>{t("mcp.liveUnavailable")}</p>
+        : !value.live.sessions.length && <p className={note}>{t("mcp.noLiveSession")}</p>}
+      <div className="space-y-[22px]">{([["config", t("mcp.group.config")], ["live", t("mcp.group.live")]] as const).map(([id, heading]) =>
+        <Group key={id} id={id} heading={heading} rows={groups[id]}>{(item, exiting, motion) => <McpRow key={item.name} item={item} value={value} ownerId={ownerId} tools={tools.get(item.name)}
+          mutator={mutator} refetch={refetch} onSignIn={() => setWatchingSince(Date.now())} exiting={exiting} motion={motion} />}</Group>)}</div>
+      {none && <Empty icon={<Plug strokeWidth={1.75} />}>{value.live.available && !value.live.sessions.length ? t("mcp.emptyNoSession") : t("mcp.empty")}</Empty>}
+    </>}
   </Status></>;
 }

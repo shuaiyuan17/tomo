@@ -135,6 +135,12 @@ it("sorts memory into sections, opens a file beside its section, and Back return
   await browserExpect(page.locator('[data-memory-section="groups"]')).toContainText("周末徒步群");
   await browserExpect(page.locator('[data-memory-section="groups"]')).toContainText("找不到这个群的会话");
   await browserExpect(page.locator('[data-memory-section="folders"]')).toContainText("technote/");
+  // A file or folder nothing describes says so, in the warning colour: the agent cannot tell when to read it.
+  const undescribed = page.locator('[data-memory-section="folders"] [data-memory-no-description]');
+  await browserExpect(undescribed).toHaveCount(2);
+  await browserExpect(undescribed.first()).toContainText("还没有说明");
+  expect(await undescribed.first().evaluate((el) => getComputedStyle(el).color === getComputedStyle(document.querySelector("[data-memory-mark=check]")!).color)).toBe(true);
+  await browserExpect(page.locator('[data-memory-section="topics"] [data-memory-no-description]')).toHaveCount(1);
   await browserExpect(page.locator('[data-memory-section="journals"]')).toContainText("12 篇");
   // The loop: its strip, and marks on the rows (a tint and a badge, never a side bar).
   await browserExpect(page.locator("[data-memory-loop]")).toContainText("不含私密文件");
@@ -172,6 +178,8 @@ it("sorts memory into sections, opens a file beside its section, and Back return
   await home.waitFor();
   await page.locator('[data-memory-section="folders"]').getByRole("button", { name: /projects\// }).click();
   await browserExpect(page.locator('[data-memory-folder="projects"]')).toContainText("garden.md");
+  await shoot(page, "memory-folder-wide", 1440);
+  await page.setViewportSize({ width: 1440, height: 900 });
   // Every place is a hash: the browser's Back walks the page, the back arrow too.
   expect(page.url()).toContain("#study/memory/~dprojects%2F");
   await page.getByRole("button", { name: /garden\.md/ }).click();
@@ -195,6 +203,24 @@ it("sorts memory into sections, opens a file beside its section, and Back return
   await page.setViewportSize({ width: 1440, height: 900 });
   await checks.getByRole("button", { name: /时间/ }).click();
   await page.locator('[data-memory-file="coffee.md"] li.memory-line-check').waitFor();
+
+  // Search: hits by section, in place of the page's sections; Escape gives the page back. A section's own page.
+  await page.goto(page.url().replace(/#.*$/, "#study/memory"));
+  const field = page.getByRole("textbox", { name: "搜索记忆" });
+  await field.fill("手冲");
+  await field.press("Enter");
+  const hits = page.locator("[data-memory-search]");
+  await browserExpect(hits.getByRole("button", { name: /coffee\.md:/ }).first()).toBeVisible();
+  await browserExpect(hits).toContainText("MEMORY.md:3");
+  await browserExpect(home).toBeHidden();
+  await shoot(page, "memory-search-wide", 1440);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await field.press("Escape");
+  await home.waitFor();
+  await browserExpect(field).toHaveValue("");
+  await page.goto(page.url().replace(/#.*$/, "#study/memory/~people"));
+  await browserExpect(page.locator('[data-memory-view="section"] [data-memory-person]')).toHaveCount(5);
+  await shoot(page, "memory-people-wide", 1440);
 });
 
 it("on a phone: one column, the reader without its section beside it", async () => {
@@ -209,7 +235,7 @@ it("on a phone: one column, the reader without its section beside it", async () 
   await shoot(page, "memory-file-phone", 390);
 });
 
-it("an old link to a file still opens it, and the file tree keeps a long name inside its card", async () => {
+it("an old link to a file still opens it, and the file tree keeps a long name inside its list", async () => {
   const long = "083000_telegram_test-owner_a-rather-long-attachment-name.pdf.md";
   put("MEMORY.md", "# Memory\n");
   put(`incoming-files/2026-11-13/${long}`, "# A file\n");
@@ -219,11 +245,16 @@ it("an old link to a file still opens it, and the file tree keeps a long name in
   await page.getByRole("button", { name: /文件树/ }).click();
   const tree = page.locator("[data-memory-tree]");
   const row = tree.getByRole("button", { name: long });
+  // The list has no frame: a row is as wide as the list, and the list no wider than the page's panel.
   const box = await row.evaluate((button) => {
-    const card = button.closest("[data-memory-tree]")!.getBoundingClientRect();
+    const list = button.closest("[data-memory-tree]")!.getBoundingClientRect();
+    const panel = button.closest('[role="tabpanel"]')!;
     const name = button.lastElementChild as HTMLElement;
-    return { inside: button.getBoundingClientRect().right <= card.right - 1, cut: name.scrollWidth > name.clientWidth, ellipsis: getComputedStyle(name).textOverflow, title: name.title };
+    return { inside: button.getBoundingClientRect().right <= list.right && list.right <= panel.getBoundingClientRect().right && panel.scrollWidth <= panel.clientWidth,
+      cut: name.scrollWidth > name.clientWidth, ellipsis: getComputedStyle(name).textOverflow, title: name.title };
   });
+  await shoot(page, "memory-tree-phone", 390);
+  await page.setViewportSize({ width: 390, height: 844 });
   expect(box).toEqual({ inside: true, cut: true, ellipsis: "ellipsis", title: long });
   await row.click();
   await page.locator(`[data-memory-file="incoming-files/2026-11-13/${long}"]`).waitFor();

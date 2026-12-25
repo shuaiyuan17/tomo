@@ -2,7 +2,7 @@
  * Motion (the library) in a real browser, frame by frame: the overlays spring
  * open and ease out (kept mounted until they have), turn back mid-way without
  * a jump, and are animated by Motion alone (no CSS animation or transition
- * fighting it); the Study's tab underline glides; the image viewer follows a
+ * fighting it); the Study's index highlight glides; the image viewer follows a
  * drag and pages at the speed it is let go with; the screen window stops
  * exactly where it is let go (no inertia). With reduced motion, all of it is instant.
  *
@@ -128,7 +128,7 @@ async function holdAnimations(page: Page): Promise<() => Promise<void>> {
 
 /** One frame of an element: whether it is there (which node), how it looks, and what animates it. */
 interface Sample {
-  node: number | null; opacity: number; scale: number; x: number; left: number; width: number;
+  node: number | null; opacity: number; scale: number; x: number; left: number; top: number; width: number;
   /** The CSS `translate` (a tooltip's shift), its largest component in px (signed); and when (ms). */ shift: number; t: number;
   /** CSS animations or transitions running on it. */ css: number;
   /** Motion's: a Web Animation of its own, or a transform it writes inline. */ motion: boolean;
@@ -158,13 +158,13 @@ function sampleOf({ selector, pick }: { selector: string; pick: "last" | "first"
   const ids = w.ids$ ??= new WeakMap(); w.n$ ??= 0;
   const all = document.querySelectorAll<HTMLElement>(selector), el = pick === "last" ? all[all.length - 1] : all[0];
   const t = performance.now();
-  if (!el) return { node: null, opacity: 0, scale: 0, x: 0, left: 0, width: 0, shift: 0, t, css: 0, motion: false, exiting: false, hidden: false };
+  if (!el) return { node: null, opacity: 0, scale: 0, x: 0, left: 0, top: 0, width: 0, shift: 0, t, css: 0, motion: false, exiting: false, hidden: false };
   if (!ids.has(el)) ids.set(el, ++w.n$);
   const cs = getComputedStyle(el), m = new DOMMatrix(cs.transform === "none" ? undefined : cs.transform), r = el.getBoundingClientRect();
   const animations = el.getAnimations();
   return {
     node: ids.get(el)!, opacity: Number(cs.opacity), scale: Math.round(m.a * 10_000) / 10_000, x: Math.round(m.e * 10) / 10,
-    left: Math.round(r.left * 10) / 10, width: Math.round(r.width * 10) / 10,
+    left: Math.round(r.left * 10) / 10, top: Math.round(r.top * 10) / 10, width: Math.round(r.width * 10) / 10,
     shift: (cs.translate === "none" ? [0] : cs.translate.split(" ").map((v) => parseFloat(v) || 0)).reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a, 0), t,
     css: animations.filter((a) => a instanceof CSSAnimation || a instanceof CSSTransition).length,
     motion: animations.some((a) => !(a instanceof CSSAnimation || a instanceof CSSTransition)) || !!el.style.transform && el.style.transform !== "none",
@@ -267,9 +267,10 @@ it("a tooltip fades in while easing a few px away from its trigger (no spring, n
   expect(shown.every((s) => s.scale === 1), fmt(opening)).toBe(true);
   const side = await page.locator(tip).getAttribute("data-side");
   const box = (await page.locator(tip).boundingBox())!, trigger = (await tab.boundingBox())!;
-  if (side === "bottom") expect(box.y).toBeGreaterThanOrEqual(trigger.y + trigger.height);
-  else { expect(side).toBe("top"); expect(box.y + box.height).toBeLessThanOrEqual(trigger.y); }
-  const away = shown.map((s) => (side === "bottom" ? -1 : 1) * s.shift); // > 0: toward the trigger
+  // The index's tips open beside it, in the page's margin; with no room there, on the other side.
+  if (side === "right") expect(box.x).toBeGreaterThanOrEqual(trigger.x + trigger.width);
+  else { expect(side).toBe("left"); expect(box.x + box.width).toBeLessThanOrEqual(trigger.x); }
+  const away = shown.map((s) => (side === "right" ? -1 : 1) * s.shift); // > 0: toward the trigger
   expect(between(away, 0.2, 3.9), fmt(opening)).toBe(true);
   expect(away.every((d) => d >= -0.001 && d <= 3.01), fmt(opening)).toBe(true);
   for (let i = 1; i < away.length; i++) expect(away[i]!, fmt(opening)).toBeLessThanOrEqual(away[i - 1]! + 0.001);
@@ -292,18 +293,19 @@ it("a confirmation dialog springs open and eases out over the page, which is usa
   await browserExpect(page.getByRole("button", { name: "Pause Morning brief" })).toBeFocused();
 });
 
-it("the Study's tab underline glides to the new tab (Motion's layout animation) and ends at the tab's own width", async () => {
+it("the Study's index highlight glides to the page picked (Motion's layout animation) and ends on that page's row", async () => {
   const page = await openHeld("study/todos");
-  const line = '[data-slot="tabs-indicator"]';
-  const from = await page.locator(line).evaluate((el) => el.getBoundingClientRect().left);
+  const pill = '#study [role="tablist"] [data-slot="selection-pill"]';
+  const from = await page.locator(pill).evaluate((el) => el.getBoundingClientRect().top);
   const cost = page.getByRole("tab", { name: "Cost" });
-  const to = await cost.evaluate((el) => el.getBoundingClientRect().left + 6);
-  const frames = await watch(page, line, () => cost.click(), (s) => s.node !== null && Math.abs(s.left - to) < 0.5 && Math.abs(s.scale - 1) < 0.0005);
-  const lefts = present(frames).map((s) => s.left);
-  // Partway across on some frames: it travels, it does not jump.
-  expect(between(lefts, from + 20, to - 20), fmt(frames)).toBe(true);
+  const to = await cost.evaluate((el) => el.getBoundingClientRect().top);
+  expect(to - from).toBeGreaterThan(100);
+  const frames = await watch(page, pill, () => cost.click(), (s) => s.node !== null && Math.abs(s.top - to) < 0.5 && Math.abs(s.scale - 1) < 0.0005);
+  const tops = present(frames).map((s) => s.top);
+  // Partway down on some frames: it travels, it does not jump.
+  expect(between(tops, from + 20, to - 20), fmt(frames)).toBe(true);
   expect(present(frames).every((s) => s.css === 0), fmt(frames)).toBe(true);
-  expect(frames.at(-1)!.width).toBeCloseTo(await cost.evaluate((el) => el.getBoundingClientRect().width - 12), 0);
+  expect(frames.at(-1)!.width).toBeCloseTo(await cost.evaluate((el) => el.getBoundingClientRect().width), 0);
 });
 
 /** The viewer opened at the first picture. */

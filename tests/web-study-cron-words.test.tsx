@@ -67,7 +67,7 @@ describe("a schedule in words", () => {
   });
 });
 
-describe("a Cron card", () => {
+describe("a Cron row", () => {
   it("names the conversation, says when in the rail's words, and leaves out what is unknown", async () => {
     await act(async () => root.render(createElement(CronJobRow, { job: job(), sessions })));
     const text = host.textContent!;
@@ -79,6 +79,9 @@ describe("a Cron card", () => {
     expect(text).not.toContain("Enabled");
     expect(text).not.toContain("—");
     expect(text).not.toContain("Last run");
+    // Its state is a mark of its own shape: a dot while a run is ahead.
+    expect(host.querySelector("[data-status-mark]")!.getAttribute("data-status-mark")).toBe("active");
+    expect(host.querySelector("[data-cron-message]")!.textContent).toBe("m");
   });
   it("badges a paused job, and a conversation the catalog does not list keeps its key", async () => {
     await act(async () => root.render(createElement(CronJobRow, { job: job({ enabled: false, sessionId: "unknown", lastRunAt: Date.now() - 60_000, lastStatus: "ok" }), sessions })));
@@ -86,10 +89,36 @@ describe("a Cron card", () => {
     expect(host.textContent).not.toContain("Next run");
     expect(host.textContent).toContain("Last run ok");
     expect(host.querySelector("[data-cron-target]")!.textContent).toBe("telegram:-2");
+    expect(host.querySelector("[data-status-mark]")!.getAttribute("data-status-mark")).toBe("waiting");
+  });
+  it("says how the last run went and when, in its colour when it went wrong, with a mark of its own", async () => {
+    const ran = Date.now() - 60_000;
+    await act(async () => root.render(createElement(CronJobRow, { job: job({ lastRunAt: ran, lastStatus: "error" }), sessions })));
+    expect(host.querySelector("[data-cron-last]")!.textContent).toBe(`Last run failed (${formatWhen(ran)})`);
+    expect(host.querySelector("[data-cron-last] .text-destructive")).not.toBeNull();
+    expect(host.querySelector("[data-status-mark]")!.getAttribute("data-status-mark")).toBe("failed");
+    await act(async () => root.render(createElement(CronJobRow, { job: job({ enabled: false, nextRunAt: null, lastRunAt: ran, interruptedAt: ran }), sessions })));
+    expect(host.querySelector("[data-cron-last]")!.textContent).toBe(`Interrupted (${formatWhen(ran)})`);
+    expect(host.querySelector("[data-cron-last] .text-warn")).not.toBeNull();
+    expect(host.querySelector("[data-status-mark]")!.getAttribute("data-status-mark")).toBe("needsYou");
+    await act(async () => root.render(createElement(CronJobRow, { job: job({ nextRunAt: null }), sessions })));
+    expect(host.querySelector("[data-cron-last]")).toBeNull();
+    expect(host.querySelector("[data-status-mark]")!.getAttribute("data-status-mark")).toBe("queued");
+  });
+  it("shows a message that is more than its first line whole on demand", async () => {
+    await act(async () => root.render(createElement(CronJobRow, { job: job({ message: "First line\nSecond line" }), sessions })));
+    const message = host.querySelector<HTMLElement>("[data-cron-message]")!;
+    const more = host.querySelector<HTMLButtonElement>("[data-cron-more]")!;
+    expect(message.className).toContain("line-clamp-1");
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => more.click());
+    expect(message.className).not.toContain("line-clamp-1");
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    expect(more.getAttribute("aria-label")).toBe("Show less of the message");
   });
 });
 
-describe("a Cron card over time", () => {
+describe("a Cron row over time", () => {
   afterEach(() => { vi.useRealTimers(); });
   it("a paused one-shot (its next run cleared) still says when it was set for", async () => {
     const at = new Date(2026, 10, 14, 12, 30);
@@ -123,15 +152,15 @@ describe("a Cron card over time", () => {
   });
 });
 
-describe("an MCP card", () => {
+describe("an MCP row", () => {
   it("badges a disabled server only", async () => {
     const view: WebMcpView = { missing: false, live: { available: true, sessions: [], oauth: [] }, servers: [
       { name: "on-server", enabled: true, type: "stdio", oauth: false, timeout: null, alwaysLoad: false, configured: [], target: null, problem: null },
       { name: "off-server", enabled: false, type: "stdio", oauth: false, timeout: null, alwaysLoad: false, configured: [], target: null, problem: null }] };
     answers.set("/mcp", view);
     await act(async () => root.render(createElement(Study, { page: "mcp", onPage: () => {}, reload: 0, mutator: {} as never })));
-    const card = (name: string) => [...host.querySelectorAll("li")].find((li) => li.querySelector("h2")?.textContent === name)!;
-    const badges = (name: string) => [...card(name).querySelectorAll("[data-slot=badge]")].map((badge) => badge.textContent);
+    const card = (name: string) => [...host.querySelectorAll("li")].find((li) => li.querySelector("h3")?.textContent === name)!;
+    const badges = (name: string) => [...card(name).querySelectorAll("[data-chip]")].map((badge) => badge.textContent);
     expect(badges("on-server")).toEqual(["stdio"]);
     expect(badges("off-server")).toEqual(["stdio", "Disabled"]);
   });

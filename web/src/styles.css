@@ -512,11 +512,12 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   12%, 55% { background-color: color-mix(in srgb, var(--primary) 10%, transparent); outline: 8px solid color-mix(in srgb, var(--primary) 10%, transparent); }
   100% { background-color: transparent; outline: 8px solid transparent; }
 }
-.flash-card { animation: flash-card 2500ms var(--ease-soft) both; }
-@keyframes flash-card {
-  0% { background-color: var(--card); }
-  8%, 68% { background-color: color-mix(in srgb, var(--accent) 60%, var(--card)); }
-  100% { background-color: var(--card); }
+/* A row linked to (the Study's Cron page): a tint of the row itself, which stands on the paper with no box to ring. */
+.flash-row { animation: flash-row 2500ms var(--ease-soft) both; }
+@keyframes flash-row {
+  0% { background-color: transparent; }
+  8%, 68% { background-color: color-mix(in srgb, var(--primary) 13%, transparent); }
+  100% { background-color: transparent; }
 }
 
 /* The entrance when the page is first opened (intro.ts): the frame fades in, names rise a moment later,
@@ -562,7 +563,7 @@ html[data-theme-switch="fade"]::view-transition-new(theme-toggle) { animation: n
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
   /* The highlight still shows, without the fade. */
   .flash-message { background-color: color-mix(in srgb, var(--primary) 10%, transparent); outline: 8px solid color-mix(in srgb, var(--primary) 10%, transparent); }
-  .flash-card { background-color: color-mix(in srgb, var(--accent) 60%, var(--card)); }
+  .flash-row { background-color: color-mix(in srgb, var(--primary) 13%, transparent); }
 }
 /* The wide-content fade follows the reader's own scroll, not a clock: it stays under reduced motion. */
 @media (prefers-reduced-motion: reduce) {

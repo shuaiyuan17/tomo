@@ -84,7 +84,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 const server = (name: string, extra: Partial<WebMcpServer> = {}): WebMcpServer => ({
   name, enabled: true, type: "stdio", oauth: false, timeout: null, alwaysLoad: false, configured: [], target: null, problem: null, rev: "a".repeat(32), ...extra });
-const card = (name: string) => [...host.querySelectorAll("li")].find((li) => li.querySelector("h2")?.textContent === name)!;
+const card = (name: string) => [...host.querySelectorAll("li")].find((li) => li.querySelector("h3")?.textContent === name)!;
 const button = (scope: ParentNode, text: string) => [...scope.querySelectorAll("button")].find((b) => b.textContent === text || b.getAttribute("aria-label") === text)!;
 async function show(view: WebMcpView) {
   answers.set("/mcp", view);
@@ -117,6 +117,9 @@ describe("adding a server", () => {
     await act(async () => { type(host.querySelector<HTMLTextAreaElement>("#mcp-paste")!, '{ "command": "notes-mcp" }'); });
     await act(async () => { button(host, "Add to config.json").click(); });
     expect(host.textContent).toContain("This entry has no name");
+    // The button that opened the form does not close it over what is typed.
+    await act(async () => { button(host, "Add a server").click(); });
+    expect(host.querySelector<HTMLTextAreaElement>("#mcp-paste")!.value).toContain("notes-mcp");
     expect(mutated).toEqual([]);
   });
 

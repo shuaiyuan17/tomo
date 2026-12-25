@@ -16,6 +16,7 @@ export const study = {
     groups: "每个群聊能在这台机器上做什么。",
     config: "这个浏览器的界面语言，以及已保存的 config.json。只显示已知不敏感的文本，其余都隐藏。",
   },
+  group: { conversation: "当前对话", running: "运行", setup: "设置" }, choosePage: "{{page}}：选择页面",
   refresh: "刷新", sections: "书房分区", chooseConversation: "在侧边栏选一个对话。",
   error: {
     memory_not_found: "这个文件不可用。", memory_limit: "文件太大，这里显示不了。",
@@ -38,14 +39,13 @@ export const study = {
     },
     sectionNote: {
       you: "每次对话都会带上的内容", groups: "群聊里存下的内容，按群名显示", folders: "文件夹的 README 说明里面放什么",
-      other: "认不出结构的", people_other: "{{count}} 位",
-      topics_other: "{{count}} 个文件 · 按最近改动排",
+      other: "认不出结构的", topics: "按最近改动排",
     },
     self: {
       title: "核心自我", note: "每次对话都从这里开始",
       role: { soul: "{{agent}} 的性格与价值观", agent: "{{agent}} 的做事方式", identity: "{{agent}} 的名字和身份", continuity: "{{agent}} 空闲时做什么" },
       missing: "还没创建 · 正在用内置默认", unreadable: "这里打不开：它是链接，不是文件", tooLarge: "太大了，没法在这里编辑",
-      empty: "这个文件是空的。", edit: "编辑", editing: "正在编辑 {{name}}", save: "保存", saving: "正在保存…", saved: "已保存",
+      empty: "这个文件是空的。", lines_other: "{{count}} 行", edit: "编辑", editing: "正在编辑 {{name}}", save: "保存", saving: "正在保存…", saved: "已保存",
       keys: "⌘S 保存 · Esc 取消", loadLatest: "载入最新版本",
       reloadNote: "保存后会在下一个空闲点重载会话（有 agent 在跑最多等 2 小时）。",
       continuityNote: "保存后从下一次空闲时间运行起生效。",
@@ -98,6 +98,7 @@ export const study = {
     origin: { turn: "当轮写入", pass: "每日整理", upkeep: "每周整理", group: "群里写入", task: "子任务写入", outside: "工具外改动", other: "写入" },
   },
   mcp: {
+    group: { config: "config.json 里的", live: "来自运行中的 session" },
     status: { connected: "已连接", failed: "失败", needsAuth: "需要登录", pending: "连接中", disabled: "已停用", noAnswer: "没有响应" },
     oauth: { loginRequired: "需要登录", authPending: "登录中", authFailed: "登录失败" },
     reconnect: {
@@ -118,7 +119,7 @@ export const study = {
     fromPlugin: "来自 plugin {{plugin}}",
     login: {
       action: "登录", again: "重新登录", starting: "正在打开…", open: "打开登录页",
-      waiting: "在新标签页里完成登录，完成后这张卡片会自己更新。在另一台设备上登录的？把浏览器最后停在的网址贴到这里。",
+      waiting: "在新标签页里完成登录，完成后这个页面会自己更新。在另一台设备上登录的？把浏览器最后停在的网址贴到这里。",
       pastePlaceholder: "http://127.0.0.1:…/callback?code=…", pasteLabel: "浏览器最后停在的网址", pasteAction: "完成",
       pasteCompleted: "已登录。", pasteUsed: "这次登录已经完成过了。", pasteNotMatched: "这不是登录跳转的网址。请贴完整网址，要带 code= 和 state=。",
       pasteUnknown: "没有在等这个网址的登录。点“登录”重新开始。", pasteAmbiguous: "有不止一个登录在等，请贴带 state= 的完整网址。",
@@ -189,7 +190,7 @@ export const study = {
   },
   config: {
     notSet: "未设置", hidden: "已隐藏", chars_other: "{{count}} 个字符", set: "已设置", empty: "空",
-    missing: "还没有 config.json。", general: "通用",
+    heading: "已保存的 config.json", missing: "还没有 config.json。", general: "通用",
     note: "只读 · 保存于 {{when}} · 守护进程实际使用的值在重启前可能不同。",
     truncated: "只列出了前 500 项设置。",
   },
@@ -202,6 +203,14 @@ export const study = {
     option: {
       chat: "你的聊天", app: "应用里，聊天里提醒一下", appOnly: "只在应用里", unset: "默认",
       en: "English", zhHans: "简体中文", low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高",
+    },
+    hint: {
+      proactiveDelivery: "定时任务的回复、报告和通知，这些它主动发的消息发到哪里", model: "没有单独选模型的对话用它",
+      effort: "回答前想多深。“默认”交给模型自己定",
+      locale: "它的通知和命令回复；浏览器没选语言时，这个页面也跟着它", city: "用来查天气：Home 的天色，还有它的空闲时间",
+      showThinking: "除了回复，思考过程也发到聊天里", steering: "回复途中发的消息马上送到。关掉后要等这次回复结束",
+      notifyOwnerOnSuppressedErrors: "群里或定时任务里出的错不显示在聊天里，会单独告诉你",
+      continuity: "隔一阵给它一段自己的时间，用来回顾、整理记忆或提前准备",
     },
     afterRestart: "重启后生效", setBy: "由 {{env}} 设定",
     cityPlaceholder: "未设置", save: "保存",

@@ -5,8 +5,10 @@ import type { WebCost } from "../../src/web/protocol.js";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import { CATEGORIES, modelRows, shareText, usd, type ModelRow } from "./cost.js";
+import { Bar, moreButton } from "./cost-charts.js";
 import { formatCompact, formatNumber } from "./i18n/format.js";
 import { useTranslation } from "./i18n/index.js";
+import { rowHover } from "./study-ui.js";
 
 /** Models listed before "Show more". */
 const MODELS_SHOWN = 5;
@@ -35,11 +37,11 @@ export function ModelList({ cost, open }: { cost: WebCost; open: OpenModels }) {
   const top = Math.max(...rows.map((r) => r.costUsd), 1e-9);
   const hidden = models.slice(MODELS_SHOWN);
   return <>
-    <ul aria-label={t("byModel.label")} className="m-0 list-none space-y-1 p-0">{rows.map((row) => {
+    <ul aria-label={t("byModel.label")} className="m-0 list-none p-0">{rows.map((row) => {
       const key = row.model ?? "";
       return <li key={key}><Model row={row} total={cost.totals.costUsd} top={top} open={open.has(key)} onOpen={(next) => open.set(key, next)} /></li>;
     })}</ul>
-    {foldable && <button type="button" aria-expanded={all} className="mt-3 text-[12px] text-muted-foreground underline-offset-2 hover:underline" onClick={() => setAll(!all)}>
+    {foldable && <button type="button" aria-expanded={all} className={moreButton} onClick={() => setAll(!all)}>
       {all ? t("period.tasksLess") : t("byModel.more", { count: hidden.length, cost: usd(hidden.reduce((sum, m) => sum + m.costUsd, 0)) })}</button>}
   </>;
 }
@@ -52,23 +54,22 @@ function Model({ row, total, top, open, onOpen }: { row: ModelRow; total: number
     { name: t("byModel.cacheRead"), value: formatCompact(row.tokens.cacheRead) }, { name: t("byModel.cacheWrite"), value: formatCompact(row.tokens.cacheCreated) }] : [])];
   return <Collapsible open={open} onOpenChange={onOpen}>
     {/* The spaces between the spans are for the button's spoken name. */}
-    <CollapsibleTrigger data-press="row" title={row.model ?? undefined} className="group/model -mx-2 block w-[calc(100%+1rem)] cursor-pointer rounded-md px-2 py-1.5 text-left hover:bg-foreground/[0.04]">
-      <span className="mb-1 flex items-baseline justify-between gap-3">
-        <span className="flex min-w-0 items-baseline"><span className={cn("truncate text-[13px] group-data-[state=open]/model:break-words group-data-[state=open]/model:whitespace-normal", row.model === null && "text-muted-foreground")}>{row.name}</span>{" "}
-          <span className="ml-2 shrink-0 text-[11px] tabular-nums text-muted-foreground">{shareText(row.costUsd, total)}</span>{" "}
+    <CollapsibleTrigger data-press="row" title={row.model ?? undefined} className={cn(rowHover, "group/model block w-full rounded-[10px] px-3 py-[7px] text-left")}>
+      <span className="flex items-baseline justify-between gap-3">
+        <span className="flex min-w-0 items-baseline"><span className={cn("truncate text-[13px] leading-5 group-data-[state=open]/model:break-words group-data-[state=open]/model:whitespace-normal", row.model === null && "text-muted-foreground")}>{row.name}</span>{" "}
+          <span className="ml-2 shrink-0 text-[12px] tabular-nums text-muted-foreground">{shareText(row.costUsd, total)}</span>{" "}
           <ChevronRight aria-hidden="true" className="ml-1 size-3 shrink-0 self-center text-muted-foreground transition-transform duration-[var(--motion-enter)] group-data-[state=open]/model:rotate-90" /></span>{" "}
-        <span className="shrink-0 text-[13px] tabular-nums">{usd(row.costUsd)}</span></span>
-      <span className="block h-1.5 rounded-full bg-foreground/[0.06]"><span className="growx block h-full rounded-full"
-        style={{ width: `${row.costUsd > 0 ? Math.max(0.6, (row.costUsd / top) * 100) : 0}%`, background: row.model === null ? "var(--muted-foreground)" : "var(--seq-4)" }} /></span>
+        <span className="shrink-0 text-[13px] leading-5 tabular-nums">{usd(row.costUsd)}</span></span>
+      <Bar value={row.costUsd} top={top} color={row.model === null ? "var(--muted-foreground)" : "var(--seq-4)"} />
     </CollapsibleTrigger>
-    <CollapsibleContent className="@container pt-1.5 pb-3">
-      {parts.length > 0 && <ul aria-label={t("period.whoLabel")} className="m-0 mb-2.5 list-none space-y-1 border-b p-0 pb-2.5">{parts.map((c) => <li key={c.key} title={c.hint} className="flex items-center gap-2 text-[12px]">
+    <CollapsibleContent className="@container px-3 pt-1.5 pb-3">
+      {parts.length > 0 && <ul aria-label={t("period.whoLabel")} className="m-0 mb-3 list-none space-y-1 p-0">{parts.map((c) => <li key={c.key} title={c.hint} className="flex items-center gap-2 text-[12px] leading-[17px]">
         <span aria-hidden="true" className="size-2 shrink-0 rounded-[2px]" style={{ background: c.color }} /><span className="min-w-0 flex-1">{c.label}</span>{" "}
-        <span className="text-[11px] tabular-nums text-muted-foreground">{shareText(row.byCategory[c.key], row.costUsd)}</span>{" "}
+        <span className="tabular-nums text-muted-foreground">{shareText(row.byCategory[c.key], row.costUsd)}</span>{" "}
         <span className="min-w-14 text-right tabular-nums">{usd(row.byCategory[c.key])}</span></li>)}</ul>}
       {/* Narrow: the cache figures sit under input and output. */}
       <dl className="m-0 grid grid-cols-3 gap-x-4 gap-y-1.5 @sm:flex @sm:gap-x-6">{figures.map(({ name, value }, i) => <div key={name} className={cn(i === 3 && "col-start-2")}>
-        <dt className="text-[11px] text-muted-foreground">{name}</dt><dd className="m-0 text-[12px] tabular-nums">{value}</dd></div>)}</dl>
+        <dt className="text-[12px] leading-[17px] text-muted-foreground">{name}</dt><dd className="m-0 text-[12px] leading-[17px] tabular-nums">{value}</dd></div>)}</dl>
     </CollapsibleContent>
   </Collapsible>;
 }

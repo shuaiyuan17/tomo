@@ -6,10 +6,10 @@ export const machine = {
   cpu: {
     title: "CPU", busy: "很忙", cores_other: "{{count}} 核",
     load: "负载 {{one}} · {{five}} · {{fifteen}}", loadHint: "最近 1、5、15 分钟平均有多少进程在抢 CPU。超过核数就说明有活在排队。",
-    noLoad: "负载拿不到",
+    noLoad: "负载拿不到", meter: "CPU 占用",
   },
   memory: {
-    title: "内存", swap: "Swap {{used}} / {{total}}", noSwap: "没用到 Swap", swapUnknown: "Swap 拿不到",
+    title: "内存", swap: "Swap {{used}} / {{total}}", noSwap: "没用到 Swap", swapUnknown: "Swap 拿不到", meter: "内存占用",
     pressure: { normal: "压力正常", warning: "压力偏高", critical: "压力很高", unknown: "压力拿不到" },
   },
   history: {

@@ -64,11 +64,12 @@ describe("Study hash routes and jumping to a job", () => {
     expect(html).not.toContain("no longer scheduled");
     expect(renderToStaticMarkup(createElement(CronList, { jobs: [job("abc-123", 1)], focus: "gone" }))).toContain("That job is no longer scheduled.");
   });
-  it("draws the linked job's highlight inside the card, so the scrolling panel cannot clip its sides", async () => {
+  it("draws the linked job's highlight as a tint of the row itself, so the scrolling panel has nothing around it to clip", async () => {
     const { CronJobRow } = await import("../web/src/study-cron.js");
     const html = renderToStaticMarkup(createElement(CronJobRow, { job: job("abc-123", 1), highlighted: true }));
-    const row = /<li[^>]*aria-current="true"[^>]*>/.exec(html)?.[0] ?? "";
-    expect(row).toMatch(/\bring-2\b/);
-    expect(row).toMatch(/\bring-inset\b/);
+    const row = /<li[^>]*aria-current="true"[^>]*>\s*<div[^>]*>/.exec(html)?.[0] ?? "";
+    expect(row).toMatch(/\bflash-row\b/);
+    expect(row).not.toMatch(/\b(ring|outline)-\d/);
+    expect(renderToStaticMarkup(createElement(CronJobRow, { job: job("abc-123", 1) }))).not.toContain("flash-row");
   });
 });

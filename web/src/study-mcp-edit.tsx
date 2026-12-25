@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AlertCircle, Plus, Trash2 } from "lucide-react";
 import { ApiError, mutate } from "./api.js";
 import type { WebMcpEditResult, WebMcpServer } from "../../src/web/protocol.js";
@@ -9,11 +9,13 @@ import { Reveal } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tip } from "@/components/ui/tooltip";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { useFocusBack } from "./focus-back.js";
 import { useTranslation } from "./i18n/index.js";
 import { deferred, say, type Message, type MessageKey } from "./i18n/message.js";
-import { card, meta, type Mutator } from "./study-ui.js";
+import { gutter, HeaderActions, iconButton, meta, panel, type Mutator } from "./study-ui.js";
 
 // i18n-dynamic: study:mcp.edit.*
 
@@ -109,7 +111,10 @@ async function send(path: string, method: "POST" | "PATCH" | "DELETE", body: unk
   }
 }
 
-/** Written to config.json by the daemon; loads after a restart, which the page then offers. */
+/**
+ * Adding a server: the button in the Study's header, and its form at the top of the page. Written to config.json
+ * by the daemon; loads after a restart, which the page then offers.
+ */
 export function McpAdd({ mutator, onAdded }: { mutator: Mutator; onAdded: () => void }) {
   const { t } = useTranslation(["study", "common"]);
   const [open, setOpen] = useState(false);
@@ -134,60 +139,66 @@ export function McpAdd({ mutator, onAdded }: { mutator: Mutator; onAdded: () => 
     } finally { setBusy(false); }
   };
   const writable = !!mutator.bootstrap && mutator.live;
+  const button = useRef<HTMLButtonElement>(null);
+  useFocusBack(button, open, "[data-mcp-add]");
+  const label = cn(meta, "block pb-1.5");
+  const field = "h-8 rounded-lg font-mono text-[12px] md:text-[12px] pointer-coarse:h-9";
   return <>
-    <Reveal open={!open} className="pb-4"><div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <Button variant="outline" size="sm" className="h-8 rounded-lg px-3 text-[12px]" disabled={!writable} onClick={() => { setAdded(null); setOpen(true); }}>
-        <Plus className="size-3.5" />{t("mcp.edit.add.action")}</Button>
-      {added && <span className={meta} role="status">{t("mcp.edit.add.done", { names: added.join(", "), count: added.length })}</span>}
-    </div></Reveal>
-    <Reveal open={open} className="pb-4"><section className={cn(card, "px-5 py-4")} aria-label={t("mcp.edit.add.title")}>
-    <h2 className="m-0 mb-3 text-[14px] font-medium">{t("mcp.edit.add.title")}</h2>
-    <Tabs value={mode} onValueChange={(value) => { setMode(value as "paste" | "form"); setNote(null); }}>
-      <TabsList className="h-8">
-        <TabsTrigger value="paste" className="text-[12px]">{t("mcp.edit.add.pasteTab")}</TabsTrigger>
-        <TabsTrigger value="form" className="text-[12px]">{t("mcp.edit.add.formTab")}</TabsTrigger>
-      </TabsList>
-      <TabsContent value="paste" className="space-y-2">
-        <label htmlFor="mcp-paste" className={cn(meta, "block")}>{t("mcp.edit.paste.label")}</label>
-        <Textarea id="mcp-paste" value={paste} onChange={(event) => setPaste(event.target.value)} rows={8} spellCheck={false} autoComplete="off"
-          className="font-mono text-[12px]" placeholder={t("mcp.edit.paste.placeholder")} />
-        <p className={cn(meta, "m-0")}>{t("mcp.edit.paste.hint")}</p>
-        <label htmlFor="mcp-paste-name" className={cn(meta, "block pt-2")}>{t("mcp.edit.paste.nameLabel")}</label>
-        <Input id="mcp-paste-name" value={name} onChange={(event) => setName(event.target.value)} className="h-8 max-w-64 font-mono text-[12px]" autoComplete="off" spellCheck={false} />
-      </TabsContent>
-      <TabsContent value="form" className="space-y-2">
-        <label htmlFor="mcp-form-name" className={cn(meta, "block")}>{t("mcp.edit.form.name")}</label>
-        <Input id="mcp-form-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="github" className="h-8 max-w-64 font-mono text-[12px]" autoComplete="off" spellCheck={false} />
-        <label htmlFor="mcp-form-target" className={cn(meta, "block")}>{t("mcp.edit.form.target")}</label>
-        <Input id="mcp-form-target" value={target} onChange={(event) => setTarget(event.target.value)} placeholder="npx -y @modelcontextprotocol/server-memory" className="h-8 font-mono text-[12px]" autoComplete="off" spellCheck={false} />
-        <label className={cn("flex items-center gap-2 text-[13px]", !isUrl && "opacity-50")}>
-          <Switch size="sm" checked={oauth && isUrl} disabled={!isUrl} onCheckedChange={setOauth} />{t("mcp.edit.form.oauth")}</label>
-        <p className={cn(meta, "m-0")}>{t("mcp.edit.form.hint")}</p>
-      </TabsContent>
-    </Tabs>
-    {note && <p className="mt-3 mb-0 flex items-start gap-1.5 text-[13px] text-destructive" role="alert"><AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-      <span className="[overflow-wrap:anywhere]">{say(note)}</span></p>}
-    <div className="mt-3 flex flex-wrap items-center gap-2">
-      <Button size="sm" className="h-8 rounded-lg px-3 text-[12px]" disabled={busy || !writable} onClick={() => void submit()}>{busy ? t("mcp.edit.add.running") : t("mcp.edit.add.submit")}</Button>
-      <Button variant="ghost" size="sm" className="h-8 rounded-lg px-3 text-[12px]" disabled={busy} onClick={close}>{t("common:action.cancel")}</Button>
-      <span className={meta}>{t("mcp.edit.add.restartNote")}</span>
-    </div>
-  </section></Reveal>
+    <HeaderActions>
+      <Button ref={button} variant="ghost" size="sm" className="h-8 rounded-lg bg-foreground/[0.06] px-2.5 text-[13px] hover:bg-foreground/[0.1] aria-expanded:bg-foreground/[0.1] max-phone:h-9 pointer-coarse:h-9 dark:hover:bg-foreground/[0.1]" disabled={!writable || busy}
+        aria-expanded={open} onClick={() => { if (open) close(); else { setAdded(null); setOpen(true); } }}><Plus className="size-3.5" strokeWidth={2} />{t("mcp.edit.add.action")}</Button>
+    </HeaderActions>
+    <Reveal open={!!added && !open} className="pb-3"><p className={cn(gutter, "m-0 text-[13px] leading-5 text-muted-foreground")} role="status">{added && t("mcp.edit.add.done", { names: added.join(", "), count: added.length })}</p></Reveal>
+    <Reveal open={open} className="pb-4"><section data-mcp-add="" className={cn(panel, "px-3 pt-3 pb-3.5")} aria-label={t("mcp.edit.add.title")}>
+      <h2 className="m-0 mb-3 text-sm leading-5 font-medium">{t("mcp.edit.add.title")}</h2>
+      <Tabs value={mode} onValueChange={(value) => { setMode(value as "paste" | "form"); setNote(null); }}>
+        <TabsList className="h-8">
+          <TabsTrigger value="paste" className="text-[12px]">{t("mcp.edit.add.pasteTab")}</TabsTrigger>
+          <TabsTrigger value="form" className="text-[12px]">{t("mcp.edit.add.formTab")}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="paste" className="pt-1">
+          <label htmlFor="mcp-paste" className={label}>{t("mcp.edit.paste.label")}</label>
+          <Textarea id="mcp-paste" value={paste} onChange={(event) => setPaste(event.target.value)} rows={8} spellCheck={false} autoComplete="off"
+            className="rounded-lg font-mono text-[12px] md:text-[12px]" placeholder={t("mcp.edit.paste.placeholder")} />
+          <p className={cn(meta, "m-0 mt-1.5")}>{t("mcp.edit.paste.hint")}</p>
+          <label htmlFor="mcp-paste-name" className={cn(label, "pt-3.5")}>{t("mcp.edit.paste.nameLabel")}</label>
+          <Input id="mcp-paste-name" value={name} onChange={(event) => setName(event.target.value)} className={cn(field, "max-w-64")} autoComplete="off" spellCheck={false} />
+        </TabsContent>
+        <TabsContent value="form" className="pt-1">
+          <label htmlFor="mcp-form-name" className={label}>{t("mcp.edit.form.name")}</label>
+          <Input id="mcp-form-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="github" className={cn(field, "max-w-64")} autoComplete="off" spellCheck={false} />
+          <label htmlFor="mcp-form-target" className={cn(label, "pt-3.5")}>{t("mcp.edit.form.target")}</label>
+          <Input id="mcp-form-target" value={target} onChange={(event) => setTarget(event.target.value)} placeholder="npx -y @modelcontextprotocol/server-memory" className={field} autoComplete="off" spellCheck={false} />
+          <label className={cn("mt-3.5 flex items-center gap-2 text-[13px]", !isUrl && "opacity-50")}>
+            <Switch size="sm" checked={oauth && isUrl} disabled={!isUrl} onCheckedChange={setOauth} />{t("mcp.edit.form.oauth")}</label>
+          <p className={cn(meta, "m-0 mt-2")}>{t("mcp.edit.form.hint")}</p>
+        </TabsContent>
+      </Tabs>
+      {note && <p className="mt-3 mb-0 flex items-start gap-1.5 text-[13px] text-destructive" role="alert"><AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+        <span className="[overflow-wrap:anywhere]">{say(note)}</span></p>}
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Button size="sm" className="h-8 rounded-lg px-3.5 text-[13px] pointer-coarse:h-9" disabled={busy || !writable} onClick={() => void submit()}>{busy ? t("mcp.edit.add.running") : t("mcp.edit.add.submit")}</Button>
+        <Button variant="ghost" size="sm" className="h-8 rounded-lg px-3 text-[13px] font-normal pointer-coarse:h-9" disabled={busy} onClick={close}>{t("common:action.cancel")}</Button>
+        <span className={meta}>{t("mcp.edit.add.restartNote")}</span>
+      </div>
+    </section></Reveal>
   </>;
 }
 
-/** On a configured server's card: turn it on or off (`enabled: false`), and remove it (confirmed first). */
-export function McpEntryControls({ server, mutator, onDone }: { server: WebMcpServer; mutator: Mutator; onDone: () => void }) {
+/**
+ * At the end of a configured server's row: turn it on or off (`enabled: false`), and remove it (confirmed first).
+ * Why a switch did not go through is the row's to say (`onRefused`): there is no room for a sentence here.
+ */
+export function McpEntryControls({ server, mutator, onDone, onRefused }: { server: WebMcpServer; mutator: Mutator; onDone: () => void; onRefused: (why: Message | null) => void }) {
   const { t } = useTranslation(["study", "common"]);
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<Message | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<Message | null>(null);
   const path = `/mcp/servers/${encodeURIComponent(server.name)}`;
   const writable = !!mutator.bootstrap && mutator.live && !!server.rev && editable(server.name);
   const toggle = async (enabled: boolean) => {
-    setBusy(true); setNote(null);
-    try { const problem = await send(path, "PATCH", { enabled, rev: server.rev }, mutator); setNote(problem); if (!problem) onDone(); }
+    setBusy(true); onRefused(null);
+    try { const problem = await send(path, "PATCH", { enabled, rev: server.rev }, mutator); onRefused(problem); if (!problem) onDone(); }
     finally { setBusy(false); }
   };
   const remove = async () => {
@@ -198,12 +209,13 @@ export function McpEntryControls({ server, mutator, onDone }: { server: WebMcpSe
       setConfirm(false); onDone();
     } finally { setBusy(false); }
   };
-  return <span className="inline-flex items-center gap-2">
-    {note && <span className="text-[12px] text-destructive" role="alert">{say(note)}</span>}
-    <Switch checked={server.enabled} disabled={busy || !writable} onCheckedChange={(next) => void toggle(next)}
+  return <>
+    <Switch checked={server.enabled} disabled={busy || !writable} onCheckedChange={(next) => void toggle(next)} className="relative mx-1.5 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:-inset-y-2.5"
       aria-label={server.enabled ? t("mcp.edit.toggle.off", { name: server.name }) : t("mcp.edit.toggle.on", { name: server.name })} />
-    <Button variant="ghost" size="icon" className="size-7 rounded-lg text-muted-foreground hover:text-destructive" disabled={busy || !writable}
-      aria-label={t("mcp.edit.remove.label", { name: server.name })} onClick={() => { setError(null); setConfirm(true); }}><Trash2 className="size-3.5" /></Button>
+    <Tip label={t("mcp.edit.remove.action")}>
+      <button type="button" data-press="icon" className={cn(iconButton, "hover:text-destructive disabled:pointer-events-none disabled:opacity-50")} disabled={busy || !writable}
+        aria-label={t("mcp.edit.remove.label", { name: server.name })} onClick={() => { setError(null); setConfirm(true); }}><Trash2 className="size-4" strokeWidth={1.75} aria-hidden="true" /></button>
+    </Tip>
     <AlertDialog open={confirm} busy={busy} onOpenChange={(next) => { if (!next && !busy) { setConfirm(false); setError(null); } }}>
       <AlertDialogContent>
         <AlertDialogHeader>
@@ -218,5 +230,5 @@ export function McpEntryControls({ server, mutator, onDone }: { server: WebMcpSe
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  </span>;
+  </>;
 }

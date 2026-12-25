@@ -1033,6 +1033,61 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
     await page.locator("[data-memory-self-note]").waitFor();
     await snap();
   });
+  // A rollup block opened to read: its period, what it is, and its summary.
+  await s("study", "context-rollup", async (snap) => {
+    await page.goto(`${url}/#study/context`);
+    await page.locator("[data-rollup]").first().click();
+    await page.locator("[data-rollup-dialog]").waitFor();
+    await page.waitForTimeout(300);
+    await snap();
+    await page.keyboard.press("Escape");
+  });
+  // A window filling up, known only as an estimate: the state's colour, and the rows shown as the earlier reading they are.
+  await s("study", "context-estimate", async (snap) => {
+    await page.goto(`${url}/#study/todos`);
+    const [answer] = await Promise.all([page.waitForResponse((response) => /\/sessions\/[^/]+\/context$/.test(response.url())), page.goto(`${url}/#study/context`)]);
+    const reading = await answer.json();
+    await page.route("**/api/v1/sessions/*/context", (route) => route.fulfill({ json: { ...reading, used: 172_000, estimated: true } }));
+    try {
+      await page.getByRole("button", { name: "Refresh" }).click();
+      await page.locator("[data-stale-breakdown]").waitFor();
+      await snap();
+    } finally { await page.unroute("**/api/v1/sessions/*/context"); }
+  });
+  // A listed model in use and another one picked: the current one's mark, and the switch waiting to be confirmed.
+  await s("study", "model-confirm", async (snap) => {
+    await page.goto(`${url}/#study/todos`);
+    const [answer] = await Promise.all([page.waitForResponse((response) => response.url().includes("/api/v1/models?")), page.goto(`${url}/#study/model`)]);
+    const view = await answer.json();
+    await page.route("**/api/v1/models?*", (route) => route.fulfill({ json: { ...view, model: { id: view.options[0].id, label: view.options[0].label }, overridden: true } }));
+    try {
+      await page.getByRole("button", { name: "Refresh" }).click();
+      await page.locator("#study [aria-current=true]").waitFor();
+      await page.getByRole("button", { name: /^Haiku/ }).click();
+      await page.getByRole("button", { name: "Switch model" }).waitFor();
+      await snap();
+      await page.keyboard.press("Escape");
+    } finally { await page.unroute("**/api/v1/models?*"); }
+  });
+  // A group's model: read-only here, so the list marks the current one and offers no choice. The gallery's agent
+  // has no model for the fixture group, so the owner's view stands in, as the server gives a group's.
+  await s("study", "model-group", async (snap) => {
+    await page.goto(`${url}/#study/todos`);
+    const [answer] = await Promise.all([page.waitForResponse((response) => response.url().includes("/api/v1/models?")), page.goto(`${url}/#study/model`)]);
+    const view = await answer.json();
+    const group = await open(vp, theme);
+    try {
+      await group.route("**/api/v1/models?*", (route) => route.fulfill({ json: { ...view, sessionId: new URL(route.request().url()).searchParams.get("session"),
+        model: { id: view.options[1].id, label: view.options[1].label }, writable: false } }));
+      if (phone) await group.locator('button[aria-controls="sidebar"]').click();
+      await group.locator('button[aria-labelledby="session-label session-value"]').click();
+      await group.getByRole("menuitemradio", { name: /climbing/ }).click();
+      if (phone) await group.keyboard.press("Escape");
+      await group.goto(`${url}/#study/model`);
+      await group.getByRole("region", { name: /^Model · / }).waitFor();
+      await snap({ target: group });
+    } finally { await group.close(); }
+  });
   // The machine's own figures are stood in for: the real ones would differ in every run. Tall enough for the whole page.
   await s("study", "machine", async (snap) => {
     await page.route("**/api/v1/machine", (route) => route.fulfill({ json: machineFixture(BASE) }));

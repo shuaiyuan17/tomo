@@ -333,7 +333,7 @@ it("switches the open space's model on the Study's Model page, where the owner's
   await open(1440, 900);
   await newSpace("Rewrite", "Pen");
   await page.evaluate(() => { location.hash = "study/model"; });
-  await browserExpect(page.getByText("Model · Rewrite")).toBeVisible();
+  await browserExpect(page.getByRole("region", { name: "Model · Rewrite" })).toBeVisible();
   const follow = page.getByRole("button", { name: /^Follow default/ });
   await browserExpect(follow).toHaveAttribute("aria-current", "true");
   await page.getByRole("button", { name: /^Haiku 5\.5/ }).click();

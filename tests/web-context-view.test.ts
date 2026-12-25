@@ -115,6 +115,13 @@ describe("the Context page", () => {
     expect(html).toMatch(/role="meter"[^>]*aria-valuenow="128400"/);
     expect(html).toMatch(/role="meter"[^>]*data-tone="calm"/);
     expect([...html.matchAll(/data-segment="(\w+)"/g)].map((m) => m[1])).toEqual(["conversation", "fixed", "reserved"]);
+    // The state is in words and by tone, never by colour alone; the conversation it is about is named.
+    expect(html).toMatch(/data-tone="calm"[^>]*>.*?Room to spare/);
+    expect(html).toContain(">Owner conversation<");
+    expect(html).toContain("Reported by the model at the end of the last turn");
+    // Every piece of the meter is in the legend, with its share of the window.
+    const legend = [...html.matchAll(/<li class="[^"]*whitespace-nowrap[^"]*">(.*?)<\/li>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
+    expect(legend.slice(0, 4)).toEqual(["Conversation 97K 49%", "Always loaded 31.4K 16%", "Compact buffer 3,000", "Free 68.6K 34%"]);
   });
 
   it("does not list free space, the buffer or deferred tools among what fills the window", () => {
@@ -139,6 +146,7 @@ describe("the Context page", () => {
   it("shows a breakdown from another reading as that reading, not as the current measurement", () => {
     const html = render(context({ used: 60_000, estimated: true }));
     expect(html).toContain(">30%<");
+    expect(html).toContain("Estimated at the end of the last turn");
     expect([...html.matchAll(/data-segment="(\w+)"/g)].map((m) => m[1])).toEqual(["used", "reserved"]);
     expect(html).toContain("What filled it");
     expect(html).toContain("data-stale-breakdown");
@@ -163,5 +171,8 @@ describe("the Context page", () => {
     expect(html).toMatch(/184 <span[^>]*>events<\/span>/);
     expect(html).toContain("1 daily");
     expect(html).toContain("−75%");
+    // A block is a row that opens its summary to read; the summary itself is not on the page until then.
+    expect(html).toMatch(/<button[^>]*data-rollup="daily 2026-11-12"[^>]*aria-haspopup="dialog"/);
+    expect(html).not.toContain("Did things.");
   });
 });

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Spaces in the Chinese interface** are called 空间 everywhere; the sidebar heading, the new-space button and a few notes still said "Space".
 - **Pictures sent over iMessage without words**: the web chat drew an empty bubble under them, for the invisible character iMessage puts in the text where a picture sits. It is dropped now.
 - **Shelf in the web app**: the list stands in two columns where there is room for them.
 - **Two follow-ups in quick succession**: a message sent just as Tomo started on the message before it (itself sent while Tomo was replying) was counted as part of that reply, and its own answer, which came after, was sent as if no message had asked for it. Tomo now goes by what the Claude CLI says each turn started with, and each message gets its own answer.

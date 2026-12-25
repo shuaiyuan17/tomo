@@ -11,7 +11,7 @@ const varValue = (name: string) => new RegExp(`${name}:\\s*([^;]+);`).exec(css)?
 
 describe("web fonts", () => {
   it("self-hosts Source Serif 4 400/600, upright and italic, Latin only, with its OFL licence", () => {
-    const faces = css.match(/@font-face\s*{[^}]+}/g) ?? [];
+    const faces = (css.match(/@font-face\s*{[^}]+}/g) ?? []).filter((f) => f.includes('"Source Serif 4";'));
     // Upright and true italic (an emphasis in a reply is drawn, not slanted by the browser).
     expect(faces).toHaveLength(4);
     for (const [weight, style] of [["400", "normal"], ["600", "normal"], ["400", "italic"], ["600", "italic"]]) {
@@ -32,10 +32,22 @@ describe("web fonts", () => {
 
   it("serif and sans stacks fall back to PingFang SC for Chinese, never to a system serif", () => {
     const serif = varValue("--font-serif");
-    expect(serif.startsWith('"Source Serif 4", "PingFang SC"')).toBe(true);
+    expect(serif.startsWith('"Source Serif 4", "Source Serif 4 Fallback", "PingFang SC"')).toBe(true);
     expect(serif.trim().endsWith("sans-serif")).toBe(true);
     expect(serif).not.toMatch(/Georgia|Times|Songti|(^|,\s*)serif\s*$/);
     expect(varValue("--font-sans")).toContain('"PingFang SC"');
+  });
+
+  it("until the serif has loaded, a system one stands in at its width, for Latin only", () => {
+    const faces = (css.match(/@font-face\s*{[^}]+}/g) ?? []);
+    const standIns = faces.filter((f) => f.includes('"Source Serif 4 Fallback";'));
+    expect(standIns).toHaveLength(4);
+    const range = (face: string) => /unicode-range:([^;]+);/.exec(face)![1];
+    for (const face of standIns) {
+      expect(face).toMatch(/src: local\("Georgia[^;]*;/);
+      expect(face).toMatch(/size-adjust: \d+\.\d+%; ascent-override: \d+\.\d+%; descent-override: \d+\.\d+%/);
+      expect(range(face)).toBe(range(faces[0]!));
+    }
   });
 
   it("code falls back to Menlo before the browser's own monospace, which is Courier in Chrome on a Mac", () => {

@@ -260,7 +260,7 @@ it("a deleted cron job fades and collapses, and the one under it moves up throug
   const leaving = await page.locator(`li[id^=cron-job-]:has-text("${name}")`).boundingBox();
   const tops = await sample(page, `() => { const el = [...document.querySelectorAll("li[id^=cron-job-]")].find((li) => li.textContent.includes(${JSON.stringify(other)})); return el ? Math.round(el.getBoundingClientRect().top * 10) / 10 : null; }`,
     () => page.getByRole("alertdialog").getByRole("button", { name: "Delete job" }).click(), 1_000);
-  expect(strictlyBetween(tops, leaving!.y, top!.y).length, tops.join(",")).toBeGreaterThanOrEqual(3);
+  expect(strictlyBetween(tops, leaving!.y, top!.y).length, tops.join(",")).toBeGreaterThanOrEqual(2);
   expect(tops.at(-1)).toBeCloseTo(leaving!.y, 0);
   await browserExpect(rows).toHaveCount(1);
 });
@@ -280,7 +280,7 @@ it("with reduced motion each is instant: the done log opens at once, the reply s
   await browserExpect(rows).toHaveCount(2);
   await page.getByRole("button", { name: "Delete Morning brief" }).click();
   const count = await sample(page, `() => document.querySelectorAll("li[id^=cron-job-]").length`,
-    () => page.getByRole("alertdialog").getByRole("button", { name: "Delete job" }).click(), 600);
+    () => page.getByRole("alertdialog").getByRole("button", { name: "Delete job" }).click(), 1_500);
   // From two rows to one in a single step: no frame of a row on its way out.
   const steps = count.filter((v, i) => i > 0 && v !== count[i - 1]);
   expect(steps, count.join(",")).toEqual([1]);

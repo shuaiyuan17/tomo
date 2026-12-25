@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, createElement } from "react";
+import { act, createElement, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { FileCard, MessageBody, OwnFileCard, SentFileCard, useFileOpener } from "../web/src/message-body.js";
+import { useQuietWhileHidden } from "../web/src/video-player.js";
 import { PREVIEW_LIMIT } from "../web/src/attachments.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -284,5 +285,53 @@ describe("a file in a message opens in the page", () => {
     await act(async () => { host.querySelector("video")!.dispatchEvent(new Event("error")); });
     expect(host.querySelector("video")).toBeNull();
     expect(host.querySelector("[data-file-card] button")!.getAttribute("aria-label")).toBe("Download clip.mov");
+  });
+});
+
+describe("a video in a conversation that is hidden", () => {
+  function Area({ hidden }: { hidden: boolean }) {
+    const area = useRef<HTMLDivElement>(null);
+    useQuietWhileHidden(area, hidden);
+    return createElement("div", { ref: area }, createElement("video"));
+  }
+  /** The area with one video that plays, then hidden. */
+  async function hide(before: (video: HTMLVideoElement) => void = () => {}) {
+    await render(createElement(Area, { hidden: false }));
+    const video = host.querySelector("video")!;
+    let paused = false;
+    Object.defineProperty(video, "paused", { get: () => paused });
+    video.pause = () => { paused = true; };
+    before(video);
+    await render(createElement(Area, { hidden: true }));
+    return { video, start: () => { paused = false; video.dispatchEvent(new Event("play")); } };
+  }
+  const outside = (key: "pictureInPictureElement" | "fullscreenElement", el: Element | null) => Object.defineProperty(document, key, { configurable: true, value: el });
+  afterEach(() => { for (const key of ["pictureInPictureElement", "fullscreenElement"]) Reflect.deleteProperty(document, key); });
+  it("pauses, and one that starts while it is hidden does too", async () => {
+    const { video, start } = await hide();
+    expect(video.paused).toBe(true);
+    start();
+    expect(video.paused).toBe(true);
+    // Shown again, nothing starts it and nothing stops it.
+    await render(createElement(Area, { hidden: false }));
+    expect(video.paused).toBe(true);
+    start();
+    expect(video.paused).toBe(false);
+  });
+  it("plays on in picture in picture or full screen, until it is back in the hidden page", async () => {
+    for (const [key, event] of [["pictureInPictureElement", "leavepictureinpicture"], ["fullscreenElement", "fullscreenchange"]] as const) {
+      const { video } = await hide((el) => outside(key, el));
+      expect(video.paused, key).toBe(false);
+      outside(key, null);
+      video.dispatchEvent(new Event(event));
+      expect(video.paused, key).toBe(true);
+      await render(createElement("div"));
+    }
+    const mode = (value: string) => (el: HTMLVideoElement) => Object.defineProperty(el, "webkitPresentationMode", { configurable: true, value });
+    const { video } = await hide(mode("picture-in-picture"));
+    expect(video.paused).toBe(false);
+    mode("inline")(video);
+    video.dispatchEvent(new Event("webkitpresentationmodechanged"));
+    expect(video.paused).toBe(true);
   });
 });

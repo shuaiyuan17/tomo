@@ -700,3 +700,30 @@ it("a video in a reply still being written plays on once the turn is recorded", 
   await browserExpect.poll(() => video.evaluate((v: HTMLVideoElement & { live?: boolean }) => !v.live && !v.paused && v.muted && v.currentTime > 1)).toBe(true);
   rmSync(dir, { recursive: true, force: true });
 });
+
+it("a video playing in the chat stops when the Study, the Shelf or Home takes its place, and waits there on the way back", async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), "tomo-e2e-video-"));
+  const clip = resolve(dir, "flyby.webm");
+  writeFileSync(clip, readFileSync(resolve(import.meta.dirname, "../fixtures/shelf-clip.webm")));
+  expect(await agent.toolPorts.send.sendToSession("owner", `MEDIA:${clip}`)).toMatchObject({ ok: true });
+  rmSync(dir, { recursive: true, force: true });
+  await page.reload();
+  const video = page.locator("#conversation video");
+  const state = () => video.evaluate((v: HTMLVideoElement & { mine?: boolean }) => ({ mine: v.mine, paused: v.paused, at: v.currentTime }));
+  await browserExpect(video).toBeVisible();
+  await video.evaluate((v: HTMLVideoElement & { mine?: boolean }) => { v.mine = true; v.muted = true; v.loop = true; });
+  const places = page.locator("#sidebar nav");
+  for (const name of ["The Study", "Shelf", "Home"]) {
+    await video.evaluate((v: HTMLVideoElement) => v.play());
+    await browserExpect.poll(async () => (await state()).at).toBeGreaterThan(0.2);
+    await places.getByRole("button", { name, exact: true }).click();
+    await browserExpect(video).toBeHidden();
+    const left = await state();
+    expect(left, name).toMatchObject({ mine: true, paused: true });
+    await places.getByRole("button", { name: "Conversation", exact: true }).click();
+    await browserExpect(video).toBeVisible();
+    // As long as it takes to play on a little, had it started again.
+    await page.waitForTimeout(300);
+    expect(await state(), name).toEqual(left);
+  }
+});

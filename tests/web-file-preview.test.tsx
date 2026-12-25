@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, createElement } from "react";
+import { act, createElement, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { FileCard, MessageBody, SentFileCard, useFileOpener } from "../web/src/message-body.js";
+import { FileCard, MessageBody, OwnFileCard, SentFileCard, useFileOpener } from "../web/src/message-body.js";
+import { useQuietWhileHidden } from "../web/src/video-player.js";
 import { PREVIEW_LIMIT } from "../web/src/attachments.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -230,5 +231,107 @@ describe("a file in a message opens in the page", () => {
     await openFirst();
     expect(clicks).toEqual(["bundle.zip"]);
     expect(dialog()).toBeNull();
+  });
+  /** Boxes the page watches, to say one has come near the view. */
+  const watchBoxes = () => {
+    const seen: Array<() => void> = [];
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private readonly tell: (entries: Array<{ isIntersecting: boolean }>) => void) {}
+      observe() { seen.push(() => this.tell([{ isIntersecting: true }])); }
+      disconnect() {}
+    });
+    return () => act(async () => { for (const tell of seen.splice(0)) tell(); });
+  };
+  const OWN = "/w/memory/incoming-files/2026-11-15/101010_telegram_1_trip.mov";
+  it("a video Tomo or the owner sent is a player in the message, read once it is near the view, in a box that is the same before and after", async () => {
+    const come = watchBoxes();
+    for (const [body, src, url] of [
+      [`MEDIA:web:file:${"a".repeat(32)}:2048:clip.mp4`, `/api/v1/sessions/s1/video?sent=${"a".repeat(32)}#t=0.001`, `/api/v1/sessions/s1/outgoing/${"a".repeat(32)}`],
+      [`[Sent a file: trip.mov (video/quicktime, 2 KB) saved to ${OWN}. Contents not attached to this message — open the path if you need them.]`, `/api/v1/sessions/s1/video?path=${encodeURIComponent(OWN)}#t=0.001`, `/api/v1/sessions/s1/file?path=${encodeURIComponent(OWN)}`],
+    ] as const) {
+      await render(createElement(MessageBody, { key: src, body, sessionId: "s1" }));
+      expect(host.querySelector("[data-file-card]")).toBeNull();
+      const box = host.querySelector("[data-message-video] > div")!;
+      const before = box.className;
+      expect(before).toContain("aspect-video");
+      expect(host.querySelector("video")).toBeNull();
+      await come();
+      const video = host.querySelector("video")!;
+      expect(video.getAttribute("src")).toBe(src);
+      expect([video.controls, video.playsInline || video.hasAttribute("playsinline")]).toEqual([true, true]);
+      expect(video.parentElement).toBe(box);
+      expect(box.className).toBe(before);
+      serve("bytes");
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      await act(async () => { host.querySelector<HTMLButtonElement>("[data-message-video] button")!.click(); await new Promise((r) => setTimeout(r, 10)); });
+      expect(fetched.at(-1)).toEqual({ url, headers: { "x-tomo-request": "1" } });
+    }
+  });
+  it("a video on its way holds the place it will have, with nothing to play or download yet", async () => {
+    const file = { name: "trip.mov", size: "2 KB" };
+    await render(createElement(OwnFileCard, { key: "sending", file, sessionId: "s1", sending: true }));
+    const boxes = () => [...host.querySelectorAll("[data-message-video], [data-message-video] > div")].map((el) => el.className);
+    const sending = boxes();
+    expect(sending).toHaveLength(3);
+    expect(host.querySelector("video, button, [data-file-card]")).toBeNull();
+    await render(createElement(OwnFileCard, { key: "sent", file: { ...file, path: OWN }, sessionId: "s1" }));
+    expect(boxes()).toEqual(sending);
+    expect(host.querySelector("button")).not.toBeNull();
+  });
+  it("a video the browser cannot show becomes its file card", async () => {
+    const come = watchBoxes();
+    await render(createElement(MessageBody, { body: `MEDIA:web:file:${"a".repeat(32)}:2048:clip.mov`, sessionId: "s1" }));
+    await come();
+    await act(async () => { host.querySelector("video")!.dispatchEvent(new Event("error")); });
+    expect(host.querySelector("video")).toBeNull();
+    expect(host.querySelector("[data-file-card] button")!.getAttribute("aria-label")).toBe("Download clip.mov");
+  });
+});
+
+describe("a video in a conversation that is hidden", () => {
+  function Area({ hidden }: { hidden: boolean }) {
+    const area = useRef<HTMLDivElement>(null);
+    useQuietWhileHidden(area, hidden);
+    return createElement("div", { ref: area }, createElement("video"));
+  }
+  /** The area with one video that plays, then hidden. */
+  async function hide(before: (video: HTMLVideoElement) => void = () => {}) {
+    await render(createElement(Area, { hidden: false }));
+    const video = host.querySelector("video")!;
+    let paused = false;
+    Object.defineProperty(video, "paused", { get: () => paused });
+    video.pause = () => { paused = true; };
+    before(video);
+    await render(createElement(Area, { hidden: true }));
+    return { video, start: () => { paused = false; video.dispatchEvent(new Event("play")); } };
+  }
+  const outside = (key: "pictureInPictureElement" | "fullscreenElement", el: Element | null) => Object.defineProperty(document, key, { configurable: true, value: el });
+  afterEach(() => { for (const key of ["pictureInPictureElement", "fullscreenElement"]) Reflect.deleteProperty(document, key); });
+  it("pauses, and one that starts while it is hidden does too", async () => {
+    const { video, start } = await hide();
+    expect(video.paused).toBe(true);
+    start();
+    expect(video.paused).toBe(true);
+    // Shown again, nothing starts it and nothing stops it.
+    await render(createElement(Area, { hidden: false }));
+    expect(video.paused).toBe(true);
+    start();
+    expect(video.paused).toBe(false);
+  });
+  it("plays on in picture in picture or full screen, until it is back in the hidden page", async () => {
+    for (const [key, event] of [["pictureInPictureElement", "leavepictureinpicture"], ["fullscreenElement", "fullscreenchange"]] as const) {
+      const { video } = await hide((el) => outside(key, el));
+      expect(video.paused, key).toBe(false);
+      outside(key, null);
+      video.dispatchEvent(new Event(event));
+      expect(video.paused, key).toBe(true);
+      await render(createElement("div"));
+    }
+    const mode = (value: string) => (el: HTMLVideoElement) => Object.defineProperty(el, "webkitPresentationMode", { configurable: true, value });
+    const { video } = await hide(mode("picture-in-picture"));
+    expect(video.paused).toBe(false);
+    mode("inline")(video);
+    video.dispatchEvent(new Event("webkitpresentationmodechanged"));
+    expect(video.paused).toBe(true);
   });
 });

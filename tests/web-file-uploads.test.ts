@@ -723,6 +723,80 @@ describe("GET /sessions/<id>/pdf: a chat's PDF for the browser's own viewer, onl
   });
 });
 
+describe("a chat's video, for the page's <video>", () => {
+  const VIDEO = { "x-tomo-request": undefined, "sec-fetch-dest": "video", "sec-fetch-mode": "no-cors" };
+  it("serves what Tomo or the owner sent in ranges, as a video type, to the logged-in page only; anything else is refused", async () => {
+    const sessionsDir = join(root, "sessions"), sdkSessionsDir = join(root, "sdk"), assetsDir = join(root, "assets"), workspace = join(root, "workspace");
+    mkdirSync(assetsDir, { recursive: true }); writeFileSync(join(assetsDir, "index.html"), "<!doctype html>");
+    const { SessionStore } = await import("../src/sessions/store.js");
+    const { OutgoingMediaStore, outgoingImagesDir } = await import("../src/web/outgoing-media.js");
+    const sessions = new SessionStore(sessionsDir, 20, sdkSessionsDir);
+    sessions.setSdkSessionId("dm:owner", "sdk-1");
+    sessions.setChatTitle("telegram:-1", "Group");
+    const store = new OutgoingMediaStore(outgoingImagesDir(workspace));
+    const file = (name: string, text: string) => { writeFileSync(join(root, name), text); return store.file("dm:owner", ["r"], join(root, name)).id; };
+    const clip = file("clip.mp4", "0123456789"), mov = file("clip.mov", "mov"), webm = file("clip.webm", "webm"), page = file("page.html", "<!doctype html>"), empty = file("empty.mp4", "");
+    const save = (filename: string, mimeType: string, text: string) => {
+      const path = buildFilePath(workspace, mimeType, { sessionKey: "telegram_test-owner", filename }).fullPath;
+      mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, text);
+      return { filename, mimeType, byteSize: text.length, status: "saved" as const, savedPath: path };
+    };
+    const own = save("trip.mov", "video/quicktime", "abcdefghij"), notes = save("notes.md", "text/markdown", "# Notes");
+    sessions.append("dm:owner", { role: "user", channel: "telegram", timestamp: Date.now(), content: formatFileMarker([own, notes]) });
+    const accessToken = "tomo_web_" + "e".repeat(64);
+    const service = await startWebHttp(0, { accessToken, assetsDir, data: new WebData({ sessionsDir, sdkSessionsDir, workspaceDir: workspace, owner: { name: "owner", telegram: ["test-owner"], imessage: [] } }),
+      subscribe: () => () => {}, rpc: async () => ({ snapshot: { requests: [], blocks: [] }, replay: null }) });
+    const call = (path: string, headers: Record<string, string | undefined> = {}) => new Promise<{ status: number; body: string; headers: HttpIncoming["headers"] }>((resolve, reject) => {
+      const all = Object.fromEntries(Object.entries({ "sec-fetch-site": "same-origin", "sec-fetch-dest": "empty", "x-tomo-request": "1", ...headers }).filter(([, v]) => v !== undefined)) as Record<string, string>;
+      const req = request({ host: "127.0.0.1", port: service.port, path, headers: all }, (res) => {
+        const parts: Buffer[] = []; res.on("data", (part: Buffer) => parts.push(part));
+        res.on("end", () => resolve({ status: res.statusCode!, body: Buffer.concat(parts).toString(), headers: res.headers }));
+      });
+      req.on("error", reject); req.end();
+    });
+    try {
+      const boot = await call(`/api/v1/bootstrap?t=${accessToken}`);
+      const cookie = String(boot.headers["set-cookie"]![0]).split(";")[0];
+      const video = (query: string, headers: Record<string, string | undefined> = {}, key = "dm:owner") => call(`/api/v1/sessions/${webSessionId(key)}/video?${query}`, { cookie, ...VIDEO, ...headers });
+      // What Safari asks first, then a part, then the whole.
+      const probe = await video(`sent=${clip}`, { range: "bytes=0-1" });
+      expect([probe.status, probe.body]).toEqual([206, "01"]);
+      expect(probe.headers).toMatchObject({ "content-type": "video/mp4", "content-range": "bytes 0-1/10", "content-length": "2", "accept-ranges": "bytes",
+        "x-content-type-options": "nosniff", "cache-control": "no-store", "content-security-policy": "sandbox; default-src 'none'" });
+      expect(String(probe.headers["content-disposition"])).toMatch(/^inline; filename="clip\.mp4"/);
+      expect((await video(`sent=${clip}`, { range: "bytes=4-" })).body).toBe("456789");
+      expect(await video(`sent=${clip}`)).toMatchObject({ status: 200, body: "0123456789", headers: { "accept-ranges": "bytes" } });
+      expect((await video(`sent=${clip}`, { range: "bytes=10-" })).status).toBe(416);
+      expect((await video(`sent=${mov}`)).headers["content-type"]).toBe("video/quicktime");
+      expect((await video(`sent=${webm}`)).headers["content-type"]).toBe("video/webm");
+      expect(await video(`sent=${empty}`)).toMatchObject({ status: 200, body: "" });
+      // The owner's: only once a served history page named it.
+      const trip = `path=${encodeURIComponent(own.savedPath)}`;
+      expect((await video(trip)).status).toBe(404);
+      expect((await call(`/api/v1/sessions/${webSessionId("dm:owner")}/messages`, { cookie })).status).toBe(200);
+      expect(await video(trip, { range: "bytes=2-4" })).toMatchObject({ status: 206, body: "cde", headers: { "content-type": "video/quicktime" } });
+      // Not a video by its name, not a file of this chat, a path on the disk, another session's.
+      expect((await video(`sent=${page}`)).status).toBe(404);
+      expect((await video(`path=${encodeURIComponent(notes.savedPath)}`)).status).toBe(404);
+      for (const path of [join(root, "clip.mp4"), join(workspace, "memory", "private", "x.mp4"), join(outgoingImagesDir(workspace), `${clip}.bin`)]) expect((await video(`path=${encodeURIComponent(path)}`)).status).toBe(404);
+      expect((await video(`sent=${clip}`, {}, "telegram:-1")).status).toBe(404);
+      expect((await video(trip, {}, "telegram:-1")).status).toBe(404);
+      expect((await video(`sent=${"0".repeat(32)}`)).status).toBe(404);
+      expect((await video("sent=..%2Findex")).status).toBe(404);
+      expect((await video("")).status).toBe(400);
+      expect((await video(`sent=${clip}&${trip}`)).status).toBe(400);
+      // Only the page's own <video> may leave the API header out.
+      expect((await video(`sent=${clip}`, { cookie: undefined })).status).toBe(401);
+      expect((await video(`sent=${clip}`, { "sec-fetch-site": "cross-site" })).status).toBe(403);
+      expect((await video(`sent=${clip}`, { "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" })).status).toBe(403);
+      expect((await video(`sent=${clip}`, { "sec-fetch-dest": "iframe", "sec-fetch-mode": "navigate" })).status).toBe(403);
+      // More reads than are let run at once, one after another: each gives its place back, refused ones too.
+      for (let i = 0; i < 10; i++) { await video(`sent=${page}`); await video(`sent=${clip}`, { range: "bytes=99-" }); }
+      expect((await video(`sent=${clip}`)).status).toBe(200);
+    } finally { await service.close(); }
+  });
+});
+
 describe("the page's side", () => {
   const file = (name: string, type: string, size = 10) => ({ name, type, size }) as File;
   it("with files on, any file may be attached (images still as images); the caps are the server's", () => {

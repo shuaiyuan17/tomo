@@ -24,6 +24,7 @@ import { useSettledHistory } from "./settled-history.js";
 import { ToolsUnreadableNote } from "./tool-calls.js";
 import { dragHasFiles, imageFiles } from "./uploads.js";
 import type { useHistory } from "./use-history.js";
+import { useQuietWhileHidden } from "./video-player.js";
 import { useSessionTools } from "./use-session-tools.js";
 import { useToday } from "./subsessions.js";
 import { useWebSelector, type WebStore } from "./use-web.js";
@@ -76,6 +77,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const waited = useWaitShown(!!sessionId && historyStatus === "loading" && !hidden);
   const arrival = waited ? { ...intro, className: cn(intro.className, "motion-fade") } : intro;
   const main = useRef<HTMLElement>(null);
+  useQuietWhileHidden(main, hidden);
   const scroller = useRef<ChatScrollerHandle>(null);
   const composer = useRef<ComposerHandle>(null);
   const group = session?.kind === "group";

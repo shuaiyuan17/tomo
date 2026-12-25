@@ -220,10 +220,10 @@ function headerExemption(req: IncomingMessage): HeaderExemption | undefined {
   // served only when the bytes are a PDF, with shelfPdfCsp.
   if (dest === "iframe" && (/^\/api\/v1\/shelf\/(?:file|pdf)\?[^#]*$/.test(url) || /^\/api\/v1\/sessions\/[A-Za-z0-9_-]{43}\/pdf\?[^#]*$/.test(url)
     || /^\/api\/v1\/subsessions\/s[1-9]\d{0,8}\/attachments\/[a-f0-9]{32}\/pdf\?[^#]*$/.test(url))) return "frame";
-  // A shelf video, read by the page's <video> (which cannot send the header
-  // either, and asks in ranges): a same-origin video read only. Served only
-  // for a video name, as a video type with nosniff (api/shelf.ts shelfVideo).
-  if (dest === "video" && /^\/api\/v1\/shelf\/video\?[^#]*$/.test(url)) return "video";
+  // A shelf video, or a chat's, read by the page's <video> (which cannot send the
+  // header either, and asks in ranges): a same-origin video read only. Served only
+  // for a video name, as a video type with nosniff (api/video.ts).
+  if (dest === "video" && /^\/api\/v1\/(?:shelf|sessions\/[A-Za-z0-9_-]{43})\/video\?[^#]*$/.test(url)) return "video";
   return undefined;
 }
 

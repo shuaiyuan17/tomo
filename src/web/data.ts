@@ -1,5 +1,5 @@
 import { Readable } from "node:stream";
-import { constants, statSync } from "node:fs";
+import { closeSync, constants, createReadStream, statSync } from "node:fs";
 import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import { basename, extname, join, sep } from "node:path";
 import { homedir } from "node:os";
@@ -23,6 +23,7 @@ import { MAX_STORED_FILE_BYTES } from "../channels/inbound-storage.js";
 import { IMAGE_HEAD_BYTES, imageSize, sniffImageType } from "./image-type.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "./outgoing-media.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
+import type { OpenVideo } from "./api/video.js";
 export { sniffImageType };
 import { WebError, type SessionTools, type WebShelf, type WebSubsessionAttachment, type WebSubsessionDetail, type WebShelfItem, type WebShelfTrashed, type SubagentBrief, type SubagentPage, type WebCatalog, type WebContext, type WebTodoItem, type WebTodoResolution, type WebTodoResolve, type WebTodos } from "./protocol.js";
 import { readWebTodos, webTodo, webTodoResolution } from "./todos-view.js";
@@ -45,7 +46,7 @@ import { makeShelfFolder, purgeShelfTrash, removeEmptyShelfFolder, restoreShelfF
 import { livePins, readShelfPins, setShelfPin } from "../shelf/pins.js";
 import { OwnerActionLog } from "../owner-actions/log.js";
 import { shelfFileDeleted, shelfFileRestored, shelfFolderDeleted, shelfFolderMade, todoClosed, todoReopened } from "../owner-actions/recorders.js";
-import { isPdfBytes, openShelfFile, readShelf, readShelfFile, shelfKind, shelfVideoType, ShelfUnreadableError, type ShelfFile } from "../shelf/files.js";
+import { isPdfBytes, openShelfFile, readShelf, readShelfFile, shelfKind, shelfVideoType, ShelfUnreadableError } from "../shelf/files.js";
 import { LedgerReader } from "../usage/ledger-reader.js";
 import { PublicMemoryMarks } from "../memory/public-marks.js";
 import { buildCostReport, DEFAULT_RANGE_DAYS, MAX_RANGE_DAYS, type SessionLabel } from "../usage/cost-report.js";
@@ -237,6 +238,12 @@ function sessionActivity(entry: SessionEntry | undefined): Pick<WebCatalog["sess
     stats: { contextUsed: entry?.stats?.contextUsed ?? 0, contextMax: entry?.stats?.contextMax ?? 0, contextEstimated: entry?.stats?.contextEstimated },
   };
 }
+
+/** A checked file (`file.fd`, open) as the video routes read it. */
+const openVideo = (file: { fd: number; size: number; name: string }, type: string): OpenVideo => ({
+  name: file.name, type, size: file.size,
+  read: (start, end) => createReadStream("", { fd: file.fd, start, end }), close: () => { closeSync(file.fd); },
+});
 
 /** Runs in the web process. Never imports the live Agent or starts services. */
 export class WebData {
@@ -751,14 +758,13 @@ export class WebData {
 
   /**
    * A shelf video for the page's `<video>`: shelfFile's checks and a video
-   * extension (shelfVideoType), the same 404 otherwise. The file stays open
-   * for the route to read the range it is asked for; it closes it.
+   * extension (shelfVideoType), the same 404 otherwise.
    */
-  shelfVideo(name: string): { file: ShelfFile; type: string } {
+  shelfVideo(name: string): OpenVideo {
     const type = shelfVideoType(name);
     const file = type && this.options.workspaceDir ? openShelfFile(this.options.workspaceDir, name) : undefined;
     if (!type || !file) throw new WebError(404, "shelf_file_not_found");
-    return { file, type };
+    return openVideo(file, type);
   }
 
   /**
@@ -767,6 +773,32 @@ export class WebData {
    * `stream`. `pdf`: also a `.pdf` name and `%PDF-` bytes.
    */
   async attachmentFile(id: string, path: string, options: { pdf?: boolean } = {}): Promise<{ stream: Readable; size: number; name: string }> {
+    const { file, size, name } = await this.openAttachment(id, path);
+    let opened: FileHandle | undefined = file;
+    try {
+      if (options.pdf) {
+        const head = Buffer.alloc(5);
+        const { bytesRead } = await file.read(head, 0, 5, 0);
+        if (extname(name).toLowerCase() !== ".pdf" || !isPdfBytes(head.subarray(0, bytesRead))) throw new WebError(404, "file_not_found");
+      }
+      // No more than the size that is announced, should the file be growing.
+      const stream = size ? file.createReadStream({ end: size - 1 }) : Readable.from([]);
+      if (size) opened = undefined; // The stream's now.
+      return { stream, size, name };
+    } catch (error) { throw error instanceof WebError ? error : new WebError(404, "file_not_found"); }
+    finally { await opened?.close(); }
+  }
+
+  /** attachmentFile's gates and a video extension, for the page's `<video>`. */
+  async attachmentVideo(id: string, path: string): Promise<OpenVideo> {
+    const { file, size, name } = await this.openAttachment(id, path);
+    const type = shelfVideoType(name);
+    if (!type) { await file.close(); throw new WebError(404, "file_not_found"); }
+    return { name, type, size, read: (start, end) => file.createReadStream({ start, end }), close: () => file.close() };
+  }
+
+  /** attachmentFile's file, checked and left open; the caller closes it. */
+  private async openAttachment(id: string, path: string): Promise<{ file: FileHandle; size: number; name: string }> {
     const refuse = () => new WebError(404, "file_not_found");
     if (!this.catalog().keys.has(id) || !this.files.get(id)?.has(path) || !this.options.workspaceDir) throw refuse();
     let file: FileHandle | undefined;
@@ -789,16 +821,9 @@ export class WebData {
       const again = await realpath(real);
       const there = await lstat(again);
       if (again !== real || there.ino !== stat.ino || there.dev !== stat.dev) throw refuse();
-      if (options.pdf) {
-        if (extname(real).toLowerCase() !== ".pdf") throw refuse();
-        const head = Buffer.alloc(5);
-        const { bytesRead } = await file.read(head, 0, 5, 0);
-        if (!isPdfBytes(head.subarray(0, bytesRead))) throw refuse();
-      }
-      // No more than the size that is announced, should the file be growing.
-      const stream = stat.size ? file.createReadStream({ end: stat.size - 1 }) : Readable.from([]);
-      if (stat.size) file = undefined; // The stream's now.
-      return { stream, size: stat.size, name: basename(real).replace(/[^A-Za-z0-9._-]/g, "_") };
+      const opened = file;
+      file = undefined; // The caller's now.
+      return { file: opened, size: stat.size, name: basename(real).replace(/[^A-Za-z0-9._-]/g, "_") };
     } catch (error) { throw error instanceof WebError ? error : refuse(); }
     finally { await file?.close(); }
   }
@@ -809,6 +834,16 @@ export class WebData {
     const file = key && this.outgoing.read(key, mediaId);
     if (!file) throw new WebError(404, "media_not_found");
     return file;
+  }
+
+  /** outgoingFile's gate and a video extension, for the page's `<video>`. */
+  outgoingVideo(id: string, mediaId: string): OpenVideo {
+    const key = this.catalog().keys.get(id);
+    const file = key && this.outgoing.openFile(key, mediaId);
+    if (!file) throw new WebError(404, "media_not_found");
+    const type = shelfVideoType(file.name);
+    if (!type) { closeSync(file.fd); throw new WebError(404, "media_not_found"); }
+    return openVideo(file, type);
   }
 
   /** A file a sub-session's report carries, by its id in the store; the caller has checked the task's view lists it. */

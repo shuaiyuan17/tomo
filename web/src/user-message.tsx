@@ -6,7 +6,7 @@ import { splitAttachments, type MessagePart } from "./attachments.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { LinkCards, useHiddenLinks } from "./link-cards.js";
 import { Text } from "./markdown.js";
-import { FileCard, filePdfUrl, fileUrl, Lightbox, mediaUrl, Placeholder, ReplyQuote, Thumbnail } from "./message-body.js";
+import { Lightbox, mediaUrl, OwnFileCard, Placeholder, ReplyQuote, Thumbnail } from "./message-body.js";
 import type { ReplyContext } from "./reply.js";
 import { thumbSize, type SentPicture } from "./sent-pictures.js";
 import { AskCard, type Ask } from "./ask.js";
@@ -80,7 +80,7 @@ export function UserMessage({ side, body, reply, sessionId, onQuote, sent, sizes
   if (reply && firstText < 0) add(<Words text="" reply={reply} onQuote={onQuote} />);
   if (local?.ask) add(<AskCard ask={local.ask} className={CARD} />);
   if (local?.images?.length) add(<Pictures shots={local.images.map((src, i) => ({ src, sent: sent?.[i], local: true }))} />);
-  if (local?.files.length) add(<Files>{local.files.map((file, i) => <FileCard key={i} name={file.name} size={file.size === undefined ? undefined : formatSize(file.size)} className={CARD} />)}</Files>);
+  if (local?.files.length) add(<Files>{local.files.map((file, i) => <OwnFileCard key={i} sending file={{ name: file.name, ...(file.size === undefined ? {} : { size: formatSize(file.size) }) }} sessionId={sessionId} className={CARD} />)}</Files>);
   parts.forEach((part, i) => add(piece(part, i === firstText)));
   if (hide) add(<LinkCards text={body} className="my-0 max-w-full gap-1.5 [&_[data-link-card]>*]:rounded-[18px] [&_[data-link-card]>*]:bg-bubble [&>[data-link-card=loading]]:rounded-[18px] [&>[data-link-card=loading]]:bg-bubble" />);
 
@@ -93,8 +93,7 @@ export function UserMessage({ side, body, reply, sessionId, onQuote, sent, sizes
         return { src, sent: (part.paths.length === sent?.length ? sent[i] : undefined) ?? (sizes?.[path] && thumbSize(...sizes[path], part.sticker ? 140 : undefined)), onOpen: () => setViewing(src) };
       })} />;
       case "attachment": return part.files
-        ? <Files>{part.files.map((file, i) => <FileCard key={`${file.name}:${i}`} name={file.name} size={file.size} className={CARD}
-          url={file.path ? fileUrl(sessionId, file.path) : undefined} pdfUrl={file.path ? filePdfUrl(sessionId, file.path) : undefined} />)}</Files>
+        ? <Files>{part.files.map((file, i) => <OwnFileCard key={`${file.name}:${i}`} file={file} sessionId={sessionId} className={CARD} />)}</Files>
         : <span className={cn("inline-flex max-w-full items-center gap-2 bg-bubble px-4 py-2.5 text-[13px] text-muted-foreground", CORNER)}>
           <FileIcon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" /><span className="min-w-0 wrap-anywhere">{part.names.length ? part.names.join(", ") : part.label}</span></span>;
       // What Tomo sent is in Tomo's own messages only.

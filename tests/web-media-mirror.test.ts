@@ -9,6 +9,8 @@ import { isSilentReply } from "../src/agent/text-utils.js";
 import { TurnRunner, type RunWithRetryRequest, type TurnRunnerDeps, type TurnSpec } from "../src/agent/turn-runner.js";
 import { SessionStore } from "../src/sessions/store.js";
 import { WebData } from "../src/web/data.js";
+import { WebChannel } from "../src/channels/web.js";
+import { WatchBus } from "../src/watch/bus.js";
 import { webSessionId } from "../src/web/owner.js";
 import { OutgoingMediaStore, outgoingImagesDir } from "../src/web/outgoing-media.js";
 import { replyTargetFromRawSessionKey } from "../src/sessions/keys.js";
@@ -210,5 +212,71 @@ describe("send_message (proactive) mirrors what it delivered", () => {
     // Text only: nothing mirrored, and the record call keeps its three arguments.
     await service.sendToSession("telegram:12345", "plain", "telegram:12345");
     expect(transcript[1]).toHaveLength(3);
+  });
+});
+
+describe("end to end: a send_message whose first line is an attachment shows on the web history", () => {
+  /** send_message in direct mode to the owner over iMessage, recorded and mirrored as the daemon does; what the history then says. */
+  async function sent(text: string, target = "imessage:+15550000000", session = "dm:owner", barred = false) {
+    const sessionsDir = join(root, "sessions"), sdkSessionsDir = join(root, "sdk");
+    const sessions = new SessionStore(sessionsDir, 20, sdkSessionsDir);
+    const store = new OutgoingMediaStore(outgoingImagesDir(workspace), { isPrivate: (_key, p) => p.includes("/memory/private/") });
+    if (session !== "dm:owner") sessions.setChatTitle(session, "Group");
+    const web = new WebChannel({ name: "owner", telegram: [], imessage: ["+15550000000"] }, new WatchBus(), { outgoingMedia: store });
+    const channel = new FakeChannel("imessage");
+    const service = new ProactiveSendService({
+      getChannel: () => channel,
+      isPrivateMemoryBarred: () => barred,
+      isAttachmentBarred: (_key, path) => path.includes("/memory/private/"),
+      getSummonedIdentity: () => (session === "dm:owner" ? undefined : "owner"),
+      dmReplyTarget: () => ({ channelName: "imessage", chatId: "+15550000000" }),
+      sessionReplyTarget: (key) => replyTargetFromRawSessionKey(key),
+      appendAssistantTranscript: (_key, content, channelName, correlation) => sessions.append(session, { role: "assistant", ...correlation, content, channel: channelName, timestamp: Date.now() }),
+      mirrorMedia: (_key, ref, path) => web.mirrorMedia(session, ref, path),
+      setChatTitle: () => {},
+      listActiveEntries: () => [],
+      queuePendingNote: () => {},
+      originAudience: () => undefined,
+      runDelegateTurn: async () => true,
+    });
+    const result = await service.sendToSession(target, text, "dm:owner");
+    await web.stop();
+    const data = new WebData({ sessionsDir, sdkSessionsDir, owner: { name: "owner", telegram: [], imessage: ["+15550000000"] }, workspaceDir: workspace });
+    const id = webSessionId(session);
+    return { result, channel, data, id, content: async () => (await data.history(id)).messages.at(-1)!.content };
+  }
+  const put = (name: string, bytes: Buffer | string) => { const path = join(root, "tmp", name); mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, bytes); return path; };
+  const FILE = (name: string) => `MEDIA:web:file:[a-f0-9]{32}:\\d+:${name.replaceAll(".", "\\.")}`;
+  const PICTURE = "MEDIA:web:[a-f0-9]{32}";
+
+  it("a video, a picture or any other file sent on its own is the copy filed for it, never its path", async () => {
+    for (const [path, token] of [[put("clip.mp4", "a video"), FILE("clip.mp4")], [picture, PICTURE], [put("notes.zip", "zip"), FILE("notes.zip")]] as const) {
+      const h = await sent(`MEDIA:${path}`);
+      expect(h.result.ok).toBe(true);
+      expect(h.channel.sent.map((m) => m.photo)).toEqual([path]);
+      expect(await h.content(), path).toMatch(new RegExp(`^\\[proactive\\] ${token}$`));
+    }
+  });
+  it("so are several in a row, and one with words around it", async () => {
+    const clip = put("clip.mp4", "a video");
+    expect(await (await sent(`MEDIA:"${clip}"\nMEDIA:${picture}\nboth of them`)).content()).toMatch(new RegExp(`^\\[proactive\\] ${FILE("clip.mp4")}\\n${PICTURE}\\nboth of them$`));
+    expect(await (await sent(`Here:\nMEDIA:${clip}`)).content()).toMatch(new RegExp(`^\\[proactive\\] Here:\\n${FILE("clip.mp4")}$`));
+  });
+  it("a group's history shows neither the file nor its path", async () => {
+    const clip = put("clip.mp4", "a video");
+    const h = await sent(`MEDIA:${clip}`, "telegram:-1", "telegram:-1");
+    expect(await h.content()).toBe("[via dm:owner (summoned)] MEDIA:web:gone");
+  });
+  it("a private file is not filed for a turn that may not read it, and a path in the words opens nothing", async () => {
+    const secret = join(workspace, "memory", "private", "diary.mp4");
+    mkdirSync(join(secret, ".."), { recursive: true });
+    writeFileSync(secret, "private");
+    expect(await (await sent(`MEDIA:${secret}`)).content()).toBe("[proactive] MEDIA:web:gone");
+    expect((await sent(`MEDIA:${secret}`, undefined, undefined, true)).result.ok).toBe(false);
+    // A record that only names a path (nothing was filed under it) says gone; a token written by hand is broken up.
+    const sessions = new SessionStore(join(root, "sessions"), 20, join(root, "sdk"));
+    sessions.append("dm:owner", { role: "assistant", content: `[proactive] MEDIA:${picture}\nMEDIA:web:${"a".repeat(32)}`, channel: "imessage", timestamp: Date.now() });
+    const data = new WebData({ sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk"), owner: { name: "owner", telegram: [], imessage: ["+15550000000"] }, workspaceDir: workspace });
+    expect((await data.history(webSessionId("dm:owner"))).messages.at(-1)!.content).toBe(`[proactive] MEDIA:web:gone\nMEDIA:\u2060web:${"a".repeat(32)}`);
   });
 });

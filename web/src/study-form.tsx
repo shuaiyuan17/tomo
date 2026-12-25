@@ -1,6 +1,5 @@
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { McpRestartNotice } from "./study-mcp.js";
 import { meta } from "./study-ui.js";
 
 /**
@@ -48,12 +47,3 @@ export function SettingRow({ name, nameId, hint, hintId, mark, control, children
   </li>;
 }
 
-/**
- * The offer to restart, as one strip of fill with its button. The notice is the MCP page's (it holds the
- * confirmation and the restart itself); here it stands without an edge or a shadow, its text at the gutter.
- */
-export function RestartStrip({ className, ...props }: ComponentProps<typeof McpRestartNotice> & { className?: string }) {
-  return <div className={cn("*:data-[slot=alert]:mb-0 *:data-[slot=alert]:border-0 *:data-[slot=alert]:bg-block *:data-[slot=alert]:px-3 *:data-[slot=alert]:py-2.5 *:data-[slot=alert]:shadow-none", className)}>
-    <McpRestartNotice {...props} />
-  </div>;
-}

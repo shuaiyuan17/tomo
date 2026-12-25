@@ -47,7 +47,7 @@ import { dayStart, SHELF_WHENS, shelfCategories, shelfCategory, shelfEverything,
 
 registerNamespace("shelf", enShelf, zhShelf);
 
-/** The Study's card surface (study-ui.tsx), restated so this chunk does not pull the Study's in. */
+/** The framed surface of the Shelf's empty states. */
 const card = "rounded-xl border bg-card shadow-(--shadow-card)";
 
 // i18n-dynamic: shelf:kind.*

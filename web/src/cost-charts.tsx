@@ -38,12 +38,6 @@ export function Legend({ items, className }: { items: { label: string; color: st
     <li key={item.label} title={item.hint} className="flex items-center gap-1.5"><span className="size-2 rounded-[2px]" style={{ background: item.color }} />{item.label}</li>)}</ul>;
 }
 
-export function Stat({ label, value, note }: { label: ReactNode; value: ReactNode; note?: ReactNode }) {
-  return <div className="min-w-0"><p className={cn(meta, "m-0")}>{label}</p>
-    <p className="m-0 mt-0.5 text-[20px] leading-tight font-semibold tracking-[-0.01em] tabular-nums">{value}</p>
-    {note && <p className="m-0 mt-0.5 text-[12px] text-muted-foreground">{note}</p>}</div>;
-}
-
 export interface Column { key: string; label: string; title: string; parts: number[] }
 const firstPart = (parts: number[]) => parts.findIndex((p) => p > 0);
 const lastPart = (parts: number[]) => { let last = 0; parts.forEach((p, i) => { if (p > 0) last = i; }); return last; };

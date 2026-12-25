@@ -11,7 +11,8 @@ import { cn } from "@/lib/utils";
 import { ApiError, mutate } from "./api.js";
 import { useTranslation } from "./i18n/index.js";
 import { useResource, useRestartPolling } from "./study-data.js";
-import { Chip, RestartStrip, selectField, settingList, SettingRow, smallButton, textField } from "./study-form.js";
+import { McpRestartNotice } from "./study-mcp.js";
+import { Chip, selectField, settingList, SettingRow, smallButton, textField } from "./study-form.js";
 import { gutter, meta, SectionHeading, type Mutator } from "./study-ui.js";
 
 // i18n-dynamic: study:settings.key.*
@@ -77,7 +78,7 @@ export function StudySettings({ reload, mutator }: { reload: number; mutator: Mu
   return <section aria-labelledby="settings-heading">
     <SectionHeading id="settings-heading">{t("settings.heading")}</SectionHeading>
     <Reveal open={settings.some((s) => s.pending) || restarting} className="pt-1.5 pb-1">
-      <RestartStrip mutator={mutator} started={restarting} onRestarted={onRestarted} notice={t("settings.restartNotice")} />
+      <McpRestartNotice className="mb-0" mutator={mutator} started={restarting} onRestarted={onRestarted} notice={t("settings.restartNotice")} />
     </Reveal>
     <ul className={settingList}>{settings.map((setting) => {
       const value = Object.hasOwn(sending, setting.key) ? sending[setting.key]! : setting.value;

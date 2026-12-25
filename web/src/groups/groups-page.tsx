@@ -14,7 +14,8 @@ import { deferred, type Message, type MessageKey } from "../i18n/message.js";
 import "../i18n/ns-groups.js";
 import { holdReload } from "../safe-reload.js";
 import { useResource, useRestartPolling } from "../study-data.js";
-import { Chip, RestartStrip, selectField, type ChipTone } from "../study-form.js";
+import { McpRestartNotice } from "../study-mcp.js";
+import { Chip, selectField, type ChipTone } from "../study-form.js";
 import { Empty, gutter, Status, type Mutator } from "../study-ui.js";
 import { foldersOf, nothingToSave } from "./draft.js";
 import { GroupEditor, serverLabel, type Draft, type Refused, type Typed } from "./editor.js";
@@ -156,7 +157,7 @@ export function Groups({ reload, mutator, focus }: { reload: number; mutator: Mu
       </div>
       {picked ? <section ref={section} aria-label={named(picked)} className="min-w-0">
         <h2 className={cn(gutter, "m-0 mb-3 hidden truncate text-[16px] leading-6 font-semibold @min-[760px]/study:block")}>{named(picked)}</h2>
-        {(picked.restart || restarting) && <RestartStrip className="mb-3" mutator={mutator} started={restarting} onRestarted={onRestarted} notice={picked.restart ? t(`restart.${picked.restart === "access" && picked.entry.preset !== "owner" ? "stillOwner" : picked.restart}`) : undefined} />}
+        {(picked.restart || restarting) && <McpRestartNotice className="mb-3" mutator={mutator} started={restarting} onRestarted={onRestarted} notice={picked.restart ? t(`restart.${picked.restart === "access" && picked.entry.preset !== "owner" ? "stillOwner" : picked.restart}`) : undefined} />}
         {picked.unreadable ? <p role="alert" className={cn(gutter, "m-0 text-[13px] leading-5 text-destructive")}>{t("problem.unreadable")}<span className="mt-1 block font-mono text-[11px] leading-[17px] [overflow-wrap:anywhere]">{picked.problems[0]?.message}</span></p>
           : <GroupEditor key={picked.id} group={picked} title={named(picked)} servers={value.servers} draft={draftOf(picked)} onDraft={(draft) => onDraft(picked.id, draft)} typed={typed.get(picked.id)} onTyped={(next) => onTyped(picked.id, next)}
             writable={writable} save={(draft, accepted) => save(picked, draft, accepted)} move={() => move(picked)} />}

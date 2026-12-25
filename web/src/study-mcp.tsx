@@ -86,7 +86,7 @@ function useReconnect(server: string, mutator: Mutator, onDone: () => void) {
 }
 
 /** When config.json differs from what the daemon loaded: one strip of fill with what waits and the way to apply it. Restart is confirmed first (it restarts all of Tomo). */
-export function McpRestartNotice({ mutator, started, onRestarted, notice }: { mutator: Mutator; started: boolean; onRestarted: () => void; /** What waits for it, when it is not the MCP servers. */ notice?: string }) {
+export function McpRestartNotice({ mutator, started, onRestarted, notice, className = "mb-4" }: { mutator: Mutator; started: boolean; onRestarted: () => void; /** What waits for it, when it is not the MCP servers. */ notice?: string; className?: string }) {
   const { t } = useTranslation(["study", "common"]);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -101,7 +101,7 @@ export function McpRestartNotice({ mutator, started, onRestarted, notice }: { mu
       setError(err instanceof ApiError ? err.code : "unavailable");
     } finally { setBusy(false); }
   };
-  return <div role="alert" data-restart-notice="" className={cn(panel, "mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 pr-2.5 pl-3")}>
+  return <div role="alert" data-restart-notice="" className={cn(panel, "flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 pr-2.5 pl-3", className)}>
     <RotateCw className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
     <p className="m-0 min-w-0 flex-1 basis-60 text-[13px] leading-5">{started ? t("mcp.restart.started") : notice ?? t("mcp.restart.notice")}</p>
     {!started && <Button size="sm" className="ml-auto h-8 rounded-lg px-3 text-[12px] pointer-coarse:h-9" disabled={!mutator.bootstrap || !mutator.live} onClick={() => { setError(null); setOpen(true); }}>

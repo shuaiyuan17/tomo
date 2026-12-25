@@ -22,7 +22,6 @@ import { useWaitShown } from "./motion.js";
  * in, a figure) is a `panel`.
  */
 
-export const card = "rounded-xl border bg-card shadow-(--shadow-card)";
 /** A page's left and right inset: headings, paragraphs and rows share it, so their words line up. */
 export const gutter = "px-3";
 /** A caption: the smallest text on a page. */

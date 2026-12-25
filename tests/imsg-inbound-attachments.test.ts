@@ -256,6 +256,7 @@ describe("imsg inbound message mapping", () => {
 
   it("stops converting once the message budget is exhausted, and still delivers", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
+    const BUDGET_MS = 600_000;
     await withTempDir("tomo-imsg-budget-", async (dir) => {
       const paths = ["a", "b", "c"].map((n) => {
         const p = join(dir, `${n}.heic`);
@@ -263,13 +264,14 @@ describe("imsg inbound message mapping", () => {
         return p;
       });
 
-      // 40ms of budget; the first conversion alone burns 80ms.
+      // The first conversion alone burns twice the budget. Both are far past what `waitFor` puts on the faked
+      // clock (it advances it at each poll), so a slow machine does not spend the budget before the first.
       const convertHeic = vi.fn(async () => {
-        vi.setSystemTime(Date.now() + 80);
+        vi.setSystemTime(Date.now() + 2 * BUDGET_MS);
         return null;
       });
       const { channel, children, handler } = await startChannel({ config: {
-        convertHeic, probeHeicAlpha: async () => false, imageStoreBaseDir: dir, conversionBudgetMs: 40,
+        convertHeic, probeHeicAlpha: async () => false, imageStoreBaseDir: dir, conversionBudgetMs: BUDGET_MS,
       } });
 
       children[0].notifyMessage(inboundMessage({

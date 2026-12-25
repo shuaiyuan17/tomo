@@ -65,6 +65,11 @@ export function parseWatchRowCommand(text: string): WatchRowCommand | undefined 
   return { command, args: tasksCommand ? tasksCommand.args : rest.join(" ") };
 }
 
+/** Without the U+FFFC iMessage puts in the text where each attachment sits. */
+export function withoutAttachmentPlaceholders(text: string): string {
+  return text.includes("\uFFFC") ? text.replaceAll("\uFFFC", "").trim() : text;
+}
+
 /** The non-empty markers, space-joined, in front of the text (if any). */
 export function composeInboundText(text: string, markers: readonly string[]): string {
   const joined = markers.filter(Boolean).join(" ");

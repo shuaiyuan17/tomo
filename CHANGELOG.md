@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Pictures sent over iMessage without words**: the web chat drew an empty bubble under them, for the invisible character iMessage puts in the text where a picture sits. It is dropped now.
 - **Shelf in the web app**: the list stands in two columns where there is room for them.
 - **Two follow-ups in quick succession**: a message sent just as Tomo started on the message before it (itself sent while Tomo was replying) was counted as part of that reply, and its own answer, which came after, was sent as if no message had asked for it. Tomo now goes by what the Claude CLI says each turn started with, and each message gets its own answer.
 - **Messages sent while Tomo is replying**: when the Claude CLI took such a message into the reply in progress without repeating it back word for word (or at all), Tomo kept waiting for a separate answer that never came, and the message failed after the live-session timeout (10 minutes by default), closing the CLI. Tomo now goes by the CLI's other signs that it took the message (that it started on it, or a reply naming it), and the message is answered as part of that reply.

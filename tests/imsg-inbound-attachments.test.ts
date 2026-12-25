@@ -77,6 +77,8 @@ describe("imsg inbound message mapping", () => {
       children[0].notifyMessage(inboundMessage({ id: 9003, guid: "img-placeholder-3", text: "\uFFFC", attachments: [] }));
       await waitFor(() => expect(handler).toHaveBeenCalledTimes(3));
       expect(handler.mock.calls.map(([msg]) => msg.text)).toEqual(["[Sent an image]", "[Sent an image] look at this", "\uFFFC"]);
+      // The words alone end the text: a message for a task keeps the markers in front of them.
+      expect(handler.mock.calls[1]![0].rawText).toBe("look at this");
       await channel.stop();
     });
   });

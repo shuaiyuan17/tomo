@@ -902,7 +902,7 @@ export class ImsgChannel implements Channel {
       // iMessage has no @mention system: every group message counts as mentioned.
       isMentioned: row.isGroup,
       chatTitle: row.chatTitle,
-      rawText: row.text,
+      rawText: text,
       attachmentCount: rawAttachments.length,
       ...(loaded.voice ? { voice: true } : {}),
       ...(threadOriginatorGuid ? {

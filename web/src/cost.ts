@@ -96,7 +96,7 @@ export function clock(ts: number, timeZone: string): string {
   catch { return formatDate(ts, { hour: "numeric", minute: "2-digit" }); }
 }
 
-/** The eyebrow over a day: "Today so far", "Yesterday" or "That day". */
+/** What a day is to today, said before its date: "Today so far", "Yesterday" or "That day". */
 export function dayEyebrow(date: string, today: string): string {
   return date === today ? i18n.t("cost:day.today") : date === addDays(today, -1) ? i18n.t("cost:day.yesterday") : i18n.t("cost:day.other");
 }

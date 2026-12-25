@@ -27,7 +27,7 @@ export const cost = {
   empty: { heading: "还没有记录", body: "从现在起每一轮对话都会写进用量账本，结束后估算费用马上就会显示在这里。" },
   calendar: { heading: "十周", since: "自 {{day}} 起", pick: "选一天" },
   footnote: "金额是 Claude SDK 按 API 标价的估算。订阅是固定月费，所以把它当作工作量来看，而不是账单。9 月 23 日之前恢复的 session 会被多算；那些天用虚线表示，不参与比较。",
-  quota: { sampled: "采样于 {{when}}", asOf: " · 截至 {{when}}" },
+  quota: { sampled: "采样于 {{when}}", asOf: "截至 {{when}}" },
   glance: {
     heading: "概览", apiEquivalent: "按 API 计", thisWeek: "本周", noComparison: "还没有可比的数据", weekBefore: "上周 {{cost}}",
     days30: "30 天", includesOvercounted: "包含多算的天数", recorded_other: "记录了 {{count}} 天",

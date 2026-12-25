@@ -112,6 +112,45 @@ it("an empty ledger says nothing is recorded yet, with no quota bar", async () =
   await browserExpect(page.locator("#study").getByRole("region", { name: "Plan usage" })).toHaveCount(0);
 });
 
+it("the picked day leads, with the calendar beside its total where there is room and under it on a phone; picking another day moves what is under it once", async () => {
+  await boot({});
+  const boxes = (target: Page) => target.evaluate(() => {
+    const box = (el: Element | null) => { const r = el!.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
+    return { total: box(document.querySelector('[data-testid="day-cost"]')), calendar: box(document.querySelector('#study section[aria-label="Ten weeks"]')),
+      chart: box(document.querySelector('#study [role="group"][aria-label="Cost by hour"]')) };
+  });
+  const page = await open({ viewport: { width: 1280, height: 900 } });
+  await browserExpect(page.getByRole("region", { name: longDay(day(0)) }).getByTestId("day-cost")).toBeVisible();
+  const wide = await boxes(page);
+  expect(wide.calendar.left).toBeGreaterThan(wide.total.right);
+  expect(wide.calendar.top).toBeLessThan(wide.total.bottom);
+  // The day's chart runs under both, across the column.
+  expect(wide.chart.top).toBeGreaterThan(Math.max(wide.total.bottom, wide.calendar.bottom));
+  expect(wide.chart.right).toBeGreaterThan(wide.calendar.left);
+
+  // While the next day loads, the chart and lists keep their room: the sections under them go to their new place, never up and back.
+  const who = "#study section[aria-label='Who started it']";
+  await page.evaluate((selector) => {
+    const state = { tops: [] as number[], stop: false };
+    (window as typeof window & { tops$: typeof state }).tops$ = state;
+    const tick = () => { state.tops.push(Math.round(document.querySelector(selector)!.getBoundingClientRect().top)); if (!state.stop) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }, who);
+  await page.locator(`[data-day="${day(1)}"]`).click();
+  await browserExpect(page.getByRole("region", { name: longDay(day(1)) }).getByTestId("day-cost")).toBeVisible();
+  await page.waitForTimeout(300);
+  const tops = await page.evaluate(() => { const state = (window as typeof window & { tops$: { tops: number[]; stop: boolean } }).tops$; state.stop = true; return state.tops; });
+  expect(new Set(tops).size).toBeLessThanOrEqual(2);
+  expect(tops.filter((top, i) => i > 0 && top !== tops[i - 1])).toHaveLength(tops[0] === tops.at(-1) ? 0 : 1);
+
+  const phone = await open({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  await browserExpect(phone.getByTestId("day-cost")).toBeVisible();
+  const narrow = await boxes(phone);
+  expect(narrow.calendar.top).toBeGreaterThan(narrow.total.bottom);
+  expect(narrow.chart.top).toBeGreaterThan(narrow.calendar.bottom);
+  expect(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 it("a ledger a few days old shows those days and leaves the rest of the calendar blank; on a phone too", async () => {
   await boot({ days: 3, overcountedDays: 0, limits: false });
   const page = await open(IPHONE_14);

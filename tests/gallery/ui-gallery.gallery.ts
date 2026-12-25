@@ -1225,6 +1225,40 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
     await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
     await page.getByRole("button", { name: "Cancel" }).filter({ visible: true }).first().click();
   });
+  // A past day picked from the calendar, with a column's tooltip; then its costliest turns beside its models, one opened.
+  const costDay = async () => {
+    const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
+    const date = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, "0")}-${String(yesterday.getDate()).padStart(2, "0")}`;
+    await page.goto(`${url}/#study/cost/${date}`);
+    await page.locator(`[data-day="${date}"][aria-pressed="true"]`).waitFor();
+    await page.locator('[data-testid="day-cost"]').waitFor();
+  };
+  await s("study", "cost-day", async (snap) => {
+    await costDay();
+    await page.locator("[data-col]").nth(11).focus();
+    await page.getByRole("tooltip").waitFor();
+    await page.waitForTimeout(400);
+    await snap();
+  });
+  await s("study", "cost-day-lists", async (snap) => {
+    await costDay();
+    await page.getByRole("list", { name: "Cost by model" }).first().getByRole("button").first().click();
+    await page.getByRole("list", { name: "Costliest turns" }).evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(400);
+    await snap();
+  });
+  // The last 30 days, a model opened to who started its turns, its turns and tokens.
+  await s("study", "cost-month", async (snap) => {
+    await page.goto(`${url}/#study/cost`);
+    await page.locator('[data-testid="day-cost"]').waitFor();
+    const who = page.getByRole("region", { name: "Who started it" });
+    await who.getByRole("radio", { name: "30 days" }).click();
+    await page.getByRole("region", { name: "By model" }).getByText("last 30 days").waitFor();
+    await page.getByRole("region", { name: "By model" }).getByRole("button").first().click();
+    await who.evaluate((el) => { el.scrollIntoView({ block: "start" }); el.closest("[role=tabpanel]")?.scrollBy(0, -28); });
+    await page.waitForTimeout(400);
+    await snap();
+  });
   await s("study", "groups-conflict", async (snap) => {
     await page.goto(`${url}/#study/groups`);
     const editor = page.getByTestId("group-editor");

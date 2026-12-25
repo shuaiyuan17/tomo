@@ -16,6 +16,7 @@ export const study = {
     groups: "每个群聊能在这台机器上做什么。",
     config: "这个浏览器的界面语言，以及已保存的 config.json。只显示已知不敏感的文本，其余都隐藏。",
   },
+  group: { conversation: "当前对话", running: "运行", setup: "设置" }, choosePage: "{{page}}：选择页面",
   refresh: "刷新", sections: "书房分区", chooseConversation: "在侧边栏选一个对话。",
   error: {
     memory_not_found: "这个文件不可用。", memory_limit: "文件太大，这里显示不了。",

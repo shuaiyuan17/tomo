@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { AlertCircle } from "lucide-react";
 import type { WebBootstrap } from "./api.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -11,10 +12,45 @@ import { useWaitShown } from "./motion.js";
 
 // i18n-dynamic: study:error.*
 
-/** What the Study's pages share: card and caption styles, a resource's loading / error state, an empty card, and what a write needs. */
+/**
+ * What the Study's pages share: how a page is laid out, a resource's loading / error state, an empty page,
+ * and what a write needs.
+ *
+ * A page stands on the paper itself, with no cards (web/AGENTS.md, "Edges"). Its text starts `gutter` in from
+ * the column's edge, so a row's hover tint has room on both sides of its words; sections are told apart by
+ * space and a `SectionHeading`; a list is `row`s; a region that must read as one thing (a form being filled
+ * in, a figure) is a `panel`.
+ */
 
 export const card = "rounded-xl border bg-card shadow-(--shadow-card)";
-export const meta = "text-[11px] tracking-[0.02em] text-muted-foreground";
+/** A page's left and right inset: headings, paragraphs and rows share it, so their words line up. */
+export const gutter = "px-3";
+/** A caption: the smallest text on a page. */
+export const meta = "text-[12px] leading-[17px] text-muted-foreground";
+/** One item of a list. Add `rowHover` when the row itself opens something. */
+export const row = "rounded-[10px] px-3 py-2.5";
+export const rowHover = "cursor-pointer transition-colors hover:bg-foreground/[0.05] focus-visible:outline-offset-0";
+/** A region set apart by one step of fill, with no edge. */
+export const panel = "rounded-xl bg-block";
+/** An icon button in a row or the page header. */
+export const iconButton = "grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none transition-[background-color,color,scale] hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-foreground/[0.07] data-[state=open]:text-foreground pointer-coarse:size-9";
+
+/** A section's label: one small quiet line, as in the Tasks rail and the Shelf. `count` and `note` follow it, outside the heading itself. */
+export function SectionHeading({ id, count, note, className, children }: { id?: string; count?: ReactNode; note?: ReactNode; className?: string; children: ReactNode }) {
+  return <div className={cn("mb-0.5 flex min-w-0 items-baseline gap-2 px-3 text-[12px] leading-[18px] text-muted-foreground", className)}>
+    <h2 id={id} className="m-0 min-w-0 truncate text-[12px] leading-[18px] font-medium">{children}</h2>
+    {count !== undefined && <span className="shrink-0 tabular-nums">{count}</span>}
+    {note}
+  </div>;
+}
+
+/** Where a page's own actions go: the Study's header, beside Refresh. */
+export const StudyHeader = createContext<HTMLElement | null>(null);
+/** A page's own actions (New job, Add a server), shown in the Study's header. */
+export function HeaderActions({ children }: { children: ReactNode }) {
+  const slot = useContext(StudyHeader);
+  return slot ? createPortal(children, slot) : null;
+}
 
 const ERRORS: Record<string, "error.memory_not_found" | "error.memory_limit" | "error.memory_invalid_path" | "error.cron_unavailable" | "error.config_invalid" | "error.config_unavailable" | "error.session_not_found" | "error.request_limit"> = {
   memory_not_found: "error.memory_not_found", memory_limit: "error.memory_limit",
@@ -26,15 +62,12 @@ const ERRORS: Record<string, "error.memory_not_found" | "error.memory_limit" | "
 /** Default structured skeleton while a Study resource loads (delayed by `motion-wait` so quick reads never flash). */
 function StudyListSkeleton({ rows = 3 }: { rows?: number }) {
   const { t } = useTranslation("common");
-  return <div className="motion-wait space-y-3" role="status">
+  return <div className="motion-wait" role="status">
     <span className="sr-only">{t("state.loading")}</span>
-    {Array.from({ length: rows }, (_, i) => <div key={i} aria-hidden="true" className={cn(card, "px-5 py-4")}>
-      <div className="flex items-center gap-2.5">
-        <Skeleton className="h-4 w-36" />
-        <Skeleton className="h-4 w-14 rounded-md" />
-      </div>
-      <Skeleton className="mt-2.5 h-3 w-56 max-w-full" />
-      <Skeleton className="mt-3 h-3 w-3/4" />
+    {Array.from({ length: rows }, (_, i) => <div key={i} aria-hidden="true" className={row}>
+      <Skeleton className="h-4 w-44 max-w-full" />
+      <Skeleton className="mt-2 h-3 w-72 max-w-full" />
+      <Skeleton className="mt-2 h-3 w-28" />
     </div>)}
   </div>;
 }
@@ -52,9 +85,9 @@ export function Status({ resource, empty, skeleton, children }: { resource: Reso
 }
 
 export function Empty({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
-  return <EmptyCard className={card}>
+  return <EmptyCard className="border-0 bg-transparent py-14 shadow-none">
     <EmptyHeader>
-      {icon && <EmptyMedia variant="icon">{icon}</EmptyMedia>}
+      {icon && <EmptyMedia variant="icon" className="border-0 bg-foreground/[0.05]">{icon}</EmptyMedia>}
       <EmptyDescription>{children}</EmptyDescription>
     </EmptyHeader>
   </EmptyCard>;

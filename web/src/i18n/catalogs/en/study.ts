@@ -14,6 +14,7 @@ export const study = {
     groups: "What each group chat may do on this machine.",
     config: "This browser's language, and the saved config.json. Only known non-sensitive text is shown; everything else is hidden.",
   },
+  group: { conversation: "This conversation", running: "Running", setup: "Setup" }, choosePage: "{{page}}: choose a page",
   refresh: "Refresh", sections: "Study sections", chooseConversation: "Choose a conversation in the sidebar.",
   error: {
     memory_not_found: "That file is not available.", memory_limit: "That file is too large to show here.",

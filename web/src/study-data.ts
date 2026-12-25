@@ -11,8 +11,18 @@ export const POLL_DEADLINE_MS = 25_000;
 
 // i18n-dynamic: study:page.*
 
-export const STUDY_PAGES = ["todos", "memory", "context", "model", "cost", "cron", "mcp", "skills", "machine", "groups", "config"] as const;
-export type StudyPage = typeof STUDY_PAGES[number];
+/**
+ * The Study's pages, as its index lists them: what the agent keeps, what belongs to the conversation
+ * picked in the sidebar, what runs, and what is set up.
+ */
+export const STUDY_GROUPS = [
+  { key: "agent", pages: ["todos", "memory", "skills"] },
+  { key: "conversation", pages: ["context", "model"] },
+  { key: "running", pages: ["cron", "cost", "machine"] },
+  { key: "setup", pages: ["mcp", "groups", "config"] },
+] as const;
+export type StudyPage = typeof STUDY_GROUPS[number]["pages"][number];
+export const STUDY_PAGES: readonly StudyPage[] = STUDY_GROUPS.flatMap((group) => [...group.pages]);
 const STUDY_LABELS = {
   todos: "study:page.todos", memory: "study:page.memory", context: "study:page.context", model: "study:page.model",
   cost: "study:page.cost", cron: "study:page.cron", mcp: "study:page.mcp", skills: "study:page.skills", machine: "study:page.machine", groups: "study:page.groups", config: "study:page.config",

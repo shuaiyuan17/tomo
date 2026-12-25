@@ -5,7 +5,7 @@ export const common = {
   title: { app: "Tomo", shelf: "书架 · Tomo", shelfItem: "{{title}} · 书架 · Tomo", home: "小屋 · Tomo", study: "{{page}} · 书房 · Tomo", group: "{{title}} · Tomo", space: "{{title}} · Tomo" },
   skip: { shelf: "跳到书架", to: "跳到{{target}}", home: "跳到小屋", conversation: "跳到对话" },
   nav: { conversation: "对话", home: "小屋", shelf: "书架", study: "书房" },
-  action: { cancel: "取消", reload: "重新加载", undo: "撤销", retry: "重试", dismiss: "关闭" },
+  action: { cancel: "取消", reload: "重新加载", undo: "撤销", retry: "重试", dismiss: "关闭", close: "关闭" },
   state: { loading: "加载中…" },
   format: { unitPair: "{{first}}{{second}}", separator: " · ", range: "{{from}} – {{to}}", listSeparator: "、" },
   chunk: { failed: "{{what}}没加载出来，刷新页面再试一次。", waiting: "还在加载。Tomo 可能正在重启，页面会自动重试。", screen: "屏幕画面", takeover: "浏览器接管" },

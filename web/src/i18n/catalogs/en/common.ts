@@ -3,7 +3,7 @@ export const common = {
   title: { app: "Tomo", shelf: "Shelf · Tomo", shelfItem: "{{title}} · Shelf · Tomo", home: "Home · Tomo", study: "{{page}} · The Study · Tomo", group: "{{title}} · Tomo", space: "{{title}} · Tomo" },
   skip: { shelf: "Skip to the Shelf", to: "Skip to {{target}}", home: "Skip to Home", conversation: "Skip to conversation" },
   nav: { conversation: "Conversation", home: "Home", shelf: "Shelf", study: "The Study" },
-  action: { cancel: "Cancel", reload: "Reload", undo: "Undo", retry: "Try again", dismiss: "Dismiss" },
+  action: { cancel: "Cancel", reload: "Reload", undo: "Undo", retry: "Try again", dismiss: "Dismiss", close: "Close" },
   state: { loading: "Loading…" },
   format: { unitPair: "{{first}} {{second}}", separator: " · ", range: "{{from}} – {{to}}", listSeparator: ", " },
   chunk: { failed: "{{what}} didn't load. Reload the page to try again.", waiting: "Still loading. Tomo may be restarting; this page keeps trying.", screen: "The screen view", takeover: "The browser takeover" },

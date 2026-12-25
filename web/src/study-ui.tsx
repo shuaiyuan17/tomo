@@ -34,6 +34,17 @@ export const panel = "rounded-xl bg-block";
 /** An icon button in a row or the page header. */
 export const iconButton = "grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none transition-[background-color,color,scale] hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-foreground/[0.07] data-[state=open]:text-foreground pointer-coarse:size-9";
 
+/**
+ * Caption fragments on one wrapping line, a middle dot between them. The dot stays with the fragment before
+ * it, so no line starts with one.
+ */
+export function MetaLine({ className, children }: { className?: string; children: ReactNode[] }) {
+  const parts = children.filter(Boolean);
+  if (!parts.length) return null;
+  return <span className={cn(meta, "flex flex-wrap items-baseline gap-x-1.5", className)}>
+    {parts.map((part, i) => <span key={i} className="inline-flex min-w-0 items-baseline gap-x-1.5">{part}{i < parts.length - 1 && <span aria-hidden="true">·</span>}</span>)}</span>;
+}
+
 /** A section's label: one small quiet line, as in the Tasks rail and the Shelf. `count` and `note` follow it, outside the heading itself. */
 export function SectionHeading({ id, count, note, className, children }: { id?: string; count?: ReactNode; note?: ReactNode; className?: string; children: ReactNode }) {
   return <div className={cn("mb-0.5 flex min-w-0 items-baseline gap-2 px-3 text-[12px] leading-[18px] text-muted-foreground", className)}>

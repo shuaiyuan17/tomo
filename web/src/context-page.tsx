@@ -1,12 +1,12 @@
 /* The Study's Context tab: how full the window is, what fills it, and what has been rolled up (see docs/web-ui.md). */
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import type { WebContext } from "../../src/web/protocol.js";
 import { Dialog } from "@/components/ui/dialog";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { compactionFreed, composeWindow, fillLabel, fillPercent, fillTone, formatPercent, rollupCounts, rollupTitle,
   type FillTone, type WindowComposition, type WindowSegment } from "./context-view.js";
-import { gutter, meta, row, rowHover, SectionHeading } from "./study-ui.js";
+import { gutter, meta, MetaLine, row, rowHover, SectionHeading } from "./study-ui.js";
 import { Text } from "./markdown.js";
 import { formatTokens, formatWhen } from "./study-data.js";
 import { i18n, Trans, useTranslation } from "./i18n/index.js";
@@ -52,13 +52,6 @@ function Key({ swatch, name, tokens, share }: { swatch: string; name: string; to
     <span className="tabular-nums">{formatTokens(tokens)}</span>
     {share && <span className="text-muted-foreground tabular-nums">{share}</span>}
   </li>;
-}
-
-/** Caption fragments on one wrapping line, separated by middle dots. */
-function MetaLine({ className, children }: { className?: string; children: ReactNode[] }) {
-  const parts = children.filter(Boolean);
-  return <span className={cn(meta, "flex flex-wrap items-baseline gap-x-1.5", className)}>
-    {parts.map((part, i) => <span key={i} className="inline-flex min-w-0 items-baseline gap-x-1.5">{i > 0 && <span aria-hidden="true">·</span>}{part}</span>)}</span>;
 }
 
 /** The page's hero: the share of the window in use, its state in words, and the window drawn as its parts. */

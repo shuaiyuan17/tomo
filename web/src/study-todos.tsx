@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, ArrowUpRight, Check, CheckSquare, ChevronRight, CornerDownRight, Ellipsis, MessageCircleQuestion, Minus, Trash2 } from "lucide-react";
 import type { WebTodoItem, WebTodoResolution, WebTodos } from "../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -17,7 +17,7 @@ import { LINK_PROPS } from "./links.js";
 import { useLongPress } from "./long-press.js";
 import { useResource } from "./study-data.js";
 import { listMotion, measureExit, useAppeared, useExiting, useWaitShown } from "./motion.js";
-import { Empty, gutter, iconButton, meta, row, SectionHeading, type Mutator } from "./study-ui.js";
+import { Empty, gutter, iconButton, meta, MetaLine, row, SectionHeading, type Mutator } from "./study-ui.js";
 import { Toast, type Notice, type StuckNotice } from "./toast.js";
 import { closedLabel, groupTodos, isDue, refTarget, reviewLabel, snoozeLabel, summarizeTodos, WAITING_ORDER, type TodoGroup, type TodoSummary, type WaitingOn } from "./todos.js";
 
@@ -185,13 +185,6 @@ function Ref({ value }: { value: string }) {
 }
 
 /** Meta fragments on one wrapping line, separated by middle dots. */
-function MetaLine({ children }: { children: ReactNode[] }) {
-  const parts = children.filter(Boolean);
-  if (!parts.length) return null;
-  return <p className={cn(meta, "mt-1 mb-0 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5")}>
-    {parts.map((part, i) => <span key={i} className="inline-flex min-w-0 items-baseline gap-x-1.5">{i > 0 && <span aria-hidden="true">·</span>}{part}</span>)}</p>;
-}
-
 function TodoRow({ item, now, maxSnoozes, actions, exiting, motion }: { item: WebTodoItem; now: number; maxSnoozes: number; actions: RowActions; exiting: boolean; motion?: string }) {
   const { t } = useTranslation(["todos", "common", "study"]);
   const due = isDue(item, now);
@@ -208,7 +201,7 @@ function TodoRow({ item, now, maxSnoozes, actions, exiting, motion }: { item: We
       <p className="m-0 text-sm leading-5 font-medium [overflow-wrap:anywhere]">{item.title}</p>
       {item.next !== item.title && <p className="mt-0.5 mb-0 flex gap-1.5 text-[13px] leading-[19px] text-foreground/85 [overflow-wrap:anywhere]">
         <CornerDownRight className="mt-[3px] size-[13px] shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" /><span className="sr-only">{t("next")}</span><span className="min-w-0">{item.next}</span></p>}
-      <MetaLine>
+      <MetaLine className="mt-1 gap-y-0.5">
         <span className="font-mono text-[11.5px] tabular-nums">{item.id}</span>
         {item.ref && <Ref value={item.ref} />}
         {snooze && <span className={cn(snooze.last && "text-warn")}>{snooze.last ? t("snoozeLast", { snooze: snooze.text }) : snooze.text}{item.snoozeReason ? t("snoozeReason", { reason: item.snoozeReason }) : ""}</span>}
@@ -273,7 +266,7 @@ function Recent({ recent, more, now, agent }: { recent: WebTodoResolution[]; mor
           {done ? <Check className="mt-[3px] size-3.5 justify-self-center text-primary" strokeWidth={2.25} aria-hidden="true" /> : <Minus className="mt-[3px] size-3.5 justify-self-center text-muted-foreground" strokeWidth={2.25} aria-hidden="true" />}
           <div className="min-w-0">
             <p className={cn("m-0 text-[13px] leading-[19px] [overflow-wrap:anywhere]", !done && "text-muted-foreground line-through decoration-muted-foreground/50")}>{item.title}</p>
-            <MetaLine>
+            <MetaLine className="mt-1 gap-y-0.5">
               <span className="font-mono text-[11.5px] tabular-nums">{item.id}</span>
               {item.reason && <span className="[overflow-wrap:anywhere]">{item.reason}</span>}
               {item.evidence && <Ref value={item.evidence} />}

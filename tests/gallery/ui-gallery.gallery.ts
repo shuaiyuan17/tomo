@@ -1030,11 +1030,10 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
     await page.keyboard.press("Escape");
     await page.locator("[data-skill-dialog]").waitFor({ state: "detached" });
   });
-  await s("study", "pages-menu", async (snap) => {
+  // Where the index has no room beside the page, it is the menu behind the page's name.
+  if (vp === "tablet" || vp === "phone") await s("study", "pages-menu", async (snap) => {
     await reset(page, "#study/todos");
-    const menu = page.locator("[data-study-pages]");
-    if (!await menu.isVisible()) return;
-    await menu.click();
+    await page.locator("[data-study-pages]").click();
     await page.locator('[data-study-page="memory"]').waitFor();
     await page.waitForTimeout(300);
     await snap();

@@ -94,11 +94,11 @@ describe("a Cron row", () => {
   it("says how the last run went and when, in its colour when it went wrong, with a mark of its own", async () => {
     const ran = Date.now() - 60_000;
     await act(async () => root.render(createElement(CronJobRow, { job: job({ lastRunAt: ran, lastStatus: "error" }), sessions })));
-    expect(host.querySelector("[data-cron-last]")!.textContent).toBe(`·Last run failed (${formatWhen(ran)})`);
+    expect(host.querySelector("[data-cron-last]")!.textContent).toBe(`Last run failed (${formatWhen(ran)})`);
     expect(host.querySelector("[data-cron-last] .text-destructive")).not.toBeNull();
     expect(host.querySelector("[data-status-mark]")!.getAttribute("data-status-mark")).toBe("failed");
     await act(async () => root.render(createElement(CronJobRow, { job: job({ enabled: false, nextRunAt: null, lastRunAt: ran, interruptedAt: ran }), sessions })));
-    expect(host.querySelector("[data-cron-last]")!.textContent).toBe(`·Interrupted (${formatWhen(ran)})`);
+    expect(host.querySelector("[data-cron-last]")!.textContent).toBe(`Interrupted (${formatWhen(ran)})`);
     expect(host.querySelector("[data-cron-last] .text-warn")).not.toBeNull();
     expect(host.querySelector("[data-status-mark]")!.getAttribute("data-status-mark")).toBe("needsYou");
     await act(async () => root.render(createElement(CronJobRow, { job: job({ nextRunAt: null }), sessions })));

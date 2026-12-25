@@ -11,8 +11,8 @@ import { MemoryText, type MemoryLineMark } from "./markdown.js";
 import { formatWhen, memoryFileHash, memoryPathFromFocus, useResource } from "./study-data.js";
 import { formatDate, formatList, formatNumber } from "./i18n/format.js";
 import { useTranslation } from "./i18n/index.js";
-import { Empty, gutter, iconButton, meta, row, rowHover, SectionHeading, Status, type Mutator } from "./study-ui.js";
-import { besideGrid, besideList, chip, chipTint, CoreSelf, CoreSelfSide, Dots, Face, isPersonaFile, PersonaFileView, reader, readerText, rowButton, rowList, sideRow, textLink } from "./study-persona.js";
+import { Empty, gutter, iconButton, meta, MetaLine, row, rowHover, SectionHeading, Status, type Mutator } from "./study-ui.js";
+import { besideGrid, besideList, chip, chipTint, CoreSelf, CoreSelfSide, Face, isPersonaFile, PersonaFileView, reader, readerText, rowButton, rowList, sideRow, textLink } from "./study-persona.js";
 
 // i18n-dynamic: study:memory.section.*
 // i18n-dynamic: study:memory.channel.*
@@ -466,11 +466,11 @@ function PersonRow({ person, own, onOpen }: { person: WebMemoryPerson; own?: boo
   return <Item data-memory-person={person.path} face={<Avatar name={person.name} />} marks={person.marks} onClick={() => onOpen(person.path)}
     name={<><span className="font-medium">{person.name}</span>{person.aliases.length > 0 && <span className="ml-2 text-[12px] text-muted-foreground">{person.aliases.join(" · ")}</span>}</>}>
     {under && <span className={cn(caption, "truncate")}>{under}</span>}
-    <Dots className="mt-0.5">{[
+    <MetaLine className="mt-0.5">{[
       person.timezoneInvalid ? <span key="zone" className="text-warn">{t("memory.person.badTimezone")}</span>
         : time && <span key="zone" className="inline-flex items-center gap-1 tabular-nums"><Clock className="size-3 shrink-0 self-center" aria-hidden="true" />{time}</span>,
       ...(channels.length ? channels : [t("memory.person.noChannels")]),
-    ]}</Dots>
+    ]}</MetaLine>
   </Item>;
 }
 

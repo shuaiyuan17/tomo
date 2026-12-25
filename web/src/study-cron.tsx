@@ -129,12 +129,14 @@ export function CronJobRow({ job, actions, highlighted, sessions, motion, editor
             <Icon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             <span title={schedule.title} className={cn(schedule.raw && "font-mono")}>{schedule.text}</span>
             {at ? <span data-cron-at>· {at}</span> : null}
-            {/* The dot goes with what follows it, so a line never ends on one. */}
-            <span className="inline-flex min-w-0 items-baseline gap-x-1.5"><span aria-hidden="true">·</span>
-              {target ? <span data-cron-target title={job.sessionKey}>{target}</span> : <span data-cron-target className="font-mono [overflow-wrap:anywhere]">{job.sessionKey}</span>}</span>
+            {/* A dot stays with what is before it, so no line starts with one. */}
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex min-w-0 items-baseline gap-x-1.5">
+              {target ? <span data-cron-target title={job.sessionKey}>{target}</span> : <span data-cron-target className="font-mono [overflow-wrap:anywhere]">{job.sessionKey}</span>}
+              {last && <span aria-hidden="true">·</span>}</span>
           </p>
           {/* The last run only when there was one; one that went wrong in its colour. */}
-          {last && <p data-cron-last={last.tone} className="m-0 flex min-w-0 items-center gap-x-1.5"><span aria-hidden="true">·</span>
+          {last && <p data-cron-last={last.tone} className="m-0 flex min-w-0 items-center gap-x-1.5">
             <span className={LAST_TONE[last.tone]}>{job.lastRunAt ? t("lastAt", { status: last.label, when: formatWhen(job.lastRunAt) }) : last.label}</span></p>}
         </div>
       </div>

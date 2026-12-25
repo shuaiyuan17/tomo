@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Coffee, Heart, IdCard, Info, Pencil, Workflow, type LucideIcon } from "lucide-react";
 import type { WebPersonaFile, WebPersonaList, WebPersonaName } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { Text } from "./markdown.js";
 import { useAgentName } from "./agent-name.js";
 import { formatWhen, type Resource } from "./study-data.js";
 import { useTranslation } from "./i18n/index.js";
-import { gutter, meta, row, rowHover, Status, type Mutator } from "./study-ui.js";
+import { gutter, meta, MetaLine, row, rowHover, Status, type Mutator } from "./study-ui.js";
 
 // i18n-dynamic: study:memory.self.role.*
 // i18n-dynamic: study:memory.self.error.*
@@ -48,14 +48,6 @@ export const textLink = "relative inline-flex shrink-0 cursor-pointer items-cent
 export function Face({ icon: Icon, className }: { icon: LucideIcon; className?: string }) {
   return <span aria-hidden="true" className={cn("mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg", className ?? "bg-foreground/[0.06] text-muted-foreground")}>
     <Icon className="size-[18px]" strokeWidth={1.75} /></span>;
-}
-
-/** Caption fragments on one wrapping line, a middle dot between them; the dot stays with the fragment before it, so no line starts with one. */
-export function Dots({ className, children }: { className?: string; children: ReactNode[] }) {
-  const parts = children.filter(Boolean);
-  if (!parts.length) return null;
-  return <span className={cn(meta, "flex flex-wrap items-baseline gap-x-1.5", className)}>
-    {parts.map((part, i) => <span key={i} className="inline-flex min-w-0 items-baseline gap-x-1.5">{part}{i < parts.length - 1 && <span aria-hidden="true">·</span>}</span>)}</span>;
 }
 
 const PERSONA_ORDER = ["SOUL.md", "AGENT.md", "IDENTITY.md", "CONTINUITY.md"] as const satisfies readonly WebPersonaName[];
@@ -98,10 +90,10 @@ export function CoreSelf({ list, onOpen, when }: { list: WebPersonaList; onOpen:
             <span className="block truncate font-mono text-[13px] leading-5 font-medium">{file.name}</span>
             <span className="mt-0.5 block text-[13px] leading-[19px] text-muted-foreground">{role(file.name)}</span>
             {state ? <span className={cn(meta, "mt-0.5 block")}>{state}</span>
-              : <Dots className="mt-0.5">
+              : <MetaLine className="mt-0.5">
                 {file.content !== undefined && (file.content.trim() ? <span className="tabular-nums">{t("memory.self.lines", { count: lineCount(file.content) })}</span> : t("memory.self.empty"))}
                 {file.modifiedAt !== undefined && when(file.modifiedAt)}
-              </Dots>}
+              </MetaLine>}
           </span>
         </button>
       </li>;

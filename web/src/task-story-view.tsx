@@ -73,7 +73,7 @@ const PlanCard = memo(function PlanCard({ plan, running }: { plan: PlanItem; run
       className="group mb-1.5 flex w-full cursor-pointer items-center gap-2 rounded text-left text-[12.5px] leading-snug text-muted-foreground transition-colors last:mb-0 hover:text-foreground">
       <Check aria-hidden="true" className="size-3 shrink-0" /><span className="min-w-0 flex-1">{t("subsession.plan.doneSteps", { count: plan.done.length })}</span>
       <ChevronDown aria-hidden="true" className={cn(chevron, !open && "-rotate-90")} /></button>
-      <Reveal open={open}><ol className={cn(list, "mb-1.5 pl-5")}><DoneSteps steps={plan.done} /></ol></Reveal></>}
+      <Reveal open={open}><ol className={cn(list, "mb-1.5")}><DoneSteps steps={plan.done} /></ol></Reveal></>}
     {plan.ahead.length > 0 && <ol className={list}>{plan.ahead.map((step, i) => <Step key={`${step.text}\n${plan.ahead.slice(0, i).filter((other) => other.text === step.text).length}`} look={plan.live ? planStepLook(step.status, running) : "left"} text={step.text} />)}</ol>}
   </section>;
 });

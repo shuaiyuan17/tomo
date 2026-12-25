@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Web app**: Chinese next to Latin letters or digits gets a thin gap, as in print (the text itself is unchanged); the reading font no longer moves lines as it first loads; and a task plan's done steps open in line with the rest.
 - **Videos in the web chat**: a video Tomo or you sent (`.mp4`, `.m4v`, `.mov`, `.webm`) plays where it stands in the conversation, full screen too, instead of only downloading; one the browser cannot show is still a file card. And a file, picture or video Tomo sent with `send_message` as the first thing in the message showed as its path (`MEDIA:/…`) in the web chat; it now shows as any other attachment, in messages already sent too.
 - **Spaces in the Chinese interface** are called 空间 everywhere; the sidebar heading, the new-space button and a few notes still said "Space".
 - **Pictures sent over iMessage without words**: the web chat drew an empty bubble under them, for the invisible character iMessage puts in the text where a picture sits. It is dropped now.

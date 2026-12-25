@@ -94,3 +94,19 @@ it("a reply in Chinese is set in one family, digits and names too; in English it
   for (const face of await faces("en-US")) expect(face).toContain("Source Serif 4");
   for (const face of await faces("zh-CN")) expect(face).not.toContain("Source Serif 4");
 });
+
+it("Chinese next to Latin letters or digits gets a thin gap in a reply, none in code, and none in what is copied", async () => {
+  store.append("dm:owner", { role: "assistant", channel: "web", content: "我用tomo写了3个app\n\n```\n我用tomo写了3个app\n```", timestamp: Date.now() - 1000 });
+  const page = await open();
+  const reply = page.locator(".message.assistant .markdown").last();
+  // How much wider the text is than with no gaps at all.
+  const gaps = (selector: string) => reply.locator(selector).first().evaluate((el) => {
+    const width = () => { const range = document.createRange(); range.selectNodeContents(el); return range.getBoundingClientRect().width; };
+    const shown = width();
+    (el as HTMLElement).style.setProperty("text-autospace", "no-autospace");
+    return shown - width();
+  });
+  expect(await gaps("p")).toBeGreaterThan(5);
+  expect(await gaps("pre code")).toBe(0);
+  await browserExpect(reply.locator("p").first()).toHaveText("我用tomo写了3个app");
+});

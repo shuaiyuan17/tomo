@@ -25,6 +25,28 @@
   src: url("./fonts/source-serif-4-latin-600-italic.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
+/* Georgia in its place until it has loaded (first visit), at its width and height, so no line moves as it comes in.
+   size-adjust: the ratio of the two fonts' average letter; the other two: its own metrics over that ratio. */
+@font-face {
+  font-family: "Source Serif 4 Fallback"; font-style: normal; font-weight: 400; src: local("Georgia");
+  size-adjust: 108.55%; ascent-override: 95.44%; descent-override: 30.86%; line-gap-override: 0%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Source Serif 4 Fallback"; font-style: normal; font-weight: 600; src: local("Georgia Bold"), local("Georgia-Bold");
+  size-adjust: 94.38%; ascent-override: 109.77%; descent-override: 35.49%; line-gap-override: 0%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Source Serif 4 Fallback"; font-style: italic; font-weight: 400; src: local("Georgia Italic"), local("Georgia-Italic");
+  size-adjust: 97.09%; ascent-override: 106.71%; descent-override: 34.51%; line-gap-override: 0%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Source Serif 4 Fallback"; font-style: italic; font-weight: 600; src: local("Georgia Bold Italic"), local("Georgia-BoldItalic");
+  size-adjust: 87.00%; ascent-override: 119.09%; descent-override: 38.51%; line-gap-override: 0%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
 
 @custom-variant dark (&:where(.dark, .dark *));
 /* Too short to hold the sidebar's ends still and scroll only its middle. */
@@ -90,9 +112,9 @@
   --tok-del: #a4483a;
   --radius: 0.75rem;
   /* Serif for the brand and Tomo's replies; Chinese always in PingFang (sans). */
-  --font-serif: "Source Serif 4", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+  --font-serif: "Source Serif 4", "Source Serif 4 Fallback", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
   /* The day a stretch of the chat opens with: the one line of Chinese set in a serif, at a title's size. */
-  --font-day: "Source Serif 4", "Songti SC", "Noto Serif CJK SC", "PingFang SC", sans-serif;
+  --font-day: "Source Serif 4", "Source Serif 4 Fallback", "Songti SC", "Noto Serif CJK SC", "PingFang SC", sans-serif;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
   /* Chrome has no ui-monospace and SF Mono is not installed with macOS: without Menlo, code there is Courier. */
   --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "DejaVu Sans Mono", monospace;
@@ -273,6 +295,10 @@
   /* Selected text in the palette's green (light) / sand (dark), not the browser's blue. */
   ::selection { background-color: color-mix(in srgb, var(--primary) 24%, transparent); }
   p, h1, h2 { text-wrap: pretty; }
+  /* A thin gap between Chinese and Latin letters or digits, as in print; the text itself is unchanged, and a space
+     typed there is left as it is. Not where columns line up, nor in a field, where the caret counts letters. */
+  body { text-autospace: normal; }
+  pre, code, kbd, samp, input, textarea, .font-mono { text-autospace: no-autospace; }
 }
 
 /* iOS Safari zooms the whole page in when a focused field's text is under

@@ -275,6 +275,8 @@ it("shows the plan of a task at work under what was said, and folds away what ca
   await plan.getByRole("button", { name: "1 step done" }).focus();
   await page.keyboard.press("Enter");
   await browserExpect(plan.locator("[data-look=done]")).toContainText("Read the test · it races the first paint");
+  // In line with the steps ahead, not set in under the line that opens them.
+  expect((await settledBox(plan.locator("[data-look=done] svg"))).x).toBe((await settledBox(plan.locator("[data-look=running] svg"))).x);
 
   const history = chat.getByTestId("subsession-history");
   const toggle = history.getByRole("button").first();

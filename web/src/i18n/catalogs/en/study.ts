@@ -37,14 +37,13 @@ export const study = {
     },
     sectionNote: {
       you: "What every conversation carries", groups: "What group chats saved, by group name", folders: "A folder's README says what it holds",
-      other: "What fits no section", people_one: "{{count}} person", people_other: "{{count}} people",
-      topics_one: "{{count}} file · newest first", topics_other: "{{count}} files · newest first",
+      other: "What fits no section", topics: "Newest first",
     },
     self: {
       title: "Core self", note: "What every conversation is built from",
       role: { soul: "{{agent}}'s personality and values", agent: "How {{agent}} works", identity: "Name and who {{agent}} is", continuity: "What {{agent}} does with free time" },
       missing: "Not created yet · the built-in default is used", unreadable: "Can't be opened here: it is a link, not a file", tooLarge: "Too large to edit here",
-      empty: "This file is empty.", edit: "Edit", editing: "Editing {{name}}", save: "Save", saving: "Saving…", saved: "Saved",
+      empty: "This file is empty.", lines_one: "{{count}} line", lines_other: "{{count}} lines", edit: "Edit", editing: "Editing {{name}}", save: "Save", saving: "Saving…", saved: "Saved",
       keys: "⌘S to save · Esc to cancel", loadLatest: "Load the latest version",
       reloadNote: "Saving reloads conversations at their next idle point (up to 2 hours if an agent is still running).",
       continuityNote: "Saved changes apply from the next free-time run.",

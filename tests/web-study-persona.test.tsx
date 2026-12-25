@@ -62,7 +62,14 @@ describe("the section", () => {
     expect(section).not.toBeNull();
     expect(host.querySelector("[data-memory-section]")).toBe(section);
     expect([...section.querySelectorAll("[data-memory-self-file]")].map((c) => c.getAttribute("data-memory-self-file"))).toEqual(["SOUL.md", "AGENT.md", "IDENTITY.md", "CONTINUITY.md"]);
-    expect(section.textContent).toContain("Not created yet");
+    // A row says what the file is, then how long it is, or why it has no text.
+    const row = (name: string) => section.querySelector(`[data-memory-self-file="${name}"]`)!;
+    expect(row("SOUL.md").tagName).toBe("BUTTON");
+    expect(row("SOUL.md").textContent).toContain("Tomo's personality and values");
+    expect(row("SOUL.md").textContent).toContain("2 lines");
+    expect(row("AGENT.md").textContent).toContain("1 line");
+    expect(row("CONTINUITY.md").textContent).toContain("Not created yet");
+    expect(row("CONTINUITY.md").textContent).not.toContain("line");
   });
 
   it("is left out when the daemon has no persona route", async () => {

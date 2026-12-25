@@ -4,7 +4,7 @@ import { createElement } from "react";
 import type { WebCost, WebCostDay, WebCostModel, WebCostSplit, WebCostTurn } from "../src/web/protocol.js";
 import { addDays, bin, busiestHour, calendarStart, calendarWeeks, costDayHash, dayEyebrow, duration, modelRows, pickDay, quotaWindows, resetsIn, shareText, turnMeta, turnTitle, usd,
   versusTypical, weekday } from "../web/src/cost.js";
-import { Columns, Heatmap, Ranked } from "../web/src/cost-charts.js";
+import { Columns, Est, Heatmap, Ranked } from "../web/src/cost-charts.js";
 import { ModelList, type OpenModels } from "../web/src/cost-models.js";
 import { CloudCard } from "../web/src/cost-page.js";
 import { focusFromHash, STUDY_PAGES, viewFromHash } from "../web/src/study-data.js";
@@ -155,9 +155,18 @@ describe("Cost charts", () => {
 
   it("ranks rows against the largest", () => {
     const html = renderToStaticMarkup(createElement(Ranked, { rows: [{ name: "Morning brief", value: 40, note: "30 runs" }, { name: "Water", value: 10 }] }));
-    expect(html).toMatch(/Morning brief<span[^>]*>30 runs<\/span>/);
+    expect(html).toMatch(/Morning brief<\/span><span[^>]*>30 runs<\/span>/);
     expect(html).toContain("width:100%");
     expect(html).toContain("width:25%");
+    // A row reads name, what is said of it, then its figure, wherever the grid puts them.
+    const detailed = renderToStaticMarkup(createElement(Ranked, { rows: [{ name: "s1", value: 3, detail: "2 turns" }] }));
+    expect(detailed.replace(/<[^>]+>/g, "")).toBe("s12 turns$3.00");
+  });
+
+  it("marks an estimate with a chip that is a fill, with no edge", () => {
+    const classes = /class="([^"]*)"/.exec(renderToStaticMarkup(createElement(Est)))![1].split(" ");
+    expect(classes).toContain("bg-foreground/[0.07]");
+    expect(classes.filter((name) => /^(?:border|ring|shadow)/.test(name))).toEqual([]);
   });
 });
 

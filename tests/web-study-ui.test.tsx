@@ -20,10 +20,10 @@ let host: HTMLElement;
 beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
-it("the cost and context pages' sections use the shared card and caption styles", () => {
+it("the cost page's sections stand on the paper, under a heading with what is said of it beside: no card", () => {
   const html = renderToStaticMarkup(createElement(Section, { title: "Title", aside: "aside", children: "body" }));
-  expect(html).toContain("shared-card");
-  expect(html).toContain("shared-meta");
+  expect(html).not.toContain("shared-card");
+  expect(html).toMatch(/<section aria-label="Title"[^>]*><div[^>]*><h2[^>]*>Title<\/h2><span[^>]*>aside<\/span><\/div>body<\/section>/);
 });
 
 it("the Todos page uses the shared card style, and says so when nothing is open", async () => {

@@ -121,8 +121,8 @@ jobs:
   # runner runs its files one at a time (vitest.e2e.config.ts), and the Home
   # files' software WebGL gets a runner of its own instead of starving the
   # chat tests. Measured: the three chat files ≈210 s together (two runners),
-  # home + home-real ≈150 s, the rest ≈520 s, which vitest shards over three
-  # runners. "other" is everything not
+  # home + home-real ≈150 s, the rest ≈1450 s, which vitest shards by file
+  # over five runners (≈160 to 360 s each). "other" is everything not
   # named elsewhere, so a new e2e file is never left out.
   e2e:
     name: e2e (${{ matrix.group }})
@@ -140,11 +140,15 @@ jobs:
           - group: home
             files: tests/e2e/home.e2e.ts tests/e2e/home-real.e2e.ts
           - group: other-1
-            files: --exclude tests/e2e/chat.e2e.ts --exclude tests/e2e/chat-media.e2e.ts --exclude tests/e2e/chat-history.e2e.ts --exclude tests/e2e/home.e2e.ts --exclude tests/e2e/home-real.e2e.ts --shard=1/3
+            files: --exclude tests/e2e/chat.e2e.ts --exclude tests/e2e/chat-media.e2e.ts --exclude tests/e2e/chat-history.e2e.ts --exclude tests/e2e/home.e2e.ts --exclude tests/e2e/home-real.e2e.ts --shard=1/5
           - group: other-2
-            files: --exclude tests/e2e/chat.e2e.ts --exclude tests/e2e/chat-media.e2e.ts --exclude tests/e2e/chat-history.e2e.ts --exclude tests/e2e/home.e2e.ts --exclude tests/e2e/home-real.e2e.ts --shard=2/3
+            files: --exclude tests/e2e/chat.e2e.ts --exclude tests/e2e/chat-media.e2e.ts --exclude tests/e2e/chat-history.e2e.ts --exclude tests/e2e/home.e2e.ts --exclude tests/e2e/home-real.e2e.ts --shard=2/5
           - group: other-3
-            files: --exclude tests/e2e/chat.e2e.ts --exclude tests/e2e/chat-media.e2e.ts --exclude tests/e2e/chat-history.e2e.ts --exclude tests/e2e/home.e2e.ts --exclude tests/e2e/home-real.e2e.ts --shard=3/3
+            files: --exclude tests/e2e/chat.e2e.ts --exclude tests/e2e/chat-media.e2e.ts --exclude tests/e2e/chat-history.e2e.ts --exclude tests/e2e/home.e2e.ts --exclude tests/e2e/home-real.e2e.ts --shard=3/5
+          - group: other-4
+            files: --exclude tests/e2e/chat.e2e.ts --exclude tests/e2e/chat-media.e2e.ts --exclude tests/e2e/chat-history.e2e.ts --exclude tests/e2e/home.e2e.ts --exclude tests/e2e/home-real.e2e.ts --shard=4/5
+          - group: other-5
+            files: --exclude tests/e2e/chat.e2e.ts --exclude tests/e2e/chat-media.e2e.ts --exclude tests/e2e/chat-history.e2e.ts --exclude tests/e2e/home.e2e.ts --exclude tests/e2e/home-real.e2e.ts --shard=5/5
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

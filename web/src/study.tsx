@@ -79,7 +79,7 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
     <Tabs orientation="vertical" value={page} onValueChange={(value) => onPage(value as StudyPage)} className="min-h-0 flex-1 flex-row gap-10">
       {/* The index: every page by name, in groups. Below the width that pins the Tasks rail it is the title's menu instead. */}
       <TabsList variant="index" aria-label={t("sections")} {...indexIntro}
-        className={cn("isolate w-[176px] shrink-0 gap-[18px] self-start overflow-y-auto pt-[9px] pb-10 [scrollbar-width:none] max-overlay:hidden", indexIntro.className)}>
+        className={cn("isolate w-[176px] shrink-0 max-h-full gap-[18px] self-start overflow-y-auto pt-[9px] pb-10 [scrollbar-width:none] max-overlay:hidden", indexIntro.className)}>
         {STUDY_GROUPS.map((group) => <div key={group.key} role="presentation" className="flex flex-col gap-px">
           <p className="m-0 mb-[3px] truncate px-2.5 text-[12px] leading-[18px] font-medium text-muted-foreground">{heading(group.key)}</p>
           {group.pages.map((value) => <Tip key={value} label={t(INTRO[value], { agent })} side="right">

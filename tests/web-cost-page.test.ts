@@ -54,8 +54,8 @@ describe("By model", () => {
 });
 
 describe("Cost page helpers", () => {
-  it("routes #study/cost/<date> and sits between Model and Cron", () => {
-    expect(STUDY_PAGES.slice(STUDY_PAGES.indexOf("model"), STUDY_PAGES.indexOf("model") + 3)).toEqual(["model", "cost", "cron"]);
+  it("routes #study/cost/<date> and sits with what is running, between Cron and Machine", () => {
+    expect(STUDY_PAGES.slice(STUDY_PAGES.indexOf("cron"), STUDY_PAGES.indexOf("cron") + 3)).toEqual(["cron", "cost", "machine"]);
     expect(viewFromHash(costDayHash("2026-11-14"))).toBe("cost");
     expect(focusFromHash(costDayHash("2026-11-14"))).toBe("2026-11-14");
     expect(costDayHash(null)).toBe("#study/cost");

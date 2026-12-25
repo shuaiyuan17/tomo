@@ -32,6 +32,9 @@ describe("the Machine page", () => {
     expect(build).toContain("Started by Tomo");
     expect(build).toContain("s12 · Garden app: bike shed page");
     expect(host.querySelector('[data-pid="301"]')!.textContent).toBe("WindowServer6.1%188 MB");
+    // Each headline figure has its meter, named for what it measures.
+    expect(host.querySelector('[role="progressbar"][aria-label="CPU in use"]')!.getAttribute("aria-valuenow")).toBe("41.6");
+    expect(Number(host.querySelector('[role="progressbar"][aria-label="Memory in use"]')!.getAttribute("aria-valuenow"))).toBeCloseTo(78.75);
   });
 
   it("says so where a figure is missing, and shows the rest", async () => {
@@ -40,6 +43,8 @@ describe("the Machine page", () => {
       processes: null, tomo: null, history: { ...full.history, points: [] },
       volumes: [full.volumes[0]!, { name: null, roles: ["backup"], totalBytes: null, usedBytes: null, freeBytes: null }] });
     for (const part of ["Not available", "Load not available", "Swap not available", "Pressure not available", "Uptime not available", "Disk could not be read", "process list is not available", "System disk"]) expect(text).toContain(part);
+    // A figure that is missing has no meter either.
+    expect(host.querySelector('[aria-label="CPU in use"], [aria-label="Memory in use"]')).toBeNull();
   });
 
   it("is in Chinese too", async () => {

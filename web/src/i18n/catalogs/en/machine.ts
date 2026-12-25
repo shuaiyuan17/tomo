@@ -4,10 +4,10 @@ export const machine = {
   cpu: {
     title: "CPU", busy: "Busy", cores_one: "{{count}} core", cores_other: "{{count}} cores",
     load: "Load {{one}} · {{five}} · {{fifteen}}", loadHint: "Average number of processes wanting the CPU over the last 1, 5 and 15 minutes. Above the core count, work is waiting.",
-    noLoad: "Load not available",
+    noLoad: "Load not available", meter: "CPU in use",
   },
   memory: {
-    title: "Memory", swap: "Swap {{used}} of {{total}}", noSwap: "No swap in use", swapUnknown: "Swap not available",
+    title: "Memory", swap: "Swap {{used}} of {{total}}", noSwap: "No swap in use", swapUnknown: "Swap not available", meter: "Memory in use",
     pressure: { normal: "Pressure normal", warning: "Pressure high", critical: "Pressure critical", unknown: "Pressure not available" },
   },
   history: {

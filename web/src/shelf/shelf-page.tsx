@@ -197,7 +197,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded =
   const chosen = useMemo(() => order.filter((item) => selection.selected.has(shelfPath(item))), [order, selection.selected]);
   const actions = useMemo<ShelfActions>(() => ({ canDelete, askDelete: setDeleting, chosen, notify, canPin, pinned, pin, ask: onAsk, select: selection.start, ...(linkOrigin ? { linkOrigin } : {}) }),
     [canDelete, chosen, notify, canPin, pinned, pin, onAsk, linkOrigin, selection.start]);
-  // As tall as the Study's tab strip (a 36 px line, then 4 px to the rule): the rule stays put between the two.
+  // Its title line is the Study's (36 px, at the same height): the page's name stays put between the two.
   const header = <div className="flex items-center gap-2 border-b border-transparent pb-1">
     {listFolder && <Tip label={t("back")} side="bottom">
       <Button variant="ghost" size="icon" aria-label={t("back")} onClick={leaveFolder} data-shelf-back=""

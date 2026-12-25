@@ -1,6 +1,6 @@
 /**
  * The small state changes, frame by frame in a real browser: a disclosure
- * (a skill's More / Less) opens and closes through
+ * (the Todos page's done log) opens and closes through
  * intermediate heights and, toggled mid-way, turns back from where it is; an
  * icon swap cross-fades in place; the top bar's Tasks count rolls; the reply
  * strip leaves with the composer's height following; a deleted cron job
@@ -21,6 +21,8 @@ import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
 import { CronStore } from "../../src/cron/store.js";
+import { TodoStore } from "../../src/todos/store.js";
+import { DEFAULT_TODOS } from "../../src/todos/limits.js";
 import { boxValue } from "../helpers/e2e-box.js";
 
 installAgentTestHooks();
@@ -41,6 +43,11 @@ beforeEach(async () => {
   const cron = new CronStore(mockConfig.dbPath);
   cron.add({ name: "Morning brief", schedule: { kind: "cron", expr: "30 8 * * *" }, message: "Send the morning brief", sessionKey: "dm:owner" });
   cron.add({ name: "Evening wrap", schedule: { kind: "cron", expr: "0 21 * * *" }, message: "Wrap up the day", sessionKey: "dm:owner" });
+  const todos = new TodoStore(resolve(mockConfig.tomoHome, "data", "todos"), DEFAULT_TODOS);
+  for (const title of ["Order seeds", "Book the plumber", "Renew the pass", "File the receipts"]) {
+    const item = todos.add({ title, next: "Do it", waiting_on: "me", session: "dm:owner", source: "self" });
+    todos.resolve(item.id, { action: "done", by: "self", evidence: "Done and checked." });
+  }
   agent = new Agent();
   const channel = new WebChannel(mockConfig.owner, undefined, {});
   const supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0, cronDbPath: mockConfig.dbPath,
@@ -80,29 +87,29 @@ const strictlyBetween = (values: Array<number | null>, low: number, high: number
 /** The largest change from one frame to the next. */
 const biggestStep = (values: Array<number | null>) => Math.max(...values.slice(1).map((v, i) => Math.abs((v ?? 0) - (values[i] ?? 0))));
 
-const skillText = "li:has(> button[aria-expanded]) p";
+const doneLog = "#study section:has(> [data-slot=collapsible-trigger])";
 
-it("a skill's More / Less: the text opens and closes through the heights between, and toggled mid-way turns back from where it is", async () => {
-  const page = await open("study/skills");
-  const more = page.getByRole("button", { name: "More" });
-  await browserExpect(more).toBeVisible();
-  const closed = (await page.locator(skillText).boundingBox())!.height;
+it("the done log's fold: it opens and closes through the heights between, and toggled mid-way turns back from where it is", async () => {
+  const page = await open("study/todos");
+  const fold = page.locator(`${doneLog} > [data-slot=collapsible-trigger]`);
+  await browserExpect(fold).toBeVisible();
+  const closed = (await page.locator(doneLog).boundingBox())!.height;
 
-  const opening = await sample(page, height(skillText), () => more.click());
+  const opening = await sample(page, height(doneLog), () => fold.click());
   const full = opening.at(-1)!;
   expect(full, opening.join(",")).toBeGreaterThan(closed + 20);
   expect(strictlyBetween(opening, closed, full).length, opening.join(",")).toBeGreaterThanOrEqual(3);
-  await browserExpect(page.getByRole("button", { name: "Less" })).toHaveAttribute("aria-expanded", "true");
+  await browserExpect(fold).toHaveAttribute("aria-expanded", "true");
 
-  const closing = await sample(page, height(skillText), () => page.getByRole("button", { name: "Less" }).click());
+  const closing = await sample(page, height(doneLog), () => fold.click());
   expect(strictlyBetween(closing, closed, full).length, closing.join(",")).toBeGreaterThanOrEqual(2);
   expect(closing.at(-1)).toBeCloseTo(closed, 0);
 
   // Opened and closed again 70 ms in: it rises part way, then comes back down from there, never jumping.
-  const turned = await sample(page, height(skillText), () => page.evaluate(() => {
-    const button = document.querySelector<HTMLButtonElement>("li:has(> button[aria-expanded]) > button")!;
+  const turned = await sample(page, height(doneLog), () => page.evaluate((selector) => {
+    const button = document.querySelector<HTMLButtonElement>(`${selector} > [data-slot=collapsible-trigger]`)!;
     button.click(); setTimeout(() => button.click(), 70);
-  }));
+  }, doneLog));
   const values = turned.filter((v): v is number => v !== null);
   const peak = Math.max(...values), top = values.indexOf(peak);
   expect(peak, turned.join(",")).toBeGreaterThan(closed + 2);
@@ -258,12 +265,12 @@ it("a deleted cron job fades and collapses, and the one under it moves up throug
   await browserExpect(rows).toHaveCount(1);
 });
 
-it("with reduced motion each is instant: More opens at once, the reply strip and a deleted job go at once", async () => {
-  const page = await open("study/skills", { reducedMotion: "reduce" });
-  const more = page.getByRole("button", { name: "More" });
-  await browserExpect(more).toBeVisible();
-  const closed = (await page.locator(skillText).boundingBox())!.height;
-  const opening = await sample(page, height(skillText), () => more.click(), 400);
+it("with reduced motion each is instant: the done log opens at once, the reply strip and a deleted job go at once", async () => {
+  const page = await open("study/todos", { reducedMotion: "reduce" });
+  const fold = page.locator(`${doneLog} > [data-slot=collapsible-trigger]`);
+  await browserExpect(fold).toBeVisible();
+  const closed = (await page.locator(doneLog).boundingBox())!.height;
+  const opening = await sample(page, height(doneLog), () => fold.click(), 400);
   const full = opening.at(-1)!;
   expect(full).toBeGreaterThan(closed + 20);
   expect(strictlyBetween(opening, closed, full), opening.join(",")).toEqual([]);

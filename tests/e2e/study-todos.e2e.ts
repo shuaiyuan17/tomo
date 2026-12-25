@@ -51,11 +51,12 @@ it("the Study's Todos page shows the todo store: sections by who moves next, due
   await browserExpect(study.getByRole("heading", { level: 1, name: "Todos" })).toBeVisible();
 
   // The cap: 4 open of the configured 5 is close to it.
-  await browserExpect(study.getByTestId("todo-open")).toHaveText("4 / 5");
-  // The counts are figures to read at a glance: the reading serif, 28px.
-  expect(await study.getByTestId("todo-due").evaluate((el) => [getComputedStyle(el).fontFamily.startsWith('"Source Serif 4"'), getComputedStyle(el).fontSize])).toEqual([true, "28px"]);
+  await browserExpect(study.getByTestId("todo-open")).toHaveText("4 of 5 open");
   await browserExpect(study.getByText("1 left before", { exact: false })).toBeVisible();
-  await browserExpect(study.getByTestId("todo-due")).toHaveText("2");
+  // The page opens with what waits on the owner and what is due, in one line of words; what is due is in the warning colour.
+  await browserExpect(study.getByTestId("todo-waiting")).toHaveText("2 waiting on you");
+  await browserExpect(study.getByTestId("todo-due")).toHaveText("2 due for review");
+  await browserExpect(study.getByTestId("todo-due")).toHaveClass(/text-warn/);
 
   // Sections in order, and inside one the due item above the one added later.
   await browserExpect(study.getByRole("heading", { level: 2 })).toHaveText(["Waiting on you", /^Waiting on /, "Waiting on others"]);
@@ -119,7 +120,7 @@ it("a todo is marked done or deleted from its row, each with an Undo that puts i
   await page.getByRole("button", { name: "Mark Review the release PR as done" }).click();
   await browserExpect(row("t-1")).toHaveCount(0);
   await browserExpect(toast).toContainText("Done: “Review the release PR”");
-  await browserExpect(page.getByTestId("todo-open")).toHaveText(/^2 /);
+  await browserExpect(page.getByTestId("todo-open")).toHaveText(/^2 of /);
   await browserExpect(row("t-2").locator("[data-todo-more]")).toBeFocused();
   await toast.getByRole("button", { name: "Undo" }).click();
   await browserExpect(row("t-1")).toBeVisible();

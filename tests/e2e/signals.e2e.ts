@@ -127,7 +127,7 @@ it("on a phone: no zoom-triggering fields, a compact header, and the view follow
   const input = page.getByRole("textbox", { name: "Message Tomo" });
   // iOS Safari zooms the page for any focused field under 16px.
   await page.evaluate(() => { window.location.hash = "study/model"; });
-  await browserExpect(page.getByRole("tab", { name: "Model" })).toBeVisible();
+  await browserExpect(page.locator("#study [data-study-pages]")).toHaveText("Model");
   const sizes = await page.evaluate(() => [...document.querySelectorAll("input, textarea, select")].map((element) => parseFloat(getComputedStyle(element).fontSize)));
   expect(sizes.length).toBeGreaterThan(1);
   expect(Math.min(...sizes)).toBeGreaterThanOrEqual(16);

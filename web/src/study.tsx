@@ -95,7 +95,7 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
       </TabsList>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* The page's name, its own actions, and Refresh. The name is the page menu where the index is not shown. */}
-        <div className="flex h-9 shrink-0 items-center gap-1 pr-1 pl-3 max-overlay:pl-1">
+        <div data-study-header="" className="flex h-9 shrink-0 items-center gap-1 pr-1 pl-3 max-overlay:pl-1">
           <h1 className="m-0 min-w-0 truncate text-[15px] leading-9 font-semibold max-overlay:sr-only">{studyLabel(page)}</h1>
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>

@@ -231,7 +231,7 @@ it("content that kept its skeleton on screen fades in when it comes; content tha
   await browserExpect(page.locator('[role="tabpanel"] [role="status"]')).toBeVisible();
   // The todos came after their skeleton had shown: they fade in, once.
   const contentFades = async () => Object.entries(await fades(page)).filter(([key]) => key.startsWith("motion-fade")).map(([key, n]) => `${key.replace(/ motion-fade$/, "")}=${n}`);
-  await browserExpect.poll(contentFades, { timeout: 5_000 }).toEqual(["motion-fade:space-y-6=1"]);
+  await browserExpect.poll(contentFades, { timeout: 5_000 }).toEqual(["motion-fade:space-y-[22px]=1"]);
   expect(await fades(page)).toMatchObject({ "view-fade:study": 1 });
   // The class goes once the fade is over: nothing to replay.
   await browserExpect(content).not.toHaveClass(/motion-fade/);
@@ -245,9 +245,9 @@ it("content that kept its skeleton on screen fades in when it comes; content tha
   delay = 0;
   await nav(page, "Conversation");
   await nav(page, "The Study");
-  await browserExpect(page.locator('[role="tabpanel"] > div > .space-y-6:not(.motion-wait)')).toBeVisible();
+  await browserExpect(page.locator('[role="tabpanel"] > div > .space-y-\\[22px\\]:not(.motion-wait)')).toBeVisible();
   await page.waitForTimeout(400);
-  expect(await contentFades()).toEqual(["motion-fade:space-y-6=1"]);
+  expect(await contentFades()).toEqual(["motion-fade:space-y-[22px]=1"]);
 });
 
 it("with reduced motion a view and a Study page are simply there, at full opacity from their first frame", async () => {

@@ -5,8 +5,8 @@
  * one, frame by frame in a real browser. It turns mid-way without a jump,
  * stays glued to its item when nothing was picked (a reload, a resize, the
  * phone drawer reopening, the features still loading), and moves at once
- * under reduced motion. Also: the Shelf's header rule and the Study's tab
- * rule sit at the same height, so it does not jump between the two.
+ * under reduced motion. Also: the Shelf's title line and the Study's sit at
+ * the same height, so the page's name does not jump between the two.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
@@ -287,15 +287,15 @@ it("in the phone drawer the highlight sits on the current place, also when it ch
   expectOnBox((await track(page, NAV_PILL, async () => {}, 50)).at(-1), await box(page, navRow("The Study")), "reopened");
 });
 
-it("the Shelf's header rule and the Study's tab rule are at the same height, on a desktop and a phone", async () => {
+it("the Shelf's title line and the Study's are at the same height, on a desktop and a phone", async () => {
   for (const viewport of [{ width: 1280, height: 860 }, { width: 900, height: 860 }, { width: 390, height: 844 }]) {
     const page = await open("shelf", { viewport });
     await page.locator("[data-shelf-item]").first().waitFor();
-    const shelfRule = await page.locator("#shelf .border-b").first().evaluate((el) => el.getBoundingClientRect().bottom);
+    const line = (selector: string) => page.locator(selector).first().evaluate((el) => { const r = el.getBoundingClientRect(); return [r.top, r.height]; });
+    const shelf = await line("#shelf h1");
     await page.evaluate(() => { window.location.hash = "study/todos"; });
-    await page.locator('#study [role="tablist"]').waitFor();
-    const studyRule = await page.locator('#study [role="tablist"]').evaluate((el) => el.parentElement!.getBoundingClientRect().bottom);
-    expect(shelfRule, `at ${viewport.width}`).toBe(studyRule);
+    await page.locator("#study [data-study-header]").waitFor();
+    expect(await line("#study [data-study-header]"), `at ${viewport.width}`).toEqual(shelf);
     await page.close();
   }
 });

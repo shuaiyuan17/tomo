@@ -229,7 +229,7 @@ function DoneButton({ item, close }: { item: WebTodoItem; close: NonNullable<Row
   const { t } = useTranslation("todos");
   return <Tip label={t("actions.done")}>
     <button type="button" data-press="icon" data-todo-done="" aria-label={t("actions.doneFor", { title: item.title })} onClick={() => close(item, "done")}
-      className="group/done relative mt-px grid size-[18px] place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background pointer-coarse:after:absolute pointer-coarse:after:-inset-3">
+      className="group/done mt-px grid size-[18px] place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background pointer-coarse:-m-[9px] pointer-coarse:mt-[-8px] pointer-coarse:size-9">
       <span className="grid size-[18px] place-items-center rounded-full border-[1.5px] border-muted-foreground/55 transition-colors group-hover/done:border-primary group-hover/done:bg-primary/10 group-active/done:bg-primary/20">
         <Check className="size-3 text-primary opacity-0 transition-opacity group-hover/done:opacity-100" strokeWidth={3} aria-hidden="true" /></span>
     </button>

@@ -1003,6 +1003,25 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
       await snap();
     });
   }
+  await s("study", "skills-open", async (snap) => {
+    await reset(page, "#study/skills");
+    await page.locator('[data-skill="trip-planner"]').click();
+    await page.locator("[data-skill-dialog]").waitFor();
+    await page.waitForTimeout(400);
+    await snap();
+    await page.keyboard.press("Escape");
+    await page.locator("[data-skill-dialog]").waitFor({ state: "detached" });
+  });
+  await s("study", "pages-menu", async (snap) => {
+    await reset(page, "#study/todos");
+    const menu = page.locator("[data-study-pages]");
+    if (!await menu.isVisible()) return;
+    await menu.click();
+    await page.locator('[data-study-page="memory"]').waitFor();
+    await page.waitForTimeout(300);
+    await snap();
+    await page.keyboard.press("Escape");
+  });
   await s("study", "todos-menu", async (snap) => {
     await reset(page, "#study/todos");
     await page.locator("[data-todo-more]").first().click();

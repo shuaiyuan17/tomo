@@ -44,6 +44,7 @@ import { buildDocumentPath, formatDocumentMarker } from "../../src/channels/docu
 import { uploadsDir } from "../../src/web/uploads.js";
 import type { WebPermissionRequest, WebPullRequest, WebSubsession } from "../../src/web/protocol.js";
 import { machineFixture } from "../helpers/machine-fixture.js";
+import { memoryChecksFixture, memoryFileFixture, memoryOverviewFixture, memoryPersonFixture } from "../helpers/memory-fixture.js";
 import { mcpEntryFingerprints } from "../../src/mcp/external-config.js";
 
 /** A sub-session API path as the page asks for it (`?groups=1`, see `SUBSESSION_GROUPS`), for `page.route`. */
@@ -1026,13 +1027,49 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
     await snap();
     await page.keyboard.press("Escape");
   });
-  // A persona file open in the editor: the reload note above the whole file.
+  // A persona file as it is read, then open in the editor: the whole file, and what saving does under it.
+  await s("study", "memory-self", async (snap) => {
+    await page.goto(`${url}/#study/memory/~self~SOUL.md`);
+    await page.locator("[data-memory-self-view]").waitFor();
+    await snap();
+  });
   await s("study", "memory-self-edit", async (snap) => {
     await page.goto(`${url}/#study/memory/~self~SOUL.md`);
     await page.locator("[data-memory-self-edit]").click();
     await page.locator("[data-memory-self-note]").waitFor();
     await snap();
   });
+  // Memory with something in every section, a file with the loop's marks, a people record and the findings:
+  // stood in for, so the seeded workspace (and every other surface reading it) stays as it is.
+  const memoryRoutes = async () => {
+    await page.route("**/api/v1/memory/overview", (route) => route.fulfill({ json: memoryOverviewFixture(BASE) }));
+    await page.route("**/api/v1/memory/checks", (route) => route.fulfill({ json: memoryChecksFixture(BASE) }));
+    await page.route("**/api/v1/memory/file?*", (route) => route.fulfill({ json: route.request().url().includes("people") ? memoryPersonFixture(BASE) : memoryFileFixture(BASE) }));
+  };
+  // Loaded afresh: a page already on Memory keeps the overview it read.
+  const memoryOpen = async (hash: string) => { await page.goto(`${url}/${hash}`); await page.reload(); await browserExpect(page.locator('[data-connection="live"]')).toBeAttached(); };
+  const memoryUnroute = async () => { for (const path of ["overview", "checks", "file?*"]) await page.unroute(`**/api/v1/memory/${path}`); await page.setViewportSize(VIEWPORTS[vp]); };
+  await s("study", "memory-full", async (snap) => {
+    await memoryRoutes();
+    await page.setViewportSize({ width: VIEWPORTS[vp].width, height: phone ? 3300 : vp === "tablet" ? 2100 : 1900 });
+    try {
+      await memoryOpen("#study/memory");
+      await page.locator("[data-memory-home]").waitFor();
+      await snap();
+    } finally { await memoryUnroute(); }
+  });
+  for (const [state, hash, ready] of [["memory-file", "coffee.md", '[data-memory-file="coffee.md"] .memory-line-check'], ["memory-person", "people%2Fmika.md", "[data-memory-person-fields]"],
+    ["memory-findings", "~checks", "[data-memory-checks]"]] as const) {
+    await s("study", state, async (snap) => {
+      await memoryRoutes();
+      if (state === "memory-file") await page.setViewportSize({ width: VIEWPORTS[vp].width, height: phone ? 1500 : 1100 });
+      try {
+        await memoryOpen(`#study/memory/${hash}`);
+        await page.locator(ready).waitFor();
+        await snap();
+      } finally { await memoryUnroute(); }
+    });
+  }
   // The machine's own figures are stood in for: the real ones would differ in every run. Tall enough for the whole page.
   await s("study", "machine", async (snap) => {
     await page.route("**/api/v1/machine", (route) => route.fulfill({ json: machineFixture(BASE) }));

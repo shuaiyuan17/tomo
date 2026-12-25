@@ -39,14 +39,13 @@ export const study = {
     },
     sectionNote: {
       you: "每次对话都会带上的内容", groups: "群聊里存下的内容，按群名显示", folders: "文件夹的 README 说明里面放什么",
-      other: "认不出结构的", people_other: "{{count}} 位",
-      topics_other: "{{count}} 个文件 · 按最近改动排",
+      other: "认不出结构的", topics: "按最近改动排",
     },
     self: {
       title: "核心自我", note: "每次对话都从这里开始",
       role: { soul: "{{agent}} 的性格与价值观", agent: "{{agent}} 的做事方式", identity: "{{agent}} 的名字和身份", continuity: "{{agent}} 空闲时做什么" },
       missing: "还没创建 · 正在用内置默认", unreadable: "这里打不开：它是链接，不是文件", tooLarge: "太大了，没法在这里编辑",
-      empty: "这个文件是空的。", edit: "编辑", editing: "正在编辑 {{name}}", save: "保存", saving: "正在保存…", saved: "已保存",
+      empty: "这个文件是空的。", lines_other: "{{count}} 行", edit: "编辑", editing: "正在编辑 {{name}}", save: "保存", saving: "正在保存…", saved: "已保存",
       keys: "⌘S 保存 · Esc 取消", loadLatest: "载入最新版本",
       reloadNote: "保存后会在下一个空闲点重载会话（有 agent 在跑最多等 2 小时）。",
       continuityNote: "保存后从下一次空闲时间运行起生效。",

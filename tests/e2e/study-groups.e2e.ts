@@ -43,7 +43,8 @@ it("a group's permissions, from its chat to config.json: a folder, a conflict, a
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
   await channel.start();
   browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+  // Wide enough for the list of groups beside the settings (below that it is the menu the phone part uses).
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const refusedStyles: string[] = [];
   page.on("console", (message) => { if (/Content Security Policy/i.test(message.text())) refusedStyles.push(message.text()); });
   await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
@@ -103,6 +104,11 @@ it("a group's permissions, from its chat to config.json: a folder, a conflict, a
   await browserExpect(question).toBeHidden();
   await browserExpect(page.getByRole("navigation", { name: "Groups" }).getByRole("button", { name: /Garden/ })).toContainText("This Mac");
   expect(file().groupPolicies).toEqual({ [GARDEN]: { preset: "unsandboxed" } });
+
+  // Where the column has no room for both, the list gives way to the menu, and the menu names the group.
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await browserExpect(page.getByRole("navigation", { name: "Groups" })).toBeHidden();
+  await browserExpect(page.getByRole("button", { name: /^Group: Garden/ })).toBeVisible();
 
   // A group on the older settings moves in one write, from a phone's menu.
   await page.setViewportSize({ width: 390, height: 844 });

@@ -42,7 +42,7 @@ import { OutgoingMediaStore, outgoingImagesDir } from "../../src/web/outgoing-me
 import { buildFilePath, formatFileMarker } from "../../src/channels/fileStore.js";
 import { buildDocumentPath, formatDocumentMarker } from "../../src/channels/documentStore.js";
 import { uploadsDir } from "../../src/web/uploads.js";
-import type { WebPermissionRequest, WebPullRequest, WebSubsession } from "../../src/web/protocol.js";
+import type { WebPermissionRequest, WebPullRequest, WebSetting, WebSubsession } from "../../src/web/protocol.js";
 import { machineFixture } from "../helpers/machine-fixture.js";
 import { mcpEntryFingerprints } from "../../src/mcp/external-config.js";
 
@@ -510,6 +510,7 @@ async function boot(options: { conversation: boolean }): Promise<void> {
     compact: (key, settled) => theAgent.requestOwnerCompact(key, settled),
     stop: (key) => theAgent.stopTurn(key),
     models: { view: (key) => theAgent.webModelView(key), switch: (key, model, from) => theAgent.switchModelFromWeb(key, model, from) },
+    voice: { view: async () => ({ language: "en-US", locales: ["en-US", "en-GB", "zh-CN", "ja-JP"] }), set: async (language) => ({ ok: true, changed: true, settings: { language, locales: ["en-US", "en-GB", "zh-CN", "ja-JP"] } }) },
     home: { view: () => theHome.web(), snapshot: (input) => theHome.deliverSnapshot(input) },
     permissions: { current: () => permissionRequests, revoke: () => "unknown",
       decide: (id, decision) => {
@@ -541,6 +542,8 @@ async function boot(options: { conversation: boolean }): Promise<void> {
     mcpReconnect: async () => "reconnected",
     mcpLogin: { start: async () => ({ url: "about:blank#authorize", reused: false }), complete: async () => ({ status: "completed", server: "calendar" }) },
     groupPolicyPage: theAgent.groupPolicyPage,
+    // The Config page's Settings: one waiting for a restart, one set by an environment variable. Writes nothing.
+    settings: { view: () => ({ ok: true, settings: gallerySettings }), save: (key, value) => ({ ok: true, setting: { ...gallerySettings.find((setting) => setting.key === key)!, value } }) },
     // Writes nothing: the gallery's config.json stays as seeded.
     mcpEdit: (edit) => edit.op === "add" ? { ok: true, names: Object.keys(edit.servers) } : { ok: true, names: [edit.name] },
 
@@ -635,6 +638,18 @@ interface SnapOptions {
   target?: Page;
 }
 type Snap = (options?: SnapOptions) => Promise<void>;
+
+const gallerySettings: WebSetting[] = [
+  { key: "proactiveDelivery", value: "app", running: "app", apply: "live", pending: false, options: [{ value: "chat" }, { value: "app" }, { value: "app-only" }] },
+  { key: "model", value: "claude-opus-5-6", running: "claude-opus-5-6", apply: "restart", pending: false, options: [{ value: "claude-opus-5-6", label: "Opus 5.6" }, { value: "claude-sonnet-5-2", label: "Sonnet 5.2" }] },
+  { key: "effort", value: null, running: null, apply: "restart", pending: false, options: [{ value: "low" }, { value: "medium" }, { value: "high" }] },
+  { key: "locale", value: null, running: null, apply: "restart", pending: false, options: [{ value: "en" }, { value: "zh-Hans" }] },
+  { key: "showThinking", value: true, running: false, apply: "restart", pending: true },
+  { key: "steering", value: true, running: true, apply: "restart", pending: false },
+  { key: "notifyOwnerOnSuppressedErrors", value: true, running: true, apply: "live", pending: false },
+  { key: "continuity", value: false, running: false, apply: "restart", pending: false },
+  { key: "city", value: "Lisbon", running: "Lisbon", apply: "restart", env: "TOMO_CITY", pending: false },
+];
 
 /**
  * One gallery step. Runs only when the shot's name passes the filter; a failure (a selector that
@@ -1000,9 +1015,19 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
       await page.waitForTimeout(900);
       if (tab === "cost") await page.locator('[data-testid="day-cost"]').waitFor();
       if (tab === "cron") await page.getByText("Dentist reminder", { exact: true }).filter({ visible: true }).first().waitFor();
+      if (tab === "groups") await page.getByTestId("group-editor").waitFor();
+      if (tab === "config") await page.getByRole("region", { name: "Settings" }).waitFor();
       await snap();
     });
   }
+  // The saved config.json under the settings: its folds and the table of the first ones.
+  await s("study", "config-saved", async (snap) => {
+    await page.goto(`${url}/#study/config`);
+    // The panel's own scroll: scrollIntoView would move the page under it too.
+    await page.getByRole("region", { name: "Saved config.json" }).evaluate((el) => { const panel = el.closest("[role=tabpanel]")!; panel.scrollTop += el.getBoundingClientRect().top - panel.getBoundingClientRect().top - 8; });
+    await page.waitForTimeout(300);
+    await snap();
+  });
   await s("study", "todos-menu", async (snap) => {
     await reset(page, "#study/todos");
     await page.locator("[data-todo-more]").first().click();
@@ -1050,6 +1075,44 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
     await page.getByRole("region", { name: "Groups", exact: true }).evaluate((el) => el.scrollIntoView({ block: "center" }));
     await page.waitForTimeout(300);
     await snap();
+  });
+  // A group on the older settings: shown as it is, with the offer to move it.
+  await s("study", "groups-older", async (snap) => {
+    await page.goto(`${url}/#study/groups`);
+    const inList = page.getByRole("navigation", { name: "Groups" }).getByRole("button", { name: /Book club/ });
+    await page.getByTestId("group-editor").waitFor();
+    if (await inList.isVisible()) await inList.click();
+    else { await page.getByRole("button", { name: /^Group:/ }).click(); await page.getByRole("menuitemradio", { name: /Book club/ }).click(); }
+    await page.getByRole("button", { name: "Move…" }).waitFor();
+    await snap();
+  });
+  // A folder being typed in, not added yet.
+  await s("study", "groups-add-folder", async (snap) => {
+    await page.goto(`${url}/#study/groups`);
+    const editor = page.getByTestId("group-editor");
+    await editor.getByRole("button", { name: "Add folder", exact: true }).click();
+    await editor.getByRole("textbox", { name: /^Folders/ }).fill("~/Projects/garden");
+    await page.waitForTimeout(300);
+    await snap();
+    await editor.getByRole("textbox", { name: /^Folders/ }).press("Escape");
+  });
+  // The servers a group may be given, and the field for one by name.
+  await s("study", "groups-add-server", async (snap) => {
+    await page.goto(`${url}/#study/groups`);
+    await page.getByTestId("group-editor").getByRole("button", { name: "Add server" }).click();
+    await page.getByRole("textbox", { name: "Or type a name" }).waitFor();
+    await snap();
+  });
+  // A wider level asks first, with what it opens.
+  await s("study", "groups-confirm", async (snap) => {
+    await page.goto(`${url}/#study/groups`);
+    const editor = page.getByTestId("group-editor");
+    await editor.getByRole("radio", { name: "This Mac" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("alertdialog").waitFor();
+    await snap();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Cancel" }).filter({ visible: true }).first().click();
   });
   await s("study", "groups-conflict", async (snap) => {
     await page.goto(`${url}/#study/groups`);

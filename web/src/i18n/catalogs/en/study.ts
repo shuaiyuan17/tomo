@@ -188,7 +188,7 @@ export const study = {
   },
   config: {
     notSet: "Not set", hidden: "Hidden", chars_one: "{{count}} char", chars_other: "{{count}} chars", set: "Set", empty: "empty",
-    missing: "No config.json yet.", general: "general",
+    heading: "Saved config.json", missing: "No config.json yet.", general: "general",
     note: "Read-only · saved {{when}} · values the daemon is running with may differ until it restarts.",
     truncated: "Only the first 500 settings are listed.",
   },
@@ -201,6 +201,14 @@ export const study = {
     option: {
       chat: "Your chat", app: "The app, with a ping", appOnly: "The app only", unset: "Default",
       en: "English", zhHans: "简体中文", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max",
+    },
+    hint: {
+      proactiveDelivery: "Scheduled replies, reports and notices it sends on its own", model: "For conversations that have not picked one",
+      effort: "How hard it thinks before it answers. Default leaves that to the model",
+      locale: "Its notices and command replies, and this page where a browser has not picked", city: "For the weather: Home's sky, and its free time",
+      showThinking: "Its thinking is sent to the chat as well as its reply", steering: "What you send mid-reply reaches it at once. Off: it waits for the reply to end",
+      notifyOwnerOnSuppressedErrors: "A failure kept out of a chat, as in a group or a scheduled job, is reported to you",
+      continuity: "Time of its own now and then, to reflect, tidy memory or prepare something",
     },
     afterRestart: "After restart", setBy: "Set by {{env}}",
     cityPlaceholder: "Not set", save: "Save",

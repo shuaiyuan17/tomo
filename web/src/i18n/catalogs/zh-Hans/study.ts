@@ -190,7 +190,7 @@ export const study = {
   },
   config: {
     notSet: "未设置", hidden: "已隐藏", chars_other: "{{count}} 个字符", set: "已设置", empty: "空",
-    missing: "还没有 config.json。", general: "通用",
+    heading: "已保存的 config.json", missing: "还没有 config.json。", general: "通用",
     note: "只读 · 保存于 {{when}} · 守护进程实际使用的值在重启前可能不同。",
     truncated: "只列出了前 500 项设置。",
   },
@@ -203,6 +203,14 @@ export const study = {
     option: {
       chat: "你的聊天", app: "应用里，聊天里提醒一下", appOnly: "只在应用里", unset: "默认",
       en: "English", zhHans: "简体中文", low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高",
+    },
+    hint: {
+      proactiveDelivery: "定时任务的回复、报告和通知，这些它主动发的消息发到哪里", model: "没有单独选模型的对话用它",
+      effort: "回答前想多深。“默认”交给模型自己定",
+      locale: "它的通知和命令回复；浏览器没选语言时，这个页面也跟着它", city: "用来查天气：Home 的天色，还有它的空闲时间",
+      showThinking: "除了回复，思考过程也发到聊天里", steering: "回复途中发的消息马上送到。关掉后要等这次回复结束",
+      notifyOwnerOnSuppressedErrors: "群里或定时任务里出的错不显示在聊天里，会单独告诉你",
+      continuity: "隔一阵给它一段自己的时间，用来回顾、整理记忆或提前准备",
     },
     afterRestart: "重启后生效", setBy: "由 {{env}} 设定",
     cityPlaceholder: "未设置", save: "保存",

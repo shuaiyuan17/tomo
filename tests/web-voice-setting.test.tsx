@@ -45,7 +45,7 @@ async function show(view: WebVoiceSettings | Error, live = true) {
     mutator: { live, bootstrap: live ? {} : undefined, refresh: async () => ({}) } as never })));
 }
 const picker = () => host.querySelector<HTMLButtonElement>("#voice-picker")!;
-const card = () => host.querySelector('[aria-labelledby="voice-heading"]')!;
+const card = () => host.querySelector("[data-setting=voice]")!;
 async function open() {
   await act(async () => {
     picker().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
@@ -99,7 +99,7 @@ describe("the voice language card", () => {
     answers.set("/voice", new Promise(() => {}));
     reload++;
     await act(async () => root.render(createElement(Study, { page: "config", onPage: () => {}, reload, mutator: { live: true, bootstrap: {}, refresh: async () => ({}) } as never })));
-    const note = () => card().querySelector("[data-slot=card-description]")!.textContent;
+    const note = () => card().querySelector("[data-voice-note]")!.textContent;
     expect([note(), picker().textContent]).toEqual([i18n.t("common:voice.note"), "Loading…"]);
     await show({ language: "en-US", locales: ["en-US"] });
     expect(note()).toBe(i18n.t("common:voice.note"));

@@ -306,7 +306,9 @@ it("a jump-to-latest pill: shown a screen up, counts new messages without pullin
   const shown = widths.filter((w): w is number => w !== null);
   expect(shown.length).toBeGreaterThan(1);
   expect(Math.min(...shown)).toBe(wide);
-  await browserExpect.poll(() => history.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(80);
+  // The jump has landed before the view is scrolled by hand below: a write to scrollTop ends a smooth
+  // scroll where it is, short of the end, and from there the view follows nothing.
+  await browserExpect.poll(() => history.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2);
   await browserExpect(page.getByRole("button", { name: /jump to latest/i })).toHaveCount(0);
   expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Conversation history");
   // A press on the chat's own background, let go elsewhere (outside the chat, as when the pointer leaves the

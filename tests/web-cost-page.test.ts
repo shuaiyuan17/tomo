@@ -160,7 +160,7 @@ describe("Cost charts", () => {
     expect(html).toContain("width:25%");
     // A row reads name, what is said of it, then its figure, wherever the grid puts them.
     const detailed = renderToStaticMarkup(createElement(Ranked, { rows: [{ name: "s1", value: 3, detail: "2 turns" }] }));
-    expect(detailed.replace(/<[^>]+>/g, "")).toBe("s12 turns$3.00");
+    expect(detailed.split(/<[^>]*>/).filter(Boolean).join("|")).toBe("s1|2 turns|$3.00");
   });
 
   it("marks an estimate with a chip that is a fill, with no edge", () => {

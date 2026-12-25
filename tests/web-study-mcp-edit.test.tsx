@@ -117,6 +117,9 @@ describe("adding a server", () => {
     await act(async () => { type(host.querySelector<HTMLTextAreaElement>("#mcp-paste")!, '{ "command": "notes-mcp" }'); });
     await act(async () => { button(host, "Add to config.json").click(); });
     expect(host.textContent).toContain("This entry has no name");
+    // The button that opened the form does not close it over what is typed.
+    await act(async () => { button(host, "Add a server").click(); });
+    expect(host.querySelector<HTMLTextAreaElement>("#mcp-paste")!.value).toContain("notes-mcp");
     expect(mutated).toEqual([]);
   });
 

@@ -145,8 +145,8 @@ export function McpAdd({ mutator, onAdded }: { mutator: Mutator; onAdded: () => 
   const field = "h-8 rounded-lg font-mono text-[12px] md:text-[12px] pointer-coarse:h-9";
   return <>
     <HeaderActions>
-      <Button ref={button} variant="ghost" size="sm" className="h-8 rounded-lg bg-foreground/[0.06] px-2.5 text-[13px] hover:bg-foreground/[0.1] aria-expanded:bg-foreground/[0.1] max-phone:h-9 pointer-coarse:h-9 dark:hover:bg-foreground/[0.1]" disabled={!writable || busy}
-        aria-expanded={open} onClick={() => { if (open) close(); else { setAdded(null); setOpen(true); } }}><Plus className="size-3.5" strokeWidth={2} />{t("mcp.edit.add.action")}</Button>
+      <Button ref={button} variant="ghost" size="sm" className="h-8 rounded-lg bg-foreground/[0.06] px-2.5 text-[13px] hover:bg-foreground/[0.1] aria-expanded:bg-foreground/[0.1] max-phone:h-9 pointer-coarse:h-9 dark:hover:bg-foreground/[0.1]" disabled={!writable || busy || open}
+        aria-expanded={open} onClick={() => { setAdded(null); setOpen(true); }}><Plus className="size-3.5" strokeWidth={2} />{t("mcp.edit.add.action")}</Button>
     </HeaderActions>
     <Reveal open={!!added && !open} className="pb-3"><p className={cn(gutter, "m-0 text-[13px] leading-5 text-muted-foreground")} role="status">{added && t("mcp.edit.add.done", { names: added.join(", "), count: added.length })}</p></Reveal>
     <Reveal open={open} className="pb-4"><section data-mcp-add="" className={cn(panel, "px-3 pt-3 pb-3.5")} aria-label={t("mcp.edit.add.title")}>

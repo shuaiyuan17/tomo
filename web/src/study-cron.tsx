@@ -280,10 +280,10 @@ export function Cron({ reload, mutator, focus }: { reload: number; mutator: Muta
   const addButton = useRef<HTMLButtonElement>(null);
   useFocusBack(addButton, editing === "new", EDITOR);
   return <>
-    {/* In the Study's header, beside Refresh: it opens the new job's form at the top of the list, and closes it again. */}
+    {/* In the Study's header, beside Refresh: it opens the new job's form at the top of the list. Off while that is open: only the form's own Cancel drops what is typed. */}
     {resource.state === "ready" && <HeaderActions>
-      <Button ref={addButton} variant="ghost" size="sm" className="h-8 rounded-lg bg-foreground/[0.06] px-2.5 text-[13px] hover:bg-foreground/[0.1] aria-expanded:bg-foreground/[0.1] max-phone:h-9 pointer-coarse:h-9 dark:hover:bg-foreground/[0.1]" disabled={!writable}
-        aria-expanded={editing === "new"} onClick={() => setEditing((open) => open === "new" ? null : "new")}><Plus className="size-3.5" strokeWidth={2} />{t("add")}</Button>
+      <Button ref={addButton} variant="ghost" size="sm" className="h-8 rounded-lg bg-foreground/[0.06] px-2.5 text-[13px] hover:bg-foreground/[0.1] aria-expanded:bg-foreground/[0.1] max-phone:h-9 pointer-coarse:h-9 dark:hover:bg-foreground/[0.1]" disabled={!writable || editing === "new"}
+        aria-expanded={editing === "new"} onClick={() => setEditing("new")}><Plus className="size-3.5" strokeWidth={2} />{t("add")}</Button>
     </HeaderActions>}
     <Status resource={resource}>{resource.state === "ready" && <>
       {!mutator.live && <p className={cn(meta, gutter, "mt-0 mb-3")}>{t("offline")}</p>}

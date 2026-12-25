@@ -83,6 +83,8 @@ it("the Study's Cron page edits a job under its row and adds one, by keyboard, t
   const newJob = study.getByRole("button", { name: "New job" });
   await newJob.click();
   await browserExpect(newJob).toHaveAttribute("aria-expanded", "true");
+  // Only the form's Cancel drops what is typed.
+  await browserExpect(newJob).toBeDisabled();
   const add = study.getByRole("form", { name: "New job" });
   await add.getByRole("button", { name: "Add job" }).click();
   await browserExpect(add.getByRole("alert")).toHaveText("Give it a name.");

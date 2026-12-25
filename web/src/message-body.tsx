@@ -18,7 +18,7 @@ import { Thinking } from "./tool-calls.js";
 import { cn } from "@/lib/utils";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { framesPdf, openPdfFrameTab, pdfFrameSrc } from "./pdf-frame.js";
-import { isVideoName, VideoPlayer } from "./video-player.js";
+import { isVideoName, VideoPlayer, wasPlaying } from "./video-player.js";
 import { SHELF_FRAME_SANDBOX } from "./shelf/shared.js";
 
 type SentPictures = ReadonlyArray<SentPicture | undefined>;
@@ -52,16 +52,15 @@ function ReplyParts({ body, sessionId, onView, sent }: { body: string; sessionId
           : <Placeholder key={`gone${i}`} label={i18n.t("chat:image.gone")} />)}
       </div>;
       if (part.kind === "shelf" || part.kind === "todo") return <div key={index}><AskCard ask={part} /></div>;
-      if (part.kind === "sentFiles") return <div key={index} className="my-1.5 flex flex-wrap gap-2">
+      if (part.kind === "sentFiles") return <div key={index} className="my-1.5 flex flex-wrap items-start gap-2">
         {part.files.map((file, i) => <SentFileCard key={`${file.id}:${i}`} file={file} sessionId={sessionId} />)}</div>;
       if (part.kind === "images") return <div key={index} className="my-1.5 flex flex-wrap gap-2">
         {part.paths.map((path, i) => <Thumbnail key={path} src={mediaUrl(sessionId, path)} sent={part.paths.length === sent?.length ? sent[i] : undefined} sticker={part.sticker} onOpen={() => setViewing(mediaUrl(sessionId, path))} />)}
         {Array.from({ length: part.missing }, (_, i) => <Placeholder key={`m${i}`} />)}
         {part.more > 0 && <span className="inline-flex h-16 items-center rounded-lg bg-block px-3 text-[12px] text-muted-foreground">{i18n.t("chat:trace.more", { count: part.more })}</span>}
       </div>;
-      if (part.files) return <div key={index} className="my-1.5 flex flex-wrap gap-2">
-        {part.files.map((file, i) => <FileCard key={`${file.name}:${i}`} name={file.name} size={file.size} url={file.path ? fileUrl(sessionId, file.path) : undefined}
-          pdfUrl={file.path ? filePdfUrl(sessionId, file.path) : undefined} />)}</div>;
+      if (part.files) return <div key={index} className="my-1.5 flex flex-wrap items-start gap-2">
+        {part.files.map((file, i) => <OwnFileCard key={`${file.name}:${i}`} file={file} sessionId={sessionId} />)}</div>;
       return <span key={index} className="my-1 mr-1.5 inline-flex items-center gap-1.5 rounded-md bg-block px-2 py-1 text-[12px] text-muted-foreground">
         <FileIcon className="size-3.5" aria-hidden="true" />{part.names.length ? part.names.join(", ") : part.label}</span>;
     })}
@@ -211,7 +210,51 @@ export function saveBlob(blob: Blob, name: string): void {
 
 /** A file the agent sent, by its outgoing-store id. */
 export function SentFileCard({ file, sessionId }: { file: SentFile; sessionId: string }) {
-  return <FileCard name={file.name} size={formatSize(file.size)} url={sentUrl(sessionId, file.id)} pdfUrl={sentPdfUrl(sessionId, file.id)} />;
+  return <MessageFile name={file.name} size={formatSize(file.size)} url={sentUrl(sessionId, file.id)} pdfUrl={sentPdfUrl(sessionId, file.id)} videoUrl={`/api/v1/sessions/${sessionId}/video?sent=${file.id}`} />;
+}
+
+/** A file a person sent, by where it was saved; without a path (it was not kept) a card that does not open. `sending`: on its way, a video holds the place it will have. */
+export function OwnFileCard({ file: { name, size, path }, sessionId, className, sending = false }: { file: { name: string; size?: string; path?: string }; sessionId: string; className?: string; sending?: boolean }) {
+  if (sending && isVideoName(name)) return <MessageVideo name={name} size={size} />;
+  if (!path) return <FileCard name={name} size={size} className={className} />;
+  return <MessageFile name={name} size={size} className={className} url={fileUrl(sessionId, path)} pdfUrl={filePdfUrl(sessionId, path)} videoUrl={`/api/v1/sessions/${sessionId}/video?path=${encodeURIComponent(path)}`} />;
+}
+
+type MessageFileProps = { name: string; size?: string; url: string; pdfUrl: string; /** The session's route that serves it in ranges, for a video. */ videoUrl: string; className?: string };
+
+/** A file in a message: a video in its player, anything else (and a video the browser cannot show) as its card. */
+function MessageFile({ videoUrl, ...file }: MessageFileProps) {
+  const [unplayable, setUnplayable] = useState(false);
+  if (!isVideoName(file.name) || unplayable) return <FileCard {...file} />;
+  return <MessageVideo name={file.name} size={file.size} url={file.url} videoUrl={videoUrl} onFailed={() => setUnplayable(true)} />;
+}
+
+/**
+ * A video played where it stands. Its box has one size whatever the video's
+ * is, which is only known once it is read: nothing in the chat moves as it
+ * loads. It is read only once it is near the view, and then only its start.
+ * `#t`: Safari on a phone draws no first frame without a time to show.
+ */
+function MessageVideo({ name, size, url, videoUrl, onFailed }: { name: string; size?: string } & ({ url: string; videoUrl: string; onFailed: () => void } | { url?: undefined; videoUrl?: undefined; onFailed?: undefined })) {
+  const box = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(() => !!videoUrl && wasPlaying(videoUrl));
+  const file = useFileOpener(name, url);
+  useEffect(() => {
+    if (near || !box.current) return;
+    const seen = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) setNear(true); }, { rootMargin: "200px" });
+    seen.observe(box.current);
+    return () => seen.disconnect();
+  }, [near]);
+  const download = i18n.t("chat:file.download", { name });
+  return <div role="group" aria-label={size ? i18n.t("chat:file.labelSize", { name, size }) : i18n.t("chat:file.label", { name })} data-message-video="" className="w-[420px] max-w-full min-w-0">
+    <div ref={box} className="aspect-video w-full overflow-hidden rounded-xl bg-black">
+      {near && videoUrl && <VideoPlayer src={`${videoUrl}#t=0.001`} title={name} onFailed={onFailed} playsOnAs={videoUrl} className="size-full" />}</div>
+    <div className="flex h-8 items-center gap-2 pl-1 font-sans text-[12px] text-muted-foreground">
+      <span className="min-w-0 truncate">{name}</span>
+      {file.failed ? <span className="shrink-0 text-destructive">{i18n.t("chat:file.failed")}</span> : size && <span className="shrink-0 tabular-nums">{size}</span>}
+      {url && <button type="button" data-press="icon" onClick={() => void file.download()} aria-label={download} title={download}
+        className="ml-auto grid size-8 shrink-0 place-items-center rounded-lg transition-[color,background-color,scale] hover:bg-foreground/[0.06] hover:text-foreground"><Download className="size-4" strokeWidth={1.75} /></button>}</div>
+  </div>;
 }
 
 interface FilePreviewState {
@@ -308,10 +351,10 @@ function FilePreview({ name, preview, onClose, onDownload, onVideoFailed }:
 }
 
 const sentUrl = (sessionId: string, id: string) => `/api/v1/sessions/${sessionId}/outgoing/${id}`;
-export const fileUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`;
+const fileUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`;
 /** A chat's PDF route (src/web/api/files.ts): the frame's address for one the agent sent (`sent`) or the owner sent (`path`). */
 const sentPdfUrl = (sessionId: string, id: string) => `/api/v1/sessions/${sessionId}/pdf?sent=${id}`;
-export const filePdfUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/pdf?path=${encodeURIComponent(path)}`;
+const filePdfUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/pdf?path=${encodeURIComponent(path)}`;
 export const mediaUrl = (sessionId: string, path: string) => `/api/v1/sessions/${sessionId}/media?path=${encodeURIComponent(path)}`;
 
 /**

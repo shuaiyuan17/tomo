@@ -3,6 +3,7 @@ import { discardUpload, peekUpload, receiveUpload, UploadError } from "../upload
 import { WebError } from "../protocol.js";
 import { shelfPdfCsp } from "./shelf.js";
 import { body, capture, contentDisposition, json, required, type RequestContext } from "./route.js";
+import { sendVideo } from "./video.js";
 
 /** 64 KB/s: 2 GB may take about nine hours (under UPLOAD_TTL_MS, so what was attached beside it is still there). */
 export const UPLOAD_MIN_BYTES_PER_MS = 64;
@@ -59,6 +60,17 @@ export async function sessionPdf({ server: { load }, deps, res, url, origin, fra
   res.writeHead(200, headers(file.name, file.size));
   load.downloading++; load.active--;
   try { await pipeline(file.stream, res).catch(() => { res.destroy(); }); } finally { load.downloading--; load.active++; }
+}
+
+/** A chat's video for the page's `<video>`, in ranges (sendVideo): `?path=` (the owner's, file gates) or `?sent=` (the agent's, outgoing gates). */
+export async function sessionVideo(ctx: RequestContext): Promise<void> {
+  const { deps, url, params } = ctx;
+  const sessionId = capture(params, 0);
+  const path = url.searchParams.get("path");
+  const sentId = url.searchParams.get("sent");
+  if (sentId !== null && path === null) { await sendVideo(ctx, () => deps.data.outgoingVideo(sessionId, sentId)); return; }
+  if (!path || sentId !== null || path.length > 1024) throw new WebError(400, "invalid_file");
+  await sendVideo(ctx, () => deps.data.attachmentVideo(sessionId, path));
 }
 
 /** What the agent sent: a picture, or a file that is only ever a download (opaque bytes, never rendered, sandboxed should a browser open it anyway). */

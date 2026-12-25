@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
-import { expect as browserExpect } from "@playwright/test";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { expect as browserExpect, type Locator } from "@playwright/test";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
@@ -615,4 +616,87 @@ it("a PDF in the chat opens in the page, in the browser's own viewer, with Downl
   await preview.getByRole("button", { name: "Close preview" }).click();
   await browserExpect(preview).toHaveCount(0);
   expect(popups).toHaveLength(0);
+});
+
+it("a video sent with send_message plays where it stands in the chat: its place kept while it loads, read in ranges, full screen; one the browser cannot show is a file card", async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), "tomo-e2e-video-"));
+  const clip = resolve(dir, "flyby.webm"), broken = resolve(dir, "broken.mov");
+  writeFileSync(clip, readFileSync(resolve(import.meta.dirname, "../fixtures/shelf-clip.webm")));
+  writeFileSync(broken, "not a video");
+  const ranges: Array<{ range?: string; status: number }> = [];
+  page.on("response", (r) => { if (r.url().includes("/video?sent=")) ranges.push({ range: r.request().headers().range, status: r.status() }); });
+  // Held until its place has been measured.
+  let release = () => {};
+  const held = new Promise<void>((done) => { release = done; });
+  await page.route("**/video?sent=*", async (route) => { await held; await route.continue(); });
+
+  const send = (text: string) => agent.toolPorts.send.sendToSession("owner", text);
+  expect(await send(`MEDIA:${clip}`)).toMatchObject({ ok: true });
+  expect(await send("The flyby, as recorded.")).toMatchObject({ ok: true });
+  expect(provider.sent.map((m) => m.photo)).toContain(clip);
+  rmSync(clip);
+  await page.reload();
+  const shown = page.getByRole("group", { name: /^File flyby\.webm/ });
+  const video = shown.locator("video");
+  await browserExpect(video).toBeVisible();
+  await browserExpect(page.locator("main")).not.toContainText("MEDIA:");
+  const after = page.locator("article.message.assistant").filter({ hasText: "The flyby, as recorded." });
+  // To a tenth of a px, once the chat has come in.
+  const place = async (piece: Locator) => { const box = (await piece.boundingBox())!; return [box.x, box.y, box.width, box.height].map((n) => Math.round(n * 10) / 10); };
+  const places = async () => [await place(shown), await place(video), await place(after)];
+  await browserExpect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").length)).toBe(0);
+  const before = await places();
+  const [, , width = 0, height = 0] = before[1]!;
+  expect(height).toBeGreaterThan(200);
+  release();
+  await browserExpect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(1);
+  expect(await places()).toEqual(before);
+
+  // A click on the picture plays it, there.
+  await video.evaluate((v: HTMLVideoElement) => { v.muted = true; });
+  await video.click({ position: { x: width / 2, y: height / 2 } });
+  await browserExpect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.3);
+  expect(await places()).toEqual(before);
+  await browserExpect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await video.evaluate((v: HTMLVideoElement) => new Promise<number>((done) => { v.pause(); v.addEventListener("seeked", () => done(v.currentTime), { once: true }); v.currentTime = 3; }))).toBe(3);
+  expect(ranges.filter((r) => r.range).length).toBeGreaterThan(0);
+  expect(ranges.filter((r) => r.range).every((r) => r.status === 206)).toBe(true);
+  expect(await video.evaluate(async (v: HTMLVideoElement) => { await v.requestFullscreen(); const full = document.fullscreenElement === v; await document.exitFullscreen(); return full; })).toBe(true);
+  const download = page.waitForEvent("download");
+  await shown.getByRole("button", { name: "Download flyby.webm" }).click();
+  expect((await download).suggestedFilename()).toBe("flyby.webm");
+
+  // On a phone it takes no more than the column.
+  await page.setViewportSize({ width: 320, height: 700 });
+  await browserExpect.poll(() => page.getByLabel("Conversation history").evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+
+  expect(await send(`MEDIA:${broken}`)).toMatchObject({ ok: true });
+  await page.reload();
+  const card = page.locator("[data-file-card]").filter({ hasText: "broken.mov" });
+  await browserExpect(card.getByRole("button", { name: "Download broken.mov" }).first()).toBeVisible();
+  await browserExpect(page.locator("video")).toHaveCount(1);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+it("a video in a reply still being written plays on once the turn is recorded", async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), "tomo-e2e-video-"));
+  const clip = resolve(dir, "flyby.webm");
+  writeFileSync(clip, readFileSync(resolve(import.meta.dirname, "../fixtures/shelf-clip.webm")));
+  let finish = () => {};
+  const watched = new Promise<void>((done) => { finish = done; });
+  mockSdk.responseFn = async () => {
+    mockSdk.queryControllers.at(-1)!.pushEvent({ type: "assistant", message: { content: [{ type: "text", text: `The flyby:\nMEDIA:${clip}` }] } });
+    await watched;
+    return "That was all of it.";
+  };
+  await page.getByRole("textbox", { name: "Message Tomo" }).fill("show me");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const video = page.locator("article.message.assistant video");
+  await browserExpect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState).catch(() => 0)).toBeGreaterThanOrEqual(1);
+  await video.evaluate(async (v: HTMLVideoElement & { live?: boolean }) => { v.live = true; v.muted = true; v.currentTime = 1; await v.play(); });
+  finish();
+  await browserExpect(page.getByText("That was all of it.")).toBeVisible();
+  // Another element by now, as the recorded message is.
+  await browserExpect.poll(() => video.evaluate((v: HTMLVideoElement & { live?: boolean }) => !v.live && !v.paused && v.muted && v.currentTime > 1)).toBe(true);
+  rmSync(dir, { recursive: true, force: true });
 });

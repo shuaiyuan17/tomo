@@ -71,7 +71,7 @@ export function UserMessage({ side, body, reply, sessionId, onQuote, sent, sizes
   useTranslation("chat");
   const [viewing, setViewing] = useState<string>();
   const hide = useHiddenLinks(body);
-  const parts = useMemo(() => splitAttachments(body).filter((part) => part.kind !== "text" || (part.text.trim() && !saidByCards(part.text, hide))), [body, hide]);
+  const parts = useMemo(() => splitAttachments(body.replaceAll("\uFFFC", "")).filter((part) => part.kind !== "text" || (part.text.trim() && !saidByCards(part.text, hide))), [body, hide]);
   // In order, each once: the viewer knows a picture by its source.
   const pictures = useMemo(() => [...new Set(parts.flatMap((part) => part.kind === "images" ? part.paths.map((path) => mediaUrl(sessionId, path)) : []))], [parts, sessionId]);
   const pieces: ReactNode[] = [];

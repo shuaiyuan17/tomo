@@ -21,7 +21,7 @@ import { ATTACHMENT_SEND, OwnAddressWatch, SelfEchoGuard, destinationOfMessage, 
 import { loadNodeSqlite } from "../db/sqlite.js";
 import { startTypingLoop } from "./typing-loop.js";
 import { DEFAULT_INBOUND_WATCHDOG_INTERVAL_MS, ImsgInboundWatchdog, newestInboundRowAfter } from "./imsg-inbound-watchdog.js";
-import { composeInboundText, isImessageService, parseWatchRowCommand, readWatchRowFields, type ImsgWatchRowFields, type WatchRowCommand } from "./imsg-watch-row.js";
+import { composeInboundText, isImessageService, parseWatchRowCommand, readWatchRowFields, withoutAttachmentPlaceholders, type ImsgWatchRowFields, type WatchRowCommand } from "./imsg-watch-row.js";
 import { realPathOf, replyFiles, shelfLinksFor, type ReplyFiles, type ShelfAttachment, type ShelfLinkOptions, type ShelfLinkPlan } from "./shelf-links.js";
 
 const TEXT_CHUNK_LIMIT = 4000;
@@ -859,7 +859,8 @@ export class ImsgChannel implements Channel {
    */
   private watchRowMessage(data: Record<string, unknown>, row: ImsgWatchRowFields, origin: RowOrigin, loaded: RowAttachments,
     rawAttachments: Array<Record<string, unknown>>, pending: Array<Record<string, unknown>>): IncomingMessage | undefined {
-    const { chatGuid, text, threadOriginatorGuid } = row;
+    const { chatGuid, threadOriginatorGuid } = row;
+    const text = withoutAttachmentPlaceholders(row.text);
     const { images, documents, oversized } = loaded;
     const { stickerMarker, imageMarker, docMarker } = this.intake.attachmentMarkers(rawAttachments.filter((a) => !oversized.includes(a)), images, documents, pending);
     // Path-only marker: unlike the image/document markers, this is the only
@@ -884,7 +885,8 @@ export class ImsgChannel implements Channel {
       : "";
 
     const composedText = composeInboundText(text, [satelliteMarker, replyMarker, stickerMarker, imageMarker, docMarker, fileMarker, loaded.voiceMarker]);
-    if (!composedText.trim() && images.length === 0 && documents.length === 0 && files.length === 0) return undefined;
+    // A placeholder alone is still a message: its attachment could not be read.
+    if (!composedText.trim() && !row.text.trim() && images.length === 0 && documents.length === 0 && files.length === 0) return undefined;
 
     return {
       id: row.guid,
@@ -892,7 +894,7 @@ export class ImsgChannel implements Channel {
       chatId: chatGuid,
       senderName: row.senderName,
       senderId: origin.senderId,
-      text: composedText,
+      text: composedText || row.text,
       images: images.length > 0 ? images : undefined,
       documents: documents.length > 0 ? documents : undefined,
       timestamp: row.timestampMs,

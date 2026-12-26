@@ -16,6 +16,7 @@ import { fakePhone, startFakeRelay } from "./helpers/push-relay.js";
 let dir: string;
 let relay: Awaited<ReturnType<typeof startFakeRelay>>;
 const never = new AbortController().signal;
+const outcomes = async (sent: ReturnType<PushService["push"]>) => (await sent).map((phone) => phone.outcome);
 beforeEach(async () => { dir = mkdtempSync(join(tmpdir(), "tomo-push-")); relay = await startFakeRelay(); });
 afterEach(async () => { await relay.close(); rmSync(dir, { recursive: true, force: true }); vi.restoreAllMocks(); });
 
@@ -55,7 +56,7 @@ describe("the registered phones", () => {
 describe("PushService", () => {
   it("sends each phone the note sealed with its own key, and nothing readable to the relay", async () => {
     const push = await service(2);
-    await expect(push.push({ kind: "message", body: "The **build** is green" }, never)).resolves.toBe(true);
+    await expect(outcomes(push.push({ kind: "message", body: "The **build** is green" }, never))).resolves.toEqual(["sent", "sent"]);
     expect(relay.pushes.map((p) => p.note?.body)).toEqual(["The build is green", "The build is green"]);
     for (const { raw } of relay.pushes) {
       expect(Object.keys(JSON.parse(raw) as object).sort()).toEqual(["enc", "env", "kid", "kind", "token"]);
@@ -69,11 +70,11 @@ describe("PushService", () => {
     expect(Object.keys(JSON.parse(relay.pushes[0]!.raw) as object).sort()).toEqual(["env", "kind", "token"]);
   });
 
-  it("counts as sent when one phone took it, and forgets the one that is gone", async () => {
+  it("forgets a phone that is gone", async () => {
     const push = await service(2);
     const [gone, here] = relay.phones;
     relay.answer = ({ token }) => (token === gone!.token ? 410 : 200);
-    await expect(push.push({ kind: "message", body: "hi" }, never)).resolves.toBe(true);
+    await expect(outcomes(push.push({ kind: "message", body: "hi" }, never))).resolves.toEqual(["gone", "sent"]);
     expect(new PushDevices(devicesPath()).list().map((d) => d.token)).toEqual([here!.token]);
   });
 
@@ -81,15 +82,41 @@ describe("PushService", () => {
     const push = await service();
     const phone = relay.phones[0]!;
     relay.answer = () => { push.register({ ...phone, kid: "eeeeeeeeeeeeeeee" }); return 410; };
-    await expect(push.push({ kind: "message", body: "hi" }, never)).resolves.toBe(false);
+    await expect(outcomes(push.push({ kind: "message", body: "hi" }, never))).resolves.toEqual(["gone"]);
     expect(push.ready()).toBe(true);
   });
 
-  it.each([401, 502])("fails on %i, once, and keeps the phone", async (status) => {
+  it.each([[401, "refused", 1], [502, "failed", 2]] as const)("on %i: %s after %i, and the phone stays", async (status, outcome, tries) => {
     const push = await service();
     relay.answer = () => status;
-    await expect(push.push({ kind: "message", body: "hi" }, never)).resolves.toBe(false);
-    expect(relay.pushes).toHaveLength(1);
+    const device = relay.phones[0]!.token.slice(0, 8);
+    await expect(push.push({ kind: "message", body: "hi" }, never)).resolves.toEqual([{ device, outcome, tries }]);
+    expect(relay.pushes).toHaveLength(tries);
+    expect(push.ready()).toBe(true);
+  });
+
+  it("tries again only the phone that failed", async () => {
+    const push = await service(2);
+    const [here, flaky] = relay.phones.map((phone) => phone.token);
+    relay.answer = ({ token }) => (token === flaky && !relay.pushes.some((p) => p.token === flaky) ? 502 : 200);
+    await expect(push.push({ kind: "message", body: "hi" }, never)).resolves.toEqual([
+      { device: here!.slice(0, 8), outcome: "sent", tries: 1 }, { device: flaky!.slice(0, 8), outcome: "sent", tries: 2 }]);
+    expect(relay.pushes.filter((p) => p.token === here)).toHaveLength(1);
+  });
+
+  it("tries again with the key the phone has by then, and not one that switched them off", async () => {
+    const push = await service(2);
+    const [renewed, left] = relay.phones as [ReturnType<typeof fakePhone>, ReturnType<typeof fakePhone>];
+    const fresh = { ...fakePhone(), token: renewed.token };
+    relay.phones.push(fresh);
+    relay.answer = ({ token }) => {
+      if (relay.pushes.filter((p) => p.token === token).length) return 200;
+      if (token === left.token) push.unregister(token); else push.register(fresh);
+      return 502;
+    };
+    await expect(outcomes(push.push({ kind: "message", body: "hi" }, never))).resolves.toEqual(["sent", "gone"]);
+    expect(relay.pushes).toHaveLength(3);
+    expect((JSON.parse(relay.pushes[2]!.raw) as { kid: string }).kid).toBe(fresh.kid);
     expect(push.ready()).toBe(true);
   });
 
@@ -100,7 +127,7 @@ describe("PushService", () => {
     const sent = push.push({ kind: "message", body: "hi" }, giveUp.signal);
     await vi.waitFor(() => expect(relay.pushes).toHaveLength(1));
     giveUp.abort();
-    await expect(sent).resolves.toBe(false);
+    await expect(sent).resolves.toMatchObject([{ outcome: "failed", tries: 1 }]);
   });
 
   it("does not wait longer for a keychain that does not answer", async () => {
@@ -115,12 +142,12 @@ describe("PushService", () => {
       stuck.register(fakePhone());
       const slow = stuck.push({ kind: "message", body: "hi" }, never);
       await vi.advanceTimersByTimeAsync(PUSH_TIMEOUT_MS);
-      await expect(slow).resolves.toBe(false);
+      await expect(slow).resolves.toEqual([]);
 
       const giveUp = new AbortController();
       const stopped = stuck.push({ kind: "message", body: "hi" }, giveUp.signal);
       giveUp.abort();
-      await expect(stopped).resolves.toBe(false);
+      await expect(stopped).resolves.toEqual([]);
     } finally {
       timeout.mockRestore();
       vi.useRealTimers();
@@ -133,7 +160,7 @@ describe("PushService", () => {
     const push = await service();
     const answers = [{ error: "apns", reason: "TooManyRequests" }, { error: relay.key, reason: `Bearer ${relay.key}` }, { error: { a: 1 } }];
     for (const answer of answers) {
-      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(answer, { status: 502 }));
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(answer, { status: 400 }));
       await push.push({ kind: "message", body: "hi" }, never);
     }
     const other = "(not a word)";
@@ -146,7 +173,7 @@ describe("PushService", () => {
     const lines: unknown[] = [];
     for (const level of ["info", "warn", "error"] as const) vi.spyOn(log, level).mockImplementation((...args: unknown[]) => { lines.push(args); });
     const push = await service();
-    for (const status of [410, 502]) {
+    for (const status of [410, 400]) {
       push.register(relay.phones[0]!);
       relay.answer = () => status;
       await push.push({ kind: "message", body: "secret plans" }, never);
@@ -166,7 +193,7 @@ describe("PushService", () => {
     keyless.register(fakePhone());
     await vi.waitFor(() => expect(keyless.available()).toBe(false));
     expect(keyless.ready()).toBe(false);
-    await expect(keyless.push({ kind: "message", body: "hi" }, never)).resolves.toBe(false);
+    await expect(keyless.push({ kind: "message", body: "hi" }, never)).resolves.toEqual([]);
     expect(relay.pushes).toEqual([]);
   });
 });

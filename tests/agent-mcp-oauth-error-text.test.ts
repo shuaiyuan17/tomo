@@ -42,7 +42,7 @@ beforeEach(async () => {
   provider = {
     token: () => json({ access_token: "a", token_type: "Bearer", expires_in: 3600 }),
     resource: () => json({ authorization_servers: ["https://auth.example"] }),
-    metadata: () => json({ authorization_endpoint: "https://auth.example/authorize", token_endpoint: TOKEN_ENDPOINT, registration_endpoint: "https://auth.example/register" }),
+    metadata: () => json({ issuer: "https://auth.example", code_challenge_methods_supported: ["S256"], authorization_endpoint: "https://auth.example/authorize", token_endpoint: TOKEN_ENDPOINT, registration_endpoint: "https://auth.example/register" }),
     register: () => json({ client_id: "registered" }),
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -179,7 +179,7 @@ describe("an OAuth provider's error text", () => {
   it.each([
     { name: "an issuer that is no address", set: () => { provider.resource = () => json({ authorization_servers: [MARK] }); }, reason: "OAuth settings could not be found", next: SETTINGS },
     { name: "an issuer without metadata", set: () => { provider.resource = () => json({ authorization_servers: [`https://auth.example/${MARK}`] }); provider.metadata = () => json({}, 404); }, reason: "OAuth settings could not be found", next: SETTINGS },
-    { name: "an authorize address that is none", set: () => { provider.metadata = () => json({ authorization_endpoint: MARK, token_endpoint: TOKEN_ENDPOINT }); }, reason: "OAuth settings could not be found", next: SETTINGS },
+    { name: "an authorize address that is none", set: () => { provider.metadata = () => json({ issuer: "https://auth.example", code_challenge_methods_supported: ["S256"], authorization_endpoint: MARK, token_endpoint: TOKEN_ENDPOINT }); }, reason: "OAuth settings could not be found", next: SETTINGS },
     { name: "metadata that is not JSON", set: () => { provider.metadata = () => new Response(MARK); }, reason: "an answer Tomo could not use", next: AGAIN },
     { name: "metadata behind an outage", set: () => { provider.metadata = () => new Response(MARK, { status: 503 }); }, reason: "having trouble", next: LATER },
     { name: "a refused client registration", set: () => { delete mockConfig.mcpServers!.docs.oauth!.clientId; provider.register = () => json({ error: RAW }, 400); }, reason: "could not register", next: SETTINGS },

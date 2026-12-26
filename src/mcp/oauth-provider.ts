@@ -40,11 +40,14 @@ function tokenEndpointFailure(status: number, code: string | undefined): McpOAut
 }
 
 interface AuthorizationServerMetadata {
-  issuer?: string;
+  /** Checked: the identifier the metadata was asked for. */
+  issuer: string;
   authorization_endpoint: string;
   token_endpoint: string;
   registration_endpoint?: string;
   scopes_supported?: string[];
+  code_challenge_methods_supported?: string[];
+  authorization_response_iss_parameter_supported?: boolean;
 }
 
 interface ProtectedResourceMetadata {
@@ -58,13 +61,16 @@ export class OAuthProviderClient {
 
   async discover(server: McpServerConfig, oauth: McpOAuthConfig, existing?: OAuthTokenRecord) {
     const resource = await this.discoverProtectedResource(server, oauth, existing);
+    // What the server says now, not what it said at the last login: it may have
+    // changed provider. The stored one only picks among several.
+    const offered = resource.authorization_servers ?? [];
     const authorizationServer = oauth.authorizationServer
-      ?? existing?.authorizationServer
-      ?? resource.authorization_servers?.[0];
+      ?? offered.find((issuer) => issuer === existing?.authorizationServer)
+      ?? offered[0];
     if (!authorizationServer) throw new McpOAuthError("discovery_failed");
 
     const auth = await this.fetchAuthorizationServerMetadata(authorizationServer);
-    return { resource, auth, authorizationServer };
+    return { resource, auth };
   }
 
   private async discoverProtectedResource(
@@ -73,8 +79,7 @@ export class OAuthProviderClient {
     existing?: OAuthTokenRecord,
   ): Promise<ProtectedResourceMetadata> {
     if (!supportsHeaders(server)) return {};
-    if (existing?.resource) return { resource: existing.resource };
-    if (oauth.authorizationServer) return {};
+    if (oauth.authorizationServer) return existing?.resource ? { resource: existing.resource } : {};
 
     const res = await this.request(server.url, {
       method: "POST",
@@ -92,20 +97,31 @@ export class OAuthProviderClient {
     return await readJsonObject(metadataRes) as ProtectedResourceMetadata;
   }
 
+  /** Only metadata an MCP client may use (RFC 8414 §3.3, and PKCE S256 stated): any other is as good as none, and the first reason is reported. */
   private async fetchAuthorizationServerMetadata(issuer: string): Promise<AuthorizationServerMetadata> {
     const urls = authorizationServerMetadataUrls(issuer);
     let outage: number | undefined;
+    let refused: McpOAuthFailure | undefined;
     for (const url of urls) {
-      const res = await this.request(url, { method: "GET", headers: { Accept: "application/json" } });
-      if (!res.ok) {
-        if (isOutage(res.status)) outage = res.status;
-        continue;
+      let metadata: Partial<AuthorizationServerMetadata>;
+      try {
+        const res = await this.request(url, { method: "GET", headers: { Accept: "application/json" } });
+        if (!res.ok) {
+          if (isOutage(res.status)) outage = res.status;
+          continue;
+        }
+        metadata = await readJsonObject(res) as Partial<AuthorizationServerMetadata>;
+      } catch (err) {
+        // The refusal already found says more than trouble at the second address.
+        if (refused) break;
+        throw err;
       }
-      const metadata = await readJsonObject(res) as Partial<AuthorizationServerMetadata>;
-      if (metadata.authorization_endpoint && metadata.token_endpoint) {
-        return metadata as AuthorizationServerMetadata;
-      }
+      if (!metadata.authorization_endpoint || !metadata.token_endpoint) continue;
+      if (metadata.issuer !== issuer) refused ??= "issuer_mismatch";
+      else if (!supportsS256(metadata)) refused ??= "pkce_unsupported";
+      else return metadata as AuthorizationServerMetadata;
     }
+    if (refused) throw new McpOAuthError(refused);
     throw new McpOAuthError(outage === undefined ? "discovery_failed" : "unavailable", { status: outage });
   }
 
@@ -113,8 +129,14 @@ export class OAuthProviderClient {
     discovery: { auth: AuthorizationServerMetadata },
     oauth: McpOAuthConfig,
     redirectUri: string,
-    existing?: OAuthTokenRecord,
+    stored?: OAuthTokenRecord,
   ): Promise<{ clientId: string; clientSecret?: string }> {
+    // A client id means something only to the provider that gave it out.
+    const existing = stored?.authorizationServer === discovery.auth.issuer ? stored : undefined;
+    const formers = !existing && stored?.authorizationServer ? [stored.clientId, stored.replacedClientId] : [];
+    if (oauth.clientId && !oauth.authorizationServer && formers.includes(oauth.clientId)) {
+      throw new McpOAuthError("provider_changed");
+    }
     // A client the issuer has rejected is reused only when there is nothing to
     // replace it with: no DIFFERENT configured id, no registration endpoint.
     const rejected = existing?.clientRejectedAt ? existing.clientId : undefined;
@@ -131,6 +153,8 @@ export class OAuthProviderClient {
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
         client_name: oauth.clientName ?? "Tomo",
+        // The redirect is always to this machine (startCallbackServer).
+        application_type: "native",
         redirect_uris: [redirectUri],
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
@@ -178,6 +202,11 @@ export class OAuthProviderClient {
 
 export function supportsHeaders(server: McpServerConfig): server is Extract<McpServerConfig, { type: "http" | "sse" }> {
   return server.type === "http" || server.type === "sse";
+}
+
+function supportsS256(metadata: Partial<AuthorizationServerMetadata>): boolean {
+  const methods: unknown = metadata.code_challenge_methods_supported;
+  return Array.isArray(methods) && methods.includes("S256");
 }
 
 function parseResourceMetadataUrl(header: string): string | null {

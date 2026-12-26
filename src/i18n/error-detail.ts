@@ -84,9 +84,14 @@ function mcpOAuthReason(t: OwnerT<"errors">, err: McpOAuthError): string {
     case "request_refused": return t("mcpOAuth.requestRefused");
     case "unavailable": return t("mcpOAuth.unavailable");
     case "discovery_failed": return t("mcpOAuth.discoveryFailed");
+    case "issuer_mismatch": return t("mcpOAuth.issuerMismatch");
+    case "pkce_unsupported": return t("mcpOAuth.pkceUnsupported");
+    case "provider_changed": return t("mcpOAuth.providerChanged");
     case "client_registration": return t("mcpOAuth.clientRegistration");
     case "bad_response": return t("mcpOAuth.badResponse");
     case "bad_callback": return t("mcpOAuth.badCallback");
+    case "callback_issuer_missing": return t("mcpOAuth.callbackIssuerMissing");
+    case "callback_issuer_mismatch": return t("mcpOAuth.callbackIssuerMismatch");
     case "timed_out": return t("mcpOAuth.timedOut");
     case "callback_listener": return t("mcpOAuth.callbackListener");
     case "token_store": return t("mcpOAuth.tokenStore");
@@ -102,6 +107,10 @@ export function mcpOAuthNextStep(err: McpOAuthError, server: string, locale: Loc
   switch (err.kind) {
     case "invalid_client": return t("mcpOAuthNext.client", { server });
     case "unavailable": return t("mcpOAuthNext.later", { server });
+    case "issuer_mismatch":
+    case "pkce_unsupported": return t("mcpOAuthNext.provider", { server });
+    case "provider_changed": return t("mcpOAuthNext.providerChanged", { server });
+    case "callback_issuer_missing": return t("mcpOAuthNext.wholeAddress", { server });
     case "token_store": return t("mcpOAuthNext.tokenStore", { server });
     case "invalid_scope":
     case "request_refused":
@@ -112,6 +121,7 @@ export function mcpOAuthNextStep(err: McpOAuthError, server: string, locale: Loc
     case "invalid_grant":
     case "bad_response":
     case "bad_callback":
+    case "callback_issuer_mismatch":
     case "timed_out":
     case "link_not_sent":
     case "incomplete":

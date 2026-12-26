@@ -434,11 +434,12 @@ function declaredHooks(plugin: string): string | null {
 }
 
 /**
- * A `hooks` key in YAML, block or flow, tagged or anchored, `? hooks` alone,
- * or any key written with escapes. Text that reads like one counts too: a
- * plugin left out by mistake is named in the log.
+ * Front matter that may have a `hooks` key, without parsing its YAML: the word
+ * before a colon, or a key that could hide it (`? key`, `*alias`, one with
+ * escapes). Text that reads like one counts too: a plugin left out by mistake
+ * is named in the log.
  */
-const HOOKS_KEY = /(?:^|[{,])[ \t]*(?:\?[ \t]+)?(?:[!&]\S*[ \t]+)*(?:["']?hooks["']?|"[^"\n]*\\[^"\n]*")[ \t]*:(?:\s|$)|^[ \t]*\?[ \t]+(?:[!&]\S*[ \t]+)*["']?hooks["']?\s*$/m;
+const HOOKS_KEY = /\bhooks\s*:(?:\s|$)|["']hooks["']\s*:|^[ \t]*\?\s|(?:^|[{,])[ \t]*\*\S+[ \t]*:|"[^"\n]*\\[^"\n]*"[ \t]*:/m;
 
 /** The first Markdown file under `dir` whose front matter has a `hooks` key. `node_modules` too: a manifest can name skills there. */
 function markdownWithHooks(dir: string, seen: Set<string>): string | null {

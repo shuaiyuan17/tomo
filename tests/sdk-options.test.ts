@@ -391,6 +391,9 @@ describe("sdkOptions plugins with hooks", () => {
     const skill = plugin("skill", { skills: ["./node_modules/x/"] });
     mkdirSync(join(skill, "node_modules", "x"), { recursive: true });
     writeFileSync(join(skill, "node_modules", "x", "SKILL.md"), "---\nname: x\nhooks:\n  PreToolUse: []\n---\nText\n");
+    const json = plugin("json");
+    mkdirSync(join(json, "agents"));
+    writeFileSync(join(json, "agents", "z.md"), `---\n${JSON.stringify({ name: "z", hooks: { PreToolUse: [] } })}\n---\nText\n`);
     // Its text and description only mention hooks.
     mkdirSync(join(plain, "skills", "y"), { recursive: true });
     writeFileSync(join(plain, "skills", "y", "SKILL.md"), "---\nname: y\ndescription: >\n  skills, agents, hooks\n  hooks\n---\nhooks: none\n");
@@ -398,7 +401,7 @@ describe("sdkOptions plugins with hooks", () => {
     plugin(join("folder", "mod"));
     mkdirSync(join(root, "folder", "mod", "hooks"));
     const folder = join(root, "folder");
-    const hooked = [mod, inline, skill, folder];
+    const hooked = [mod, inline, skill, json, folder];
     resetConfig();
     mockConfig.plugins = [plain, ...hooked].map((ref) => ({ ref, isPath: true }));
     const loaded = (context: Parameters<typeof sdkOptions>[3]) => (sdkOptions(internalServer, undefined, undefined, context).plugins ?? []).map((entry) => entry.path);

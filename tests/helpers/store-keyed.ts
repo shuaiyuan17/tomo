@@ -2,7 +2,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PauseStore } from "../../src/sessions/pause-store.js";
 import { SummonStore } from "../../src/sessions/summon-store.js";
-import { list, readFailed, wroteAfterFailedRead, type Scenario, type StoreWorld } from "./store-harness.js";
+import { sweepStaleTempFiles } from "../../src/fs-utils.js";
+import { advance, list, readFailed, wroteAfterFailedRead, type Scenario, type StoreWorld } from "./store-harness.js";
 import { checkWholeFile } from "./store-checker.js";
 
 /**
@@ -42,7 +43,12 @@ function keyedScenario(name: string, file: string, field: string, good: Record<s
       return { path, before: readOrNull(path) };
     },
     op: (c) => op(c.path),
-    recover(c) { reopen(c.path); },
+    recover(c, w) {
+      // The next start, two hours on: AgentMaintenance sweeps `data/` of temps an hour old as the daemon starts.
+      advance(2 * 3_600_000);
+      sweepStaleTempFiles(w.dataDir);
+      reopen(c.path);
+    },
     check(c, w, out) {
       const after = readOrNull(c.path);
       const rows = rowsOf(field);

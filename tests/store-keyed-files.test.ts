@@ -18,9 +18,6 @@ import { KEYED_SCENARIOS } from "./helpers/store-keyed.js";
 vi.setConfig({ testTimeout: 60_000 });
 beforeAll(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
 
-/** N3: a killed rewrite leaves its temp file in `data/`, which nothing sweeps. */
-const N3_BEFORE: Record<string, Allowed> = { "orphan-tmp": { id: "N3", at: ["chmod:keyed.tmp", "rename:pauses"] } };
-const N3_AFTER: Record<string, Allowed> = { "orphan-tmp": { id: "N3", at: ["chmod:keyed.tmp", "writeFile:keyed.tmp"] } };
 /** K1: a failed rewrite is logged and the change lives in memory only: the command answers as if it held, and a restart undoes it. */
 const K1: Record<string, Allowed> = { "false-ok": { id: "K1", at: ["chmod:keyed.tmp", "mkdir:other", "rename:pauses", "writeFile:keyed.tmp"] } };
 
@@ -28,8 +25,9 @@ const forFile = (allowed: Record<string, Allowed>, file: "pauses" | "summons"): 
   Object.fromEntries(Object.entries(allowed).map(([code, a]) => [code, { ...a, at: a.at.map((l) => l.replace(":pauses", `:${file}`)) }]));
 
 const INJECTIONS: Array<[string, Injection, PointFilter | undefined, Record<string, Allowed>]> = [
-  ["killed before each write point", KILL_BEFORE, undefined, N3_BEFORE],
-  ["killed after each write point", KILL_AFTER, undefined, N3_AFTER],
+  // A killed rewrite's temp file is swept at the next start (orphan-tmp never shows).
+  ["killed before each write point", KILL_BEFORE, undefined, {}],
+  ["killed after each write point", KILL_AFTER, undefined, {}],
   ["ENOSPC at each write point", ENOSPC, undefined, K1],
   ["ENOSPC, torn, at each write point", ENOSPC_TORN, undefined, K1],
   ["EACCES at each write point", EACCES, undefined, K1],

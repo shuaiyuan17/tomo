@@ -5,7 +5,7 @@ import { dmSessionKeyForIdentity, rawSessionKey } from "../../src/sessions/keys.
 import { transcriptFileStem } from "../../src/sessions/transcript-names.js";
 import type { SessionEntry } from "../../src/sessions/types.js";
 import { advance, list, readFailed, wroteAfterFailedRead, type OpOutcome, type Scenario, type StoreWorld } from "./store-harness.js";
-import { checkRegistry, linkSignature, parseRegistry } from "./store-checker.js";
+import { checkCleanup, checkRegistry, checkRekey, checkSeed, checkStemRecorded, linkSignature, parseRegistry } from "./store-checker.js";
 
 /**
  * The session registry's scenarios (`docs/store-invariants.md`): each link
@@ -197,6 +197,11 @@ function registryScenario(spec: RegistrySpec): Scenario<RegCtx> {
 // ---------------------------------------------------------------------------
 // The scenarios
 
+/** `checkStemRecorded` over the run's ledger, for a key the operation may have removed. */
+function stemRecorded(w: StoreWorld, key: string): string[] {
+  return checkStemRecorded({ key, gone: !entries(w).some((e) => e.channelKey === key), ledger: readOrNull(join(w.sessionsDir, "_legacy_stems.json")) });
+}
+
 const retiredHolds = (list: SessionEntry[], key: string, sid: string) =>
   list.some((e) => e.channelKey === key && e.sdkSessionId === sid && e.unlinkedAt !== null);
 
@@ -229,11 +234,7 @@ const CLEAR_STUB = registryScenario({
   key: STUB,
   op: (s) => s!.clearSdkSessionId(STUB),
   landed: (l) => activeId(l, STUB) === undefined,
-  extra: (w) => {
-    const gone = !entries(w).some((e) => e.channelKey === STUB);
-    const ledger = readOrNull(join(w.sessionsDir, "_legacy_stems.json")) ?? "";
-    return gone && !ledger.includes(`"${STUB}"`) ? [`unrecorded-stem:${STUB}`] : [];
-  },
+  extra: (w) => stemRecorded(w, STUB),
 });
 
 const REWIND = registryScenario({
@@ -286,25 +287,22 @@ const REKEY = registryScenario({
   retry: (s) => s.migrateSessionKey(OLD_DM, BOB),
   landed: (l) => activeId(l, BOB) === S3,
   extra: (w) => {
-    const v: string[] = [];
     const store = newStore(w, { cleanup: false });
-    const notes = store.getPendingNotes(BOB);
-    if (JSON.stringify(notes) !== JSON.stringify(["note a", "note b"])) v.push(notes.length > 2 ? "dup-note" : "lost-note");
-    if (store.getPendingNotes(OLD_DM).length > 0) v.push("stranded-note");
-    const seen = new Map<number, number>();
+    const seqCounts = new Map<number, number>();
     for (const name of list(w.sessionsDir).filter((n) => n.endsWith(".jsonl"))) {
       const text = readOrNull(join(w.sessionsDir, name)) ?? "";
       for (const line of text.split("\n").filter(Boolean)) {
-        try { const seq = (JSON.parse(line) as { seq?: number }).seq; if (seq) seen.set(seq, (seen.get(seq) ?? 0) + 1); } catch { /* not a record */ }
+        try { const seq = (JSON.parse(line) as { seq?: number }).seq; if (seq) seqCounts.set(seq, (seqCounts.get(seq) ?? 0) + 1); } catch { /* not a record */ }
       }
     }
-    for (const r of TRANSCRIPT_RECORDS) {
-      const n = seen.get(r.seq) ?? 0;
-      if (n === 0) v.push(`lost-transcript:${r.seq}`);
-      if (n > 1) v.push(`dup-transcript:${r.seq}`);
-    }
-    if (store.get(BOB).messages.length !== TRANSCRIPT_RECORDS.length) v.push("unreadable-transcript");
-    return v;
+    return checkRekey({
+      notes: store.getPendingNotes(BOB),
+      expectedNotes: ["note a", "note b"],
+      oldNotes: store.getPendingNotes(OLD_DM),
+      seqCounts,
+      expectedSeqs: TRANSCRIPT_RECORDS.map((r) => r.seq),
+      readable: store.get(BOB).messages.length,
+    });
   },
 });
 
@@ -324,15 +322,16 @@ const CLEANUP = registryScenario({
   start: true,
   setup: addExpired,
   op: (_s, w) => { newStore(w); },
-  extra: (w, c, out) => {
-    const v: string[] = [];
-    const ids = sdkIds(w);
-    if (readFailed(out, "registry") && c.sdkBefore.some((sid) => !ids.includes(sid) && sid !== X1)) v.push("cleaned-unreadable");
-    if (ids.includes(X1) || entries(w).some((e) => e.sdkSessionId === X1)) v.push(`expired-kept:${X1}`);
-    const ledger = readOrNull(join(w.sessionsDir, "_legacy_stems.json")) ?? "";
-    if (!entries(w).some((e) => e.channelKey === EXPIRED) && !ledger.includes(`"${EXPIRED}"`)) v.push(`unrecorded-stem:${EXPIRED}`);
-    return v;
-  },
+  extra: (w, c, out) => [
+    ...checkCleanup({
+      registryUnreadable: readFailed(out, "registry"),
+      sdkBefore: c.sdkBefore,
+      sdkAfter: sdkIds(w),
+      expiredId: X1,
+      expiredNamed: entries(w).some((e) => e.sdkSessionId === X1),
+    }),
+    ...stemRecorded(w, EXPIRED),
+  ],
 });
 
 /** A start that finds an expired entry naming the group's live session: the entry goes, the file stays. */
@@ -342,10 +341,7 @@ const CLEANUP_SHARED = registryScenario({
   start: true,
   setup: (w) => addExpired(w, S2),
   op: (_s, w) => { newStore(w); },
-  extra: (w) => {
-    const ledger = readOrNull(join(w.sessionsDir, "_legacy_stems.json")) ?? "";
-    return !entries(w).some((e) => e.channelKey === EXPIRED) && !ledger.includes(`"${EXPIRED}"`) ? [`unrecorded-stem:${EXPIRED}`] : [];
-  },
+  extra: (w) => stemRecorded(w, EXPIRED),
 });
 
 /** A start that finds `_sessions.json` empty (a crash right after a write) and a good `.bak`. */
@@ -365,7 +361,7 @@ const SEED_BAK = registryScenario({
   start: true,
   setup: (w) => { rmSync(`${registryPath(w)}.bak`); },
   op: (_s, w) => { newStore(w); },
-  extra: (w) => (readOrNull(`${registryPath(w)}.bak`) === null ? ["bak-missing"] : []),
+  extra: (w) => checkSeed({ holdsLinks: entries(w).some((e) => !!e.sdkSessionId), bak: readOrNull(`${registryPath(w)}.bak`) }),
 });
 
 export const REGISTRY_SCENARIOS = { LINK_NEW, LINK_STUB, RETIRE, CLEAR_STUB, REWIND, SWITCH, BOOKKEEPING, REKEY, CLEANUP, CLEANUP_SHARED, RECOVER_BAK, SEED_BAK };

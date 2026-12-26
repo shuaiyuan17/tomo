@@ -45,7 +45,7 @@ Then `tests/helpers/store-checker.ts` names each violation with a stable code:
 | `lost-note`, `dup-note`, `stranded-note` | A re-key lost or doubled the key's pending notes, or left some under the old key. |
 | `lost-transcript:<seq>`, `dup-transcript:<seq>`, `unreadable-transcript` | A re-key lost or doubled a transcript record, or the new key cannot read its history. |
 | `cleaned-unreadable`, `expired-kept:<id>` | The cleanup deleted a file while the registry could not be read; an expired file or entry survived the start. |
-| `refused-after-import`, `lost-job:<id>`, `dup-job:<id>` | After the import of `jobs.json`, the store refuses; a job is missing or twice. |
+| `refused-after-import`, `lost-job:<id>`, `undigested-import` | After the import of `jobs.json`: the store refuses; a job is missing; the table holds the file's jobs while the file is still at its path and its digest is not recorded (every store call would refuse). |
 | `ran-after-remove:<job>`, `ran-disabled:<job>` | A turn started after another process removed or disabled the job. |
 | `ran-twice:<job>` | Two turns for one slot of one job; for a one-shot, two turns at all. |
 | `false-interrupted:<job>` | A job reads as interrupted though no process died during the stretch. |
@@ -56,7 +56,7 @@ Then `tests/helpers/store-checker.ts` names each violation with a stable code:
 | `untold:<job>` | A notice for the owner (skipped, interrupted) is still pending after the stretch, though reports went through. |
 | `nondeterministic:<i>` | A run fired at another point than its dry run reached there. |
 
-`tests/store-checker.test.ts` tests every code both ways: the state that must raise it, and the nearest state that must not.
+Every check is a pure function of `store-checker.ts`, and `tests/store-checker.test.ts` tests every code above both ways: the state that must raise it, and the nearest state that must not (`nondeterministic` through `enumerate` itself, on a scenario that changes its calls between runs).
 
 The runs:
 
@@ -99,7 +99,7 @@ Ranked by how much each could hide.
 | ST11 | A due job runs once per slot: never twice, never lost without telling the owner. | `markStarted` before the turn; `recoverInterrupted` before any scan; never re-run automatically; `skipStaleRuns` with a durable notice; outcome retried, then parked (`markUnacked`) | scheduler runs, both downtimes (`ran-twice`, `lost-run`, `false-ok`, `untold`, `told-twice`, `false-interrupted`); findings (a kill between claim and turn) |
 | ST12 | A job removed or disabled by another process does not run again and does not come back. | `markStarted(id, dueBy)` refuses a job that is not due any more; `markRun` on a missing job is a no-op | cron interleave (Q2: a run already claimed still runs once) |
 | ST13 | A failed write is not retried in a loop. | `pendingAcks`: one attempt per tick, three, then parked; keyed files and registry bookkeeping wait for the next save | findings ("an outcome write that keeps failing") |
-| ST14 | The import of `jobs.json` is once: a crash at any point leaves either the file or the table with every job, once. | Import and digest in one transaction; the file kept aside before the placeholder is renamed over | cron crash, import (`lost-job`, `dup-job`, `refused-after-import`) |
+| ST14 | The import of `jobs.json` is once: a crash at any point leaves either the file or the table with every job, and the store answering. | Import and digest in one transaction (`id` is the primary key, so a job cannot be in the table twice); the file kept aside before the placeholder is renamed over | cron crash, import (`lost-job`, `refused-after-import`, `undigested-import`) |
 
 ## Write points
 

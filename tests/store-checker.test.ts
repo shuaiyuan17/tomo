@@ -1,11 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { SessionEntry } from "../src/sessions/types.js";
 import type { CronJob } from "../src/cron/types.js";
-import { backupBehind, checkCron, checkRegistry, checkTable, checkWholeFile, linkSignature, parseRegistry, type CronFacts, type RegistryFacts, type WholeFileFacts } from "./helpers/store-checker.js";
+import {
+  backupBehind, checkCleanup, checkCron, checkImport, checkRegistry, checkRekey, checkSeed, checkStemRecorded, checkTable, checkWholeFile, linkSignature, parseRegistry,
+  type CleanupFacts, type CronFacts, type RegistryFacts, type RekeyFacts, type WholeFileFacts,
+} from "./helpers/store-checker.js";
+import { enumerate, KILL_BEFORE, type Scenario } from "./helpers/store-harness.js";
+
+vi.mock("node:fs", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamFs(await importOriginal()));
+vi.mock("../src/sleep.js", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamSleep(await importOriginal()));
+
+beforeAll(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
 
 /**
  * Each code of the store checkers, both ways: the state that must raise it,
- * and the nearest state that must not (docs/store-invariants.md).
+ * and the nearest state that must not (docs/store-invariants.md). The
+ * checkers are pure; only `nondeterministic` comes from the harness itself.
  */
 
 const NOW = Date.UTC(2030, 0, 1);
@@ -181,5 +193,88 @@ describe("checkCron", () => {
     const gone = cron({ runs: [], after: [job("h", { nextRunAt: NOW + 3_600_000 })] });
     expect(checkCron(gone)).toContain("lost-run:hourly");
     expect(checkCron({ ...gone, rescheduled: new Map([["h", 1]]) })).not.toContain("lost-run:hourly");
+  });
+});
+
+describe("the checks beside the registry", () => {
+  it.each([
+    ["unrecorded-stem:telegram:-300", { key: "telegram:-300", gone: true, ledger: '{"stems":{}}' }, { key: "telegram:-300", gone: true, ledger: '{"stems":{"telegram:-300":"x"}}' }],
+    ["unrecorded-stem:telegram:-300", { key: "telegram:-300", gone: true, ledger: null }, { key: "telegram:-300", gone: false, ledger: null }],
+  ])("%s, and the nearest state without it", (code, bad, good) => {
+    expect(checkStemRecorded(bad)).toContain(code);
+    expect(checkStemRecorded(good)).not.toContain(code);
+  });
+
+  it("bak-missing, and the nearest state without it", () => {
+    expect(checkSeed({ holdsLinks: true, bak: null })).toEqual(["bak-missing"]);
+    expect(checkSeed({ holdsLinks: true, bak: "{}" })).toEqual([]);
+    expect(checkSeed({ holdsLinks: false, bak: null })).toEqual([]);
+  });
+
+  const rekey = (over: Partial<RekeyFacts> = {}): RekeyFacts => ({
+    notes: ["a", "b"], expectedNotes: ["a", "b"], oldNotes: [],
+    seqCounts: new Map([[1, 1], [2, 1]]), expectedSeqs: [1, 2], readable: 2, ...over,
+  });
+
+  it("passes a re-key done whole", () => {
+    expect(checkRekey(rekey())).toEqual([]);
+  });
+
+  it.each<[string, Partial<RekeyFacts>, Partial<RekeyFacts>]>([
+    ["lost-note", { notes: ["a"] }, { notes: ["a", "b"] }],
+    ["dup-note", { notes: ["a", "b", "a"] }, { notes: ["a", "b"] }],
+    ["stranded-note", { oldNotes: ["b"] }, { oldNotes: [] }],
+    ["lost-transcript:2", { seqCounts: new Map([[1, 1]]), readable: 1 }, { seqCounts: new Map([[1, 1], [2, 1]]) }],
+    ["dup-transcript:2", { seqCounts: new Map([[1, 1], [2, 2]]) }, { seqCounts: new Map([[1, 1], [2, 1]]) }],
+    ["unreadable-transcript", { readable: 0 }, { readable: 2 }],
+  ])("%s, and the nearest state without it", (code, bad, good) => {
+    expect(checkRekey(rekey(bad))).toContain(code);
+    expect(checkRekey(rekey(good))).not.toContain(code);
+  });
+
+  const cleanup = (over: Partial<CleanupFacts> = {}): CleanupFacts => ({
+    registryUnreadable: false, sdkBefore: ["s1", "x1"], sdkAfter: ["s1"], expiredId: "x1", expiredNamed: false, ...over,
+  });
+
+  it.each<[string, Partial<CleanupFacts>, Partial<CleanupFacts>]>([
+    ["cleaned-unreadable", { registryUnreadable: true, sdkAfter: [] }, { registryUnreadable: true, sdkAfter: ["s1", "x1"] }],
+    ["expired-kept:x1", { sdkAfter: ["s1", "x1"] }, { sdkAfter: ["s1"] }],
+    ["expired-kept:x1", { expiredNamed: true }, { expiredNamed: false }],
+  ])("%s, and the nearest state without it", (code, bad, good) => {
+    expect(checkCleanup(cleanup(bad))).toContain(code);
+    expect(checkCleanup(cleanup(good))).not.toContain(code);
+  });
+});
+
+describe("checkImport", () => {
+  it.each([
+    ["refused-after-import", { listed: "refused" as const, expectedIds: ["a"], undigested: false }, { listed: ["a"], expectedIds: ["a"], undigested: false }],
+    ["lost-job:b", { listed: ["a"], expectedIds: ["a", "b"], undigested: false }, { listed: ["a", "b"], expectedIds: ["a", "b"], undigested: false }],
+    ["undigested-import", { listed: ["a"], expectedIds: ["a"], undigested: true }, { listed: ["a"], expectedIds: ["a"], undigested: false }],
+  ])("%s, and the nearest state without it", (code, bad, good) => {
+    expect(checkImport(bad)).toContain(code);
+    expect(checkImport(good)).not.toContain(code);
+  });
+});
+
+describe("nondeterministic", () => {
+  /** Writes `pauses.json` then `summons.json` on its first run, the other way round after. */
+  function scenario(flips: boolean): Scenario<{ dir: string }> {
+    let runs = 0;
+    return {
+      name: flips ? "flips" : "steady",
+      setup: (w) => ({ dir: w.dataDir }),
+      op: (c) => {
+        const order = flips && runs++ > 0 ? ["summons.json", "pauses.json"] : ["pauses.json", "summons.json"];
+        for (const name of order) writeFileSync(join(c.dir, name), "{}");
+      },
+      recover: () => {},
+      check: () => [],
+    };
+  }
+
+  it("is raised when a run reaches another point than its dry run did there, and not when it reaches the same", async () => {
+    expect([...(await enumerate(scenario(true), KILL_BEFORE)).tally.keys()]).toContain("nondeterministic:0");
+    expect([...(await enumerate(scenario(false), KILL_BEFORE)).tally.keys()]).toEqual(["none"]);
   });
 });

@@ -1,15 +1,16 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Agent } from "../../src/agent.js";
 import { CronScheduler } from "../../src/cron/scheduler.js";
-import { CronStore, importLegacyCronJobs, legacyCronJobsPath } from "../../src/cron/store.js";
+import { CRON_IMPORTED_KEY, CronStore, importLegacyCronJobs, legacyCronJobsPath } from "../../src/cron/store.js";
 import type { CronJob } from "../../src/cron/types.js";
 import { sharedTomoDb } from "../../src/db/index.js";
+import { digestOf, isPlaceholder, metaValue } from "../../src/db/legacy.js";
 import { SessionStore } from "../../src/sessions/store.js";
 import { dmSessionKeyForIdentity } from "../../src/sessions/keys.js";
 import { fsSeam } from "./rewrite-fs-seam.js";
 import { advance, bury, type OpOutcome, type Scenario, type StoreWorld } from "./store-harness.js";
-import { checkCron, checkTable, type CronRun } from "./store-checker.js";
+import { checkCron, checkImport, checkTable, type CronRun } from "./store-checker.js";
 
 /**
  * The cron scenarios (`docs/store-invariants.md`): each store mutation as one
@@ -290,7 +291,19 @@ export const CLI_EDIT_HOURLY: CronEdit = {
 // ---------------------------------------------------------------------------
 // The old jobs file, imported at start
 
-interface ImportCtx { before: string }
+interface ImportCtx { undigested: boolean }
+
+/** The table holds the old file's jobs while the old file is still at its path, and its digest is not recorded: every store call refuses. */
+function undigested(w: StoreWorld): boolean {
+  let raw: string;
+  try { raw = readFileSync(legacyCronJobsPath(w.dbPath), "utf-8"); } catch { return false; }
+  try { if (isPlaceholder(JSON.parse(raw), ["jobs"])) return false; } catch { return false; }
+  return quiet(() => {
+    const db = sharedTomoDb(w.dbPath);
+    const inTable = Number(db.get<{ n: number }>("SELECT count(*) AS n FROM cron_jobs")?.n ?? 0) > 0;
+    return inTable && metaValue(db, CRON_IMPORTED_KEY) !== digestOf(raw);
+  });
+}
 
 const LEGACY_JOBS = [
   { id: "aaaa0001", name: "legacy hourly", enabled: true, schedule: { kind: "every", everyMs: HOUR }, message: "m1", sessionKey: OWNER, deleteAfterRun: false, createdAt: 1, nextRunAt: null, lastRunAt: null, lastStatus: null },
@@ -306,20 +319,17 @@ export const LEGACY_IMPORT: Scenario<ImportCtx> = {
     writeFileSync(path, JSON.stringify({ version: 1, jobs: LEGACY_JOBS }, null, 2));
     // The database exists already (a daemon from before ran other stores on it).
     quiet(() => sharedTomoDb(w.dbPath));
-    return { before: "" };
+    return { undigested: false };
   },
   op: (_c, w) => importLegacyCronJobs(w.dbPath),
-  // The next start imports again, whatever this one did.
-  recover(_c, w) { importLegacyCronJobs(w.dbPath); },
-  check(_c, w) {
-    const v: string[] = [];
-    let jobs: CronJob[] = [];
-    try { jobs = quiet(() => quietStore(w).list()); } catch { v.push("refused-after-import"); }
-    for (const j of LEGACY_JOBS) {
-      const n = jobs.filter((x) => x.id === j.id).length;
-      if (n === 0) v.push(`lost-job:${j.id}`);
-      if (n > 1) v.push(`dup-job:${j.id}`);
-    }
-    return v;
+  // What the operation left is judged first (a later start would hide it), then the next start imports again, whatever this one did.
+  recover(c, w) {
+    c.undigested = undigested(w);
+    importLegacyCronJobs(w.dbPath);
+  },
+  check(c, w) {
+    let listed: string[] | "refused";
+    try { listed = quiet(() => quietStore(w).list()).map((j) => j.id); } catch { listed = "refused"; }
+    return checkImport({ listed, expectedIds: LEGACY_JOBS.map((j) => j.id), undigested: c.undigested });
   },
 };

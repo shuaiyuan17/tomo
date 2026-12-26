@@ -261,3 +261,81 @@ export function checkCron(f: CronFacts): string[] {
   }
   return [...new Set(v)];
 }
+
+// ---------------------------------------------------------------------------
+// What a registry operation does beside the registry
+
+/** A key gone from the registry must be in the legacy-stem ledger (`_legacy_stems.json`), or its stem becomes adoptable by another key. */
+export function checkStemRecorded(f: { key: string; gone: boolean; ledger: string | null }): string[] {
+  return f.gone && !(f.ledger ?? "").includes(JSON.stringify(f.key)) ? [`unrecorded-stem:${f.key}`] : [];
+}
+
+/** A start must leave a `.bak` beside a registry that holds links. */
+export function checkSeed(f: { holdsLinks: boolean; bak: string | null }): string[] {
+  return f.holdsLinks && f.bak === null ? ["bak-missing"] : [];
+}
+
+export interface RekeyFacts {
+  /** Pending notes under the new key, and the ones it had under the old key before. */
+  notes: string[];
+  expectedNotes: string[];
+  /** Pending notes still under the old key. */
+  oldNotes: string[];
+  /** How many times each transcript record (by seq) is on disk, across every file of the sessions dir. */
+  seqCounts: Map<number, number>;
+  expectedSeqs: number[];
+  /** How many records the new key's transcript reads. */
+  readable: number;
+}
+
+/** A re-key moves notes and transcript records whole: none lost, none doubled, none left under the old key, all readable under the new one. */
+export function checkRekey(f: RekeyFacts): string[] {
+  const v: string[] = [];
+  if (JSON.stringify(f.notes) !== JSON.stringify(f.expectedNotes)) v.push(f.notes.length > f.expectedNotes.length ? "dup-note" : "lost-note");
+  if (f.oldNotes.length > 0) v.push("stranded-note");
+  for (const seq of f.expectedSeqs) {
+    const n = f.seqCounts.get(seq) ?? 0;
+    if (n === 0) v.push(`lost-transcript:${seq}`);
+    if (n > 1) v.push(`dup-transcript:${seq}`);
+  }
+  if (f.readable !== f.expectedSeqs.length) v.push("unreadable-transcript");
+  return v;
+}
+
+export interface CleanupFacts {
+  /** The registry could not be read during the start. */
+  registryUnreadable: boolean;
+  /** SDK session ids with a file before the start and after recovery. */
+  sdkBefore: string[];
+  sdkAfter: string[];
+  /** The expired entry's id, and whether an entry still names it. */
+  expiredId: string;
+  expiredNamed: boolean;
+}
+
+/** An expiry cleanup deletes the expired file and entry and nothing else; with the registry unreadable it deletes nothing. */
+export function checkCleanup(f: CleanupFacts): string[] {
+  const v: string[] = [];
+  if (f.registryUnreadable && f.sdkBefore.some((sid) => sid !== f.expiredId && !f.sdkAfter.includes(sid))) v.push("cleaned-unreadable");
+  if (f.sdkAfter.includes(f.expiredId) || f.expiredNamed) v.push(`expired-kept:${f.expiredId}`);
+  return v;
+}
+
+// ---------------------------------------------------------------------------
+// The import of the old cron jobs file
+
+export interface ImportFacts {
+  /** The job ids the store lists after recovery, or "refused" when it would not list. */
+  listed: string[] | "refused";
+  expectedIds: string[];
+  /** The jobs file at its path is still the old file (not the placeholder), and the table does not record its digest. */
+  undigested: boolean;
+}
+
+/** After the import every job is in the table and the store answers; a real jobs file left at its path is recorded as imported. */
+export function checkImport(f: ImportFacts): string[] {
+  if (f.listed === "refused") return ["refused-after-import"];
+  const v = f.expectedIds.filter((id) => !(f.listed as string[]).includes(id)).map((id) => `lost-job:${id}`);
+  if (f.undigested) v.push("undigested-import");
+  return v;
+}

@@ -9,7 +9,7 @@ What each kind of session does, behaviour by behaviour. Each cell is one of thre
 The data is in `tests/helpers/audience-session-kinds.ts`. `tests/audience-session-kinds.test.ts` fails when:
 
 - a cell is empty;
-- a pinned cell names a test title that is not in its file;
+- a pinned cell names a test title that is not the title of an `it()`/`test()` call in its file;
 - a `SessionKind` has no column;
 - an undecided cell has no question below.
 
@@ -36,7 +36,7 @@ A cell shows the file of the test that pins it. The data file has the exact test
 |---|---|---|---|---|---|---|
 | Reply target | agent-inbound-entry | agent-inbound-entry | agent-inbound-entry | subsessions-agent | web-spaces | undecided |
 | Steer | agent-inbound-entry | agent-prompt-variant | group-strict-delivery | subsessions-mid-turn-input | undecided | undecided |
-| Stop | web-turn-signals | undecided | web-spaces | subsessions-agent | web-spaces | undecided |
+| Stop | web-turn-signals | undecided | undecided | subsessions-agent | web-spaces | undecided |
 | `/new` | undecided | undecided (pinned) | agent-usage-limit-wake | n/a | n/a | agent-commands |
 | `/rewind` | rewind-command | undecided | rewind-command | n/a | n/a | n/a |
 | Commands allowed | agent-commands | agent-commands | agent-commands | n/a | n/a | undecided |
@@ -54,7 +54,7 @@ Why the legacy column is mostly n/a: a raw DM key is history. The owner's messag
 
 ## Questions for the owner
 
-There are 18 undecided cells. Each is a question with a recommendation, and nothing here decides it in code. When you decide one, write its test, put the file and title in the cell, and remove the question.
+There are 19 undecided cells. Each is a question with a recommendation, and nothing here decides it in code. When you decide one, write its test, put the file and title in the cell, and remove the question.
 
 ### The summoned group
 
@@ -85,6 +85,12 @@ There are 18 undecided cells. Each is a question with a recommendation, and noth
 - *Recommendation:* allow it, since the summon is the owner's choice, and pin it.
 
 ### The group
+
+**`stop × group`: may the owner stop a group's running turn?**
+
+- *Today:* nothing stops it. The web Stop refuses a group's key (404; one assertion inside a space test, `web-spaces.test.ts`), and no chat command stops a turn.
+- *Recommendation:* let the owner stop it from the web, where the group's conversation is already shown read-only, and pin it with a test of its own. The other choice is to decide groups have no Stop and pin the 404 in a test named for it.
+
 
 **`attachments × group`: should a group's picture or document reach the group's turn?**
 

@@ -56,7 +56,7 @@ export const KIND_ROWS: KindRow[] = [
   { id: "stop", behaviour: "Stop (web Stop, `/s <id> stop`)", cells: {
     ownerDm: p("web-turn-signals.test.ts", "stops the owner conversation's turn and says which of three things happened"),
     summoned: u("the web Stop (WebChannel.stopOwnerTurn) stops whatever turn runs on dm:, a summoned group's included; the group's members have no Stop"),
-    group: p("web-spaces.test.ts", "stops its own turn from the web, not the owner's"),
+    group: u("a group's turn has no Stop: the web Stop refuses its key (404, one assertion in web-spaces.test.ts \"stops its own turn from the web, not the owner's\"), and no chat command stops it"),
     task: p("subsessions-agent.test.ts", "/s <id> stop releases the channel at once, and answers when the task has stopped"),
     space: p("web-spaces.test.ts", "stops its own turn from the web, not the owner's"),
     legacyDm: u("the web Stop stops the owner's key (selectOwnerSessionKey: dm:, or a lone legacy key when there is no dm: key); untested on a legacy key"),

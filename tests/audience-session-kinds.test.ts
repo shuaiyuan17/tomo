@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 
 // The session-kind behaviour table (tests/helpers/audience-session-kinds.ts):
 // every cell decided, every pinned cell naming a test that exists, every
@@ -23,6 +24,26 @@ installAgentTestHooks();
 
 const TESTS = import.meta.dirname;
 
+/** The titles of a test file's it()/test() calls (`.skip`, `.only`, `.each(...)` included), read from its syntax tree. */
+function testTitles(text: string): string[] {
+  const out: string[] = [];
+  const root = (e: ts.Expression): ts.Expression => (ts.isCallExpression(e) ? root(e.expression) : ts.isPropertyAccessExpression(e) ? root(e.expression) : e);
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node)) {
+      const callee = root(node.expression);
+      const first = node.arguments[0];
+      if (ts.isIdentifier(callee) && (callee.text === "it" || callee.text === "test") && first) {
+        if (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first)) out.push(first.text);
+        // A title built in a loop: its fixed text, each substitution shown as `${…}`.
+        else if (ts.isTemplateExpression(first)) out.push(first.head.text + first.templateSpans.map((span) => `\${…}${span.literal.text}`).join(""));
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile("t.ts", text, ts.ScriptTarget.ES2022, true));
+  return out;
+}
+
 describe("the session-kind behaviour table", () => {
   it("every cell is pinned by a test, undecided with what the code does today, or n/a with a reason", () => {
     expect(emptyKindCells(KIND_ROWS)).toEqual([]);
@@ -40,16 +61,21 @@ describe("the session-kind behaviour table", () => {
     expect(emptyKindCells(broken)).toEqual(["fixture-empty × task", "fixture-bare × task", "fixture-no-title × task", "fixture-missing × space"]);
   });
 
-  it("each pinned cell names a test file that has a test with that title", () => {
+  it("each pinned cell names a test file that has a test with that title (a title, not a comment or a string elsewhere)", () => {
     const missing: string[] = [];
     for (const row of KIND_ROWS) for (const column of KIND_COLUMN_IDS) {
       const m = /^pinned: (\S+) \| (.+)$/.exec(row.cells[column]);
       if (!m) continue;
       const file = join(TESTS, m[1]!);
-      const text = existsSync(file) ? readFileSync(file, "utf8") : "";
-      if (!text.includes(m[2]!)) missing.push(`${row.id} × ${column}: ${m[1]} has no test "${m[2]}"`);
+      const titles = existsSync(file) ? testTitles(readFileSync(file, "utf8")) : [];
+      if (!titles.some((title) => title.includes(m[2]!))) missing.push(`${row.id} × ${column}: ${m[1]} has no test "${m[2]}"`);
     }
     expect(missing).toEqual([]);
+  });
+
+  it("reads titles from it()/test() calls only", () => {
+    const text = `// it("in a comment")\nconst s = "in a string";\nit("a real one", () => {});\ntest.each([1])(\`each %s\`, () => {});\ndescribe("a suite", () => { it.skip('skipped one', () => {}); });\nfor (const k of ks) it(\`\${k}: built\`, () => {});`;
+    expect(testTitles(text)).toEqual(["a real one", "each %s", "skipped one", "${…}: built"]);
   });
 
   it("every session kind is a column", () => {

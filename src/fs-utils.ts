@@ -26,16 +26,17 @@ export function writeFileAtomicSync(path: string, content: string, opts?: Atomic
     } else {
       writeFileSync(tmp, content, { mode });
     }
+    // On the temp, before the rename (the umask may have narrowed the create
+    // mode): nothing after the rename can throw, so a throw always means the
+    // file at `path` is untouched.
+    if (mode !== undefined) chmodSync(tmp, mode);
     opts?.beforeRename?.();
     renameSync(tmp, path);
-    if (mode !== undefined) chmodSync(path, mode);
-    if (opts?.fsync) {
-      fsyncDirQuietly(dirname(path));
-    }
   } catch (err) {
     try { unlinkSync(tmp); } catch { /* best-effort cleanup */ }
     throw err;
   }
+  if (opts?.fsync) fsyncDirQuietly(dirname(path));
 }
 
 /** Advisory: some filesystems refuse, so errors are swallowed. */

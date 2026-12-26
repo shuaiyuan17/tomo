@@ -781,9 +781,8 @@ export function exportCronJobsToFile(db: TomoDb, out: string, opts: { mark: bool
   try {
     return write(jobs);
   } catch (err) {
-    // Only when the file did not land: the atomic write can still fail after
-    // its rename (the chmod, the directory fsync), and a landed file without
-    // the mark would be merged on import instead of replacing the table.
+    // Only when the file did not land: a landed file without the mark would be
+    // merged on import instead of replacing the table.
     if (legacyCronFileReplaceable(out)) {
       try { deleteMeta(db, CRON_EXPORTED_KEY); } catch { /* the next start undoes it */ }
     }

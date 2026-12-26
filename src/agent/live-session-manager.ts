@@ -12,7 +12,7 @@ import { existsSync, lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ProfileBindings } from "./profile-bindings.js";
 import { CompactReservations, type BackgroundState } from "./compact-reservations.js";
-import type { CompactReservation } from "../lcm/background-gate.js";
+import type { CompactReservation, UntriggeredRewrite } from "../lcm/background-gate.js";
 import { getSdkSessionPath } from "../sessions/store.js";
 import { isDmSessionKey } from "../sessions/keys.js";
 import type { SkillList } from "../workspace/skills-dir.js";
@@ -104,12 +104,18 @@ export class LiveSessionManager {
   private liveSessions = new Map<string, RuntimeSession>();
   /** Sessions with a compact approved and not yet reloaded (rollup gate). */
   private compactReservations = new CompactReservations((key, sdkSessionId) => {
-    if (!existsSync(getCompactTriggerPath(sdkSessionId, config.sdkSessionsDir))) return false;
+    if (!this.reloadSignalled(sdkSessionId)) return false;
     // A key that has moved on to another SDK session (reset, fork) will never
     // consume the old session's trigger, so it no longer has a reload pending.
     const currentId = this.liveSessions.get(key)?.getSessionId() ?? this.deps.getSdkSessionId(key);
     return !currentId || currentId === sdkSessionId;
   });
+  /**
+   * SDK sessions a rewrite in this process published without leaving their
+   * reload trigger (the append failed): reloaded as if the trigger were on
+   * disk, and taken with it (`consumeReloadTrigger`).
+   */
+  private readonly untriggeredReloads = new Map<string, UntriggeredRewrite["kind"]>();
   /** Per key: web "move to background" requests still waiting on the SDK. */
   private backgroundingInFlight = new Map<string, number>();
   /** The runtime each published session runs on. */
@@ -322,7 +328,9 @@ export class LiveSessionManager {
   }
 
   /** The approved rewrite is over; see CompactReservations.finish. One approved with no live session holds no mark. */
-  finishCompact(reservation: CompactReservation): void {
+  finishCompact(reservation: CompactReservation, untriggered?: UntriggeredRewrite): void {
+    // Before `finish`: it holds the mark only while a reload is due.
+    if (untriggered) this.untriggeredReloads.set(untriggered.sdkSessionId, untriggered.kind);
     if (reservation.ok && reservation.key && reservation.reservationId) this.compactReservations.finish(reservation.key, reservation.reservationId);
   }
 
@@ -1671,7 +1679,12 @@ export class LiveSessionManager {
   private reloadDueBeforeTurn(key: string, session: RuntimeSession): boolean {
     if (this.stopping || this.liveSessions.get(key) !== session || !session.isAlive() || session.isBusy()) return false;
     const sid = this.sdkIdOf(key, session);
-    return !!sid && existsSync(getCompactTriggerPath(sid, config.sdkSessionsDir));
+    return !!sid && this.reloadSignalled(sid);
+  }
+
+  /** A rewrite of this SDK session's file asked for a reload: its trigger is on disk, or it published here without one. */
+  private reloadSignalled(sid: string): boolean {
+    return this.untriggeredReloads.has(sid) || existsSync(getCompactTriggerPath(sid, config.sdkSessionsDir));
   }
 
   /** An idle group session was built with the sub-session tools and its policy no longer gives them, or the other way round. */
@@ -1683,8 +1696,10 @@ export class LiveSessionManager {
   /** Take the reload trigger a rewrite left for `sid`, with what a compact means for the key. True if there was one. */
   private consumeReloadTrigger(key: string, sid: string | null): boolean {
     if (!sid) return false;
-    if (pendingTriggerIsCompact(sid, config.sdkSessionsDir)) this.deps.onCompacted?.(key);
-    if (!checkAndClearCompactTrigger(sid, config.sdkSessionsDir)) return false;
+    const untriggered = this.untriggeredReloads.get(sid);
+    this.untriggeredReloads.delete(sid);
+    if (untriggered === "compact" || pendingTriggerIsCompact(sid, config.sdkSessionsDir)) this.deps.onCompacted?.(key);
+    if (!checkAndClearCompactTrigger(sid, config.sdkSessionsDir) && !untriggered) return false;
     this.promptNotes.forgetFull(key);
     return true;
   }

@@ -36,7 +36,7 @@ describe("relink", () => {
     await expectPlaced(r, "partial", {
       "lost:ap*": { id: "Q1", at: ["fstat:session to end", "read:session to end", "rename:session to end", "stat:session to end"] },
       "lost-partial": { id: "Q1", at: ["fstat:session to never", "read:session to never", "rename:session to never", "stat:session to never"] },
-    }, 80);
+    }, 75);
   });
 });
 
@@ -57,27 +57,17 @@ describe("usage cap", () => {
 
 describe("repair before resume", () => {
   const r = sdk(REPAIR);
-  it("keeps a second rewriter's work (it refuses a replaced file)", async () => {
+  it("keeps a line appended before any point, and a second rewriter's work (it refuses a replaced file)", async () => {
+    await expectPlaced(r, "append", {}, 10);
     for (const p of SECOND_REWRITERS) await expectPlaced(r, p, {}, 10);
   });
-  it("loses a line appended between its read and its rename: it has no late splice", () =>
-    expectPlaced(r, "append", {
-      "lost:ap*": { id: "F1", at: ["copyFile:session.bak", "fstat:session", "fsync:session.tmp", "open-w:session.tmp", "rename:session", "stat:session", "write:session.tmp"] },
-    }, 10));
-  it("loses a write through an fd opened before its rename: it has no drain", () =>
-    expectPlaced(r, "held", { "lost:ap*": { id: "F1", at: ["held to chmod:session", "held to end", "held to fsync:dir", "held to open-r:dir"] } }, 4));
-  it("loses a line finished after its read", () =>
-    expectPlaced(r, "partial", {
-      "lost:ap*": {
-        id: "F1",
-        at: [
-          "fstat:session to chmod:session", "fstat:session to end", "fstat:session to rename:session", "fstat:session to stat:session",
-          "rename:session to chmod:session", "rename:session to end",
-          "stat:session to chmod:session", "stat:session to end", "stat:session to fstat:session", "stat:session to rename:session", "stat:session to stat:session",
-        ],
-      },
+  it("loses only what lands after its drain", async () => {
+    await expectPlaced(r, "held", { "lost:ap*": { id: "Q1", at: ["held to end"] } }, 5);
+    await expectPlaced(r, "partial", {
+      "lost:ap*": { id: "Q1", at: ["fstat:session to end", "rename:session to end", "stat:session to end"] },
       "lost-partial": { id: "Q1", at: ["fstat:session to never", "rename:session to never", "stat:session to never"] },
-    }, 30));
+    }, 30);
+  });
 });
 
 describe("transcript rotation", () => {
@@ -87,11 +77,11 @@ describe("transcript rotation", () => {
   });
   it("loses a write through an fd opened before the rename that lands after the drain", () =>
     expectPlaced(ROTATION, "held", { "lost:10": { id: "Q1", at: ["held to end", "held to readFile:rotation.lock", "held to unlink:rotation.lock"] } }, 5));
-  it("drops an unfinished last line it read (F5), and loses one begun after its last read and finished after the drain (Q1)", async () => {
+  it("never renames over an unfinished line it read (it skips or abandons the pass), and loses one begun after its last read and finished after the drain (Q1)", async () => {
     const dry = await ROTATION.run();
-    const rename = dry.points.find((p) => p.label === "rename:transcript")!.index;
-    // The last read of the transcript before the rename: a half written before it is a fragment the rotation saw.
-    const lastRead = Math.max(...dry.points.filter((p) => p.index < rename && /^(read|fstat):transcript$/.test(p.label)).map((p) => p.index));
+    // The splice's read, the last that looks at the content before the rename: a half written before it is a fragment the rotation saw.
+    const staged = dry.points.find((p) => p.label === "writeFile:transcript.tmp")!.index;
+    const lastRead = dry.points.find((p) => p.index > staged && p.label === "fstat:transcript")!.index;
     const { tally, runs } = await interleave(ROTATION, "partial");
     const seen: Tally = new Map();
     const after: Tally = new Map();
@@ -101,14 +91,11 @@ describe("transcript rotation", () => {
         into.set(code, [...(into.get(code) ?? []), where]);
       }
     }
-    expectCodes(seen, {
-      "lost:10": { id: "F5", at: ["fstat:transcript to end", "open-r:transcript to end", "read:transcript to end", "stat:transcript to end"] },
-      "lost-partial": { id: "F5", at: ["fstat:transcript to never", "open-r:transcript to never", "read:transcript to never", "stat:transcript to never"] },
-    });
+    expectCodes(seen, {});
     // As for the compact, the cap and the relink (transcript-rewrite-interleave.test.ts).
     expectCodes(after, {
-      "lost:10": { id: "Q1", at: ["rename:transcript to end", "stat:transcript to end"] },
-      "lost-partial": { id: "Q1", at: ["rename:transcript to never", "stat:transcript to never"] },
+      "lost:10": { id: "Q1", at: ["fstat:transcript to end", "rename:transcript to end", "stat:transcript to end"] },
+      "lost-partial": { id: "Q1", at: ["fstat:transcript to never", "rename:transcript to never", "stat:transcript to never"] },
     });
     expect(runs).toBeGreaterThanOrEqual(50);
   });

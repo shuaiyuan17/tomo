@@ -99,7 +99,7 @@ export function buildTomoInternalTools(ports: TomoToolPorts, callerSessionKey: s
       sessionsDir: config.sessionsDir,
       sessionKey: callerSessionKey,
       reserveCompact: (sdkSessionId) => ports.compact.reserveCompact(callerSessionKey, sdkSessionId),
-      finishCompact: (reservation) => ports.compact.finishCompact(reservation),
+      finishCompact: (reservation, untriggered) => ports.compact.finishCompact(reservation, untriggered),
     }),
     ...sessionPeopleTools(scope),
     ...sessionRecallTools(scope),

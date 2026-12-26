@@ -43,7 +43,7 @@ for (const [s, n] of [[COMPACT, 40], [PRUNE, 30]] as const) {
         "lost:ap*": { id: "Q1", at: ["fstat:session to end", "rename:session to end", "stat:session to end"] },
         // The same half from a writer that died: a fragment the rewrite never read.
         "lost-partial": { id: "Q1", at: ["fstat:session to never", "rename:session to never", "stat:session to never"] },
-      }, 100));
+      }, 85));
   });
 }
 
@@ -54,10 +54,9 @@ describe("compact against a second rewriter", () => {
     await expectPlaced(r, { rewriter: "relink", run: relink }, {}, 40);
     await expectPlaced(r, { rewriter: "cap", run: cap }, {}, 40);
   });
-  it("a second compact of the range between the archive's dedupe read and its locked append archives the range twice", () =>
-    expectPlaced(r, { rewriter: "compact", run: syncRollup }, {
-      "archived-twice:d1*": { id: "F4", at: ["mkdir:archive.lock", "mkdir:dir", "rename:archive.lock", "writeFile:archive.lock"] },
-    }, 40));
+  // The archive's dedupe read is under the archive lock with its append: the range is archived once.
+  it("a second compact of the range in between: the compact refuses or finds the range done, and nothing is archived twice", () =>
+    expectPlaced(r, { rewriter: "compact", run: syncRollup }, {}, 40));
 });
 
 describe("prune against a second rewriter", () => {

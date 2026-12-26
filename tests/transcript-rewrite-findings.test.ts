@@ -3,7 +3,8 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("node:fs", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamFs(await importOriginal()));
 vi.mock("../src/sleep.js", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamSleep(await importOriginal()));
 
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { compactSession } from "../src/lcm/compact.js";
 import {
   COMPACT, PRUNE, REPAIR, SUMMARY, appendRecord, disposeWorld, heldAppend, makeWorld, partialAppend, pathAppend, pinnedRewrite, runOnce,
@@ -14,9 +15,9 @@ import { fsSeam, type Plan } from "./helpers/rewrite-fs-seam.js";
 
 /**
  * One run per finding of docs/transcript-rewrite-invariants.md, showing what
- * the owner's files hold afterwards. Each pins today's behaviour: a fix
- * flips the assertion labelled `pinnedRewrite(<id>)`, and the doc's entry
- * goes with it.
+ * the owner's files hold afterwards. An open finding's assertion pins today's
+ * behaviour, labelled `pinnedRewrite(<id>)`: a fix flips it, and the doc's
+ * entry goes with it. A fixed finding's run asserts the invariant that holds.
  */
 
 beforeAll(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
@@ -34,32 +35,82 @@ const uuidsIn = (text: string | null) => (text ?? "").split("\n").flatMap((l) =>
 });
 const hasBlock = (text: string | null) => (text ?? "").includes("\"isCompactSummary\":true");
 
-describe("F1: repair before resume has no late splice and no drain", () => {
-  it("a record the SDK appends between its read and its rename is gone from the session and from the archive", async () => {
-    const at = await pointOf(REPAIR, "stat:session");
+describe("F1, Q3 (fixed): repair before resume splices late appends, drains the old inode, and carries unparseable lines", () => {
+  it("a record the SDK appends between its read and its rename is kept", async () => {
+    const at = await pointOf(REPAIR, "copyFile:session.bak");
     let appended = "";
     const r = await runOnce(REPAIR, {
       setup: (w, app) => fsSeam().at("cli", at, () => { const line = appendRecord(w); appended = (JSON.parse(line) as { uuid: string }).uuid; pathAppend(w.sessionPath, line, app); }),
     });
     expect(r.outcome).toBe("ok");
-    expect(uuidsIn(r.facts.final.session), pinnedRewrite("F1")).not.toContain(appended);
-    expect(r.facts.final.archive).not.toContain(appended);
-    expect(r.violations, pinnedRewrite("F1")).toEqual([`lost:${appended}`]);
+    expect(uuidsIn(r.facts.final.session)).toContain(appended);
+    expect(r.violations).toEqual([]);
   });
 
-  it("a write through an fd opened before its rename lands on the replaced inode", async () => {
+  it("a record appended before the late read, itself with an empty block, is spliced in repaired", async () => {
+    const lateRead = await pointOf(REPAIR, "fstat:session", 1);
+    const uuid = "late-empty-0000-0000-000000000000";
+    const r = await runOnce(REPAIR, {
+      setup: (w, app) => fsSeam().at("cli", lateRead, () => pathAppend(w.sessionPath, JSON.stringify({
+        parentUuid: null, isSidechain: false, uuid, type: "assistant", sessionId: w.sid, cwd: w.workspace,
+        timestamp: new Date(Date.now()).toISOString(), message: { role: "assistant", content: [{ type: "text", text: "" }] },
+      }), app)),
+    });
+    expect(r.outcome).toBe("ok");
+    expect(uuidsIn(r.facts.afterOp.session)).toContain(uuid);
+    expect(r.facts.afterOp.session).not.toContain("\"text\":\"\"");
+    expect(r.violations).toEqual([]);
+  });
+
+  it("a whole record whose newline has not landed by the late read is kept once, and its newline drains as a blank line", async () => {
+    const lateRead = await pointOf(REPAIR, "fstat:session", 1);
+    let newline: (() => void) | undefined;
+    let renamed = false;
+    let appended = "";
+    const r = await runOnce(REPAIR, {
+      setup: (w, app) => {
+        fsSeam().at("cli", lateRead, () => {
+          const fs = fsSeam().real;
+          const line = appendRecord(w);
+          appended = (JSON.parse(line) as { uuid: string }).uuid;
+          const fd = fs.openSync(w.sessionPath, "a");
+          app.fds.push(fd);
+          fs.writeSync(fd, line);
+          newline = () => { fs.writeSync(fd, "\n"); app.lines.push(line); };
+        });
+        // By label: the late read's waits add points, so an index from a clean run would land before the rename.
+        fsSeam().onPoint = (p) => {
+          if (renamed) { newline?.(); newline = undefined; }
+          if (p.label === "rename:session") renamed = true;
+        };
+      },
+    });
+    expect(r.outcome).toBe("ok");
+    expect(uuidsIn(r.facts.afterOp.session).filter((u) => u === appended)).toHaveLength(1);
+    expect(r.facts.afterOp.session?.endsWith("\n")).toBe(true);
+    expect(r.violations).toEqual([]);
+  });
+
+  it("a write through an fd opened before its rename is drained into the new file", async () => {
     const rename = await pointOf(REPAIR, "rename:session");
     let held: { write: () => void } | undefined;
     const r = await runOnce(REPAIR, {
-      setup: (w, app) => fsSeam().at("cli", rename, () => { held = heldAppend(w.sessionPath, appendRecord(w), app); }),
-      after: () => held?.write(),
+      setup: (w, app) => {
+        fsSeam().at("cli", rename, () => { held = heldAppend(w.sessionPath, appendRecord(w), app); });
+        fsSeam().at("cli", rename + 1, () => held?.write());
+      },
     });
-    expect(r.violations, pinnedRewrite("F1")).toEqual([expect.stringMatching(/^lost:ap-/)]);
+    expect(r.outcome).toBe("ok");
+    expect(r.facts.appended).toHaveLength(1);
+    expect(r.violations).toEqual([]);
   });
 
-  it("refuses a file with any unparseable line, so the empty block stays (the trade-off Q3)", async () => {
-    const r = await runOnce({ ...REPAIR, fixture: { emptyText: true } });
-    expect(r.facts.final.session).toContain("\"text\":\"\"");
+  it("fills the empty block in a file with unparseable lines, and keeps those lines byte for byte where they were", async () => {
+    const r = await runOnce(REPAIR);
+    expect(r.outcome).toBe("ok");
+    expect(r.facts.afterOp.session).not.toContain("\"text\":\"\"");
+    expect(r.facts.afterOp.session).toContain("\n{\"type\":\"assistant\",\"uuid\":\"half-writ\n");
+    expect(r.facts.afterOp.session).toContain("\nnot json at all\n");
     expect(r.violations).toEqual([]);
   });
 });
@@ -85,16 +136,18 @@ describe("F2: a published rewrite can leave no reload trigger", () => {
   });
 });
 
-describe("F3: a failure after the rename throws as if nothing was published", () => {
-  it("chmod after the rename fails: the caller sees an error, the block is on disk, no drain, no trigger", async () => {
-    const chmod = await pointOf(COMPACT, "chmod:session");
+describe("F3 (fixed): nothing after the rename throws, so a published rewrite is reported as published", () => {
+  it("chmod fails: it is on the temp before the rename, so the session is untouched and the failure is a plain refusal", async () => {
+    const chmod = await pointOf(COMPACT, "chmod:session.tmp");
+    const rename = await pointOf(COMPACT, "rename:session");
+    expect(chmod).toBeLessThan(rename);
     const r = await runOnce(COMPACT, { plan: { kind: "fault", actor: "cli", index: chmod, code: "EACCES" } });
-    expect(r.outcome, pinnedRewrite("F3")).toBe("threw");
-    expect(hasBlock(r.facts.afterOp.session)).toBe(true);
-    expect(r.violations, pinnedRewrite("F3")).toEqual(["false-fail", "no-trigger"]);
+    expect(r.outcome).toBe("threw");
+    expect(r.facts.afterOp.session).toBe(r.facts.original);
+    expect(r.violations).toEqual([]);
   });
 
-  it("the drain's fstat fails: the same, and a write it would have carried over is lost", async () => {
+  it("the drain's fstat fails: the run reports success and writes the trigger; only what the drain could not read is lost", async () => {
     const rename = await pointOf(COMPACT, "rename:session");
     const fstat = (await runOnce(COMPACT)).points.find((p) => p.index > rename && p.label === "fstat:session")!.index;
     let held: { write: () => void } | undefined;
@@ -105,13 +158,35 @@ describe("F3: a failure after the rename throws as if nothing was published", ()
         fsSeam().at("cli", rename + 1, () => held?.write());
       },
     });
-    expect(r.outcome, pinnedRewrite("F3")).toBe("threw");
-    expect(r.violations, pinnedRewrite("F3")).toEqual(["false-fail", expect.stringMatching(/^lost:ap-/), "no-trigger"]);
+    expect(r.outcome).toBe("ok");
+    expect(hasBlock(r.facts.afterOp.session)).toBe(true);
+    expect(r.facts.afterOp.triggered).toBe(true);
+    // A drain that cannot read its fd carries nothing: the residual loss of Q1, on a failing disk.
+    expect(r.violations, pinnedRewrite("Q1")).toEqual([expect.stringMatching(/^lost:ap-/)]);
   });
 });
 
-describe("F4: two ungated compacts of one range archive it twice", () => {
-  it("a second compact between the first one's dedupe read and its locked append: the range is in the archive twice, the first refuses", async () => {
+describe("F8: a drain append torn by a full disk leaves the new file ending in a half line", () => {
+  it("ENOSPC part way through the drain's append: the run reports success, and the session ends in bytes the next SDK append glues onto", async () => {
+    const rename = await pointOf(COMPACT, "rename:session");
+    let held: { write: () => void } | undefined;
+    const setup: Parameters<typeof runOnce>[1] = {
+      setup: (w, app) => {
+        fsSeam().at("cli", rename, () => { held = heldAppend(w.sessionPath, appendRecord(w), app); });
+        fsSeam().at("cli", rename + 1, () => held?.write());
+      },
+    };
+    const append = (await runOnce(COMPACT, setup)).points.find((p) => p.index > rename && p.label === "appendFile:session")!.index;
+    const r = await runOnce(COMPACT, { ...setup, plan: { kind: "fault", actor: "cli", index: append, code: "ENOSPC", torn: true } });
+    expect(r.outcome).toBe("ok");
+    expect(r.facts.afterOp.triggered).toBe(true);
+    expect(r.facts.afterOp.session?.endsWith("\n"), pinnedRewrite("F8")).toBe(false);
+    expect(r.violations, pinnedRewrite("F8")).toEqual(expect.arrayContaining(["torn-session"]));
+  });
+});
+
+describe("F4 (fixed): two ungated compacts of one range archive it once", () => {
+  it("a second compact just before the first takes the archive lock: the first reads the tail under the lock, archives nothing again, and refuses", async () => {
     const lock = await pointOf(COMPACT, "mkdir:archive.lock");
     const r = await runOnce(COMPACT, {
       others: ["compact"],
@@ -119,22 +194,40 @@ describe("F4: two ungated compacts of one range archive it twice", () => {
     });
     expect(r.outcome).toBe("refused");
     const archived = uuidsIn(r.facts.final.archive);
-    const first = archived[0]!;
-    expect(archived.filter((u) => u === first).length, pinnedRewrite("F4")).toBe(2);
-    expect(r.violations.every((v) => v.startsWith("archived-twice:d1-")), pinnedRewrite("F4")).toBe(true);
-    expect(r.violations.length).toBeGreaterThan(0);
+    expect(archived.length).toBeGreaterThan(0);
+    expect(new Set(archived).size).toBe(archived.length);
+    expect(r.violations).toEqual([]);
   });
 });
 
-describe("F5: rotation drops an unfinished last line", () => {
-  it("a torn last line already there when it reads is gone from every file", async () => {
+describe("F5 (fixed): rotation never renames over an unfinished last line", () => {
+  it("a torn last line already there when it reads: the pass is skipped, nothing written, and the line stays in the active file", async () => {
     let fragment = "";
+    let before = "";
+    let afterOp = "";
     const r = await runRotation({
-      setup: (w, app) => { partialAppend(ROTATION.target(w), ROTATION.line(w), app); fragment = app.partial!; },
+      setup: (w, app) => { partialAppend(ROTATION.target(w), ROTATION.line(w), app); fragment = app.partial!; before = readFileSync(ROTATION.target(w), "utf8"); },
+      after: (w) => { afterOp = readFileSync(ROTATION.target(w), "utf8"); },
     });
-    const everything = [r.facts.final.active ?? "", ...Object.values(r.facts.final.archives)].join("");
-    expect(everything.includes(fragment), pinnedRewrite("F5")).toBe(false);
-    expect(r.violations, pinnedRewrite("F5")).toEqual(["lost-partial"]);
+    expect(r.points.some((p) => p.label === "rename:transcript" || p.write && p.role === "transcript.archive")).toBe(false);
+    expect(afterOp).toBe(before);
+    // The next message ends the half line (the recovery's append), and that pass rotates.
+    expect(r.facts.final.active).toContain(`${fragment}\n`);
+    expect(Object.keys(r.facts.final.archives).length).toBeGreaterThan(0);
+    expect(r.violations).toEqual([]);
+  });
+
+  it("a half line written between its read and its splice: the pass is abandoned before the rename", async () => {
+    const dry = await runRotation();
+    const staged = dry.points.find((p) => p.label === "writeFile:transcript.tmp")!.index;
+    let afterOp = "";
+    const r = await runRotation({
+      setup: (w, app) => fsSeam().at("cli", staged, () => { partialAppend(ROTATION.target(w), ROTATION.line(w), app); }),
+      after: (w) => { afterOp = readFileSync(ROTATION.target(w), "utf8"); },
+    });
+    expect(r.points.some((p) => p.label === "rename:transcript")).toBe(false);
+    expect(afterOp.endsWith(r.facts.partialLeft!)).toBe(true);
+    expect(r.violations).toEqual([]);
   });
 
   it("the compact keeps the same torn line (the invariant F5 breaks)", async () => {
@@ -144,24 +237,58 @@ describe("F5: rotation drops an unfinished last line", () => {
   });
 });
 
-describe("F6: a kill between the verify dir's mkdir and its marker leaves the dir for good", () => {
-  it("the next compact's sweep skips a dir with no marker", async () => {
+describe("F6 (fixed): a verify dir a kill left empty is swept", () => {
+  it("killed between its mkdir and its marker: the next compact's sweep removes the empty dir", async () => {
     const mkdir = await pointOf(COMPACT, "mkdir:verify");
     const plan: Plan = { kind: "kill", actor: "cli", index: mkdir, when: "after" };
     const r = await runOnce(COMPACT, { plan });
-    expect(r.facts.final.files.projects.filter((n) => n.includes("-lcm-verify-")).length, pinnedRewrite("F6")).toBe(1);
-    expect(r.violations, pinnedRewrite("F6")).toEqual(["orphan-verify"]);
+    expect(r.facts.final.files.projects.filter((n) => n.includes("-lcm-verify-"))).toEqual([]);
+    expect(r.violations).toEqual([]);
+  });
+
+  it("a dir of that name with something else in it and no marker is left alone", async () => {
+    const w = makeWorld();
+    try {
+      sessionFixture(w);
+      const stranger = `${w.sdkDir}-lcm-verify-${"a".repeat(32)}`;
+      mkdirSync(stranger);
+      writeFileSync(join(stranger, "not-ours.txt"), "x");
+      vi.setSystemTime(Date.now() + 2 * 60 * 60 * 1000);
+      await COMPACT.rerun(w);
+      expect(readFileSync(join(stranger, "not-ours.txt"), "utf8")).toBe("x");
+    } finally {
+      disposeWorld(w);
+    }
+  });
+
+  it("an empty one under an hour old is left (a check may be about to write its marker), an older one is removed", async () => {
+    const w = makeWorld();
+    try {
+      sessionFixture(w);
+      const fresh = `${w.sdkDir}-lcm-verify-${"b".repeat(32)}`;
+      const old = `${w.sdkDir}-lcm-verify-${"c".repeat(32)}`;
+      mkdirSync(fresh);
+      mkdirSync(old);
+      const nowS = Date.now() / 1000;
+      utimesSync(fresh, nowS - 50 * 60, nowS - 50 * 60);
+      utimesSync(old, nowS - 70 * 60, nowS - 70 * 60);
+      await COMPACT.rerun(w);
+      expect(existsSync(fresh)).toBe(true);
+      expect(existsSync(old)).toBe(false);
+    } finally {
+      disposeWorld(w);
+    }
   });
 });
 
-describe("F7: the repair before resume throws out of prepareResume, which must not throw", () => {
-  for (const [label, code] of [["copyFile:session.bak", "ENOSPC"], ["readFile:session", "EIO"]] as const) {
-    it(`${code} at ${label}: it throws, the file is as it was`, async () => {
+describe("F7 (fixed): the repair before resume refuses on a failed backup copy or read, and never throws", () => {
+  for (const [label, code] of [["copyFile:session.bak", "ENOSPC"], ["read:session", "EIO"]] as const) {
+    it(`${code} at ${label}: it reports the failure, the file is as it was`, async () => {
       const at = await pointOf(REPAIR, label);
       const r = await runOnce(REPAIR, { plan: { kind: "fault", actor: "cli", index: at, code } });
-      expect(r.outcome, pinnedRewrite("F7")).toBe("threw");
+      expect(r.outcome).toBe("refused");
       expect(r.facts.afterOp.session).toBe(r.facts.original);
-      expect(r.violations, pinnedRewrite("F7")).toEqual(["threw"]);
+      expect(r.violations).toEqual([]);
     });
   }
 });

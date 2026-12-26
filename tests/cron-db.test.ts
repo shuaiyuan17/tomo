@@ -34,9 +34,10 @@ vi.mock("../src/runtime-paths.js", async (orig) => {
  * The rename that lands a file at data/cron/jobs.json (the placeholder after
  * an import, the rollback export): `failLegacyRename` makes it fail, as a
  * crash just before it would leave things; `onLegacyRename` runs just before
- * it. `failLegacyChmod` makes the chmod of that file fail.
+ * it. `failAfterLegacyRename` makes it throw after the file landed (the atomic
+ * write itself never does: a guard against any failure past the rename).
  */
-const fsHook = vi.hoisted(() => ({ failLegacyRename: false, failLegacyChmod: false, onLegacyRename: null as null | (() => void) }));
+const fsHook = vi.hoisted(() => ({ failLegacyRename: false, failAfterLegacyRename: false, onLegacyRename: null as null | (() => void) }));
 vi.mock("node:fs", async (original) => {
   const actual = await original<typeof import("node:fs")>();
   return {
@@ -45,12 +46,11 @@ vi.mock("node:fs", async (original) => {
       if (String(to).endsWith(`cron/jobs.json`)) {
         fsHook.onLegacyRename?.();
         if (fsHook.failLegacyRename) throw Object.assign(new Error("EIO: crash"), { code: "EIO" });
+        actual.renameSync(from, to);
+        if (fsHook.failAfterLegacyRename) throw Object.assign(new Error("EPERM: after the rename"), { code: "EPERM" });
+        return;
       }
       return actual.renameSync(from, to);
-    },
-    chmodSync: (path: string, mode: number) => {
-      if (fsHook.failLegacyChmod && String(path).endsWith("cron/jobs.json")) throw Object.assign(new Error("EPERM: chmod"), { code: "EPERM" });
-      return actual.chmodSync(path, mode);
     },
   };
 });
@@ -75,7 +75,7 @@ beforeEach(() => {
   mkdirSync(home, { recursive: true });
   vi.stubEnv("TOMO_SESSION_KEY", "");
   fsHook.failLegacyRename = false;
-  fsHook.failLegacyChmod = false;
+  fsHook.failAfterLegacyRename = false;
   fsHook.onLegacyRename = null;
 });
 afterEach(() => {
@@ -323,10 +323,10 @@ describe("tomo db export cron (rollback)", () => {
   it("an export that fails after its file landed keeps the mark: the file still replaces the table", () => {
     importLegacyCronJobs(dbPath);
     new CronStore(dbPath).add({ name: "a", schedule: { kind: "every", everyMs: 60_000 }, message: "x", sessionKey: "dm:alice" });
-    fsHook.failLegacyChmod = true;
+    fsHook.failAfterLegacyRename = true;
     const db = openTomoDb(dbPath);
     try { expect(() => exportCronJobsToFile(db, legacy, { mark: true })).toThrow(/EPERM/); } finally { db.close(); }
-    fsHook.failLegacyChmod = false;
+    fsHook.failAfterLegacyRename = false;
     expect(JSON.parse(readFileSync(legacy, "utf-8")).jobs).toHaveLength(1);
     expect(meta(CRON_EXPORTED_KEY)).toBeTruthy();
     // The older Tomo removes the job; upgrading again must not bring it back.

@@ -44,6 +44,10 @@ export interface PruneToolsResult {
   pruned: PrunedEntry[];
   totalCharsRemoved: number;
   error?: string;
+  /** Published, but the reload trigger could not be written. */
+  triggerMissing?: true;
+  /** Published, but the drain after the rename failed (`drainOldInodeAfterRename`). */
+  drainIncomplete?: true;
 }
 
 /**
@@ -148,7 +152,7 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
     log.warn({ sessionId: req.sdkSessionId }, "Post-rename old-inode drain stopped with partial SDK write still pending");
   }
 
-  appendCompactTrigger(req.sdkSessionId, req.sdkSessionsDir, "prune");
+  const triggered = appendCompactTrigger(req.sdkSessionId, req.sdkSessionsDir, "prune");
 
   log.info({
     sessionId: req.sdkSessionId,
@@ -158,7 +162,11 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
     postRenameDrained: postRenameDrain.appended,
   }, "Tool results pruned");
 
-  return { success: true, pruned, totalCharsRemoved };
+  return {
+    success: true, pruned, totalCharsRemoved,
+    ...(triggered ? {} : { triggerMissing: true as const }),
+    ...(postRenameDrain.drainIncomplete ? { drainIncomplete: true as const } : {}),
+  };
 }
 
 /** Each tool_use's tool name, by its id. */

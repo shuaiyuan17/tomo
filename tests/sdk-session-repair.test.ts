@@ -197,21 +197,73 @@ describe("repairSdkSessionFile", () => {
     expect(event.message.content[0].content).toEqual([{ type: "text", text: "result" }]);
   });
 
-  // The fail-closed branch of a rewriter: an unparseable line stops the whole
-  // repair before anything is written. The file stays byte-identical, with no
-  // backup beside it, even though an earlier line WAS repairable.
-  it("refuses a file with an unparseable line: error returned, file untouched, no backup", () => {
+  // A rewriter keeps what it cannot parse: the line stays byte for byte where
+  // it was, and the empty block beside it is still repaired.
+  it("repairs a file with an unparseable line and keeps that line as it was", () => {
     const path = tempSessionPath();
-    const original = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "" }] } })
-      + "\n{ not json\n";
+    writeFileSync(path, JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "" }] } })
+      + "\n{ not json\n" + JSON.stringify({ type: "user", message: { role: "user", content: "after" } }) + "\n");
+
+    const result = repairSdkSessionFile(path);
+
+    expect(result.repaired).toBe(true);
+    expect(result.error).toBeUndefined();
+    const lines = readFileSync(path, "utf-8").split("\n");
+    expect(lines[1]).toBe("{ not json");
+    expect(JSON.parse(lines[0]!).message.content[0].text.length).toBeGreaterThan(0);
+    expect(JSON.parse(lines[2]!).message.content).toBe("after");
+    expect(existsSync(`${path}.repair.bak`)).toBe(true);
+  });
+
+  it("refuses while the last line is still being written: file untouched, no backup", () => {
+    const path = tempSessionPath();
+    const original = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "" }] } }) + "\n{\"type\":\"user\",";
     writeFileSync(path, original);
 
     const result = repairSdkSessionFile(path);
 
     expect(result.repaired).toBe(false);
-    expect(result.error).toMatch(/^Could not parse SDK session JSONL line 2: /);
+    expect(result.error).toMatch(/unfinished/);
     expect(readFileSync(path, "utf-8")).toBe(original);
     expect(existsSync(`${path}.repair.bak`)).toBe(false);
+  });
+
+  it("repairs a last line that is a whole record without its newline, and ends the file with one", () => {
+    const path = tempSessionPath();
+    const first = JSON.stringify({ type: "user", uuid: "u1", message: { role: "user", content: "hi" } });
+    const last = { type: "assistant", uuid: "a1", message: { role: "assistant", content: [{ type: "text", text: "" }] } };
+    writeFileSync(path, `${first}\n${JSON.stringify(last)}`);
+
+    const result = repairSdkSessionFile(path);
+
+    expect(result).toMatchObject({ repaired: true, changedBlocks: 1 });
+    expect(result.error).toBeUndefined();
+    const lines = readFileSync(path, "utf-8").split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toBe(first);
+    expect(JSON.parse(lines[1]!)).toMatchObject({ uuid: "a1", message: { content: [{ type: "text", text: "[empty text block repaired by Tomo]" }] } });
+    expect(lines[2]).toBe("");
+  });
+
+  it("repairs a file that is one whole record without its newline", () => {
+    const path = tempSessionPath();
+    writeFileSync(path, JSON.stringify({ type: "assistant", uuid: "a1", message: { role: "assistant", content: "" } }));
+
+    const result = repairSdkSessionFile(path);
+
+    expect(result.repaired).toBe(true);
+    expect(readFileSync(path, "utf-8")).toMatch(/"uuid":"a1".*\n$/);
+  });
+
+  it("refuses a last line that parses as JSON but not as a record (a number may still be growing)", () => {
+    const path = tempSessionPath();
+    const original = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "" }] } }) + "\n12";
+    writeFileSync(path, original);
+
+    const result = repairSdkSessionFile(path);
+
+    expect(result.error).toMatch(/unfinished/);
+    expect(readFileSync(path, "utf-8")).toBe(original);
   });
 
   it("leaves a file with nothing to repair alone: not rewritten, no backup", () => {

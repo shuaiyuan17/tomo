@@ -72,7 +72,7 @@ describe("drainOldInodeAfterRename", () => {
 
     const result = drain();
 
-    expect(result).toEqual({ appended: 1, partialStillPending: false });
+    expect(result).toEqual({ appended: 1, partialStillPending: false, drainIncomplete: false });
     const lines = readFileSync(newPath, "utf-8").trim().split("\n").map((l) => JSON.parse(l));
     expect(lines).toEqual([{ type: "assistant", uuid: "late", parentUuid: "summary" }]);
   });
@@ -90,7 +90,7 @@ describe("drainOldInodeAfterRename", () => {
       seenLateUuids: new Set(["dup"]),
     });
 
-    expect(result).toEqual({ appended: 0, partialStillPending: false });
+    expect(result).toEqual({ appended: 0, partialStillPending: false, drainIncomplete: false });
     expect(existsSync(newPath)).toBe(false);
   });
 
@@ -107,7 +107,7 @@ describe("drainOldInodeAfterRename", () => {
       seenLateUuids: new Set(),
     });
 
-    expect(result).toEqual({ appended: 0, partialStillPending: true });
+    expect(result).toEqual({ appended: 0, partialStillPending: true, drainIncomplete: false });
     // Ten reads, with a wait between each pair of them.
     expect(duringSleep.calls).toBe(9);
     expect(existsSync(newPath)).toBe(false);

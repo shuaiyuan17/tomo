@@ -6,8 +6,9 @@ import { compactionArchivePath } from "../sessions/transcript-names.js";
 import type { CompactResult } from "../lcm/compact.js";
 import { BLOCK_PERIOD_HINTS, resolveBlockRange, summaryBudgetCheck, summaryBudgetReport, type BlockLevel } from "../lcm/blocks.js";
 import { DEFAULT_PRUNE_MIN_SIZE, pruneTools, type PruneToolsResult } from "../lcm/prune-tools.js";
+import { drainIncompleteReport } from "../lcm/transcript-io.js";
 import { log } from "../logger.js";
-import { compactRefusal, type CompactReservation } from "../lcm/background-gate.js";
+import { compactRefusal, type CompactReservation, type UntriggeredRewrite } from "../lcm/background-gate.js";
 
 export interface LcmToolDeps {
   /** The caller's SDK session id, resolved at call time (it changes on reset). */
@@ -19,8 +20,13 @@ export interface LcmToolDeps {
   sessionKey: string;
   /** Refused while background work runs: the reload would kill it. */
   reserveCompact: (sdkSessionId: string) => CompactReservation;
-  /** The approved rewrite is over, whatever its outcome. */
-  finishCompact: (reservation: CompactReservation) => void;
+  /** The approved rewrite is over, whatever its outcome; `untriggered` when it published without its trigger. */
+  finishCompact: (reservation: CompactReservation, untriggered?: UntriggeredRewrite) => void;
+}
+
+/** A published rewrite whose trigger append failed: `finishCompact` gets the session reloaded without it. */
+function untriggered(result: { success: boolean; triggerMissing?: true } | undefined, sdkSessionId: string, kind: UntriggeredRewrite["kind"]): UntriggeredRewrite | undefined {
+  return result?.success && result.triggerMissing ? { sdkSessionId, kind } : undefined;
 }
 
 /**
@@ -66,7 +72,7 @@ export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
         const reservation = deps.reserveCompact(sdkSessionId);
         if (!reservation.ok) return deferred(reservation, `${level} rollup`);
 
-        let result: CompactResult;
+        let result: CompactResult | undefined;
         let resolved: ReturnType<typeof resolveBlockRange>;
         try {
           resolved = resolveBlockRange(sdkSessionId, level, args.period, deps.sdkSessionsDir);
@@ -89,7 +95,7 @@ export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
           // Every exit (refused range, failed or successful rewrite, throw)
           // finishes the approval; a successful one stays pending until the
           // session reloads at the end of this turn.
-          deps.finishCompact(reservation);
+          deps.finishCompact(reservation, untriggered(result, sdkSessionId, "compact"));
         }
         if (!result.success) return fail(result.error ?? "compaction failed");
 
@@ -105,6 +111,7 @@ export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
           eventsAfter: result.eventsAfter,
           ...(result.replaced ? { replaced: result.replaced } : {}),
           ...summaryBudgetReport(level, summaryBudgetCheck(level, args.summary)),
+          ...drainIncompleteReport(result),
           note: "The live session reloads after this turn. Reply NO_REPLY to finish the housekeeping turn.",
         }));
       },
@@ -131,7 +138,7 @@ export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
         const reservation = args.dry_run ? undefined : deps.reserveCompact(sdkSessionId);
         if (reservation && !reservation.ok) return deferred(reservation, "prune");
 
-        let result: PruneToolsResult;
+        let result: PruneToolsResult | undefined;
         try {
           result = pruneTools({
             sdkSessionId,
@@ -142,7 +149,7 @@ export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
             dryRun: args.dry_run,
           });
         } finally {
-          if (reservation) deps.finishCompact(reservation);
+          if (reservation) deps.finishCompact(reservation, untriggered(result, sdkSessionId, "prune"));
         }
         if (!result.success) return fail(result.error ?? "prune failed");
         const pruned = result.pruned.length;
@@ -152,6 +159,7 @@ export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
           ...(args.dry_run ? { dryRun: true } : {}),
           pruned,
           charsRemoved: result.totalCharsRemoved,
+          ...drainIncompleteReport(result),
           ...(pruned > 0 && !args.dry_run ? { note: "The live session reloads after this turn. On a housekeeping turn, reply NO_REPLY to finish." } : {}),
         }));
       },

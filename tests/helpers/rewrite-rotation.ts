@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TranscriptRotator } from "../../src/sessions/transcript-rotator.js";
-import { sweepStaleTempFiles } from "../../src/fs-utils.js";
+import { appendLinesSync, sweepStaleTempFiles } from "../../src/fs-utils.js";
 import { checkRotation, type RotationFacts } from "./rewrite-checker.js";
 import { disposeWorld, makeWorld, readOrNull, runOp, safeList, type RunOptions, type RunResult, type Runnable, type World } from "./rewrite-harness.js";
 import { fsSeam } from "./rewrite-fs-seam.js";
@@ -67,8 +67,11 @@ export async function runRotation(opts: RunOptions = {}): Promise<RunResult & { 
     const original = transcriptFixture(w);
     const currentMonth = new Date(Date.now()).toISOString().slice(0, 7);
     const r = await runOp(w, "transcript", () => rotate(w), opts);
-    // Recovery: the next start sweeps the sessions dir, the next message rotates again.
+    // Recovery: the next start sweeps the sessions dir, the next message rotates again. A writer
+    // that died mid-line left half of it: the store's next append ends it first (appendLinesSync),
+    // as a real install's next message does; that message is not one the checker answers for.
     sweepStaleTempFiles(w.sessionsDir);
+    if (r.app.partial !== undefined) appendLinesSync(activePath(w), `${appendedLine(w)}\n`);
     rotate(w);
     const archives: Record<string, string> = {};
     for (const name of safeList(w.sessionsDir)) {

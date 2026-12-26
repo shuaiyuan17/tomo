@@ -15,6 +15,12 @@ type CompactRefusalReason =
   | "session-closing"
   | "daemon-unreachable";
 
+/** A rewrite that published without its reload trigger (the append failed): the session is reloaded all the same. */
+export interface UntriggeredRewrite {
+  sdkSessionId: string;
+  kind: "compact" | "prune";
+}
+
 /** `key` and `reservationId` null when no live session is behind it. */
 export type CompactReservation =
   | { ok: true; key: string | null; reservationId: string | null }

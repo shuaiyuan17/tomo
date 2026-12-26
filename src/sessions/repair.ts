@@ -1,6 +1,8 @@
-import { closeSync, copyFileSync, openSync, readFileSync } from "node:fs";
+import { closeSync, copyFileSync, fstatSync, openSync, readSync } from "node:fs";
 import { log } from "../logger.js";
 import { isEnoent, refuseIfReplaced, writeFileAtomicSync } from "../fs-utils.js";
+import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord } from "../jsonl.js";
+import { drainOldInodeAfterRename, readLateAppends, readWholeFileFromFd, type SdkEntry, type SdkEvent } from "../lcm/transcript-io.js";
 import type { SessionMessage } from "./types.js";
 import { getSdkSessionPath } from "./store.js";
 import { errorMessage } from "../error-text.js";
@@ -16,6 +18,8 @@ export interface SdkSessionRepairResult {
   transcriptFilled: number;
   placeholderFilled: number;
   error?: string;
+  /** Repaired, but the drain after the rename failed (`drainOldInodeAfterRename`). */
+  drainIncomplete?: true;
 }
 
 export function repairSdkSessionForResume(
@@ -46,74 +50,120 @@ export function repairSdkSessionFile(path: string, transcript: SessionMessage[] 
   }
   try {
     return repairFromFd(path, fd, transcript, result);
+  } catch (err) {
+    // Only before the publishing rename (a read, the backup copy): the file
+    // is as it was, and the resume goes ahead unrepaired. Never a throw, which
+    // would fail the session's creation.
+    return { ...result, repaired: false, error: `Could not repair the SDK session file: ${errorMessage(err)}` };
   } finally {
     closeSync(fd);
   }
 }
 
+/**
+ * As the other rewriters of a live SDK file (lcm/transcript-io.ts): a snapshot
+ * to the last complete line, unparseable lines carried byte for byte, lines
+ * appended meanwhile spliced in before the rename (a line still in flight
+ * refuses), and the old inode drained after it. The writer this guards against
+ * is another process on the same file: an orphan CLI, or a `claude --resume`
+ * in a terminal. A last line that is a whole object without its newline counts
+ * as complete (`unterminatedRecordAt`).
+ */
 function repairFromFd(path: string, fd: number, transcript: SessionMessage[], result: SdkSessionRepairResult): SdkSessionRepairResult {
-  const raw = readFileSync(fd, "utf-8");
-  if (!raw.trim()) return result;
-
-  const trailingNewline = raw.endsWith("\n");
-  const lines = raw.split("\n");
-  if (trailingNewline) lines.pop();
+  const snapshot = readWholeFileFromFd(fd);
+  const events: SdkEntry[] = parseJsonl<SdkEvent>(snapshot.text, { preserveUnparseable: true });
+  let snapshotEnd = snapshot.size;
+  const lastLine = snapshot.hasPartialTail ? unterminatedRecordAt(fd, snapshotEnd) : undefined;
+  if (lastLine) {
+    events.push(lastLine.event);
+    snapshotEnd = lastLine.end;
+  }
+  if (events.length === 0) return result;
+  reportRawJsonlLines(events, { file: path, op: "repair" });
 
   const assistantTranscript = transcript
     .filter((m) => m.role === "assistant" && m.content.trim())
     .sort((a, b) => a.timestamp - b.timestamp);
   let transcriptCursor = 0;
-  const out: string[] = [];
-  for (const [i, line] of lines.entries()) {
-    if (!line.trim()) {
-      out.push(line);
-      continue;
+  const repairAll = (entries: readonly SdkEntry[]) => {
+    for (const event of entries) {
+      if (isRawJsonlLine(event)) continue;
+      let replacementConsumed = false;
+      const consumeReplacement = () => {
+        if (replacementConsumed) return undefined;
+        replacementConsumed = true;
+        const replacement = chooseTranscriptReplacement(event, assistantTranscript, transcriptCursor);
+        if (!replacement) return undefined;
+        transcriptCursor = replacement.nextCursor;
+        return replacement.text;
+      };
+      const repaired = repairSdkEvent(event, consumeReplacement);
+      if (repaired.changedBlocks > 0) {
+        result.changedEvents++;
+        result.changedBlocks += repaired.changedBlocks;
+        result.transcriptFilled += repaired.transcriptFilled;
+        result.placeholderFilled += repaired.placeholderFilled;
+      }
     }
+  };
+  repairAll(events);
+  if (result.changedBlocks === 0) return result;
 
-    let event: unknown;
-    try {
-      event = JSON.parse(line);
-    } catch (err) {
-      result.error = `Could not parse SDK session JSONL line ${i + 1}: ${errorMessage(err)}`;
+  const { late, seenLateUuids, cursor: lateEnd, partial } = readLateAppends(fd, snapshotEnd);
+  let cursor = lateEnd;
+  if (partial) {
+    const lateLast = unterminatedRecordAt(fd, cursor);
+    if (!lateLast) {
+      result.error = "A write to the SDK session file is unfinished; not repaired this time";
       return result;
     }
-
-    let replacementConsumed = false;
-    const consumeReplacement = () => {
-      if (replacementConsumed) return undefined;
-      replacementConsumed = true;
-      const replacement = chooseTranscriptReplacement(event, assistantTranscript, transcriptCursor);
-      if (!replacement) return undefined;
-      transcriptCursor = replacement.nextCursor;
-      return replacement.text;
-    };
-
-    const repaired = repairSdkEvent(event, consumeReplacement);
-    if (repaired.changedBlocks > 0) {
-      result.changedEvents++;
-      result.changedBlocks += repaired.changedBlocks;
-      result.transcriptFilled += repaired.transcriptFilled;
-      result.placeholderFilled += repaired.placeholderFilled;
-    }
-    out.push(JSON.stringify(event));
+    late.push(lateLast.event);
+    if (lateLast.event.uuid) seenLateUuids.add(lateLast.event.uuid);
+    cursor = lateLast.end;
   }
-
-  if (result.changedBlocks === 0) return result;
+  repairAll(late);
 
   copyFileSync(path, `${path}.repair.bak`);
   try {
-    writeFileAtomicSync(path, out.join("\n") + (trailingNewline ? "\n" : ""), { fsync: true, beforeRename: refuseIfReplaced(path, fd) });
+    writeFileAtomicSync(path, [...events, ...late].map(serializeJsonlRecord).join("\n") + "\n", { fsync: true, beforeRename: refuseIfReplaced(path, fd) });
   } catch (err) {
     // FileReplacedError among them: another rewrite published, keep it.
     result.error = errorMessage(err);
     return result;
   }
+  const drain = drainOldInodeAfterRename({ sourceFd: fd, startOffset: cursor, path, removedUuids: new Set(), summaryUuid: "", seenLateUuids });
+  if (drain.drainIncomplete) result.drainIncomplete = true;
   result.repaired = true;
   log.warn(
     { path, changedEvents: result.changedEvents, changedBlocks: result.changedBlocks },
     "Repaired SDK session empty text blocks before resume",
   );
   return result;
+}
+
+/**
+ * The bytes from `offset` to EOF, when they hold no newline and are one whole
+ * JSON object. No proper prefix of an object parses, so a writer's single
+ * `line + "\n"` write seen part way is missing at most its newline: the line is
+ * complete, and a newline that lands on the old inode after the rename drains
+ * as a blank line. Anything else is a line still in flight.
+ */
+function unterminatedRecordAt(fd: number, offset: number): { event: SdkEvent; end: number } | undefined {
+  const size = fstatSync(fd).size;
+  if (size <= offset) return undefined;
+  const buf = Buffer.alloc(size - offset);
+  let total = 0;
+  while (total < buf.length) {
+    const n = readSync(fd, buf, total, buf.length - total, offset + total);
+    if (n === 0) break;
+    total += n;
+  }
+  const bytes = buf.subarray(0, total);
+  if (bytes.includes(0x0a)) return undefined;
+  const entries = parseJsonl<SdkEvent>(bytes.toString("utf-8"), { preserveUnparseable: true });
+  const [entry] = entries;
+  if (entries.length !== 1 || !entry || isRawJsonlLine(entry)) return undefined;
+  return { event: entry, end: offset + total };
 }
 
 interface RepairEventResult {

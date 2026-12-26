@@ -149,7 +149,8 @@ export class InterruptedWakes {
    * On the session's queue. The mark is cleared once the wake is over in a
    * live process, however it ended (its notes go back by the turn runner's
    * own rules): never tried again here. A stop that cuts it short keeps the
-   * mark, and the next start (clean) runs it again.
+   * mark; the next start finds its note taken by a turn that did not finish
+   * and leaves it for the session's next turn.
    */
   private async run(key: string, target: { channel: Channel; chatId: string }): Promise<void> {
     let keep = false;

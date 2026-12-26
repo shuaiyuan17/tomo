@@ -198,7 +198,7 @@ export function sessionFixture(w: World, opts: FixtureOpts = {}): Fixture {
 // ---------------------------------------------------------------------------
 // Scenarios
 
-export type Outcome = "ok" | "refused" | "threw" | "killed";
+type Outcome = "ok" | "refused" | "threw" | "killed";
 
 export interface Scenario {
   name: string;
@@ -235,7 +235,7 @@ function seamLoader(): (sid: string, dir: string) => ReturnType<typeof getSessio
 const asyncHooks = new Map<string, () => Promise<void>>();
 
 /** Run `fn` (async, as another actor) at `actor`'s load point `index`; only a load point awaits it. */
-export function atAwait(actor: string, index: number, fn: () => Promise<void>): void {
+function atAwait(actor: string, index: number, fn: () => Promise<void>): void {
   asyncHooks.set(`${actor}#${index}`, fn);
 }
 
@@ -265,7 +265,7 @@ export function syncRollup(w: World): boolean {
 export const prune = (w: World): boolean => pruneTools({ sdkSessionId: w.sid, sdkSessionsDir: w.sdkDir, archivePath: w.archivePath }).success;
 export const relink = (w: World): boolean => { relinkCompactOrphans(w.sid, w.sdkDir); return true; };
 export const cap = (w: World): boolean => capStaleUsageInFile({ sdkSessionId: w.sid, sdkSessionsDir: w.sdkDir, overhead: 1000 }).success;
-export const repair = (w: World): boolean => !repairSdkSessionForResume(w.sid, [], w.sdkDir).error;
+const repair = (w: World): boolean => !repairSdkSessionForResume(w.sid, [], w.sdkDir).error;
 
 export const COMPACT: Scenario = {
   name: "compact",
@@ -685,7 +685,7 @@ export async function interleave(r: Runnable, place: Placement): Promise<{ tally
  * point's index dropped, so an unrelated extra call does not move a pin):
  * what a test compares with the codes it allows.
  */
-export function codesOf(t: Tally): Record<string, string[]> {
+function codesOf(t: Tally): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const [code, where] of t) {
     if (code === "none") continue;
@@ -695,7 +695,7 @@ export function codesOf(t: Tally): Record<string, string[]> {
 }
 
 /** A tally as lines, for a failing assertion's message. */
-export function describeTally(t: Tally, max = 3): string {
+function describeTally(t: Tally, max = 3): string {
   return [...t].map(([code, where]) => `${code}: ${where.length} run(s), e.g. ${where.slice(0, max).join(" | ")}`).join("\n");
 }
 

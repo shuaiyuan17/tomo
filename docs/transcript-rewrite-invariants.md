@@ -37,6 +37,7 @@ Every synchronous fs call the operation makes is a **point**, named `<op>:<role>
 | `chain-summary`, `chain-leaf` | The SDK's loader resumes without the new block, or not from the newest conversation record. |
 | `torn-session`, `missing-session` | The session ends in bytes no writer left unfinished; the file is gone. Rotation `torn-transcript`, `missing-transcript`. |
 | `orphan-tmp`, `orphan-verify`, `lock-left` | A staging file, a chain-check project dir or a rotation lock left once recovery has run. |
+| `tmp-left` | A staging file in the SDK dir right after an operation that was not killed returned: a process that lives removes its own. |
 | `no-trigger` | A compact or prune published, and no reload trigger is on disk. |
 | `false-ok`, `false-fail` | A compact said it published and did not; an operation said it failed (refused or threw) and its rename had completed. |
 | `nondeterministic:<i>` | A run fired at another point than its dry run reached there. |
@@ -73,11 +74,11 @@ Ranked by how much each could hide.
 | TR3 | No record is duplicated, in the session or the archive. | `seenLateUuids` in splice and drain; `archivedUuidsInTail` dedupe; rotation `isAfterMessage` | every run; depth2 (F4 is the exception) |
 | TR4 | A kept record changes only by its rewriter's own change, and keeps its order. | Records re-serialized as parsed; each rewriter's single mutation | every run (`altered:`, `order:`) |
 | TR5 | The SDK resumes the rewritten file from its newest record, through the block; no kept record's parent is gone. | The chain-check gate (`compactSessionChecked`, published only if the loader sees block, older blocks and tail); re-parenting in splice and drain; `relinkCompactOrphans` at resume | every run (`chain-*`, `dangling:`, `stale:`) |
-| TR6 | A rewrite never undoes another's publish. | `refuseIfReplaced` before the rename; `pathStillOnInode` after the gate; rotation's lock and inode checks | second-rewriter runs (TOCTOU: Q4) |
+| TR6 | A rewrite never undoes another's publish. | `refuseIfReplaced` before the rename; `pathStillOnInode` after the gate; rotation's lock and inode checks | second-rewriter runs, through their effects only: a lost or duplicated record (TOCTOU: Q4) |
 | TR7 | A published compact or prune leaves the reload trigger; an operation reports what it did. | `appendCompactTrigger` after the drain; refusals before any rename | crash runs (F2, F3 are the exceptions) |
 | TR8 | A failure before the rename leaves the session as it was and says so. | Archive failure returns a refusal; `writeFileAtomicSync` unlinks its temp on a throw | fault runs (no `false-ok`, no loss) |
 | TR9 | A retry after any crash converges: one block, the range archived once. | Archive dedupe; `resolveBlockRange` finds a done range | depth2 |
-| TR10 | Nothing is left behind once recovery has run. | Temp cleanup; `sweepStaleStagingFiles` at the next compact (1 h); `sweepStaleTempFiles` at store start; verify dirs swept by marker; locks released or taken over when stale | every run (F6, N1 are the exceptions) |
+| TR10 | Nothing is left behind once recovery has run. | Temp cleanup; `sweepStaleStagingFiles` at the next compact (1 h); `sweepStaleTempFiles` at store start; verify dirs swept by marker; locks released or taken over when stale | every run (`orphan-*`, `tmp-left`; F6, N1 are the exceptions) |
 | TR11 | Rotation puts each transcript record in exactly one file, its month's. | Archives appended durably before the rename, dedupe by the archive's last record; splice before and after the rename; lock and inode checks | rotation runs (F5, Q1 are the exceptions) |
 | TR12 | Forced compaction stops: a rewrite that keeps failing is not retried in a loop. | A refused rewrite ends the rounds (`stopped`) | force: one summary call, three archive attempts, then stop |
 
@@ -88,7 +89,7 @@ The compact's dry run (a daily rollup of day 1, 45 points, 21 writes), and what 
 | Points | Writes | A kill there leaves |
 |---|---|---|
 | 9–13 | The chain check's sibling project dir: `mkdir`, the marker, the staged file, `rm` | The session untouched. Killed between `mkdir` and the marker: an empty verify dir nobody removes (F6) |
-| 19–30 | The archive append: lock dir prepared and renamed in, `open`, `write`, `fsync`, dir `fsync`, lock removed | The session untouched; the range in the archive (whole, or a torn tail ended by the next append's newline). The retry archives nothing twice (dedupe) and the lock, its owner dead, is taken over |
+| 19–30 | The archive append: lock dir prepared and renamed in, `open`, `write`, `fsync`, dir `fsync`, lock removed | The session untouched; the range in the archive, whole or not at all (after a torn write, the next append starts with a newline, so the fragment stays one bad line). The retry archives nothing twice (dedupe) and the lock, its owner dead, is taken over |
 | 32–34 | The staging file: `open`, `write`, `fsync` | The session untouched; a `<id>.jsonl.<pid>.<uuid>.tmp` the next compact sweeps after an hour |
 | 37 | `rename:session` | Before: as above. After: the compacted file, no trigger (F2) |
 | 38, 40 | `chmod` after the rename, dir `fsync` | The compacted file, no trigger (F2). A fault in `chmod` throws: F3 |
@@ -173,7 +174,43 @@ Ranked by severity times likelihood for one owner on one Mac. Each is pinned in 
 
 ## Mutation check
 
-Mutants of the slice's production code, each made in a scratch copy, run against the new tests and against the existing tests of the slice (37 files: lcm, sessions, transcript, fs-utils, the force compactor, the live-session manager). The results are in the report of the change that added this file; the surviving ones are listed here with why.
+42 mutants of the slice, each applied alone to a scratch copy and run against the new tests and against the existing tests of the slice (37 files: lcm, sessions, transcript, fs-utils, the force compactor, the live-session manager). "Shape" means the new tests failed only because the mutant removed points (a run-count floor, a pinned label that names a point the mutant deleted), not on a violation.
+
+| Mutant | New tests | Existing |
+|---|---|---|
+| compact: no refusal on a line in flight; drops late appends; no archive; ignores an archive failure; no inode check at the rename; no drain; no trigger; no archive dedupe; drops unparseable lines | killed | killed |
+| compact: no wait for a line in flight (refuses more) | killed | survived |
+| compact: late appends parented on a removed record not re-pointed | killed | survived |
+| drain: no re-pointing | killed | killed |
+| late read: cursor past a partial line; drops unparseable lines | killed | killed |
+| whole-file read never reports a partial line | killed | killed |
+| atomic write: no pre-rename check; no temp cleanup on a throw | killed | killed |
+| atomic write: `chmod` the temp before the rename (F3's fix) | killed (F3's pins flip) | survived |
+| prune: renames over a line in flight; drops late appends; no trigger; ignores a snapshot archive failure | killed | killed |
+| prune: no drain | killed | survived |
+| relink: renames over a line in flight | killed | killed |
+| relink: no drain | killed | survived |
+| cap: renames over a line in flight; drops late appends; no drain | killed | survived |
+| rotation: no drain; no archive dedupe | killed | killed |
+| compact archive not fsynced | shape | killed |
+| compact archive append without the lock | shape | survived |
+| drain stops after one pass | shape | killed |
+| relink: no inode check | shape | survived |
+| rotation: no splice before the rename; no inode check | shape | killed |
+| repair: no backup copy; no inode check | shape | killed |
+| compact: no inode check after the async gate | survived | killed |
+| staging sweep ignores age | survived | killed |
+| rotation: no lock check before the rename | survived | killed |
+| chain check always passes | survived | killed |
+
+Why the new tests miss the last twelve:
+
+- **Equivalent in a model without time or power loss**: the `fsync`s, the drain's second quiet pass, and rotation's splice before the rename (its drain after the rename reads from the same cursor and carries those lines over).
+- **Exclusion the harness assumes**: the archive lock and rotation's lock (a second actor runs whole, never inside another's critical section; fidelity 2), and the sweep's age test (no staging file is in flight while a sweep runs).
+- **Covered twice**: the inode check after the gate (the one at the rename refuses the same case; the archive append in between is deduped). TR6 is checked only through its effects, a lost or duplicated record; a mutant that undoes another rewrite without losing a record (relink's and repair's inode checks) goes unseen.
+- **Never exercised**: the chain check refusing. Every rewrite here produces a valid chain; `tests/lcm-chain-contract.test.ts` holds that check.
+
+Six mutants the first version of the new tests missed led to tests: the re-pointing of late and drained records parented on a removed record (TR5), a whole line read with half of the next, finished during the wait, and an unparseable late line (TR1, TR2), and `tmp-left` (a rewriter that lived must remove its own temp file).
 
 ## Gaps not covered
 

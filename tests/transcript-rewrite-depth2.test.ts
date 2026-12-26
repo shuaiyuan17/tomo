@@ -24,19 +24,19 @@ const F2_WINDOW = new Set(["rename:session", "chmod:session", "fsync:dir"]);
 describe("crash, then a crash in the retry", () => {
   it("compact: only an empty verify dir and the lost trigger", async () => {
     const { tally, runs } = await enumerateDepth2(COMPACT);
-    expect(runs).toBeGreaterThanOrEqual(400);
     expectCodes(tally, {
       "orphan-verify": { id: "F6", at: (l) => parts(l).includes("mkdir:verify") },
       "no-trigger": { id: "F2", at: (l) => F2_WINDOW.has(parts(l)[0]) },
     });
+    expect(runs).toBeGreaterThanOrEqual(400);
   });
 
   it("prune: only the retry's own staging file, which waits for the next compact's sweep", async () => {
     const { tally, runs } = await enumerateDepth2(PRUNE);
-    expect(runs).toBeGreaterThanOrEqual(200);
     expectCodes(tally, {
       // The sweep in recovery ran before the retry died; a prune never sweeps.
       "orphan-tmp": { id: "N1", at: (l) => /^(open-w|write|fsync):session\.tmp$/.test(parts(l)[1]) },
     });
+    expect(runs).toBeGreaterThanOrEqual(200);
   });
 });

@@ -25,8 +25,8 @@ const r = sdk(FORCE);
 
 async function expectRun(inj: Injection, allowed: Record<string, Allowed>): Promise<void> {
   const { tally, runs } = await enumerate(r, inj);
-  expect(runs).toBeGreaterThanOrEqual(50);
   expectCodes(tally, allowed);
+  expect(runs).toBeGreaterThanOrEqual(50);
 }
 
 describe("forced compaction", () => {
@@ -40,8 +40,8 @@ describe("forced compaction", () => {
   }
   it("keeps a line the SDK appends before any of its points", async () => {
     const { tally, runs } = await interleave(r, "append");
-    expect(runs).toBeGreaterThanOrEqual(100);
     expectCodes(tally, {});
+    expect(runs).toBeGreaterThanOrEqual(100);
   });
 
   it("stops after one summary call when the archive cannot be written, and changes nothing it could not archive", async () => {

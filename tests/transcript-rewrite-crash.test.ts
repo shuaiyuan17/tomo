@@ -29,8 +29,8 @@ const EIO_READS: Injection = { kind: "fault", code: "EIO", reads: true };
 
 async function expectRun(r: Runnable, inj: Injection, allowed: Record<string, Allowed>, minRuns: number): Promise<void> {
   const { tally, runs } = await enumerate(r, inj);
-  expect(runs).toBeGreaterThanOrEqual(minRuns);
   expectCodes(tally, allowed);
+  expect(runs).toBeGreaterThanOrEqual(minRuns);
 }
 
 /** A failure after the rename throws (chmod) and skips the drain and the trigger: F3. A lost trigger alone: F2. */

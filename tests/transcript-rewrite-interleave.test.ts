@@ -21,8 +21,8 @@ beforeAll(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
 
 async function expectPlaced(r: Runnable, place: Placement, allowed: Record<string, Allowed>, minRuns: number): Promise<void> {
   const { tally, runs } = await interleave(r, place);
-  expect(runs).toBeGreaterThanOrEqual(minRuns);
   expectCodes(tally, allowed);
+  expect(runs).toBeGreaterThanOrEqual(minRuns);
 }
 
 /** The write that lands on the old inode after the drain read it (the drain stops after two quiet passes). */

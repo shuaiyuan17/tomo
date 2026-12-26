@@ -2,7 +2,7 @@
  * The file-system seam of the transcript-rewrite harness
  * (`docs/transcript-rewrite-invariants.md`). A test file mocks `node:fs` with
  * `seamFs` and `src/sleep.js` with `seamSleep`; every synchronous call the
- * code under test makes then passes through `FsSeam`, which:
+ * code under test makes then passes through the seam (`fsSeam()`), which:
  *
  * - names it as a point (`<op>:<role>`, the role read off the path or fd);
  * - records it for the actor that made it (an actor is one process: the CLI
@@ -54,7 +54,7 @@ export class Killed extends Error {
   }
 }
 
-export function errnoError(code: FaultCode, op: string, path: string): NodeJS.ErrnoException {
+function errnoError(code: FaultCode, op: string, path: string): NodeJS.ErrnoException {
   const messages: Record<FaultCode, string> = {
     ENOSPC: "no space left on device", EIO: "i/o error", EACCES: "permission denied",
   };
@@ -81,7 +81,7 @@ const ROLE_RULES: RoleRule[] = [
   [/\/sessions$/, "dir"],
 ];
 
-export function roleOf(path: string): string {
+function roleOf(path: string): string {
   for (const [re, role] of ROLE_RULES) if (re.test(path)) return role;
   return "other";
 }
@@ -118,10 +118,7 @@ class FsSeamImpl {
   fired: { plan: Plan; point: Point } | null = null;
   /** Points whose call returned, by `actor#index`. */
   readonly completed = new Set<string>();
-  /** Points reached by an actor after its kill (should be none: each throws). */
-  readonly afterDeath: string[] = [];
-  /** Clock for `sleepSync`: ms of simulated time slept. */
-  slept = 0;
+  /** What a `sleepSync` does with its milliseconds (the harness moves the fake clock). */
   sleepHook: ((ms: number) => void) | null = null;
   /** A lasting fault: every write `actor` makes to a file of `role` fails (a full disk for that file). */
   failing: { actor: string; role: string; code: FaultCode } | null = null;
@@ -137,9 +134,7 @@ class FsSeamImpl {
     this.before.clear();
     this.onPoint = null;
     this.fired = null;
-    this.afterDeath.length = 0;
     this.completed.clear();
-    this.slept = 0;
     this.sleepHook = null;
     this.failing = null;
     this.failed = 0;
@@ -186,7 +181,6 @@ class FsSeamImpl {
     const actor = this.current;
     if (actor === null) return perform();
     if (this.dead.has(actor)) {
-      this.afterDeath.push(`${op}:${role}`);
       throw new Killed(`${op}:${role} (after death)`);
     }
     const label = `${op}:${role}`;
@@ -250,7 +244,6 @@ export function fsSeam(): FsSeamImpl {
   return (g[KEY] ??= new FsSeamImpl());
 }
 
-export type FsSeam = FsSeamImpl;
 
 /** The `node:fs` mock: the real module with its synchronous calls routed through the seam. */
 export function seamFs(real: RealFs): RealFs {
@@ -340,10 +333,7 @@ export function seamSleep<T extends Record<string, unknown>>(real: T): T {
   return {
     ...real,
     sleepSync: (ms: number) => {
-      seam.call("sleep", "clock", () => {
-        seam.slept += ms;
-        seam.sleepHook?.(ms);
-      });
+      seam.call("sleep", "clock", () => { seam.sleepHook?.(ms); });
     },
   };
 }

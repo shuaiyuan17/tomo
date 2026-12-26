@@ -244,7 +244,7 @@ describe("the retry after a CLI death carries what Tomo saw of the dead attempt'
     expect(checkTrace(h)).toEqual([]);
   });
 
-  it("a steer folded into a turn that shipped and then died runs once on its own, with no note: the owner's calls are not the steer's to report", async () => {
+  it("a steer folded into a turn that shipped and then died runs once on its own, with no note: the owner's calls are not the steer's to report (Q11)", async () => {
     const h = createTurnHarness();
     scriptedSdk.script([{ text: "a1" }, { gate: "g" }, { echo: true }, { tool: "Bash", id: "t1", input: { command: "a" } }, { signal: "SIGKILL" }]);
     const t = h.send("p1");

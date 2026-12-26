@@ -164,10 +164,10 @@ describe("the measure", () => {
   it("counts the cells no test checks (declared-only), to drive down", () => {
     const declared = declaredOnlyCount();
     const checked = MATRIX.reduce((n, row) => n + Object.values(row.cells).filter(isChecked).length, 0);
-    // Raise these only with a reason in docs/audience-matrix.md; lower them as checks land.
+    // Lower the ceiling as checks land; raise it only with the reason in docs/audience-matrix.md "Declared-only cells".
     expect(declared.total).toBeLessThanOrEqual(DECLARED_ONLY_CEILING);
     expect(checked).toBeGreaterThan(0);
   });
 });
 
-const DECLARED_ONLY_CEILING = 10_000;
+const DECLARED_ONLY_CEILING = 254;

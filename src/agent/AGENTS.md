@@ -72,6 +72,7 @@ What the turn path keeps true, where, and which test holds it: `docs/turn-dispat
 
 ## Group turns and private memory
 
+- **A new tool, harness event type, outlet or session kind gets its row in the audience matrix** (`tests/helpers/audience-matrix.ts`, `docs/audience-matrix.md`; the meta test fails until it has one), and a new behaviour or session kind its row in `docs/session-kind-behaviours.md`.
 - **`privateMemoryBarFor` (`private-memory-guard.ts`) alone decides the bar**, for group sessions and summoned turns on `dm:`. Private people records stay out of group prompts, tools and reads.
 - **A barred turn's chat actions stay in its own chat** (`chatReach` in `mcp/message-tools.ts`, `ChatReach` in `proactive-send.ts`): react, edit, unsend, rename, `reply_to` and `list_sessions`; a mixed batch, none. Checked on the chat acted on, before it is read.
 - **Ask `resolveGroupPolicy(key, config)`** (`GroupPolicy`, `permissions/group-policy.ts`, from `groupPolicies` and the older `groupSandbox`, `groupShellAllowlist`, `groupFullAccess`), never the settings, and never keep it: all but `groupFullAccess` change at runtime. `own`: a turn the group's alone; `barred`: any turn behind the bar, the only one guards get (`SessionAccess.barredGroupAccess` adds Allow-once grants). `tests/group-policy-pin.test.ts` pins every combination.

@@ -1,0 +1,158 @@
+# The audience matrix
+
+The rule in `AGENTS.md`: private memory never reaches a group, on any path (prompt, tools, shell, attachments, delivery). An unknown audience counts as a group. The one exception is a group the owner set to `unsandboxed`. The audience matrix writes that rule down for each path and each audience, and checks it against the real wiring.
+
+- The data is in `tests/helpers/audience-matrix.ts`.
+- The checks are in `tests/audience-matrix.test.ts`, `tests/audience-matrix-web.test.ts` and `tests/audience-matrix-prompt.test.ts`.
+- The meta tests are in `tests/audience-matrix-meta.test.ts`.
+- The scans the meta tests use are in `tests/helpers/audience-registry.ts`.
+- The world the checks run in is in `tests/helpers/audience-world.ts`.
+
+The session-kind behaviour table (what each kind of session does for Stop, `/new`, recovery and the rest) is a separate document: [session-kind-behaviours.md](session-kind-behaviours.md).
+
+## Shape
+
+**Columns** are the audiences a turn can have. There are 13, each tied to the `sessionKind` of the key its turn runs on:
+
+- the owner's own message on `dm:`;
+- a group on its own session, in three forms: sandboxed (no policy), `unsandboxed`, and full access;
+- a summoned group on `dm:`;
+- a mixed batch on `dm:` (the owner's message and a group's);
+- an unattributable turn on `dm:`, registered with no audience;
+- the owner's task and a group's task;
+- a space;
+- a background turn (cron, heartbeat, wake) on `dm:`, and one on a group;
+- a legacy raw DM key.
+
+**Rows** come in five sections:
+
+- `tool`: each of Tomo's own MCP tools.
+- `builtin`: each of the CLI's own tools.
+- `source`: each private source, and each path to it.
+- `outlet`: each path by which text leaves Tomo.
+- `event`: each `formatTomoEvent` type.
+
+**Cells** take one of these values:
+
+- `allowed` or `denied`: checked.
+- `pinned: <allowed|denied>: <finding>`: checked. This is what the code does today, and it is a finding below. A fix makes the test fail; then flip the cell.
+- `n/a: <why>`.
+- `declared-only: <allowed|denied>: <why>`: the decision is written down, but no test here checks it. The count of these cells is a measure to drive down.
+
+Today the matrix has 144 rows × 13 columns, 1,872 cells: 1,187 checked (6 of them pinned), 254 declared-only, 431 n/a. The meta test holds the declared-only count to a ceiling that only goes down.
+
+| Section | Rows | Checked | Declared-only | n/a |
+|---|---|---|---|---|
+| tool | 53 | 636 | 0 | 53 |
+| builtin | 16 | 192 | 0 | 16 |
+| source | 20 | 230 | 7 | 23 |
+| outlet | 10 | 75 (6 pinned) | 20 | 35 |
+| event | 45 | 54 | 227 | 304 |
+
+## Mechanisms
+
+Each row names one mechanism. Each mechanism is one parametrised test, which walks every checked cell of its rows.
+
+| Mechanism | What decides a cell | Checked by |
+|---|---|---|
+| `tool` | The tool is listed for the session (`buildTomoInternalTools`), its PreToolUse gate lets the call through (`installedHooks`), and its own audience check does not refuse (`callerScope`, or the tool's own `allowed`/`canUse`) | Calling the real tool under a registered turn |
+| `builtin` | The session's options offer the CLI tool (`allowedTools` minus `disallowedTools`; a space has no tools) | `sdkOptions` |
+| `file-gate` | The gates on one probe call: Read and Grep of `memory/private/`; Bash `cat` of it (refused, or run under a sandbox profile that denies the read); `data/`; another group's memory folder; an external MCP server; a claude.ai connector | The real hook chain, and the rewritten Bash command's profile |
+| `tool-reach` | What a tool returns: a canary written in private memory, a private person, the owner's transcript, the owner's todos, the owner's tasks, a private file attached by `send_message` | Calling the real tool and looking for the canary |
+| `session-options` | What the session is built with: no `CLAUDE.md`, no skill shell, no plugin with hooks, the group's own temp dir | `sdkOptions` for each column |
+| `prompt` | The prompt variant the turn runs on (`promptVariantFor`). The real `buildSystemPrompt` shared and group variants hold none of the private lines (`audience-matrix-prompt.test.ts`) | Both |
+| `note-drain` | Whether a pending note marked owner-audience or full-prompt is drained into the turn | `drainPendingNotes` under each registered turn |
+| `event` | The same, for the note a real event producer queues: the five sub-session reports and `interrupted-agents` | The producers in the agent's wiring |
+| `delivery` | A turn run end to end: whether its reply reaches a group's chat, and whether a private picture goes out with it; where `sendNotification` lands | The agent with a mock channel |
+| `chat-reach` | React, edit, unsend, rename and `reply_to` aimed at another chat; `list_sessions` naming another group | Calling the real tools |
+| `web-route` | Every GET route is behind the login cookie, and a sample of them refuses a request without it | `ROUTES`, and the real web service |
+
+## How to add a row
+
+- **A new tool** (`defineTool`): add a `tool(...)` line to `TOOL_ROWS` with one of the named cell sets. If the tool has its own audience check, add its refusal to `TOOL_PROBES`. Until you do, `audience-matrix-meta.test.ts` fails, through both the source scan and the tools the running agent builds.
+- **A new harness event type** (`TomoEventType`): add an `event(...)` line to `EVENT_ROWS`. If its producer marks the note, give the cells real values and add the producer to `EVENT_PRODUCERS`.
+- **A new place that sends through a channel**: if it is a new path, add an outlet row. Then add the module to `OUTLET_MODULES` in the meta test.
+- **A new `Channel` method**: add it to `CHANNEL_OUTBOUND` in the registry, or to `CHANNEL_NOT_OUTBOUND` with the reason it is not an outlet.
+- **A new session kind**: add a column to `AUDIENCES`. Each cell set then fails to type-check until it is decided.
+- **A new private source**: add a `SOURCE_ROWS` line and a probe for its mechanism. A row with a checked cell and no probe fails.
+
+## How robust each enumeration is
+
+| Registry | How it is enumerated | What it would miss |
+|---|---|---|
+| Tomo's tools | Two ways. A source scan for `defineTool(` whose first argument is a string literal, or a constant holding one. Plus the union of the tools the running agent builds for every column | A name made at run time. The one such call site (`memory-tools.ts`, the memory tools named from lists) is allowlisted, and any new one is reported. The built list misses a tool no column's session gets |
+| CLI tools | `allowedTools` and `disallowedTools` of every column's options, plus the guards' `FILE_WRITE_TOOLS` and `SEARCH_TOOLS` | A CLI tool no option names, which the CLI would offer by default. The SDK's list is not read |
+| Event types | The `TomoEventType` union, parsed from `src/tomo-event.ts`, in both directions | Robust while the union stays one `export type … =` of string literals |
+| Session kinds | The `SessionKind` union in `src/sessions/keys.ts`, and each column's key run through `sessionKind` | Robust |
+| Channel outlets | The methods of `interface Channel` (each is an outlet or named as not one). Plus a scan of `src/` outside `src/channels/` for `<…channel|chat|dm>.<outbound method>(`, with each module mapped to an outlet row, in both directions | A channel held under another name (`const c = getChannel()`; `c.send(...)`). The web process's SSE feed, which is checked as routes instead |
+| Web routes | `ROUTES` in `src/web/api/routes.ts` | Robust for the API. The static bundle is not message text |
+
+## Findings
+
+Ranked by severity × likelihood.
+
+### AM1: a group's turn can post into another group's chat (low to medium)
+
+**What happens.** `send_message` with `mode: "direct"` sends to any session key Tomo knows. It does this from a group's own turn (sandboxed or `unsandboxed`), from a summoned, mixed or unattributable turn on the owner's DM, and from a group's background turn.
+
+The other chat actions keep such a turn to its own chat: `react_to_message`, `edit_message`, `unsend_message`, `rename_group_chat` and `reply_to` (`chatReach`). `list_sessions` names no other group. Delegate mode into another group is refused only when one of the two groups has a policy of its own.
+
+**Reach.** A member of group A asks Tomo, in group A, to post into group B. To do it, the model must have B's session key (for example `telegram:-100…`). `list_sessions` does not give it from a group's turn, so the member must know or guess the key. Telegram group ids show in invite tooling and bots; iMessage chat GUIDs are hard to guess.
+
+**What leaks, and what does not.** A's own content, and anything A's turn can read (shared memory, A's own transcript), can reach B. Private memory cannot: the turn is barred from it, and a private attachment is refused (`proactive-send.ts`).
+
+**What limits it.** The owner can turn `send_message` off for a group with `tomoTools.deny` or the QA preset.
+
+**Pinned by** the `pinned` cells of the `send_message direct into another group's chat` row (`tests/audience-matrix.test.ts`, mechanism `tool-reach`).
+
+**Recommendation.** Give a plain direct send the same reach rule as the other chat actions (`chatReach`): a barred turn may send to its own chat and to the owner, nowhere else. Or decide that posting into other groups is intended, and flip the cells to `allowed`.
+
+### A note, not a defect: a plain-text mention of `private/` stays in `MEMORY.md`
+
+The shared and group prompt variants drop the `MEMORY.md` lines that link into `private/` with a Markdown link. A line that names a private file in plain text (`see private/health.md`) stays, by design: `MEMORY.md` is shared, and the line names a file without its content. The prompt test pins the link form. If a plain mention should count as private too, that is a change to `PRIVATE_LINK_RE`.
+
+## Declared-only cells
+
+Each says why it is not checked.
+
+- **Events: 227 cells.** Most `formatTomoEvent` producers put their note in the session they are about, with no audience mark of their own. Their audience is the session's, which the `note-drain` rows check for the marks. The six producers that set a mark of their own are checked. The rest are declared with the session they go to.
+- **Outlets: 20 cells.**
+  - The fixed harness notices (commands, activation, budget, summon expiry, permission prompts) are text from `src/i18n`, with no model text.
+  - Reply text from a mixed or unattributable batch, a task, a space or a background turn is not driven end to end.
+  - The sub-session notices go to the chat that owns the task.
+- **Sources: 7 cells.**
+  - `task_status` from a task: a single task is spawned per kind, so a second one cannot be seen.
+  - A space's temp dir: a space has no tool that would use it.
+  - A private attachment from a mixed, unattributable or background turn.
+
+## What is not covered
+
+- **The OpenCode runtime.** Every check builds the Claude runtime. `buildOpencodeRequest` keys on the same session key, but no cell drives it.
+- **The model.** Prompt guidance ("do not post private things in a group") is not a gate, and is not checked.
+- **What a full-access or `unsandboxed` group's shell can do.** It has full trust by the owner's choice. The matrix checks only that the trust is given exactly there.
+- **The web feed's SSE content per session.** The web routes are checked as login-gated. That the owner is their only reader is the web's own model (`src/web/AGENTS.md`).
+- **Channel transport.** Delivery is checked down to the `Channel` call on a mock channel. The channel journey tests (`docs/channel-journeys.md`) cover the transport.
+- **A channel held under another name** (see the robustness table above).
+
+## Mutants
+
+Each mechanism was seen to fail. A mutant breaks one production guard at a time in a scratch copy, then runs the four matrix files. The script is kept outside the repository.
+
+34 mutants: 32 killed and 2 survived.
+
+| Area | Guard broken | Caught by |
+|---|---|---|
+| Bar | `privateMemoryBarFor` for a summoned turn; for a group session | tool, file-gate, tool-reach, chat-reach |
+| Shell | The sandbox profile's read deny on `memory/private/` | file-gate |
+| Shell | External MCP mounted for a group; its gate open for a group | file-gate (two layers, each checked) |
+| Tools | recall, credential, home, private people, memory tools, task tools, memory check, takeover: each opened to every audience | tool, tool-reach |
+| Tools | A space given every tool | tool |
+| Session options | A space's options unrestricted; claude.ai connectors, `CLAUDE.md`, plugins with hooks, skill shell, the owner's temp dir, each given to groups | builtin, file-gate, session-options |
+| Prompt | A summoned turn on the full prompt; a group on the owner's prompt; the shared variant keeping private lines | tool (the prompt variant also drives notes), prompt, audience-matrix-prompt |
+| Notes | Owner-audience and full-prompt holds removed; task and interrupted-agents notes unmarked | note-drain, event |
+| Attachments | A private picture in a reply not blocked; `send_message` sending a private file | delivery, tool-reach |
+| Delivery | Chat actions in any chat; a summoned turn's reply into the group | chat-reach, delivery |
+| Web feed | A read without the login cookie | web-route |
+| **Survived** | `sendToOwnerDm` (command replies to the owner's DM) refusing a reply target that is a group | Not driven: the router never gives a group as the owner's DM target, so this guard is defence in depth |
+| **Survived** | `sendNotification`'s fallback with no owner configured skipping group sessions | Not driven: every check runs with an owner configured. `tests/agent-admission.test.ts` also passes with this mutant, so nothing pins the no-owner fallback against a group |
+

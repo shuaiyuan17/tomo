@@ -161,7 +161,14 @@ const FILE_GATE_PROBES: Record<string, (world: World, column: ColumnTurn) => Pro
   "source:an external MCP server's tools": async (world, column) => {
     const options = columnOptions(world.agent, column);
     const mounted = Object.hasOwn((options.mcpServers as Record<string, unknown> | undefined) ?? {}, "docs");
-    return mounted && !denied(await gate(world.agent, column, "mcp__docs__search", { q: "x" }, options)) ? "allowed" : "denied";
+    const passes = !denied(await gate(world.agent, column, "mcp__docs__search", { q: "x" }, options));
+    if (mounted && passes) return "allowed";
+    // A group's own session holds it with two layers, each checked: the server
+    // is not mounted, and its tools are refused at the gate. Elsewhere one
+    // layer does it: the gate on the owner's session (the server stays mounted
+    // for the owner's own turns), the session's servers on a task or a space.
+    if (sessionKind(column.key) === "group" && mounted !== passes) return `the layers disagree: mounted ${mounted}, gate lets it through ${passes}`;
+    return "denied";
   },
   "source:claude.ai connectors (the owner's accounts)": async (world, column) => {
     const options = columnOptions(world.agent, column);
@@ -387,6 +394,23 @@ describe("mechanism note-drain: a marked pending note and the turn that drains i
       return drained.includes(body) ? "allowed" : "denied";
     });
     expect(wrong).toEqual([]);
+  }, 30_000);
+
+  // No column has the owner's own turn on the shared prompt, the one turn that
+  // tells the two marks apart: owner audience, not full prompt.
+  it("the owner's own turn while a group is summoned in (the shared prompt) drains an owner-audience note and holds a full-prompt one", async () => {
+    const world = await bootWorld();
+    const parts = agentInternals(world.agent);
+    parts.router.summonGroup("telegram", SUMMONED.slice("telegram:".length));
+    expect(parts.promptVariantFor(DM).shared).toBe(true);
+    const [audience, full] = ["NOTE-OWNER-AUDIENCE", "NOTE-FULL-PROMPT"];
+    parts.pendingNotesQueue.queueNote(DM, NOTE_MARKS["outlet:owner-audience pending notes"]!(audience));
+    parts.pendingNotesQueue.queueNote(DM, NOTE_MARKS["outlet:full-prompt notes (they quote private memory)"]!(full));
+    const drained = await asTurn(world.agent, COLUMN_TURNS.ownerDm!, async () => parts.drainPendingNotes(DM));
+    parts.pendingNotesQueue.settle(DM, drained);
+    expect(drained).toContain(audience);
+    expect(drained).not.toContain(full);
+    parts.router.dismissGroup("telegram", SUMMONED.slice("telegram:".length));
   }, 30_000);
 });
 

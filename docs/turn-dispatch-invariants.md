@@ -213,6 +213,23 @@ On the CLI bundled with SDK 0.3.358 (`claude_code_version` 2.1.358), model haiku
 
 No interrupt was refused, in any state. The schema text in the CLI binary names two refusals of an interrupt, `stale_worker_epoch` and `invalid_worker_epoch`, for a `worker_epoch` member only a service writes ("never written on a person's Stop"); Tomo never sends it. Read, not observed: whether anything else makes a live local CLI answer an interrupt with `control_request_failed`.
 
+### Observed for the origin of harness turns
+
+What the model reads for each way of marking a message that no person sent. The CLI bundled with SDK 0.3.358 (`claude_code_version` 2.1.358), model haiku, streaming input with `--replay-user-messages`, no settings, no MCP servers, an empty configuration directory, against a local stand-in for the API that records each request and answers with fixed text. So the texts are what the CLI sends; how a model behaves on reading them was not measured.
+
+| Marked | Idle | Folded into a running turn |
+| --- | --- | --- |
+| `origin: { kind: "unclassified" }` (what Tomo sends) | The text alone, with nothing about who sent it. The origin is on no echo, no result and not in the session file. | "The user sent a new message while you were working: …": attributed to the user. |
+| `isSynthetic` with `client_composed` | `[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]` before the text. No echo; the init, the first assistant frame and the result name its uuid. | The same line, without "The user sent". Echoed, but the result does not name it. |
+| A scheduled run: `origin: { kind: "task-notification", subkind: "scheduled-trigger" }` with `CLAUDE_CODE_HOST_SCHEDULED_RUN=1` | A notice of about 200 tokens: an automated firing, "the prompt this session exists to run", "no human is watching live". Echoed, named by the result. | The same notice. Echoed, named by the result. |
+
+Without the variable the scheduled origin reads as `unclassified` does. The variable changes nothing for a `human` message of the same session. The added texts stay in later turns' history. Resuming and `/compact` worked with all three.
+
+Neither marking fits a long-lived conversation, so harness turns stay `unclassified` and the system prompts say that an envelope is not a person speaking, whatever the text around it says:
+
+- The scheduled notice is untrue where the owner writes in the same session, and every firing adds it to the history.
+- An `isSynthetic` message is `isMeta` in the session file, and `getSessionMessages` leaves it out, which the check of a rewritten session (`src/lcm/chain-check.ts`) reads. In a task's session the owner's own words arrive inside harness messages, which the line would call not user input.
+
 `tests/helpers/agent-mocks.ts` (used by the Agent-level tests) is the other fake, and differs: it pulls lazily, waits 25 ms of real time for a message to fold in and echo, answers an interrupt with an unstamped result (an older producer), and reports one constant session id. It is authoritative for what the Agent does around a turn (ingress, delivery, commands, transcripts); this harness is authoritative for the manager and session's ordering, retry, shutdown and steering under faults and interleavings. They are not merged.
 
 What it cannot inject: timing inside the SDK's transport; OpenCode (the second runtime); a real channel's delivery; the agent's ingress (the per-key queue and the steer decision), which these tests call around. Everything runs on a fake clock, so a test never sleeps.

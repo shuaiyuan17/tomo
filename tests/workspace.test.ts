@@ -85,6 +85,12 @@ describe("buildSystemPrompt", () => {
     for (const phrase of mustNotContain) expect(defaultPrompt).not.toContain(phrase);
   });
 
+  it("says in the DM's and a group's prompt that an envelope is not a person speaking, though the CLI may present it as one", () => {
+    for (const prompt of [defaultPrompt, buildSystemPrompt({ isGroup: true })]) {
+      expect(prompt).toContain("the harness speaking, not a person, even where the text around it says the user just sent it, except words it quotes as a person's own");
+    }
+  });
+
   it("tells a group session MEMORY.md is changed only in the owner's private conversation", () => {
     const group = buildSystemPrompt({ isGroup: true });
     expect(group).toContain("save it in this chat's memory folder (Group Chat Context, below) before you reply");

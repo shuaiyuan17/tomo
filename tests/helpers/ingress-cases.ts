@@ -31,22 +31,22 @@ type ScenarioName = keyof typeof SCENARIOS;
  * clean stop and start) and the whole trace checked. `dry`: codes the run
  * with no crash has (a clean stop cuts a turn short too). `deep`: the codes
  * `INGRESS_CRASH_DEPTH=2` adds by killing the recovery too: a note's turn
- * killed before it settles has it read again (Q9).
+ * killed before it settles has it read again (Q9), and a wake killed after
+ * it took its note leaves that note for the session's next turn (Q10). The
+ * wake turn after a start is such a turn for every message a kill left `started`.
+ * F10: a kill after a reply reached the chat and before its transcript entry
+ * leaves a note that cannot show it, and the wake answers again.
  */
 const CRASHES: Record<ScenarioName, { codes: Record<string, string>; dry?: Record<string, string>; deep?: Record<string, string> }> = {
-  ONE_IMESSAGE: { codes: { "waiting:a1": "F3" } },
-  ONE_TELEGRAM: { codes: { "waiting:t1": "F3" } },
-  STEER: { codes: { "order:s1:s2": "F1", "waiting:s1": "F3", "waiting:s2": "F3" }, deep: { "told-twice:s1": "Q9" } },
-  STEER_INTO_CRON: { codes: { "waiting:c1": "F3" } },
-  BATCH_BEHIND_CRON: { codes: { "order:b1:b2": "F1", "waiting:b1": "F3", "waiting:b2": "F3" } },
-  TWO_KEYS: { codes: { "waiting:k1": "F3", "waiting:k2": "F3" } },
-  // Dry: r1's interrupted note is queued after r3, sent while Tomo was down, already ran (F1), and
-  // no turn wakes for it (F3); either fix has a turn read it.
-  ACROSS_RESTART: {
-    codes: { "order:r1:r3": "F1", "waiting:r1": "F1, F3", "waiting:r2": "F3", "waiting:r3": "F3" },
-    dry: { "waiting:r1": "F1, F3" },
-    deep: { "told-twice:r1": "Q9" },
-  },
+  ONE_IMESSAGE: { codes: { "delivered-twice:a1": "F10" }, deep: { "told-twice:a1": "Q9", "waiting:a1": "Q10" } },
+  ONE_TELEGRAM: { codes: { "delivered-twice:t1": "F10" }, deep: { "told-twice:t1": "Q9", "waiting:t1": "Q10" } },
+  STEER: { codes: { "order:s1:s2": "F1", "delivered-twice:s1": "F10" }, deep: { "told-twice:s1": "Q9", "told-twice:s2": "Q9", "waiting:s1": "Q10", "waiting:s2": "Q10", "delivered-twice:s2": "F10" } },
+  STEER_INTO_CRON: { codes: {}, deep: { "told-twice:c1": "Q9", "waiting:c1": "Q10", "delivered-twice:c1": "F10" } },
+  BATCH_BEHIND_CRON: { codes: { "order:b1:b2": "F1", "delivered-twice:b1": "F10", "delivered-twice:b2": "F10" }, deep: { "told-twice:b1": "Q9", "told-twice:b2": "Q9", "waiting:b1": "Q10", "waiting:b2": "Q10" } },
+  TWO_KEYS: { codes: { "delivered-twice:k1": "F10", "delivered-twice:k2": "F10" }, deep: { "told-twice:k1": "Q9", "told-twice:k2": "Q9", "waiting:k1": "Q10", "waiting:k2": "Q10" } },
+  // A kill while the wake turn that took r1's note runs: no second wake; the note waits for the
+  // owner's next turn (Q10), or, once its reply was out, is read by that turn again (Q9).
+  ACROSS_RESTART: { codes: { "order:r1:r3": "F1", "told-twice:r1": "Q9", "waiting:r1": "Q10", "delivered-twice:r2": "F10", "delivered-twice:r3": "F10" }, deep: { "told-twice:r2": "Q9", "told-twice:r3": "Q9", "waiting:r2": "Q10", "waiting:r3": "Q10", "delivered-twice:r1": "F10" } },
 };
 
 const findingsOf = (codes: Record<string, string>): string => [...new Set(Object.values(codes))].join(", ") || "none";
@@ -91,8 +91,8 @@ const FAULTS: Record<ScenarioName, Record<string, string>> = {
   BATCH_BEHIND_CRON: {},
   TWO_KEYS: {},
   // r1's entry cannot be written (F2), so the stop leaves it for replay, and r3 overtakes the replay (F1).
-  // r1's interrupted note waits when its notes write or done mark fails (F3).
-  ACROSS_RESTART: { "order:r1:r3": "F1", "waiting:r1": "F3", "waiting:r2": "F3" },
+  // The wake turn's settle write fails: its note is read again after the next start (Q9).
+  ACROSS_RESTART: { "order:r1:r3": "F1", "told-twice:r1": "Q9" },
 };
 
 export function describeFaults(names: readonly ScenarioName[]): void {
@@ -151,13 +151,13 @@ async function runSchedule(schedule: ReturnType<typeof allSchedules<Act>>[number
   });
 }
 
-/** m1 and m2 are owner messages a cut-short turn leaves in an interrupted note that waits (F3). */
+/** m1 and m2 are owner messages a cut-short turn leaves in an interrupted note; the next start's wake turn reads it. */
 const INTERLEAVINGS: ReadonlyArray<{ acts: Act[]; codes: Record<string, string> }> = [
-  { acts: ["msg2", "msgB", "startStop"], codes: { "waiting:m1": "F3", "waiting:m2": "F3" } },
-  { acts: ["msg2", "kill", "redeliver"], codes: { "waiting:m1": "F3", "waiting:m2": "F3" } },
+  { acts: ["msg2", "msgB", "startStop"], codes: {} },
+  { acts: ["msg2", "kill", "redeliver"], codes: {} },
   { acts: ["msg2", "cron", "newSession"], codes: {} },
-  { acts: ["msg2", "rewind", "kill"], codes: { "waiting:m1": "F3", "waiting:m2": "F3" } },
-  { acts: ["msg2", "stopTurn", "startStop"], codes: { "waiting:m1": "F3", "waiting:m2": "F3" } },
+  { acts: ["msg2", "rewind", "kill"], codes: {} },
+  { acts: ["msg2", "stopTurn", "startStop"], codes: {} },
 ];
 
 export function describeInterleavings(which: readonly number[]): void {

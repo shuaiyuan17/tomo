@@ -10,6 +10,7 @@ const H = await import("./helpers/ingress-harness.js");
 const { checkIngress, factsOf, interruptedNotesOf } = await import("./helpers/ingress-checker.js");
 const { scriptedSdk } = await import("./helpers/scripted-sdk.js");
 const { heldTurn } = await import("./helpers/ingress-scenarios.js");
+const { SHARED_PROMPT_MARK } = await import("./helpers/agent-mocks.js");
 
 beforeEach(() => { vi.useFakeTimers(INGRESS_FAKE_TIMERS); });
 afterEach(() => { vi.useRealTimers(); });
@@ -71,7 +72,7 @@ describe("IR4: the inbox row's states", () => {
     });
   });
 
-  it("F3: started at the crash: not run again, and the session is told only when the owner next writes", async () => {
+  it("F3 (fixed): started at the crash: not run again; a wake turn on its own session reads the note and answers in its chat", async () => {
     await withHarness({}, async (h) => {
       scriptedSdk.script(heldTurn("g1"));
       await h.boot();
@@ -79,17 +80,22 @@ describe("IR4: the inbox row's states", () => {
       expect(h.disk().rows.map((r) => r.status)).toEqual(["started"]);
       h.kill("mid turn");
       await h.boot();
-      // Closed in the same transaction that wrote the note: done, with the note on disk (no turn read it: F3).
+      // Closed in the same transaction that wrote the note: done, and a turn read the note (settled: off disk).
       expect(h.disk().rows.map((r) => r.status)).toEqual(["done"]);
-      expect(h.disk().notes.map((n) => n.key), pinnedIngress("F3")).toEqual([H.OWNER_KEY]);
-      // Nothing ran, nothing reached the owner.
-      expect(h.turns().filter((t) => t.world === 2), pinnedIngress("F3")).toEqual([]);
-      expect(delivered(h, 2), pinnedIngress("F3")).toEqual([]);
-      expect(checkIngress(factsOf(h), { final: true }), pinnedIngress("F3")).toEqual(["waiting:j1"]);
-      // The owner's next message carries the note.
+      expect(h.disk().notes).toEqual([]);
+      // One turn on the owner's session, on the note alone (the message is not run again), on the full prompt.
+      const woken = h.turns().filter((t) => t.world === 2);
+      expect(woken.map((t) => [t.key, t.end])).toEqual([[H.OWNER_KEY, "result"]]);
+      expect(woken[0]!.prompts[0]).toMatch(/name="interrupted"[\s\S]*juliet mid turn[\s\S]*nothing sent after it[\s\S]*name="wake"/);
+      expect(woken[0]!.systemPrompt).not.toContain(SHARED_PROMPT_MARK);
+      // Its reply reached the chat the message came from.
+      expect(h.trace.filter((e) => e.type === "deliver" && e.world === 2).map((e) => e.type === "deliver" && e.chatId)).toEqual([H.OWNER_IMSG]);
+      // The wake mark is gone once the wake ended.
+      expect(h.worlds[1]!.parts.inboxCustody.inbox!.wakes().size).toBe(0);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
+      // The owner's next message starts a plain turn: nothing left to read.
       await h.send(H.ownerMsg("j2", "juliet next"));
-      const [next] = h.turns().filter((t) => t.world === 2);
-      expect(next!.prompts[0], pinnedIngress("F3")).toMatch(/name="interrupted"[\s\S]*juliet mid turn[\s\S]*juliet next$/);
+      expect(h.turns().filter((t) => t.world === 2).at(-1)!.prompts[0]).not.toContain('name="interrupted"');
       expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
       await h.stop();
     });
@@ -132,14 +138,13 @@ describe("IR4: the inbox row's states", () => {
   });
 
   it("Q9: a note whose turn read it, when the write that settles it fails, is read again after the next start", async () => {
-    await withHarness({ crash: [{ world: 1, kind: "pull" }], fault: { world: 2, at: 12, kind: "ioerr" } }, async (h) => {
+    await withHarness({ crash: [{ world: 1, kind: "pull" }], fault: { world: 2, at: 9, kind: "ioerr" } }, async (h) => {
       await h.boot();
       const cut = H.ownerMsg("q1", "quebec cut short");
       await h.send(cut);
       await h.boot();
-      await h.send(H.ownerMsg("q2", "quebec next"));
-      // World 2's twelfth point: the notes write after q2's turn, that settles the note it read.
-      expect(h.trace.filter((e) => e.type === "fault")).toEqual([{ type: "fault", world: 2, point: "w2#12:notes(dm:owner:0)" }]);
+      // World 2's ninth point: the notes write after the wake turn, that settles the note it read.
+      expect(h.trace.filter((e) => e.type === "fault")).toEqual([{ type: "fault", world: 2, point: "w2#9:notes(dm:owner:0)" }]);
       await h.stop();
       await h.boot();
       await h.send(H.ownerMsg("q3", "quebec after"));

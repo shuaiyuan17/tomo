@@ -117,7 +117,7 @@ class ProcessDied extends Error {
 }
 
 export type PointKind =
-  | "inbox.accept" | "inbox.recorded" | "inbox.waiting" | "inbox.replay" | "inbox.start" | "inbox.selfRestart" | "inbox.done" | "inbox.cleanStop"
+  | "inbox.accept" | "inbox.recorded" | "inbox.waiting" | "inbox.replay" | "inbox.start" | "inbox.selfRestart" | "inbox.done" | "inbox.cleanStop" | "inbox.wake"
   | "inbox.row" | "transcript" | "notes" | "ack" | "send" | "pull";
 
 export interface Point { world: number; index: number; kind: PointKind; detail: string }
@@ -301,7 +301,7 @@ export interface World {
 }
 
 /** Parts that write files or the database on their own, made to throw once their process is dead. Each is built per Agent (checked at boot). */
-const POISONED_PARTS = ["sessions", "inboxCustody", "inboundQueue", "inboundDispatcher", "inboxReplay", "inboundTurns", "turnRunner", "liveSessionManager", "sessionQueue", "pendingNotesQueue", "deferredTurns", "backgroundTurns", "inboundTranscript"] as const;
+const POISONED_PARTS = ["sessions", "inboxCustody", "inboundQueue", "inboundDispatcher", "inboxReplay", "interruptedWakes", "inboundTurns", "turnRunner", "liveSessionManager", "sessionQueue", "pendingNotesQueue", "deferredTurns", "backgroundTurns", "inboundTranscript"] as const;
 
 function poison(obj: object, label: string): void {
   const seen = new Set<string>();

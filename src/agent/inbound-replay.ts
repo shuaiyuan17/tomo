@@ -5,8 +5,11 @@ import { isEnoent } from "../fs-utils.js";
 import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
-import { isDmSessionKey, isTaskSessionKey, rawSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
+import type { SessionStore } from "../sessions/index.js";
+import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, rawSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
+import type { SessionMessage } from "../sessions/types.js";
 import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
+import { DELIVERY_FAILED_MARKER, DELIVERY_UNKNOWN_MARKER, NOT_DELIVERED_MARKER } from "./block-transcript.js";
 import type { GroupWaitNotices } from "./deferred-group-turns.js";
 import { ATTACHMENT_NOT_RESTORED, INBOX_STALE_NOT_PROCESSED, restoreMessage, type DurableInbox, type InboxRecord, type PersistedMessage } from "./durable-inbox.js";
 import type { InboundItem } from "./inbound-batcher.js";
@@ -20,7 +23,7 @@ export interface InboxReplayDeps {
   inbox(): DurableInbox | undefined;
   router: Pick<OwnerRouter, "ownerSessionKey">;
   taskRouting: Pick<TaskOwnerRouting, "taskHasOwnerMessage">;
-  pendingNotesQueue: Pick<PendingNotesQueue, "queueNotesWith" | "queueNote">;
+  pendingNotesQueue: Pick<PendingNotesQueue, "queueNotesWith" | "queueNote" | "peekNotes">;
   getChannel(name: string): Channel | undefined;
   /** `dispatchInbound`: live ingress's path, `recorded` when its user entry is in the transcript already, `replayed` so its turn says it is answered late. `keepWaiting`: a group's message that was waiting for the owner's session goes back to its place in that line (agent/deferred-group-turns.ts), which also decides when it has waited too long. */
   queue: Pick<InboundQueue, "dispatchInbound" | "keepWaiting">;
@@ -29,6 +32,16 @@ export interface InboxReplayDeps {
   /** A group's messages to the owner's session that came back too old to run: the owner is told, privately. False when that could be neither told nor put on record. */
   waitNotices: Pick<GroupWaitNotices, "tellDeferredGivenUp">;
   notifyOwner(text: OwnerText): Promise<boolean>;
+  /** The transcript's loaded tail: the interrupted note says what it shows was sent after each message. */
+  sessions: Pick<SessionStore, "get">;
+}
+
+/** What a replay leaves for the wakes that follow it (agent/interrupted-wakes.ts). */
+export interface ReplayOutcome {
+  /** Sessions a replayed message of their own audience was dispatched to: its turn reads their notes first. */
+  replayedOn: ReadonlySet<string>;
+  /** The owner was told of messages given up on after their replays. */
+  toldGivenUp: boolean;
 }
 
 /**
@@ -64,7 +77,7 @@ export class InboxReplay {
   private get inbox(): DurableInbox | undefined { return this.deps.inbox(); }
   private get router(): Pick<OwnerRouter, "ownerSessionKey"> { return this.deps.router; }
   private get taskRouting(): Pick<TaskOwnerRouting, "taskHasOwnerMessage"> { return this.deps.taskRouting; }
-  private get pendingNotesQueue(): Pick<PendingNotesQueue, "queueNotesWith"> { return this.deps.pendingNotesQueue; }
+  private get pendingNotesQueue(): Pick<PendingNotesQueue, "queueNotesWith" | "peekNotes"> { return this.deps.pendingNotesQueue; }
   private getChannel(name: string): Channel | undefined { return this.deps.getChannel(name); }
   private queuePendingNote(sessionKey: string, note: string): boolean { return this.deps.pendingNotesQueue.queueNote(sessionKey, note); }
   private dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined, recorded?: Pick<InboundItem, "userRecorded" | "recordedSeq" | "replayed">): boolean {
@@ -87,8 +100,9 @@ export class InboxReplay {
    * {@link INBOX_MAX_REPLAYS} (owner told): recorded as not processed.
    * `countReplays: false` after a clean stop (`DurableInbox.takeCleanStop`; see {@link INBOX_MAX_REPLAYS}).
    */
-  replayInbox(records: InboxRecord[], opts: { countReplays: boolean }): void {
-    if (!this.inbox || records.length === 0) return;
+  replayInbox(records: InboxRecord[], opts: { countReplays: boolean }): ReplayOutcome {
+    const outcome = { replayedOn: new Set<string>(), toldGivenUp: false };
+    if (!this.inbox || records.length === 0) return outcome;
 
     const maxAgeMs = config.inboxReplayMaxAgeMinutes * 60_000;
     const now = Date.now();
@@ -169,8 +183,23 @@ export class InboxReplay {
       // to the pending-notes store in the same transaction that closes the
       // inbox record, so a crash leaves both or neither; a failed write leaves
       // the record started for the next start.
-      const chunks = interruptedNoteChunks(recs);
+      const chunks = interruptedNoteChunks(recs, this.transcriptTail(key));
       const inbox = this.inbox;
+      // A turn is owed to read it now (agent/interrupted-wakes.ts), on the
+      // sessions that have a chat of their own to answer in. Not on the
+      // owner's session for a summoned group's message: the wake there is the
+      // owner's own turn, and would answer a group member with the owner's trust.
+      const newest = recs[recs.length - 1]!;
+      const fromGroup = isDmSessionKey(key) && recs.some((r) => r.message.isGroup === true || isGroupSessionKey(rawSessionKey(r.channel, r.message.chatId)));
+      const joins = this.pendingNotesQueue.peekNotes(key).some(isInterruptedNote);
+      const wake = (isDmSessionKey(key) && !fromGroup) || isGroupSessionKey(key)
+        ? () => inbox.markWakeDueOrThrow(key, {
+          replyTarget: { ...newest.resolution.replyTarget },
+          inbound: { channel: newest.channel, chatId: newest.message.chatId, isGroup: newest.message.isGroup === true },
+          receivedAt: newest.receivedAt,
+          mentioned: recs.some((r) => r.message.isMentioned === true),
+        }, joins)
+        : () => {};
       const notes = chunks.map((chunk, i) => {
         const part = chunks.length > 1
           ? ` (part ${i + 1} of ${chunks.length}; the quoted text continues across parts exactly where each one ends)`
@@ -180,13 +209,13 @@ export class InboxReplay {
           : `Tomo restarted while a turn was handling ${recs.length === 1 ? "a message" : `${recs.length} messages`} received from ${oldest}${part}. `
             + "Your reply may be missing or incomplete; check the conversation before assuming it was answered, "
             + "and answer now if it was not.\n";
-        const note = formatTomoEvent("inbox", lead + chunk, { name: "interrupted" });
+        const note = formatTomoEvent("inbox", lead + (fromGroup ? SUMMONED_GROUP_IN_NOTE : "") + chunk, { name: "interrupted" });
         // It quotes what was said on this session: on the owner's, their private
         // DMs (and anything summoned in), which a summoned group's turn there
         // must not read. Other sessions' turns are always their own audience.
         return isDmSessionKey(key) ? markOwnerAudience(note) : note;
       });
-      if (!this.pendingNotesQueue.queueNotesWith(key, notes, () => inbox.markDoneOrThrow(recs.map((r) => r.id)))) {
+      if (!this.pendingNotesQueue.queueNotesWith(key, notes, () => { inbox.markDoneOrThrow(recs.map((r) => r.id)); wake(); })) {
         log.error({ sessionKey: key, count: recs.length }, "Durable inbox: could not persist the interrupted-turn note; the inbox record is kept so the next start tells the session again");
       } else {
         log.warn({ sessionKey: key, count: recs.length, selfRestart }, "Durable inbox: turn was interrupted by a restart; session notified, not re-run");
@@ -215,6 +244,7 @@ export class InboxReplay {
       const count = [...givenUp.values()].reduce((n, items) => n + items.length, 0);
       log.error({ sessions: [...givenUp.keys()], count, replays: INBOX_MAX_REPLAYS }, "Durable inbox: messages still unanswered after their last replay; recorded as not processed");
       this.recordInboundItems(givenUp, INBOX_GIVEN_UP_NOT_PROCESSED);
+      outcome.toldGivenUp = true;
       void this.deps.notifyOwner(ownerT("notices")("inbox.givenUp", { count }))
         .catch((err) => log.warn({ err }, "Could not tell the owner about messages given up on"));
     }
@@ -225,9 +255,30 @@ export class InboxReplay {
     if (opts.countReplays) this.inbox.countReplays(replay.map(({ rec }) => rec.id));
     for (const { rec, channel } of replay) {
       this.dispatchInbound(channel, restoreMessage(rec.message), rec.resolution, rec.id, { ...recordedPart(rec), replayed: true });
+      // On the owner's session a summoned group's turn holds the owner's notes back.
+      if (!isDmSessionKey(rec.resolution.sessionKey) || rec.message.isGroup !== true) outcome.replayedOn.add(rec.resolution.sessionKey);
+    }
+    return outcome;
+  }
+
+  /** Undefined when it cannot be read: the note then says the record does not show it. */
+  private transcriptTail(key: string): readonly SessionMessage[] | undefined {
+    try {
+      return this.deps.sessions.get(key).messages;
+    } catch (err) {
+      log.warn({ err, sessionKey: key }, "Could not read the transcript's tail for the interrupted note");
+      return undefined;
     }
   }
 }
+
+const INBOX_NOT_PROCESSED_PREFIX = "[not processed";
+
+/** The note `replayInbox` writes for messages a restart cut short, as read back from pending notes (a marker may lead it). */
+export const isInterruptedNote = (note: string): boolean => note.includes('<tomo-event type="inbox" name="interrupted"');
+
+/** In an interrupted note on the owner's session that quotes a summoned group's message: no wake reads such a note (agent/interrupted-wakes.ts). */
+export const SUMMONED_GROUP_IN_NOTE = "At least one came from a group summoned into this conversation: anything for that group goes to the group, with only what it may see.\n";
 
 /**
  * Size of one `interrupted` note part. Larger quoted text is split across
@@ -259,13 +310,33 @@ function attachmentWhere(path: string | undefined): string {
   }
 }
 
-/** One interrupted message as quoted in the note, in full: sender, text, saved attachments. */
-function formatInterruptedMessage(rec: InboxRecord, i: number, total: number): string {
+/**
+ * What the transcript showed had gone out after a message when the note was
+ * written: the model checks this before answering again. Worded for that
+ * moment, since the note may be read again later, after more was sent. A
+ * reply sent as the process died may have arrived without a record, so
+ * "nothing" is never "not sent"; a block recorded as failed or kept back is
+ * not something sent.
+ */
+function sentAfter(tail: readonly SessionMessage[] | undefined, inboxId: string): string {
+  const at = tail?.findIndex((m) => m.role === "user" && m.inboxId === inboxId) ?? -1;
+  if (!tail || at < 0) return "When Tomo restarted, its record did not show whether anything was sent after it.";
+  const replies = tail.slice(at + 1).filter((m) => m.role === "assistant" && !m.content.startsWith(INBOX_NOT_PROCESSED_PREFIX));
+  const after = replies.filter((m) => ![DELIVERY_FAILED_MARKER, NOT_DELIVERED_MARKER].some((p) => m.content.startsWith(p)));
+  if (after.some((m) => m.content.startsWith(DELIVERY_UNKNOWN_MARKER))) return "When Tomo restarted, a reply to it had been going out, and whether it reached them was not known.";
+  if (after.length > 0) return "When Tomo restarted, its record showed something sent in this conversation after it: check it before answering again.";
+  if (replies.length > 0) return "When Tomo restarted, its record showed a reply to it that was not delivered.";
+  return "When Tomo restarted, its record showed nothing sent after it (a reply going out the moment Tomo stopped may still have arrived).";
+}
+
+/** One interrupted message as quoted in the note, in full: sender, text, saved attachments, what was sent after it. */
+function formatInterruptedMessage(rec: InboxRecord, i: number, total: number, tail: readonly SessionMessage[] | undefined): string {
   const text = rec.message.text ?? "";
   const sender = rec.message.senderName ? `${rec.message.senderName}: ` : "";
   const attachments = [...(rec.message.images ?? []), ...(rec.message.documents ?? [])]
     .map((a) => `\n  [attachment ${a.mediaType}: ${attachmentWhere(a.savedPath)}]`).join("");
-  return `Message ${i + 1}${total > 1 ? ` of ${total}` : ""} (${new Date(rec.receivedAt).toISOString()}) — ${neutralizeTomoEventTags(`${sender}${text}`)}${attachments}`;
+  return `Message ${i + 1}${total > 1 ? ` of ${total}` : ""} (${new Date(rec.receivedAt).toISOString()}) — ${neutralizeTomoEventTags(`${sender}${text}`)}${attachments}`
+    + `\n  [${sentAfter(tail, rec.id)}]`;
 }
 
 /**
@@ -273,9 +344,9 @@ function formatInterruptedMessage(rec: InboxRecord, i: number, total: number): s
  * order. A message longer than one part continues in the next. Nothing is
  * left out or shortened: a character not quoted here is a character lost.
  */
-function interruptedNoteChunks(recs: readonly InboxRecord[], chunkSize = INTERRUPTED_NOTE_CHUNK): string[] {
+function interruptedNoteChunks(recs: readonly InboxRecord[], tail: readonly SessionMessage[] | undefined, chunkSize = INTERRUPTED_NOTE_CHUNK): string[] {
   // By code point, so a cut never splits a surrogate pair.
-  const all = Array.from(recs.map((rec, i) => formatInterruptedMessage(rec, i, recs.length)).join("\n"));
+  const all = Array.from(recs.map((rec, i) => formatInterruptedMessage(rec, i, recs.length, tail)).join("\n"));
   const chunks: string[] = [];
   for (let at = 0; at < all.length; at += chunkSize) chunks.push(all.slice(at, at + chunkSize).join(""));
   return chunks.length > 0 ? chunks : [""];

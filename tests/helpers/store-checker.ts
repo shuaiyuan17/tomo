@@ -50,7 +50,7 @@ export function backupBehind(registry: SessionEntry[], bak: SessionEntry[]): boo
 }
 
 /** Every session id an entry names, active, retired or parked. */
-export function namedIds(entries: SessionEntry[]): Set<string> {
+function namedIds(entries: SessionEntry[]): Set<string> {
   const ids = new Set<string>();
   for (const e of entries) {
     if (e.sdkSessionId) ids.add(e.sdkSessionId);

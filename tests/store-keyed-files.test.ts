@@ -25,7 +25,7 @@ const N3_AFTER: Record<string, Allowed> = { "orphan-tmp": { id: "N3", at: ["chmo
 const K1: Record<string, Allowed> = { "false-ok": { id: "K1", at: ["chmod:keyed.tmp", "mkdir:other", "rename:pauses", "writeFile:keyed.tmp"] } };
 
 const forFile = (allowed: Record<string, Allowed>, file: "pauses" | "summons"): Record<string, Allowed> =>
-  Object.fromEntries(Object.entries(allowed).map(([code, a]) => [code, { ...a, at: (a.at as string[]).map((l) => l.replace(":pauses", `:${file}`)) }]));
+  Object.fromEntries(Object.entries(allowed).map(([code, a]) => [code, { ...a, at: a.at.map((l) => l.replace(":pauses", `:${file}`)) }]));
 
 const INJECTIONS: Array<[string, Injection, PointFilter | undefined, Record<string, Allowed>]> = [
   ["killed before each write point", KILL_BEFORE, undefined, N3_BEFORE],

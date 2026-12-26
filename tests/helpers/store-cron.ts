@@ -18,12 +18,12 @@ import { checkCron, checkTable, type CronRun } from "./store-checker.js";
  * the jobs meanwhile, and the import of the old jobs file at start.
  */
 
-export const OWNER = dmSessionKeyForIdentity("alex");
+const OWNER = dmSessionKeyForIdentity("alex");
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 
 /** A store with no actor: what a check reads. */
-export function quietStore(w: StoreWorld): CronStore {
+function quietStore(w: StoreWorld): CronStore {
   return new CronStore(w.dbPath);
 }
 
@@ -63,9 +63,10 @@ export function cronFixture(w: StoreWorld): CronStore {
 }
 
 /** The jobs as a checker compares them: by name, without the random ids, run tokens as what they say. */
-export function canonicalJobs(w: StoreWorld): string {
+function canonicalJobs(w: StoreWorld): string {
   const jobs = [...jobsByName(w).values()].map((j) => {
-    const { id: _id, lastRunId, lastCompletedRunId, ...rest } = j;
+    const { lastRunId, lastCompletedRunId, ...rest } = j;
+    delete (rest as Partial<typeof rest>).id;
     return { ...rest, token: lastRunId == null ? "none" : lastCompletedRunId === lastRunId ? "acked" : "open" };
   });
   return JSON.stringify(jobs.sort((a, b) => (a.name < b.name ? -1 : 1)));
@@ -88,7 +89,7 @@ interface TableCtx {
 const tableRefs = new Map<string, string>();
 
 /** One store mutation: a kill anywhere leaves the rows as they were or as the whole operation leaves them. */
-export function tableScenario(name: string, op: (c: TableCtx) => unknown, opts: { notes?: boolean; prepare?: (c: TableCtx) => void } = {}): Scenario<TableCtx> {
+function tableScenario(name: string, op: (c: TableCtx) => unknown, opts: { notes?: boolean; prepare?: (c: TableCtx) => void } = {}): Scenario<TableCtx> {
   const snapshot = (w: StoreWorld) => (opts.notes ? canonicalNotes(w) : canonicalJobs(w));
   return {
     name,
@@ -189,7 +190,7 @@ function newScheduler(c: SchedCtx): CronScheduler {
   return new CronScheduler(fakeAgent(c), c.store);
 }
 
-export interface SchedulerOpts {
+interface SchedulerOpts {
   name: string;
   /** How long the daemon is down after a kill (or before the next tick when it lives). */
   downMs?: number;
@@ -204,7 +205,7 @@ const POLL = 30_000;
  * two due jobs. Then what follows: buried and restarted after `downMs` if it
  * died, ten minutes of ticks, a later restart and its tick.
  */
-export function schedulerScenario(opts: SchedulerOpts): Scenario<SchedCtx> {
+function schedulerScenario(opts: SchedulerOpts): Scenario<SchedCtx> {
   const downMs = opts.downMs ?? 2 * MIN;
   return {
     name: opts.name,

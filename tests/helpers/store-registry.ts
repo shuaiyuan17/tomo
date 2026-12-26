@@ -18,16 +18,16 @@ import { checkRegistry, linkSignature, parseRegistry } from "./store-checker.js"
 
 export const OWNER = dmSessionKeyForIdentity("alex");
 export const BOB = dmSessionKeyForIdentity("bob");
-export const GROUP = rawSessionKey("telegram", "-100");
+const GROUP = rawSessionKey("telegram", "-100");
 export const STUB = rawSessionKey("telegram", "-300");
 export const OLD_DM = rawSessionKey("telegram", "777");
-export const EXPIRED = rawSessionKey("telegram", "-500");
+const EXPIRED = rawSessionKey("telegram", "-500");
 
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
-export const S0 = id(0);
+const S0 = id(0);
 export const S1 = id(1);
-export const S2 = id(2);
-export const S3 = id(3);
+const S2 = id(2);
+const S3 = id(3);
 export const N1 = id(5);
 export const N2 = id(6);
 export const X1 = id(9);
@@ -40,7 +40,7 @@ export function registryPath(w: StoreWorld): string {
   return join(w.sessionsDir, "_sessions.json");
 }
 
-export function readOrNull(path: string): string | null {
+function readOrNull(path: string): string | null {
   try { return readFileSync(path, "utf-8"); } catch { return null; }
 }
 
@@ -109,7 +109,7 @@ export interface RegCtx {
   extra: string[];
 }
 
-export interface RegistrySpec {
+interface RegistrySpec {
   name: string;
   /** The key whose link a throw must not leave answered from memory. */
   key: string;
@@ -130,7 +130,7 @@ export interface RegistrySpec {
 const references = new Map<string, string>();
 
 /** A scenario of the registry, checked by `checkRegistry`. */
-export function registryScenario(spec: RegistrySpec): Scenario<RegCtx> {
+function registryScenario(spec: RegistrySpec): Scenario<RegCtx> {
   return {
     name: spec.name,
     setup(w) {
@@ -201,7 +201,7 @@ const retiredHolds = (list: SessionEntry[], key: string, sid: string) =>
   list.some((e) => e.channelKey === key && e.sdkSessionId === sid && e.unlinkedAt !== null);
 
 /** A new conversation over a linked one: the old link retired (its own save), then the new one linked (a second save). */
-export const LINK_NEW = registryScenario({
+const LINK_NEW = registryScenario({
   name: "link over a linked session",
   key: OWNER,
   op: (s) => s!.setSdkSessionId(OWNER, N1),
@@ -209,14 +209,14 @@ export const LINK_NEW = registryScenario({
 });
 
 /** A group's first session over its metadata-only stub: one save, the title kept. */
-export const LINK_STUB = registryScenario({
+const LINK_STUB = registryScenario({
   name: "link a stub",
   key: STUB,
   op: (s) => s!.setSdkSessionId(STUB, N2),
   landed: (l) => activeId(l, STUB) === N2 && l.some((e) => e.channelKey === STUB && e.chatTitle === "Book club"),
 });
 
-export const RETIRE = registryScenario({
+const RETIRE = registryScenario({
   name: "retire",
   key: OWNER,
   op: (s) => s!.retireSdkSessionId(OWNER),
@@ -224,7 +224,7 @@ export const RETIRE = registryScenario({
 });
 
 /** A stub removed outright: its legacy stem recorded in the ledger first. */
-export const CLEAR_STUB = registryScenario({
+const CLEAR_STUB = registryScenario({
   name: "clear a stub",
   key: STUB,
   op: (s) => s!.clearSdkSessionId(STUB),
@@ -236,14 +236,14 @@ export const CLEAR_STUB = registryScenario({
   },
 });
 
-export const REWIND = registryScenario({
+const REWIND = registryScenario({
   name: "rewind",
   key: OWNER,
   op: (s) => s!.replaceSdkSessionId(OWNER, S1, N1),
   landed: (l) => activeId(l, OWNER) === N1 && retiredHolds(l, OWNER, S1),
 });
 
-export const SWITCH = registryScenario({
+const SWITCH = registryScenario({
   name: "switch runtime",
   key: OWNER,
   op: (s) => s!.switchRuntimeLink(OWNER, "opencode", 3, "oc-0001"),
@@ -251,7 +251,7 @@ export const SWITCH = registryScenario({
 });
 
 /** Per-message bookkeeping: four mutators, each its own save, none a link change. */
-export const BOOKKEEPING = registryScenario({
+const BOOKKEEPING = registryScenario({
   name: "bookkeeping",
   key: OWNER,
   op: (s) => {
@@ -273,7 +273,7 @@ const TRANSCRIPT_RECORDS = [1, 2, 3].map((seq) => ({ role: "user", content: `mes
  * ledger, the notes re-keyed in one SQLite transaction, then the registry
  * saved. The owner adoption retries it after a restart.
  */
-export const REKEY = registryScenario({
+const REKEY = registryScenario({
   name: "re-key",
   key: BOB,
   setup: (w) => {
@@ -318,7 +318,7 @@ function addExpired(w: StoreWorld): void {
 }
 
 /** A start that finds an expired entry: its SDK file deleted, its stem recorded, the entry forgotten. */
-export const CLEANUP = registryScenario({
+const CLEANUP = registryScenario({
   name: "expiry cleanup at start",
   key: EXPIRED,
   start: true,
@@ -334,7 +334,7 @@ export const CLEANUP = registryScenario({
 });
 
 /** A start that finds `_sessions.json` empty (a crash right after a write) and a good `.bak`. */
-export const RECOVER_BAK = registryScenario({
+const RECOVER_BAK = registryScenario({
   name: "recovery from .bak",
   key: OWNER,
   start: true,
@@ -344,7 +344,7 @@ export const RECOVER_BAK = registryScenario({
 });
 
 /** A start that finds no `.bak` beside a registry with links. */
-export const SEED_BAK = registryScenario({
+const SEED_BAK = registryScenario({
   name: "seed .bak at start",
   key: OWNER,
   start: true,

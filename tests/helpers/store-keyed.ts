@@ -70,22 +70,22 @@ const GROUP_A = "telegram:-100";
 const GROUP_B = "telegram:-200";
 
 /** `/pause` in a second group. */
-export const PAUSE = keyedScenario("pause", "pauses.json", "pauses", { [GROUP_A]: { pausedAt: 1, pausedBy: "Bea" } },
+const PAUSE = keyedScenario("pause", "pauses.json", "pauses", { [GROUP_A]: { pausedAt: 1, pausedBy: "Bea" } },
   (path) => { new PauseStore(path).pause(GROUP_B, "Cy", 2); },
   (path) => { new PauseStore(path); });
 
 /** `/resume` in the paused group. */
-export const RESUME = keyedScenario("resume", "pauses.json", "pauses", { [GROUP_A]: { pausedAt: 1, pausedBy: "Bea" } },
+const RESUME = keyedScenario("resume", "pauses.json", "pauses", { [GROUP_A]: { pausedAt: 1, pausedBy: "Bea" } },
   (path) => { new PauseStore(path).resume(GROUP_A); },
   (path) => { new PauseStore(path); });
 
 /** `/summon` in a second group. */
-export const SUMMON = keyedScenario("summon", "summons.json", "summons", { [GROUP_A]: { identity: "alex", summonedAt: 1, lastActivityAt: 1 } },
+const SUMMON = keyedScenario("summon", "summons.json", "summons", { [GROUP_A]: { identity: "alex", summonedAt: 1, lastActivityAt: 1 } },
   (path) => { new SummonStore(path).set(GROUP_B, "alex"); },
   (path) => { new SummonStore(path); });
 
 /** `/dismiss` of the summoned group. */
-export const DISMISS = keyedScenario("dismiss", "summons.json", "summons", { [GROUP_A]: { identity: "alex", summonedAt: 1, lastActivityAt: 1 } },
+const DISMISS = keyedScenario("dismiss", "summons.json", "summons", { [GROUP_A]: { identity: "alex", summonedAt: 1, lastActivityAt: 1 } },
   (path) => { new SummonStore(path).delete(GROUP_A); },
   (path) => { new SummonStore(path); });
 

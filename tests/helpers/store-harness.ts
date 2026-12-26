@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, vi } from "vitest";
@@ -37,11 +37,6 @@ const HOUR = 3_600_000;
 const OFFSET_DAYS = Number(process.env.TOMO_STORE_HARNESS_OFFSET_DAYS ?? "0");
 if (!Number.isFinite(OFFSET_DAYS) || OFFSET_DAYS < 0) throw new Error("TOMO_STORE_HARNESS_OFFSET_DAYS must be a whole number of days, 0 or more");
 const BASE = Math.floor((vi.getRealSystemTime() + OFFSET_DAYS * 86_400_000) / 60_000) * 60_000;
-
-/** The time each run starts at: a whole minute, the same for every run of the process. */
-export function harnessStart(): number {
-  return BASE;
-}
 
 /** Move the fake clock forward. */
 export function advance(ms: number): void {
@@ -189,6 +184,8 @@ export interface Scenario<C> {
 }
 
 export interface RunResult {
+  /** The run's world, as recovery left it (until the next run empties it). */
+  world: StoreWorld;
   violations: string[];
   points: Point[];
   fired: { plan: Plan; point: Point } | null;
@@ -242,7 +239,7 @@ export async function runScenario<C>(s: Scenario<C>, opts: RunOptions<C> = {}): 
   seam.sleepHook = sleepHook;
   await s.recover(c, w, out);
   const violations = s.check(c, w, out);
-  return { violations, points, fired, out };
+  return { world: w, violations, points, fired, out };
 }
 
 /** Violations by code, each with the labels of the runs that showed it. */
@@ -258,19 +255,17 @@ function addTo(t: Tally, codes: string[], where: string): void {
 
 export type PointFilter = (p: Point) => boolean;
 
-/** The points a kill or a fault is planned at by default: those that change the disk. */
-export const writePoints: PointFilter = (p) => p.write;
 /** Reads, for an I/O error (the transaction's `BEGIN` is a point of its own, for `SQLITE_BUSY`). */
-export const readPoints: PointFilter = (p) => !p.write && p.op !== "sleep" && p.op !== "turn" && p.op !== "sql.rollback" && p.op !== "sql.savepoint";
+const readPoints: PointFilter = (p) => !p.write && p.op !== "sleep" && p.op !== "turn" && p.op !== "sql.rollback" && p.op !== "sql.savepoint";
 export const beginPoints: PointFilter = (p) => p.op === "sql.begin";
 /** SQLite statements that write (a SQLite fault code only ever comes from one). */
-export const sqlWritePoints: PointFilter = (p) => p.write && p.op.startsWith("sql.");
+const sqlWritePoints: PointFilter = (p) => p.write && p.op.startsWith("sql.");
 /** SQLite reads, and the open. */
 export const sqlReadPoints: PointFilter = (p) => p.op === "sql.select" || p.op === "sql.open";
 /** Writes, and the turn's start and end (a kill there is a turn that never ran, or one cut short). */
-export const killPoints: PointFilter = (p) => p.write || p.op === "turn";
+const killPoints: PointFilter = (p) => p.write || p.op === "turn";
 /** File-system writes only (an errno never comes from a SQLite statement). */
-export const fsWritePoints: PointFilter = (p) => p.write && !p.op.startsWith("sql.");
+const fsWritePoints: PointFilter = (p) => p.write && !p.op.startsWith("sql.");
 /** File-system reads only. */
 export const fsReadPoints: PointFilter = (p) => readPoints(p) && !p.op.startsWith("sql.");
 
@@ -348,7 +343,7 @@ function inTransaction(w: StoreWorld): boolean {
 }
 
 /** Each code but `none`, with the labels of its runs (the point's index dropped, so an unrelated extra call does not move a pin). */
-export function codesOf(t: Tally): Record<string, string[]> {
+function codesOf(t: Tally): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const [code, where] of t) {
     if (code === "none") continue;
@@ -357,7 +352,7 @@ export function codesOf(t: Tally): Record<string, string[]> {
   return out;
 }
 
-export function describeTally(t: Tally, max = 3): string {
+function describeTally(t: Tally, max = 3): string {
   return [...t].map(([code, where]) => `${code}: ${where.length} run(s), e.g. ${where.slice(0, max).join(" | ")}`).join("\n");
 }
 
@@ -369,7 +364,8 @@ export function pinnedStore(id: string): string {
 /** A code a run may show, and why: the finding it belongs to, and where it shows (labels exactly, or a test each label passes). */
 export interface Allowed {
   id: string;
-  at: string[] | ((label: string) => boolean);
+  /** Every point label the code shows at: exactly these (a fix that removes one, or a new one, fails the pin). */
+  at: string[];
 }
 
 /**
@@ -380,17 +376,5 @@ export interface Allowed {
 export function expectStoreCodes(t: Tally, allowed: Record<string, Allowed> = {}): void {
   const got = codesOf(t);
   expect(Object.keys(got).sort(), `codes other than the pinned ones:\n${describeTally(t)}`).toEqual(Object.keys(allowed).sort());
-  for (const [code, a] of Object.entries(allowed)) {
-    if (typeof a.at === "function") {
-      const test = a.at;
-      expect(got[code]!.filter((l) => !test(l)), `${code}: ${pinnedStore(a.id)}`).toEqual([]);
-    } else {
-      expect(got[code], `${code}: ${pinnedStore(a.id)}`).toEqual([...a.at].sort());
-    }
-  }
-}
-
-/** A file's mtime, for a check that something was or was not rewritten. */
-export function mtimeOf(path: string): number | null {
-  try { return statSync(path).mtimeMs; } catch { return null; }
+  for (const [code, a] of Object.entries(allowed)) expect(got[code], `${code}: ${pinnedStore(a.id)}`).toEqual([...a.at].sort());
 }

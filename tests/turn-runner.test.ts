@@ -1124,6 +1124,15 @@ describe("TurnRunner: an error the policy kept out of the chat", () => {
     expect(reports).toEqual([]);
   });
 
+  it("a result error that ended on a typed API error is reported with its kind", async () => {
+    const reports: unknown[][] = [];
+    const limit = "You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)";
+    const h = makeHarness(async () => { throw new SdkResultError(limit, "success", [], 1, { kind: "rate_limit", nothingRan: true }); },
+      { reportSuppressedError: (...args) => { reports.push(args); } });
+    await h.runner.runTurn(sendSpec(h, { errors: noteOnly() }));
+    expect(reports).toEqual([["telegram:123", ownerNotice, limit, "rate_limit"]]);
+  });
+
   const SAFEGUARD = "API Error: Example Model's safeguards flagged this message (https://example.invalid). Details follow.\n\nRequest ID: req_1";
 
   // The response path is a different branch from the thrown one: an

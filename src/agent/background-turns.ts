@@ -27,7 +27,8 @@ import type { DeliveryRouting } from "./delivery-routing.js";
 import { Doorbell } from "./doorbell.js";
 import type { GroupBudget } from "./group-budget.js";
 import { buildSummonReminder } from "./inbound-turns.js";
-import { StopOutlivedError, TurnInterruptedError } from "./sdk-result.js";
+import { StopOutlivedError, TurnInterruptedError, apiErrorKindOf } from "./sdk-result.js";
+import type { SdkErrorKind } from "./sdk-signals.js";
 import { type TurnRequest } from "./turn-request.js";
 import { UNDELIVERED_REPLY_TURN_END_NOTICE } from "./sdk-options.js";
 import type { SessionAccess } from "./session-access.js";
@@ -66,7 +67,7 @@ export interface BackgroundTurnsDeps {
   getChannel: (name: string) => Channel | undefined;
   maybeNudgeCompact: (key: string) => void;
   ownerNoticeTarget: (sessionKey: string, turnKind: OwnerText, groupKey?: string) => OwnerNoticeTarget | undefined;
-  reportSuppressedError: (sessionKey: string, target: OwnerNoticeTarget, detail: string) => void;
+  reportSuppressedError: (sessionKey: string, target: OwnerNoticeTarget, detail: string, errorKind?: SdkErrorKind) => void;
   /** True once the agent is shutting down: a turn it closes is expected, not a failure. */
   isStopping: () => boolean;
 }
@@ -323,7 +324,7 @@ export class BackgroundTurns {
           log.error({ err, key }, "Background task turn failed");
           if (!(err instanceof TurnInterruptedError)) {
             const noticeTarget = this.deps.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.backgroundTask"));
-            if (noticeTarget) this.deps.reportSuppressedError(key, noticeTarget, shortErrorMessage(err));
+            if (noticeTarget) this.deps.reportSuppressedError(key, noticeTarget, shortErrorMessage(err), apiErrorKindOf(err));
           }
         } finally {
           await stop();

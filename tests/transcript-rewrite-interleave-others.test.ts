@@ -77,11 +77,11 @@ describe("transcript rotation", () => {
   });
   it("loses a write through an fd opened before the rename that lands after the drain", () =>
     expectPlaced(ROTATION, "held", { "lost:10": { id: "Q1", at: ["held to end", "held to readFile:rotation.lock", "held to unlink:rotation.lock"] } }, 5));
-  it("drops an unfinished last line it read (F5), and loses one begun after its last read and finished after the drain (Q1)", async () => {
+  it("never renames over an unfinished line it read (it skips or abandons the pass), and loses one begun after its last read and finished after the drain (Q1)", async () => {
     const dry = await ROTATION.run();
-    const rename = dry.points.find((p) => p.label === "rename:transcript")!.index;
-    // The last read of the transcript before the rename: a half written before it is a fragment the rotation saw.
-    const lastRead = Math.max(...dry.points.filter((p) => p.index < rename && /^(read|fstat):transcript$/.test(p.label)).map((p) => p.index));
+    // The splice's read, the last that looks at the content before the rename: a half written before it is a fragment the rotation saw.
+    const staged = dry.points.find((p) => p.label === "writeFile:transcript.tmp")!.index;
+    const lastRead = dry.points.find((p) => p.index > staged && p.label === "fstat:transcript")!.index;
     const { tally, runs } = await interleave(ROTATION, "partial");
     const seen: Tally = new Map();
     const after: Tally = new Map();
@@ -91,14 +91,11 @@ describe("transcript rotation", () => {
         into.set(code, [...(into.get(code) ?? []), where]);
       }
     }
-    expectCodes(seen, {
-      "lost:10": { id: "F5", at: ["fstat:transcript to end", "open-r:transcript to end", "read:transcript to end", "stat:transcript to end"] },
-      "lost-partial": { id: "F5", at: ["fstat:transcript to never", "open-r:transcript to never", "read:transcript to never", "stat:transcript to never"] },
-    });
+    expectCodes(seen, {});
     // As for the compact, the cap and the relink (transcript-rewrite-interleave.test.ts).
     expectCodes(after, {
-      "lost:10": { id: "Q1", at: ["rename:transcript to end", "stat:transcript to end"] },
-      "lost-partial": { id: "Q1", at: ["rename:transcript to never", "stat:transcript to never"] },
+      "lost:10": { id: "Q1", at: ["fstat:transcript to end", "rename:transcript to end", "stat:transcript to end"] },
+      "lost-partial": { id: "Q1", at: ["fstat:transcript to never", "rename:transcript to never", "stat:transcript to never"] },
     });
     expect(runs).toBeGreaterThanOrEqual(50);
   });

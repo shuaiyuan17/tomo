@@ -87,10 +87,17 @@ export class TranscriptRotator {
     try {
       let text: string;
       let bytesRead: number;
+      let partial: boolean;
       try {
-        ({ text, bytesRead } = readCompleteLinesFromFd(fd, 0));
+        ({ text, bytesRead, partial } = readCompleteLinesFromFd(fd, 0));
       } catch (err) {
         log.warn({ err, key }, "Could not read transcript for rotation; skipping this pass");
+        return;
+      }
+      if (partial) {
+        // The rename would drop an unfinished last line. The store's next
+        // append ends it (`appendLinesSync`), and a later pass rotates.
+        log.info({ key }, "The transcript ends in an unfinished line; skipping rotation this pass");
         return;
       }
 
@@ -172,11 +179,12 @@ export class TranscriptRotator {
 
     // Appends since our read: the rename would erase them and reuse their seqs.
     const spliced = spliceAppendsSince(fd, bytesRead, tmp, key);
-    if (!spliced.ok) {
+    if (!spliced.ok || spliced.partial) {
       // Abandon: the original holds everything, and archived entries are skipped
       // next time. Shown twice until then, which beats a crash leaving them in
       // neither file.
-      log.warn({ key }, "Abandoning transcript rotation: concurrent appends could not be carried over");
+      // `unfinished`: the rename would drop a half-written line.
+      log.warn({ key, unfinished: spliced.partial }, "Abandoning transcript rotation: concurrent appends could not be carried over");
       try { unlinkSync(tmp); } catch { /* best-effort */ }
       return;
     }

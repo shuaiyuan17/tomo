@@ -189,10 +189,13 @@ function takeOverStaleLock(lockPath: string, token: string, key: string): boolea
   return createLockFile(lockPath, token);
 }
 
-/** Bytes after the final newline are a line still being written: the cursor advances over complete lines only. */
-export function readCompleteLinesFromFd(fd: number, offset: number): { text: string; bytesRead: number } {
+/**
+ * Bytes after the final newline are a line still being written (`partial`), or
+ * half of one a failed write left: the cursor advances over complete lines only.
+ */
+export function readCompleteLinesFromFd(fd: number, offset: number): { text: string; bytesRead: number; partial: boolean } {
   const size = fstatSync(fd).size;
-  if (size <= offset) return { text: "", bytesRead: offset };
+  if (size <= offset) return { text: "", bytesRead: offset, partial: false };
   const buf = Buffer.alloc(size - offset);
   let total = 0;
   while (total < buf.length) {
@@ -201,8 +204,8 @@ export function readCompleteLinesFromFd(fd: number, offset: number): { text: str
     total += n;
   }
   const lastNl = buf.subarray(0, total).lastIndexOf(0x0a);
-  if (lastNl < 0) return { text: "", bytesRead: offset };
-  return { text: buf.subarray(0, lastNl + 1).toString("utf-8"), bytesRead: offset + lastNl + 1 };
+  if (lastNl < 0) return { text: "", bytesRead: offset, partial: total > 0 };
+  return { text: buf.subarray(0, lastNl + 1).toString("utf-8"), bytesRead: offset + lastNl + 1, partial: total > lastNl + 1 };
 }
 
 /** The lock excludes only rotators: an append during rotation (the daemon while the CLI rotates) would be erased by the rename otherwise. */
@@ -211,24 +214,25 @@ export function spliceAppendsSince(
   cursor: number,
   target: string,
   key: string,
-): { cursor: number; ok: boolean } {
+): { cursor: number; ok: boolean; partial: boolean } {
   let text: string;
   let bytesRead: number;
+  let partial: boolean;
   try {
-    ({ text, bytesRead } = readCompleteLinesFromFd(fd, cursor));
+    ({ text, bytesRead, partial } = readCompleteLinesFromFd(fd, cursor));
   } catch (err) {
     log.warn({ err, key }, "Could not re-read the transcript tail during rotation");
-    return { cursor, ok: false };
+    return { cursor, ok: false, partial: false };
   }
-  if (!text) return { cursor, ok: true };
+  if (!text) return { cursor, ok: true, partial };
   try {
     appendFileSync(target, text);
   } catch (err) {
     // The caller decides what this means: before the rename it can abandon the
     // rotation and lose nothing; after it, the bytes are gone with the old inode.
     log.error({ err, key, target }, "Could not carry concurrent transcript appends across");
-    return { cursor, ok: false };
+    return { cursor, ok: false, partial };
   }
   log.info({ key, bytes: text.length }, "Carried messages appended during transcript rotation across");
-  return { cursor: bytesRead, ok: true };
+  return { cursor: bytesRead, ok: true, partial };
 }

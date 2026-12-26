@@ -137,15 +137,34 @@ describe("F4 (fixed): two ungated compacts of one range archive it once", () => 
   });
 });
 
-describe("F5: rotation drops an unfinished last line", () => {
-  it("a torn last line already there when it reads is gone from every file", async () => {
+describe("F5 (fixed): rotation never renames over an unfinished last line", () => {
+  it("a torn last line already there when it reads: the pass is skipped, nothing written, and the line stays in the active file", async () => {
     let fragment = "";
+    let before = "";
+    let afterOp = "";
     const r = await runRotation({
-      setup: (w, app) => { partialAppend(ROTATION.target(w), ROTATION.line(w), app); fragment = app.partial!; },
+      setup: (w, app) => { partialAppend(ROTATION.target(w), ROTATION.line(w), app); fragment = app.partial!; before = readFileSync(ROTATION.target(w), "utf8"); },
+      after: (w) => { afterOp = readFileSync(ROTATION.target(w), "utf8"); },
     });
-    const everything = [r.facts.final.active ?? "", ...Object.values(r.facts.final.archives)].join("");
-    expect(everything.includes(fragment), pinnedRewrite("F5")).toBe(false);
-    expect(r.violations, pinnedRewrite("F5")).toEqual(["lost-partial"]);
+    expect(r.points.some((p) => p.label === "rename:transcript" || p.write && p.role === "transcript.archive")).toBe(false);
+    expect(afterOp).toBe(before);
+    // The next message ends the half line (the recovery's append), and that pass rotates.
+    expect(r.facts.final.active).toContain(`${fragment}\n`);
+    expect(Object.keys(r.facts.final.archives).length).toBeGreaterThan(0);
+    expect(r.violations).toEqual([]);
+  });
+
+  it("a half line written between its read and its splice: the pass is abandoned before the rename", async () => {
+    const dry = await runRotation();
+    const staged = dry.points.find((p) => p.label === "writeFile:transcript.tmp")!.index;
+    let afterOp = "";
+    const r = await runRotation({
+      setup: (w, app) => fsSeam().at("cli", staged, () => { partialAppend(ROTATION.target(w), ROTATION.line(w), app); }),
+      after: (w) => { afterOp = readFileSync(ROTATION.target(w), "utf8"); },
+    });
+    expect(r.points.some((p) => p.label === "rename:transcript")).toBe(false);
+    expect(afterOp.endsWith(r.facts.partialLeft!)).toBe(true);
+    expect(r.violations).toEqual([]);
   });
 
   it("the compact keeps the same torn line (the invariant F5 breaks)", async () => {

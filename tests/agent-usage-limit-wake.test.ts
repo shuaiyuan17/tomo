@@ -321,4 +321,23 @@ describe("a group whose turns failed on a usage limit", () => {
     expect(im.delivered).toEqual([]);
     await agent.stop();
   });
+  it("a wake due while the group's context is full for a turn waits, unspent, and runs once the session takes turns again", async () => {
+    const { agent, im } = await setup();
+    await groupMessageThatHitsTheLimit(agent, im, "is the steak a filet?");
+    // Forced compaction could not shrink the group's session: its automated turns are held.
+    const gate = agentInternals(agent).contextBlock;
+    expect(gate.block(GROUP_KEY, "gave-up", RESET_1 + 24 * 60 * MINUTE)).toBe(true);
+    mockSdk.responseFn = () => "Late, but yes: a filet.";
+    await advanceTo(RESET_1 + 2 * MINUTE, agent);
+    await advanceTo(RESET_1 + 6 * 60 * MINUTE, agent);
+    expect(wakePrompts()).toEqual([]);
+    expect(new UsageLimitWakeStore(mockConfig.dbPath).load().get(GROUP_KEY)).toMatchObject({ resetsAt: RESET_1 });
+
+    // A turn there reached the model (the block's own probe, say): the wake still owed runs.
+    gate.open(GROUP_KEY, "a turn reached the model");
+    await waitFor(() => expect(wakePrompts()).toHaveLength(1));
+    await waitFor(() => expect(im.delivered.map((d) => d.text)).toEqual(["Late, but yes: a filet."]));
+    expect(new UsageLimitWakeStore(mockConfig.dbPath).load().size).toBe(0);
+    await agent.stop();
+  });
 });

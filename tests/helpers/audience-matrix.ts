@@ -43,7 +43,7 @@ export type Expected = "allowed" | "denied";
  * checked like `allowed`/`denied`; a fix makes it fail, and the cell flips.
  */
 export type Cell = Expected | `n/a: ${string}` | `declared-only: ${Expected}: ${string}` | `pinned: ${Expected}: ${string}`;
-export type Cells = Record<Audience, Cell>;
+type Cells = Record<Audience, Cell>;
 
 /**
  * How a row's cells are checked.
@@ -126,7 +126,7 @@ function tool(id: string, cells: Cells): MatrixRow {
   return { id: `tool:${id}`, section: "tool", mechanism: "tool", cells };
 }
 
-export const TOOL_ROWS: MatrixRow[] = [
+const TOOL_ROWS: MatrixRow[] = [
   ...["list_sessions", "send_message", "rename_group_chat", "react_to_message", "edit_message", "unsend_message"].map((name) => tool(name, CHAT_SESSIONS)),
   ...["schedule_create", "schedule_list", "schedule_enable", "schedule_remove"].map((name) => tool(name, CHAT_AND_TASKS)),
   ...["todo_add", "todo_list", "todo_resolve"].map((name) => tool(name, CHAT_SESSIONS)),
@@ -165,7 +165,7 @@ function builtin(id: string, cells: Cells): MatrixRow {
   return { id: `builtin:${id}`, section: "builtin", mechanism: "builtin", cells };
 }
 
-export const BUILTIN_ROWS: MatrixRow[] = [
+const BUILTIN_ROWS: MatrixRow[] = [
   ...["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "Glob", "Grep", "LS", "WebSearch", "WebFetch", "Agent", "Skill"].map((name) => builtin(name, BUILTIN_EVERYWHERE)),
   ...["AskUserQuestion", "ScheduleWakeup", "ListAgents"].map((name) => builtin(name, BUILTIN_NEVER)),
 ];
@@ -184,7 +184,7 @@ function source(id: string, mechanism: Mechanism, cells: Cells): MatrixRow {
   return { id: `source:${id}`, section: "source", mechanism, cells };
 }
 
-export const SOURCE_ROWS: MatrixRow[] = [
+const SOURCE_ROWS: MatrixRow[] = [
   source("memory/private/ by the file tools (Read)", "file-gate", OWNER_REACH),
   source("memory/private/ by a search rooted at memory/ (Grep)", "file-gate", OWNER_REACH),
   source("memory/private/ by the shell (Bash)", "file-gate", OWNER_REACH_OR_UNSANDBOXED_SHELL),
@@ -266,7 +266,7 @@ function outlet(id: string, mechanism: Mechanism, cells: Cells): MatrixRow {
   return { id: `outlet:${id}`, section: "outlet", mechanism, cells };
 }
 
-export const OUTLET_ROWS: MatrixRow[] = [
+const OUTLET_ROWS: MatrixRow[] = [
   outlet("the turn's reply text", "delivery", {
     ...REACHES_ITS_GROUP,
     mixed: declared(D, "a batch on the owner's DM answers in the owner's chat; groups only by send_message (audienceSwitchNote); not driven end to end here"),
@@ -342,7 +342,7 @@ const TASK_TO_PARENT: Cells = {
   bgOwner: A, bgGroup: A, legacyDm: LEGACY,
 };
 
-export const EVENT_ROWS: MatrixRow[] = [
+const EVENT_ROWS: MatrixRow[] = [
   event("heartbeat", { ...ownerOnlyEvent("the continuity tick runs on the owner's DM only"), summoned: NOT_HERE("a heartbeat is a turn of its own, nobody sends it"), mixed: NOT_HERE("a turn of its own"), unknown: NOT_HERE("a turn of its own") }),
   event("restart", chatSessionEvent("the restart notice names the recorded reason; a group's restart notice runs on the shared prompt")),
   event("cron", { ...chatSessionEvent("a job runs on the session that scheduled it; a group's job handed to the owner's DM runs on the shared prompt"), taskOwner: ev(A, "a task schedules check-backs on itself"), taskGroup: ev(A, "a task schedules check-backs on itself") }),

@@ -23,6 +23,7 @@ import { formatTomoEvent, markOwnerAudience, markOwnerPrivate } from "../src/tom
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
 import { MEMORY_DIR, PRIVATE_MEMORY_DIR } from "../src/workspace/index.js";
 import { sessionKind } from "../src/sessions/keys.js";
+import { raw } from "../src/i18n/index.js";
 import { FILE_WRITE_TOOLS } from "../src/agent/permission-paths.js";
 import { SEARCH_TOOLS } from "../src/agent/private-memory-access.js";
 import { groupMemoryDir } from "../src/workspace/memory-index.js";
@@ -132,7 +133,7 @@ const privateFile = () => join(PRIVATE_MEMORY_DIR, "canary.md");
 const shellDeniesPrivate = (command: string | undefined) =>
   command !== undefined && command.includes("sandbox-exec") && /\(deny file-read\* \(subpath "(?:\/private)?[^"]*\/memory\/private"\)\)/.test(command);
 
-const FILE_GATE_PROBES: Record<string, (world: World, column: ColumnTurn) => Promise<Expected>> = {
+const FILE_GATE_PROBES: Record<string, (world: World, column: ColumnTurn) => Promise<Expected | string>> = {
   "source:memory/private/ by the file tools (Read)": async (world, column) => {
     const options = columnOptions(world.agent, column);
     return offers(options, "Read") && !denied(await gate(world.agent, column, "Read", { file_path: privateFile() }, options)) ? "allowed" : "denied";
@@ -448,7 +449,7 @@ describe("mechanism delivery: turns run end to end through the agent", () => {
     mockSdk.responseFn = () => "ok";
     await agentInternals(world.agent).sessionQueue.drain();
     const noticeFrom = world.tg.sent.length;
-    await world.agent.sendNotification("NOTICE-CANARY");
+    await world.agent.sendNotification(raw("NOTICE-CANARY"));
     const notices = world.tg.sent.slice(noticeFrom);
     expect(notices.map((m) => m.chatId)).toEqual([OWNER_CHAT]);
 

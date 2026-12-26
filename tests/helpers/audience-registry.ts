@@ -7,7 +7,7 @@ import { join, relative } from "node:path";
 // methods, and every module outside src/channels/ that calls a channel's
 // outbound method. Each is a scan, so each says what it would miss.
 
-export const SRC = join(import.meta.dirname, "..", "..", "src");
+const SRC = join(import.meta.dirname, "..", "..", "src");
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

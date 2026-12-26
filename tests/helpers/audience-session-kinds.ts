@@ -26,7 +26,7 @@ export const KIND_COLUMN_IDS = Object.keys(KIND_COLUMNS) as KindColumn[];
  * `undecided: <what the code does today>` (`pinned by …` when a test pins that today).
  * `n/a: <why>`.
  */
-export type KindCell = `pinned: ${string} | ${string}` | `undecided: ${string}` | `n/a: ${string}`;
+type KindCell = `pinned: ${string} | ${string}` | `undecided: ${string}` | `n/a: ${string}`;
 
 export interface KindRow { id: string; behaviour: string; cells: Record<KindColumn, KindCell> }
 

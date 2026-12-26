@@ -20,14 +20,14 @@ export { DM, GROUP };
 export const OWNER_CHAT = "12345";
 export const UNSANDBOXED = rawSessionKey("telegram", "-100273");
 export const FULL_ACCESS = rawSessionKey("telegram", "-100274");
-export const TASK_GROUP = rawSessionKey("telegram", "-100275");
+const TASK_GROUP = rawSessionKey("telegram", "-100275");
 /** A group summoned into the owner's DM (the `summoned` column's group). */
 export const SUMMONED = rawSessionKey("telegram", "-100276");
 /** A group no turn here belongs to: the target of "another chat". */
 export const ELSEWHERE = rawSessionKey("telegram", "-100277");
-export const OWNER_TASK = taskSessionKey("s1");
-export const GROUP_TASK = taskSessionKey("s2");
-export const SPACE = spaceSessionKey("c1");
+const OWNER_TASK = taskSessionKey("s1");
+const GROUP_TASK = taskSessionKey("s2");
+const SPACE = spaceSessionKey("c1");
 export const LEGACY_DM = rawSessionKey("telegram", OWNER_CHAT);
 
 /** Canaries: text that must never show where the matrix says denied. */
@@ -130,7 +130,7 @@ export function offers(options: Record<string, unknown>, name: string): boolean 
 }
 
 /** Write the private files the probes look for: private memory, a private person, in the guard's dir and the workspace's. */
-export function writePrivateFiles(): void {
+function writePrivateFiles(): void {
   // The configured workspace (memory tools), the private-memory guard's dir, and the people registry's (defaultPeopleDirs).
   for (const memoryDir of [join(mockConfig.workspaceDir, "memory"), join(PRIVATE_MEMORY_DIR, ".."), join(defaultRuntimePaths.workspaceDir, "memory")]) {
     mkdirSync(join(memoryDir, "private", "people"), { recursive: true });

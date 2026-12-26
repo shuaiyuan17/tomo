@@ -3,7 +3,7 @@ import { chromium, type BrowserContext, type Page } from "@playwright/test";
 // `TOMO_E2E_CPU_SLOWDOWN=4 npm run test:e2e:ci -- <file>`: every page the browser tests open runs its
 // scripts N times slower (Chrome's own CPU throttling), the way a loaded two-core CI runner does.
 // A test that synchronises on time, not on what the page shows, fails here on a fast machine;
-// docs/flaky-tests.md says when to use it. Loaded by vitest.e2e.config.ts only when the variable is set.
+// docs/flaky-tests.md says when to use it. Without the variable it changes nothing.
 const rate = Number(process.env.TOMO_E2E_CPU_SLOWDOWN);
 
 async function throttle(page: Page): Promise<void> {

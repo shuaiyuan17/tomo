@@ -1,4 +1,4 @@
-import { classifyTurnError, isContextOverflowError } from "../agent/api-errors.js";
+import { classifyTurnError, isContextOverflowError, isUsageLimitError } from "../agent/api-errors.js";
 import { providerTrouble } from "../agent/provider-trouble.js";
 import type { SdkErrorKind } from "../agent/sdk-signals.js";
 
@@ -32,13 +32,13 @@ export interface SummaryCallEvidence {
 }
 
 const LATER_KINDS: ReadonlySet<SdkErrorKind> = new Set<SdkErrorKind>([
-  "rate_limit", "overloaded", "server_error", "billing_error", "authentication_failed",
+  "overloaded", "server_error", "billing_error", "authentication_failed",
   "oauth_org_not_allowed", "account_on_hold", "verification_required", "cloud_credential_error",
 ]);
 
 export function summaryRetryOf(detail: string, { kind, status, limited }: SummaryCallEvidence = {}): SummaryRetry {
   if (isContextOverflowError(detail) || status === 413 || kind === "max_output_tokens") return "never";
-  const cls = classifyTurnError(detail);
+  const cls = classifyTurnError(detail, kind);
   if (cls === "safeguard") return "never";
   if (limited || cls !== "other" || (kind && LATER_KINDS.has(kind))) return "later";
   if (status !== undefined && (status === 408 || status === 429 || status >= 500)) return "later";
@@ -48,6 +48,6 @@ export function summaryRetryOf(detail: string, { kind, status, limited }: Summar
 /** A summary that is an error line in place of an answer, as the failure it is; null for a real one. */
 export function errorInPlaceOfSummary(summary: string): SummaryCallError | null {
   const s = summary.trim();
-  const isError = /^(API Error|Prompt is too long|Error:|Failed to authenticate|Not logged in)/i.test(s) || classifyTurnError(s) === "usage-limit";
+  const isError = /^(API Error|Prompt is too long|Error:|Failed to authenticate|Not logged in)/i.test(s) || isUsageLimitError(s);
   return isError ? new SummaryCallError(`summary call returned an error text: ${s.slice(0, 200)}`, summaryRetryOf(s)) : null;
 }

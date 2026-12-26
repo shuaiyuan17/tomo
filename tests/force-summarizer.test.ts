@@ -113,8 +113,8 @@ describe("what a failed summary call says about trying again", () => {
     ["the typed error", [apiError("overloaded"), result("odd")]],
     ["the typed error of a login", [apiError("authentication_failed"), result("odd")]],
     ["the status", [result("odd", { api_error_status: 503 })]],
-    ["the limit's own line", [result("You've hit your limit · resets 5pm")]],
-    ["the typed error of a limit that names its window", [apiError("rate_limit"), result("You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)")]],
+    ["the limit's own line", [result("You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)")]],
+    ["the typed error of a limit", [apiError("rate_limit"), result("odd")]],
     ["a network error's text", [{ type: "result", subtype: "error_during_execution", is_error: true, errors: ["getaddrinfo ENOTFOUND api.example.com"] }]],
   ])("later, by %s", async (_what, events) => {
     expect(await failed(events)).toEqual({ retry: "later" });

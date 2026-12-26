@@ -383,7 +383,7 @@ describe("forceCompactSession", () => {
 
   it.each([
     ["the account is at its limit", async () => { throw new SummaryCallError("limit", "later", 5_000); }, { reason: "limit", unclear: false, resetsAt: 5_000 }],
-    ["the limit's line comes as the summary", async () => "You've hit your limit · resets 5pm", { reason: expect.stringContaining("resets 5pm"), unclear: false }],
+    ["the limit's line comes as the summary", async () => "You've hit your 5-hour limit · resets 5pm", { reason: expect.stringContaining("resets 5pm"), unclear: false }],
     ["an outage's line comes as the summary", async () => "API Error: 529 overloaded_error: the service is overloaded, try later", { reason: expect.stringContaining("529"), unclear: false }],
     ["it fails for no known reason", async () => { throw new Error("odd"); }, { reason: "odd", unclear: true }],
   ])("stops without archiving when no summary can be had now, and keeps the days already summarized: %s", async (_label, fail, unavailable) => {

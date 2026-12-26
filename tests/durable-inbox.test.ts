@@ -591,3 +591,42 @@ describe("DurableInbox: the old inbox.jsonl", () => {
     expect(ids).toEqual([b, a]);
   });
 });
+
+describe("DurableInbox: wake marks (agent/interrupted-wakes.ts)", () => {
+  const due = { replyTarget: { channelName: "imessage", chatId: "+15550001" }, inbound: { channel: "imessage", chatId: "+15550001", isGroup: false }, receivedAt: 5 };
+
+  it("a mark is written in its caller's transaction: rolled back with it, kept across a restart when committed", () => {
+    const inbox = reopen();
+    const db = sharedTomoDb(dbPath);
+    expect(() => db.transaction(() => { inbox.markWakeDueOrThrow("dm:owner", due); throw new Error("the note write failed"); })).toThrow();
+    expect(inbox.wakes().size).toBe(0);
+    db.transaction(() => { inbox.markWakeDueOrThrow("dm:owner", due); });
+    expect([...reopen().wakes()]).toEqual([["dm:owner", { ...due, attempts: 0 }]]);
+  });
+
+  it("counts dispatches, keeps the count when the same session is due again, and clears", () => {
+    let inbox = reopen();
+    inbox.markWakeDueOrThrow("dm:owner", due);
+    expect(inbox.countWake("dm:owner")).toBe(true);
+    inbox = reopen();
+    inbox.markWakeDueOrThrow("dm:owner", { ...due, receivedAt: 9 });
+    expect(inbox.wakes().get("dm:owner")).toEqual({ ...due, receivedAt: 9, attempts: 1 });
+    // Another session's mark is its own.
+    inbox.markWakeDueOrThrow("telegram:-1001", due);
+    expect(inbox.clearWake("dm:owner")).toBe(true);
+    expect([...reopen().wakes().keys()]).toEqual(["telegram:-1001"]);
+  });
+
+  it("a write that fails says so and changes nothing; a mark that does not parse is read as none and left", () => {
+    const inbox = reopen();
+    inbox.markWakeDueOrThrow("dm:owner", due);
+    const broken = reopen({ fault: failing(["wake"]) });
+    expect(broken.countWake("dm:owner")).toBe(false);
+    expect(broken.clearWake("dm:owner")).toBe(false);
+    expect(broken.wakes().get("dm:owner")?.attempts).toBe(0);
+    expect(() => broken.markWakeDueOrThrow("dm:other", due)).toThrow();
+    sharedTomoDb(dbPath).run("INSERT INTO meta (key, value) VALUES ('inbox_wake:telegram:-1002', 'not json')");
+    expect([...reopen().wakes().keys()]).toEqual(["dm:owner"]);
+    expect(metaValue(sharedTomoDb(dbPath), "inbox_wake:telegram:-1002")).toBe("not json");
+  });
+});

@@ -1,0 +1,244 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
+vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
+
+const { InterruptedWakes } = await import("../src/agent/interrupted-wakes.js");
+const { resetConfig } = await import("./helpers/agent-harness.js");
+type Deps = import("../src/agent/interrupted-wakes.js").InterruptedWakesDeps;
+type WakeMark = import("../src/agent/durable-inbox.js").WakeMark;
+type Channel = import("../src/channels/types.js").Channel;
+
+const OWNER = "dm:owner";
+const GROUP = "telegram:-1001";
+const INTERRUPTED = '<tomo-event type="inbox" name="interrupted">Message 1 — hi</tomo-event>';
+
+/**
+ * The wake after a start (agent/interrupted-wakes.ts) on fake parts: which
+ * marks get a turn, where it answers, the cap and its one notice, and what
+ * happens to the mark however the wake ends.
+ */
+
+const channel = (name: string) => ({ name }) as Channel;
+const mark = (over: Partial<WakeMark> = {}): WakeMark => ({
+  attempts: 0,
+  replyTarget: { channelName: "imessage", chatId: "+1555" },
+  inbound: { channel: "imessage", chatId: "+1555", isGroup: false },
+  receivedAt: Date.now(),
+  ...over,
+});
+const groupMark = (over: Partial<WakeMark> = {}) => mark({ replyTarget: { channelName: "telegram", chatId: "-1001" }, inbound: { channel: "telegram", chatId: "-1001", isGroup: true }, ...over });
+
+function setup(marks: Record<string, WakeMark>, over: Partial<Deps> = {}) {
+  const stored = new Map(Object.entries(marks));
+  const tasks: Array<{ key: string; task: () => Promise<void> }> = [];
+  const runs: Array<{ key: string; target: { channel: Channel; chatId: string }; prompt: string }> = [];
+  const notices: string[] = [];
+  const notes = new Map<string, string[]>([[OWNER, [INTERRUPTED]], [GROUP, [INTERRUPTED]]]);
+  const inbox = {
+    wakes: () => new Map(stored),
+    countWake: vi.fn((key: string): boolean => { const m = stored.get(key); if (m) stored.set(key, { ...m, attempts: m.attempts + 1 }); return true; }),
+    clearWake: vi.fn((key: string): boolean => { stored.delete(key); return true; }),
+  };
+  let stopping = false;
+  const deps: Deps = {
+    inbox: () => inbox as never,
+    router: { isAllowed: () => true, ownerSessionKey: () => OWNER },
+    pauses: { isPaused: () => false },
+    pendingNotesQueue: { peekNotes: (key) => notes.get(key) ?? [] },
+    getChannel: (name) => (["imessage", "telegram"].includes(name) ? channel(name) : undefined),
+    summonedDmKeyForGroupSession: () => undefined,
+    enqueueForSession: async (key, task) => { tasks.push({ key, task }); },
+    runWakeTurn: async (key, prompt, target) => { runs.push({ key, target, prompt }); return true; },
+    notifyOwner: async (text) => { notices.push(String(text)); return true; },
+    isStopping: () => stopping,
+    ...over,
+  };
+  const wakes = new InterruptedWakes(deps);
+  const runAll = async () => { for (const { task } of tasks.splice(0)) await task(); };
+  return { wakes, stored, tasks, runs, notices, notes, inbox, runAll, stop: () => { stopping = true; } };
+}
+
+const none = { replayedOn: new Set<string>(), toldGivenUp: false };
+
+beforeEach(() => { resetConfig(); });
+
+describe("InterruptedWakes", () => {
+  it("wakes the owner's session on the note, answering where the message's reply would go, and clears the mark after", async () => {
+    const s = setup({ [OWNER]: mark() });
+    s.wakes.wakeAfterStart(none, { countAttempts: true });
+    expect(s.inbox.countWake).toHaveBeenCalledWith(OWNER);
+    expect(s.tasks.map((t) => t.key)).toEqual([OWNER]);
+    expect(s.stored.get(OWNER)?.attempts).toBe(1);
+    await s.runAll();
+    expect(s.runs.map((r) => [r.key, r.target.channel.name, r.target.chatId])).toEqual([[OWNER, "imessage", "+1555"]]);
+    expect(s.runs[0]!.prompt).toMatch(/<tomo-event type="inbox" name="wake"[\s\S]*NO_REPLY/);
+    expect(s.stored.size).toBe(0);
+  });
+
+  it("after a clean stop it neither counts nor gives up", () => {
+    const s = setup({ [OWNER]: mark({ attempts: 5 }) });
+    s.wakes.wakeAfterStart(none, { countAttempts: false });
+    expect(s.inbox.countWake).not.toHaveBeenCalled();
+    expect(s.tasks).toHaveLength(1);
+    expect(s.notices).toEqual([]);
+  });
+
+  it("a reply channel that is down: a private chat falls back to the chat the message came from; a group gets no wake", async () => {
+    const s = setup({
+      [OWNER]: mark({ replyTarget: { channelName: "web", chatId: "w" }, inbound: { channel: "telegram", chatId: "777", isGroup: false } }),
+      [GROUP]: groupMark({ replyTarget: { channelName: "gone", chatId: "-1001" } }),
+    });
+    s.wakes.wakeAfterStart(none, { countAttempts: false });
+    await s.runAll();
+    expect(s.runs.map((r) => [r.key, r.target.channel.name, r.target.chatId])).toEqual([[OWNER, "telegram", "777"]]);
+    expect(s.stored.size).toBe(0);
+  });
+
+  it("past the cap: no wake, the mark cleared, and the owner told once, on the owner's session only", () => {
+    const s = setup({ [OWNER]: mark({ attempts: 2 }), [GROUP]: groupMark({ attempts: 2 }) });
+    s.wakes.wakeAfterStart(none, { countAttempts: true });
+    expect(s.tasks).toEqual([]);
+    expect(s.stored.size).toBe(0);
+    expect(s.notices).toHaveLength(1);
+    expect(s.notices[0]).toMatch(/will not try again by itself/);
+    // The marks are gone: another start says nothing.
+    s.wakes.wakeAfterStart(none, { countAttempts: true });
+    expect(s.notices).toHaveLength(1);
+  });
+
+  it("past the cap, not told again when the replay's given-up notice already said it, nor when the mark cannot be cleared", () => {
+    const told = setup({ [OWNER]: mark({ attempts: 2 }) });
+    told.wakes.wakeAfterStart({ ...none, toldGivenUp: true }, { countAttempts: true });
+    expect(told.notices).toEqual([]);
+    const stuck = setup({ [OWNER]: mark({ attempts: 2 }) });
+    stuck.inbox.clearWake.mockReturnValue(false);
+    stuck.wakes.wakeAfterStart(none, { countAttempts: true });
+    expect(stuck.notices).toEqual([]);
+    expect(stuck.tasks).toEqual([]);
+  });
+
+  it("a count that cannot be written: no wake (it could not be capped)", () => {
+    const s = setup({ [OWNER]: mark() });
+    s.inbox.countWake.mockReturnValue(false);
+    s.wakes.wakeAfterStart(none, { countAttempts: true });
+    expect(s.tasks).toEqual([]);
+  });
+
+  for (const [what, marks, over, replay] of [
+    ["a sub-session", { "task:t1": mark() }, {}, none],
+    ["a space", { "space:s1": mark() }, {}, none],
+    ["a session a replayed message of its own reads first", { [OWNER]: mark() }, {}, { ...none, replayedOn: new Set([OWNER]) }],
+    ["a message too old to answer", { [OWNER]: mark({ receivedAt: Date.now() - 7 * 60 * 60_000 }) }, {}, none],
+    ["a paused group", { [GROUP]: groupMark() }, { pauses: { isPaused: (k: string) => k === GROUP } }, none],
+    ["a group no longer allowlisted", { [GROUP]: groupMark() }, { router: { isAllowed: () => false, ownerSessionKey: () => OWNER } }, none],
+    ["a group summoned into the owner's session", { [GROUP]: groupMark() }, { summonedDmKeyForGroupSession: () => OWNER }, none],
+    ["a stop under way", { [OWNER]: mark() }, { isStopping: () => true }, none],
+  ] as const) {
+    it(`no wake for ${what}: the mark is cleared and the note left for the next turn`, () => {
+      const s = setup(marks, over as Partial<Deps>);
+      s.wakes.wakeAfterStart(replay, { countAttempts: true });
+      expect(s.tasks).toEqual([]);
+      expect(s.inbox.countWake).not.toHaveBeenCalled();
+      expect(s.stored.size).toBe(0);
+    });
+  }
+
+  it("a note an earlier turn already read: no model call, the mark cleared", async () => {
+    const s = setup({ [OWNER]: mark() });
+    s.wakes.wakeAfterStart(none, { countAttempts: true });
+    s.notes.set(OWNER, ['<tomo-event type="errors">x</tomo-event>']);
+    await s.runAll();
+    expect(s.runs).toEqual([]);
+    expect(s.stored.size).toBe(0);
+  });
+
+  it("a stop before or during the wake keeps the mark for the next start; a wake that fails clears it, never retried", async () => {
+    const before = setup({ [OWNER]: mark() });
+    before.wakes.wakeAfterStart(none, { countAttempts: false });
+    before.stop();
+    await before.runAll();
+    expect(before.runs).toEqual([]);
+    expect(before.stored.has(OWNER)).toBe(true);
+
+    const during = setup({ [OWNER]: mark() }, { runWakeTurn: async () => { during.stop(); return false; } });
+    during.wakes.wakeAfterStart(none, { countAttempts: false });
+    await during.runAll();
+    expect(during.stored.has(OWNER)).toBe(true);
+
+    const failed = setup({ [OWNER]: mark() }, { runWakeTurn: async () => { throw new Error("boom"); } });
+    failed.wakes.wakeAfterStart(none, { countAttempts: false });
+    await expect(failed.runAll()).rejects.toThrow("boom");
+    expect(failed.stored.size).toBe(0);
+    expect(failed.tasks).toEqual([]);
+  });
+
+  it("no inbox: nothing to do", () => {
+    const s = setup({ [OWNER]: mark() }, { inbox: () => undefined });
+    s.wakes.wakeAfterStart(none, { countAttempts: true });
+    expect(s.tasks).toEqual([]);
+  });
+});
+
+const { InboxReplay } = await import("../src/agent/inbound-replay.js");
+const { PendingNotesQueue } = await import("../src/agent/pending-notes-queue.js");
+const { DELIVERY_UNKNOWN_MARKER } = await import("../src/agent/block-transcript.js");
+type InboxReplayDeps = import("../src/agent/inbound-replay.js").InboxReplayDeps;
+type InboxRecord = import("../src/agent/durable-inbox.js").InboxRecord;
+type SessionMessage = import("../src/sessions/types.js").SessionMessage;
+
+/** The replay's side: what the interrupted note says was sent after each message, and which sessions it marks owed a wake. */
+describe("InboxReplay: the interrupted note and its wake mark", () => {
+  const row = (id: string, sessionKey: string, status: InboxRecord["status"] = "started"): InboxRecord => ({
+    id, channel: "imessage",
+    resolution: { sessionKey, replyTarget: { channelName: "imessage", chatId: "+1555" } },
+    message: { id, chatId: "+1555", text: `text ${id}`, senderName: "Owner", timestamp: 1 } as InboxRecord["message"],
+    receivedAt: Date.now(), status,
+  });
+  const line = (role: SessionMessage["role"], content: string, inboxId?: string): SessionMessage => ({ role, content, channel: "imessage", timestamp: 1, ...(inboxId ? { inboxId } : {}) });
+
+  function replay(records: InboxRecord[], tail: SessionMessage[] | (() => never)) {
+    const stored = new Map<string, string[]>();
+    const queue = new PendingNotesQueue({
+      getPendingNotes: (key) => stored.get(key) ?? [],
+      setPendingNotes: (key, notes) => { stored.set(key, notes); },
+      setPendingNotesWith: (key, notes, also) => { also(); stored.set(key, notes); },
+    });
+    const marked: string[] = [];
+    const inbox = { markDoneOrThrow: () => {}, markDone: () => {}, countReplays: () => {}, markWakeDueOrThrow: (key: string) => { marked.push(key); } };
+    const deps = {
+      inbox: () => inbox,
+      router: { ownerSessionKey: () => OWNER },
+      taskRouting: { taskHasOwnerMessage: () => false },
+      pendingNotesQueue: queue,
+      getChannel: () => channel("imessage"),
+      queue: { dispatchInbound: () => true, keepWaiting: () => {} },
+      transcript: { recordInboundItems: () => {} },
+      waitNotices: { tellDeferredGivenUp: async () => true },
+      notifyOwner: async () => true,
+      sessions: { get: () => (typeof tail === "function" ? tail() : { messages: tail }) },
+    } as unknown as InboxReplayDeps;
+    const outcome = new InboxReplay(deps).replayInbox(records, { countReplays: true });
+    return { note: (key: string) => queue.peekNotes(key).join("\n"), marked, outcome };
+  }
+
+  it("says what the record shows: something sent, a reply of unknown fate, nothing, or that it cannot tell", () => {
+    expect(replay([row("a", OWNER)], [line("user", "text a", "a"), line("assistant", "here you go")]).note(OWNER))
+      .toContain("[Tomo's record shows something sent in this conversation after it: check it before answering again.]");
+    expect(replay([row("a", OWNER)], [line("user", "text a", "a"), line("assistant", `${DELIVERY_UNKNOWN_MARKER}here you go`)]).note(OWNER))
+      .toContain("[A reply was going out when Tomo stopped; whether it reached them is not known.]");
+    expect(replay([row("a", OWNER)], [line("assistant", "earlier"), line("user", "text a", "a"), line("assistant", "[not processed — shutting down]")]).note(OWNER))
+      .toContain("[Tomo's record shows nothing sent after it (a reply going out the moment Tomo stopped may still have arrived).]");
+    expect(replay([row("a", OWNER)], []).note(OWNER)).toContain("[Tomo's record does not show whether anything was sent after it.]");
+    expect(replay([row("a", OWNER)], () => { throw new Error("unreadable"); }).note(OWNER)).toContain("[Tomo's record does not show whether anything was sent after it.]");
+  });
+
+  it("marks a wake only for a session with a chat of its own, and names the sessions a replayed message of their own audience reads first", () => {
+    const r = replay([row("a", OWNER), row("b", GROUP), row("c", "task:t1"), row("d", OWNER, "received")], []);
+    expect(r.marked.sort()).toEqual([GROUP, OWNER].sort());
+    expect([...r.outcome.replayedOn]).toEqual([OWNER]);
+    // A summoned group's message replayed on the owner's session is not the owner's audience.
+    const summoned = { ...row("e", OWNER, "received"), message: { ...row("e", OWNER).message, isGroup: true } };
+    expect([...replay([summoned], []).outcome.replayedOn]).toEqual([]);
+  });
+});

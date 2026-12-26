@@ -68,6 +68,27 @@ describe("F3: a wake turn answers what a restart cut short", () => {
     });
   });
 
+  it("the interrupted-subagents check due on the same session reads the note: one model turn", async () => {
+    await withHarness({ config: { interruptedAgents: true } }, async (h) => {
+      scriptedSdk.script(heldTurn("g1"));
+      await h.boot();
+      await h.send(H.ownerMsg("w14", "whiskey with a subagent"));
+      h.current!.parts.runningAgents!.observe(H.OWNER_KEY, [{
+        taskId: "a1", taskType: "local_agent", subagentType: "general-purpose", description: "look into the lease",
+        ambient: false, background: true, startedAt: Date.now(),
+      } as never]);
+      h.kill("mid turn");
+      await h.boot();
+      const turns = turnsIn(h, 2);
+      expect(turns).toHaveLength(1);
+      expect(turns[0]!.prompts[0]).toMatch(/name="interrupted"[\s\S]*whiskey with a subagent/);
+      expect(turns[0]!.prompts[0]).toMatch(/type="interrupted-agents"[\s\S]*look into the lease/);
+      expect(turns[0]!.prompts[0]).not.toContain(WAKE);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
+      await h.stop();
+    });
+  });
+
   it("a turn cut short by its own `tomo restart`: the restart turn continues it, no wake on top", async () => {
     await withHarness({}, async (h) => {
       const m = H.ownerMsg("w2", "whiskey restart yourself");
@@ -135,10 +156,11 @@ describe("F3: a wake turn answers what a restart cut short", () => {
     });
   });
 
-  for (const [what, before] of [
-    ["paused", (h: Harness) => { h.current!.parts.pauses.pause(H.GROUP_KEY); }],
+  const groupsNotWoken: ReadonlyArray<[string, (h: Harness) => void]> = [
+    ["paused", (h) => { h.current!.parts.pauses.pause(H.GROUP_KEY); }],
     ["no longer allowlisted", () => { mockConfig.channelAllowlists = { telegram: [] }; }],
-  ] as const) {
+  ];
+  for (const [what, before] of groupsNotWoken) {
     it(`a group ${what} is not woken: the note waits for its next turn`, async () => {
       await withHarness({}, async (h) => {
         scriptedSdk.script(heldTurn("g1"));

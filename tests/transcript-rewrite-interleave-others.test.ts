@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("node:fs", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamFs(await importOriginal()));
 vi.mock("../src/sleep.js", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamSleep(await importOriginal()));
 
-import { CAP, RELINK, REPAIR, cap, expectCodes, interleave, prune, relink, sdk, syncRollup, type Allowed, type Placement, type Runnable } from "./helpers/rewrite-harness.js";
+import { CAP, RELINK, REPAIR, cap, expectCodes, interleave, prune, relink, sdk, syncRollup, type Allowed, type Placement, type Runnable, type Tally } from "./helpers/rewrite-harness.js";
 import { ROTATION, rotate } from "./helpers/rewrite-rotation.js";
 
 /**
@@ -87,9 +87,29 @@ describe("transcript rotation", () => {
   });
   it("loses a write through an fd opened before the rename that lands after the drain", () =>
     expectPlaced(ROTATION, "held", { "lost:10": { id: "Q1", at: ["held to end", "held to readFile:rotation.lock", "held to unlink:rotation.lock"] } }, 5));
-  it("drops an unfinished last line, even one there before it read, and loses its second half written after", () =>
-    expectPlaced(ROTATION, "partial", {
-      "lost:10": { id: "F5", at: ["fstat:transcript to end", "open-r:transcript to end", "read:transcript to end", "rename:transcript to end", "stat:transcript to end"] },
-      "lost-partial": { id: "F5", at: ["fstat:transcript to never", "open-r:transcript to never", "read:transcript to never", "rename:transcript to never", "stat:transcript to never"] },
-    }, 50));
+  it("drops an unfinished last line it read (F5), and loses one begun after its last read and finished after the drain (Q1)", async () => {
+    const dry = await ROTATION.run();
+    const rename = dry.points.find((p) => p.label === "rename:transcript")!.index;
+    // The last read of the transcript before the rename: a half written before it is a fragment the rotation saw.
+    const lastRead = Math.max(...dry.points.filter((p) => p.index < rename && /^(read|fstat):transcript$/.test(p.label)).map((p) => p.index));
+    const { tally, runs } = await interleave(ROTATION, "partial");
+    const seen: Tally = new Map();
+    const after: Tally = new Map();
+    for (const [code, wheres] of tally) {
+      for (const where of wheres) {
+        const into = Number(where.split(" ")[0]) <= lastRead ? seen : after;
+        into.set(code, [...(into.get(code) ?? []), where]);
+      }
+    }
+    expectCodes(seen, {
+      "lost:10": { id: "F5", at: ["fstat:transcript to end", "open-r:transcript to end", "read:transcript to end", "stat:transcript to end"] },
+      "lost-partial": { id: "F5", at: ["fstat:transcript to never", "open-r:transcript to never", "read:transcript to never", "stat:transcript to never"] },
+    });
+    // As for the compact, the cap and the relink (transcript-rewrite-interleave.test.ts).
+    expectCodes(after, {
+      "lost:10": { id: "Q1", at: ["rename:transcript to end", "stat:transcript to end"] },
+      "lost-partial": { id: "Q1", at: ["rename:transcript to never", "stat:transcript to never"] },
+    });
+    expect(runs).toBeGreaterThanOrEqual(50);
+  });
 });

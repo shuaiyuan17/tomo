@@ -68,7 +68,7 @@ describe("forced compaction", () => {
       expect(report.summarized).toEqual([]);
       expect(report.archived).toEqual([]);
       expect(report.errors.join("\n")).toMatch(/prune/);
-      // Only the usage cap ran, and it archives nothing: every record is where it was.
+      // Nothing was published, and a stopped run skips the usage cap: every record is where it was.
       const uuids = (text: string) => text.split("\n").flatMap((l) => { try { return [(JSON.parse(l) as { uuid?: string }).uuid ?? ""]; } catch { return [l]; } });
       expect(uuids(readFileSync(w.sessionPath, "utf8"))).toEqual(uuids(fixture.text));
     } finally {

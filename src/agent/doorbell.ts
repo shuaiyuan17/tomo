@@ -10,8 +10,8 @@
  * With a phone registered for notifications (`push-bell.ts`) the ring is a
  * push instead, one per message, and `"chat"` routes too while the owner last
  * wrote from the app or web UI. A push waits until the text is recorded
- * (`recorded`). One that fails falls back to what the mode did without it:
- * the text to the chat, the line, or nothing.
+ * (`recorded`). One that misses a phone falls back (`push-bell.ts` says when)
+ * to what the mode did without it: the text to the chat, the line, or nothing.
  *
  * Routed only while the web UI serves the conversation (`appReady`), else in
  * full to the chat. The transcript record is the delivery: when it cannot be

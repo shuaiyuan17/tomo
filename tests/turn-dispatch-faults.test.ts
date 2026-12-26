@@ -1870,7 +1870,7 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
     });
   }
 
-  it("F16: two Stops' interrupts answered together, each ending the turn with a result of its own in the fake, then a second message: the second result settles that message, and its reply goes to the unowned-turn target [B2]", async () => {
+  it("F16 (closed, a fake's artefact): two Stops' interrupts answered together end the turn once, as the real CLI does, and the next message runs as its own turn [B2]", async () => {
     const h = createTurnHarness({ unowned: true });
     scriptedSdk.script([{ text: "a1" }, { gate: "hold" }, { text: "a2" }, { result: "success" }]);
     const t = h.send("p1");
@@ -1890,12 +1890,12 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
     scriptedSdk.gates.release("sdk.contextUsage");
     await h.settle();
     expect(t.replyContext.stopped).toBe(true);
-    expect(scriptedSdk.current(OWNER)!.turns[0]!.results).toBe(2);
-    // B2 wants p2's reply on p2: F16 settles p2 with the first turn's second result and hands its reply to the unowned target.
-    expect(rejectedWith(t2).message, pinned("F16/B2")).toMatch(/stopped early/);
-    expect(h.unowned.flatMap((u) => u.shipped), pinned("F16/B2")).toEqual(["re:p2"]);
-    expect(checkTrace(h)).toEqual(["F16:duplicate-result:U1"]);
+    expect(scriptedSdk.current(OWNER)!.turns.map((turn) => turn.results)).toEqual([1, 1]);
+    expect(resolvedWith(t2)).toBe("re:p2");
+    expect(h.unowned).toEqual([]);
+    expect(checkTrace(h)).toEqual([]);
     scriptedSdk.gates.release("hold");
+    await expectHealthy(h);
   });
 
   for (const ticks of [0, 1, 2, 4, 8]) {

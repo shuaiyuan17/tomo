@@ -525,18 +525,10 @@ export function checkTrace(h: TurnHarness): string[] {
 
   // B2: an unowned-turn target gets only what a turn the CLI started itself
   // said before any message of ours was folded into it, and resolves with nothing else.
-  // F16 is the one known exception: a turn before the one that said it, on
-  // the same CLI, sent two results, so the second settled a later request
-  // ahead of its own turn.
-  const afterDuplicateResult = (p: { query: number; turn: number }) => {
-    const turns = sdk.queries[p.query]?.turns ?? [];
-    const at = turns.findIndex((x) => x.n === p.turn);
-    return turns.slice(0, Math.max(0, at)).some((x) => (x.results ?? 0) > 1);
-  };
   for (const u of h.unowned) {
     const foreign = (from: Array<{ query: number; turn: number; owner?: string }>, code: string) => {
       if (from.length === 0 || from.some((p) => producedFor(sdk, u.key, p) === undefined)) return;
-      add(from.every(afterDuplicateResult) ? `F16:duplicate-result:${u.id}` : code);
+      add(code);
     };
     for (const b of u.shipped) foreign(producers(sdk, b), `foreign-block:${u.id}:${b}`);
     if (u.outcome?.kind === "resolved") {

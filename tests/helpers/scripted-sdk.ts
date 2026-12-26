@@ -52,7 +52,10 @@ import { vi } from "vitest";
  *   user frame and a stamped `error_during_execution` result (the SDK stamps
  *   every turn that ran) and answers with the queued messages, which survive it
  *   (`still_queued`; a turn the CLI started itself is ended the same way,
- *   observed, F9); before the CLI's first turn
+ *   observed, F9); a second interrupt the turn's script has not yet moved past
+ *   ends nothing more (one result per turn, observed with two and three
+ *   interrupts in one turn on the CLI of SDK 0.3.358, F16), and one answered
+ *   once the next turn started ends that one; before the CLI's first turn
  *   it is latched instead: that turn starts already aborted, its message
  *   echoed, no output, the same result;
  * - `cancelAsyncMessage(uuid)` takes a queued message out (true; it never
@@ -252,10 +255,7 @@ export interface FakeTurn {
   unechoed: string[];
   /** API error frames and result errors it reported. */
   errors: string[];
-  /**
-   * Results it sent. More than one: two interrupts the fake answered before
-   * the turn's script moved on each ended it with a result of its own (F16).
-   */
+  /** Results it sent: at most one, as a real CLI turn sends (F16). */
   results?: number;
 }
 
@@ -712,7 +712,9 @@ export class FakeQuery {
     // a latched one is listed too, though its turn starts aborted.
     const stillQueued = [...this.doomed.splice(0), ...this.queued.map((m) => m.uuid!)];
     const running = this.running;
-    if (!running || this.closed) return { still_queued: stillQueued };
+    // An earlier interrupt already ended this turn: it ends once, with one result
+    // (observed with two and three interrupts in one turn, docs/turn-dispatch-invariants.md F16).
+    if (!running || running.aborted || this.closed) return { still_queued: stillQueued };
     running.aborted = true;
     running.turn.end = "interrupted";
     running.abort.resolve();

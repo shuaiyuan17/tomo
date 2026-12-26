@@ -103,8 +103,8 @@ export interface ProactiveSendDeps {
   /** On a barred turn, must this attachment be dropped? (SessionAccess.isAttachmentBarred.) */
   isAttachmentBarred(sessionKey: string, path: string): boolean;
   getSummonedIdentity(channelName: string, chatId: string): string | undefined;
-  /** Does admission let this group chat in (OwnerRouter.isAllowed)? Asked only of a group's key. */
-  isAllowedGroup(channelName: string, chatId: string): boolean;
+  /** Does admission let this chat in (OwnerRouter.isAllowed)? */
+  isAllowedChat(channelName: string, chatId: string): boolean;
   /** Router.dmReplyTarget: persisted target, else the owner's configured handle. */
   dmReplyTarget(sessionKey: string): ReplyTarget | undefined;
   /** Router.sessionReplyTarget: dm keys as above; raw keys (groups included) persisted, else parsed. */
@@ -765,9 +765,8 @@ export class ProactiveSendService {
    */
   private groupMayMessage({ sessionKey, replyTarget }: { sessionKey: string; replyTarget: ReplyTarget }): boolean {
     if (config.owner && sessionKey === ownerSessionKey(config.owner)) return true;
-    return isGroupSessionKey(sessionKey)
-      && rawSessionKey(replyTarget.channelName, replyTarget.chatId) === sessionKey
-      && this.deps.isAllowedGroup(replyTarget.channelName, replyTarget.chatId);
+    // Asked of where it lands, not the key: a stored reply target could point elsewhere.
+    return isGroupSessionKey(sessionKey) && this.deps.isAllowedChat(replyTarget.channelName, replyTarget.chatId);
   }
 
   /** Resolve a send_message `target` (identity name or session key) to (sessionKey, replyTarget). */

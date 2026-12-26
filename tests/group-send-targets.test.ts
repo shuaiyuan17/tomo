@@ -174,6 +174,29 @@ describe("send_message in direct mode, by caller and target", () => {
     for (const leak of ["Unknown", "not connected", "allowlist", "-100999", "Old club"]) expect(only).not.toContain(leak);
   });
 
+  it("a summon does not make a group one of the owner's: off the allowlist, it is refused", async () => {
+    const { agent, tg } = await boot();
+    agentInternals(agent).router.summonGroup("telegram", "-100999");
+    const fromGroup = await send(agent, DM, [[GROUP]], { target: LAPSED, message: "hi", mode: "direct" });
+    expect(text(fromGroup)).toContain(REFUSAL);
+    expect(tg.delivered).toEqual([]);
+    const fromOwner = await send(agent, DM, [["dm"]], { target: LAPSED, message: "hi", mode: "direct" });
+    expect(fromOwner.isError, text(fromOwner)).toBeFalsy();
+    expect(tg.delivered.map((d) => d.chatId)).toEqual(["-100999"]);
+  });
+
+  it("judges where the send would land, not the key it was named by", async () => {
+    const { agent, tg } = await boot();
+    // A stored reply target: an allowlisted group's key that would deliver
+    // elsewhere, and another person's old dm: session with a chat of its own.
+    agentInternals(agent).sessions.setReplyTarget(OTHER, { channelName: "telegram", chatId: "777" });
+    agentInternals(agent).sessions.setReplyTarget("dm:bob", { channelName: "telegram", chatId: "555" });
+    for (const target of [OTHER, "dm:bob"]) {
+      expect(text(await send(agent, GROUP, [[GROUP]], { target, message: "hi", mode: "direct" })), target).toContain(REFUSAL);
+    }
+    expect(tg.delivered).toEqual([]);
+  });
+
   it("refuses before reply_to or an attachment is looked at, and nothing is recorded", async () => {
     const { agent, tg } = await boot();
     const before = agentInternals(agent).sessions.get(UNKNOWN).messages.length;

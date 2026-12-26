@@ -92,7 +92,7 @@ function makeHarness(overrides: Partial<Deps> = {}, channel = new FakeChannel())
     isAttachmentBarred: () => false,
     getSummonedIdentity: () => undefined,
     // Every group counts as allowlisted, as the agent harness's open channels do.
-    isAllowedGroup: () => true,
+    isAllowedChat: () => true,
     dmReplyTarget: () => undefined,
     sessionReplyTarget: (key) => replyTargetFromRawSessionKey(key),
     appendAssistantTranscript: (sessionKey, content, channelName) => {

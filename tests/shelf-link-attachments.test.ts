@@ -309,7 +309,7 @@ function directSend(channel: Channel) {
     isPrivateMemoryBarred: () => false,
     isAttachmentBarred: () => false,
     getSummonedIdentity: () => undefined,
-    isAllowedGroup: () => true,
+    isAllowedChat: () => true,
     dmReplyTarget: () => undefined,
     sessionReplyTarget: (key) => replyTargetFromRawSessionKey(key),
     appendAssistantTranscript: () => {},

@@ -266,7 +266,7 @@ describe("direct send into a group", () => {
       isPrivateMemoryBarred: (key) => key !== "dm:shuai",
       isAttachmentBarred: (_key, path) => isPrivateAttachmentPath(path),
       getSummonedIdentity: () => undefined,
-      isAllowedGroup: () => true,
+      isAllowedChat: () => true,
       dmReplyTarget: () => undefined,
       sessionReplyTarget: (key) => replyTargetFromRawSessionKey(key),
       appendAssistantTranscript: (_k, content) => { transcript.push(content); },

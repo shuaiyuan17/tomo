@@ -147,7 +147,7 @@ function directSend(opts: { unsandboxed: boolean; barredTurn?: boolean; channel?
     isPrivateMemoryBarred: () => opts.barredTurn ?? true,
     isAttachmentBarred: (_key, path) => barred(path),
     getSummonedIdentity: () => undefined,
-    isAllowedGroup: () => true,
+    isAllowedChat: () => true,
     dmReplyTarget: () => undefined,
     sessionReplyTarget: (key) => replyTargetFromRawSessionKey(key),
     appendAssistantTranscript: () => {},

@@ -22,7 +22,7 @@ const { allSchedules } = await import("./helpers/interleavings.js");
  * and checked like a crash run. The codes seen are pinned per action set.
  */
 
-type Act = "msg2" | "msgB" | "startStop" | "kill" | "redeliver" | "cron" | "newSession" | "stopTurn";
+type Act = "msg2" | "msgB" | "startStop" | "kill" | "redeliver" | "cron" | "newSession" | "stopTurn" | "rewind";
 
 const ACTS: Record<Act, (h: InstanceType<typeof H.IngressHarness>) => Promise<void> | void> = {
   msg2: (h) => h.send(H.ownerMsg("m2", "mike two")),
@@ -33,6 +33,7 @@ const ACTS: Record<Act, (h: InstanceType<typeof H.IngressHarness>) => Promise<vo
   cron: (h) => { h.cron(H.OWNER_KEY, "CRON tick"); },
   newSession: (h) => { h.newSession(); },
   stopTurn: (h) => { h.stopTurn(H.OWNER_KEY); },
+  rewind: (h) => { h.rewind(); },
 };
 
 async function runOne(schedule: ReturnType<typeof allSchedules<Act>>[number]): Promise<string[]> {
@@ -61,6 +62,7 @@ const sets: Array<{ acts: Act[]; codes: Record<string, string> }> = [
   { acts: ["msg2", "msgB", "startStop"], codes: { "waiting:m1": "F3", "waiting:m2": "F3" } },
   { acts: ["msg2", "kill", "redeliver"], codes: { "waiting:m1": "F3", "waiting:m2": "F3" } },
   { acts: ["msg2", "cron", "newSession"], codes: {} },
+  { acts: ["msg2", "rewind", "kill"], codes: { "waiting:m1": "F3", "waiting:m2": "F3" } },
   { acts: ["msg2", "stopTurn", "startStop"], codes: { "waiting:m1": "F3", "waiting:m2": "F3" } },
 ];
 

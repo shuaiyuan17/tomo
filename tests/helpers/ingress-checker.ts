@@ -142,6 +142,18 @@ export function checkIngress(f: RunFacts, opts: CheckOptions = {}): string[] {
     }
   }
 
+  // IR7: messages one prompt carried (a batch) share their row's state at the next start: one transaction moves them.
+  for (const turn of f.turns) {
+    const boot = f.trace.find((e): e is Extract<TraceEvent, { type: "boot" }> => e.type === "boot" && e.world > turn.world);
+    if (!boot) continue;
+    const status = new Map(boot.rows);
+    for (const prompt of turn.prompts) {
+      const together = msgs.filter((m) => !m.stranger && outsideEnvelopes(prompt).includes(m.text));
+      if (together.length < 2) continue;
+      if (new Set(together.map((m) => status.get(m.id) ?? "none")).size > 1) add(`split:${together.map((m) => m.id).join("+")}`);
+    }
+  }
+
   // IR4: no row is left open once recovery has run and the world is idle.
   if (opts.final) for (const r of f.disk.rows) if (r.status !== "done") add(`stuck:${r.msgId}:${r.status}`);
 

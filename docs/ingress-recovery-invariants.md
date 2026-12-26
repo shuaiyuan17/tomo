@@ -26,6 +26,7 @@ The channels' custody outlives every world (`Source`): which messages the provid
 | `transcript-twice:<id>` | Its user entry is in the transcript twice |
 | `late-note-misplaced:<id>`, `late-note-left:<key>` | The "answered late" note rode a turn of a message that was not replayed, or still waits once all is idle |
 | `told-twice:<id>` | Told to its session as interrupted in two notes |
+| `split:<ids>` | Messages one prompt carried (a batch) found in different row states by the next start |
 | `nondeterministic:…`, `unhandled:…` | A crash run reached another point than its dry run; an unhandled rejection |
 
 ## Invariants

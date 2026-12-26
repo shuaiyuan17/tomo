@@ -143,7 +143,7 @@ class Source {
 }
 
 export type TraceEvent =
-  | { type: "boot"; world: number; replayed: string[] }
+  | { type: "boot"; world: number; replayed: string[]; rows: Array<[string, string]> }
   | { type: "kill"; world: number; at?: string }
   | { type: "stop"; world: number }
   | { type: "handoff"; world: number; id: string; outcome: "taken" | "refused" | "threw" }
@@ -448,8 +448,9 @@ export class IngressHarness {
       agent.addChannel(ch);
     }
     this.opts.onBoot?.(world);
-    const replayed = readRows(dbPath).filter((r) => r.status !== "done").map((r) => r.msgId);
-    this.trace.push({ type: "boot", world: n, replayed });
+    const onDisk = readRows(dbPath);
+    const replayed = onDisk.filter((r) => r.status !== "done").map((r) => r.msgId);
+    this.trace.push({ type: "boot", world: n, replayed, rows: onDisk.map((r) => [r.msgId, r.status]) });
     try {
       await agent.start();
     } catch (err) {
@@ -551,6 +552,14 @@ export class IngressHarness {
     if (!w?.alive) return;
     this.trace.push({ type: "ownerCancel", world: w.n, key: OWNER_KEY, what: "new" });
     this.pending.push(w.channels.get("imessage")!.command("new", OWNER_IMSG, OWNER_IMSG).catch(() => undefined));
+  }
+
+  /** The owner sends `/rewind` (one turn back) from their iMessage DM. */
+  rewind(): void {
+    const w = this.current;
+    if (!w?.alive) return;
+    this.trace.push({ type: "ownerCancel", world: w.n, key: OWNER_KEY, what: "rewind" });
+    this.pending.push(w.channels.get("imessage")!.command("rewind", OWNER_IMSG, OWNER_IMSG).catch(() => undefined));
   }
 
   /** `Agent.beginShutdown` alone: the signal handler's first, synchronous step. */

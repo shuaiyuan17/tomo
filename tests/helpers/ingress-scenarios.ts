@@ -1,5 +1,5 @@
 import { OWNER_KEY, groupMsg, ownerMsg, type IngressHarness } from "./ingress-harness.js";
-import { send, step, type Scenario } from "./ingress-runner.js";
+import { send, start, step, type Scenario } from "./ingress-runner.js";
 import { replyTo, scriptedSdk, type ScriptStep } from "./scripted-sdk.js";
 
 /**
@@ -73,6 +73,6 @@ export const ACROSS_RESTART: Scenario = {
     send(groupMsg("r2", "romeo group")),
     step("stop while the turn runs", async (h) => { await h.stop(); }),
     send(ownerMsg("r3", "romeo while down")),
-    step("start again", async (h) => { await h.boot(); }),
+    start,
   ],
 };

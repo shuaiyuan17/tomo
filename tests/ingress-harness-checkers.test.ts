@@ -62,7 +62,7 @@ describe("checkIngress", () => {
 
   it("late-note-misplaced: the answered-late note on a turn of a message that was not replayed", () => {
     const t = turn(['<tomo-event type="inbox" name="replay">being answered late</tomo-event>\n\nbravo text'], { world: 2 });
-    const trace = [{ type: "boot" as const, world: 2, replayed: ["a"] }, reply("bravo text", 2)];
+    const trace = [{ type: "boot" as const, world: 2, replayed: ["a"], rows: [] }, reply("bravo text", 2)];
     expect(checkIngress(facts({ sent: [b], turns: [t], trace }))).toEqual(["late-note-misplaced:b"]);
   });
 
@@ -71,6 +71,12 @@ describe("checkIngress", () => {
     const t = turn([`${note}\n\nbravo text`]);
     const disk = { rows: [], notes: [{ key: "dm:owner", note }, { key: "dm:owner", note: "<tomo-event>being answered late</tomo-event>" }], transcripts: new Map() };
     expect(checkIngress(facts({ sent: [a, b], turns: [t], trace: [reply("bravo text")], disk }), { final: true })).toEqual(["late-note-left:dm:owner", "told-twice:a"]);
+  });
+
+  it("split: a batch whose rows a restart finds in different states", () => {
+    const t = turn(["1. alpha text\n2. bravo text"], { end: undefined });
+    const trace = [{ type: "boot" as const, world: 2, replayed: ["b"], rows: [["a", "done"], ["b", "started"]] as Array<[string, string]> }];
+    expect(checkIngress(facts({ sent: [a, b], turns: [t], trace }))).toContain("split:a+b");
   });
 
   it("audience: a group's message on the owner's session", () => {

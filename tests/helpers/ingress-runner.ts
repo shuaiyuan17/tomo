@@ -19,6 +19,8 @@ export interface Step {
   /** A person's message: sent while the process is dead it waits with the provider for the next start. */
   send?: Msg;
   run?: (h: IngressHarness) => Promise<void> | void;
+  /** Run while no process is alive too (a start); other steps are the live process's and skipped then. */
+  whileDead?: true;
 }
 
 export interface Scenario {
@@ -31,6 +33,8 @@ export interface Scenario {
 
 export const send = (m: Msg): Step => ({ label: `send ${m.id}`, send: m });
 export const step = (label: string, run: (h: IngressHarness) => Promise<void> | void): Step => ({ label, run });
+/** Start a process (the scenario's own restart): its points are enumerated like the first one's. */
+export const start: Step = { label: "start", run: async (h) => { await h.boot(); }, whileDead: true };
 
 interface RunResult {
   violations: string[];
@@ -55,7 +59,7 @@ async function runScenario(s: Scenario, plan: RunPlan = {}): Promise<RunResult> 
     await h.boot();
     for (const st of s.steps) {
       if (st.send) await h.send(st.send);
-      else if (!h.dead) await st.run?.(h);
+      else if (!h.dead || st.whileDead) await st.run?.(h);
       await h.quiesce();
     }
     const points = [...h.points];
@@ -128,7 +132,7 @@ async function recoveryPoints(s: Scenario, crash: CrashPlan, world: number): Pro
     await h.boot();
     for (const st of s.steps) {
       if (st.send) await h.send(st.send);
-      else if (!h.dead) await st.run?.(h);
+      else if (!h.dead || st.whileDead) await st.run?.(h);
       await h.quiesce();
     }
     if (h.dead) await h.boot();

@@ -27,7 +27,7 @@ const cases: Array<{ scenario: typeof S.ONE_IMESSAGE; codes: Record<string, stri
   { scenario: S.STEER_INTO_CRON, codes: { "transcript-twice:c1": "Q1", "waiting:c1": "F3" } },
   { scenario: S.BATCH_BEHIND_CRON, codes: { "order:b1:b2": "F1", "transcript-twice:b1": "Q1", "transcript-twice:b2": "Q1", "waiting:b1": "F3", "waiting:b2": "F3" } },
   { scenario: S.TWO_KEYS, codes: { "transcript-twice:k1": "Q1", "transcript-twice:k2": "Q1", "waiting:k1": "F3", "waiting:k2": "F3" } },
-  { scenario: S.ACROSS_RESTART, codes: { "order:r1:r3": "F1", "transcript-twice:r1": "Q1", "transcript-twice:r2": "Q1", "waiting:r1": "F3", "waiting:r2": "F3" }, dry: ["waiting:r1"] },
+  { scenario: S.ACROSS_RESTART, codes: { "order:r1:r3": "F1", "transcript-twice:r1": "Q1", "transcript-twice:r2": "Q1", "transcript-twice:r3": "Q1", "waiting:r1": "F3", "waiting:r2": "F3", "waiting:r3": "F3" }, dry: ["waiting:r1"] },
 ];
 
 describe("IR1: every crash point of every scenario", () => {

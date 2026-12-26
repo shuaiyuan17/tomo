@@ -87,7 +87,7 @@ export class ForceCompactor {
   private readonly shutdown = new AbortController();
 
   constructor(private readonly deps: ForceCompactorDeps) {
-    this.now = deps.now ?? Date.now;
+    this.now = deps.now ?? (() => Date.now());
   }
 
   /** Off at 0 and at 100, for both triggers. */
@@ -125,7 +125,12 @@ export class ForceCompactor {
    * Synchronous up to the hold, so no other turn can slip in between.
    */
   maybeStart(key: string, reading: QueryResult | null, reason: ForceCompactReason): boolean {
-    if (!ForceCompactor.enabled() || this.shutdown.signal.aborted) return false;
+    if (this.shutdown.signal.aborted) return false;
+    if (!ForceCompactor.enabled()) {
+      // Turned off while a session was held: its turns still open the gate.
+      this.tellGate(key, reason, reading);
+      return false;
+    }
     this.verify(key, reading, reason);
     if (reason === "turn-failed") return false;
     const real = reading && !reading.contextEstimated && reading.contextMax > 0 ? reading : null;

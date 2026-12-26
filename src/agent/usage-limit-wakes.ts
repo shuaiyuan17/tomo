@@ -131,8 +131,9 @@ export interface UsageLimitWakesDeps {
   runWakeTurn(key: string, prompt: string, target: { channel: Channel; chatId: string }, onUsageLimit: (hit: UsageLimitHit) => void): Promise<TurnOutcome | undefined>;
   /**
    * The session's automated turns are held for a full context
-   * (agent/context-block.ts): its wake would be refused for size. The wake
-   * stays owed, unspent and without a timer, until `reopened`.
+   * (agent/context-block.ts), and a turn sent now would wait (ContextBlock.wouldHold):
+   * its wake would be refused for size. The wake stays owed, unspent and without
+   * a timer, until `reopened`.
    */
   contextBlocked?(key: string): boolean;
   isStopping(): boolean;
@@ -210,7 +211,7 @@ export class UsageLimitWakes {
     this.timer = undefined;
   }
 
-  /** The session takes automated turns again (ContextBlock.onOpened): a wake held for its full context runs now. */
+  /** The session may take an automated turn again (ContextBlock.onMayRun): a wake held for its full context runs now. */
   reopened(key: string): void {
     if (this.heldForContext.delete(key)) this.schedule();
   }

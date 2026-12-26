@@ -28,6 +28,13 @@ import type { BackoffTimers } from "./keyed-backoff.js";
  * from here at all, the schedule lets one turn through instead: nothing else
  * would ever ask the compactor again while every automated turn is held.
  *
+ * A timer is armed for as long as a block lasts, held turns or not: the
+ * producers that skip rather than wait (sub-session and usage-limit wakes,
+ * the rollup nudge) leave nothing here to probe with. While probing with
+ * nothing held they are told (`onMayRun`) that one turn may try, and the
+ * first to come is the probe; the timer tells them again on the schedule,
+ * with no compaction while the last one is untested.
+ *
  * In memory, like the compactor's own give-up state: after a restart the
  * session is open, and the first refused turn starts the compactor over.
  * `task:` and `space:` sessions are not held: their turns have their own
@@ -108,9 +115,12 @@ interface Block {
   logged: Set<string>;
 }
 
+/** `setTimeout` fires at once past this. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
 const realTimers: BackoffTimers = {
   set: (fn, ms) => {
-    const t = setTimeout(fn, ms);
+    const t = setTimeout(fn, Math.min(ms, MAX_TIMER_MS));
     t.unref?.();
     return t;
   },
@@ -119,13 +129,13 @@ const realTimers: BackoffTimers = {
 
 export class ContextBlock {
   private readonly blocks = new Map<string, Block>();
-  private readonly openedListeners: Array<(key: string) => void> = [];
+  private readonly mayRunListeners: Array<(key: string) => void> = [];
   private readonly now: () => number;
   private readonly timers: BackoffTimers;
   private stopped = false;
 
   constructor(private readonly deps: ContextBlockDeps) {
-    this.now = deps.now ?? Date.now;
+    this.now = deps.now ?? (() => Date.now());
     this.timers = deps.timers ?? realTimers;
   }
 
@@ -139,15 +149,29 @@ export class ContextBlock {
     return this.blocks.has(key);
   }
 
+  /**
+   * An automated turn sent now would wait or be skipped: blocked, or probing
+   * with the probe taken or not due. False when it would run (open, or it
+   * would be the probe). What a producer that skips rather than waits asks.
+   */
+  wouldHold(key: string): boolean {
+    const block = this.blocks.get(key);
+    return !!block && !(block.held.length === 0 && this.probeFree(block));
+  }
+
   /** What is waiting on the key, for the log and tests. */
   state(key: string): { phase: "blocked" | "probing"; reason: ContextBlockReason; since: number; held: string[] } | undefined {
     const block = this.blocks.get(key);
     return block && { phase: block.phase, reason: block.reason, since: block.since, held: block.held.map((h) => h.info.kind) };
   }
 
-  /** Told each time a block ends (the producers that skip while blocked ask again). */
-  onOpened(listener: (key: string) => void): void {
-    this.openedListeners.push(listener);
+  /**
+   * Told when automated turns may run on a key again: its block ended, or one
+   * turn may try the session and nothing held is there to be it. The
+   * producers that skipped while it was held ask again.
+   */
+  onMayRun(listener: (key: string) => void): void {
+    this.mayRunListeners.push(listener);
   }
 
   /**
@@ -189,14 +213,18 @@ export class ContextBlock {
     this.letOneTry(key, block, "the session was compacted");
   }
 
-  /** One automated turn may run, the oldest waiting first; its result opens the gate or closes it again. */
+  /**
+   * One automated turn may run, the oldest waiting first; its result opens
+   * the gate or closes it again. The retry stays armed for a probe that never
+   * comes.
+   */
   private letOneTry(key: string, block: Block, why: string): void {
-    this.clearRetry(block);
     if (block.phase !== "probing") {
       block.phase = "probing";
       block.nextProbeAt = this.now();
       log.info({ sessionKey: key, why, waiting: block.held.length }, "Context block: one automated turn will try the session");
     }
+    this.armRetry(key, block, this.now() + this.retryDelay(block));
     this.pump(key, block);
   }
 
@@ -233,7 +261,11 @@ export class ContextBlock {
     log.info({ sessionKey: key, why, waiting: block.held.length, heldForMs: this.now() - block.since },
       "Automated turns resumed: the session's context fits again");
     for (const turn of block.held.splice(0)) this.resume(key, turn, false);
-    for (const listener of this.openedListeners) {
+    this.tellMayRun(key);
+  }
+
+  private tellMayRun(key: string): void {
+    for (const listener of this.mayRunListeners) {
       try {
         listener(key);
       } catch (err) {
@@ -251,13 +283,13 @@ export class ContextBlock {
     const block = this.blocks.get(key) ?? this.blockFromCompactor(key);
     if (!block) return run(false);
     if (block.phase === "blocked" && this.compactPending(key)) this.compacted(key, true);
-    if (info.whenBlocked === "skip") {
-      this.logHeld(key, block, info.kind, "Automated turn skipped without a model call (the session's context is full; its producer asks again)");
-      return false;
-    }
     if (block.held.length === 0 && this.probeFree(block)) {
       block.probeInFlight = true;
       return this.runProbe(key, block, () => run(false));
+    }
+    if (info.whenBlocked === "skip") {
+      this.logHeld(key, block, info.kind, "Automated turn skipped without a model call (the session's context is full)");
+      return false;
     }
     return this.hold(key, block, info, run);
   }
@@ -347,9 +379,16 @@ export class ContextBlock {
     return block.phase === "probing" && !block.probeInFlight && this.now() >= block.nextProbeAt;
   }
 
-  /** While probing: the oldest waiting turn goes back to the queue as the probe. */
+  /**
+   * While probing: the oldest waiting turn goes back to the queue as the
+   * probe. With none waiting, the producers that skipped are told one may try.
+   */
   private pump(key: string, block: Block): void {
-    if (block.held.length === 0 || !this.probeFree(block)) return;
+    if (!this.probeFree(block)) return;
+    if (block.held.length === 0) {
+      this.tellMayRun(key);
+      return;
+    }
     block.probeInFlight = true;
     this.resume(key, block.held.shift()!, true);
   }
@@ -420,8 +459,31 @@ export class ContextBlock {
     block.retryTimer = this.timers.set(() => {
       block.retryTimer = undefined;
       if (this.blocks.get(key) !== block || this.stopped) return;
-      this.retryNow(key, block);
+      this.retryDue(key, block);
     }, Math.max(0, at - this.now()));
+  }
+
+  /** The schedule's next step. */
+  private retryDue(key: string, block: Block): void {
+    // A probe is deciding: its result re-arms.
+    if (block.probeInFlight) {
+      this.armRetry(key, block, this.now() + CONTEXT_BLOCK_PROBE_GAP_MS);
+      return;
+    }
+    if (block.phase === "probing") {
+      // Nothing came to try the last compaction. Compacting again would be
+      // blind: the producers that skipped are told again, a step later.
+      block.failures++;
+      log.info({ sessionKey: key, waiting: block.held.length }, "Context block: no automated turn has tried the compaction yet");
+      this.armRetry(key, block, this.now() + this.retryDelay(block));
+      this.pump(key, block);
+      return;
+    }
+    if (this.compactPending(key)) {
+      this.compacted(key, true);
+      return;
+    }
+    this.retryNow(key, block);
   }
 
   private retryNow(key: string, block: Block): void {

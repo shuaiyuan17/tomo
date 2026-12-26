@@ -17,6 +17,7 @@ vi.mock("../src/agent/session-rewind.js", async (original) => ({
 }));
 
 import { FORCE_COMPACT_MAX_PER_HOUR } from "../src/agent/force-compactor.js";
+import type { SubsessionWakesDeps } from "../src/agent/subsessions/wakes.js";
 import { CronScheduler } from "../src/cron/scheduler.js";
 import { CronStore } from "../src/cron/store.js";
 import { ownerT } from "../src/i18n/index.js";
@@ -271,6 +272,30 @@ describe("a session too full for a turn, after forced compaction gave up", () =>
         await expect(cron).resolves.toBe(true);
         await expect(notice).resolves.toBe(true);
         expect(agent.isContextBlocked(KEY)).toBe(false);
+      } finally {
+        await agent.stop();
+      }
+    });
+
+    it("/rewind with nothing held: a wake that would skip is the turn that tries the session", async () => {
+      const { agent, tg } = await ownerSession();
+      try {
+        prepareRewind.mockReset().mockImplementation(async (_sid: string, count: number) =>
+          ({ sessionId: "fork-2", count, preview: "earlier", assertUnchanged: () => {}, discard: async () => {} }));
+        await untilCompactionGivesUp(agent, tg);
+        expect((agentInternals(agent).wakes as unknown as { deps: SubsessionWakesDeps }).deps.contextBlocked?.(KEY)).toBe(true);
+        await tg.simulateCommand("rewind", "12345", "Owner", "1", "12345");
+        // The rollup runner, the sub-session wakes and the usage-limit wakes ask this before sending theirs.
+        expect(agent.isContextBlocked(KEY)).toBe(false);
+        const subsessionWakes = agentInternals(agent).wakes as unknown as { deps: SubsessionWakesDeps };
+        expect(subsessionWakes.deps.contextBlocked?.(KEY)).toBe(false);
+        const before = modelCalls().length;
+
+        mockSdk.responseFn = () => "NO_REPLY";
+        const turns = agentInternals(agent).backgroundTurns;
+        await expect(turns.runInterruptedWake(KEY, formatTomoEvent("inbox", "Tomo has just started again.", { name: "wake" }), { channel: tg, chatId: "12345" })).resolves.toBe(true);
+        expect(modelCalls()).toHaveLength(before + 1);
+        expect(agentInternals(agent).contextBlock.isBlocked(KEY)).toBe(false);
       } finally {
         await agent.stop();
       }

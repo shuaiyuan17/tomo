@@ -61,7 +61,7 @@ export interface BackgroundTurnsDeps {
   sessions: Pick<SessionStore, "hasEverHadEntry" | "listActiveEntries">;
   deferredTurns: Pick<DeferredGroupTurns, "reserve" | "add" | "place" | "mustWait" | "ran" | "drop">;
   /** Holds the turns of a session whose context is full and could not be compacted (context-block.ts). */
-  contextBlock: Pick<ContextBlock, "through" | "isBlocked">;
+  contextBlock: Pick<ContextBlock, "through">;
   groupBudget: GroupBudget;
   sandboxReload: Pick<GroupSandboxReload, "refresh">;
   subsessions: () => Pick<SubsessionService, "onCronFire" | "onBackgroundReport" | "onBackgroundTurnFailed"> | undefined;
@@ -246,11 +246,24 @@ export class BackgroundTurns {
       log.info({ sessionKey: key }, `${what} skipped: the group's daily budget is used up`);
       return undefined;
     }
-    // What the wake would read (an interrupted note, a group's unanswered messages) stays where it is: the session's next turn reads it.
-    if (this.deps.contextBlock.isBlocked(key)) {
-      log.info({ sessionKey: key, turn: what }, "Automated turn skipped without a model call (the session's context is full; what it would answer waits for the session's next turn)");
-      return undefined;
-    }
+    // Skipped while held, never kept: what the wake would read (an interrupted
+    // note, a group's unanswered messages) stays where it is, for the session's
+    // next turn. While the gate lets one turn try the session, it may be that one.
+    let outcome: TurnOutcome | undefined;
+    await this.deps.contextBlock.through(key, { kind: what, whenBlocked: "skip" }, async () => {
+      outcome = await this.runWakeTurn(key, prompt, target, wake);
+      return turnRan(outcome);
+    });
+    return outcome;
+  }
+
+  private runWakeTurn(
+    key: string,
+    prompt: string,
+    target: { channel: Channel; chatId: string },
+    wake: { what: string; usageSource: UsageSource; turnKind: OwnerText; onUsageLimit?: (hit: UsageLimitHit) => void },
+  ): Promise<TurnOutcome> {
+    const { what } = wake;
     const suppressDelivery = groupStrictDelivery(key, config);
     return this.deps.turnRunner.runTurn({
       key,

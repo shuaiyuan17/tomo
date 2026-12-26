@@ -66,9 +66,9 @@ export class Agent {
     return this.parts.liveSessionManager.hasBackgroundWork(sessionKey);
   }
 
-  /** Are the key's automated turns held because its context is full and could not be compacted (agent/context-block.ts)? */
+  /** Would an automated turn sent to the key now be held, its context full and not compacted (agent/context-block.ts)? */
   isContextBlocked(sessionKey: string): boolean {
-    return this.parts.contextBlock.isBlocked(sessionKey);
+    return this.parts.contextBlock.wouldHold(sessionKey);
   }
 
   /** Give /tasks the web Tasks panel's board, so the chat list and the panel share one state. */

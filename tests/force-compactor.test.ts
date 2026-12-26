@@ -542,6 +542,14 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
     expect(gate.isBlocked("dm:owner")).toBe(false);
   });
 
+  it("forced compaction turned off while a session is held: a turn the model answered still opens it", async () => {
+    const { fc, gate, refusedTurn } = gated();
+    for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
+    cfg.lcm.forceCompactAtPct = 0;
+    expect(fc.maybeStart("dm:owner", reading(300), "threshold")).toBe(false);
+    expect(gate.isBlocked("dm:owner")).toBe(false);
+  });
+
   describe("the owner is told once", () => {
     it("a session that opens and is refused again within the hour is not told again; a block an hour later is", async () => {
       const { fc, gate, paused, refusedTurn, skip } = gated();

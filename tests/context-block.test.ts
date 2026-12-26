@@ -293,6 +293,88 @@ describe("ContextBlock: the compaction retry and the probe", () => {
     });
   });
 
+  describe("a timer is armed for as long as the block lasts, held turns or not", () => {
+    const armed = (timers: Array<{ cleared: boolean; fired: boolean }>) => timers.filter((t) => !t.cleared && !t.fired).length;
+
+    it("with nothing held after a compaction that changed something: the producers that skipped are told one turn may try, and the first to come is the probe", async () => {
+      const { gate, now, advance, retryCompaction, timers } = world();
+      const told: string[] = [];
+      gate.onMayRun((key) => told.push(key));
+      gate.block(KEY, "gave-up", now() + 3_600_000);
+      expect(gate.wouldHold(KEY)).toBe(true);
+      await advance(3_600_000);
+      gate.compacted(KEY, true);
+      expect(told).toEqual([KEY]);
+      expect(gate.wouldHold(KEY)).toBe(false);
+      expect(gate.isBlocked(KEY)).toBe(true);
+      expect(armed(timers)).toBe(1);
+
+      // Nobody came: a step later they are told again, and nothing is compacted blind meanwhile.
+      await advance(CONTEXT_BLOCK_RETRY_BASE_MS);
+      expect(told).toEqual([KEY, KEY]);
+      expect(retryCompaction).toHaveBeenCalledTimes(1);
+      expect(armed(timers)).toBe(1);
+
+      // A turn whose producer would skip it is the probe; it reached the model, so the gate opens.
+      const ran: string[] = [];
+      expect(await gate.through(KEY, { kind: "usage-limit wake", whenBlocked: "skip" }, async () => {
+        ran.push("wake");
+        expect(gate.wouldHold(KEY)).toBe(true);
+        gate.open(KEY, "a turn reached the model");
+        return true;
+      })).toBe(true);
+      expect(ran).toEqual(["wake"]);
+      expect(gate.isBlocked(KEY)).toBe(false);
+      expect(armed(timers)).toBe(0);
+    });
+
+    it("a compaction published by hand while nothing arrives is noticed at the schedule's next step, without compacting again", async () => {
+      let pending = false;
+      const { gate, now, advance, retryCompaction } = world({ compactPending: () => pending });
+      const told: string[] = [];
+      gate.onMayRun((key) => told.push(key));
+      gate.block(KEY, "gave-up", now() + 3_600_000);
+      pending = true;
+      await advance(3_600_000);
+      expect(retryCompaction).not.toHaveBeenCalled();
+      expect(told).toEqual([KEY]);
+      expect(gate.wouldHold(KEY)).toBe(false);
+    });
+
+    it("the schedule's step while a probe is still running waits for its result, and counts no attempt", async () => {
+      const { gate, now, advance, settle, retryCompaction } = world();
+      gate.block(KEY, "gave-up", now() + 1_000);
+      await advance(1_000);
+      let finish!: () => void;
+      await gate.through(KEY, { kind: "a" }, async () => {
+        await new Promise<void>((r) => { finish = r; });
+        gate.refused(KEY);
+        return false;
+      });
+      gate.compacted(KEY, true);
+      await settle();
+      expect(gate.state(KEY)?.held).toEqual([]);
+      // The probe is still running when the step comes: no compaction, and asked again shortly.
+      await advance(CONTEXT_BLOCK_RETRY_BASE_MS);
+      expect(retryCompaction).toHaveBeenCalledTimes(1);
+      finish();
+      await settle();
+      // Refused: one attempt that did not help, so the first step of the schedule.
+      await advance(CONTEXT_BLOCK_RETRY_BASE_MS);
+      expect(retryCompaction).toHaveBeenCalledTimes(2);
+    });
+
+    it("a compaction that changed nothing while no probe runs keeps the schedule going", async () => {
+      const { gate, now, advance, retryCompaction, timers } = world();
+      retryCompaction.mockReturnValue("off");
+      gate.block(KEY, "gave-up", now() + 1_000);
+      await advance(1_000);
+      expect(gate.state(KEY)?.phase).toBe("probing");
+      gate.compacted(KEY, false);
+      expect(armed(timers)).toBe(1);
+    });
+  });
+
   it("waits longer after each compaction that changed nothing, up to the cap", async () => {
     const { gate, now, advance, retryCompaction } = world();
     gate.block(KEY, "failed", now() + 1_000);
@@ -410,7 +492,7 @@ describe("ContextBlock: the compaction retry and the probe", () => {
   it("tells its listeners when a block ends, so producers that skipped can ask again", () => {
     const { gate, now } = world();
     const opened = vi.fn();
-    gate.onOpened(opened);
+    gate.onMayRun(opened);
     gate.open(KEY, "nothing was blocked");
     expect(opened).not.toHaveBeenCalled();
     gate.block(KEY, "gave-up", now() + 1_000);

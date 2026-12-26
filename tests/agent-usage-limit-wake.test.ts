@@ -340,4 +340,21 @@ describe("a group whose turns failed on a usage limit", () => {
     expect(new UsageLimitWakeStore(mockConfig.dbPath).load().size).toBe(0);
     await agent.stop();
   });
+  it("a group whose context is full, with nothing held: after a compaction the wake owed there is the turn that tries the session", async () => {
+    const { agent, im } = await setup();
+    await groupMessageThatHitsTheLimit(agent, im, "is the steak a filet?");
+    const gate = agentInternals(agent).contextBlock;
+    gate.block(GROUP_KEY, "gave-up", RESET_1 + 24 * 60 * MINUTE);
+    mockSdk.responseFn = () => "Late, but yes: a filet.";
+    await advanceTo(RESET_1 + 2 * MINUTE, agent);
+    expect(wakePrompts()).toEqual([]);
+
+    // A compact the group's session loaded: nothing is held to try it, so the wake is told it may.
+    agentInternals(agent).forceCompactor.fileChanged(GROUP_KEY);
+    await vi.advanceTimersByTimeAsync(0);
+    await waitFor(() => expect(wakePrompts()).toHaveLength(1));
+    await waitFor(() => expect(gate.isBlocked(GROUP_KEY)).toBe(false));
+    await waitFor(() => expect(im.delivered.map((d) => d.text)).toEqual(["Late, but yes: a filet."]));
+    await agent.stop();
+  });
 });

@@ -157,7 +157,7 @@ export class SubsessionWakes {
     else log.debug(fields, "Sub-session message turn retry scheduled");
   }
 
-  /** The session takes automated turns again (ContextBlock.onOpened): the wakes skipped meanwhile are asked for once. */
+  /** The session may take an automated turn again (ContextBlock.onMayRun): the wakes skipped meanwhile are asked for once. */
   reopened(parentKey: string): void {
     if (!this.subsessions || this.deps.isStopping()) return;
     try {

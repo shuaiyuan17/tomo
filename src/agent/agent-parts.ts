@@ -372,7 +372,7 @@ export function buildAgentParts(state: AgentState) {
     listActiveEntries: () => sessions.listActiveEntries(),
     runRelayTurn: (prompt, key, turnKind, waiting) => pushBell.during(waiting,
       () => ports.harnessTurns.get().processContinuity(prompt, key, undefined, turnKind, "task-relay").then(() => {})),
-    contextBlocked: (key) => contextBlock.isBlocked(key),
+    contextBlocked: (key) => contextBlock.wouldHold(key),
   });
   /** Restart handshake on a Bash result (see RestartCoordinator). */
   const handleToolResult = (sessionKey: string, toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall): void => {
@@ -620,12 +620,12 @@ export function buildAgentParts(state: AgentState) {
     summonedDmKeyForGroupSession: (key) => summonedDmKeyForGroupSession(key),
     enqueueForSession: (key, task) => sessionQueue.enqueue(key, task),
     runWakeTurn: (key, prompt, target, onUsageLimit) => backgroundTurns.runUsageLimitWake(key, prompt, target, onUsageLimit),
-    contextBlocked: (key) => contextBlock.isBlocked(key),
+    contextBlocked: (key) => contextBlock.wouldHold(key),
     isStopping: () => state.stopping,
   } satisfies AllDeps<UsageLimitWakesDeps, "now">);
   ports.usageLimitWakes.set(usageLimitWakes);
   // What skipped or held its turn for a full context asks again once the session takes turns.
-  contextBlock.onOpened((key) => { wakes.reopened(key); usageLimitWakes.reopened(key); });
+  contextBlock.onMayRun((key) => { wakes.reopened(key); usageLimitWakes.reopened(key); });
   const interruptedNotices = new InterruptedAgentNotices({
     runningAgents: () => runningAgents,
     sessions: () => sessions,

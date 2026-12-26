@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 import * as sdkModule from "@anthropic-ai/claude-agent-sdk";
 import { Agent } from "../../src/agent.js";
 import type { AgentParts } from "../../src/agent/agent-parts.js";
@@ -156,6 +156,9 @@ export class JourneyHarness {
   killAfterCustody: ((m: IncomingMessage) => boolean) | undefined;
 
   private disposed = false;
+  /** Every code a journey's `check()` returned. */
+  private readonly asserted = new Set<string>();
+  private unlinkedReplies = false;
 
   constructor(opts: JourneyOptions = {}) {
     live.add(this);
@@ -456,7 +459,31 @@ export class JourneyHarness {
 
   /** The ingress checker's violations over the whole run (docs/ingress-recovery-invariants.md). */
   check(opts: { final?: boolean } = { final: true }): string[] {
-    return checkIngress(this.facts(), opts);
+    const codes = checkIngress(this.facts(), opts);
+    for (const code of codes) this.asserted.add(code);
+    return codes;
+  }
+
+  /**
+   * The journey asserts itself what each message got back: replies in its own
+   * words, which the ingress checker cannot tie to a message (it reads
+   * `re:<prompt>`), or no reply on purpose (NO_REPLY, a message not
+   * addressed, a paused group). Its `lost:` codes are then not counted at the
+   * end (`unaccounted`); every other code still is. `why` is for the reader.
+   */
+  repliesAssertedByJourney(why: string): void {
+    this.unlinkedReplies = why.length > 0;
+  }
+
+  /**
+   * What the checker finds at the end that no assertion of the journey took
+   * up: a code the journey's own `check()` returned counts as taken up (it
+   * asserted on it). Run for every journey by `withJourney`, so an unhandled
+   * rejection or a doubled delivery is never left unseen.
+   */
+  unaccounted(): string[] {
+    const taken = new Set(this.asserted);
+    return checkIngress(this.facts(), { final: true }).filter((c) => !taken.has(c) && !(this.unlinkedReplies && c.startsWith("lost:")));
   }
 
   /** Idempotent. Kills every process still up (so a journey still running, a timed-out one, stops at its next step), then frees the home. */
@@ -482,12 +509,14 @@ export class JourneyHarness {
   }
 }
 
-/** Run `fn` on a fresh harness, booted, and dispose of it whatever happens. */
+/** Run `fn` on a fresh harness, booted, then hold the run to the ingress checker (`unaccounted`), and dispose of it whatever happens. */
 export async function withJourney<T>(fn: (h: JourneyHarness) => Promise<T>, opts: JourneyOptions = {}): Promise<T> {
   const h = new JourneyHarness(opts);
   try {
     await h.boot();
-    return await fn(h);
+    const result = await fn(h);
+    expect(h.unaccounted(), "ingress violations no assertion of the journey took up (docs/ingress-recovery-invariants.md codes)").toEqual([]);
+    return result;
   } finally {
     h.dispose();
   }

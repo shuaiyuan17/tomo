@@ -192,6 +192,7 @@ const dmSingleBlock: JourneyRun = async ({ h, side }) => {
 };
 
 const dmMultiBlock: JourneyRun = async ({ h, side }) => {
+  h.repliesAssertedByJourney("blocks in its own words");
   scriptedSdk.script([{ text: "First, the weather." }, { tool: "Bash", input: { command: "true" } }, { toolResult: "ok" }, { text: "Then, the plan." }, { result: "success" }]);
   side.owner("weather and plan?");
   await h.idle();
@@ -201,6 +202,7 @@ const dmMultiBlock: JourneyRun = async ({ h, side }) => {
 };
 
 const dmLongReply: JourneyRun = async ({ h, side }) => {
+  h.repliesAssertedByJourney("a reply of numbered words");
   const words = Array.from({ length: 1800 }, (_, i) => `word${i}`);
   const long = words.join(" ");
   scriptedSdk.script([{ text: long }, { result: "success" }]);
@@ -216,6 +218,7 @@ const dmLongReply: JourneyRun = async ({ h, side }) => {
 };
 
 const dmSpecialCharacters: JourneyRun = async ({ h, side }) => {
+  h.repliesAssertedByJourney("a reply of special characters");
   const reply = "Use snake_case for *that* file & <keep> \"quotes\" — 你好 🧗 `code";
   scriptedSdk.script([{ text: reply }, { result: "success" }]);
   side.owner("naming?");
@@ -225,6 +228,7 @@ const dmSpecialCharacters: JourneyRun = async ({ h, side }) => {
 };
 
 const dmMediaReply: JourneyRun = async ({ h, side }) => {
+  h.repliesAssertedByJourney("a picture and words of its own");
   const dir = join(mockConfig.workspaceDir, "out");
   mkdirSync(dir, { recursive: true });
   const pic = join(dir, "topo.png");
@@ -240,6 +244,7 @@ const dmMediaReply: JourneyRun = async ({ h, side }) => {
 };
 
 const dmSilent: JourneyRun = async ({ h, side }) => {
+  h.repliesAssertedByJourney("NO_REPLY: no reply on purpose");
   scriptedSdk.script([{ text: "NO_REPLY" }, { result: "success" }]);
   const m = side.owner("ok thanks, nothing needed");
   await h.idle();
@@ -292,6 +297,7 @@ const groupAddressed: JourneyRun = async ({ h, side }) => {
 };
 
 const telegramGroupNotAddressed: JourneyRun = async ({ h, side }) => {
+  h.repliesAssertedByJourney("not addressed: no reply owed");
   const m = side.group("lol nice send", { addressed: false });
   await h.idle();
   const key = h.groupKey(side.name);
@@ -335,6 +341,7 @@ const steerMidTurn: JourneyRun = async ({ h, side }) => {
 };
 
 const newMidTurn: JourneyRun = async ({ h, side }) => {
+  h.repliesAssertedByJourney("replies in its own words, one cut short by /new");
   scriptedSdk.script([{ text: "Working on it." }, { gate: "long" }, { text: "late words" }, { result: "success" }]);
   side.owner("plan the whole trip");
   await h.idle();
@@ -360,9 +367,10 @@ const newMidTurn: JourneyRun = async ({ h, side }) => {
 };
 
 const summonDismiss: JourneyRun = async ({ h, side }) => {
+  h.repliesAssertedByJourney("summoned output in its own words");
   // The owner was last active on this app, so their DM here is where plain output goes.
   scriptedSdk.script(answers());
-  side.owner("hi");
+  side.owner("good morning, plans for the weekend");
   await h.idle();
   const dmBefore = textsIn(side, side.ownerChat);
   side.command("summon", "group");
@@ -371,6 +379,8 @@ const summonDismiss: JourneyRun = async ({ h, side }) => {
   expect(ack).toHaveLength(1);
   scriptedSdk.script([{ text: "summoned answer" }, { result: "success" }]);
   const m = side.group("what did Olive say about the trip?", { addressed: true });
+  // Summoned, the group's message belongs to the owner's session: that is where the checker must find it.
+  m.key = OWNER_KEY;
   await h.idle();
   // Summoned: the group's message runs on the owner's session, on the shared prompt, and its text output goes to the owner's DM, not the group.
   expect(h.prompts(OWNER_KEY).at(-1)).toContain(m.text);
@@ -388,6 +398,7 @@ const summonDismiss: JourneyRun = async ({ h, side }) => {
 };
 
 const pauseResume: JourneyRun = async ({ h, side }) => {
+  h.repliesAssertedByJourney("a paused group gets no reply; the rest in its own words");
   side.command("pause", "group");
   await h.idle();
   const paused = side.group("you there, bot?", { addressed: true });
@@ -411,6 +422,7 @@ const pauseResume: JourneyRun = async ({ h, side }) => {
 
 function attachmentIn(kind: AttachmentKind): JourneyRun {
   return async ({ h, side }) => {
+    h.repliesAssertedByJourney("a reply in its own words");
     scriptedSdk.script([{ text: "Got it." }, { result: "success" }]);
     const m = side.attachment(kind, { photo: "look at this route", pdf: "here is the plan", video: "my send from today" }[kind]);
     await h.idle();
@@ -431,6 +443,7 @@ function attachmentIn(kind: AttachmentKind): JourneyRun {
 }
 
 const sendFailsOnce: JourneyRun = async ({ h, side }) => {
+  h.repliesAssertedByJourney("a reply in its own words");
   scriptedSdk.script([{ text: "Retry me." }, { result: "success" }]);
   side.failSends("refused", 1);
   side.owner("ping");
@@ -442,6 +455,7 @@ const sendFailsOnce: JourneyRun = async ({ h, side }) => {
 };
 
 const sendFailsForGood: JourneyRun = async ({ h, side }) => {
+  h.repliesAssertedByJourney("replies in its own words, one never delivered");
   scriptedSdk.script([{ text: "This never arrives." }, { result: "success" }]);
   side.failSends("refused", 2);
   side.owner("ping");
@@ -460,6 +474,7 @@ const sendFailsForGood: JourneyRun = async ({ h, side }) => {
 };
 
 const telegramGateway5xx: JourneyRun = async ({ h, side }) => {
+  h.repliesAssertedByJourney("a reply in its own words");
   scriptedSdk.script([{ text: "Sent once?" }, { result: "success" }]);
   // Telegram carried the send out, then its gateway answered 502: whether anything went out is unknown.
   h.telegram.fail("sendMessage", { error_code: 502, description: "Bad Gateway", landed: true });
@@ -471,6 +486,7 @@ const telegramGateway5xx: JourneyRun = async ({ h, side }) => {
 };
 
 const sendAmbiguous: JourneyRun = async ({ h, side }) => {
+  h.repliesAssertedByJourney("a reply in its own words");
   scriptedSdk.script([{ text: "Maybe twice?" }, { result: "success" }]);
   side.failSends("ambiguous", 1);
   side.owner("ping");
@@ -481,6 +497,7 @@ const sendAmbiguous: JourneyRun = async ({ h, side }) => {
 };
 
 const providerBusy: JourneyRun = async ({ h, side }) => {
+  h.repliesAssertedByJourney("a reply in its own words");
   scriptedSdk.script([{ text: "Patience." }, { result: "success" }]);
   side.failSends("busy", 1);
   side.owner("ping");
@@ -510,11 +527,12 @@ const inboundBreaks: JourneyRun = async ({ h, side }) => {
 };
 
 const notificationToOwner: JourneyRun = async ({ h, side, other }) => {
+  h.repliesAssertedByJourney("replies in its own words");
   scriptedSdk.script([{ text: "hi" }, { result: "success" }], [{ text: "group hi" }, { result: "success" }]);
-  side.owner("hello");
+  side.owner("anything new today?");
   await h.idle();
   // The owner speaks in a group last: the notice still goes to their DM.
-  side.group("hello group", { addressed: true, fromOwner: true });
+  side.group("evening everyone, climbing tomorrow", { addressed: true, fromOwner: true });
   await h.idle();
   const groupBefore = textsIn(side, side.groupChat);
   await h.agent.sendNotification(raw("Backup finished."));
@@ -657,6 +675,7 @@ const groupCommandFromStranger: JourneyRun = async ({ h, side }) => {
 };
 
 const mediaLongWords: JourneyRun = async ({ h, side }) => {
+  h.repliesAssertedByJourney("a picture and words of its own");
   const dir = join(mockConfig.workspaceDir, "out");
   mkdirSync(dir, { recursive: true });
   const pic = join(dir, "map.png");

@@ -7,6 +7,7 @@ This file covers the path from a channel's hand-off to that message's answered t
 - `InboundTurns`: the transcript entry, the turn.
 - `DurableInbox` (`src/agent/durable-inbox.ts`): the `inbox` table in `data/tomo.db`.
 - `InboxReplay` (`src/agent/inbound-replay.ts`).
+- `InterruptedWakes` (`src/agent/interrupted-wakes.ts`): the turn after a start that reads what a restart cut short.
 - `Agent.start` and `Agent.stop`.
 
 For each invariant it says where the code keeps it, which test holds it, and what the owner sees when it breaks. It is written from the code; when the two disagree, the code is right and this file needs a fix.
@@ -32,7 +33,7 @@ The channels' custody outlives every world (`Source`): which messages the provid
 - **Telegram** confirms whatever the handler did.
 
 **Points** are every place the path makes durable state or talks to the outside:
-- each inbox write, through `DurableInbox`'s `fault` seam, inside its transaction, and after each statement of a write that spans several rows;
+- each inbox write (the wake marks included), through `DurableInbox`'s `fault` seam, inside its transaction, and after each statement of a write that spans several rows;
 - each transcript append and each pending-notes write;
 - each acknowledgement and each delivery;
 - each prompt a CLI takes.
@@ -57,7 +58,7 @@ The enumerated cases and their pinned codes are in `tests/helpers/ingress-cases.
 | `told-answered:<id>` | Told as cut short although its reply reached the person, from a process that was not killed. A kill between the reply and the done mark cannot know; a failed write or a clean stop can. |
 | `twice:<id>`, `rerun:<id>` | Taken by two CLI turns, in one process or across a restart. A retry after the CLI itself died is allowed. |
 | `delivered-twice:<id>` | More replies to it reached a chat than turns started with it. |
-| `misdelivered:<id>` | A reply to it reached another chat than its own (for the owner, any of their chats). |
+| `misdelivered:<id>` | A reply to it reached another chat than its own (for the owner, any of their chats); so did the reply of a turn that read it in an interrupted note (the wake turn). |
 | `order:<a>:<b>` | On one key, `b` reached the model before `a`, which arrived first. |
 | `acked-undurable:<id>` | imsg was told it was taken while no inbox row held it. |
 | `acked-undurable-untold:<id>` | The same for Telegram, and the owner was not told. |
@@ -73,7 +74,7 @@ The enumerated cases and their pinned codes are in `tests/helpers/ingress-cases.
 
 Ranked by how much each could hide.
 
-1. **A send in flight that did reach the chat.** A delivery is traced the moment it passes its point. A kill at any later point therefore leaves a delivered reply, and the checker sees a second one (`delivered-twice:`). What is not modelled is a send whose request reached Telegram while the process died before the call returned: the harness's send either happens or does not. That duplicate-answer class is invisible here, and it is the main risk of F3's fix.
+1. **A send in flight that did reach the chat.** A delivery is traced the moment it passes its point. A kill at any later point therefore leaves a delivered reply, and the checker sees a second one (`delivered-twice:`). What is not modelled is a send whose request reached Telegram while the process died before the call returned: the harness's send either happens or does not. That duplicate-answer class is invisible here, and it is the main risk of the wake turn (F3, fixed): its note says what the transcript shows was sent, and the transcript cannot show such a send, so the note says a reply may have arrived unrecorded and the model is asked to check the conversation.
 2. **Start timing.**
    - The scripted channels deliver their backlog inside `start()`, in order, and the settle window is 0. Production's imsg delivers rows as async watch notifications with a 1500 ms settle window (`imessageInboundSettleMs`).
    - Telegram's first update needs a `getUpdates` round trip after its `start()` returned.
@@ -99,8 +100,9 @@ Ranked by how much each could hide.
 | IR9 | A cron run is durable through the cron store: a run cut short is recorded as interrupted, the owner is messaged, and it is not re-run (`CronScheduler`, `CronStore.recoverInterrupted`). A continuity heartbeat is not durable at all. Neither has an inbox row; messages queued behind either are. | `handleCronMessage` (no `inbox.accept`); the cron store's run tokens | `ingress-ir9-ir11-synthetic-storage-attachments` |
 | IR10 | Unreadable is not empty: a damaged database is left as it was and the owner told. An inbox table that cannot be read replays nothing and keeps its rows. | `openInbox` (undefined on a throw); `DurableInbox.pending` (`[]` on a read error, rows kept) | `ingress-ir9-ir11-…` (IR10), `ingress-ir4-row-states`, `tests/durable-inbox.test.ts` |
 | IR11 | What a replayed, noted or recorded row references exists, or what Tomo writes for it says it does not. | `restoreMessage` (`ATTACHMENT_NOT_RESTORED`); the interrupted note (`attachmentWhere`); a not-processed record (`markerNote`) | `ingress-ir9-ir11-…` (IR11: F5, F6) |
+| IR12 | A message a restart cut short gets a turn at the next start without the person writing again: one turn per session, on its own session and audience, answering in the message's chat; at most two counted tries across starts, then the note waits and the owner is told once. | `InterruptedWakes.wakeAfterStart` (last in `Agent.start`); the mark written with the note (`markWakeDueOrThrow` in `replayInbox`'s transaction), counted before dispatch (`countWake`), cleared when the wake ends (`clearWake`) | `ingress-f3-wake`, `interrupted-wakes`, `ingress-ir4-row-states` ("F3 (fixed)"); the `misdelivered:` check and the absence of `waiting:` in every enumerated run |
 
-**IR1, "told to its session"**: the pending note reaches the model, and that guarantee ends there. It is delivery to the model, not an answer to the person. Whether the person hears anything is F3.
+**IR1, "told to its session"**: the pending note reaches the model, and that guarantee ends there. It is delivery to the model, not an answer to the person. That the person hears back is IR12: the wake turn reads the note and answers, or decides nothing is owed (`NO_REPLY`).
 
 **IR2, exceptions** (the code states each):
 - **Telegram's detached and chat-chained updates.** A voice message's download and transcription, and work queued behind it in the same chat, are confirmed to Telegram before they reach custody. A crash then loses that update (`telegram.ts`, `ingest`).
@@ -119,52 +121,28 @@ These are the points of one owner message over iMessage, a turn that answers it,
 | 3 | `inbox.recorded` | `userRecorded` / `recordedSeq` on the row | The entry without the mark: the replay finds it by its `inboxId` in the transcript's tail and does not write it again (Q1, fixed) |
 | 4 | `ack` | imsg's cursor (Telegram confirms at its next poll) | A recorded `received` row. The redelivery is a duplicate |
 | 5 | `inbox.start` | `received` → `started`, in the hand-off's hook | A `received` row: replayed whole, told as late. A message that arrives while Tomo is down can be answered first (F1) |
-| 6 | `pull` | The CLI takes the prompt (same hand-off as 5) | A `started` row: told as interrupted in a note, not rerun. When anyone hears of it is F3 |
-| 7 | `send` | A reply block reaches the chat | The same (F3) |
-| 8 | `transcript` (assistant) | The reply's transcript entry | A `started` row whose reply was delivered: the note says "your reply may be missing" (F3, Q4) |
-| 9 | `inbox.done` | `started` → `done`; prune after commit | The same. A failed write here, the process going on, is held and written with the next inbox write (F9, fixed) |
+| 6 | `pull` | The CLI takes the prompt (same hand-off as 5) | A `started` row: told as interrupted in a note, not rerun; the next start's wake turn reads it and answers (IR12) |
+| 7 | `send` | A reply block reaches the chat | The same; the note says the record shows nothing sent after it, and that a reply going out as Tomo stopped may still have arrived |
+| 8 | `transcript` (assistant) | The reply's transcript entry | A `started` row whose reply was delivered but not recorded: the same note (Q4) |
+| 9 | `inbox.done` | `started` → `done`; prune after commit | A `started` row whose reply is on record: the note says so, and the wake checks before answering again. A failed write here, the process going on, is held and written with the next inbox write (F9, fixed) |
 | 10 | `inbox.cleanStop` (stop) | The clean-stop mark, only when the inbound shutdown steps all worked | A start that counts replays |
 
 At recovery:
-- An interrupted note and the row's done mark are one transaction (`notes`, then `inbox.done` inside it).
+- An interrupted note, the row's done mark and its session's wake mark are one transaction (`notes`, then `inbox.done` and `inbox.wake` inside it).
+- After an unclean stop, the wake's dispatch is counted (`inbox.wake`) before it is queued; the wake clears its mark (`inbox.wake`) once it ends in a live process.
 - The replay counter (`inbox.replay`) is written before the replayed message is dispatched.
 - A stale or given-up row's transcript record and its done mark follow one another (`recordInboundItems`), so a crash between them writes the not-processed marker again; the user entry is found by its `inboxId` and written once.
 
 ## Findings
 
-Ranked by severity. Each one is pinned in a test (`pinnedIngress("F…")`); when a fix makes the test fail, update this section and flip the test. A pin that carries two findings (`"F1, F3"`) goes away when either is fixed. Likelihoods are estimates for one active owner, not measurements.
+Ranked by severity. Each one is pinned in a test (`pinnedIngress("F…")`); when a fix makes the test fail, update this section and flip the test. A pin that carries two findings goes away when either is fixed. Likelihoods are estimates for one active owner, not measurements.
 
 | Rank | Finding | Severity | Likelihood | Fix size |
 |---|---|---|---|---|
-| 1 | F3: a message a restart cut short gets no answer, and on some paths no word | High | High | M |
-| 2 | F1: a message sent while Tomo is down can be answered before older ones still in the inbox | Medium | Low to moderate | M |
-| 3 | F2: a message whose transcript entry cannot be written waits for the next start | Low | Low | S |
+| 1 | F1: a message sent while Tomo is down can be answered before older ones still in the inbox | Medium | Low to moderate | M |
+| 2 | F2: a message whose transcript entry cannot be written waits for the next start | Low | Low | S |
 
 Fixed findings keep their ids; each is a short record under "Fixed" below.
-
-### F3: a message a restart cut short gets no answer, and on some paths no word
-
-The note itself is designed: `started` rows are "only noted (the turn may have acted)" (`src/agent/AGENTS.md`). The defect is that nothing wakes the session to read it, so whether the person hears anything depends on how the process ended.
-
-- **Sequence**:
-  1. The row is `started` (the CLI had the prompt) when the process ends.
-  2. At start, `replayInbox` writes an interrupted note to the session's pending notes and closes the row.
-  3. No turn starts for it. The note rides the session's next turn.
-- **What the owner sees depends on how the process ended**:
-  - **A crash or a kill** (including a power loss): the owner is told once per streak that the last run did not stop cleanly and that "Anything it was doing then may not have finished" (`previousRunCrashed` / `previousRunKilled`, `tellUncleanExit` in `cli/start.ts`). The cut message itself gets no answer until the owner writes again.
-  - **`tomo update`** (which restarts with `--reason`), **a self-restart, `/login` or `/restore`**: the restart turn on that session reads the reason file (`consumeRestartReasonFile`, then `handleRestartForSession` or `handleContinuity` in `agent.ts`). Being the next turn there, it drains the interrupted note too, so the model sees both.
-  - **Silent**: a `tomo stop` or `tomo restart` with no reason, a launchd stop at Mac shutdown, and any group session (no restart turn goes there). Nobody is told; the note waits for the session's next message.
-  - Whichever path: a reply that was already delivered is followed, at that next turn, by a note telling the model the reply "may be missing … answer now if it was not". That invites a repeat (Q4).
-- **Likelihood**: high. Every crash mid-turn, and every clean stop or restart while a turn runs.
-- **Fix** (M): after replay, start one harness turn per session that has interrupted notes, on the note alone; the model answers what is owed or says `NO_REPLY`. The fix must also:
-  - cap it per message across starts, so a poison message that crashes Tomo is not quoted into a new turn every start (count it like `replays`);
-  - merge with the restart-reason turn when both are due on one session, so the owner gets one turn, not two;
-  - make the wake turn's note say when a reply may already have been delivered (`DELIVERY_UNKNOWN_MARKER` on the transcript line, a `send` before the cut), so the model checks before answering again. This is also where fidelity gap 1 bites: a reply that reached Telegram without Tomo knowing;
-  - keep the wake turn on the owner's session the owner's own: the interrupted note there is owner-audience (F8, fixed), and a group's turn must not be the one that reads it.
-- **Tests**:
-  - `ingress-ir4-row-states` ("F3: …").
-  - `waiting:` codes in `ingress-ir1-crashes-*`, `ingress-faults-restart` and `ingress-interleavings-*`.
-  - The tests that inspect the note (`ingress-ir6-audience`, `ingress-ir7-folded`, `ingress-ir9-ir11-…`) read it from disk or from the turn that read it, so they hold either way.
 
 ### F1: a message sent while Tomo is down can be answered before older ones still in the inbox
 
@@ -184,7 +162,6 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
   - `ingress-ir3-order` (both shapes).
   - `order:` codes in `ingress-ir1-crashes-*`.
   - `order:r1:r3` in `ingress-faults-restart`, where F2 leaves `r1` for replay and F1 lets `r3` overtake it.
-  - The dry run's `waiting:r1` in `ingress-ir1-crashes-restart` (`"F1, F3"`): `r1`'s note is queued after `r3` already ran.
 
 ### F2: a message whose transcript entry cannot be written waits for the next start
 
@@ -197,6 +174,8 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
 ### Fixed
 
 What each fixed finding's fix guarantees, and the test that holds it.
+
+- **F3**: a message whose turn a restart cut short (its row `started`) is answered at the next start without the person writing again (IR12). The replay writes the interrupted note, closes the rows and marks the session owed a wake (`DurableInbox.markWakeDueOrThrow`: a `meta` row `inbox_wake:<key>` with the newest message's reply target, inbound chat and time) in one transaction. Last in `Agent.start`, `InterruptedWakes.wakeAfterStart` queues one turn per marked session on its session queue (`BackgroundTurns.runInterruptedWake`): the note drained ahead of a short `inbox`/`wake` prompt, replying to the message's reply target (else, for a private chat, the chat it came from; for a group, no wake), as a reply goes (no doorbell; a strict-delivery group's text kept out; errors kept out of the chat and told to the owner). Queued last, so a turn queued there at start reads the note first and the wake finds no interrupted note and runs no model call: the restart notice (`tomo update`, a self-restart, `/login`, `/restore`), the interrupted-subagents check, and an own-audience replayed message (the wake is not queued at all on a session that got one: its turn reads the note, older first in the prompt). On the owner's session the wake is the owner's own turn, on the full prompt, so it drains the owner-audience note (F8); a summoned group's turn there still does not. No wake (the mark cleared, the note left for the next turn): a task or space key, a group paused, no longer allowlisted, summoned into the owner's session or over its daily budget, a message older than `inboxReplayMaxAgeMinutes` (a long downtime, a restored backup), or a stop under way. The cap: after an unclean stop each dispatch is counted before it is queued (`countWake`); a mark at two after an unclean stop is cleared with no wake, the note left for the next message, and the owner told once (`inbox.wakeGivenUp`, only for the owner's session, not when the same start's `inbox.givenUp` notice went out). The wake clears its mark once it ends in a live process, however it ended (its notes go back by the turn runner's rules), so nothing retries it; a stop that cuts it short keeps the mark and the next start, clean, runs it again uncounted. The note says, per message, what the transcript shows was sent after it: something (check before answering again), a reply of unknown fate (`DELIVERY_UNKNOWN_MARKER`), nothing (with a reply going out as Tomo stopped possibly arrived), or that it cannot tell. What the owner sees, by ending: a crash or kill, a plain `tomo stop`/`restart`, a launchd stop, a group: the answer (or nothing, when the model finds nothing owed), plus the existing unclean-exit notice after a crash or kill; `tomo update`, a self-restart, `/login`, `/restore`: the restart turn answers (through `send_message`, as before), one turn; a poison message: two wakes, then one notice. Held by `ingress-f3-wake` (each merge, each case with no wake, the cap and its one notice, a clean stop's re-run, a wake whose CLI dies, the note's wording, the owner's full prompt), `interrupted-wakes` (the same at unit level, and the note's lines), `durable-inbox` (the marks), `ingress-ir4-row-states` ("F3 (fixed)"), and every enumerated run, which pins no `waiting:` code and checks where a wake's reply went (`misdelivered:`).
 
 - **F8**: a note quoting what was said on the owner's session is owner-audience (`markOwnerAudience`): the interrupted-turn note `replayInbox` writes for a `dm:` key, the browser's interrupted-requests note (`Agent.noteInterruptedWebRequests`), and the `interrupted-agents` note listing the subagents and commands a restart or a forced compaction cut off (`InterruptedAgentNotices`: it quotes their descriptions and transcript paths). A summoned group's turn there (`holdOwnerAudience`) does not drain it; the owner's own next turn does. The other notes recovery queues on the owner's session are marked too (the stale sub-session note, the group give-up notice `tellDeferredGivenUp`, `skipped-message`). A group's or task's note is unmarked: only a `dm:` key runs turns that are not its own audience. Held by `ingress-f8-interrupted-note-audience` (both sides, for the inbox note and the interrupted-agents one) and `web-routing` ("holds the interrupted-browser-messages note back …").
 
@@ -221,9 +200,9 @@ These are deliberate, or at least defensible. Each is pinned so that changing it
 - **Q3: a start mark that cannot be written** is retried once, then held in memory. The owner is warned, and a crash before the turn ends runs the message again.
   - Pinned in `ingress-ir4-row-states`.
   - *Recommended: keep.*
-- **Q4: a stop cuts running turns.** The reply may have reached the owner yet be recorded `[delivery status unknown]`, and the next turn is told it may be missing. Letting a turn finish would hold shutdown for a whole turn.
-  - Pinned in `ingress-ir8-shutdown`.
-  - *Recommended: keep, and handle the delivered-or-not question in F3's wake turn.*
+- **Q4: a stop cuts running turns.** The reply may have reached the owner yet be recorded `[delivery status unknown]`. The interrupted note says so for that message (a reply going out when Tomo stopped, fate unknown), or that a reply is on record, or that none is, and the wake turn at the next start reads it and is asked to check before answering again. Letting a turn finish would hold shutdown for a whole turn.
+  - Pinned in `ingress-ir8-shutdown`; the note's wording in `interrupted-wakes` and `ingress-f3-wake`.
+  - *Recommended: keep.*
 - **Q5: no inbox, no custody.** A damaged database starts the daemon without an inbox. The owner is told about notes and sub-sessions, not about messages. imsg is then told messages were taken that exist only in memory, and a crash loses them. Refusing them would leave Tomo deaf until a repair.
   - Pinned in `ingress-ir9-ir11-…` (IR10).
   - *Recommended: keep, but the owner's notice must say incoming messages are not crash-safe until `tomo db repair`.*
@@ -235,7 +214,8 @@ These are deliberate, or at least defensible. Each is pinned so that changing it
 - **Q9: a note read by a turn whose settle write fails is read again after the next start.** `PendingNotesQueue.settle` cannot write, so the store still holds the note (persisted as in flight). After a restart the next turn reads it again, with the mark that says it "may already have partly answered it".
   - Pinned in `ingress-ir4-row-states` ("Q9"), as `told-twice:`.
   - The same happens when a kill lands while the note's turn runs (the `deep` codes of `ingress-ir1-crashes-*` at `INGRESS_CRASH_DEPTH=2`).
-  - At-least-once for notes, labelled; the alternative loses the note. No recommendation yet. At depth 1 it shows in the enumeration only once F1 or F3 puts a turn after the replay in the same process.
+  - The wake turn puts a turn after the replay in the same process, so it shows at depth 1 too: `told-twice:r1` in `ingress-ir1-crashes-restart` (a kill while the wake that read `r1`'s note runs, before it settles; the next start's wake reads it again) and in `ingress-faults-restart` (that wake's settle write fails).
+  - At-least-once for notes, labelled; the alternative loses the note. No recommendation yet.
 
 ## Gaps closed and not covered
 
@@ -243,5 +223,5 @@ These are deliberate, or at least defensible. Each is pinned so that changing it
 - **Not covered**:
   - What a turn does once dispatched (retries, steers inside the CLI, delivery): `docs/turn-dispatch-invariants.md`.
   - The channels' own code: imsg's watcher, cursor and GUID store; grammY's polling and offset. The harness models their custody, not their implementation (see the fidelity list).
-  - The web channel (its journal replaces the inbox), sub-session (`task:`) and space keys, `/summon` (the interrupted note's audience is held at unit level), the deferred-group line (`keepWaiting`) beyond its replay, and self-restart (`markSelfRestart`).
+  - The web channel (its journal replaces the inbox, and an interrupted browser request is not woken), sub-session (`task:`) and space keys, `/summon` (the interrupted note's audience is held at unit level, and a summoned group's wake is refused at unit level), the deferred-group line (`keepWaiting`) beyond its replay, and self-restart (`markSelfRestart`) beyond one wake test that marks the row by hand.
   - The next slices, in order: JSONL rewriters and compaction (`src/lcm/`), the session registry (`src/sessions/`), the cron store and scheduler (`src/cron/`), the sub-session store.

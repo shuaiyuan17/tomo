@@ -23,7 +23,7 @@ const handoffs = (h: InstanceType<typeof H.IngressHarness>, id: string) =>
  * run half. A message refused stays with its channel; one accepted and
  * queued, or accepted after the stop began, starts no turn and is replayed by
  * the next start; a turn running is cut short and its message told to the
- * session as interrupted (Q4, F3).
+ * session as interrupted (Q4), which the next start's wake turn reads (IR12).
  */
 describe("IR8: shutdown", () => {
   it("F4 (fixed): a hand-off landing while the stop waits for the channels starts no turn; the next start replays it whole", async () => {
@@ -144,7 +144,7 @@ describe("IR8: shutdown", () => {
       await h.boot();
       const facts = factsOf(h);
       expect(facts.trace.filter((e) => e.type === "deliver" && e.world === 1).length).toBeLessThanOrEqual(1);
-      expect(checkIngress(facts, { final: true }).filter((c) => !c.startsWith("waiting:"))).toEqual([]);
+      expect(checkIngress(facts, { final: true })).toEqual([]);
       await h.stop();
     });
   });

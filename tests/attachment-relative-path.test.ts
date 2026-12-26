@@ -147,6 +147,7 @@ function directSend(opts: { unsandboxed: boolean; barredTurn?: boolean; channel?
     isPrivateMemoryBarred: () => opts.barredTurn ?? true,
     isAttachmentBarred: (_key, path) => barred(path),
     getSummonedIdentity: () => undefined,
+    isAllowedGroup: () => true,
     dmReplyTarget: () => undefined,
     sessionReplyTarget: (key) => replyTargetFromRawSessionKey(key),
     appendAssistantTranscript: () => {},
@@ -157,7 +158,8 @@ function directSend(opts: { unsandboxed: boolean; barredTurn?: boolean; channel?
     originAudience: () => undefined,
     runDelegateTurn: async () => true,
   } as ConstructorParameters<typeof ProactiveSendService>[0]);
-  const target = `${channel.name}:-100270`;
+  // A group chat on either channel: a group's turn may send only to a group or the owner.
+  const target = channel.name === "imessage" ? "imessage:any;+;chat100270" : `${channel.name}:-100270`;
   return { channel, judged, mirrored, send: (text: string) => service.sendToSession(target, text, GROUP) };
 }
 

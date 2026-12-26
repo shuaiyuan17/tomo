@@ -309,6 +309,7 @@ function directSend(channel: Channel) {
     isPrivateMemoryBarred: () => false,
     isAttachmentBarred: () => false,
     getSummonedIdentity: () => undefined,
+    isAllowedGroup: () => true,
     dmReplyTarget: () => undefined,
     sessionReplyTarget: (key) => replyTargetFromRawSessionKey(key),
     appendAssistantTranscript: () => {},
@@ -332,7 +333,7 @@ describe("send_message", () => {
 
   it("to the owner, attaching the file by MEDIA: and linking it: the file goes once", async () => {
     const { channel, files } = await imsg();
-    await directSend(channel).sendToSession(`imessage:${DM_GUID}`, `[The plan](shelf://plan.html)\nMEDIA:${PLAN}`);
+    await directSend(channel).sendToSession(`imessage:${DM_GUID}`, `[The plan](shelf://plan.html)\nMEDIA:${PLAN}`, "dm:shuai");
     expect(files()).toEqual([PLAN]);
     await channel.stop();
   });

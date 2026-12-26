@@ -77,6 +77,9 @@ interface Harness {
   delegated: Array<{ systemMsg: string; sessionKey: string; deliveryTarget?: { channelName: string; chatId: string }; audiences?: string[] }>;
 }
 
+/** A caller whose turn is the owner's own (the harness bars no session). */
+const OWNER_TURN = "dm:alice";
+
 function makeHarness(overrides: Partial<Deps> = {}, channel = new FakeChannel()): Harness {
   const transcript: Harness["transcript"] = [];
   const notes: Harness["notes"] = [];
@@ -88,6 +91,8 @@ function makeHarness(overrides: Partial<Deps> = {}, channel = new FakeChannel())
     isPrivateMemoryBarred: () => false,
     isAttachmentBarred: () => false,
     getSummonedIdentity: () => undefined,
+    // Every group counts as allowlisted, as the agent harness's open channels do.
+    isAllowedGroup: () => true,
     dmReplyTarget: () => undefined,
     sessionReplyTarget: (key) => replyTargetFromRawSessionKey(key),
     appendAssistantTranscript: (sessionKey, content, channelName) => {
@@ -113,13 +118,19 @@ describe("ProactiveSendService.sendToSession", () => {
     const h = makeHarness();
     mockConfig.identities = [];
 
-    const unknown = await h.service.sendToSession("nobody", "hi");
+    const unknown = await h.service.sendToSession("nobody", "hi", OWNER_TURN);
     expect(unknown.ok).toBe(false);
     if (!unknown.ok) expect(unknown.error).toMatch(/unknown target/i);
 
-    const offline = await h.service.sendToSession("imessage:+15551234567", "hi");
+    const offline = await h.service.sendToSession("imessage:+15551234567", "hi", OWNER_TURN);
     expect(offline.ok).toBe(false);
     if (!offline.ok) expect(offline.error).toMatch(/not connected/i);
+    // With no caller, the send is judged as a group's: neither is said.
+    for (const target of ["nobody", "imessage:+15551234567"]) {
+      const anonymous = await h.service.sendToSession(target, "hi");
+      expect(anonymous.ok).toBe(false);
+      if (!anonymous.ok) expect(anonymous.error).toContain("a group's turn may message only the owner");
+    }
     expect(h.channel.sent).toHaveLength(0);
   });
 
@@ -205,7 +216,7 @@ describe("ProactiveSendService.sendToSession", () => {
       try {
         const h = makeHarness();
 
-        await h.service.sendToSession("telegram:12345", `${fabricated}\nMEDIA:${photo}`);
+        await h.service.sendToSession("telegram:12345", `${fabricated}\nMEDIA:${photo}`, OWNER_TURN);
 
         expect(h.channel.sent[0]).toEqual({ chatId: "12345", text: `${FABRICATED_MARKER_NOTICE}\n${fabricated}` });
         expect(h.channel.sent[1]).toEqual({ chatId: "12345", photo, text: "" });
@@ -219,7 +230,7 @@ describe("ProactiveSendService.sendToSession", () => {
       const h = makeHarness();
       const quoted = `Here is the log you asked for:\n\`\`\`\n${stamp} hi\n\`\`\``;
 
-      const result = await h.service.sendToSession("telegram:12345", quoted);
+      const result = await h.service.sendToSession("telegram:12345", quoted, OWNER_TURN);
 
       expect(h.channel.sent).toEqual([{ chatId: "12345", text: quoted }]);
       expect(result).toEqual({ ok: true });
@@ -229,7 +240,7 @@ describe("ProactiveSendService.sendToSession", () => {
     it("joins the guard note with an effect note when both apply", async () => {
       const h = makeHarness();
 
-      const result = await h.service.sendToSession("telegram:12345", fabricated, undefined, { effect: "confetti" });
+      const result = await h.service.sendToSession("telegram:12345", fabricated, OWNER_TURN, { effect: "confetti" });
 
       expect(result.ok && result.note).toMatch(/fabricated inbound marker.*does not support iMessage effects/s);
     });
@@ -287,6 +298,7 @@ describe("ProactiveSendService.sendToSession", () => {
       const result = await h.service.sendToSession(
         "telegram:12345",
         `here\nMEDIA:"${imagePath}"\nSTICKER:CAAC123`,
+        OWNER_TURN,
       );
 
       expect(result).toEqual({ ok: true });
@@ -307,7 +319,7 @@ describe("ProactiveSendService.sendToSession", () => {
       { id: "g-1", text: "dinner plans?", timestamp: 1, fromMe: false },
     ];
 
-    const result = await h.service.sendToSession("telegram:12345", "Friday works", undefined, { replyTo: "dinner" });
+    const result = await h.service.sendToSession("telegram:12345", "Friday works", OWNER_TURN, { replyTo: "dinner" });
 
     expect(result).toEqual({ ok: true });
     expect(h.channel.sent).toEqual([{ chatId: "12345", text: "Friday works", replyTo: "g-1" }]);
@@ -320,7 +332,7 @@ describe("ProactiveSendService.sendToSession", () => {
       { id: "theirs", text: "any update?", timestamp: 1, fromMe: false },
     ];
 
-    const result = await h.service.sendToSession("telegram:12345", "Update: done", undefined, { replyTo: "get back to you" });
+    const result = await h.service.sendToSession("telegram:12345", "Update: done", OWNER_TURN, { replyTo: "get back to you" });
 
     expect(result).toEqual({ ok: true });
     expect(h.channel.sent).toEqual([{ chatId: "12345", text: "Update: done", replyTo: "mine" }]);
@@ -330,7 +342,7 @@ describe("ProactiveSendService.sendToSession", () => {
     const h = makeHarness();
     h.channel.recent = [{ id: "g-1", text: "hello", timestamp: 1, fromMe: false }];
 
-    const result = await h.service.sendToSession("telegram:12345", "hi", undefined, { replyTo: "nonexistent" });
+    const result = await h.service.sendToSession("telegram:12345", "hi", OWNER_TURN, { replyTo: "nonexistent" });
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toMatch(/no recent message/i);
@@ -343,7 +355,7 @@ describe("ProactiveSendService.sendToSession", () => {
       appendAssistantTranscript: () => { throw new Error("disk full"); },
     });
 
-    const result = await h.service.sendToSession("telegram:12345", "delivered once");
+    const result = await h.service.sendToSession("telegram:12345", "delivered once", OWNER_TURN);
 
     expect(result).toEqual({ ok: true });
     expect(h.channel.sent).toHaveLength(1);
@@ -352,7 +364,7 @@ describe("ProactiveSendService.sendToSession", () => {
   it("passes a normalized effect through to an iMessage send", async () => {
     const h = makeHarness({}, new FakeChannel("imessage"));
 
-    const result = await h.service.sendToSession("imessage:+15551234567", "Congrats!!", undefined, { effect: " Confetti " });
+    const result = await h.service.sendToSession("imessage:+15551234567", "Congrats!!", OWNER_TURN, { effect: " Confetti " });
 
     expect(result).toEqual({ ok: true });
     expect(h.channel.sent).toEqual([{ chatId: "+15551234567", text: "Congrats!!", effect: "confetti" }]);
@@ -361,7 +373,7 @@ describe("ProactiveSendService.sendToSession", () => {
   it("still sends the text when the effect name is a typo, and teaches via the note", async () => {
     const h = makeHarness({}, new FakeChannel("imessage"));
 
-    const result = await h.service.sendToSession("imessage:+15551234567", "pew pew", undefined, { effect: "laser" });
+    const result = await h.service.sendToSession("imessage:+15551234567", "pew pew", OWNER_TURN, { effect: "laser" });
 
     // The failure model everywhere in this feature: the text always delivers,
     // the effect is dropped from the wire and the note says so. A typo'd name
@@ -375,7 +387,7 @@ describe("ProactiveSendService.sendToSession", () => {
   it("drops the effect with a note on channels that cannot render it", async () => {
     const h = makeHarness();
 
-    const result = await h.service.sendToSession("telegram:12345", "big news", undefined, { effect: "confetti" });
+    const result = await h.service.sendToSession("telegram:12345", "big news", OWNER_TURN, { effect: "confetti" });
 
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.note).toMatch(/effect "confetti" was ignored/i);
@@ -390,7 +402,7 @@ describe("ProactiveSendService.sendToSession", () => {
     const photo = join(dir, "pic.png");
     writeFileSync(photo, "fake");
     try {
-      const result = await h.service.sendToSession("imessage:+15551234567", `celebrate!\nMEDIA:${photo}`, undefined, { effect: "confetti" });
+      const result = await h.service.sendToSession("imessage:+15551234567", `celebrate!\nMEDIA:${photo}`, OWNER_TURN, { effect: "confetti" });
 
       expect(result).toEqual({ ok: true });
       expect(h.channel.sent).toEqual([
@@ -970,7 +982,7 @@ describe("ProactiveSendService direct mode: text + pictures as one grouped messa
       const channel = new GroupingChannel();
       const h = makeHarness({}, channel);
       const text = `看这个\nMEDIA:${a}\n还有\nMEDIA:"${b}"`;
-      const result = await h.service.sendToSession("imessage:+15551234567", text);
+      const result = await h.service.sendToSession("imessage:+15551234567", text, OWNER_TURN);
       expect(result).toEqual({ ok: true });
       expect(channel.groups).toEqual([{ chatId: "+15551234567", parts: [{ text: "看这个" }, { file: a }, { text: "还有" }, { file: b }] }]);
       expect(channel.sent).toEqual([]);
@@ -982,11 +994,11 @@ describe("ProactiveSendService direct mode: text + pictures as one grouped messa
     await withPhotos(async (a) => {
       const channel = new GroupingChannel();
       const h = makeHarness({}, channel);
-      await h.service.sendToSession("imessage:+15551234567", `Intro\nMEDIA:${a} after\n\n    indented code\n  more`);
+      await h.service.sendToSession("imessage:+15551234567", `Intro\nMEDIA:${a} after\n\n    indented code\n  more`, OWNER_TURN);
       expect(channel.groups[0].parts).toEqual([{ text: "Intro" }, { file: a }, { text: "after\n\n    indented code\n  more" }]);
-      await h.service.sendToSession("imessage:+15551234567", `Intro\nMEDIA:${a}\n    indented code`);
+      await h.service.sendToSession("imessage:+15551234567", `Intro\nMEDIA:${a}\n    indented code`, OWNER_TURN);
       expect(channel.groups[1].parts).toEqual([{ text: "Intro" }, { file: a }, { text: "    indented code" }]);
-      await h.service.sendToSession("imessage:+15551234567", `Intro\nMEDIA:${a}\n    indented code\nSTICKER:${a}`);
+      await h.service.sendToSession("imessage:+15551234567", `Intro\nMEDIA:${a}\n    indented code\nSTICKER:${a}`, OWNER_TURN);
       expect(channel.groups[2].parts).toEqual([{ text: "Intro" }, { file: a }, { text: "    indented code" }]);
     });
   });
@@ -995,7 +1007,7 @@ describe("ProactiveSendService direct mode: text + pictures as one grouped messa
     await withPhotos(async (a) => {
       const channel = new GroupingChannel(() => markNothingSent(new Error("not_started")));
       const h = makeHarness({}, channel);
-      const result = await h.service.sendToSession("imessage:+15551234567", `hi\nMEDIA:${a}`);
+      const result = await h.service.sendToSession("imessage:+15551234567", `hi\nMEDIA:${a}`, OWNER_TURN);
       expect(result).toEqual({ ok: true });
       expect(channel.groups).toHaveLength(1);
       expect(channel.sent).toEqual([
@@ -1009,7 +1021,7 @@ describe("ProactiveSendService direct mode: text + pictures as one grouped messa
     await withPhotos(async (a) => {
       const channel = new GroupingChannel(() => new Error("imsg grouped send outcome unknown"));
       const h = makeHarness({}, channel);
-      await expect(h.service.sendToSession("imessage:+15551234567", `hi\nMEDIA:${a}`)).rejects.toThrow("outcome unknown");
+      await expect(h.service.sendToSession("imessage:+15551234567", `hi\nMEDIA:${a}`, OWNER_TURN)).rejects.toThrow("outcome unknown");
       expect(channel.groups).toHaveLength(1);
       expect(channel.sent).toEqual([]);
     });
@@ -1022,7 +1034,7 @@ describe("ProactiveSendService direct mode: text + pictures as one grouped messa
       try {
         const mirrored: string[] = [];
         const h = makeHarness({ mirrorMedia: (_key: string, _ref: string, path: string) => { mirrored.push(path); } });
-        expect(await h.service.sendToSession("telegram:12345", "hi\nMEDIA:~/a.png\nSTICKER:~/b.png")).toEqual({ ok: true });
+        expect(await h.service.sendToSession("telegram:12345", "hi\nMEDIA:~/a.png\nSTICKER:~/b.png", OWNER_TURN)).toEqual({ ok: true });
         expect(h.channel.sent).toEqual([
           { chatId: "12345", text: "hi" },
           { chatId: "12345", photo: a, text: "" },
@@ -1039,7 +1051,7 @@ describe("ProactiveSendService direct mode: text + pictures as one grouped messa
     await withPhotos(async (a) => {
       const channel = new GroupingChannel();
       const h = makeHarness({}, channel);
-      await h.service.sendToSession("imessage:+15551234567", `yay\nMEDIA:${a}`, undefined, { effect: "confetti" });
+      await h.service.sendToSession("imessage:+15551234567", `yay\nMEDIA:${a}`, OWNER_TURN, { effect: "confetti" });
       expect(channel.groups).toEqual([]);
       expect(channel.sent.map((m) => (m.photo ? "photo" : "text"))).toEqual(["text", "photo"]);
     });

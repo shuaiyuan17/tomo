@@ -57,7 +57,7 @@ The enumerated cases and their pinned codes are in `tests/helpers/ingress-cases.
 | `told-twice:<id>` | Told to its session as interrupted in two notes, or one read twice. |
 | `told-answered:<id>` | Told as cut short although its reply reached the person, from a process that was not killed. A kill between the reply and the done mark cannot know; a failed write or a clean stop can. |
 | `twice:<id>`, `rerun:<id>` | Taken by two CLI turns, in one process or across a restart. A retry after the CLI itself died is allowed. |
-| `delivered-twice:<id>` | More replies to it reached a chat than turns started with it. |
+| `delivered-twice:<id>` | More replies to it reached a chat than turns started with it; or, after an earlier answer, a turn that read it in an interrupted note (a wake) answered again although the note did not warn that it may be answered (the record showed nothing sent, and the note had not been read before). Whether a warned model holds back is not modelled: the scripted reply always answers. |
 | `misdelivered:<id>` | A reply to it reached another chat than its own (for the owner, any of their chats); so did the reply of a turn that read it in an interrupted note (the wake turn). |
 | `order:<a>:<b>` | On one key, `b` reached the model before `a`, which arrived first. |
 | `acked-undurable:<id>` | imsg was told it was taken while no inbox row held it. |
@@ -140,7 +140,8 @@ Ranked by severity. Each one is pinned in a test (`pinnedIngress("F…")`); when
 | Rank | Finding | Severity | Likelihood | Fix size |
 |---|---|---|---|---|
 | 1 | F1: a message sent while Tomo is down can be answered before older ones still in the inbox | Medium | Low to moderate | M |
-| 2 | F2: a message whose transcript entry cannot be written waits for the next start | Low | Low | S |
+| 2 | F10: a reply that reached the chat as Tomo died, before its transcript entry, is answered again by the wake | Low to medium | Low | M |
+| 3 | F2: a message whose transcript entry cannot be written waits for the next start | Low | Low | S |
 
 Fixed findings keep their ids; each is a short record under "Fixed" below.
 
@@ -162,6 +163,14 @@ Fixed findings keep their ids; each is a short record under "Fixed" below.
   - `ingress-ir3-order` (both shapes).
   - `order:` codes in `ingress-ir1-crashes-*`.
   - `order:r1:r3` in `ingress-faults-restart`, where F2 leaves `r1` for replay and F1 lets `r3` overtake it.
+
+### F10: a reply that reached the chat as Tomo died, before its transcript entry, is answered again by the wake
+
+- **Sequence**: a turn's reply block is delivered; the process dies before the block's transcript entry is written (and so before the row's done mark). At the next start the interrupted note says, truthfully, that the record showed nothing sent after the message, adding that a reply going out as Tomo stopped may still have arrived; the wake turn cannot see the reply and answers again.
+- **Owner sees**: the same answer twice. Before the wake, the same note rode the session's next turn ("your reply may be missing"), with the same risk, but only once the person wrote again.
+- **Likelihood**: low: the window is the time between a send returning and its transcript append, in a process that dies right then.
+- **Fix** (M): record the block before the send as of unknown delivery (`DELIVERY_UNKNOWN_MARKER`) and settle it after, so a kill in between leaves "a reply was going out"; the note's wording for that case already tells the model the reply may have arrived.
+- **Tests**: `delivered-twice:` codes at the `transcript` (assistant) point in `ingress-ir1-crashes-*` (`"F10"`); the checker's own test in `ingress-harness-checkers`.
 
 ### F2: a message whose transcript entry cannot be written waits for the next start
 

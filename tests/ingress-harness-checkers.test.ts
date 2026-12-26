@@ -3,6 +3,7 @@ import { GROUP_PROMPT_MARK, SHARED_PROMPT_MARK } from "./helpers/agent-mocks.js"
 import { checkIngress, type RunFacts } from "./helpers/ingress-checker.js";
 import { GROUP_KEY, groupMsg, OWNER_IMSG, ownerMsg, strangerMsg } from "./helpers/ingress-harness.js";
 import type { TurnRecord } from "./helpers/ingress-harness.js";
+import { INTERRUPTED_NOTE_MARKER } from "../src/agent/pending-notes-queue.js";
 
 /** The ingress checker on hand-made traces: each code fires on its violation, and not on the allowed shapes. */
 
@@ -97,6 +98,30 @@ describe("checkIngress", () => {
     expect(woke(g, GROUP_KEY, OWNER_IMSG)).toEqual(["misdelivered:g"]);
     // A delivery quoting the note but not a turn's reply is not one.
     expect(checkIngress(facts({ sent: [a], turns: [wake("dm:owner", a.text)], trace: [{ type: "deliver", world: 1, chatId: g.chatId, text: NOTE(a.text) }] }))).toEqual([]);
+  });
+
+  it("delivered-twice: a wake's answer after an earlier answer, unless its note warned the model it may be answered", () => {
+    const wakeOn = (note: string) => turn([`${note}\n\n<tomo-event type="inbox" name="wake">answer it</tomo-event>`], { world: 2 });
+    const run = (note: string, earlier: Array<ReturnType<typeof reply>>) => checkIngress(facts({
+      sent: [a], turns: [turn(["alpha text"], { end: undefined }), wakeOn(note)],
+      trace: [...earlier, { type: "deliver", world: 2, chatId: OWNER_IMSG, text: `re:${note}` }],
+    }));
+    const blind = NOTE("alpha text\n  [When Tomo restarted, its record showed nothing sent after it.]");
+    const sent = NOTE("alpha text\n  [When Tomo restarted, its record showed something sent in this conversation after it: check it before answering again.]");
+    const tried = `${INTERRUPTED_NOTE_MARKER}\n${blind}`;
+    // The reply reached the chat, and a wake whose note could not show it answers again.
+    expect(run(blind, [reply("alpha text")])).toContain("delivered-twice:a");
+    // Warned: the record showed the reply, or the note was read before.
+    expect(run(sent, [reply("alpha text")])).not.toContain("delivered-twice:a");
+    expect(run(tried, [reply("alpha text")])).not.toContain("delivered-twice:a");
+    // The wake's answer alone is one answer.
+    expect(run(blind, [])).not.toContain("delivered-twice:a");
+    // Two wakes, the second blind, answer twice.
+    const twice = checkIngress(facts({
+      sent: [a], turns: [turn(["alpha text"], { end: undefined }), wakeOn(blind), wakeOn(blind)],
+      trace: [{ type: "deliver", world: 2, chatId: OWNER_IMSG, text: `re:${blind}` }, { type: "deliver", world: 3, chatId: OWNER_IMSG, text: `re:${blind}` }],
+    }));
+    expect(twice).toContain("delivered-twice:a");
   });
 
   it("twice in one process, rerun across processes; a retry after the CLI died is allowed", () => {

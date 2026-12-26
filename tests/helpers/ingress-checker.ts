@@ -1,5 +1,6 @@
 import { GROUP_PROMPT_MARK, SHARED_PROMPT_MARK } from "./agent-mocks.js";
 import { transcriptFileStem } from "../../src/sessions/transcript-names.js";
+import { INTERRUPTED_NOTE_MARKER } from "../../src/agent/pending-notes-queue.js";
 import type { DiskState, IngressHarness, Msg, TraceEvent, TurnRecord } from "./ingress-harness.js";
 
 /**
@@ -102,6 +103,11 @@ const isReplyTo = (text: string, m: Pick<Msg, "text">): boolean => text.startsWi
 const answersNoteOf = (text: string, m: Pick<Msg, "text">): boolean =>
   /(^|\n)re:/.test(text) && (text.match(INTERRUPTED) ?? []).some((note) => note.includes(m.text));
 
+/** Every interrupted note quoting `m` in `text` warned that `m` may already be answered: the record showed something sent after it, or the note was read before (INTERRUPTED_NOTE_MARKER). */
+const warnedAnswered = (text: string, m: Pick<Msg, "text">): boolean =>
+  [...text.matchAll(INTERRUPTED)].filter((n) => n[0].includes(m.text))
+    .every((n) => n[0].includes("its record showed something sent") || text.slice(0, n.index).endsWith(`${INTERRUPTED_NOTE_MARKER}\n`));
+
 /** Every interrupted-turn note quoting `m`: read by a turn that completed, or still on disk, with the session it is for. */
 export function interruptedNotesOf(f: Pick<RunFacts, "turns" | "disk">, m: Pick<Msg, "text">): Array<{ key: string; note: string; turn?: TurnRecord }> {
   return [
@@ -165,7 +171,13 @@ export function checkIngress(f: RunFacts, opts: CheckOptions = {}): string[] {
     const misplaced = (d: { chatId: string }) => (m.isGroup ? d.chatId !== m.chatId : !ownerChats.has(d.chatId));
     if (replies.some(misplaced) || delivered.some((d) => answersNoteOf(d.text, m) && misplaced(d))) add(`misdelivered:${m.id}`);
     const starters = takes.filter((t) => outsideEnvelopes(t.turn.prompts[0] ?? "").includes(m.text)).length;
-    if (replies.length > Math.max(starters, 1)) add(`delivered-twice:${m.id}`);
+    // The answer of a turn that read it in a note (a wake's) is an answer too: after an earlier
+    // answer it is a second one, unless the note warned the model it may already be answered (the
+    // record showed something sent, or the note was read before); whether the model then holds
+    // back is not modelled, the scripted reply always answers.
+    const answers = delivered.filter((d) => isReplyTo(d.text, m) || answersNoteOf(d.text, m));
+    const blindAgain = answers.slice(1).some((d) => !isReplyTo(d.text, m) && !warnedAnswered(d.text, m));
+    if (replies.length > Math.max(starters, 1) || blindAgain) add(`delivered-twice:${m.id}`);
 
     // IR1 (at most once): one turn takes it, or a second only after a CLI died under the first (R1).
     if (takes.length > 1) {

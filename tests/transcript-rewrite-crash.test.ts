@@ -33,52 +33,37 @@ async function expectRun(r: Runnable, inj: Injection, allowed: Record<string, Al
   expect(runs).toBeGreaterThanOrEqual(minRuns);
 }
 
-/** A failure after the rename throws (chmod) and skips the drain and the trigger: F3. A lost trigger alone: F2. */
-const writeFaults = (trigger: boolean): Record<string, Allowed> => ({
-  "false-fail": { id: "F3", at: ["chmod:session"] },
-  ...(trigger ? { "no-trigger": { id: "F2", at: ["appendFile:trigger", "chmod:session"] } } : {}),
-});
+/** Nothing after the rename throws (the mode is set on the temp, the drain reports): a failed trigger append is all that remains, F2. */
+const writeFaults = (trigger: boolean): Record<string, Allowed> => (trigger ? { "no-trigger": { id: "F2", at: ["appendFile:trigger"] } } : {});
 
 describe("compact (the chain-checked rollup)", () => {
   const r = sdk(COMPACT);
   it("killed before each write point", () => expectRun(r, KILL_BEFORE, {
     "orphan-verify": { id: "F6", at: ["writeFile:verify"] },
-    "no-trigger": { id: "F2", at: ["appendFile:trigger", "chmod:session", "fsync:dir"] },
+    "no-trigger": { id: "F2", at: ["appendFile:trigger", "fsync:dir"] },
   }, 20));
   it("killed after each write point", () => expectRun(r, KILL_AFTER, {
     "orphan-verify": { id: "F6", at: ["mkdir:verify"] },
-    "no-trigger": { id: "F2", at: ["chmod:session", "fsync:dir", "rename:session"] },
+    "no-trigger": { id: "F2", at: ["fsync:dir", "rename:session"] },
   }, 20));
   it("ENOSPC at each write point", () => expectRun(r, ENOSPC, writeFaults(true), 20));
-  it("ENOSPC with half the bytes written", () => expectRun(r, ENOSPC_TORN, {
-    "false-fail": { id: "F3", at: ["chmod:session"] },
-    // A torn trigger append still leaves the file, and the file is the signal.
-    "no-trigger": { id: "F3", at: ["chmod:session"] },
-  }, 20));
+  // A torn trigger append still leaves the file, and the file is the signal.
+  it("ENOSPC with half the bytes written", () => expectRun(r, ENOSPC_TORN, {}, 20));
   it("EIO at each write point", () => expectRun(r, EIO, writeFaults(true), 20));
   it("EACCES at each write point", () => expectRun(r, EACCES, writeFaults(true), 20));
-  it("EIO at each read point", () => expectRun(r, EIO_READS, {
-    // The drain's fstat throws past the publish.
-    "false-fail": { id: "F3", at: ["fstat:session"] },
-    "no-trigger": { id: "F3", at: ["fstat:session"] },
-  }, 15));
+  // A failed read in the drain after the publish ends the drain and is reported, not thrown.
+  it("EIO at each read point", () => expectRun(r, EIO_READS, {}, 15));
 });
 
 describe("prune", () => {
   const r = sdk(PRUNE);
-  it("killed before each write point", () => expectRun(r, KILL_BEFORE, { "no-trigger": { id: "F2", at: ["appendFile:trigger", "chmod:session", "fsync:dir"] } }, 15));
-  it("killed after each write point", () => expectRun(r, KILL_AFTER, { "no-trigger": { id: "F2", at: ["chmod:session", "fsync:dir", "rename:session"] } }, 15));
+  it("killed before each write point", () => expectRun(r, KILL_BEFORE, { "no-trigger": { id: "F2", at: ["appendFile:trigger", "fsync:dir"] } }, 15));
+  it("killed after each write point", () => expectRun(r, KILL_AFTER, { "no-trigger": { id: "F2", at: ["fsync:dir", "rename:session"] } }, 15));
   it("ENOSPC at each write point", () => expectRun(r, ENOSPC, writeFaults(true), 15));
-  it("ENOSPC with half the bytes written", () => expectRun(r, ENOSPC_TORN, {
-    "false-fail": { id: "F3", at: ["chmod:session"] },
-    "no-trigger": { id: "F3", at: ["chmod:session"] },
-  }, 15));
+  it("ENOSPC with half the bytes written", () => expectRun(r, ENOSPC_TORN, {}, 15));
   it("EIO at each write point", () => expectRun(r, EIO, writeFaults(true), 15));
   it("EACCES at each write point", () => expectRun(r, EACCES, writeFaults(true), 15));
-  it("EIO at each read point", () => expectRun(r, EIO_READS, {
-    "false-fail": { id: "F3", at: ["fstat:session"] },
-    "no-trigger": { id: "F3", at: ["fstat:session"] },
-  }, 10));
+  it("EIO at each read point", () => expectRun(r, EIO_READS, {}, 10));
 });
 
 describe("relink (re-pointing records written after a compact)", () => {
@@ -97,7 +82,7 @@ describe("usage cap", () => {
   for (const inj of [ENOSPC, ENOSPC_TORN, EIO, EACCES]) {
     it(`a write fault: ${JSON.stringify(inj)}`, () => expectRun(r, inj, writeFaults(false), 5));
   }
-  it("EIO at each read point", () => expectRun(r, EIO_READS, { "false-fail": { id: "F3", at: ["fstat:session"] } }, 10));
+  it("EIO at each read point", () => expectRun(r, EIO_READS, {}, 10));
 });
 
 describe("repair before resume", () => {
@@ -107,7 +92,7 @@ describe("repair before resume", () => {
     await expectRun(r, KILL_AFTER, {}, 5);
   });
   // A failed read or backup copy is a refusal: the file untouched, never a throw out of prepareResume.
-  it("EIO at each read point", () => expectRun(r, EIO_READS, { "false-fail": { id: "F3", at: ["fstat:session"] } }, 5));
+  it("EIO at each read point", () => expectRun(r, EIO_READS, {}, 5));
   for (const inj of [ENOSPC, ENOSPC_TORN, EIO, EACCES]) {
     it(`a write fault: ${JSON.stringify(inj)}`, () => expectRun(r, inj, writeFaults(false), 5));
   }

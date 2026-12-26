@@ -19,7 +19,7 @@ beforeAll(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
 /** `<first kill> then <second kill>`. */
 const parts = (label: string): [string, string] => label.split(" then ") as [string, string];
 /** Between the publish and the trigger: the first kill there leaves no trigger, and no later attempt writes one (the range is done). */
-const F2_WINDOW = new Set(["rename:session", "chmod:session", "fsync:dir"]);
+const F2_WINDOW = new Set(["rename:session", "fsync:dir"]);
 
 describe("crash, then a crash in the retry", () => {
   it("compact: only an empty verify dir and the lost trigger", async () => {
@@ -35,7 +35,7 @@ describe("crash, then a crash in the retry", () => {
     const { tally, runs } = await enumerateDepth2(PRUNE);
     expectCodes(tally, {
       // The sweep in recovery ran before the retry died; a prune never sweeps.
-      "orphan-tmp": { id: "N1", at: (l) => /^(open-w|write|fsync):session\.tmp$/.test(parts(l)[1]) },
+      "orphan-tmp": { id: "N1", at: (l) => /^(open-w|write|fsync|chmod):session\.tmp$/.test(parts(l)[1]) },
     });
     expect(runs).toBeGreaterThanOrEqual(200);
   });

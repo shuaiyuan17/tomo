@@ -91,16 +91,18 @@ describe("F2: a published rewrite can leave no reload trigger", () => {
   });
 });
 
-describe("F3: a failure after the rename throws as if nothing was published", () => {
-  it("chmod after the rename fails: the caller sees an error, the block is on disk, no drain, no trigger", async () => {
-    const chmod = await pointOf(COMPACT, "chmod:session");
+describe("F3 (fixed): nothing after the rename throws, so a published rewrite is reported as published", () => {
+  it("chmod fails: it is on the temp before the rename, so the session is untouched and the failure is a plain refusal", async () => {
+    const chmod = await pointOf(COMPACT, "chmod:session.tmp");
+    const rename = await pointOf(COMPACT, "rename:session");
+    expect(chmod).toBeLessThan(rename);
     const r = await runOnce(COMPACT, { plan: { kind: "fault", actor: "cli", index: chmod, code: "EACCES" } });
-    expect(r.outcome, pinnedRewrite("F3")).toBe("threw");
-    expect(hasBlock(r.facts.afterOp.session)).toBe(true);
-    expect(r.violations, pinnedRewrite("F3")).toEqual(["false-fail", "no-trigger"]);
+    expect(r.outcome).toBe("threw");
+    expect(r.facts.afterOp.session).toBe(r.facts.original);
+    expect(r.violations).toEqual([]);
   });
 
-  it("the drain's fstat fails: the same, and a write it would have carried over is lost", async () => {
+  it("the drain's fstat fails: the run reports success and writes the trigger; only what the drain could not read is lost", async () => {
     const rename = await pointOf(COMPACT, "rename:session");
     const fstat = (await runOnce(COMPACT)).points.find((p) => p.index > rename && p.label === "fstat:session")!.index;
     let held: { write: () => void } | undefined;
@@ -111,8 +113,11 @@ describe("F3: a failure after the rename throws as if nothing was published", ()
         fsSeam().at("cli", rename + 1, () => held?.write());
       },
     });
-    expect(r.outcome, pinnedRewrite("F3")).toBe("threw");
-    expect(r.violations, pinnedRewrite("F3")).toEqual(["false-fail", expect.stringMatching(/^lost:ap-/), "no-trigger"]);
+    expect(r.outcome).toBe("ok");
+    expect(hasBlock(r.facts.afterOp.session)).toBe(true);
+    expect(r.facts.afterOp.triggered).toBe(true);
+    // A drain that cannot read its fd carries nothing: the residual loss of Q1, on a failing disk.
+    expect(r.violations, pinnedRewrite("Q1")).toEqual([expect.stringMatching(/^lost:ap-/)]);
   });
 });
 

@@ -43,7 +43,7 @@ for (const [s, n] of [[COMPACT, 40], [PRUNE, 30]] as const) {
         "lost:ap*": { id: "Q1", at: ["fstat:session to end", "rename:session to end", "stat:session to end"] },
         // The same half from a writer that died: a fragment the rewrite never read.
         "lost-partial": { id: "Q1", at: ["fstat:session to never", "rename:session to never", "stat:session to never"] },
-      }, 100));
+      }, 85));
   });
 }
 

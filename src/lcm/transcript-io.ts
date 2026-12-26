@@ -110,7 +110,13 @@ export function readSinceOffsetFromFd(
   };
 }
 
-/** Lines landing on the old inode after the rename, parents in `removedUuids` re-pointed at `summaryUuid`. */
+/**
+ * Lines landing on the old inode after the rename, parents in `removedUuids`
+ * re-pointed at `summaryUuid`. Never throws: the rewrite is published, so a
+ * failed read or append ends the drain with a warning (what it had not carried
+ * yet is lost, as after its last pass) and the caller goes on to report the
+ * publish and write its trigger.
+ */
 export function drainOldInodeAfterRename(args: {
   sourceFd: number;
   startOffset: number;
@@ -119,9 +125,20 @@ export function drainOldInodeAfterRename(args: {
   summaryUuid: string;
   seenLateUuids: Set<string>;
 }): { appended: number; partialStillPending: boolean } {
+  const progress = { appended: 0, partialStillPending: false };
+  try {
+    drainPasses(args, progress);
+  } catch (err) {
+    log.warn({ err, path: args.path }, "The drain after a published rewrite failed; a write that reached the replaced file after the rename may be lost");
+  }
+  return progress;
+}
+
+function drainPasses(
+  args: Parameters<typeof drainOldInodeAfterRename>[0],
+  progress: { appended: number; partialStillPending: boolean },
+): void {
   let cursor = args.startOffset;
-  let appended = 0;
-  let partialStillPending = false;
   let quietPasses = 0;
 
   for (let pass = 0; pass < 10; pass++) {
@@ -130,7 +147,6 @@ export function drainOldInodeAfterRename(args: {
     for (const e of events) {
       if (isRawJsonlLine(e)) {
         lines.push(serializeJsonlRecord(e));
-        appended++;
         continue;
       }
       if (e.uuid && args.seenLateUuids.has(e.uuid)) continue;
@@ -139,24 +155,22 @@ export function drainOldInodeAfterRename(args: {
         event.parentUuid = args.summaryUuid;
       }
       lines.push(JSON.stringify(event));
-      appended++;
       if (e.uuid) args.seenLateUuids.add(e.uuid);
     }
 
     if (lines.length > 0) {
       appendFileSync(args.path, lines.join("\n") + "\n");
+      progress.appended += lines.length;
     }
 
     cursor = readUpTo;
-    partialStillPending = hasPartialTail;
+    progress.partialStillPending = hasPartialTail;
     quietPasses = events.length === 0 && !hasPartialTail ? quietPasses + 1 : 0;
     // Two empty reads give an SDK fd that survived rename a short chance to
     // flush one final append before we release our old-inode fd.
     if (quietPasses >= 2) break;
     if (pass < 9) sleepMs(5);
   }
-
-  return { appended, partialStillPending };
 }
 
 /** For rewrites that change no chain; `partial`: a line was still half-written, so do not rename. */

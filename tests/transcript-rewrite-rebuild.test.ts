@@ -31,33 +31,24 @@ async function expectPlaced(place: Placement, allowed: Record<string, Allowed>, 
   expect(runs).toBeGreaterThanOrEqual(minRuns);
 }
 
-/** A failure after the rename throws (chmod) and skips the drain and the trigger: F3. A lost trigger alone: F2. */
-const WRITE_FAULTS: Record<string, Allowed> = {
-  "false-fail": { id: "F3", at: ["chmod:session"] },
-  "no-trigger": { id: "F2", at: ["appendFile:trigger", "chmod:session"] },
-};
+/** A failed trigger append: F2. */
+const WRITE_FAULTS: Record<string, Allowed> = { "no-trigger": { id: "F2", at: ["appendFile:trigger"] } };
 
 describe("rebuild of a day's block", () => {
   it("killed before or after each write point", async () => {
     await expectRun({ kind: "kill", when: "before" }, {
       "orphan-verify": { id: "F6", at: ["writeFile:verify"] },
-      "no-trigger": { id: "F2", at: ["appendFile:trigger", "chmod:session", "fsync:dir"] },
+      "no-trigger": { id: "F2", at: ["appendFile:trigger", "fsync:dir"] },
     });
     await expectRun({ kind: "kill", when: "after" }, {
       "orphan-verify": { id: "F6", at: ["mkdir:verify"] },
-      "no-trigger": { id: "F2", at: ["chmod:session", "fsync:dir", "rename:session"] },
+      "no-trigger": { id: "F2", at: ["fsync:dir", "rename:session"] },
     });
   });
   it("a write or read fault", async () => {
     for (const code of ["ENOSPC", "EIO", "EACCES"] as const) await expectRun({ kind: "fault", code }, WRITE_FAULTS);
-    await expectRun({ kind: "fault", code: "ENOSPC", torn: true }, {
-      "false-fail": { id: "F3", at: ["chmod:session"] },
-      "no-trigger": { id: "F3", at: ["chmod:session"] },
-    });
-    await expectRun({ kind: "fault", code: "EIO", reads: true }, {
-      "false-fail": { id: "F3", at: ["fstat:session"] },
-      "no-trigger": { id: "F3", at: ["fstat:session"] },
-    });
+    await expectRun({ kind: "fault", code: "ENOSPC", torn: true }, {});
+    await expectRun({ kind: "fault", code: "EIO", reads: true }, {});
   });
   it("against another writer", async () => {
     await expectPlaced("append", {}, 40);

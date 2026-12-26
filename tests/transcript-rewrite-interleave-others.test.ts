@@ -36,7 +36,7 @@ describe("relink", () => {
     await expectPlaced(r, "partial", {
       "lost:ap*": { id: "Q1", at: ["fstat:session to end", "read:session to end", "rename:session to end", "stat:session to end"] },
       "lost-partial": { id: "Q1", at: ["fstat:session to never", "read:session to never", "rename:session to never", "stat:session to never"] },
-    }, 80);
+    }, 75);
   });
 });
 

@@ -608,6 +608,9 @@ describe("DurableInbox: wake marks (agent/interrupted-wakes.ts)", () => {
     let inbox = reopen();
     inbox.markWakeDueOrThrow("dm:owner", due);
     expect(inbox.countWake("dm:owner")).toBe(true);
+    expect(inbox.countWake("dm:owner", 7)).toBe(true);
+    expect(inbox.wakes().get("dm:owner")?.attempts).toBe(7);
+    expect(inbox.countWake("dm:owner", 1)).toBe(true);
     inbox = reopen();
     inbox.markWakeDueOrThrow("dm:owner", { ...due, receivedAt: 9 });
     expect(inbox.wakes().get("dm:owner")).toEqual({ ...due, receivedAt: 9, attempts: 1 });

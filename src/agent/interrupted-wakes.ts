@@ -8,7 +8,7 @@ import { isDmSessionKey, isGroupSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import type { DurableInbox, WakeMark } from "./durable-inbox.js";
 import { SUMMONED_GROUP_IN_NOTE, type ReplayOutcome } from "./inbound-replay.js";
-import type { PendingNotesQueue } from "./pending-notes-queue.js";
+import { INTERRUPTED_NOTE_MARKER, type PendingNotesQueue } from "./pending-notes-queue.js";
 
 /** What waking sessions about messages a restart cut short needs. All read at call time. */
 export interface InterruptedWakesDeps {
@@ -47,8 +47,11 @@ const isInterruptedNote = (note: string): boolean => note.includes('<tomo-event 
  * What the session's pending interrupted notes leave a wake to do. "group": one
  * quotes a summoned group's message on the owner's session, which the
  * owner's own turn must not answer unprompted, so none of them is woken.
+ * "tried": a turn took each and did not finish (Tomo stopped under it, or it
+ * failed): answering again would be a second reading, so the session's next
+ * turn reads them instead.
  */
-type Owed = "none" | "group" | "fresh";
+type Owed = "none" | "group" | "tried" | "fresh";
 
 /**
  * After a start's replay, one turn per session that the inbox's interrupted
@@ -83,11 +86,21 @@ export class InterruptedWakes {
         log.info({ sessionKey: key, channel: target.channel.name }, "Interrupted-message wake held: its channel is not reachable yet");
         continue;
       }
-      if (opts.countAttempts && mark.attempts >= WAKE_MAX_ATTEMPTS) {
-        // Told once: only once the mark is gone.
-        if (!inbox.clearWake(key)) continue;
-        log.error({ sessionKey: key, attempts: mark.attempts }, "Tomo stopped during each turn that was to answer an interrupted message; left for the session's next turn");
-        if (key === this.deps.router.ownerSessionKey() && !replay.toldGivenUp) {
+      const owed = this.owed(key);
+      if (owed === "none" || owed === "group") {
+        inbox.clearWake(key);
+        continue;
+      }
+      // Given up: the mark stays, spent, while an interrupted note is left on
+      // the session, so a note cut short behind the one given up on (which a
+      // wake would read with it) is not woken either.
+      if (mark.attempts > WAKE_MAX_ATTEMPTS) continue;
+      if (owed === "tried" || (opts.countAttempts && mark.attempts >= WAKE_MAX_ATTEMPTS)) {
+        // Told once: only once the mark is spent.
+        if (!inbox.countWake(key, WAKE_MAX_ATTEMPTS + 1)) continue;
+        log.error({ sessionKey: key, attempts: mark.attempts, owed }, "An interrupted message's wake is given up on; left for the session's next turn");
+        // A clean stop that cut the wake short is not Tomo stopping again.
+        if (opts.countAttempts && key === this.deps.router.ownerSessionKey() && !replay.toldGivenUp) {
           void this.deps.notifyOwner(ownerT("notices")("inbox.wakeGivenUp"))
             .catch((err) => log.warn({ err }, "Could not tell the owner about an interrupted message left unanswered"));
         }
@@ -119,7 +132,7 @@ export class InterruptedWakes {
     const notes = this.deps.pendingNotesQueue.peekNotes(key).filter(isInterruptedNote);
     if (notes.length === 0) return "none";
     if (notes.some((n) => n.includes(SUMMONED_GROUP_IN_NOTE))) return "group";
-    return "fresh";
+    return notes.every((n) => n.startsWith(INTERRUPTED_NOTE_MARKER)) ? "tried" : "fresh";
   }
 
   /** Where a reply to the message would go: its reply target, else, for a private chat, the chat it came from (as `resolveReplyDestination`). */

@@ -13,6 +13,7 @@ const { heldTurn } = await import("./helpers/ingress-scenarios.js");
 const { GROUP_PROMPT_MARK, SHARED_PROMPT_MARK, agentEnv, mockConfig } = await import("./helpers/agent-mocks.js");
 const { writeRestartReasonFile } = await import("../src/restart-reason.js");
 const { DurableInbox } = await import("../src/agent/durable-inbox.js");
+const { INTERRUPTED_NOTE_MARKER } = await import("../src/agent/pending-notes-queue.js");
 const { openTomoDb } = await import("../src/db/index.js");
 const { join } = await import("node:path");
 
@@ -227,50 +228,51 @@ describe("F3: a wake turn answers what a restart cut short", () => {
     });
   });
 
-  it("a wake whose turn takes Tomo down is tried twice, then left for the next message, and the owner is told once", async () => {
-    const crash = [{ world: 2, kind: "pull" as const }, { world: 3, kind: "pull" as const }];
-    await withHarness({ crash }, async (h) => {
-      const cut = H.ownerMsg("w8", "whiskey poison");
-      await cutShort(h, cut);
+  it("a wake whose turn takes Tomo down is not tried again: the owner told once, and a message cut short behind it waits with it", async () => {
+    await withHarness({ crash: [{ world: 2, kind: "pull" }] }, async (h) => {
+      await cutShort(h, H.ownerMsg("w8", "whiskey poison"));
       await h.boot();
+      expect(h.dead).toBe(true);
       await h.boot();
-      expect(h.worlds.map((w) => w.alive)).toEqual([false, false, false]);
-      // Each start after an unclean stop counted its dispatch first.
-      expect(h.points.filter((p) => p.kind === "inbox.wake").map((p) => p.world)).toEqual([2, 2, 3]);
+      // The note was taken by the wake that died: no second reading, one notice.
+      expect(turnsIn(h, 3)).toEqual([]);
+      expect(delivered(h, 3).map((d) => [d.chatId, GIVEN_UP.test(d.text)])).toEqual([[H.OWNER_IMSG, true]]);
+      expect(h.disk().notes.map((n) => [n.key, n.note.startsWith(INTERRUPTED_NOTE_MARKER)])).toEqual([[H.OWNER_KEY, true]]);
+      expect(wakes(h)).toEqual([`inbox_wake:${H.OWNER_KEY}`]);
+      // The owner's next message reads the note and dies too: its own note is not woken either,
+      // since a wake would read the one given up on with it.
+      scriptedSdk.script(heldTurn("g3"));
+      await h.send(H.ownerMsg("w9", "whiskey behind"));
+      h.kill("the poison again");
       await h.boot();
       expect(turnsIn(h, 4)).toEqual([]);
-      expect(delivered(h, 4).map((d) => [d.chatId, GIVEN_UP.test(d.text)])).toEqual([[H.OWNER_IMSG, true]]);
-      expect(h.disk().notes.map((n) => n.key)).toEqual([H.OWNER_KEY]);
-      expect(wakes(h)).toEqual([]);
-      // Another unclean start: no wake, and no second notice.
-      h.kill("again");
+      expect(delivered(h, 4)).toEqual([]);
+      const waiting = h.disk().notes.map((n) => n.note).join("\n");
+      expect(waiting).toContain("whiskey poison");
+      expect(waiting).toContain("whiskey behind");
+      // Once a turn of the owner's has read them, the spent mark goes at the next start.
+      await h.send(H.ownerMsg("w10", "whiskey later"));
+      expect(turnsIn(h, 4)[0]!.prompts[0]).toMatch(/whiskey poison[\s\S]*whiskey behind[\s\S]*whiskey later$/);
+      await h.stop();
       await h.boot();
-      expect(turnsIn(h, 5)).toEqual([]);
-      expect(delivered(h, 5)).toEqual([]);
-      // The owner's next message carries the note.
-      await h.send(H.ownerMsg("w9", "whiskey next"));
-      expect(turnsIn(h, 5)[0]!.prompts[0]).toMatch(/whiskey poison[\s\S]*whiskey next$/);
+      expect(wakes(h)).toEqual([]);
       expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
       await h.stop();
     });
   });
 
-  it("a wake a clean stop cuts short runs again at the next start, uncounted", async () => {
+  it("a wake a clean stop cuts short is not run again: the note waits for the session's next turn, and nobody is told", async () => {
     await withHarness({}, async (h) => {
-      await cutShort(h, H.ownerMsg("w10", "whiskey stopped"));
+      await cutShort(h, H.ownerMsg("w15", "whiskey stopped"));
       scriptedSdk.script(heldTurn("g2"));
       await h.boot();
       expect(turnsIn(h, 2).map((t) => t.prompts[0]!.includes(WAKE))).toEqual([true]);
       await h.stop();
       expect(wakes(h)).toEqual([`inbox_wake:${H.OWNER_KEY}`]);
       await h.boot();
-      const again = turnsIn(h, 3);
-      expect(again.map((t) => t.prompts[0]!.includes(WAKE))).toEqual([true]);
-      // A clean start neither counts nor gives up.
-      expect(h.points.filter((p) => p.kind === "inbox.wake" && p.world === 3)).toHaveLength(1);
-      expect(delivered(h, 3).map((d) => d.chatId)).toEqual([H.OWNER_IMSG]);
-      expect(wakes(h)).toEqual([]);
-      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
+      expect(turnsIn(h, 3)).toEqual([]);
+      expect(delivered(h, 3)).toEqual([]);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual(["waiting:w15"]);
       await h.stop();
     });
   });

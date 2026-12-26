@@ -31,18 +31,20 @@ type ScenarioName = keyof typeof SCENARIOS;
  * clean stop and start) and the whole trace checked. `dry`: codes the run
  * with no crash has (a clean stop cuts a turn short too). `deep`: the codes
  * `INGRESS_CRASH_DEPTH=2` adds by killing the recovery too: a note's turn
- * killed before it settles has it read again (Q9). The wake turn after a
- * start is such a turn for every message a kill left `started`.
+ * killed before it settles has it read again (Q9), and a wake killed after
+ * it took its note leaves that note for the session's next turn (Q10). The
+ * wake turn after a start is such a turn for every message a kill left `started`.
  */
 const CRASHES: Record<ScenarioName, { codes: Record<string, string>; dry?: Record<string, string>; deep?: Record<string, string> }> = {
-  ONE_IMESSAGE: { codes: {}, deep: { "told-twice:a1": "Q9" } },
-  ONE_TELEGRAM: { codes: {}, deep: { "told-twice:t1": "Q9" } },
-  STEER: { codes: { "order:s1:s2": "F1" }, deep: { "told-twice:s1": "Q9", "told-twice:s2": "Q9" } },
-  STEER_INTO_CRON: { codes: {}, deep: { "told-twice:c1": "Q9" } },
-  BATCH_BEHIND_CRON: { codes: { "order:b1:b2": "F1" }, deep: { "told-twice:b1": "Q9", "told-twice:b2": "Q9" } },
-  TWO_KEYS: { codes: {}, deep: { "told-twice:k1": "Q9", "told-twice:k2": "Q9" } },
-  // A kill while the wake turn that read r1's note runs: the next start's wake reads it again (Q9).
-  ACROSS_RESTART: { codes: { "order:r1:r3": "F1", "told-twice:r1": "Q9" }, deep: { "told-twice:r2": "Q9", "told-twice:r3": "Q9" } },
+  ONE_IMESSAGE: { codes: {}, deep: { "told-twice:a1": "Q9", "waiting:a1": "Q10" } },
+  ONE_TELEGRAM: { codes: {}, deep: { "told-twice:t1": "Q9", "waiting:t1": "Q10" } },
+  STEER: { codes: { "order:s1:s2": "F1" }, deep: { "told-twice:s1": "Q9", "told-twice:s2": "Q9", "waiting:s1": "Q10", "waiting:s2": "Q10" } },
+  STEER_INTO_CRON: { codes: {}, deep: { "told-twice:c1": "Q9", "waiting:c1": "Q10" } },
+  BATCH_BEHIND_CRON: { codes: { "order:b1:b2": "F1" }, deep: { "told-twice:b1": "Q9", "told-twice:b2": "Q9", "waiting:b1": "Q10", "waiting:b2": "Q10" } },
+  TWO_KEYS: { codes: {}, deep: { "told-twice:k1": "Q9", "told-twice:k2": "Q9", "waiting:k1": "Q10", "waiting:k2": "Q10" } },
+  // A kill while the wake turn that took r1's note runs: no second wake; the note waits for the
+  // owner's next turn (Q10), or, once its reply was out, is read by that turn again (Q9).
+  ACROSS_RESTART: { codes: { "order:r1:r3": "F1", "told-twice:r1": "Q9", "waiting:r1": "Q10" }, deep: { "told-twice:r2": "Q9", "told-twice:r3": "Q9", "waiting:r2": "Q10", "waiting:r3": "Q10" } },
 };
 
 const findingsOf = (codes: Record<string, string>): string => [...new Set(Object.values(codes))].join(", ") || "none";

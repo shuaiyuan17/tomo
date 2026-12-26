@@ -5,6 +5,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 
 const { InterruptedWakes } = await import("../src/agent/interrupted-wakes.js");
 const { SUMMONED_GROUP_IN_NOTE } = await import("../src/agent/inbound-replay.js");
+const { INTERRUPTED_NOTE_MARKER } = await import("../src/agent/pending-notes-queue.js");
 const { resetConfig } = await import("./helpers/agent-harness.js");
 type Deps = import("../src/agent/interrupted-wakes.js").InterruptedWakesDeps;
 type WakeMark = import("../src/agent/durable-inbox.js").WakeMark;
@@ -39,7 +40,7 @@ function setup(marks: Record<string, WakeMark>, over: Partial<Deps> = {}) {
   const notes = new Map<string, string[]>([[OWNER, [INTERRUPTED]], [GROUP, [INTERRUPTED]]]);
   const inbox = {
     wakes: () => new Map(stored),
-    countWake: vi.fn((key: string): boolean => { const m = stored.get(key); if (m) stored.set(key, { ...m, attempts: m.attempts + 1 }); return true; }),
+    countWake: vi.fn((key: string, attempts?: number): boolean => { const m = stored.get(key); if (m) stored.set(key, { ...m, attempts: attempts ?? m.attempts + 1 }); return true; }),
     clearWake: vi.fn((key: string): boolean => { stored.delete(key); return true; }),
   };
   let stopping = false;
@@ -94,7 +95,7 @@ describe("InterruptedWakes", () => {
   });
 
   it("after a clean stop it neither counts nor gives up", () => {
-    const s = setup({ [OWNER]: mark({ attempts: 5 }) });
+    const s = setup({ [OWNER]: mark({ attempts: 2 }) });
     s.wakes.wakeAfterStart(none, { countAttempts: false });
     expect(s.inbox.countWake).not.toHaveBeenCalled();
     expect(s.tasks).toHaveLength(1);
@@ -112,16 +113,47 @@ describe("InterruptedWakes", () => {
     expect(s.stored.size).toBe(0);
   });
 
-  it("past the cap: no wake, the mark cleared, and the owner told once, on the owner's session only", () => {
+  it("past the cap: no wake, the mark spent, and the owner told once, on the owner's session only", () => {
     const s = setup({ [OWNER]: mark({ attempts: 2 }), [GROUP]: groupMark({ attempts: 2 }) });
     s.wakes.wakeAfterStart(none, { countAttempts: true });
     expect(s.tasks).toEqual([]);
-    expect(s.stored.size).toBe(0);
+    expect([...s.stored.values()].map((m) => m.attempts)).toEqual([3, 3]);
     expect(s.notices).toHaveLength(1);
     expect(s.notices[0]).toMatch(/will not try again by itself/);
-    // The marks are gone: another start says nothing.
+    // Spent: another start, clean or not, neither wakes nor says anything.
     s.wakes.wakeAfterStart(none, { countAttempts: true });
+    s.wakes.wakeAfterStart(none, { countAttempts: false });
+    expect(s.tasks).toEqual([]);
     expect(s.notices).toHaveLength(1);
+  });
+
+  it("notes a turn already took and did not finish: given up, the owner told only after an unclean stop", () => {
+    const tried = `${INTERRUPTED_NOTE_MARKER}\n${INTERRUPTED}`;
+    for (const countAttempts of [true, false]) {
+      const s = setup({ [OWNER]: mark() });
+      s.notes.set(OWNER, [tried]);
+      s.wakes.wakeAfterStart(none, { countAttempts });
+      expect(s.tasks).toEqual([]);
+      expect(s.stored.get(OWNER)?.attempts).toBe(3);
+      expect(s.notices).toHaveLength(countAttempts ? 1 : 0);
+    }
+    // One fresh note beside them: woken (it reads both).
+    const fresh = setup({ [OWNER]: mark() });
+    fresh.notes.set(OWNER, [tried, INTERRUPTED]);
+    fresh.wakes.wakeAfterStart(none, { countAttempts: true });
+    expect(fresh.tasks).toHaveLength(1);
+  });
+
+  it("a spent mark holds back a fresh note behind the one given up on, until no interrupted note is left", () => {
+    const s = setup({ [OWNER]: mark({ attempts: 3 }) });
+    s.notes.set(OWNER, [`${INTERRUPTED_NOTE_MARKER}\n${INTERRUPTED}`, INTERRUPTED]);
+    s.wakes.wakeAfterStart(none, { countAttempts: false });
+    expect(s.tasks).toEqual([]);
+    expect(s.stored.has(OWNER)).toBe(true);
+    s.notes.set(OWNER, []);
+    s.wakes.wakeAfterStart(none, { countAttempts: true });
+    expect(s.stored.size).toBe(0);
+    expect(s.notices).toEqual([]);
   });
 
   it("past the cap, not told again when the replay's given-up notice already said it, nor when the mark cannot be cleared", () => {
@@ -129,7 +161,7 @@ describe("InterruptedWakes", () => {
     told.wakes.wakeAfterStart({ ...none, toldGivenUp: true }, { countAttempts: true });
     expect(told.notices).toEqual([]);
     const stuck = setup({ [OWNER]: mark({ attempts: 2 }) });
-    stuck.inbox.clearWake.mockReturnValue(false);
+    stuck.inbox.countWake.mockReturnValue(false);
     stuck.wakes.wakeAfterStart(none, { countAttempts: true });
     expect(stuck.notices).toEqual([]);
     expect(stuck.tasks).toEqual([]);

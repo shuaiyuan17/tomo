@@ -693,9 +693,9 @@ export class DurableInbox {
     return out;
   }
 
-  /** One more start dispatched `key`'s wake, written before it runs. False when it could not be written. */
-  countWake(key: string): boolean {
-    return this.writeWake(key, (mark) => setMeta(this.db, WAKE_PREFIX + key, JSON.stringify({ ...mark, attempts: mark.attempts + 1 })));
+  /** One more start dispatched `key`'s wake, written before it runs (or `attempts`, to spend it). False when it could not be written. */
+  countWake(key: string, attempts?: number): boolean {
+    return this.writeWake(key, (mark) => setMeta(this.db, WAKE_PREFIX + key, JSON.stringify({ ...mark, attempts: attempts ?? mark.attempts + 1 })));
   }
 
   /** `key`'s wake is over (or will not run). False when that could not be written. */

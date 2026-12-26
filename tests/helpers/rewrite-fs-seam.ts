@@ -27,15 +27,22 @@ type RealFs = typeof Fs;
 /** An fs call the seam has no wrapper of its own for, by name: does it change the disk? Unknown calls are points too. */
 const WRITE_LIKE = /write|append|trunc|rename|unlink|^rm|mkdir|mkdtemp|chmod|chown|copy|^cp$|link|utimes|sync$/i;
 
-/** Ops the seam names that only read. */
-const READ_OPS = new Set(["open-r", "read", "fstat", "stat", "lstat", "readdir", "readFile", "exists", "sleep", "load"]);
+/** Ops the seam names that only read. `sql.*` are the SQLite statements the store harness's database seam names (`store-db-seam.ts`). */
+const READ_OPS = new Set([
+  "open-r", "read", "fstat", "stat", "lstat", "readdir", "readFile", "exists", "sleep", "load",
+  "sql.open", "sql.select", "sql.pragma", "sql.begin", "sql.savepoint", "sql.rollback", "turn",
+]);
 
 /** Ops that change what is on disk. */
 const WRITE_OPS = new Set([
   "open-w", "write", "writeFile", "appendFile", "fsync", "rename", "unlink", "link", "mkdir", "rm", "rmdir", "chmod", "copyFile", "utimes",
+  "sql.insert", "sql.update", "sql.delete", "sql.commit", "sql.exec",
 ]);
 
-export type FaultCode = "ENOSPC" | "EIO" | "EACCES";
+/** An errno, or a SQLite result code (thrown as node:sqlite throws it, with `errcode`). */
+export type FaultCode = "ENOSPC" | "EIO" | "EACCES" | "SQLITE_BUSY" | "SQLITE_IOERR" | "SQLITE_FULL";
+
+const SQLITE_CODES: Partial<Record<FaultCode, number>> = { SQLITE_BUSY: 5, SQLITE_IOERR: 10, SQLITE_FULL: 13 };
 
 export interface Point {
   actor: string;
@@ -63,7 +70,12 @@ export class Killed extends Error {
 function errnoError(code: FaultCode, op: string, path: string): NodeJS.ErrnoException {
   const messages: Record<FaultCode, string> = {
     ENOSPC: "no space left on device", EIO: "i/o error", EACCES: "permission denied",
+    SQLITE_BUSY: "database is locked", SQLITE_IOERR: "disk I/O error", SQLITE_FULL: "database or disk is full",
   };
+  const errcode = SQLITE_CODES[code];
+  if (errcode !== undefined) {
+    return Object.assign(new Error(`${messages[code]} (${op} ${path})`), { code: "ERR_SQLITE_ERROR", errcode, errstr: messages[code] });
+  }
   return Object.assign(new Error(`${code}: ${messages[code]}, ${op} '${path}'`), { code, syscall: op, path });
 }
 
@@ -85,6 +97,24 @@ const ROLE_RULES: RoleRule[] = [
   [/\/projects\/[^/]+$/, "dir"],
   [/\/projects$/, "projects"],
   [/\/sessions$/, "dir"],
+  // The stores of docs/store-invariants.md. None of these names occurs in a rewrite scenario.
+  [/_sessions\.json\.lock/, "registry.lock"],
+  [/_sessions\.json\.bak\.\d+\.[0-9a-f-]{36}\.tmp$/, "registry.bak.tmp"],
+  [/_sessions\.json\.bak$/, "registry.bak"],
+  [/_sessions\.json\.\d+\.[0-9a-f-]{36}\.tmp$/, "registry.tmp"],
+  [/_sessions\.json\.corrupt-/, "registry.corrupt"],
+  [/_sessions\.json$/, "registry"],
+  [/_legacy_stems\.json\.lock/, "ledger.lock"],
+  [/_legacy_stems\.json\.\d+\.[0-9a-f-]{36}\.tmp$/, "ledger.tmp"],
+  [/_legacy_stems\.json$/, "ledger"],
+  [/_transcripts\.lock/, "transcripts.lock"],
+  [/\/(pauses|summons)\.json\.\d+\.[0-9a-f-]{36}\.tmp$/, "keyed.tmp"],
+  [/\/pauses\.json$/, "pauses"],
+  [/\/summons\.json$/, "summons"],
+  [/\/cron\/jobs\.json\.migrated-/, "cron.aside"],
+  [/\/cron\/jobs\.json\.\d+\.[0-9a-f-]{36}\.tmp$/, "cron.tmp"],
+  [/\/cron\/jobs\.json$/, "cron.legacy"],
+  [/\/tomo\.db(-wal|-shm|-journal)?$/, "db"],
 ];
 
 function roleOf(path: string): string {

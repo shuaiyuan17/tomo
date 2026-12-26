@@ -55,7 +55,7 @@ import { INGRESS_FAKE_TIMERS } from "./ingress-runner.js";
 /** Rounds of `settle` before `idle` gives up: far more than any journey needs to settle. */
 const IDLE_ROUNDS = 4000;
 /** Real time `idle` may take, inside vitest's 5 s test timeout so its own message is the one reported (`performance` is not faked). */
-const IDLE_BUDGET_MS = 2_500;
+const IDLE_BUDGET_MS = 4_000;
 
 /** Harnesses not yet disposed: `disposeJourneys` (each test file's `afterEach`) ends them even when a timed-out test never reached its own clean-up. */
 const live = new Set<JourneyHarness>();

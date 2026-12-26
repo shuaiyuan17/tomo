@@ -437,7 +437,10 @@ export function buildAgentParts(state: AgentState) {
     fileToolImages,
     // End-of-turn restart fallback (see RestartCoordinator).
     handleTurnComplete: (key) => { restarts.handleTurnComplete(key); },
-    onCompacted: (key) => contextNudger.noteCompacted(key),
+    onCompacted: (key) => {
+      contextNudger.noteCompacted(key);
+      ports.forceCompactor.get().noteCompacted(key);
+    },
     maybeNudgeCompact: (key, ctx = liveSessionManager.lastResult(key)) => contextNudger.maybeNudgeCompact(key, ctx),
     onContextOverflow: (key, reading, reason) => ports.forceCompactor.get().maybeStart(key, reading, reason),
     refreshExternalMcpToken: (serverName) => mcpOAuthManager
@@ -601,13 +604,14 @@ export function buildAgentParts(state: AgentState) {
     quiesce: (hold, beforeClose) => liveSessionManager.quiesceForForceCompact(hold, beforeClose),
     markInterrupted: (key) => runningAgents ? runningAgents.markSessionInterrupted(key) : [],
     sessionClosed: (key) => runningAgents?.sessionClosed(key),
-    compact: ({ key, sdkSessionId, contextUsed, contextMax, signal }) => forceCompactSession({
+    compact: ({ key, sdkSessionId, contextUsed, contextMax, provenOver, signal }) => forceCompactSession({
       sdkSessionId,
       sdkSessionsDir: config.sdkSessionsDir,
       sessionsDir: config.sessionsDir,
       workspaceDir: config.workspaceDir,
       contextUsed,
       contextMax,
+      provenOver,
       freshTail: config.lcm.dailyFreshTail,
       summarize: sdkForceSummarizer({
         model: config.lcm.forceCompactModel,

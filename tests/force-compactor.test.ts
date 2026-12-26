@@ -17,7 +17,7 @@ const reading = (used: number, max = 1000, estimated = false, inputTokens = 500)
 const okReport = (over: Partial<ForceCompactReport> = {}): ForceCompactReport => ({
   beforeTokens: 960, afterTokens: 400, contextMax: 1000, pruned: { entries: 3, chars: 9000 },
   summarized: [{ from: "2026-11-22 09:00", to: "2026-11-22 18:00", events: 40, blockTag: "daily 2026-11-22" }],
-  archived: [], usageCapped: 1, reachedSafe: true, ok: true, errors: [], ...over,
+  archived: [], usageCapped: 1, usageCurrent: true, reachedSafe: true, ok: true, errors: [], ...over,
 });
 
 const agent: RunningTaskRecord = { sessionKey: "telegram:-100", taskId: "a1", kind: "agent", taskType: "local_agent", subagentType: "general-purpose", description: "research", startedAt: 1, lastActivityAt: 2 };
@@ -287,6 +287,54 @@ describe("ForceCompactor run", () => {
     expect(note).toContain("Prompt is too long");
     expect(note).toContain("archived a → b (5 events) without a summary");
     expect(note).toContain("still high");
+  });
+});
+
+describe("a refusal after a forced compaction (provenOver)", () => {
+  const refused = reading(1060, 1000, false, 0);
+  /** One reason per turn; what each run it started was told. */
+  async function turns(steps: Array<"refused" | "answered" | "failed" | "full" | ((fc: InstanceType<typeof ForceCompactor>) => void)>, over: Parameters<typeof makeDeps>[0] = {}) {
+    const compact = vi.fn<ForceCompactorDeps["compact"]>(over.compact ?? (async () => okReport()));
+    const { deps } = makeDeps({ ...over, compact });
+    const fc = new ForceCompactor(deps);
+    for (const step of steps) {
+      if (typeof step === "function") step(fc);
+      else if (step === "refused") fc.maybeStart("dm:owner", refused, "prompt-too-long");
+      else if (step === "failed") fc.maybeStart("dm:owner", refused, "turn-failed");
+      else fc.maybeStart("dm:owner", reading(step === "full" ? 990 : 300), "threshold");
+      await fc.running("dm:owner");
+    }
+    return compact.mock.calls.map(([a]) => a.provenOver);
+  }
+
+  it("is told to the next run, never to the first: that refusal may be the CLI's own, on a stale reading", async () => {
+    expect(await turns(["refused", "refused", "refused"])).toEqual([false, true, true]);
+    expect(await turns(["refused", "failed", "refused"])).toEqual([false, true]);
+  });
+
+  it("counts after a run that found nothing to do, and after a later one that could not finish", async () => {
+    const nothing = okReport({ ok: false, pruned: null, summarized: [], usageCapped: 0, errors: ["nothing done"] });
+    expect(await turns(["refused", "refused"], { compact: async () => nothing })).toEqual([false, true]);
+    const reports = [okReport(), okReport({ ok: false, usageCurrent: false, errors: ["archive rewrite: refused"] }), okReport()];
+    expect(await turns(["refused", "refused", "refused"], { compact: async () => reports.shift()! })).toEqual([false, true, true]);
+  });
+
+  it("does not count when that run left the old usage readings in place: the CLI may still refuse on them", async () => {
+    const stopped = okReport({ ok: false, usageCurrent: false, errors: ["archive rewrite: refused"] });
+    expect(await turns(["refused", "refused"], { compact: async () => stopped })).toEqual([false, false]);
+  });
+
+  it("is over once a turn gets through, someone else compacts, or the key has a new conversation", async () => {
+    expect(await turns(["refused", "answered", "refused"])).toEqual([false, false]);
+    expect(await turns(["refused", (fc) => fc.noteCompacted("dm:owner"), "refused"])).toEqual([false, false]);
+    const ids = ["sdk-1", "sdk-2", "sdk-2"];
+    const quiesce = vi.fn(async (_h: unknown, beforeClose: () => boolean) => { beforeClose(); return ids.shift()!; });
+    expect(await turns(["refused", "refused", "refused"], { quiesce })).toEqual([false, false, true]);
+  });
+
+  it("is not claimed for a run the threshold started: its reading is real", async () => {
+    expect(await turns(["full", "full"])).toEqual([false, false]);
+    expect(await turns(["refused", (fc) => fc.maybeStart("dm:owner", reading(990, 1000, false, 0), "threshold")])).toEqual([false, false]);
   });
 });
 

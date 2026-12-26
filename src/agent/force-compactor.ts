@@ -25,6 +25,9 @@ import { FORCE_COMPACT_SHUTDOWN_TIMEOUT_MS } from "./shutdown-step.js";
  *      the daily memory passes of the days it took (recorded as skipped in
  *      `memory_runs`); the interrupted-agents note and resume turn; one owner
  *      notice (for a group, only its name).
+ * Refused for size again before any turn got through: the estimate it stopped
+ * on was too low, and the next run is told so (`provenOver`). Never the first
+ * run: its refusal may be the CLI's own, on a stale reading.
  * At most FORCE_COMPACT_MAX_PER_HOUR runs per key an hour, then the owner is
  * told once and the session left alone.
  */
@@ -39,7 +42,7 @@ export interface ForceCompactorDeps {
   markInterrupted(key: string): RunningTaskRecord[] | null;
   /** The session `markInterrupted` was called for is closed. */
   sessionClosed(key: string): void;
-  compact(args: { key: string; sdkSessionId: string; contextUsed?: number; contextMax: number; signal: AbortSignal }): Promise<ForceCompactReport>;
+  compact(args: { key: string; sdkSessionId: string; contextUsed?: number; contextMax: number; provenOver: boolean; signal: AbortSignal }): Promise<ForceCompactReport>;
   /** The window last recorded for the key in the session registry (stats), for a refusal right after a restart. */
   persistedWindow?(key: string): number | undefined;
   queueNote(key: string, note: string): boolean;
@@ -64,6 +67,8 @@ export class ForceCompactor {
   private windows = new Map<string, number>();
   /** A finished run whose result is told only once the session's next turn shows it: reached the API, or still refused. */
   private pendingVerify = new Map<string, { notice: OwnerText; session: string; before: number; after: number }>();
+  /** Per key, the SDK session whose usage readings a forced compaction brought up to date, until a turn gets through: a size refusal meanwhile is no stale reading. */
+  private unprovenFit = new Map<string, string>();
   private readonly now: () => number;
   private readonly shutdown = new AbortController();
 
@@ -98,6 +103,11 @@ export class ForceCompactor {
   /** A run in progress for the key (tests, shutdown). */
   running(key: string): Promise<void> | undefined {
     return this.inFlight.get(key);
+  }
+
+  /** Someone else compacted the session (`tomo lcm`, `lcm_rollup`): the size a refusal would be judged against is gone. */
+  noteCompacted(key: string): void {
+    this.unprovenFit.delete(key);
   }
 
   /**
@@ -137,7 +147,7 @@ export class ForceCompactor {
     // reached the API: a turn the CLI refused locally (no tokens in or out)
     // reports the CLI's own estimate, built on the very stale usage this run
     // is about to cap. Taking it as the truth would compact far too much.
-    const reachedApi = !!real && real.inputTokens + real.cacheReadTokens + real.cacheCreationTokens > 0;
+    const reachedApi = !!real && tokensIn(real);
     const run = this.run(hold, { reason, contextUsed: reachedApi ? real.contextUsed : undefined, contextMax, beforePct })
       .catch((err) => log.error({ err, key }, "Forced compaction failed"))
       .finally(() => { if (this.inFlight.get(key) === run) this.inFlight.delete(key); });
@@ -164,7 +174,9 @@ export class ForceCompactor {
       if (!sdkSessionId) {
         failure = "no session to compact, or its background work could not be recorded";
       } else {
-        report = await this.deps.compact({ key, sdkSessionId, contextUsed: args.contextUsed, contextMax: args.contextMax, signal: this.shutdown.signal });
+        const provenOver = args.reason === "prompt-too-long" && this.unprovenFit.get(key) === sdkSessionId;
+        report = await this.deps.compact({ key, sdkSessionId, contextUsed: args.contextUsed, contextMax: args.contextMax, provenOver, signal: this.shutdown.signal });
+        if (report.usageCurrent) this.unprovenFit.set(key, sdkSessionId);
         if (!report.ok) failure = report.errors.join("; ") || "the compaction did not complete";
       }
     } catch (err) {
@@ -226,9 +238,11 @@ export class ForceCompactor {
    * API call at all → still-over. One owner notice and one log line either way.
    */
   private verify(key: string, reading: QueryResult | null, reason: ForceCompactReason): void {
+    if (this.inFlight.has(key)) return;
+    const reachedApi = !!reading && tokensIn(reading);
+    if (reason === "threshold" && reachedApi) this.unprovenFit.delete(key);
     const pending = this.pendingVerify.get(key);
-    if (!pending || this.inFlight.has(key)) return;
-    const reachedApi = !!reading && reading.inputTokens + reading.cacheReadTokens + reading.cacheCreationTokens > 0;
+    if (!pending) return;
     // Judged once, on the turn's real outcome: a turn that ended normally
     // after reaching the API recovered; one refused for size is still over.
     // Any other failure says nothing about size: wait for the next turn.
@@ -258,6 +272,11 @@ export class ForceCompactor {
     if (isGroupSessionKey(key)) return t("forceCompact.sessionGroup", { title: this.deps.groupTitle(key) ?? key });
     return t("forceCompact.sessionDm");
   }
+}
+
+/** The turn reached the API: it was billed for input. */
+function tokensIn(r: QueryResult): boolean {
+  return r.inputTokens + r.cacheReadTokens + r.cacheCreationTokens > 0;
 }
 
 /** The owner's notice of a forced compaction that did not complete: what it changed, if anything. */

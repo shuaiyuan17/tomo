@@ -9,6 +9,9 @@ vi.mock("../src/lcm/force-compact.js", async (original) => ({
   forceCompactSession: vi.fn(async () => { throw new Error("stubbed compaction"); }),
 }));
 
+import { mkdirSync } from "node:fs";
+import { ForceCompactor } from "../src/agent/force-compactor.js";
+import { appendCompactTrigger } from "../src/lcm/compact.js";
 import { LiveSessionManager } from "../src/agent/live-session-manager.js";
 import { forceCompactSession } from "../src/lcm/force-compact.js";
 import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, resetConfig, waitFor } from "./helpers/agent-harness.js";
@@ -33,11 +36,31 @@ it("a turn that ends past lcm.forceCompactAtPct starts the forced compaction of 
     mockSdk.contextUsage = { totalTokens: 190_000, maxTokens: 200_000 };
     await channel.simulateMessage(makeMsg({ chatId: "full" }));
     await waitFor(() => expect(forceCompactSession).toHaveBeenCalledOnce());
-    expect(forceCompactSession).toHaveBeenCalledWith(expect.objectContaining({ sdkSessionId: "mock-sdk-session-123", contextMax: 200_000 }));
+    expect(forceCompactSession).toHaveBeenCalledWith(expect.objectContaining({ sdkSessionId: "mock-sdk-session-123", contextMax: 200_000, provenOver: false }));
     // The mock SDK gives every session one id, so the session is checked by its key.
     expect(hold.mock.calls).toEqual([["telegram:full"]]);
   } finally {
     await agent.stop();
     hold.mockRestore();
+  }
+});
+
+it("a compact from elsewhere (`tomo lcm`) is told to the forced compactor", async () => {
+  const noted = vi.spyOn(ForceCompactor.prototype, "noteCompacted");
+  const agent = new Agent();
+  const channel = new MockChannel("telegram");
+  agent.addChannel(channel);
+  await agent.start();
+  try {
+    await channel.simulateMessage(makeMsg({ chatId: "full" }));
+    await drainQueue(agent);
+    expect(noted).not.toHaveBeenCalled();
+    mkdirSync(mockConfig.sdkSessionsDir, { recursive: true });
+    appendCompactTrigger("mock-sdk-session-123", mockConfig.sdkSessionsDir, "compact");
+    await channel.simulateMessage(makeMsg({ chatId: "full" }));
+    await waitFor(() => expect(noted).toHaveBeenCalledWith("telegram:full"));
+  } finally {
+    await agent.stop();
+    noted.mockRestore();
   }
 });

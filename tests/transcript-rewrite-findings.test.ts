@@ -154,6 +154,18 @@ describe("F6: a kill between the verify dir's mkdir and its marker leaves the di
   });
 });
 
+describe("F7: the repair before resume throws out of prepareResume, which must not throw", () => {
+  for (const [label, code] of [["copyFile:session.bak", "ENOSPC"], ["readFile:session", "EIO"]] as const) {
+    it(`${code} at ${label}: it throws, the file is as it was`, async () => {
+      const at = await pointOf(REPAIR, label);
+      const r = await runOnce(REPAIR, { plan: { kind: "fault", actor: "cli", index: at, code } });
+      expect(r.outcome, pinnedRewrite("F7")).toBe("threw");
+      expect(r.facts.afterOp.session).toBe(r.facts.original);
+      expect(r.violations, pinnedRewrite("F7")).toEqual(["threw"]);
+    });
+  }
+});
+
 describe("Q1: a write that reaches the old inode after the drain", () => {
   it("is lost: the drain stops after two quiet passes", async () => {
     const rename = await pointOf(PRUNE, "rename:session");

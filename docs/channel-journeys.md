@@ -32,6 +32,10 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
   - per-chat message id spaces
   - grammY's request timeout
 - **Shape from**: the Bot API reference, the error texts the channel matches, and grammY 1.x's handling of `{ ok: false }` and `HttpError`.
+- **Assumed, not confirmed by Telegram's documentation**:
+  - a 4xx answer (and a 429) means the request was not carried out. `send-fails-once` and `send-fails-for-good` use a 403 for "refused", and `provider-busy` uses a 429.
+  - a 5xx may follow a send that went out (`send-gateway-5xx`).
+  - a network error after the request reached Telegram (`lostResponse`) means the send went out (`send-ambiguous`).
 
 ### chat.db and imsg: `FakeChatDb` and `FakeImsgCli` in `tests/helpers/fake-chat-db.ts`
 
@@ -102,6 +106,7 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
 | `send-fails-once` | covered | covered | n/a: no provider send to fail |
 | `send-fails-for-good` | covered | covered | n/a: no provider send to fail |
 | `send-ambiguous` | covered | covered | n/a: no provider send to fail |
+| `send-gateway-5xx` | covered (pins CJ4) | n/a: an RPC error is assumed to mean nothing sent | n/a: no provider send to fail |
 | `provider-busy` | covered | covered | n/a: no provider to be busy |
 | `inbound-breaks` | covered | covered | n/a: receives over HTTP |
 | `watch-dies-before-first-row` | n/a: Telegram keeps unconfirmed updates | covered (pins CJ2) | n/a: receives over HTTP |
@@ -127,6 +132,7 @@ Pinned with `pinnedJourney("<id>")`, so a fix fails the pin and says to update t
 |---|---|---|---|
 | CJ1 | A reply that went out is recorded only when its turn ends, so a crash anywhere in the rest of the turn makes the restart's wake read "nothing sent" | Low to medium | Low to moderate |
 | CJ2 | The imsg watch child dying before the first row was ever handled loses the rows that arrive while it restarts | Medium | Very low |
+| CJ4 | A Telegram send answered with a 5xx is read as nothing sent and re-sent, so one carried out before the error lands twice | Low | Low |
 
 ### CJ1: a delivered block is unrecorded until the turn ends
 
@@ -145,6 +151,14 @@ Pinned with `pinnedJourney("<id>")`, so a fix fails the pin and says to update t
 - **Artefact check**: this rests on imsg starting from "now" without `since_rowid`. That is the fake's assumption, shared by the channel's own code and log text. If imsg instead replays some backlog, the finding narrows.
 - **Fix** (S): at the first subscribe with no cursor, persist chat.db's current max ROWID as the cursor (`newestInboundRowAfter(0)` already reads it), so every resubscribe has a floor.
 - **Tests**: `watch-dies-before-first-row`.
+
+### CJ4: a Telegram 5xx is read as "nothing sent"
+
+- **Sequence**: `sendMessage` reaches Telegram and is carried out, but the answer is a `{ ok: false, error_code: 502 }` (a gateway error while Telegram's backend is degraded). `TelegramChannel.sendNow` marks every `GrammyError` nothing-sent. The turn runner therefore re-sends the block once after its back-off.
+- **Owner sees**: the same message twice.
+- **Reach**: a Telegram 5xx on a send that had in fact gone out. That happens in Telegram's own incidents, and its rate is not known here.
+- **Fix** (S): mark only 4xx (and 429) `GrammyError`s nothing-sent, and leave a 5xx ambiguous, as an `HttpError` is. That gives up one retry of a send that really did fail on a 5xx.
+- **Tests**: `send-gateway-5xx`.
 
 ### Observed, not counted as defects
 

@@ -98,7 +98,8 @@ export function receivedBy(channel: TelegramChannel): IncomingMessage[] {
  *   not modified"), `deleteMessage`, `setMessageReaction`, `sendChatAction`,
  *   `getFile` (20 MB bot download limit).
  * - Faults, per method and count (`fail`): a Bot API error (429 with
- *   `retry_after`, 400, 401, 5xx), a network error before the request reached
+ *   `retry_after`, 400, 401, 5xx; a 5xx can say the request was carried out
+ *   first, `landed`), a network error before the request reached
  *   Telegram, or one after it did (`lostResponse`: the send happened, the
  *   answer never came back).
  * - Process death (`kill`): a killed client's requests never answer, pending
@@ -130,7 +131,8 @@ export interface TelegramDelivery {
 }
 
 type TelegramFault =
-  | { error_code: number; description: string; retry_after?: number }
+  /** `landed`: the request was carried out before the error came back (a gateway 5xx after the backend sent it). */
+  | { error_code: number; description: string; retry_after?: number; landed?: boolean }
   | { network: "before" | "lostResponse" };
 
 interface ApiCall { method: string; payload: Record<string, unknown>; client: number }
@@ -266,6 +268,7 @@ export class FakeTelegramApi {
       throw new HttpError(`Network request for '${method}' failed!`, new Error("socket hang up (injected)"));
     }
     if (fault && "error_code" in fault) {
+      if (fault.landed) this.handle(client, method, payload);
       return { ok: false, error_code: fault.error_code, description: fault.description, ...(fault.retry_after !== undefined ? { parameters: { retry_after: fault.retry_after } } : {}) };
     }
     const result = method === "getUpdates" ? await this.getUpdates(client, payload, signal) : this.handle(client, method, payload);

@@ -103,7 +103,8 @@ export function sideOf(h: JourneyHarness, name: ChannelName): ChannelSide {
         return noteOwner(h, "telegram", String((u.message as { message_id: number }).message_id), String(TG.ownerChat.id), caption);
       },
       failSends: (fault, times = 1) => {
-        if (fault === "refused") h.telegram.fail("sendMessage", { error_code: 502, description: "Bad Gateway" }, times);
+        // A 4xx is a definite refusal (nothing sent); the fake makes it pass after `times`, which a real one would not.
+        if (fault === "refused") h.telegram.fail("sendMessage", { error_code: 403, description: "Forbidden: bot was blocked by the user" }, times);
         else if (fault === "busy") h.telegram.fail("sendMessage", { error_code: 429, description: "Too Many Requests: retry after 3", retry_after: 3 }, times);
         else h.telegram.fail("sendMessage", { network: "lostResponse" }, times);
       },
@@ -456,6 +457,17 @@ const sendFailsForGood: JourneyRun = async ({ h, side }) => {
   expect(prompt).toContain("This never arrives.");
   expect(prompt).toMatch(/not delivered|did not reach|delivery/i);
   expect(textsIn(side, side.ownerChat)).toEqual(["Sorry, trying again."]);
+};
+
+const telegramGateway5xx: JourneyRun = async ({ h, side }) => {
+  scriptedSdk.script([{ text: "Sent once?" }, { result: "success" }]);
+  // Telegram carried the send out, then its gateway answered 502: whether anything went out is unknown.
+  h.telegram.fail("sendMessage", { error_code: 502, description: "Bad Gateway", landed: true });
+  side.owner("ping");
+  await h.idle();
+  await h.advance(1_000);
+  // The channel reads every `ok: false` as nothing sent, so the turn runner sends it again: the owner gets it twice.
+  expect(textsIn(side, side.ownerChat), pinnedJourney("CJ4")).toEqual(["Sent once?", "Sent once?"]);
 };
 
 const sendAmbiguous: JourneyRun = async ({ h, side }) => {
@@ -936,9 +948,16 @@ export const JOURNEYS: Journey[] = [
   },
   {
     id: "send-ambiguous",
-    title: "a send that may have gone out is never re-sent",
+    title: "a send whose answer was lost after it went out (a network error) is never re-sent",
     telegram: sendAmbiguous,
     imessage: sendAmbiguous,
+    web: { notApplicable: "the web channel publishes to its own process (no provider send to fail)" },
+  },
+  {
+    id: "send-gateway-5xx",
+    title: "a send carried out, then answered with a gateway 502: read as nothing sent, so re-sent and landed twice (CJ4)",
+    telegram: telegramGateway5xx,
+    imessage: { notApplicable: "imsg answers over a local pipe; an RPC error is read as nothing sent, an assumption listed in the doc" },
     web: { notApplicable: "the web channel publishes to its own process (no provider send to fail)" },
   },
   {

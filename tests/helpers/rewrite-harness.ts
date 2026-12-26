@@ -118,8 +118,6 @@ export interface FixtureOpts {
   orphan?: boolean;
   /** An assistant record with an empty text block (repair). */
   emptyText?: boolean;
-  /** No unparseable lines (the repair refuses a file that has one). */
-  noRaw?: boolean;
 }
 
 export interface Fixture {
@@ -151,7 +149,7 @@ export function sessionFixture(w: World, opts: FixtureOpts = {}): Fixture {
     if (chain) parent = uuid;
     return uuid;
   };
-  const raw = (text: string) => { if (!opts.noRaw) lines.push(text); };
+  const raw = (text: string) => { lines.push(text); };
   const user = (content: unknown, extra: Record<string, unknown> = {}) => ({ type: "user", message: { role: "user", content }, ...extra });
   const assistant = (content: unknown, extra: Record<string, unknown> = {}, id?: string) =>
     ({ type: "assistant", message: { role: "assistant", content, ...(id ? { id } : {}), model: "claude-test", usage: { input_tokens: 10, output_tokens: 5 } }, ...extra });
@@ -310,7 +308,7 @@ export const PRUNE: Scenario = { name: "prune", mode: "prune", op: prune, rerun:
 // Relink and repair run in `prepareResume`, whose contract is that it never throws ("a repair that failed" is logged).
 export const RELINK: Scenario = { name: "relink", mode: "relink", fixture: { orphan: true }, op: relink, rerun: relink, neverThrows: true };
 export const CAP: Scenario = { name: "cap", mode: "cap", op: cap, rerun: cap };
-export const REPAIR: Scenario = { name: "repair", mode: "repair", fixture: { emptyText: true, noRaw: true }, op: repair, rerun: repair, neverThrows: true };
+export const REPAIR: Scenario = { name: "repair", mode: "repair", fixture: { emptyText: true }, op: repair, rerun: repair, neverThrows: true };
 
 /** The day's rollup run again over the block an earlier run left: the block is rebuilt, the old one archived as superseded. */
 export const REBUILD: Scenario = {

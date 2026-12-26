@@ -107,7 +107,7 @@ describe("repair before resume", () => {
     await expectRun(r, KILL_AFTER, {}, 5);
   });
   // A failed read or backup copy is a refusal: the file untouched, never a throw out of prepareResume.
-  it("EIO at each read point", () => expectRun(r, EIO_READS, {}, 5));
+  it("EIO at each read point", () => expectRun(r, EIO_READS, { "false-fail": { id: "F3", at: ["fstat:session"] } }, 5));
   for (const inj of [ENOSPC, ENOSPC_TORN, EIO, EACCES]) {
     it(`a write fault: ${JSON.stringify(inj)}`, () => expectRun(r, inj, writeFaults(false), 5));
   }

@@ -57,27 +57,17 @@ describe("usage cap", () => {
 
 describe("repair before resume", () => {
   const r = sdk(REPAIR);
-  it("keeps a second rewriter's work (it refuses a replaced file)", async () => {
+  it("keeps a line appended before any point, and a second rewriter's work (it refuses a replaced file)", async () => {
+    await expectPlaced(r, "append", {}, 10);
     for (const p of SECOND_REWRITERS) await expectPlaced(r, p, {}, 10);
   });
-  it("loses a line appended between its read and its rename: it has no late splice", () =>
-    expectPlaced(r, "append", {
-      "lost:ap*": { id: "F1", at: ["copyFile:session.bak", "fstat:session", "fsync:session.tmp", "open-w:session.tmp", "rename:session", "stat:session", "write:session.tmp"] },
-    }, 10));
-  it("loses a write through an fd opened before its rename: it has no drain", () =>
-    expectPlaced(r, "held", { "lost:ap*": { id: "F1", at: ["held to chmod:session", "held to end", "held to fsync:dir", "held to open-r:dir"] } }, 4));
-  it("loses a line finished after its read", () =>
-    expectPlaced(r, "partial", {
-      "lost:ap*": {
-        id: "F1",
-        at: [
-          "fstat:session to chmod:session", "fstat:session to end", "fstat:session to rename:session", "fstat:session to stat:session",
-          "rename:session to chmod:session", "rename:session to end",
-          "stat:session to chmod:session", "stat:session to end", "stat:session to fstat:session", "stat:session to rename:session", "stat:session to stat:session",
-        ],
-      },
+  it("loses only what lands after its drain", async () => {
+    await expectPlaced(r, "held", { "lost:ap*": { id: "Q1", at: ["held to end"] } }, 5);
+    await expectPlaced(r, "partial", {
+      "lost:ap*": { id: "Q1", at: ["fstat:session to end", "rename:session to end", "stat:session to end"] },
       "lost-partial": { id: "Q1", at: ["fstat:session to never", "rename:session to never", "stat:session to never"] },
-    }, 30));
+    }, 30);
+  });
 });
 
 describe("transcript rotation", () => {

@@ -197,19 +197,33 @@ describe("repairSdkSessionFile", () => {
     expect(event.message.content[0].content).toEqual([{ type: "text", text: "result" }]);
   });
 
-  // The fail-closed branch of a rewriter: an unparseable line stops the whole
-  // repair before anything is written. The file stays byte-identical, with no
-  // backup beside it, even though an earlier line WAS repairable.
-  it("refuses a file with an unparseable line: error returned, file untouched, no backup", () => {
+  // A rewriter keeps what it cannot parse: the line stays byte for byte where
+  // it was, and the empty block beside it is still repaired.
+  it("repairs a file with an unparseable line and keeps that line as it was", () => {
     const path = tempSessionPath();
-    const original = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "" }] } })
-      + "\n{ not json\n";
+    writeFileSync(path, JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "" }] } })
+      + "\n{ not json\n" + JSON.stringify({ type: "user", message: { role: "user", content: "after" } }) + "\n");
+
+    const result = repairSdkSessionFile(path);
+
+    expect(result.repaired).toBe(true);
+    expect(result.error).toBeUndefined();
+    const lines = readFileSync(path, "utf-8").split("\n");
+    expect(lines[1]).toBe("{ not json");
+    expect(JSON.parse(lines[0]!).message.content[0].text.length).toBeGreaterThan(0);
+    expect(JSON.parse(lines[2]!).message.content).toBe("after");
+    expect(existsSync(`${path}.repair.bak`)).toBe(true);
+  });
+
+  it("refuses while the last line is still being written: file untouched, no backup", () => {
+    const path = tempSessionPath();
+    const original = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "" }] } }) + "\n{\"type\":\"user\",";
     writeFileSync(path, original);
 
     const result = repairSdkSessionFile(path);
 
     expect(result.repaired).toBe(false);
-    expect(result.error).toMatch(/^Could not parse SDK session JSONL line 2: /);
+    expect(result.error).toMatch(/unfinished/);
     expect(readFileSync(path, "utf-8")).toBe(original);
     expect(existsSync(`${path}.repair.bak`)).toBe(false);
   });

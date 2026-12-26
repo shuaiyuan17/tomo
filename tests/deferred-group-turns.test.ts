@@ -241,6 +241,18 @@ describe("a group's message while the owner's session is busy", () => {
     await third.agent.stop();
   });
 
+  it("a stop while it waits, with no inbox row to keep it: on record as not processed, not run", async () => {
+    const { agent, tg } = await busyWithSummon({ inbox: false });
+    await tg.simulateMessage(groupMsg("@tomo NO-ROW"));
+    await drainQueue(agent);
+    expect(count(transcript(), "NO-ROW")).toBe(1);
+    expect(transcript()).not.toContain("not processed");
+    await agent.stop();
+    expect(ran("NO-ROW")).toEqual([]);
+    expect(count(transcript(), "NO-ROW")).toBe(1);
+    expect(count(transcript(), "[not processed")).toBe(1);
+  });
+
   it("after a restart too long for the replay window, only the owner is told", async () => {
     const first = await busyWithSummon();
     await first.tg.simulateMessage(groupMsg("@tomo TOO-OLD"));

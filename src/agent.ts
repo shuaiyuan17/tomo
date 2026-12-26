@@ -3,7 +3,7 @@ import type { Channel } from "./channels/types.js";
 import type { CompactReservation } from "./lcm/background-gate.js";
 import { config, RESTART_REASON_FILE } from "./config.js";
 import { storeRecallSource } from "./mcp/recall-tools.js";
-import { isSpaceSessionKey } from "./sessions/keys.js";
+import { isDmSessionKey, isSpaceSessionKey } from "./sessions/keys.js";
 import type { SessionMessage } from "./sessions/types.js";
 import type { StopOutcome } from "./runtime/session.js";
 import type { WebSpaceAccess, WebSubsessionAccess } from "./channels/web.js";
@@ -124,7 +124,9 @@ export class Agent {
     // Neither is a chat that is neither the DM nor a space (a damaged journal line).
     if (!this.parts.router.isAllowed("web", chatId)) return false;
     const key = this.parts.router.resolve("web", chatId, false).sessionKey;
-    return this.parts.pendingNotesQueue.queueNote(key, interruptedWebRequestsNote(items));
+    // It quotes the owner's browser messages: never for a summoned group's turn on their session.
+    const note = interruptedWebRequestsNote(items);
+    return this.parts.pendingNotesQueue.queueNote(key, isDmSessionKey(key) ? markOwnerAudience(note) : note);
   }
 
   /**

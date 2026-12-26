@@ -305,6 +305,13 @@ describe("web routing through the real Agent", () => {
     await sendProvider("And now?"); await drainQueue(agent);
     expect(mockSdk.promptsBySession[1].text).not.toContain("interrupted");
   });
+  it("holds the interrupted-browser-messages note back from a turn on the owner's session that is not theirs", () => {
+    agent.noteInterruptedWebRequests([{ timestamp: Date.now(), text: "Private errand" }], "owner");
+    const notes = agentInternals(agent).pendingNotesQueue;
+    // As a summoned group's turn drains (agent-parts.ts: holdOwnerAudience).
+    expect(notes.drain("dm:owner", { holdOwnerAudience: true })).not.toContain("Private errand");
+    expect(notes.drain("dm:owner", { holdOwnerAudience: false })).toContain("Private errand");
+  });
   it("keeps NO_REPLY and late silence filtering in the existing pipeline", async () => {
     mockSdk.responseFn = () => ["Visible block", "NO_REPLY"];
     await web.receive({ requestId: randomUUID(), text: "first" }); await drainQueue(agent);

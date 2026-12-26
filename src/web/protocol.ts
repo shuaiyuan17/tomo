@@ -109,7 +109,7 @@ export const WEB_REQUEST_QUOTE_LIMIT = 200;
  * `pictureSizes`: the natural width and height of the pictures its markers name, by path, so the page can
  * keep their room before they load. Without those whose size could not be read, and from an older Tomo.
  */
-export interface HistoryMessage extends Omit<SessionMessage, "groupOrigin"> { id: string; group?: WebGroupLine; pictureSizes?: Record<string, [width: number, height: number]> }
+export interface HistoryMessage extends Omit<SessionMessage, "groupOrigin" | "inboxId"> { id: string; group?: WebGroupLine; pictureSizes?: Record<string, [width: number, height: number]> }
 interface WebGroupLine { title?: string; sender: string; owner?: true; text: string }
 /** `previous`: the message before this page's first, without its words, to tell its turn's tool calls from the next one's (`saidAt`: when a reply's last words were written). Set exactly with `nextCursor`; absent from an older daemon. */
 export interface HistoryPage { messages: HistoryMessage[]; nextCursor: string | null; previous?: { id: string; role: HistoryMessage["role"]; at: number; saidAt?: number }; revision?: string }

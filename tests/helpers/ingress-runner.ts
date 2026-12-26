@@ -180,3 +180,13 @@ export function pinnedIngress(finding: string): string {
 
 /** Fake timers as every ingress test runs them: time moves only when a test moves it. */
 export const INGRESS_FAKE_TIMERS = { toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] } as const;
+
+/** Run `fn` on a fresh harness and dispose of it whatever happens. */
+export async function withHarness<T>(opts: ConstructorParameters<typeof IngressHarness>[0], fn: (h: IngressHarness) => Promise<T>): Promise<T> {
+  const h = new IngressHarness(opts);
+  try {
+    return await fn(h);
+  } finally {
+    h.dispose();
+  }
+}

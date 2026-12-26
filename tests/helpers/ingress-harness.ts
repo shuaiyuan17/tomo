@@ -199,9 +199,9 @@ class ScriptedChannel implements Channel {
    * resubscribes from it (`recoverFromGap`), so the row is tried again
    * before any later one; modelled as two immediate retries.
    */
-  async deliver(m: Msg): Promise<void> {
+  async deliver(m: Msg, inFlight = false): Promise<void> {
     for (let attempt = 0; attempt < (this.source.redelivers ? 3 : 1); attempt++) {
-      if (this.deaf || !this.ingesting || !this.handler) return;
+      if (this.deaf || (!this.ingesting && !inFlight) || !this.handler) return;
       let outcome: "taken" | "refused" | "threw";
       try {
         outcome = (await this.handler(incoming(m))) ? "taken" : "refused";
@@ -272,6 +272,8 @@ export interface HarnessOptions {
   config?: Partial<typeof mockConfig>;
   crash?: CrashPlan[];
   fault?: FaultPlan;
+  /** Called with each world once it is built, before `Agent.start`: a test reaches into it here (a read that fails). */
+  onBoot?: (world: World) => void;
   /** Labels a dry run recorded, by `<world>#<index>`: a crash run that reaches another label there is not deterministic. */
   expected?: ReadonlyMap<string, string>;
 }
@@ -426,12 +428,17 @@ export class IngressHarness {
       world.channels.set(source.name, ch);
       agent.addChannel(ch);
     }
+    this.opts.onBoot?.(world);
     const replayed = readRows(dbPath).filter((r) => r.status !== "done").map((r) => r.msgId);
     this.trace.push({ type: "boot", world: n, replayed });
     try {
       await agent.start();
     } catch (err) {
-      if (!(err instanceof ProcessDied) && world.alive) throw err;
+      if (!(err instanceof ProcessDied) && world.alive) {
+        // The daemon exits on a failed start.
+        this.kill("start failed");
+        throw err;
+      }
     }
     await this.quiesce();
     return world;
@@ -468,12 +475,25 @@ export class IngressHarness {
     this.trace.push({ type: "stop", world: w.n });
   }
 
-  /** The person sends `m`: the provider has it from now on, and a live process's channel hands it over. */
+  /** The person sends `m`: the provider has it from now on, and a live process's channel hands it over. Settles after. */
   async send(m: Msg): Promise<void> {
     this.sent.push(m);
     this.sources.get(m.channel)!.rows.push(m);
     const ch = this.current?.alive ? this.current.channels.get(m.channel) : undefined;
     if (ch) await ch.deliver(m);
+    await this.quiesce();
+  }
+
+  /**
+   * A hand-off the channel began before its ingestion closed, landing now
+   * (during `Agent.stop`): the agent must refuse it or keep it.
+   */
+  async sendInFlight(m: Msg): Promise<void> {
+    this.sent.push(m);
+    this.sources.get(m.channel)!.rows.push(m);
+    const ch = this.current?.alive ? this.current.channels.get(m.channel) : undefined;
+    if (ch) await ch.deliver(m, true);
+    await this.quiesce();
   }
 
   /** The provider sends again everything it was not told was taken (imsg's gap recovery, Telegram's unconfirmed updates). */
@@ -481,12 +501,14 @@ export class IngressHarness {
     const ch = this.current?.alive ? this.current.channels.get(channel) : undefined;
     if (!ch) return;
     for (const m of this.sources.get(channel)!.unacked()) await ch.deliver(m);
+    await this.quiesce();
   }
 
   /** The provider sends `m` again although it was told it was taken (Telegram after a lost offset, imsg after a cursor reset). */
   async duplicate(m: Msg): Promise<void> {
     const ch = this.current?.alive ? this.current.channels.get(m.channel) : undefined;
     if (ch) await ch.deliver(m);
+    await this.quiesce();
   }
 
   /** A cron job's fire into the agent (the scheduler's call), left running. */
@@ -541,16 +563,33 @@ export class IngressHarness {
     for (let i = 0; i < rounds; i++) await new Promise<void>((resolve) => { setImmediate(resolve); });
   }
 
-  /** Settle until nothing more happens (no point, trace event or SDK event in three rounds). */
+  /**
+   * Settle until nothing more happens: no point, trace event or SDK event in
+   * three rounds, and no file system request of the process still out (an
+   * async fs call outlasts a few event-loop turns on a loaded machine, and a
+   * run that stopped waiting for it would not be deterministic).
+   */
   async quiesce(): Promise<void> {
     let last = "";
     let still = 0;
-    for (let i = 0; i < 200 && still < 3; i++) {
+    for (let i = 0; i < 2000 && still < 3; i++) {
       await this.settle(8);
       const sig = `${this.points.length}/${this.trace.length}/${scriptedSdk.events.length}`;
-      still = sig === last ? still + 1 : 0;
+      const busy = this.ioOutstanding();
+      still = sig === last && !busy ? still + 1 : 0;
       last = sig;
     }
+  }
+
+  /** Kinds of libuv request or handle open when the run began, by count: more of any now is I/O of the run's still out. */
+  private readonly baseline = countResources();
+
+  private ioOutstanding(): boolean {
+    for (const [kind, n] of countResources()) {
+      if (kind === "Immediate" || kind === "Timeout") continue;
+      if (n > (this.baseline.get(kind) ?? 0)) return true;
+    }
+    return false;
   }
 
   /** Unhandled rejections that were not a dead process's. */
@@ -561,6 +600,8 @@ export class IngressHarness {
   /** Drop the home and every connection. Call once, when the run is over. */
   dispose(): void {
     process.off("unhandledRejection", this.onRejection);
+    // A CLI still open writes into the home about to go.
+    for (const q of scriptedSdk.queries) q.freeze();
     closeSharedTomoDbs();
     rmSync(this.home, { recursive: true, force: true });
   }
@@ -571,10 +612,12 @@ export class IngressHarness {
     const rows = readRows(dbPath);
     const notes: Array<{ key: string; note: string }> = [];
     if (existsSync(dbPath)) {
-      const db = openTomoDb(dbPath, { readOnly: true });
       try {
-        for (const r of db.all<{ session_key: string; note: string }>("SELECT session_key, note FROM pending_notes ORDER BY session_key, position")) notes.push({ key: r.session_key, note: r.note });
-      } finally { db.close(); }
+        const db = openTomoDb(dbPath, { readOnly: true });
+        try {
+          for (const r of db.all<{ session_key: string; note: string }>("SELECT session_key, note FROM pending_notes ORDER BY session_key, position")) notes.push({ key: r.session_key, note: r.note });
+        } finally { db.close(); }
+      } catch { /* unreadable: no notes to show */ }
     }
     const transcripts = new Map<string, Array<{ role: string; content: string }>>();
     if (existsSync(mockConfig.sessionsDir)) {
@@ -632,6 +675,12 @@ export interface DiskState {
   transcripts: Map<string, Array<{ role: string; content: string }>>;
 }
 
+function countResources(): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const r of process.getActiveResourcesInfo()) out.set(r, (out.get(r) ?? 0) + 1);
+  return out;
+}
+
 /** The provider message id inside an inbox row id (`DurableInbox.idFor`). */
 function idOfRow(id: string): string {
   try {
@@ -643,7 +692,12 @@ function idOfRow(id: string): string {
 function readRows(dbPath: string): Row[] {
   const file = normalize(dbPath);
   if (!existsSync(file)) return [];
-  const db = openTomoDb(file, { readOnly: true });
+  let db: ReturnType<typeof openTomoDb>;
+  try {
+    db = openTomoDb(file, { readOnly: true });
+  } catch {
+    return [];
+  }
   try {
     return db.all<{ id: string; status: string; record: string | null }>("SELECT id, status, record FROM inbox ORDER BY seq").map((r) => ({ ...r, msgId: idOfRow(r.id) }));
   } catch {

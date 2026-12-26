@@ -275,3 +275,45 @@ describe("each bad trace is rejected", () => {
     expect(() => expectSerialisedPerKey(h)).toThrow();
   });
 });
+
+describe("the retry note (R1, Q2 decided): a retry after a session error carries it exactly when the dead turn started a tool call", () => {
+  /** p1's first CLI turn runs `steps` then dies; the retry answers. */
+  async function retried(steps: import("./helpers/scripted-sdk.js").ScriptStep[]): Promise<Harness> {
+    const h = createTurnHarness();
+    scriptedSdk.script([...steps, { exit: 1 }]);
+    h.send("p1");
+    await h.settle();
+    expect(h.handles[0]!.outcome).toEqual({ kind: "resolved", value: "re:p1" });
+    return h;
+  }
+  const retryInput = () => scriptedSdk.inputsOn(OWNER).filter((i) => i.text === "p1")[1]!;
+
+  it("passes with the note, and is named retry-unnoted without it", async () => {
+    const h = await retried([{ tool: "Bash", id: "t1" }, { toolResult: "ok", id: "t1" }, { tool: "Read", id: "t2" }]);
+    expect(retryInput().note).toBeDefined();
+    expect(checkTrace(h)).toEqual([]);
+    delete retryInput().note;
+    expect(checkTrace(h)).toEqual(["retry-unnoted:T1"]);
+  });
+
+  it("passes with no note when no tool call was started, and is named retry-noted-idle with one", async () => {
+    const h = await retried([{ thinking: "t" }]);
+    expect(checkTrace(h)).toEqual([]);
+    retryInput().note = '<tomo-event type="retry" ts="x">\n1. Bash {}\n   Result seen: it completed.\n</tomo-event>';
+    expect(checkTrace(h)).toEqual(["retry-noted-idle:T1"]);
+  });
+
+  it("is named retry-note-wrong when a call's class, its order, or a call is wrong", async () => {
+    const h = await retried([{ tool: "Bash", id: "t1" }, { toolResult: "ok", id: "t1" }, { tool: "Read", id: "t2" }]);
+    const note = retryInput().note!;
+    const swapped = note.replace("   Result seen", "   Started, no result seen");
+    retryInput().note = swapped;
+    expect(checkTrace(h)).toEqual(["retry-note-wrong:T1"]);
+    retryInput().note = note.replace("1. Bash", "1. Read").replace("2. Read", "2. Bash");
+    expect(checkTrace(h)).toEqual(["retry-note-wrong:T1"]);
+    retryInput().note = note.replace(/\n2\. Read[^\n]*\n[^\n]*/, "");
+    expect(checkTrace(h)).toEqual(["retry-note-wrong:T1"]);
+    retryInput().note = note;
+    expect(checkTrace(h)).toEqual([]);
+  });
+});

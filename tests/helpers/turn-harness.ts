@@ -443,6 +443,47 @@ function foldMergesIntoRetry(sdk: ScriptedSdk, t: TurnHandle, turn: FakeTurn): b
   return ownerRanAgain && uuids.some((u) => transcriptHolds(sdk, turn, u));
 }
 
+/** The note's numbered entries: each call's tool name and its class, in the order listed. */
+function noteEntries(note: string): Array<{ name: string; seen: boolean }> {
+  const out: Array<{ name: string; seen: boolean }> = [];
+  const lines = note.split("\n");
+  lines.forEach((line, i) => {
+    const m = /^\d+\. (\S+) /.exec(line);
+    if (m) out.push({ name: m[1]!, seen: (lines[i + 1] ?? "").startsWith("   Result seen") });
+  });
+  return out;
+}
+
+/** Calls a retry note lists at most (retry-note.ts `RETRY_NOTE_MAX_CALLS`), the latest ones. */
+const NOTE_MAX_CALLS = 12;
+
+/**
+ * R1 (Q2 decided): a retry of a message whose earlier CLI turn died after starting a tool call while
+ * it was this message's turn carries the retry note, listing those calls (the latest, past the cap) in
+ * order, each in its class (a result frame went out, or not); a retry whose dead turns started none
+ * carries no note. Read from the fake's record, independently of the code under test.
+ */
+function retryNoteViolations(sdk: ScriptedSdk, t: TurnHandle): string[] {
+  const owned = turnsOwnedBy(sdk, t);
+  const inputs = sdk.inputsOn(t.key);
+  const found: string[] = [];
+  owned.forEach((turn, k) => {
+    if (k === 0) return;
+    const input = inputs.find((i) => i.uuid === turn.inputs[0]);
+    if (!input) return;
+    const dead = owned.slice(0, k).filter((e) => SESSION_ERROR_ENDS.has(e.end));
+    const calls = dead.flatMap((e) => (e.tools ?? []).filter((c) => c.owner === e.inputs[0]));
+    if (calls.length === 0) {
+      if (input.note !== undefined) found.push(`retry-noted-idle:${t.id}`);
+      return;
+    }
+    if (input.note === undefined) { found.push(`retry-unnoted:${t.id}`); return; }
+    const expected = calls.slice(-NOTE_MAX_CALLS).map((c) => ({ name: c.name, seen: c.answered }));
+    if (JSON.stringify(noteEntries(input.note)) !== JSON.stringify(expected)) found.push(`retry-note-wrong:${t.id}`);
+  });
+  return found;
+}
+
 /** P2: the request that owned `turn` (which died) ended stopped, a Stop on it lost as its CLI died. */
 function endedStoppedAsItDied(h: TurnHarness, t: TurnHandle, turn: FakeTurn): boolean {
   const owner = h.handles.find((x) => x.key === t.key && x.prompt === ownerText(h.sdk, t.key, turn));
@@ -519,6 +560,7 @@ export function checkTrace(h: TurnHarness): string[] {
       && taking.length === 1 && sdk.queries.find((q) => q.turns.includes(taking[0]!))?.n === Math.max(t.dispatchedAt - 1, 0)) {
       add(`unretried:${t.id}`);
     }
+    for (const code of retryNoteViolations(sdk, t)) add(code);
     // X1: reported cut short by shutdown though no CLI took the prompt.
     if (t.shutdownInterrupted && t.promptHandedOff === 0) add(`cut-short-untaken:${t.id}`);
     // X1: refused by shutdown though a CLI took the prompt (it may have acted).

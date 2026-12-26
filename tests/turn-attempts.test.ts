@@ -167,6 +167,31 @@ describe("an attempt's facts and the request's", () => {
     expect(await a.folds.retryFailed).toBeUndefined();
   });
 
+  it("each attempt keeps the tool calls its session reported; an attempt's retry note lists every earlier attempt's, oldest first, and none of its own", () => {
+    const { turn } = dispatch();
+    const a = turn.begin();
+    expect(a.retryNote()).toBeUndefined();
+    a.toolCalls.started({ id: "t1", name: "A", input: {} });
+    a.toolCalls.answered({ id: "t1", isError: false, content: "ok" });
+    const b = turn.begin();
+    expect(b.toolCalls.calls).toEqual([]);
+    b.toolCalls.started({ id: "t2", name: "B", input: {} });
+    const c = turn.begin();
+    c.toolCalls.started({ id: "t3", name: "C", input: {} });
+    expect(b.retryNote()).toContain("1. A {}");
+    expect(b.retryNote()).not.toContain("B {}");
+    const note = c.retryNote()!;
+    expect(note).toContain("Earlier attempts at answering the message after this note were cut short");
+    expect(note.indexOf("1. A {}")).toBeLessThan(note.indexOf("2. B {}"));
+    expect(note).not.toContain("C {}");
+  });
+
+  it("a retry whose earlier attempt started no tool call has no note", () => {
+    const { turn } = dispatch();
+    turn.begin();
+    expect(turn.begin().retryNote()).toBeUndefined();
+  });
+
   it("retried, an attempt's retry wait lasts until the retry ends", async () => {
     const { turn } = dispatch();
     const a = turn.begin();

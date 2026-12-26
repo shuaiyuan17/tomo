@@ -966,6 +966,7 @@ export class LiveSession implements RuntimeSession {
           }
           log.info({ tool: block.name }, summarizeToolInput(block.name, block.input));
           this.publishToolStart(block);
+          this.currentRequest?.toolCalls?.started({ id: block.id, name: block.name, input: block.input });
         }
       }
     }
@@ -1709,6 +1710,7 @@ export class LiveSession implements RuntimeSession {
           this.subagentTypeById.delete(tr.tool_use_id);
           try { this.onToolAnswered?.(tr.tool_use_id, tr.is_error === true); } catch (err) { log.warn({ err, session: this.sessionKey }, "Tool-answered callback threw"); }
           if (!agent) this.onToolContent?.(tr.tool_use_id, tr.content, [content, structured]);
+          if (!agent) this.currentRequest?.toolCalls?.answered({ id: tr.tool_use_id, isError: tr.is_error === true, content: tr.content });
         }
         const summary = summarizeToolResult(tr.content, name);
         log.info(
@@ -1856,7 +1858,7 @@ export class LiveSession implements RuntimeSession {
   }
 
   async send(options: SendOptions): Promise<string> {
-    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext, onPromptHandedOff, onModelHolds, attempt, onNotRun, abandoned } = options;
+    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext, onPromptHandedOff, onModelHolds, attempt, toolCalls, onNotRun, abandoned } = options;
     if (!this.alive) throw new Error("Session is closed");
 
     const content = buildContentBlocks(text, images, documents);
@@ -1880,6 +1882,7 @@ export class LiveSession implements RuntimeSession {
         ...(onPromptHandedOff ? { onPromptHandedOff } : {}),
         ...(onModelHolds ? { onModelHolds } : {}),
         ...(attempt ? { attempt } : {}),
+        ...(toolCalls ? { toolCalls } : {}),
         ...(onNotRun ? { onNotRun } : {}),
         replyContext,
       };
@@ -1895,7 +1898,7 @@ export class LiveSession implements RuntimeSession {
    * when merged, else with that turn's response. A plain send() when idle.
    */
   async steer(options: SteerOptions): Promise<string> {
-    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience, attempt, join = {} } = options;
+    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience, attempt, toolCalls, join = {} } = options;
     const { replyContext, onJoined, canJoin, onHandedOff, onPromptHandedOff, onFolded, onNotRun } = join;
     if (!this.alive) throw new Error("Session is closed");
     // Re-checked at injection with no await: missing audience evidence fails
@@ -1903,7 +1906,7 @@ export class LiveSession implements RuntimeSession {
     if (replyContext?.channel === "web" && (!this.isBusy() || !this.isInteractiveTurn() || canJoin?.() !== true)) {
       throw new SteerDeclinedError();
     }
-    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff, ...(onModelHolds ? { onModelHolds } : {}), ...(attempt ? { attempt } : {}), ...(onNotRun ? { onNotRun } : {}) });
+    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff, ...(onModelHolds ? { onModelHolds } : {}), ...(attempt ? { attempt } : {}), ...(toolCalls ? { toolCalls } : {}), ...(onNotRun ? { onNotRun } : {}) });
 
     // A suppressed turn never delivers its reply text, so the note travels with
     // the message saying where to answer: the asker's chat (a summoned group's
@@ -1939,6 +1942,7 @@ export class LiveSession implements RuntimeSession {
         ...(onBlockRetract ? { onBlockRetract } : {}),
         ...(onFolded ? { onFolded } : {}),
         ...(attempt ? { attempt } : {}),
+        ...(toolCalls ? { toolCalls } : {}),
         ...(onNotRun ? { onNotRun } : {}),
       };
       // Keyed on the text the CLI received (note included): that is what it

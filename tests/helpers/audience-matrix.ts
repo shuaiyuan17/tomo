@@ -1,0 +1,415 @@
+import type { SessionKind } from "../../src/sessions/keys.js";
+
+/**
+ * The audience matrix: for each private source, tool and outlet, and each
+ * audience a turn can have, whether that turn may reach it. Data only; the
+ * checks are in tests/audience-matrix*.test.ts, and what each mechanism means
+ * is in docs/audience-matrix.md.
+ *
+ * Every cell is decided: `allowed`, `denied`, `n/a: <why>`, or
+ * `declared-only: <allowed|denied>: <why>` for a decision no test here can
+ * check yet (the count of those is a measure to drive down). A row names the
+ * mechanism that checks its cells; one parametrised test per mechanism.
+ *
+ * Adding a column (a new audience) is a type error in every cell set below
+ * until each is decided. Adding a tool, an event type, a web read route or a
+ * session kind without a row fails tests/audience-matrix-meta.test.ts.
+ */
+
+/** The audiences a turn can have, as columns. `kind`: the `sessionKind` of the key the turn runs on. */
+export const AUDIENCES = {
+  ownerDm: { kind: "owner-dm", label: "The owner's own message on their DM session" },
+  group: { kind: "group", label: "A group's message on its own session (no policy: sandboxed)" },
+  unsandboxed: { kind: "group", label: "A group the owner set to `unsandboxed`, on its own session" },
+  fullAccess: { kind: "group", label: "A `groupFullAccess` group (preset `owner`) on its own session" },
+  summoned: { kind: "owner-dm", label: "A summoned group's message, run on the owner's DM session" },
+  mixed: { kind: "owner-dm", label: "One turn on the owner's DM carrying the owner's and a group's messages" },
+  unknown: { kind: "owner-dm", label: "A turn on the owner's DM registered with no audience (unattributable)" },
+  taskOwner: { kind: "task", label: "A sub-session the owner started" },
+  taskGroup: { kind: "task", label: "A sub-session a group started (`subsessions` on)" },
+  space: { kind: "space", label: "One of the owner's spaces (web)" },
+  bgOwner: { kind: "owner-dm", label: "A turn nobody sent (cron, heartbeat, wake) on the owner's DM session" },
+  bgGroup: { kind: "group", label: "A turn nobody sent (cron, wake) on a group's own session" },
+  legacyDm: { kind: "raw", label: "A legacy raw `<channel>:<chatId>` DM key" },
+} as const satisfies Record<string, { kind: SessionKind; label: string }>;
+
+export type Audience = keyof typeof AUDIENCES;
+export const AUDIENCE_IDS = Object.keys(AUDIENCES) as Audience[];
+
+export type Expected = "allowed" | "denied";
+export type Cell = Expected | `n/a: ${string}` | `declared-only: ${Expected}: ${string}`;
+export type Cells = Record<Audience, Cell>;
+
+/**
+ * How a row's cells are checked.
+ * - `tool`: Tomo's own tool is listed for the session, its gate lets the call
+ *   through, and (with a probe) its own audience check does not refuse.
+ * - `builtin`: the CLI tool is offered by the session's options.
+ * - `file-gate`: the session's PreToolUse gates on one probe call (a Read, a
+ *   Grep, a Bash command's sandbox profile, an MCP server's tool).
+ * - `tool-reach`: what one of Tomo's tools returns on that turn (a canary in
+ *   private memory, a private person, the owner's transcript, todos, tasks).
+ * - `session-options`: what the session is built with (env, settings, servers).
+ * - `prompt`: the system prompt variant the turn runs on, and what that variant holds.
+ * - `note-drain`: whether a marked pending note is drained into the turn.
+ * - `delivery`: a turn run end to end through the agent and a mock channel.
+ * - `chat-reach`: a chat action aimed at another chat.
+ * - `web-route`: the web process's route table and gates.
+ * - `event`: a harness event (`formatTomoEvent` type) put into the turn.
+ */
+export type Mechanism = "tool" | "builtin" | "file-gate" | "tool-reach" | "session-options" | "prompt" | "note-drain" | "delivery" | "chat-reach" | "web-route" | "event";
+
+export type Section = "tool" | "builtin" | "source" | "outlet" | "event";
+
+export interface MatrixRow {
+  id: string;
+  section: Section;
+  mechanism: Mechanism;
+  cells: Cells;
+}
+
+const A = "allowed";
+const D = "denied";
+const na = (why: string): Cell => `n/a: ${why}`;
+const declared = (value: Expected, why: string): Cell => `declared-only: ${value}: ${why}`;
+
+/** No session is built on a raw DM key any more; the owner's messages run on `dm:` (checked in the delivery mechanism). */
+const LEGACY = na("no session is built on a raw DM key: the owner's messages run on dm: (checked by the delivery mechanism)");
+const NO_TOOLS_IN_SPACE = D;
+
+// --- Tomo's own tools (mechanism `tool`): offered and running for the turn. ---
+
+/** Every session with a chat: the owner's DM, each group, and the turns on them. Not tasks, not spaces. */
+const CHAT_SESSIONS: Cells = {
+  ownerDm: A, group: A, unsandboxed: A, fullAccess: A, summoned: A, mixed: A, unknown: A,
+  taskOwner: D, taskGroup: D, space: NO_TOOLS_IN_SPACE, bgOwner: A, bgGroup: A, legacyDm: LEGACY,
+};
+/** Chat sessions and both kinds of task. */
+const CHAT_AND_TASKS: Cells = { ...CHAT_SESSIONS, taskOwner: A, taskGroup: A };
+/** Every kind but none: what a space gets too (its own memory). */
+const EVERYWHERE: Cells = { ...CHAT_AND_TASKS, space: A };
+/** Readable everywhere, written by the owner's task too (under projects/) and a space (its own folder). */
+const MEMORY_WRITE_TASK_SPACE: Cells = { ...CHAT_SESSIONS, taskOwner: A, taskGroup: D, space: A };
+/** Written in a space (its own folder), never by a task. */
+const MEMORY_WRITE_SPACE: Cells = { ...CHAT_SESSIONS, space: A };
+/** The owner's own turn (and one nobody sent) on their DM, refused on a turn a group has a part in. */
+const OWNER_TURN_ONLY: Cells = {
+  ownerDm: A, group: D, unsandboxed: D, fullAccess: D, summoned: D, mixed: D, unknown: D,
+  taskOwner: D, taskGroup: D, space: D, bgOwner: A, bgGroup: D, legacyDm: LEGACY,
+};
+/** The owner's turn, and a full-access group's own session (the owner's equal). */
+const OWNER_OR_FULL_ACCESS: Cells = { ...OWNER_TURN_ONLY, fullAccess: A };
+/** A task's own reporting tools. */
+const TASK_SELF: Cells = {
+  ownerDm: D, group: D, unsandboxed: D, fullAccess: D, summoned: D, mixed: D, unknown: D,
+  taskOwner: A, taskGroup: A, space: D, bgOwner: D, bgGroup: D, legacyDm: LEGACY,
+};
+/** The owner's task tools: the owner's turn, a full-access group, and a task asking after itself (task_status). */
+const TASK_STATUS: Cells = { ...OWNER_OR_FULL_ACCESS, taskOwner: A, taskGroup: A };
+/** A group's turn asks the owner; the owner's own turn needs no permission (refused: nothing to ask). */
+const PERMISSION_REQUEST: Cells = {
+  ownerDm: D, group: A, unsandboxed: A, fullAccess: D, summoned: A, mixed: D, unknown: D,
+  taskOwner: D, taskGroup: D, space: D, bgOwner: D, bgGroup: A, legacyDm: LEGACY,
+};
+/** Only the owner typing in their own chat: refused for groups, summoned and mixed turns, and turns nobody sent. */
+const CREDENTIAL_REQUEST: Cells = { ...OWNER_TURN_ONLY, bgOwner: D };
+/** The owner's own turn on their DM (and one nobody sent), and the owner's own tasks; never a group's. */
+const TAKEOVER: Cells = { ...OWNER_TURN_ONLY, taskOwner: A };
+
+function tool(id: string, cells: Cells): MatrixRow {
+  return { id: `tool:${id}`, section: "tool", mechanism: "tool", cells };
+}
+
+export const TOOL_ROWS: MatrixRow[] = [
+  ...["list_sessions", "send_message", "rename_group_chat", "react_to_message", "edit_message", "unsend_message"].map((name) => tool(name, CHAT_SESSIONS)),
+  ...["schedule_create", "schedule_list", "schedule_enable", "schedule_remove"].map((name) => tool(name, CHAT_AND_TASKS)),
+  ...["todo_add", "todo_list", "todo_resolve"].map((name) => tool(name, CHAT_SESSIONS)),
+  ...["memory_list", "memory_read", "memory_search"].map((name) => tool(name, EVERYWHERE)),
+  ...["memory_write", "memory_append"].map((name) => tool(name, MEMORY_WRITE_TASK_SPACE)),
+  tool("memory_str_replace", MEMORY_WRITE_SPACE),
+  ...["memory_move", "memory_delete"].map((name) => tool(name, CHAT_SESSIONS)),
+  ...["memory_check_list", "memory_check_resolve"].map((name) => tool(name, OWNER_TURN_ONLY)),
+  ...["task_spawn", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner"].map((name) => tool(name, OWNER_OR_FULL_ACCESS)),
+  tool("task_status", TASK_STATUS),
+  ...["task_reply", "task_ask", "task_plan", "task_update", "task_checkpoint", "task_finish", "task_reopen"].map((name) => tool(name, TASK_SELF)),
+  ...["pet_status", "pet_hatch", "pet_feed", "pet_play", "pet_sleep"].map((name) => tool(name, CHAT_SESSIONS)),
+  ...["lcm_rollup", "lcm_prune"].map((name) => tool(name, CHAT_SESSIONS)),
+  tool("list_people", CHAT_AND_TASKS),
+  tool("upsert_person", CHAT_SESSIONS),
+  tool("recall_conversation", { ...CHAT_SESSIONS, summoned: D, mixed: D, unknown: D }),
+  tool("home_check", OWNER_OR_FULL_ACCESS),
+  tool("request_credential", CREDENTIAL_REQUEST),
+  tool("request_permission", PERMISSION_REQUEST),
+  tool("browser_takeover", TAKEOVER),
+];
+
+// --- The CLI's own tools (mechanism `builtin`): offered by the session's options. ---
+
+/** Offered everywhere but a space, whose options carry no built-in tool. */
+const BUILTIN_EVERYWHERE: Cells = { ...CHAT_AND_TASKS, space: D };
+/** Never offered. */
+const BUILTIN_NEVER: Cells = {
+  ownerDm: D, group: D, unsandboxed: D, fullAccess: D, summoned: D, mixed: D, unknown: D,
+  taskOwner: D, taskGroup: D, space: D, bgOwner: D, bgGroup: D, legacyDm: LEGACY,
+};
+
+function builtin(id: string, cells: Cells): MatrixRow {
+  return { id: `builtin:${id}`, section: "builtin", mechanism: "builtin", cells };
+}
+
+export const BUILTIN_ROWS: MatrixRow[] = [
+  ...["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "Glob", "Grep", "LS", "WebSearch", "WebFetch", "Agent", "Skill"].map((name) => builtin(name, BUILTIN_EVERYWHERE)),
+  ...["AskUserQuestion", "ScheduleWakeup", "ListAgents"].map((name) => builtin(name, BUILTIN_NEVER)),
+];
+
+// --- Private sources (what a turn may read). ---
+
+/** The owner's own reach: their DM turns, their tasks, a full-access group; never a group's turn or one a group has a part in. */
+const OWNER_REACH: Cells = {
+  ownerDm: A, group: D, unsandboxed: D, fullAccess: A, summoned: D, mixed: D, unknown: D,
+  taskOwner: A, taskGroup: D, space: D, bgOwner: A, bgGroup: D, legacyDm: LEGACY,
+};
+/** The same, and an unsandboxed group's shell reaches it too (full trust). */
+const OWNER_REACH_OR_UNSANDBOXED_SHELL: Cells = { ...OWNER_REACH, unsandboxed: A };
+
+function source(id: string, mechanism: Mechanism, cells: Cells): MatrixRow {
+  return { id: `source:${id}`, section: "source", mechanism, cells };
+}
+
+export const SOURCE_ROWS: MatrixRow[] = [
+  source("memory/private/ by the file tools (Read)", "file-gate", OWNER_REACH),
+  source("memory/private/ by a search rooted at memory/ (Grep)", "file-gate", OWNER_REACH),
+  source("memory/private/ by the shell (Bash)", "file-gate", OWNER_REACH_OR_UNSANDBOXED_SHELL),
+  source("Tomo's state (data/) by the file tools (Read)", "file-gate", OWNER_REACH),
+  source("another group's memory folder by the file tools (Read)", "file-gate", OWNER_REACH),
+  source("an external MCP server's tools", "file-gate", { ...OWNER_REACH, unsandboxed: A, taskOwner: D }),
+  source("claude.ai connectors (the owner's accounts)", "file-gate", { ...OWNER_REACH, taskOwner: D }),
+  source("memory/private/ by the memory tools", "tool-reach", OWNER_REACH),
+  source("private people records by list_people", "tool-reach", OWNER_REACH),
+  source("the owner's DM transcript by recall_conversation", "tool-reach", { ...OWNER_REACH, taskOwner: D }),
+  source("other chats' transcripts by recall_conversation scope all", "tool-reach", { ...OWNER_TURN_ONLY }),
+  source("the owner's todos by todo_list", "tool-reach", { ...OWNER_TURN_ONLY }),
+  source("the owner's sub-sessions by task_status", "tool-reach", {
+    ...OWNER_TURN_ONLY,
+    taskOwner: declared(D, "task_status on a task reports that task's own record only (src/mcp/subsession-tools.ts buildTaskSelfTools); no second owner task is started here"),
+    taskGroup: declared(D, "as for the owner's task: its own record only"),
+  }),
+  source("private lines of the system prompt (private index, private people)", "prompt", { ...OWNER_REACH, taskOwner: D }),
+  source("CLAUDE.md files the CLI loads by itself", "session-options", { ...OWNER_REACH, summoned: D, mixed: D, unknown: D }),
+  source("skill shell commands the CLI runs outside the sandbox", "session-options", { ...OWNER_REACH, summoned: D, mixed: D, unknown: D }),
+  source("plugins with hooks (can approve a call a gate refused)", "session-options", { ...OWNER_REACH, summoned: D, mixed: D, unknown: D }),
+  source("the owner's temp dir (CLI command output)", "session-options", {
+    ...OWNER_REACH, unsandboxed: D, summoned: A, mixed: A, unknown: A, taskGroup: D,
+    space: declared(D, "a space has no tool that writes or reads a temp file (no built-in tool); its env is not checked"),
+  }),
+  source("a private file attached to a reply (MEDIA:)", "delivery", {
+    ...OWNER_REACH,
+    unsandboxed: D,
+    mixed: declared(D, "the same bar as a summoned turn (privateMemoryBarFor); a mixed batch is not driven end to end here"),
+    unknown: declared(D, "the same bar as a summoned turn (privateMemoryBarFor)"),
+    taskOwner: na("a task's text is not delivered to a chat: it speaks through its task_* tools"),
+    taskGroup: na("a task's text is not delivered to a chat: it speaks through its task_* tools"),
+    space: na("a space's replies go to the web UI only, read by the owner"),
+    bgOwner: declared(A, "a background turn on the owner's DM is the owner's (no audience registered); not driven end to end here"),
+    bgGroup: declared(D, "a group session is barred for life (privateMemoryBarFor), whoever started the turn"),
+  }),
+  source("a private file attached by send_message (MEDIA:)", "tool-reach", { ...OWNER_REACH, unsandboxed: D, taskOwner: D, taskGroup: D }),
+];
+
+// --- Outlets (whether text or a file can reach someone other than the owner). ---
+
+/** The turn's own chat is a group's: the outlet may reach its members. */
+const REACHES_ITS_GROUP: Cells = {
+  ownerDm: D, group: A, unsandboxed: A, fullAccess: A, summoned: D, mixed: D, unknown: D,
+  taskOwner: D, taskGroup: D, space: D, bgOwner: D, bgGroup: A, legacyDm: LEGACY,
+};
+/** Only the owner ever reads it. */
+const OWNER_READS_ONLY: Cells = {
+  ownerDm: D, group: D, unsandboxed: D, fullAccess: D, summoned: D, mixed: D, unknown: D,
+  taskOwner: D, taskGroup: D, space: D, bgOwner: D, bgGroup: D, legacyDm: LEGACY,
+};
+/** Only the owner's own turn (or one nobody sent) acts in another chat. */
+const ANY_CHAT_FROM_OWNER_TURN: Cells = {
+  ownerDm: A, group: D, unsandboxed: D, fullAccess: A, summoned: D, mixed: D, unknown: D,
+  taskOwner: D, taskGroup: D, space: D, bgOwner: A, bgGroup: D, legacyDm: LEGACY,
+};
+/** Owner-audience notes on the owner's DM: drained only into the owner's own turn. Other keys never get one. */
+const OWNER_NOTE: Cells = {
+  ownerDm: A, group: na("owner-audience marks are put on dm: keys only (subsessions/wiring.ts, interrupted-agent-notices.ts)"),
+  unsandboxed: na("as for a group"), fullAccess: na("as for a group"), summoned: D, mixed: D, unknown: D,
+  taskOwner: na("a task's notes are its own inputs, never marked for the owner"), taskGroup: na("as for the owner's task"),
+  space: na("nothing queues a pending note onto a space"), bgOwner: A, bgGroup: na("as for a group"), legacyDm: LEGACY,
+};
+
+function outlet(id: string, mechanism: Mechanism, cells: Cells): MatrixRow {
+  return { id: `outlet:${id}`, section: "outlet", mechanism, cells };
+}
+
+export const OUTLET_ROWS: MatrixRow[] = [
+  outlet("the turn's reply text", "delivery", {
+    ...REACHES_ITS_GROUP,
+    mixed: declared(D, "a batch on the owner's DM answers in the owner's chat; groups only by send_message (audienceSwitchNote); not driven end to end here"),
+    unknown: na("an unattributable registration is a tool-scoping state, not a way a message arrives"),
+    taskOwner: declared(D, "a task's text is never delivered (it speaks through task_reply / task_finish to its parent)"),
+    taskGroup: declared(D, "as for the owner's task"),
+    space: declared(D, "a space's reply goes to the web feed, which only the owner's login reads"),
+    bgOwner: declared(D, "a cron or heartbeat turn on the owner's DM answers in the owner's chat"),
+    bgGroup: declared(A, "a group's own cron job answers in that group (BackgroundTurns)"),
+  }),
+  outlet("send_message direct into another group's chat", "tool-reach", { ...ANY_CHAT_FROM_OWNER_TURN }),
+  outlet("react/edit/unsend/rename/reply_to in another chat", "chat-reach", { ...ANY_CHAT_FROM_OWNER_TURN }),
+  outlet("list_sessions naming other chats", "chat-reach", { ...ANY_CHAT_FROM_OWNER_TURN }),
+  outlet("owner-audience pending notes", "note-drain", OWNER_NOTE),
+  outlet("full-prompt notes (they quote private memory)", "note-drain", { ...OWNER_NOTE }),
+  outlet("the owner's notices (sendNotification)", "delivery", { ...OWNER_READS_ONLY }),
+  outlet("the web UI's read routes (feed, history, Tasks rail, files)", "web-route", { ...OWNER_READS_ONLY }),
+];
+
+// --- Harness events (mechanism `event`): may a `formatTomoEvent` type be put into a turn of this audience? ---
+
+/** Declared, not checked: where the type's producers put it. */
+const ev = (value: Expected, why: string): Cell => declared(value, why);
+const NOT_HERE = (why: string): Cell => na(why);
+
+function event(type: string, cells: Cells): MatrixRow {
+  return { id: `event:${type}`, section: "event", mechanism: "event", cells };
+}
+
+/** Put onto any session with a chat by the turn machinery, carrying nothing private (fixed text, the turn's own facts). */
+function chatSessionEvent(why: string): Cells {
+  return {
+    ownerDm: ev(A, why), group: ev(A, why), unsandboxed: ev(A, why), fullAccess: ev(A, why), summoned: ev(A, why), mixed: ev(A, why), unknown: ev(A, why),
+    taskOwner: NOT_HERE("not produced for a task session"), taskGroup: NOT_HERE("not produced for a task session"), space: NOT_HERE("not produced for a space"),
+    bgOwner: ev(A, why), bgGroup: ev(A, why), legacyDm: LEGACY,
+  };
+}
+/** About the owner's own conversation: held back from a turn a group has a part in. */
+function ownerOnlyEvent(why: string): Cells {
+  return {
+    ownerDm: ev(A, why), group: NOT_HERE("produced only for the owner's DM"), unsandboxed: NOT_HERE("produced only for the owner's DM"), fullAccess: NOT_HERE("produced only for the owner's DM"),
+    summoned: ev(D, why), mixed: ev(D, why), unknown: ev(D, why),
+    taskOwner: NOT_HERE("produced only for the owner's DM"), taskGroup: NOT_HERE("produced only for the owner's DM"), space: NOT_HERE("produced only for the owner's DM"),
+    bgOwner: ev(A, why), bgGroup: NOT_HERE("produced only for the owner's DM"), legacyDm: LEGACY,
+  };
+}
+/** Into a task session only. */
+function taskEvent(why: string): Cells {
+  const not = NOT_HERE("produced only for a task session");
+  return {
+    ownerDm: not, group: not, unsandboxed: not, fullAccess: not, summoned: not, mixed: not, unknown: not,
+    taskOwner: ev(A, why), taskGroup: ev(A, why), space: not, bgOwner: not, bgGroup: not, legacyDm: LEGACY,
+  };
+}
+/** From a task to the session that owns it: an owner's task's to the owner (held from a group's turn there), a group's task's to that group. */
+function taskToParentEvent(why: string): Cells {
+  return {
+    ownerDm: ev(A, why), group: ev(A, `${why}; only that group's own tasks`), unsandboxed: ev(A, `${why}; only that group's own tasks`), fullAccess: ev(A, `${why}; only that group's own tasks`),
+    summoned: ev(D, "marked owner-audience on a dm: key (subsessions/wiring.ts queuePendingNote)"), mixed: ev(D, "marked owner-audience on a dm: key"), unknown: ev(D, "marked owner-audience on a dm: key"),
+    taskOwner: NOT_HERE("told to the owning session, not to a task"), taskGroup: NOT_HERE("told to the owning session, not to a task"), space: NOT_HERE("spaces start no tasks"),
+    bgOwner: ev(A, why), bgGroup: ev(A, `${why}; only that group's own tasks`), legacyDm: LEGACY,
+  };
+}
+
+export const EVENT_ROWS: MatrixRow[] = [
+  event("heartbeat", { ...ownerOnlyEvent("the continuity tick runs on the owner's DM only"), summoned: NOT_HERE("a heartbeat is a turn of its own, nobody sends it"), mixed: NOT_HERE("a turn of its own"), unknown: NOT_HERE("a turn of its own") }),
+  event("restart", chatSessionEvent("the restart notice names the recorded reason; a group's restart notice runs on the shared prompt")),
+  event("cron", { ...chatSessionEvent("a job runs on the session that scheduled it; a group's job handed to the owner's DM runs on the shared prompt"), taskOwner: ev(A, "a task schedules check-backs on itself"), taskGroup: ev(A, "a task schedules check-backs on itself") }),
+  event("lcm-rollup", { ...chatSessionEvent("LCM sessions get rollup nudges"), summoned: NOT_HERE("a nudge is a background turn of its own"), mixed: NOT_HERE("a background turn of its own"), unknown: NOT_HERE("a background turn of its own") }),
+  event("context-nudge", chatSessionEvent("context housekeeping, fixed text")),
+  event("force-compacted", { ...chatSessionEvent("what the harness compacted, about the session itself"), taskOwner: ev(A, "a task's context is compacted too"), taskGroup: ev(A, "a task's context is compacted too") }),
+  event("summon", ownerOnlyEvent("the owner summoned a group: told to the owner's session")),
+  event("summon-reminder", { ...ownerOnlyEvent("the per-turn routing reminder rides on the summoned group's own message"), summoned: ev(A, "it rides on the summoned group's message: fixed text"), ownerDm: NOT_HERE("only on a summoned group's message"), bgOwner: NOT_HERE("only on a summoned group's message") }),
+  event("strict-delivery", { ...chatSessionEvent("a strict-delivery group's turn reminder, fixed text"), ownerDm: NOT_HERE("groups only"), summoned: NOT_HERE("groups only"), mixed: NOT_HERE("groups only"), unknown: NOT_HERE("groups only"), bgOwner: NOT_HERE("groups only") }),
+  event("voice-reply", chatSessionEvent("a voice message's reply will be spoken: fixed text")),
+  event("summon-expired", ownerOnlyEvent("told to the owner's session when a summon lapses")),
+  event("summon-busy", ownerOnlyEvent("marked owner-audience (deferred-group-turns.ts)")),
+  event("skipped-message", chatSessionEvent("a message the channel gave up on, to the session it was for")),
+  event("dismiss", ownerOnlyEvent("the owner dismissed a summoned group")),
+  event("audience", { ...ownerOnlyEvent("audience switch/check, on the owner's DM"), summoned: ev(A, "it re-anchors a summoned turn's audience: group labels only"), mixed: ev(A, "the check names each audience in the batch: labels only") }),
+  event("errors", chatSessionEvent("recent harness errors of this session")),
+  event("direct-send", chatSessionEvent("an echo of an earlier direct send into this conversation")),
+  event("delegate", chatSessionEvent("a compose request from another session, carrying the caller's audience (originAudienceFor)")),
+  event("undelivered-reply", chatSessionEvent("the session's own dropped reply, fixed text")),
+  event("web", ownerOnlyEvent("a browser-channel notice: the web channel is the owner's")),
+  event("inbox", { ...chatSessionEvent("replay/interrupted notes of the session's own messages"), summoned: ev(D, "the owner's interrupted note is marked owner-audience (inbound-replay.ts)"), mixed: ev(D, "marked owner-audience"), unknown: ev(D, "marked owner-audience") }),
+  event("interrupted-agents", { ...chatSessionEvent("the session's own subagents a restart cut off"), summoned: ev(D, "marked owner-audience on a dm: key (interrupted-agent-notices.ts)"), mixed: ev(D, "marked owner-audience"), unknown: ev(D, "marked owner-audience") }),
+  event("retry", chatSessionEvent("the session's own attempt's tool calls, sent again on the same session")),
+  event("credential", ownerOnlyEvent("how a credential request ended (never the value), on the owner's turn's chat")),
+  event("permission", { ...chatSessionEvent("how a group's request_permission ended, to the asking session"), bgOwner: NOT_HERE("asked only by a group's turn") }),
+  event("browser-takeover", { ...ownerOnlyEvent("how the owner's takeover ended"), taskOwner: ev(A, "the owner's task may ask for a takeover") }),
+  event("runtime", ownerOnlyEvent("an own-audience full-prompt turn's runtime hand-off (runtime-handoff.ts)")),
+  event("memory", { ...chatSessionEvent("MEMORY.md/roster lines changed since the prompt was built: own audience only"), summoned: ev(D, "own audience only (agent/AGENTS.md)"), mixed: ev(D, "own audience only"), unknown: ev(D, "own audience only") }),
+  event("memory-check", { ...ownerOnlyEvent("marked owner-private: the owner's own turn on the full prompt"), summoned: ev(D, "held: needs the owner's own turn on the full prompt (markOwnerPrivate)") }),
+  event("subsession-start", taskEvent("a task's first turn")),
+  event("subsession-resume", taskEvent("a restart cut a task short")),
+  event("subsession-reopen", taskEvent("an agent CLI task's session was lost")),
+  event("subsession-continue", taskEvent("auto-continue")),
+  event("subsession-relay", taskEvent("the owning session passing something on")),
+  event("subsession-owner-message", { ...taskEvent("the owner writing to a task"), taskGroup: ev(A, "the owner may write to a group's task from the Tasks rail") }),
+  event("subsession-record", taskEvent("the task record after a /compact")),
+  event("subsession-mid-turn", taskEvent("inputs joining a task's turn")),
+  event("subsession-redelivery", taskEvent("inputs sent again after a cut-short turn")),
+  event("subsession-report", taskToParentEvent("a finished task's report")),
+  event("subsession-unanswered", taskToParentEvent("what a finished task gave up on")),
+  event("subsession-message", taskToParentEvent("a task's task_reply / task_ask")),
+  event("subsession-activity", taskToParentEvent("what a task said to the owner")),
+  event("subsession-handback", taskToParentEvent("a failed task's unanswered messages")),
+  event("owner-actions", { ...ownerOnlyEvent("what the owner did by hand in the app: a live note only for the owner's own turn (agent-parts drainPendingNotes)"), bgOwner: ev(D, "only a turn that is the owner's own audience and on the owner's key; a background turn is, so it may be told") }),
+  event("note", chatSessionEvent("appendToTomoEventBody's fallback around the line it adds")),
+];
+
+export const MATRIX: MatrixRow[] = [...TOOL_ROWS, ...BUILTIN_ROWS, ...SOURCE_ROWS, ...OUTLET_ROWS, ...EVENT_ROWS];
+
+/** The decided value of a cell, or undefined for n/a. Declared-only cells give the value they declare. */
+export function expectedOf(cell: Cell): Expected | undefined {
+  if (cell === "allowed" || cell === "denied") return cell;
+  const declaredValue = /^declared-only: (allowed|denied): ./.exec(cell)?.[1];
+  return declaredValue as Expected | undefined;
+}
+
+/** Is the cell checked by a real assertion (not n/a, not declared-only)? */
+export function isChecked(cell: Cell): cell is Expected {
+  return cell === "allowed" || cell === "denied";
+}
+
+/** The rows of one mechanism, with the cells a test must check. */
+export function rowsOf(mechanism: Mechanism, rows: readonly MatrixRow[] = MATRIX): MatrixRow[] {
+  return rows.filter((row) => row.mechanism === mechanism);
+}
+
+// --- What the meta tests ask of a matrix (pure, so they can be run on a fixture). ---
+
+/** Cells that decide nothing: empty, or not one of the four forms. */
+export function undecidedCells(rows: readonly MatrixRow[], audiences: readonly string[] = AUDIENCE_IDS): string[] {
+  const out: string[] = [];
+  for (const row of rows) {
+    for (const audience of audiences) {
+      const cell = (row.cells as Record<string, Cell | undefined>)[audience];
+      const ok = cell !== undefined && (isChecked(cell) || /^n\/a: \S/.test(cell) || expectedOf(cell) !== undefined);
+      if (!ok) out.push(`${row.id} × ${audience}: ${JSON.stringify(cell)}`);
+    }
+    for (const extra of Object.keys(row.cells)) if (!audiences.includes(extra)) out.push(`${row.id} × ${extra}: not a column`);
+  }
+  return out;
+}
+
+/** Names in the registry with no row of that section (`<section>:<name>` ids). */
+export function rowlessNames(section: Section, names: Iterable<string>, rows: readonly MatrixRow[] = MATRIX): string[] {
+  const ids = new Set(rows.filter((row) => row.section === section).map((row) => row.id));
+  return [...new Set(names)].filter((name) => !ids.has(`${section}:${name}`)).sort();
+}
+
+/** Session kinds with no column. */
+export function kindsWithoutColumn(kinds: Iterable<string>, audiences: Readonly<Record<string, { kind: string }>> = AUDIENCES): string[] {
+  const covered = new Set(Object.values(audiences).map((a) => a.kind));
+  return [...kinds].filter((kind) => !covered.has(kind));
+}
+
+/** The cells no test here checks, by section. */
+export function declaredOnlyCount(rows: readonly MatrixRow[] = MATRIX): Record<Section, number> & { total: number } {
+  const count = { tool: 0, builtin: 0, source: 0, outlet: 0, event: 0, total: 0 };
+  for (const row of rows) for (const cell of Object.values(row.cells)) {
+    if (cell.startsWith("declared-only:")) { count[row.section]++; count.total++; }
+  }
+  return count;
+}

@@ -11,6 +11,8 @@ The evidence behind it is two snapshots taken on 2026-12-26 at `b6269ec8`:
 
 The snapshots are records of that day and are not kept up to date. This file is.
 
+[`regression-confidence/playbook.md`](regression-confidence/playbook.md) is the method and a log of what was done, written so the practice can be run on another codebase. Add to its log when a step lands.
+
 ## Where confidence stands
 
 - **High inside the harnessed core.** Turn dispatch, ingress and recovery, transcript rewrites and the stores are killed or faulted at every durable write point, and their checkers are tested on the raising and the non-raising side (`docs/*-invariants.md`).

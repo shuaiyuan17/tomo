@@ -37,6 +37,7 @@ export type TomoEventType =
   | "web"              // browser-channel notice (name = interrupted)
   | "inbox"            // durable-inbox replay after a restart (name = replay|interrupted)
   | "interrupted-agents" // subagents/background commands a restart or crash cut off
+  | "retry"            // a message sent again after its CLI died mid-turn: the tool calls Tomo saw that attempt start
   | "credential"       // how a credential request ended (never carries a value)
   | "permission"       // how a group's request_permission ended
   | "browser-takeover" // how a browser_takeover ended (name = done|failed|expired)

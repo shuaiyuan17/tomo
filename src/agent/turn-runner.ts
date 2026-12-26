@@ -726,8 +726,9 @@ export class TurnRunner {
       onBlockRetract: sink.onBlockRetract,
       // Never re-run on a session error: a turn whose blocks went out, and a
       // web steer once it is in the SDK's input queue. A prompt the SDK pulled
-      // but whose turn shipped nothing is not counted: R1 sends it again
-      // (docs/turn-dispatch-invariants.md, Q2). A chat steer the CLI folded
+      // but whose turn shipped nothing is not counted: R1 sends it again,
+      // with a note of the tool calls the dead attempt started (retry-note.ts;
+      // docs/turn-dispatch-invariants.md, Q2). A chat steer the CLI folded
       // into another request's turn is the manager's to settle (R3).
       hasShipped: () => spec.joined === true || spec.handedOff === true || sink.hasShipped(),
       replyContext: spec.replyContext,

@@ -23,15 +23,16 @@ export interface LcmToolDeps {
   finishCompact: (reservation: CompactReservation, untriggered?: UntriggeredRewrite) => void;
 }
 
+/** A published rewrite whose trigger append failed: `finishCompact` gets the session reloaded without it. */
+function untriggered(result: { success: boolean; triggerMissing?: true } | undefined, sdkSessionId: string, kind: UntriggeredRewrite["kind"]): UntriggeredRewrite | undefined {
+  return result?.success && result.triggerMissing ? { sdkSessionId, kind } : undefined;
+}
+
 /**
  * `tomo lcm <level>` and `prune-tools` as always-loaded tools on the caller's
  * own session. They need no shell, which a barred turn may lack, and leave
  * the same trigger file as the CLI.
  */
-function untriggered(result: { success: boolean; triggerMissing?: true } | undefined, sdkSessionId: string, kind: UntriggeredRewrite["kind"]): UntriggeredRewrite | undefined {
-  return result?.success && result.triggerMissing ? { sdkSessionId, kind } : undefined;
-}
-
 export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
   const fail = (error: string) => textResult(JSON.stringify({ status: "error", error }), true);
   const deferred = (reservation: Extract<CompactReservation, { ok: false }>, what: string) => {

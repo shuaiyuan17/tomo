@@ -171,7 +171,11 @@ export class InboxReplay {
           : `Tomo restarted while a turn was handling ${recs.length === 1 ? "a message" : `${recs.length} messages`} received from ${oldest}${part}. `
             + "Your reply may be missing or incomplete; check the conversation before assuming it was answered, "
             + "and answer now if it was not.\n";
-        return formatTomoEvent("inbox", lead + chunk, { name: "interrupted" });
+        const note = formatTomoEvent("inbox", lead + chunk, { name: "interrupted" });
+        // It quotes what was said on this session: on the owner's, their private
+        // DMs (and anything summoned in), which a summoned group's turn there
+        // must not read. Other sessions' turns are always their own audience.
+        return isDmSessionKey(key) ? markOwnerAudience(note) : note;
       });
       if (!this.pendingNotesQueue.queueNotesWith(key, notes, () => inbox.markDoneOrThrow(recs.map((r) => r.id)))) {
         log.error({ sessionKey: key, count: recs.length }, "Durable inbox: could not persist the interrupted-turn note; the inbox record is kept so the next start tells the session again");

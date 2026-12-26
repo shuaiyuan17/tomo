@@ -93,7 +93,7 @@ Ranked by how much each could hide.
 | IR3 | Per key, messages reach the model in the order they arrived, across a restart too. | `SessionQueue`, the batcher, `pending()` ordered by `received_at, seq` | `ingress-ir3-order` (F1) |
 | IR4 | A row goes `received` → `started` → `done`, each by one write. None is left open once recovery has run, and nothing recovery queued for it outlives it. | `accept`, `markStarted` (from `onPromptHandedOff`), `markDone` / `markDoneOrThrow`, `recordInboundItems` | `ingress-ir4-row-states` (F7, F9, Q9); the `stuck:` and `late-note-left:` checks in every run |
 | IR5 | Admission fails closed and comes before durability: nothing of a refused sender is stored or run. | `enqueueMessage` (admission before `inbox.accept`), `OwnerRouter.isAllowed` | `ingress-ir5-admission` |
-| IR6 | A replayed group message keeps its audience: the group's session and prompt. An interrupted turn's note goes to its own session and audience. | The row's `resolution` (replayed as stored); `replayInbox` (notes per `resolution.sessionKey`) | `ingress-ir6-audience`, `ingress-f8-interrupted-note-audience` (F8) |
+| IR6 | A replayed group message keeps its audience: the group's session and prompt. An interrupted turn's note goes to its own session and audience; on the owner's session it is owner-audience, so a summoned group's turn there does not read it. | The row's `resolution` (replayed as stored); `replayInbox` (notes per `resolution.sessionKey`, `markOwnerAudience` on a `dm:` key) | `ingress-ir6-audience`, `ingress-f8-interrupted-note-audience` |
 | IR7 | A folded message (a steer, a batch) ends with its turn: started when the CLI takes it, done when the turn ends. A crash in between tells the session about all of them and runs none again. | `processInboundItems` hooks; the deferred `markDone` for a steer | `ingress-ir7-folded` |
 | IR8 | Nothing handed over once `Agent.stop` began is lost or run half. | `closeIngestion` first; the batcher's `drainForShutdown`; `recordUnprocessedInbound` (pending rows left for replay, a deferred group turn with no row recorded); `LiveSessionManager.stop` | `ingress-ir8-shutdown` (F4, Q4), `deferred-group-turns` |
 | IR9 | A cron run is durable through the cron store: a run cut short is recorded as interrupted, the owner is messaged, and it is not re-run (`CronScheduler`, `CronStore.recoverInterrupted`). A continuity heartbeat is not durable at all. Neither has an inbox row; messages queued behind either are. | `handleCronMessage` (no `inbox.accept`); the cron store's run tokens | `ingress-ir9-ir11-synthetic-storage-attachments` |
@@ -136,27 +136,16 @@ Ranked by severity. Each one is pinned in a test (`pinnedIngress("F…")`); when
 
 | Rank | Finding | Severity | Likelihood | Fix size |
 |---|---|---|---|---|
-| 1 | F8: the interrupted note carries the owner's private words to a summoned group's turn | High (privacy) | Low | XS |
-| 2 | F3: a message a restart cut short gets no answer, and on some paths no word | High | High | M |
-| 3 | F1: a message sent while Tomo is down can be answered before older ones still in the inbox | Medium | Low to moderate | M |
-| 4 | F4: a turn that starts while `Agent.stop` runs is cut short | Medium | Low | S |
-| 5 | F9: a failed done mark makes an answered message read as cut short | Low to medium | Low | S |
-| 6 | F2: a message whose transcript entry cannot be written waits for the next start | Low | Low | S |
-| 7 | F7: an "answered late" note outlives its replay | Low | Low | S |
-| 8 | F5: the interrupted note names a file that is gone | Low | Low | XS |
-| 9 | F6: a message too old to answer loses its attachments without saying so | Low | Low | XS |
+| 1 | F3: a message a restart cut short gets no answer, and on some paths no word | High | High | M |
+| 2 | F1: a message sent while Tomo is down can be answered before older ones still in the inbox | Medium | Low to moderate | M |
+| 3 | F4: a turn that starts while `Agent.stop` runs is cut short | Medium | Low | S |
+| 4 | F9: a failed done mark makes an answered message read as cut short | Low to medium | Low | S |
+| 5 | F2: a message whose transcript entry cannot be written waits for the next start | Low | Low | S |
+| 6 | F7: an "answered late" note outlives its replay | Low | Low | S |
+| 7 | F5: the interrupted note names a file that is gone | Low | Low | XS |
+| 8 | F6: a message too old to answer loses its attachments without saying so | Low | Low | XS |
 
-### F8: the interrupted note carries the owner's private words to a summoned group's turn
-
-- **Sequence**:
-  1. A turn on `dm:<owner>` handling the owner's DM is cut short by a crash or a stop.
-  2. At start, `replayInbox` writes an interrupted note that quotes the messages in full (`inbound-replay.ts`, the `interrupted` notes). Unlike the stale sub-session note just above it, the note is not marked `markOwnerAudience`.
-  3. `PendingNotesQueue.drain` holds owner-audience notes back only from turns that are not the owner's own: `holdOwnerAudience` is `!turnScope.isOwnAudienceTurn(sessionKey)` in `agent-parts.ts`.
-  4. So the next turn on `dm:<owner>` drains the note whoever it is for. That includes a summoned group's turn, which runs on the shared prompt.
-- **Owner sees**: a group's turn reads the owner's private DM, and is told to answer it if it was not answered. This breaks the root rule that private memory never reaches a group, on any path.
-- **Likelihood**: low. It needs a group summoned into the owner's session, with its next turn there before any turn of the owner's own after a restart that cut an owner turn short. That gets likelier once F3 is fixed by a wake turn on the session.
-- **Fix** (XS): `markOwnerAudience` on the interrupted notes of the owner's session, as the stale-task note has. The checker's `told-elsewhere:` check flags this class in harness runs.
-- **Tests**: `ingress-f8-interrupted-note-audience`. It is unit-level: a replay of one started owner row, then a drain with `holdOwnerAudience: true`, which today returns the private text.
+Fixed findings keep their ids; each is a short record under "Fixed" below.
 
 ### F3: a message a restart cut short gets no answer, and on some paths no word
 
@@ -176,7 +165,7 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
   - cap it per message across starts, so a poison message that crashes Tomo is not quoted into a new turn every start (count it like `replays`);
   - merge with the restart-reason turn when both are due on one session, so the owner gets one turn, not two;
   - make the wake turn's note say when a reply may already have been delivered (`DELIVERY_UNKNOWN_MARKER` on the transcript line, a `send` before the cut), so the model checks before answering again. This is also where fidelity gap 1 bites: a reply that reached Telegram without Tomo knowing;
-  - land after F8, or with it: a wake turn on the owner's session must not be a group's.
+  - keep the wake turn on the owner's session the owner's own: the interrupted note there is owner-audience (F8, fixed), and a group's turn must not be the one that reads it.
 - **Tests**:
   - `ingress-ir4-row-states` ("F3: …").
   - `waiting:` codes in `ingress-ir1-crashes-*`, `ingress-faults-restart` and `ingress-interleavings-*`.
@@ -253,6 +242,12 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
 - **Fix** (XS): add the not-restored line when the record had attachments.
 - **Tests**: `ingress-ir9-ir11-…`.
 
+### Fixed
+
+What each fixed finding now guarantees, and the test that holds it.
+
+- **F8**: a note quoting what was said on the owner's session is owner-audience (`markOwnerAudience`): the interrupted-turn note `replayInbox` writes for a `dm:` key, and the browser's interrupted-requests note (`Agent.noteInterruptedWebRequests`). A summoned group's turn there (`holdOwnerAudience`) does not drain it; the owner's own next turn does. The other notes recovery queues on the owner's session are marked too (the stale sub-session note, the group give-up notice `tellDeferredGivenUp`, `skipped-message`) or quote nothing (the "answered late" note). A group's or task's note is unmarked: only a `dm:` key runs turns that are not its own audience. Held by `ingress-f8-interrupted-note-audience` (both sides) and `web-routing` ("holds the interrupted-browser-messages note back …").
+
 ## Questions and trade-offs
 
 These are deliberate, or at least defensible. Each is pinned so that changing it is a decision. The recommendation beside each comes from an independent review. It is a recommendation, not a decision.
@@ -288,5 +283,5 @@ These are deliberate, or at least defensible. Each is pinned so that changing it
 - **Not covered**:
   - What a turn does once dispatched (retries, steers inside the CLI, delivery): `docs/turn-dispatch-invariants.md`.
   - The channels' own code: imsg's watcher, cursor and GUID store; grammY's polling and offset. The harness models their custody, not their implementation (see the fidelity list).
-  - The web channel (its journal replaces the inbox), sub-session (`task:`) and space keys, `/summon` (F8 is pinned at unit level), the deferred-group line (`keepWaiting`) beyond its replay, and self-restart (`markSelfRestart`).
+  - The web channel (its journal replaces the inbox), sub-session (`task:`) and space keys, `/summon` (the interrupted note's audience is held at unit level), the deferred-group line (`keepWaiting`) beyond its replay, and self-restart (`markSelfRestart`).
   - The next slices, in order: JSONL rewriters and compaction (`src/lcm/`), the session registry (`src/sessions/`), the cron store and scheduler (`src/cron/`), the sub-session store.

@@ -58,8 +58,6 @@ describe("rebuild of a day's block", () => {
       "lost-partial": { id: "Q1", at: ["fstat:session to never", "rename:session to never", "stat:session to never"] },
     }, 100);
   });
-  it("a second rebuild between the archive's dedupe read and its locked append archives the old block twice", () =>
-    expectPlaced({ rewriter: "compact", run: syncRollup }, {
-      "archived-twice:block*": { id: "F4", at: ["mkdir:archive.lock", "mkdir:dir", "read:archive", "rename:archive.lock", "writeFile:archive.lock"] },
-    }, 40));
+  it("a second rebuild in between archives the old block once", () =>
+    expectPlaced({ rewriter: "compact", run: syncRollup }, {}, 40));
 });

@@ -121,8 +121,8 @@ describe("F3 (fixed): nothing after the rename throws, so a published rewrite is
   });
 });
 
-describe("F4: two ungated compacts of one range archive it twice", () => {
-  it("a second compact between the first one's dedupe read and its locked append: the range is in the archive twice, the first refuses", async () => {
+describe("F4 (fixed): two ungated compacts of one range archive it once", () => {
+  it("a second compact just before the first takes the archive lock: the first reads the tail under the lock, archives nothing again, and refuses", async () => {
     const lock = await pointOf(COMPACT, "mkdir:archive.lock");
     const r = await runOnce(COMPACT, {
       others: ["compact"],
@@ -130,10 +130,9 @@ describe("F4: two ungated compacts of one range archive it twice", () => {
     });
     expect(r.outcome).toBe("refused");
     const archived = uuidsIn(r.facts.final.archive);
-    const first = archived[0]!;
-    expect(archived.filter((u) => u === first).length, pinnedRewrite("F4")).toBe(2);
-    expect(r.violations.every((v) => v.startsWith("archived-twice:d1-")), pinnedRewrite("F4")).toBe(true);
-    expect(r.violations.length).toBeGreaterThan(0);
+    expect(archived.length).toBeGreaterThan(0);
+    expect(new Set(archived).size).toBe(archived.length);
+    expect(r.violations).toEqual([]);
   });
 });
 

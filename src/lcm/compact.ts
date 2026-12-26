@@ -720,36 +720,40 @@ function archiveEvents(
   removed: ReadonlyMap<number, SdkEvent>,
   superseded: readonly SupersededRecord[] = [],
 ): void {
+  if (removed.size === 0 && superseded.length === 0) return;
   const dir = dirname(transcriptPath);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
 
-  const alreadyArchived = archivedUuidsInTail(transcriptPath);
-  const archiveLines: string[] = [];
-  let skipped = 0;
-  for (const [idx, event] of removed) {
-    // An event with no uuid cannot be recognised on a retry; archiving it
-    // twice is better than losing it.
-    if (event.uuid && alreadyArchived.has(event.uuid)) { skipped++; continue; }
-    archiveLines.push(JSON.stringify({
-      _archived: true,
-      _archivedAt: new Date().toISOString(),
-      _originalIdx: idx,
-      ...event,
-    }));
-  }
+  // Under the archive lock from the dedupe read to the append: another
+  // compact archiving the same range in between would be appended twice, and
+  // the image strip swaps this file by rename.
+  withArchiveLockSync(transcriptPath, () => {
+    const alreadyArchived = archivedUuidsInTail(transcriptPath);
+    const archiveLines: string[] = [];
+    let skipped = 0;
+    for (const [idx, event] of removed) {
+      // An event with no uuid cannot be recognised on a retry; archiving it
+      // twice is better than losing it.
+      if (event.uuid && alreadyArchived.has(event.uuid)) { skipped++; continue; }
+      archiveLines.push(JSON.stringify({
+        _archived: true,
+        _archivedAt: new Date().toISOString(),
+        _originalIdx: idx,
+        ...event,
+      }));
+    }
 
-  // Deduped the same way, so a retried rerun records a replaced block once.
-  for (const record of superseded) {
-    if (alreadyArchived.has(supersededKey(record.supersededUuid, record.summary))) { skipped++; continue; }
-    archiveLines.push(JSON.stringify(record));
-  }
+    // Deduped the same way, so a retried rerun records a replaced block once.
+    for (const record of superseded) {
+      if (alreadyArchived.has(supersededKey(record.supersededUuid, record.summary))) { skipped++; continue; }
+      archiveLines.push(JSON.stringify(record));
+    }
 
-  if (skipped > 0) {
-    log.info({ transcriptPath, skipped, archived: archiveLines.length }, "Archive skipped events already in the transcript");
-  }
-  if (archiveLines.length === 0 && skipped === 0) return;
-  // With nothing new to write it still syncs: the lines found there may be from a try whose sync failed.
-  // On disk before the rewrite drops them from the session (a power loss must not take both).
-  // Under the archive lock: the image strip swaps this file by rename.
-  withArchiveLockSync(transcriptPath, () => appendLinesSync(transcriptPath, archiveLines.map((line) => `${line}\n`).join(""), { durable: true }));
+    if (skipped > 0) {
+      log.info({ transcriptPath, skipped, archived: archiveLines.length }, "Archive skipped events already in the transcript");
+    }
+    // With nothing new to write it still syncs: the lines found there may be from a try whose sync failed.
+    // On disk before the rewrite drops them from the session (a power loss must not take both).
+    appendLinesSync(transcriptPath, archiveLines.map((line) => `${line}\n`).join(""), { durable: true });
+  });
 }

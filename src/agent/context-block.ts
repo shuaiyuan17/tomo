@@ -218,7 +218,8 @@ export class ContextBlock {
     const block = this.blocks.get(key);
     if (!block) return;
     if (!changed) {
-      // A probe is deciding already: its result re-arms the retry.
+      // Probing: a probe's result re-arms the retry, and without one the
+      // schedule's timer (armed by letOneTry) is still running.
       if (block.phase === "probing") return;
       block.failures++;
       this.armRetry(key, block, this.now() + this.retryDelay(block));

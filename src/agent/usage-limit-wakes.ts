@@ -8,6 +8,7 @@ import type { PauseStore } from "../sessions/pause-store.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import { classifyTurnError } from "./api-errors.js";
 import { SdkResultError, apiErrorKindOf } from "./sdk-result.js";
+import { turnRan, type TurnOutcome } from "./turn-outcome.js";
 import { GUESS_DELAYS_MS, RESET_MARGIN_MS, isAccountWideLimit, usageLimitResetOf, type UsageLimitHit } from "./usage-limit-reset.js";
 
 /**
@@ -123,10 +124,8 @@ export interface UsageLimitWakesDeps {
   /** The owner's session a group is summoned into now, if any (its own session's turns go there). */
   summonedDmKeyForGroupSession(key: string): string | undefined;
   enqueueForSession(key: string, task: () => Promise<void>): Promise<void>;
-  /** The wake turn itself (BackgroundTurns.runUsageLimitWake); `onUsageLimit` when it fails on the limit too. True when it ran. */
-  runWakeTurn(key: string, prompt: string, target: { channel: Channel; chatId: string }, onUsageLimit: (hit: UsageLimitHit) => void): Promise<boolean>;
-  /** When a turn last ran to its end on `key` in this process. */
-  lastGoodTurnAt(key: string): number | undefined;
+  /** The wake turn itself (BackgroundTurns.runUsageLimitWake); `onUsageLimit` when it fails on the limit too. Undefined when none was run. */
+  runWakeTurn(key: string, prompt: string, target: { channel: Channel; chatId: string }, onUsageLimit: (hit: UsageLimitHit) => void): Promise<TurnOutcome | undefined>;
   isStopping(): boolean;
   now?: () => number;
 }
@@ -164,13 +163,14 @@ export function usageLimitWakePrompt(mark: Pick<UsageLimitWakeMark, "firstMissed
     + "each is already in your conversation above, followed by the limit error where a reply would be, so read them there (they are not repeated here). "
     + "Nobody in the chat was told why you were silent. If a reply is still useful, give one now, for all of them together, "
     + "and say in a few words that it is late. "
-    + "If the conversation has moved on, or nothing is owed, reply NO_REPLY.", { name: "limit-wake" });
+    + "If the conversation has moved on, you have answered since, or nothing is owed, reply NO_REPLY.", { name: "limit-wake" });
 }
 
 export class UsageLimitWakes {
   private marks = new Map<string, UsageLimitWakeMark>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running = false;
+  private loaded = false;
   private stopped = false;
   private readonly now: () => number;
 
@@ -182,6 +182,7 @@ export class UsageLimitWakes {
   start(): void {
     this.stopped = false;
     this.marks = this.deps.store.load();
+    this.loaded = true;
     const now = this.now();
     for (const [key, mark] of this.marks) {
       // A spent mark only says which reset was tried: of no use once its episode is long over.
@@ -195,6 +196,12 @@ export class UsageLimitWakes {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
+  }
+
+  /** Nothing is owed on `key` any more: a message's turn there read what was missed, or /new began another conversation. */
+  settled(key: string): void {
+    // Before start() the marks are on disk only (a replayed message's turn can end that early).
+    if (isGroupSessionKey(key) && (this.marks.has(key) || !this.loaded)) this.forget(key);
   }
 
   /**
@@ -242,11 +249,10 @@ export class UsageLimitWakes {
 
   /** The session's mark with this failure counted: the episode's own, or a new episode's. */
   private episodeMark(key: string, old: UsageLimitWakeMark | undefined, from: { target: { channelName: string; chatId: string }; addressed: boolean; wake?: boolean }, now: number): UsageLimitWakeMark {
-    const lastGood = this.deps.lastGoodTurnAt(key);
-    // A turn that ran since, or a long quiet, ended the episode the old mark was about.
+    // A long quiet ended the episode the old mark was about.
     // The wake's own failure is the same episode whatever its age, and is not a message missed.
     const carries = old !== undefined
-      && (from.wake === true || (!(lastGood !== undefined && lastGood >= old.lastMissedAt) && now - old.lastMissedAt <= EPISODE_MAX_AGE_MS));
+      && (from.wake === true || now - old.lastMissedAt <= EPISODE_MAX_AGE_MS);
     return carries
       ? { ...old, target: from.target, addressed: old.addressed || from.addressed, ...(from.wake ? {} : { lastMissedAt: now }) }
       // Which reset a wake was run for outlives the episode: that reset is never tried twice.
@@ -358,7 +364,6 @@ export class UsageLimitWakes {
       return;
     }
     this.marks.set(key, spent);
-    let ran = false;
     let cut = false;
     try {
       await this.deps.enqueueForSession(key, async () => {
@@ -366,24 +371,28 @@ export class UsageLimitWakes {
           cut = true;
           return;
         }
-        // A turn queued ahead of this one ran: it read what was missed.
-        const lastGood = this.deps.lastGoodTurnAt(key);
-        if (lastGood !== undefined && lastGood >= mark.lastMissedAt) {
-          log.info({ sessionKey: key }, "A turn has run on the session since the limit; no wake needed");
-          ran = true;
+        // While this waited in the queue: settled, or a turn ahead of it hit the limit again and armed the next wake.
+        const current = this.marks.get(key);
+        if (!current || current.dueAt !== undefined) {
+          log.info({ sessionKey: key }, "Usage-limit wake no longer needed, or due again later; none run");
+          return;
+        }
+        const whyNow = this.notNow(key, current);
+        if (whyNow !== undefined) {
+          log.info({ sessionKey: key, why: whyNow }, "Usage-limit wake dropped; the session's next turn reads what it missed");
+          this.forget(key);
           return;
         }
         log.info({ sessionKey: key, channel: channel.name, addressed: mark.addressed }, "Waking the group now its usage limit has reset");
-        ran = await this.deps.runWakeTurn(key, usageLimitWakePrompt(mark, this.now()), { channel, chatId: mark.target.chatId },
+        const outcome = await this.deps.runWakeTurn(key, usageLimitWakePrompt(mark, this.now()), { channel, chatId: mark.target.chatId },
           (hit) => this.missed(key, hit, { target: mark.target, addressed: mark.addressed, wake: true }));
-        cut = !ran && this.deps.isStopping();
+        const ran = outcome !== undefined && turnRan(outcome);
+        // A turn a stop cut short ends as a silent one.
+        cut = outcome?.cutShort === true || (!ran && this.deps.isStopping());
+        if (ran && !cut) this.forget(key);
       });
     } catch (err) {
       log.error({ err, sessionKey: key }, "Usage-limit wake failed in queue");
-    }
-    if (ran) {
-      this.forget(key);
-      return;
     }
     // Cut short by a stop, not by the limit: the next start runs it.
     const after = this.marks.get(key);

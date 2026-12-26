@@ -8,13 +8,17 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 import {
   Agent,
   MockChannel,
+  agentInternals,
   drainQueue,
   installAgentTestHooks,
   makeMsg,
+  mockConfig,
   mockSdk,
   resetConfig,
   waitFor,
 } from "./helpers/agent-harness.js";
+
+import { UsageLimitWakeStore } from "../src/agent/usage-limit-wakes.js";
 
 installAgentTestHooks();
 
@@ -33,9 +37,10 @@ const LIMIT_2 = "You've hit your 5-hour limit · resets 3:30am (America/Los_Ange
 const MINUTE = 60_000;
 
 /** Owner DM on telegram, a passive iMessage group with one quiet turn behind it. The clock is faked from here on. */
-async function setup(): Promise<{ agent: Agent; tg: MockChannel; im: MockChannel }> {
+async function setup(config: Parameters<typeof resetConfig>[0] = {}): Promise<{ agent: Agent; tg: MockChannel; im: MockChannel }> {
   resetConfig({
     identities: [{ name: "owner", channels: { telegram: OWNER_CHAT }, replyPolicy: "last-active" }],
+    ...config,
   });
   const agent = new Agent();
   const tg = new MockChannel("telegram");
@@ -65,8 +70,26 @@ async function groupMessageThatHitsTheLimit(agent: Agent, im: MockChannel, text:
   await drainQueue(agent);
 }
 
+/** The messages steered into the group's running turn, not yet read by the model. */
+function pendingSteers(agent: Agent): unknown[] {
+  const { liveSessions } = agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { pendingSteers: unknown[] }> };
+  return liveSessions.get(GROUP_KEY)!.pendingSteers;
+}
+
 const groupPrompts = () => mockSdk.promptsBySession.filter((p) => p.sessionKey === GROUP_KEY).map((p) => p.text);
 const wakePrompts = () => groupPrompts().filter((p) => p.includes('name="limit-wake"'));
+
+const groupMessage = (text: string, isMentioned = false) => makeMsg({ chatId: GROUP_CHAT, text, isGroup: true, isMentioned, chatTitle: "Book Club" });
+
+/** Tomo started again on the same home, as after a restart. */
+async function startAgain(): Promise<{ agent: Agent; im: MockChannel }> {
+  const agent = new Agent();
+  const im = new MockChannel("imessage");
+  agent.addChannel(new MockChannel("telegram"));
+  agent.addChannel(im);
+  await agent.start();
+  return { agent, im };
+}
 
 async function advanceTo(ts: number, agent: Agent): Promise<void> {
   await vi.advanceTimersByTimeAsync(ts - Date.now());
@@ -188,6 +211,114 @@ describe("a group whose turns failed on a usage limit", () => {
     const before = mockSdk.promptsBySession.length;
     await advanceTo(RESET_1 + 60 * MINUTE, agent);
     expect(mockSdk.promptsBySession.slice(before).filter((p) => p.text.includes('name="limit-wake"'))).toEqual([]);
+    await agent.stop();
+  });
+
+  it("a wake a stop cuts short halfway is run again after the restart, and answers", async () => {
+    const { agent, im } = await setup();
+    await groupMessageThatHitsTheLimit(agent, im, "is the steak a filet?");
+    let release!: () => void;
+    const answering = new Promise<void>((r) => { release = r; });
+    mockSdk.responseFn = async () => { await answering; return "never sent"; };
+    await vi.advanceTimersByTimeAsync(RESET_1 + 2 * MINUTE - Date.now());
+    await waitFor(() => expect(wakePrompts()).toHaveLength(1));
+    // The model has the prompt and is at work on it.
+    await agent.stop();
+    release();
+
+    mockSdk.responseFn = () => "Sorry for the late answer: yes, a filet.";
+    const next = await startAgain();
+    await advanceTo(Date.now() + 2 * MINUTE, next.agent);
+    await waitFor(() => expect(wakePrompts()).toHaveLength(2));
+    await waitFor(() => expect(next.im.delivered.map((d) => d.text)).toEqual(["Sorry for the late answer: yes, a filet."]));
+    // It ran: a further start owes nothing.
+    await next.agent.stop();
+    const last = await startAgain();
+    await advanceTo(Date.now() + 60 * MINUTE, last.agent);
+    expect(wakePrompts()).toHaveLength(2);
+    await last.agent.stop();
+  });
+
+  it("a message's turn that a stop cuts short does not count as the answer: the wake is still owed", async () => {
+    const { agent, im } = await setup();
+    await groupMessageThatHitsTheLimit(agent, im, "is the steak a filet?");
+    const owed = () => new UsageLimitWakeStore(mockConfig.dbPath).load().get(GROUP_KEY);
+    const before = owed();
+    expect(before?.dueAt).toBeDefined();
+    let release!: () => void;
+    const answering = new Promise<void>((r) => { release = r; });
+    mockSdk.responseFn = async () => { await answering; return "never sent"; };
+    await im.simulateMessage(groupMessage("hello??", true));
+    await waitFor(() => expect(groupPrompts().some((p) => p.includes("hello??"))).toBe(true));
+    await agent.stop();
+    release();
+    expect(owed()).toEqual(before);
+  });
+
+  it("a message that addressed Tomo and went into a chatter turn that then hit the limit is owed a wake", async () => {
+    const { agent, im } = await setup({ steering: true });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    mockSdk.steerEcho = true;
+    mockSdk.responseFn = async (text) => { if (text.includes("nice steak")) await gate; return []; };
+    mockSdk.nextResult = { subtype: "success", is_error: true, result: LIMIT_1 };
+    await im.simulateMessage(groupMessage("nice steak"));
+    await waitFor(() => expect(groupPrompts().some((p) => p.includes("nice steak"))).toBe(true));
+    await im.simulateMessage(groupMessage("is it a filet?", true));
+    await waitFor(() => expect(pendingSteers(agent)).toHaveLength(1));
+    release();
+    await drainQueue(agent);
+    mockSdk.steerEcho = false;
+    mockSdk.responseFn = () => "Sorry for the late answer: yes, a filet.";
+    await advanceTo(RESET_1 + 2 * MINUTE, agent);
+    await waitFor(() => expect(wakePrompts()).toHaveLength(1));
+    await waitFor(() => expect(im.delivered.map((d) => d.text)).toEqual(["Sorry for the late answer: yes, a filet."]));
+    await agent.stop();
+  });
+
+  it("a scheduled task that ran in the group since does not stand in for the answer", async () => {
+    const { agent, im } = await setup();
+    await groupMessageThatHitsTheLimit(agent, im, "is the steak a filet?");
+    mockSdk.responseFn = () => "Good evening! Tonight's chapter: 7.";
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await expect(agent.handleCronMessage("Post tonight's chapter", GROUP_KEY)).resolves.toBe(true);
+    await drainQueue(agent);
+    im.clearDelivered();
+    mockSdk.responseFn = () => "Sorry for the late answer: yes, a filet.";
+    await advanceTo(RESET_1 + 2 * MINUTE, agent);
+    await waitFor(() => expect(wakePrompts()).toHaveLength(1));
+    await waitFor(() => expect(im.delivered.map((d) => d.text)).toEqual(["Sorry for the late answer: yes, a filet."]));
+    await agent.stop();
+  });
+
+  it("a group already answered by a message's own turn is not woken after a restart", async () => {
+    const { agent, im } = await setup();
+    await groupMessageThatHitsTheLimit(agent, im, "is the steak a filet?");
+    await advanceTo(RESET_1 + 10_000, agent);
+    mockSdk.responseFn = () => "Yes, and sorry I missed the earlier ones.";
+    await im.simulateMessage(groupMessage("back now?", true));
+    await drainQueue(agent);
+    expect(im.delivered).toHaveLength(1);
+    await agent.stop();
+
+    const next = await startAgain();
+    await advanceTo(RESET_1 + 60 * MINUTE, next.agent);
+    expect(wakePrompts()).toEqual([]);
+    expect(next.im.delivered).toEqual([]);
+    await next.agent.stop();
+  });
+
+  it("/new drops the wake: the missed messages are not in the new conversation", async () => {
+    const { agent, im } = await setup({ identities: [{ name: "owner", channels: { telegram: OWNER_CHAT, imessage: "owner@example.com" }, replyPolicy: "last-active" }] });
+    await groupMessageThatHitsTheLimit(agent, im, "is the steak a filet?");
+    await im.simulateCommand("new", GROUP_CHAT, "Owner", undefined, "owner@example.com");
+    await drainQueue(agent);
+    expect(im.delivered).toHaveLength(1);
+    im.clearDelivered();
+    mockSdk.responseFn = () => "late";
+    await advanceTo(RESET_1 + 60 * MINUTE, agent);
+    expect(wakePrompts()).toEqual([]);
+    expect(im.delivered).toEqual([]);
     await agent.stop();
   });
 });

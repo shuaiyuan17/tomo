@@ -486,6 +486,20 @@ describe("TurnRunner reply turns", () => {
     expect(h.typingStops).toEqual([{ clear: true }]);
   });
 
+  it.each([true, false])("a steer merged into a turn that hit the usage limit tells its own hook, once (error already shown: %s)", async (shown) => {
+    const limit = "You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)";
+    const failure = new SdkResultError(limit, "success", [], 1, { kind: "rate_limit", nothingRan: true });
+    failure.limitResetsAt = 1_800_000_000_000;
+    const hits: unknown[] = [];
+    const h = makeHarness(async (req) => {
+      req.replyContext!.joinedFailure = { error: failure, shown };
+      return STEER_MERGED;
+    });
+    const spec = replySpec(h, { delivery: { kind: "reply", channel: h.channel, chatId: "123", steer: true } });
+    await h.runner.runTurn({ ...spec, errors: { ...spec.errors, onUsageLimit: (hit) => { hits.push(hit); } } });
+    expect(hits).toEqual([{ detail: limit, resetsAt: 1_800_000_000_000 }]);
+  });
+
   it("delivers thrown errors as [error] text through channel.send", async () => {
     const h = makeHarness(async () => { throw new Error("boom"); });
     const result = await h.runner.runTurn(replySpec(h));

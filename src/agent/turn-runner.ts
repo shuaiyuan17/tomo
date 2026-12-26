@@ -11,8 +11,7 @@ import type { UsageAttribution } from "../usage/ledger.js";
 import { usageAttributionFor } from "./turn-usage.js";
 import { isTaskSessionKey } from "../sessions/keys.js";
 import type { MessageOrigin } from "../runtime/session.js";
-import { EMPTY_REPLY, STEER_MERGED, TurnInterruptedError } from "./sdk-result.js";
-import { SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, apiErrorKindOf } from "./sdk-result.js";
+import { EMPTY_REPLY, STEER_MERGED, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, TurnInterruptedError, apiErrorKindOf } from "./sdk-result.js";
 import type { SdkErrorKind } from "./sdk-signals.js";
 import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, judgeResponse, type JoinedResponse } from "./text-utils.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
@@ -403,7 +402,7 @@ export interface TurnRunnerDeps {
   /** The reply to a message from Tomo for iOS is in the conversation (`text` without its attachment tags): tell the phone. */
   pushReply?(sessionKey: string, text: string): void;
   /** Every turn's outcome, after it ends (as returned by runTurn). */
-  recordTurnOutcome?(sessionKey: string, outcome: TurnOutcome): void;
+  recordTurnOutcome?(sessionKey: string, outcome: TurnOutcome, source: TurnSource): void;
 }
 
 /**
@@ -568,7 +567,7 @@ export class TurnRunner {
         if (mirrorNote) this.deps.settleMirrorNote?.(mirrorNote, told);
         if (handoff.ticket) this.deps.settleHandoff?.(handoff.ticket, told);
         const ok = turnRan(outcome());
-        this.deps.recordTurnOutcome?.(spec.key, outcome());
+        this.deps.recordTurnOutcome?.(spec.key, outcome(), spec.source);
         watchBus.publish({
           type: "turn.end",
           ...(spec.requestId ? { requestId: spec.requestId } : {}),
@@ -764,6 +763,7 @@ export class TurnRunner {
         this.deps.queueDeliveryFailureNote?.(spec.key, unansweredNote(spec.prompt), reply.steerAudience?.includes(spec.key) ?? true);
       }
       if (!failed.shown) throw failed.error;
+      tellUsageLimit(spec.errors.onUsageLimit, shortErrorMessage(failed.error), failed.error);
     }
     await stopTyping({ clear: true });
     return failed ? "failed" : "merged";

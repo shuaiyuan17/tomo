@@ -10,6 +10,7 @@ vi.mock("../src/logger.js", () => ({
 import type { Channel } from "../src/channels/types.js";
 import { closeSharedTomoDbs, relaxDurabilityForTests, sharedTomoDb } from "../src/db/index.js";
 import { setMeta } from "../src/db/legacy.js";
+import type { TurnOutcome } from "../src/agent/turn-outcome.js";
 import { GUESS_DELAYS_MS, RESET_MARGIN_MS, type UsageLimitHit } from "../src/agent/usage-limit-reset.js";
 import {
   UsageLimitWakeStore,
@@ -37,19 +38,24 @@ interface World {
   wakes: UsageLimitWakes;
   store: UsageLimitWakeStore;
   runs: WakeRun[];
-  /** What the next wake turns do: true ran, false did not, a hit: failed on the limit. */
-  outcomes: Array<boolean | UsageLimitHit>;
-  state: { stopping: boolean; paused: Set<string>; allowed: boolean; summoned: Set<string>; reachable: boolean; lastGood: Map<string, number>; saveFails: boolean };
+  /** What the next wake turns do: true ran, false did not, "cut" a stop cut it short, a hit: failed on the limit. */
+  outcomes: Array<boolean | "cut" | UsageLimitHit>;
+  /** Runs while a wake waits on its session's queue. */
+  whileQueued: { run?: () => void };
+  state: { stopping: boolean; paused: Set<string>; allowed: boolean; summoned: Set<string>; reachable: boolean; saveFails: boolean };
 }
+
+const ended = (end: TurnOutcome["end"], facts: Partial<TurnOutcome> = {}): TurnOutcome => ({ end, empty: false, stopped: false, cutShort: false, ...facts });
 
 let dir: string;
 let dbPath: string;
 
 function world(): World {
   const store = new UsageLimitWakeStore(dbPath);
-  const state: World["state"] = { stopping: false, paused: new Set(), allowed: true, summoned: new Set(), reachable: true, lastGood: new Map(), saveFails: false };
+  const state: World["state"] = { stopping: false, paused: new Set(), allowed: true, summoned: new Set(), reachable: true, saveFails: false };
   const runs: WakeRun[] = [];
   const outcomes: World["outcomes"] = [];
+  const whileQueued: World["whileQueued"] = {};
   const channel = (name: string) => ({ name, reachable: () => state.reachable }) as unknown as Channel;
   const deps: UsageLimitWakesDeps = {
     store: {
@@ -61,18 +67,18 @@ function world(): World {
     pauses: { isPaused: (key) => state.paused.has(key) },
     getChannel: (name) => (name === "imessage" || name === "telegram" ? channel(name) : undefined),
     summonedDmKeyForGroupSession: (key) => (state.summoned.has(key) ? "dm:owner" : undefined),
-    enqueueForSession: (_key, task) => task(),
+    enqueueForSession: async (_key, task) => { whileQueued.run?.(); await task(); },
     runWakeTurn: async (key, prompt, target, onUsageLimit) => {
       runs.push({ key, prompt, chatId: target.chatId, channel: target.channel.name, at: Date.now() });
       const outcome = outcomes.shift() ?? true;
-      if (typeof outcome === "boolean") return outcome;
+      if (outcome === "cut") return ended("silent", { cutShort: true });
+      if (typeof outcome === "boolean") return ended(outcome ? "delivered" : "failed");
       onUsageLimit(outcome);
-      return false;
+      return ended("failed");
     },
-    lastGoodTurnAt: (key) => state.lastGood.get(key),
     isStopping: () => state.stopping,
   };
-  return { wakes: new UsageLimitWakes(deps), store, runs, outcomes, state };
+  return { wakes: new UsageLimitWakes(deps), store, runs, outcomes, whileQueued, state };
 }
 
 const from = (key: string, addressed = true) => ({ target: { channelName: key.slice(0, key.indexOf(":")), chatId: key.slice(key.indexOf(":") + 1) }, addressed });
@@ -325,15 +331,39 @@ describe("UsageLimitWakes: which groups, in what order", () => {
     expect(w.store.load().size).toBe(0);
   });
 
-  it("a turn that ran on the session since the limit makes the wake unnecessary", async () => {
+  it.each<[string, (w: World) => void]>([
+    ["paused", (w) => w.state.paused.add(GROUP_A)],
+    ["taken off the allowlist", (w) => { w.state.allowed = false; }],
+    ["summoned into the owner's session", (w) => w.state.summoned.add(GROUP_A)],
+    ["settled", (w) => w.wakes.settled(GROUP_A)],
+  ])("a group %s while its wake waits in the queue is not woken, and nothing is left owed", async (_name, change) => {
+    const w = world();
+    w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A));
+    w.whileQueued.run = () => change(w);
+    await advance(4 * 60 * MINUTE);
+    expect(w.runs).toEqual([]);
+    expect(w.store.load().size).toBe(0);
+  });
+
+  it("a turn that hits a later limit while the wake waits in the queue moves the wake to that reset", async () => {
+    const w = world();
+    w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A));
+    w.whileQueued.run = () => { w.whileQueued.run = undefined; w.wakes.missed(GROUP_A, { detail: LIMIT_2, resetsAt: RESET_2 }, from(GROUP_A)); };
+    await advance(RESET_1 + RESET_MARGIN_MS - T0);
+    expect(w.runs).toEqual([]);
+    await advance(RESET_2 - RESET_1);
+    expect(w.runs).toHaveLength(1);
+  });
+
+  it("a session settled since the limit is not woken", async () => {
     const w = world();
     w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A));
     await advance(RESET_1 - T0 + 10_000);
     // Someone wrote just after the reset, and that turn read everything.
-    w.state.lastGood.set(GROUP_A, Date.now());
+    w.wakes.settled(GROUP_A);
+    expect(w.store.load().size).toBe(0);
     await advance(60 * MINUTE);
     expect(w.runs).toEqual([]);
-    expect(w.store.load().size).toBe(0);
   });
 
   it("a channel still reconnecting holds the wake without using it up", async () => {
@@ -399,10 +429,21 @@ describe("UsageLimitWakes: across a restart", () => {
     expect(after.runs).toEqual([]);
   });
 
-  it("a wake a clean stop cut short is kept for the next start; one that took Tomo down is not", async () => {
+  it("a session settled before the marks are loaded is not woken either", async () => {
+    const before = world();
+    before.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A));
+    before.wakes.stop();
+    const after = world();
+    after.wakes.settled(GROUP_A);
+    after.wakes.start();
+    await advance(24 * 60 * MINUTE);
+    expect(after.runs).toEqual([]);
+  });
+
+  it.each(["cut", false] as const)("a wake a clean stop cut short is kept for the next start; one that took Tomo down is not (turn ends: %s)", async (end) => {
     const cut = world();
     cut.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A));
-    cut.outcomes.push(false);
+    cut.outcomes.push(end);
     // The stop begins while the wake turn is running.
     const deps = (cut.wakes as unknown as { deps: UsageLimitWakesDeps }).deps;
     const run = deps.runWakeTurn;
@@ -425,7 +466,7 @@ describe("UsageLimitWakes: across a restart", () => {
     killed.wakes.missed(GROUP_B, { detail: LIMIT_2 }, from(GROUP_B));
     const killedDeps = (killed.wakes as unknown as { deps: UsageLimitWakesDeps }).deps;
     let onDisk: unknown;
-    killedDeps.runWakeTurn = async () => { onDisk = killed.store.load().get(GROUP_B); return new Promise<boolean>(() => {}); };
+    killedDeps.runWakeTurn = async () => { onDisk = killed.store.load().get(GROUP_B); return new Promise<TurnOutcome>(() => {}); };
     await advance(RESET_2 + RESET_MARGIN_MS - Date.now());
     expect(onDisk).toMatchObject({ triedResetsAt: RESET_2 });
     expect((onDisk as { dueAt?: number }).dueAt).toBeUndefined();

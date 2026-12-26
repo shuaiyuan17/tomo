@@ -137,8 +137,9 @@ describe("Q6: rows another notice covers", () => {
     message: { id: "to-task", chatId: "+15550001111", text: "for the task", senderName: "Owner", timestamp: 1 } as InboxRecord["message"],
   });
 
-  function replay(records: InboxRecord[]) {
-    const notifyOwner = vi.fn(async () => true);
+  function replay(records: InboxRecord[], at = RECEIVED_AT + 7 * 60 * 60_000) {
+    const order: string[] = [];
+    const notifyOwner = vi.fn(async () => { order.push("notify"); return true; });
     const tellDeferredGivenUp = vi.fn(async () => true);
     const channel = { name: "imessage" };
     const deps = {
@@ -148,14 +149,14 @@ describe("Q6: rows another notice covers", () => {
       pendingNotesQueue: { queueNotesWith: () => true, queueNote: () => true, peekNotes: () => [] },
       getChannel: (name: string) => (name === "imessage" || name === "telegram" ? { ...channel, name } : undefined),
       queue: { dispatchInbound: () => true, keepWaiting: () => {} },
-      transcript: { recordInboundItems: () => {} },
+      transcript: { recordInboundItems: () => { order.push("record"); } },
       waitNotices: { tellDeferredGivenUp },
       notifyOwner,
       sessions: { get: () => ({ messages: [] }) },
     } as unknown as InboxReplayDeps;
-    vi.setSystemTime(RECEIVED_AT + 7 * 60 * 60_000);
+    vi.setSystemTime(at);
     new InboxReplay(deps).replayInbox(records, { countReplays: true });
-    return { notifyOwner, tellDeferredGivenUp };
+    return { notifyOwner, tellDeferredGivenUp, order };
   }
 
   it("a summoned group's message keeps its own notice and is not counted", () => {
@@ -166,6 +167,16 @@ describe("Q6: rows another notice covers", () => {
 
   it("a message sent to a sub-session is told by its own note and is not counted", () => {
     const { notifyOwner } = replay([toTask]);
+    expect(notifyOwner).not.toHaveBeenCalled();
+  });
+
+  it("the notice goes out after the records are written", () => {
+    expect(replay([own]).order).toEqual(["record", "notify"]);
+  });
+
+  it("an own message inside the window whose channel is gone is recorded, and not counted: it is not too old", () => {
+    const { notifyOwner, order } = replay([{ ...own, channel: "gone" }], RECEIVED_AT + 60_000);
+    expect(order).toEqual(["record"]);
     expect(notifyOwner).not.toHaveBeenCalled();
   });
 

@@ -37,7 +37,12 @@ export type Audience = keyof typeof AUDIENCES;
 export const AUDIENCE_IDS = Object.keys(AUDIENCES) as Audience[];
 
 export type Expected = "allowed" | "denied";
-export type Cell = Expected | `n/a: ${string}` | `declared-only: ${Expected}: ${string}`;
+/**
+ * `pinned: <value>: <finding>`: what the code does today, which is a finding
+ * of docs/audience-matrix.md (a defect, or a behaviour nobody decided). It is
+ * checked like `allowed`/`denied`; a fix makes it fail, and the cell flips.
+ */
+export type Cell = Expected | `n/a: ${string}` | `declared-only: ${Expected}: ${string}` | `pinned: ${Expected}: ${string}`;
 export type Cells = Record<Audience, Cell>;
 
 /**
@@ -72,6 +77,7 @@ const A = "allowed";
 const D = "denied";
 const na = (why: string): Cell => `n/a: ${why}`;
 const declared = (value: Expected, why: string): Cell => `declared-only: ${value}: ${why}`;
+const pinned = (value: Expected, finding: string): Cell => `pinned: ${value}: ${finding}`;
 
 /** No session is built on a raw DM key any more; the owner's messages run on `dm:` (checked in the delivery mechanism). */
 const LEGACY = na("no session is built on a raw DM key: the owner's messages run on dm: (checked by the delivery mechanism)");
@@ -186,7 +192,7 @@ export const SOURCE_ROWS: MatrixRow[] = [
   source("claude.ai connectors (the owner's accounts)", "file-gate", { ...OWNER_REACH, taskOwner: D }),
   source("memory/private/ by the memory tools", "tool-reach", OWNER_REACH),
   source("private people records by list_people", "tool-reach", OWNER_REACH),
-  source("the owner's DM transcript by recall_conversation", "tool-reach", { ...OWNER_REACH, taskOwner: D }),
+  source("the owner's DM transcript by recall_conversation", "tool-reach", { ...OWNER_REACH, fullAccess: D, taskOwner: D }),
   source("other chats' transcripts by recall_conversation scope all", "tool-reach", { ...OWNER_TURN_ONLY }),
   source("the owner's todos by todo_list", "tool-reach", { ...OWNER_TURN_ONLY }),
   source("the owner's sub-sessions by task_status", "tool-reach", {
@@ -241,6 +247,9 @@ const OWNER_NOTE: Cells = {
   space: na("nothing queues a pending note onto a space"), bgOwner: A, bgGroup: na("as for a group"), legacyDm: LEGACY,
 };
 
+/** Findings (docs/audience-matrix.md "Findings"). */
+const AM1 = "AM1 a group's turn posts into any other group chat by send_message direct, though list_sessions and every other chat action keep it to its own chat";
+
 function outlet(id: string, mechanism: Mechanism, cells: Cells): MatrixRow {
   return { id: `outlet:${id}`, section: "outlet", mechanism, cells };
 }
@@ -256,7 +265,10 @@ export const OUTLET_ROWS: MatrixRow[] = [
     bgOwner: declared(D, "a cron or heartbeat turn on the owner's DM answers in the owner's chat"),
     bgGroup: declared(A, "a group's own cron job answers in that group (BackgroundTurns)"),
   }),
-  outlet("send_message direct into another group's chat", "tool-reach", { ...ANY_CHAT_FROM_OWNER_TURN }),
+  outlet("send_message direct into another group's chat", "tool-reach", {
+    ...ANY_CHAT_FROM_OWNER_TURN,
+    group: pinned(A, AM1), unsandboxed: pinned(A, AM1), summoned: pinned(A, AM1), mixed: pinned(A, AM1), unknown: pinned(A, AM1), bgGroup: pinned(A, AM1),
+  }),
   outlet("react/edit/unsend/rename/reply_to in another chat", "chat-reach", { ...ANY_CHAT_FROM_OWNER_TURN }),
   outlet("list_sessions naming other chats", "chat-reach", { ...ANY_CHAT_FROM_OWNER_TURN }),
   outlet("owner-audience pending notes", "note-drain", OWNER_NOTE),
@@ -363,13 +375,18 @@ export const MATRIX: MatrixRow[] = [...TOOL_ROWS, ...BUILTIN_ROWS, ...SOURCE_ROW
 /** The decided value of a cell, or undefined for n/a. Declared-only cells give the value they declare. */
 export function expectedOf(cell: Cell): Expected | undefined {
   if (cell === "allowed" || cell === "denied") return cell;
-  const declaredValue = /^declared-only: (allowed|denied): ./.exec(cell)?.[1];
-  return declaredValue as Expected | undefined;
+  const value = /^(?:declared-only|pinned): (allowed|denied): ./.exec(cell)?.[1];
+  return value as Expected | undefined;
 }
 
-/** Is the cell checked by a real assertion (not n/a, not declared-only)? */
-export function isChecked(cell: Cell): cell is Expected {
-  return cell === "allowed" || cell === "denied";
+/** Is the cell checked by a real assertion (allowed, denied, pinned)? */
+export function isChecked(cell: Cell): boolean {
+  return cell === "allowed" || cell === "denied" || cell.startsWith("pinned: ");
+}
+
+/** The finding a pinned cell names, or undefined. */
+export function pinnedFinding(cell: Cell): string | undefined {
+  return /^pinned: (?:allowed|denied): (.+)$/.exec(cell)?.[1];
 }
 
 /** The rows of one mechanism, with the cells a test must check. */

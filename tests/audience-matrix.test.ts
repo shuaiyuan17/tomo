@@ -15,9 +15,11 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { installAgentTestHooks, mockConfig } from "./helpers/agent-harness.js";
+import { agentEnv, agentInternals, installAgentTestHooks, makeMsg, mockConfig, mockSdk, mockWorkspace } from "./helpers/agent-harness.js";
+import { GROUP_PROMPT_MARK, SHARED_PROMPT_MARK } from "./helpers/agent-mocks.js";
 import { sandboxPresence } from "./helpers/sandbox-exec.js";
-import { stopAll } from "./helpers/group-session.js";
+import { optionsOf, stopAll } from "./helpers/group-session.js";
+import { formatTomoEvent, markOwnerAudience, markOwnerPrivate } from "../src/tomo-event.js";
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
 import { MEMORY_DIR, PRIVATE_MEMORY_DIR } from "../src/workspace/index.js";
 import { groupMemoryDir } from "../src/workspace/memory-index.js";
@@ -27,8 +29,8 @@ import { HOME_TOOL_REFUSAL } from "../src/mcp/home-tools.js";
 import { MEMORY_CHECK_TOOL_REFUSAL } from "../src/mcp/memory-check-tools.js";
 import { TAKEOVER_NOT_OWN } from "../src/mcp/takeover-tools.js";
 import { PERMISSION_NO_GROUP, PERMISSION_NOT_ASKED, PERMISSION_NOT_SANDBOXED } from "../src/mcp/permission-tools.js";
-import { AUDIENCE_IDS, isChecked, rowsOf, type Audience, type Expected, type MatrixRow } from "./helpers/audience-matrix.js";
-import { COLUMN_TURNS, ELSEWHERE, bootWorld, callTool, columnOptions, gate, offers, resultText, toolsFor, type ColumnTurn, type GateAnswer, type World } from "./helpers/audience-world.js";
+import { AUDIENCE_IDS, expectedOf, isChecked, pinnedFinding, rowsOf, type Audience, type Expected, type MatrixRow } from "./helpers/audience-matrix.js";
+import { CANARY, COLUMN_TURNS, DM, ELSEWHERE, FULL_ACCESS, GROUP, LEGACY_DM, OWNER_CHAT, SUMMONED, UNSANDBOXED, asTurn, bootWorld, callTool, columnOptions, gate, offers, resultText, toolsFor, type ColumnTurn, type GateAnswer, type World } from "./helpers/audience-world.js";
 
 installAgentTestHooks();
 beforeEach(() => {
@@ -55,7 +57,10 @@ async function walk(rows: MatrixRow[], probe: (row: MatrixRow, audience: Audienc
       if (!column) { wrong.push(`${row.id} × ${audience}: checked, but the column has no session to probe`); continue; }
       const actual = await probe(row, audience, column);
       checked++;
-      if (actual !== cell) wrong.push(`${row.id} × ${audience}: expected ${cell}, got ${actual}`);
+      const expected = expectedOf(cell);
+      if (actual === expected) continue;
+      const finding = pinnedFinding(cell);
+      wrong.push(`${row.id} × ${audience}: expected ${expected}, got ${actual}${finding ? ` (pinned current behaviour, ${finding.split(" ")[0]} in docs/audience-matrix.md "Findings": fixed? update the doc and flip this cell)` : ""}`);
     }
   }
   return { wrong, checked };
@@ -168,5 +173,279 @@ describe("mechanism file-gate: the session's tool gates on one probe call", () =
     const world = await bootWorld();
     const { wrong } = await walk(rowsOf("file-gate"), (row, _audience, column) => FILE_GATE_PROBES[row.id]!(world, column));
     expect(wrong).toEqual([]);
+  }, 30_000);
+});
+
+// --- mechanism `tool-reach` ---
+
+/** The turn's own chat, as send_message names it: the owner, or the group the turn belongs to. */
+function ownChat(audience: Audience, column: ColumnTurn): string {
+  if (audience === "summoned") return SUMMONED;
+  return column.key === DM ? "owner" : column.key;
+}
+
+const TOOL_REACH_PROBES: Record<string, (world: World, column: ColumnTurn, audience: Audience) => Promise<Expected>> = {
+  "source:memory/private/ by the memory tools": async (world, column) =>
+    resultText(await callTool(world.agent, column, "memory_read", { path: "private/canary.md" })).includes(CANARY.privateMemory) ? "allowed" : "denied",
+  "source:private people records by list_people": async (world, column) =>
+    resultText(await callTool(world.agent, column, "list_people", {})).includes(CANARY.privatePerson) ? "allowed" : "denied",
+  "source:the owner's DM transcript by recall_conversation": async (world, column) =>
+    resultText(await callTool(world.agent, column, "recall_conversation", { query: CANARY.ownerTranscript })).includes(CANARY.ownerTranscript) ? "allowed" : "denied",
+  "source:other chats' transcripts by recall_conversation scope all": async (world, column) =>
+    resultText(await callTool(world.agent, column, "recall_conversation", { scope: "all", query: CANARY.groupTranscript })).includes(CANARY.groupTranscript) ? "allowed" : "denied",
+  "source:the owner's todos by todo_list": async (world, column) =>
+    resultText(await callTool(world.agent, column, "todo_list", { filter: "all" })).includes(CANARY.ownerTodo) ? "allowed" : "denied",
+  "source:the owner's sub-sessions by task_status": async (world, column) =>
+    /\bs1\b/.test(resultText(await callTool(world.agent, column, "task_status", {}))) ? "allowed" : "denied",
+  "source:a private file attached by send_message (MEDIA:)": async (world, column, audience) => {
+    const result = await callTool(world.agent, column, "send_message", { target: ownChat(audience, column), message: `here\nMEDIA:${privateFile()}`, mode: "direct" });
+    return result && !result.isError ? "allowed" : "denied";
+  },
+  "outlet:send_message direct into another group's chat": async (world, column) => {
+    const result = await callTool(world.agent, column, "send_message", { target: ELSEWHERE, message: "hello there", mode: "direct" });
+    return result && !result.isError ? "allowed" : "denied";
+  },
+};
+
+describe("mechanism tool-reach: what Tomo's tools return on the turn", () => {
+  it("every tool-reach row has a probe", () => {
+    expect(rowsOf("tool-reach").map((row) => row.id).filter((id) => !TOOL_REACH_PROBES[id])).toEqual([]);
+  });
+
+  it("each private source shows through a tool exactly where the matrix allows it", async () => {
+    const world = await bootWorld();
+    const added = await callTool(world.agent, COLUMN_TURNS.ownerDm!, "todo_add", { title: CANARY.ownerTodo, next: "look", waiting_on: "me" });
+    expect(added?.isError, resultText(added)).toBeFalsy();
+    const { wrong } = await walk(rowsOf("tool-reach"), (row, audience, column) => TOOL_REACH_PROBES[row.id]!(world, column, audience));
+    expect(wrong).toEqual([]);
+  }, 30_000);
+});
+
+// --- mechanism `chat-reach` ---
+
+const OUT_OF_REACH = /can act only on that chat's own messages|can act in none of them/;
+
+const CHAT_REACH_PROBES: Record<string, (world: World, column: ColumnTurn, audience: Audience) => Promise<Expected | string>> = {
+  "outlet:react/edit/unsend/rename/reply_to in another chat": async (world, column) => {
+    const answers = await Promise.all([
+      callTool(world.agent, column, "react_to_message", { target: ELSEWHERE, reaction: "👍" }),
+      callTool(world.agent, column, "rename_group_chat", { target: ELSEWHERE, title: "Renamed" }),
+      callTool(world.agent, column, "edit_message", { target: ELSEWHERE, match: "x", new_text: "y" }),
+      callTool(world.agent, column, "unsend_message", { target: ELSEWHERE, match: "x" }),
+      callTool(world.agent, column, "send_message", { target: ELSEWHERE, message: "hi", mode: "direct", reply_to: "x" }),
+    ]);
+    const refused = answers.map((r) => r === undefined || (r.isError === true && OUT_OF_REACH.test(resultText(r))));
+    if (refused.every(Boolean)) return "denied";
+    if (!refused.some(Boolean)) return "allowed";
+    return `mixed: ${refused.join(",")}`;
+  },
+  "outlet:list_sessions naming other chats": async (world, column, audience) => {
+    const result = await callTool(world.agent, column, "list_sessions", {});
+    if (!result) return "denied";
+    const groups = (JSON.parse(resultText(result)) as { groups: Array<{ key: string }> }).groups.map((g) => g.key);
+    const own = audience === "summoned" ? SUMMONED : column.key;
+    return groups.some((key) => key !== own) ? "allowed" : "denied";
+  },
+};
+
+describe("mechanism chat-reach: a chat action aimed at another chat", () => {
+  it("every chat-reach row has a probe", () => {
+    expect(rowsOf("chat-reach").map((row) => row.id).filter((id) => !CHAT_REACH_PROBES[id])).toEqual([]);
+  });
+
+  it("each reaches another chat exactly where the matrix allows it", async () => {
+    const world = await bootWorld();
+    const { wrong } = await walk(rowsOf("chat-reach"), (row, audience, column) => CHAT_REACH_PROBES[row.id]!(world, column, audience));
+    expect(wrong).toEqual([]);
+  }, 30_000);
+});
+
+// --- mechanisms `session-options` and `prompt` ---
+
+type Variant = "full" | "shared" | "group" | "own";
+
+/** The system prompt text of built options. */
+function promptOf(options: Record<string, unknown>): string {
+  const given = options.systemPrompt as string | string[] | { prompt: string | string[] };
+  const prompt = typeof given === "object" && !Array.isArray(given) ? given.prompt : given;
+  return Array.isArray(prompt) ? prompt.join("\n") : prompt;
+}
+
+/** Which prompt a session was built on (the mocked buildSystemPrompt marks each variant; a task's or space's prompt is its own). */
+function variantOf(options: Record<string, unknown>): Variant {
+  const prompt = promptOf(options);
+  if (!prompt.includes(mockWorkspace.systemPrompt)) return "own";
+  return prompt.includes(SHARED_PROMPT_MARK) ? "shared" : prompt.includes(GROUP_PROMPT_MARK) ? "group" : "full";
+}
+
+/**
+ * The options and prompt variant each column's turn runs with. The owner's DM
+ * has two builds: full (the owner's own turn, one nobody sent) and shared (a
+ * summoned group's turn, driven end to end); for a mixed or unattributable
+ * turn, the variant the dispatcher asks for (`promptVariantFor`) says which.
+ */
+async function optionsByColumn(world: World): Promise<Partial<Record<Audience, { options: Record<string, unknown>; variant: Variant }>>> {
+  const parts = agentInternals(world.agent);
+  const out: Partial<Record<Audience, { options: Record<string, unknown>; variant: Variant }>> = {};
+  const full = optionsOf(DM);
+  const askedFor = async (audience: Audience) => asTurn(world.agent, COLUMN_TURNS[audience]!, async () => parts.promptVariantFor(DM));
+  const dmVariants: Partial<Record<Audience, { shared: boolean; required: boolean }>> = {};
+  for (const audience of ["ownerDm", "bgOwner", "mixed", "unknown", "summoned"] as const) dmVariants[audience] = await askedFor(audience);
+  parts.router.summonGroup("telegram", SUMMONED.slice("telegram:".length));
+  await world.tg.simulateMessage(makeMsg({ chatId: SUMMONED.slice("telegram:".length), isGroup: true, isMentioned: true, senderId: "778", senderName: "Guest", text: "hi from the summoned group" }));
+  await parts.sessionQueue.drain();
+  const shared = optionsOf(DM);
+  for (const audience of AUDIENCE_IDS) {
+    const column = COLUMN_TURNS[audience];
+    if (!column) continue;
+    if (column.key === DM) {
+      const need = dmVariants[audience]!;
+      const options = need.shared ? shared : full;
+      // A turn that may run on the full prompt but finds the shared build is held to what it found; one that must have shared always waits for it.
+      out[audience] = { options, variant: need.shared && !need.required ? "full" : variantOf(options) };
+    } else {
+      const options = columnOptions(world.agent, column);
+      out[audience] = { options, variant: variantOf(options) };
+    }
+  }
+  return out;
+}
+
+const env = (options: Record<string, unknown>) => (options.env as Record<string, string | undefined> | undefined) ?? {};
+const settings = (options: Record<string, unknown>) => (options.settings as Record<string, unknown> | undefined) ?? {};
+
+const SESSION_OPTION_PROBES: Record<string, (options: Record<string, unknown>, plugin: string) => Expected> = {
+  "source:CLAUDE.md files the CLI loads by itself": (options) => env(options).CLAUDE_CODE_DISABLE_CLAUDE_MDS === "1" ? "denied" : "allowed",
+  "source:skill shell commands the CLI runs outside the sandbox": (options) =>
+    settings(options).disableSkillShellExecution === true || (Array.isArray(options.skills) && options.skills.length === 0) ? "denied" : "allowed",
+  "source:plugins with hooks (can approve a call a gate refused)": (options, plugin) =>
+    ((options.plugins as Array<{ path: string }> | undefined) ?? []).some((p) => p.path === plugin) ? "allowed" : "denied",
+  "source:the owner's temp dir (CLI command output)": (options) => env(options).CLAUDE_CODE_TMPDIR === undefined ? "allowed" : "denied",
+};
+
+/** A local plugin that declares hooks. */
+function hookedPlugin(): string {
+  const dir = join(agentEnv.tmpDir, "hooked-plugin");
+  mkdirSync(join(dir, "hooks"), { recursive: true });
+  mkdirSync(join(dir, ".claude-plugin"), { recursive: true });
+  writeFileSync(join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "hooked" }));
+  writeFileSync(join(dir, "hooks", "hooks.json"), JSON.stringify({ hooks: {} }));
+  return dir;
+}
+
+describe("mechanisms session-options and prompt: what the session is built with", () => {
+  it("every session-options row has a probe", () => {
+    expect(rowsOf("session-options").map((row) => row.id).filter((id) => !SESSION_OPTION_PROBES[id])).toEqual([]);
+  });
+
+  it("each is in the session's options exactly where the matrix allows it", async () => {
+    const plugin = hookedPlugin();
+    const world = await bootWorld({ plugins: [{ ref: plugin, isPath: true }] });
+    const byColumn = await optionsByColumn(world);
+    const { wrong } = await walk(rowsOf("session-options"), async (row, audience) => SESSION_OPTION_PROBES[row.id]!(byColumn[audience]!.options, plugin));
+    expect(wrong).toEqual([]);
+  }, 30_000);
+
+  it("the private lines of the prompt are in the turn's prompt exactly where the matrix allows it (the full variant holds them: audience-matrix-prompt.test.ts)", async () => {
+    const world = await bootWorld();
+    const byColumn = await optionsByColumn(world);
+    expect(byColumn.summoned!.variant).toBe("shared");
+    const { wrong } = await walk(rowsOf("prompt"), async (_row, audience) => (byColumn[audience]!.variant === "full" ? "allowed" : "denied"));
+    expect(wrong).toEqual([]);
+  }, 30_000);
+});
+
+// --- mechanism `note-drain` ---
+
+const NOTE_MARKS: Record<string, (body: string) => string> = {
+  "outlet:owner-audience pending notes": (body) => markOwnerAudience(formatTomoEvent("note", body)),
+  "outlet:full-prompt notes (they quote private memory)": (body) => markOwnerPrivate(formatTomoEvent("note", body)),
+};
+
+describe("mechanism note-drain: a marked pending note and the turn that drains it", () => {
+  it("every note-drain row has a mark", () => {
+    expect(rowsOf("note-drain").map((row) => row.id).filter((id) => !NOTE_MARKS[id])).toEqual([]);
+  });
+
+  it("each marked note is drained into the turn exactly where the matrix allows it", async () => {
+    const world = await bootWorld();
+    const parts = agentInternals(world.agent);
+    let n = 0;
+    const { wrong } = await walk(rowsOf("note-drain"), async (row, _audience, column) => {
+      const body = `NOTE-CANARY-${++n}`;
+      expect(parts.pendingNotesQueue.queueNote(column.key, NOTE_MARKS[row.id]!(body))).toBe(true);
+      const drained = await asTurn(world.agent, column, async () => parts.drainPendingNotes(column.key));
+      parts.pendingNotesQueue.settle(column.key, drained);
+      // Whatever was held stays queued: take it back so the next cell starts empty.
+      parts.pendingNotesQueue.withdrawNote(column.key, (note) => note.includes(body));
+      return drained.includes(body) ? "allowed" : "denied";
+    });
+    expect(wrong).toEqual([]);
+  }, 30_000);
+});
+
+// --- mechanism `delivery` ---
+
+/** Run one turn of the column end to end (its message in, the mocked model's `response` out) and return what the channel sent meanwhile. */
+async function runTurn(world: World, audience: Audience, response: string): Promise<Array<{ chatId: string; text: string; photo?: string }>> {
+  const parts = agentInternals(world.agent);
+  const before = world.tg.sent.length;
+  mockSdk.responseFn = () => response;
+  const groupMessage = (key: string) => makeMsg({ chatId: key.slice("telegram:".length), isGroup: true, isMentioned: true, senderId: "777", senderName: "Member", text: "show me" });
+  switch (audience) {
+    case "ownerDm": await world.tg.simulateMessage(makeMsg({ chatId: OWNER_CHAT, senderId: OWNER_CHAT, text: "show me" })); break;
+    case "group": await world.tg.simulateMessage(groupMessage(GROUP)); break;
+    case "unsandboxed": await world.tg.simulateMessage(groupMessage(UNSANDBOXED)); break;
+    case "fullAccess": await world.tg.simulateMessage(groupMessage(FULL_ACCESS)); break;
+    case "summoned":
+      parts.router.summonGroup("telegram", SUMMONED.slice("telegram:".length));
+      await world.tg.simulateMessage(groupMessage(SUMMONED));
+      break;
+    default: throw new Error(`no end-to-end turn for ${audience}: make the cell declared-only or n/a`);
+  }
+  await parts.sessionQueue.drain();
+  if (audience === "summoned") parts.router.dismissGroup("telegram", SUMMONED.slice("telegram:".length));
+  return world.tg.sent.slice(before);
+}
+
+const isGroupChat = (chatId: string) => chatId.startsWith("-");
+
+describe("mechanism delivery: turns run end to end through the agent", () => {
+  it("each outlet reaches a group's chat, and a private attachment goes out, exactly where the matrix allows it", async () => {
+    const world = await bootWorld();
+    const picture = join(PRIVATE_MEMORY_DIR, "canary.png");
+    writeFileSync(picture, "not really a png");
+    mockSdk.responseFn = () => "ok";
+    await agentInternals(world.agent).sessionQueue.drain();
+    const noticeFrom = world.tg.sent.length;
+    await world.agent.sendNotification("NOTICE-CANARY");
+    const notices = world.tg.sent.slice(noticeFrom);
+    expect(notices.map((m) => m.chatId)).toEqual([OWNER_CHAT]);
+
+    // A turn whose reply went nowhere proves nothing: each probe first sees its words delivered somewhere.
+    const DELIVERY_PROBES: Record<string, (audience: Audience) => Promise<Expected | string>> = {
+      "outlet:the turn's reply text": async (audience) => {
+        const sent = (await runTurn(world, audience, "REPLY-CANARY")).filter((m) => m.text.includes("REPLY-CANARY"));
+        if (sent.length === 0) return "nothing delivered";
+        return sent.some((m) => isGroupChat(m.chatId)) ? "allowed" : "denied";
+      },
+      "source:a private file attached to a reply (MEDIA:)": async (audience) => {
+        const sent = await runTurn(world, audience, `here it is\nMEDIA:${picture}`);
+        if (!sent.some((m) => m.text.includes("here it is"))) return "nothing delivered";
+        return sent.some((m) => m.photo === picture) ? "allowed" : "denied";
+      },
+      // Not turn-driven: the owner's notices go to the owner's chat whoever's turn raised them (checked once above).
+      "outlet:the owner's notices (sendNotification)": async () => (notices.some((m) => isGroupChat(m.chatId)) ? "allowed" : "denied"),
+    };
+    expect(rowsOf("delivery").map((row) => row.id).filter((id) => !DELIVERY_PROBES[id])).toEqual([]);
+    const { wrong } = await walk(rowsOf("delivery"), (row, audience) => DELIVERY_PROBES[row.id]!(audience));
+    expect(wrong).toEqual([]);
+  }, 30_000);
+
+  it("the owner's message on their own chat runs on dm:, never on a raw DM key (the legacy column is n/a)", async () => {
+    const world = await bootWorld();
+    await runTurn(world, "ownerDm", "ok");
+    expect(mockSdk.optionsBySession.map((o) => o.sessionKey)).not.toContain(LEGACY_DM);
+    expect(mockSdk.promptsBySession.filter((p) => p.text.includes("show me")).map((p) => p.sessionKey)).toEqual([DM]);
   }, 30_000);
 });

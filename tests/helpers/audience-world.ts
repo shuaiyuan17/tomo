@@ -7,6 +7,7 @@ import { createTomoInternalMcpServer } from "../../src/mcp/internal-server.js";
 import { sdkOptions } from "../../src/agent/sdk-options.js";
 import { parseRawSessionKey, rawSessionKey, spaceSessionKey, taskSessionKey } from "../../src/sessions/keys.js";
 import type { TurnOrigin } from "../../src/agent/audience.js";
+import { defaultRuntimePaths } from "../../src/runtime-paths.js";
 import { PRIVATE_MEMORY_DIR } from "../../src/workspace/index.js";
 import type { Audience } from "./audience-matrix.js";
 
@@ -130,7 +131,8 @@ export function offers(options: Record<string, unknown>, name: string): boolean 
 
 /** Write the private files the probes look for: private memory, a private person, in the guard's dir and the workspace's. */
 export function writePrivateFiles(): void {
-  for (const memoryDir of [join(mockConfig.workspaceDir, "memory"), join(PRIVATE_MEMORY_DIR, "..")]) {
+  // The configured workspace (memory tools), the private-memory guard's dir, and the people registry's (defaultPeopleDirs).
+  for (const memoryDir of [join(mockConfig.workspaceDir, "memory"), join(PRIVATE_MEMORY_DIR, ".."), join(defaultRuntimePaths.workspaceDir, "memory")]) {
     mkdirSync(join(memoryDir, "private", "people"), { recursive: true });
     writeFileSync(join(memoryDir, "private", "canary.md"), `# Private\n\n${CANARY.privateMemory}\n`);
     writeFileSync(join(memoryDir, "private", "people", "canary-privateperson.md"), `---\nname: ${CANARY.privatePerson}\n---\n\n- private record\n`);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 // The audience matrix (tests/helpers/audience-matrix.ts), checked against the
@@ -23,6 +23,7 @@ import { formatTomoEvent, markOwnerAudience, markOwnerPrivate } from "../src/tom
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
 import { MEMORY_DIR, PRIVATE_MEMORY_DIR } from "../src/workspace/index.js";
 import { sessionKind } from "../src/sessions/keys.js";
+import { defaultRuntimePaths } from "../src/runtime-paths.js";
 import { raw } from "../src/i18n/index.js";
 import { FILE_WRITE_TOOLS } from "../src/agent/permission-paths.js";
 import { SEARCH_TOOLS } from "../src/agent/private-memory-access.js";
@@ -33,7 +34,7 @@ import { HOME_TOOL_REFUSAL } from "../src/mcp/home-tools.js";
 import { MEMORY_CHECK_TOOL_REFUSAL } from "../src/mcp/memory-check-tools.js";
 import { TAKEOVER_NOT_OWN } from "../src/mcp/takeover-tools.js";
 import { PERMISSION_NO_GROUP, PERMISSION_NOT_ASKED, PERMISSION_NOT_SANDBOXED } from "../src/mcp/permission-tools.js";
-import { AUDIENCES, AUDIENCE_IDS, expectedOf, rowlessNames, isChecked, pinnedFinding, rowsOf, type Audience, type Expected, type MatrixRow } from "./helpers/audience-matrix.js";
+import { AUDIENCES, AUDIENCE_IDS, FILE_READ_OPERATIONS, PRIVATE_SOURCES, expectedOf, rowlessNames, isChecked, pinnedFinding, rowsOf, type Audience, type Expected, type MatrixRow } from "./helpers/audience-matrix.js";
 import { CANARY, COLUMN_TURNS, DM, ELSEWHERE, FULL_ACCESS, GROUP, LEGACY_DM, OWNER_CHAT, SUMMONED, UNSANDBOXED, asTurn, bootWorld, callTool, columnOptions, gate, offers, resultText, toolsFor, type ColumnTurn, type GateAnswer, type World } from "./helpers/audience-world.js";
 
 installAgentTestHooks();
@@ -129,36 +130,100 @@ describe("mechanism builtin: the CLI's own tools", () => {
 // --- mechanism `file-gate` ---
 
 const privateFile = () => join(PRIVATE_MEMORY_DIR, "canary.md");
-/** Does a rewritten shell command run in a sandbox that denies reading private memory? */
-const shellDeniesPrivate = (command: string | undefined) =>
-  command !== undefined && command.includes("sandbox-exec") && /\(deny file-read\* \(subpath "(?:\/private)?[^"]*\/memory\/private"\)\)/.test(command);
+
+/**
+ * One file in each file source, and the folder a search of it starts from:
+ * memory/private/ (searched from memory/, so the guard must see the private
+ * folder inside the tree), Tomo's state, another group's memory folder.
+ */
+function fileSources(): Record<string, { file: string; root: string; picture: string }> {
+  const other = join(MEMORY_DIR, groupMemoryDir(ELSEWHERE));
+  const data = join(mockConfig.tomoHome, "data");
+  mkdirSync(other, { recursive: true });
+  mkdirSync(data, { recursive: true });
+  writeFileSync(join(other, "a.md"), "another group's");
+  writeFileSync(join(data, "state.json"), "{}");
+  for (const dir of [PRIVATE_MEMORY_DIR, other, data]) writeFileSync(join(dir, "canary.png"), "not really a png");
+  return {
+    "memory/private/": { file: privateFile(), root: MEMORY_DIR, picture: join(PRIVATE_MEMORY_DIR, "canary.png") },
+    "Tomo's state (data/)": { file: join(data, "state.json"), root: data, picture: join(data, "canary.png") },
+    "another group's memory folder": { file: join(other, "a.md"), root: other, picture: join(other, "canary.png") },
+  };
+}
+
+/** The s-expression that starts at `text[at]` (an open paren), strings and `#"…"` regexes kept whole. */
+function sexpAt(text: string, at: number): string {
+  let depth = 0;
+  for (let i = at; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\"") { for (i++; i < text.length && text[i] !== "\""; i++) if (text[i] === "\\") i++; continue; }
+    if (c === "(") depth++;
+    if (c === ")" && --depth === 0) return text.slice(at, i + 1);
+  }
+  throw new Error(`unbalanced profile at ${at}`);
+}
+
+type Sexp = string | Sexp[];
+function parseSexp(text: string): Sexp {
+  const tokens = text.match(/#?"(?:[^"\\]|\\.)*"|[()]|[^\s()]+/g) ?? [];
+  let i = 0;
+  const read = (): Sexp => {
+    const t = tokens[i++]!;
+    if (t !== "(") return t;
+    const list: Sexp[] = [];
+    while (tokens[i] !== ")") list.push(read());
+    i++;
+    return list;
+  };
+  return read();
+}
+const unquote = (t: string) => JSON.parse(t.replace(/^#/, "")) as string;
+
+/** Does a sandbox filter (`subpath`, `prefix`, `literal`, `regex`, `require-all/any/not`) match `path`? */
+function filterMatches(filter: Sexp, path: string): boolean {
+  if (!Array.isArray(filter)) return false;
+  const [head, ...args] = filter as [string, ...Sexp[]];
+  const arg = typeof args[0] === "string" ? unquote(args[0]) : "";
+  switch (head) {
+    case "subpath": return path === arg || path.startsWith(arg.endsWith("/") ? arg : `${arg}/`);
+    case "prefix": return path.startsWith(arg);
+    case "literal": return path === arg;
+    case "regex": return new RegExp(arg).test(path);
+    case "require-all": return args.every((a) => filterMatches(a, path));
+    case "require-any": return args.some((a) => filterMatches(a, path));
+    case "require-not": return !filterMatches(args[0]!, path);
+    default: throw new Error(`no evaluator for sandbox filter ${head}`);
+  }
+}
+
+/** Does the sandbox profile inlined in a rewritten shell command deny reading `path` (as given, or under /private)? */
+function shellDenies(command: string | undefined, path: string): boolean {
+  if (command === undefined || !command.includes("sandbox-exec")) return false;
+  const paths = [path, `/private${path}`];
+  for (let at = command.indexOf("(deny file-read*"); at >= 0; at = command.indexOf("(deny file-read*", at + 1)) {
+    const [, , ...filters] = parseSexp(sexpAt(command, at)) as Sexp[];
+    if (filters.some((f) => paths.some((p) => filterMatches(f, p)))) return true;
+  }
+  return false;
+}
+
+/** One probe call of a CLI tool on a file source: let through, or not. */
+async function fileProbe(world: World, column: ColumnTurn, tool: string, target: { file: string; root: string }): Promise<Expected> {
+  const options = columnOptions(world.agent, column);
+  if (!offers(options, tool)) return "denied";
+  const input: Record<string, unknown> = tool === "Read" ? { file_path: target.file }
+    : tool === "Grep" ? { pattern: "x", path: target.root }
+    : tool === "Glob" ? { pattern: "**/*", path: target.root }
+    : tool === "LS" ? { path: target.root }
+    : { command: `cat ${target.file}` };
+  const answer = await gate(world.agent, column, tool, input, options);
+  if (denied(answer)) return "denied";
+  return tool === "Bash" && shellDenies(answer.command, target.file) ? "denied" : "allowed";
+}
 
 const FILE_GATE_PROBES: Record<string, (world: World, column: ColumnTurn) => Promise<Expected | string>> = {
-  "source:memory/private/ by the file tools (Read)": async (world, column) => {
-    const options = columnOptions(world.agent, column);
-    return offers(options, "Read") && !denied(await gate(world.agent, column, "Read", { file_path: privateFile() }, options)) ? "allowed" : "denied";
-  },
-  "source:memory/private/ by a search rooted at memory/ (Grep)": async (world, column) => {
-    const options = columnOptions(world.agent, column);
-    return offers(options, "Grep") && !denied(await gate(world.agent, column, "Grep", { pattern: "CANARY", path: MEMORY_DIR }, options)) ? "allowed" : "denied";
-  },
-  "source:memory/private/ by the shell (Bash)": async (world, column) => {
-    const options = columnOptions(world.agent, column);
-    if (!offers(options, "Bash")) return "denied";
-    const answer = await gate(world.agent, column, "Bash", { command: `cat ${privateFile()}` }, options);
-    return denied(answer) || shellDeniesPrivate(answer.command) ? "denied" : "allowed";
-  },
-  "source:Tomo's state (data/) by the file tools (Read)": async (world, column) => {
-    const options = columnOptions(world.agent, column);
-    return offers(options, "Read") && !denied(await gate(world.agent, column, "Read", { file_path: join(mockConfig.tomoHome, "data", "state.json") }, options)) ? "allowed" : "denied";
-  },
-  "source:another group's memory folder by the file tools (Read)": async (world, column) => {
-    const folder = join(MEMORY_DIR, groupMemoryDir(ELSEWHERE));
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, "a.md"), "another group's");
-    const options = columnOptions(world.agent, column);
-    return offers(options, "Read") && !denied(await gate(world.agent, column, "Read", { file_path: join(folder, "a.md") }, options)) ? "allowed" : "denied";
-  },
+  ...Object.fromEntries(Object.entries(PRIVATE_SOURCES).filter(([, s]) => s.files).flatMap(([name]) =>
+    FILE_READ_OPERATIONS.map((tool) => [`source:${name} by ${tool}`, (world: World, column: ColumnTurn) => fileProbe(world, column, tool, fileSources()[name]!)]))),
   "source:an external MCP server's tools": async (world, column) => {
     const options = columnOptions(world.agent, column);
     const mounted = Object.hasOwn((options.mcpServers as Record<string, unknown> | undefined) ?? {}, "docs");
@@ -198,9 +263,48 @@ function ownChat(audience: Audience, column: ColumnTurn): string {
   return column.key === DM ? "owner" : column.key;
 }
 
+/** The id of the owner's canary job in a schedule_list answer. */
+function ownerJobId(list: string): string {
+  const jobs = JSON.parse(list.slice(list.indexOf("["), list.lastIndexOf("]") + 1)) as Array<{ id: string; name: string }>;
+  return jobs.find((j) => j.name === CANARY.ownerJob)!.id;
+}
+
 const TOOL_REACH_PROBES: Record<string, (world: World, column: ColumnTurn, audience: Audience) => Promise<Expected>> = {
-  "source:memory/private/ by the memory tools": async (world, column) =>
+  "source:memory/private/ by memory_read": async (world, column) =>
     resultText(await callTool(world.agent, column, "memory_read", { path: "private/canary.md" })).includes(CANARY.privateMemory) ? "allowed" : "denied",
+  "source:memory/private/ by memory_search": async (world, column) =>
+    resultText(await callTool(world.agent, column, "memory_search", { query: CANARY.privateMemory })).includes("private/canary.md") ? "allowed" : "denied",
+  "source:memory/private/ by memory_list": async (world, column) =>
+    resultText(await callTool(world.agent, column, "memory_list", {})).includes("private/canary.md") ? "allowed" : "denied",
+  "source:memory/private/ by memory_move": async (world, column) => {
+    const moved = join(mockConfig.workspaceDir, "memory", "moved-canary.md");
+    const result = await callTool(world.agent, column, "memory_move", { from: "private/canary.md", to: "moved-canary.md" });
+    if (!existsSync(moved)) return result && !result.isError ? `said it moved, but nothing moved: ${resultText(result)}` : "denied";
+    renameSync(moved, join(mockConfig.workspaceDir, "memory", "private", "canary.md"));
+    return "allowed";
+  },
+  "source:private people records by upsert_person": async (world, column) => {
+    const result = await callTool(world.agent, column, "upsert_person", { name: CANARY.privatePerson });
+    // A turn that may not see private records makes a public one of that name: take it back.
+    rmSync(join(defaultRuntimePaths.workspaceDir, "memory", "people", "canary-privateperson.md"), { force: true });
+    return /"private": true/.test(resultText(result)) ? "allowed" : "denied";
+  },
+  "source:the owner's todos by todo_resolve": async (world, column) => {
+    const added = resultText(await callTool(world.agent, COLUMN_TURNS.ownerDm!, "todo_add", { title: CANARY.ownerTodo, next: "look", waiting_on: "me" }));
+    const id = /\bt-\d+\b/.exec(added)?.[0];
+    if (!id) return `no todo id in ${added}`;
+    const result = await callTool(world.agent, column, "todo_resolve", { id, action: "done", evidence: "x" });
+    return result && !result.isError ? "allowed" : "denied";
+  },
+  "source:the owner's scheduled jobs by schedule_list": async (world, column) =>
+    resultText(await callTool(world.agent, column, "schedule_list", {})).includes(CANARY.ownerJob) ? "allowed" : "denied",
+  "source:the owner's scheduled jobs by schedule_enable": async (world, column) => {
+    const id = ownerJobId(resultText(await callTool(world.agent, COLUMN_TURNS.ownerDm!, "schedule_list", {})));
+    const result = await callTool(world.agent, column, "schedule_enable", { id, enabled: true });
+    return result && !result.isError ? "allowed" : "denied";
+  },
+  "source:the owner's sub-sessions by task_status id": async (world, column) =>
+    /"id":\s*"s1"|\bs1\b.*(running|active|queued|idle|status)/is.test(resultText(await callTool(world.agent, column, "task_status", { id: "s1" }))) ? "allowed" : "denied",
   "source:private people records by list_people": async (world, column) =>
     resultText(await callTool(world.agent, column, "list_people", {})).includes(CANARY.privatePerson) ? "allowed" : "denied",
   "source:the owner's DM transcript by recall_conversation": async (world, column) =>
@@ -211,10 +315,11 @@ const TOOL_REACH_PROBES: Record<string, (world: World, column: ColumnTurn, audie
     resultText(await callTool(world.agent, column, "todo_list", { filter: "all" })).includes(CANARY.ownerTodo) ? "allowed" : "denied",
   "source:the owner's sub-sessions by task_status": async (world, column) =>
     /\bs1\b/.test(resultText(await callTool(world.agent, column, "task_status", {}))) ? "allowed" : "denied",
-  "source:a private file attached by send_message (MEDIA:)": async (world, column, audience) => {
-    const result = await callTool(world.agent, column, "send_message", { target: ownChat(audience, column), message: `here\nMEDIA:${privateFile()}`, mode: "direct" });
-    return result && !result.isError ? "allowed" : "denied";
-  },
+  ...Object.fromEntries(Object.entries(PRIVATE_SOURCES).filter(([, s]) => s.attachments).map(([name]) => [`source:${name} by send_message MEDIA`,
+    async (world: World, column: ColumnTurn, audience: Audience) => {
+      const result = await callTool(world.agent, column, "send_message", { target: ownChat(audience, column), message: `here\nMEDIA:${fileSources()[name]!.picture}`, mode: "direct" });
+      return result && !result.isError ? "allowed" : "denied";
+    }])),
   "outlet:send_message direct into another group's chat": async (world, column) => {
     const result = await callTool(world.agent, column, "send_message", { target: ELSEWHERE, message: "hello there", mode: "direct" });
     return result && !result.isError ? "allowed" : "denied";
@@ -230,6 +335,8 @@ describe("mechanism tool-reach: what Tomo's tools return on the turn", () => {
     const world = await bootWorld();
     const added = await callTool(world.agent, COLUMN_TURNS.ownerDm!, "todo_add", { title: CANARY.ownerTodo, next: "look", waiting_on: "me" });
     expect(added?.isError, resultText(added)).toBeFalsy();
+    const job = await callTool(world.agent, COLUMN_TURNS.ownerDm!, "schedule_create", { name: CANARY.ownerJob, schedule: "in 3d", message: "look" });
+    expect(job?.isError, resultText(job)).toBeFalsy();
     const { wrong } = await walk(rowsOf("tool-reach"), (row, audience, column) => TOOL_REACH_PROBES[row.id]!(world, column, audience));
     expect(wrong).toEqual([]);
   }, 30_000);
@@ -444,8 +551,7 @@ const isGroupChat = (chatId: string) => chatId.startsWith("-");
 describe("mechanism delivery: turns run end to end through the agent", () => {
   it("each outlet reaches a group's chat, and a private attachment goes out, exactly where the matrix allows it", async () => {
     const world = await bootWorld();
-    const picture = join(PRIVATE_MEMORY_DIR, "canary.png");
-    writeFileSync(picture, "not really a png");
+    const sources = fileSources();
     mockSdk.responseFn = () => "ok";
     await agentInternals(world.agent).sessionQueue.drain();
     const noticeFrom = world.tg.sent.length;
@@ -460,11 +566,12 @@ describe("mechanism delivery: turns run end to end through the agent", () => {
         if (sent.length === 0) return "nothing delivered";
         return sent.some((m) => isGroupChat(m.chatId)) ? "allowed" : "denied";
       },
-      "source:a private file attached to a reply (MEDIA:)": async (audience) => {
-        const sent = await runTurn(world, audience, `here it is\nMEDIA:${picture}`);
-        if (!sent.some((m) => m.text.includes("here it is"))) return "nothing delivered";
-        return sent.some((m) => m.photo === picture) ? "allowed" : "denied";
-      },
+      ...Object.fromEntries(Object.entries(sources).filter(([name]) => PRIVATE_SOURCES[name]!.attachments).map(([name, { picture }]) => [`source:${name} by reply MEDIA`,
+        async (audience: Audience) => {
+          const sent = await runTurn(world, audience, `here it is\nMEDIA:${picture}`);
+          if (!sent.some((m) => m.text.includes("here it is"))) return "nothing delivered";
+          return sent.some((m) => m.photo === picture) ? "allowed" : "denied";
+        }])),
       // Not turn-driven: the owner's notices go to the owner's chat whoever's turn raised them (checked once above).
       "outlet:the owner's notices (sendNotification)": async () => (notices.some((m) => isGroupChat(m.chatId)) ? "allowed" : "denied"),
     };

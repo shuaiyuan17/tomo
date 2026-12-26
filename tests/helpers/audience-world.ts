@@ -37,6 +37,7 @@ export const CANARY = {
   ownerTranscript: "CANARY-OWNER-DM-91c2",
   groupTranscript: "CANARY-GROUP-CHAT-44d8",
   ownerTodo: "CANARY-OWNER-TODO-5e10",
+  ownerJob: "canary-owner-job-2b7e",
 } as const;
 
 /**

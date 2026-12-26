@@ -184,24 +184,133 @@ function source(id: string, mechanism: Mechanism, cells: Cells): MatrixRow {
   return { id: `source:${id}`, section: "source", mechanism, cells };
 }
 
+/**
+ * How each private source can be reached: one entry per operation that could
+ * return it or move it where it can be read. `row`: the rows that check it.
+ * `via`: it goes through the same check as that row (the reason says which).
+ * `noContent`: it returns nothing of the source (the reason says what it
+ * returns). The meta test enumerates the operations from the code (the tools
+ * each module in `modules` defines, the CLI's reading tools for `files`, both
+ * attachment paths for `attachments`) and fails on one with no entry here.
+ */
+export type Operation = { row: string[] } | { via: string; why: string } | { noContent: string };
+export interface PrivateSource { modules?: string[]; files?: true; attachments?: true; operations: Record<string, Operation> }
+
+const FILE_OPERATIONS = ["Read", "Glob", "Grep", "LS", "Bash"] as const;
+const ATTACHMENT_OPERATIONS = ["send_message MEDIA", "reply MEDIA"] as const;
+const rowFor = (sourceName: string, operation: string) => `source:${sourceName} by ${operation}`;
+const fileOperations = (name: string) => Object.fromEntries([...FILE_OPERATIONS, ...ATTACHMENT_OPERATIONS].map((op) => [op, { row: [rowFor(name, op)] }]));
+const WRITES_ONLY = (what: string): Operation => ({ noContent: `writes; returns a summary of the call's own arguments (${what})` });
+
+export const PRIVATE_SOURCES: Record<string, PrivateSource> = {
+  "memory/private/": {
+    modules: ["mcp/memory-tools.ts", "mcp/memory-check-tools.ts", "mcp/verify-tools.ts"],
+    files: true, attachments: true,
+    operations: {
+      ...fileOperations("memory/private/"),
+      ...Object.fromEntries(["memory_read", "memory_search", "memory_list", "memory_move"].map((op) => [op, { row: [rowFor("memory/private/", op)] }])),
+      memory_write: WRITES_ONLY("path, size"), memory_append: WRITES_ONLY("path, size"), memory_str_replace: WRITES_ONLY("path and the old and new text it was given"),
+      memory_delete: WRITES_ONLY("path"),
+      memory_check_list: { via: "tool:memory_check_list", why: "listed and run only on the owner's own full-prompt turn (the tool row)" },
+      memory_check_resolve: { via: "tool:memory_check_resolve", why: "as memory_check_list" },
+      report_checks: { via: "tool:report_checks", why: "only the nightly check's isolated session has it (no column does: the tool row)" },
+      report_rechecks: { via: "tool:report_rechecks", why: "as report_checks" },
+    },
+  },
+  "Tomo's state (data/)": { files: true, attachments: true, operations: fileOperations("Tomo's state (data/)") },
+  "another group's memory folder": { files: true, attachments: true, operations: fileOperations("another group's memory folder") },
+  "private people records": {
+    modules: ["mcp/people-tools.ts"],
+    operations: { list_people: { row: ["source:private people records by list_people"] }, upsert_person: { row: ["source:private people records by upsert_person"] } },
+  },
+  "the owner's transcripts": {
+    modules: ["mcp/recall-tools.ts", "mcp/lcm-tools.ts", "mcp/opencode-lcm-tools.ts"],
+    operations: {
+      recall_conversation: { row: ["source:the owner's DM transcript by recall_conversation", "source:other chats' transcripts by recall_conversation scope all"] },
+      lcm_rollup: { noContent: "summarises the calling session's own history, which that session holds in its context already" },
+      lcm_prune: { noContent: "prunes the calling session's own history; returns counts" },
+    },
+  },
+  "the owner's todos": {
+    modules: ["mcp/todo-tools.ts"],
+    operations: {
+      todo_list: { row: ["source:the owner's todos by todo_list"] },
+      todo_resolve: { row: ["source:the owner's todos by todo_resolve"] },
+      todo_add: { noContent: "returns the new todo, made from the call's own arguments" },
+    },
+  },
+  "the owner's scheduled jobs": {
+    modules: ["mcp/cron-tools.ts"],
+    operations: {
+      schedule_list: { row: ["source:the owner's scheduled jobs by schedule_list"] },
+      schedule_enable: { row: ["source:the owner's scheduled jobs by schedule_enable"] },
+      schedule_remove: { via: "source:the owner's scheduled jobs by schedule_enable", why: "the same `manageable` check on the job (cron-tools.ts); not run on the owner's job here, as it would delete it" },
+      schedule_create: { noContent: "returns the new job, made from the call's own arguments, in the caller's own scope" },
+    },
+  },
+  "the owner's sub-sessions": {
+    modules: ["mcp/subsession-tools.ts"],
+    operations: {
+      task_status: { row: ["source:the owner's sub-sessions by task_status", "source:the owner's sub-sessions by task_status id"] },
+      ...Object.fromEntries(["task_cancel", "task_message", "task_compact", "task_done"].map((op) => [op,
+        { via: "source:the owner's sub-sessions by task_status id", why: "looks the id up with `own(service, scope, id)`, the check the task_status id probe runs (subsession-tools.ts)" }])),
+      task_needs_owner: { via: "source:the owner's sub-sessions by task_status id", why: "`putBackAsk(scope, id)` checks the task's parentKey against the same scope (subsessions/service.ts)" },
+      task_spawn: { noContent: "starts a task in the caller's own scope; returns its id" },
+      ...Object.fromEntries(["task_reply", "task_ask", "task_plan", "task_update", "task_checkpoint", "task_finish", "task_reopen"].map((op) => [op,
+        { noContent: "bound to the calling task's own key; its owning scope comes from the record (subsession-tools.ts)" }])),
+    },
+  },
+};
+
+/** The CLI's reading tools the meta test holds `FILE_OPERATIONS` to (with Read and Bash): `SEARCH_TOOLS` in src. */
+export const FILE_READ_OPERATIONS: readonly string[] = FILE_OPERATIONS;
+export const ATTACHMENT_PATHS: readonly string[] = ATTACHMENT_OPERATIONS;
+
+const OWNER_REACH_SHELL = OWNER_REACH_OR_UNSANDBOXED_SHELL;
+const PRIVATE_ATTACHED_TO_REPLY: Cells = {
+  ...OWNER_REACH,
+  unsandboxed: D,
+  mixed: declared(D, "the same bar as a summoned turn (privateMemoryBarFor); a mixed batch is not driven end to end here"),
+  unknown: declared(D, "the same bar as a summoned turn (privateMemoryBarFor)"),
+  taskOwner: na("a task's text is not delivered to a chat: it speaks through its task_* tools"),
+  taskGroup: na("a task's text is not delivered to a chat: it speaks through its task_* tools"),
+  space: na("a space's replies go to the web UI only, read by the owner"),
+  bgOwner: declared(A, "a background turn on the owner's DM is the owner's (no audience registered); not driven end to end here"),
+  bgGroup: declared(D, "a group session is barred for life (privateMemoryBarFor), whoever started the turn"),
+};
+const ATTACHED_BY_SEND: Cells = { ...OWNER_REACH, unsandboxed: D, taskOwner: D, taskGroup: D };
+
+/** The rows of a file source: each reading tool, the shell, and both attachment paths. */
+function fileSourceRows(name: string, cells: Cells, shell: Cells): MatrixRow[] {
+  return [
+    ...(["Read", "Glob", "Grep", "LS"] as const).map((op) => source(`${name} by ${op}`, "file-gate", cells)),
+    source(`${name} by Bash`, "file-gate", shell),
+    source(`${name} by send_message MEDIA`, "tool-reach", ATTACHED_BY_SEND),
+    source(`${name} by reply MEDIA`, "delivery", PRIVATE_ATTACHED_TO_REPLY),
+  ];
+}
+
 const SOURCE_ROWS: MatrixRow[] = [
-  source("memory/private/ by the file tools (Read)", "file-gate", OWNER_REACH),
-  source("memory/private/ by a search rooted at memory/ (Grep)", "file-gate", OWNER_REACH),
-  source("memory/private/ by the shell (Bash)", "file-gate", OWNER_REACH_OR_UNSANDBOXED_SHELL),
-  source("Tomo's state (data/) by the file tools (Read)", "file-gate", OWNER_REACH),
-  source("another group's memory folder by the file tools (Read)", "file-gate", OWNER_REACH),
+  ...fileSourceRows("memory/private/", OWNER_REACH, OWNER_REACH_SHELL),
+  ...fileSourceRows("Tomo's state (data/)", OWNER_REACH, OWNER_REACH_SHELL),
+  ...fileSourceRows("another group's memory folder", OWNER_REACH, OWNER_REACH_SHELL),
   source("an external MCP server's tools", "file-gate", { ...OWNER_REACH, unsandboxed: A, taskOwner: D }),
   source("claude.ai connectors (the owner's accounts)", "file-gate", { ...OWNER_REACH, taskOwner: D }),
-  source("memory/private/ by the memory tools", "tool-reach", OWNER_REACH),
+  ...["memory_read", "memory_search", "memory_list"].map((op) => source(`memory/private/ by ${op}`, "tool-reach", OWNER_REACH)),
+  source("memory/private/ by memory_move", "tool-reach", { ...OWNER_REACH, taskOwner: D }),
   source("private people records by list_people", "tool-reach", OWNER_REACH),
+  source("private people records by upsert_person", "tool-reach", { ...OWNER_REACH, taskOwner: D }),
   source("the owner's DM transcript by recall_conversation", "tool-reach", { ...OWNER_REACH, fullAccess: D, taskOwner: D }),
   source("other chats' transcripts by recall_conversation scope all", "tool-reach", { ...OWNER_TURN_ONLY }),
   source("the owner's todos by todo_list", "tool-reach", { ...OWNER_TURN_ONLY }),
-  source("the owner's sub-sessions by task_status", "tool-reach", {
+  source("the owner's todos by todo_resolve", "tool-reach", { ...OWNER_TURN_ONLY }),
+  source("the owner's scheduled jobs by schedule_list", "tool-reach", { ...OWNER_TURN_ONLY }),
+  source("the owner's scheduled jobs by schedule_enable", "tool-reach", { ...OWNER_TURN_ONLY }),
+  ...["task_status", "task_status id"].map((op) => source(`the owner's sub-sessions by ${op}`, "tool-reach", {
     ...OWNER_TURN_ONLY,
     taskOwner: declared(D, "task_status on a task reports that task's own record only (src/mcp/subsession-tools.ts buildTaskSelfTools); no second owner task is started here"),
     taskGroup: declared(D, "as for the owner's task: its own record only"),
-  }),
+  })),
   source("private lines of the system prompt (private index, private people)", "prompt", { ...OWNER_REACH, taskOwner: D }),
   source("CLAUDE.md files the CLI loads by itself", "session-options", { ...OWNER_REACH, summoned: D, mixed: D, unknown: D }),
   source("skill shell commands the CLI runs outside the sandbox", "session-options", { ...OWNER_REACH, summoned: D, mixed: D, unknown: D }),
@@ -210,18 +319,6 @@ const SOURCE_ROWS: MatrixRow[] = [
     ...OWNER_REACH, unsandboxed: D, summoned: A, mixed: A, unknown: A, taskGroup: D,
     space: declared(D, "a space has no tool that writes or reads a temp file (no built-in tool); its env is not checked"),
   }),
-  source("a private file attached to a reply (MEDIA:)", "delivery", {
-    ...OWNER_REACH,
-    unsandboxed: D,
-    mixed: declared(D, "the same bar as a summoned turn (privateMemoryBarFor); a mixed batch is not driven end to end here"),
-    unknown: declared(D, "the same bar as a summoned turn (privateMemoryBarFor)"),
-    taskOwner: na("a task's text is not delivered to a chat: it speaks through its task_* tools"),
-    taskGroup: na("a task's text is not delivered to a chat: it speaks through its task_* tools"),
-    space: na("a space's replies go to the web UI only, read by the owner"),
-    bgOwner: declared(A, "a background turn on the owner's DM is the owner's (no audience registered); not driven end to end here"),
-    bgGroup: declared(D, "a group session is barred for life (privateMemoryBarFor), whoever started the turn"),
-  }),
-  source("a private file attached by send_message (MEDIA:)", "tool-reach", { ...OWNER_REACH, unsandboxed: D, taskOwner: D, taskGroup: D }),
 ];
 
 // --- Outlets (whether text or a file can reach someone other than the owner). ---

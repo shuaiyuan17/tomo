@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { MEMORY_TOOL_NAMES, SPACE_MEMORY_TOOL_NAMES } from "../src/mcp/memory-tools.js";
 import { TOMO_TOOL_NAMES } from "../src/permissions/policy-config.js";
-import { AUDIENCES, AUDIENCE_IDS, MATRIX, declaredOnlyCount, isChecked, kindsWithoutColumn, rowlessNames, undecidedCells, type MatrixRow } from "./helpers/audience-matrix.js";
+import { SEARCH_TOOLS } from "../src/agent/private-memory-access.js";
+import { ATTACHMENT_PATHS, AUDIENCES, AUDIENCE_IDS, FILE_READ_OPERATIONS, MATRIX, PRIVATE_SOURCES, type PrivateSource, declaredOnlyCount, isChecked, kindsWithoutColumn, rowlessNames, undecidedCells, type MatrixRow } from "./helpers/audience-matrix.js";
 import { CHANNEL_OUTBOUND, SourceIndex, definedTools } from "./helpers/audience-registry.js";
 
 // The audience matrix's meta tests: a tool, a harness event type, a session
@@ -146,6 +147,72 @@ describe("every tool has a row", () => {
   });
 });
 
+/** Tool modules that reach no private source, and why. */
+const NO_PRIVATE_SOURCE: Record<string, string> = {
+  "mcp/message-tools.ts": "outlets: rows in the outlet section (send, react, edit, unsend, rename, list_sessions)",
+  "mcp/credential-tools.ts": "asks the owner for a secret and hands it to the broker; the tool row checks who may ask",
+  "mcp/permission-tools.ts": "asks the owner for a permission; returns the owner's answer",
+  "mcp/takeover-tools.ts": "hands the owner's browser to the owner; the tool row checks who may ask",
+  "mcp/home-tools.ts": "the 3D room's state, shared with the owner's web UI; the tool row checks who may read it",
+  "mcp/pet-tools.ts": "the pet's state, shown in every chat",
+};
+
+/** The operations a private source must account for, enumerated from the code. */
+function operationsOf(source: PrivateSource, byFile: Map<string, string[]>): string[] {
+  const runtime = (file: string) => Object.entries(RUNTIME_NAMED_TOOLS).filter(([site]) => site.split(":")[0] === file).flatMap(([, names]) => names);
+  return [...new Set([
+    ...(source.modules ?? []).flatMap((file) => [...(byFile.get(file) ?? []), ...runtime(file)]),
+    ...(source.files ? ["Read", ...SEARCH_TOOLS, "Bash"] : []),
+    ...(source.attachments ? ATTACHMENT_PATHS : []),
+  ])].sort();
+}
+
+/** Operations a source can be reached by with no entry, and entries for no operation. */
+function unaccounted(sources: Record<string, PrivateSource>, byFile: Map<string, string[]>): string[] {
+  return Object.entries(sources).flatMap(([name, source]) => {
+    const expected = operationsOf(source, byFile);
+    const listed = Object.keys(source.operations);
+    return [
+      ...expected.filter((op) => !listed.includes(op)).map((op) => `${name}: ${op} has no entry`),
+      ...listed.filter((op) => !expected.includes(op)).map((op) => `${name}: ${op} is no operation of it`),
+    ];
+  });
+}
+
+describe("every way to reach a private source is checked", () => {
+  const { byFile } = definedTools(index);
+
+  it("each source names an entry for every tool its modules define, every CLI reading tool and both attachment paths", () => {
+    expect(FILE_READ_OPERATIONS.toSorted()).toEqual(["Read", ...SEARCH_TOOLS, "Bash"].toSorted());
+    expect(unaccounted(PRIVATE_SOURCES, byFile)).toEqual([]);
+  });
+
+  it("each module that defines a tool is a private source's, or named here as reaching none", () => {
+    const claimed = new Set(Object.values(PRIVATE_SOURCES).flatMap((s) => s.modules ?? []));
+    expect([...byFile.keys(), ...Object.keys(RUNTIME_NAMED_TOOLS).map((site) => site.split(":")[0]!)]
+      .filter((file) => !claimed.has(file) && !NO_PRIVATE_SOURCE[file])).toEqual([]);
+    expect(Object.keys(NO_PRIVATE_SOURCE).filter((file) => claimed.has(file) || !byFile.has(file))).toEqual([]);
+  });
+
+  it("each entry's rows exist and have checked cells; each `via` names a row that exists", () => {
+    const rows = new Map(MATRIX.map((row) => [row.id, row]));
+    const broken = Object.entries(PRIVATE_SOURCES).flatMap(([name, source]) => Object.entries(source.operations).flatMap(([op, entry]) => {
+      if ("row" in entry) return entry.row.filter((id) => !rows.get(id) || !Object.values(rows.get(id)!.cells).some(isChecked)).map((id) => `${name} ${op}: ${id}`);
+      if ("via" in entry) return rows.has(entry.via) ? [] : [`${name} ${op}: ${entry.via}`];
+      return [];
+    }));
+    expect(broken).toEqual([]);
+  });
+
+  it("fails for a tool added to a source's module without an entry, and for a source whose module is new", () => {
+    const fixture = new Map(byFile);
+    fixture.set("mcp/memory-tools.ts", [...(fixture.get("mcp/memory-tools.ts") ?? []), "memory_export"]);
+    expect(unaccounted(PRIVATE_SOURCES, fixture)).toEqual(["memory/private/: memory_export has no entry"]);
+    const withSource = { ...PRIVATE_SOURCES, "a new source": { modules: ["mcp/new-tools.ts"], operations: {} } };
+    expect(unaccounted(withSource, new Map([...byFile, ["mcp/new-tools.ts", ["new_read"]]]))).toEqual(["a new source: new_read has no entry"]);
+  });
+});
+
 describe("every outlet has a row", () => {
   it("each Channel method is an outlet the scan watches, or named here as not one", () => {
     const methods = index.channelMethods();
@@ -204,4 +271,4 @@ describe("the measure", () => {
   });
 });
 
-const DECLARED_ONLY_COUNT = 254;
+const DECLARED_ONLY_COUNT = 264;

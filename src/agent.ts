@@ -362,13 +362,17 @@ export class Agent {
    * Tell the owner, once per start, that Tomo's database failed its check:
    * nothing was changed, notes are held in memory until it is repaired, and
    * so are incoming messages (no durable inbox: a crash loses one not yet
-   * answered), and `tomo db repair` (with Tomo stopped) copies it aside.
+   * answered; with the inbox off by config that is not said, the repair
+   * would not change it), and `tomo db repair` (with Tomo stopped) copies it aside.
    * Every start that still finds it damaged says so again.
    */
   private tellDatabaseDamaged(): void {
     const damage = this.parts.sessions.pendingNotesDbDamage();
     if (!damage) return;
-    const text = ownerT("notices")("databaseDamaged", { file: damage.path });
+    // With the inbox off by config no message is ever crash-safe, so the repair does not make it one.
+    const text = config.inbox
+      ? ownerT("notices")("databaseDamaged", { file: damage.path })
+      : ownerT("notices")("databaseDamagedInboxOff", { file: damage.path });
     void this.notifyOwner(text).catch((err) => log.warn({ err }, "Could not tell the owner the database is damaged"));
   }
 

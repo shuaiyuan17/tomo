@@ -79,12 +79,24 @@ describe("IR10: a damaged database", () => {
 });
 
 describe("Q5: the notice in every locale", () => {
+  it("with the inbox off by config, the notice does not promise that a repair makes messages crash-safe", async () => {
+    await withHarness({ config: { inbox: false } }, async (h) => {
+      writeFileSync(join(h.home, "data", "tomo.db"), "this is not a database at all\n".repeat(200));
+      await h.boot();
+      const notices = h.trace.flatMap((e) => (e.type === "deliver" ? [e.text] : []));
+      expect(notices).toEqual([expect.stringMatching(/failed its startup check\. Tomo has not changed it/)]);
+      expect(notices[0]).not.toContain("crash-safe");
+      await h.stop();
+    });
+  });
+
   it("the Chinese notice names `tomo db repair` as often as the English one: the messages sentence is there too", async () => {
     const { notices: en } = await import("../src/i18n/catalogs/en/notices.js");
     const { notices: zh } = await import("../src/i18n/catalogs/zh-Hans/notices.js");
     const repairs = (text: string) => text.split("`tomo db repair`").length - 1;
     expect(repairs(en.databaseDamaged)).toBe(2);
     expect(repairs(zh.databaseDamaged)).toBe(repairs(en.databaseDamaged));
+    expect([repairs(en.databaseDamagedInboxOff), repairs(zh.databaseDamagedInboxOff)]).toEqual([1, 1]);
   });
 });
 

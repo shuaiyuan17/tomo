@@ -71,6 +71,8 @@ export class ForceCompactor {
   private inFlight = new Map<string, Promise<void>>();
   private runs = new Map<string, number[]>();
   private gaveUpNoticeAt = new Map<string, number>();
+  /** When the owner was last told a key's automated turns are paused: at most once an hour, however often it opens and closes. */
+  private pausedNoticeAt = new Map<string, number>();
   /** Last real window seen per key: a "Prompt is too long" result may carry none. */
   private windows = new Map<string, number>();
   /** A finished run whose result is told only once the session's next turn shows it: reached the API, or still refused. */
@@ -133,12 +135,7 @@ export class ForceCompactor {
     // reports the CLI's own estimate, built on the very stale usage this run
     // is about to cap. Taking it as the truth would compact far too much.
     const reachedApi = !!real && tokensIn(real) > 0;
-    // Answered: the turn reached its result and the API took tokens in. The
-    // usage reading is not asked: when getContextUsage() fails the turn still
-    // proves the session takes turns, and waiting for a real reading would
-    // leave the gate shut while the owner's own turns work.
-    const answered = reason === "threshold" && !!reading && tokensIn(reading) > 0;
-    const held = this.tellGate(key, reason, answered);
+    const held = this.tellGate(key, reason, reading);
     if (this.inFlight.has(key)) return true;
     const pct = real ? (real.contextUsed / real.contextMax) * 100 : undefined;
     if (reason === "threshold" && (pct === undefined || pct < config.lcm.forceCompactAtPct)) return false;
@@ -149,7 +146,8 @@ export class ForceCompactor {
       log.warn({ key, reason }, "Forced compaction skipped: no context window known for this session yet");
       return false;
     }
-    return this.start(key, { reason, contextUsed: reachedApi ? real.contextUsed : undefined, contextMax, beforePct: Math.round(pct ?? 100), quiet: false }) === "started";
+    // A held key's compaction (its retry was due) is the block's own: told only if it worked.
+    return this.start(key, { reason, contextUsed: reachedApi ? real.contextUsed : undefined, contextMax, beforePct: Math.round(pct ?? 100), quiet: this.isHeld(key) }) === "started";
   }
 
   /**
@@ -198,10 +196,17 @@ export class ForceCompactor {
     return this.conversations.get(key) ?? 0;
   }
 
-  /** A block began (here, or on the gate's own question): the owner is told once. */
+  /** A block began (here, or on the gate's own question): the owner is told, once an hour at most. */
   tellPaused(key: string, reason: ContextBlockReason): void {
     // A wait for the summary model has its own notice, sent as the wait begins.
     if (reason === "waiting-for-summary") return;
+    const now = this.now();
+    const last = this.pausedNoticeAt.get(key);
+    if (last !== undefined && now - last < HOUR_MS) {
+      log.info({ key, reason }, "Automated turns paused again within the hour; the owner was told already");
+      return;
+    }
+    this.pausedNoticeAt.set(key, now);
     void this.deps.notifyOwner(ownerT("notices")("forceCompact.paused", { session: this.sessionName(key) }))
       .catch((err) => log.warn({ err, key }, "Could not tell the owner about a session whose automated turns are paused"));
   }
@@ -211,8 +216,12 @@ export class ForceCompactor {
    * answered opens the gate; one refused for size closes it again after a
    * probe. True when the key is held and its next compaction is not due.
    */
-  private tellGate(key: string, reason: ForceCompactReason, answered: boolean): boolean {
-    if (answered) {
+  private tellGate(key: string, reason: ForceCompactReason, reading: QueryResult | null): boolean {
+    // Answered: the turn reached its result and the API took tokens in. The
+    // usage reading is not asked: when getContextUsage() fails the turn still
+    // proves the session takes turns, and waiting for a real reading would
+    // leave the gate shut while the owner's own turns work.
+    if (reason === "threshold" && reading && tokensIn(reading) > 0) {
       this.failedInARow.delete(key);
       this.refusedForSize.delete(key);
       this.deps.gate?.open(key, "a turn reached the model");
@@ -368,6 +377,11 @@ export class ForceCompactor {
     // locally). The verdict waits for the session's next turn.
     this.pendingVerify.set(key, { notice: doneNotice(session, args.beforePct, after, report, interrupted), session, before: args.beforePct, after, quiet: args.quiet });
     return gate ? () => gate.compacted(key, changed) : undefined;
+  }
+
+  /** The key's automated turns are held for its full context. */
+  private isHeld(key: string): boolean {
+    return this.gateFor(key)?.isBlocked(key) ?? false;
   }
 
   /** The gate, for a session whose automated turns it holds. */

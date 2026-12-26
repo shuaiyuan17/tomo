@@ -361,7 +361,9 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
       now += 60_000;
       return started;
     };
-    return { ...made, compact: made.deps.compact as typeof compact, fc, gate, advance, paused, refusedTurn, now: () => now };
+    /** The clock moves; no timer fires. */
+    const skip = (ms: number) => { now += ms; };
+    return { ...made, compact: made.deps.compact as typeof compact, fc, gate, advance, skip, paused, refusedTurn, now: () => now };
   }
 
   it(`after ${FORCE_COMPACT_MAX_PER_HOUR} runs in an hour on a session still refused for size, holds its automated turns and tells the owner once`, async () => {
@@ -538,6 +540,76 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
     fc.maybeStart("dm:owner", reading(300), "threshold");
     expect(fc.blocked("dm:owner")).toBeUndefined();
     expect(gate.isBlocked("dm:owner")).toBe(false);
+  });
+
+  describe("the owner is told once", () => {
+    it("a session that opens and is refused again within the hour is not told again; a block an hour later is", async () => {
+      const { fc, gate, paused, refusedTurn, skip } = gated();
+      for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
+      expect(paused()).toHaveLength(1);
+      fc.maybeStart("dm:owner", reading(500), "threshold");
+      expect(gate.isBlocked("dm:owner")).toBe(false);
+      await refusedTurn();
+      expect(gate.isBlocked("dm:owner")).toBe(true);
+      expect(paused()).toHaveLength(1);
+
+      fc.maybeStart("dm:owner", reading(500), "threshold");
+      skip(61 * 60_000);
+      for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
+      expect(gate.isBlocked("dm:owner")).toBe(true);
+      expect(paused()).toHaveLength(2);
+    });
+
+    it("a give-up while its block is still on, past the hour, is the same block: not told again", async () => {
+      const { deps } = makeDeps({ persistedWindow: () => 1000, compact: vi.fn(async () => okReport({ pruned: null, summarized: [], usageCapped: 0 })) });
+      let now = 10_000_000;
+      let blocked = false;
+      const gate = {
+        block: vi.fn(() => { const began = !blocked; blocked = true; return began; }),
+        compacted: vi.fn(), open: vi.fn(), isBlocked: () => blocked,
+        // Its retry is due each time: the refused turn may compact.
+        refused: vi.fn((): "go" | "wait" => "go"),
+      };
+      const fc = new ForceCompactor({ ...deps, gate, now: () => now });
+      const paused = () => deps.notifyOwner.mock.calls.filter((c) => /automated turns there are paused/.test(String(c[0])));
+      const refused = async () => { fc.maybeStart("dm:owner", reading(990, 1000, false, 0), "prompt-too-long"); await fc.running("dm:owner"); now += 60_000; };
+      for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refused();
+      expect(gate.block).toHaveBeenCalledTimes(1);
+      expect(paused()).toHaveLength(1);
+      now += 2 * 60 * 60_000;
+      for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refused();
+      expect(gate.block).toHaveBeenCalledTimes(2);
+      expect(paused()).toHaveLength(1);
+    });
+
+    it("a wait for the summary model has its own notice: the pause is not told beside it", () => {
+      const { fc, paused } = gated();
+      fc.tellPaused("dm:owner", "waiting-for-summary");
+      expect(paused()).toHaveLength(0);
+      fc.tellPaused("dm:owner", "failed");
+      expect(paused()).toHaveLength(1);
+    });
+
+    it("a refused turn that starts the block's compaction once its retry is due says nothing when it fails", async () => {
+      const { gate, deps, compact, refusedTurn, skip, fc } = gated();
+      for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
+      expect(gate.isBlocked("dm:owner")).toBe(true);
+      deps.notifyOwner.mockClear();
+      compact.mockImplementation(async () => nothingChanged());
+      const runs = compact.mock.calls.length;
+      // The retry is due; the owner's turn is refused before the timer fires.
+      skip(60 * 60_000);
+      expect(await refusedTurn()).toBe(true);
+      expect(compact).toHaveBeenCalledTimes(runs + 1);
+      expect(fc.running("dm:owner")).toBeUndefined();
+      expect(deps.notifyOwner).not.toHaveBeenCalled();
+      // One that changed the file and is still refused after it says nothing either.
+      compact.mockImplementation(async () => okReport());
+      skip(60 * 60_000);
+      expect(await refusedTurn()).toBe(true);
+      await refusedTurn();
+      expect(deps.notifyOwner).not.toHaveBeenCalled();
+    });
   });
 
   it("a /rewind or a compact the session loaded ends the refusal: the gate does not close on the file as it was", async () => {

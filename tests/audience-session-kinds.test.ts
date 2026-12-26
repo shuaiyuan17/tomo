@@ -16,7 +16,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 import { agentInternals, installAgentTestHooks, makeMsg } from "./helpers/agent-harness.js";
 import { stopAll } from "./helpers/group-session.js";
 import { DM, OWNER_CHAT, SUMMONED, bootWorld } from "./helpers/audience-world.js";
-import { stringUnion } from "./helpers/audience-registry.js";
+import { SourceIndex } from "./helpers/audience-registry.js";
 import { KIND_COLUMNS, KIND_COLUMN_IDS, KIND_ROWS, emptyKindCells, undecidedKindCells, type KindRow } from "./helpers/audience-session-kinds.js";
 
 installAgentTestHooks();
@@ -53,7 +53,7 @@ describe("the session-kind behaviour table", () => {
   });
 
   it("every session kind is a column", () => {
-    const kinds = stringUnion("sessions/keys.ts", "SessionKind");
+    const kinds = new SourceIndex().stringUnion("sessions/keys.ts", "SessionKind");
     const columns = new Set<string>(Object.values(KIND_COLUMNS).map((c) => c.kind));
     expect(kinds.filter((kind) => !columns.has(kind))).toEqual([]);
   });

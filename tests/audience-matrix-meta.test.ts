@@ -5,12 +5,26 @@ import { afterAll, describe, expect, it } from "vitest";
 import { MEMORY_TOOL_NAMES, SPACE_MEMORY_TOOL_NAMES } from "../src/mcp/memory-tools.js";
 import { TOMO_TOOL_NAMES } from "../src/permissions/policy-config.js";
 import { AUDIENCES, AUDIENCE_IDS, MATRIX, declaredOnlyCount, isChecked, kindsWithoutColumn, rowlessNames, undecidedCells, type MatrixRow } from "./helpers/audience-matrix.js";
-import { CHANNEL_OUTBOUND, channelMethods, channelOutletModules, definedToolNames, stringUnion } from "./helpers/audience-registry.js";
+import { CHANNEL_OUTBOUND, SourceIndex, definedTools } from "./helpers/audience-registry.js";
 
 // The audience matrix's meta tests: a tool, a harness event type, a session
 // kind, a channel method or a module that sends through a channel, added
 // without its row (or a row with an undecided cell), fails here. Each check is
 // also run on a fixture that breaks it, so it is seen to fail.
+
+/** One type-checked program over src/, shared by every scan here. */
+const index = new SourceIndex();
+
+/** A source tree in a temp dir, removed after the file's tests. */
+function fixtureTree(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), "tomo-audience-meta-"));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(root, path, ".."), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  return root;
+}
 
 const ids = (section: string) => new Set(MATRIX.filter((row) => row.id.startsWith(`${section}:`)).map((row) => row.id.slice(section.length + 1)));
 
@@ -71,7 +85,7 @@ describe("every cell is decided", () => {
 });
 
 describe("every session kind has a column", () => {
-  const kinds = stringUnion("sessions/keys.ts", "SessionKind");
+  const kinds = index.stringUnion("sessions/keys.ts", "SessionKind");
 
   it("each member of SessionKind is the kind of some column", () => {
     expect(kinds.length).toBeGreaterThanOrEqual(5);
@@ -85,7 +99,7 @@ describe("every session kind has a column", () => {
 });
 
 describe("every harness event type has a row", () => {
-  const types = stringUnion("tomo-event.ts", "TomoEventType");
+  const types = index.stringUnion("tomo-event.ts", "TomoEventType");
 
   it("each TomoEventType has an event row, and each event row a type", () => {
     expect(types.length).toBeGreaterThan(40);
@@ -100,35 +114,41 @@ describe("every harness event type has a row", () => {
 
 describe("every tool has a row", () => {
   it("each tool a defineTool call makes (and every name the group policy knows) has a tool row, and each tool row a tool", () => {
-    const { names, unresolved } = definedToolNames();
+    const { byFile, unresolved } = definedTools(index);
     expect(unresolved.filter((site) => !RUNTIME_NAMED_TOOLS[site])).toEqual([]);
-    const all = [...names, ...Object.values(RUNTIME_NAMED_TOOLS).flat(), ...TOMO_TOOL_NAMES];
+    expect(Object.keys(RUNTIME_NAMED_TOOLS).filter((site) => !unresolved.includes(site))).toEqual([]);
+    const all = [...[...byFile.values()].flat(), ...Object.values(RUNTIME_NAMED_TOOLS).flat(), ...TOMO_TOOL_NAMES];
     expect(all.length).toBeGreaterThan(40);
     expect(rowlessNames("tool", all)).toEqual([]);
     expect([...ids("tool")].filter((name) => !all.includes(name))).toEqual([]);
   });
 
   describe("on a fixture source tree", () => {
-    const root = mkdtempSync(join(tmpdir(), "tomo-audience-meta-"));
-    afterAll(() => rmSync(root, { recursive: true, force: true }));
-    mkdirSync(join(root, "mcp"), { recursive: true });
-    writeFileSync(join(root, "mcp", "fake-tools.ts"), [
-      `const FAKE_TOOL = "fake_constant_tool";`,
-      `export const tools = [defineTool("fake_literal_tool", "d", {}, h), defineTool(FAKE_TOOL, "d", {}, h), defineTool(name, "d", {}, h)];`,
-    ].join("\n"));
+    const root = fixtureTree({
+      "mcp/fake-tools.ts": [
+        `declare function defineTool(name: string, ...rest: unknown[]): unknown;`,
+        `const FAKE_TOOL = "fake_constant_tool";`,
+        `const fakeSingle = 'fake_single_tool';`,
+        `export function make(name: string, n: number) {`,
+        `  return [defineTool("fake_literal_tool"), defineTool(FAKE_TOOL), defineTool(fakeSingle), defineTool('fake_quoted_tool'),`,
+        `    defineTool(\`fake_template_tool\`), defineTool(\`fake_${"${n}"}_tool\`), defineTool(name)];`,
+        `}`,
+      ].join("\n"),
+    });
 
-    it("a new tool, literal or constant, is found and has no row; a name built at run time is reported", () => {
-      const { names, unresolved } = definedToolNames(root);
-      expect(names).toEqual(["fake_constant_tool", "fake_literal_tool"]);
-      expect(rowlessNames("tool", names)).toEqual(["fake_constant_tool", "fake_literal_tool"]);
-      expect(unresolved).toEqual(["mcp/fake-tools.ts:2"]);
+    it("finds a new tool in every string form, and reports a name with no literal type", () => {
+      const { byFile, unresolved } = definedTools(new SourceIndex(root));
+      const names = byFile.get("mcp/fake-tools.ts");
+      expect(names).toEqual(["fake_constant_tool", "fake_literal_tool", "fake_quoted_tool", "fake_single_tool", "fake_template_tool"]);
+      expect(rowlessNames("tool", names!)).toEqual(names);
+      expect(unresolved).toEqual(["mcp/fake-tools.ts:6", "mcp/fake-tools.ts:6"]);
     });
   });
 });
 
 describe("every outlet has a row", () => {
   it("each Channel method is an outlet the scan watches, or named here as not one", () => {
-    const methods = channelMethods();
+    const methods = index.channelMethods();
     expect(methods.length).toBeGreaterThan(15);
     const outbound: readonly string[] = CHANNEL_OUTBOUND;
     expect(methods.filter((m) => !outbound.includes(m) && !CHANNEL_NOT_OUTBOUND[m])).toEqual([]);
@@ -136,7 +156,7 @@ describe("every outlet has a row", () => {
   });
 
   it("each module that sends through a channel is covered by an outlet row, and each listed module still sends", () => {
-    const found = channelOutletModules();
+    const found = index.channelOutletModules();
     expect(found.size).toBeGreaterThan(10);
     expect([...found.keys()].filter((module) => !OUTLET_MODULES[module])).toEqual([]);
     expect(Object.keys(OUTLET_MODULES).filter((module) => !found.has(module))).toEqual([]);
@@ -145,16 +165,30 @@ describe("every outlet has a row", () => {
   });
 
   describe("on a fixture source tree", () => {
-    const root = mkdtempSync(join(tmpdir(), "tomo-audience-outlets-"));
-    afterAll(() => rmSync(root, { recursive: true, force: true }));
-    mkdirSync(join(root, "agent"), { recursive: true });
-    mkdirSync(join(root, "channels"), { recursive: true });
-    writeFileSync(join(root, "agent", "new-outlet.ts"), "await target.channel.send({ chatId, text });\nawait chat.reactToMessage(chatId, id, r);\n");
-    writeFileSync(join(root, "channels", "telegram.ts"), "await this.channel.send({ chatId, text });\n");
+    const root = fixtureTree({
+      "channels/types.ts": [
+        "export interface Channel {",
+        "  name: string;",
+        "  send(m: { chatId: string; text: string }): Promise<void>;",
+        "  editMessage?(chatId: string, id: string, text: string): Promise<void>;",
+        "  reactToMessage?(chatId: string, id: string, r: string): Promise<void>;",
+        "}",
+      ].join("\n"),
+      "channels/telegram.ts": `import type { Channel } from "./types.js";\nexport async function own(c: Channel) { await c.send({ chatId: "1", text: "x" }); }\n`,
+      "agent/new-outlet.ts": [
+        `import type { Channel } from "../channels/types.js";`,
+        `declare function getChannel(name: string): Channel | undefined;`,
+        `export async function a(target: { channel: Channel }) { await target.channel.editMessage!("1", "2", "x"); }`,
+        `export async function b(c: Channel) { await c.reactToMessage?.("1", "2", "x"); }`,
+        `export async function d() { await getChannel("telegram")?.send({ chatId: "1", text: "x" }); }`,
+        `export async function e(thing: { name: string; send(m: { chatId: string; text: string }): Promise<void> }) { await thing.send({ chatId: "1", text: "x" }); }`,
+        `export async function notAChannel(res: { send(n: number): void }) { res.send(1); }`,
+      ].join("\n"),
+    });
 
-    it("a new module sending through a channel is found (the channels themselves are not outlets of the agent)", () => {
-      const found = channelOutletModules(root);
-      expect([...found]).toEqual([["agent/new-outlet.ts", 2]]);
+    it("finds a non-null call, an optional call, a call on getChannel(...)?. and a channel under any name; the channels themselves are not outlets of the agent", () => {
+      const found = new SourceIndex(root).channelOutletModules();
+      expect([...found]).toEqual([["agent/new-outlet.ts", 4]]);
       expect([...found.keys()].filter((module) => !OUTLET_MODULES[module])).toEqual(["agent/new-outlet.ts"]);
     });
   });

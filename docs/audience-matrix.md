@@ -80,11 +80,11 @@ Each row names one mechanism. Each mechanism is one parametrised test, which wal
 
 | Registry | How it is enumerated | What it would miss |
 |---|---|---|
-| Tomo's tools | Two ways. A source scan for `defineTool(` whose first argument is a string literal, or a constant holding one. Plus the union of the tools the running agent builds for every column | A name made at run time. The one such call site (`memory-tools.ts`, the memory tools named from lists) is allowlisted, and any new one is reported. The built list misses a tool no column's session gets |
+| Tomo's tools | Two ways. The TypeScript checker reads every `defineTool(` call's first argument: a string in any quoting, a template without substitutions, or a constant holding one. Plus the union of the tools the running agent builds for every column | A name with no literal type is reported as a failure unless allowlisted; the one allowlisted site (`memory-tools.ts`, the memory tools named from lists) is resolved from those lists. The built list misses a tool no column's session gets |
 | CLI tools | `allowedTools` and `disallowedTools` of every column's options, plus the guards' `FILE_WRITE_TOOLS` and `SEARCH_TOOLS` | A CLI tool no option names, which the CLI would offer by default. The SDK's list is not read |
-| Event types | The `TomoEventType` union, parsed from `src/tomo-event.ts`, in both directions | Robust while the union stays one `export type … =` of string literals |
-| Session kinds | The `SessionKind` union in `src/sessions/keys.ts`, and each column's key run through `sessionKind` | Robust |
-| Channel outlets | The methods of `interface Channel` (each is an outlet or named as not one). Plus a scan of `src/` outside `src/channels/` for `<…channel|chat|dm>.<outbound method>(`, with each module mapped to an outlet row, in both directions | A channel held under another name (`const c = getChannel()`; `c.send(...)`). The web process's SSE feed, which is checked as routes instead |
+| Event types | The `TomoEventType` union, read by the checker, in both directions | Robust |
+| Session kinds | The `SessionKind` union, read by the checker, and each column's key run through `sessionKind` | Robust |
+| Channel outlets | The callable members of `interface Channel` (each is an outlet or named as not one). Plus every access to an outbound method outside `src/channels/` whose receiver a `Channel` could be passed as (the checker's assignability: any variable name, `x.m!(`, `x.m?.(`, `getChannel(k)?.send(`, a structural slice such as `{ sendVoice?(…) }`), each module mapped to an outlet row, in both directions. One program over `src/` takes about 1.5 s | A method reached without a property access (`x["send"]`, a destructured method). The web process's SSE feed, which is checked as routes instead |
 | Web routes | `ROUTES` in `src/web/api/routes.ts` | Robust for the API. The static bundle is not message text |
 
 ## Findings
@@ -132,7 +132,7 @@ Each says why it is not checked.
 - **What a full-access or `unsandboxed` group's shell can do.** It has full trust by the owner's choice. The matrix checks only that the trust is given exactly there.
 - **The web feed's SSE content per session.** The web routes are checked as login-gated. That the owner is their only reader is the web's own model (`src/web/AGENTS.md`).
 - **Channel transport.** Delivery is checked down to the `Channel` call on a mock channel. The channel journey tests (`docs/channel-journeys.md`) cover the transport.
-- **A channel held under another name** (see the robustness table above).
+- **A channel method reached without a property access** (see the robustness table above).
 
 ## Mutants
 

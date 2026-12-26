@@ -14,8 +14,16 @@ import { scriptedSdk } from "./scripted-sdk.js";
  * side; the test files register the module mocks (ingress-harness.ts).
  */
 
-type ScenarioName = "ONE_IMESSAGE" | "ONE_TELEGRAM" | "STEER" | "STEER_INTO_CRON" | "BATCH_BEHIND_CRON" | "TWO_KEYS" | "ACROSS_RESTART";
-const SCENARIOS: Record<ScenarioName, Scenario> = S;
+const SCENARIOS = {
+  ONE_IMESSAGE: S.ONE_IMESSAGE,
+  ONE_TELEGRAM: S.ONE_TELEGRAM,
+  STEER: S.STEER,
+  STEER_INTO_CRON: S.STEER_INTO_CRON,
+  BATCH_BEHIND_CRON: S.BATCH_BEHIND_CRON,
+  TWO_KEYS: S.TWO_KEYS,
+  ACROSS_RESTART: S.ACROSS_RESTART,
+} satisfies Record<string, Scenario>;
+type ScenarioName = keyof typeof SCENARIOS;
 
 /**
  * IR1 (exactly once) over every crash point: each scenario run once per point

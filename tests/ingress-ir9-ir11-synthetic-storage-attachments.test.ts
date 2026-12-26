@@ -17,6 +17,7 @@ afterEach(() => { vi.useRealTimers(); });
 const { writeFileSync, readFileSync, mkdirSync, rmSync } = await import("node:fs");
 const { join } = await import("node:path");
 const { ATTACHMENT_NOT_RESTORED, INBOX_STALE_NOT_PROCESSED } = await import("../src/agent/durable-inbox.js");
+const { INBOX_GIVEN_UP_NOT_PROCESSED } = await import("../src/agent/inbound-replay.js");
 
 /**
  * IR9, synthetic work: a cron or heartbeat turn is not durable (no inbox row):
@@ -127,6 +128,23 @@ describe("IR11: attachments at replay", () => {
       await h.boot();
       const [note] = interruptedNotesOf(factsOf(h), msg);
       expect(note!.note).toContain(`[attachment image/jpeg: ${path}]`);
+      await h.stop();
+    });
+  });
+
+  it("F6 (fixed): given up after its replays: recorded as not processed, and the record says its picture was not restored", async () => {
+    const crash = [1, 2, 3].map((world) => ({ world, kind: "inbox.start" as const }));
+    await withHarness({ crash }, async (h) => {
+      const { msg } = withPicture(h, "p5", "papa given up");
+      await h.boot();
+      await h.send(msg);
+      await h.boot();
+      await h.boot();
+      await h.boot();
+      expect(h.turns().filter((t) => t.world === 4)).toEqual([]);
+      const lines = h.disk().transcripts.get("dm_owner") ?? [];
+      expect(lines).toEqual([{ role: "user", content: "papa given up" }, { role: "assistant", content: `${INBOX_GIVEN_UP_NOT_PROCESSED}\n${ATTACHMENT_NOT_RESTORED}` }]);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
       await h.stop();
     });
   });

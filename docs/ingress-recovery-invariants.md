@@ -208,7 +208,7 @@ What each fixed finding's fix guarantees, and the test that holds it.
 
 - **F5**: the interrupted note checks each attachment's saved path (`attachmentWhere` in `inbound-replay.ts`) and says when the file no longer exists (or cannot be read), as `restoreMessage` does for a replay. Held by `ingress-ir9-ir11-…` ("F5 (fixed)", and a file still there named as it is).
 
-- **F6**: a message recorded as not processed drops its attachments, and its record says so: the marker carries `ATTACHMENT_NOT_RESTORED` under it (`recordInboundItems`' `markerNote`), for a stale row and for a given-up one. The user entry keeps the text as typed. Held by `ingress-ir9-ir11-…` ("F6 (fixed)").
+- **F6**: a message recorded as not processed drops its attachments, and its record says so: the marker carries `ATTACHMENT_NOT_RESTORED` under it (`recordInboundItems`' `markerNote`), for a stale row and for a given-up one. The user entry keeps the text as typed. Held by `ingress-ir9-ir11-…` ("F6 (fixed)": the stale row and the given-up one).
 
 ## Questions and trade-offs
 

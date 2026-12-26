@@ -1,0 +1,654 @@
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, normalize } from "node:path";
+import { vi } from "vitest";
+import * as sdkModule from "@anthropic-ai/claude-agent-sdk";
+import { Agent } from "../../src/agent.js";
+import type { AgentParts } from "../../src/agent/agent-parts.js";
+import { DurableInbox } from "../../src/agent/durable-inbox.js";
+import type { Channel, CommandHandler, IncomingMessage, MessageHandler, OutgoingMessage } from "../../src/channels/types.js";
+import { closeSharedTomoDbs, openTomoDb, relaxDurabilityForTests, sharedTomoDb } from "../../src/db/index.js";
+import { agentEnv, mockConfig } from "./agent-mocks.js";
+import { agentInternals, resetConfig } from "./agent-harness.js";
+import { scriptedSdk } from "./scripted-sdk.js";
+
+/**
+ * Crash and fault injection for the ingress and recovery path
+ * (docs/ingress-recovery-invariants.md): the REAL Agent (dispatcher, inbox,
+ * queue, turn runner, live sessions, replay) on a temp home, the scripted SDK
+ * (scripted-sdk.ts) for the CLI, scripted channels whose custody (what the
+ * provider still holds, what it was told was taken) outlives every process,
+ * and a fake clock.
+ *
+ * A test file registers the module mocks, then imports this:
+ *
+ *   vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
+ *   vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
+ *   vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
+ *   vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/scripted-sdk.js")).scriptedSdkModuleMock());
+ *
+ * **A world** is one daemon process: an Agent built on the home, its channels,
+ * its own SQLite connection (each world opens `tomo.db` under its own path
+ * spelling, so `sharedTomoDb` gives it a connection of its own, as a new
+ * process would have). **A kill** is that process's death, synchronous, at a
+ * named point: its connection is closed (an open transaction rolls back), its
+ * CLIs freeze (scripted-sdk `freeze()`: no frame, pull or transcript line
+ * again), its channels go deaf and mute, its timers are dropped, and the parts
+ * that write files throw from then on, so nothing the dead process still had
+ * in flight reaches disk or a person. The next world reopens everything from
+ * disk and runs the real recovery (`Agent.start`).
+ *
+ * **Points** are every place the path makes durable state or talks to the
+ * outside, in the order a run reaches them: each durable inbox write (through
+ * `DurableInbox`'s test seam `fault`, inside its transaction), each transcript
+ * append and pending-notes write (wrapped on the world's `SessionStore`), each
+ * channel acknowledgement (the provider told the message was taken), each
+ * delivery to a person, and each prompt the CLI takes from Tomo (`pull`). A
+ * run with no plan records them; a crash plan kills the world just before the
+ * point with that index (a write inside a transaction rolls back with it); a
+ * fault plan makes that one point fail and the world goes on.
+ */
+
+/** The instant every run starts at (with fake timers). */
+export const RUN_EPOCH = new Date("2026-12-25T23:00:00-08:00");
+
+/** The owner, their handles, and the chats the scenarios use. */
+export const OWNER_KEY = "dm:owner";
+export const OWNER_IMSG = "+15550001111";
+export const OWNER_TG = "777";
+export const GROUP_TG = "-1001";
+export const GROUP_KEY = `telegram:${GROUP_TG}`;
+export const STRANGER_IMSG = "+15559999999";
+
+/** What a channel kind does with custody (src/channels): imsg redelivers what it was not told it took; Telegram confirms an update whatever the handler did. */
+export type ChannelKind = "imessage" | "telegram";
+
+export interface Msg {
+  channel: ChannelKind;
+  id: string;
+  chatId: string;
+  text: string;
+  senderId?: string;
+  senderName?: string;
+  isGroup?: boolean;
+  isMentioned?: boolean;
+  images?: IncomingMessage["images"];
+  documents?: IncomingMessage["documents"];
+  /** Not the owner and not an allowlisted group: admission must refuse it, and nothing of it may be stored. */
+  stranger?: true;
+  /** The session key admission resolves it to. */
+  key: string;
+}
+
+export function ownerMsg(id: string, text: string, channel: ChannelKind = "imessage"): Msg {
+  const chatId = channel === "imessage" ? OWNER_IMSG : OWNER_TG;
+  return { channel, id, chatId, text, senderId: chatId, senderName: "Owner", key: OWNER_KEY };
+}
+
+export function groupMsg(id: string, text: string, senderId = "888"): Msg {
+  return { channel: "telegram", id, chatId: GROUP_TG, text, senderId, senderName: "Pat", isGroup: true, isMentioned: true, key: GROUP_KEY };
+}
+
+export function strangerMsg(id: string, text: string): Msg {
+  return { channel: "imessage", id, chatId: STRANGER_IMSG, text, senderId: STRANGER_IMSG, senderName: "Stranger", stranger: true, key: `imessage:${STRANGER_IMSG}` };
+}
+
+function incoming(m: Msg): IncomingMessage {
+  return {
+    id: m.id,
+    chatId: m.chatId,
+    text: m.text,
+    senderName: m.senderName ?? "Owner",
+    ...(m.senderId ? { senderId: m.senderId } : {}),
+    ...(m.isGroup ? { isGroup: true, chatTitle: "Pat's group" } : {}),
+    ...(m.isMentioned ? { isMentioned: true } : {}),
+    ...(m.images ? { images: m.images.map((i) => ({ ...i })) } : {}),
+    ...(m.documents ? { documents: m.documents.map((d) => ({ ...d })) } : {}),
+    timestamp: 1_800_000_000_000,
+  };
+}
+
+/** The process this belongs to is dead: what it does from here reaches nothing. */
+export class ProcessDied extends Error {
+  constructor(what: string) {
+    super(`process died: ${what}`);
+    this.name = "ProcessDied";
+  }
+}
+
+export type PointKind =
+  | "inbox.accept" | "inbox.recorded" | "inbox.waiting" | "inbox.replay" | "inbox.start" | "inbox.selfRestart" | "inbox.done" | "inbox.cleanStop"
+  | "transcript" | "notes" | "ack" | "send" | "pull";
+
+export interface Point { world: number; index: number; kind: PointKind; detail: string }
+
+/** A point's label, stable across runs of one scenario. */
+export const pointLabel = (p: Pick<Point, "world" | "index" | "kind" | "detail">): string => `w${p.world}#${p.index}:${p.kind}(${p.detail})`;
+
+/** How an injected fault fails a point (`FaultPlan`). */
+export type FaultKind = "ioerr" | "busy" | "full";
+
+/** Kill world `world` before its point `at`, or before its first point of `kind`. */
+export interface CrashPlan { world: number; at?: number; kind?: PointKind }
+/** Fail the point at `at`, and the next `times - 1` points of the same kind in that world (a failure that persists). */
+export interface FaultPlan { world: number; at: number; kind: FaultKind; times?: number }
+
+/** The provider's side of one channel: every message it was sent, and which it was told were taken. Outlives every world. */
+class Source {
+  readonly rows: Msg[] = [];
+  readonly acked = new Set<string>();
+  constructor(readonly name: ChannelKind) {}
+  get redelivers(): boolean { return this.name === "imessage"; }
+  unacked(): Msg[] { return this.rows.filter((m) => !this.acked.has(m.id)); }
+}
+
+export type TraceEvent =
+  | { type: "boot"; world: number; replayed: string[] }
+  | { type: "kill"; world: number; at?: string }
+  | { type: "stop"; world: number }
+  | { type: "handoff"; world: number; id: string; outcome: "taken" | "refused" | "threw" }
+  | { type: "ack"; world: number; id: string; durable: boolean }
+  | { type: "deliver"; world: number; chatId: string; text: string }
+  | { type: "fault"; world: number; point: string }
+  | { type: "ownerCancel"; world: number; key: string; what: string };
+
+/**
+ * One world's channel: hands the provider's messages to the Agent and keeps
+ * the custody outcome on the `Source`. imsg acknowledges (moves its cursor)
+ * only after a hand-off that resolved true; Telegram's update is confirmed
+ * at the next poll whatever the handler did. Both deliver at `start()` every
+ * message the provider was never told was taken.
+ */
+class ScriptedChannel implements Channel {
+  readonly name: ChannelKind;
+  readonly redeliversUnacknowledged: boolean;
+  private handler: MessageHandler | null = null;
+  private commandHandler: CommandHandler | null = null;
+  private ingesting = true;
+  private deaf = false;
+
+  constructor(private readonly h: IngressHarness, private readonly world: World, private readonly source: Source) {
+    this.name = source.name;
+    this.redeliversUnacknowledged = source.redelivers;
+  }
+
+  onMessage(handler: MessageHandler): void { this.handler = handler; }
+  onCommand(handler: CommandHandler): void { this.commandHandler = handler; }
+  startTyping(): () => void { return () => {}; }
+
+  async start(): Promise<void> {
+    for (const m of this.source.unacked()) await this.deliver(m);
+  }
+
+  closeIngestion(): void { this.ingesting = false; }
+  async quiesce(): Promise<void> {}
+  async teardown(): Promise<void> {}
+  async stop(): Promise<void> { this.closeIngestion(); }
+
+  /** The process died: nothing reaches the provider or a person from here. */
+  freeze(): void { this.deaf = true; this.ingesting = false; }
+
+  async send(msg: OutgoingMessage): Promise<void> {
+    if (this.deaf) return new Promise<void>(() => {});
+    if (this.h.point(this.world, "send", short(msg.text ?? "")) === "fault") throw new Error("send failed (injected)");
+    this.h.trace.push({ type: "deliver", world: this.world.n, chatId: msg.chatId, text: msg.text ?? "" });
+  }
+
+  /**
+   * Hand `m` over. imsg's failed hand-off halts its watch at that row and
+   * resubscribes from it (`recoverFromGap`), so the row is tried again
+   * before any later one; modelled as two immediate retries.
+   */
+  async deliver(m: Msg): Promise<void> {
+    for (let attempt = 0; attempt < (this.source.redelivers ? 3 : 1); attempt++) {
+      if (this.deaf || !this.ingesting || !this.handler) return;
+      let outcome: "taken" | "refused" | "threw";
+      try {
+        outcome = (await this.handler(incoming(m))) ? "taken" : "refused";
+      } catch (err) {
+        if (err instanceof ProcessDied || this.deaf) return;
+        outcome = "threw";
+      }
+      if (this.deaf) return;
+      this.h.trace.push({ type: "handoff", world: this.world.n, id: m.id, outcome });
+      if (outcome === "taken" || !this.source.redelivers) this.ack(m);
+      if (outcome !== "threw") return;
+    }
+  }
+
+  private ack(m: Msg): void {
+    if (this.source.acked.has(m.id)) return;
+    try {
+      if (this.h.point(this.world, "ack", m.id) === "fault") return;
+    } catch (err) {
+      if (err instanceof ProcessDied) return;
+      throw err;
+    }
+    this.source.acked.add(m.id);
+    this.h.trace.push({ type: "ack", world: this.world.n, id: m.id, durable: this.h.rowExists(this.world, m) });
+  }
+
+  async command(name: string, chatId: string, senderId: string): Promise<void> {
+    if (this.deaf) return;
+    await this.commandHandler?.(name, chatId, "Owner", undefined, senderId);
+  }
+}
+
+const short = (s: string): string => (s.length > 40 ? `${s.slice(0, 40)}…` : s).replace(/\n/g, " ");
+
+/** One daemon process. */
+export interface World {
+  n: number;
+  agent: Agent;
+  parts: AgentParts;
+  /** This world's spelling of the database path: its own connection. */
+  dbPath: string;
+  alive: boolean;
+  channels: Map<ChannelKind, ScriptedChannel>;
+  /** The CLIs it built: `scriptedSdk.queries` from this index on (to the next world's). */
+  queryFrom: number;
+}
+
+/** Parts that write files or the database on their own, made to throw once their process is dead. Each is built per Agent (checked at boot). */
+const POISONED_PARTS = ["sessions", "inboxCustody", "inboundQueue", "inboundDispatcher", "inboxReplay", "inboundTurns", "turnRunner", "liveSessionManager", "sessionQueue", "pendingNotesQueue", "deferredTurns", "backgroundTurns", "inboundTranscript"] as const;
+
+function poison(obj: object, label: string): void {
+  const seen = new Set<string>();
+  for (let p: object | null = obj; p && p !== Object.prototype; p = Object.getPrototypeOf(p) as object | null) {
+    for (const name of Object.getOwnPropertyNames(p)) {
+      if (name === "constructor" || seen.has(name)) continue;
+      seen.add(name);
+      const d = Object.getOwnPropertyDescriptor(p, name);
+      if (!d || typeof d.value !== "function") continue;
+      try {
+        Object.defineProperty(obj, name, { value: () => { throw new ProcessDied(`${label}.${name}`); }, configurable: true, writable: true });
+      } catch { /* a frozen member: left as it is */ }
+    }
+  }
+}
+
+export interface HarnessOptions {
+  /** Config overrides on top of the harness's (inbox on, steering on, no settle window). */
+  config?: Partial<typeof mockConfig>;
+  crash?: CrashPlan[];
+  fault?: FaultPlan;
+  /** Labels a dry run recorded, by `<world>#<index>`: a crash run that reaches another label there is not deterministic. */
+  expected?: ReadonlyMap<string, string>;
+}
+
+/**
+ * One run: a temp home, the provider's sources, the worlds built on it in
+ * turn, and everything they did (`points`, `trace`).
+ */
+export class IngressHarness {
+  readonly home: string;
+  readonly points: Point[] = [];
+  readonly trace: TraceEvent[] = [];
+  readonly worlds: World[] = [];
+  readonly sources = new Map<ChannelKind, Source>();
+  /** Every message the scenario sent, in send order. */
+  readonly sent: Msg[] = [];
+  /** A crash run reached another point than the dry run did at the same index. */
+  readonly divergence: string[] = [];
+  private readonly counts = new Map<number, number>();
+  private faultKind: { kind: PointKind; left: number } | undefined;
+  private readonly opts: HarnessOptions;
+  private readonly rejections: unknown[] = [];
+  private readonly onRejection = (reason: unknown) => { this.rejections.push(reason); };
+  private readonly pending: Array<Promise<unknown>> = [];
+  /** `query()` calls made before this run (the mock's record spans the file). */
+  private readonly callsFrom = vi.mocked(sdkModule.query).mock.calls.length;
+
+  constructor(opts: HarnessOptions = {}) {
+    this.opts = opts;
+    this.home = mkdtempSync(join(tmpdir(), "tomo-ingress-"));
+    // Every run starts at the same instant: a prompt's time stamp is part of the points' labels.
+    if (vi.isFakeTimers()) vi.setSystemTime(RUN_EPOCH);
+    agentEnv.tmpDir = this.home;
+    resetConfig({
+      inbox: true,
+      steering: true,
+      imessageInboundSettleMs: 0,
+      identities: [{ name: "owner", channels: { imessage: OWNER_IMSG, telegram: OWNER_TG }, replyPolicy: "last-active" }],
+      channelAllowlists: { telegram: [GROUP_TG] },
+      ...opts.config,
+    });
+    mkdirSync(mockConfig.sdkSessionsDir, { recursive: true });
+    mkdirSync(join(this.home, "data"), { recursive: true });
+    for (const name of ["imessage", "telegram"] as const) this.sources.set(name, new Source(name));
+    scriptedSdk.reset();
+    scriptedSdk.sessionsDir = mockConfig.sdkSessionsDir;
+    const event = scriptedSdk.event.bind(scriptedSdk);
+    scriptedSdk.event = (what: string) => {
+      const pull = /^sdk(\d+):pull:([\s\S]*)$/.exec(what);
+      if (pull) {
+        const q = scriptedSdk.queries[Number(pull[1])];
+        const world = q ? this.worldOfQuery(Number(pull[1])) : undefined;
+        if (world?.alive && this.point(world, "pull", short(pull[2]!)) === "fault") q?.crash(1);
+      }
+      event(what);
+    };
+    process.on("unhandledRejection", this.onRejection);
+  }
+
+  get current(): World | undefined { return this.worlds.at(-1); }
+  get dead(): boolean { return this.current?.alive !== true; }
+
+  worldOfQuery(index: number): World | undefined {
+    return [...this.worlds].reverse().find((w) => index >= w.queryFrom);
+  }
+
+  /**
+   * A point is reached in `world`. Throws `ProcessDied` when the crash plan
+   * says this is where the process dies (the world is killed first) and for
+   * any point a dead world still reaches; answers "fault" when the fault
+   * plan fails this point.
+   */
+  point(world: World, kind: PointKind, detail: string): "ok" | "fault" {
+    if (!world.alive) throw new ProcessDied(`${kind} reached after death`);
+    const index = this.counts.get(world.n) ?? 0;
+    this.counts.set(world.n, index + 1);
+    const p: Point = { world: world.n, index, kind, detail };
+    this.points.push(p);
+    const expected = this.opts.expected?.get(`${world.n}#${index}`);
+    if (expected !== undefined && expected !== pointLabel(p)) this.divergence.push(`${pointLabel(p)} where the dry run had ${expected}`);
+    if (this.opts.crash?.some((c) => c.world === world.n && (c.at === index || (c.at === undefined && c.kind === kind)))) {
+      this.kill(pointLabel(p));
+      throw new ProcessDied(pointLabel(p));
+    }
+    const f = this.opts.fault;
+    if (f && f.world === world.n && f.at === index) this.faultKind = { kind, left: f.times ?? 1 };
+    if (this.faultKind && this.faultKind.kind === kind && this.faultKind.left > 0 && f?.world === world.n) {
+      this.faultKind.left--;
+      this.trace.push({ type: "fault", world: world.n, point: pointLabel(p) });
+      return "fault";
+    }
+    return "ok";
+  }
+
+  /** A durable write's point: a fault fails it as SQLite or the disk would. */
+  private writePoint(world: World, kind: PointKind, detail: string): void {
+    if (this.point(world, kind, detail) === "ok") return;
+    const kindOf = this.opts.fault?.kind ?? "ioerr";
+    if (kind === "transcript" || kind === "notes") throw Object.assign(new Error("no space left on device (injected)"), { code: "ENOSPC" });
+    const errcode = kindOf === "busy" ? 5 : kindOf === "full" ? 13 : 10;
+    const text = kindOf === "busy" ? "database is locked" : kindOf === "full" ? "database or disk is full" : "disk I/O error";
+    throw Object.assign(new Error(`${text} (injected)`), { code: "ERR_SQLITE_ERROR", errcode });
+  }
+
+  /** Is there an inbox row for `m` on disk, read through this world's connection? */
+  rowExists(world: World, m: Msg): boolean {
+    try {
+      return sharedTomoDb(world.dbPath).get("SELECT 1 AS one FROM inbox WHERE id = ?", DurableInbox.idFor(m.channel, m.chatId, m.id)) !== undefined;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Start a new process on the home: reopen everything from disk and run recovery (`Agent.start`). */
+  async boot(): Promise<World> {
+    const n = this.worlds.length + 1;
+    const dbPath = `${join(this.home, "data")}/${"./".repeat(n)}tomo.db`;
+    mockConfig.dbPath = dbPath;
+    const agent = new Agent();
+    const parts = agentInternals(agent);
+    const previous = this.worlds.at(-1);
+    if (previous) {
+      for (const name of POISONED_PARTS) {
+        if ((parts as Record<string, unknown>)[name] === (previous.parts as Record<string, unknown>)[name]) throw new Error(`part ${name} is shared between processes; the harness cannot kill it`);
+      }
+    }
+    const world: World = { n, agent, parts, dbPath, alive: true, channels: new Map(), queryFrom: scriptedSdk.queries.length };
+    this.worlds.push(world);
+    // The same inbox the daemon opened (`openInbox`), with its writes made points. None opened
+    // (the database could not be opened): none here either, as in the daemon.
+    const custody = parts.inboxCustody as unknown as { inbox: DurableInbox | undefined };
+    if (custody.inbox) {
+      custody.inbox.close();
+      custody.inbox = new DurableInbox({
+        dbPath,
+        legacyPath: join(this.home, "data", "inbox.jsonl"),
+        fault: (write, ids) => { this.writePoint(world, `inbox.${write}`, ids.map(idOfRow).join(",")); },
+      });
+    }
+    const sessions = parts.sessions;
+    const append = sessions.append.bind(sessions);
+    sessions.append = (key, rec) => {
+      this.writePoint(world, "transcript", `${key}:${rec.role}:${short(typeof rec.content === "string" ? rec.content : "")}`);
+      append(key, rec);
+    };
+    const setNotes = sessions.setPendingNotes.bind(sessions);
+    sessions.setPendingNotes = (key, notes) => { this.writePoint(world, "notes", `${key}:${notes.length}`); setNotes(key, notes); };
+    const setNotesWith = sessions.setPendingNotesWith.bind(sessions);
+    sessions.setPendingNotesWith = (key, notes, also) => { this.writePoint(world, "notes", `${key}:${notes.length}`); setNotesWith(key, notes, also); };
+    for (const source of this.sources.values()) {
+      const ch = new ScriptedChannel(this, world, source);
+      world.channels.set(source.name, ch);
+      agent.addChannel(ch);
+    }
+    const replayed = readRows(dbPath).filter((r) => r.status !== "done").map((r) => r.msgId);
+    this.trace.push({ type: "boot", world: n, replayed });
+    try {
+      await agent.start();
+    } catch (err) {
+      if (!(err instanceof ProcessDied) && world.alive) throw err;
+    }
+    await this.quiesce();
+    return world;
+  }
+
+  /** The current process dies now. */
+  kill(at?: string): void {
+    const w = this.current;
+    if (!w?.alive) return;
+    w.alive = false;
+    for (const q of scriptedSdk.queries.slice(w.queryFrom)) q.freeze();
+    scriptedSdk.gates = new (scriptedSdk.gates.constructor as new () => typeof scriptedSdk.gates)();
+    // Scripts were the dead process's turns: the next process's turns answer plainly.
+    scriptedSdk.dropScripts();
+    vi.clearAllTimers();
+    for (const ch of w.channels.values()) ch.freeze();
+    try { sharedTomoDb(w.dbPath).close(); } catch { /* never opened */ }
+    for (const name of POISONED_PARTS) poison((w.parts as Record<string, object>)[name]!, name);
+    poison(w.agent, "agent");
+    this.trace.push({ type: "kill", world: w.n, ...(at ? { at } : {}) });
+  }
+
+  /** A clean `tomo stop` of the current process. */
+  async stop(): Promise<void> {
+    const w = this.current;
+    if (!w?.alive) return;
+    const stopping = w.agent.stop().catch((err: unknown) => { if (!(err instanceof ProcessDied)) throw err; });
+    await this.quiesce();
+    await stopping;
+    if (!w.alive) return;
+    w.alive = false;
+    for (const ch of w.channels.values()) ch.freeze();
+    try { sharedTomoDb(w.dbPath).close(); } catch { /* never opened */ }
+    this.trace.push({ type: "stop", world: w.n });
+  }
+
+  /** The person sends `m`: the provider has it from now on, and a live process's channel hands it over. */
+  async send(m: Msg): Promise<void> {
+    this.sent.push(m);
+    this.sources.get(m.channel)!.rows.push(m);
+    const ch = this.current?.alive ? this.current.channels.get(m.channel) : undefined;
+    if (ch) await ch.deliver(m);
+  }
+
+  /** The provider sends again everything it was not told was taken (imsg's gap recovery, Telegram's unconfirmed updates). */
+  async redeliver(channel: ChannelKind): Promise<void> {
+    const ch = this.current?.alive ? this.current.channels.get(channel) : undefined;
+    if (!ch) return;
+    for (const m of this.sources.get(channel)!.unacked()) await ch.deliver(m);
+  }
+
+  /** The provider sends `m` again although it was told it was taken (Telegram after a lost offset, imsg after a cursor reset). */
+  async duplicate(m: Msg): Promise<void> {
+    const ch = this.current?.alive ? this.current.channels.get(m.channel) : undefined;
+    if (ch) await ch.deliver(m);
+  }
+
+  /** A cron job's fire into the agent (the scheduler's call), left running. */
+  cron(key: string, text: string): void {
+    const w = this.current;
+    if (!w?.alive) return;
+    this.pending.push(w.agent.handleCronMessage(text, key).catch(() => false));
+  }
+
+  /** The owner presses Stop on `key`. */
+  stopTurn(key: string): void {
+    const w = this.current;
+    if (!w?.alive) return;
+    this.trace.push({ type: "ownerCancel", world: w.n, key, what: "stop" });
+    this.pending.push(w.agent.stopTurn(key).catch(() => undefined));
+  }
+
+  /** The owner sends `/new` from their iMessage DM. */
+  newSession(): void {
+    const w = this.current;
+    if (!w?.alive) return;
+    this.trace.push({ type: "ownerCancel", world: w.n, key: OWNER_KEY, what: "new" });
+    this.pending.push(w.channels.get("imessage")!.command("new", OWNER_IMSG, OWNER_IMSG).catch(() => undefined));
+  }
+
+  /** `Agent.beginShutdown` alone: the signal handler's first, synchronous step. */
+  beginShutdown(): void {
+    if (this.current?.alive) this.current.agent.beginShutdown();
+  }
+
+  /** Graceful shutdown started and left running (`Agent.stop`), for a race. */
+  startStop(): void {
+    const w = this.current;
+    if (!w?.alive) return;
+    this.pending.push(w.agent.stop().then(() => {
+      if (!w.alive) return;
+      w.alive = false;
+      for (const ch of w.channels.values()) ch.freeze();
+      try { sharedTomoDb(w.dbPath).close(); } catch { /* never opened */ }
+      this.trace.push({ type: "stop", world: w.n });
+    }, () => undefined));
+  }
+
+  /** Time passes for the live process (its timers fire), then it settles. */
+  async advance(ms: number): Promise<void> {
+    await vi.advanceTimersByTimeAsync(ms);
+    await this.quiesce();
+  }
+
+  /** Let every promise chain run to rest: real macrotask turns, no time passes. */
+  async settle(rounds = 10): Promise<void> {
+    for (let i = 0; i < rounds; i++) await new Promise<void>((resolve) => { setImmediate(resolve); });
+  }
+
+  /** Settle until nothing more happens (no point, trace event or SDK event in three rounds). */
+  async quiesce(): Promise<void> {
+    let last = "";
+    let still = 0;
+    for (let i = 0; i < 200 && still < 3; i++) {
+      await this.settle(8);
+      const sig = `${this.points.length}/${this.trace.length}/${scriptedSdk.events.length}`;
+      still = sig === last ? still + 1 : 0;
+      last = sig;
+    }
+  }
+
+  /** Unhandled rejections that were not a dead process's. */
+  liveRejections(): unknown[] {
+    return this.rejections.filter((r) => !(r instanceof ProcessDied) && !/database is not open|process died/.test(String((r as Error)?.message ?? r)));
+  }
+
+  /** Drop the home and every connection. Call once, when the run is over. */
+  dispose(): void {
+    process.off("unhandledRejection", this.onRejection);
+    closeSharedTomoDbs();
+    rmSync(this.home, { recursive: true, force: true });
+  }
+
+  /** What is on disk now (read with a connection of its own). */
+  disk(): DiskState {
+    const dbPath = join(this.home, "data", "tomo.db");
+    const rows = readRows(dbPath);
+    const notes: Array<{ key: string; note: string }> = [];
+    if (existsSync(dbPath)) {
+      const db = openTomoDb(dbPath, { readOnly: true });
+      try {
+        for (const r of db.all<{ session_key: string; note: string }>("SELECT session_key, note FROM pending_notes ORDER BY session_key, position")) notes.push({ key: r.session_key, note: r.note });
+      } finally { db.close(); }
+    }
+    const transcripts = new Map<string, Array<{ role: string; content: string }>>();
+    if (existsSync(mockConfig.sessionsDir)) {
+      for (const f of readdirSync(mockConfig.sessionsDir)) {
+        if (!f.endsWith(".jsonl") || f.startsWith("_")) continue;
+        const lines = readFileSync(join(mockConfig.sessionsDir, f), "utf8").split("\n").filter(Boolean);
+        transcripts.set(f.slice(0, -".jsonl".length), lines.flatMap((l) => {
+          try {
+            const r = JSON.parse(l) as { role?: string; content?: unknown };
+            return [{ role: String(r.role), content: typeof r.content === "string" ? r.content : JSON.stringify(r.content) }];
+          } catch { return []; }
+        }));
+      }
+    }
+    return { rows, notes, transcripts };
+  }
+
+  /** What the CLIs ran: every turn, the world whose CLI ran it, its session key, the prompt each message it took carried. */
+  turns(): TurnRecord[] {
+    const calls = vi.mocked(sdkModule.query).mock.calls;
+    const out: TurnRecord[] = [];
+    scriptedSdk.queries.forEach((q, i) => {
+      const world = this.worldOfQuery(i)?.n ?? 0;
+      const options = calls[this.callsFrom + i]?.[0]?.options as { systemPrompt?: string | string[] | { prompt?: string | string[] } } | undefined;
+      const sp = options?.systemPrompt;
+      const raw = typeof sp === "object" && !Array.isArray(sp) ? sp?.prompt : sp;
+      const systemPrompt = Array.isArray(raw) ? raw.join("\n") : raw ?? "";
+      for (const t of q.turns) {
+        const prompts = t.inputs.map((u) => q.inputs.find((x) => x.uuid === u)?.text ?? "");
+        out.push({ n: t.n, world, key: q.key, query: i, prompts, end: t.end, systemPrompt });
+      }
+    });
+    return out.sort((a, b) => a.n - b.n);
+  }
+}
+
+export interface TurnRecord {
+  /** The CLI turn's number, in the order turns started across every CLI. */
+  n: number;
+  world: number;
+  key: string;
+  query: number;
+  /** The prompt of each message the turn took (the first started it). */
+  prompts: string[];
+  end?: string;
+  systemPrompt: string;
+}
+
+export interface Row { id: string; msgId: string; status: string; record: string | null }
+
+export interface DiskState {
+  rows: Row[];
+  notes: Array<{ key: string; note: string }>;
+  /** By transcript file stem. */
+  transcripts: Map<string, Array<{ role: string; content: string }>>;
+}
+
+/** The provider message id inside an inbox row id (`DurableInbox.idFor`). */
+function idOfRow(id: string): string {
+  try {
+    const parts = JSON.parse(id) as string[];
+    return parts[2] ?? id;
+  } catch { return id; }
+}
+
+function readRows(dbPath: string): Row[] {
+  const file = normalize(dbPath);
+  if (!existsSync(file)) return [];
+  const db = openTomoDb(file, { readOnly: true });
+  try {
+    return db.all<{ id: string; status: string; record: string | null }>("SELECT id, status, record FROM inbox ORDER BY seq").map((r) => ({ ...r, msgId: idOfRow(r.id) }));
+  } catch {
+    return [];
+  } finally { db.close(); }
+}
+
+relaxDurabilityForTests();

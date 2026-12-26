@@ -19,6 +19,15 @@ import type { Msg } from "./ingress-harness.js";
  * without that decision, and a doc table out of step with it.
  */
 
+type AttachmentKind = "photo" | "pdf" | "video";
+
+/** What each attachment kind is: its bytes, name and type. */
+const ATTACHMENTS: Record<AttachmentKind, { bytes: Buffer; name: string; mime: string }> = {
+  photo: { bytes: PNG_BYTES, name: "route.png", mime: "image/png" },
+  pdf: { bytes: Buffer.from("%PDF-1.4\n% journey\n"), name: "plan.pdf", mime: "application/pdf" },
+  video: { bytes: Buffer.from("\u0000\u0000\u0000\u0018ftypmp42 journey video bytes"), name: "send.mp4", mime: "video/mp4" },
+};
+
 /** One chat app as a journey drives it, over the harness's fake transport. */
 export interface ChannelSide {
   name: ChannelName;
@@ -32,8 +41,8 @@ export interface ChannelSide {
   group(text: string, opts?: { addressed?: boolean; unlisted?: boolean; fromOwner?: boolean }): Msg;
   /** A slash command typed in the owner's DM or the allowlisted group, by the owner. */
   command(name: string, where: "dm" | "group", args?: string): void;
-  /** The owner sends a picture (a PNG) or a PDF in their DM. */
-  attachment(kind: "photo" | "pdf", caption: string): Msg;
+  /** The owner sends a picture (a PNG), a PDF, or a video (which the model cannot take inline: kept by path) in their DM. */
+  attachment(kind: AttachmentKind, caption: string): Msg;
   /** The transport refuses the next `times` text sends: "refused" proves nothing went out, "ambiguous" may have, "busy" asks to wait. */
   failSends(fault: "refused" | "ambiguous" | "busy", times?: number): void;
   /** The inbound side breaks once (Telegram: a getUpdates network error; iMessage: the watch child dies), and heals after its back-off. */
@@ -86,14 +95,11 @@ export function sideOf(h: JourneyHarness, name: ChannelName): ChannelSide {
       command: (cmd, where, args) => { h.tg.text(where === "dm" ? TG.ownerChat : TG.group, OWNER.telegram, `/${cmd}${args ? ` ${args}` : ""}`); },
       attachment: (kind, caption) => {
         const fileId = `file-${kind}-${h.telegram.messageId()}`;
-        if (kind === "photo") {
-          h.telegram.addFile(fileId, `photos/${fileId}.png`, PNG_BYTES);
-          const u = h.tg.photo(TG.ownerChat, OWNER.telegram, fileId, caption);
-          return noteOwner(h, "telegram", String((u.message as { message_id: number }).message_id), String(TG.ownerChat.id), caption);
-        }
-        const pdf = Buffer.from("%PDF-1.4\n% journey\n");
-        h.telegram.addFile(fileId, `documents/${fileId}.pdf`, pdf);
-        const u = h.tg.document(TG.ownerChat, OWNER.telegram, fileId, { file_name: "plan.pdf", mime_type: "application/pdf", file_size: pdf.length }, caption);
+        const { bytes, name, mime } = ATTACHMENTS[kind];
+        h.telegram.addFile(fileId, `files/${fileId}/${name}`, bytes);
+        const u = kind === "photo"
+          ? h.tg.photo(TG.ownerChat, OWNER.telegram, fileId, caption)
+          : h.tg.document(TG.ownerChat, OWNER.telegram, fileId, { file_name: name, mime_type: mime, file_size: bytes.length }, caption);
         return noteOwner(h, "telegram", String((u.message as { message_id: number }).message_id), String(TG.ownerChat.id), caption);
       },
       failSends: (fault, times = 1) => {
@@ -121,13 +127,12 @@ export function sideOf(h: JourneyHarness, name: ChannelName): ChannelSide {
       h.imsg.receive({ chatGuid: where === "dm" ? IM.ownerDm : IM.group, sender: OWNER.imessage, senderName: "Olive", text: `/${cmd}${args ? ` ${args}` : ""}` });
     },
     attachment: (kind, caption) => {
-      const dir = join(h.home, "Library", "Messages", "Attachments");
+      const dir = join(h.home, "Library", "Messages", "Attachments", String(readdirSync(join(h.home), { recursive: true }).length));
       mkdirSync(dir, { recursive: true });
-      const path = join(dir, kind === "photo" ? `IMG_${readdirSync(dir).length}.png` : `plan-${readdirSync(dir).length}.pdf`);
-      const bytes = kind === "photo" ? PNG_BYTES : Buffer.from("%PDF-1.4\n% journey\n");
+      const { bytes, name, mime } = ATTACHMENTS[kind];
+      const path = join(dir, name);
       writeFileSync(path, bytes);
-      const m = h.imsgOwner(caption, { attachments: [{ path, mimeType: kind === "photo" ? "image/png" : "application/pdf", transferName: kind === "photo" ? "IMG.png" : "plan.pdf", totalBytes: bytes.length }] });
-      return m;
+      return h.imsgOwner(caption, { attachments: [{ path, mimeType: mime, transferName: name, totalBytes: bytes.length }] });
     },
     failSends: (fault, times = 1) => {
       if (fault === "refused") h.imsg.fail("send", { code: -32000, message: "send failed: Messages is not signed in" }, times);
@@ -403,23 +408,23 @@ const pauseResume: JourneyRun = async ({ h, side }) => {
   expect(texts.at(-1)).toBe("back again");
 };
 
-function attachmentIn(kind: "photo" | "pdf"): JourneyRun {
+function attachmentIn(kind: AttachmentKind): JourneyRun {
   return async ({ h, side }) => {
     scriptedSdk.script([{ text: "Got it." }, { result: "success" }]);
-    const m = side.attachment(kind, kind === "photo" ? "look at this route" : "here is the plan");
+    const m = side.attachment(kind, { photo: "look at this route", pdf: "here is the plan", video: "my send from today" }[kind]);
     await h.idle();
     const input = scriptedSdk.inputsOn(OWNER_KEY).at(-1);
-    // The model gets the bytes as a content block ahead of the words, with a marker naming the saved copy.
-    expect(input?.blocks?.[0]).toBe(kind === "photo" ? "image" : "document");
     expect(input?.text).toContain(m.text);
-    const saved = /\[(?:Sent an image|Sent a document)[^\]]*?(\/[^\]\s,]+)/.exec(input?.text ?? "")?.[1];
+    // A picture or a PDF reaches the model as a content block ahead of the words; a video only by its path. The marker names the saved copy either way.
+    expect(input?.blocks?.[0]).toBe({ photo: "image", pdf: "document", video: "text" }[kind]);
+    const saved = /\[(?:Sent an image|Sent a document|Sent a file)[^\]]*?\s(\/[^\]\s,]+?)\.?(?=[\]\s,])/.exec(input?.text ?? "")?.[1];
     expect(saved && existsSync(saved), `saved copy named in ${input?.text}`).toBe(true);
     expect(saved!.startsWith(mockConfig.workspaceDir)).toBe(true);
-    // Answered and closed; the bytes are kept only in the saved copy: not in the inbox, the transcripts or any other file of Tomo's.
+    // Answered and closed; the bytes are kept only in the saved copy: not in the inbox, a transcript, a half-written file in the workspace or any other file of Tomo's.
     const row = h.disk().rows.find((r) => r.msgId === m.id);
     expect(row?.status).toBe("done");
-    const bytes = kind === "photo" ? PNG_BYTES : Buffer.from("%PDF-1.4\n% journey\n");
-    expect(filesHolding(h, bytes.toString("base64").slice(0, 24))).toEqual([]);
+    // Kept aside: the saved copy, and where the message came from (Messages' own attachment folder and chat.db for iMessage).
+    expect(filesHolding(h, ATTACHMENTS[kind].bytes, [saved!, join(h.home, "Library"), h.chatDb.path])).toEqual([]);
     expect(textsIn(side, side.ownerChat)).toEqual(["Got it."]);
   };
 }
@@ -515,16 +520,19 @@ const notificationToOwner: JourneyRun = async ({ h, side, other }) => {
 };
 
 
-/** Files under the home (the workspace's saved copies and the fake chat.db's attachments aside) whose bytes contain `needle`. */
-function filesHolding(h: JourneyHarness, needle: string): string[] {
-  const skip = new Set([mockConfig.workspaceDir, join(h.home, "Library"), h.chatDb.path]);
+/** Files under the home holding `bytes` (raw, or the start of their base64), except the paths in `keep` (and their SQLite `-wal`/`-shm`) and anything under a kept directory. */
+function filesHolding(h: JourneyHarness, bytes: Buffer, keep: string[]): string[] {
+  const needles = [bytes, Buffer.from(bytes.toString("base64").slice(0, 24))];
   const out: string[] = [];
   const walk = (dir: string): void => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, e.name);
-      if ([...skip].some((s) => path === s || path.startsWith(`${s}-`))) continue;
+      if (keep.some((k) => path === k || path === `${k}-wal` || path === `${k}-shm`)) continue;
       if (e.isDirectory()) walk(path);
-      else if (e.isFile() && readFileSync(path).includes(needle)) out.push(path);
+      else if (e.isFile()) {
+        const content = readFileSync(path);
+        if (needles.some((n) => content.includes(n))) out.push(path);
+      }
     }
   };
   walk(h.home);
@@ -904,6 +912,13 @@ export const JOURNEYS: Journey[] = [
     telegram: attachmentIn("pdf"),
     imessage: attachmentIn("pdf"),
     web: { e2e: "tests/e2e/chat-media.e2e.ts", test: "attaches any file with \"+\": a .md shows as a chip, is sent, and the bubble shows a file card — filed like iMessage's, card kept on reload" },
+  },
+  {
+    id: "attachment-video-in",
+    title: "a video from the owner is kept by path under the workspace and named to the model, with nothing half-written left behind",
+    telegram: attachmentIn("video"),
+    imessage: attachmentIn("video"),
+    web: { notCovered: "no browser test sends a video" },
   },
   {
     id: "send-fails-once",

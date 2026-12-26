@@ -98,6 +98,7 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
 | `edit-ignored` | covered | n/a: no edit reaches the channel | n/a: a sent message cannot be edited |
 | `attachment-photo-in` | covered | covered | `chat-media.e2e.ts` |
 | `attachment-document-in` | covered | covered | `chat-media.e2e.ts` |
+| `attachment-video-in` | covered | covered | not covered: no browser test sends a video |
 | `send-fails-once` | covered | covered | n/a: no provider send to fail |
 | `send-fails-for-good` | covered | covered | n/a: no provider send to fail |
 | `send-ambiguous` | covered | covered | n/a: no provider send to fail |
@@ -114,7 +115,7 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
 What each journey asserts is its title in `JOURNEYS` and the comments in its body. Notes:
 
 - **Stop** has no affordance in Telegram or iMessage: `agent.stopTurn` is reached only from the web. `/new` is the only way to end a running turn from a chat app (`new-mid-turn`).
-- **Attachments**: "cleaned up" means the bytes live only in the saved copy under the workspace. They are not in the inbox, a transcript or any other file of Tomo's (`attachment-*-in`). Nothing deletes saved copies (`docs/channels.md`, Files). The temporary copy a Telegram voice message gets for transcription is not covered: transcription is off in the harness.
+- **Attachments**: "cleaned up" means the bytes live only in the saved copy under the workspace. They are not in the inbox, a transcript, a half-written `.partial` file in the workspace, or any other file of Tomo's (`attachment-*-in`; only the saved copy and the message's source are set aside). Nothing deletes saved copies (`docs/channels.md`, Files). The temporary copy a Telegram voice message gets for transcription is not covered: transcription is off in the harness.
 - **A stated cost, end to end**: `queued-behind-media-crash` shows the loss window that `TelegramChannel.ingest` and `docs/ingress-recovery-invariants.md` describe. A slow video and a text queued behind it in the same chat are both confirmed to Telegram before either reaches the inbox, so a crash then loses both. It is not counted as a finding here because it is already documented.
 - **Ack points**: for Telegram, the next `getUpdates` offset past the update. For iMessage, the watch cursor file past the row. `restart-before-ack` kills between the agent's custody and that point (`JourneyHarness.killAfterCustody`).
 
@@ -171,6 +172,7 @@ Each mutant broke one production line in a scratch copy; the journeys then ran o
 | iMessage: text chunk limit 4000 → 8000 | `dm-long-reply` |
 | iMessage: Tomo's own rows not skipped | every iMessage journey, within about 2 s each: `never went idle: imsg runaway: more than 50 sends … is Tomo answering its own messages?` |
 | iMessage: cursor never persisted | `restart-before-ack`, `restart-after-ack`, `sms-dm-dropped` |
+| Inbound storage: a `.part` file left in the workspace after the move | `attachment-video-in` |
 | Router: an unlisted group admitted | `unlisted-group-dropped` |
 | Owner handle compared with `===` | every iMessage owner journey |
 | Dispatcher: an inbox duplicate dispatched again | `restart-before-ack` |

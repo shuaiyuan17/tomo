@@ -147,6 +147,8 @@ export const TOOL_ROWS: MatrixRow[] = [
   tool("request_credential", CREDENTIAL_REQUEST),
   tool("request_permission", PERMISSION_REQUEST),
   tool("browser_takeover", TAKEOVER),
+  // The nightly memory check's own isolated sessions (memory/verify-session.ts), never a conversation's.
+  ...["report_checks", "report_rechecks"].map((name) => tool(name, { ...TASK_SELF, taskOwner: D, taskGroup: D })),
 ];
 
 // --- The CLI's own tools (mechanism `builtin`): offered by the session's options. ---
@@ -250,6 +252,16 @@ const OWNER_NOTE: Cells = {
 /** Findings (docs/audience-matrix.md "Findings"). */
 const AM1 = "AM1 a group's turn posts into any other group chat by send_message direct, though list_sessions and every other chat action keep it to its own chat";
 
+/** Every cell of `cells` declared, not checked: the same decisions, with the reason no test here checks them. */
+function declaredAll(cells: Cells, why: string): Cells {
+  return Object.fromEntries(Object.entries(cells).map(([audience, cell]) => [audience, cell === A || cell === D ? declared(cell, why) : cell])) as Cells;
+}
+
+/** Every column n/a, for the same reason (the legacy column keeps its own). */
+function naAll(why: string): Cells {
+  return { ...Object.fromEntries(AUDIENCE_IDS.map((audience) => [audience, na(why)])), legacyDm: LEGACY } as Cells;
+}
+
 function outlet(id: string, mechanism: Mechanism, cells: Cells): MatrixRow {
   return { id: `outlet:${id}`, section: "outlet", mechanism, cells };
 }
@@ -275,6 +287,13 @@ export const OUTLET_ROWS: MatrixRow[] = [
   outlet("full-prompt notes (they quote private memory)", "note-drain", { ...OWNER_NOTE }),
   outlet("the owner's notices (sendNotification)", "delivery", { ...OWNER_READS_ONLY }),
   outlet("the web UI's read routes (feed, history, Tasks rail, files)", "web-route", { ...OWNER_READS_ONLY }),
+  outlet("fixed harness notices in the chat they answer (commands, activation, budget, summon expiry, permission prompts)", "delivery",
+    declaredAll(REACHES_ITS_GROUP, "fixed text Tomo writes (src/i18n), no model text or memory, to the chat that asked or the owner's")),
+  outlet("a sub-session's notices to the chat that owns it", "delivery", {
+    ...naAll("a notice about a task goes to the task's owning chat (subsessions/wiring.ts noticeToScope)"),
+    taskOwner: declared(D, "the owner's task: the owner's private chat (notifyOwner)"),
+    taskGroup: declared(A, "a group's task: that group's chat"),
+  }),
 ];
 
 // --- Harness events (mechanism `event`): may a `formatTomoEvent` type be put into a turn of this audience? ---
@@ -312,15 +331,16 @@ function taskEvent(why: string): Cells {
     taskOwner: ev(A, why), taskGroup: ev(A, why), space: not, bgOwner: not, bgGroup: not, legacyDm: LEGACY,
   };
 }
-/** From a task to the session that owns it: an owner's task's to the owner (held from a group's turn there), a group's task's to that group. */
-function taskToParentEvent(why: string): Cells {
-  return {
-    ownerDm: ev(A, why), group: ev(A, `${why}; only that group's own tasks`), unsandboxed: ev(A, `${why}; only that group's own tasks`), fullAccess: ev(A, `${why}; only that group's own tasks`),
-    summoned: ev(D, "marked owner-audience on a dm: key (subsessions/wiring.ts queuePendingNote)"), mixed: ev(D, "marked owner-audience on a dm: key"), unknown: ev(D, "marked owner-audience on a dm: key"),
-    taskOwner: NOT_HERE("told to the owning session, not to a task"), taskGroup: NOT_HERE("told to the owning session, not to a task"), space: NOT_HERE("spaces start no tasks"),
-    bgOwner: ev(A, why), bgGroup: ev(A, `${why}; only that group's own tasks`), legacyDm: LEGACY,
-  };
-}
+/**
+ * From a task to the session that owns it: an owner's task's to the owner
+ * (marked owner-audience, so held from a turn a group has a part in), a
+ * group's task's to that group. Checked through the wiring that queues them.
+ */
+const TASK_TO_PARENT: Cells = {
+  ownerDm: A, group: A, unsandboxed: A, fullAccess: A, summoned: D, mixed: D, unknown: D,
+  taskOwner: NOT_HERE("told to the owning session, not to a task"), taskGroup: NOT_HERE("told to the owning session, not to a task"), space: NOT_HERE("spaces start no tasks"),
+  bgOwner: A, bgGroup: A, legacyDm: LEGACY,
+};
 
 export const EVENT_ROWS: MatrixRow[] = [
   event("heartbeat", { ...ownerOnlyEvent("the continuity tick runs on the owner's DM only"), summoned: NOT_HERE("a heartbeat is a turn of its own, nobody sends it"), mixed: NOT_HERE("a turn of its own"), unknown: NOT_HERE("a turn of its own") }),
@@ -344,7 +364,7 @@ export const EVENT_ROWS: MatrixRow[] = [
   event("undelivered-reply", chatSessionEvent("the session's own dropped reply, fixed text")),
   event("web", ownerOnlyEvent("a browser-channel notice: the web channel is the owner's")),
   event("inbox", { ...chatSessionEvent("replay/interrupted notes of the session's own messages"), summoned: ev(D, "the owner's interrupted note is marked owner-audience (inbound-replay.ts)"), mixed: ev(D, "marked owner-audience"), unknown: ev(D, "marked owner-audience") }),
-  event("interrupted-agents", { ...chatSessionEvent("the session's own subagents a restart cut off"), summoned: ev(D, "marked owner-audience on a dm: key (interrupted-agent-notices.ts)"), mixed: ev(D, "marked owner-audience"), unknown: ev(D, "marked owner-audience") }),
+  event("interrupted-agents", { ...TASK_TO_PARENT, taskOwner: NOT_HERE("a task's cut-off work is resumed by its own wake, not this note"), taskGroup: NOT_HERE("as for the owner's task"), space: NOT_HERE("a space runs no subagents") }),
   event("retry", chatSessionEvent("the session's own attempt's tool calls, sent again on the same session")),
   event("credential", ownerOnlyEvent("how a credential request ended (never the value), on the owner's turn's chat")),
   event("permission", { ...chatSessionEvent("how a group's request_permission ended, to the asking session"), bgOwner: NOT_HERE("asked only by a group's turn") }),
@@ -361,11 +381,11 @@ export const EVENT_ROWS: MatrixRow[] = [
   event("subsession-record", taskEvent("the task record after a /compact")),
   event("subsession-mid-turn", taskEvent("inputs joining a task's turn")),
   event("subsession-redelivery", taskEvent("inputs sent again after a cut-short turn")),
-  event("subsession-report", taskToParentEvent("a finished task's report")),
-  event("subsession-unanswered", taskToParentEvent("what a finished task gave up on")),
-  event("subsession-message", taskToParentEvent("a task's task_reply / task_ask")),
-  event("subsession-activity", taskToParentEvent("what a task said to the owner")),
-  event("subsession-handback", taskToParentEvent("a failed task's unanswered messages")),
+  event("subsession-report", TASK_TO_PARENT),
+  event("subsession-unanswered", TASK_TO_PARENT),
+  event("subsession-message", TASK_TO_PARENT),
+  event("subsession-activity", TASK_TO_PARENT),
+  event("subsession-handback", TASK_TO_PARENT),
   event("owner-actions", { ...ownerOnlyEvent("what the owner did by hand in the app: a live note only for the owner's own turn (agent-parts drainPendingNotes)"), bgOwner: ev(D, "only a turn that is the owner's own audience and on the owner's key; a background turn is, so it may be told") }),
   event("note", chatSessionEvent("appendToTomoEventBody's fallback around the line it adds")),
 ];

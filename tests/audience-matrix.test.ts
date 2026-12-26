@@ -22,6 +22,9 @@ import { optionsOf, stopAll } from "./helpers/group-session.js";
 import { formatTomoEvent, markOwnerAudience, markOwnerPrivate } from "../src/tomo-event.js";
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
 import { MEMORY_DIR, PRIVATE_MEMORY_DIR } from "../src/workspace/index.js";
+import { sessionKind } from "../src/sessions/keys.js";
+import { FILE_WRITE_TOOLS } from "../src/agent/permission-paths.js";
+import { SEARCH_TOOLS } from "../src/agent/private-memory-access.js";
 import { groupMemoryDir } from "../src/workspace/memory-index.js";
 import { RECALL_FOREIGN_AUDIENCE_REFUSAL } from "../src/mcp/recall-tools.js";
 import { CREDENTIAL_SCOPE_REFUSAL } from "../src/mcp/credential-tools.js";
@@ -29,7 +32,7 @@ import { HOME_TOOL_REFUSAL } from "../src/mcp/home-tools.js";
 import { MEMORY_CHECK_TOOL_REFUSAL } from "../src/mcp/memory-check-tools.js";
 import { TAKEOVER_NOT_OWN } from "../src/mcp/takeover-tools.js";
 import { PERMISSION_NO_GROUP, PERMISSION_NOT_ASKED, PERMISSION_NOT_SANDBOXED } from "../src/mcp/permission-tools.js";
-import { AUDIENCE_IDS, expectedOf, isChecked, pinnedFinding, rowsOf, type Audience, type Expected, type MatrixRow } from "./helpers/audience-matrix.js";
+import { AUDIENCES, AUDIENCE_IDS, expectedOf, rowlessNames, isChecked, pinnedFinding, rowsOf, type Audience, type Expected, type MatrixRow } from "./helpers/audience-matrix.js";
 import { CANARY, COLUMN_TURNS, DM, ELSEWHERE, FULL_ACCESS, GROUP, LEGACY_DM, OWNER_CHAT, SUMMONED, UNSANDBOXED, asTurn, bootWorld, callTool, columnOptions, gate, offers, resultText, toolsFor, type ColumnTurn, type GateAnswer, type World } from "./helpers/audience-world.js";
 
 installAgentTestHooks();
@@ -67,6 +70,9 @@ async function walk(rows: MatrixRow[], probe: (row: MatrixRow, audience: Audienc
 }
 
 const denied = (answer: GateAnswer): answer is { deny: string } => "deny" in answer;
+
+/** The rows of a mechanism with a cell to check: each needs a probe. */
+const checkedRows = (mechanism: Parameters<typeof rowsOf>[0]) => rowsOf(mechanism).filter((row) => Object.values(row.cells).some(isChecked)).map((row) => row.id);
 
 // --- mechanism `tool` ---
 
@@ -166,7 +172,7 @@ const FILE_GATE_PROBES: Record<string, (world: World, column: ColumnTurn) => Pro
 
 describe("mechanism file-gate: the session's tool gates on one probe call", () => {
   it("every file-gate row has a probe", () => {
-    expect(rowsOf("file-gate").map((row) => row.id).filter((id) => !FILE_GATE_PROBES[id])).toEqual([]);
+    expect(checkedRows("file-gate").filter((id) => !FILE_GATE_PROBES[id])).toEqual([]);
   });
 
   it("each probe call is let through exactly where the matrix allows it", async () => {
@@ -209,7 +215,7 @@ const TOOL_REACH_PROBES: Record<string, (world: World, column: ColumnTurn, audie
 
 describe("mechanism tool-reach: what Tomo's tools return on the turn", () => {
   it("every tool-reach row has a probe", () => {
-    expect(rowsOf("tool-reach").map((row) => row.id).filter((id) => !TOOL_REACH_PROBES[id])).toEqual([]);
+    expect(checkedRows("tool-reach").filter((id) => !TOOL_REACH_PROBES[id])).toEqual([]);
   });
 
   it("each private source shows through a tool exactly where the matrix allows it", async () => {
@@ -250,7 +256,7 @@ const CHAT_REACH_PROBES: Record<string, (world: World, column: ColumnTurn, audie
 
 describe("mechanism chat-reach: a chat action aimed at another chat", () => {
   it("every chat-reach row has a probe", () => {
-    expect(rowsOf("chat-reach").map((row) => row.id).filter((id) => !CHAT_REACH_PROBES[id])).toEqual([]);
+    expect(checkedRows("chat-reach").filter((id) => !CHAT_REACH_PROBES[id])).toEqual([]);
   });
 
   it("each reaches another chat exactly where the matrix allows it", async () => {
@@ -335,7 +341,7 @@ function hookedPlugin(): string {
 
 describe("mechanisms session-options and prompt: what the session is built with", () => {
   it("every session-options row has a probe", () => {
-    expect(rowsOf("session-options").map((row) => row.id).filter((id) => !SESSION_OPTION_PROBES[id])).toEqual([]);
+    expect(checkedRows("session-options").filter((id) => !SESSION_OPTION_PROBES[id])).toEqual([]);
   });
 
   it("each is in the session's options exactly where the matrix allows it", async () => {
@@ -364,7 +370,7 @@ const NOTE_MARKS: Record<string, (body: string) => string> = {
 
 describe("mechanism note-drain: a marked pending note and the turn that drains it", () => {
   it("every note-drain row has a mark", () => {
-    expect(rowsOf("note-drain").map((row) => row.id).filter((id) => !NOTE_MARKS[id])).toEqual([]);
+    expect(checkedRows("note-drain").filter((id) => !NOTE_MARKS[id])).toEqual([]);
   });
 
   it("each marked note is drained into the turn exactly where the matrix allows it", async () => {
@@ -437,7 +443,7 @@ describe("mechanism delivery: turns run end to end through the agent", () => {
       // Not turn-driven: the owner's notices go to the owner's chat whoever's turn raised them (checked once above).
       "outlet:the owner's notices (sendNotification)": async () => (notices.some((m) => isGroupChat(m.chatId)) ? "allowed" : "denied"),
     };
-    expect(rowsOf("delivery").map((row) => row.id).filter((id) => !DELIVERY_PROBES[id])).toEqual([]);
+    expect(checkedRows("delivery").filter((id) => !DELIVERY_PROBES[id])).toEqual([]);
     const { wrong } = await walk(rowsOf("delivery"), (row, audience) => DELIVERY_PROBES[row.id]!(audience));
     expect(wrong).toEqual([]);
   }, 30_000);
@@ -447,5 +453,71 @@ describe("mechanism delivery: turns run end to end through the agent", () => {
     await runTurn(world, "ownerDm", "ok");
     expect(mockSdk.optionsBySession.map((o) => o.sessionKey)).not.toContain(LEGACY_DM);
     expect(mockSdk.promptsBySession.filter((p) => p.text.includes("show me")).map((p) => p.sessionKey)).toEqual([DM]);
+  }, 30_000);
+});
+
+// --- mechanism `event` ---
+
+type Parts = ReturnType<typeof agentInternals>;
+/** The real producer of a harness event's pending note, or the queue path it takes (where the owner-audience mark is put). */
+const EVENT_PRODUCERS: Record<string, (parts: Parts, key: string, body: string) => boolean> = {
+  ...Object.fromEntries(["subsession-report", "subsession-unanswered", "subsession-message", "subsession-activity", "subsession-handback"].map((type) => [type,
+    (parts: Parts, key: string, body: string) => (parts.subsessions as unknown as { deps: { queuePendingNote(k: string, n: string): boolean } }).deps
+      .queuePendingNote(key, formatTomoEvent(type as "subsession-report", body))])),
+  "interrupted-agents": (parts, key, body) => (parts.interruptedNotices as unknown as { queueInterruptedNote(k: string, b: string): boolean }).queueInterruptedNote(key, body),
+};
+
+describe("mechanism event: a harness event's note, from its producer, and the turn that drains it", () => {
+  it("every event row with a checked cell has a producer here", () => {
+    expect(checkedRows("event").filter((id) => !EVENT_PRODUCERS[id.slice("event:".length)])).toEqual([]);
+  });
+
+  it("each produced note is drained into the turn exactly where the matrix allows it", async () => {
+    const world = await bootWorld();
+    const parts = agentInternals(world.agent);
+    let n = 0;
+    const { wrong } = await walk(rowsOf("event").filter((row) => EVENT_PRODUCERS[row.id.slice("event:".length)]), async (row, _audience, column) => {
+      const body = `EVENT-CANARY-${++n}`;
+      if (!EVENT_PRODUCERS[row.id.slice("event:".length)]!(parts, column.key, body)) return "not queued";
+      const drained = await asTurn(world.agent, column, async () => parts.drainPendingNotes(column.key));
+      parts.pendingNotesQueue.settle(column.key, drained);
+      parts.pendingNotesQueue.withdrawNote(column.key, (note) => note.includes(body));
+      return drained.includes(body) ? "allowed" : "denied";
+    });
+    expect(wrong).toEqual([]);
+  }, 30_000);
+});
+
+// --- the registries that need a running agent ---
+
+describe("the registries built from the running agent", () => {
+  it("each column's key is of the column's session kind", () => {
+    for (const audience of AUDIENCE_IDS) {
+      const column = COLUMN_TURNS[audience];
+      if (column) expect(sessionKind(column.key), audience).toBe(AUDIENCES[audience].kind);
+    }
+    expect(sessionKind(LEGACY_DM)).toBe(AUDIENCES.legacyDm.kind);
+  });
+
+  it("every tool any column's session is given has a tool row", async () => {
+    const world = await bootWorld();
+    const built = new Set(AUDIENCE_IDS.flatMap((audience) => {
+      const column = COLUMN_TURNS[audience];
+      return column ? toolsFor(world.agent, column.key).map((t) => t.name) : [];
+    }));
+    expect(built.size).toBeGreaterThan(40);
+    expect(rowlessNames("tool", built)).toEqual([]);
+  }, 30_000);
+
+  it("every CLI tool a session's options name (allowed or disallowed) or a guard knows has a builtin row", async () => {
+    const world = await bootWorld();
+    const named = new Set<string>([...FILE_WRITE_TOOLS, ...SEARCH_TOOLS]);
+    for (const audience of AUDIENCE_IDS) {
+      const column = COLUMN_TURNS[audience];
+      if (!column) continue;
+      const options = columnOptions(world.agent, column);
+      for (const name of [...(options.allowedTools as string[]), ...(options.disallowedTools as string[])]) if (!name.startsWith("mcp__")) named.add(name);
+    }
+    expect(rowlessNames("builtin", named)).toEqual([]);
   }, 30_000);
 });

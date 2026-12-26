@@ -25,7 +25,9 @@ export type DispatchToken = { interrupted: false | "rewound" | "stopped" };
 
 /**
  * Lifecycle failures a reset-and-retry can fix ("No conversation found", the
- * child gone). Narrow: a retry re-runs the whole turn and its side effects.
+ * child gone). Narrow: a retry sends the whole turn again, and its tools may
+ * run twice; the retry's note (retry-note.ts) tells the model which calls the
+ * dead attempt started and which finished, and cannot do more.
  * The child is gone however it died (`saysCliGone`). A
  * close Tomo makes itself fails the turn first, with its own error
  * (`LiveSession.close`, `interrupt`, `timeoutTurn`), so the child's death that

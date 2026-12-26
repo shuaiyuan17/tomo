@@ -4,7 +4,7 @@ import type { ToolCallReport } from "./turn-request.js";
 
 /**
  * What the R1 retry tells the model about the attempt its CLI died in
- * (docs/turn-dispatch-invariants.md, Q2). The retry resumes the same
+ * (docs/turn-dispatch-invariants.md, R1). The retry resumes the same
  * conversation, which already holds the dead attempt's prompt, and sends the
  * prompt again; a model reading it as a new message re-ran a side effect
  * (observed on the CLI of SDK 0.3.358), and the conversation's own record of

@@ -9,6 +9,7 @@ const { withHarness, INGRESS_FAKE_TIMERS } = await import("./helpers/ingress-run
 const H = await import("./helpers/ingress-harness.js");
 const { checkIngress, factsOf, interruptedNotesOf } = await import("./helpers/ingress-checker.js");
 const { scriptedSdk } = await import("./helpers/scripted-sdk.js");
+type ScriptStep = import("./helpers/scripted-sdk.js").ScriptStep;
 const { heldTurn } = await import("./helpers/ingress-scenarios.js");
 const { GROUP_PROMPT_MARK, SHARED_PROMPT_MARK, agentEnv, mockConfig } = await import("./helpers/agent-mocks.js");
 const { writeRestartReasonFile } = await import("../src/restart-reason.js");
@@ -197,6 +198,44 @@ describe("F3: a wake turn answers what a restart cut short", () => {
       });
     }
   });
+
+  it("a group over its daily budget is not woken: the note waits for its next turn", async () => {
+    await withHarness({}, async (h) => {
+      scriptedSdk.script(heldTurn("g1"));
+      await h.boot();
+      const cut = H.groupMsg("g5", "golf over budget");
+      await h.send(cut);
+      h.kill("mid turn");
+      mockConfig.groupPolicies = { [H.GROUP_KEY]: { budget: { dailyUsd: 0 } } } as never;
+      await h.boot();
+      expect(turnsIn(h, 2)).toEqual([]);
+      expect(delivered(h, 2)).toEqual([]);
+      expect(interruptedNotesOf(factsOf(h), cut).map((n) => n.key)).toEqual([H.GROUP_KEY]);
+      await h.stop();
+    });
+  });
+
+  const wakeFailures: ReadonlyArray<[string, ScriptStep[]]> = [
+    ["fails", [{ throws: "the CLI went away" }]],
+    ["ends on an error result", [{ result: "error_during_execution", isError: true, errors: ["boom"] }]],
+    ["answers with an API error", [{ text: "API Error: 500 {\"type\":\"error\"}" }, { result: "success" }]],
+  ];
+  for (const [what, failing] of wakeFailures) {
+    it(`a group's wake that ${what} says nothing in the group; the owner is told`, async () => {
+      await withHarness({}, async (h) => {
+        scriptedSdk.script(heldTurn("g1"));
+        await h.boot();
+        await h.send(H.groupMsg("g6", "golf wake fails"));
+        h.kill("mid turn");
+        scriptedSdk.script(failing, failing);
+        await h.boot();
+        expect(turnsIn(h, 2).map((t) => t.key)).toContain(H.GROUP_KEY);
+        // The owner hears of it in their own chat on the group's channel.
+        expect(delivered(h, 2).map((d) => [d.chatId, d.text.includes("A turn answering a message a restart cut short")])).toEqual([["777", true]]);
+        await h.stop();
+      });
+    });
+  }
 
   it("a message too old to answer is not woken (a long downtime, a backup restored): the note waits", async () => {
     await withHarness({}, async (h) => {

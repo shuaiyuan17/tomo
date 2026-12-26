@@ -265,7 +265,8 @@ describe("InboxReplay: the interrupted note and its wake mark", () => {
       setPendingNotesWith: (key, notes, also) => { also(); stored.set(key, notes); },
     });
     const marked: string[] = [];
-    const inbox = { markDoneOrThrow: () => {}, markDone: () => {}, countReplays: () => {}, markWakeDueOrThrow: (key: string) => { marked.push(key); } };
+    const dues = new Map<string, unknown>();
+    const inbox = { markDoneOrThrow: () => {}, markDone: () => {}, countReplays: () => {}, markWakeDueOrThrow: (key: string, due: unknown) => { marked.push(key); dues.set(key, due); } };
     const deps = {
       inbox: () => inbox,
       router: { ownerSessionKey: () => OWNER },
@@ -279,7 +280,7 @@ describe("InboxReplay: the interrupted note and its wake mark", () => {
       sessions: { get: () => (typeof tail === "function" ? tail() : { messages: tail }) },
     } as unknown as InboxReplayDeps;
     const outcome = new InboxReplay(deps).replayInbox(records, { countReplays: true });
-    return { note: (key: string) => queue.peekNotes(key).join("\n"), marked, outcome };
+    return { note: (key: string) => queue.peekNotes(key).join("\n"), marked, dues, outcome };
   }
 
   it("says what the record shows: something sent, a reply of unknown fate, nothing, or that it cannot tell", () => {
@@ -303,6 +304,9 @@ describe("InboxReplay: the interrupted note and its wake mark", () => {
     const r = replay([row("a", OWNER), row("b", GROUP), row("c", "task:t1"), row("d", OWNER, "received")], []);
     expect(r.marked.sort()).toEqual([GROUP, OWNER].sort());
     expect([...r.outcome.replayedOn]).toEqual([OWNER]);
+    // The wake answers where the newest message's reply would go.
+    const later = { ...row("n", OWNER), resolution: { sessionKey: OWNER, replyTarget: { channelName: "telegram", chatId: "777" } }, receivedAt: Date.now() + 1 };
+    expect(replay([row("o", OWNER), later], []).dues.get(OWNER)).toMatchObject({ replyTarget: { channelName: "telegram", chatId: "777" }, receivedAt: later.receivedAt });
     // A summoned group's message cut short on the owner's session, alone or with the owner's own: no wake.
     const groupOnOwner = { ...row("g", OWNER), channel: "telegram", message: { ...row("g", OWNER).message, chatId: "-1001", isGroup: true } };
     for (const batch of [[groupOnOwner], [row("o", OWNER), groupOnOwner]]) {

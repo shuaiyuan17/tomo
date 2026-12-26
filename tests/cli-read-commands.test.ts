@@ -80,13 +80,21 @@ describe("lcm prune-tools", () => {
     const use = { type: "assistant", uuid: "u-1", parentUuid: null, timestamp: "2026-12-01T00:00:00.000Z", message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Read", input: {} }] } };
     const result = { type: "user", uuid: "u-2", parentUuid: "u-1", timestamp: "2026-12-01T00:00:01.000Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: bulky }] } };
     writeFileSync(sdkFile, `${JSON.stringify(use)}\n${JSON.stringify(result)}\n`);
-    const { status, output } = await cli("lcm", "prune-tools", "--session-id", id, "--no-daemon-check");
+    // `--channel-key` is still taken (hidden from help), so a script that passes it works.
+    const { status, output } = await cli("lcm", "prune-tools", "--session-id", id, "--channel-key", "dm:owner", "--no-daemon-check");
     expect(output).not.toContain("Error");
     expect(status).toBe(0);
     expect(readFileSync(sdkFile, "utf-8")).not.toContain(bulky);
     const archived = readFileSync(join(home, "sessions", `_archive_${id}.jsonl`), "utf-8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
     expect(archived).toEqual([{ _archived: true, _archivedAt: expect.any(String), _originalIdx: 1, ...result }]);
   }, 90_000);
+
+  it("keeps --channel-key out of its help", async () => {
+    const { lcmCommand } = await import("../src/cli/lcm.js");
+    const prune = lcmCommand.commands.find((c) => c.name() === "prune-tools")!;
+    expect(prune.options.find((o) => o.long === "--channel-key")?.hidden).toBe(true);
+    expect(prune.helpInformation()).not.toContain("--channel-key");
+  });
 });
 
 it("wholeNumber takes digits only, whatever an earlier value of the option was", () => {

@@ -1,4 +1,4 @@
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import { computeContextStats, resolveTimeRange } from "../lcm/stats.js";
 import { readSummaryBlocks, withoutHeaderForPreview } from "../lcm/summary-reader.js";
 import { compactSessionChecked } from "../lcm/chain-check.js";
@@ -400,7 +400,8 @@ lcmCommand
   .option("--tools <names>", "Comma-separated tool names to prune (e.g. Read,Bash,WebSearch)")
   .option("--no-images", "Skip pruning base64 images")
   .option("--dry-run", "Preview what would be pruned without modifying")
-  .option("--channel-key <key>", "Not used: the originals of what is stubbed are always archived to the session's archive file")
+  // Accepted so scripts that pass it keep working; the originals are always archived.
+  .addOption(new Option("--channel-key <key>", "Not used").hideHelp())
   .option("--no-daemon-check", NO_DAEMON_CHECK_HELP)
   .option("--drop-unparseable", "Discard lines that cannot be parsed instead of preserving them verbatim. Destructive and not archived — only for corruption that is jamming a session.")
   .action(async (opts: { sessionId: string; minSize?: number; tools?: string; images: boolean; dryRun?: boolean; daemonCheck: boolean; dropUnparseable?: boolean }) => {

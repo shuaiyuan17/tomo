@@ -129,7 +129,9 @@ export function checkRewrite(facts: RewriteFacts): string[] {
     positions.set(l.key, list);
   });
   const archived = new Map<string, number>();
-  // A pre-prune snapshot copies records as they were (as their JSON text, by key).
+  // Each archived record as its JSON text without the marks, by key: a prune's stub is kept only if its original is here exactly.
+  const archivedAs = new Map<string, string[]>();
+  // An older archive's pre-prune whole-file snapshot copies records as they were, unmarked (as their JSON text, by key).
   const snapshot = new Map<string, string[]>();
   for (const l of archive) {
     if (l.rec && l.rec._archived !== true && l.rec._superseded !== true && l.key !== undefined) snapshot.set(l.key, [...(snapshot.get(l.key) ?? []), JSON.stringify(l.rec)]);
@@ -138,6 +140,7 @@ export function checkRewrite(facts: RewriteFacts): string[] {
     for (const mark of ["_archived", "_archivedAt", "_originalIdx"]) delete event[mark];
     const k = keyOf(event);
     archived.set(k, (archived.get(k) ?? 0) + 1);
+    archivedAs.set(k, [...(archivedAs.get(k) ?? []), JSON.stringify(event)]);
   }
   const finalByKey = new Map<string, Record<string, unknown>>();
   for (const l of final.lines) if (l.key !== undefined && l.rec) finalByKey.set(l.key, l.rec);
@@ -182,9 +185,9 @@ export function checkRewrite(facts: RewriteFacts): string[] {
         if (!textOk) add(`altered:${l.key}:text`);
         if (JSON.stringify(blockIds(l.rec)) !== JSON.stringify(blockIds(now))) add(`altered:${l.key}:blocks`);
       }
-      // What a prune stubbed is in its pre-prune snapshot, as it was.
+      // What a prune stubbed is in the archive, as it was before the stub.
       const stubbed = modes.has("prune") && (contentChanged || JSON.stringify(l.rec.toolUseResult) !== JSON.stringify(now.toolUseResult));
-      if (stubbed && !modes.has("repair") && !(snapshot.get(l.key) ?? []).includes(JSON.stringify(l.rec))) add(`pruned-unkept:${l.key}`);
+      if (stubbed && !modes.has("repair") && !(archivedAs.get(l.key) ?? []).includes(JSON.stringify(l.rec))) add(`pruned-unkept:${l.key}`);
       const pWas = l.rec.parentUuid;
       const pNow = now.parentUuid;
       if (pWas !== pNow && !(typeof pNow === "string" && summaryUuids.has(pNow))) add(`reparented:${l.key}`);

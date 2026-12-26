@@ -29,6 +29,16 @@ async function expectRun(inj: Injection, allowed: Record<string, Allowed>): Prom
   expect(runs).toBeGreaterThanOrEqual(50);
 }
 
+/**
+ * N3: the compact's archive dedupe read is best effort. Failed, it skips
+ * nothing, so the compact after the prune archives again the stubbed records
+ * the prune archived as they were: their stubs beside their originals, a
+ * duplicate and never a loss.
+ */
+const DEDUPE_READ_FAILED: Record<string, Allowed> = {
+  "archived-twice:d1*": { id: "N3", at: ["exists:archive", "fstat:archive", "open-r:archive", "read:archive"] },
+};
+
 describe("forced compaction", () => {
   it("killed before each write point", () => expectRun({ kind: "kill", when: "before" }, {}));
   it("killed after each write point", () => expectRun({ kind: "kill", when: "after" }, {}));
@@ -36,7 +46,7 @@ describe("forced compaction", () => {
     { kind: "fault", code: "ENOSPC" }, { kind: "fault", code: "ENOSPC", torn: true }, { kind: "fault", code: "EIO" },
     { kind: "fault", code: "EACCES" }, { kind: "fault", code: "EIO", reads: true },
   ] satisfies Injection[]) {
-    it(`breaks nothing: ${JSON.stringify(inj)}`, () => expectRun(inj, {}));
+    it(`breaks nothing: ${JSON.stringify(inj)}`, () => expectRun(inj, "reads" in inj ? DEDUPE_READ_FAILED : {}));
   }
   it("keeps a line the SDK appends before any of its points", async () => {
     const { tally, runs } = await interleave(r, "append");
@@ -63,7 +73,7 @@ describe("forced compaction", () => {
       seam.reset();
       expect(report.ok).toBe(false);
       expect(summaries).toBe(1);
-      // The prune's snapshot, the summary rewrite and the placeholder: one archive write each, none retried.
+      // The prune's originals, the summary rewrite and the placeholder: one archive write each, none retried.
       expect(failed).toBe(3);
       expect(report.summarized).toEqual([]);
       expect(report.archived).toEqual([]);

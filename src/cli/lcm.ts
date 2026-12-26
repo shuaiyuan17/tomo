@@ -400,10 +400,10 @@ lcmCommand
   .option("--tools <names>", "Comma-separated tool names to prune (e.g. Read,Bash,WebSearch)")
   .option("--no-images", "Skip pruning base64 images")
   .option("--dry-run", "Preview what would be pruned without modifying")
-  .option("--channel-key <key>", "Archive the originals to this session's archive file (only the flag's presence matters; the value is not used)")
+  .option("--channel-key <key>", "Not used: the originals of what is stubbed are always archived to the session's archive file")
   .option("--no-daemon-check", NO_DAEMON_CHECK_HELP)
   .option("--drop-unparseable", "Discard lines that cannot be parsed instead of preserving them verbatim. Destructive and not archived — only for corruption that is jamming a session.")
-  .action(async (opts: { sessionId: string; minSize?: number; tools?: string; images: boolean; dryRun?: boolean; channelKey?: string; daemonCheck: boolean; dropUnparseable?: boolean }) => {
+  .action(async (opts: { sessionId: string; minSize?: number; tools?: string; images: boolean; dryRun?: boolean; daemonCheck: boolean; dropUnparseable?: boolean }) => {
     const paths = await getRuntimeDirs();
     // A dry run rewrites nothing and leaves no reload behind.
     const finish = opts.dryRun ? async () => {} : await approveRewrite(opts.sessionId, "prune", opts.daemonCheck !== false);
@@ -415,9 +415,7 @@ lcmCommand
       tools: opts.tools ? opts.tools.split(",") : undefined,
       includeImages: opts.images !== false,
       dryRun: opts.dryRun,
-      archivePath: opts.channelKey
-        ? compactionArchivePath(paths.sessionsDir, opts.sessionId)
-        : undefined,
+      archivePath: compactionArchivePath(paths.sessionsDir, opts.sessionId),
       dropUnparseable: opts.dropUnparseable === true,
     }));
     await finish();

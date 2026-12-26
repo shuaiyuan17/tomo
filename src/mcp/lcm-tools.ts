@@ -120,7 +120,7 @@ export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
     defineTool(
       "lcm_prune",
       [
-        "Replace bulky tool results and images in this session's history with short stubs (same as `tomo lcm prune-tools`). Frees context without a summary; the conversation itself stays.",
+        "Replace bulky tool results and images in this session's history with short stubs (same as `tomo lcm prune-tools`); the originals are archived. Frees context without a summary; the conversation itself stays.",
         "",
         "Use it when a context nudge asks for it, or after tool-heavy work whose output you no longer need. The live session reloads after this turn, and the next turn writes all the remaining context to the prompt cache again, so it is not worth it for a small saving or right before a rollup.",
         "Refuses (status \"deferred\", nothing changed) while this session has background tasks running. Retry once they finish.",
@@ -147,6 +147,7 @@ export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
             tools: args.tools,
             includeImages: args.images,
             dryRun: args.dry_run,
+            archivePath: compactionArchivePath(deps.sessionsDir, sdkSessionId),
           });
         } finally {
           if (reservation) deps.finishCompact(reservation, untriggered(result, sdkSessionId, "prune"));

@@ -9,7 +9,7 @@ import type { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, rawSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import type { SessionMessage } from "../sessions/types.js";
 import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
-import { DELIVERY_UNKNOWN_MARKER } from "./block-transcript.js";
+import { DELIVERY_FAILED_MARKER, DELIVERY_UNKNOWN_MARKER, NOT_DELIVERED_MARKER } from "./block-transcript.js";
 import type { GroupWaitNotices } from "./deferred-group-turns.js";
 import { ATTACHMENT_NOT_RESTORED, INBOX_STALE_NOT_PROCESSED, restoreMessage, type DurableInbox, type InboxRecord, type PersistedMessage } from "./durable-inbox.js";
 import type { InboundItem } from "./inbound-batcher.js";
@@ -271,6 +271,8 @@ export class InboxReplay {
   }
 }
 
+const INBOX_NOT_PROCESSED_PREFIX = "[not processed";
+
 /** In an interrupted note on the owner's session that quotes a summoned group's message: no wake reads such a note (agent/interrupted-wakes.ts). */
 export const SUMMONED_GROUP_IN_NOTE = "At least one came from a group summoned into this conversation: anything for that group goes to the group, with only what it may see.\n";
 
@@ -305,17 +307,21 @@ function attachmentWhere(path: string | undefined): string {
 }
 
 /**
- * What the transcript shows went out after a message, as far as it can tell:
- * the model checks this before answering again. A reply sent as the process
- * died may have arrived without a record, so "nothing" is never "not sent".
+ * What the transcript showed had gone out after a message when the note was
+ * written: the model checks this before answering again. Worded for that
+ * moment, since the note may be read again later, after more was sent. A
+ * reply sent as the process died may have arrived without a record, so
+ * "nothing" is never "not sent"; a block recorded as failed or kept back is
+ * not something sent.
  */
 function sentAfter(tail: readonly SessionMessage[] | undefined, inboxId: string): string {
   const at = tail?.findIndex((m) => m.role === "user" && m.inboxId === inboxId) ?? -1;
-  if (!tail || at < 0) return "Tomo's record does not show whether anything was sent after it.";
-  const after = tail.slice(at + 1).filter((m) => m.role === "assistant" && !m.content.startsWith("[not processed"));
-  if (after.some((m) => m.content.startsWith(DELIVERY_UNKNOWN_MARKER))) return "A reply was going out when Tomo stopped; whether it reached them is not known.";
-  if (after.length > 0) return "Tomo's record shows something sent in this conversation after it: check it before answering again.";
-  return "Tomo's record shows nothing sent after it (a reply going out the moment Tomo stopped may still have arrived).";
+  if (!tail || at < 0) return "When Tomo restarted, its record did not show whether anything was sent after it.";
+  const after = tail.slice(at + 1).filter((m) => m.role === "assistant"
+    && ![INBOX_NOT_PROCESSED_PREFIX, DELIVERY_FAILED_MARKER, NOT_DELIVERED_MARKER].some((p) => m.content.startsWith(p)));
+  if (after.some((m) => m.content.startsWith(DELIVERY_UNKNOWN_MARKER))) return "When Tomo restarted, a reply to it had been going out, and whether it reached them was not known.";
+  if (after.length > 0) return "When Tomo restarted, its record showed something sent in this conversation after it: check it before answering again.";
+  return "When Tomo restarted, its record showed nothing sent after it (a reply going out the moment Tomo stopped may still have arrived).";
 }
 
 /** One interrupted message as quoted in the note, in full: sender, text, saved attachments, what was sent after it. */

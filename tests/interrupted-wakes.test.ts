@@ -241,7 +241,8 @@ describe("InterruptedWakes", () => {
 
 const { InboxReplay } = await import("../src/agent/inbound-replay.js");
 const { PendingNotesQueue } = await import("../src/agent/pending-notes-queue.js");
-const { DELIVERY_UNKNOWN_MARKER } = await import("../src/agent/block-transcript.js");
+const { DELIVERY_FAILED_MARKER, DELIVERY_UNKNOWN_MARKER, NOT_DELIVERED_MARKER } = await import("../src/agent/block-transcript.js");
+const NOTHING = "[When Tomo restarted, its record showed nothing sent after it (a reply going out the moment Tomo stopped may still have arrived).]";
 type InboxReplayDeps = import("../src/agent/inbound-replay.js").InboxReplayDeps;
 type InboxRecord = import("../src/agent/durable-inbox.js").InboxRecord;
 type SessionMessage = import("../src/sessions/types.js").SessionMessage;
@@ -283,13 +284,19 @@ describe("InboxReplay: the interrupted note and its wake mark", () => {
 
   it("says what the record shows: something sent, a reply of unknown fate, nothing, or that it cannot tell", () => {
     expect(replay([row("a", OWNER)], [line("user", "text a", "a"), line("assistant", "here you go")]).note(OWNER))
-      .toContain("[Tomo's record shows something sent in this conversation after it: check it before answering again.]");
+      .toContain("[When Tomo restarted, its record showed something sent in this conversation after it: check it before answering again.]");
     expect(replay([row("a", OWNER)], [line("user", "text a", "a"), line("assistant", `${DELIVERY_UNKNOWN_MARKER}here you go`)]).note(OWNER))
-      .toContain("[A reply was going out when Tomo stopped; whether it reached them is not known.]");
+      .toContain("[When Tomo restarted, a reply to it had been going out, and whether it reached them was not known.]");
     expect(replay([row("a", OWNER)], [line("assistant", "earlier"), line("user", "text a", "a"), line("assistant", "[not processed — shutting down]")]).note(OWNER))
-      .toContain("[Tomo's record shows nothing sent after it (a reply going out the moment Tomo stopped may still have arrived).]");
-    expect(replay([row("a", OWNER)], []).note(OWNER)).toContain("[Tomo's record does not show whether anything was sent after it.]");
-    expect(replay([row("a", OWNER)], () => { throw new Error("unreadable"); }).note(OWNER)).toContain("[Tomo's record does not show whether anything was sent after it.]");
+      .toContain(NOTHING);
+    // A block recorded as failed, or kept out of a strict-delivery chat, was not sent.
+    for (const marker of [DELIVERY_FAILED_MARKER, NOT_DELIVERED_MARKER]) {
+      expect(replay([row("a", OWNER)], [line("user", "text a", "a"), line("assistant", `${marker}here you go`)]).note(OWNER)).toContain(NOTHING);
+    }
+    // Only what followed the message's own entry counts, not a reply to an earlier one.
+    expect(replay([row("a", OWNER)], [line("user", "older", "z"), line("assistant", "re: older"), line("user", "text a", "a")]).note(OWNER)).toContain(NOTHING);
+    expect(replay([row("a", OWNER)], []).note(OWNER)).toContain("[When Tomo restarted, its record did not show whether anything was sent after it.]");
+    expect(replay([row("a", OWNER)], () => { throw new Error("unreadable"); }).note(OWNER)).toContain("[When Tomo restarted, its record did not show whether anything was sent after it.]");
   });
 
   it("marks a wake only for a session with a chat of its own, and names the sessions a replayed message of their own audience reads first", () => {

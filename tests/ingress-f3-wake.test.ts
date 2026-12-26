@@ -215,7 +215,7 @@ describe("F3: a wake turn answers what a restart cut short", () => {
       await h.boot();
       await h.send(H.ownerMsg("w6", "whiskey answered"));
       await h.boot();
-      expect(turnsIn(h, 2)[0]!.prompts[0]).toMatch(/whiskey answered\n {2}\[Tomo's record shows something sent in this conversation after it: check it before answering again\.\]/);
+      expect(turnsIn(h, 2)[0]!.prompts[0]).toMatch(/whiskey answered\n {2}\[When Tomo restarted, its record showed something sent in this conversation after it: check it before answering again\.\]/);
       await h.stop();
     });
     // Delivered, the process dying before the record: the record cannot say.
@@ -223,7 +223,7 @@ describe("F3: a wake turn answers what a restart cut short", () => {
       await h.boot();
       await h.send(H.ownerMsg("w7", "whiskey cut at send"));
       await h.boot();
-      expect(turnsIn(h, 2)[0]!.prompts[0]).toMatch(/whiskey cut at send\n {2}\[Tomo's record shows nothing sent after it \(a reply going out the moment Tomo stopped may still have arrived\)\.\]/);
+      expect(turnsIn(h, 2)[0]!.prompts[0]).toMatch(/whiskey cut at send\n {2}\[When Tomo restarted, its record showed nothing sent after it \(a reply going out the moment Tomo stopped may still have arrived\)\.\]/);
       await h.stop();
     });
   });
@@ -239,6 +239,8 @@ describe("F3: a wake turn answers what a restart cut short", () => {
       expect(delivered(h, 3).map((d) => [d.chatId, GIVEN_UP.test(d.text)])).toEqual([[H.OWNER_IMSG, true]]);
       expect(h.disk().notes.map((n) => [n.key, n.note.startsWith(INTERRUPTED_NOTE_MARKER)])).toEqual([[H.OWNER_KEY, true]]);
       expect(wakes(h)).toEqual([`inbox_wake:${H.OWNER_KEY}`]);
+      // Read again later, the note says what the record showed when it was written, not now.
+      expect(h.disk().notes[0]!.note).toMatch(/whiskey poison\n {2}\[When Tomo restarted, its record showed nothing sent after it/);
       // The owner's next message reads the note and dies too: its own note is not woken either,
       // since a wake would read the one given up on with it.
       scriptedSdk.script(heldTurn("g3"));

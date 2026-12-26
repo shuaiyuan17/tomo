@@ -21,12 +21,14 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
 import { CronStore } from "../../src/cron/store.js";
 import { solidPng } from "../helpers/png.js";
 import { EASE_SOFT, MOTION_MS } from "../../web/src/motion.js";
+import { FRAME, frame, holdAnimations, holdClock, installHeldClock, loaded, settle, trackChunks } from "../helpers/held-clock.js";
 
 installAgentTestHooks();
 let agent: Agent;
@@ -56,7 +58,7 @@ beforeEach(async () => {
   const supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0, cronDbPath: mockConfig.dbPath });
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
   await channel.start();
-  url = `http://127.0.0.1:${supervisor.status().port}`;
+  url = `http://127.0.0.1:${(await webPort(supervisor))}`;
   token = readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim();
 });
 afterEach(async () => { await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); });
@@ -74,9 +76,7 @@ async function open(hash = "", options: BrowserContextOptions = {}, prepare?: (p
     await route.fulfill({ response, body: JSON.stringify({ ...json, capabilities: { ...json.capabilities, screen: true } }) });
   });
   await page.route((at) => at.pathname === "/api/v1/screen", (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "screen_unavailable" }) }));
-  const urls: string[] = [];
-  chunks.set(page, urls);
-  page.on("response", (response) => { if (response.ok()) urls.push(response.url()); });
+  trackChunks(page);
   await prepare?.(page);
   await page.goto(`${url}/?t=${token}${hash ? `#${hash}` : ""}`);
   await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
@@ -84,46 +84,14 @@ async function open(hash = "", options: BrowserContextOptions = {}, prepare?: (p
   return page;
 }
 
-const FRAME = 16;
-/** What each page has fetched. */
-const chunks = new WeakMap<Page, string[]>();
-/** A chunk the page fetches by itself has arrived and run. */
-async function loaded(page: Page, chunk: string): Promise<void> {
-  const url = () => chunks.get(page)!.find((at) => at.includes(`/assets/${chunk}-`)) ?? "";
-  await browserExpect.poll(url, { timeout: 10_000 }).not.toBe("");
-  // Imported in the page as it would itself (a string: the test's own transform rewrites `import()`).
-  await page.evaluate(`import(${JSON.stringify(url())}).then(() => undefined)`);
-}
 /**
  * `open`, then the page's clock (timers, animation frames, performance.now, event times) stands still and
- * moves only by `frame`. Motion hands opacity and transforms to the browser's own clock where it can; without
- * `Element.prototype.animate` it plays the same curves frame by frame on the page's. `webAnimations` keeps them
- * the browser's: for what Motion asks of it, not for frames.
+ * moves only by `frame` (tests/helpers/held-clock.ts).
  */
 async function openHeld(hash = "", options: BrowserContextOptions = {}, { webAnimations = false } = {}): Promise<Page> {
-  const page = await open(hash, options, async (page) => {
-    await page.clock.install();
-    if (!webAnimations) await page.addInitScript(() => { delete (Element.prototype as Partial<Element>).animate; });
-  });
-  await loaded(page, "motion-features");
-  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 10_000);
-  await settle(page);
+  const page = await open(hash, options, (page) => installHeldClock(page, { webAnimations }));
+  await holdClock(page);
   return page;
-}
-/** Lets the page finish what it has been given (React renders and runs its effects in tasks of their own), its clock standing still. */
-const settle = (page: Page) => page.evaluate(async () => {
-  for (let i = 0; i < 10; i++) await new Promise<void>((done) => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); done(); }; c.port2.postMessage(0); });
-});
-/** The held clock on by `count` frames, the page settled after each. */
-async function frame(page: Page, count = 1): Promise<void> {
-  for (let i = 0; i < count; i++) { await page.clock.runFor(FRAME); await settle(page); }
-}
-/** The browser's own animations (Web Animations, CSS, view transitions) stand still from now, however long it takes to look at them, until released. */
-async function holdAnimations(page: Page): Promise<() => Promise<void>> {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Animation.enable");
-  await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
-  return async () => { await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 }); };
 }
 
 /** One frame of an element: whether it is there (which node), how it looks, and what animates it. */

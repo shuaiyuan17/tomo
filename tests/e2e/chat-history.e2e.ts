@@ -13,6 +13,7 @@ import { browser, channel, page, url, useChatPage } from "./chat-harness.js";
 import { watchBus } from "../../src/watch/bus.js";
 import { solidPng } from "../helpers/png.js";
 import { expectSlide, frames, slideFrames } from "../helpers/motion-frames.js";
+import { settledScroll } from "../helpers/e2e-box.js";
 
 /** One flick: another still on its way when the test goes on would scroll what it looks at. */
 async function toTheTop(history: Locator): Promise<void> {
@@ -60,7 +61,7 @@ it("motion: only what is new rises in (never the history, on load or reload); do
   await browserExpect(page.locator("article.message.assistant").filter({ hasText: "An old reply." })).toBeVisible();
   await browserExpect(skeleton).toHaveCount(0);
   await page.unroute("**/api/v1/sessions/*/messages*");
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(400); // wait-ok: a window in which no entrance may play
   expect(await entrances()).toEqual([]);
   expect(await page.locator("#conversation .motion-enter").count()).toBe(0);
   // Another conversation and back: both open as history.
@@ -71,7 +72,7 @@ it("motion: only what is new rises in (never the history, on load or reload); do
   await page.getByRole("button", { name: /^Session/ }).click();
   await page.getByRole("menuitemradio", { name: /^owner/ }).click();
   await browserExpect(page.locator("article.message.assistant").filter({ hasText: "An old reply." })).toBeVisible();
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(400); // wait-ok: a window in which no entrance may play
   expect(await entrances()).toEqual([]);
 
   // A new message: its bubble rises in, dots hold the reply's place until its first word, then the reply rises in.
@@ -100,7 +101,7 @@ it("motion: only what is new rises in (never the history, on load or reload); do
   const seen = await entrances();
   expect(seen.filter((text) => text.includes("a new question"))).toHaveLength(1);
   expect(seen.filter((text) => text.includes("an old question") || text.includes("An old reply."))).toEqual([]);
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(500); // wait-ok: a window in which no entrance may be cut short
   expect(await cancelled()).toEqual([]);
   // The entrance class is gone once it has played, so showing the page again cannot replay it.
   await browserExpect(page.locator("#conversation .motion-enter")).toHaveCount(0);
@@ -271,7 +272,7 @@ it("shows a turn's tool calls inline, folded, between the messages; INPUT/OUTPUT
   await browserExpect(history).toContainText("git status");
   // No separate "Bash · completed" line above the composer.
   watchBus.publish({ type: "tool.end", ts: Date.now(), sessionKey: "dm:owner", tool: "Bash", ok: true } as never);
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: a window in which the line must not appear
   await browserExpect(page.getByText("Bash · completed")).toHaveCount(0);
 });
 
@@ -297,7 +298,7 @@ it("a jump-to-latest pill: shown a screen up, counts new messages without pullin
   store.append("dm:owner", { role: "user", channel: "telegram", content: "Asked from the phone.", timestamp: Date.now() + 1 });
   watchBus.publish({ type: "transcript", ts: Date.now(), sessionKey: "dm:owner", role: "user", channel: "telegram", text: "x" });
   await browserExpect(page.getByRole("button", { name: "2 new messages, jump to latest" })).toBeVisible();
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: a window in which the scroll position must not move
   expect(await history.evaluate((el) => el.scrollTop)).toBe(top);
   await page.getByRole("button", { name: "2 new messages, jump to latest" }).focus();
   // Its words stay until it is gone (the count clears as soon as the view heads for the end): it never shrinks to its arrow.
@@ -366,13 +367,12 @@ it("opens at the last turn; a sent message (a tall picture too) is just fully sh
   // Dragging the scrollbar (a pointer on the viewport itself, then a scroll) lets go of the turn too:
   // a row growing afterwards does not snap the reader back to it.
   await history.evaluate((el) => { el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); el.scrollTop -= 300; });
-  await page.waitForTimeout(200);
-  const dragged = await history.evaluate((el) => el.scrollTop);
+  const dragged = await settledScroll(history);
   await history.evaluate((el) => {
     el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
     const block = document.createElement("div"); block.style.height = "100px"; [...el.querySelectorAll("article.message")].at(-1)!.append(block);
   });
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: a window in which the reader must not be snapped back
   expect(await history.evaluate((el) => el.scrollTop)).toBe(dragged);
 
   const gap = () => history.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
@@ -429,17 +429,16 @@ it("opens at the last turn; a sent message (a tall picture too) is just fully sh
   // The reader scrolls up (past the start of the reply): what streams in next leaves them there, and the pill offers the way back.
   await history.hover();
   await page.mouse.wheel(0, -8_000);
-  await page.waitForTimeout(300);
-  const reading = await history.evaluate((el) => el.scrollTop);
+  const reading = await settledScroll(history);
   sdk.pushEvent({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: tall(103) }] } });
   await browserExpect(history).toContainText("Reply 103.");
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: a window in which the reader must not be pulled down
   expect(await history.evaluate((el) => el.scrollTop)).toBe(reading);
   expect(await gap()).toBeGreaterThan(400);
   await browserExpect(page.getByRole("button", { name: /jump to latest/i })).toBeVisible();
   release("The end of it.");
   await browserExpect(page.locator("article.message.assistant").filter({ hasText: "The end of it." })).toBeVisible();
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: a window in which the reader must not be pulled down
   expect(await history.evaluate((el) => el.scrollTop)).toBe(reading);
   await page.getByRole("button", { name: /jump to latest/i }).click();
   await browserExpect.poll(gap).toBeLessThan(2);
@@ -466,8 +465,7 @@ it("Load earlier does not move the first shown message when the earlier page end
   const before = await top();
   await earlier.click();
   await browserExpect(history).toContainText("Message 0");
-  await page.waitForTimeout(300);
-  expect(Math.abs(await top() - before)).toBeLessThanOrEqual(1);
+  await browserExpect.poll(async () => Math.abs(await top() - before)).toBeLessThanOrEqual(1);
 });
 
 it("Tomo's silence first on the page, from an earlier day, announces no day: one divider, the shown message's", async () => {
@@ -500,9 +498,8 @@ it("Load earlier keeps the reader's place, and a row growing above the view does
   const before = await firstRow();
   await earlier.click();
   await browserExpect(history).toContainText("Message 0");
-  await page.waitForTimeout(300);
   const row = history.locator(`[data-message-id="${before.id}"]`);
-  expect(Math.abs(await topOf(row) - before.top)).toBeLessThanOrEqual(1);
+  await browserExpect.poll(async () => Math.abs(await topOf(row) - before.top)).toBeLessThanOrEqual(1);
   // A picture loading (here: a row growing by 400px) above the view leaves the reader where they are.
   const reading = await firstRow();
   await history.evaluate((el) => {
@@ -510,8 +507,7 @@ it("Load earlier keeps the reader's place, and a row growing above the view does
     const above = [...el.querySelectorAll("article.message")].filter((a) => a.getBoundingClientRect().bottom < view.top).at(-1)!;
     const block = document.createElement("div"); block.style.height = "400px"; above.append(block);
   });
-  await page.waitForTimeout(300);
-  expect(Math.abs(await topOf(history.locator(`[data-message-id="${reading.id}"]`)) - reading.top)).toBeLessThanOrEqual(1);
+  await browserExpect.poll(async () => Math.abs(await topOf(history.locator(`[data-message-id="${reading.id}"]`)) - reading.top)).toBeLessThanOrEqual(1);
 });
 
 it("a reply's quote jumps to the quoted message far up and flashes it; focus stays in the conversation", async () => {

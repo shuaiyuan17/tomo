@@ -213,7 +213,7 @@ These are deliberate, or at least defensible. Each is pinned so that changing it
   - *Recommended: keep.*
 - **Q9: a note read by a turn whose settle write fails is read again after the next start.** `PendingNotesQueue.settle` cannot write, so the store still holds the note (persisted as in flight). After a restart the next turn reads it again, with the mark that says it "may already have partly answered it".
   - Pinned in `ingress-ir4-row-states` ("Q9"), as `told-twice:`.
-  - The same happens when a kill lands while the note's turn runs (the `deep` codes of `ingress-ir1-crashes-*` at `INGRESS_CRASH_DEPTH=2`).
+  - The same happens when a kill lands while the note's turn runs (the `deep` codes of `ingress-ir1-crashes-*` at `INGRESS_CRASH_DEPTH=2`: since the wake turn reads every note a first kill leaves, each scenario has one per message left `started`). With the wake, that second reading is a second answer the person may see, which the note's "may already have partly answered it" and its record of what was sent are there to prevent.
   - The wake turn puts a turn after the replay in the same process, so it shows at depth 1 too: `told-twice:r1` in `ingress-ir1-crashes-restart` (a kill while the wake that read `r1`'s note runs, before it settles; the next start's wake reads it again) and in `ingress-faults-restart` (that wake's settle write fails).
   - At-least-once for notes, labelled; the alternative loses the note. No recommendation yet.
 

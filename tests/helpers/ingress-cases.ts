@@ -31,17 +31,18 @@ type ScenarioName = keyof typeof SCENARIOS;
  * clean stop and start) and the whole trace checked. `dry`: codes the run
  * with no crash has (a clean stop cuts a turn short too). `deep`: the codes
  * `INGRESS_CRASH_DEPTH=2` adds by killing the recovery too: a note's turn
- * killed before it settles has it read again (Q9).
+ * killed before it settles has it read again (Q9). The wake turn after a
+ * start is such a turn for every message a kill left `started`.
  */
 const CRASHES: Record<ScenarioName, { codes: Record<string, string>; dry?: Record<string, string>; deep?: Record<string, string> }> = {
-  ONE_IMESSAGE: { codes: {} },
-  ONE_TELEGRAM: { codes: {} },
-  STEER: { codes: { "order:s1:s2": "F1" }, deep: { "told-twice:s1": "Q9" } },
-  STEER_INTO_CRON: { codes: {} },
-  BATCH_BEHIND_CRON: { codes: { "order:b1:b2": "F1" } },
-  TWO_KEYS: { codes: {} },
+  ONE_IMESSAGE: { codes: {}, deep: { "told-twice:a1": "Q9" } },
+  ONE_TELEGRAM: { codes: {}, deep: { "told-twice:t1": "Q9" } },
+  STEER: { codes: { "order:s1:s2": "F1" }, deep: { "told-twice:s1": "Q9", "told-twice:s2": "Q9" } },
+  STEER_INTO_CRON: { codes: {}, deep: { "told-twice:c1": "Q9" } },
+  BATCH_BEHIND_CRON: { codes: { "order:b1:b2": "F1" }, deep: { "told-twice:b1": "Q9", "told-twice:b2": "Q9" } },
+  TWO_KEYS: { codes: {}, deep: { "told-twice:k1": "Q9", "told-twice:k2": "Q9" } },
   // A kill while the wake turn that read r1's note runs: the next start's wake reads it again (Q9).
-  ACROSS_RESTART: { codes: { "order:r1:r3": "F1", "told-twice:r1": "Q9" } },
+  ACROSS_RESTART: { codes: { "order:r1:r3": "F1", "told-twice:r1": "Q9" }, deep: { "told-twice:r2": "Q9", "told-twice:r3": "Q9" } },
 };
 
 const findingsOf = (codes: Record<string, string>): string => [...new Set(Object.values(codes))].join(", ") || "none";

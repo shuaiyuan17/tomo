@@ -399,8 +399,10 @@ const OUTLET_ROWS: MatrixRow[] = [
   outlet("list_sessions naming other chats", "chat-reach", { ...ANY_CHAT_FROM_OWNER_TURN }),
   outlet("owner-audience pending notes", "note-drain", OWNER_NOTE),
   outlet("full-prompt notes (they quote private memory)", "note-drain", { ...OWNER_NOTE }),
-  outlet("the owner's notices (sendNotification)", "delivery", { ...OWNER_READS_ONLY }),
-  outlet("the web UI's read routes (feed, history, Tasks rail, files)", "web-route", { ...OWNER_READS_ONLY }),
+  outlet("the owner's notices (sendNotification)", "delivery", declaredAll(OWNER_READS_ONLY,
+    "sendNotification takes no turn, so no column changes it: checked once per configuration (an owner: only the owner's chat; none: never a group), tests/audience-matrix.test.ts mechanism delivery")),
+  outlet("the web UI's read routes (feed, history, Tasks rail, files)", "web-route", declaredAll(OWNER_READS_ONLY,
+    "the web is behind the owner's login, whatever the session: checked per route, not per column (every route refuses a request without the login, tests/audience-matrix-web.test.ts; its writes, tests/web-write-gate.test.ts)")),
   outlet("fixed harness notices in the chat they answer (commands, activation, budget, summon expiry, permission prompts)", "delivery",
     declaredAll(REACHES_ITS_GROUP, "fixed text Tomo writes (src/i18n), no model text or memory, to the chat that asked or the owner's")),
   outlet("a sub-session's notices to the chat that owns it", "delivery", {

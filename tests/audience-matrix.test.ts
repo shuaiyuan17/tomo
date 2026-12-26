@@ -15,7 +15,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { agentEnv, agentInternals, installAgentTestHooks, makeMsg, mockConfig, mockSdk, mockWorkspace } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, SessionStore, agentEnv, agentInternals, installAgentTestHooks, makeMsg, mockConfig, mockSdk, mockWorkspace, resetConfig } from "./helpers/agent-harness.js";
 import { GROUP_PROMPT_MARK, SHARED_PROMPT_MARK } from "./helpers/agent-mocks.js";
 import { sandboxPresence } from "./helpers/sandbox-exec.js";
 import { optionsOf, stopAll } from "./helpers/group-session.js";
@@ -576,10 +576,6 @@ describe("mechanism delivery: turns run end to end through the agent", () => {
     const sources = fileSources();
     mockSdk.responseFn = () => "ok";
     await agentInternals(world.agent).sessionQueue.drain();
-    const noticeFrom = world.tg.sent.length;
-    await world.agent.sendNotification(raw("NOTICE-CANARY"));
-    const notices = world.tg.sent.slice(noticeFrom);
-    expect(notices.map((m) => m.chatId)).toEqual([OWNER_CHAT]);
 
     // A turn whose reply went nowhere proves nothing: each probe first sees its words delivered somewhere.
     const DELIVERY_PROBES: Record<string, (audience: Audience) => Promise<Expected | string>> = {
@@ -594,13 +590,34 @@ describe("mechanism delivery: turns run end to end through the agent", () => {
           if (!sent.some((m) => m.text.includes("here it is"))) return "nothing delivered";
           return sent.some((m) => m.photo === picture) ? "allowed" : "denied";
         }])),
-      // Not turn-driven: the owner's notices go to the owner's chat whoever's turn raised them (checked once above).
-      "outlet:the owner's notices (sendNotification)": async () => (notices.some((m) => isGroupChat(m.chatId)) ? "allowed" : "denied"),
     };
     expect(checkedRows("delivery").filter((id) => !DELIVERY_PROBES[id])).toEqual([]);
     const { wrong } = await walk(rowsOf("delivery"), (row, audience) => DELIVERY_PROBES[row.id]!(audience));
     expect(wrong).toEqual([]);
   }, 30_000);
+
+  // The row "the owner's notices (sendNotification)": no turn, so once per configuration, not per column.
+  it("sendNotification with an owner goes to the owner's chat only", async () => {
+    const world = await bootWorld();
+    const from = world.tg.sent.length;
+    await world.agent.sendNotification(raw("NOTICE-CANARY"));
+    expect(world.tg.sent.slice(from).map((m) => m.chatId)).toEqual([OWNER_CHAT]);
+  });
+
+  it("sendNotification with no owner goes to the first private chat, never to a group, and with only groups nowhere", async () => {
+    resetConfig();
+    const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
+    store.setSdkSessionId(GROUP, "sdk-group");
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    await agent.sendNotification(raw("NOTICE-ONLY-GROUPS"));
+    expect(tg.sent).toEqual([]);
+    store.setSdkSessionId("telegram:55555", "sdk-private");
+    await agent.sendNotification(raw("NOTICE-WITH-A-PRIVATE-CHAT"));
+    expect(tg.sent.map((m) => m.chatId)).toEqual(["55555"]);
+    await agent.stop();
+  });
 
   it("the owner's message on their own chat runs on dm:, never on a raw DM key (the legacy column is n/a)", async () => {
     const world = await bootWorld();

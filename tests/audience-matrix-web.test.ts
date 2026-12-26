@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { WebData } from "../src/web/data.js";
 import { ROUTES } from "../src/web/api/routes.js";
 import { startWebService, type WebService } from "./helpers/web-http.js";
-import { AUDIENCE_IDS, expectedOf, isChecked, rowsOf } from "./helpers/audience-matrix.js";
+import { AUDIENCE_IDS, rowsOf } from "./helpers/audience-matrix.js";
 
 // The audience matrix's `web-route` mechanism: everything the web UI reads
 // (the feed, a conversation's history, the Tasks rail, files) is behind the
@@ -18,21 +18,36 @@ const LOGIN_GATES = new Set(["read", "owner-read", "stream", "bootstrap"]);
 
 const SESSION = "s".repeat(43);
 const HASH = "a".repeat(32);
-/** A path for one route of each kind of reader: the feed, a history, its files, a task's record, the Shelf, memory. */
-const SAMPLES = [
-  "/api/v1/events",
-  "/api/v1/sessions",
-  `/api/v1/sessions/${SESSION}/messages`,
-  `/api/v1/sessions/${SESSION}/media`,
-  `/api/v1/sessions/${SESSION}/outgoing/${HASH}`,
-  `/api/v1/sessions/${SESSION}/tasks/a1/transcript`,
-  "/api/v1/subsessions",
-  `/api/v1/subsessions/s1/attachments/${HASH}`,
-  "/api/v1/shelf",
-  "/api/v1/memory/file",
-  "/api/v1/settings",
-  "/api/v1/group-policies",
-];
+/** Values that fill a route's capture groups: each group takes the first that matches it. */
+const FILLERS = [SESSION, HASH, "0b8f8d7e-1c2a-4b3c-8d4e-5f6a7b8c9d0e", "s1", "t-1", "a1", "1", "SOUL.md", "x"];
+
+/** One path a route serves: its literal path, or its pattern with each capture group filled. */
+function samplePath(path: string | RegExp): string {
+  if (typeof path === "string") return path;
+  const source = path.source.replace(/^\^/, "").replace(/\$$/, "");
+  let out = "";
+  for (let i = 0; i < source.length; i++) {
+    if (source[i] === "\\") { out += source[++i]; continue; }
+    if (source[i] !== "(") { out += source[i]; continue; }
+    let depth = 0;
+    let j = i;
+    for (; j < source.length; j++) {
+      if (source[j] === "\\") { j++; continue; }
+      if (source[j] === "(") depth++;
+      if (source[j] === ")" && --depth === 0) break;
+    }
+    // An optional group is left out.
+    if (source[j + 1] === "?") { i = j + 1; continue; }
+    const body = source.slice(i, j + 1);
+    const group = new RegExp(`^${body}$`);
+    const filler = /^\([\w.-]+(?:\|[\w.-]+)+\)$/.test(body) ? body.slice(1, -1).split("|")[0] : FILLERS.find((f) => group.test(f));
+    if (filler === undefined) throw new Error(`no filler for ${source.slice(i, j + 1)} in ${path.source}: add one`);
+    out += filler;
+    i = j;
+  }
+  if (!path.test(out)) throw new Error(`sample ${out} does not match ${path.source}`);
+  return out;
+}
 
 let root: string;
 let web: WebService;
@@ -56,24 +71,22 @@ describe("mechanism web-route: the web UI's readers", () => {
     expect(reads.filter((route) => !LOGIN_GATES.has(route.gate)).map((route) => String(route.path))).toEqual([]);
   });
 
-  it("each sampled reader refuses a request without the owner's login", async () => {
-    for (const path of SAMPLES) {
-      const served = ROUTES.some((route) => route.method === "GET" && (typeof route.path === "string" ? route.path === path : route.path.test(path)));
-      expect(served, `${path} is not a route any more: pick another sample`).toBe(true);
-      // 401 at the login; a file route may be turned away at the front door first (403).
-      expect([401, 403], path).toContain((await web.call(path, { headers: { cookie: undefined } })).status);
-    }
-    expect((await web.call("/api/v1/bootstrap", { headers: { cookie: undefined } })).status).toBe(401);
-  });
-
-  it("so for every column of the matrix, the readers reach only the owner", () => {
-    const wrong: string[] = [];
-    for (const row of rowsOf("web-route")) {
-      for (const audience of AUDIENCE_IDS) {
-        const cell = row.cells[audience];
-        if (isChecked(cell) && expectedOf(cell) !== "denied") wrong.push(`${row.id} × ${audience}: the login lets only the owner read, so it is denied`);
+  it("every route but pairing refuses a request without the owner's login: a read with 401 (a file route may be turned away at the front door, 403), anything else with 401, 403 or 405", async () => {
+    const served: string[] = [];
+    for (const route of ROUTES.filter((r) => r.gate !== "pair")) {
+      const path = samplePath(route.path);
+      for (const method of ([] as string[]).concat(route.method).map((m) => (m === "*" ? "GET" : m))) {
+        const status = (await web.call(path, { method, headers: { cookie: undefined } })).status;
+        if (!(method === "GET" ? [401, 403] : [401, 403, 405]).includes(status)) served.push(`${method} ${path}: ${status}`);
       }
     }
-    expect(wrong).toEqual([]);
+    expect(served).toEqual([]);
+    expect(ROUTES.length).toBeGreaterThan(90);
+  });
+
+  it("so no column of the matrix is checked here: the web's cells are declared, each with this test as the reason", () => {
+    const cells = rowsOf("web-route").flatMap((row) => AUDIENCE_IDS.map((audience) => row.cells[audience]));
+    expect(cells.length).toBeGreaterThan(0);
+    expect(cells.filter((cell) => !/^(declared-only: denied: .*audience-matrix-web\.test\.ts|n\/a: )/.test(cell))).toEqual([]);
   });
 });

@@ -53,7 +53,8 @@ export interface World {
   sessionPath: string;
   archivePath: string;
   triggerPath: string;
-  /** Local date tags of the two fixture days. */
+  /** Local date tags of the fixture days: day 0 is before the range a daily rollup of day 1 takes. */
+  day0: string;
   day1: string;
   day2: string;
 }
@@ -94,6 +95,7 @@ export function makeWorld(): World {
     sessionPath: getSdkSessionPath(sid, sdkDir),
     archivePath: compactionArchivePath(sessionsDir, sid),
     triggerPath: getCompactTriggerPath(sid, sdkDir),
+    day0: localDateTag(new Date(now - 5 * 86_400_000)),
     day1: localDateTag(new Date(now - 3 * 86_400_000)),
     day2: localDateTag(new Date(now - 86_400_000)),
   };
@@ -129,7 +131,8 @@ export interface Fixture {
 const at = (day: string, hhmm: string) => new Date(`${day}T${hhmm}:00`).toISOString();
 
 /**
- * One session as the SDK writes it, with what each rewriter must carry: day 1
+ * One session as the SDK writes it, with what each rewriter must carry: day 0
+ * (two records before any range a test compacts), day 1
  * (a tool round with a bulky result, an image, a tomo-event envelope, an
  * attachment and an unparseable line between them), day 2 (the fresh tail,
  * with a high usage reading, another unparseable line, bookkeeping records
@@ -142,7 +145,7 @@ export function sessionFixture(w: World, opts: FixtureOpts = {}): Fixture {
   let n = 0;
   const base = { isSidechain: false, sessionId: w.sid, cwd: w.workspace, version: "2.1.94", userType: "external", entrypoint: "cli", gitBranch: "HEAD" };
   const rec = (day: string, hhmm: string, fields: Record<string, unknown>, chain = true): string => {
-    const uuid = `${day === w.day1 ? "d1" : "d2"}-${String(n++).padStart(2, "0")}-0000-0000-000000000000`;
+    const uuid = `${day === w.day0 ? "d0" : day === w.day1 ? "d1" : "d2"}-${String(n++).padStart(2, "0")}-0000-0000-000000000000`;
     lines.push(JSON.stringify({ ...base, parentUuid: parent, uuid, timestamp: at(day, hhmm), ...fields }));
     if (day === w.day1) day1.push(uuid);
     if (chain) parent = uuid;
@@ -161,6 +164,8 @@ export function sessionFixture(w: World, opts: FixtureOpts = {}): Fixture {
     }));
     parent = "s0-00-0000-0000-000000000000";
   }
+  rec(w.day0, "18:00", user([{ type: "text", text: "Remind me to water the roses" }]));
+  rec(w.day0, "18:01", assistant([{ type: "text", text: "I will." }]));
   rec(w.day1, "09:00", user([{ type: "text", text: "How are the roses doing?" }]));
   rec(w.day1, "09:01", assistant([{ type: "text", text: "Let me look at the garden notes." }]));
   rec(w.day1, "09:01", { type: "attachment", attachment: { type: "todo_reminder", content: [] } }, false);
@@ -215,6 +220,10 @@ export interface Scenario {
   others?: RewriteMode[];
   /** Several rewrites in one operation that clears the reload trigger itself (forced compaction): no trigger or outcome checks. */
   compound?: true;
+  /** Its contract says it never throws: a throw is a violation (`threw`). */
+  neverThrows?: true;
+  /** Run on the fixture before the operation, with no actor (what an earlier run left). */
+  prepare?: (w: World) => Promise<unknown>;
 }
 
 /** The chain loader as compactSessionChecked calls it, with an await point the harness can place async actions at. */
@@ -298,9 +307,18 @@ export const FORCE: Scenario = {
 };
 
 export const PRUNE: Scenario = { name: "prune", mode: "prune", op: prune, rerun: prune };
-export const RELINK: Scenario = { name: "relink", mode: "relink", fixture: { orphan: true }, op: relink, rerun: relink };
+// Relink and repair run in `prepareResume`, whose contract is that it never throws ("a repair that failed" is logged).
+export const RELINK: Scenario = { name: "relink", mode: "relink", fixture: { orphan: true }, op: relink, rerun: relink, neverThrows: true };
 export const CAP: Scenario = { name: "cap", mode: "cap", op: cap, rerun: cap };
-export const REPAIR: Scenario = { name: "repair", mode: "repair", fixture: { emptyText: true, noRaw: true }, op: repair, rerun: repair };
+export const REPAIR: Scenario = { name: "repair", mode: "repair", fixture: { emptyText: true, noRaw: true }, op: repair, rerun: repair, neverThrows: true };
+
+/** The day's rollup run again over the block an earlier run left: the block is rebuilt, the old one archived as superseded. */
+export const REBUILD: Scenario = {
+  ...COMPACT,
+  name: "rebuild",
+  prepare: (w) => rollup(w, (sid, dir) => getSessionMessages(sid, { dir })),
+  range: () => [],
+};
 
 // ---------------------------------------------------------------------------
 // Appenders
@@ -476,6 +494,14 @@ export async function runOnce(s: Scenario, opts: RunOptions = {}): Promise<RunRe
   const w = makeWorld();
   try {
     const fixture = sessionFixture(w, s.fixture);
+    if (s.prepare) {
+      await s.prepare(w);
+      // A resume consumed that run's trigger.
+      rmSync(w.triggerPath, { force: true });
+      fixture.text = readFileSync(w.sessionPath, "utf8");
+      // The records it removed are in the archive already: no later run is answerable for them.
+      fixture.day1 = [];
+    }
     const r = await runOp(w, "session", () => s.op(w), opts);
     const afterOp = {
       session: readOrNull(w.sessionPath), triggered: existsSync(w.triggerPath), outcome: r.outcome, published: r.published,
@@ -500,6 +526,7 @@ export async function runOnce(s: Scenario, opts: RunOptions = {}): Promise<RunRe
       mode: s.mode,
       others: [...(s.others ?? []), ...(opts.others ?? [])],
       ...(s.compound ? { compound: true } : {}),
+      ...(s.neverThrows ? { neverThrows: true } : {}),
       original: fixture.text,
       appended: r.app.lines,
       ...(r.app.partial !== undefined ? { partialLeft: r.app.partial } : {}),
@@ -530,7 +557,8 @@ export type Tally = Map<string, string[]>;
 
 /** Appended records get fresh uuids every run, and a day-1 code is the same for each of its records: one code each. */
 function normalized(code: string): string {
-  return code.replace(/ap-\d+-0000-0000-000000000000/g, "ap*").replace(/d1-\d\d-0000-0000-000000000000/g, "d1*");
+  // A summary's uuid is random: `block*`.
+  return code.replace(/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/g, "block*").replace(/ap-\d+-0000-0000-000000000000/g, "ap*").replace(/d[01]-\d\d-0000-0000-000000000000/g, (m) => `${m.slice(0, 2)}*`);
 }
 
 function addTo(t: Tally, codes: string[], where: string): void {
@@ -594,6 +622,8 @@ export type Placement =
   | "append"
   /** Another writer opened the path just before the rename and writes just before a later point, or after the operation. */
   | "held"
+  /** As `held`, with a line that does not parse (the drain must carry it as it is). */
+  | "held-raw"
   /** Half a line before one point, the rest through the same fd before a later one, after the operation, or never. */
   | "partial"
   /** A second rewriter runs whole just before the point (every point; at a load point it is awaited). */
@@ -622,7 +652,8 @@ export async function interleave(r: Runnable, place: Placement): Promise<{ tally
   const schedule: Array<{ where: string; setup: NonNullable<RunOptions["setup"]>; after?: RunOptions["after"] }> = [];
   if (place === "append") {
     for (const p of pts) schedule.push({ where: at(p.index), setup: (w, app) => seam.at("cli", p.index, () => pathAppend(r.target(w), r.line(w), app)) });
-  } else if (place === "held") {
+  } else if (place === "held" || place === "held-raw") {
+    const lineOf = place === "held" ? r.line : () => `{"held": unparseable ${String(Math.random()).slice(2, 8)}`;
     const rename = pts.find((p) => p.op === "rename" && p.role === r.role);
     for (const m of rename ? [...pts.filter((p) => p.index > rename.index).map((p) => p.index), END] : []) {
       let h: { write: () => void } | undefined;
@@ -630,7 +661,7 @@ export async function interleave(r: Runnable, place: Placement): Promise<{ tally
       schedule.push({
         where: `held to ${at(m)}`,
         setup: (w, app) => {
-          seam.at("cli", rename!.index, () => { h = heldAppend(r.target(w), r.line(w), app); });
+          seam.at("cli", rename!.index, () => { h = heldAppend(r.target(w), lineOf(w), app); });
           if (m !== END) seam.at("cli", m, write);
         },
         ...(m === END ? { after: write } : {}),

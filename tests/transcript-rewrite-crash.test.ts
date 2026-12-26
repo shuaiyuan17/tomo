@@ -102,13 +102,15 @@ describe("usage cap", () => {
 
 describe("repair before resume", () => {
   const r = sdk(REPAIR);
-  it("killed before or after each write point, or a read fails: nothing", async () => {
+  it("killed before or after each write point: nothing", async () => {
     await expectRun(r, KILL_BEFORE, {}, 5);
     await expectRun(r, KILL_AFTER, {}, 5);
-    await expectRun(r, EIO_READS, {}, 5);
   });
+  it("a failed read of the whole file throws out of prepareResume, which must not throw", () =>
+    expectRun(r, EIO_READS, { threw: { id: "F7", at: ["readFile:session"] } }, 5));
   for (const inj of [ENOSPC, ENOSPC_TORN, EIO, EACCES]) {
-    it(`a write fault: ${JSON.stringify(inj)}`, () => expectRun(r, inj, writeFaults(false), 5));
+    it(`a write fault: ${JSON.stringify(inj)} (the backup copy throws: F7)`, () =>
+      expectRun(r, inj, { ...writeFaults(false), threw: { id: "F7", at: ["copyFile:session.bak"] } }, 5));
   }
 });
 

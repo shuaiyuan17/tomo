@@ -34,6 +34,9 @@ for (const [s, n] of [[COMPACT, 40], [PRUNE, 30]] as const) {
     it("a whole line appended before any point is kept, once, in order", () => expectPlaced(r, "append", {}, n));
     it("a write through an fd opened before the rename is drained, unless it lands after the drain", () =>
       expectPlaced(r, "held", { "lost:ap*": HELD_AFTER_DRAIN }, 6));
+    // `lost-raw:2`: the third unparseable line, after the fixture's two.
+    it("an unparseable line written through such an fd is drained as it is", () =>
+      expectPlaced(r, "held-raw", { "lost-raw:2": HELD_AFTER_DRAIN }, 6));
     it("a line written in two halves is waited for, or refused, unless it starts after the last read and ends after the drain", () =>
       expectPlaced(r, "partial", {
         // Started after the splice's last read, finished after the drain: renamed over, then written to the old inode.

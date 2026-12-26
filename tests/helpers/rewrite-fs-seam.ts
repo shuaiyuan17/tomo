@@ -24,6 +24,12 @@ import type * as Fs from "node:fs";
 
 type RealFs = typeof Fs;
 
+/** An fs call the seam has no wrapper of its own for, by name: does it change the disk? Unknown calls are points too. */
+const WRITE_LIKE = /write|append|trunc|rename|unlink|^rm|mkdir|mkdtemp|chmod|chown|copy|^cp$|link|utimes|sync$/i;
+
+/** Ops the seam names that only read. */
+const READ_OPS = new Set(["open-r", "read", "fstat", "stat", "lstat", "readdir", "readFile", "exists", "sleep", "load"]);
+
 /** Ops that change what is on disk. */
 const WRITE_OPS = new Set([
   "open-w", "write", "writeFile", "appendFile", "fsync", "rename", "unlink", "link", "mkdir", "rm", "rmdir", "chmod", "copyFile", "utimes",
@@ -186,7 +192,7 @@ class FsSeamImpl {
     const label = `${op}:${role}`;
     const index = this.counts.get(actor) ?? 0;
     this.counts.set(actor, index + 1);
-    const point: Point = { actor, index, op, role, label, write: WRITE_OPS.has(op) };
+    const point: Point = { actor, index, op, role, label, write: WRITE_OPS.has(op) || (!READ_OPS.has(op) && WRITE_LIKE.test(op)) };
     this.points.push(point);
     for (const fn of this.before.get(`${actor}#${index}`) ?? []) fn();
     this.onPoint?.(point);
@@ -323,6 +329,15 @@ export function seamFs(real: RealFs): RealFs {
       }
     },
   };
+  // Every other synchronous call is a point as well, named after the call, so a call the code starts making is never invisible.
+  for (const [name, fn] of Object.entries(r)) {
+    if (!name.endsWith("Sync") || name in wrapped || typeof fn !== "function") continue;
+    const op = name.slice(0, -"Sync".length);
+    wrapped[name] = Object.assign((...a: unknown[]) => {
+      const p = pathArg(a[0]);
+      return seam.call(op, p === undefined ? seam.fdRole(a[0]) : roleOf(p), () => fn(...a));
+    }, fn);
+  }
   const out = { ...real, ...wrapped } as unknown as RealFs;
   return { ...out, default: out } as unknown as RealFs;
 }

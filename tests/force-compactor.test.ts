@@ -598,11 +598,12 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
     for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
     expect(gate.isBlocked("dm:owner")).toBe(true);
     // The next run's release throws: the run rejects, and nothing reports its end to the gate.
-    deps.hold.mockImplementation((key: string) => ({ key, release: () => { throw new Error("boom"); } }));
+    const hold = vi.mocked(deps.hold);
+    hold.mockImplementation((key: string) => ({ key, release: () => { throw new Error("boom"); } }));
     await advance(60 * 60_000);
-    const holds = deps.hold.mock.calls.length;
+    const holds = hold.mock.calls.length;
     await advance(5 * 60 * 60_000);
-    expect(deps.hold.mock.calls.length).toBeGreaterThan(holds);
+    expect(hold.mock.calls.length).toBeGreaterThan(holds);
     expect(gate.isBlocked("dm:owner")).toBe(true);
   });
 

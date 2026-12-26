@@ -287,8 +287,9 @@ const groupAddressed: JourneyRun = async ({ h, side }) => {
   expect(inGroup[0]!.replyTo).toBe(m.id);
   // Nothing of the group's turn went to the owner's DM.
   expect(textsIn(side, side.ownerChat)).toEqual(["Noted."]);
-  // The group's own session, on the group prompt, never told the owner's words.
+  // The group's own session, on the group prompt variant (a marker: the workspace is mocked), a fresh CLI (resuming no one's conversation), never given the owner's words as prompt text.
   expect(h.prompts(key)).toEqual([expect.stringContaining(m.text)]);
+  expect(scriptedSdk.queries.filter((q) => q.key === key).map((q) => q.options.resume)).toEqual([undefined]);
   expect(h.systemPrompts(key).every((p) => p.includes(GROUP_PROMPT_MARK))).toBe(true);
   expect(h.prompts(key).join("\n")).not.toContain(secret.text);
   expect(h.transcript(key).map((l) => l.content).join("\n")).not.toContain("4417");
@@ -876,7 +877,7 @@ export const JOURNEYS: Journey[] = [
   },
   {
     id: "group-addressed",
-    title: "an allowlisted group addressing Tomo: the reply lands in the group, on the group's own session, without the owner's words",
+    title: "an allowlisted group addressing Tomo: answered in the group, threaded to the message, on the group's own session and prompt variant, the owner's DM words absent from its prompt text and transcript",
     telegram: groupAddressed,
     imessage: groupAddressed,
     web: { notApplicable: "groups are read-only on the web" },

@@ -119,6 +119,13 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
 
 What each journey asserts is its title in `JOURNEYS` and the comments in its body. Notes:
 
+- **What `group-addressed` proves about privacy, and what it does not.** It proves four things:
+  - the reply lands in the group, threaded to the message;
+  - the group's turn runs on the group's own session, on a fresh CLI that resumes no conversation;
+  - that turn uses the group prompt variant. This is seen only as a marker, because the workspace is mocked;
+  - the owner's DM words are absent from the group's prompt text and transcript.
+
+  It does not prove that private memory stays out of the system prompt's content, the tools, the shell, or attachments. A leak along any of those paths would still pass this journey. Those paths are covered by the audience matrix (`docs/audience-matrix.md`, landing separately).
 - **Stop** has no affordance in Telegram or iMessage: `agent.stopTurn` is reached only from the web. `/new` is the only way to end a running turn from a chat app (`new-mid-turn`).
 - **Attachments**: "cleaned up" means the bytes live only in the saved copy under the workspace. They are not in the inbox, a transcript, a half-written `.partial` file in the workspace, or any other file of Tomo's (`attachment-*-in`; only the saved copy and the message's source are set aside). Nothing deletes saved copies (`docs/channels.md`, Files). The temporary copy a Telegram voice message gets for transcription is not covered: transcription is off in the harness.
 - **A stated cost, end to end**: `queued-behind-media-crash` shows the loss window that `TelegramChannel.ingest` and `docs/ingress-recovery-invariants.md` describe. A slow video and a text queued behind it in the same chat are both confirmed to Telegram before either reaches the inbox, so a crash then loses both. It is not counted as a finding here because it is already documented.

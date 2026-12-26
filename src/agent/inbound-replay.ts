@@ -321,10 +321,11 @@ function attachmentWhere(path: string | undefined): string {
 function sentAfter(tail: readonly SessionMessage[] | undefined, inboxId: string): string {
   const at = tail?.findIndex((m) => m.role === "user" && m.inboxId === inboxId) ?? -1;
   if (!tail || at < 0) return "When Tomo restarted, its record did not show whether anything was sent after it.";
-  const after = tail.slice(at + 1).filter((m) => m.role === "assistant"
-    && ![INBOX_NOT_PROCESSED_PREFIX, DELIVERY_FAILED_MARKER, NOT_DELIVERED_MARKER].some((p) => m.content.startsWith(p)));
+  const replies = tail.slice(at + 1).filter((m) => m.role === "assistant" && !m.content.startsWith(INBOX_NOT_PROCESSED_PREFIX));
+  const after = replies.filter((m) => ![DELIVERY_FAILED_MARKER, NOT_DELIVERED_MARKER].some((p) => m.content.startsWith(p)));
   if (after.some((m) => m.content.startsWith(DELIVERY_UNKNOWN_MARKER))) return "When Tomo restarted, a reply to it had been going out, and whether it reached them was not known.";
   if (after.length > 0) return "When Tomo restarted, its record showed something sent in this conversation after it: check it before answering again.";
+  if (replies.length > 0) return "When Tomo restarted, its record showed a reply to it that was not delivered.";
   return "When Tomo restarted, its record showed nothing sent after it (a reply going out the moment Tomo stopped may still have arrived).";
 }
 

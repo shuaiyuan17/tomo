@@ -78,6 +78,8 @@ describe("InterruptedWakes", () => {
     expect(s.runs[0]!.prompt).toMatch(/<tomo-event type="inbox" name="wake"[\s\S]*NO_REPLY/);
     // iMessage marks every group message as addressing Tomo: the prompt says what a listen-only group is owed.
     expect(s.runs[0]!.prompt).toContain("In a group where you only listen, nothing is owed unless you were addressed.");
+    // A reply the record lost (F10): the model's own conversation still has it.
+    expect(s.runs[0]!.prompt).toContain("If your own conversation shows a reply you wrote to a message, take it that it arrived unless the note says it was not delivered");
     expect(s.stored.size).toBe(0);
   });
 
@@ -292,9 +294,10 @@ describe("InboxReplay: the interrupted note and its wake mark", () => {
       .toContain("[When Tomo restarted, a reply to it had been going out, and whether it reached them was not known.]");
     expect(replay([row("a", OWNER)], [line("assistant", "earlier"), line("user", "text a", "a"), line("assistant", "[not processed — shutting down]")]).note(OWNER))
       .toContain(NOTHING);
-    // A block recorded as failed, or kept out of a strict-delivery chat, was not sent.
+    // A block recorded as failed, or kept out of a strict-delivery chat, was not sent, and the note says so.
     for (const marker of [DELIVERY_FAILED_MARKER, NOT_DELIVERED_MARKER]) {
-      expect(replay([row("a", OWNER)], [line("user", "text a", "a"), line("assistant", `${marker}here you go`)]).note(OWNER)).toContain(NOTHING);
+      expect(replay([row("a", OWNER)], [line("user", "text a", "a"), line("assistant", `${marker}here you go`)]).note(OWNER))
+        .toContain("[When Tomo restarted, its record showed a reply to it that was not delivered.]");
     }
     // Only what followed the message's own entry counts, not a reply to an earlier one.
     expect(replay([row("a", OWNER)], [line("user", "older", "z"), line("assistant", "re: older"), line("user", "text a", "a")]).note(OWNER)).toContain(NOTHING);

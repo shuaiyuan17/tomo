@@ -38,7 +38,9 @@ const WAKE_MAX_ATTEMPTS = 2;
 const wakePrompt = (): string => formatTomoEvent("inbox",
   "Tomo has just started again. The interrupted note above lists what a turn was answering when Tomo stopped, "
   + "and what the record shows was sent after each message. Check the conversation: if the sender has not had "
-  + "the answer, answer now, without repeating what they already have. In a group where you only listen, nothing "
+  + "the answer, answer now, without repeating what they already have. If your own conversation shows a reply you "
+  + "wrote to a message, take it that it arrived unless the note says it was not delivered (a reply can reach them "
+  + "before Tomo's record of it is written). In a group where you only listen, nothing "
   + "is owed unless you were addressed. If it was answered, or nothing is owed, reply NO_REPLY.", { name: "wake" });
 
 

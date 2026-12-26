@@ -95,15 +95,17 @@ export function sdkForceSummarizer(opts: ForceSummarizerOptions): (stretch: Stre
         },
       });
       let text = "";
+      let answerFailed = false;
       for await (const msg of q) {
         evidence = noteEvidence(evidence, msg);
+        if (msg.type === "assistant") answerFailed = typeof msg.error === "string";
         if (msg.type === "result") {
           try {
             opts.onUsage?.(sdkCallUsage(msg as unknown as SdkResultLike, model));
           } catch (err) {
             log.warn({ err: errorMessage(err) }, "Forced compaction: could not record the summary call's usage");
           }
-          if (msg.subtype !== "success" || msg.is_error) {
+          if (msg.subtype !== "success" || msg.is_error || answerFailed) {
             detail = msg.subtype === "success" ? msg.result : (msg as { errors?: string[] }).errors?.join("; ");
             throw new Error(`summary call failed (${msg.subtype}): ${detail ?? "no detail"}`);
           }

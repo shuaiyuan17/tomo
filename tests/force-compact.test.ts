@@ -312,6 +312,7 @@ describe("selectOldestStretch", () => {
     expect(summaryRejection("")).toMatch(/empty/);
     expect(summaryRejection("Prompt is too long")).toMatch(/short|error/);
     expect(summaryRejection("API Error: 529 overloaded — the summary model is unavailable right now, try later")).toMatch(/error/);
+    expect(summaryRejection(`Error: the build failed all morning. ${"The owner and Tomo traced it to a stale lock file. ".repeat(12)}`)).toBeNull();
     expect(summaryRejection("x ".repeat(40_000))).toMatch(/over/);
     expect(summaryRejection("2026-11-22: owner asked about the release; decided to ship Friday.")).toBeNull();
   });
@@ -403,6 +404,24 @@ describe("forceCompactSession", () => {
     // The stale reading must not keep the CLI from asking the API meanwhile.
     expect(r.usageCurrent).toBe(true);
     expect(cliAnchorUsage(fileEvents(b.sessionId))).toBe(r.afterTokens);
+  });
+
+  it.each(["Error: ", "API Error: 529 ", "Prompt is too long, ", "Failed to authenticate, ", "Not logged in, ", "You've hit your weekly limit, "])("takes a long summary that opens with %j for what it is", async (opening) => {
+    const b = build({ usage: 977_000 });
+    const text = `${opening}said the log all morning. ${"The owner and Tomo traced it to a stale lock file. ".repeat(12)}`;
+    const r = await forceCompactSession({ ...common(), sdkSessionId: b.sessionId, ...windowAt(b.sessionId, 96), summarize: async () => text });
+    expect(r.errors).toEqual([]);
+    expect(r.summarized.map((x) => x.blockTag)).toEqual(["daily 2026-11-22"]);
+    expect(JSON.stringify(fileEvents(b.sessionId))).toContain("traced it to a stale lock file");
+  });
+
+  it("takes a long API error with its body for an error", async () => {
+    const b = build({ usage: 977_000 });
+    const text = `API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"${"overloaded ".repeat(40)}"}}`;
+    const r = await forceCompactSession({ ...common(), sdkSessionId: b.sessionId, ...windowAt(b.sessionId, 96), summarize: async () => text });
+    expect(r.summarized).toEqual([]);
+    expect(r.archived).toEqual([]);
+    expect(r.summaryUnavailable).toMatchObject({ unclear: false });
   });
 
   it("prunes all the same when no summary can be had", async () => {
@@ -614,7 +633,7 @@ describe("a session the estimate undercounts", () => {
     const deps = {
       hold: (key: string) => ({ key, release: () => {} }),
       quiesce: async (_h: unknown, beforeClose: () => boolean) => (beforeClose() ? b.sessionId : null),
-      markInterrupted: () => [], sessionClosed: () => {}, queueNote: () => true, notifyOwner: async () => true,
+      sdkSessionId: () => b.sessionId, markInterrupted: () => [], sessionClosed: () => {}, queueNote: () => true, notifyOwner: async () => true,
       groupTitle: () => undefined, reportInterrupted: () => {}, now: () => account.now,
       compact: async ({ key: _key, ...args }) => {
         const r = await forceCompactSession({

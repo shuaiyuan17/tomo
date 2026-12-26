@@ -31,6 +31,7 @@ function makeDeps(over: Partial<Omit<ForceCompactorDeps, "notifyOwner" | "queueN
     quiesce: vi.fn(async (_h: unknown, beforeClose: () => boolean) => { events.push("quiesce"); return beforeClose() ? "sdk-1" : null; }),
     markInterrupted: vi.fn(() => { events.push("mark"); return [agent]; }),
     sessionClosed: vi.fn(),
+    sdkSessionId: vi.fn<ForceCompactorDeps["sdkSessionId"]>(() => "sdk-1"),
     compact: vi.fn(async () => { events.push("compact"); return okReport(); }),
     queueNote: vi.fn((_k: string, _n: string) => { events.push("note"); return true; }),
     notifyOwner: vi.fn<ForceCompactorDeps["notifyOwner"]>(async () => { events.push("owner"); return true; }),
@@ -441,6 +442,113 @@ describe("no summary to be had for now", () => {
     expect(t.fc.maybeStart("dm:owner", reading(960), "threshold")).toBe(false);
     expect(await t.refuse()).toBe(false);
     expect(t.fc.maybeStart("dm:owner", reading(300), "threshold")).toBe(false);
+    expect(await t.refuse()).toBe(true);
+  });
+});
+
+describe("blocked", () => {
+  const START = new Date(2026, 10, 23, 15, 0).getTime();
+  const HOUR = 60 * 60_000;
+  const KEY = "dm:owner";
+  const noSummary = okReport({ ok: false, summarized: [], usageCurrent: true, errors: ["x"], summaryUnavailable: { reason: "limit", unclear: false } });
+  function setup(compact: () => ForceCompactReport) {
+    const clock = { now: START };
+    const session = { id: "sdk-1" };
+    const hold = vi.fn((key: string) => ({ key, release: () => {} }));
+    const run = vi.fn<ForceCompactorDeps["compact"]>(async () => compact());
+    const { deps } = makeDeps({ hold, compact: run, sdkSessionId: () => session.id, now: () => clock.now });
+    const fc = new ForceCompactor(deps);
+    const refuse = async () => {
+      const started = fc.maybeStart(KEY, reading(1060, 1000, false, 0), "prompt-too-long");
+      await fc.running(KEY);
+      return started;
+    };
+    return { clock, session, deps, hold, run, fc, refuse };
+  }
+  /** Refused, with the summary model unavailable; the second refusal proves the session full. */
+  async function waiting() {
+    const t = setup(() => noSummary);
+    await t.refuse();
+    expect(t.fc.blocked(KEY)).toBeUndefined(); // its readings are capped: the next turn may get through
+    expect(await t.refuse()).toBe(false);
+    return { ...t, block: { reason: "waiting-for-summary", until: START + SUMMARY_WAIT_MS } };
+  }
+  async function gaveUp() {
+    const t = setup(() => okReport());
+    for (let i = 0; i < FORCE_COMPACT_MAX_PER_HOUR; i++) { await t.refuse(); t.clock.now += 60_000; }
+    expect(t.fc.blocked(KEY)).toBeUndefined(); // the last run is not judged yet
+    expect(await t.refuse()).toBe(false);
+    return { ...t, block: { reason: "gave-up", until: START + HOUR } };
+  }
+
+  describe.each([["waiting for a summary", waiting], ["given up", gaveUp]])("%s", (_what, state) => {
+    it("holds until its time to the millisecond, and the refused turn let in then starts a run", async () => {
+      const t = await state();
+      expect(t.fc.blocked(KEY)).toEqual(t.block);
+      expect(t.fc.blocked("telegram:-100")).toBeUndefined();
+      t.clock.now = t.block.until - 1;
+      expect(t.fc.blocked(KEY)).toEqual(t.block);
+      expect(await t.refuse()).toBe(false);
+      expect(t.fc.blocked(KEY)).toEqual(t.block);
+
+      const runs = t.run.mock.calls.length;
+      t.clock.now = t.block.until;
+      expect(t.fc.blocked(KEY)).toBeUndefined();
+      expect(await t.refuse()).toBe(true);
+      expect(t.run).toHaveBeenCalledTimes(runs + 1);
+    });
+
+    it("is over when a turn gets through, someone else compacts, the session changes or the feature is off", async () => {
+      const through = await state();
+      through.fc.maybeStart(KEY, reading(960), "threshold"); // over the threshold still, but it ran
+      expect(through.fc.blocked(KEY)).toBeUndefined();
+
+      const compacted = await state();
+      compacted.fc.noteCompacted(KEY);
+      expect(compacted.fc.blocked(KEY)).toBeUndefined();
+
+      const changed = await state();
+      changed.session.id = "sdk-2";
+      expect(changed.fc.blocked(KEY)).toBeUndefined();
+
+      const off = await state();
+      cfg.lcm.forceCompactAtPct = 0;
+      expect(off.fc.blocked(KEY)).toBeUndefined();
+      cfg.lcm.forceCompactAtPct = 95;
+    });
+
+    it("another kind of failed turn changes nothing, and neither does asking", async () => {
+      const t = await state();
+      t.fc.maybeStart(KEY, reading(1060, 1000, false, 0), "turn-failed");
+      const calls = () => [t.hold.mock.calls, t.run.mock.calls, t.deps.notifyOwner.mock.calls, t.deps.queueNote.mock.calls].map((c) => c.length);
+      const before = calls();
+      t.clock.now = t.block.until;
+      for (let i = 0; i < 3; i++) expect(t.fc.blocked(KEY)).toBeUndefined();
+      t.clock.now = t.block.until - 1;
+      expect(t.fc.blocked(KEY)).toEqual(t.block);
+      expect(calls()).toEqual(before);
+    });
+  });
+
+  it("says so right after a run that could not summarize a session proven full", async () => {
+    const reports = [okReport(), noSummary];
+    const t = setup(() => reports.shift()!);
+    await t.refuse();
+    await t.refuse();
+    expect(t.fc.blocked(KEY)).toEqual({ reason: "waiting-for-summary", until: START + SUMMARY_WAIT_MS });
+  });
+
+  it("is not claimed for a session over the threshold whose turns get through", async () => {
+    const t = setup(() => noSummary);
+    t.fc.maybeStart(KEY, reading(990), "threshold");
+    await t.fc.running(KEY);
+    expect(t.fc.maybeStart(KEY, reading(990), "threshold")).toBe(false);
+    expect(t.fc.blocked(KEY)).toBeUndefined();
+  });
+
+  it("a new conversation does not wait for the old one's summary", async () => {
+    const t = await waiting();
+    t.session.id = "sdk-2";
     expect(await t.refuse()).toBe(true);
   });
 });

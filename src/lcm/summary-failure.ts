@@ -45,9 +45,23 @@ export function summaryRetryOf(detail: string, { kind, status, limited }: Summar
   return providerTrouble(detail) ? "later" : "unclear";
 }
 
+/** The CLI's error lines run to about 200 characters. */
+const MAX_ERROR_LINE_CHARS = 300;
+
+/**
+ * Whether a call's answer is an error line. A summary of a day of debugging may
+ * open with the same words, so only a short text counts, or an API error with
+ * its JSON body.
+ */
+export function isErrorLine(text: string): boolean {
+  const s = text.trim();
+  if (/^API Error: \d{3} \{/i.test(s)) return true;
+  return s.length <= MAX_ERROR_LINE_CHARS
+    && (/^(API Error|Prompt is too long|Error:|Failed to authenticate|Not logged in)/i.test(s) || isUsageLimitError(s));
+}
+
 /** A summary that is an error line in place of an answer, as the failure it is; null for a real one. */
 export function errorInPlaceOfSummary(summary: string): SummaryCallError | null {
   const s = summary.trim();
-  const isError = /^(API Error|Prompt is too long|Error:|Failed to authenticate|Not logged in)/i.test(s) || isUsageLimitError(s);
-  return isError ? new SummaryCallError(`summary call returned an error text: ${s.slice(0, 200)}`, summaryRetryOf(s)) : null;
+  return isErrorLine(s) ? new SummaryCallError(`summary call returned an error text: ${s.slice(0, 200)}`, summaryRetryOf(s)) : null;
 }

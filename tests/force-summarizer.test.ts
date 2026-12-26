@@ -132,6 +132,10 @@ describe("what a failed summary call says about trying again", () => {
     expect(await failed([apiError("invalid_request"), result("API Error: 400 odd")])).toEqual({ retry: "unclear" });
   });
 
+  it("later, by the typed error alone, when the result does not say it failed", async () => {
+    expect(await failed([apiError("overloaded"), result("a long text that names no error ".repeat(20), { is_error: false })])).toEqual({ retry: "later" });
+  });
+
   it("later when every account is full", async () => {
     routing.monitor = { forTurn: async () => undefined };
     try {

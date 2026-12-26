@@ -602,6 +602,7 @@ export function buildAgentParts(state: AgentState) {
   const forceCompactor = new ForceCompactor({
     hold: (key) => liveSessionManager.holdForForceCompact(key),
     quiesce: (hold, beforeClose) => liveSessionManager.quiesceForForceCompact(hold, beforeClose),
+    sdkSessionId: (key) => sessions.getSdkSessionId(key),
     markInterrupted: (key) => runningAgents ? runningAgents.markSessionInterrupted(key) : [],
     sessionClosed: (key) => runningAgents?.sessionClosed(key),
     compact: ({ key, sdkSessionId, contextUsed, contextMax, provenOver, archiveUnclear, signal }) => forceCompactSession({

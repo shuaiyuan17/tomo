@@ -11,7 +11,7 @@ import { pruneTools } from "./prune-tools.js";
 import { computeContextStatsFromEvents, estimateTokens } from "./stats.js";
 import { capStaleUsageInFile } from "./stale-usage.js";
 import { summaryStamp, toolCallText, toolResultText } from "./summary-input.js";
-import { SummaryCallError, errorInPlaceOfSummary, type SummaryRetry } from "./summary-failure.js";
+import { SummaryCallError, errorInPlaceOfSummary, isErrorLine, type SummaryRetry } from "./summary-failure.js";
 import { withoutHeaderForMerge } from "./summary-reader.js";
 
 /**
@@ -366,7 +366,7 @@ function selectRunFrom(
 export function summaryRejection(summary: string | null | undefined): string | null {
   const s = (summary ?? "").trim();
   if (s.length < 40) return "summary empty or too short";
-  if (/^(API Error|Prompt is too long|Error:)/i.test(s)) return "summary call returned an error text";
+  if (isErrorLine(s)) return "summary call returned an error text";
   if (estimateTokens(s) > FORCE_SUMMARY_MAX_TOKENS) return `summary over ${FORCE_SUMMARY_MAX_TOKENS} tokens`;
   return null;
 }

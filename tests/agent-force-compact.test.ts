@@ -64,3 +64,46 @@ it("a compact from elsewhere (`tomo lcm`) is told to the forced compactor", asyn
     noted.mockRestore();
   }
 });
+
+it("a session left refused shows as blocked until its time, and the turn that comes then starts a compaction", async () => {
+  const maybeStart = vi.spyOn(ForceCompactor.prototype, "maybeStart");
+  // Before the agent is built: the compactor takes its clock then.
+  const now = vi.spyOn(Date, "now");
+  const report = {
+    beforeTokens: 190_000, afterTokens: 180_000, contextMax: 200_000, pruned: null, summarized: [], archived: [], usageCapped: 0, usageCurrent: false,
+    reachedSafe: false, ok: false, errors: ["no summary"], summaryUnavailable: { reason: "limit", unclear: false },
+  };
+  vi.mocked(forceCompactSession).mockReset().mockResolvedValue(report);
+  resetConfig({ lcm: { ...mockConfig.lcm, forceCompactAtPct: 95 } as typeof mockConfig.lcm });
+  const agent = new Agent();
+  const channel = new MockChannel("telegram");
+  agent.addChannel(channel);
+  await agent.start();
+  try {
+    mockSdk.contextUsage = { totalTokens: 100_000, maxTokens: 200_000 };
+    await channel.simulateMessage(makeMsg({ chatId: "full" }));
+    await drainQueue(agent);
+    const compactor = maybeStart.mock.contexts[0] as ForceCompactor;
+    const refused = async () => {
+      mockSdk.nextResult = { subtype: "success", is_error: true, result: "Prompt is too long" };
+      await channel.simulateMessage(makeMsg({ chatId: "full" }));
+      await drainQueue(agent);
+      await compactor.running("telegram:full");
+    };
+    await refused();
+    expect(forceCompactSession).toHaveBeenCalledTimes(1);
+    const block = compactor.blocked("telegram:full");
+    expect(block).toMatchObject({ reason: "waiting-for-summary" });
+    await refused();
+    expect(forceCompactSession).toHaveBeenCalledTimes(1);
+
+    now.mockReturnValue(block!.until!);
+    expect(compactor.blocked("telegram:full")).toBeUndefined();
+    await refused();
+    expect(forceCompactSession).toHaveBeenCalledTimes(2);
+  } finally {
+    now.mockRestore();
+    await agent.stop();
+    maybeStart.mockRestore();
+  }
+});

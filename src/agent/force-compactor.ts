@@ -50,6 +50,8 @@ export const MAX_UNCLEAR_TRIES = 3;
 export interface ForceCompactorDeps {
   hold(key: string): ForceCompactHold | null;
   quiesce(hold: ForceCompactHold, beforeClose: () => boolean): Promise<string | null>;
+  /** The SDK session the key resumes now. */
+  sdkSessionId(key: string): string | undefined;
   /** Record the session's running background work as interrupted; null when the write failed, [] without a ledger. */
   markInterrupted(key: string): RunningTaskRecord[] | null;
   /** The session `markInterrupted` was called for is closed. */
@@ -68,6 +70,13 @@ export interface ForceCompactorDeps {
   now?: () => number;
 }
 
+/** Why a session that is refused for size is not being compacted, and when (ms epoch) the next refused turn starts a run again. */
+export interface CompactorBlock {
+  /** waiting-for-summary: no summary can be had for now; gave-up: the hour's runs are used up. */
+  reason: "waiting-for-summary" | "gave-up";
+  until?: number;
+}
+
 /** threshold: a turn that reached its result; prompt-too-long: refused for size; turn-failed: any other error result (judges nothing). */
 export type ForceCompactReason = "threshold" | "prompt-too-long" | "turn-failed";
 
@@ -83,6 +92,8 @@ export class ForceCompactor {
   private unprovenFit = new Map<string, string>();
   /** Per key: no summary could be had. `until`: when to try again; `unclear`: tries in a row that failed on one stretch for no known reason. */
   private summaryWaits = new Map<string, { session: string; until: number; unclear: number }>();
+  /** Per key, what `blocked` answers: set where a refused session is left uncompacted. */
+  private blocks = new Map<string, Required<CompactorBlock> & { session: string | undefined }>();
   private readonly now: () => number;
   private readonly shutdown = new AbortController();
 
@@ -122,6 +133,21 @@ export class ForceCompactor {
   /** Someone else compacted the session (`tomo lcm`, `lcm_rollup`): the size a refusal would be judged against is gone. */
   noteCompacted(key: string): void {
     this.unprovenFit.delete(key);
+    this.summaryWaits.delete(key);
+    this.blocks.delete(key);
+  }
+
+  /**
+   * Whether a turn on the key would only be refused for size again: its last
+   * one was, and no compaction starts before `until`. Undefined otherwise, so
+   * also for a session over the threshold whose turns still get through, and
+   * from `until` on: the next refused turn then starts a run. A query only:
+   * it changes nothing and starts nothing.
+   */
+  blocked(key: string): CompactorBlock | undefined {
+    const block = this.blocks.get(key);
+    if (!block || !ForceCompactor.enabled() || this.now() >= block.until || block.session !== this.deps.sdkSessionId(key)) return undefined;
+    return { reason: block.reason, until: block.until };
   }
 
   /**
@@ -137,7 +163,8 @@ export class ForceCompactor {
     if (real) this.windows.set(key, real.contextMax);
     if (this.inFlight.has(key)) return true;
     const pct = real ? (real.contextUsed / real.contextMax) * 100 : undefined;
-    if (this.waitingForSummary(key, reading, reason, pct)) return false;
+    const waitUntil = this.summaryWaitUntil(key, reading, reason, pct);
+    if (waitUntil !== undefined) return this.leave(key, reason, { reason: "waiting-for-summary", until: waitUntil });
     if (reason === "threshold" && (pct === undefined || pct < config.lcm.forceCompactAtPct)) return false;
     const contextMax = real?.contextMax ?? this.lastWindow(key);
     if (!contextMax) {
@@ -149,7 +176,7 @@ export class ForceCompactor {
     this.runs.set(key, recent);
     if (recent.length >= FORCE_COMPACT_MAX_PER_HOUR) {
       this.giveUp(key, recent.length, now);
-      return false;
+      return this.leave(key, reason, { reason: "gave-up", until: Math.min(...recent) + HOUR_MS });
     }
     const hold = this.deps.hold(key);
     if (!hold) {
@@ -157,6 +184,7 @@ export class ForceCompactor {
       return false;
     }
     recent.push(now);
+    this.blocks.delete(key);
     const beforePct = Math.round(pct ?? 100);
     // The reading calibrates the compaction's estimate only when the turn
     // reached the API: a turn the CLI refused locally (no tokens in or out)
@@ -179,19 +207,25 @@ export class ForceCompactor {
     return wait?.session === session ? wait.unclear : 0;
   }
 
-  /** Whether a run now would only fail again on the summary model. A turn that got through under the threshold ends the matter. */
-  private waitingForSummary(key: string, reading: QueryResult | null, reason: ForceCompactReason, pct: number | undefined): boolean {
+  /** No run for now. The session is blocked only when its turns are refused, not when one got through over the threshold. */
+  private leave(key: string, reason: ForceCompactReason, block: Required<CompactorBlock>): false {
+    if (reason === "prompt-too-long") this.blocks.set(key, { ...block, session: this.deps.sdkSessionId(key) });
+    return false;
+  }
+
+  /** Until when a run would only fail again on the summary model; undefined when one may start. A turn that got through under the threshold ends the wait. */
+  private summaryWaitUntil(key: string, reading: QueryResult | null, reason: ForceCompactReason, pct: number | undefined): number | undefined {
     const wait = this.summaryWaits.get(key);
-    if (!wait) return false;
+    if (!wait || wait.session !== this.deps.sdkSessionId(key)) return undefined;
     if (reason === "threshold" && reading && tokensIn(reading) && pct !== undefined && pct < config.lcm.forceCompactAtPct) {
       this.summaryWaits.delete(key);
-      return false;
+      return undefined;
     }
-    return this.now() < wait.until;
+    return this.now() < wait.until ? wait.until : undefined;
   }
 
   /** After a run: when the next may start, or that nothing is in its way. True when it is the first to end without a summary. */
-  private noteSummaries(key: string, session: string, report: ForceCompactReport): boolean {
+  private noteSummaries(key: string, session: string, report: ForceCompactReport, reason: ForceCompactReason, provenOver: boolean): boolean {
     const last = this.summaryWaits.get(key);
     const before = last?.session === session ? last : undefined;
     const missing = report.summaryUnavailable;
@@ -203,11 +237,10 @@ export class ForceCompactor {
     const { resetsAt } = missing;
     const known = resetsAt !== undefined && resetsAt > now && resetsAt - now <= MAX_RESET_WAIT_MS;
     const earlier = report.summarized.length > 0 ? 0 : before?.unclear ?? 0;
-    this.summaryWaits.set(key, {
-      session,
-      until: known ? resetsAt + RESET_SLACK_MS : now + SUMMARY_WAIT_MS,
-      unclear: earlier + (missing.unclear ? 1 : 0),
-    });
+    const until = known ? resetsAt + RESET_SLACK_MS : now + SUMMARY_WAIT_MS;
+    this.summaryWaits.set(key, { session, until, unclear: earlier + (missing.unclear ? 1 : 0) });
+    // An unproven estimate leaves it open whether the next turn is refused: that turn tells.
+    if (provenOver || !report.usageCurrent) this.leave(key, reason, { reason: "waiting-for-summary", until });
     // It says nothing about the session refilling.
     this.runs.get(key)?.pop();
     return !before;
@@ -235,7 +268,7 @@ export class ForceCompactor {
       } else {
         const provenOver = args.reason === "prompt-too-long" && this.unprovenFit.get(key) === sdkSessionId;
         report = await this.deps.compact({ key, sdkSessionId, contextUsed: args.contextUsed, contextMax: args.contextMax, provenOver, archiveUnclear: this.unclearTries(key, sdkSessionId) >= MAX_UNCLEAR_TRIES, signal: this.shutdown.signal });
-        firstWait = this.noteSummaries(key, sdkSessionId, report);
+        firstWait = this.noteSummaries(key, sdkSessionId, report, args.reason, provenOver);
         if (report.usageCurrent) this.unprovenFit.set(key, sdkSessionId);
         if (!report.ok) failure = report.errors.join("; ") || "the compaction did not complete";
       }
@@ -317,7 +350,10 @@ export class ForceCompactor {
   private verify(key: string, reading: QueryResult | null, reason: ForceCompactReason): void {
     if (this.inFlight.has(key)) return;
     const reachedApi = !!reading && tokensIn(reading);
-    if (reason === "threshold" && reachedApi) this.unprovenFit.delete(key);
+    if (reason === "threshold" && reachedApi) {
+      this.unprovenFit.delete(key);
+      this.blocks.delete(key);
+    }
     const pending = this.pendingVerify.get(key);
     if (!pending) return;
     // Judged once, on the turn's real outcome: a turn that ended normally

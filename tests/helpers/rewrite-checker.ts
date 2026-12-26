@@ -27,6 +27,8 @@ export interface RewriteFacts {
     outcome: "ok" | "refused" | "threw" | "killed";
     /** The operation's own rename over the session file completed. */
     published: boolean;
+    /** A staging file is in the SDK dir right after the operation returned. */
+    tmpLeft?: boolean;
   };
   /** After recovery (the next resume, the sweeps, a rerun). */
   final: {
@@ -210,6 +212,9 @@ export function checkRewrite(facts: RewriteFacts): string[] {
   for (const name of facts.final.files.sdk) if (/\.tmp$/.test(name)) add("orphan-tmp");
   for (const name of facts.final.files.projects) if (/-lcm-verify-/.test(name)) add("orphan-verify");
   for (const name of facts.final.files.sessions) if (/\.rotate-tmp\.|\.tmp$/.test(name)) add("orphan-tmp");
+
+  // A process that lived removes its own staging file; only a dead one leaves it for the sweep.
+  if (facts.afterOp.tmpLeft && facts.afterOp.outcome !== "killed") add("tmp-left");
 
   // What the operation said, and whether the live session is told to reload.
   const { published, outcome, triggered } = facts.afterOp;

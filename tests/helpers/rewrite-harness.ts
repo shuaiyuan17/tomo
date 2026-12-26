@@ -477,7 +477,10 @@ export async function runOnce(s: Scenario, opts: RunOptions = {}): Promise<RunRe
   try {
     const fixture = sessionFixture(w, s.fixture);
     const r = await runOp(w, "session", () => s.op(w), opts);
-    const afterOp = { session: readOrNull(w.sessionPath), triggered: existsSync(w.triggerPath), outcome: r.outcome, published: r.published };
+    const afterOp = {
+      session: readOrNull(w.sessionPath), triggered: existsSync(w.triggerPath), outcome: r.outcome, published: r.published,
+      tmpLeft: safeList(w.sdkDir).some((n) => n.endsWith(".tmp")),
+    };
 
     relinkCompactOrphans(w.sid, w.sdkDir);
     repairSdkSessionForResume(w.sid, [], w.sdkDir);

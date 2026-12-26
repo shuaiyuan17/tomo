@@ -106,6 +106,9 @@ describe("checkRewrite", () => {
     expect(checkRewrite(withFinal(goodCompact(), { files: { sdk: ["x.jsonl", "x.jsonl.1.0d9f5a3c-0000-4000-8000-000000000000.tmp"], projects: ["p", "p-lcm-verify-00"], sessions: ["dm.jsonl.rotate-tmp.1.abcd0123"] } })))
       .toEqual(["orphan-tmp", "orphan-verify"]);
     expect(checkRewrite(withFinal(goodCompact(), { session: null }))).toEqual(["missing-session"]);
+    const failed = goodCompact();
+    expect(checkRewrite({ ...failed, afterOp: { ...failed.afterOp, tmpLeft: true } })).toEqual(["tmp-left"]);
+    expect(checkRewrite({ ...failed, afterOp: { ...failed.afterOp, tmpLeft: true, outcome: "killed" } })).toEqual([]);
   });
 
   it("names what the SDK's loader resumes without the block or the newest record", () => {

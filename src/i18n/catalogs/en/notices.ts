@@ -14,6 +14,7 @@ export const notices = {
     stillOver: "⚠️ Tomo force-compacted {{session}} ({{before}}% → about {{after}}%), but the next turn was still refused as too long. Stuck at: the CLI's size check after the compaction. By hand: `tomo lcm prune-tools` and `tomo lcm daily` on that session, or start it fresh with /new.",
     failed: "⚠️ The context of {{session}} is full ({{before}}%) and Tomo could not compact it itself (stuck at the prune/summary/archive rewrite). Nothing was changed; details are in the log (\"Forced compaction result\"). By hand: `tomo lcm prune-tools` and `tomo lcm daily` on that session, or /new.",
     gaveUp: "⚠️ The context of {{session}} keeps filling up: Tomo has already force-compacted it {{count}} times in the last hour and stops trying for now. Please have a look.",
+    paused: "⚠️ The context of {{session}} is full, and Tomo could not shrink it by compacting it itself. Until it fits again, the automated turns there are paused instead of run (scheduled jobs, heartbeats, sub-session reports, system notices): each would only fail. Your own messages still go through. To fix it: run `tomo lcm prune-tools` and `tomo lcm daily` on that session, or start it fresh with /new. The paused turns run once it fits again, and Tomo will try the compaction again later by itself.",
     sessionDm: "your conversation",
     sessionGroup: "the group “{{title}}”",
     sessionTask: "sub-session {{id}}",

@@ -50,6 +50,8 @@ import { DeliveryPipeline } from "./delivery-pipeline.js";
 import { DeliveryRouting, type DeliveryRoutingDeps } from "./delivery-routing.js";
 import { Doorbell } from "./doorbell.js";
 import { ForceCompactor, type ForceCompactorDeps } from "./force-compactor.js";
+import { ContextBlock, type ContextBlockDeps } from "./context-block.js";
+import { pendingTriggerIsCompact } from "../lcm/compact.js";
 import { GroupBudget } from "./group-budget.js";
 import { GroupPolicyWeb } from "./group-policy-web.js";
 import { StrictDeliveryNudge, type StrictDeliveryNudgeDeps } from "./strict-delivery.js";
@@ -352,6 +354,18 @@ export function buildAgentParts(state: AgentState) {
   } satisfies AllDeps<SessionRuntimeDeps>);
   const contextNudger = new ContextNudger(sessions,
     (message, sessionKey, options) => ports.harnessTurns.get().handleCronMessage(message, sessionKey, options));
+  /** Automated turns held on a session forced compaction could not shrink (agent/context-block.ts). */
+  const contextBlock = new ContextBlock({
+    enqueue: (key, task) => sessionQueue.enqueue(key, task),
+    retryCompaction: (key) => ports.forceCompactor.get().retryBlocked(key),
+    blockedBy: (key) => ports.forceCompactor.get().blocked(key),
+    onBlocked: (key, reason) => ports.forceCompactor.get().tellPaused(key, reason),
+    // A compact `tomo lcm` published from a terminal: nothing in this process ran it.
+    compactPending: (key) => {
+      const sid = sessions.getSdkSessionId(key);
+      return sid !== undefined && pendingTriggerIsCompact(sid, config.sdkSessionsDir);
+    },
+  } satisfies AllDeps<ContextBlockDeps, "now" | "timers">);
   const wakes: SubsessionWakes = new SubsessionWakes({
     enqueue: (key, task) => sessionQueue.enqueue(key, task),
     subsessions: () => subsessionsNow(),
@@ -360,7 +374,9 @@ export function buildAgentParts(state: AgentState) {
     listActiveEntries: () => sessions.listActiveEntries(),
     runRelayTurn: (prompt, key, turnKind, waiting) => pushBell.during(waiting,
       () => ports.harnessTurns.get().processContinuity(prompt, key, undefined, turnKind, "task-relay").then(() => {})),
+    contextBlocked: (key) => contextBlock.isBlocked(key),
   });
+  contextBlock.onOpened((key) => wakes.reopened(key));
   /** Restart handshake on a Bash result (see RestartCoordinator). */
   const handleToolResult = (sessionKey: string, toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall): void => {
     restarts.handleToolResult(sessionKey, toolName, content, isError, turn);
@@ -437,7 +453,11 @@ export function buildAgentParts(state: AgentState) {
     fileToolImages,
     // End-of-turn restart fallback (see RestartCoordinator).
     handleTurnComplete: (key) => { restarts.handleTurnComplete(key); },
-    onCompacted: (key) => contextNudger.noteCompacted(key),
+    onCompacted: (key) => {
+      contextNudger.noteCompacted(key);
+      // A compact the session just loaded: one held turn may try it.
+      contextBlock.compacted(key, true);
+    },
     maybeNudgeCompact: (key, ctx = liveSessionManager.lastResult(key)) => contextNudger.maybeNudgeCompact(key, ctx),
     onContextOverflow: (key, reading, reason) => ports.forceCompactor.get().maybeStart(key, reading, reason),
     refreshExternalMcpToken: (serverName) => mcpOAuthManager
@@ -571,6 +591,7 @@ export function buildAgentParts(state: AgentState) {
     router,
     sessions,
     deferredTurns,
+    contextBlock,
     groupBudget,
     sandboxReload,
     subsessions: () => subsessionsNow(),
@@ -626,6 +647,7 @@ export function buildAgentParts(state: AgentState) {
       const runs = new MemoryRuns({ dbPath: config.dbPath });
       for (const day of days) runs.skipped("pass", day, SKIP_FORCED_COMPACTION);
     },
+    gate: contextBlock,
   } satisfies AllDeps<ForceCompactorDeps, "now">);
   ports.forceCompactor.set(forceCompactor);
   /** Null unless `credentialBroker.enabled`. Read by the internal MCP server. */
@@ -716,10 +738,19 @@ export function buildAgentParts(state: AgentState) {
     pauses,
     modelOverrides,
     providerModels: runtime.providerModels,
-    closeForNewSession: (key) => liveSessionManager.closeForNewSession(key),
+    closeForNewSession: (key) => {
+      liveSessionManager.closeForNewSession(key);
+      // /new: the conversation that was too full is left behind.
+      contextBlock.open(key, "the session started over");
+    },
     closeToResume: (key) => liveSessionManager.closeToResume(key),
     isSessionLive: (key) => liveSessionManager.isAlive(key),
-    rewindSession: (key, count) => rewinds.rewind(key, count),
+    rewindSession: async (key, count) => {
+      const rewound = await rewinds.rewind(key, count);
+      // A shorter conversation may fit: one held turn tries it.
+      if (!rewound.nothingToRewind) contextBlock.compacted(key, true);
+      return rewound;
+    },
     queuePendingNote: (key, note) => pendingNotesQueue.queueNote(key, note),
     getExternalMcpStatuses: (key) => mcpOAuthManager.getServerStatuses(config.mcpServers ?? {}, liveSessionManager.mcp.mountedExternalMcpServers(key)),
     readLiveMcpStatus: (key) => liveSessionManager.mcp.readMcpStatus(key),
@@ -877,7 +908,7 @@ export function buildAgentParts(state: AgentState) {
     maintenance, runningAgents, detachRunningAgents, flushIgnoredDms, router, ownerNotices,
     sandboxReload, pauses, pendingNotesNotice, inboxCustody, inboundTranscript, groupWaitNotices,
     sessionAccess, groupBudget, restarts, deliveryRouting, mcpAuthPrompts, mcpOAuthManager,
-    promptVariantFor, opencodeHost, runtime, contextNudger, wakes, handleToolResult,
+    promptVariantFor, opencodeHost, runtime, contextNudger, contextBlock, wakes, handleToolResult,
     liveSessionManager, drainPendingNotes, turnRunner, rewinds, deferredTurns, backgroundTurns,
     interruptedNotices, forceCompactor, credentialBroker, permissionBroker, browserTakeover,
     proactive, subsessionWiring, subsessions, taskRouting, commands, inboundTurns, steering,

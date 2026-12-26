@@ -11,6 +11,7 @@ export const notices = {
     stillOver: "⚠️ Tomo 强制压缩了{{session}}（{{before}}% → 约 {{after}}%），但下一轮仍被判太长。卡在：压缩后 CLI 的长度检查。手动办法：对该会话跑 `tomo lcm prune-tools` 和 `tomo lcm daily`，或用 /new 重开。",
     failed: "⚠️ {{session}}的上下文满了（{{before}}%），Tomo 没能自己压缩它（卡在 prune/总结/归档改写）。什么都没改，详情见日志（\"Forced compaction result\"）。手动办法：对该会话跑 `tomo lcm prune-tools` 和 `tomo lcm daily`，或 /new。",
     gaveUp: "⚠️ {{session}}的上下文一直在涨满：过去一小时 Tomo 已经强制压缩了 {{count}} 次，暂时不再尝试。请看一下。",
+    paused: "⚠️ {{session}}的上下文满了，Tomo 自己压缩也没能压下来。在恢复之前，这里的自动轮次（定时任务、heartbeat、子会话汇报、系统通知）先暂停、不再运行：跑了也只会失败。你自己发的消息照常处理。解决办法：对该会话跑 `tomo lcm prune-tools` 和 `tomo lcm daily`，或用 /new 重开。恢复后暂停的轮次会补跑，Tomo 之后也会自己再试压缩。",
     sessionDm: "你的对话",
     sessionGroup: "群「{{title}}」",
     sessionTask: "子会话 {{id}} ",

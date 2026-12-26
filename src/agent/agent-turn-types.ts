@@ -121,6 +121,14 @@ export interface CronTurnOptions {
   onTurnBegin?: (turnId: number) => void;
   /** The memory job this turn runs (`pass:<day>`, `upkeep:<week>`): the memory tools' writes are ledgered under it. */
   memoryOrigin?: string;
+  /**
+   * On a session whose context is full and could not be compacted
+   * (agent/context-block.ts). Default: the turn waits there, with no model
+   * call, and runs when the session takes turns again. `skip`: resolves false
+   * at once, for a producer that asks again by itself. `run`: runs anyway, for
+   * a turn the owner asked for.
+   */
+  whenContextFull?: "skip" | "run";
 }
 
 export interface QueuedInboundWork {

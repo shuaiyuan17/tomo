@@ -1,0 +1,211 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
+vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
+vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
+vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
+vi.mock("../src/lcm/force-compact.js", async (original) => ({
+  ...await original<typeof import("../src/lcm/force-compact.js")>(),
+  forceCompactSession: vi.fn(),
+}));
+
+import { FORCE_COMPACT_MAX_PER_HOUR } from "../src/agent/force-compactor.js";
+import { ownerT } from "../src/i18n/index.js";
+import { forceCompactSession, type ForceCompactReport } from "../src/lcm/force-compact.js";
+import { log } from "../src/logger.js";
+import { formatTomoEvent } from "../src/tomo-event.js";
+import {
+  Agent, MockChannel, agentInternals, drainQueue, expectNoChangeFor, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig,
+  seedSession, waitFor,
+} from "./helpers/agent-harness.js";
+
+installAgentTestHooks();
+
+// context-block.test.ts covers the gate and force-compactor.test.ts what closes
+// and opens it; this is the real Agent around them: a session the CLI refuses
+// for size, and every kind of automated turn sent into it.
+
+const KEY = "dm:owner";
+
+/** A compaction that rewrote something and says it fits: the next turn is refused all the same. */
+const compacted = (): ForceCompactReport => ({
+  beforeTokens: 199_000, afterTokens: 80_000, contextMax: 200_000, pruned: { entries: 3, chars: 9000 },
+  summarized: [], archived: [], usageCapped: 1, reachedSafe: true, ok: true, errors: [],
+});
+
+async function ownerSession() {
+  resetConfig({
+    identities: [ownerIdentity("owner", { telegram: "12345" })],
+    lcm: { ...mockConfig.lcm, forceCompactAtPct: 95 } as typeof mockConfig.lcm,
+  });
+  vi.mocked(forceCompactSession).mockReset().mockImplementation(async () => compacted());
+  const agent = new Agent();
+  const tg = new MockChannel("telegram");
+  agent.addChannel(tg);
+  await seedSession(agent, tg);
+  return { agent, tg };
+}
+
+/** From now on the CLI refuses every turn for size, as it does on an over-full session. */
+function refuseEveryTurnForSize(): void {
+  mockSdk.responseFn = () => {
+    mockSdk.nextResult = { subtype: "success", is_error: true, result: "Prompt is too long" };
+    return [];
+  };
+}
+
+/** The prompts that reached the model. */
+const modelCalls = (): string[] => mockSdk.promptsBySession.map((p) => p.text);
+
+/** One message of the owner's, its turn, and the forced compaction that turn starts (if it starts one). */
+async function ownerWrites(agent: Agent, tg: MockChannel, text: string): Promise<void> {
+  await tg.simulateMessage(makeMsg({ text }));
+  await drainQueue(agent);
+  await agentInternals(agent).forceCompactor.running(KEY);
+  await drainQueue(agent);
+}
+
+/** The owner's turns are refused until the compactor has run its hourly limit and gives up. */
+async function untilCompactionGivesUp(agent: Agent, tg: MockChannel): Promise<void> {
+  refuseEveryTurnForSize();
+  for (let i = 0; i < FORCE_COMPACT_MAX_PER_HOUR; i++) await ownerWrites(agent, tg, `still there? ${i}`);
+  expect(forceCompactSession).toHaveBeenCalledTimes(FORCE_COMPACT_MAX_PER_HOUR);
+  await ownerWrites(agent, tg, "anyone?");
+  await waitFor(() => expect(vi.mocked(log.error).mock.calls.some((c) => c[1] === "Forced compaction keeps refilling; not trying again for now")).toBe(true));
+  expect(forceCompactSession).toHaveBeenCalledTimes(FORCE_COMPACT_MAX_PER_HOUR);
+}
+
+const pausedNotices = (tg: MockChannel) => tg.sent.filter((m) => /automated turns there are paused/.test(m.text));
+
+describe("a session too full for a turn, after forced compaction gave up", () => {
+  // The regression: every cron turn sent into such a session was refused for
+  // size in a few seconds, and could be billed for the whole prompt each time.
+  it("makes no model call for a cron turn", async () => {
+    const { agent, tg } = await ownerSession();
+    try {
+      await untilCompactionGivesUp(agent, tg);
+      const before = modelCalls().length;
+
+      void agent.handleCronMessage(formatTomoEvent("cron", 'Scheduled task "morning" triggered. Say good morning.', { name: "morning" }), KEY, {
+        jobId: "job-1", jobName: "morning",
+      });
+      await drainQueue(agent);
+      await expectNoChangeFor(() => expect(modelCalls()).toHaveLength(before));
+      expect(modelCalls().some((p) => p.includes("Say good morning"))).toBe(false);
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  it("holds each automated source without a model call, tells the owner once, lets the owner through, and runs what waited once a turn gets through", async () => {
+    const { agent, tg } = await ownerSession();
+    try {
+      await untilCompactionGivesUp(agent, tg);
+      expect(agent.isContextBlocked(KEY)).toBe(true);
+      expect(pausedNotices(tg)).toHaveLength(1);
+      expect(pausedNotices(tg)[0].chatId).toBe("12345");
+      const before = modelCalls().length;
+
+      // A scheduled job, as the scheduler sends it.
+      const job = { released: 0, claimed: 0, shutdown: [] as string[] };
+      const cron = agent.handleCronMessage(formatTomoEvent("cron", 'Scheduled task "morning" triggered. Say good morning.', { name: "morning" }), KEY, {
+        waitForHandoff: true, jobId: "job-1", jobName: "morning",
+        whileWaiting: { release: () => { job.released++; }, claim: () => { job.claimed++; return true; } },
+        onShutdown: (kind) => { job.shutdown.push(kind); },
+      });
+      // Two heartbeats.
+      await agent.handleContinuity(formatTomoEvent("heartbeat", "It is 02:00. Free time."));
+      await agent.handleContinuity(formatTomoEvent("heartbeat", "It is 02:30. Free time."));
+      // A sub-session's report wake (the report itself is a pending note).
+      const relay = formatTomoEvent("subsession-report", "A sub-session's report is in a note above: act on it as the note says.", { name: "check" });
+      const turns = agentInternals(agent).backgroundTurns;
+      await agentInternals(agent).sessionQueue.enqueue(KEY, () => turns.processContinuity(relay, KEY, undefined, ownerT("notices")("suppressed.turn.subsessionReport"), "task-relay", "s1"));
+      // A system notice: how a credential request ended.
+      const notice = agent.handleCronMessage(formatTomoEvent("credential", "The owner stored it.", { name: "result" }), KEY, { showTyping: false });
+      // A context nudge is dropped, not kept: its producer asks again after the next turn.
+      await expect(agent.handleCronMessage(formatTomoEvent("context-nudge", "Context usage is at 99%.", { name: "prune" }), KEY, {
+        showTyping: false, suppressDelivery: true, whenContextFull: "skip",
+      })).resolves.toBe(false);
+
+      // The wake for a message a restart cut short runs no turn: its note is read by the session's next turn.
+      await expect(turns.runInterruptedWake(KEY, formatTomoEvent("inbox", "Tomo has just started again.", { name: "wake" }), { channel: tg, chatId: "12345" })).resolves.toBe(false);
+
+      await drainQueue(agent);
+      await expectNoChangeFor(() => expect(modelCalls()).toHaveLength(before));
+      expect(job).toEqual({ released: 1, claimed: 0, shutdown: [] });
+      expect(agentInternals(agent).contextBlock.state(KEY)?.held).toEqual([
+        'scheduled job "morning"', "heartbeat", "task-relay: subsession-report", "system notice: credential",
+      ]);
+      // Each held turn is named in the log by what it is.
+      const held = vi.mocked(log.info).mock.calls
+        .filter((c) => typeof c[1] === "string" && c[1].startsWith("Automated turn held without a model call"))
+        .map((c) => (c[0] as { turn: string }).turn);
+      expect(held).toEqual(['scheduled job "morning"', "heartbeat", "task-relay: subsession-report", "system notice: credential"]);
+
+      // The owner's own message still reaches the model while it is blocked, and is still refused.
+      await ownerWrites(agent, tg, "what is going on?");
+      expect(modelCalls()).toHaveLength(before + 1);
+      expect(modelCalls().at(-1)).toContain("what is going on?");
+      expect(agent.isContextBlocked(KEY)).toBe(true);
+      // Told once for the whole episode, and no compaction beyond the schedule.
+      expect(pausedNotices(tg)).toHaveLength(1);
+      expect(forceCompactSession).toHaveBeenCalledTimes(FORCE_COMPACT_MAX_PER_HOUR);
+
+      // The owner fixes it; their next message gets through, and that opens the gate.
+      mockSdk.responseFn = (text) => (text.includes("better now?") ? "Yes." : "NO_REPLY");
+      await ownerWrites(agent, tg, "better now?");
+      await expect(cron).resolves.toBe(true);
+      await expect(notice).resolves.toBe(true);
+      await drainQueue(agent);
+      expect(agent.isContextBlocked(KEY)).toBe(false);
+      expect(job).toEqual({ released: 1, claimed: 1, shutdown: [] });
+
+      // What waited ran once each, in the order it came; one heartbeat, the newest.
+      const after = modelCalls().slice(before + 1);
+      expect(after).toHaveLength(5);
+      expect(after[0]).toContain("better now?");
+      expect(after[1]).toContain("Say good morning");
+      expect(after[2]).toContain("It is 02:30");
+      expect(after[3]).toContain('type="subsession-report"');
+      expect(after[4]).toContain('type="credential"');
+      expect(after.some((p) => p.includes("It is 02:00"))).toBe(false);
+      expect(after.some((p) => p.includes("context-nudge"))).toBe(false);
+      expect(pausedNotices(tg)).toHaveLength(1);
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  it("/new opens it: the conversation that was too full is left behind", async () => {
+    const { agent, tg } = await ownerSession();
+    try {
+      await untilCompactionGivesUp(agent, tg);
+      const cron = agent.handleCronMessage(formatTomoEvent("cron", "Say good morning.", { name: "morning" }), KEY, { jobId: "job-1", jobName: "morning" });
+      await drainQueue(agent);
+      expect(agent.isContextBlocked(KEY)).toBe(true);
+
+      mockSdk.responseFn = () => "Good morning.";
+      await tg.simulateMessage(makeMsg({ text: "/new" }));
+      await expect(cron).resolves.toBe(true);
+      expect(agent.isContextBlocked(KEY)).toBe(false);
+      expect(modelCalls().at(-1)).toContain("Say good morning");
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  it("at shutdown gives a held scheduled job back as refused: it is still due after the restart", async () => {
+    const { agent, tg } = await ownerSession();
+    await untilCompactionGivesUp(agent, tg);
+    const before = modelCalls().length;
+    const shutdown: string[] = [];
+    const cron = agent.handleCronMessage(formatTomoEvent("cron", "Say good morning.", { name: "morning" }), KEY, {
+      jobId: "job-1", jobName: "morning", onShutdown: (kind) => { shutdown.push(kind); },
+    });
+    await drainQueue(agent);
+    await agent.stop();
+    await expect(cron).resolves.toBe(false);
+    expect(shutdown).toEqual(["refused"]);
+    expect(modelCalls()).toHaveLength(before);
+  });
+});

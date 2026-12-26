@@ -66,6 +66,11 @@ export class Agent {
     return this.parts.liveSessionManager.hasBackgroundWork(sessionKey);
   }
 
+  /** Are the key's automated turns held because its context is full and could not be compacted (agent/context-block.ts)? */
+  isContextBlocked(sessionKey: string): boolean {
+    return this.parts.contextBlock.isBlocked(sessionKey);
+  }
+
   /** Give /tasks the web Tasks panel's board, so the chat list and the panel share one state. */
   setTaskSource(source: Pick<TaskBoard, "listFor">): void {
     this.state.taskSource = source;
@@ -551,6 +556,8 @@ export class Agent {
     }
     this.parts.subsessionWiring.stopService();
     this.parts.wakes.stop();
+    // A turn held for a full context is not run by a stopping agent: a scheduled job is given back as refused.
+    this.parts.contextBlock.stop();
     // Before any session is closed: closing empties its task set, and what is
     // still running now was interrupted, not finished.
     this.parts.runningAgents?.freeze();

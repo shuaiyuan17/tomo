@@ -4,7 +4,8 @@ const { cfg } = vi.hoisted(() => ({ cfg: { lcm: { forceCompactAtPct: 95 }, local
 vi.mock("../src/config.js", () => ({ config: cfg }));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-const { ForceCompactor, FORCE_COMPACT_MAX_PER_HOUR, sessionNote, memoryPassNote } = await import("../src/agent/force-compactor.js");
+const { ForceCompactor, FORCE_COMPACT_MAX_PER_HOUR, FORCE_COMPACT_FAILED_BLOCKS, sessionNote, memoryPassNote } = await import("../src/agent/force-compactor.js");
+const { ContextBlock } = await import("../src/agent/context-block.js");
 import type { ForceCompactorDeps } from "../src/agent/force-compactor.js";
 import type { ForceCompactReport } from "../src/lcm/force-compact.js";
 import type { RunningTaskRecord } from "../src/agent/running-agents-ledger.js";
@@ -314,5 +315,234 @@ describe("the memory passes a forced compaction took (memory_runs)", () => {
     fg.maybeStart("telegram:-100", reading(970), "threshold");
     await fg.running("telegram:-100");
     expect(group.deps.memoryPassSkipped).not.toHaveBeenCalled();
+  });
+});
+
+describe("a session forced compaction cannot shrink: its automated turns are held (context-block.ts)", () => {
+  type Timer = { fn: () => void; at: number; cleared: boolean; fired: boolean };
+  const refusedReading = () => reading(990, 1000, false, 0);
+  const nothingChanged = () => okReport({ ok: false, pruned: null, summarized: [], usageCapped: 0, errors: ["nothing could be compacted"] });
+
+  /** The compactor with a real gate between them, one clock for both, and the gate's timers fired by moving it. */
+  function gated(over: Parameters<typeof makeDeps>[0] = {}) {
+    let now = 10_000_000;
+    const timers: Timer[] = [];
+    const compact = vi.fn<ForceCompactorDeps["compact"]>(async () => okReport());
+    const made = makeDeps({ now: () => now, persistedWindow: () => 1000, compact, ...over });
+    const compactor: { fc?: InstanceType<typeof ForceCompactor> } = {};
+    const gate: InstanceType<typeof ContextBlock> = new ContextBlock({
+      enqueue: async (_key, task) => task(),
+      retryCompaction: (key): "started" | "busy" | "off" => compactor.fc?.retryBlocked(key) ?? "off",
+      blockedBy: (key) => compactor.fc?.blocked(key),
+      onBlocked: (key, reason) => compactor.fc?.tellPaused(key, reason),
+      now: () => now,
+      timers: {
+        set: (fn, ms) => { const t: Timer = { fn, at: now + ms, cleared: false, fired: false }; timers.push(t); return t; },
+        clear: (h) => { (h as Timer).cleared = true; },
+      },
+    });
+    const fc = new ForceCompactor({ ...made.deps, gate });
+    compactor.fc = fc;
+    const advance = async (ms: number) => {
+      now += ms;
+      for (;;) {
+        const due = timers.filter((t) => !t.cleared && !t.fired && t.at <= now).sort((a, b) => a.at - b.at)[0];
+        if (!due) break;
+        due.fired = true;
+        due.fn();
+        await fc.running("dm:owner");
+      }
+    };
+    const paused = () => made.deps.notifyOwner.mock.calls.filter((c) => /automated turns there are paused/.test(String(c[0])));
+    /** A refused turn, then the run it starts (if it starts one). */
+    const refusedTurn = async (key = "dm:owner") => {
+      const started = fc.maybeStart(key, refusedReading(), "prompt-too-long");
+      await fc.running(key);
+      now += 60_000;
+      return started;
+    };
+    return { ...made, compact: made.deps.compact as typeof compact, fc, gate, advance, paused, refusedTurn, now: () => now };
+  }
+
+  it(`after ${FORCE_COMPACT_MAX_PER_HOUR} runs in an hour on a session still refused for size, holds its automated turns and tells the owner once`, async () => {
+    const { fc, gate, deps, compact, paused, refusedTurn } = gated();
+    for (let i = 0; i < FORCE_COMPACT_MAX_PER_HOUR; i++) expect(await refusedTurn()).toBe(true);
+    expect(gate.isBlocked("dm:owner")).toBe(false);
+    // The fourth refused turn: the compactor gives up.
+    expect(await refusedTurn()).toBe(false);
+    expect(gate.state("dm:owner")).toMatchObject({ phase: "blocked", reason: "gave-up" });
+    expect(paused()).toHaveLength(1);
+    const text = String(paused()[0][0]);
+    expect(text).toContain("your conversation");
+    expect(text).toMatch(/Your own messages still go through/);
+    expect(text).toMatch(/tomo lcm daily/);
+    // More refused turns (the owner's own): no second notice, no "keeps filling up" beside it, no compaction.
+    const runs = compact.mock.calls.length;
+    expect(await refusedTurn()).toBe(false);
+    expect(await refusedTurn()).toBe(false);
+    expect(paused()).toHaveLength(1);
+    expect(deps.notifyOwner.mock.calls.filter((c) => /keeps filling up/.test(String(c[0])))).toHaveLength(0);
+    expect(deps.compact).toHaveBeenCalledTimes(runs);
+    expect(fc.running("dm:owner")).toBeUndefined();
+  });
+
+  it("in Chinese too", async () => {
+    cfg.locale = "zh-Hans";
+    try {
+      const { paused, refusedTurn, deps } = gated();
+      for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
+      expect(paused()).toHaveLength(0);
+      expect(deps.notifyOwner.mock.calls.filter((c) => /自动轮次.*先暂停/.test(String(c[0])))).toHaveLength(1);
+    } finally {
+      cfg.locale = undefined;
+    }
+  });
+
+  it("a give-up at the threshold, where turns still run, holds nothing: the notice is the old one", async () => {
+    const { fc, gate, deps, paused } = gated();
+    for (let i = 0; i < FORCE_COMPACT_MAX_PER_HOUR; i++) {
+      fc.maybeStart("dm:owner", reading(990), "threshold");
+      await fc.running("dm:owner");
+    }
+    deps.notifyOwner.mockClear();
+    expect(fc.maybeStart("dm:owner", reading(990), "threshold")).toBe(false);
+    expect(gate.isBlocked("dm:owner")).toBe(false);
+    expect(paused()).toHaveLength(0);
+    expect(deps.notifyOwner.mock.calls.filter((c) => /keeps filling up/.test(String(c[0])))).toHaveLength(1);
+  });
+
+  it(`holds them after ${FORCE_COMPACT_FAILED_BLOCKS} runs in a row that failed without changing a session refused for size`, async () => {
+    const { gate, deps, paused, refusedTurn } = gated({ compact: vi.fn(async () => nothingChanged()) });
+    await refusedTurn();
+    expect(gate.isBlocked("dm:owner")).toBe(false);
+    expect(String(deps.notifyOwner.mock.calls[0][0])).toMatch(/could not compact it itself/);
+    await refusedTurn();
+    expect(gate.state("dm:owner")).toMatchObject({ phase: "blocked", reason: "failed" });
+    // The second failure is told as the pause, once, not as a failure and a pause.
+    expect(deps.notifyOwner).toHaveBeenCalledTimes(2);
+    expect(paused()).toHaveLength(1);
+  });
+
+  it("a failed run at the threshold, or one that changed something, does not count towards it", async () => {
+    const atThreshold = gated({ compact: vi.fn(async () => nothingChanged()) });
+    for (let i = 0; i < FORCE_COMPACT_FAILED_BLOCKS; i++) {
+      atThreshold.fc.maybeStart("dm:owner", reading(990), "threshold");
+      await atThreshold.fc.running("dm:owner");
+    }
+    expect(atThreshold.gate.isBlocked("dm:owner")).toBe(false);
+
+    const partial = gated({ compact: vi.fn(async () => okReport({ ok: false, usageCapped: 0, errors: ["archive rewrite: refused"] })) });
+    for (let i = 0; i < FORCE_COMPACT_FAILED_BLOCKS; i++) await partial.refusedTurn();
+    expect(partial.gate.isBlocked("dm:owner")).toBe(false);
+  });
+
+  it("never holds a sub-session's turns: its give-up is told as before", async () => {
+    const { gate, deps, paused, refusedTurn } = gated();
+    for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn("task:s1");
+    expect(gate.isBlocked("task:s1")).toBe(false);
+    expect(paused()).toHaveLength(0);
+    expect(deps.notifyOwner.mock.calls.filter((c) => /keeps filling up/.test(String(c[0])))).toHaveLength(1);
+  });
+
+  it("a turn that reaches the model opens it again", async () => {
+    const { fc, gate, refusedTurn } = gated();
+    for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
+    expect(gate.isBlocked("dm:owner")).toBe(true);
+    // Another kind of failure, or a result with no API call, opens nothing.
+    fc.maybeStart("dm:owner", reading(300), "turn-failed");
+    fc.maybeStart("dm:owner", reading(300, 1000, false, 0), "threshold");
+    expect(gate.isBlocked("dm:owner")).toBe(true);
+    fc.maybeStart("dm:owner", reading(300), "threshold");
+    expect(gate.isBlocked("dm:owner")).toBe(false);
+  });
+
+  it("when the cooldown is over it compacts again by itself; a turn then tries it, and a turn that gets through opens the gate", async () => {
+    const { fc, gate, deps, compact, advance, refusedTurn } = gated();
+    for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
+    const ran: string[] = [];
+    const held = await gate.through("dm:owner", { kind: 'scheduled job "x"' }, async () => {
+      ran.push("job");
+      // The turn reached the model: what the live session reports at its end.
+      fc.maybeStart("dm:owner", reading(400), "threshold");
+      return true;
+    });
+    const runs = compact.mock.calls.length;
+    deps.notifyOwner.mockClear();
+
+    await advance(55 * 60_000);
+    expect(deps.compact).toHaveBeenCalledTimes(runs);
+    expect(ran).toEqual([]);
+    await advance(10 * 60_000);
+    expect(deps.compact).toHaveBeenCalledTimes(runs + 1);
+    // No turn ran before it: no reading to calibrate on.
+    expect(deps.compact).toHaveBeenLastCalledWith(expect.objectContaining({ key: "dm:owner", contextUsed: undefined, contextMax: 1000 }));
+    await vi.waitFor(() => expect(ran).toEqual(["job"]));
+    expect(typeof held === "boolean" ? held : await held.deferred).toBe(true);
+    expect(gate.isBlocked("dm:owner")).toBe(false);
+    // The owner hears that it worked.
+    expect(deps.notifyOwner.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(/compacted it itself — now about 40%/)]);
+  });
+
+  it("a retry that does not help says nothing more to the owner, and the turn that tried is the only one spent", async () => {
+    const { fc, gate, deps, compact, advance, refusedTurn } = gated();
+    for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
+    const ran: string[] = [];
+    const probe = async (name: string) => gate.through("dm:owner", { kind: name }, async () => {
+      ran.push(name);
+      fc.maybeStart("dm:owner", refusedReading(), "prompt-too-long");
+      return false;
+    });
+    await probe("a");
+    await probe("b");
+    deps.notifyOwner.mockClear();
+    const runs = compact.mock.calls.length;
+
+    await advance(65 * 60_000);
+    await vi.waitFor(() => expect(ran).toEqual(["a"]));
+    expect(deps.compact).toHaveBeenCalledTimes(runs + 1);
+    expect(gate.state("dm:owner")).toMatchObject({ phase: "blocked", held: ["b"] });
+    // Refused again: no compaction on the spot, and nothing told.
+    expect(fc.running("dm:owner")).toBeUndefined();
+    expect(deps.notifyOwner).not.toHaveBeenCalled();
+
+    // A scheduled retry whose compaction fails is silent too.
+    compact.mockImplementation(async () => nothingChanged());
+    await advance(31 * 60_000);
+    expect(deps.compact).toHaveBeenCalledTimes(runs + 2);
+    expect(deps.notifyOwner).not.toHaveBeenCalled();
+    expect(ran).toEqual(["a"]);
+  });
+
+  it("says in one place why it cannot make a session fit, and until when: what the gate asks before each automated turn", async () => {
+    const { fc, gate, refusedTurn, now } = gated();
+    expect(fc.blocked("dm:owner")).toBeUndefined();
+    const first = now();
+    for (let i = 0; i < FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
+    // Three runs that each changed the file: the next turn judges the last one.
+    expect(fc.blocked("dm:owner")).toBeUndefined();
+    await refusedTurn();
+    expect(fc.blocked("dm:owner")).toEqual({ reason: "gave-up", until: first + 60 * 60_000 });
+    // Turns still run at the threshold, and a sub-session is not the gate's.
+    expect(fc.blocked("telegram:-1")).toBeUndefined();
+    expect(fc.blocked("task:s1")).toBeUndefined();
+    fc.maybeStart("dm:owner", reading(300), "threshold");
+    expect(fc.blocked("dm:owner")).toBeUndefined();
+    expect(gate.isBlocked("dm:owner")).toBe(false);
+  });
+
+  it("a run that changed nothing leaves the refusal standing: at the hourly limit the gate closes on the next automated turn, and the owner is told once", async () => {
+    const { fc, gate, paused, refusedTurn } = gated({ compact: vi.fn(async () => okReport({ pruned: null, summarized: [], usageCapped: 0 })) });
+    for (let i = 0; i < FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
+    expect(gate.isBlocked("dm:owner")).toBe(false);
+    expect(fc.blocked("dm:owner")).toMatchObject({ reason: "gave-up" });
+    const run = vi.fn(async () => true);
+    const end = await gate.through("dm:owner", { kind: "heartbeat" }, run);
+    expect(run).not.toHaveBeenCalled();
+    expect(typeof end).toBe("object");
+    expect(gate.state("dm:owner")).toMatchObject({ phase: "blocked", reason: "gave-up", held: ["heartbeat"] });
+    await vi.waitFor(() => expect(paused()).toHaveLength(1));
+    // The give-up that follows a refused turn is the same block: not told twice.
+    await refusedTurn();
+    expect(paused()).toHaveLength(1);
   });
 });

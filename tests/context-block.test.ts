@@ -1,0 +1,420 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
+
+const { log } = await import("../src/logger.js");
+const {
+  ContextBlock, CONTEXT_BLOCK_MAX_HELD, CONTEXT_BLOCK_PROBE_GAP_MS, CONTEXT_BLOCK_RETRY_BASE_MS, CONTEXT_BLOCK_RETRY_CAP_MS,
+} = await import("../src/agent/context-block.js");
+import type { ContextBlockDeps } from "../src/agent/context-block.js";
+import type { TurnEnd } from "../src/agent/deferred-group-turns.js";
+
+type Timer = { fn: () => void; at: number; cleared: boolean; fired: boolean };
+
+/** A gate over a serial queue per key, a clock the test moves, and timers it fires by moving it. */
+function world(over: Partial<ContextBlockDeps> = {}) {
+  let now = 1_000_000;
+  const timers: Timer[] = [];
+  const queues = new Map<string, Promise<unknown>>();
+  const retryCompaction = vi.fn<ContextBlockDeps["retryCompaction"]>(() => "started");
+  const gate = new ContextBlock({
+    enqueue: (key, task) => {
+      const run = (queues.get(key) ?? Promise.resolve()).then(task);
+      queues.set(key, run.catch(() => {}));
+      return run;
+    },
+    retryCompaction,
+    now: () => now,
+    timers: {
+      set: (fn, ms) => { const t: Timer = { fn, at: now + ms, cleared: false, fired: false }; timers.push(t); return t; },
+      clear: (h) => { (h as Timer).cleared = true; },
+    },
+    ...over,
+  });
+  const settle = async () => { for (let i = 0; i < 100; i++) await Promise.resolve(); };
+  return {
+    gate, retryCompaction, timers,
+    now: () => now,
+    settle,
+    /** Move the clock and fire what came due, oldest first. */
+    advance: async (ms: number) => {
+      now += ms;
+      for (;;) {
+        const due = timers.filter((t) => !t.cleared && !t.fired && t.at <= now).sort((a, b) => a.at - b.at)[0];
+        if (!due) break;
+        due.fired = true;
+        due.fn();
+        await settle();
+      }
+      await settle();
+    },
+  };
+}
+
+const KEY = "dm:owner";
+
+/** An automated turn that records when it ran. */
+function turn(ran: string[], name: string, result: TurnEnd = true) {
+  return vi.fn(async (held: boolean) => { ran.push(held ? `${name}(held)` : name); return result; });
+}
+
+const deferredOf = (end: TurnEnd): Promise<boolean> => {
+  if (typeof end === "boolean") throw new Error(`expected a held turn, got ${end}`);
+  return end.deferred;
+};
+
+describe("ContextBlock: an open session", () => {
+  it("runs an automated turn at once", async () => {
+    const { gate } = world();
+    const ran: string[] = [];
+    expect(await gate.through(KEY, { kind: "heartbeat" }, turn(ran, "a"))).toBe(true);
+    expect(ran).toEqual(["a"]);
+    expect(gate.isBlocked(KEY)).toBe(false);
+  });
+
+  it("never blocks a sub-session or a space: their turns are not held here", () => {
+    const { gate } = world();
+    expect(gate.block("task:s1", "gave-up", 0)).toBe(false);
+    expect(gate.block("space:abc", "gave-up", 0)).toBe(false);
+    expect(gate.isBlocked("task:s1")).toBe(false);
+    expect(gate.isBlocked("space:abc")).toBe(false);
+  });
+});
+
+describe("ContextBlock: blocked", () => {
+  it("starts one block per episode: the second give-up is not a new one", () => {
+    const { gate, now } = world();
+    expect(gate.block(KEY, "gave-up", now() + 60_000)).toBe(true);
+    expect(gate.block(KEY, "gave-up", now() + 60_000)).toBe(false);
+    expect(gate.block(KEY, "failed", now() + 60_000)).toBe(false);
+    expect(gate.state(KEY)).toMatchObject({ phase: "blocked", reason: "gave-up" });
+  });
+
+  it("holds each automated turn without running it, and runs them in order once the session takes a turn again", async () => {
+    const { gate, now, settle } = world();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    const ran: string[] = [];
+    const onHeld = vi.fn();
+    const a = turn(ran, "cron"), b = turn(ran, "relay"), c = turn(ran, "notice");
+    const ends = [
+      await gate.through(KEY, { kind: 'scheduled job "x"', onHeld }, a),
+      await gate.through(KEY, { kind: "task-relay: subsession-report" }, b),
+      await gate.through(KEY, { kind: "system notice: credential" }, c),
+    ];
+    await settle();
+    expect(ran).toEqual([]);
+    expect(onHeld).toHaveBeenCalledOnce();
+    expect(gate.state(KEY)?.held).toEqual(['scheduled job "x"', "task-relay: subsession-report", "system notice: credential"]);
+
+    gate.open(KEY, "a turn reached the model");
+    expect(await Promise.all(ends.map(deferredOf))).toEqual([true, true, true]);
+    expect(ran).toEqual(["cron(held)", "relay(held)", "notice(held)"]);
+    expect(gate.isBlocked(KEY)).toBe(false);
+  });
+
+  it("says in the log which kind of turn it held, once per kind", async () => {
+    const { gate, now } = world();
+    vi.mocked(log.info).mockClear();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    await gate.through(KEY, { kind: 'scheduled job "morning"' }, async () => true);
+    await gate.through(KEY, { kind: "task-relay: subsession-message" }, async () => true);
+    await gate.through(KEY, { kind: "task-relay: subsession-message" }, async () => true);
+    const held = vi.mocked(log.info).mock.calls.filter((c) => /held without a model call/.test(String(c[1])));
+    expect(held.map((c) => (c[0] as { turn: string }).turn)).toEqual(['scheduled job "morning"', "task-relay: subsession-message"]);
+    expect(held.every((c) => (c[0] as { sessionKey: string }).sessionKey === KEY)).toBe(true);
+  });
+
+  it("keeps one heartbeat, on the newest prompt, where the first one waited", async () => {
+    const { gate, now } = world();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    const ran: string[] = [];
+    const first = await gate.through(KEY, { kind: "heartbeat", coalesce: "heartbeat" }, turn(ran, "beat-1"));
+    await gate.through(KEY, { kind: 'scheduled job "x"' }, turn(ran, "cron"));
+    const second = await gate.through(KEY, { kind: "heartbeat", coalesce: "heartbeat" }, turn(ran, "beat-2"));
+    expect(gate.state(KEY)?.held).toEqual(["heartbeat", 'scheduled job "x"']);
+    gate.open(KEY, "test");
+    expect(await deferredOf(first)).toBe(true);
+    expect(await deferredOf(second)).toBe(true);
+    expect(ran).toEqual(["beat-2(held)", "cron(held)"]);
+  });
+
+  it("skips a turn whose producer asks again by itself, keeping nothing", async () => {
+    const { gate, now } = world();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    const run = vi.fn(async () => true);
+    expect(await gate.through(KEY, { kind: "system notice: context-nudge", whenBlocked: "skip" }, run)).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+    expect(gate.state(KEY)?.held).toEqual([]);
+  });
+
+  it("refuses, loudly, one turn more than it keeps", async () => {
+    const { gate, now } = world();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    for (let i = 0; i < CONTEXT_BLOCK_MAX_HELD; i++) await gate.through(KEY, { kind: "system notice: permission" }, async () => true);
+    vi.mocked(log.error).mockClear();
+    expect(await gate.through(KEY, { kind: "system notice: permission" }, async () => true)).toBe(false);
+    expect(log.error).toHaveBeenCalledOnce();
+  });
+
+  it("holds the rest again when the session fills up while they run", async () => {
+    const { gate, now, settle } = world();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    const ran: string[] = [];
+    const a = await gate.through(KEY, { kind: "a" }, async () => { ran.push("a"); gate.block(KEY, "gave-up", now() + 3_600_000); return false; });
+    const b = await gate.through(KEY, { kind: "b" }, turn(ran, "b"));
+    const c = await gate.through(KEY, { kind: "c" }, turn(ran, "c"));
+    gate.open(KEY, "test");
+    expect(await deferredOf(a)).toBe(false);
+    await settle();
+    expect(ran).toEqual(["a"]);
+    expect(gate.state(KEY)?.held).toEqual(["b", "c"]);
+    gate.open(KEY, "test");
+    expect(await Promise.all([deferredOf(b), deferredOf(c)])).toEqual([true, true]);
+    expect(ran).toEqual(["a", "b(held)", "c(held)"]);
+  });
+
+  it("answers what the turn itself deferred to", async () => {
+    const { gate, now } = world();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    const end = await gate.through(KEY, { kind: "a" }, async () => ({ deferred: Promise.resolve(false) }));
+    gate.open(KEY, "test");
+    expect(await deferredOf(end)).toBe(false);
+  });
+
+  it("at shutdown gives every held turn back unrun", async () => {
+    const { gate, now } = world();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    const run = vi.fn(async () => true);
+    const onShutdown = vi.fn();
+    const end = await gate.through(KEY, { kind: 'scheduled job "x"', onShutdown }, run);
+    gate.stop();
+    expect(await deferredOf(end)).toBe(false);
+    expect(onShutdown).toHaveBeenCalledOnce();
+    expect(run).not.toHaveBeenCalled();
+    expect(gate.isBlocked(KEY)).toBe(false);
+  });
+});
+
+describe("ContextBlock: the compaction retry and the probe", () => {
+  it("asks for the compaction again when the compactor's cooldown is over, not before", async () => {
+    const { gate, now, advance, retryCompaction } = world();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    await advance(3_599_000);
+    expect(retryCompaction).not.toHaveBeenCalled();
+    await advance(1_000);
+    expect(retryCompaction).toHaveBeenCalledExactlyOnceWith(KEY);
+  });
+
+  it("asks again after a gap while the compaction cannot start", async () => {
+    const busy = world();
+    busy.retryCompaction.mockReturnValue("busy");
+    busy.gate.block(KEY, "gave-up", busy.now() + 1_000);
+    await busy.advance(1_000);
+    await busy.advance(CONTEXT_BLOCK_PROBE_GAP_MS);
+    expect(busy.retryCompaction).toHaveBeenCalledTimes(2);
+  });
+
+  // The deadlock this guards: the compactor is asked again only at a turn's
+  // end, and with every automated turn held no turn would ever end.
+  describe("when no compaction can be started from here, the schedule lets one turn through instead", () => {
+    it("blocked, time passes, one probe goes through and fails: closed again, and no second probe before the next time", async () => {
+      const { gate, now, advance, settle, retryCompaction } = world();
+      retryCompaction.mockReturnValue("off");
+      gate.block(KEY, "waiting-for-summary", now() + 3_600_000);
+      const ran: string[] = [];
+      // Each held turn, when it runs, is refused for size (what the compactor tells the gate at its end).
+      const refusedTurn = (name: string) => async () => { ran.push(name); gate.refused(KEY); return false; };
+      const a = await gate.through(KEY, { kind: "a" }, refusedTurn("a"));
+      await gate.through(KEY, { kind: "b" }, refusedTurn("b"));
+
+      await advance(3_599_000);
+      expect(ran).toEqual([]);
+      await advance(1_000);
+      expect(ran).toEqual(["a"]);
+      expect(await deferredOf(a)).toBe(false);
+      expect(gate.state(KEY)).toMatchObject({ phase: "blocked", held: ["b"] });
+
+      // A new arrival is held, not a second probe; nor does the gap between probes let one through.
+      await gate.through(KEY, { kind: "c" }, refusedTurn("c"));
+      await advance(CONTEXT_BLOCK_PROBE_GAP_MS);
+      await advance(CONTEXT_BLOCK_RETRY_BASE_MS - CONTEXT_BLOCK_PROBE_GAP_MS - 1_000);
+      await settle();
+      expect(ran).toEqual(["a"]);
+      // The next time: exactly one more.
+      await advance(1_000);
+      expect(ran).toEqual(["a", "b"]);
+      expect(gate.state(KEY)).toMatchObject({ phase: "blocked", held: ["c"] });
+    });
+
+    it("blocked, time passes, the probe gets through: the gate opens and what waited runs, in order", async () => {
+      const { gate, now, advance, retryCompaction } = world();
+      retryCompaction.mockReturnValue("off");
+      gate.block(KEY, "waiting-for-summary", now() + 3_600_000);
+      const ran: string[] = [];
+      const a = await gate.through(KEY, { kind: "a" }, async () => { ran.push("a"); gate.open(KEY, "a turn reached the model"); return true; });
+      const b = await gate.through(KEY, { kind: "b" }, turn(ran, "b"));
+      const c = await gate.through(KEY, { kind: "c" }, turn(ran, "c"));
+      await advance(3_600_000);
+      expect(await Promise.all([deferredOf(a), deferredOf(b), deferredOf(c)])).toEqual([true, true, true]);
+      expect(ran).toEqual(["a", "b(held)", "c(held)"]);
+      expect(gate.isBlocked(KEY)).toBe(false);
+    });
+  });
+
+  describe("the compactor's own word (blockedBy)", () => {
+    it("closes the gate on the first automated turn after the compactor says it cannot make the session fit, in any of its states", async () => {
+      const compactor: { says?: { reason: "gave-up" | "waiting-for-summary"; until?: number } } = {};
+      const onBlocked = vi.fn();
+      const { gate, now, advance, retryCompaction } = world({ blockedBy: () => compactor.says, onBlocked });
+      const ran: string[] = [];
+      expect(await gate.through(KEY, { kind: "a" }, turn(ran, "a"))).toBe(true);
+      expect(onBlocked).not.toHaveBeenCalled();
+
+      compactor.says = { reason: "waiting-for-summary", until: now() + 10 * 60_000 };
+      const held = await gate.through(KEY, { kind: "b" }, turn(ran, "b"));
+      expect(ran).toEqual(["a"]);
+      expect(gate.state(KEY)).toMatchObject({ phase: "blocked", reason: "waiting-for-summary", held: ["b"] });
+      // Told once, as the block begins; not asked again while it lasts.
+      await gate.through(KEY, { kind: "c" }, turn(ran, "c"));
+      expect(onBlocked).toHaveBeenCalledExactlyOnceWith(KEY, "waiting-for-summary");
+      // Its `until` is when the compaction is tried again.
+      await advance(10 * 60_000 - 1);
+      expect(retryCompaction).not.toHaveBeenCalled();
+      await advance(1);
+      expect(retryCompaction).toHaveBeenCalledOnce();
+      void held;
+    });
+
+    it("never asks about a sub-session or a space", async () => {
+      const blockedBy = vi.fn(() => ({ reason: "gave-up" as const }));
+      const { gate } = world({ blockedBy });
+      expect(await gate.through("task:s1", { kind: "a" }, async () => true)).toBe(true);
+      expect(gate.isBlocked("task:s1")).toBe(false);
+    });
+  });
+
+  it("waits longer after each compaction that changed nothing, up to the cap", async () => {
+    const { gate, now, advance, retryCompaction } = world();
+    gate.block(KEY, "failed", now() + 1_000);
+    const waits: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const before = retryCompaction.mock.calls.length;
+      const from = now();
+      // Each retry ends without a change.
+      while (retryCompaction.mock.calls.length === before) await advance(60_000);
+      waits.push(now() - from);
+      gate.compacted(KEY, false);
+    }
+    expect(waits.slice(1)).toEqual([
+      CONTEXT_BLOCK_RETRY_BASE_MS, 2 * CONTEXT_BLOCK_RETRY_BASE_MS, 4 * CONTEXT_BLOCK_RETRY_BASE_MS, CONTEXT_BLOCK_RETRY_CAP_MS, CONTEXT_BLOCK_RETRY_CAP_MS,
+    ]);
+    expect(gate.state(KEY)?.phase).toBe("blocked");
+  });
+
+  it("after a compaction that changed something lets ONE held turn try; the rest wait for its result", async () => {
+    const { gate, now, settle } = world();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    const ran: string[] = [];
+    let finishProbe!: (ok: boolean) => void;
+    const a = await gate.through(KEY, { kind: "a" }, async () => { ran.push("a"); return new Promise<boolean>((r) => { finishProbe = r; }); });
+    const b = await gate.through(KEY, { kind: "b" }, turn(ran, "b"));
+    gate.compacted(KEY, true);
+    await settle();
+    expect(ran).toEqual(["a"]);
+    expect(gate.state(KEY)).toMatchObject({ phase: "probing", held: ["b"] });
+    // A turn arriving meanwhile is no second probe.
+    const c = await gate.through(KEY, { kind: "c" }, turn(ran, "c"));
+    await settle();
+    expect(ran).toEqual(["a"]);
+
+    // The probe reached the model: the compactor opens the gate as its turn ends.
+    gate.open(KEY, "a turn reached the model");
+    finishProbe(true);
+    expect(await Promise.all([deferredOf(a), deferredOf(b), deferredOf(c)])).toEqual([true, true, true]);
+    expect(ran).toEqual(["a", "b(held)", "c(held)"]);
+  });
+
+  it("a probe refused for size closes the gate again, with one probe spent and a longer wait", async () => {
+    const { gate, now, settle, advance, retryCompaction } = world();
+    gate.block(KEY, "gave-up", now() + 1_000);
+    const ran: string[] = [];
+    const a = await gate.through(KEY, { kind: "a" }, async () => { ran.push("a"); expect(gate.refused(KEY)).toBe("wait"); return false; });
+    const b = await gate.through(KEY, { kind: "b" }, turn(ran, "b"));
+    gate.compacted(KEY, true);
+    expect(await deferredOf(a)).toBe(false);
+    await settle();
+    expect(ran).toEqual(["a"]);
+    expect(gate.state(KEY)).toMatchObject({ phase: "blocked", held: ["b"] });
+    void b;
+
+    // No compaction on a refused turn before the schedule says so.
+    expect(gate.refused(KEY)).toBe("wait");
+    await advance(CONTEXT_BLOCK_RETRY_BASE_MS - 1_000);
+    expect(retryCompaction).not.toHaveBeenCalled();
+    await advance(1_000);
+    expect(retryCompaction).toHaveBeenCalledOnce();
+    expect(ran).toEqual(["a"]);
+  });
+
+  it("with nothing held, the next automated turn to arrive is the probe", async () => {
+    const { gate, now } = world();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    gate.compacted(KEY, true);
+    const ran: string[] = [];
+    expect(await gate.through(KEY, { kind: "heartbeat" }, async () => { ran.push("probe"); gate.open(KEY, "a turn reached the model"); return true; })).toBe(true);
+    expect(ran).toEqual(["probe"]);
+    expect(gate.isBlocked(KEY)).toBe(false);
+  });
+
+  it("a probe that failed for another reason says nothing about size: another turn tries after a gap", async () => {
+    const { gate, now, settle, advance } = world();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    const ran: string[] = [];
+    await gate.through(KEY, { kind: "a" }, turn(ran, "a", false));
+    await gate.through(KEY, { kind: "b" }, turn(ran, "b", false));
+    await gate.through(KEY, { kind: "c" }, turn(ran, "c", false));
+    gate.compacted(KEY, true);
+    await settle();
+    expect(ran).toEqual(["a(held)"]);
+    await advance(CONTEXT_BLOCK_PROBE_GAP_MS - 1);
+    expect(ran).toEqual(["a(held)"]);
+    await advance(1);
+    expect(ran).toEqual(["a(held)", "b(held)"]);
+    expect(gate.state(KEY)).toMatchObject({ phase: "probing", held: ["c"] });
+  });
+
+  it("a compaction run by hand that waits to be loaded counts as one: the next turn tries it", async () => {
+    let pending = false;
+    const { gate, now } = world({ compactPending: () => pending });
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    const ran: string[] = [];
+    const held = await gate.through(KEY, { kind: "a" }, turn(ran, "a"));
+    expect(ran).toEqual([]);
+    pending = true;
+    const b = await gate.through(KEY, { kind: "b" }, turn(ran, "b"));
+    // The oldest waiting turn is the probe; the newcomer waits behind it.
+    await vi.waitFor(() => expect(ran).toEqual(["a(held)"]));
+    expect(gate.state(KEY)).toMatchObject({ phase: "probing", held: ["b"] });
+    void held; void b;
+  });
+
+  it("a refused turn on a blocked session starts no compaction before the schedule says so", async () => {
+    const { gate, now, advance } = world();
+    expect(gate.refused(KEY)).toBe("go");
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    expect(gate.refused(KEY)).toBe("wait");
+    await advance(3_599_000);
+    expect(gate.refused(KEY)).toBe("wait");
+  });
+
+  it("tells its listeners when a block ends, so producers that skipped can ask again", () => {
+    const { gate, now } = world();
+    const opened = vi.fn();
+    gate.onOpened(opened);
+    gate.open(KEY, "nothing was blocked");
+    expect(opened).not.toHaveBeenCalled();
+    gate.block(KEY, "gave-up", now() + 1_000);
+    gate.open(KEY, "the session started over");
+    expect(opened).toHaveBeenCalledExactlyOnceWith(KEY);
+  });
+});

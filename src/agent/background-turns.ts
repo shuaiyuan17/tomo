@@ -10,11 +10,12 @@ import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { OwnerRouter } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
-import { formatTomoEvent } from "../tomo-event.js";
+import { formatTomoEvent, parseTomoEvent } from "../tomo-event.js";
 import { triggerSnippet, type UsageSource } from "../usage/ledger.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
 import { formatVisibleError } from "./api-errors.js";
 import { createOrderedBlockTranscript } from "./block-transcript.js";
+import type { ContextBlock } from "./context-block.js";
 import type {
   BackgroundTurn,
   DeferredBackground,
@@ -58,6 +59,8 @@ export interface BackgroundTurnsDeps {
   router: Pick<OwnerRouter, "ownerSessionKey" | "sessionReplyTarget">;
   sessions: Pick<SessionStore, "hasEverHadEntry" | "listActiveEntries">;
   deferredTurns: Pick<DeferredGroupTurns, "reserve" | "add" | "place" | "mustWait" | "ran" | "drop">;
+  /** Holds the turns of a session whose context is full and could not be compacted (context-block.ts). */
+  contextBlock: Pick<ContextBlock, "through" | "isBlocked">;
   groupBudget: GroupBudget;
   sandboxReload: Pick<GroupSandboxReload, "refresh">;
   subsessions: () => Pick<SubsessionService, "onCronFire" | "onBackgroundReport" | "onBackgroundTurnFailed"> | undefined;
@@ -72,10 +75,35 @@ export interface BackgroundTurnsDeps {
   isStopping: () => boolean;
 }
 
+/** The envelope type a harness prompt leads with, for the log line of a turn held for a full context. */
+function eventTypeOf(prompt: string): string | undefined {
+  return parseTomoEvent(prompt)?.type;
+}
+
+/** What kind of turn a `handleCronMessage` call is, as the held-turn log names it. */
+function cronTurnKind(message: string, options: CronTurnOptions): string {
+  if (options.jobName) return `scheduled job "${options.jobName}"`;
+  if (options.usageSource === "delegate") return "delegated request";
+  if (options.restate) return "reply restatement";
+  return `system notice: ${eventTypeOf(message) ?? "untyped"}`;
+}
+
+/** The same for a silent continuity turn: its ledger source, and the event it carries when that says more. */
+function continuityTurnKind(prompt: string, usageSource: UsageSource): string {
+  const type = eventTypeOf(prompt);
+  return type && type !== usageSource ? `${usageSource}: ${type}` : usageSource;
+}
+
 /**
  * Orchestrates non-user-initiated turns: cron / scheduled jobs, delegates,
  * continuity heartbeats, restart notices, undelivered-reply restatements,
  * unowned SDK background task reports, and deferred group background turns.
+ *
+ * Every turn it starts on a session of its own asks `ContextBlock.through`
+ * first (`processCronMessage` once the key is final, `processContinuity`,
+ * `runInterruptedWake`): on a session too full to take a turn it waits there
+ * with no model call. Not asked: a turn the SDK starts itself
+ * (`createUnownedTurnRequest`), and `task:` keys (the sub-session service).
  */
 export class BackgroundTurns {
   constructor(private readonly deps: BackgroundTurnsDeps) {}
@@ -167,16 +195,20 @@ export class BackgroundTurns {
     /** A summoned group's restart notice that already waited for the owner's session. */
     waiting?: WaitingTurn,
   ): Promise<TurnEnd> {
-    if (audiences?.some((a) => isGroupSessionKey(a))) {
-      return this.runGroupBackgroundTurn(
-        key,
-        restartBackgroundTurn(prompt, audiences),
-        { run: (again) => this.processContinuity(prompt, key, audiences, turnKind, usageSource, taskId, again) },
-        waiting,
-        (hooks) => this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId, hooks),
-      );
-    }
-    return this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId);
+    // Heartbeats differ only by their clock: one waits, on the newest. Any other prompt merges only with its exact copy.
+    const coalesce = eventTypeOf(prompt) === "heartbeat" ? "heartbeat" : `${usageSource}\n${prompt}`;
+    return this.deps.contextBlock.through(key, { kind: continuityTurnKind(prompt, usageSource), coalesce }, async () => {
+      if (audiences?.some((a) => isGroupSessionKey(a))) {
+        return this.runGroupBackgroundTurn(
+          key,
+          restartBackgroundTurn(prompt, audiences),
+          { run: (again) => this.processContinuity(prompt, key, audiences, turnKind, usageSource, taskId, again) },
+          waiting,
+          (hooks) => this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId, hooks),
+        );
+      }
+      return this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId);
+    });
   }
 
   /**
@@ -190,6 +222,11 @@ export class BackgroundTurns {
   async runInterruptedWake(key: string, prompt: string, target: { channel: Channel; chatId: string }): Promise<boolean> {
     if (isGroupSessionKey(key) && this.overBudget(key)) {
       log.info({ sessionKey: key }, "Interrupted-message wake skipped: the group's daily budget is used up");
+      return false;
+    }
+    // The interrupted note it would read stays pending: the session's next turn reads it.
+    if (this.deps.contextBlock.isBlocked(key)) {
+      log.info({ sessionKey: key, turn: "interrupted-message wake" }, "Automated turn skipped without a model call (the session's context is full; its note waits for the session's next turn)");
       return false;
     }
     const suppressDelivery = groupStrictDelivery(key, config);
@@ -419,18 +456,29 @@ export class BackgroundTurns {
     }
 
     const key = sessionKey;
-    const groups = (options.audiences ?? []).filter((a) => isGroupSessionKey(a));
-    if (groups.length > 0) {
-      return this.runGroupBackgroundTurn(key, this.cronBackgroundTurn(message, options), {
-        run: async (again) => (options.whileWaiting?.claim() === false ? false : this.processCronMessage(message, key, options, again)),
-        ...(options.jobId ? { scheduled: {
-          waiting: () => options.whileWaiting?.release(),
-          givenUp: () => { if (options.whileWaiting?.claim()) options.onStopped?.(); },
-        } } : {}),
-        ...(options.onShutdown ? { onShutdown: options.onShutdown } : {}),
-      }, waiting, (hooks) => this.runCronTurn(message, key, options, hooks));
-    }
-    return this.runCronTurn(message, key, options);
+    const run = async (): Promise<TurnEnd> => {
+      const groups = (options.audiences ?? []).filter((a) => isGroupSessionKey(a));
+      if (groups.length > 0) {
+        return this.runGroupBackgroundTurn(key, this.cronBackgroundTurn(message, options), {
+          run: async (again) => (options.whileWaiting?.claim() === false ? false : this.processCronMessage(message, key, options, again)),
+          ...(options.jobId ? { scheduled: {
+            waiting: () => options.whileWaiting?.release(),
+            givenUp: () => { if (options.whileWaiting?.claim()) options.onStopped?.(); },
+          } } : {}),
+          ...(options.onShutdown ? { onShutdown: options.onShutdown } : {}),
+        }, waiting, (hooks) => this.runCronTurn(message, key, options, hooks));
+      }
+      return this.runCronTurn(message, key, options);
+    };
+    // The owner asked for this turn (a compact from the web UI): never held.
+    if (options.whenContextFull === "run") return run();
+    return this.deps.contextBlock.through(key, {
+      kind: cronTurnKind(message, options),
+      ...(options.whenContextFull === "skip" ? { whenBlocked: "skip" as const } : {}),
+      // A scheduled job waits as one does for a busy session: due again on disk, claimed again when it runs.
+      onHeld: () => options.whileWaiting?.release(),
+      onShutdown: () => options.onShutdown?.("refused"),
+    }, async (held) => (held && options.whileWaiting?.claim() === false ? false : run()));
   }
 
   private cronBackgroundTurn(message: string, options: CronTurnOptions): BackgroundTurn {

@@ -103,18 +103,19 @@ export class OAuthProviderClient {
     let outage: number | undefined;
     let refused: McpOAuthFailure | undefined;
     for (const url of urls) {
-      let res: Response;
+      let metadata: Partial<AuthorizationServerMetadata>;
       try {
-        res = await this.request(url, { method: "GET", headers: { Accept: "application/json" } });
+        const res = await this.request(url, { method: "GET", headers: { Accept: "application/json" } });
+        if (!res.ok) {
+          if (isOutage(res.status)) outage = res.status;
+          continue;
+        }
+        metadata = await readJsonObject(res) as Partial<AuthorizationServerMetadata>;
       } catch (err) {
+        // The refusal already found says more than trouble at the second address.
         if (refused) break;
         throw err;
       }
-      if (!res.ok) {
-        if (isOutage(res.status)) outage = res.status;
-        continue;
-      }
-      const metadata = await readJsonObject(res) as Partial<AuthorizationServerMetadata>;
       if (!metadata.authorization_endpoint || !metadata.token_endpoint) continue;
       if (metadata.issuer !== issuer) refused ??= "issuer_mismatch";
       else if (!supportsS256(metadata)) refused ??= "pkce_unsupported";

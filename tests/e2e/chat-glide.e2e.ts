@@ -110,7 +110,7 @@ function inbound(content: string, role: "user" | "assistant" = "user"): void {
 }
 /** How often a message with `text` in it faded in. */
 const fadedIn = (page: Page, text: string) => page.evaluate((text) => (window as typeof window & { came$: Element[] }).came$.filter((el) => el.textContent?.includes(text)).length, text);
-/** The message's entrance class has gone (useAppeared holds it for APPEARED_HOLD_MS): it no longer rises when it is put back in the page. */
+/** The message's entrance class has gone (useAppeared holds it for APPEARED_HOLD_MS): put back in the page, it does not rise again. */
 const entranceOver = (page: Page, text: string) =>
   browserExpect(page.locator("[data-slot=message-entrance]").filter({ hasText: text })).not.toHaveClass(/motion-enter/);
 /** What the browser tells the page when its tab is left, and come back to. */

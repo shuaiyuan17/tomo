@@ -395,17 +395,23 @@ export function foreignPreToolUseHookSource(scan: {
     }
   }
   for (const dir of scan.pluginDirs) {
-    if (existsSync(join(dir, "hooks"))) return `${dir}/hooks`;
-    const manifest = join(dir, ".claude-plugin", "plugin.json");
-    if (!existsSync(manifest)) continue;
-    try {
-      const parsed = JSON.parse(readFileSync(manifest, "utf8")) as { hooks?: unknown } | null;
-      if (parsed?.hooks !== undefined) return `${manifest} (hooks)`;
-    } catch {
-      return `${manifest} (unreadable, so its hooks cannot be ruled out)`;
-    }
+    const source = pluginHookSource(dir);
+    if (source) return source;
   }
   return null;
+}
+
+/** Where the plugin in `dir` declares hooks, a mod's module included (it lives in `hooks/hooks.json`), or `null`. An unreadable manifest counts. */
+export function pluginHookSource(dir: string): string | null {
+  if (existsSync(join(dir, "hooks"))) return `${dir}/hooks`;
+  const manifest = join(dir, ".claude-plugin", "plugin.json");
+  if (!existsSync(manifest)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(manifest, "utf8")) as { hooks?: unknown } | null;
+    return parsed?.hooks !== undefined ? `${manifest} (hooks)` : null;
+  } catch {
+    return `${manifest} (unreadable, so its hooks cannot be ruled out)`;
+  }
 }
 
 /** One warning per process per fail-closed reason. */

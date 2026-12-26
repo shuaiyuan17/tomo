@@ -260,7 +260,7 @@ The Study's **Skills** page in the [web UI](web-ui.md#the-study) lists the skill
 
 ## Claude Code plugins
 
-Tomo can load [Claude Code plugins](https://code.claude.com/docs/en/agent-sdk/plugins) — bundles of skills, agents, slash commands, hooks, and MCP servers — into every session. Add a top-level `plugins` array:
+Tomo can load [Claude Code plugins](https://code.claude.com/docs/en/agent-sdk/plugins) — bundles of skills, agents, slash commands, hooks, and MCP servers — into its sessions. Add a top-level `plugins` array:
 
 ```json
 {
@@ -282,7 +282,7 @@ Entries can be:
 Unresolvable entries are skipped with a warning in the logs — a bad plugin ref never blocks startup. `tomo doctor` lists where each entry resolves to, or why it was skipped. Plugins whose functionality is defined entirely in their *marketplace entry* (rather than in the plugin directory, e.g. some LSP-only plugins) cannot be loaded this way; Tomo logs a warning when a plugin directory contains no recognizable components.
 
 > [!NOTE]
-> A plugin that carries a `PreToolUse` hook disables Bash on group turns. See [Permissions and privacy](permissions-and-privacy.md#private-memory-and-group-turns).
+> A plugin that carries hooks (a `hooks/` folder, or `hooks` in its `plugin.json`; every mod is one) is not loaded in a session a group steers, with everything else in it; the log names it. See [Permissions and privacy](permissions-and-privacy.md#private-memory-and-group-turns).
 
 ## Memory writes
 

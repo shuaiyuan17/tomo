@@ -374,6 +374,35 @@ describe("sdkOptions claude.ai connectors", () => {
   });
 });
 
+describe("sdkOptions plugins with hooks", () => {
+  it("are loaded in the owner's own sessions, never in one a group steers", () => {
+    const root = mkdtempSync(join(tmpdir(), "tomo-plugins-"));
+    const plugin = (name: string, manifest: object = {}) => {
+      const dir = join(root, name);
+      mkdirSync(join(dir, ".claude-plugin"), { recursive: true });
+      writeFileSync(join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name, ...manifest }));
+      return dir;
+    };
+    const plain = plugin("plain");
+    const mod = plugin("mod");
+    mkdirSync(join(mod, "hooks"));
+    writeFileSync(join(mod, "hooks", "hooks.json"), JSON.stringify({ modules: ["./register.js"] }));
+    const inline = plugin("inline", { hooks: { PreToolUse: [] } });
+    resetConfig();
+    mockConfig.plugins = [plain, mod, inline].map((ref) => ({ ref, isPath: true }));
+    const loaded = (context: Parameters<typeof sdkOptions>[3]) => (sdkOptions(internalServer, undefined, undefined, context).plugins ?? []).map((entry) => entry.path);
+    const task = (groupScope: boolean) => ({ sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope } });
+    try {
+      for (const owners of [{ sessionKey: "dm:shuai" }, task(false)]) expect(loaded(owners)).toEqual([plain, mod, inline]);
+      for (const steered of [{ sessionKey: "telegram:-100123" }, task(true), { sessionKey: "dm:shuai", sharedPrompt: true }]) expect(loaded(steered)).toEqual([plain]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      resetConfig();
+      mockConfig.plugins = [];
+    }
+  });
+});
+
 describe("sdkOptions sub-session (task:) sessions", () => {
   const subsession = { staticPrompt: "task prompt", groupScope: false };
   const external = { gmail: { type: "http", url: "https://example.invalid/mcp" } } as never;

@@ -6,8 +6,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 import { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS, SubsessionWakes } from "../src/agent/subsessions/wakes.js";
 import type { SubsessionService } from "../src/agent/subsessions/service.js";
 import { CLOCK_CHECK_MS, type BackoffTimers } from "../src/agent/keyed-backoff.js";
-import { USAGE_LIMIT_RETRY_MS } from "../src/agent/usage-limits.js";
-import type { SdkSignal } from "../src/agent/sdk-signals.js";
+import { GUESS_DELAYS_MS, RESET_MARGIN_MS } from "../src/agent/usage-limit-reset.js";
 import { watchBus } from "../src/watch/bus.js";
 
 // The owning session's wakes, with every collaborator faked: a serial turn
@@ -39,6 +38,7 @@ interface World {
   stopping: boolean;
   enabled: boolean;
   activeKeys: string[];
+  models: Map<string, string>;
   /** Runs queued work and fires due retry timers until nothing is left. */
   drain(): Promise<void>;
 }
@@ -58,6 +58,7 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
     stopping: false,
     enabled: true,
     activeKeys: [],
+    models: new Map<string, string>(),
   } as unknown as World;
   const service = {
     hasWakeNote: (k: string) => (w.notes.get(k) ?? 0) > 0,
@@ -88,6 +89,7 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
     isStopping: () => w.stopping,
     isOwnAudienceTurn: (key) => w.audienceOk(key),
     listActiveEntries: () => w.activeKeys.map((channelKey) => ({ channelKey })),
+    modelOf: (key) => w.models.get(key),
     onClaude: (key) => !key.startsWith("dm:elsewhere"),
     runRelayTurn: async (prompt, key, turnKind) => {
       const outcome = next();
@@ -262,26 +264,19 @@ describe("SubsessionWakes: a usage limit", () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: START }); });
   afterEach(() => { vi.useRealTimers(); watchBus.reset(); });
 
-  const signal = (s: SdkSignal, sessionKey = KEY) => { watchBus.publish({ type: "sdk", sessionKey, signal: s }); };
   const ended = (sessionKey: string, ok: boolean, durationMs = 0) => { watchBus.publish({ type: "turn.end", sessionKey, source: "user", ok, durationMs }); };
   const tick = async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); };
   const at = (ms: number) => { vi.setSystemTime(START + ms); };
 
-  /** A world whose message turns hit the limit while `limit` is set, saying it as the CLI does: the reset time only when it is a new one. */
-  function limited(resetsAt: number | undefined) {
+  /** A world whose message turns hit the limit while `limit` is set. */
+  function limited(resetsAt: number | undefined, { window = "five_hour", text = "You've hit your limit" } = {}) {
     const w = world();
     const state = { w, limit: { resetsAt } as { resetsAt: number | undefined } | null };
-    let told: unknown = "none";
     const run = w.wakes["deps"].runRelayTurn;
-    w.wakes["deps"].runRelayTurn = async (prompt, key, kind, waiting) => {
-      watchBus.publish({ type: "turn.start", sessionKey: key, source: "cron" });
-      if (state.limit) {
-        w.outcomes.unshift("unread");
-        if (told !== state.limit.resetsAt) signal({ kind: "rate_limit", status: "rejected", limit: "five_hour", ...(state.limit.resetsAt !== undefined ? { resetsAt: state.limit.resetsAt } : {}) }, key);
-        told = state.limit.resetsAt;
-        signal({ kind: "error", error: "rate_limit" }, key);
-      }
-      await run(prompt, key, kind, waiting);
+    w.wakes["deps"].runRelayTurn = async (prompt, key, kind, opts) => {
+      if (state.limit) w.outcomes.unshift("unread");
+      await run(prompt, key, kind, opts);
+      if (state.limit) opts?.onUsageLimit?.({ detail: text, ...(state.limit.resetsAt !== undefined ? { resetsAt: state.limit.resetsAt, window } : {}) });
       ended(key, state.limit === null);
     };
     w.notes.set(KEY, 1);
@@ -329,14 +324,92 @@ describe("SubsessionWakes: a usage limit", () => {
     expect(pendingTimers(w)).toEqual([]);
   });
 
-  it("with no reset time, or one already past, it is a slow retry", async () => {
-    for (const resetsAt of [undefined, START - HOUR]) {
-      at(0);
-      const { w } = limited(resetsAt);
+  it("with no reset time it is a slow retry; with one already past, a minute from now, once for that reset", async () => {
+    const state = limited(undefined);
+    const { w } = state;
+    w.wakes.message(KEY);
+    await tick();
+    expect(await untilTurn(w)).toBe(GUESS_DELAYS_MS[0]);
+    state.limit = { resetsAt: START - HOUR };
+    await untilTurn(w);
+    expect(await untilTurn(w)).toBe(RESET_MARGIN_MS);
+    // The same reset, as the error line rounds it.
+    state.limit = { resetsAt: START - HOUR + 30_000 };
+    for (let i = 0; i < 3; i++) expect(await untilTurn(w)).toBe(GUESS_DELAYS_MS[0]);
+    // Another one gone by has its own try.
+    state.limit = { resetsAt: START };
+    await untilTurn(w);
+    expect(await untilTurn(w)).toBe(RESET_MARGIN_MS);
+    expect(await untilTurn(w)).toBe(GUESS_DELAYS_MS[0]);
+    // Once the session has worked, a past reset is a new matter.
+    state.limit = null;
+    await untilTurn(w);
+    state.limit = { resetsAt: START };
+    w.notes.set(KEY, 1);
+    w.wakes.message(KEY);
+    await tick();
+    expect(await untilTurn(w)).toBe(RESET_MARGIN_MS);
+  });
+
+  it("with no word from the CLI but the error's, it waits for the time that names", async () => {
+    const { w } = limited(undefined, { text: `You've hit your weekly limit · resets ${new Date(START + 9 * HOUR).toLocaleString("en-US", { timeZone: "Asia/Tokyo", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} (Asia/Tokyo)` });
+    w.wakes.message(KEY);
+    await tick();
+    const waited = await untilTurn(w);
+    expect(waited).toBeGreaterThan(8.9 * HOUR);
+    expect(waited).toBeLessThan(9.1 * HOUR);
+  });
+
+  it("a turn on a model that a window does not hold back says nothing of one that it does", async () => {
+    const { w } = limited(START + 50 * HOUR, { window: "seven_day_opus" });
+    w.models.set(KEY, "claude-opus-5-6").set("telegram:-1", "claude-sonnet-5-6").set("telegram:-2", "claude-opus-5-6");
+    w.wakes.message(KEY);
+    await tick();
+    at(60_000);
+    ended("telegram:-1", true, 1000);
+    ended("telegram:-9", true, 1000); // Model not known.
+    await tick();
+    expect(w.turns).toHaveLength(1);
+    ended("telegram:-2", true, 1000);
+    await tick();
+    expect(w.turns).toHaveLength(2);
+  });
+
+  it.each([
+    ["on the same model is tried on", "claude-opus-5-6", "claude-opus-5-6", 2],
+    ["on another is not", "claude-opus-5-6", "claude-sonnet-5-6", 1],
+    ["is not when neither's model is known", undefined, undefined, 1],
+  ])("a limit whose window is not named: a session working %s", async (_name, mine, other, turns) => {
+    const { w } = limited(undefined);
+    if (mine) w.models.set(KEY, mine);
+    if (other) w.models.set("telegram:-1", other);
+    w.wakes.message(KEY);
+    await tick();
+    at(60_000);
+    ended("telegram:-1", true, 1000);
+    await tick();
+    expect(w.turns).toHaveLength(turns);
+  });
+
+  it("a session that worked again has its one early try back", async () => {
+    const state = limited(undefined);
+    const { w } = state;
+    w.models.set(KEY, "claude-opus-5-6").set("telegram:-1", "claude-opus-5-6");
+    for (let episode = 0; episode < 2; episode++) {
+      const before = w.turns.length;
+      state.limit = { resetsAt: undefined };
+      w.notes.set(KEY, 1);
       w.wakes.message(KEY);
       await tick();
-      expect(await untilTurn(w)).toBe(USAGE_LIMIT_RETRY_MS);
-      w.wakes.stop();
+      at(60_000 * (2 * episode + 1));
+      ended("telegram:-1", true, 1000);
+      await tick();
+      expect(w.turns).toHaveLength(before + 2);
+      state.limit = null;
+      at(60_000 * (2 * episode + 2));
+      ended(KEY, true);
+      await tick();
+      expect(w.notes.has(KEY)).toBe(false);
     }
   });
 
@@ -387,8 +460,6 @@ describe("SubsessionWakes: a usage limit", () => {
   it("another failure keeps the short backoff", async () => {
     const w = world({ outcomes: ["throw"] });
     w.notes.set(KEY, 1);
-    signal({ kind: "rate_limit", status: "rejected", resetsAt: START + HOUR });
-    signal({ kind: "error", error: "server_error" });
     w.wakes.message(KEY);
     await tick();
     expect(pendingTimers(w).map((t) => t.ms)).toEqual([MESSAGE_WAKE_RETRY_BASE_MS]);

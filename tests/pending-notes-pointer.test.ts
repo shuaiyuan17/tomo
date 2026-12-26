@@ -72,7 +72,7 @@ describe("a note a failed turn carried", () => {
     const last = turn(true);
     expect(isPointer(last)).toBe(true);
     for (let n = 0; n < 12; n++) expect(last).toContain(`subsession-message s${n}:notify:x`);
-    expect(last.length).toBeLessThan(1000);
+    expect(last.length).toBeLessThan(1500);
     expect(queue.peekNotes(KEY)).toEqual([]);
     expect(store.getPendingNotes(KEY)).toEqual([]);
     expect(turn(true)).toBe("");
@@ -86,17 +86,31 @@ describe("a note a failed turn carried", () => {
     queue.queueError(KEY, "Error: second");
     const prefix = turn(false);
     expect([count(prefix, "BODY-1"), count(prefix, "BODY-2"), count(prefix, "first"), count(prefix, "second")]).toEqual([0, 1, 0, 1]);
-    expect(prefix).toContain("s1:notify:x; errors.");
+    expect(prefix).toMatch(/s1:notify:x [^;"]+; 1 Tomo error \(the newest in the "errors" notes\)\. Read/);
     const third = turn(true);
     expect(isPointer(third)).toBe(true);
     expect(third).not.toContain("second");
+    expect(third).toContain("2 Tomo errors (");
     expect(turn(true)).toBe("");
   });
 
-  it("names at most 20", () => {
-    for (let n = 0; n < 23; n++) queue.queueNote(KEY, note(n));
+  it("is named, each of 43: the turn that reads the pointer consumes them all", () => {
+    for (let n = 0; n < 43; n++) queue.queueNote(KEY, note(n));
     turn(false);
-    expect(turn(false)).toContain("s19:notify:x; and 3 more.");
+    const last = turn(true);
+    expect(isPointer(last)).toBe(true);
+    for (let n = 0; n < 43; n++) expect(count(last, `subsession-message s${n}:notify:x `)).toBe(1);
+    expect(queue.peekNotes(KEY)).toEqual([]);
+  });
+
+  it("is told from others like it: by its time, and without an envelope by how it begins", () => {
+    queue.queueNote(KEY, formatTomoEvent("inbox", "BODY-1.", { name: "replay", ts: new Date(0) }));
+    queue.queueNote(KEY, formatTomoEvent("inbox", "BODY-2.", { name: "replay", ts: new Date(86_400_000) }));
+    queue.queueNote(KEY, `[System: the job\n"tidy" ended] ${"x".repeat(200)}`);
+    turn(false);
+    const names = [...turn(false).matchAll(/inbox replay [^;]+/g)].map(String);
+    expect(new Set(names).size).toBe(2);
+    expect(turn(true)).toContain('the note that begins "[System: the job "tidy" ended] xxx');
   });
 
   it("is still held from a turn that is not the owner's, which is not told of it", () => {

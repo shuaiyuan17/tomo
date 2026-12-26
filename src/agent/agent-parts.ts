@@ -86,6 +86,7 @@ import { TaskOwnerRouting, type TaskOwnerRoutingDeps } from "./subsessions/owner
 import { openedPullRequests } from "./subsessions/pull-request-refs.js";
 import type { SubsessionService } from "./subsessions/service.js";
 import { SubsessionWakes } from "./subsessions/wakes.js";
+import { currentSessionModel } from "./model-switch.js";
 import { SubsessionWiring, type SubsessionWiringDeps } from "./subsessions/wiring.js";
 import type { ReplyContext } from "./turn-request.js";
 import { turnRan } from "./turn-outcome.js";
@@ -368,8 +369,9 @@ export function buildAgentParts(state: AgentState) {
     isOwnAudienceTurn: (key) => turnScope.isOwnAudienceTurn(key),
     listActiveEntries: () => sessions.listActiveEntries(),
     onClaude: (key) => sessions.getSessionLink(key)?.runtime === "claude",
-    runRelayTurn: (prompt, key, turnKind, waiting) => pushBell.during(waiting,
-      () => ports.harnessTurns.get().processContinuity(prompt, key, undefined, turnKind, "task-relay").then(() => {})),
+    modelOf: (key) => (isTaskSessionKey(key) ? subsessionsNow()?.modelFor(key) : currentSessionModel(modelOverrides, key)),
+    runRelayTurn: (prompt, key, turnKind, { waiting, onUsageLimit } = {}) => pushBell.during(waiting,
+      () => ports.harnessTurns.get().runTaskRelay(prompt, key, turnKind, onUsageLimit).then(() => {})),
   });
   /** Restart handshake on a Bash result (see RestartCoordinator). */
   const handleToolResult = (sessionKey: string, toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall): void => {

@@ -10,8 +10,10 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import { query, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { isUsageLimitError } from "../src/agent/api-errors.js";
 import { readContextView } from "../src/agent/context-view.js";
 import { PendingNotesQueue } from "../src/agent/pending-notes-queue.js";
+import { usageLimitResetAt } from "../src/agent/usage-limit-reset.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
 import { dieWithThisProcess } from "./helpers/die-with.js";
 
@@ -24,7 +26,7 @@ import { dieWithThisProcess } from "./helpers/die-with.js";
 // Part of `npm test`. On an SDK bump, alone:
 //   npx vitest run tests/claude-cli-context-contract.test.ts
 
-type Mode = "ok" | "full" | "limit" | "limit-after-tool" | "server-error" | "bad-request" | "too-long" | "drop" | "drop-mid-reply" | "tool-hangs" | "hang";
+type Mode = "ok" | "two-tools" | "full" | "limit" | "limit-after-tool" | "server-error" | "bad-request" | "too-long" | "drop" | "drop-mid-reply" | "tool-hangs" | "hang";
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -78,7 +80,7 @@ async function conversation() {
       else if (mode === "too-long") refuse(400, "invalid_request_error", "prompt is too long: 212345 tokens > 200000 maximum");
       else if (mode === "drop") req.socket.destroy();
       else if (mode !== "hang") {
-        const tool = !afterTool && (mode === "limit-after-tool" || mode === "tool-hangs");
+        const tool = !afterTool && (mode === "limit-after-tool" || mode === "tool-hangs" || mode === "two-tools");
         const send = (type: string, data: object) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
         res.writeHead(200, { "content-type": "text/event-stream" });
         send("message_start", { message: { id: `msg_${n}`, type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, usage: { input_tokens: mode === "full" ? 199_000 : 10, output_tokens: 1 } } });
@@ -86,6 +88,11 @@ async function conversation() {
         send("content_block_delta", { index: 0, delta: tool ? { type: "input_json_delta", partial_json: JSON.stringify({ command: mode === "tool-hangs" ? "sleep 20" : "true", description: "x" }) } : { type: "text_delta", text: "reply" } });
         if (mode === "drop-mid-reply") { setImmediate(() => req.socket.destroy()); return; }
         send("content_block_stop", { index: 0 });
+        if (tool && mode === "two-tools") {
+          send("content_block_start", { index: 1, content_block: { type: "tool_use", id: `toolu_${n}b`, name: "Bash", input: {} } });
+          send("content_block_delta", { index: 1, delta: { type: "input_json_delta", partial_json: JSON.stringify({ command: "true", description: "y" }) } });
+          send("content_block_stop", { index: 1 });
+        }
         send("message_delta", { delta: { stop_reason: tool ? "tool_use" : "end_turn" }, usage: { output_tokens: 5 } });
         send("message_stop", {});
         res.end();
@@ -104,7 +111,7 @@ async function conversation() {
   const view = () => readContextView(transcript());
 
   /** Start the CLI on the conversation, as Tomo's sessions run it. */
-  function start(resume: boolean) {
+  function start(resume: boolean, resumeSessionAt?: string) {
     const outbox: SDKUserMessage[] = [];
     const seen: SDKMessage[] = [];
     let wake: (() => void) | undefined;
@@ -120,7 +127,7 @@ async function conversation() {
       prompt: prompt(),
       options: {
         cwd: join(dir, "cwd"), model: "claude-sonnet-4-5", settingSources: [], allowedTools: ["Bash"],
-        ...(resume ? { resume: sessionId } : { sessionId }),
+        ...(resume ? { resume: sessionId } : { sessionId }), ...(resumeSessionAt ? { resumeSessionAt } : {}),
         spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
           const spawned = child = spawn(command, args, { cwd, env, signal, stdio: ["pipe", "pipe", "ignore"] });
           children.push(spawned);
@@ -130,7 +137,7 @@ async function conversation() {
         },
         // Whole, not merged: nothing of this machine's login or settings reaches the CLI.
         env: {
-          HOME: dir, CLAUDE_CONFIG_DIR: dir, TMPDIR: dir, PATH: "/usr/bin:/bin",
+          HOME: dir, CLAUDE_CONFIG_DIR: dir, TMPDIR: dir, PATH: "/usr/bin:/bin", TZ: "America/Los_Angeles",
           CLAUDE_CODE_OAUTH_TOKEN: "not-a-token", ANTHROPIC_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", ENABLE_TOOL_SEARCH: "false", CLAUDE_CODE_MAX_RETRIES: "0", DISABLE_AUTO_COMPACT: "1",
         },
@@ -271,12 +278,61 @@ describe("the real CLI: a failed turn's prompt and the next model request", { ti
     expect(c.model.requests.at(-1)).not.toContain(NOTE);
   });
 
+  it("a branch the conversation left, before or after the live one in the file: no note is said to be shown", async () => {
+    const c = await conversation();
+    type Rec = { uuid?: string; type: string; parentUuid?: string | null };
+    const read = () => readFileSync(c.transcript(), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Rec);
+    let cli = c.start(false);
+    await cli.turn("OPENING");
+    const fork = read().filter((r) => r.type === "assistant").at(-1)!.uuid!;
+    c.model.mode = "limit";
+    const { uuid } = await cli.turn(NOTE);
+    expect(c.view()?.promptText(uuid)).toBe(NOTE);
+    await cli.kill();
+    const onLeft = new Set(read().map((r) => r.uuid).slice(read().findIndex((r) => r.uuid === fork) + 1).filter(Boolean));
+    c.model.mode = "ok";
+    cli = c.start(true, fork);
+    await cli.turn("OTHER");
+    expect(c.model.requests.at(-1)).not.toContain(NOTE);
+    expect(c.view()?.promptText(uuid)).toBeUndefined();
+    await cli.kill();
+    // The left branch last in the file: the CLI still does not resume it.
+    const lines = read(), left = lines.filter((r) => onLeft.has(r.uuid));
+    expect(left.some((r) => r.uuid === uuid)).toBe(true);
+    const at = lines.indexOf(lines.filter((r) => r.uuid !== undefined).at(-1)!) + 1;
+    writeFileSync(c.transcript(), [...lines.slice(0, at).filter((r) => !left.includes(r)), ...left, ...lines.slice(at)].map((r) => `${JSON.stringify(r)}\n`).join(""));
+    expect(c.view()?.promptText(uuid)).toBeUndefined();
+    cli = c.start(true);
+    await cli.turn("RESUMED");
+    expect(c.model.requests.at(-1)).toContain("OTHER");
+    expect(c.model.requests.at(-1)).not.toContain(NOTE);
+  });
+
+  it("two tool calls side by side are no branch: on the chain, and shown", async () => {
+    const c = await conversation();
+    const cli = c.start(false);
+    await cli.turn("OPENING");
+    c.model.mode = "two-tools";
+    const { uuid, ok } = await cli.turn(NOTE);
+    expect(ok).toBe(true);
+    expect(c.model.requests.at(-1)!.split('"type":"tool_result"')).toHaveLength(3);
+    expect(c.view()?.promptText(uuid)).toBe(NOTE);
+    c.model.mode = "ok";
+    await cli.turn("NEXT");
+    expect(c.model.requests.at(-1)).toContain(NOTE);
+  });
+
   it("the reset time comes once, with the first failure of the limit; each failure says rate_limit", async () => {
     const c = await conversation();
     const cli = c.start(false);
     await cli.turn("OPENING");
     c.model.mode = "limit";
-    for (let i = 0; i < 3; i++) await cli.turn(NOTE);
+    for (let i = 0; i < 3; i++) {
+      const { said } = await cli.turn(NOTE);
+      // Each failure's words name it, to the minute.
+      expect(isUsageLimitError(said)).toBe(true);
+      expect(Math.abs(usageLimitResetAt(said, Date.now())! - (Date.now() + 3_600_000))).toBeLessThan(2 * 60_000);
+    }
     c.model.mode = "ok";
     await cli.turn("NEXT");
     const said = cli.seen.flatMap((e) => (e.type === "rate_limit_event" ? [e.rate_limit_info.status] : e.type === "assistant" && e.error ? [e.error] : []));

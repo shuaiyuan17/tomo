@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { isEnoent } from "../fs-utils.js";
 import { parseJsonl } from "../jsonl.js";
+import { isRecord } from "../is-record.js";
 import { log } from "../logger.js";
 import { textOfContent, type TranscriptEvent } from "../sessions/transcript-event.js";
 
@@ -18,7 +19,12 @@ export interface ContextView {
   compactions: string;
 }
 
-type Line = TranscriptEvent & { subtype?: string; isSidechain?: boolean };
+type Line = Omit<TranscriptEvent, "message"> & { subtype?: string; isSidechain?: boolean; message?: TranscriptEvent["message"] & { id?: string } };
+
+function isToolResults(line: Line): boolean {
+  const content = line.message?.content;
+  return Array.isArray(content) && content.length > 0 && content.every((block) => isRecord(block) && block.type === "tool_result");
+}
 
 /**
  * The view of the transcript at `path`; undefined when it cannot be read.
@@ -28,6 +34,10 @@ type Line = TranscriptEvent & { subtype?: string; isSidechain?: boolean };
  * next model request, in the same process and in one that resumes, and one
  * that is not there is in neither: a CLI killed just after it sent a request
  * had not written the prompt down.
+ *
+ * With a branch the conversation left in the file, which end the CLI resumes
+ * is its own choice, not simply the last record: then no prompt is said to be
+ * shown.
  */
 export function readContextView(path: string): ContextView | undefined {
   let lines: Line[];
@@ -40,21 +50,31 @@ export function readContextView(path: string): ContextView | undefined {
   const byUuid = new Map<string, Line>();
   const compactions: string[] = [];
   let leaf: Line | undefined;
+  /** The main thread's records after the newest compact boundary. */
+  const talk: Line[] = [];
   for (const line of lines) {
     if (!line.uuid) continue;
     byUuid.set(line.uuid, line);
+    if (line.subtype === "compact_boundary") talk.length = 0;
     if (line.isCompactSummary || line.subtype === "compact_boundary") compactions.push(line.uuid);
-    if ((line.type === "user" || line.type === "assistant") && line.isSidechain !== true) leaf = line;
+    if ((line.type === "user" || line.type === "assistant") && line.isSidechain !== true) {
+      leaf = line;
+      talk.push(line);
+    }
   }
   const chain = new Map<string, Line>();
   for (let at = leaf; at?.uuid && !chain.has(at.uuid) && at.subtype !== "compact_boundary";) {
     chain.set(at.uuid, at);
     at = at.parentUuid ? byUuid.get(at.parentUuid) : undefined;
   }
+  const messageIds = new Set<string | undefined>([...chain.values()].map((line) => line.message?.id).filter((id) => id !== undefined));
+  // Calls made side by side leave records beside the chain: a result each, and blocks of the message that made them.
+  const beside = (line: Line) => (line.type === "user" ? isToolResults(line) : messageIds.has(line.message?.id));
+  const branched = talk.some((line) => !chain.has(line.uuid!) && !beside(line));
   return {
     compactions: compactions.join(" "),
     promptText: (uuid) => {
-      const line = chain.get(uuid);
+      const line = branched ? undefined : chain.get(uuid);
       return line?.type === "user" ? textOfContent(line.message?.content, "\n") : undefined;
     },
   };

@@ -181,12 +181,12 @@ export function formatTomoEvent(type: TomoEventType, body: string, opts: TomoEve
   return `${TOMO_EVENT_OPEN_TAG} type="${type}"${name} ts="${ts}">\n${escapeBody(body)}\n</tomo-event>`;
 }
 
-/** A note's envelope in a few words, for naming it without repeating it: its type and name, else its time. */
+/** A note in a few words, for naming it without repeating it: its envelope's type, name and time, else how it begins. */
 export function tomoEventLabel(note: string): string {
   const tag = /<tomo-event\b[^>]*>/.exec(note)?.[0];
-  if (!tag) return "a note";
+  if (!tag) return `the note that begins "${note.replace(/\s+/g, " ").trim().slice(0, 80)}"`;
   const attr = (name: string): string | undefined => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
-  return [attr("type"), attr("name") ?? attr("ts")].filter(Boolean).join(" ") || "a note";
+  return [attr("type"), attr("name"), attr("ts")].filter(Boolean).join(" ");
 }
 
 const OWNER_AUDIENCE_ATTR = ' audience="owner"';

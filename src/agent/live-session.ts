@@ -10,6 +10,7 @@ import { log } from "../logger.js";
 import { sanitizeMcpConnections, type McpConnection } from "../mcp/live-status.js";
 import type { SentPrompt } from "./context-view.js";
 import { ModelHolds, readAhead } from "./model-holds.js";
+import { RejectedWindows } from "./usage-limit-reset.js";
 import { QueryTooling } from "./query-tooling.js";
 import { shortErrorMessage } from "../error-text.js";
 import { watchBus } from "../watch/bus.js";
@@ -193,8 +194,8 @@ export class LiveSession implements RuntimeSession {
   private turnSawAssistant = false;
   /** The CLI's API error text while it is the turn's last top-level assistant frame; never a reply (handleEvent). */
   private turnApiError: { kind: SdkErrorKind; text: string } | null = null;
-  /** The SDK's last rate_limit event, while it said the account is rejected: the CLI says so once, not with each failure after it. */
-  private limitRejected: { resetsAt?: number; window?: string } | undefined;
+  private readonly rejectedWindows = new RejectedWindows();
+  private readonly model: string | undefined;
   /** Whether the turn in flight has a top-level frame of the model's own (text, thinking or a tool call). */
   private turnHadModelFrame = false;
   // Steered requests confirmed merged into the in-flight turn (we saw the CLI
@@ -312,6 +313,7 @@ export class LiveSession implements RuntimeSession {
     settings: LiveSessionSettings = {},
   ) {
     this.sessionKey = sessionKey;
+    this.model = options.model;
     this.unownedTurnFactory = unownedTurnFactory;
     this.timeoutMs = normalizeTimeoutMs(settings.timeoutMs);
     this.showThinking = settings.showThinking ?? false;
@@ -1189,11 +1191,13 @@ export class LiveSession implements RuntimeSession {
     this.turnApiError = null;
     this.turnHadModelFrame = false;
     const failure = stopped ? null : describeResultFailure(result, apiError ? { ...apiError, nothingRan } : undefined);
-    // A reset time already past is an earlier limit's: the error's own text is read instead.
-    if (failure && apiError?.kind === "rate_limit" && this.limitRejected?.resetsAt !== undefined && this.limitRejected.resetsAt > Date.now()) {
-      failure.limitResetsAt = this.limitRejected.resetsAt;
-      if (this.limitRejected.window !== undefined) failure.limitWindow = this.limitRejected.window;
+    // With none in force, the error's own text is read for the time instead.
+    const limit = failure && apiError?.kind === "rate_limit" ? this.rejectedWindows.longest(this.model, Date.now()) : undefined;
+    if (failure && limit) {
+      failure.limitResetsAt = limit.resetsAt;
+      if (limit.window !== undefined) failure.limitWindow = limit.window;
     }
+    if (!failure && !stopped) this.rejectedWindows.turnWorked();
     if (failure) {
       log.warn(
         { session: this.sessionKey, subtype: result.subtype, errors: result.errors, turns: result.num_turns },
@@ -1374,11 +1378,7 @@ export class LiveSession implements RuntimeSession {
   }
 
   private publishSignal(signal: SdkSignal): void {
-    if (signal.kind === "rate_limit") {
-      this.limitRejected = signal.status === "rejected"
-        ? { ...(signal.resetsAt !== undefined ? { resetsAt: signal.resetsAt } : {}), ...(signal.limit !== undefined ? { window: signal.limit } : {}) }
-        : undefined;
-    }
+    if (signal.kind === "rate_limit") this.rejectedWindows.observe(signal);
     if (signal.kind === "rate_limit" && signal.status === "rejected"
       && (signal.limit === "five_hour" || signal.limit === "seven_day")) {
       this.onSubscriptionLimit?.(signal.limit, signal.resetsAt);

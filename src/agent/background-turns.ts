@@ -180,6 +180,11 @@ export class BackgroundTurns {
     return this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId);
   }
 
+  /** The silent turn a sub-session's note or conversation wakes its owning session for (subsessions/wakes.ts). */
+  runTaskRelay(prompt: string, key: string, turnKind: OwnerText, onUsageLimit?: (hit: UsageLimitHit) => void): Promise<boolean> {
+    return this.runContinuityTurn(prompt, key, turnKind, "task-relay", undefined, undefined, undefined, onUsageLimit);
+  }
+
   /**
    * A turn that answers what a restart cut short on `key`
    * (agent/interrupted-wakes.ts), on the interrupted note it drains. Its reply
@@ -640,6 +645,7 @@ export class BackgroundTurns {
     noticeGroupKey?: string,
     taskId?: string,
     groupHooks?: Pick<TurnSpec, "onSharedPromptUnavailable" | "onPromptHandedOff" | "onShutdown">,
+    onUsageLimit?: (hit: UsageLimitHit) => void,
   ): Promise<boolean> {
     const sends = watchSendAttempts(key);
     let unsent: string | undefined;
@@ -673,6 +679,7 @@ export class BackgroundTurns {
           visibleError: "continuity",
           response: "note-only",
           responseSuppressedLog: "Continuity returned an agent error response",
+          ...(onUsageLimit ? { onUsageLimit } : {}),
           thrown: "ignore",
           thrownLogMessage: "Continuity heartbeat failed",
           ownerNotice: this.deps.ownerNoticeTarget(key, turnKind, noticeGroupKey),

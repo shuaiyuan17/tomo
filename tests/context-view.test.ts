@@ -29,10 +29,22 @@ describe("readContextView", () => {
     expect(v.promptText("nowhere")).toBeUndefined();
   });
 
-  it("does not show one on a branch the conversation left", () => {
-    const v = view(user("a", null), user("left", "a"), answer("b", "a"));
-    expect(v.promptText("left")).toBeUndefined();
-    expect(v.promptText("a")).toBe("text of a");
+  it("with a branch the conversation left, wherever it is in the file, shows none until a compaction is past it", () => {
+    const main = [user("n", "b"), answer("c", "n")], left = [user("left", "b"), answer("d", "left")];
+    for (const lines of [[...main, ...left], [...left, ...main], [...main, left[0]!], [...main, user("root", null)]]) {
+      const v = view(user("a", null), answer("b", "a"), ...lines);
+      for (const uuid of ["a", "n", "left", "root"]) expect(v.promptText(uuid)).toBeUndefined();
+    }
+    const after = view(user("a", null), answer("b", "a"), ...left, ...main, { type: "system", subtype: "compact_boundary", uuid: "cut", parentUuid: null }, user("e", "cut"));
+    expect(after.promptText("e")).toBe("text of e");
+  });
+
+  it("calls made side by side are no branch", () => {
+    const call = (uuid: string, parentUuid: string) => ({ type: "assistant", uuid, parentUuid, message: { id: "msg", role: "assistant", content: [{ type: "tool_use" }] } });
+    const result = (uuid: string, parentUuid: string) => user(uuid, parentUuid, { message: { role: "user", content: [{ type: "tool_result" }] } });
+    // The result of the first call hangs beside the second one; and the second call beside the first one's result.
+    expect(view(user("a", null), call("x", "a"), call("y", "x"), result("rx", "x"), result("ry", "y"), answer("b", "ry")).promptText("a")).toBe("text of a");
+    expect(view(user("a", null), call("x", "a"), call("y", "x"), result("ry", "y"), result("rx", "x"), answer("b", "rx")).promptText("a")).toBe("text of a");
   });
 
   it("is not led off the chain by a subagent's records", () => {

@@ -6,10 +6,8 @@ import type { OwnerRouter } from "../router.js";
 import { isGroupSessionKey, parseRawSessionKey } from "../sessions/keys.js";
 import type { PauseStore } from "../sessions/pause-store.js";
 import { formatTomoEvent } from "../tomo-event.js";
-import { classifyTurnError } from "./api-errors.js";
-import { SdkResultError, apiErrorKindOf } from "./sdk-result.js";
 import { turnRan, type TurnOutcome } from "./turn-outcome.js";
-import { GUESS_DELAYS_MS, RESET_MARGIN_MS, isAccountWideLimit, usageLimitResetOf, type UsageLimitHit } from "./usage-limit-reset.js";
+import { GUESS_DELAYS_MS, RESET_MARGIN_MS, SAME_RESET_MS, isAccountWideLimit, usageLimitResetOf, type UsageLimitHit } from "./usage-limit-reset.js";
 
 /**
  * A group where Tomo was addressed and whose turn failed on a usage limit
@@ -24,22 +22,6 @@ import { GUESS_DELAYS_MS, RESET_MARGIN_MS, isAccountWideLimit, usageLimitResetOf
  * The owner's session is left alone (its heartbeat already reads what it
  * missed), and so is a group nobody addressed Tomo in, as after a restart.
  */
-
-/**
- * A turn's failure, told to its usage-limit hook when it was a usage limit
- * (by the typed API error, else the text), with the reset time the SDK gave
- * when it gave one. Never throws: it runs in a turn's error handling.
- */
-export function tellUsageLimit(hook: ((hit: UsageLimitHit) => void) | undefined, detail: string, err?: unknown): void {
-  if (!hook || classifyTurnError(detail, apiErrorKindOf(err)) !== "usage-limit") return;
-  const resetsAt = err instanceof SdkResultError ? err.limitResetsAt : undefined;
-  const window = err instanceof SdkResultError ? err.limitWindow : undefined;
-  try {
-    hook({ detail, ...(resetsAt !== undefined ? { resetsAt } : {}), ...(resetsAt !== undefined && window !== undefined ? { window } : {}) });
-  } catch (hookErr) {
-    log.warn({ err: hookErr }, "Usage-limit hook failed");
-  }
-}
 
 /** A session's wake, as stored: `meta` row `limit_wake:<session key>`. */
 export interface UsageLimitWakeMark {
@@ -133,8 +115,6 @@ export interface UsageLimitWakesDeps {
   now?: () => number;
 }
 
-/** Two reset times closer than this are one: the SDK's is to the second, the error line's to the minute. */
-const SAME_RESET_MS = 2 * 60_000;
 /** An episode whose last failure is older than this is over: a failure after it starts a new one. */
 const EPISODE_MAX_AGE_MS = 24 * 60 * 60_000;
 /** A group silent this long since its last failed turn is not woken: nobody is waiting. */

@@ -25,8 +25,7 @@ import { suppressedAttachmentsNote, undeliveredBlockNote, unansweredNote, withhe
 import { Doorbell } from "./doorbell.js";
 import type { OwnerText } from "../i18n/index.js";
 import { formatVisibleError, isSafeguardError, type VisibleErrorKind } from "./api-errors.js";
-import type { UsageLimitHit } from "./usage-limit-reset.js";
-import { tellUsageLimit } from "./usage-limit-wakes.js";
+import { tellUsageLimit, type UsageLimitHit } from "./usage-limit-reset.js";
 import { sleep } from "../sleep.js";
 import { turnRan, type TurnEndKind, type TurnOutcome } from "./turn-outcome.js";
 import { DELIVERY_TIMEOUT_MS, withDeliveryTimeout } from "./turn-timeouts.js";
@@ -337,12 +336,10 @@ export interface TurnRunnerDeps {
   drainPendingNotes(sessionKey: string): string;
   /** Put drained notes back: the turn they were drained for never ran. */
   restorePendingNotes?(sessionKey: string, drained: string): void;
-  /** The turn the notes were drained for has ended: drop them from the
-   *  durable store (until now a crash re-delivers them). `sent`: the prompt
-   *  that carried them. */
+  /** The turn the notes were drained for has ended: drop them from the durable
+   *  store (a crash until now re-delivers them). `sent`: their prompt. */
   settlePendingNotes?(sessionKey: string, drained: string, sent?: SentPrompt): void;
-  /** The prompt carrying the notes reached the model but the turn did not
-   *  finish normally: put them back, marked as possibly partly answered. */
+  /** Their prompt reached the model but the turn did not finish normally: put them back, marked as possibly partly answered. */
   restoreInterruptedPendingNotes?(sessionKey: string, drained: string, sent?: SentPrompt): void;
   /** A memory-change note for the key's live session (never durable: see
    *  PromptContextNotes.take), put ahead of the notes. */
@@ -808,9 +805,7 @@ export class TurnRunner {
     tellUsageLimit(spec.errors.onUsageLimit, response);
     if (!isSafeguardError(response)) this.deps.queuePendingErrorNote(spec.key, formatVisibleError(spec.errors.visibleError, response, "en"));
     if (spec.errors.response === "note-only") {
-      if (spec.errors.responseSuppressedLog) {
-        log.warn({ sessionKey: spec.key }, spec.errors.responseSuppressedLog);
-      }
+      if (spec.errors.responseSuppressedLog) log.warn({ sessionKey: spec.key }, spec.errors.responseSuppressedLog);
       this.reportSuppressed(spec, response);
       await stopTyping({ clear: true });
       return "failed";

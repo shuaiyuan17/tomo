@@ -105,10 +105,10 @@ A turn's prompt starts with the notes queued for its session (`PendingNotesQueue
 
 | # | Invariant | Kept by | Tests | If it broke |
 |---|---|---|---|---|
-| NC1 | A note a failed turn carried is carried in full again unless the next turn is shown it where it stands. Shown means: in the transcript of the Claude session the key resumes, the prompt that carried it (by the uuid Tomo sent it with) is a user record on the active chain, after the newest compact boundary, with the note's words in it, and no compaction has run since. Then the next prompts only name it, in one `pending-notes` line. How the turn failed is never asked. What was carried where is in memory only: a restart carries everything in full. | `readContextView`, `forgetUnseen`, `noteCarried` | `pending-notes-pointer`, `context-view`, `claude-cli-context-contract` (the real CLI); via-main-agent "a usage limit through the Agent" | Hours of failing turns fill the conversation with copies of the same notes; or a note is pointed to that nobody can see. |
+| NC1 | A note a failed turn carried is carried in full again unless the next turn is shown it where it stands. Shown means: in the transcript of the Claude session the key resumes, the prompt that carried it (by the uuid Tomo sent it with) is a user record on the active chain, after the newest compact boundary, with the note's words in it, and no compaction has run since. A file with a branch the conversation left after that boundary shows nothing: which end the CLI resumes is its own choice. Otherwise the next prompts only name it, in one `pending-notes` line that names every note (type, name, time) and counts the errors: the turn that reads it consumes them all. How the turn failed is never asked. What was carried where is in memory only: a restart carries everything in full. | `readContextView`, `forgetUnseen`, `noteCarried` | `pending-notes-pointer`, `context-view`, `claude-cli-context-contract` (the real CLI); via-main-agent "a usage limit through the Agent" | Hours of failing turns fill the conversation with copies of the same notes; or a note is pointed to that nobody can see. |
 | NC2 | A note is read only by a turn that reached its result, on a prompt that carried it in full or on a session that showed it at the end of that turn. A turn that answered on another session (its resume found nothing, R1), on another runtime, or was compacted on the way has not read what it was pointed to: that goes back in full. | `settle` with the turn's `SentPrompt` | `pending-notes-pointer` "a turn that answered on a pointer"; via-main-agent "a turn that answered on a conversation without the notes…" | The turn after a lost conversation consumes notes it never saw. |
 
-What the real CLI does (SDK 0.3.358), run by `claude-cli-context-contract` against a model on a local port. In every case the prompt was in the next model request exactly when it was on the chain, in the same process and in one that resumed:
+What the real CLI does (SDK 0.3.358), run by `claude-cli-context-contract` against a model on a local port. In every case but the branch the prompt was in the next model request exactly when it was on the chain, in the same process and in one that resumed:
 
 | The turn ended by | Its prompt afterwards |
 |---|---|
@@ -119,6 +119,7 @@ What the real CLI does (SDK 0.3.358), run by `claude-cli-context-contract` again
 | The CLI killed just as its request reached the model | Observed not written, so not shown, though the model may have had it |
 | A resume that finds no conversation | Not written: the CLI exits before it reads the prompt |
 | `/compact` after the failure | Behind the boundary, not shown |
+| A resume further up (`resumeSessionAt`), which leaves the prompt on an abandoned branch | Not shown, also when that branch is moved last in the file: the CLI does not simply resume the last record. Tomo takes such a file as showing nothing. Two tool calls side by side are not such a branch |
 
 A steer the CLI folded into another turn is an attachment record, not a user one, and counts as not shown.
 

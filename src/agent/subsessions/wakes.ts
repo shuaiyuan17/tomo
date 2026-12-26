@@ -4,7 +4,7 @@ import { isTaskSessionKey } from "../../sessions/keys.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import { CoalescedWake } from "../coalesced-wake.js";
 import { KeyedBackoff } from "../keyed-backoff.js";
-import { UsageLimits, retryAfterUsageLimit } from "../usage-limits.js";
+import { isAccountWideLimit, usageLimitResetOf, usageLimitRetryAt, type UsageLimitHit } from "../usage-limit-reset.js";
 import { watchBus } from "../../watch/bus.js";
 import type { WatchEvent } from "../../watch/protocol.js";
 import type { MirrorTicket } from "../turn-runner.js";
@@ -33,8 +33,14 @@ export interface SubsessionWakesDeps {
   listActiveEntries(): Array<{ channelKey: string }>;
   /** The session's conversation is on Claude: a turn that worked there says the account takes calls. */
   onClaude(key: string): boolean;
-  /** A silent `task-relay` continuity turn on `key` (BackgroundTurns.processContinuity). `waiting`: the task it is to tell the owner about. */
-  runRelayTurn(prompt: string, key: string, turnKind: OwnerText, waiting?: WaitingTask): Promise<void>;
+  /** The model the session runs on now; undefined when not known. */
+  modelOf(key: string): string | undefined;
+  /**
+   * A silent `task-relay` turn on `key` (BackgroundTurns.runTaskRelay).
+   * `waiting`: the task it is to tell the owner about. `onUsageLimit`: told,
+   * before the promise settles, when the turn failed on a usage limit.
+   */
+  runRelayTurn(prompt: string, key: string, turnKind: OwnerText, opts?: { waiting?: WaitingTask | undefined; onUsageLimit?: (hit: UsageLimitHit) => void }): Promise<void>;
 }
 
 /** A session whose message wake waits for the usage limit to reset. */
@@ -42,6 +48,8 @@ interface LimitWait {
   /** When the turn that hit the limit had ended. */
   since: number;
   resetsAt: number | undefined;
+  /** The window it is of, when the SDK named it. */
+  window: string | undefined;
 }
 
 /** The owning session's side of task notes: the mirror note and the silent wakes (with their retry backoff). */
@@ -54,11 +62,12 @@ export class SubsessionWakes {
   private readonly messageWakes: CoalescedWake;
   /** Message wake retries per session, after turns that left the note unread: one timer per session. */
   private readonly retry: KeyedBackoff;
-  private readonly limits = new UsageLimits();
   /** Sessions held for a usage limit: no message wake until the retry timer fires, or a turn shows the account works. */
   private readonly limitWaits = new Map<string, LimitWait>();
   /** The reset time a session's wake was already tried ahead of, on another session's word: once for each. */
   private readonly triedEarly = new Map<string, number | undefined>();
+  /** The reset time, already past, a session's wake was last tried a minute after (usageLimitRetryAt). */
+  private readonly triedPast = new Map<string, number>();
   private readonly unsubscribe: () => void;
 
   constructor(private readonly deps: SubsessionWakesDeps) {
@@ -69,7 +78,6 @@ export class SubsessionWakes {
       this.message(key);
     });
     this.unsubscribe = watchBus.subscribe((event) => {
-      this.limits.observe(event);
       if (event.type === "turn.end" && event.ok) this.accountWorked(event);
     });
   }
@@ -125,10 +133,12 @@ export class SubsessionWakes {
         this.retry.reset(parentKey);
         return;
       }
+      let hit: UsageLimitHit | undefined;
       try {
-        await this.deps.runRelayTurn(prompt, parentKey, ownerT("notices")("suppressed.turn.subsessionMessage"), this.subsessions.waitingReport(parentKey));
+        await this.deps.runRelayTurn(prompt, parentKey, ownerT("notices")("suppressed.turn.subsessionMessage"),
+          { waiting: this.subsessions.waitingReport(parentKey), onUsageLimit: (h) => { hit = h; } });
       } finally {
-        this.retryMessage(parentKey);
+        this.retryMessage(parentKey, hit);
       }
     }, (err) => {
       log.error({ err, sessionKey: parentKey }, "Sub-session message turn failed in queue");
@@ -161,18 +171,19 @@ export class SubsessionWakes {
    * before: every try would fail at once and leave its prompt in the
    * conversation.
    */
-  private retryMessage(parentKey: string): void {
+  private retryMessage(parentKey: string, hit?: UsageLimitHit): void {
     if (!this.subsessions?.hasWakeNote(parentKey)) {
       this.retry.reset(parentKey);
       return;
     }
     if (this.deps.isStopping() || this.messageWakes.isQueued(parentKey)) return;
-    const hit = this.limits.hit(parentKey);
     if (hit) {
-      const now = Date.now(), at = retryAfterUsageLimit(hit.resetsAt, now);
-      this.limitWaits.set(parentKey, { since: now, resetsAt: hit.resetsAt });
+      const now = Date.now(), resetsAt = usageLimitResetOf(hit, now);
+      const at = usageLimitRetryAt(resetsAt, now, this.triedPast.get(parentKey));
+      if (resetsAt !== undefined && resetsAt <= now) this.triedPast.set(parentKey, resetsAt);
+      this.limitWaits.set(parentKey, { since: now, resetsAt, window: hit.window });
       this.retry.scheduleAt(parentKey, at);
-      log.warn({ sessionKey: parentKey, retryAt: new Date(at).toISOString(), resetKnown: hit.resetsAt !== undefined },
+      log.warn({ sessionKey: parentKey, retryAt: new Date(at).toISOString(), resetKnown: resetsAt !== undefined },
         "Sub-session message turn hit the usage limit; the note waits for the reset");
       return;
     }
@@ -187,13 +198,17 @@ export class SubsessionWakes {
   /**
    * A turn worked: the wakes held for the limit may not have to wait for its
    * reset. At once for the session it ran on; for another only if the turn
-   * began after the limit was hit, and once per reset time, since that
-   * session may be on another account or model.
+   * began after the limit was hit, its model is held back by the same window
+   * (a Sonnet turn says nothing of Opus's own week), and once per reset time,
+   * since that session may be on another account.
    */
   private accountWorked(turn: Extract<WatchEvent, { type: "turn.end" }>): void {
+    this.triedEarly.delete(turn.sessionKey);
+    this.triedPast.delete(turn.sessionKey);
     for (const [key, wait] of [...this.limitWaits]) {
       if (key !== turn.sessionKey) {
         if (turn.ts - turn.durationMs < wait.since || !this.deps.onClaude(turn.sessionKey)) continue;
+        if (!isAccountWideLimit(wait.window) && !this.sameModel(key, turn.sessionKey)) continue;
         if (this.triedEarly.has(key) && this.triedEarly.get(key) === wait.resetsAt) continue;
         this.triedEarly.set(key, wait.resetsAt);
       }
@@ -201,6 +216,11 @@ export class SubsessionWakes {
       this.retry.reset(key);
       if (this.subsessions?.hasWakeNote(key)) this.message(key);
     }
+  }
+
+  private sameModel(a: string, b: string): boolean {
+    const model = this.deps.modelOf(a);
+    return model !== undefined && model === this.deps.modelOf(b);
   }
 
   /** A turn that took a mirror note is over: the session may take the next one. */

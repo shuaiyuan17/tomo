@@ -109,16 +109,12 @@ const unmarked = (note: string): string =>
 
 const errorLine = (note: ErrorNote): string => `- ${neutralizeTomoEventTags(note.text)}`;
 
-/** How many notes a pointer names. */
-const MAX_POINTER_LABELS = 20;
-
-/** Stands in for notes the conversation already shows. `seq` keeps two of a session's prefixes from being the same text. */
+/** Stands in for notes the conversation already shows, naming each: the turn that reads it consumes them all. `seq` keeps two of a session's prefixes from being the same text. */
 function pointerNote(notes: QueuedNote[], errors: ErrorNote[], seq: number): string {
-  const labels = [...notes.map((note) => tomoEventLabel(note.text)), ...(errors.length > 0 ? ["errors"] : [])];
-  const named = labels.slice(0, MAX_POINTER_LABELS).join("; ");
-  const more = labels.length > MAX_POINTER_LABELS ? `; and ${labels.length - MAX_POINTER_LABELS} more` : "";
+  const labels = notes.map((note) => tomoEventLabel(unmarked(note.text)));
+  if (errors.length > 0) labels.push(`${errors.length} Tomo error${errors.length === 1 ? "" : "s"} (the newest in the "errors" notes)`);
   return formatTomoEvent("pending-notes",
-    `Still open from higher up in this conversation, not repeated here, because the turn that carried them failed: ${neutralizeTomoEventTags(named)}${more}. Read each there and act on it now as it says; you may already have partly handled one, so check before you repeat anything.`,
+    `Still open from higher up in this conversation, not repeated here, because the turn that carried them failed: ${neutralizeTomoEventTags(labels.join("; "))}. Read each there and act on it now as it says; you may already have partly handled one, so check before you repeat anything.`,
     { name: `above-${seq}` });
 }
 

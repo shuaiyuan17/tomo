@@ -501,7 +501,7 @@ export class BackgroundTurns {
       // A scheduled job waits as one does for a busy session: due again on disk, claimed again when it runs.
       onHeld: () => options.whileWaiting?.release(),
       onShutdown: () => options.onShutdown?.("refused"),
-    }, async (held) => (held && options.whileWaiting?.claim() === false ? false : run()));
+    }, async (held) => (held && options.whileWaiting?.claim({ skipIfStale: true }) === false ? false : run()));
   }
 
   private cronBackgroundTurn(message: string, options: CronTurnOptions): BackgroundTurn {

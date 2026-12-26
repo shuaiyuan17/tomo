@@ -96,10 +96,13 @@ export interface CronTurnOptions {
    *  TurnSpec.onShutdown). Carried through every handoff. */
   onShutdown?: (kind: ShutdownTurnEnd) => void;
   /**
-   * A scheduled group job waiting for the owner's session: `release` when it
-   * starts waiting (due again on disk), `claim` before each attempt (false: do not run).
+   * A scheduled job waiting for a busy session or a full context: `release`
+   * when it starts waiting (due again on disk), `claim` before each attempt
+   * (false: do not run). `skipIfStale` after a hold for a full context, which
+   * can last hours: a run then past its window is skipped as the scheduler's
+   * scan skips it, not run late.
    */
-  whileWaiting?: { release(): void; claim(): boolean };
+  whileWaiting?: { release(): void; claim(opts?: { skipIfStale?: boolean }): boolean };
   /** The turn ended with no reply text and not by the model's choice (see
    *  TurnSpec.onEmpty). Carried through every handoff. */
   onEmpty?: () => void;

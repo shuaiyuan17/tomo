@@ -17,6 +17,8 @@ vi.mock("../src/agent/session-rewind.js", async (original) => ({
 }));
 
 import { FORCE_COMPACT_MAX_PER_HOUR } from "../src/agent/force-compactor.js";
+import { CronScheduler } from "../src/cron/scheduler.js";
+import { CronStore } from "../src/cron/store.js";
 import { ownerT } from "../src/i18n/index.js";
 import { appendCompactTrigger } from "../src/lcm/compact.js";
 import { forceCompactSession, type ForceCompactReport } from "../src/lcm/force-compact.js";
@@ -26,6 +28,7 @@ import {
   Agent, MockChannel, agentInternals, drainQueue, expectNoChangeFor, installAgentTestHooks, makeMsg, mockConfig, mockSdk, ownerIdentity, resetConfig,
   seedSession, waitFor,
 } from "./helpers/agent-harness.js";
+import { editJobs, tick } from "./helpers/cron.js";
 
 installAgentTestHooks();
 
@@ -313,5 +316,75 @@ describe("a session too full for a turn, after forced compaction gave up", () =>
     await expect(cron).resolves.toBe(false);
     expect(shutdown).toEqual(["refused"]);
     expect(modelCalls()).toHaveLength(before);
+  });
+});
+
+describe("a scheduled job held for a full context, with the real scheduler", () => {
+  const HOUR = 60 * 60_000;
+
+  /** An hourly job on the owner's session (catch-up window 30 min), due a second ago, dispatched and held. */
+  async function heldJob(agent: Agent) {
+    const store = new CronStore(mockConfig.dbPath);
+    const job = store.add({ name: "morning", schedule: { kind: "every", everyMs: HOUR }, message: "Say good morning.", sessionKey: KEY });
+    const dueAt = Date.now() - 1_000;
+    editJobs(mockConfig.dbPath, (jobs) => { jobs.find((j) => j.id === job.id)!.nextRunAt = dueAt; });
+    const scheduler = new CronScheduler(agent, store);
+    // Not awaited: the poll waits for the run, which waits for the gate.
+    const poll = tick(scheduler);
+    await waitFor(() => expect(agentInternals(agent).contextBlock.state(KEY)?.held).toEqual(['scheduled job "morning"']));
+    return { store, scheduler, job, dueAt, poll };
+  }
+
+  it("past its window when the gate opens, it is skipped as the scheduler skips a stale run, and the owner told the same way", async () => {
+    const { agent, tg } = await ownerSession();
+    try {
+      await untilCompactionGivesUp(agent, tg);
+      const { store, scheduler, job, dueAt, poll } = await heldJob(agent);
+      vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+      vi.setSystemTime(dueAt + 2 * HOUR);
+      // The scheduler keeps polling while the job is held: nothing to report yet.
+      await tick(scheduler);
+
+      mockSdk.responseFn = (text) => (text.includes("better now?") ? "Yes." : "Good morning.");
+      await ownerWrites(agent, tg, "better now?");
+      await poll;
+      expect(modelCalls().some((p) => p.includes("Say good morning"))).toBe(false);
+      const after = store.get(job.id)!;
+      expect(after.enabled).toBe(true);
+      expect(after.nextRunAt).toBe(dueAt + 3 * HOUR);
+      expect(after.skipNotice).toMatchObject({ count: 1, windowMs: 30 * 60_000 });
+      expect(after.lastRunId).toBe(after.lastCompletedRunId);
+
+      // The next poll tells the owner, in the scheduler's own words.
+      tg.clearDelivered();
+      await tick(scheduler);
+      await waitFor(() => expect(tg.sent.some((m) => /skipped rather than run late/.test(m.text) && m.text.includes("morning"))).toBe(true));
+      await waitFor(() => expect(store.get(job.id)!.skipNotice ?? null).toBeNull());
+    } finally {
+      vi.useRealTimers();
+      await agent.stop();
+    }
+  });
+
+  it("within its window when the gate opens, it runs, claimed again, and is recorded as run", async () => {
+    const { agent, tg } = await ownerSession();
+    try {
+      await untilCompactionGivesUp(agent, tg);
+      const { store, job, dueAt, poll } = await heldJob(agent);
+      vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+      vi.setSystemTime(dueAt + 10 * 60_000);
+
+      mockSdk.responseFn = (text) => (text.includes("better now?") ? "Yes." : "Good morning.");
+      await ownerWrites(agent, tg, "better now?");
+      await poll;
+      expect(modelCalls().at(-1)).toContain("Say good morning");
+      const after = store.get(job.id)!;
+      expect(after.lastStatus).toBe("ok");
+      expect(after.skipNotice ?? null).toBeNull();
+      expect(after.nextRunAt).toBe(dueAt + HOUR);
+    } finally {
+      vi.useRealTimers();
+      await agent.stop();
+    }
   });
 });

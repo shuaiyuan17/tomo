@@ -61,7 +61,9 @@ describe("channel journeys coverage (docs/channel-journeys.md)", () => {
 
   it("the doc's table has one row per journey, saying what the code says", () => {
     const rows = docRows();
-    expect([...rows.keys()].sort()).toEqual(JOURNEYS.map((j) => j.id).sort());
+    const ids = new Set(JOURNEYS.map((j) => j.id));
+    expect(JOURNEYS.filter((j) => !rows.has(j.id)).map((j) => j.id), "journeys with no row in the doc's table").toEqual([]);
+    expect([...rows.keys()].filter((id) => !ids.has(id)), "doc rows naming no journey").toEqual([]);
     for (const j of JOURNEYS) {
       const cells = rows.get(j.id)!;
       JOURNEY_CHANNELS.forEach((channel, i) => {

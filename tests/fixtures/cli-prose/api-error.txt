@@ -1,0 +1,5 @@
+# Generic API error lines (src/agent/delivery-pipeline.ts isAgentErrorResponse, memory/verify-session.ts PROVIDER).
+# Captured from the CLI of SDK 0.3.358 by tests/cli-probe-errors.test.ts:
+API Error: Request rejected (429) · This request would exceed the rate limit for your organization of 50,000 input tokens per minute.
+API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:<port>).
+API Error: 500 Internal server error. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:<port>).

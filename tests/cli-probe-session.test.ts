@@ -1,0 +1,207 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { createSdkMcpServer, tool, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
+import { sdkSessionsDirForWorkspace } from "../src/runtime-paths.js";
+import { transcriptHoldsMessage } from "../src/agent/folded-steer.js";
+import { SdkResultError } from "../src/agent/sdk-result.js";
+import { closeProbes, fakeApi, openCli, probeDirs, probeEnv, waitFor, type ApiRequest, type ProbeSession } from "./helpers/cli-probe.js";
+import { CLI_CONTRACT, contractDiff } from "./helpers/cli-contract.js";
+
+// What Tomo takes from the session file the REAL CLI writes, and from what a
+// resume sends the model: docs/cli-contract.md, "Session file and resume".
+// The CLI the pinned SDK ships, against a local model stand-in: no model, no
+// network, no login (tests/helpers/cli-probe.ts).
+
+afterEach(closeProbes);
+
+/** An MCP tool whose calls wait until the test lets them end; `started` resolves at the first call. */
+function heldTool() {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let started!: () => void;
+  const begun = new Promise<void>((resolve) => { started = resolve; });
+  const onCall: Array<() => Promise<void> | void> = [];
+  const step = tool("step", "A step.", { tag: z.string() }, async () => {
+    started();
+    for (const fn of onCall) await fn();
+    await gate;
+    return { content: [{ type: "text", text: "ok" }] };
+  });
+  return { release, begun, onCall, server: () => ({ t: createSdkMcpServer({ name: "t", version: "1", tools: [step] }) }) };
+}
+
+const CALL = { calls: [{ name: "mcp__t__step", input: { tag: "a" } }] };
+const isResult = (frame: SDKMessage) => frame.type === "result";
+/** What the model was sent, as text and tool blocks, without the CLI's reminders. */
+const conversation = (request: ApiRequest): string[] => request.body.messages.flatMap((message) => typeof message.content === "string"
+  ? [message.content]
+  : message.content.map((block) => block.type === "text" ? String(block.text) : block.type === "tool_result" ? `result:${JSON.stringify(block.content)}` : String(block.type)))
+  .map((text) => text.trim())
+  .filter((text) => !text.startsWith("<system-reminder>"));
+const userTexts = (session: ProbeSession) => session.records().filter((record) => record.type === "user")
+  .map((record) => JSON.stringify((record.message as { content: unknown }).content));
+
+describe("the session file", { timeout: 60_000 }, () => {
+  it("is where Tomo looks, holds a turn's message under the uuid Tomo sent it with, and has the record shapes Tomo reads", async () => {
+    const api = await fakeApi();
+    const held = heldTool();
+    held.release();
+    const s = openCli(api, { mcpServers: held.server(), allowedTools: ["mcp__t__step"] });
+    const uuid = s.send("OPENING");
+    await api.answer(CALL);
+    await api.answer({ text: "done" });
+    await s.frame("the result", isResult);
+    // Written on a timer (below): wait for the last record, not for a clock.
+    await waitForRecord(s, (record) => record.type === "assistant" && JSON.stringify(record.message).includes("done"));
+
+    expect(dirname(s.sessionFile())).toBe(sdkSessionsDirForWorkspace(s.dirs.cwd, s.dirs.home));
+    expect(transcriptHoldsMessage(s.sessionFile(), uuid)).toBe(true);
+    const records = s.records();
+    const conversationRecords = records.filter((record) => record.type === "user" || record.type === "assistant");
+    // The parentUuid chain Tomo's LCM rewrite and relink follow.
+    for (const [i, record] of conversationRecords.entries()) {
+      expect(record, `record ${i}`).toMatchObject({ isSidechain: false, sessionId: s.sessionId(), uuid: expect.any(String), timestamp: expect.any(String) });
+      if (i > 0) expect(records.some((other) => other.uuid === record.parentUuid), `record ${i}'s parent is in the file`).toBe(true);
+    }
+    expect(conversationRecords[0]).toMatchObject({ type: "user", uuid, parentUuid: null, message: { role: "user", content: [{ type: "text", text: "OPENING" }] } });
+    const call = conversationRecords.find((record) => JSON.stringify(record.message).includes("\"tool_use\""));
+    expect(call).toMatchObject({ type: "assistant", message: { role: "assistant", model: "claude-sonnet-4-6", content: [{ type: "tool_use", id: "toolu_probe_1_0", name: "mcp__t__step", input: { tag: "a" } }] } });
+    const answer = conversationRecords.find((record) => JSON.stringify(record.message).includes("\"tool_result\""));
+    expect(answer).toMatchObject({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_probe_1_0" }] }, toolUseResult: [{ type: "text", text: "ok" }] });
+
+    // Every kind of line the CLI writes, against the kinds this file was
+    // last reviewed for: Tomo's readers skip a kind they do not know and its
+    // rewriters keep it, but a new kind may carry what one of them must see.
+    const kinds = [...new Set(records.map((record) => record.type === "attachment" ? `attachment:${String((record.attachment as { type?: string }).type)}` : String(record.type)))].sort();
+    const unknown = contractDiff(kinds, CLI_CONTRACT.sessionRecordKinds);
+    expect(unknown.added, `New kinds of session-file line on this CLI. Check src/web/sdk-transcript.ts, src/lcm/ and src/sessions/repair.ts read past them, then add them to sessionRecordKinds in tests/fixtures/cli-contract.json`).toEqual([]);
+  });
+
+  it("holds a message steered into a running turn as a queued_command attachment under its uuid", async () => {
+    const api = await fakeApi();
+    const held = heldTool();
+    let steered = "";
+    const s: ProbeSession = openCli(api, { mcpServers: held.server(), allowedTools: ["mcp__t__step"], extraArgs: { "replay-user-messages": null } });
+    held.onCall.push(async () => {
+      steered = s.send("STEERED", { priority: "next" });
+      await s.read();
+    });
+    s.send("OPENING");
+    await api.answer(CALL);
+    await held.begun;
+    held.release();
+    const next = await api.request(2);
+    expect(s.frames.some((frame) => frame.type === "user" && "isReplay" in frame && frame.uuid === steered), "the steered message was echoed before the next request").toBe(true);
+    // Inside the call's result, as a reminder that the user wrote while the model worked.
+    expect(next.text.includes(JSON.stringify("The user sent a new message while you were working:\nSTEERED").slice(1, -1)), "the steered message, in the next request").toBe(true);
+    await api.answer({ text: "done" });
+    await s.frame("the result", isResult);
+    await waitForRecord(s, (record) => record.type === "attachment" && (record.attachment as { source_uuid?: string }).source_uuid === steered);
+    expect(transcriptHoldsMessage(s.sessionFile(), steered)).toBe(true);
+  });
+});
+
+describe("the window in which a killed CLI loses the turn", { timeout: 60_000 }, () => {
+  it("with CLAUDE_CODE_EAGER_FLUSH the turn's message is on disk before the model is asked; Tomo does not set it", async () => {
+    const api = await fakeApi();
+    const dirs = probeDirs();
+    const s = openCli(api, { dirs, env: probeEnv(dirs, api, { CLAUDE_CODE_EAGER_FLUSH: "1" }) });
+    s.send("OPENING");
+    await api.request(1);
+    // The request is held: nothing the CLI writes after it can be what is seen here.
+    expect(userTexts(s)).toEqual([JSON.stringify([{ type: "text", text: "OPENING" }])]);
+    expect(PINNED.eagerFlushInTomoEnv).toBe(false);
+  });
+
+  it("killed while its first tool call runs (eager flush): a resume keeps the id and sends the prompt, the call, a synthesized result saying its outcome is unknown, and a stand-in answer", async () => {
+    const api = await fakeApi();
+    const dirs = probeDirs();
+    const env = probeEnv(dirs, api, { CLAUDE_CODE_EAGER_FLUSH: "1" });
+    const held = heldTool();
+    const s = openCli(api, { dirs, env, mcpServers: held.server(), allowedTools: ["mcp__t__step"] });
+    s.send("FIRST");
+    await api.answer(CALL);
+    await held.begun;
+    const id = s.sessionId();
+    await s.kill("SIGKILL");
+    // The dead attempt's prompt stays in the file: a retry that sends it again shows it twice.
+    expect(userTexts(s)).toEqual([JSON.stringify([{ type: "text", text: "FIRST" }])]);
+
+    const again = heldTool();
+    again.release();
+    const r = openCli(api, { dirs, env, resume: id, mcpServers: again.server(), allowedTools: ["mcp__t__step"] });
+    r.send("SECOND");
+    const resumed = await api.request(2);
+    await api.answer({ text: "done" });
+    await r.frame("the result", isResult);
+    expect(r.sessionId()).toBe(id);
+    expect(conversation(resumed)).toEqual([
+      "FIRST",
+      "tool_use",
+      `result:${JSON.stringify(CLI_CONTRACT.prose.interruptedToolResult)}`,
+      CLI_CONTRACT.prose.noResponseRequested,
+      "SECOND",
+    ]);
+  });
+
+  it("a resume of a conversation the CLI never wrote ends at once: 'No conversation found', zero turns, a typed startup_failure_reason", async () => {
+    const api = await fakeApi();
+    const missing = randomUUID();
+    const s = openCli(api, { resume: missing });
+    s.send("hello");
+    const result = await s.frame("the result", isResult) as Extract<SDKMessage, { type: "result" }> & { startup_failure_reason?: string };
+    expect(result).toMatchObject({ subtype: "error_during_execution", is_error: true, num_turns: 0, errors: [`No conversation found with session ID: ${missing}`] });
+    expect(result.startup_failure_reason).toBe("resume_target_not_found");
+    expect(api.requests).toHaveLength(0);
+    // How Tomo reads it (sdk-result.ts): re-run fresh.
+    expect(new SdkResultError("x", result.subtype, result.errors, result.num_turns).isResumeMissing).toBe(true);
+  });
+});
+
+describe("the system prompt on a resume", { timeout: 60_000 }, () => {
+  it("a plain prompt is recorded at the first request and the record is sent on every resume; `snapshot: false` sends the prompt given", async () => {
+    const api = await fakeApi();
+    const dirs = probeDirs();
+    const first = openCli(api, { dirs, systemPrompt: "PROMPT-A" });
+    first.send("one");
+    const fresh = await api.answer({ text: "done" });
+    await first.frame("the result", isResult);
+    const id = first.sessionId();
+    await waitForRecord(first, (record) => record.type === "attachment" && (record.attachment as { type?: string }).type === "prompt_snapshot");
+    await first.kill();
+
+    const snapshotted = openCli(api, { dirs, resume: id, systemPrompt: "PROMPT-B" });
+    snapshotted.send("two");
+    const resumed = await api.answer({ text: "done" });
+    await snapshotted.frame("the result", isResult);
+    await snapshotted.kill();
+
+    const given = openCli(api, { dirs, resume: id, systemPrompt: { type: "custom", prompt: ["PROMPT-C"], snapshot: false } as never });
+    given.send("three");
+    const unsnapshotted = await api.answer({ text: "done" });
+    await given.frame("the result", isResult);
+
+    expect(fresh.system).toContain("PROMPT-A");
+    expect(resumed.system).toContain("PROMPT-A");
+    expect(resumed.system).not.toContain("PROMPT-B");
+    expect(unsnapshotted.system).toContain("PROMPT-C");
+    expect(unsnapshotted.system).not.toContain("PROMPT-A");
+  });
+});
+
+/** Findings this file pins (docs/cli-contract.md, Findings): a fix flips one, and its test then says so. */
+const PINNED = {
+  // Read from the env Tomo builds for a session (sdk-options.ts buildSdkEnv).
+  eagerFlushInTomoEnv: await (async () => {
+    const { buildSdkEnv } = await import("../src/agent/sdk-options.js");
+    return buildSdkEnv({ disableAutoCompact: true, model: "claude-sonnet-4-6", sessionKey: "dm:owner" }).CLAUDE_CODE_EAGER_FLUSH !== undefined;
+  })(),
+};
+
+/** The CLI writes the session file on a timer: wait for the record, bounded, never for a clock. */
+async function waitForRecord(s: ProbeSession, met: (record: Record<string, unknown>) => boolean): Promise<void> {
+  await waitFor("the record in the session file", () => existsSync(s.sessionFile()) && s.records().some(met), () => `${s.sessionFile()}: ${s.records().map((record) => String(record.type)).join(" ")}`);
+}

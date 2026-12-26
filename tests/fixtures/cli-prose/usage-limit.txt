@@ -1,0 +1,11 @@
+# Usage-limit lines (src/agent/api-errors.ts isUsageLimitError, usage-limit-reset.ts, delivery-pipeline.ts).
+# Captured from the CLI of SDK 0.3.358 by tests/cli-probe-errors.test.ts:
+You've hit your 5-hour limit · resets <time> (<zone>)
+# In the bundled CLI 2.1.358 as fixed strings:
+You've hit your limit
+You've hit your usage limit
+You've hit your session limit
+You've hit your monthly spend limit
+# Quoted where Tomo met them (api-errors.ts, usage-limit-reset.ts):
+You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)
+You've hit your weekly limit · resets Dec 28, 6am

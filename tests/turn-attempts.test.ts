@@ -181,7 +181,7 @@ describe("an attempt's facts and the request's", () => {
     expect(b.retryNote()).toContain(`1. Tool "A"`);
     expect(b.retryNote()).not.toContain(`Tool "B"`);
     const note = c.retryNote()!;
-    expect(note).toContain("Earlier attempts at answering the message after this note were cut short");
+    expect(note).toContain("Earlier attempts at answering the message this note comes with were cut short");
     expect(note.indexOf(`1. Tool "A"`)).toBeLessThan(note.indexOf(`2. Tool "B"`));
     expect(note).not.toContain(`Tool "C"`);
   });

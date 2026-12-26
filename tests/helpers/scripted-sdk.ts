@@ -258,7 +258,11 @@ function rawText(msg: UserMessage): string {
  * `text` is the message without a leading retry note (`<tomo-event type="retry" …>`, retry-note.ts), which is kept apart
  * as `note`: the fake scripts, answers and matches a retried message as the message it repeats.
  */
-export interface TakenInput { uuid: string; text: string; steered: boolean; turn?: number; cancelled?: true; behindCliTurn?: true; note?: string }
+export interface TakenInput {
+  uuid: string; text: string; steered: boolean; turn?: number; cancelled?: true; behindCliTurn?: true; note?: string;
+  /** The content blocks' types, in order, when the message came as blocks (attachments ahead of the text). */
+  blocks?: string[];
+}
 
 /** A leading retry note, as the manager puts it ahead of a retried prompt: the envelope, then a blank line. */
 const RETRY_NOTE_RE = /^(<tomo-event type="retry"[^>]*>\n[\s\S]*?\n<\/tomo-event>)\n\n/;
@@ -404,7 +408,9 @@ export class FakeQuery {
         msg.uuid = uuid;
         const steered = this.running !== null || this.queued.length > 0;
         const { note } = splitRetryNote(rawText(msg));
-        this.inputs.push({ uuid, text: messageText(msg), steered, ...(this.running?.turn.selfStarted ? { behindCliTurn: true as const } : {}), ...(note !== undefined ? { note } : {}) });
+        const content = msg.message?.content;
+        const blocks = Array.isArray(content) ? content.map((b: { type?: string }) => String(b?.type)) : undefined;
+        this.inputs.push({ uuid, text: messageText(msg), steered, ...(this.running?.turn.selfStarted ? { behindCliTurn: true as const } : {}), ...(note !== undefined ? { note } : {}), ...(blocks ? { blocks } : {}) });
         this.sdk.event(`sdk${this.n}:pull:${messageText(msg)}${note !== undefined ? ":noted" : ""}`);
         // Pulled after the child died: the SDK's write fails, no turn takes it.
         if (this.dead) return;

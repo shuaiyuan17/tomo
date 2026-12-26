@@ -20,6 +20,8 @@ import { cronFixture, jobsByName } from "./helpers/store-cron.js";
 import { pausedAfterRestart } from "./helpers/store-keyed.js";
 import { PauseStore } from "../src/sessions/pause-store.js";
 import { SummonStore } from "../src/sessions/summon-store.js";
+import { FileLockTimeoutError } from "../src/file-lock.js";
+import { holdFileLockAsLiveOwner } from "./helpers/lock-fixtures.js";
 
 /**
  * One run per finding of docs/store-invariants.md, with what the stores hold
@@ -144,6 +146,23 @@ describe("Q1: a registry lock that cannot be created is written without it", () 
       place: (w, c) => { seam.at("daemon", afterRead, () => seam.as("cli", () => CLI_CLEAR_GROUP.run(c, w))); },
     });
     expect(res.violations, pinnedStore("Q1")).toEqual(["lost-update:cli"]);
+  });
+});
+
+describe("a registry lock held by a live process past the timeout", () => {
+  it("a link change refuses and leaves the file as it was; bookkeeping skips", () => {
+    const w = makeStoreWorld();
+    registryFixture(w);
+    const store = newStore(w, { cleanup: false });
+    const before = readFileSync(registryPath(w), "utf-8");
+    const seam = fsSeam();
+    seam.reset();
+    seam.sleepHook = (ms) => advance(ms);
+    holdFileLockAsLiveOwner(`${registryPath(w)}.lock`);
+    expect(() => store.setSdkSessionId(STUB, N1)).toThrow(FileLockTimeoutError);
+    expect(() => store.setChatTitle(STUB, "Renamed")).not.toThrow();
+    expect(readFileSync(registryPath(w), "utf-8")).toBe(before);
+    seam.reset();
   });
 });
 

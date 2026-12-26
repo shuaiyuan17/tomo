@@ -184,6 +184,12 @@ describe("checkCron", () => {
     expect(checkCron({ ...interrupted, killed: true })).not.toContain("false-interrupted:hourly");
   });
 
+  it("reran-interrupted:hourly, and the nearest state without it", () => {
+    const at = (slot: number) => cron({ dueAtStart: [], runs: [{ jobId: "h", slot, completed: true, seq: 1 }], interrupted: new Map([["h", 1]]) });
+    expect(checkCron(at(1))).toContain("reran-interrupted:hourly");
+    expect(checkCron(at(2))).not.toContain("reran-interrupted:hourly");
+  });
+
   it("told-twice:hourly, and the nearest state without it", () => {
     expect(checkCron(cron({ toldCount: new Map([["h", 2]]) }))).toContain("told-twice:hourly");
     expect(checkCron(cron({ toldCount: new Map([["h", 1]]) }))).not.toContain("told-twice:hourly");

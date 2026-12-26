@@ -155,6 +155,7 @@ export interface SchedCtx {
   removed: Map<string, number>;
   disabled: Map<string, number>;
   rescheduled: Map<string, number>;
+  interrupted: Map<string, number | null>;
   start: number;
 }
 
@@ -200,6 +201,8 @@ interface SchedulerOpts {
   name: string;
   /** How long the daemon is down after a kill (or before the next tick when it lives). */
   downMs?: number;
+  /** A daemon died during the hourly job's and the reminder's turns before this start: recovery has their open run tokens to settle. */
+  afterCrash?: boolean;
 }
 
 const POLL = 30_000;
@@ -217,9 +220,17 @@ function schedulerScenario(opts: SchedulerOpts): Scenario<SchedCtx> {
     setup(w) {
       const store = cronFixture(w);
       const ids = new Map(store.list().map((j) => [j.name, j.id]));
+      const running = [ids.get("hourly")!, ids.get("reminder")!];
+      const interrupted = new Map<string, number | null>();
+      if (opts.afterCrash) {
+        for (const jid of running) {
+          interrupted.set(jid, store.get(jid)!.nextRunAt);
+          store.markStarted(jid, Date.now());
+        }
+      }
       const c: SchedCtx = {
         w, store, scheduler: null as unknown as CronScheduler, runs: [], seq: { n: 0 }, told: new Set(), toldCount: new Map(), reports: [], ids,
-        dueAtStart: [ids.get("hourly")!, ids.get("reminder")!], removed: new Map(), disabled: new Map(), rescheduled: new Map(), start: Date.now(),
+        dueAtStart: opts.afterCrash ? [] : running, removed: new Map(), disabled: new Map(), rescheduled: new Map(), interrupted, start: Date.now(),
       };
       c.scheduler = newScheduler(c);
       return c;
@@ -249,6 +260,7 @@ function schedulerScenario(opts: SchedulerOpts): Scenario<SchedCtx> {
         told: c.told,
         toldCount: c.toldCount,
         oneShots: new Set([c.ids.get("reminder")!, c.ids.get("later")!]),
+        interrupted: c.interrupted,
         now: Date.now(),
       });
     },
@@ -258,6 +270,8 @@ function schedulerScenario(opts: SchedulerOpts): Scenario<SchedCtx> {
 export const SCHEDULER = schedulerScenario({ name: "scheduler" });
 /** Down three hours after a kill: past the hourly job's window (30 min) and the one-shot's (2 h). */
 export const SCHEDULER_DOWNTIME = schedulerScenario({ name: "scheduler, long downtime", downMs: 3 * HOUR });
+/** The first tick after a crash mid-run: its recovery settles two open run tokens, under every kill and fault. */
+export const SCHEDULER_AFTER_CRASH = schedulerScenario({ name: "scheduler after a crash", afterCrash: true });
 
 /** Another process's change to the jobs, recorded for the checker. */
 export interface CronEdit {

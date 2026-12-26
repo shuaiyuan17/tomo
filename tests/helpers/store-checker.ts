@@ -212,6 +212,8 @@ export interface CronFacts {
   oneShots?: Set<string>;
   /** The daemon died during the stretch: only then may a run read as interrupted. */
   killed?: boolean;
+  /** Runs a crash before the stretch cut short, by job, with the slot each was running: never re-run automatically. */
+  interrupted?: Map<string, number | null>;
   /** When the simulated stretch ended. */
   now: number;
 }
@@ -237,6 +239,9 @@ export function checkCron(f: CronFacts): string[] {
     if (disabledAt !== undefined && disabledAt < r.seq) v.push(`ran-disabled:${n(r.jobId)}`);
   }
   for (const [k, count] of bySlot) if (count > 1) v.push(`ran-twice:${n(k.slice(0, k.indexOf("@")))}`);
+  for (const [id, slot] of f.interrupted ?? []) {
+    if (f.runs.some((r) => r.jobId === id && (f.oneShots?.has(id) || r.slot === slot))) v.push(`reran-interrupted:${n(id)}`);
+  }
   const after = new Map(f.after.map((j) => [j.id, j]));
   for (const id of f.removed.keys()) if (after.has(id)) v.push(`resurrected:${n(id)}`);
   for (const id of f.dueAtStart) {
@@ -249,7 +254,7 @@ export function checkCron(f: CronFacts): string[] {
     if (job && job.lastStatus === "ok" && !completed) v.push(`false-ok:${n(id)}`);
   }
   for (const [id, count] of f.toldCount ?? []) if (count > 1) v.push(`told-twice:${n(id)}`);
-  if (f.killed === false) {
+  if (f.killed === false && !f.interrupted?.size) {
     for (const job of f.after) if (job.lastStatus === "interrupted" || job.lastInterruptedAt != null) v.push(`false-interrupted:${n(job.id)}`);
   }
   for (const job of f.after) {

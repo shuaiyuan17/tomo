@@ -49,6 +49,7 @@ Then `tests/helpers/store-checker.ts` names each violation with a stable code:
 | `ran-after-remove:<job>`, `ran-disabled:<job>` | A turn started after another process removed or disabled the job. |
 | `ran-twice:<job>` | Two turns for one slot of one job; for a one-shot, two turns at all. |
 | `false-interrupted:<job>` | A job reads as interrupted though no process died during the stretch. |
+| `reran-interrupted:<job>` | A run a crash cut short before the start ran again on its own (a one-shot at all, a recurring job for the same slot). |
 | `told-twice:<job>` | Two delivered owner reports named the job in one stretch: one incident told twice. |
 | `resurrected:<job>` | A removed job is back. |
 | `lost-run:<job>` | A job due at the start never ran, and nothing will tell the owner or fire it (not removed, disabled or rescheduled by the owner meanwhile). |
@@ -204,6 +205,7 @@ A lost `/summon` is the safe direction and heals itself: the group's next messag
 - **N1**: each start killed inside a recovery from `.bak`, between the `.corrupt-` hard link and the rename, leaves one more name for the bad file. Harmless (hard links, no space).
 - **N2**: `clearSdkSessionId` on a metadata-only stub keeps the stub when the ledger cannot record its stem (by design: forgetting first would make the stem adoptable), and returns normally; `tomo config sessions` prints that it cleared.
 - **K1s**: a lost `/summon` (above) heals at the group's next message.
+- **N3**: an owner report that was delivered and whose acknowledgement write was then killed or failed is sent again later: at least once, by design (each acknowledgement on its own, `reportToOwnerIfDue`). The owner reads the same interrupted runs twice.
 
 ## Questions and trade-offs
 

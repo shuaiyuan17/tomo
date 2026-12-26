@@ -5,10 +5,10 @@ vi.mock("../src/sleep.js", async (importOriginal) => (await import("./helpers/re
 vi.mock("../src/db/sqlite.js", async (importOriginal) => (await import("./helpers/store-db-seam.js")).seamSqlite(await importOriginal()));
 
 import {
-  beginPoints, EACCES, EIO, ENOSPC, ENOSPC_TORN, enumerate, expectStoreCodes, fsReadPoints, KILL_AFTER, KILL_BEFORE,
+  type Allowed, beginPoints, EACCES, EIO, ENOSPC, ENOSPC_TORN, enumerate, expectStoreCodes, fsReadPoints, KILL_AFTER, KILL_BEFORE,
   SQLITE_BUSY, SQLITE_FULL, SQLITE_IOERR, sqlReadPoints, type Injection, type PointFilter, type Scenario,
 } from "./helpers/store-harness.js";
-import { LEGACY_IMPORT, SCHEDULER, SCHEDULER_DOWNTIME, TABLE_SCENARIOS } from "./helpers/store-cron.js";
+import { LEGACY_IMPORT, SCHEDULER, SCHEDULER_AFTER_CRASH, SCHEDULER_DOWNTIME, TABLE_SCENARIOS } from "./helpers/store-cron.js";
 
 /**
  * Cron, every point of every operation: each store mutation (one
@@ -50,6 +50,34 @@ describe.each(Object.entries(TABLE_SCENARIOS))("store: %s", (_name, s) => {
 
 describe.each([["scheduler, restarted two minutes on", SCHEDULER], ["scheduler, restarted three hours on", SCHEDULER_DOWNTIME]])("%s", (_name, s) => {
   it.each(INJECTIONS)("%s", (_label, inj, filter) => expectClean(s as Scenario<never>, inj, filter, 2));
+});
+
+/**
+ * N3: the owner report about the two interrupted runs is delivered, then its
+ * acknowledgement (one transaction per kind of notice) is killed or fails at
+ * any of its statements: the report goes again later. At least once, by
+ * design; the labels are the acknowledgement's statements.
+ */
+const told = (at: string[]): Record<string, Allowed> => ({
+  "told-twice:hourly": { id: "N3", at },
+  "told-twice:reminder": { id: "N3", at },
+});
+const AFTER_CRASH: Record<string, Record<string, Allowed>> = {
+  "killed before each write point": told(["sql.commit:db", "sql.update:cron_jobs"]),
+  "killed after each write point": { "told-twice:hourly": { id: "N3", at: ["sql.commit:db", "sql.update:cron_jobs"] }, "told-twice:reminder": { id: "N3", at: ["sql.update:cron_jobs"] } },
+  "SQLITE_FULL at each statement that writes": told(["sql.commit:db", "sql.update:cron_jobs"]),
+  "SQLITE_IOERR at each statement that writes": told(["sql.commit:db", "sql.update:cron_jobs"]),
+  "SQLITE_IOERR at each read": told(["sql.select:cron_jobs", "sql.select:meta"]),
+  "SQLITE_BUSY at each BEGIN": told(["sql.begin:db"]),
+  "EIO at each file read": told(["readFile:cron.legacy", "stat:db"]),
+};
+
+describe("scheduler, the first tick after a crash mid-run (recovery settles two open run tokens)", () => {
+  it.each(INJECTIONS)("%s", async (label, inj, filter) => {
+    const { tally, runs } = await enumerate(SCHEDULER_AFTER_CRASH as Scenario<never>, inj, filter);
+    expectStoreCodes(tally, AFTER_CRASH[label]);
+    expect(runs).toBeGreaterThanOrEqual(2);
+  });
 });
 
 describe("legacy jobs file import at start", () => {

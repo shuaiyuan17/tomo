@@ -281,6 +281,8 @@ export async function enumerate<C>(s: Scenario<C>, inj: Injection, filter: Point
   const dry = await runScenario(s);
   const actor = s.actor ?? "daemon";
   const tally: Tally = new Map();
+  // The reference run's own violations count too (a scenario whose dry run is wrong is wrong at every point).
+  if (dry.violations.length > 0) addTo(tally, dry.violations, "dry run");
   let runs = 0;
   for (const p of dry.points.filter(filter)) {
     const plan: Plan = inj.kind === "kill"
@@ -309,6 +311,7 @@ export async function interleave<C>(
   const dry = await runScenario(s);
   const actor = s.actor ?? "daemon";
   const tally: Tally = new Map();
+  if (dry.violations.length > 0) addTo(tally, dry.violations, "dry run");
   const seam = fsSeam();
   let runs = 0;
   for (const p of dry.points) {

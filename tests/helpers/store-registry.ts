@@ -22,12 +22,16 @@ const GROUP = rawSessionKey("telegram", "-100");
 export const STUB = rawSessionKey("telegram", "-300");
 export const OLD_DM = rawSessionKey("telegram", "777");
 const EXPIRED = rawSessionKey("telegram", "-500");
+const CAROL = dmSessionKeyForIdentity("carol");
+const DANA = dmSessionKeyForIdentity("dana");
 
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const S0 = id(0);
 export const S1 = id(1);
 const S2 = id(2);
 const S3 = id(3);
+const S4 = id(4);
+const S7 = id(7);
 export const N1 = id(5);
 export const N2 = id(6);
 export const X1 = id(9);
@@ -189,7 +193,9 @@ function registryScenario(spec: RegistrySpec): Scenario<RegCtx> {
         mustHold: [...(c.cli && spec.landed && out.ok ? [{ what: "daemon", holds: spec.landed }] : []), ...c.cliHolds],
         now: Date.now(),
       });
-      return [...v, ...(spec.extra?.(w, c, out) ?? []), ...c.extra];
+      // The reference itself must be right: a change of behaviour the dry run shares with every run would otherwise pass as "expected".
+      const wrong = !out.planned && spec.landed && Array.isArray(parsed) && !spec.landed(parsed) ? ["wrong-result"] : [];
+      return [...v, ...wrong, ...(spec.extra?.(w, c, out) ?? []), ...c.extra];
     },
   };
 }
@@ -344,6 +350,43 @@ const CLEANUP_SHARED = registryScenario({
   extra: (w) => stemRecorded(w, EXPIRED),
 });
 
+/** Hand-added entries (the store makes them only through runtime switches), with an SDK file for each Claude id. */
+function addEntries(w: StoreWorld, added: SessionEntry[], files: string[]): void {
+  const path = registryPath(w);
+  const data = JSON.parse(readFileSync(path, "utf-8")) as { version: number; sessions: SessionEntry[] };
+  data.sessions.push(...added);
+  writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`);
+  for (const sid of files) writeFileSync(sdkFile(w, sid), `{"type":"user","sessionId":"${sid}"}\n`);
+}
+
+const liveEntry = (key: string, sid: string, extra: Partial<SessionEntry> = {}): SessionEntry => {
+  const now = Date.now();
+  return { sdkSessionId: sid, channelKey: key, createdAt: now, lastActiveAt: now, unlinkedAt: null, expiresAt: null, ...extra } as SessionEntry;
+};
+
+/** A key with an OpenCode session parked beside its Claude link, retired: the parked link stays with the key's new stub. */
+const RETIRE_PARKED = registryScenario({
+  name: "retire with a parked link",
+  key: CAROL,
+  setup: (w) => addEntries(w, [liveEntry(CAROL, S4, { parked: { opencode: { id: "oc-p1", seenSeq: 3 } } } as Partial<SessionEntry>)], [S4]),
+  op: (s) => s!.retireSdkSessionId(CAROL),
+  landed: (l) => activeId(l, CAROL) === "" && retiredHolds(l, CAROL, S4)
+    && l.some((e) => e.channelKey === CAROL && e.unlinkedAt === null && JSON.stringify(e.parked) === JSON.stringify({ opencode: { id: "oc-p1", seenSeq: 3 } })),
+});
+
+/** A start that finds an expired entry naming a Claude session another key holds parked: the entry goes, the file stays. */
+const CLEANUP_PARKED = registryScenario({
+  name: "expiry cleanup of a parked id",
+  key: EXPIRED,
+  start: true,
+  setup: (w) => {
+    addEntries(w, [liveEntry(DANA, "oc-live", { runtime: "opencode", parked: { claude: { id: S7, seenSeq: 1 } } } as Partial<SessionEntry>)], [S7]);
+    addExpired(w, S7);
+  },
+  op: (_s, w) => { newStore(w); },
+  extra: (w) => stemRecorded(w, EXPIRED),
+});
+
 /** A start that finds `_sessions.json` empty (a crash right after a write) and a good `.bak`. */
 const RECOVER_BAK = registryScenario({
   name: "recovery from .bak",
@@ -364,7 +407,7 @@ const SEED_BAK = registryScenario({
   extra: (w) => checkSeed({ holdsLinks: entries(w).some((e) => !!e.sdkSessionId), bak: readOrNull(`${registryPath(w)}.bak`) }),
 });
 
-export const REGISTRY_SCENARIOS = { LINK_NEW, LINK_STUB, RETIRE, CLEAR_STUB, REWIND, SWITCH, BOOKKEEPING, REKEY, CLEANUP, CLEANUP_SHARED, RECOVER_BAK, SEED_BAK };
+export const REGISTRY_SCENARIOS = { LINK_NEW, LINK_STUB, RETIRE, RETIRE_PARKED, CLEAR_STUB, REWIND, SWITCH, BOOKKEEPING, REKEY, CLEANUP, CLEANUP_SHARED, CLEANUP_PARKED, RECOVER_BAK, SEED_BAK };
 
 /** The registry's locks: another process placed inside one would wait there. */
 export function registryLocks(w: StoreWorld): string[] {

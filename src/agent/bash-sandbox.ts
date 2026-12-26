@@ -433,7 +433,14 @@ function declaredHooks(plugin: string): string | null {
   }
 }
 
-/** The first Markdown file under `dir` whose front matter has a `hooks` key, at any depth and in YAML's block or flow form. */
+/**
+ * A `hooks` key in YAML, block or flow, tagged or anchored, `? hooks` alone,
+ * or any key written with escapes. Text that reads like one counts too: a
+ * plugin left out by mistake is named in the log.
+ */
+const HOOKS_KEY = /(?:^|[{,])[ \t]*(?:\?[ \t]+)?(?:[!&]\S*[ \t]+)*(?:["']?hooks["']?|"[^"\n]*\\[^"\n]*")[ \t]*:(?:\s|$)|^[ \t]*\?[ \t]+(?:[!&]\S*[ \t]+)*["']?hooks["']?\s*$/m;
+
+/** The first Markdown file under `dir` whose front matter has a `hooks` key. `node_modules` too: a manifest can name skills there. */
 function markdownWithHooks(dir: string, seen: Set<string>): string | null {
   const real = realpathSync(dir);
   if (seen.has(real)) return null;
@@ -443,12 +450,11 @@ function markdownWithHooks(dir: string, seen: Set<string>): string | null {
     // A link that leads nowhere holds nothing the CLI could load.
     const target = entry.isSymbolicLink() ? statSync(path, { throwIfNoEntry: false }) : entry;
     if (target?.isDirectory()) {
-      if (entry.name === ".git" || entry.name === "node_modules") continue;
       const found = markdownWithHooks(path, seen);
       if (found) return found;
     } else if (target?.isFile() && /\.md$/i.test(entry.name)) {
       const frontMatter = /^\uFEFF?---[^\n]*\n([\s\S]*?)(?:\n---|$(?![\s\S]))/.exec(readFileSync(path, "utf8"))?.[1];
-      if (frontMatter !== undefined && /(?:^|[{,])[ \t]*(?:\?[ \t]+)?["']?hooks["']?[ \t]*(?::|$)/m.test(frontMatter)) return `${path} (hooks)`;
+      if (frontMatter !== undefined && HOOKS_KEY.test(frontMatter)) return `${path} (hooks)`;
     }
   }
   return null;

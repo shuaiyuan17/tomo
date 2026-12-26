@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, vi } from "vitest";
@@ -199,6 +199,8 @@ export interface RunOptions<C = unknown> {
   plan?: Plan;
   /** Before the operation, with the seam reset: place other actors' work (`seam.at`). */
   place?: (w: StoreWorld, c: C) => void;
+  /** Right after the operation (before a dead actor is buried): work placed past its last point. */
+  afterOp?: (w: StoreWorld, c: C) => void;
 }
 
 /** Let the operation's detached promises (an owner report started with `void`) settle while it is still the current actor. */
@@ -226,6 +228,7 @@ export async function runScenario<C>(s: Scenario<C>, opts: RunOptions<C> = {}): 
   }
   await settle();
   seam.current = null;
+  opts.afterOp?.(w, c);
   out.killed = seam.isDead(actor);
   if (out.killed) { out.ok = false; out.error = undefined; }
   const points = seam.points.filter((p) => p.actor === actor);
@@ -260,13 +263,23 @@ export const writePoints: PointFilter = (p) => p.write;
 /** Reads, for an I/O error (the transaction's `BEGIN` is a point of its own, for `SQLITE_BUSY`). */
 export const readPoints: PointFilter = (p) => !p.write && p.op !== "sleep" && p.op !== "turn" && p.op !== "sql.rollback" && p.op !== "sql.savepoint";
 export const beginPoints: PointFilter = (p) => p.op === "sql.begin";
+/** SQLite statements that write (a SQLite fault code only ever comes from one). */
+export const sqlWritePoints: PointFilter = (p) => p.write && p.op.startsWith("sql.");
+/** SQLite reads, and the open. */
+export const sqlReadPoints: PointFilter = (p) => p.op === "sql.select" || p.op === "sql.open";
+/** Writes, and the turn's start and end (a kill there is a turn that never ran, or one cut short). */
+export const killPoints: PointFilter = (p) => p.write || p.op === "turn";
+/** File-system writes only (an errno never comes from a SQLite statement). */
+export const fsWritePoints: PointFilter = (p) => p.write && !p.op.startsWith("sql.");
+/** File-system reads only. */
+export const fsReadPoints: PointFilter = (p) => readPoints(p) && !p.op.startsWith("sql.");
 
 /**
  * A dry run, then one run per point the filter keeps, with the injection
  * there. Every point, none sampled. A run that fires at another point than the
  * dry run reached there is a violation of its own (`nondeterministic:<i>`).
  */
-export async function enumerate<C>(s: Scenario<C>, inj: Injection, filter: PointFilter = writePoints): Promise<{ tally: Tally; runs: number; dry: RunResult }> {
+export async function enumerate<C>(s: Scenario<C>, inj: Injection, filter: PointFilter = inj.kind === "kill" ? killPoints : inj.code.startsWith("SQLITE") ? sqlWritePoints : fsWritePoints): Promise<{ tally: Tally; runs: number; dry: RunResult }> {
   const dry = await runScenario(s);
   const actor = s.actor ?? "daemon";
   const tally: Tally = new Map();
@@ -302,22 +315,27 @@ export async function interleave<C>(
   let runs = 0;
   for (const p of dry.points) {
     let placedAt = "";
+    const runOther = (c: C, w: StoreWorld) => seam.as(other.actor, () => {
+      try { other.run(c, w); } catch (err) { if (err instanceof Killed) throw err; }
+    });
     const res = await runScenario(s, {
+      afterOp: (w, c) => { if (!placedAt) { placedAt = "end"; runOther(c, w); } },
       place: (w, c) => {
         const placeAt = (index: number): void => {
           seam.at(actor, index, () => {
-            const held = locks(w).some((l) => isFileLockHeldSync(l)) || inTransaction(w);
+            // On disk too: between its release's bookkeeping and the lock dir's removal the daemon no longer holds it in memory.
+            const held = locks(w).some((l) => isFileLockHeldSync(l) || seam.real.existsSync(l)) || inTransaction(w);
             if (held) { placeAt(index + 1); return; }
             placedAt = String(index);
-            seam.as(other.actor, () => {
-              try { other.run(c, w); } catch (err) { if (err instanceof Killed) throw err; }
-            });
+            runOther(c, w);
           });
         };
         placeAt(p.index);
       },
     });
-    addTo(tally, res.violations, `${p.index} ${p.label}${placedAt && placedAt !== String(p.index) ? ` (at ${placedAt})` : ""}`);
+    // Labelled by where the other process actually ran: a placement deferred out of a lock or a transaction lands later.
+    const at = placedAt === "end" || placedAt === "" ? "end" : `${placedAt} ${dry.points[Number(placedAt)]?.label ?? "?"}`;
+    addTo(tally, res.violations, at);
     runs++;
   }
   return { tally, runs };
@@ -325,16 +343,16 @@ export async function interleave<C>(
 
 /** Is the operation inside a write transaction on the shared connection? Asked with no actor (no point). */
 function inTransaction(w: StoreWorld): boolean {
-  if (!existsSync(w.dbPath)) return false;
+  if (!fsSeam().real.existsSync(w.dbPath)) return false;
   return fsSeam().as(null, () => sharedTomoDb(w.dbPath).inWriteTransaction());
 }
 
 /** Each code but `none`, with the labels of its runs (the point's index dropped, so an unrelated extra call does not move a pin). */
-function codesOf(t: Tally): Record<string, string[]> {
+export function codesOf(t: Tally): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const [code, where] of t) {
     if (code === "none") continue;
-    out[code] = [...new Set(where.map((w) => w.replace(/^\d+ /, "").replace(/ \(at \d+\)$/, "")))].sort();
+    out[code] = [...new Set(where.map((w) => w.replace(/^\d+ /, "")))].sort();
   }
   return out;
 }

@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SessionStore } from "../../src/sessions/store.js";
 import { dmSessionKeyForIdentity, rawSessionKey } from "../../src/sessions/keys.js";
@@ -67,6 +67,25 @@ export function activeId(list: SessionEntry[], key: string): string | undefined 
  * scenario names (the SDK writes its file before Tomo links it).
  */
 export function registryFixture(w: StoreWorld): void {
+  // Built once per test process and copied after: writing it through the store is most of a run's time.
+  if (template && template.at === Date.now()) {
+    for (const [from, to] of [[template.sessions, w.sessionsDir], [template.sdk, w.sdkDir]] as const) {
+      rmSync(to, { recursive: true, force: true });
+      cpSync(from, to, { recursive: true });
+    }
+    return;
+  }
+  buildRegistryFixture(w);
+  const root = mkdtempSync(join(w.root, "template-"));
+  template = { at: Date.now(), sessions: join(root, "sessions"), sdk: join(root, "sdk") };
+  cpSync(w.sessionsDir, template.sessions, { recursive: true });
+  cpSync(w.sdkDir, template.sdk, { recursive: true });
+}
+
+/** The fixture's copy, and the clock it was built at (a run at another start time builds its own). */
+let template: { at: number; sessions: string; sdk: string } | null = null;
+
+function buildRegistryFixture(w: StoreWorld): void {
   for (const sid of [S0, S1, S2, S3, N1, N2, X1]) writeFileSync(sdkFile(w, sid), `{"type":"user","sessionId":"${sid}"}\n`);
   const store = newStore(w);
   store.setSdkSessionId(OWNER, S0);

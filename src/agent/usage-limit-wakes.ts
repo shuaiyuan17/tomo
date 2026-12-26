@@ -8,27 +8,20 @@ import type { PauseStore } from "../sessions/pause-store.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import { classifyTurnError } from "./api-errors.js";
 import { SdkResultError, apiErrorKindOf } from "./sdk-result.js";
-import { usageLimitResetAt } from "./usage-limit-reset.js";
+import { GUESS_DELAYS_MS, RESET_MARGIN_MS, isAccountWideLimit, usageLimitResetOf, type UsageLimitHit } from "./usage-limit-reset.js";
 
 /**
- * A group whose turn failed on a usage limit gets one turn once the limit has
- * reset. A group's own session has no heartbeat: the messages it could not
- * answer sit in its conversation (the CLI keeps each prompt, with the limit
- * error after it), and nothing starts the turn that would read them until
- * someone writes again.
+ * A group where Tomo was addressed and whose turn failed on a usage limit
+ * gets one turn once the limit has reset. A group's own session has no
+ * heartbeat: the messages it could not answer sit in its conversation (the
+ * CLI keeps each prompt, with the limit error after it), and nothing starts
+ * the turn that would read them until someone writes again.
  *
  * One wake per session per reset time, never more: a wake that hits the limit
  * again is armed again only for a later reset than the one it was run for.
- * The owner's session is left alone: its heartbeat already reads what it missed.
+ * The owner's session is left alone (its heartbeat already reads what it
+ * missed), and so is a group nobody addressed Tomo in, as after a restart.
  */
-
-/** What a turn that failed on a usage limit knows about it. */
-export interface UsageLimitHit {
-  /** The error line, as the CLI wrote it. */
-  detail: string;
-  /** When the limit resets (ms epoch), from the SDK's rate_limit event, when one arrived. */
-  resetsAt?: number;
-}
 
 /**
  * A turn's failure, told to its usage-limit hook when it was a usage limit
@@ -38,8 +31,9 @@ export interface UsageLimitHit {
 export function tellUsageLimit(hook: ((hit: UsageLimitHit) => void) | undefined, detail: string, err?: unknown): void {
   if (!hook || classifyTurnError(detail, apiErrorKindOf(err)) !== "usage-limit") return;
   const resetsAt = err instanceof SdkResultError ? err.limitResetsAt : undefined;
+  const window = err instanceof SdkResultError ? err.limitWindow : undefined;
   try {
-    hook({ detail, ...(resetsAt !== undefined ? { resetsAt } : {}) });
+    hook({ detail, ...(resetsAt !== undefined ? { resetsAt } : {}), ...(resetsAt !== undefined && window !== undefined ? { window } : {}) });
   } catch (hookErr) {
     log.warn({ err: hookErr }, "Usage-limit hook failed");
   }
@@ -58,6 +52,8 @@ export interface UsageLimitWakeMark {
   dueAt?: number;
   /** The reset the armed wake waits for; absent on an armed wake: a retry at a guess. */
   resetsAt?: number;
+  /** The window that reset is of, when the SDK named it (see `isAccountWideLimit`). */
+  window?: string;
   /** The latest reset time a wake was run for. */
   triedResetsAt?: number;
   /** Wakes run at a guess, with no reset time known. */
@@ -135,12 +131,8 @@ export interface UsageLimitWakesDeps {
   now?: () => number;
 }
 
-/** After the reset, so the account's window has turned over when the wake asks. */
-export const WAKE_SLACK_MS = 60_000;
 /** Two reset times closer than this are one: the SDK's is to the second, the error line's to the minute. */
 const SAME_RESET_MS = 2 * 60_000;
-/** With no reset time known: the wait before each wake at a guess. After the last, the session's next turn reads what it missed. */
-export const GUESS_DELAYS_MS: readonly number[] = [15 * 60_000, 30 * 60_000, 60 * 60_000, 2 * 60 * 60_000];
 /** An episode whose last failure is older than this is over: a failure after it starts a new one. */
 const EPISODE_MAX_AGE_MS = 24 * 60 * 60_000;
 /** A group silent this long since its last failed turn is not woken: nobody is waiting. */
@@ -171,7 +163,7 @@ export function usageLimitWakePrompt(mark: Pick<UsageLimitWakeMark, "firstMissed
     `The usage limit that stopped your turns in this chat has reset. Messages arrived here ${when} that you could not answer: `
     + "each is already in your conversation above, followed by the limit error where a reply would be, so read them there (they are not repeated here). "
     + "Nobody in the chat was told why you were silent. If a reply is still useful, give one now, for all of them together, "
-    + "and say in a few words that it is late. In a group where you only listen, nothing is owed unless you were addressed. "
+    + "and say in a few words that it is late. "
     + "If the conversation has moved on, or nothing is owed, reply NO_REPLY.", { name: "limit-wake" });
 }
 
@@ -216,22 +208,18 @@ export class UsageLimitWakes {
       if (!isGroupSessionKey(key) || this.stopped) return;
       const now = this.now();
       const old = this.marks.get(key);
-      const lastGood = this.deps.lastGoodTurnAt(key);
-      // A turn that ran since, or a long quiet, ended the episode the old mark was about.
-      // The wake's own failure is the same episode whatever its age, and is not a message missed.
-      const carries = old !== undefined
-        && (from.wake === true || (!(lastGood !== undefined && lastGood >= old.lastMissedAt) && now - old.lastMissedAt <= EPISODE_MAX_AGE_MS));
-      const mark: UsageLimitWakeMark = carries
-        ? { ...old, target: from.target, addressed: old.addressed || from.addressed, ...(from.wake ? {} : { lastMissedAt: now }) }
-        // Which reset a wake was run for outlives the episode: that reset is never tried twice.
-        : { target: from.target, addressed: from.addressed, firstMissedAt: now, lastMissedAt: now, guesses: 0, ...(old?.triedResetsAt !== undefined ? { triedResetsAt: old.triedResetsAt } : {}) };
-      const resetsAt = hit.resetsAt !== undefined && Number.isFinite(hit.resetsAt) ? hit.resetsAt : usageLimitResetAt(hit.detail, now);
+      const mark = this.episodeMark(key, old, from, now);
+      // Chatter nobody addressed to Tomo: its turn was most likely to stay silent, so nothing is owed.
+      if (!mark.addressed) return;
+      const resetsAt = usageLimitResetOf(hit, now);
       if (resetsAt !== undefined) {
         if (mark.triedResetsAt !== undefined && resetsAt <= mark.triedResetsAt + SAME_RESET_MS) {
           log.info({ sessionKey: key, resetsAt: new Date(resetsAt).toISOString() }, "Usage limit hit again before a later reset was named; the wake for this reset already ran, none armed");
         } else {
           mark.resetsAt = resetsAt;
-          mark.dueAt = Math.max(resetsAt, now) + WAKE_SLACK_MS;
+          mark.dueAt = Math.max(resetsAt, now) + RESET_MARGIN_MS;
+          if (hit.window !== undefined && hit.resetsAt === resetsAt) mark.window = hit.window;
+          else delete mark.window;
         }
       } else if (mark.dueAt === undefined) {
         const delay = GUESS_DELAYS_MS[mark.guesses];
@@ -250,6 +238,19 @@ export class UsageLimitWakes {
     } catch (err) {
       log.warn({ err, sessionKey: key }, "Could not arm a usage-limit wake");
     }
+  }
+
+  /** The session's mark with this failure counted: the episode's own, or a new episode's. */
+  private episodeMark(key: string, old: UsageLimitWakeMark | undefined, from: { target: { channelName: string; chatId: string }; addressed: boolean; wake?: boolean }, now: number): UsageLimitWakeMark {
+    const lastGood = this.deps.lastGoodTurnAt(key);
+    // A turn that ran since, or a long quiet, ended the episode the old mark was about.
+    // The wake's own failure is the same episode whatever its age, and is not a message missed.
+    const carries = old !== undefined
+      && (from.wake === true || (!(lastGood !== undefined && lastGood >= old.lastMissedAt) && now - old.lastMissedAt <= EPISODE_MAX_AGE_MS));
+    return carries
+      ? { ...old, target: from.target, addressed: old.addressed || from.addressed, ...(from.wake ? {} : { lastMissedAt: now }) }
+      // Which reset a wake was run for outlives the episode: that reset is never tried twice.
+      : { target: from.target, addressed: from.addressed, firstMissedAt: now, lastMissedAt: now, guesses: 0, ...(old?.triedResetsAt !== undefined ? { triedResetsAt: old.triedResetsAt } : {}) };
   }
 
   /** One timer, for the earliest wake due. */
@@ -271,9 +272,10 @@ export class UsageLimitWakes {
   }
 
   /**
-   * The wakes due now, one after another: groups where Tomo was addressed
-   * first, then the longest silent. Not side by side: the first to hit the
-   * limit again says so for all, and the rest wait for that reset unspent.
+   * The wakes due now, one after another, the longest silent first. Not side
+   * by side: one that hits an account-wide limit again says so for all, and
+   * the rest wait for that reset unspent. A per-model limit, or one whose
+   * window the SDK did not name, moves only the group that hit it.
    */
   private async runDue(): Promise<void> {
     if (this.running || this.stopped) return;
@@ -282,7 +284,7 @@ export class UsageLimitWakes {
       const now = this.now();
       const due = [...this.marks.entries()]
         .filter(([, mark]) => mark.dueAt !== undefined && mark.dueAt <= now)
-        .sort(([, a], [, b]) => Number(b.addressed) - Number(a.addressed) || a.firstMissedAt - b.firstMissedAt)
+        .sort(([, a], [, b]) => a.firstMissedAt - b.firstMissedAt)
         .map(([key]) => key);
       for (let i = 0; i < due.length; i++) {
         if (this.stopped || this.deps.isStopping()) break;
@@ -290,8 +292,9 @@ export class UsageLimitWakes {
         await this.wake(key);
         const after = this.marks.get(key);
         if (after?.dueAt === undefined || after.resetsAt === undefined || after.dueAt <= this.now()) continue;
-        // It hit the limit again: the others would too.
-        for (const other of due.slice(i + 1)) this.postpone(other, after.resetsAt, after.dueAt);
+        if (!isAccountWideLimit(after.window)) continue;
+        // It hit the account's limit again: the others would too.
+        for (const other of due.slice(i + 1)) this.postpone(other, after.resetsAt, after.dueAt, after.window!);
         break;
       }
     } catch (err) {
@@ -302,10 +305,10 @@ export class UsageLimitWakes {
     }
   }
 
-  private postpone(key: string, resetsAt: number, dueAt: number): void {
+  private postpone(key: string, resetsAt: number, dueAt: number, window: string): void {
     const mark = this.marks.get(key);
     if (!mark || mark.dueAt === undefined) return;
-    const moved = { ...mark, resetsAt, dueAt };
+    const moved = { ...mark, resetsAt, dueAt, window };
     this.marks.set(key, moved);
     this.deps.store.save(key, moved);
     log.info({ sessionKey: key, dueAt: new Date(dueAt).toISOString() }, "Usage-limit wake moved to the later reset another group's wake was told of");
@@ -323,6 +326,7 @@ export class UsageLimitWakes {
     if (!this.deps.router.isAllowed(raw.channelName, raw.chatId)) return "group not allowlisted";
     if (this.deps.pauses.isPaused(key)) return "group paused";
     if (this.deps.summonedDmKeyForGroupSession(key)) return "group summoned into the owner's session";
+    if (!mark.addressed) return "Tomo was not addressed";
     if (this.now() - mark.lastMissedAt > WAKE_MAX_AGE_MS) return "too old to answer";
     return undefined;
   }
@@ -348,6 +352,7 @@ export class UsageLimitWakes {
     const spent: UsageLimitWakeMark = { ...mark, ...(mark.resetsAt !== undefined ? { triedResetsAt: mark.resetsAt } : { guesses: mark.guesses + 1 }) };
     delete spent.dueAt;
     delete spent.resetsAt;
+    delete spent.window;
     if (!this.deps.store.save(key, spent)) {
       this.hold(key, mark);
       return;

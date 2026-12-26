@@ -10,13 +10,11 @@ vi.mock("../src/logger.js", () => ({
 import type { Channel } from "../src/channels/types.js";
 import { closeSharedTomoDbs, relaxDurabilityForTests, sharedTomoDb } from "../src/db/index.js";
 import { setMeta } from "../src/db/legacy.js";
+import { GUESS_DELAYS_MS, RESET_MARGIN_MS, type UsageLimitHit } from "../src/agent/usage-limit-reset.js";
 import {
-  GUESS_DELAYS_MS,
   UsageLimitWakeStore,
   UsageLimitWakes,
-  WAKE_SLACK_MS,
   usageLimitWakePrompt,
-  type UsageLimitHit,
   type UsageLimitWakesDeps,
 } from "../src/agent/usage-limit-wakes.js";
 
@@ -77,7 +75,7 @@ function world(): World {
   return { wakes: new UsageLimitWakes(deps), store, runs, outcomes, state };
 }
 
-const from = (key: string, addressed = false) => ({ target: { channelName: key.slice(0, key.indexOf(":")), chatId: key.slice(key.indexOf(":") + 1) }, addressed });
+const from = (key: string, addressed = true) => ({ target: { channelName: key.slice(0, key.indexOf(":")), chatId: key.slice(key.indexOf(":") + 1) }, addressed });
 const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 beforeEach(() => {
@@ -96,10 +94,10 @@ afterEach(() => {
 describe("UsageLimitWakes: arming", () => {
   it("a group turn that fails on a usage limit gets one wake, a minute after the reset the SDK named", async () => {
     const w = world();
-    w.wakes.missed(GROUP_A, { detail: LIMIT_1, resetsAt: RESET_1 }, from(GROUP_A, true));
-    expect(w.store.load().get(GROUP_A)).toMatchObject({ dueAt: RESET_1 + WAKE_SLACK_MS, resetsAt: RESET_1, addressed: true, firstMissedAt: T0 });
+    w.wakes.missed(GROUP_A, { detail: LIMIT_1, resetsAt: RESET_1, window: "five_hour" }, from(GROUP_A, true));
+    expect(w.store.load().get(GROUP_A)).toMatchObject({ dueAt: RESET_1 + RESET_MARGIN_MS, resetsAt: RESET_1, window: "five_hour", addressed: true, firstMissedAt: T0 });
 
-    await advance(RESET_1 + WAKE_SLACK_MS - T0 - 1);
+    await advance(RESET_1 + RESET_MARGIN_MS - T0 - 1);
     expect(w.runs).toEqual([]);
     await advance(1);
     expect(w.runs).toHaveLength(1);
@@ -113,17 +111,17 @@ describe("UsageLimitWakes: arming", () => {
   it("reads the reset time from the error line when the SDK named none", async () => {
     const w = world();
     w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A));
-    expect(w.store.load().get(GROUP_A)).toMatchObject({ dueAt: RESET_1 + WAKE_SLACK_MS, resetsAt: RESET_1 });
+    expect(w.store.load().get(GROUP_A)).toMatchObject({ dueAt: RESET_1 + RESET_MARGIN_MS, resetsAt: RESET_1 });
   });
 
   it("thirteen failures in one episode arm one wake, and it runs once", async () => {
     const w = world();
     for (let i = 0; i < 13; i++) {
-      w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A, i === 4));
+      w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A, i === 0));
       await advance(15_000);
     }
     const mark = w.store.load().get(GROUP_A)!;
-    expect(mark).toMatchObject({ firstMissedAt: T0, lastMissedAt: T0 + 12 * 15_000, addressed: true, dueAt: RESET_1 + WAKE_SLACK_MS });
+    expect(mark).toMatchObject({ firstMissedAt: T0, lastMissedAt: T0 + 12 * 15_000, addressed: true, dueAt: RESET_1 + RESET_MARGIN_MS });
     expect(vi.getTimerCount()).toBe(1);
 
     await advance(4 * 60 * MINUTE);
@@ -161,9 +159,9 @@ describe("UsageLimitWakes: the wake hits the limit again", () => {
     w.wakes.missed(GROUP_A, { detail: LIMIT_1, resetsAt: RESET_1 }, from(GROUP_A));
     w.outcomes.push({ detail: LIMIT_2, resetsAt: RESET_2 });
 
-    await advance(RESET_1 + WAKE_SLACK_MS - T0);
+    await advance(RESET_1 + RESET_MARGIN_MS - T0);
     expect(w.runs).toHaveLength(1);
-    expect(w.store.load().get(GROUP_A)).toMatchObject({ triedResetsAt: RESET_1, resetsAt: RESET_2, dueAt: RESET_2 + WAKE_SLACK_MS, firstMissedAt: T0, lastMissedAt: T0 });
+    expect(w.store.load().get(GROUP_A)).toMatchObject({ triedResetsAt: RESET_1, resetsAt: RESET_2, dueAt: RESET_2 + RESET_MARGIN_MS, firstMissedAt: T0, lastMissedAt: T0 });
 
     await advance(RESET_2 - RESET_1 - 1);
     expect(w.runs).toHaveLength(1);
@@ -180,7 +178,7 @@ describe("UsageLimitWakes: the wake hits the limit again", () => {
     // The wake at 10:31pm is told "resets 10:30pm" still, by the SDK and by the line.
     w.outcomes.push({ detail: LIMIT_1, resetsAt: RESET_1 + 5_000 });
 
-    await advance(RESET_1 + WAKE_SLACK_MS - T0);
+    await advance(RESET_1 + RESET_MARGIN_MS - T0);
     expect(w.runs).toHaveLength(1);
     expect(w.store.load().get(GROUP_A)).toMatchObject({ triedResetsAt: RESET_1 });
     expect(w.store.load().get(GROUP_A)?.dueAt).toBeUndefined();
@@ -196,7 +194,7 @@ describe("UsageLimitWakes: the wake hits the limit again", () => {
     const w = world();
     w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A));
     w.outcomes.push({ detail: LIMIT_1, resetsAt: RESET_1 }, { detail: LIMIT_2, resetsAt: RESET_2 });
-    await advance(RESET_1 + WAKE_SLACK_MS - T0);
+    await advance(RESET_1 + RESET_MARGIN_MS - T0);
     expect(w.runs).toHaveLength(1);
 
     await advance(40 * MINUTE);
@@ -218,34 +216,100 @@ describe("UsageLimitWakes: the wake hits the limit again", () => {
 });
 
 describe("UsageLimitWakes: which groups, in what order", () => {
-  it("wakes a group where Tomo was addressed first, then the longest silent", async () => {
+  it("wakes the longest silent first", async () => {
     const w = world();
-    w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A));
-    await advance(MINUTE);
     w.wakes.missed(GROUP_B, { detail: LIMIT_1 }, from(GROUP_B));
     await advance(MINUTE);
-    w.wakes.missed(GROUP_C, { detail: LIMIT_1 }, from(GROUP_C, true));
+    w.wakes.missed(GROUP_C, { detail: LIMIT_1 }, from(GROUP_C));
+    await advance(MINUTE);
+    w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A));
 
     await advance(4 * 60 * MINUTE);
-    expect(w.runs.map((r) => r.key)).toEqual([GROUP_C, GROUP_A, GROUP_B]);
+    expect(w.runs.map((r) => r.key)).toEqual([GROUP_B, GROUP_C, GROUP_A]);
   });
 
-  it("when the first wake hits the limit again, the others wait for that reset without being run", async () => {
+  it("a group nobody addressed Tomo in is not armed, and not woken", async () => {
     const w = world();
-    w.wakes.missed(GROUP_C, { detail: LIMIT_1 }, from(GROUP_C, true));
+    for (let i = 0; i < 5; i++) w.wakes.missed(GROUP_A, { detail: LIMIT_1, resetsAt: RESET_1 }, from(GROUP_A, false));
+    expect(w.store.load().size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    await advance(24 * 60 * MINUTE);
+    expect(w.runs).toEqual([]);
+  });
+
+  it("once someone addresses Tomo in the episode, the group is woken, and chatter after it does not undo that", async () => {
+    const w = world();
+    w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A, false));
+    await advance(MINUTE);
+    w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A, true));
+    await advance(MINUTE);
+    w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A, false));
+    expect(w.store.load().get(GROUP_A)).toMatchObject({ addressed: true, firstMissedAt: T0 + MINUTE, lastMissedAt: T0 + 2 * MINUTE });
+    await advance(4 * 60 * MINUTE);
+    expect(w.runs).toHaveLength(1);
+  });
+
+  it("a mark left for a group nobody addressed is dropped, not run", async () => {
+    const w = world();
+    w.store.save(GROUP_A, { target: from(GROUP_A).target, addressed: false, firstMissedAt: T0, lastMissedAt: T0, guesses: 0, dueAt: T0 + MINUTE, resetsAt: T0 });
+    w.wakes.start();
+    await advance(10 * MINUTE);
+    expect(w.runs).toEqual([]);
+    expect(w.store.load().size).toBe(0);
+  });
+
+  it.each(["five_hour", "seven_day"])("when a wake hits the account-wide %s limit again, the others wait for that reset without being run", async (window) => {
+    const w = world();
+    w.wakes.missed(GROUP_C, { detail: LIMIT_1 }, from(GROUP_C));
     w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A));
     w.wakes.missed(GROUP_B, { detail: LIMIT_1 }, from(GROUP_B));
-    w.outcomes.push({ detail: LIMIT_2, resetsAt: RESET_2 });
+    w.outcomes.push({ detail: LIMIT_2, resetsAt: RESET_2, window });
 
-    await advance(RESET_1 + WAKE_SLACK_MS - T0);
+    await advance(RESET_1 + RESET_MARGIN_MS - T0);
     expect(w.runs.map((r) => r.key)).toEqual([GROUP_C]);
     const marks = w.store.load();
-    expect(marks.get(GROUP_A)).toMatchObject({ dueAt: RESET_2 + WAKE_SLACK_MS, resetsAt: RESET_2 });
+    expect(marks.get(GROUP_C)).toMatchObject({ window, resetsAt: RESET_2, triedResetsAt: RESET_1 });
+    expect(marks.get(GROUP_A)).toMatchObject({ dueAt: RESET_2 + RESET_MARGIN_MS, resetsAt: RESET_2, window });
     expect(marks.get(GROUP_A)?.triedResetsAt).toBeUndefined();
-    expect(marks.get(GROUP_B)).toMatchObject({ dueAt: RESET_2 + WAKE_SLACK_MS });
+    expect(marks.get(GROUP_B)).toMatchObject({ dueAt: RESET_2 + RESET_MARGIN_MS });
 
     await advance(RESET_2 - RESET_1);
     expect(w.runs.map((r) => r.key)).toEqual([GROUP_C, GROUP_C, GROUP_A, GROUP_B]);
+  });
+
+  it.each<[string, UsageLimitHit]>([
+    ["a per-model weekly limit", { detail: "You've hit your weekly limit · resets Jan 2, 6am (America/Los_Angeles)", resetsAt: RESET_2 + 5 * 24 * 60 * MINUTE, window: "seven_day_opus" }],
+    ["another per-model window", { detail: LIMIT_2, resetsAt: RESET_2, window: "seven_day_sonnet" }],
+    ["a window this does not know", { detail: LIMIT_2, resetsAt: RESET_2, window: "some_new_window" }],
+    ["a limit whose window the SDK did not name", { detail: LIMIT_2 }],
+    ["a limit with no reset time at all", { detail: "API Error: 429 rate limited" }],
+  ])("group A hitting %s does not delay group B", async (_name, hit) => {
+    const w = world();
+    w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A));
+    await advance(MINUTE);
+    w.wakes.missed(GROUP_B, { detail: LIMIT_1 }, from(GROUP_B));
+    w.outcomes.push(hit, true);
+
+    await advance(RESET_1 + RESET_MARGIN_MS - Date.now());
+    // A's wake failed on its own limit; B's ran in the same pass, at the first reset.
+    expect(w.runs.map((r) => r.key)).toEqual([GROUP_A, GROUP_B]);
+    expect(w.runs[1]!.at).toBe(RESET_1 + RESET_MARGIN_MS);
+    const marks = w.store.load();
+    expect(marks.has(GROUP_B)).toBe(false);
+    // Only A waits, for its own reset (or its own guess).
+    expect(marks.get(GROUP_A)?.dueAt).toBeGreaterThan(RESET_1 + RESET_MARGIN_MS);
+    if (hit.window) expect(marks.get(GROUP_A)).toMatchObject({ window: hit.window, resetsAt: hit.resetsAt });
+    else expect(marks.get(GROUP_A)?.window).toBeUndefined();
+  });
+
+  it("the window is the SDK's only: a reset time read from the error line carries none, and so moves nobody else", () => {
+    const w = world();
+    w.wakes.missed(GROUP_A, { detail: LIMIT_1, resetsAt: RESET_1, window: "five_hour" }, from(GROUP_A));
+    expect(w.store.load().get(GROUP_A)).toMatchObject({ window: "five_hour" });
+    // A later failure with no event: the line's time replaces the event's, and the window goes with it.
+    w.wakes.missed(GROUP_A, { detail: LIMIT_2 }, from(GROUP_A));
+    expect(w.store.load().get(GROUP_A)).toMatchObject({ resetsAt: RESET_2 });
+    expect(w.store.load().get(GROUP_A)?.window).toBeUndefined();
   });
 
   it.each<[string, (w: World) => void]>([
@@ -276,7 +340,7 @@ describe("UsageLimitWakes: which groups, in what order", () => {
     const w = world();
     w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A));
     w.state.reachable = false;
-    await advance(RESET_1 + WAKE_SLACK_MS - T0);
+    await advance(RESET_1 + RESET_MARGIN_MS - T0);
     expect(w.runs).toEqual([]);
     expect(w.store.load().get(GROUP_A)?.triedResetsAt).toBeUndefined();
     w.state.reachable = true;
@@ -294,7 +358,7 @@ describe("UsageLimitWakes: across a restart", () => {
 
     const after = world();
     after.wakes.start();
-    await advance(RESET_1 + WAKE_SLACK_MS - Date.now() - 1);
+    await advance(RESET_1 + RESET_MARGIN_MS - Date.now() - 1);
     expect(after.runs).toEqual([]);
     await advance(1);
     expect(after.runs).toHaveLength(1);
@@ -324,7 +388,7 @@ describe("UsageLimitWakes: across a restart", () => {
     const before = world();
     before.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A));
     before.outcomes.push({ detail: LIMIT_1, resetsAt: RESET_1 });
-    await advance(RESET_1 + WAKE_SLACK_MS - T0);
+    await advance(RESET_1 + RESET_MARGIN_MS - T0);
     expect(before.runs).toHaveLength(1);
     before.wakes.stop();
 
@@ -343,12 +407,12 @@ describe("UsageLimitWakes: across a restart", () => {
     const deps = (cut.wakes as unknown as { deps: UsageLimitWakesDeps }).deps;
     const run = deps.runWakeTurn;
     deps.runWakeTurn = async (...args) => { cut.state.stopping = true; return run(...args); };
-    await advance(RESET_1 + WAKE_SLACK_MS - T0);
+    await advance(RESET_1 + RESET_MARGIN_MS - T0);
     expect(cut.runs).toHaveLength(1);
     // Due again at once, but not looked at while the stop is under way.
     expect(vi.getTimerCount()).toBe(0);
     cut.wakes.stop();
-    expect(cut.store.load().get(GROUP_A)).toMatchObject({ dueAt: RESET_1 + WAKE_SLACK_MS, resetsAt: RESET_1 });
+    expect(cut.store.load().get(GROUP_A)).toMatchObject({ dueAt: RESET_1 + RESET_MARGIN_MS, resetsAt: RESET_1 });
     expect(cut.store.load().get(GROUP_A)?.triedResetsAt).toBeUndefined();
 
     const next = world();
@@ -362,7 +426,7 @@ describe("UsageLimitWakes: across a restart", () => {
     const killedDeps = (killed.wakes as unknown as { deps: UsageLimitWakesDeps }).deps;
     let onDisk: unknown;
     killedDeps.runWakeTurn = async () => { onDisk = killed.store.load().get(GROUP_B); return new Promise<boolean>(() => {}); };
-    await advance(RESET_2 + WAKE_SLACK_MS - Date.now());
+    await advance(RESET_2 + RESET_MARGIN_MS - Date.now());
     expect(onDisk).toMatchObject({ triedResetsAt: RESET_2 });
     expect((onDisk as { dueAt?: number }).dueAt).toBeUndefined();
   });
@@ -371,7 +435,7 @@ describe("UsageLimitWakes: across a restart", () => {
     const w = world();
     w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A));
     w.state.saveFails = true;
-    await advance(RESET_1 + WAKE_SLACK_MS - T0);
+    await advance(RESET_1 + RESET_MARGIN_MS - T0);
     expect(w.runs).toEqual([]);
     await advance(MINUTE);
     expect(w.runs).toEqual([]);
@@ -405,7 +469,7 @@ describe("UsageLimitWakes: across a restart", () => {
 
 describe("usageLimitWakePrompt", () => {
   it("says the limit has reset, how old the messages are, where they are, and that NO_REPLY is fine", () => {
-    const prompt = usageLimitWakePrompt({ firstMissedAt: T0, lastMissedAt: T0 + 3 * MINUTE }, RESET_1 + WAKE_SLACK_MS);
+    const prompt = usageLimitWakePrompt({ firstMissedAt: T0, lastMissedAt: T0 + 3 * MINUTE }, RESET_1 + RESET_MARGIN_MS);
     expect(prompt).toContain('<tomo-event type="inbox" name="limit-wake"');
     expect(prompt).toContain("has reset");
     expect(prompt).toContain("about 3 hours ago");

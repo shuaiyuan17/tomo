@@ -2,12 +2,41 @@ import { canonicalTimeZone } from "../timezone.js";
 import { systemTimeZone } from "../usage/local-time.js";
 
 /**
- * When a usage limit resets, read from the CLI's own line for it ("You've hit
- * your 5-hour limit · resets 10:30pm (America/Los_Angeles)", "… · resets Dec
- * 28, 6am (…)", "… · resets 5pm"). The fallback for a failure that ended
- * before the SDK's rate_limit event said when: that event is exact, this is
- * to the minute and guesses the day.
+ * When to try again after a usage limit, best source first: the reset time
+ * the SDK's rate_limit event gave, else the one the CLI's error line names
+ * ("You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)",
+ * "… · resets Dec 28, 6am (…)", "… · resets 5pm"), else a wait at a guess.
+ * The event is exact; the line is to the minute and its day is worked out.
  */
+
+/** What a turn that failed on a usage limit knows about it. */
+export interface UsageLimitHit {
+  /** The error line, as the CLI wrote it. */
+  detail: string;
+  /** When the limit resets (ms epoch), from the SDK's rate_limit event, when one was in force. */
+  resetsAt?: number;
+  /** The window that event named (`five_hour`, `seven_day`, `seven_day_opus`, …); absent with no event. */
+  window?: string;
+}
+
+/** Past the reset time the account's window has opened, give or take a clock. */
+export const RESET_MARGIN_MS = 60_000;
+/** With no reset time known: the wait before each try. After the last, no more. */
+export const GUESS_DELAYS_MS: readonly number[] = [15 * 60_000, 30 * 60_000, 60 * 60_000, 2 * 60 * 60_000];
+
+/** The reset time of the limit a turn failed on: the SDK's, else the error line's; undefined when neither names one. */
+export function usageLimitResetOf(hit: Pick<UsageLimitHit, "detail" | "resetsAt">, now: number): number | undefined {
+  return hit.resetsAt !== undefined && Number.isFinite(hit.resetsAt) ? hit.resetsAt : usageLimitResetAt(hit.detail, now);
+}
+
+/**
+ * A window every model and every session of the account shares: one session
+ * told of it speaks for the others. A per-model window (`seven_day_opus`), or
+ * one this does not know, says nothing about a session on another model.
+ */
+export function isAccountWideLimit(window: string | undefined): boolean {
+  return window === "five_hour" || window === "seven_day";
+}
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
@@ -44,8 +73,8 @@ function zonedTime(year: number, month: number, day: number, hour: number, minut
 }
 
 /**
- * The reset time (ms epoch) the text names, or undefined when it names none
- * this reads. A time with no date is today's in the zone the text gives (the
+ * The reset time (ms epoch) an error line names, or undefined when it names
+ * none this reads. A time with no date is today's in the zone the text gives (the
  * machine's when it gives none), or tomorrow's once today's is well past; a
  * date with no year is this year's, or next year's once that is well past.
  */

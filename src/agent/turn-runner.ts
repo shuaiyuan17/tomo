@@ -25,7 +25,8 @@ import { suppressedAttachmentsNote, undeliveredBlockNote, unansweredNote, withhe
 import { Doorbell } from "./doorbell.js";
 import type { OwnerText } from "../i18n/index.js";
 import { formatVisibleError, isSafeguardError, type VisibleErrorKind } from "./api-errors.js";
-import { tellUsageLimit, type UsageLimitHit } from "./usage-limit-wakes.js";
+import type { UsageLimitHit } from "./usage-limit-reset.js";
+import { tellUsageLimit } from "./usage-limit-wakes.js";
 import { sleep } from "../sleep.js";
 import { turnRan, type TurnEndKind, type TurnOutcome } from "./turn-outcome.js";
 import { DELIVERY_TIMEOUT_MS, withDeliveryTimeout } from "./turn-timeouts.js";

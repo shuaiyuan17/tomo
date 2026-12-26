@@ -182,6 +182,8 @@ export class SdkResultError extends Error {
    * rate_limit event; absent when the turn ended before one arrived.
    */
   limitResetsAt?: number;
+  /** The window that event named (`five_hour`, `seven_day_opus`, …), with `limitResetsAt`. */
+  limitWindow?: string;
 
   /**
    * The login was refused before any work (a passing state on a fresh CLI's

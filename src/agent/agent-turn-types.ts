@@ -4,7 +4,7 @@ import type { InboundItem } from "./inbound-batcher.js";
 import type { OwnerNoticeTarget, ShutdownTurnEnd } from "./turn-runner.js";
 import type { UsageSource } from "../usage/ledger.js";
 import type { TurnOrigin, TurnSender } from "./audience.js";
-import type { UsageLimitHit } from "./usage-limit-wakes.js";
+import type { UsageLimitHit } from "./usage-limit-reset.js";
 
 // Request and option shapes passed between the Agent's turn entry points.
 

@@ -2242,7 +2242,7 @@ describe("LiveSession.stop (owner Stop) and SDK signals", () => {
   it("a turn that fails on a usage limit carries the reset time the SDK's last rejected rate-limit event named", async () => {
     const LIMIT = "You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)";
     const future = Math.floor(Date.now() / 1000) + 3 * 3600;
-    const failOn = async (events: Array<Record<string, unknown>>): Promise<{ limitResetsAt?: number }> => {
+    const failOn = async (events: Array<Record<string, unknown>>): Promise<{ limitResetsAt?: number; limitWindow?: string }> => {
       const { session, harness } = makeSession();
       const turn = session.send({ text: "hello" });
       const caught = turn.then(() => undefined, (err: unknown) => err);
@@ -2252,11 +2252,14 @@ describe("LiveSession.stop (owner Stop) and SDK signals", () => {
       harness.pushEvent({ ...resultEvent(), is_error: true, result: LIMIT });
       const err = await caught;
       expect(err).toBeInstanceOf(SdkResultError);
-      return err as { limitResetsAt?: number };
+      return err as { limitResetsAt?: number; limitWindow?: string };
     };
-    const rejected = (resetsAt: number) => ({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt } });
+    const rejected = (resetsAt: number, rateLimitType = "five_hour") => ({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType, resetsAt } });
 
-    expect((await failOn([rejected(future)])).limitResetsAt).toBe(future * 1000);
+    expect(await failOn([rejected(future)])).toMatchObject({ limitResetsAt: future * 1000, limitWindow: "five_hour" });
+    expect(await failOn([rejected(future, "seven_day_opus")])).toMatchObject({ limitResetsAt: future * 1000, limitWindow: "seven_day_opus" });
+    // A window is named only with the reset time it belongs to.
+    expect((await failOn([rejected(Math.floor(Date.now() / 1000) - 60)])).limitWindow).toBeUndefined();
     // No event before the failure, an event for a reset already past, or one the account has since been allowed past: the text is all there is.
     expect((await failOn([])).limitResetsAt).toBeUndefined();
     expect((await failOn([rejected(Math.floor(Date.now() / 1000) - 60)])).limitResetsAt).toBeUndefined();

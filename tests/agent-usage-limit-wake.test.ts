@@ -166,6 +166,20 @@ describe("a group whose turns failed on a usage limit", () => {
     await agent.stop();
   });
 
+  it("a group nobody addressed Tomo in is not woken", async () => {
+    const { agent, im } = await setup();
+    failNextTurnWith(LIMIT_1);
+    await im.simulateMessage(makeMsg({ chatId: GROUP_CHAT, text: "nice steak", isGroup: true, chatTitle: "Book Club" }));
+    await drainQueue(agent);
+    // The chatter did start a turn, and that turn failed on the limit.
+    expect(groupPrompts().filter((p) => p.includes("nice steak"))).toHaveLength(1);
+    mockSdk.responseFn = () => "late";
+    await advanceTo(RESET_1 + 60 * MINUTE, agent);
+    expect(wakePrompts()).toEqual([]);
+    expect(im.delivered).toEqual([]);
+    await agent.stop();
+  });
+
   it("the owner's own session is not woken: only a group's", async () => {
     const { agent, tg } = await setup();
     failNextTurnWith(LIMIT_1);

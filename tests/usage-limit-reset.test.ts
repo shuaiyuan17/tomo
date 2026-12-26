@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { usageLimitResetAt } from "../src/agent/usage-limit-reset.js";
+import { isAccountWideLimit, usageLimitResetAt, usageLimitResetOf } from "../src/agent/usage-limit-reset.js";
 
 const LA = "America/Los_Angeles";
 /** 2026-12-25 19:02:46 PST. */
@@ -48,5 +48,18 @@ describe("usageLimitResetAt", () => {
       "API Error: 429 rate_limit_error",
       "",
     ]) expect(usageLimitResetAt(t, NOW, LA), t).toBeUndefined();
+  });
+
+  it("the SDK's reset time comes first, the error line's second, and neither is none", () => {
+    const line = "You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)";
+    expect(usageLimitResetOf({ detail: line, resetsAt: 1_900_000_000_000 }, NOW)).toBe(1_900_000_000_000);
+    expect(usageLimitResetOf({ detail: line }, NOW)).toBe(usageLimitResetAt(line, NOW));
+    expect(usageLimitResetOf({ detail: line, resetsAt: Number.NaN }, NOW)).toBe(usageLimitResetAt(line, NOW));
+    expect(usageLimitResetOf({ detail: "API Error: 429 rate limited" }, NOW)).toBeUndefined();
+  });
+
+  it("only the windows every model shares are account-wide", () => {
+    for (const w of ["five_hour", "seven_day"]) expect(isAccountWideLimit(w), w).toBe(true);
+    for (const w of ["seven_day_opus", "seven_day_sonnet", "overage", "some_new_window", "", undefined]) expect(isAccountWideLimit(w), String(w)).toBe(false);
   });
 });

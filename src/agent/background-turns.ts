@@ -14,7 +14,7 @@ import { formatTomoEvent } from "../tomo-event.js";
 import { triggerSnippet, type UsageSource } from "../usage/ledger.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
 import { formatVisibleError } from "./api-errors.js";
-import type { UsageLimitHit } from "./usage-limit-wakes.js";
+import type { UsageLimitHit } from "./usage-limit-reset.js";
 import { createOrderedBlockTranscript } from "./block-transcript.js";
 import type {
   BackgroundTurn,

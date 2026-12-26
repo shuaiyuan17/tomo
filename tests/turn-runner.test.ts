@@ -1143,7 +1143,8 @@ describe("TurnRunner: an error the policy kept out of the chat", () => {
     };
     const withReset = new SdkResultError(limit, "success", [], 1, { kind: "rate_limit", nothingRan: true });
     withReset.limitResetsAt = 1_800_000_000_000;
-    expect(await run(async () => { throw withReset; })).toEqual([{ detail: limit, resetsAt: 1_800_000_000_000 }]);
+    withReset.limitWindow = "seven_day_opus";
+    expect(await run(async () => { throw withReset; })).toEqual([{ detail: limit, resetsAt: 1_800_000_000_000, window: "seven_day_opus" }]);
     // Whatever the policy does with the error itself.
     expect(await run(async () => { throw new SdkResultError(limit, "success"); }, { thrown: "deliver" })).toEqual([{ detail: limit }]);
     expect(await run(async () => { throw new SdkResultError(limit, "success"); }, { thrown: "ignore" })).toEqual([{ detail: limit }]);

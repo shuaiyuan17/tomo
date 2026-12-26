@@ -37,7 +37,8 @@ import { strictDeliveryReminder, watchStrictTurn, type StrictDeliveryNudge } fro
 import { isSilentReply } from "./text-utils.js";
 import type { ShutdownTurnEnd, TurnRunner } from "./turn-runner.js";
 import type { TurnScope } from "./turn-scope.js";
-import type { UsageLimitHit, UsageLimitWakes } from "./usage-limit-wakes.js";
+import type { UsageLimitHit } from "./usage-limit-reset.js";
+import type { UsageLimitWakes } from "./usage-limit-wakes.js";
 
 /** Per-turn reminder on summoned-group prompts: the inverted reply routing must not go wrong, and notes fire only once. */
 export function buildSummonReminder(targets: string[], opts: { withOwnerDm?: boolean } = {}): string {

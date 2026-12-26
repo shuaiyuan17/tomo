@@ -91,7 +91,7 @@ Ranked by how much each could hide.
 | IR1 | An admitted message is answered at most once, and at least once: answered, told to its session, recorded as not processed, or cancelled by the owner. Its words reach only its own session and audience. | Dedup id (`DurableInbox.idFor`); `received` rows replayed and `started` rows noted (`InboxReplay.replayInbox`); the note and the done mark in one transaction (`queueNotesWith`) | `ingress-ir1-crashes-*`, `ingress-faults-*`, `ingress-interleavings-*` |
 | IR2 | Custody: a channel is told a message was taken only once its row is committed (Telegram: or the owner is told it is not). A message sent again is not run again while its dedup id lives. | `enqueueMessage` (`InboxPersistError` for `redeliversUnacknowledged`, `custody.reportFault` otherwise); `DurableInbox.accept` (duplicate) | `ingress-ir2-custody` |
 | IR3 | Per key, messages reach the model in the order they arrived, across a restart too. | `SessionQueue`, the batcher, `pending()` ordered by `received_at, seq` | `ingress-ir3-order` (F1) |
-| IR4 | A row goes `received` → `started` → `done`, each by one write. None is left open once recovery has run, and nothing recovery queued for it outlives it. | `accept`, `markStarted` (from `onPromptHandedOff`), `markDone` / `markDoneOrThrow`, `recordInboundItems` | `ingress-ir4-row-states` (F7, F9, Q9); the `stuck:` and `late-note-left:` checks in every run |
+| IR4 | A row goes `received` → `started` → `done`, each by one write. None is left open once recovery has run, and nothing recovery queued for it outlives it. | `accept`, `markStarted` (from `onPromptHandedOff`), `markDone` (a failed mark held in memory, written with the next write) / `markDoneOrThrow`, `recordInboundItems` | `ingress-ir4-row-states` (F7, F9, Q9); the `stuck:` and `late-note-left:` checks in every run |
 | IR5 | Admission fails closed and comes before durability: nothing of a refused sender is stored or run. | `enqueueMessage` (admission before `inbox.accept`), `OwnerRouter.isAllowed` | `ingress-ir5-admission` |
 | IR6 | A replayed group message keeps its audience: the group's session and prompt. An interrupted turn's note goes to its own session and audience; on the owner's session it is owner-audience, so a summoned group's turn there does not read it. | The row's `resolution` (replayed as stored); `replayInbox` (notes per `resolution.sessionKey`, `markOwnerAudience` on a `dm:` key) | `ingress-ir6-audience`, `ingress-f8-interrupted-note-audience` |
 | IR7 | A folded message (a steer, a batch) ends with its turn: started when the CLI takes it, done when the turn ends. A crash in between tells the session about all of them and runs none again. | `processInboundItems` hooks; the deferred `markDone` for a steer | `ingress-ir7-folded` |
@@ -122,7 +122,7 @@ These are the points of one owner message over iMessage, a turn that answers it,
 | 6 | `pull` | The CLI takes the prompt (same hand-off as 5) | A `started` row: told as interrupted in a note, not rerun. When anyone hears of it is F3 |
 | 7 | `send` | A reply block reaches the chat | The same (F3) |
 | 8 | `transcript` (assistant) | The reply's transcript entry | A `started` row whose reply was delivered: the note says "your reply may be missing" (F3, Q4) |
-| 9 | `inbox.done` | `started` → `done`; prune after commit | The same. A failed write here, the process going on, is F9 |
+| 9 | `inbox.done` | `started` → `done`; prune after commit | The same. A failed write here, the process going on, is held and written with the next inbox write (F9, fixed) |
 | 10 | `inbox.cleanStop` (stop) | The clean-stop mark, only when the inbound shutdown steps all worked | A start that counts replays |
 
 At recovery:
@@ -138,11 +138,10 @@ Ranked by severity. Each one is pinned in a test (`pinnedIngress("F…")`); when
 |---|---|---|---|---|
 | 1 | F3: a message a restart cut short gets no answer, and on some paths no word | High | High | M |
 | 2 | F1: a message sent while Tomo is down can be answered before older ones still in the inbox | Medium | Low to moderate | M |
-| 3 | F9: a failed done mark makes an answered message read as cut short | Low to medium | Low | S |
-| 4 | F2: a message whose transcript entry cannot be written waits for the next start | Low | Low | S |
-| 5 | F7: an "answered late" note outlives its replay | Low | Low | S |
-| 6 | F5: the interrupted note names a file that is gone | Low | Low | XS |
-| 7 | F6: a message too old to answer loses its attachments without saying so | Low | Low | XS |
+| 3 | F2: a message whose transcript entry cannot be written waits for the next start | Low | Low | S |
+| 4 | F7: an "answered late" note outlives its replay | Low | Low | S |
+| 5 | F5: the interrupted note names a file that is gone | Low | Low | XS |
+| 6 | F6: a message too old to answer loses its attachments without saying so | Low | Low | XS |
 
 Fixed findings keep their ids; each is a short record under "Fixed" below.
 
@@ -158,7 +157,7 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
   - **A crash or a kill** (including a power loss): the owner is told once per streak that the last run did not stop cleanly and that "Anything it was doing then may not have finished" (`previousRunCrashed` / `previousRunKilled`, `tellUncleanExit` in `cli/start.ts`). The cut message itself gets no answer until the owner writes again.
   - **`tomo update`** (which restarts with `--reason`), **a self-restart, `/login` or `/restore`**: the restart turn on that session reads the reason file (`consumeRestartReasonFile`, then `handleRestartForSession` or `handleContinuity` in `agent.ts`). Being the next turn there, it drains the interrupted note too, so the model sees both.
   - **Silent**: a `tomo stop` or `tomo restart` with no reason, a launchd stop at Mac shutdown, and any group session (no restart turn goes there). Nobody is told; the note waits for the session's next message.
-  - Whichever path: a reply that was already delivered is followed, at that next turn, by a note telling the model the reply "may be missing … answer now if it was not". That invites a repeat (Q4, F9).
+  - Whichever path: a reply that was already delivered is followed, at that next turn, by a note telling the model the reply "may be missing … answer now if it was not". That invites a repeat (Q4).
 - **Likelihood**: high. Every crash mid-turn, and every clean stop or restart while a turn runs.
 - **Fix** (M): after replay, start one harness turn per session that has interrupted notes, on the note alone; the model answers what is owed or says `NO_REPLY`. The fix must also:
   - cap it per message across starts, so a poison message that crashes Tomo is not quoted into a new turn every start (count it like `replays`);
@@ -168,7 +167,6 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
 - **Tests**:
   - `ingress-ir4-row-states` ("F3: …").
   - `waiting:` codes in `ingress-ir1-crashes-*`, `ingress-faults-restart` and `ingress-interleavings-*`.
-  - F3-dependent assertions in `ingress-ir4-row-states` (`"F9, F3"`).
   - The tests that inspect the note (`ingress-ir6-audience`, `ingress-ir7-folded`, `ingress-ir9-ir11-…` F5) read it from disk or from the turn that read it, so they hold either way.
 
 ### F1: a message sent while Tomo is down can be answered before older ones still in the inbox
@@ -190,14 +188,6 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
   - `order:` codes in `ingress-ir1-crashes-*`.
   - `order:r1:r3` in `ingress-faults-restart`, where F2 leaves `r1` for replay and F1 lets `r3` overtake it.
   - The dry run's `waiting:r1` in `ingress-ir1-crashes-restart` (`"F1, F3"`): `r1`'s note is queued after `r3` already ran.
-
-### F9: a failed done mark makes an answered message read as cut short
-
-- **Sequence**: the turn answers and its reply is delivered, but `markDone` fails (I/O error, disk full). `DurableInbox.markDone` logs it and keeps no record to retry, so the row stays `started`. At the next start the session is told the turn was cut short: "Your reply may be missing or incomplete … answer now if it was not."
-- **Owner sees**: usually nothing, since the model can see its reply in the conversation. Sometimes a second answer. Once F3 adds a wake turn, that turn runs for every such row.
-- **Likelihood**: low (a failed write on a database that just worked).
-- **Fix** (S): hold failed done ids in memory, like `unwrittenStarts`, and write them with the next inbox write or the clean-stop mark (never in a loop).
-- **Tests**: `ingress-ir4-row-states` ("F9: …"), and `told-answered:` codes in `ingress-faults-*`.
 
 ### F2: a message whose transcript entry cannot be written waits for the next start
 
@@ -238,6 +228,8 @@ What each fixed finding now guarantees, and the test that holds it.
 - **F8**: a note quoting what was said on the owner's session is owner-audience (`markOwnerAudience`): the interrupted-turn note `replayInbox` writes for a `dm:` key, and the browser's interrupted-requests note (`Agent.noteInterruptedWebRequests`). A summoned group's turn there (`holdOwnerAudience`) does not drain it; the owner's own next turn does. The other notes recovery queues on the owner's session are marked too (the stale sub-session note, the group give-up notice `tellDeferredGivenUp`, `skipped-message`) or quote nothing (the "answered late" note). A group's or task's note is unmarked: only a `dm:` key runs turns that are not its own audience. Held by `ingress-f8-interrupted-note-audience` (both sides) and `web-routing` ("holds the interrupted-browser-messages note back …").
 
 - **F4**: once `Agent.stop` has begun (`state.stopping`), `InboundQueue.processInboundItems`, which every inbound turn passes on its way to start (a queued successor, a batch drain, a steer, a hand-off finishing during `quiesce`), starts none. Its rows stay `received` and the next start replays them whole; an item with no pending row (no inbox, Q5, or an acceptance that failed) is recorded as not processed through `recordInboundItems`, as the shutdown sweep records it. Nothing waits on the declined work: the session queue task returns, custody already given back stays valid because the row is durable, and the stop goes on to its clean-stop mark. Held by `ingress-ir8-shutdown` ("F4 (fixed)": both ways in, and the no-inbox case).
+
+- **F9**: a done mark that cannot be written (`DurableInbox.markDone`) is held in memory, as a start mark is: the row counts as consumed for this process (`isPending`, `get`, `pending`), and the mark is written ahead of the next inbox write of any kind, the clean-stop mark, or the close at stop, once each, never in a loop. Only a crash before then leaves an answered row `started` (a kill cannot know; `told-answered:` exempts it). Held by `ingress-ir4-row-states` ("F9 (fixed)": the next acceptance writes it; with no later message, the clean stop does), `durable-inbox` ("a consumed mark that cannot be written is held …"), and the faults enumeration, which pins no `told-answered:` code.
 
 ## Questions and trade-offs
 

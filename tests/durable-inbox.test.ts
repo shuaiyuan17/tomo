@@ -82,6 +82,11 @@ function failing(writes: InboxWrite[], on: () => boolean = () => true): (w: Inbo
   };
 }
 
+/** Each row's message id and status, read on disk through the shared connection. */
+function statuses(): Array<[string, string]> {
+  return sharedTomoDb(dbPath).all<{ id: string; status: string }>("SELECT id, status FROM inbox ORDER BY seq").map((r) => [(JSON.parse(r.id) as string[])[2]!, r.status]);
+}
+
 /** Accept `id` on iMessage, failing the test unless it was accepted; returns the record id. */
 function acceptOk(inbox: DurableInbox, id: string, channel = "imessage"): string {
   const res = inbox.accept(channel, msg(id), resolution);
@@ -251,6 +256,42 @@ describe("DurableInbox: what is written", () => {
     const id = acceptOk(inbox, "a");
     inbox.markDone([id]);
     expect(reopen().pending().map((r) => r.id)).toEqual([id]);
+  });
+
+  it("a consumed mark that cannot be written is held: consumed for this process, and written by the next write that lands", () => {
+    let broken = true;
+    let doneWrites = 0;
+    const inbox = reopen({ fault: (w) => { if (w === "done") { doneWrites++; if (broken) throw new Error("SQLITE_IOERR"); } } });
+    const id = acceptOk(inbox, "a");
+    inbox.markStarted([id]);
+    inbox.markDone([id]);
+    expect(doneWrites).toBe(1); // not retried in a loop
+    expect(inbox.isPending(id)).toBe(false);
+    expect(inbox.get(id)).toBeUndefined();
+    expect(inbox.pending()).toEqual([]);
+    expect(statuses()).toEqual([["a", "started"]]);
+    // A write that fails again keeps it held; the next one that lands writes it first.
+    acceptOk(inbox, "b");
+    expect(doneWrites).toBe(2);
+    broken = false;
+    acceptOk(inbox, "c");
+    expect(doneWrites).toBe(3);
+    expect(statuses()).toEqual([["a", "done"], ["b", "received"], ["c", "received"]]);
+  });
+
+  it("a held consumed mark is written at the clean stop, or at the close", () => {
+    let broken = true;
+    const inbox = reopen({ fault: (w) => { if (w === "done" && broken) throw new Error("SQLITE_IOERR"); } });
+    const [a, b] = [acceptOk(inbox, "a"), acceptOk(inbox, "b")];
+    inbox.markDone([a]);
+    broken = false;
+    inbox.markCleanStop();
+    expect(statuses()).toEqual([["a", "done"], ["b", "received"]]);
+    broken = true;
+    inbox.markDone([b]);
+    broken = false;
+    inbox.close();
+    expect(statuses()).toEqual([["a", "done"], ["b", "done"]]);
   });
 
   it("markDoneOrThrow inside a transaction that rolls back leaves the record waiting", () => {

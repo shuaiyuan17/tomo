@@ -85,18 +85,17 @@ export function describeCrashes(names: readonly ScenarioName[]): void {
  * recovery as a crash run, and the checks.
  */
 const FAULTS: Record<ScenarioName, Record<string, string>> = {
-  // Every scenario: a done mark that fails leaves the answered message's row started, and the next
-  // start tells its session it was cut short (F9).
-  ONE_IMESSAGE: { "told-answered:a1": "F9" },
-  ONE_TELEGRAM: { "told-answered:t1": "F9" },
+  // A done mark that fails is held and written with the next inbox write, so no answered message is told as cut short.
+  ONE_IMESSAGE: {},
+  ONE_TELEGRAM: {},
   // s1's entry cannot be written (F2): s1 waits for the next start while s2 is answered.
-  STEER: { "order:s1:s2": "F2", "told-answered:s1": "F9", "told-answered:s2": "F9" },
-  STEER_INTO_CRON: { "told-answered:c1": "F9" },
-  BATCH_BEHIND_CRON: { "told-answered:b1": "F9", "told-answered:b2": "F9" },
-  TWO_KEYS: { "told-answered:k1": "F9", "told-answered:k2": "F9" },
+  STEER: { "order:s1:s2": "F2" },
+  STEER_INTO_CRON: {},
+  BATCH_BEHIND_CRON: {},
+  TWO_KEYS: {},
   // r1's entry cannot be written (F2), so the stop leaves it for replay, and r3 overtakes the replay (F1).
   // r1's interrupted note waits when its notes write or done mark fails (F3).
-  ACROSS_RESTART: { "order:r1:r3": "F1", "told-answered:r2": "F9", "told-answered:r3": "F9", "waiting:r1": "F3", "waiting:r2": "F3" },
+  ACROSS_RESTART: { "order:r1:r3": "F1", "waiting:r1": "F3", "waiting:r2": "F3" },
 };
 
 export function describeFaults(names: readonly ScenarioName[]): void {

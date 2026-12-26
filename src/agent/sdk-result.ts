@@ -178,6 +178,12 @@ export class SdkResultError extends Error {
   partialReply?: { text: string; outgoing: string; turnIds: string[] };
 
   /**
+   * When the usage limit the turn failed on resets (ms epoch), from the SDK's
+   * rate_limit event; absent when the turn ended before one arrived.
+   */
+  limitResetsAt?: number;
+
+  /**
    * The login was refused before any work (a passing state on a fresh CLI's
    * first request): safe to send once more (resendAfterAuthFailure). A really
    * logged-out account fails again.

@@ -14,6 +14,7 @@ import { formatTomoEvent } from "../tomo-event.js";
 import { triggerSnippet, type UsageSource } from "../usage/ledger.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
 import { formatVisibleError } from "./api-errors.js";
+import type { UsageLimitHit } from "./usage-limit-wakes.js";
 import { createOrderedBlockTranscript } from "./block-transcript.js";
 import type {
   BackgroundTurn,
@@ -188,29 +189,50 @@ export class BackgroundTurns {
    * just now) and reach the owner. A group over its daily budget is not woken.
    */
   async runInterruptedWake(key: string, prompt: string, target: { channel: Channel; chatId: string }): Promise<boolean> {
+    return this.runWake(key, prompt, target, { what: "Interrupted-message wake", usageSource: "restart", turnKind: ownerT("notices")("suppressed.turn.interruptedMessage") });
+  }
+
+  /**
+   * A turn on a group's own session once the usage limit its turns failed on
+   * has reset (agent/usage-limit-wakes.ts), delivered and kept out of the
+   * chat as the wake after a restart is. `onUsageLimit`: it hit the limit too.
+   */
+  async runUsageLimitWake(key: string, prompt: string, target: { channel: Channel; chatId: string }, onUsageLimit: (hit: UsageLimitHit) => void): Promise<boolean> {
+    return this.runWake(key, prompt, target, { what: "Usage-limit wake", usageSource: "group", turnKind: ownerT("notices")("suppressed.turn.usageLimitWake"), onUsageLimit });
+  }
+
+  /** True when the turn ran. */
+  private async runWake(
+    key: string,
+    prompt: string,
+    target: { channel: Channel; chatId: string },
+    wake: { what: string; usageSource: UsageSource; turnKind: OwnerText; onUsageLimit?: (hit: UsageLimitHit) => void },
+  ): Promise<boolean> {
+    const { what } = wake;
     if (isGroupSessionKey(key) && this.overBudget(key)) {
-      log.info({ sessionKey: key }, "Interrupted-message wake skipped: the group's daily budget is used up");
+      log.info({ sessionKey: key }, `${what} skipped: the group's daily budget is used up`);
       return false;
     }
     const suppressDelivery = groupStrictDelivery(key, config);
     return turnRan(await this.deps.turnRunner.runTurn({
       key,
       source: "cron",
-      usage: { source: "restart", ...(triggerSnippet(prompt) ? { trigger: triggerSnippet(prompt) } : {}) },
+      usage: { source: wake.usageSource, ...(triggerSnippet(prompt) ? { trigger: triggerSnippet(prompt) } : {}) },
       prompt: suppressDelivery ? withUndeliveredReplyNote(prompt) : prompt,
       stampChannelName: target.channel.name,
-      delivery: { kind: "send", channel: target.channel, chatId: target.chatId, suppressDelivery, suppressedLog: "Interrupted-message wake output kept out of the chat (strict delivery)" },
+      delivery: { kind: "send", channel: target.channel, chatId: target.chatId, suppressDelivery, suppressedLog: `${what} output kept out of the chat (strict delivery)` },
       silentMatcher: isSilentReply,
-      silentLog: "Interrupted-message wake completed silently (nothing owed)",
+      silentLog: `${what} completed silently (nothing owed)`,
       transcript: "on-delivery",
       errors: {
         visibleError: "continuity",
         response: "note-only",
-        responseSuppressedLog: "Interrupted-message wake returned an agent error response",
+        responseSuppressedLog: `${what} returned an agent error response`,
         thrown: "note-only",
-        thrownSuppressedLog: "Interrupted-message wake error kept out of the chat",
-        thrownLogMessage: "Interrupted-message wake failed",
-        ownerNotice: this.deps.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.interruptedMessage")),
+        thrownSuppressedLog: `${what} error kept out of the chat`,
+        thrownLogMessage: `${what} failed`,
+        ownerNotice: this.deps.ownerNoticeTarget(key, wake.turnKind),
+        ...(wake.onUsageLimit ? { onUsageLimit: wake.onUsageLimit } : {}),
       },
     }));
   }

@@ -60,6 +60,7 @@ import { InboundTranscript, type InboundTranscriptDeps } from "./inbound-transcr
 import { InboundTurns, type InboundTurnsDeps } from "./inbound-turns.js";
 import { InterruptedAgentNotices } from "./interrupted-agent-notices.js";
 import { InterruptedWakes, type InterruptedWakesDeps } from "./interrupted-wakes.js";
+import { UsageLimitWakeStore, UsageLimitWakes, type UsageLimitWakesDeps } from "./usage-limit-wakes.js";
 import { LiveSessionManager } from "./live-session-manager.js";
 import type { LiveSessionManagerDeps, PromptVariantNeed } from "./live-session-manager-deps.js";
 import { AgentMaintenance } from "./maintenance.js";
@@ -586,6 +587,18 @@ export function buildAgentParts(state: AgentState) {
   ports.harnessTurns.set(backgroundTurns);
 
   // The services that answer through harness turns.
+  /** A group whose turn failed on a usage limit is woken once it has reset (agent/usage-limit-wakes.ts). */
+  const usageLimitWakes = new UsageLimitWakes({
+    store: new UsageLimitWakeStore(config.dbPath),
+    router,
+    pauses,
+    getChannel,
+    summonedDmKeyForGroupSession: (key) => summonedDmKeyForGroupSession(key),
+    enqueueForSession: (key, task) => sessionQueue.enqueue(key, task),
+    runWakeTurn: (key, prompt, target, onUsageLimit) => backgroundTurns.runUsageLimitWake(key, prompt, target, onUsageLimit),
+    lastGoodTurnAt: (key) => lastGoodTurnAt.get(key),
+    isStopping: () => state.stopping,
+  } satisfies AllDeps<UsageLimitWakesDeps, "now">);
   const interruptedNotices = new InterruptedAgentNotices({
     runningAgents: () => runningAgents,
     sessions: () => sessions,
@@ -771,6 +784,7 @@ export function buildAgentParts(state: AgentState) {
     ownerNotices,
     transcript: inboundTranscript,
     strictNudge,
+    usageLimitWakes,
   } satisfies AllDeps<InboundTurnsDeps>);
   /** Whether inbound may steer into a running turn (agent/inbound-queue.ts). */
   const steering = new SteeringGate({
@@ -881,7 +895,7 @@ export function buildAgentParts(state: AgentState) {
     liveSessionManager, drainPendingNotes, turnRunner, rewinds, deferredTurns, backgroundTurns,
     interruptedNotices, forceCompactor, credentialBroker, permissionBroker, browserTakeover,
     proactive, subsessionWiring, subsessions, taskRouting, commands, inboundTurns, steering,
-    inboundQueue, inboundDispatcher, inboxReplay, interruptedWakes, toolPorts, groupPolicyPage, mcpWeb, toolImages,
+    inboundQueue, inboundDispatcher, inboxReplay, interruptedWakes, usageLimitWakes, toolPorts, groupPolicyPage, mcpWeb, toolImages,
   });
 }
 

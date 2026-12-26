@@ -25,6 +25,7 @@ import { suppressedAttachmentsNote, undeliveredBlockNote, unansweredNote, withhe
 import { Doorbell } from "./doorbell.js";
 import type { OwnerText } from "../i18n/index.js";
 import { formatVisibleError, isSafeguardError, type VisibleErrorKind } from "./api-errors.js";
+import { tellUsageLimit, type UsageLimitHit } from "./usage-limit-wakes.js";
 import { sleep } from "../sleep.js";
 import { turnRan, type TurnEndKind, type TurnOutcome } from "./turn-outcome.js";
 import { DELIVERY_TIMEOUT_MS, withDeliveryTimeout } from "./turn-timeouts.js";
@@ -231,6 +232,11 @@ interface TurnErrorPolicy {
    * (the same detail an owner notice would carry). Must not throw.
    */
   onSuppressedError?: (detail: string) => void;
+  /**
+   * Told when the turn failed on a usage limit, whatever this policy then
+   * does with the error (agent/usage-limit-wakes.ts). Must not throw.
+   */
+  onUsageLimit?: (hit: UsageLimitHit) => void;
 }
 
 /** The parts of an owner notice the spec builder knows (see SuppressedErrorReport). */
@@ -793,6 +799,7 @@ export class TurnRunner {
   /** An error-shaped response: noted for the next turn, then shown or kept out of the chat by the spec's error policy. */
   private async endOnErrorResponse(spec: TurnSpec, response: string, stopTyping: StopTyping): Promise<TurnEndKind> {
     const visibleError = formatVisibleError(spec.errors.visibleError, response);
+    tellUsageLimit(spec.errors.onUsageLimit, response);
     if (!isSafeguardError(response)) this.deps.queuePendingErrorNote(spec.key, formatVisibleError(spec.errors.visibleError, response, "en"));
     if (spec.errors.response === "note-only") {
       if (spec.errors.responseSuppressedLog) {
@@ -1154,6 +1161,7 @@ export class TurnRunner {
     // notice), so it is the short message only: never stderr or RPC payloads
     // (those are in the log line above), never "[object Object]".
     const detail = shortErrorMessage(err);
+    tellUsageLimit(spec.errors.onUsageLimit, detail, err);
     if (spec.errors.thrown === "ignore") {
       this.reportSuppressed(spec, detail, apiErrorKindOf(err));
       await stopTyping({ clear: true });

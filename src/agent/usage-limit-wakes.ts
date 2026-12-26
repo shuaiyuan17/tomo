@@ -1,0 +1,396 @@
+import type { Channel } from "../channels/types.js";
+import { sharedTomoDb } from "../db/index.js";
+import { deleteMeta, setMeta } from "../db/legacy.js";
+import { log } from "../logger.js";
+import type { OwnerRouter } from "../router.js";
+import { isGroupSessionKey, parseRawSessionKey } from "../sessions/keys.js";
+import type { PauseStore } from "../sessions/pause-store.js";
+import { formatTomoEvent } from "../tomo-event.js";
+import { classifyTurnError } from "./api-errors.js";
+import { SdkResultError, apiErrorKindOf } from "./sdk-result.js";
+import { usageLimitResetAt } from "./usage-limit-reset.js";
+
+/**
+ * A group whose turn failed on a usage limit gets one turn once the limit has
+ * reset. A group's own session has no heartbeat: the messages it could not
+ * answer sit in its conversation (the CLI keeps each prompt, with the limit
+ * error after it), and nothing starts the turn that would read them until
+ * someone writes again.
+ *
+ * One wake per session per reset time, never more: a wake that hits the limit
+ * again is armed again only for a later reset than the one it was run for.
+ * The owner's session is left alone: its heartbeat already reads what it missed.
+ */
+
+/** What a turn that failed on a usage limit knows about it. */
+export interface UsageLimitHit {
+  /** The error line, as the CLI wrote it. */
+  detail: string;
+  /** When the limit resets (ms epoch), from the SDK's rate_limit event, when one arrived. */
+  resetsAt?: number;
+}
+
+/**
+ * A turn's failure, told to its usage-limit hook when it was a usage limit
+ * (by the typed API error, else the text), with the reset time the SDK gave
+ * when it gave one. Never throws: it runs in a turn's error handling.
+ */
+export function tellUsageLimit(hook: ((hit: UsageLimitHit) => void) | undefined, detail: string, err?: unknown): void {
+  if (!hook || classifyTurnError(detail, apiErrorKindOf(err)) !== "usage-limit") return;
+  const resetsAt = err instanceof SdkResultError ? err.limitResetsAt : undefined;
+  try {
+    hook({ detail, ...(resetsAt !== undefined ? { resetsAt } : {}) });
+  } catch (hookErr) {
+    log.warn({ err: hookErr }, "Usage-limit hook failed");
+  }
+}
+
+/** A session's wake, as stored: `meta` row `limit_wake:<session key>`. */
+export interface UsageLimitWakeMark {
+  /** Where a reply to the last message that failed would go. */
+  target: { channelName: string; chatId: string };
+  /** A message that failed addressed Tomo. */
+  addressed: boolean;
+  /** When the first and the last turn of this episode failed. */
+  firstMissedAt: number;
+  lastMissedAt: number;
+  /** When the wake is due; absent: none is armed. */
+  dueAt?: number;
+  /** The reset the armed wake waits for; absent on an armed wake: a retry at a guess. */
+  resetsAt?: number;
+  /** The latest reset time a wake was run for. */
+  triedResetsAt?: number;
+  /** Wakes run at a guess, with no reset time known. */
+  guesses: number;
+}
+
+const WAKE_PREFIX = "limit_wake:";
+/** `;` follows `:`, so the two bound every such key. */
+const WAKE_PREFIX_END = "limit_wake;";
+
+/** The marks, in Tomo's database. Never throws: a mark that could not be written is reported by `false`. */
+export class UsageLimitWakeStore {
+  constructor(private readonly dbPath: string) {}
+
+  /** Marks that do not parse are left as they are and read as none; unreadable, none this start. */
+  load(): Map<string, UsageLimitWakeMark> {
+    const out = new Map<string, UsageLimitWakeMark>();
+    try {
+      const db = sharedTomoDb(this.dbPath);
+      for (const { key, value } of db.all<{ key: string; value: string }>("SELECT key, value FROM meta WHERE key >= ? AND key < ? ORDER BY key", WAKE_PREFIX, WAKE_PREFIX_END)) {
+        const mark = parseMark(value);
+        if (mark) out.set(key.slice(WAKE_PREFIX.length), mark);
+        else log.warn({ sessionKey: key.slice(WAKE_PREFIX.length) }, "A usage-limit wake mark does not parse; left as it is");
+      }
+    } catch (err) {
+      log.warn({ err, path: this.dbPath }, "Could not read the usage-limit wakes owed; none this start");
+    }
+    return out;
+  }
+
+  save(key: string, mark: UsageLimitWakeMark): boolean {
+    return this.write(key, (db) => setMeta(db, WAKE_PREFIX + key, JSON.stringify(mark)));
+  }
+
+  delete(key: string): boolean {
+    return this.write(key, (db) => { deleteMeta(db, WAKE_PREFIX + key); });
+  }
+
+  private write(key: string, fn: (db: ReturnType<typeof sharedTomoDb>) => void): boolean {
+    try {
+      const db = sharedTomoDb(this.dbPath);
+      db.transaction(() => fn(db));
+      return true;
+    } catch (err) {
+      log.warn({ err, path: this.dbPath, sessionKey: key }, "Could not store a usage-limit wake mark");
+      return false;
+    }
+  }
+}
+
+function parseMark(raw: string): UsageLimitWakeMark | undefined {
+  try {
+    const mark = JSON.parse(raw) as UsageLimitWakeMark;
+    return typeof mark.firstMissedAt === "number" && typeof mark.lastMissedAt === "number" && typeof mark.guesses === "number"
+      && typeof mark.target?.channelName === "string" && typeof mark.target.chatId === "string" ? mark : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What waking a group after a usage limit needs. All read at call time. */
+export interface UsageLimitWakesDeps {
+  store: Pick<UsageLimitWakeStore, "load" | "save" | "delete">;
+  router: Pick<OwnerRouter, "isAllowed">;
+  pauses: Pick<PauseStore, "isPaused">;
+  getChannel(name: string): Channel | undefined;
+  /** The owner's session a group is summoned into now, if any (its own session's turns go there). */
+  summonedDmKeyForGroupSession(key: string): string | undefined;
+  enqueueForSession(key: string, task: () => Promise<void>): Promise<void>;
+  /** The wake turn itself (BackgroundTurns.runUsageLimitWake); `onUsageLimit` when it fails on the limit too. True when it ran. */
+  runWakeTurn(key: string, prompt: string, target: { channel: Channel; chatId: string }, onUsageLimit: (hit: UsageLimitHit) => void): Promise<boolean>;
+  /** When a turn last ran to its end on `key` in this process. */
+  lastGoodTurnAt(key: string): number | undefined;
+  isStopping(): boolean;
+  now?: () => number;
+}
+
+/** After the reset, so the account's window has turned over when the wake asks. */
+export const WAKE_SLACK_MS = 60_000;
+/** Two reset times closer than this are one: the SDK's is to the second, the error line's to the minute. */
+const SAME_RESET_MS = 2 * 60_000;
+/** With no reset time known: the wait before each wake at a guess. After the last, the session's next turn reads what it missed. */
+export const GUESS_DELAYS_MS: readonly number[] = [15 * 60_000, 30 * 60_000, 60 * 60_000, 2 * 60 * 60_000];
+/** An episode whose last failure is older than this is over: a failure after it starts a new one. */
+const EPISODE_MAX_AGE_MS = 24 * 60 * 60_000;
+/** A group silent this long since its last failed turn is not woken: nobody is waiting. */
+const WAKE_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
+/** A mark with no wake armed is kept this long past its last failure (usage windows are at most a week). */
+const SPENT_MARK_MAX_AGE_MS = 8 * 24 * 60 * 60_000;
+/** Before another look at a wake that could not run now (its channel not up, its mark not written). Timer-driven, never at once. */
+const HELD_RETRY_MS = 5 * 60_000;
+/** `setTimeout` fires at once past this. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+/** At a start: after the channels have had time to connect. */
+const START_DELAY_MS = 30_000;
+
+function ago(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  if (minutes < 90) return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} hours`;
+  return `${Math.round(hours / 24)} days`;
+}
+
+/** The wake turn's prompt. It carries no message: each is in the conversation already, and a second copy would read as said twice. */
+export function usageLimitWakePrompt(mark: Pick<UsageLimitWakeMark, "firstMissedAt" | "lastMissedAt">, now: number): string {
+  const first = ago(now - mark.firstMissedAt);
+  const last = ago(now - mark.lastMissedAt);
+  const when = first === last ? `about ${first} ago` : `between about ${first} and ${last} ago`;
+  return formatTomoEvent("inbox",
+    `The usage limit that stopped your turns in this chat has reset. Messages arrived here ${when} that you could not answer: `
+    + "each is already in your conversation above, followed by the limit error where a reply would be, so read them there (they are not repeated here). "
+    + "Nobody in the chat was told why you were silent. If a reply is still useful, give one now, for all of them together, "
+    + "and say in a few words that it is late. In a group where you only listen, nothing is owed unless you were addressed. "
+    + "If the conversation has moved on, or nothing is owed, reply NO_REPLY.", { name: "limit-wake" });
+}
+
+export class UsageLimitWakes {
+  private marks = new Map<string, UsageLimitWakeMark>();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private running = false;
+  private stopped = false;
+  private readonly now: () => number;
+
+  constructor(private readonly deps: UsageLimitWakesDeps) {
+    this.now = deps.now ?? (() => Date.now());
+  }
+
+  /** At start, once channels are added: the marks a previous run left, each wake at its time (one already past, shortly). */
+  start(): void {
+    this.stopped = false;
+    this.marks = this.deps.store.load();
+    const now = this.now();
+    for (const [key, mark] of this.marks) {
+      // A spent mark only says which reset was tried: of no use once its episode is long over.
+      if (mark.dueAt === undefined && now - mark.lastMissedAt > SPENT_MARK_MAX_AGE_MS) this.forget(key);
+      else if (mark.dueAt !== undefined && mark.dueAt < now + START_DELAY_MS) mark.dueAt = now + START_DELAY_MS;
+    }
+    this.schedule();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = undefined;
+  }
+
+  /**
+   * A turn on the group `key`'s own session failed on a usage limit: a
+   * message's, or the wake's own (`wake`). Arms the session's wake at the
+   * reset, or leaves the one armed. Never throws: it runs in a turn's error
+   * handling.
+   */
+  missed(key: string, hit: UsageLimitHit, from: { target: { channelName: string; chatId: string }; addressed: boolean; wake?: boolean }): void {
+    try {
+      if (!isGroupSessionKey(key) || this.stopped) return;
+      const now = this.now();
+      const old = this.marks.get(key);
+      const lastGood = this.deps.lastGoodTurnAt(key);
+      // A turn that ran since, or a long quiet, ended the episode the old mark was about.
+      // The wake's own failure is the same episode whatever its age, and is not a message missed.
+      const carries = old !== undefined
+        && (from.wake === true || (!(lastGood !== undefined && lastGood >= old.lastMissedAt) && now - old.lastMissedAt <= EPISODE_MAX_AGE_MS));
+      const mark: UsageLimitWakeMark = carries
+        ? { ...old, target: from.target, addressed: old.addressed || from.addressed, ...(from.wake ? {} : { lastMissedAt: now }) }
+        // Which reset a wake was run for outlives the episode: that reset is never tried twice.
+        : { target: from.target, addressed: from.addressed, firstMissedAt: now, lastMissedAt: now, guesses: 0, ...(old?.triedResetsAt !== undefined ? { triedResetsAt: old.triedResetsAt } : {}) };
+      const resetsAt = hit.resetsAt !== undefined && Number.isFinite(hit.resetsAt) ? hit.resetsAt : usageLimitResetAt(hit.detail, now);
+      if (resetsAt !== undefined) {
+        if (mark.triedResetsAt !== undefined && resetsAt <= mark.triedResetsAt + SAME_RESET_MS) {
+          log.info({ sessionKey: key, resetsAt: new Date(resetsAt).toISOString() }, "Usage limit hit again before a later reset was named; the wake for this reset already ran, none armed");
+        } else {
+          mark.resetsAt = resetsAt;
+          mark.dueAt = Math.max(resetsAt, now) + WAKE_SLACK_MS;
+        }
+      } else if (mark.dueAt === undefined) {
+        const delay = GUESS_DELAYS_MS[mark.guesses];
+        if (delay === undefined) {
+          log.info({ sessionKey: key, guesses: mark.guesses }, "Usage limit with no reset time, and every wake at a guess used; left for the session's next turn");
+        } else {
+          mark.dueAt = now + delay;
+        }
+      }
+      this.marks.set(key, mark);
+      if (!this.deps.store.save(key, mark)) log.warn({ sessionKey: key }, "A usage-limit wake is armed in memory only; a restart before it runs loses it");
+      if (mark.dueAt !== undefined && (old?.dueAt !== mark.dueAt)) {
+        log.info({ sessionKey: key, dueAt: new Date(mark.dueAt).toISOString(), reset: mark.resetsAt !== undefined ? "known" : "guessed" }, "Usage limit: the group is woken once it has reset");
+      }
+      this.schedule();
+    } catch (err) {
+      log.warn({ err, sessionKey: key }, "Could not arm a usage-limit wake");
+    }
+  }
+
+  /** One timer, for the earliest wake due. */
+  private schedule(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = undefined;
+    // Nothing is armed during a stop: a wake it cut short is due at once, and would be looked at in a loop.
+    if (this.stopped || this.running || this.deps.isStopping()) return;
+    let earliest: number | undefined;
+    for (const mark of this.marks.values()) {
+      if (mark.dueAt !== undefined && (earliest === undefined || mark.dueAt < earliest)) earliest = mark.dueAt;
+    }
+    if (earliest === undefined) return;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      void this.runDue();
+    }, Math.min(Math.max(0, earliest - this.now()), MAX_TIMER_MS));
+    this.timer.unref?.();
+  }
+
+  /**
+   * The wakes due now, one after another: groups where Tomo was addressed
+   * first, then the longest silent. Not side by side: the first to hit the
+   * limit again says so for all, and the rest wait for that reset unspent.
+   */
+  private async runDue(): Promise<void> {
+    if (this.running || this.stopped) return;
+    this.running = true;
+    try {
+      const now = this.now();
+      const due = [...this.marks.entries()]
+        .filter(([, mark]) => mark.dueAt !== undefined && mark.dueAt <= now)
+        .sort(([, a], [, b]) => Number(b.addressed) - Number(a.addressed) || a.firstMissedAt - b.firstMissedAt)
+        .map(([key]) => key);
+      for (let i = 0; i < due.length; i++) {
+        if (this.stopped || this.deps.isStopping()) break;
+        const key = due[i]!;
+        await this.wake(key);
+        const after = this.marks.get(key);
+        if (after?.dueAt === undefined || after.resetsAt === undefined || after.dueAt <= this.now()) continue;
+        // It hit the limit again: the others would too.
+        for (const other of due.slice(i + 1)) this.postpone(other, after.resetsAt, after.dueAt);
+        break;
+      }
+    } catch (err) {
+      log.error({ err }, "Usage-limit wakes failed");
+    } finally {
+      this.running = false;
+      this.schedule();
+    }
+  }
+
+  private postpone(key: string, resetsAt: number, dueAt: number): void {
+    const mark = this.marks.get(key);
+    if (!mark || mark.dueAt === undefined) return;
+    const moved = { ...mark, resetsAt, dueAt };
+    this.marks.set(key, moved);
+    this.deps.store.save(key, moved);
+    log.info({ sessionKey: key, dueAt: new Date(dueAt).toISOString() }, "Usage-limit wake moved to the later reset another group's wake was told of");
+  }
+
+  private forget(key: string): void {
+    this.marks.delete(key);
+    this.deps.store.delete(key);
+  }
+
+  /** Why `key` cannot have its wake at all, the way it could not have a turn for a message now. */
+  private notNow(key: string, mark: UsageLimitWakeMark): string | undefined {
+    const raw = parseRawSessionKey(key);
+    if (!isGroupSessionKey(key) || !raw) return "not a group's own session";
+    if (!this.deps.router.isAllowed(raw.channelName, raw.chatId)) return "group not allowlisted";
+    if (this.deps.pauses.isPaused(key)) return "group paused";
+    if (this.deps.summonedDmKeyForGroupSession(key)) return "group summoned into the owner's session";
+    if (this.now() - mark.lastMissedAt > WAKE_MAX_AGE_MS) return "too old to answer";
+    return undefined;
+  }
+
+  private async wake(key: string): Promise<void> {
+    const mark = this.marks.get(key);
+    if (!mark || mark.dueAt === undefined) return;
+    const why = this.notNow(key, mark);
+    const channel = why === undefined ? this.deps.getChannel(mark.target.channelName) : undefined;
+    if (!channel) {
+      log.info({ sessionKey: key, why: why ?? "no channel to answer on" }, "Usage-limit wake dropped; the session's next turn reads what it missed");
+      this.forget(key);
+      return;
+    }
+    if (channel.reachable?.() === false) {
+      // An answer sent now would fail and use the wake up.
+      log.info({ sessionKey: key, channel: channel.name }, "Usage-limit wake held: its channel is not reachable yet");
+      this.hold(key, mark);
+      return;
+    }
+    // Spent before it runs, and on disk: a wake that takes Tomo down, or
+    // fails on the limit with the same reset named, is not run a second time.
+    const spent: UsageLimitWakeMark = { ...mark, ...(mark.resetsAt !== undefined ? { triedResetsAt: mark.resetsAt } : { guesses: mark.guesses + 1 }) };
+    delete spent.dueAt;
+    delete spent.resetsAt;
+    if (!this.deps.store.save(key, spent)) {
+      this.hold(key, mark);
+      return;
+    }
+    this.marks.set(key, spent);
+    let ran = false;
+    let cut = false;
+    try {
+      await this.deps.enqueueForSession(key, async () => {
+        if (this.deps.isStopping()) {
+          cut = true;
+          return;
+        }
+        // A turn queued ahead of this one ran: it read what was missed.
+        const lastGood = this.deps.lastGoodTurnAt(key);
+        if (lastGood !== undefined && lastGood >= mark.lastMissedAt) {
+          log.info({ sessionKey: key }, "A turn has run on the session since the limit; no wake needed");
+          ran = true;
+          return;
+        }
+        log.info({ sessionKey: key, channel: channel.name, addressed: mark.addressed }, "Waking the group now its usage limit has reset");
+        ran = await this.deps.runWakeTurn(key, usageLimitWakePrompt(mark, this.now()), { channel, chatId: mark.target.chatId },
+          (hit) => this.missed(key, hit, { target: mark.target, addressed: mark.addressed, wake: true }));
+        cut = !ran && this.deps.isStopping();
+      });
+    } catch (err) {
+      log.error({ err, sessionKey: key }, "Usage-limit wake failed in queue");
+    }
+    if (ran) {
+      this.forget(key);
+      return;
+    }
+    // Cut short by a stop, not by the limit: the next start runs it.
+    const after = this.marks.get(key);
+    if (cut && after && after.dueAt === undefined) {
+      this.marks.set(key, mark);
+      this.deps.store.save(key, mark);
+    }
+  }
+
+  private hold(key: string, mark: UsageLimitWakeMark): void {
+    const held = { ...mark, dueAt: this.now() + HELD_RETRY_MS };
+    this.marks.set(key, held);
+    this.deps.store.save(key, held);
+  }
+}

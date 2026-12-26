@@ -299,6 +299,8 @@ export class FakeQuery {
   private exitListeners: Array<() => void> = [];
   /** The child is gone: nothing more is pulled, run or emitted. */
   private dead = false;
+  /** The process that owns this CLI died (`freeze()`): nothing more is pulled, run, emitted or written, and nothing waiting on it resumes. */
+  private frozen = false;
   /** Transcript lines the CLI holds until the turn's next model frame (folded messages). */
   private unflushed: string[] = [];
   /** An interrupt came before the first turn: that turn starts aborted. */
@@ -351,7 +353,7 @@ export class FakeQuery {
   get runningTurn(): FakeTurn | null { return this.running?.turn ?? null; }
 
   private push(event: Record<string, unknown> | Sentinel): void {
-    if (this.dead && !("__throw" in event)) return;
+    if (this.frozen || (this.dead && !("__throw" in event))) return;
     this.events.push(event);
     const w = this.wake;
     this.wake = null;
@@ -362,9 +364,9 @@ export class FakeQuery {
     try {
       for (;;) {
         await this.sdk.gates.pass("sdk.pull");
-        if (this.closed) return;
+        if (this.closed || this.frozen) return;
         const next = await this.prompt.next();
-        if (next.done || this.closed) return;
+        if (next.done || this.closed || this.frozen) return;
         const msg = next.value;
         const uuid = msg.uuid ?? `u${this.sdk.nextId()}`;
         msg.uuid = uuid;
@@ -421,7 +423,7 @@ export class FakeQuery {
       for (const step of own ?? []) if ("gate" in step) this.sdk.gates.arm(step.gate);
       if (!steps.some(TERMINAL)) steps.push({ result: "success" });
       for (const step of steps) {
-        if (running.aborted || this.closed) break;
+        if (running.aborted || this.closed || this.frozen) break;
         const done = await this.play(step, turn, running);
         if (done) break;
       }
@@ -429,7 +431,7 @@ export class FakeQuery {
       if (this.running === running) this.running = null;
       this.sdk.turnEnded(this.key);
     }
-    if (!this.closed && !this.dead && this.queued.length > 0 && turn.end !== "throws" && turn.end !== "exit" && turn.end !== "end") {
+    if (!this.closed && !this.dead && !this.frozen && this.queued.length > 0 && turn.end !== "throws" && turn.end !== "exit" && turn.end !== "end") {
       // Without replays the next batch is taken silently, as an echo step's would be.
       void this.runTurn(this.queued.splice(0), true);
     }
@@ -449,11 +451,11 @@ export class FakeQuery {
   }
 
   private writeTranscript(line: Record<string, unknown>): void {
-    if (this.sdk.sessionsDir) appendFileSync(join(this.sdk.sessionsDir, `${this.sessionId}.jsonl`), `${JSON.stringify(line)}\n`);
+    if (this.sdk.sessionsDir && !this.frozen) appendFileSync(join(this.sdk.sessionsDir, `${this.sessionId}.jsonl`), `${JSON.stringify(line)}\n`);
   }
 
   private flushTranscript(): void {
-    if (!this.sdk.sessionsDir || this.unflushed.length === 0) return;
+    if (!this.sdk.sessionsDir || this.frozen || this.unflushed.length === 0) return;
     appendFileSync(join(this.sdk.sessionsDir, `${this.sessionId}.jsonl`), this.unflushed.splice(0).join(""));
   }
 
@@ -614,6 +616,18 @@ export class FakeQuery {
   cliTurn(steps: ScriptStep[]): void {
     if (this.running || this.closed || this.dead) return;
     void this.runTurn([], false, steps);
+  }
+
+  /**
+   * The daemon that owns this CLI died with it (tests/helpers/ingress-harness.ts):
+   * unlike `crash()`, Tomo reads no error, since no Tomo is left to read it.
+   * The stream never yields again, and a turn in progress stops where it is.
+   */
+  freeze(): void {
+    this.frozen = true;
+    this.dead = true;
+    this.wake = null;
+    if (this.running) { this.running.aborted = true; this.running.abort.resolve(); }
   }
 
   /** Crash the CLI now, whatever it is doing: the child exits (or is killed by `signal`) and the stream rejects. */

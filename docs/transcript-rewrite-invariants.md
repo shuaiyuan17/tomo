@@ -2,7 +2,7 @@
 
 This file covers every code path that rewrites a session's JSONL file in place, and what each keeps true when the process dies, a write fails, or another process writes the same file meanwhile:
 
-- the SDK's session file (`<sdk dir>/<id>.jsonl`): the chain-checked compact and rollup (`compactSessionChecked` → `compactSessionGated` → `commitRewrite`, `src/lcm/compact.ts`, `chain-check.ts`), the prune (`prune-tools.ts`), the re-link at resume (`relink.ts`), the usage cap (`stale-usage.ts`), the empty-text repair before resume (`src/sessions/repair.ts`), and forced compaction, which runs them in turn (`force-compact.ts`);
+- the SDK's session file (`<sdk dir>/<id>.jsonl`): the chain-checked compact and rollup (`compactSessionChecked` → `compactSessionGated` → `commitRewrite`, `src/lcm/compact.ts`, `chain-check.ts`), the prune (`prune-tools.ts`, which archives the records it stubs), the re-link at resume (`relink.ts`), the usage cap (`stale-usage.ts`), the empty-text repair before resume (`src/sessions/repair.ts`), and forced compaction, which runs them in turn (`force-compact.ts`);
 - Tomo's own transcript (`<sessions dir>/<stem>.jsonl`): the monthly rotation (`src/sessions/transcript-rotator.ts`, `transcript-rotation.ts`);
 - what they share: the atomic write (`writeFileAtomicSync`, `refuseIfReplaced`, `src/fs-utils.ts`), the late-append reads and the post-rename drain (`src/lcm/transcript-io.ts`), the archive append under the archive lock (`archiveEvents`, `src/sessions/archive-lock.ts`), the reload trigger (`appendCompactTrigger`).
 
@@ -24,7 +24,7 @@ Every synchronous fs call the operation makes is a **point** (a `*Sync` call the
 
 | Code | Meaning |
 |---|---|
-| `lost:<key>` | A record (by uuid; type and timestamp for one without) that was in the file or was appended while it ran is in neither the session nor the archive. A pre-prune snapshot copy counts as archived only for a compact, and only for a record with a uuid (the compact's dedupe is by uuid). Rotation: by `seq`, in no file. |
+| `lost:<key>` | A record (by uuid; type and timestamp for one without) that was in the file or was appended while it ran is in neither the session nor the archive. An unmarked whole-file copy in the archive (an older archive's pre-prune snapshot: no prune writes one) counts as archived only for a compact, and only for a record with a uuid (the compact's dedupe is by uuid). Rotation: by `seq`, in no file. |
 | `lost-raw:<n>` | The n-th unparseable line is not in the session byte for byte. |
 | `lost-partial` | An unfinished line another writer left at the end is gone. |
 | `dup:<key>`, `archived-twice:<key>` | A record twice in the session (rotation: in two files), or twice in the archive. |
@@ -32,7 +32,7 @@ Every synchronous fs call the operation makes is a **point** (a `*Sync` call the
 | `summary-dup` | Two blocks with the compact's tag. |
 | `no-superseded` | A block was replaced by a rebuild with its tag and is not in the archive as `_superseded`. |
 | `altered:<key>:<what>` | A kept record changed beyond its rewriter's own change: any top-level field, any `message` field (`message.usage`, `message.model`...), its content (prune: stubbed results and `toolUseResult`; cap: `tomoUsageCapped` and `message.usage`; repair: an empty text block filled). |
-| `pruned-unkept:<key>` | A prune stubbed a record and its pre-prune snapshot does not hold it as it was. |
+| `pruned-unkept:<key>` | A prune stubbed a record and the archive does not hold it as it was: an `_archived` record whose fields, its marks aside, are the original's exactly. An unmarked snapshot copy does not count. |
 | `reparented:<key>`, `dangling:<key>` | A kept record's parent changed to anything but a block; its parent was in the file and is gone. |
 | `order:<a>:<b>`, `raw-moved:<n>` | Kept records out of order; an unparseable line not between the same kept neighbours as before. Rotation `order:<file>`. |
 | `misfiled:<seq>` | A transcript record in the wrong month's file. |
@@ -51,8 +51,8 @@ The runs and their pinned codes:
 
 | File | What |
 |---|---|
-| `transcript-rewrite-crash.test.ts` | Each scenario: kill before and after each write point; ENOSPC (whole and torn), EIO, EACCES at each write point; EIO at each read point |
-| `transcript-rewrite-interleave.test.ts`, `-interleave-others.test.ts` | Each scenario against an appender, a held write (also of an unparseable line), a split line, and each second rewriter, at every point |
+| `transcript-rewrite-crash.test.ts` | Each scenario: kill before and after each write point; ENOSPC (whole and torn), EIO, EACCES at each write point; EIO at each read point. The prune runs twice: on a fresh archive, and over one that already holds the original of a record it stubs (`PRUNE_OVER_ARCHIVE`, as a try killed between its archive append and its rename leaves it), where the dedupe read under the lock is in every run |
+| `transcript-rewrite-interleave.test.ts`, `-interleave-others.test.ts` | Each scenario against an appender, a held write (also of an unparseable line), a split line, and each second rewriter, at every point; two prunes, also over an archive that already holds one of the originals |
 | `transcript-rewrite-rebuild.test.ts` | A rollup over a day that already has its block (the rebuild path, `_superseded`): kills, faults, placements |
 | `transcript-rewrite-depth2.test.ts` | Compact and prune, killed, then killed again in the retry, every pair |
 | `transcript-rewrite-force.test.ts` | Forced compaction under every kill and fault, with appends; and its stop on a lasting archive failure |
@@ -74,7 +74,7 @@ Ranked by how much each could hide.
 
 | Id | Invariant | Where the code holds it | Test |
 |---|---|---|---|
-| TR1 | No record is lost: everything in the file, or appended while a rewrite runs, ends in the session or (a compact's range, a prune's originals when it is given an archive) in the archive. A prune's stub is checked against its snapshot (`pruned-unkept:`). | Snapshot through an fd held to the rename (`readWholeFileFromFd`); late splice before the rename (`spliceLateAppends`, `readLateAppends`, the repair too); refusal on a line still in flight (rotation: the pass is skipped or abandoned); archive before publish; tmp + rename; post-rename drain (`drainOldInodeAfterRename`; rotation `spliceAppendsSince` twice) | crash, interleave, depth2, force (Q1 is the exception) |
+| TR1 | No record is lost: everything in the file, or appended while a rewrite runs, ends in the session or (a compact's range, the records a prune stubs as they were) in the archive. A prune's stub is checked against the archive (`pruned-unkept:`). | Snapshot through an fd held to the rename (`readWholeFileFromFd`); late splice before the rename (`spliceLateAppends`, `readLateAppends`, the repair too); refusal on a line still in flight (rotation: the pass is skipped or abandoned); archive before publish; tmp + rename; post-rename drain (`drainOldInodeAfterRename`; rotation `spliceAppendsSince` twice) | crash, interleave, depth2, force (Q1 is the exception) |
 | TR2 | An unparseable line is kept, byte for byte, where it was. | `parseJsonl(…, { preserveUnparseable: true })` + `serializeJsonlRecord`, in every rewriter, the repair included; late reads and the drain parse the same way | every run (`lost-raw:`, `raw-moved:`); `held-raw` for the drain |
 | TR3 | No record is duplicated, in the session or the archive. | `seenLateUuids` in splice and drain; `archivedUuidsInTail` dedupe, read under the archive lock with the append; rotation `isAfterMessage` | every run; depth2; a second compact at every point |
 | TR4 | A kept record changes only by its rewriter's own change, and keeps its order; a rebuilt block's predecessor is archived as superseded. | Records re-serialized as parsed; each rewriter's single mutation; `supersededRecords` | every run (`altered:`, `order:`); rebuild (`no-superseded`) |
@@ -101,7 +101,7 @@ The compact's dry run (a daily rollup of day 1, 45 points, 21 writes), and what 
 | 41–43 | The drain: `fstat`, `read`, 5 ms waits | The compacted file, no trigger (F2); a write that reached the old inode and was not yet drained is lost (Q1). A failed read here ends the drain; the run still reports success, with `drainIncomplete`, and writes the trigger. A torn append here: F8 |
 | 44 | `appendFile:trigger` | Before: no trigger (F2). After: done |
 
-The prune (32 points, 17 writes) has the same shape without the chain check: the pre-prune snapshot archive (6–17), staging (19–22), `rename` (25), dir `fsync` (27), drain, trigger (31). The relink and the cap (6 writes each) stage, rename, dir `fsync` and drain, with no archive and no trigger. The repair (18 points, 7 writes) reads to the last complete line, splices late appends, copies the file to `<id>.jsonl.repair.bak`, stages, renames and drains. Forced compaction (84 writes) is a prune, two chain-checked compacts and a cap, then removes the trigger. Rotation (34 points, 15 writes) takes the rotation lock, appends each earlier month to its archive durably, writes the temp, splices appends, checks lock and inode, `fsync`s and renames, drains, and releases the lock.
+The prune (33 points, 17 writes) has the same shape without the chain check: the archive append of the records it stubs, as they were (6–18: lock, dedupe read, `open`, `write`, `fsync`, dir `fsync`, lock removed; over an archive that exists the dedupe read adds `open`, `fstat`, `read`, for 37 points), staging (20–23), `rename` (26), dir `fsync` (28), drain, trigger (32). A kill before the rename leaves the session untouched and the originals archived; the retry stubs the same records and its dedupe archives none again. The relink and the cap (6 writes each) stage, rename, dir `fsync` and drain, with no archive and no trigger. The repair (18 points, 7 writes) reads to the last complete line, splices late appends, copies the file to `<id>.jsonl.repair.bak`, stages, renames and drains. Forced compaction (87 writes) is a prune, two chain-checked compacts and a cap, then removes the trigger. Its first compact archives the range's records the prune did not stub; the stubbed ones it finds archived by uuid, as they were. Rotation (34 points, 15 writes) takes the rotation lock, appends each earlier month to its archive durably, writes the temp, splices appends, checks lock and inode, `fsync`s and renames, drains, and releases the lock.
 
 ## Findings
 
@@ -144,13 +144,14 @@ Each with the invariant that holds and the test that holds it.
 
 - **N1**: a prune, relink, cap or repair killed while staging leaves its temp file until a compact in that directory sweeps it (after an hour). Depth2 shows it when the retry dies after the recovery's sweep. Harmless.
 - Orphaned `.lock.<pid>.<token>` prepared dirs of a lock killed mid-acquire are never swept. Harmless.
+- **N3**: the archive dedupe read (`archivedUuidsInTail`) is best effort: a read that fails skips nothing, so what the tail already held is archived again (`archived-twice:`), a duplicate and never a loss. It shows where a run fails a read of an archive that exists: forced compaction's compact after its prune, and the prune over an archive (EIO at each read point). The root rule ("unreadable is not empty") would have the append refuse instead; that would change the compact's behaviour too, so it is left as is and pinned.
 
 ## Questions and trade-offs
 
 - **Q1: the drain's residual window.** A write through an fd opened before the rename that lands after the drain's last read (two quiet passes, about 10 ms), or a line whose first half precedes the last splice read and whose rest comes after the drain, is lost. Every rewriter documents this (rotation: "a microsecond window only a shared lock would close"). The SDK appends one line per `appendFile` call (open, write, close), so the window needs a writer descheduled between its `open` and `write` for longer than the drain. Recommended: keep it; a shared lock with the SDK is not available. Pinned (`Q1`) so a change shows.
-- **Q2: `lcm_prune` keeps no copy of what it stubs.** The MCP tool passes no `archivePath` (`src/mcp/lcm-tools.ts`); the CLI archives only with `--channel-key`; forced compaction always archives. The stubbed tool results are gone for good. Recommended: archive, on every non-dry-run prune, only the records it stubs, as they were. A whole-file snapshot grows the archive by the full session at each prune and fills the archive dedupe's 4 MiB tail window with copies, pushing out the records the dedupe needs.
+- **Q2 (fixed): a prune keeps a copy of what it stubs.** Every prune that rewrites archives the records it stubs, each as it was before its first stub (`BlockPruner.originals`), to the session's archive (`compactionArchivePath`): `lcm_prune`, `tomo lcm prune-tools` (with or without `--channel-key`, which is not used) and forced compaction all pass it; a dry run archives nothing. Only those records, not the file: a whole-file copy would grow the archive by the session at each prune and fill the dedupe's 4 MiB tail window. They go through `archiveEvents` (`compact.ts`), as `_archived` lines (`_archivedAt`, `_originalIdx`), under the archive lock from the dedupe read to the append, `durable`, before the rename: a kill never leaves a stub whose original is nowhere. Deduped by uuid, so a retry, or a prune after one, archives no record twice; a record without a uuid is archived again by a retry (no prune stubs such a record in the fixture, and a duplicate is not a loss). An archive that cannot be written refuses the prune, the session untouched, with the reason in its result. The archive grows by the stubbed records only, about the characters the prune removed (each stubbed tool result or image whole, with its record's other fields). The first prune of a long session can still archive several MB of originals, and the compact that follows (forced compaction) reads only the archive's last 4 MiB / 5000 lines for its dedupe: it may then archive the stubbed copies of earlier originals again, duplicates beside the originals, never a loss. TR1. Tests: findings `Q2 (fixed)`; crash, interleave and depth2 runs (`pruned-unkept:` now reads the archive); `prune-tools.test.ts`, `lcm-mcp-tools.test.ts`, `cli-read-commands.test.ts`.
 - **Q4: between `refuseIfReplaced` and `renameSync`.** A rename by another process in that gap is overwritten. In the second-rewriter runs this never loses a record (the other rewrite's removals are archived, its additions recomputable), and the daemon's reservations keep rewriters apart. Recommended: accept; closing it needs a compare-and-rename Node does not offer.
-- **Q5: compact counts the pre-prune snapshot as its archive.** Forced compaction prunes first; its compact then finds every range record in the snapshot (by uuid) and archives nothing new, and search reads snapshot lines as archived. Correct today, but the snapshot then carries the originals' only copy without `_archived` marks. Recommended: keep, and state it in `archiveEvents`'s header.
+- **Q5: compact counts what a prune archived as its archive.** Forced compaction prunes first; its compact then finds the stubbed records' originals in the archive (by uuid) and skips them, so the archive's copy of each is the original, not its stub, and archives the rest of the range itself. An older archive's pre-prune whole-file snapshot lines (unmarked) count the same way by uuid. Stated in `archiveEvents`'s header. Recommended: keep.
 
 ## Mutation check
 
@@ -204,6 +205,8 @@ Mutants of the fixes, each applied alone to a scratch copy and run against the h
 | verify sweep: skips an empty unmarked dir; removes an unmarked dir that holds something; ignores the empty dir's age | findings, crash |
 | rotation: no skip on a half line at its first read; no abandon on one at its splice | findings, interleave-others |
 | the tool path does not report `triggerMissing`; the manager ignores it | `lcm-mcp-tools.test.ts`, `live-session-manager.test.ts` |
+| prune (Q2): archives nothing; archives the stubs, not the originals; archives after its rename; publishes after a failed archive | findings, crash, `prune-tools.test.ts` |
+| prune (Q2): `lcm_prune` passes no archive; `tomo lcm prune-tools` passes none | `lcm-mcp-tools.test.ts`; `cli-read-commands.test.ts` |
 
 ## Gaps not covered
 

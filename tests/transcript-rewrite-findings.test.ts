@@ -293,6 +293,46 @@ describe("F7 (fixed): the repair before resume refuses on a failed backup copy o
   }
 });
 
+describe("Q2 (fixed): a prune archives the records it stubs, as they were, before its rename", () => {
+  /** The archive's records without their marks, as JSON text. */
+  const archivedRecords = (archive: string) => archive.split("\n").filter(Boolean).map((l) => {
+    const { _archived, _archivedAt, _originalIdx, ...event } = JSON.parse(l) as Record<string, unknown>;
+    expect([_archived, typeof _archivedAt, typeof _originalIdx]).toEqual([true, "string", "number"]);
+    return JSON.stringify(event);
+  });
+  const stubbedIn = (session: string | null) => (session ?? "").split("\n").filter((l) => l.includes("[pruned"));
+
+  it("only those records, each exactly as it was, once: not the rest of the file", async () => {
+    const r = await runOnce(PRUNE);
+    expect(r.outcome).toBe("ok");
+    const stubbed = stubbedIn(r.facts.final.session).map((l) => (JSON.parse(l) as { uuid: string }).uuid);
+    expect(stubbed).toHaveLength(2);
+    const originals = r.facts.original.split("\n").filter((l) => stubbed.some((u) => l.includes(`"uuid":"${u}"`)));
+    expect(archivedRecords(r.facts.final.archive)).toEqual(originals);
+    expect(r.facts.final.archive.length).toBeLessThan(r.facts.original.length);
+    expect(r.violations).toEqual([]);
+  });
+
+  it("killed between its archive append and its rename: the session untouched, the originals archived, and the retry archives none again", async () => {
+    const rename = await pointOf(PRUNE, "rename:session");
+    const r = await runOnce(PRUNE, { plan: { kind: "kill", actor: "cli", index: rename, when: "before" } });
+    expect(r.outcome).toBe("killed");
+    expect(r.facts.afterOp.session).toBe(r.facts.original);
+    expect(archivedRecords(r.facts.final.archive)).toHaveLength(2);
+    expect(stubbedIn(r.facts.final.session)).toHaveLength(2);
+    expect(r.violations).toEqual([]);
+  });
+
+  it("the archive cannot be written: it refuses and publishes no stub", async () => {
+    const write = await pointOf(PRUNE, "write:archive");
+    const r = await runOnce(PRUNE, { plan: { kind: "fault", actor: "cli", index: write, code: "ENOSPC" } });
+    expect(r.outcome).toBe("refused");
+    expect(r.facts.afterOp.session).toBe(r.facts.original);
+    expect(r.facts.afterOp.published).toBe(false);
+    expect(r.violations).toEqual([]);
+  });
+});
+
 describe("Q1: a write that reaches the old inode after the drain", () => {
   it("is lost: the drain stops after two quiet passes", async () => {
     const rename = await pointOf(PRUNE, "rename:session");

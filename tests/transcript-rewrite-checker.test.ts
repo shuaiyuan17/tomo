@@ -101,11 +101,13 @@ describe("checkRewrite", () => {
     const capped = rec("d", "c", { tomoUsageCapped: { from: 9, to: 1 } });
     const relinked: RewriteFacts = { ...withFinal(goodCompact(), { session: lines(A, B, RAW, stub, capped), archive: "", chain: ["a", "b", "c", "d"] }), mode: "relink", range: new Set(), afterOp: { session: "", triggered: false, outcome: "ok", published: true } };
     expect(checkRewrite(relinked)).toEqual(["altered:c:content", "altered:d:tomoUsageCapped"]);
-    // A stub is allowed only with the original in a pre-prune snapshot.
+    // A stub is allowed only with its original archived as it was: an `_archived` record, not an unmarked snapshot copy.
     expect(checkRewrite({ ...relinked, others: ["prune"] })).toEqual(["altered:d:tomoUsageCapped", "pruned-unkept:c"]);
+    const kept = { ...relinked, final: { ...relinked.final, archive: lines(archived(C)) } };
+    expect(checkRewrite({ ...kept, others: ["prune", "cap"] })).toEqual([]);
     const snapshotted = { ...relinked, final: { ...relinked.final, archive: lines(A, B, C, D) } };
-    expect(checkRewrite({ ...snapshotted, others: ["prune", "cap"] })).toEqual([]);
-    expect(checkRewrite({ ...relinked, final: { ...relinked.final, archive: lines(rec("c", "b", { message: { role: "user", content: "changed" } })) }, others: ["prune", "cap"] }))
+    expect(checkRewrite({ ...snapshotted, others: ["prune", "cap"] })).toEqual(["pruned-unkept:c"]);
+    expect(checkRewrite({ ...relinked, final: { ...relinked.final, archive: lines(archived(rec("c", "b", { message: { role: "user", content: "changed" } }))) }, others: ["prune", "cap"] }))
       .toEqual(["pruned-unkept:c"]);
   });
 

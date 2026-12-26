@@ -1,4 +1,5 @@
 import { ownerLocale, ownerT, type Locale, type OwnerText } from "../i18n/index.js";
+import type { SdkErrorKind } from "./sdk-signals.js";
 
 /** CLI error frames do not always include an HTTP status code. */
 export function isSafeguardError(text: string): boolean {
@@ -47,18 +48,31 @@ export function isNotLoggedIn(text: string): boolean {
 }
 
 /**
- * Coarse error class for an owner notice (see owner-error-notice.ts). Matched
- * on the strings the CLI actually emits; anything unrecognised is "other".
+ * The CLI's line for an exhausted usage window: "You've hit your limit",
+ * "… your session limit", "… your 5-hour limit", "… your weekly limit". The
+ * window's name is one or two words between "your" and "limit", so a window
+ * the CLI names later is recognised without a change here.
+ */
+export function isUsageLimitError(text: string): boolean {
+  return /^You['’]ve hit (?:your )?(?:[\w-]+ ){0,2}limit\b/i.test(text.trim());
+}
+
+/**
+ * Coarse error class for an owner notice (see owner-error-notice.ts).
+ * `kind` is the typed API error the turn ended on, when the caller has it
+ * (SdkResultError.apiError): the text is matched on the strings the CLI
+ * actually emits, so the kind still names a limit whose wording changed.
+ * Anything unrecognised is "other".
  */
 export type TurnErrorClass = "safeguard" | "auth" | "usage-limit" | "other";
 
-export function classifyTurnError(text: string): TurnErrorClass {
+export function classifyTurnError(text: string, kind?: SdkErrorKind): TurnErrorClass {
   const trimmed = text.trim();
   if (isSafeguardError(trimmed)) return "safeguard";
   if (/^Failed to authenticate\b|authentication_error|OAuth token (?:has )?expired|Invalid API key|Please run \/login|^API Error: 401\b/i.test(trimmed)) {
     return "auth";
   }
-  if (/^You['’]ve hit (?:your )?(?:session )?limit\b/i.test(trimmed)) return "usage-limit";
+  if (kind === "rate_limit" || isUsageLimitError(trimmed)) return "usage-limit";
   return "other";
 }
 

@@ -14,6 +14,7 @@ import {
   agentInternals,
   installAgentTestHooks,
   makeMsg,
+  ownerIdentity,
   mockConfig,
   mockSdk,
   peekPendingNotes,
@@ -960,6 +961,49 @@ describe("durable inbox: a channel that cannot start", () => {
 });
 
 describe("durable inbox: a channel still retrying at start", () => {
+  it("Q6: the owner's too-old messages are told once per replay pass: at start, and once more for a channel that came up late", async () => {
+    const owner = { identities: [ownerIdentity("owner", { imessage: "555", telegram: "777" })] };
+    resetConfig({ inbox: true, imessageInboundSettleMs: 60_000, tomoHome: mockConfig.tomoHome, ...owner });
+    const first = new Agent();
+    const imessage = new MockChannel("imessage");
+    const telegram = new MockChannel("telegram");
+    first.addChannel(imessage);
+    first.addChannel(telegram);
+    await first.start();
+    // iMessage parks its message in the settle window; Telegram's turn never gets past building its session: both stay `received`.
+    agentInternals(first).mcpOAuthManager.buildServersWithAuth = () => new Promise(() => {});
+    await imessage.simulateMessage(makeMsg({ id: "old-im", chatId: "555", senderId: "555", text: "from imessage" }));
+    await telegram.simulateMessage(makeMsg({ id: "old-tg", chatId: "777", senderId: "777", text: "from telegram" }));
+    await waitFor(() => expect(openInbox().pending().map((r) => [r.message.id, r.status]).sort()).toEqual([["old-im", "received"], ["old-tg", "received"]]));
+    crash(first);
+
+    // A replay window of 0: every message left over is too old, whatever the clock says.
+    resetConfig({ inbox: true, inboxReplayMaxAgeMinutes: 0, tomoHome: mockConfig.tomoHome, ...owner });
+    const notify = vi.spyOn(OwnerNotices.prototype, "notifyOwner").mockResolvedValue(true);
+    try {
+      const agent = new Agent();
+      agent.addChannel(new MockChannel("imessage"));
+      const late = new MockChannel("telegram");
+      let comeUp!: () => void;
+      const recovered = new Promise<void>((resolve) => { comeUp = resolve; });
+      let up = false;
+      late.start = async () => { throw new ChannelStartRetrying("not yet", recovered); };
+      Object.assign(late, { reachable: () => up });
+      agent.addChannel(late);
+      await agent.start();
+      const tooOld = () => notify.mock.calls.map(([text]) => String(text)).filter((t) => t.includes("too old to answer"));
+      await waitFor(() => expect(tooOld()).toEqual([expect.stringContaining("A message you sent before Tomo restarted")]));
+      up = true;
+      comeUp();
+      await waitFor(() => expect(tooOld()).toHaveLength(2));
+      expect(tooOld()[1]).toContain("A message you sent before Tomo restarted");
+      await waitFor(() => expect(openInbox().pending()).toEqual([]));
+      await agent.stop();
+    } finally {
+      notify.mockRestore();
+    }
+  });
+
   it("answers its waiting messages once it is up, not into a channel that cannot send", async () => {
     const first = await boot(60_000);
     expect(await first.channel.simulateMessage(makeMsg({ id: "rt1", chatId: "595", text: "while you were away" }))).toBe(true);

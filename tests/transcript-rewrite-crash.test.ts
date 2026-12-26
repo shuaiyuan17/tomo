@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("node:fs", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamFs(await importOriginal()));
 vi.mock("../src/sleep.js", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamSleep(await importOriginal()));
 
-import { CAP, COMPACT, PRUNE, RELINK, REPAIR, enumerate, expectCodes, sdk, type Allowed, type Injection, type Runnable } from "./helpers/rewrite-harness.js";
+import { CAP, COMPACT, PRUNE, PRUNE_OVER_ARCHIVE, RELINK, REPAIR, enumerate, expectCodes, sdk, type Allowed, type Injection, type Runnable } from "./helpers/rewrite-harness.js";
 import { ROTATION } from "./helpers/rewrite-rotation.js";
 
 /**
@@ -62,6 +62,21 @@ describe("prune", () => {
   it("EIO at each write point", () => expectRun(r, EIO, writeFaults(true), 15));
   it("EACCES at each write point", () => expectRun(r, EACCES, writeFaults(true), 15));
   it("EIO at each read point", () => expectRun(r, EIO_READS, {}, 10));
+});
+
+describe("prune over an archive that already holds one of its originals", () => {
+  // The dedupe read under the archive lock is in every run: its read points fail too.
+  const r = sdk(PRUNE_OVER_ARCHIVE);
+  it("killed before each write point", () => expectRun(r, KILL_BEFORE, { "no-trigger": { id: "F2", at: ["appendFile:trigger", "fsync:dir"] } }, 15));
+  it("killed after each write point", () => expectRun(r, KILL_AFTER, { "no-trigger": { id: "F2", at: ["fsync:dir", "rename:session"] } }, 15));
+  it("ENOSPC at each write point", () => expectRun(r, ENOSPC, writeFaults(true), 15));
+  it("ENOSPC with half the bytes written", () => expectRun(r, ENOSPC_TORN, {}, 15));
+  it("EIO at each write point", () => expectRun(r, EIO, writeFaults(true), 15));
+  it("EACCES at each write point", () => expectRun(r, EACCES, writeFaults(true), 15));
+  // N3: the dedupe read is best effort; failed, it skips nothing, and the original already there is archived again.
+  it("EIO at each read point", () => expectRun(r, EIO_READS, {
+    "archived-twice:d1*": { id: "N3", at: ["exists:archive", "fstat:archive", "open-r:archive", "read:archive"] },
+  }, 14));
 });
 
 describe("relink (re-pointing records written after a compact)", () => {

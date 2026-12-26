@@ -463,17 +463,21 @@ const NOTE_MAX_CALLS = 12;
 /**
  * R1 (Q2 decided): a retry of a message whose earlier CLI turn died after starting a tool call while
  * it was this message's turn carries the retry note, listing those calls (the latest, past the cap) in
- * order, each in its class (a result frame went out, or not; an error result counts as seen); a retry whose dead turns started none
- * carries no note. Read from the fake's record, independently of the code under test.
+ * order, each in its class (a result frame went out, or not; an error result counts as seen); a retry whose dead turns
+ * started none carries no note, and a message's first turn of its own never does. Read from the fake's record,
+ * independently of the code under test.
  */
 function retryNoteViolations(sdk: ScriptedSdk, t: TurnHandle): string[] {
   const owned = turnsOwnedBy(sdk, t);
   const inputs = sdk.inputsOn(t.key);
   const found: string[] = [];
   owned.forEach((turn, k) => {
-    if (k === 0) return;
     const input = inputs.find((i) => i.uuid === turn.inputs[0]);
     if (!input) return;
+    if (k === 0) {
+      if (input.note !== undefined) found.push(`retry-noted-first:${t.id}`);
+      return;
+    }
     const dead = owned.slice(0, k).filter((e) => SESSION_ERROR_ENDS.has(e.end));
     const calls = dead.flatMap((e) => (e.tools ?? []).filter((c) => c.owner === e.inputs[0]));
     if (calls.length === 0) {

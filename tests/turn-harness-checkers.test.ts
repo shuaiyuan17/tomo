@@ -303,6 +303,14 @@ describe("the retry note (R1, Q2 decided): a retry after a session error carries
     expect(checkTrace(h)).toEqual(["retry-noted-idle:T1"]);
   });
 
+  it("a message's first turn passes with no note, and is named retry-noted-first with one", async () => {
+    const h = await retried([{ tool: "Bash", id: "t1" }]);
+    expect(checkTrace(h)).toEqual([]);
+    const first = scriptedSdk.inputsOn(OWNER).find((i) => i.text === "p1")!;
+    first.note = retryInput().note;
+    expect(checkTrace(h)).toEqual(["retry-noted-first:T1"]);
+  });
+
   it("is named retry-note-wrong when a call's class, its order, or a call is wrong", async () => {
     const h = await retried([{ tool: "Bash", id: "t1" }, { toolResult: "ok", id: "t1" }, { tool: "Read", id: "t2" }]);
     const note = retryInput().note!;

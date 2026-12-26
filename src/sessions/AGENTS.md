@@ -2,6 +2,8 @@
 
 The session registry (`_sessions.json`), transcripts, pending notes (rows in `tomo.db`), summons, key helpers, recall scoring.
 
+What the registry, its backup and lock, the re-key and `pauses.json`/`summons.json` keep true through a kill, a failed write or another process, the harness that checks it at every write point, and the open findings: `docs/store-invariants.md`.
+
 ## Owner resolution
 
 - `config.owner` comes from the `owner` block or, in older files, from `identities` (read forever): one identity is the owner; several: `web.ownerIdentity`, else the first with a startup warning; none: the single DM allowlist entry if there is exactly one, else no owner and every DM is ignored. Other identities' sessions, transcripts and cron jobs are never touched. `replyPolicy` is ignored: replies go to the channel the owner last wrote from.

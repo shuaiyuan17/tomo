@@ -401,7 +401,9 @@ export interface TurnRunnerDeps {
 /**
  * SDK provenance for a turn's ingress. A person's message is `human` (the SDK
  * fails closed without an origin); harness turns fit none of the SDK's other
- * kinds, so they go `unclassified`.
+ * kinds, so they go `unclassified`, and the prompt says whose words an
+ * envelope holds. Why not `isSynthetic` or a scheduled run's origin:
+ * docs/turn-dispatch-invariants.md, "Observed for the origin of harness turns".
  */
 export function originForSource(source: TurnSource): MessageOrigin {
   return source === "user" ? { kind: "human" } : { kind: "unclassified" };

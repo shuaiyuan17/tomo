@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { log } from "../logger.js";
 import type { GroupPathPolicy, HiddenMemoryDeny, OtherGroupMemoryDeny } from "./group-fs-policy.js";
@@ -395,14 +395,67 @@ export function foreignPreToolUseHookSource(scan: {
     }
   }
   for (const dir of scan.pluginDirs) {
-    if (existsSync(join(dir, "hooks"))) return `${dir}/hooks`;
-    const manifest = join(dir, ".claude-plugin", "plugin.json");
-    if (!existsSync(manifest)) continue;
-    try {
-      const parsed = JSON.parse(readFileSync(manifest, "utf8")) as { hooks?: unknown } | null;
-      if (parsed?.hooks !== undefined) return `${manifest} (hooks)`;
-    } catch {
-      return `${manifest} (unreadable, so its hooks cannot be ruled out)`;
+    const source = pluginHookSource(dir);
+    if (source) return source;
+  }
+  return null;
+}
+
+/**
+ * Where what `--plugin-dir <dir>` loads declares hooks, or `null`: the plugin
+ * there, or each plugin one level down (a folder of plugins). A mod's module
+ * is named in `hooks/hooks.json`; a skill or command can carry hooks in its
+ * front matter, and the manifest can put those files anywhere. What cannot be
+ * read counts.
+ */
+export function pluginHookSource(dir: string): string | null {
+  try {
+    const plugins = readdirSync(dir).map((name) => join(dir, name)).filter((child) => existsSync(join(child, ".claude-plugin")));
+    for (const plugin of [dir, ...plugins]) {
+      const source = declaredHooks(plugin);
+      if (source) return source;
+    }
+    return markdownWithHooks(dir, new Set());
+  } catch (err) {
+    return `${dir} (${errorMessage(err)}, so its hooks cannot be ruled out)`;
+  }
+}
+
+function declaredHooks(plugin: string): string | null {
+  if (existsSync(join(plugin, "hooks"))) return `${plugin}/hooks`;
+  const manifest = join(plugin, ".claude-plugin", "plugin.json");
+  if (!existsSync(manifest)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(manifest, "utf8")) as { hooks?: unknown } | null;
+    return parsed?.hooks !== undefined ? `${manifest} (hooks)` : null;
+  } catch {
+    return `${manifest} (unreadable, so its hooks cannot be ruled out)`;
+  }
+}
+
+/**
+ * Front matter that may have a `hooks` key, without parsing its YAML: the word
+ * before a colon, or a key that could hide it (`? key`, `*alias`, one with
+ * escapes). Text that reads like one counts too: a plugin left out by mistake
+ * is named in the log.
+ */
+const HOOKS_KEY = /\bhooks\s*:|["']hooks["']\s*:|^[ \t]*\?\s|(?:^|[{,])[ \t]*\*\S+[ \t]*:|"[^"\n]*\\[^"\n]*"[ \t]*:/m;
+
+/** The first Markdown file under `dir` whose front matter has a `hooks` key. `node_modules` too: a manifest can name skills there. */
+function markdownWithHooks(dir: string, seen: Set<string>): string | null {
+  const real = realpathSync(dir);
+  if (seen.has(real)) return null;
+  seen.add(real);
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    // A link that leads nowhere holds nothing the CLI could load.
+    const target = entry.isSymbolicLink() ? statSync(path, { throwIfNoEntry: false }) : entry;
+    if (target?.isDirectory()) {
+      const found = markdownWithHooks(path, seen);
+      if (found) return found;
+    } else if (target?.isFile() && /\.md$/i.test(entry.name)) {
+      const frontMatter = /^\uFEFF?---[^\n]*\n([\s\S]*?)(?:\n---|$(?![\s\S]))/.exec(readFileSync(path, "utf8"))?.[1];
+      if (frontMatter !== undefined && HOOKS_KEY.test(frontMatter)) return `${path} (hooks)`;
     }
   }
   return null;

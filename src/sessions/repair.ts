@@ -46,6 +46,11 @@ export function repairSdkSessionFile(path: string, transcript: SessionMessage[] 
   }
   try {
     return repairFromFd(path, fd, transcript, result);
+  } catch (err) {
+    // Only before the publishing rename (the read, the backup copy): the file
+    // is as it was, and the resume goes ahead unrepaired. Never a throw, which
+    // would fail the session's creation.
+    return { ...result, repaired: false, error: `Could not repair the SDK session file: ${errorMessage(err)}` };
   } finally {
     closeSync(fd);
   }

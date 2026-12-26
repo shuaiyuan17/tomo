@@ -550,6 +550,19 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
     expect(gate.isBlocked("dm:owner")).toBe(false);
   });
 
+  it("a retry that the compactor started and that then threw is asked for again: the block does not wait for the owner", async () => {
+    const { gate, advance, refusedTurn, deps } = gated();
+    for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
+    expect(gate.isBlocked("dm:owner")).toBe(true);
+    // The next run's release throws: the run rejects, and nothing reports its end to the gate.
+    deps.hold.mockImplementation((key: string) => ({ key, release: () => { throw new Error("boom"); } }));
+    await advance(60 * 60_000);
+    const holds = deps.hold.mock.calls.length;
+    await advance(5 * 60 * 60_000);
+    expect(deps.hold.mock.calls.length).toBeGreaterThan(holds);
+    expect(gate.isBlocked("dm:owner")).toBe(true);
+  });
+
   describe("the owner is told once", () => {
     it("a session that opens and is refused again within the hour is not told again; a block an hour later is", async () => {
       const { fc, gate, paused, refusedTurn, skip } = gated();

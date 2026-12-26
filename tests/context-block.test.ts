@@ -296,6 +296,16 @@ describe("ContextBlock: the compaction retry and the probe", () => {
   describe("a timer is armed for as long as the block lasts, held turns or not", () => {
     const armed = (timers: Array<{ cleared: boolean; fired: boolean }>) => timers.filter((t) => !t.cleared && !t.fired).length;
 
+    it("a retry whose compaction never reports back (its run threw) is asked for again on the schedule", async () => {
+      const { gate, now, advance, retryCompaction, timers } = world();
+      gate.block(KEY, "gave-up", now() + 3_600_000);
+      await advance(3_600_000);
+      expect(retryCompaction).toHaveBeenCalledTimes(1);
+      expect(armed(timers)).toBe(1);
+      await advance(CONTEXT_BLOCK_RETRY_BASE_MS);
+      expect(retryCompaction).toHaveBeenCalledTimes(2);
+    });
+
     it("with nothing held after a compaction that changed something: the producers that skipped are told one turn may try, and the first to come is the probe", async () => {
       const { gate, now, advance, retryCompaction, timers } = world();
       const told: string[] = [];

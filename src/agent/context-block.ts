@@ -33,7 +33,8 @@ import type { BackoffTimers } from "./keyed-backoff.js";
  * the rollup nudge) leave nothing here to probe with. While probing with
  * nothing held they are told (`onMayRun`) that one turn may try, and the
  * first to come is the probe; the timer tells them again on the schedule,
- * with no compaction while the last one is untested.
+ * with no compaction while the last one is untested. A compaction started
+ * here that never reports back (its run threw) is asked for again.
  *
  * In memory, like the compactor's own give-up state: after a restart the
  * session is open, and the first refused turn starts the compactor over.
@@ -495,7 +496,9 @@ export class ContextBlock {
       outcome = "busy";
     }
     log.info({ sessionKey: key, outcome, waiting: block.held.length }, "Context block: trying the forced compaction again");
-    // Started: its end comes back through `compacted`.
+    // Started: its end comes back through `compacted`. A run that throws
+    // never does, so the schedule's next step is armed meanwhile.
+    if (outcome === "started") this.armRetry(key, block, this.now() + this.retryDelay(block));
     // Off: no compaction can be started from here, and only a turn's end asks
     // the compactor again. With every automated turn held that would never
     // come: one is let through, and its result decides as after a compaction.

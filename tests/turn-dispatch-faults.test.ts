@@ -1898,6 +1898,34 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
     await expectHealthy(h);
   });
 
+  it("two Stops' interrupts answered together while a steer waits in the CLI's queue: both receipts list it, the turn ends once, and the steer then runs whole as its own turn, as observed [B2, P1, ST1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ text: "a1" }, { gate: "hold" }, { text: "a2" }, { result: "success" }]);
+    const t = h.send("p1");
+    await h.settle();
+    const s = h.steer("s");
+    await h.settle();
+    const q = scriptedSdk.current(OWNER)!;
+    const steerUuid = q.inputs.find((i) => i.text === "s")!.uuid;
+    const receipts: string[][] = [];
+    const interrupt = q.interrupt.bind(q);
+    q.interrupt = async () => { const r = await interrupt(); receipts.push(r.still_queued); return r; };
+    scriptedSdk.gates.arm("sdk.interrupt");
+    const first = h.stop(OWNER);
+    const second = h.stop(OWNER);
+    await h.settle();
+    scriptedSdk.gates.release("sdk.interrupt");
+    await h.settle();
+    expect([await first, await second]).toEqual([true, true]);
+    expect(receipts).toEqual([[steerUuid], [steerUuid]]);
+    expect(t.replyContext.stopped).toBe(true);
+    expect(resolvedWith(s)).toBe("re:s");
+    expect(q.turns.map((turn) => [turn.end, turn.results])).toEqual([["interrupted", 1], ["result", 1]]);
+    expect(checkTrace(h)).toEqual([]);
+    scriptedSdk.gates.release("hold");
+    await expectHealthy(h);
+  });
+
   for (const ticks of [0, 1, 2, 4, 8]) {
     it(`H2 (${ticks} microtasks between): two Stops' interrupts out, the first answered and the second refused all but at once: the first said stopped, so the turn's result settles stopped [P1, P2]`, async () => {
       const h = createTurnHarness();

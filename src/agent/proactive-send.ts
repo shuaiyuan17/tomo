@@ -756,8 +756,8 @@ export class ProactiveSendService {
 
   /**
    * May a turn a group has a part in send here? Only to the owner's session,
-   * or to a group chat admission lets in now (`OwnerRouter.isAllowed`: a
-   * group known only from an old session entry, or summoned once, is not).
+   * or to a group chat admission lets in now (`OwnerRouter.isAllowed`): a
+   * session entry or a summon does not make a group one of the owner's.
    * Anything else would be Tomo writing as the owner to whoever a group
    * member names: a stranger, a channel, a phone number or email over the
    * owner's iMessage account. Other allowlisted groups stay open: relaying

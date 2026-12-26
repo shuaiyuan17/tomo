@@ -1,0 +1,281 @@
+import { beforeAll, describe, expect, it, vi } from "vitest";
+
+vi.mock("node:fs", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamFs(await importOriginal()));
+vi.mock("../src/sleep.js", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamSleep(await importOriginal()));
+
+import { readFileSync } from "node:fs";
+import { compactSession } from "../src/lcm/compact.js";
+import {
+  COMPACT, PRUNE, REPAIR, SUMMARY, appendRecord, disposeWorld, heldAppend, makeWorld, partialAppend, pathAppend, pinnedRewrite, runOnce,
+  runOp, sessionFixture, syncRollup, type Scenario, type World,
+} from "./helpers/rewrite-harness.js";
+import { ROTATION, runRotation } from "./helpers/rewrite-rotation.js";
+import { fsSeam, type Plan } from "./helpers/rewrite-fs-seam.js";
+
+/**
+ * One run per finding of docs/transcript-rewrite-invariants.md, showing what
+ * the owner's files hold afterwards. Each pins today's behaviour: a fix
+ * flips the assertion labelled `pinnedRewrite(<id>)`, and the doc's entry
+ * goes with it.
+ */
+
+beforeAll(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
+
+/** The index of the `nth` point labelled `label` in a clean run of `s`. */
+async function pointOf(s: Scenario, label: string, nth = 0): Promise<number> {
+  const dry = await runOnce(s);
+  const found = dry.points.filter((p) => p.label === label)[nth];
+  if (!found) throw new Error(`${s.name} has no point ${label} #${nth}: ${dry.points.map((p) => p.label).join(" ")}`);
+  return found.index;
+}
+
+const uuidsIn = (text: string | null) => (text ?? "").split("\n").flatMap((l) => {
+  try { const u = (JSON.parse(l) as { uuid?: string }).uuid; return u ? [u] : []; } catch { return []; }
+});
+const hasBlock = (text: string | null) => (text ?? "").includes("\"isCompactSummary\":true");
+
+describe("F1: repair before resume has no late splice and no drain", () => {
+  it("a record the SDK appends between its read and its rename is gone from the session and from the archive", async () => {
+    const at = await pointOf(REPAIR, "stat:session");
+    let appended = "";
+    const r = await runOnce(REPAIR, {
+      setup: (w, app) => fsSeam().at("cli", at, () => { const line = appendRecord(w); appended = (JSON.parse(line) as { uuid: string }).uuid; pathAppend(w.sessionPath, line, app); }),
+    });
+    expect(r.outcome).toBe("ok");
+    expect(uuidsIn(r.facts.final.session), pinnedRewrite("F1")).not.toContain(appended);
+    expect(r.facts.final.archive).not.toContain(appended);
+    expect(r.violations, pinnedRewrite("F1")).toEqual([`lost:${appended}`]);
+  });
+
+  it("a write through an fd opened before its rename lands on the replaced inode", async () => {
+    const rename = await pointOf(REPAIR, "rename:session");
+    let held: { write: () => void } | undefined;
+    const r = await runOnce(REPAIR, {
+      setup: (w, app) => fsSeam().at("cli", rename, () => { held = heldAppend(w.sessionPath, appendRecord(w), app); }),
+      after: () => held?.write(),
+    });
+    expect(r.violations, pinnedRewrite("F1")).toEqual([expect.stringMatching(/^lost:ap-/)]);
+  });
+
+  it("refuses a file with any unparseable line, so the empty block stays (the trade-off Q3)", async () => {
+    const r = await runOnce({ ...REPAIR, fixture: { emptyText: true } });
+    expect(r.facts.final.session).toContain("\"text\":\"\"");
+    expect(r.violations).toEqual([]);
+  });
+});
+
+describe("F2: a published rewrite can leave no reload trigger", () => {
+  it("killed just after the rename: the block is on disk, the trigger never is, and the rerun has nothing left to do", async () => {
+    const rename = await pointOf(COMPACT, "rename:session");
+    const r = await runOnce(COMPACT, { plan: { kind: "kill", actor: "cli", index: rename, when: "after" } });
+    expect(r.outcome).toBe("killed");
+    expect(hasBlock(r.facts.afterOp.session)).toBe(true);
+    expect(r.facts.afterOp.triggered, pinnedRewrite("F2")).toBe(false);
+    expect(r.violations, pinnedRewrite("F2")).toEqual(["no-trigger"]);
+  });
+
+  it("the trigger append fails: the run reports success, with only a warning in the log", async () => {
+    for (const s of [COMPACT, PRUNE]) {
+      const trigger = await pointOf(s, "appendFile:trigger");
+      const r = await runOnce(s, { plan: { kind: "fault", actor: "cli", index: trigger, code: "ENOSPC" } });
+      expect(r.outcome).toBe("ok");
+      expect(r.facts.afterOp.triggered, pinnedRewrite("F2")).toBe(false);
+      expect(r.violations, pinnedRewrite("F2")).toEqual(["no-trigger"]);
+    }
+  });
+});
+
+describe("F3: a failure after the rename throws as if nothing was published", () => {
+  it("chmod after the rename fails: the caller sees an error, the block is on disk, no drain, no trigger", async () => {
+    const chmod = await pointOf(COMPACT, "chmod:session");
+    const r = await runOnce(COMPACT, { plan: { kind: "fault", actor: "cli", index: chmod, code: "EACCES" } });
+    expect(r.outcome, pinnedRewrite("F3")).toBe("threw");
+    expect(hasBlock(r.facts.afterOp.session)).toBe(true);
+    expect(r.violations, pinnedRewrite("F3")).toEqual(["false-fail", "no-trigger"]);
+  });
+
+  it("the drain's fstat fails: the same, and a write it would have carried over is lost", async () => {
+    const rename = await pointOf(COMPACT, "rename:session");
+    const fstat = (await runOnce(COMPACT)).points.find((p) => p.index > rename && p.label === "fstat:session")!.index;
+    let held: { write: () => void } | undefined;
+    const r = await runOnce(COMPACT, {
+      plan: { kind: "fault", actor: "cli", index: fstat, code: "EIO" },
+      setup: (w, app) => {
+        fsSeam().at("cli", rename, () => { held = heldAppend(w.sessionPath, appendRecord(w), app); });
+        fsSeam().at("cli", rename + 1, () => held?.write());
+      },
+    });
+    expect(r.outcome, pinnedRewrite("F3")).toBe("threw");
+    expect(r.violations, pinnedRewrite("F3")).toEqual(["false-fail", expect.stringMatching(/^lost:ap-/), "no-trigger"]);
+  });
+});
+
+describe("F4: two ungated compacts of one range archive it twice", () => {
+  it("a second compact between the first one's dedupe read and its locked append: the range is in the archive twice, the first refuses", async () => {
+    const lock = await pointOf(COMPACT, "mkdir:archive.lock");
+    const r = await runOnce(COMPACT, {
+      others: ["compact"],
+      setup: (w) => fsSeam().at("cli", lock, () => fsSeam().as("cli2", () => syncRollup(w))),
+    });
+    expect(r.outcome).toBe("refused");
+    const archived = uuidsIn(r.facts.final.archive);
+    const first = archived[0]!;
+    expect(archived.filter((u) => u === first).length, pinnedRewrite("F4")).toBe(2);
+    expect(r.violations.every((v) => v.startsWith("archived-twice:d1-")), pinnedRewrite("F4")).toBe(true);
+    expect(r.violations.length).toBeGreaterThan(0);
+  });
+});
+
+describe("F5: rotation drops an unfinished last line", () => {
+  it("a torn last line already there when it reads is gone from every file", async () => {
+    let fragment = "";
+    const r = await runRotation({
+      setup: (w, app) => { partialAppend(ROTATION.target(w), ROTATION.line(w), app); fragment = app.partial!; },
+    });
+    const everything = [r.facts.final.active ?? "", ...Object.values(r.facts.final.archives)].join("");
+    expect(everything.includes(fragment), pinnedRewrite("F5")).toBe(false);
+    expect(r.violations, pinnedRewrite("F5")).toEqual(["lost-partial"]);
+  });
+
+  it("the compact keeps the same torn line (the invariant F5 breaks)", async () => {
+    const r = await runOnce(COMPACT, { setup: (w, app) => { partialAppend(w.sessionPath, appendRecord(w), app); } });
+    expect(r.violations).toEqual([]);
+    expect(r.facts.final.session).toContain(r.facts.partialLeft!);
+  });
+});
+
+describe("F6: a kill between the verify dir's mkdir and its marker leaves the dir for good", () => {
+  it("the next compact's sweep skips a dir with no marker", async () => {
+    const mkdir = await pointOf(COMPACT, "mkdir:verify");
+    const plan: Plan = { kind: "kill", actor: "cli", index: mkdir, when: "after" };
+    const r = await runOnce(COMPACT, { plan });
+    expect(r.facts.final.files.projects.filter((n) => n.includes("-lcm-verify-")).length, pinnedRewrite("F6")).toBe(1);
+    expect(r.violations, pinnedRewrite("F6")).toEqual(["orphan-verify"]);
+  });
+});
+
+describe("F7: the repair before resume throws out of prepareResume, which must not throw", () => {
+  for (const [label, code] of [["copyFile:session.bak", "ENOSPC"], ["readFile:session", "EIO"]] as const) {
+    it(`${code} at ${label}: it throws, the file is as it was`, async () => {
+      const at = await pointOf(REPAIR, label);
+      const r = await runOnce(REPAIR, { plan: { kind: "fault", actor: "cli", index: at, code } });
+      expect(r.outcome, pinnedRewrite("F7")).toBe("threw");
+      expect(r.facts.afterOp.session).toBe(r.facts.original);
+      expect(r.violations, pinnedRewrite("F7")).toEqual(["threw"]);
+    });
+  }
+});
+
+describe("Q1: a write that reaches the old inode after the drain", () => {
+  it("is lost: the drain stops after two quiet passes", async () => {
+    const rename = await pointOf(PRUNE, "rename:session");
+    let held: { write: () => void } | undefined;
+    const r = await runOnce(PRUNE, {
+      setup: (w, app) => fsSeam().at("cli", rename, () => { held = heldAppend(w.sessionPath, appendRecord(w), app); }),
+      after: () => held?.write(),
+    });
+    expect(r.outcome).toBe("ok");
+    expect(r.violations, pinnedRewrite("Q1")).toEqual([expect.stringMatching(/^lost:ap-/)]);
+  });
+
+  it("is carried over when it lands before the drain's last read", async () => {
+    const rename = await pointOf(PRUNE, "rename:session");
+    let held: { write: () => void } | undefined;
+    const r = await runOnce(PRUNE, {
+      setup: (w, app) => {
+        fsSeam().at("cli", rename, () => { held = heldAppend(w.sessionPath, appendRecord(w), app); });
+        fsSeam().at("cli", rename + 1, () => held?.write());
+      },
+    });
+    expect(r.violations).toEqual([]);
+  });
+});
+
+describe("TR5: a record appended during a compact, parented on a record the compact removes", () => {
+  /** A compact of everything from the first record to the newest: the SDK's next record is parented on a removed one. */
+  const compactAll = (w: World) => {
+    const uuids = uuidsIn(readFileSync(w.sessionPath, "utf8"));
+    return compactSession({
+      sdkSessionId: w.sid, sdkSessionsDir: w.sdkDir, fromIdx: -1, toIdx: -1, fromUuid: uuids[0]!, toUuid: uuids.at(-1)!,
+      summary: SUMMARY, transcriptPath: w.archivePath,
+    }).success;
+  };
+  const parentOf = (text: string, uuid: string) => text.split("\n").map((l) => { try { return JSON.parse(l) as { uuid?: string; parentUuid?: string }; } catch { return {}; } })
+    .find((r) => r.uuid === uuid)?.parentUuid;
+  const summaryOf = (text: string) => text.split("\n").map((l) => { try { return JSON.parse(l) as { uuid?: string; isCompactSummary?: boolean }; } catch { return {}; } })
+    .find((r) => r.isCompactSummary)?.uuid;
+
+  async function runWith(place: (w: World, points: { label: string; index: number }[], app: Parameters<typeof pathAppend>[2]) => void): Promise<string> {
+    const w = makeWorld();
+    try {
+      sessionFixture(w);
+      const dry = await runOp(w, "session", () => compactAll(w), {});
+      disposeWorld(w);
+      sessionFixture(w);
+      let appended = "";
+      const r = await runOp(w, "session", () => compactAll(w), { setup: (ww, app) => place(ww, dry.points, app) });
+      expect(r.outcome).toBe("ok");
+      appended = (JSON.parse(r.app.lines[0]!) as { uuid: string }).uuid;
+      // Read before any resume: the relink there would hide a record the rewrite left dangling.
+      const text = readFileSync(w.sessionPath, "utf8");
+      expect(parentOf(text, appended)).toBe(summaryOf(text));
+      return appended;
+    } finally {
+      disposeWorld(w);
+    }
+  }
+
+  it("spliced before the rename: re-pointed at the block", async () => {
+    await runWith((w, points, app) => {
+      const read = points.find((p) => p.label === "read:session")!.index;
+      const splice = points.find((p) => p.index > read && p.label === "fstat:session")!.index;
+      fsSeam().at("cli", splice, () => pathAppend(w.sessionPath, appendRecord(w), app));
+    });
+  });
+
+  it("drained after the rename: re-pointed at the block", async () => {
+    await runWith((w, points, app) => {
+      const rename = points.find((p) => p.label === "rename:session")!.index;
+      let held: { write: () => void } | undefined;
+      fsSeam().at("cli", rename, () => { held = heldAppend(w.sessionPath, appendRecord(w), app); });
+      fsSeam().at("cli", rename + 1, () => held?.write());
+    });
+  });
+});
+
+describe("TR1, TR2: what the late read picks up between the snapshot and the rename", () => {
+  /** The late read's first point: the first fstat of the session after the snapshot was read (and, for a compact, the chain check done). */
+  async function lateReadPoint(s: Scenario): Promise<number> {
+    const dry = await runOnce(s);
+    const after = s === COMPACT ? dry.points.find((p) => p.label === "rm:verify")!.index : dry.points.find((p) => p.label === "read:session")!.index;
+    return dry.points.find((p) => p.index > after && p.label === "fstat:session")!.index;
+  }
+
+  for (const s of [COMPACT, PRUNE]) {
+    it(`${s.name}: a whole line and half of the next, read together, then finished during the wait: both kept`, async () => {
+      const at = await lateReadPoint(s);
+      let half: { finish: () => void } | undefined;
+      const r = await runOnce(s, {
+        setup: (w, app) => {
+          const seam = fsSeam();
+          seam.at("cli", at, () => {
+            pathAppend(w.sessionPath, appendRecord(w), app);
+            half = partialAppend(w.sessionPath, appendRecord(w), app);
+          });
+          seam.onPoint = (p) => { if (p.op === "sleep" && half) { half.finish(); half = undefined; } };
+        },
+      });
+      expect(r.outcome).toBe("ok");
+      expect(r.facts.appended).toHaveLength(2);
+      expect(r.violations).toEqual([]);
+    });
+
+    it(`${s.name}: an unparseable line appended meanwhile is carried over as it is`, async () => {
+      const at = await lateReadPoint(s);
+      const r = await runOnce(s, { setup: (w, app) => fsSeam().at("cli", at, () => pathAppend(w.sessionPath, "{\"type\":\"progress\",broken", app)) });
+      expect(r.outcome).toBe("ok");
+      expect(r.violations).toEqual([]);
+      expect(r.facts.final.session).toContain("{\"type\":\"progress\",broken\n");
+    });
+  }
+});

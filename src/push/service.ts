@@ -68,12 +68,18 @@ export class PushService {
     const key = this.key;
     if (!key) return [];
     const note = { ...message, body: withoutMarkdown(message.body) };
-    return Promise.all(this.devices.list().map(async (device) => {
+    return Promise.all(this.devices.list().map(async (first) => {
+      let device = first;
       let tries = 1;
       let outcome = await pushToDevice({ address, key }, device, note, deadline);
       if (outcome === "failed" && await pause(PUSH_RETRY_MS, giveUp)) {
-        tries = 2;
-        outcome = await pushToDevice({ address, key }, device, note, AbortSignal.any([giveUp, AbortSignal.timeout(PUSH_TIMEOUT_MS)]));
+        // Meanwhile it may have registered a new key, or switched notifications off.
+        const now = this.devices.list().find((d) => d.token === first.token);
+        if (now) {
+          device = now;
+          tries = 2;
+          outcome = await pushToDevice({ address, key }, device, note, AbortSignal.any([giveUp, AbortSignal.timeout(PUSH_TIMEOUT_MS)]));
+        } else outcome = "gone";
       }
       if (outcome === "gone") {
         try { this.devices.remove(device.token, device.kid); } catch (err) { log.warn({ err }, "Push: a device that is gone could not be removed"); }

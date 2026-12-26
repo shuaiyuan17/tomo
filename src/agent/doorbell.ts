@@ -145,7 +145,7 @@ export class Doorbell {
     }
   }
 
-  /** The answer to a message from the app is written: push it. `chat`: where the line goes when no phone could be reached. */
+  /** The answer to a message from the app is written: push it. `chat`: where the line goes when a phone missed it. */
   pushReply(text: string, chat: DeliveryTarget | undefined): void {
     if (!this.deps.push?.ready()) return;
     this.push({ text, reply: true }, chat && this.deps.mode() !== "app-only"
@@ -159,7 +159,7 @@ export class Doorbell {
       .catch((err: unknown) => { log.error({ error: errorMessage(err) }, "Push failed"); });
   }
 
-  /** What the mode does with a message no phone could be told of. */
+  /** What the mode does with a message that missed a phone. */
   private fallback({ outlet: { chat }, chatId, texts }: HeldPush): ChatFallback {
     const mode = this.deps.mode();
     if (mode === "app") return { with: "line", send: () => this.schedule(chat, chatId) };

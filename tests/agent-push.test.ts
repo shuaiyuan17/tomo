@@ -138,9 +138,9 @@ describe.each(UNASKED)("%s, by where the owner last wrote from", (_name, speak) 
     const { agent, tg } = await setup({ source: "ios", phones: 2 });
     relay.answer = () => 502;
     await speak(agent);
+    // Each phone's one more try included. Settling cuts a try short.
+    await waitFor(() => expect(relay.pushes).toHaveLength(4));
     await settle(agent);
-    // Each phone's one more try included.
-    expect(relay.pushes).toHaveLength(4);
     expect(texts(tg)).toEqual(["the news"]);
     await agent.stop();
   });
@@ -150,6 +150,8 @@ describe.each(UNASKED)("%s, by where the owner last wrote from", (_name, speak) 
     const down = relay.phones[1]!.token;
     const send = async (text: string) => { await agent.toolPorts.send.sendToSession("owner", text); await settle(agent); };
     relay.answer = ({ token }) => (token === down ? 400 : 200);
+    vi.spyOn(tg, "send").mockRejectedValueOnce(new Error("chat down"));
+    await send("zero");
     await send("one");
     await send("two");
     expect(texts(tg)).toEqual(["one"]);
@@ -502,7 +504,9 @@ describe("a push", () => {
     await settle(agent);
     relay.answer = () => 502;
     mockSdk.responseFn = () => "yes";
+    const before = relay.pushes.length;
     await write(agent, web, "ios");
+    await waitFor(() => expect(relay.pushes).toHaveLength(before + 2));
     await settle(agent);
     const device = relay.phones[0]!.token.slice(0, 8);
     const lines = info.mock.calls.filter((call) => call[1] === "Push").map((call) => call[0]);

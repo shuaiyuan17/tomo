@@ -32,7 +32,7 @@ export interface ChatFallback { with: "text" | "line" | "nothing"; send(): Promi
  */
 export class PushBell {
   private about: WaitingTask | undefined;
-  /** The phones that did not get the last push. */
+  /** The phones that missed the last push, and the chat was told of it. */
   private missing: ReadonlySet<string> = new Set();
 
   constructor(private readonly deps: PushBellDeps) {}
@@ -79,13 +79,15 @@ export class PushBell {
     }, giveUp);
     const sent = phones.some((phone) => phone.outcome === "sent");
     const missed = phones.filter((phone) => phone.outcome === "failed" || phone.outcome === "refused").map((phone) => phone.device);
-    const enough = sent && missed.every((device) => this.missing.has(device));
-    this.missing = new Set(missed);
+    const told = missed.filter((device) => this.missing.has(device));
+    const enough = sent && told.length === missed.length;
+    this.missing = new Set(told);
     // One line per push, so they can be counted afterwards.
     log.info({ kind, reply: message.reply === true, sent, phones, chat: enough ? "nothing" : fallback.with }, "Push");
     if (enough) return;
     try {
       await fallback.send();
+      this.missing = new Set(missed);
     } catch (err) {
       log.warn({ error: errorMessage(err) }, "Push: the chat could not be reached either (the message itself is in the conversation)");
     }

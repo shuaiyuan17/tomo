@@ -104,6 +104,22 @@ describe("PushService", () => {
     expect(relay.pushes.filter((p) => p.token === here)).toHaveLength(1);
   });
 
+  it("tries again with the key the phone has by then, and not one that switched them off", async () => {
+    const push = await service(2);
+    const [renewed, left] = relay.phones as [ReturnType<typeof fakePhone>, ReturnType<typeof fakePhone>];
+    const fresh = { ...fakePhone(), token: renewed.token };
+    relay.phones.push(fresh);
+    relay.answer = ({ token }) => {
+      if (relay.pushes.filter((p) => p.token === token).length) return 200;
+      if (token === left.token) push.unregister(token); else push.register(fresh);
+      return 502;
+    };
+    await expect(outcomes(push.push({ kind: "message", body: "hi" }, never))).resolves.toEqual(["sent", "gone"]);
+    expect(relay.pushes).toHaveLength(3);
+    expect((JSON.parse(relay.pushes[2]!.raw) as { kid: string }).kid).toBe(fresh.kid);
+    expect(push.ready()).toBe(true);
+  });
+
   it("gives up on a silent relay when told to", async () => {
     const push = await service();
     relay.answer = () => "silence";
@@ -111,8 +127,7 @@ describe("PushService", () => {
     const sent = push.push({ kind: "message", body: "hi" }, giveUp.signal);
     await vi.waitFor(() => expect(relay.pushes).toHaveLength(1));
     giveUp.abort();
-    await expect(outcomes(sent)).resolves.toEqual(["failed"]);
-    expect(relay.pushes).toHaveLength(1);
+    await expect(sent).resolves.toMatchObject([{ outcome: "failed", tries: 1 }]);
   });
 
   it("does not wait longer for a keychain that does not answer", async () => {

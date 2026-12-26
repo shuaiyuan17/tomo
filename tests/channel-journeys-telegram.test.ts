@@ -5,10 +5,14 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/scripted-sdk.js")).scriptedSdkModuleMock());
 
-const { withJourney } = await import("./helpers/channel-journey-harness.js");
+const { disposeJourneys, withJourney } = await import("./helpers/channel-journey-harness.js");
 const { JOURNEYS, sideOf } = await import("./helpers/channel-journeys.js");
 
-afterEach(() => { vi.useRealTimers(); });
+// Also after a timed-out journey, whose own clean-up (in `withJourney`) never runs.
+afterEach(() => {
+  disposeJourneys();
+  vi.useRealTimers();
+});
 
 const CHANNEL = "telegram";
 const OTHER = "imessage";

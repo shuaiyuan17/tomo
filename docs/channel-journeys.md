@@ -63,6 +63,7 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
 - The model's judgement: the scripted CLI answers whatever it is told (`re:<prompt>`), so a prompt that tells the model to hold back is never obeyed.
 - Voice transcription, Shelf links and the web channel (the browser e2e files cover it).
 - Real time: the clock moves only when a journey moves it.
+- A run that never settles fails rather than hangs. `idle()` throws, naming what still moved, after 4000 rounds or 2.5 s of real time. Past 50 sends in one run a fake transport calls it a runaway and goes dark. Each test file disposes of any harness left live in `afterEach`, so a timed-out journey is cleaned up too.
 
 ## The table
 
@@ -168,7 +169,7 @@ Each mutant broke one production line in a scratch copy; the journeys then ran o
 | iMessage: cursor advanced before the hand-off | `restart-before-ack` |
 | iMessage: resubscribe without `since_rowid` | `inbound-breaks` |
 | iMessage: text chunk limit 4000 → 8000 | `dm-long-reply` |
-| iMessage: Tomo's own rows not skipped | the run hangs (Tomo answers its own rows): a CI timeout catches it, not an assertion |
+| iMessage: Tomo's own rows not skipped | every iMessage journey, within about 2 s each: `never went idle: imsg runaway: more than 50 sends … is Tomo answering its own messages?` |
 | iMessage: cursor never persisted | `restart-before-ack`, `restart-after-ack`, `sms-dm-dropped` |
 | Router: an unlisted group admitted | `unlisted-group-dropped` |
 | Owner handle compared with `===` | every iMessage owner journey |

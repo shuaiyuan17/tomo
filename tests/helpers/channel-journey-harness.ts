@@ -52,6 +52,19 @@ import { INGRESS_FAKE_TIMERS } from "./ingress-runner.js";
  * unconfirmed updates, chat.db and imsg's cursor file are what survive).
  */
 
+/** Rounds of `settle` before `idle` gives up: far more than any journey needs to settle. */
+const IDLE_ROUNDS = 4000;
+/** Real time `idle` may take, inside vitest's 5 s test timeout so its own message is the one reported (`performance` is not faked). */
+const IDLE_BUDGET_MS = 2_500;
+
+/** Harnesses not yet disposed: `disposeJourneys` (each test file's `afterEach`) ends them even when a timed-out test never reached its own clean-up. */
+const live = new Set<JourneyHarness>();
+
+/** Dispose of every harness still live. Each journey test file calls it in `afterEach`. */
+export function disposeJourneys(): void {
+  for (const h of [...live]) h.dispose();
+}
+
 /** Far from any real date, so nothing can lean on the machine's clock. */
 const JOURNEY_EPOCH = new Date("2034-03-15T09:30:00Z");
 
@@ -142,7 +155,10 @@ export class JourneyHarness {
    */
   killAfterCustody: ((m: IncomingMessage) => boolean) | undefined;
 
+  private disposed = false;
+
   constructor(opts: JourneyOptions = {}) {
+    live.add(this);
     if (!vi.isFakeTimers()) vi.useFakeTimers(INGRESS_FAKE_TIMERS);
     vi.setSystemTime(JOURNEY_EPOCH);
     this.home = mkdtempSync(join(tmpdir(), "tomo-journey-"));
@@ -275,17 +291,32 @@ export class JourneyHarness {
     for (let i = 0; i < rounds; i++) await new Promise<void>((resolve) => { setImmediate(resolve); });
   }
 
-  /** Settle until nothing more happens: no transport call, CLI event or trace event in two rounds, and no file system request out. */
+  /** Settle until nothing more happens: no transport call, CLI event or trace event in two rounds, and no file system request out. Throws, naming what still moved, when that never comes. */
   async idle(): Promise<void> {
     let last = "";
     let still = 0;
-    for (let i = 0; i < 4000 && still < 2; i++) {
+    const deadline = performance.now() + IDLE_BUDGET_MS;
+    for (let i = 0; i < IDLE_ROUNDS && performance.now() < deadline; i++) {
+      if (this.disposed) throw new Error("journey harness disposed while the journey still ran (it timed out or failed earlier)");
       await this.settle();
-      const sig = `${this.telegram.calls.length}/${this.imsg.calls.length}/${scriptedSdk.events.length}/${this.trace.length}/${this.telegram.delivered.length}/${this.imsg.delivered.length}`;
+      const runaway = this.telegram.runaway ?? this.imsg.runaway;
+      if (runaway) throw new Error(`never went idle: ${runaway} (${this.activity()})`);
+      const sig = this.activity();
       const busy = this.ioOutstanding();
       still = sig === last && !busy ? still + 1 : 0;
+      if (still >= 2) return;
       last = sig;
     }
+    // A run that never settles (Tomo answering its own messages, a retry loop) fails here, with what it was doing, instead of hanging the test run.
+    const io = [...countResources()].filter(([kind, n]) => kind !== "Immediate" && kind !== "Timeout" && n > (this.baseline.get(kind) ?? 0));
+    throw new Error(`never went idle (${IDLE_ROUNDS} rounds or ${IDLE_BUDGET_MS} ms of real time): ${last}${io.length > 0 ? `; I/O still out: ${io.map(([k, n]) => `${k}×${n}`).join(", ")}` : ""}`);
+  }
+
+  private activity(): string {
+    return [
+      `${this.telegram.calls.length} Telegram calls`, `${this.imsg.calls.length} imsg calls`, `${scriptedSdk.events.length} CLI events`,
+      `${scriptedSdk.queries.length} CLIs`, `${this.telegram.delivered.length + this.imsg.delivered.length} deliveries`, `${this.trace.length} trace events`,
+    ].join(", ");
   }
 
   private ioOutstanding(): boolean {
@@ -428,7 +459,11 @@ export class JourneyHarness {
     return checkIngress(this.facts(), opts);
   }
 
+  /** Idempotent. Kills every process still up (so a journey still running, a timed-out one, stops at its next step), then frees the home. */
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    live.delete(this);
     process.off("unhandledRejection", this.onRejection);
     for (const q of scriptedSdk.queries) q.freeze();
     for (const w of this.worlds) {
@@ -436,7 +471,9 @@ export class JourneyHarness {
       w.alive = false;
       this.telegram.kill(w.telegramClient);
       this.imsg.kill(w.n);
+      poison(w.agent, "agent");
     }
+    this.telegram.releaseDownloads();
     vi.clearAllTimers();
     vi.unstubAllGlobals();
     closeSharedTomoDbs();

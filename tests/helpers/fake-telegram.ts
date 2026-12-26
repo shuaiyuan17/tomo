@@ -136,6 +136,8 @@ type TelegramFault =
 interface ApiCall { method: string; payload: Record<string, unknown>; client: number }
 
 const TELEGRAM_FILE_LIMIT = 20 * 1024 * 1024;
+/** Messages in one run past which the fake calls it a runaway and stops: no journey comes near it. */
+const RUNAWAY_SENDS = 50;
 const DEFAULT_TYPES_OFF = new Set(["chat_member", "message_reaction", "message_reaction_count"]);
 
 /** The first unclosed legacy-Markdown entity, as Telegram's byte offset; null when it parses (the subset described above). */
@@ -165,6 +167,8 @@ export class FakeTelegramApi {
   readonly edits: Array<{ chatId: string; messageId: number; text: string }> = [];
   /** Every update id Telegram was told it may forget (an offset past it). */
   confirmedThrough = 0;
+  /** Set once sends ran away (`RUNAWAY_SENDS`): what happened, for the harness to fail with. */
+  runaway: string | undefined;
   private pending: Array<Record<string, unknown> & { update_id: number }> = [];
   private nextUpdateId = 100;
   private nextMessageId = 5000;
@@ -305,6 +309,12 @@ export class FakeTelegramApi {
   }
 
   private land(client: number, chatId: unknown, kind: TelegramDelivery["kind"], extra: Partial<TelegramDelivery>, text?: string): unknown {
+    if (this.delivered.length >= RUNAWAY_SENDS) {
+      // Far past any journey: something keeps sending. The client goes dark so the run settles, and the harness reports it.
+      this.runaway = `Telegram runaway: more than ${RUNAWAY_SENDS} messages sent (the last to ${String(chatId)})`;
+      this.dead.add(client);
+      return { ok: true, result: true };
+    }
     const messageId = this.nextMessageId++;
     const chat = String(chatId);
     this.delivered.push({ chatId: chat, messageId, kind, client, ...extra, ...(text !== undefined ? { text } : {}) });

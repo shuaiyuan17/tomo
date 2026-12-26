@@ -41,6 +41,9 @@ import { join } from "node:path";
 import { loadNodeSqlite, type SqliteDatabase } from "../../src/db/sqlite.js";
 import { FakeChild, type RpcRequest } from "./fake-imsg.js";
 
+/** Sends in one run past which the fake calls it a runaway and stops: no journey comes near it. */
+const RUNAWAY_SENDS = 50;
+
 /** A message row as the fake stores it, before it becomes watch JSON. */
 export interface ChatDbMessage {
   chatGuid: string;
@@ -198,6 +201,8 @@ interface Subscription { child: FakeChild; id: number; next: number; world: numb
  */
 export class FakeImsgCli {
   readonly calls: ImsgCall[] = [];
+  /** Set once sends ran away (`RUNAWAY_SENDS`): what happened, for the harness to fail with. */
+  runaway: string | undefined;
   readonly delivered: ImsgDelivery[] = [];
   /** The process (world) whose children are spawned now; the harness sets it at each boot. */
   world = 1;
@@ -291,6 +296,13 @@ export class FakeImsgCli {
     const text = typeof p.text === "string" ? p.text : typeof p.url === "string" ? p.url : undefined;
     const file = typeof p.file === "string" ? p.file : undefined;
     if (text === undefined && file === undefined) return { error: { code: -32602, message: "Invalid params: text or file is required" } };
+    if (this.delivered.length >= RUNAWAY_SENDS) {
+      // Far past any journey: the channel is feeding itself (answering its own rows). Every process goes dark, so the run settles and the harness reports it.
+      this.runaway = `imsg runaway: more than ${RUNAWAY_SENDS} sends (the last to ${chatGuid}); is Tomo answering its own messages?`;
+      for (const s of this.subs) this.dead.add(s.world);
+      this.dead.add(world);
+      return { ok: true };
+    }
     const { guid } = this.chatDb.insert({ chatGuid, text: text ?? "\uFFFC", isFromMe: true, destination: this.ownAddress,
       ...(file ? { attachments: [{ path: file, mimeType: "application/octet-stream", transferName: file.split("/").at(-1)!, totalBytes: 0 }] } : {}) });
     this.delivered.push({ method, chatGuid, guid, world, ...(text !== undefined ? { text } : {}), ...(file ? { file } : {}), ...(typeof p.reply_to === "string" ? { replyTo: p.reply_to } : {}) });

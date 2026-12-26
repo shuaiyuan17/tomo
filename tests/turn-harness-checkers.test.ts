@@ -118,8 +118,14 @@ describe("each bad trace is rejected", () => {
     }, "stop-after-result:T3"],
     ["a Stop whose interrupt ended another request's CLI turn", (h) => {
       const p1Turn = scriptedSdk.queries[0]!.turns[0]!.n;
-      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, queued: false, afterResult: false, interruptedTurn: p1Turn, cli: 0 });
+      scriptedSdk.queries[0]!.interruptsEnded[0] = p1Turn;
+      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, queued: false, afterResult: false, interruptedTurn: p1Turn, interruptIndex: 0, cli: 0 });
     }, "stop-hit-other:T3"],
+    ["a Stop whose interrupt, sent while its target's own turn ran, ended another turn once that one finished on its own (F17)", (h) => {
+      const [p1Turn, p2Turn] = scriptedSdk.queries[0]!.turns.map((turn) => turn.n);
+      scriptedSdk.queries[0]!.interruptsEnded[0] = p1Turn!;
+      h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, queued: false, afterResult: false, interruptedTurn: p2Turn, interruptIndex: 0, cli: 0 });
+    }, "F17:stray-interrupt:T3"],
     ["a Stop that took a queued prompt back and still sent an interrupt", (h) => {
       h.handles[2]!.replyContext.stopped = true;
       h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: true, queued: true, afterResult: false, interruptedTurn: 0, cli: 0 });
@@ -165,7 +171,15 @@ describe("each bad trace is rejected", () => {
     });
   }
 
-  it("a turn marked stopped passes when a Stop on it said stopped, one is still unanswered, or a task's stop-for-good marked its key; F15's shape is named, and only it", async () => {
+  it("a Stop's interrupt is judged by the turn it ended when answered, not the one running when it was sent", async () => {
+    const h = await trace();
+    const p1Turn = scriptedSdk.queries[0]!.turns[0]!.n;
+    h.stops.push({ key: OWNER, ok: true, target: "T3", beforePull: false, queued: false, afterResult: false, interruptedTurn: p1Turn, interruptIndex: 0, cli: 0 });
+    scriptedSdk.queries[0]!.interruptsEnded[0] = 0;
+    expect(checkTrace(h).filter((c) => c.startsWith("stop-hit-other") || c.startsWith("F17"))).toEqual([]);
+  });
+
+  it("a turn marked stopped passes when a Stop on it said stopped, one is still unanswered, or a task's stop-for-good marked its key; any other marked turn is named, the F15 shape too", async () => {
     const marked = async (stop?: Partial<Harness["stops"][number]>, forGood = false) => {
       const h = await trace();
       h.handles[2]!.replyContext.stopped = true;
@@ -187,9 +201,9 @@ describe("each bad trace is rejected", () => {
     expect(dropped).toEqual([["stop-marked-unanswered:T3"], []]);
     expect(await marked({})).toEqual([]);
     expect(await marked(undefined, true)).toEqual([]);
-    // The result arrived while the interrupt was held, then the CLI refused it.
-    expect(await marked({ outcome: "still-running", ok: false, interruptedTurn: 0, resultBeforeAnswer: true })).toEqual(["F15:marked-then-kept:T3"]);
-    // Refused with no result between, or with no interrupt sent (the cancel kept it): not F15.
+    // The result arrived while the interrupt was held, then the CLI refused it (F15's shape): no exemption, as Stop says stopped there.
+    expect(await marked({ outcome: "still-running", ok: false, interruptedTurn: 0, resultBeforeAnswer: true })).toEqual(["stop-marked-unanswered:T3"]);
+    // Refused with no result between, or with no interrupt sent (the cancel kept it).
     expect(await marked({ outcome: "still-running", ok: false, interruptedTurn: 0 })).toEqual(["stop-marked-unanswered:T3"]);
     expect(await marked({ outcome: "still-running", ok: false, resultBeforeAnswer: true })).toEqual(["stop-marked-unanswered:T3"]);
     expect(await marked({ outcome: "nothing-running", ok: false, interruptedTurn: 0, resultBeforeAnswer: true })).toEqual(["stop-marked-unanswered:T3"]);

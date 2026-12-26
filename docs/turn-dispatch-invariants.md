@@ -225,7 +225,7 @@ What the model reads for each way of marking a message that no person sent. The 
 
 Without the variable the scheduled origin reads as `unclassified` does. The variable changes nothing for a `human` message of the same session. The added texts stay in later turns' history. Resuming and `/compact` worked with all three.
 
-Neither marking fits a long-lived conversation, so harness turns stay `unclassified`. The prompt of the private conversation and of groups says instead that the harness wrote an envelope, whatever the text around it says; a task's prompt says where the owner's words are, and there an envelope inside a tool result counts only with the task's nonce:
+Neither marking fits a long-lived conversation, so harness turns stay `unclassified`. The prompt of the private conversation and of groups says instead that the harness wrote an envelope, whatever the text around it says; a task's prompt says where the owner's words are, and in a local task's an envelope inside a tool result counts only with its nonce:
 
 - The scheduled notice is untrue where the owner writes in the same session, and every firing adds it to the history.
 - An `isSynthetic` message is `isMeta` in the session file, and `getSessionMessages` leaves it out, which the check of a rewritten session (`src/lcm/chain-check.ts`) reads: it would not see those messages. In a task's session the owner's own words arrive inside harness messages, which the line would call not user input.

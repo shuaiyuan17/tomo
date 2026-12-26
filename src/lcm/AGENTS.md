@@ -9,6 +9,7 @@ Context management on the SDK's own JSONL session files: range summaries (`compa
 - **Every rollup and compact goes through `compactSessionChecked`** (`chain-check.ts`): the staged rewrite is loaded with the SDK's own `getSessionMessages` from a throwaway sibling project dir, and published only if the new block, the older blocks and the fresh tail are all on that chain. Otherwise, or when the loader cannot read it, nothing is written. A kept event whose parent the rewrite removed also refuses it. SDK appends during the check go through the late-arrival splice. `tests/lcm-chain-contract.test.ts` runs this against the installed SDK: an upgrade that changes the loader fails there first.
 - **What the check cannot see**: records an open CLI writes AFTER the publish, parented on a removed record. A summary lists the last uuids it replaced (`compactedTail`), and every resume re-links such records first (`relink.ts`).
 - **A session whose file was rewritten from elsewhere is reloaded BEFORE its next turn** (`reloadDueBeforeTurn`), not at the end of it.
+- What every rewriter (and the transcript rotation) keeps true through a kill, a failed write or another writer, the harness that checks it at every write point, and its open findings are in `docs/transcript-rewrite-invariants.md`.
 
 ## Nudges and the spawn gate
 

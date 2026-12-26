@@ -29,20 +29,24 @@ type ScenarioName = keyof typeof SCENARIOS;
  * IR1 (exactly once) over every crash point: each scenario run once per point
  * it reaches, the process killed just before it, then recovered (restart,
  * clean stop and start) and the whole trace checked. `dry`: codes the run
- * with no crash has (a clean stop cuts a turn short too).
+ * with no crash has (a clean stop cuts a turn short too). `deep`: the codes
+ * `INGRESS_CRASH_DEPTH=2` adds by killing the recovery too: a replayed turn
+ * killed leaves its "answered late" note (F7), a note's turn killed before it
+ * settles has it read again (Q9).
  */
-const CRASHES: Record<ScenarioName, { codes: Record<string, string>; dry?: Record<string, string> }> = {
-  ONE_IMESSAGE: { codes: { "transcript-twice:a1": "Q1", "waiting:a1": "F3" } },
-  ONE_TELEGRAM: { codes: { "transcript-twice:t1": "Q1", "waiting:t1": "F3" } },
-  STEER: { codes: { "order:s1:s2": "F1", "transcript-twice:s1": "Q1", "transcript-twice:s2": "Q1", "waiting:s1": "F3", "waiting:s2": "F3" } },
-  STEER_INTO_CRON: { codes: { "transcript-twice:c1": "Q1", "waiting:c1": "F3" } },
-  BATCH_BEHIND_CRON: { codes: { "order:b1:b2": "F1", "transcript-twice:b1": "Q1", "transcript-twice:b2": "Q1", "waiting:b1": "F3", "waiting:b2": "F3" } },
-  TWO_KEYS: { codes: { "transcript-twice:k1": "Q1", "transcript-twice:k2": "Q1", "waiting:k1": "F3", "waiting:k2": "F3" } },
+const CRASHES: Record<ScenarioName, { codes: Record<string, string>; dry?: Record<string, string>; deep?: Record<string, string> }> = {
+  ONE_IMESSAGE: { codes: { "transcript-twice:a1": "Q1", "waiting:a1": "F3" }, deep: { "late-note-left:dm:owner": "F7" } },
+  ONE_TELEGRAM: { codes: { "transcript-twice:t1": "Q1", "waiting:t1": "F3" }, deep: { "late-note-left:dm:owner": "F7" } },
+  STEER: { codes: { "order:s1:s2": "F1", "transcript-twice:s1": "Q1", "transcript-twice:s2": "Q1", "waiting:s1": "F3", "waiting:s2": "F3" }, deep: { "late-note-left:dm:owner": "F7", "told-twice:s1": "Q9" } },
+  STEER_INTO_CRON: { codes: { "transcript-twice:c1": "Q1", "waiting:c1": "F3" }, deep: { "late-note-left:dm:owner": "F7" } },
+  BATCH_BEHIND_CRON: { codes: { "order:b1:b2": "F1", "transcript-twice:b1": "Q1", "transcript-twice:b2": "Q1", "waiting:b1": "F3", "waiting:b2": "F3" }, deep: { "late-note-left:dm:owner": "F7" } },
+  TWO_KEYS: { codes: { "transcript-twice:k1": "Q1", "transcript-twice:k2": "Q1", "waiting:k1": "F3", "waiting:k2": "F3" }, deep: { "late-note-left:dm:owner": "F7", "late-note-left:telegram:-1001": "F7" } },
   // Dry: r1's interrupted note is queued after r3, sent while Tomo was down, already ran (F1), and
   // no turn wakes for it (F3); either fix has a turn read it.
   ACROSS_RESTART: {
     codes: { "order:r1:r3": "F1", "transcript-twice:r1": "Q1", "transcript-twice:r2": "Q1", "transcript-twice:r3": "Q1", "waiting:r1": "F1, F3", "waiting:r2": "F3", "waiting:r3": "F3" },
     dry: { "waiting:r1": "F1, F3" },
+    deep: { "late-note-left:dm:owner": "F7", "late-note-left:telegram:-1001": "F7", "told-twice:r1": "Q9" },
   },
 };
 
@@ -52,20 +56,23 @@ export function describeCrashes(names: readonly ScenarioName[]): void {
   afterEach(() => { vi.useRealTimers(); });
   describe("IR1: every crash point of every scenario", () => {
     for (const name of names) {
-      const { codes, dry = {} } = CRASHES[name];
+      const { codes: shallow, dry = {}, deep = {} } = CRASHES[name];
+      const codes = process.env.INGRESS_CRASH_DEPTH === "2" ? { ...shallow, ...deep } : shallow;
       const scenario = SCENARIOS[name];
       it(scenario.name, async () => {
         vi.useFakeTimers(INGRESS_FAKE_TIMERS);
         const { tally, points, runs } = await enumerateCrashes(scenario);
-        expect(runs).toBe(points.length + 1);
+        // One run per point, and the dry run (INGRESS_CRASH_DEPTH=2 adds the recovery's own points).
+        if (process.env.INGRESS_CRASH_DEPTH === undefined) expect(runs).toBe(points.length + 1);
         expect([...tally].filter(([, where]) => where.includes("none")).map(([code]) => code), pinnedIngress(findingsOf(dry))).toEqual(Object.keys(dry));
         expect([...tally.keys()].sort(), `${pinnedIngress(findingsOf(codes))}\n${describeTally(tally)}`).toEqual(Object.keys(codes).sort());
-        // Q1's window is exactly the gap between the entry and its mark, F1's the gap before the start mark.
-        for (const [code, where] of tally) {
+        // Q1's window is exactly the gap between the entry and its mark, F1's the gap before the start mark
+        // (each label is one kill point; at depth 2 a label is two).
+        for (const [code, where] of process.env.INGRESS_CRASH_DEPTH === "2" ? [] : tally) {
           if (code.startsWith("transcript-twice:")) expect(where.every((w) => /:inbox\.recorded\(/.test(w)), `${code}: ${where.join(" | ")}`).toBe(true);
           if (code.startsWith("order:")) expect(where.every((w) => !/:(inbox\.done|send|pull)\(/.test(w)), `${code}: ${where.join(" | ")}`).toBe(true);
         }
-      }, 60_000);
+      }, process.env.INGRESS_CRASH_DEPTH === undefined ? 60_000 : 600_000);
     }
   });
 }

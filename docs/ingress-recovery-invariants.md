@@ -231,11 +231,11 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
 
 ### F7: an "answered late" note outlives its replay
 
-- **Sequence**: at start, `replayInbox` queues "The next message arrived before Tomo restarted and is being answered late" on the session's pending notes, then dispatches the row. If the process dies before that turn starts, or the row is later given up or recorded stale, the note stays. Each further replay adds another. The next turn on the session, the owner's next new message, carries them.
+- **Sequence**: at start, `replayInbox` queues "The next message arrived before Tomo restarted and is being answered late" on the session's pending notes, then dispatches the row. If the process dies before that turn starts or while it runs, or the row is later given up or recorded stale, the note stays. Each further replay adds another. The next turn on the session, the owner's next new message, carries them.
 - **Owner sees**: an answer to a fresh message that apologises for lateness, or treats it as old.
 - **Likelihood**: low (a crash before the replayed message's turn starts; the given-up path always ends this way).
 - **Fix** (S): put the late framing in the replayed item's own prompt instead of the session's notes, or drop a session's replay notes when its replayed rows are given up or recorded.
-- **Tests**: `ingress-ir4-row-states` (the given-up test), and the `late-note-left:` check.
+- **Tests**: `ingress-ir4-row-states` (the given-up test), the `late-note-left:` check, and the `deep` codes of `ingress-ir1-crashes-*` (`INGRESS_CRASH_DEPTH=2`: the replayed turn killed).
 
 ### F5: the interrupted note names an attachment's file as if it were there
 
@@ -279,7 +279,8 @@ These are deliberate, or at least defensible. Each is pinned so that changing it
   - *Recommended: keep.*
 - **Q9: a note read by a turn whose settle write fails is read again after the next start.** `PendingNotesQueue.settle` cannot write, so the store still holds the note (persisted as in flight). After a restart the next turn reads it again, with the mark that says it "may already have partly answered it".
   - Pinned in `ingress-ir4-row-states` ("Q9"), as `told-twice:`.
-  - At-least-once for notes, labelled; the alternative loses the note. No recommendation yet. It shows in the enumeration only once F1 or F3 puts a turn after the replay in the same process.
+  - The same happens when a kill lands while the note's turn runs (the `deep` codes of `ingress-ir1-crashes-*` at `INGRESS_CRASH_DEPTH=2`).
+  - At-least-once for notes, labelled; the alternative loses the note. No recommendation yet. At depth 1 it shows in the enumeration only once F1 or F3 puts a turn after the replay in the same process.
 
 ## Gaps closed and not covered
 

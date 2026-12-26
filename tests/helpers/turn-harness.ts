@@ -118,6 +118,8 @@ interface SendOptions {
   from?: UsageSource;
   /** `silentDelivery`: its blocks are not the interactive reply (a background report's turn). */
   silent?: boolean;
+  /** More of the request, as a caller would set it (a memory-change note, attachments). */
+  request?: Pick<RunWithRetryRequest, "contextNote" | "images">;
 }
 
 type Deps = ConstructorParameters<typeof LiveSessionManager>[0];
@@ -274,6 +276,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
       steer,
       replyContext,
       ...(opts.silent ? { silentDelivery: true } : {}),
+      ...opts.request,
       onBlock: async (block: string) => {
         if (h.outcome) h.lateBlocks.push(block);
         sdk.event(`${id}:ship:${block}`);

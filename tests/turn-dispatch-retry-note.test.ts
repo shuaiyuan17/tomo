@@ -244,6 +244,36 @@ describe("the retry after a CLI death carries what Tomo saw of the dead attempt'
     expect(checkTrace(h)).toEqual([]);
   });
 
+  it("a steer folded into a turn that shipped and then died runs once on its own, with no note: the owner's calls are not the steer's to report", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ text: "a1" }, { gate: "g" }, { echo: true }, { tool: "Bash", id: "t1", input: { command: "a" } }, { signal: "SIGKILL" }]);
+    const t = h.send("p1");
+    await h.settle();
+    const s = h.steer("s1");
+    await h.settle();
+    scriptedSdk.gates.release("g");
+    await h.settle();
+    expect(t.outcome?.kind).toBe("rejected");
+    expect(s.folded).toBe(true);
+    expect(s.outcome).toEqual({ kind: "resolved", value: replyTo("s1") });
+    expect(notesFor("s1")).toEqual([undefined, undefined]);
+    expect(checkTrace(h)).toEqual([]);
+  });
+
+  it("a memory-change note written for the dead session is not carried to the retry; the retry note leads the prompt", async () => {
+    const h = createTurnHarness();
+    const prefix = '<tomo-event type="memory" name="changed" ts="x">\nline\n</tomo-event>\n\n';
+    let first: unknown;
+    const ticket = { before: [], prefix, get session() { return first ??= h.session(OWNER); } };
+    scriptedSdk.script([{ tool: "Bash", id: "t1", input: { command: "m" } }, { signal: "SIGKILL" }]);
+    h.send(`${prefix}p1`, { request: { contextNote: ticket as never } });
+    await h.settle();
+    const [dead, retry] = scriptedSdk.inputsOn(OWNER);
+    expect([dead!.text, dead!.note]).toEqual([`${prefix}p1`, undefined]);
+    expect(retry!.text).toBe("p1");
+    expect(retry!.note).toContain(`1. Tool "Bash"`);
+  });
+
   it("the owner's Stop pending when the CLI dies: ended stopped, no retry, so no note [P2]", async () => {
     const h = createTurnHarness();
     scriptedSdk.gates.arm("sdk.interrupt");

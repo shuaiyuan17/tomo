@@ -84,6 +84,14 @@ describe("InterruptedWakes", () => {
     expect(s.runs.map((r) => [r.target.channel.name, r.target.chatId])).toEqual([["telegram", "777"]]);
   });
 
+  it("a channel still retrying at start: no wake and no count, the mark kept for a later start", () => {
+    const s = setup({ [OWNER]: mark() }, { getChannel: (name) => ({ name, reachable: () => false }) as Channel });
+    s.wakes.wakeAfterStart(none, { countAttempts: true });
+    expect(s.tasks).toEqual([]);
+    expect(s.inbox.countWake).not.toHaveBeenCalled();
+    expect(s.stored.get(OWNER)?.attempts).toBe(0);
+  });
+
   it("after a clean stop it neither counts nor gives up", () => {
     const s = setup({ [OWNER]: mark({ attempts: 5 }) });
     s.wakes.wakeAfterStart(none, { countAttempts: false });

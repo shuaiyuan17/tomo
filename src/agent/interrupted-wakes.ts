@@ -77,6 +77,12 @@ export class InterruptedWakes {
         inbox.clearWake(key);
         continue;
       }
+      if (target.channel.reachable?.() === false) {
+        // Still retrying: an answer sent now would fail and use the note up. The
+        // mark stays for a later start; the session's next turn reads the note meanwhile.
+        log.info({ sessionKey: key, channel: target.channel.name }, "Interrupted-message wake held: its channel is not reachable yet");
+        continue;
+      }
       if (opts.countAttempts && mark.attempts >= WAKE_MAX_ATTEMPTS) {
         // Told once: only once the mark is gone.
         if (!inbox.clearWake(key)) continue;

@@ -1,6 +1,7 @@
 import { joinText, ownerT, type OwnerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import { classifyTurnError, isNotLoggedIn, withoutLoginInstruction, type TurnErrorClass } from "./api-errors.js";
+import type { SdkErrorKind } from "./sdk-signals.js";
 import { truncate } from "../truncate.js";
 
 /**
@@ -25,6 +26,8 @@ export interface SuppressedErrorReport {
   turnKind: OwnerText;
   /** The error text (thrown message or agent-error response). */
   detail: string;
+  /** The typed API error the turn ended on, when it ended on one: classifies the failure ahead of its text. */
+  errorKind?: SdkErrorKind;
   /** SDK session id of the session the turn ran on, for the compact hint. */
   sdkSessionId?: string;
   /** End time (epoch ms) of the session's last successful turn, when this
@@ -133,7 +136,7 @@ export class OwnerErrorNotifier {
    */
   async report(report: SuppressedErrorReport): Promise<boolean> {
     if (!this.deps.enabled()) return false;
-    const cls = classifyTurnError(report.detail);
+    const cls = classifyTurnError(report.detail, report.errorKind);
     const windowKey = `${report.noticeKey}\u0000${cls}`;
     const now = this.now();
     const prev = this.windows.get(windowKey);

@@ -195,6 +195,11 @@ export class SdkResultError extends Error {
   }
 }
 
+/** The typed API error a thrown turn error carries, if it is a result error that ended on one. */
+export function apiErrorKindOf(err: unknown): SdkErrorKind | undefined {
+  return err instanceof SdkResultError ? err.apiError?.kind : undefined;
+}
+
 /**
  * Owner input that was to join a running turn which stopped being eligible
  * before injection: it goes back to the FIFO queue as its own turn. Not a failure.

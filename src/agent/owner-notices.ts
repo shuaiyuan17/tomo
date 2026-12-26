@@ -15,6 +15,7 @@ import {
 } from "../sessions/keys.js";
 import type { ReplyTarget } from "../sessions/types.js";
 import { OwnerErrorNotifier } from "./owner-error-notice.js";
+import type { SdkErrorKind } from "./sdk-signals.js";
 import type { OwnerNoticeTarget } from "./turn-runner.js";
 
 export interface OwnerNoticesDeps {
@@ -180,7 +181,7 @@ export class OwnerNotices {
   }
 
   /** Fire-and-forget owner DM for a suppressed error; never throws. */
-  reportSuppressedError(sessionKey: string, target: OwnerNoticeTarget, detail: string): void {
+  reportSuppressedError(sessionKey: string, target: OwnerNoticeTarget, detail: string, errorKind?: SdkErrorKind): void {
     // A turn torn down by shutdown is not a failure worth a DM.
     if (this.stopping) return;
     const sdkSessionId = this.sessions.getSdkSessionId(sessionKey);
@@ -188,6 +189,7 @@ export class OwnerNotices {
     void this.ownerErrorNotifier.report({
       ...target,
       detail,
+      ...(errorKind ? { errorKind } : {}),
       ...(sdkSessionId ? { sdkSessionId } : {}),
       ...(lastGoodTurnAt !== undefined ? { lastGoodTurnAt } : {}),
     });

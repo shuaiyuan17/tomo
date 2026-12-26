@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { classifyTurnError, isContextOverflowError } from "../src/agent/api-errors.js";
+import { classifyTurnError, isContextOverflowError, isUsageLimitError } from "../src/agent/api-errors.js";
 import {
   OWNER_NOTICE_WINDOW_MS,
   OwnerErrorNotifier,
@@ -36,6 +36,47 @@ describe("classifyTurnError", () => {
     expect(classifyTurnError("API Error: 401 OAuth token has expired")).toBe("auth");
     expect(classifyTurnError("You've hit your limit · resets 5pm")).toBe("usage-limit");
     expect(classifyTurnError("API Error: 529 overloaded")).toBe("other");
+  });
+
+  it("recognises a usage limit whatever window the CLI names", () => {
+    for (const t of [
+      "You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)",
+      "You've hit your weekly limit · resets Dec 28, 6am (America/Los_Angeles)",
+      "You've hit your limit · resets 5pm",
+      "You've hit your session limit · resets 3:10pm (America/Los_Angeles)",
+      "You\u2019ve hit your 7-day limit",
+      "You've hit your Opus weekly limit · resets Mon 9am",
+      "  You've hit your 5-hour limit\n",
+    ]) {
+      expect(isUsageLimitError(t), t).toBe(true);
+      expect(classifyTurnError(t), t).toBe("usage-limit");
+    }
+  });
+
+  it("does not take other text for a usage limit", () => {
+    for (const t of [
+      "You've hit your stride",
+      "You've hit your head on the upper limit",
+      "You've hit your limitless potential",
+      "You've hit a wall · resets 5pm",
+      "The model said: You've hit your 5-hour limit",
+      "API Error: 529 overloaded",
+      "API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}",
+      "Something went wrong while I was working on that and the turn stopped early.",
+      "",
+    ]) {
+      expect(isUsageLimitError(t), t).toBe(false);
+      expect(classifyTurnError(t), t).toBe("other");
+    }
+  });
+
+  it("takes the typed API error ahead of the text, and the text when there is none", () => {
+    expect(classifyTurnError("A limit worded some new way", "rate_limit")).toBe("usage-limit");
+    expect(classifyTurnError("You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)", "unknown")).toBe("usage-limit");
+    expect(classifyTurnError("API Error: 529 overloaded", "overloaded")).toBe("other");
+    // A safeguard refusal or a refused login keeps its own class and recovery line.
+    expect(classifyTurnError(SAFEGUARD, "rate_limit")).toBe("safeguard");
+    expect(classifyTurnError("API Error: 401 OAuth token has expired", "rate_limit")).toBe("auth");
   });
 
   it("excerpts the first non-empty line, truncated", () => {
@@ -94,6 +135,19 @@ describe("OwnerErrorNotifier", () => {
     h.advance(OWNER_NOTICE_WINDOW_MS);
     expect(await h.notifier.report(report())).toBe(true);
     expect(h.sent[4]).not.toContain("more time");
+  });
+
+  it("names a usage limit and its reset time once, and folds the failures that follow into the next notice", async () => {
+    const h = make();
+    const limit = "You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)";
+    expect(await h.notifier.report(report({ detail: limit, errorKind: "rate_limit" }))).toBe(true);
+    for (let i = 0; i < 11; i++) expect(await h.notifier.report(report({ detail: limit, errorKind: "rate_limit" }))).toBe(false);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]).toContain("Kind: usage limit reached");
+    expect(h.sent[0]).toContain(limit);
+    expect(h.sent[0]).toContain("wait for the usage window to reset");
+    // The same text without the typed error (an error-shaped reply) lands in the same window.
+    expect(await h.notifier.report(report({ detail: limit }))).toBe(false);
   });
 
   it("does nothing when disabled", async () => {

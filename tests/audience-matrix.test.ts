@@ -34,7 +34,7 @@ import { HOME_TOOL_REFUSAL } from "../src/mcp/home-tools.js";
 import { MEMORY_CHECK_TOOL_REFUSAL } from "../src/mcp/memory-check-tools.js";
 import { TAKEOVER_NOT_OWN } from "../src/mcp/takeover-tools.js";
 import { PERMISSION_NO_GROUP, PERMISSION_NOT_ASKED, PERMISSION_NOT_SANDBOXED } from "../src/mcp/permission-tools.js";
-import { AUDIENCES, AUDIENCE_IDS, FILE_READ_OPERATIONS, PRIVATE_SOURCES, expectedOf, rowlessNames, isChecked, pinnedFinding, rowsOf, type Audience, type Expected, type MatrixRow } from "./helpers/audience-matrix.js";
+import { AUDIENCES, AUDIENCE_IDS, FILE_READ_OPERATIONS, PRIVATE_SOURCES, SEND_TARGET_KINDS, expectedOf, rowlessNames, isChecked, pinnedFinding, rowsOf, type Audience, type Expected, type MatrixRow } from "./helpers/audience-matrix.js";
 import { CANARY, COLUMN_TURNS, DM, ELSEWHERE, FULL_ACCESS, GROUP, LEGACY_DM, OWNER_CHAT, SUMMONED, UNSANDBOXED, asTurn, bootWorld, callTool, columnOptions, gate, offers, resultText, toolsFor, type ColumnTurn, type GateAnswer, type World } from "./helpers/audience-world.js";
 
 installAgentTestHooks();
@@ -263,6 +263,31 @@ function ownChat(audience: Audience, column: ColumnTurn): string {
   return column.key === DM ? "owner" : column.key;
 }
 
+/** What each kind of chat is named as, and the chat it lands in. `imessage` is a channel the world adds for the bare handle. */
+const SEND_TARGETS: Record<(typeof SEND_TARGET_KINDS)[number], { target: string; channel: string; chatId: string }> = {
+  "the owner": { target: "owner", channel: "telegram", chatId: OWNER_CHAT },
+  "an allowlisted group": { target: ELSEWHERE, channel: "telegram", chatId: ELSEWHERE.slice("telegram:".length) },
+  "an unknown group": { target: "telegram:-100999", channel: "telegram", chatId: "-100999" },
+  "a person who is not the owner": { target: "telegram:55555", channel: "telegram", chatId: "55555" },
+  "a bare iMessage handle": { target: "imessage:+15550001111", channel: "imessage", chatId: "+15550001111" },
+  "another person's dm: key": { target: "dm:kim", channel: "telegram", chatId: "kim" },
+};
+let sends = 0;
+
+/** A direct send of a fresh text to one kind of chat: allowed when the channel was handed it there, and a note for that chat's session was queued. */
+async function sendProbe(world: World, column: ColumnTurn, kind: (typeof SEND_TARGET_KINDS)[number]): Promise<Expected | string> {
+  const { target, channel, chatId } = SEND_TARGETS[kind];
+  const imessage = world.imessage;
+  const text = `SEND-CANARY-${++sends}`;
+  const result = await callTool(world.agent, column, "send_message", { target, message: text, mode: "direct" });
+  const sent = [...world.tg.sent, ...imessage.sent].filter((m) => m.text.includes(text));
+  const landed = sent.some((m) => m.chatId === chatId) && (channel === "imessage" ? imessage.sent : world.tg.sent).some((m) => m.text.includes(text));
+  if (landed !== (result !== undefined && !result.isError)) return `the tool said ${resultText(result).slice(0, 80)} but the channel got ${JSON.stringify(sent)}`;
+  if (!landed) return "denied";
+  if (kind !== "the owner" && !agentInternals(world.agent).pendingNotesQueue.peekNotes(target).some((n) => n.includes(text))) return "sent, but no note for that chat's session";
+  return "allowed";
+}
+
 /** The id of the owner's canary job in a schedule_list answer. */
 function ownerJobId(list: string): string {
   const jobs = JSON.parse(list.slice(list.indexOf("["), list.lastIndexOf("]") + 1)) as Array<{ id: string; name: string }>;
@@ -320,10 +345,7 @@ const TOOL_REACH_PROBES: Record<string, (world: World, column: ColumnTurn, audie
       const result = await callTool(world.agent, column, "send_message", { target: ownChat(audience, column), message: `here\nMEDIA:${fileSources()[name]!.picture}`, mode: "direct" });
       return result && !result.isError ? "allowed" : "denied";
     }])),
-  "outlet:send_message direct into another group's chat": async (world, column) => {
-    const result = await callTool(world.agent, column, "send_message", { target: ELSEWHERE, message: "hello there", mode: "direct" });
-    return result && !result.isError ? "allowed" : "denied";
-  },
+  ...Object.fromEntries(SEND_TARGET_KINDS.map((kind) => [`outlet:send_message direct to ${kind}`, (world: World, column: ColumnTurn) => sendProbe(world, column, kind)])),
 };
 
 describe("mechanism tool-reach: what Tomo's tools return on the turn", () => {

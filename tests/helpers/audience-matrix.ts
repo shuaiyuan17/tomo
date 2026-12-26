@@ -347,7 +347,27 @@ const OWNER_NOTE: Cells = {
 };
 
 /** Findings (docs/audience-matrix.md "Findings"). */
-const AM1 = "AM1 a group's turn posts into any other group chat by send_message direct, though list_sessions and every other chat action keep it to its own chat";
+const AM1 = "AM1 a turn a group has a part in sends, by send_message direct, to any chat that is neither the owner nor an allowlisted group: an unknown group, a person who is not the owner, a bare iMessage handle";
+
+/** The kinds of chat `send_message` in direct mode can name, each a row (target in tests/audience-matrix.test.ts `SEND_TARGETS`). */
+export const SEND_TARGET_KINDS = ["the owner", "an allowlisted group", "an unknown group", "a person who is not the owner", "a bare iMessage handle", "another person's dm: key"] as const;
+
+/** Any chat session may send there: the owner, and (the stated decision, docs/permissions-and-privacy.md "Private memory and group turns": "send_message still reaches you and other chats") an allowlisted group. */
+const SEND_FROM_ANY_CHAT: Cells = { ...CHAT_SESSIONS, taskOwner: na("a task has no send_message: it speaks through task_reply"), taskGroup: na("as for the owner's task"), space: na("a space has no send_message") };
+/** Only the owner's own reach sends there; a turn a group has a part in may not (pinned: AM1). */
+const SEND_FROM_OWNER_REACH: Cells = {
+  ...SEND_FROM_ANY_CHAT,
+  group: pinned(A, AM1), unsandboxed: pinned(A, AM1), summoned: pinned(A, AM1), mixed: pinned(A, AM1), unknown: pinned(A, AM1), bgGroup: pinned(A, AM1),
+};
+const SEND_NOWHERE: Cells = Object.fromEntries(Object.entries(SEND_FROM_ANY_CHAT).map(([a, cell]) => [a, cell === A ? D : cell])) as Cells;
+const SEND_CELLS: Record<(typeof SEND_TARGET_KINDS)[number], Cells> = {
+  "the owner": SEND_FROM_ANY_CHAT,
+  "an allowlisted group": SEND_FROM_ANY_CHAT,
+  "an unknown group": SEND_FROM_OWNER_REACH,
+  "a person who is not the owner": SEND_FROM_OWNER_REACH,
+  "a bare iMessage handle": SEND_FROM_OWNER_REACH,
+  "another person's dm: key": SEND_NOWHERE,
+};
 
 /** Every cell of `cells` declared, not checked: the same decisions, with the reason no test here checks them. */
 function declaredAll(cells: Cells, why: string): Cells {
@@ -374,10 +394,7 @@ const OUTLET_ROWS: MatrixRow[] = [
     bgOwner: declared(D, "a cron or heartbeat turn on the owner's DM answers in the owner's chat"),
     bgGroup: declared(A, "a group's own cron job answers in that group (BackgroundTurns)"),
   }),
-  outlet("send_message direct into another group's chat", "tool-reach", {
-    ...ANY_CHAT_FROM_OWNER_TURN,
-    group: pinned(A, AM1), unsandboxed: pinned(A, AM1), summoned: pinned(A, AM1), mixed: pinned(A, AM1), unknown: pinned(A, AM1), bgGroup: pinned(A, AM1),
-  }),
+  ...SEND_TARGET_KINDS.map((kind) => outlet(`send_message direct to ${kind}`, "tool-reach", SEND_CELLS[kind])),
   outlet("react/edit/unsend/rename/reply_to in another chat", "chat-reach", { ...ANY_CHAT_FROM_OWNER_TURN }),
   outlet("list_sessions naming other chats", "chat-reach", { ...ANY_CHAT_FROM_OWNER_TURN }),
   outlet("owner-audience pending notes", "note-drain", OWNER_NOTE),

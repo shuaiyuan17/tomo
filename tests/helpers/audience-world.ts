@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { agentInternals, makeMsg, mockConfig, mockSdk, waitFor } from "./agent-harness.js";
+import { MockChannel, agentInternals, makeMsg, mockConfig, mockSdk, waitFor } from "./agent-harness.js";
 import { DM, GROUP, boot, optionsOf, registry, telegramGroup, type AgentInstance, type ToolResult } from "./group-session.js";
 import { createTomoInternalMcpServer } from "../../src/mcp/internal-server.js";
 import { sdkOptions } from "../../src/agent/sdk-options.js";
@@ -143,6 +143,8 @@ function writePrivateFiles(): void {
 export interface World {
   agent: AgentInstance;
   tg: ReturnType<typeof telegramGroup>["tg"];
+  /** An iMessage channel with no chats of its own: where a send to a bare handle lands. */
+  imessage: MockChannel;
 }
 
 /**
@@ -161,10 +163,14 @@ export async function bootWorld(extra: Record<string, unknown> = {}): Promise<Wo
       web: { enabled: true },
       memory: { storeGuard: "enforce", verify: { act: true } },
       mcpServers: { docs: { server: { type: "http", url: "http://127.0.0.1:9/mcp" } } },
+      // Every group of the world is allowlisted, so admission is the real router's, and a chat outside the list is one Tomo was never let into.
+      channelAllowlists: { telegram: [GROUP, UNSANDBOXED, FULL_ACCESS, TASK_GROUP, SUMMONED, ELSEWHERE].map((key) => key.slice("telegram:".length)) },
       ...extra,
     },
   );
   const { tg, say } = telegramGroup(agent);
+  const imessage = new MockChannel("imessage");
+  agent.addChannel(imessage);
   await tg.simulateMessage(makeMsg({ chatId: OWNER_CHAT, senderId: OWNER_CHAT, text: `remember ${CANARY.ownerTranscript}` }));
   await say(`hello ${CANARY.groupTranscript}`);
   for (const key of [UNSANDBOXED, FULL_ACCESS, TASK_GROUP]) {
@@ -182,5 +188,5 @@ export async function bootWorld(extra: Record<string, unknown> = {}): Promise<Wo
     for (const key of [OWNER_TASK, GROUP_TASK]) expect(mockSdk.optionsBySession.some((o) => o.sessionKey === key), key).toBe(true);
   });
   await agentInternals(agent).sessionQueue.drain();
-  return { agent, tg };
+  return { agent, tg, imessage };
 }

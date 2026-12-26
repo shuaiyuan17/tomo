@@ -40,7 +40,7 @@ const OUTLET_MODULES: Record<string, string> = {
   "agent/delivery-pipeline.ts": "outlet:the turn's reply text",
   "agent/turn-runner.ts": "outlet:the turn's reply text",
   "voice/reply.ts": "outlet:the turn's reply text",
-  "agent/proactive-send.ts": "outlet:send_message direct into another group's chat",
+  "agent/proactive-send.ts": "outlet:send_message direct to an unknown group",
   "agent/owner-notices.ts": "outlet:the owner's notices (sendNotification)",
   "agent/doorbell.ts": "outlet:the owner's notices (sendNotification)",
   "agent/delivery-routing.ts": "outlet:the owner's notices (sendNotification)",

@@ -92,21 +92,30 @@ Each row names one mechanism. Each mechanism is one parametrised test, which wal
 
 Ranked by severity × likelihood.
 
-### AM1: a group's turn can post into another group's chat (low to medium)
+### AM1: a group can have Tomo message strangers from the owner's identity (medium × low to medium)
 
-**What happens.** `send_message` with `mode: "direct"` sends to any session key Tomo knows. It does this from a group's own turn (sandboxed or `unsandboxed`), from a summoned, mixed or unattributable turn on the owner's DM, and from a group's background turn.
+**What happens.** `send_message` with `mode: "direct"` sends to any chat the target names. That holds from a group's own turn (sandboxed or `unsandboxed`), from a summoned, mixed or unattributable turn on the owner's DM, and from a group's background turn. One row per target kind (`SEND_TARGET_KINDS`), each checked against the real tool. A send counts only if the channel was handed the text in that chat and a note was queued for that chat's session.
 
-The other chat actions keep such a turn to its own chat: `react_to_message`, `edit_message`, `unsend_message`, `rename_group_chat` and `reply_to` (`chatReach`). `list_sessions` names no other group. Delegate mode into another group is refused only when one of the two groups has a policy of its own.
+| Target | From a turn a group has a part in | The decision |
+|---|---|---|
+| The owner (`owner`, the owner's name, the owner's `dm:` key) | sent | allowed |
+| An allowlisted group | sent | allowed: the stated decision ([permissions-and-privacy.md](permissions-and-privacy.md#private-memory-and-group-turns): "`send_message` still reaches you and other chats"; `proactive-send.ts`: "a plain send may go to any chat") |
+| An unknown group (`telegram:-100999`, never allowlisted) | sent | **pinned: AM1** |
+| A person who is not the owner (`telegram:55555`) | sent | **pinned: AM1** |
+| A bare iMessage handle (`imessage:+1555…`): the iMessage channel sends to a bare handle, from the owner's Apple ID | sent | **pinned: AM1** |
+| Another person's `dm:` key (`dm:kim`) | refused | denied |
 
-**Reach.** A member of group A asks Tomo, in group A, to post into group B. To do it, the model must have B's session key (for example `telegram:-100…`). `list_sessions` does not give it from a group's turn, so the member must know or guess the key. Telegram group ids show in invite tooling and bots; iMessage chat GUIDs are hard to guess.
+Delegate mode refuses a target that is neither the owner nor a group (`delegateToSession`); direct mode is the inconsistent one.
 
-**What leaks, and what does not.** A's own content, and anything A's turn can read (shared memory, A's own transcript), can reach B. Private memory cannot: the turn is barred from it, and a private attachment is refused (`proactive-send.ts`).
+**Reach.** A member of a group asks Tomo, in the group, to send a message to a number, a handle or a chat id. Nothing else is needed: the target is the member's own text. `list_sessions` hides other chats, but this target needs no catalog.
 
-**What limits it.** The owner can turn `send_message` off for a group with `tomoTools.deny` or the QA preset.
+**What is carried.** Up to 4,000 characters (the tool's limit) of anything the turn can read: the group's own conversation, shared memory. Plus attachments not barred for the caller. Private memory cannot leave this way: the turn is barred from it, and a private attachment is refused (rows `… by send_message MEDIA`). A note is also queued into the target's session, so a later turn there reads it.
 
-**Pinned by** the `pinned` cells of the `send_message direct into another group's chat` row (`tests/audience-matrix.test.ts`, mechanism `tool-reach`).
+**Severity.** Medium: impersonation and spam from the owner's own Telegram account or Apple ID. Likelihood low to medium: a group member only has to ask, and the model may comply.
 
-**Recommendation.** Give a plain direct send the same reach rule as the other chat actions (`chatReach`): a barred turn may send to its own chat and to the owner, nowhere else. Or decide that posting into other groups is intended, and flip the cells to `allowed`.
+**What limits it today.** The owner can turn `send_message` off for a group (`tomoTools.deny`, or the QA preset).
+
+**Smallest fix** (not made here). In `sendToSession`, when the caller is barred (`isPrivateMemoryBarred(callerSessionKey)`), refuse any target that is neither the owner's `dm:` key nor an allowlisted group. This mirrors delegate mode's check. Then flip the three `pinned` rows' cells to `denied`.
 
 ### A note, not a defect: a plain-text mention of `private/` stays in `MEMORY.md`
 

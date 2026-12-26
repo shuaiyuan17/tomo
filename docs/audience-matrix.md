@@ -119,7 +119,7 @@ Delegate mode refuses a target that is neither the owner nor a group (`delegateT
 
 ### A note, not a defect: a plain-text mention of `private/` stays in `MEMORY.md`
 
-The shared and group prompt variants drop the `MEMORY.md` lines that link into `private/` with a Markdown link. A line that names a private file in plain text (`see private/health.md`) stays, by design: `MEMORY.md` is shared, and the line names a file without its content. The prompt test pins the link form. If a plain mention should count as private too, that is a change to `PRIVATE_LINK_RE`.
+The shared and group prompt variants drop the `MEMORY.md` lines that link into `private/` with a Markdown link. A line that names a private file in plain text (`see private/health.md`) stays: `MEMORY.md` is shared, and the line carries no file content. But a file's name can itself be sensitive (`private/divorce-lawyer.md`). Extending the stripping to a plain `private/` path is cheap: one pattern, `PRIVATE_LINK_RE` in `src/workspace/`. The prompt test pins the link form today.
 
 ## Declared-only cells
 

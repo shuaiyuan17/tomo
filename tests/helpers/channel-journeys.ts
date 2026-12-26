@@ -455,14 +455,16 @@ const sendFailsOnce: JourneyRun = async ({ h, side }) => {
   expect(h.transcript(OWNER_KEY).at(-1)).toEqual({ role: "assistant", content: "Retry me." });
 };
 
-const sendFailsForGood: JourneyRun = async ({ h, side }) => {
+const sendFailsForGood: JourneyRun = async ({ h, side, other }) => {
   h.repliesAssertedByJourney("replies in its own words, one never delivered");
   scriptedSdk.script([{ text: "This never arrives." }, { result: "success" }]);
   side.failSends("refused", 2);
   side.owner("ping");
   await h.idle();
-  await h.advance(1_000);
-  expect(textsIn(side, side.ownerChat)).toEqual([]);
+  await h.advance(60_000);
+  // Nothing reaches the owner, on this app or the other, until they write again.
+  expect(textsIn(side, side.ownerChat), pinnedJourney("CJ3")).toEqual([]);
+  expect(textsIn(other, other.ownerChat), pinnedJourney("CJ3")).toEqual([]);
   // Recorded as not delivered, and the next turn is told.
   expect(h.transcript(OWNER_KEY).at(-1)?.content).toMatch(/^\[delivery failed\]/);
   scriptedSdk.script([{ text: "Sorry, trying again." }, { result: "success" }]);
@@ -961,7 +963,7 @@ export const JOURNEYS: Journey[] = [
   },
   {
     id: "send-fails-for-good",
-    title: "a send refused twice: recorded as not delivered, and the next turn is told",
+    title: "a send refused twice: recorded as not delivered, the owner told nothing until they write again (CJ3), then the turn is told",
     telegram: sendFailsForGood,
     imessage: sendFailsForGood,
     web: { notApplicable: "the web channel publishes to its own process (no provider send to fail)" },

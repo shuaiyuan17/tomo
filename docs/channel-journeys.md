@@ -51,16 +51,28 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
   - RPC errors (definite refusals), a child that dies mid-request (`sentThenDie`: the send landed), a child that never answers.
   - Process death.
 - **Does not model**:
-  - imsg's debounce of own rows
+  - imsg's debounce of own rows (`debounce_ms`)
   - attachment conversion (`convert_attachments` is ignored)
   - still-downloading attachments
   - the bridge's real capability probe (a fixed one is passed)
   - AppleScript failures
-  - edits arriving on the stream (an edit rewrites a row, and the stream carries new ROWIDs only)
+  - edits arriving on the stream (assumed not to: see below)
   - group renames and membership
   - SMS/RCS group GUID shapes beyond `any;+;…`
   - Contacts
 - **Shape from**: the RPC methods and parameters the channel sends (`imessage-imsg.ts`, `imsg-rpc.ts`) and the watch-row fields it reads (`imsg-watch-row.ts`).
+- **Assumed about imsg, which the repository cannot confirm.** Each assumption names the journeys that rest on it.
+  - **No `since_rowid` starts from the newest row.** Rests on: `watch-dies-before-first-row` (CJ2).
+  - **`since_rowid` is exclusive.** Rests on: `restart-before-ack`, `restart-after-ack`, `inbound-breaks`, `sms-dm-dropped` (the cursor checks).
+  - **Tomo's own rows are streamed after the send's answer, with no debounce.** The fake streams them at once. Rests on: every iMessage journey that sends, which must skip its own rows.
+  - **The GUID shapes are `any;-;`, `SMS;-;`, `RCS;-;`, `iMessage;-;` for DMs and `any;+;` for groups.** Rests on: `sms-dm-dropped`, `owner-handle-spelling`, `unlisted-group-dropped`.
+  - **An RPC error means nothing was sent, and -32004 refuses before queueing.** Rests on: `send-fails-once`, `send-fails-for-good`, `provider-busy`. (`send-ambiguous` is a child dying after the send landed.)
+  - **No edit of a message reaches the watch.** This is why `edit-ignored` is n/a on iMessage.
+- **What the installed binary (imsg 0.22.3, read with `strings`, not run) is consistent with**:
+  - The SQL fragments `WHERE m.ROWID > ?` (an exclusive `since_rowid`) and `SELECT MAX(ROWID) FROM message` (a start at the newest row).
+  - The parameter names `since_rowid` and `debounce_ms`, and the text `Mutation lane blocked`. The debounce exists, so streaming own rows without it is a simplification.
+  - Its examples show only `iMessage;-;` and `iMessage;+;` GUIDs.
+  - It mentions `date_edited` inside a column expression. That settles nothing about edits reaching the watch.
 
 ### What no journey models
 
@@ -104,7 +116,7 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
 | `attachment-document-in` | covered | covered | `chat-media.e2e.ts` |
 | `attachment-video-in` | covered | covered | not covered: no browser test sends a video |
 | `send-fails-once` | covered | covered | n/a: no provider send to fail |
-| `send-fails-for-good` | covered | covered | n/a: no provider send to fail |
+| `send-fails-for-good` | covered (pins CJ3) | covered (pins CJ3) | n/a: no provider send to fail |
 | `send-ambiguous` | covered | covered | n/a: no provider send to fail |
 | `send-gateway-5xx` | covered (pins CJ4) | n/a: an RPC error is assumed to mean nothing sent | n/a: no provider send to fail |
 | `provider-busy` | covered | covered | n/a: no provider to be busy |
@@ -143,27 +155,36 @@ Pinned with `pinnedJourney("<id>")`, so a fix fails the pin and says to update t
 
 | Id | Finding | Severity | Likelihood |
 |---|---|---|---|
-| CJ1 | A reply that went out is recorded only when its turn ends, so a crash anywhere in the rest of the turn makes the restart's wake read "nothing sent" | Low to medium | Low to moderate |
+| CJ1 | A reply that went out is recorded only when its turn ends, so a crash anywhere in the rest of the turn makes the restart's wake read "nothing sent" | Low to medium | Low |
 | CJ2 | The imsg watch child dying before the first row was ever handled loses the rows that arrive while it restarts | Medium | Very low |
+| CJ3 | A reply the provider refused twice leaves the owner in silence until they write again | Low | Low |
 | CJ4 | A Telegram send answered with a 5xx is read as nothing sent and re-sent, so one carried out before the error lands twice | Low | Low |
 
 ### CJ1: a delivered block is unrecorded until the turn ends
 
-- **Sequence**: a turn ships a text block (`deliverBlock`), then keeps working: tool calls, or more text. The transcript entry for the whole response is written after the `result` event (`recordWholeResponse` in `turn-runner.ts`). The process dies (crash, kill, OOM, power) before then. At the next start the inbox note says the record "showed nothing sent after it". The wake answers again.
-- **How it relates to F10** (`docs/ingress-recovery-invariants.md`): F10 describes this outcome. It puts the window at "the time between a send returning and its transcript append" and rates it low. The journey shows the append comes at the end of the turn, not after the send. The window is therefore the rest of the turn, which for a turn that says "Looking now." and then runs tools is seconds to minutes. A clean stop is not affected (`stop-after-reply`): shutdown records what went out first.
-- **Owner sees**: the same answer twice after a crash mid-turn, unless the model follows the wake prompt's mitigation. That prompt says to check its own SDK conversation, which does hold the reply. The scripted model cannot follow it, so the duplicate in the pin is partly an artefact of the fake model. The missing record is not: it is real product behaviour.
+- **Sequence**: a turn ships a text block (`deliverBlock`), then keeps working: tool calls, memory writes, or more text. Per-block transcript entries are deferred, and the turn's one entry for the whole response is written after the `result` event (`recordWholeResponse` in `turn-runner.ts`). An independent review confirmed this from the code. The process then exits uncleanly (crash, kill, OOM, power) before that write. At the next start the inbox note says the record "showed nothing sent after it", and the wake answers again.
+- **Owner sees**: an answer, then trailing memory or tool work, then an unclean exit, then the same answer again from the wake. Nothing is lost. A clean stop records what went out first, so it is not affected (`stop-after-reply`). The wake prompt asks the model to check its own SDK conversation, which does hold the reply. The scripted model cannot follow that, so the second answer in the pin is partly an artefact of the fake model. The missing record is real product behaviour.
+- **How it relates to F10** (`docs/ingress-recovery-invariants.md`): F10 describes this outcome. Its window is the rest of the turn after the first delivered block, not only the time between a send and its append. F10 there is corrected to say so.
 - **Reach**: an unclean exit during any turn that keeps working after its first delivered block.
-- **Fix** (M): record each block as it ships, marked of unknown delivery until the send settles (F10's fix), or make the wake note read the delivery trace rather than the transcript.
+- **Fix** (S): write each delivered block's transcript entry when its send settles. `recordedAny` already stops the whole-response write from adding a second copy.
 - **Tests**: `kill-after-reply` (both channels).
 
 ### CJ2: a watch restart with no cursor starts from now
 
-- **Sequence**: on a home where no iMessage row has been handled yet, the cursor is 0 and there is no cursor file. The watch child exits. During the restart back-off (1 s first) the owner sends a message. The resubscribe has no `since_rowid`, so imsg starts from the newest row and the message is never streamed. The inbound watchdog deliberately does nothing without a cursor (`imsg-inbound-watchdog.ts`).
+- **Sequence**: every path through a watch row advances the cursor: a message, Tomo's own row, a dropped row, a reaction, an empty row. So the cursor is 0, with no cursor file, only before the first row of any kind on a home. In that window the watch child exits, and the owner sends a message during the restart back-off (1 s first). The resubscribe has no `since_rowid`, so imsg starts from the newest row and the message is never streamed. A daemon restart in the same window loses rows the same way: the new process subscribes with no `since_rowid`. The inbound watchdog deliberately does nothing without a cursor (`imsg-inbound-watchdog.ts`).
 - **Owner sees**: no answer to that message, and nothing tells them. Later messages are answered.
-- **Reach**: the first message(s) after installing, or after the cursor file was unreadable (logged as an error), plus a watch child crash in that window. The same holds after an unreadable cursor, which the channel already reports.
-- **Artefact check**: this rests on imsg starting from "now" without `since_rowid`. That is the fake's assumption, shared by the channel's own code and log text. If imsg instead replays some backlog, the finding narrows.
-- **Fix** (S): at the first subscribe with no cursor, persist chat.db's current max ROWID as the cursor (`newestInboundRowAfter(0)` already reads it), so every resubscribe has a floor.
-- **Tests**: `watch-dies-before-first-row`.
+- **Reach**: the first row after installing, or after the cursor file could not be read (which the channel logs as an error), together with a watch child crash or a daemon restart before it.
+- **Artefact check**: this rests on imsg starting from the newest row when given no `since_rowid` (see the imsg assumptions above).
+- **Fix** (S): at the first subscribe with no cursor, read `SELECT MAX(ROWID) FROM message` and pass it as `since_rowid`. Do not use `newestInboundRowAfter(0)`, which skips Tomo's own rows. Persist it as the cursor, or keep it only in memory when the cursor file is unreadable.
+- **Tests**: `watch-dies-before-first-row` (the child restart; the daemon restart is the same subscribe and is not run separately).
+
+### CJ3: a reply refused twice leaves the owner in silence
+
+- **Sequence**: a block's send is refused (nothing sent), re-sent once, and refused again. It is recorded `[delivery failed]`, and a note for the model is queued for the session's next turn. Nothing else happens until the owner writes again.
+- **Owner sees**: no answer, and no notice, until they write again. Then the model is told and may send it again.
+- **Reach**: two definite refusals about a second apart, for example a Telegram bot blocked and unblocked, or Messages signed out.
+- **Fix** (S): send the owner a short notice on another of their channels, if one is up. The owner's other app could carry it.
+- **Tests**: `send-fails-for-good` (both channels).
 
 ### CJ4: a Telegram 5xx is read as "nothing sent"
 
@@ -175,7 +196,6 @@ Pinned with `pinnedJourney("<id>")`, so a fix fails the pin and says to update t
 
 ### Observed, not counted as defects
 
-- **A reply refused twice by the provider** (`send-fails-for-good`) is recorded `[delivery failed]`. The model is told only at the owner's next turn. Until the owner writes again they see silence, and no notice goes out. This is as designed (a dead channel cannot carry a notice either), and it is listed here so the choice stays visible.
 - **`/summon` output** goes to the owner's DM on the channel they last used, which can be the other app than the group's (`replyPolicy: last-active`). The journey makes the owner write first so the DM is on the group's app.
 - **A Telegram reaction** to Tomo's reply runs an owner turn with a `[tapback: like]` marker. Whether to answer is the model's call; the scripted model always answers.
 

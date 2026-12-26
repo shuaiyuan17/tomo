@@ -439,7 +439,7 @@ function declaredHooks(plugin: string): string | null {
  * escapes). Text that reads like one counts too: a plugin left out by mistake
  * is named in the log.
  */
-const HOOKS_KEY = /\bhooks\s*:(?:\s|$)|["']hooks["']\s*:|^[ \t]*\?\s|(?:^|[{,])[ \t]*\*\S+[ \t]*:|"[^"\n]*\\[^"\n]*"[ \t]*:/m;
+const HOOKS_KEY = /\bhooks\s*:|["']hooks["']\s*:|^[ \t]*\?\s|(?:^|[{,])[ \t]*\*\S+[ \t]*:|"[^"\n]*\\[^"\n]*"[ \t]*:/m;
 
 /** The first Markdown file under `dir` whose front matter has a `hooks` key. `node_modules` too: a manifest can name skills there. */
 function markdownWithHooks(dir: string, seen: Set<string>): string | null {

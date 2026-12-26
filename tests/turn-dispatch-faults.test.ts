@@ -1870,7 +1870,7 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
     });
   }
 
-  it("F16 (closed, a fake's artefact): two Stops' interrupts answered together end the turn once, as the real CLI does, and the next message runs as its own turn [B2]", async () => {
+  it("two Stops' interrupts answered together end the turn once, as the real CLI does, and the next message runs as its own turn (F16) [B2]", async () => {
     const h = createTurnHarness({ unowned: true });
     scriptedSdk.script([{ text: "a1" }, { gate: "hold" }, { text: "a2" }, { result: "success" }]);
     const t = h.send("p1");
@@ -2007,7 +2007,7 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
     await expectHealthy(h);
   });
 
-  it("F15 (fixed): the turn's result arriving while Stop's interrupt is held, then the CLI refusing it: the result settled stopped, so Stop says stopped, as recorded [P1]", async () => {
+  it("the turn's result settling stopped while Stop's interrupt is held, then the CLI refusing it: Stop says stopped, as recorded (F15) [P1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.script([{ tool: "Bash" }, { gate: "hold" }, { text: "done" }, { result: "success" }]);
     const t = h.send("p");

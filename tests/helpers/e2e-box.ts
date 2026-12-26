@@ -35,3 +35,16 @@ export async function settledBox(locator: Locator, timeout = 10_000): Promise<Bo
 export async function boxValue(locator: Locator, key: keyof Box): Promise<number> {
   return (await locator.boundingBox())?.[key] ?? Number.NaN;
 }
+
+/** The element's scroll position once it has stopped moving (a wheel, a smooth scroll): two readings in a row the same. */
+export async function settledScroll(locator: Locator, timeout = 10_000): Promise<number> {
+  let last = Number.NaN;
+  let settled: number | null = null;
+  await browserExpect.poll(async () => {
+    const top = await locator.evaluate((el) => el.scrollTop);
+    if (top === last) settled = top;
+    last = top;
+    return settled !== null;
+  }, { timeout, intervals: [50] }).toBe(true);
+  return settled!;
+}

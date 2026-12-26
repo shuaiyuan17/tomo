@@ -24,7 +24,7 @@ import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
 import { uploadsDir } from "../../src/web/uploads.js";
 import { solidPng } from "../helpers/png.js";
-import { settledBox } from "../helpers/e2e-box.js";
+import { settledBox, settledScroll } from "../helpers/e2e-box.js";
 
 installAgentTestHooks();
 let agent: Agent;
@@ -53,8 +53,10 @@ function seed(count: number): void {
   const t = Date.now() - 3_600_000;
   for (let i = 0; i < count; i++) store.append("dm:owner", { role: i % 2 ? "assistant" : "user", channel: "web", timestamp: t + i * 60_000, content: i === count - 1 ? LAST : `Line ${i}\n\nwith a second paragraph` });
 }
-async function open(options: BrowserContextOptions = {}, opening = false): Promise<Page> {
+async function open(options: BrowserContextOptions = {}, opening = false, prepare?: (page: Page) => Promise<unknown>): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, ...options });
+  // First, so what the script below wraps is what `prepare` put in place (a held clock's timers).
+  await prepare?.(page);
   await page.addInitScript(() => {
     const w = window as typeof window & { held$: Animation[]; sizes$: number[] };
     w.held$ = []; w.sizes$ = [];
@@ -80,7 +82,7 @@ async function open(options: BrowserContextOptions = {}, opening = false): Promi
   await browserExpect(page.getByText(LAST)).toBeVisible();
   await settledBox(page.getByText(LAST));
   // Past the opening, when the rows still take their size.
-  if (!opening) await page.waitForTimeout(800);
+  if (!opening) await page.waitForTimeout(800); // wait-ok: the opening is a time the page sets (OPENING_MS, 600 ms), not an event
   return page;
 }
 const input = (page: Page) => page.getByRole("textbox", { name: "Message Tomo" });
@@ -107,6 +109,9 @@ function inbound(content: string, role: "user" | "assistant" = "user"): void {
 }
 /** How often a message with `text` in it faded in. */
 const fadedIn = (page: Page, text: string) => page.evaluate((text) => (window as typeof window & { came$: Element[] }).came$.filter((el) => el.textContent?.includes(text)).length, text);
+/** The message's entrance class has gone (useAppeared holds it for APPEARED_HOLD_MS): it no longer rises when it is put back in the page. */
+const entranceOver = (page: Page, text: string) =>
+  browserExpect(page.locator("[data-slot=message-entrance]").filter({ hasText: text })).not.toHaveClass(/motion-enter/);
 /** What the browser tells the page when its tab is left, and come back to. */
 const background = (page: Page, hidden: boolean) => page.evaluate((hidden) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden }); document.dispatchEvent(new Event("visibilitychange")); }, hidden);
 const MULTI = "One\nTwo\nThree\nFour\nFive";
@@ -223,7 +228,7 @@ it("rows the reader scrolls to while the list moves move with it: no gap opens b
   await history(page).hover();
   await page.mouse.wheel(0, -900);
   await browserExpect.poll(() => toEnd(page)).toBeGreaterThan(800);
-  await page.waitForTimeout(200);
+  await settledScroll(history(page));
   const offsets = await history(page).evaluate((el) => [...el.querySelectorAll("[data-message-id]")]
     .filter((row) => { const r = row.getBoundingClientRect(), v = el.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom; })
     .map((row) => Math.round(row.firstElementChild!.getBoundingClientRect().top - row.getBoundingClientRect().top)));
@@ -288,6 +293,9 @@ it("every message that comes while the page is looked at comes in the same way, 
   await comes("From the phone, meanwhile.");
   expect(Math.abs(await topOf(page, "Not recorded yet") - mine)).toBeLessThan(1.5);
   expect(await page.locator("[data-message-id]").last().textContent()).toContain("Not recorded yet");
+  // Its entrance over before the next read moves it under "Not recorded yet": a move while it rises
+  // replays the rise (the pinned test below), which is not what this test is about.
+  await entranceOver(page, "From the phone, meanwhile.");
   await page.unroute("**/sessions/*/messages*");
 
   // A read that fails once.
@@ -299,6 +307,37 @@ it("every message that comes while the page is looked at comes in the same way, 
 
   expect(await page.evaluate(() => (window as typeof window & { cut$: string[] }).cut$)).toEqual([]);
   expect(await fadedIn(page, LAST)).toBe(0);
+});
+
+// A known product bug, pinned as it is (docs/flaky-tests.md): React moves a row's element when the
+// order changes, a moved element starts its CSS entrance again from nothing (it blinks out and rises
+// again), and the entrance hold ending then cuts that short. Fixed, the count below is 1: make it so.
+it("pinned bug: a message moved while it rises (the history catching up with one's own message above it) rises a second time", async () => {
+  seed(30);
+  const page = await open({}, false, (page) => page.clock.install());
+  await page.route("**/sessions/*/messages*", async (route) => {
+    const response = await route.fetch({ headers: { ...await route.request().allHeaders(), "sec-fetch-site": "same-origin" } }), body = await response.json() as { messages: Array<{ content: string }> };
+    await route.fulfill({ response, json: { ...body, messages: body.messages.filter((m) => !m.content.includes("Not recorded yet")) } });
+  });
+  hold();
+  await input(page).fill("Not recorded yet"); await input(page).press("Enter");
+  await browserExpect.poll(() => fadedIn(page, "Not recorded yet")).toBe(1);
+  inbound("From the phone, meanwhile.");
+  await browserExpect.poll(() => fadedIn(page, "From the phone, meanwhile.")).toBe(1);
+  // The page's clock stands still from here and moves 4 ms at a time, so the entrance is still held
+  // (well inside APPEARED_HOLD_MS) when the read lands, however slow the machine.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1);
+  await page.unroute("**/sessions/*/messages*");
+  inbound("And the history caught up.");
+  for (let i = 0; i < 40 && await fadedIn(page, "And the history caught up.") === 0; i++) {
+    await page.clock.runFor(4);
+    await page.waitForTimeout(50); // wait-ok: a poll's interval while the read is on its way; the held clock bounds the loop, not this
+  }
+  expect(await fadedIn(page, "And the history caught up.")).toBe(1);
+  // Recorded now, one's own message has moved above it.
+  const order = await page.locator("[data-message-id]").evaluateAll((rows) => rows.slice(-3).map((row) => row.textContent ?? ""));
+  expect(order.map((text) => ["Not recorded yet", "From the phone, meanwhile.", "And the history caught up."].findIndex((said) => text.includes(said)))).toEqual([0, 1, 2]);
+  expect(await fadedIn(page, "From the phone, meanwhile.")).toBe(2);
 });
 
 it("a message recorded above one still on its way, mid-glide: each row goes on from where it is, and none of them hops", async () => {
@@ -351,14 +390,14 @@ it("a reader up in the history is not moved by what comes, nor by a suggestion",
   await history(page).hover();
   await page.mouse.wheel(0, -700);
   await browserExpect.poll(() => toEnd(page)).toBeGreaterThan(400);
-  await page.waitForTimeout(300);
+  await settledScroll(history(page));
   const top = await history(page).evaluate((el) => el.scrollTop), was = await topOf(page, LAST);
   store.append("dm:owner", { role: "assistant", channel: "telegram", content: "Something new.", timestamp: Date.now() });
   watchBus.publish({ type: "transcript", ts: Date.now(), sessionKey: "dm:owner", role: "assistant", channel: "telegram", text: "x" });
   await browserExpect(page.getByText("Something new.")).toBeAttached();
   watchBus.publish({ type: "sdk", ts: Date.now(), sessionKey: "dm:owner", signal: { kind: "suggestion", text: "Show me" } } as Parameters<typeof watchBus.publish>[0]);
   await browserExpect(page.getByRole("button", { name: "Show me" })).toBeVisible();
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: a window in which the list must not move
   expect(await history(page).evaluate((el) => el.scrollTop)).toBe(top);
   expect(await topOf(page, LAST)).toBeCloseTo(was, 0);
   expect(await gliding(page)).toBe(0);
@@ -377,7 +416,7 @@ it("a reader up in the history keeps their place as rows above change height, an
   await history(page).hover();
   await page.mouse.wheel(0, -1500);
   await browserExpect.poll(() => toEnd(page)).toBeGreaterThan(1000);
-  await page.waitForTimeout(300);
+  await settledScroll(history(page));
   /** The first row on screen, and where it is. */
   const place = () => history(page).evaluate((el) => {
     const top = el.getBoundingClientRect().top, row = [...el.querySelectorAll<HTMLElement>("[data-message-id]")].find((row) => row.getBoundingClientRect().bottom > top)!;
@@ -395,7 +434,7 @@ it("a reader up in the history keeps their place as rows above change height, an
   // (Pressed by script: a real click would first scroll the button into view.)
   await page.getByRole("button", { name: "Load earlier messages" }).evaluate((el: HTMLElement) => el.click());
   await browserExpect.poll(() => rows.count()).toBeGreaterThan(shown);
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: a window in which what is read must not move
   await expectStill(was, "earlier messages");
 });
 
@@ -421,7 +460,7 @@ it("a sent picture has its size from the first moment: its message never changes
   expect(await thumb.locator("img").first().evaluate((el: HTMLImageElement) => [el.src.slice(0, 5), el.complete && el.naturalWidth])).toEqual(["blob:", 320]);
   filed();
   await browserExpect(thumb).toHaveAttribute("data-loaded", "true");
-  await page.waitForTimeout(100);
+  await page.waitForTimeout(100); // wait-ok: a window in which the row must keep its height
   expect(await page.evaluate(() => [...(window as typeof window & { heights$: Set<number> }).heights$])).toHaveLength(1);
 });
 
@@ -458,7 +497,7 @@ it("a flick that goes on past the end never scrolls the list (it would end Safar
   await history(page).evaluate((el) => { const w = window as typeof window & { wheels$: number }; w.wheels$ = 0; el.addEventListener("wheel", () => { w.wheels$++; }); });
   for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 40);
   await browserExpect.poll(wheels).toBe(8);
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(200); // wait-ok: a window in which nothing may write the scroll position
   expect(await writes(page)).toBe(0);
   inbound("Came after.\n\nWith more.", "assistant");
   await browserExpect(page.getByText("Came after.")).toBeAttached();
@@ -524,7 +563,7 @@ it("with reduced motion everything is simply in place: no glide for a message, a
   const answer = hold();
   await input(page).fill(MULTI); await input(page).press("Enter");
   await browserExpect(page.locator("article.message.user").filter({ hasText: "Five" })).toBeVisible();
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(200); // wait-ok: a window in which a glide would have started; none may
   answer("Done.");
   await browserExpect(page.getByText("Done.", { exact: true })).toBeVisible();
   mockSdk.queryControllers.at(-1)!.pushEvent({ type: "prompt_suggestion", suggestion: "Try it again" });

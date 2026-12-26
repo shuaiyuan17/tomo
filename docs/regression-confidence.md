@@ -15,7 +15,7 @@ The snapshots are records of that day and are not kept up to date. This file is.
 
 - **High inside the harnessed core.** Turn dispatch, ingress and recovery, transcript rewrites and the stores are killed or faulted at every durable write point, and their checkers are tested on the raising and the non-raising side (`docs/*-invariants.md`).
 - **Low at the edges of what the tests simulate:** the real Claude CLI and SDK, the channel adapters, a real browser other than Chromium, macOS, and the installed package.
-- **The merge gate does not hold by itself.** `main` is protected with an empty list of required checks, no ruleset and no required review. Merging on green is a convention.
+- **The merge gate does not hold by itself.** `main` is protected (changes go through a PR, administrators included, no force push) and "require branches to be up to date" is on, but the list of required checks is empty, so neither a red check nor a stale branch stops a merge. No ruleset, no required review. Merging on green is a convention.
 
 ## What the escaped bugs say
 
@@ -41,6 +41,8 @@ Of 65 classified product defects in about 420 merged PRs:
 
 The owner found 21 of the 65 in real use, 8 of them in the web UI and the channels.
 
+A second, independent sample of 19 of the fixes, attributed by `git blame`, put regressions nearer 15% than 11%, and found 6 of the 19 were defects in a feature merged 0 to 11 days earlier. Commit messages almost never say which PR introduced a defect, so reading messages alone undercounts regressions. Either way the larger group is the same: **a feature merges with paths nobody ran**, per session kind and per outlet. That is the fear about large changes in another form, and it is why items 5 and 6 rank where they do.
+
 Two cautions on reading these. The window was 20 days of deliberate bug hunting, so the proportions describe that period. And every row is a defect that escaped, so "no regression was caught on the PR that introduced it" is true by selection and is not a measure of the gate.
 
 ## What to keep
@@ -61,14 +63,16 @@ Status: `open`, `started`, `done`, or `owner` (only the repository's admin can d
 |---|---|---|---|
 | 1 | Require the `ci passed` check on `main` | Nothing is required to merge | `owner`, see below |
 | 2 | Browser tests whose red means a defect: root causes fixed, a rule against new bare waits, a short quarantine list | 7 of 11 failures on `main` in ten days were flakes; a required check must be trustworthy | `started` |
-| 3 | A real-CLI probe suite that runs when the SDK version changes, and an enforced exact pin | 15 defects and 3 of the 7 regressions came from the CLI or SDK | `open` |
-| 4 | A CI report of deleted tests, new skips, rewritten fixtures, a lowered floor or grown suppressions, each needing a stated reason | Nothing compares a PR's tests with its base | `open` |
+| 3 | A real-CLI probe suite that runs when the SDK version changes | 15 defects and 3 of the 7 regressions came from the CLI or SDK | `open` |
+| 3a | The SDK's exact pin held by a test (`tests/agent-sdk-pin.test.ts`) | The rule was a comment, and an install wrote a caret range the next day | `done` |
+| 4 | A CI report of deleted tests, new skips, rewritten fixtures, a lowered floor or grown suppressions, each needing a stated reason; and a label, set from the paths a PR touches (privacy, migrations, deleting data), that marks it as needing a person's review | Nothing compares a PR's tests with its base; "review what is hard to undo" has no mechanism | `open` |
 | 5 | Channel journeys: a fake Bot API and a fake `chat.db` wired to the real agent, with a journey table | Telegram and iMessage are never tested end to end | `started` |
 | 6 | An audience matrix over every tool, outlet and private source, and a behaviour table per session kind, each with a meta test that fails on a missing row | 9 privacy defects fixed one path at a time; 8 behaviours never decided | `started` |
-| 7 | Nightly deep runs: every turn ordering, crash depth 2, a shifted clock and zone, the full suite on macOS | CI runs 240 of 8,000 orderings; macOS-only tests run nowhere | `open` |
+| 7 | Nightly deep runs: every turn ordering, crash depth 2, a shifted clock and zone, the chat browser tests on WebKit, and a macOS run that takes every platform-gated test file (today it takes only files that use `sandboxRunsHere`) and that someone is told about when it is red | CI runs 240 of 8,000 orderings and Chromium only; some macOS-only tests run in no job, and the macOS runs are red so often that red is not read | `open` |
 | 8 | An install smoke test: pack, install, start, upgrade an old data directory | The release path is not exercised | `open` |
 | 9 | Mutation testing on changed lines only, capped, as a comment on the PR | Hand-run mutants are not repeatable | `open` |
 | 10 | Review recall measured on the historical bug set, and the review rules tuned from it | Reviews find bugs mostly after merge | `open` |
+| 11 | The web API's response shapes checked against the fixtures the iOS client's tests are recorded from | A change to a response breaks the app only on the owner's phone | `open` |
 
 Order: 1 and 2 first, because every other check is advice until the gate holds; then 5 and 6, where the owner finds the most bugs; then 3.
 
@@ -87,12 +91,16 @@ The meta tests in items 5 and 6 are what make the first two points fail in CI an
 
 ### Item 1: the merge gate
 
-Read on 2026-12-26: `main` is protected; `required_status_checks` is `{contexts: [], checks: []}`; no ruleset; no required review; the repository is owned by a personal account.
+Read on 2026-12-26: `main` is protected; a change needs a PR, administrators included; force pushes are refused; "require branches to be up to date" is on; `required_status_checks.contexts` is empty; no ruleset; no required approval; the repository is owned by a personal account, so no merge queue.
 
-- **Require one check: `ci passed`.** It is the last job of `ci.yml` and passes only when `static`, both `test` jobs, the OpenCode contract and every browser shard passed. Naming one check keeps the gate valid when a shard is added or renamed. The macOS jobs are in another workflow and stay out until its runners are reliable.
-- **Do not require the branch to be up to date, for now.** A merge queue is the tool for that and is offered only to repositories owned by an organization. Without one, "up to date" makes every merge invalidate every other open PR; each update is a full run of 16 jobs, and a free account runs 20 jobs at once, so about one PR is in CI at a time. At about 20 merges a day, several of them from agents working side by side, that turns into queueing. The cost it avoids is small so far: one merge in about 400 was green on its PR and red on `main` (#1201).
-- **What covers that gap instead:** CI runs on every push to `main`. When `main` is red, the next merge is its fix and nothing else merges first. The measure "green PR, red `main`" below says when to revisit; moving the repository to an organization would make a merge queue available.
-- **Apply to administrators too**, or the gate is a convention again.
+In two steps, because a required check that flakes blocks honest merges:
+
+1. **Now: require `static`, `test (24)`, `test (26)` and `opencode contract (ubuntu-latest)`.** These do not flake.
+2. **When item 2 has landed: require `ci passed` instead.** It is the last job of `ci.yml` and passes only when those four and every browser shard passed. Naming one check keeps the gate valid when a shard is added or renamed.
+
+- **The macOS workflow is never required.** It starts only for some paths, and a required check that never starts leaves a PR waiting for good.
+- **"Up to date" starts to bite once a check is named.** Every merge then makes every other open PR stale: update the branch, wait for a full run (16 jobs; a free account runs 20 at once, so about one PR is in CI at a time), merge. For one orchestrator merging in turn this is what it does already. For several agents merging side by side it is queueing. It is kept on, because the failure it prevents is the one this plan exists for: #1201 was green on a stale base, merged, turned `main` red, and three PRs went red after it. If the wait hurts, the measure "green PR, red `main`" and the merge wait say whether to turn it off; an organization-owned repository would get a merge queue.
+- **When `main` is red, the next merge is its fix** and nothing else merges first.
 
 ### Differential testing
 
@@ -111,7 +119,7 @@ Updated when a batch of work lands, with the date.
 
 | Measure | How it is counted | 2026-12-26 |
 |---|---|---|
-| Escaped regressions per 100 merged PRs | Fix PRs whose defect was working behaviour broken by an earlier PR or by a dependency change, attributed to the PR that broke it, over PRs merged in the window | 1.7 (7 in about 420): 1.0 from Tomo PRs, 0.7 from the CLI or SDK. A floor: only those found so far |
+| Escaped regressions per 100 merged PRs | Fix PRs whose defect was working behaviour broken by an earlier PR or by a dependency change, attributed to the PR that broke it, over PRs merged in the window. From now on a fix PR says its origin in one line (the PR template), so this is counted and not reconstructed by blame | 1.7 (7 in about 420): 1.0 from Tomo PRs, 0.7 from the CLI or SDK. A floor: only those found so far, and a second sample suggests about half as many again |
 | Escaped defects per 100 merged PRs | All classified product defects over PRs merged | 15.5 (65 in about 420) |
 | Share of escapes the owner found in real use | From the same classification | 32% (21 of 65) |
 | Historical bug replay | See below | not built |
@@ -142,7 +150,7 @@ A replay patch that no longer applies is rewritten or dropped with a note; the s
 - **Mutation testing of the whole repository.** Changed lines only.
 - **Human review of every PR.** One owner, about twenty merges a day. Review what is hard to undo.
 - **Tests against real Telegram or real iMessage in CI.** They need credentials and would flake. Faithful fakes, and a probe by hand when a fake is in doubt.
-- **A higher coverage floor as a goal.**
+- **A higher coverage floor as a goal.** The floor that exists stays, as a backstop.
 
 ## Sources read for the audit
 

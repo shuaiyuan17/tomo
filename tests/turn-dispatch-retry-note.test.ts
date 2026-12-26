@@ -66,6 +66,7 @@ const HEAD = [
 ];
 const TAIL = [
   "",
+  "Background work a call started (a background shell, a sub-agent) may have stopped with the process: check before relying on it.",
   "The conversation's own record of these calls may differ: a call that finished can show no result there, or a result saying its outcome is unknown. A call listed here as completed did finish.",
 ];
 const UNCERTAIN = "   No result seen: its outcome is uncertain. Check whether it took effect before you run it again.";

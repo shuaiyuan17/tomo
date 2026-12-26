@@ -137,7 +137,9 @@ export function retryNote(attempts: readonly AttemptToolCalls[]): string | undef
     lines.push(`(${omitted.length} earlier ${omitted.length === 1 ? "call is" : "calls are"} not listed: ${omitted.length - open - failed} completed, ${failed} reported an error, ${open} with no result seen. Check anything from them you cannot account for before you repeat it.)`);
   }
   listed.forEach((call, i) => lines.push(...callLines(call, omitted.length + i + 1)));
-  lines.push("", "The conversation's own record of these calls may differ: a call that finished can show no result there, or a result saying its outcome is unknown. A call listed here as completed did finish.");
+  // Said whatever the tools were: which call starts background work is not Tomo's to judge.
+  lines.push("", "Background work a call started (a background shell, a sub-agent) may have stopped with the process: check before relying on it.");
+  lines.push("The conversation's own record of these calls may differ: a call that finished can show no result there, or a result saying its outcome is unknown. A call listed here as completed did finish.");
   return formatTomoEvent("retry", lines.join("\n"));
 }
 

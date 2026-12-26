@@ -15,9 +15,9 @@ import { fsSeam, type Plan } from "./helpers/rewrite-fs-seam.js";
 
 /**
  * One run per finding of docs/transcript-rewrite-invariants.md, showing what
- * the owner's files hold afterwards. Each pins today's behaviour: a fix
- * flips the assertion labelled `pinnedRewrite(<id>)`, and the doc's entry
- * goes with it.
+ * the owner's files hold afterwards. An open finding's assertion pins today's
+ * behaviour, labelled `pinnedRewrite(<id>)`: a fix flips it, and the doc's
+ * entry goes with it. A fixed finding's run asserts the invariant that holds.
  */
 
 beforeAll(() => { vi.useFakeTimers({ toFake: ["Date"] }); });

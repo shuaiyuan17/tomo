@@ -9,6 +9,8 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk } from "../helpers/agent-harness.js";
+import { animationsDone } from "../helpers/e2e-box.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -34,7 +36,7 @@ beforeEach(async () => {
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
   await channel.start();
   page = await browser.newPage({ viewport: { width: 1000, height: 760 } });
-  await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
   await browserExpect(page.getByText("Connected", { exact: true })).toBeAttached();
   // Everything here happens while a turn runs.
   mockSdk.steerEcho = true;
@@ -55,7 +57,7 @@ const tray = () => page.getByRole("list", { name: "Attachments" });
 const bubble = (text: string) => page.locator(".message.user").filter({ hasText: text });
 const shot = async (name: string) => {
   if (!process.env.COMPOSER_ENTER_SHOTS) return;
-  await page.waitForTimeout(500);
+  await animationsDone(page);
   await page.screenshot({ path: resolve(process.env.COMPOSER_ENTER_SHOTS, `${name}.png`) });
 };
 

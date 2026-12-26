@@ -1,0 +1,8 @@
+[
+  {
+    "file": "tests/e2e/chat-media.e2e.ts",
+    "test": "a PDF in the chat opens in the page, in the browser's own viewer, with Download beside it: no new tab, nothing a closed tab could lose",
+    "since": "2026-12-26",
+    "failure": "TestTimeoutError after 30 s, waiting for the blob: download from the preview's Download button (e2e (chat-2) on main, 2026-12-21 and 2026-12-24). Not reproduced locally: 8 runs at 6x CPU slowdown passed."
+  }
+]

@@ -368,6 +368,25 @@ describe("a session too full for a turn, after forced compaction gave up", () =>
       }
     });
 
+    it("a compact published by hand while nothing runs: the next automated turn is the one that tries the session", async () => {
+      const { agent, tg } = await ownerSession();
+      try {
+        await untilCompactionGivesUp(agent, tg);
+        const sid = agentInternals(agent).sessions.getSdkSessionId(KEY)!;
+        mkdirSync(mockConfig.sdkSessionsDir, { recursive: true });
+        appendCompactTrigger(sid, mockConfig.sdkSessionsDir, "compact");
+        mockSdk.responseFn = () => "Good morning.";
+        const before = modelCalls().length;
+        const cron = agent.handleCronMessage(formatTomoEvent("cron", "Say good morning.", { name: "morning" }), KEY, { jobId: "job-1", jobName: "morning" });
+        // Bounded: a held job fails here rather than at the test's timeout.
+        await waitFor(() => expect(modelCalls()).toHaveLength(before + 1));
+        await expect(cron).resolves.toBe(true);
+        expect(agent.isContextBlocked(KEY)).toBe(false);
+      } finally {
+        await agent.stop();
+      }
+    });
+
     it("a compact the session loads at the end of a turn (published from a terminal during it) is tried by one held turn", async () => {
       const { agent, tg } = await ownerSession();
       try {
@@ -393,6 +412,24 @@ describe("a session too full for a turn, after forced compaction gave up", () =>
         await agent.stop();
       }
     });
+  });
+
+  it("the owner's compact from the web UI runs on a held session: it is the owner's turn, not an automated one", async () => {
+    const { agent, tg } = await ownerSession();
+    try {
+      await untilCompactionGivesUp(agent, tg);
+      const before = modelCalls().length;
+      mockSdk.responseFn = () => "NO_REPLY";
+      const outcome: string[] = [];
+      expect(agentInternals(agent).contextNudger.requestCompact(KEY, (o) => outcome.push(o))).toBe("queued");
+      // Bounded waits: a held compact fails here rather than at the test's timeout.
+      await waitFor(() => expect(modelCalls()).toHaveLength(before + 1));
+      await waitFor(() => expect(outcome).toHaveLength(1));
+      expect(modelCalls().at(-1)).toContain("The owner requested a compact from the web UI");
+      expect(agentInternals(agent).contextBlock.state(KEY)?.held ?? []).toEqual([]);
+    } finally {
+      await agent.stop();
+    }
   });
 
   it("at shutdown gives a held scheduled job back as refused: it is still due after the restart", async () => {

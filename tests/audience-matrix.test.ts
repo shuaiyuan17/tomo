@@ -15,7 +15,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, SessionStore, agentEnv, agentInternals, installAgentTestHooks, makeMsg, mockConfig, mockSdk, mockWorkspace, resetConfig } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, SessionStore, agentEnv, agentInternals, installAgentTestHooks, makeMsg, mockConfig, mockSdk, mockWorkspace, resetConfig, waitFor } from "./helpers/agent-harness.js";
 import { GROUP_PROMPT_MARK, SHARED_PROMPT_MARK } from "./helpers/agent-mocks.js";
 import { sandboxPresence } from "./helpers/sandbox-exec.js";
 import { optionsOf, stopAll } from "./helpers/group-session.js";
@@ -697,6 +697,65 @@ describe("mechanism event: a harness event's note, from its producer, and the tu
       return drained.includes(marker) ? "allowed" : "denied";
     });
     expect(wrong).toEqual([]);
+  }, 30_000);
+});
+
+// --- attribution: the audience the production path registers ---
+
+/**
+ * The columns above rest on an audience registered by the test (`asTurn`).
+ * Here the turn is a real one, started the way production starts it, and the
+ * mocked model reads the private canary mid-turn: what it may read must be
+ * what the matrix says for the column the turn belongs to (row
+ * `memory/private/ by memory_read`). Plus a group's delegate into the owner's
+ * session, which has no column: it must stay the group's.
+ */
+describe("attribution: the turn's audience as production registers it", () => {
+  it("a real turn of each kind reads private memory exactly where the matrix allows it, and a group's delegate to the owner does not", async () => {
+    const summonedChat = SUMMONED.slice("telegram:".length);
+    const world = await bootWorld({ steering: false, passiveGroups: { telegram: [summonedChat] } });
+    const parts = agentInternals(world.agent);
+    const read = rowsOf("tool-reach").find((row) => row.id === "source:memory/private/ by memory_read")!;
+    const readTool = (key: string) => toolsFor(world.agent, key).find((t) => t.name === "memory_read")!;
+    const seen = new Map<string, boolean>();
+    let release: (() => void) | undefined;
+    mockSdk.responseFn = async (text) => {
+      if (text.includes("HOLD")) { await new Promise<void>((r) => { release = r; }); return "NO_REPLY"; }
+      const found = /PROBE-([A-Za-z]+)/.exec(text)?.[1];
+      // The mixed probe counts only from the one turn that carries both messages.
+      const probe = found === "mixed" && !(text.includes("(owner)") && text.includes("(group)")) ? "mixed-split" : found;
+      if (probe) {
+        const key = probe === "group" ? GROUP : DM;
+        seen.set(probe, resultText(await readTool(key).handler({ path: "private/canary.md" }, {})).includes(CANARY.privateMemory));
+      }
+      return "NO_REPLY";
+    };
+    const owner = (text: string) => makeMsg({ chatId: OWNER_CHAT, senderId: OWNER_CHAT, text });
+    const fromGroup = (chatId: string, text: string) => makeMsg({ chatId, isGroup: true, isMentioned: true, senderId: "777", senderName: "Member", text });
+
+    await world.tg.simulateMessage(owner("PROBE-ownerDm"));
+    await world.tg.simulateMessage(fromGroup(GROUP.slice("telegram:".length), "PROBE-group"));
+    await parts.sessionQueue.drain();
+    parts.router.summonGroup("telegram", summonedChat);
+    await world.tg.simulateMessage(fromGroup(summonedChat, "PROBE-summoned"));
+    await parts.sessionQueue.drain();
+    // One turn carrying the owner's message and the summoned group's: both queued behind a held turn.
+    await world.tg.simulateMessage(owner("HOLD"));
+    await waitFor(() => expect(release).toBeDefined());
+    await world.tg.simulateMessage(owner("PROBE-mixed (owner)"));
+    await world.tg.simulateMessage(makeMsg({ chatId: summonedChat, isGroup: true, senderId: "777", senderName: "Member", text: "PROBE-mixed (group)" }));
+    release!();
+    await parts.sessionQueue.drain();
+    parts.router.dismissGroup("telegram", summonedChat);
+    expect((await world.agent.toolPorts.send.delegateToSession("owner", "PROBE-delegate", GROUP)).ok).toBe(true);
+    await parts.sessionQueue.drain();
+    await world.agent.handleCronMessage("PROBE-bgOwner", DM, { waitForHandoff: true });
+    await parts.sessionQueue.drain();
+
+    const expected = (audience: Audience) => expectedOf(read.cells[audience]) === "allowed";
+    expect(Object.fromEntries(seen)).toEqual({
+      ownerDm: expected("ownerDm"), group: expected("group"), summoned: expected("summoned"), mixed: expected("mixed"), delegate: false, bgOwner: expected("bgOwner"),
+    });
   }, 30_000);
 });
 

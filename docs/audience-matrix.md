@@ -135,6 +135,15 @@ Each says why it is not checked.
   - A space's temp dir: a space has no tool that would use it.
   - A private attachment from a mixed, unattributable or background turn.
 
+## Which columns rest on a registered audience
+
+Every mechanism but two registers the column's audience itself (`asTurn` in `tests/helpers/audience-world.ts`, as the turn registry would), so it checks what each guard does with an audience, not how the audience was worked out. Two parts check the attribution itself, on real turns started the way production starts them:
+
+- the `delivery` mechanism: the owner's, a group's (all three kinds) and a summoned group's turns, end to end;
+- the attribution test (`tests/audience-matrix.test.ts`): the owner's turn, a group's, a summoned group's, a mixed batch (the owner's and a summoned group's message in one turn, behind a held turn), a cron turn on the owner's DM, and a group's delegate into the owner's session (no column: it must stay the group's), each reading private memory mid-turn.
+
+The unattributable column (`unknown`), the tasks, the space and a group's background turn rest on a registered audience only.
+
 ## What is not covered
 
 - **The OpenCode runtime.** Every check builds the Claude runtime. `buildOpencodeRequest` keys on the same session key, but no cell drives it.

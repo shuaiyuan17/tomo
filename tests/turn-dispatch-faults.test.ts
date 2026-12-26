@@ -1975,9 +1975,9 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
       for (let i = 0; i < ticks; i++) await Promise.resolve();
       scriptedSdk.answerOneInterrupt("reject");
       await h.settle();
-      // With 8 ticks between, the interrupted turn's result settles stopped before Stop reads the refusal (the refusal
-      // takes a few microtasks to reach it): the turn is over, and the second Stop says so (F15). Fewer: refused, still-running.
-      expect([await first, await second]).toEqual([true, ticks >= 8]);
+      // The interrupted turn's result has arrived (or settled stopped) when Stop reads the refusal: the turn is over,
+      // the first Stop's `stopped` holds its slot, and the second Stop says so too.
+      expect([await first, await second]).toEqual([true, true]);
       scriptedSdk.gates.release("hold");
       await h.settle();
       expect(t.replyContext.stopped).toBe(true);
@@ -2030,7 +2030,7 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
     await expectHealthy(h);
   });
 
-  it("F15's boundary: the CLI refusing the interrupt once the turn's result arrived but before it settled: the slot clears, the turn settles unstopped, and Stop says still-running [P1]", async () => {
+  it("the CLI refusing the interrupt once the turn's result arrived but before it settled: the slot clears, the turn settles unstopped, and Stop says nothing was left running (F15) [P1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.script([{ tool: "Bash" }, { text: "almost" }, { gate: "hold" }, { text: "done" }, { result: "success" }]);
     const t = h.send("p");
@@ -2046,6 +2046,7 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
     scriptedSdk.answerOneInterrupt("reject");
     await h.settle();
     expect(await said).toBe(false);
+    expect(h.stops[0]!.outcome).toBe("nothing-running");
     scriptedSdk.gates.release("sink.block");
     await h.settle();
     expect(resolvedWith(t)).toBe("almost\ndone");

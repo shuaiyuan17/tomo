@@ -1511,7 +1511,8 @@ export class LiveSession implements RuntimeSession {
       case "interrupt":
         break;
       case "kept":
-        if (action.why === "refused") log.warn({ err, session: this.sessionKey }, "Could not stop the running turn");
+        if (action.outcome === "as-settled") log.info({ err, session: this.sessionKey, why: action.why, outcome: done }, "The CLI refused or kept the stop after the turn's result arrived; the turn ends as its result settles");
+        else if (action.why === "refused") log.warn({ err, session: this.sessionKey }, "Could not stop the running turn");
         else if (action.why === "lost") log.info({ err, session: this.sessionKey }, "The session closed before the CLI answered the stop");
         else log.warn({ session: this.sessionKey }, "The CLI kept the turn's message through the stop; it will run");
         break;

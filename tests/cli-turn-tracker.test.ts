@@ -246,6 +246,29 @@ describe("Stop's marks on an attempt", () => {
     expect(t.diedWith(request("m"))).toBe(false);
   });
 
+  it("a Stop kept after the turn's result arrived answers as the result will settle: stopped while the slot still names it, else nothing-running", () => {
+    const kept = { do: "kept", outcome: "as-settled", why: "refused" } as const;
+    // Alone: its own interrupt held the slot, which its refusal clears.
+    const alone = new CliTurnTracker(); const a = request("m");
+    const lone = alone.asking(a);
+    alone.stopInterrupting(a, lone);
+    expect(alone.settleStop(a, lone, kept)).toBe("nothing-running");
+    expect(alone.stoppedAtResult(a, undefined)).toBe(false);
+    // Another Stop said stopped: the slot stays, and the result settles stopped.
+    const two = new CliTurnTracker(); const b = request("m");
+    const first = two.asking(b); const second = two.asking(b);
+    two.stopInterrupting(b, first); two.stopInterrupting(b, second);
+    expect(two.settleStop(b, first, { do: "answer", outcome: "stopped" })).toBe("stopped");
+    expect(two.settleStop(b, second, kept)).toBe("stopped");
+    expect(two.stoppedAtResult(b, undefined)).toBe(true);
+    // Another Stop's interrupt still out: the slot stays for its answer.
+    const out = new CliTurnTracker(); const c = request("m");
+    const x = out.asking(c); const y = out.asking(c);
+    out.stopInterrupting(c, x); out.stopInterrupting(c, y);
+    expect(out.settleStop(c, x, kept)).toBe("stopped");
+    expect(out.stopRequestedFor).toBe(c);
+  });
+
   it("a drop ends only the attempt Stop asked about, not another request of the same message", () => {
     const t = new CliTurnTracker();
     const asked = request("m"); const other = request("m");
@@ -309,7 +332,11 @@ describe("Stop's steps", () => {
     ["the interrupt refused after its result settled stopped: stopped, as recorded", { ...current, place: "elsewhere", resultArrived: true, endedStopped: true }, { at: "interrupt-answered", answer: { ...ok, failed: true } }, { do: "answer", outcome: "stopped" }],
     ["the interrupt refused after its result settled stopped, the CLI gone since: stopped", { ...current, alive: false, place: "elsewhere", endedStopped: true }, { at: "interrupt-answered", answer: { ...ok, failed: true } }, { do: "answer", outcome: "stopped" }],
     ["the receipt lists it after its result settled stopped: stopped, as recorded", { ...current, place: "elsewhere", endedStopped: true }, { at: "interrupt-answered", answer: { ...ok, stillQueued: ["m"] } }, { do: "answer", outcome: "stopped" }],
-    ["the interrupt refused, its result arrived but not yet settled: kept, so it settles unstopped", { ...current, resultArrived: true }, { at: "interrupt-answered", answer: { ...ok, failed: true } }, { do: "kept", outcome: "still-running", why: "refused" }],
+    // Its result arrived but has not settled: the turn is over, and ends as the slot settles it, never still-running.
+    ["the interrupt refused, its result arrived but not yet settled: as it settles", { ...current, resultArrived: true }, { at: "interrupt-answered", answer: { ...ok, failed: true } }, { do: "kept", outcome: "as-settled", why: "refused" }],
+    ["the receipt lists it, its result arrived but not yet settled: as it settles", { ...current, resultArrived: true }, { at: "interrupt-answered", answer: { ...ok, stillQueued: ["m"] } }, { do: "kept", outcome: "as-settled", why: "survived" }],
+    ["the interrupt refused after its result settled unstopped: as settled", { ...current, place: "elsewhere", resultArrived: true }, { at: "interrupt-answered", answer: { ...ok, failed: true } }, { do: "kept", outcome: "as-settled", why: "refused" }],
+    ["the receipt lists it in the first-command window, its result arrived: interrupted", { ...current, resultArrived: true }, { at: "interrupt-answered", answer: { ...ok, stillQueued: ["m"], latchable: true } }, { do: "answer", outcome: "stopped", log: "interrupted" }],
   ];
   it.each(table)("%s", (_name, view, step, action) => {
     expect(stopStep(view, step as never)).toEqual(action);

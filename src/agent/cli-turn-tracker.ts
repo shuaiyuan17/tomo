@@ -314,7 +314,7 @@ export class CliTurnTracker {
         break;
       case "kept":
         this.stopKept(request, by);
-        outcome = action.outcome;
+        outcome = action.outcome !== "as-settled" ? action.outcome : this.stopFor === request ? "stopped" : "nothing-running";
         break;
       case "settle-dropped":
         if (action.parked) this.markDropped(request);
@@ -538,7 +538,7 @@ export type StopStep =
  *   hard way, and Stop returns `stopped`.
  * - `interrupt`: set the interrupt's slot (`stopInterrupting`), then send the
  *   soft interrupt.
- * - `kept`: the turn runs on: Stop's slot is cleared (`stopKept`: not while another Stop asking has its interrupt out, or one said `stopped`) and Stop returns `outcome`.
+ * - `kept`: the turn runs on: Stop's slot is cleared (`stopKept`: not while another Stop asking has its interrupt out, or one said `stopped`) and Stop returns `outcome`; `as-settled`, for a turn whose result has arrived: `stopped` when the slot still names the request after that (its result settles stopped), else `nothing-running`.
  * - `outlived`: the CLI went, or is going, before it answered: the
  *   interrupt's slot is set (a result already on its way settles stopped);
  *   Stop returns `stopped`, which keeps the mark pending, so the session's
@@ -552,7 +552,7 @@ export type StopAction =
   | { do: "settle-dropped"; parked: boolean }
   | { do: "hard-stop" }
   | { do: "interrupt" }
-  | { do: "kept"; outcome: StopOutcome; why: "refused" | "survived" | "lost" }
+  | { do: "kept"; outcome: StopOutcome | "as-settled"; why: "refused" | "survived" | "lost" }
   | { do: "outlived" };
 
 /** An interrupt is asked once, after the cancel. */
@@ -626,14 +626,20 @@ function afterInterrupt(view: StopView, answer: InterruptAnswer): StopActionAfte
     if (view.endedStopped || view.alive) return { do: "answer", outcome: "stopped" };
     return { do: "kept", outcome: "nothing-running", why: "lost" };
   }
-  // The turn's result settled stopped while this interrupt was out (Stop's
-  // slot named it), and consumers have read that: a refusal or a receipt
-  // listing the message, read after, cannot take it back, and the turn is
-  // over, so nothing of it will still run. Stop says what was recorded.
+  // The turn already ended stopped, by whatever path (its result settled
+  // under Stop's slot, Stop ended it not run, the dispatch ended it
+  // stopped), and consumers have read that: a refusal or a receipt listing
+  // the message, read after, cannot take it back, and nothing of the turn
+  // will still run. Stop says what was recorded.
   if (view.endedStopped) return { do: "answer", outcome: "stopped" };
+  const listed = view.uuid !== undefined && answer.stillQueued?.includes(view.uuid) === true;
+  const survived = !answer.latchable && listed;
+  // Its result has arrived, so the turn is over whatever the CLI says of the
+  // interrupt: it ends as the result settles, which the slot decides once
+  // this Stop's part is taken out of it (`as-settled`), never `still-running`.
+  if (view.resultArrived && (answer.failed || survived)) return { do: "kept", outcome: "as-settled", why: answer.failed ? "refused" : "survived" };
   // Refused, and the CLI keeps running the turn; nothing is left once the session is gone.
   if (answer.failed) return { do: "kept", outcome: view.alive ? "still-running" : "nothing-running", why: "refused" };
-  const listed = view.uuid !== undefined && answer.stillQueued?.includes(view.uuid) === true;
-  if (!answer.latchable && listed) return { do: "kept", outcome: "still-running", why: "survived" };
+  if (survived) return { do: "kept", outcome: "still-running", why: "survived" };
   return { do: "answer", outcome: "stopped", log: "interrupted" };
 }

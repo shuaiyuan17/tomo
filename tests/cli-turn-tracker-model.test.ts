@@ -8,7 +8,8 @@ import type { StopOutcome } from "../src/runtime/session.js";
  * real `CliTurnTracker` and `stopStep`, checked against one property: every
  * Stop's answer agrees with how the turn is recorded as ending. A `stopped`
  * answer means the turn ends stopped (never an error, never run again); no
- * `stopped` answer means the turn is not recorded stopped. No exemption: a
+ * `stopped` answer means the turn is not recorded stopped; and no Stop answers
+ * `still-running` once the turn's result has arrived. No exemption: a
  * result settled stopped while an interrupt was out makes that Stop answer
  * `stopped` whatever the CLI says after (F15, docs/turn-dispatch-invariants.md).
  *
@@ -48,6 +49,8 @@ interface StopState {
   resultWhileOut?: boolean;
   /** F15's shape: refused, or a receipt listing the message, read after the turn's result settled stopped while this interrupt was out. */
   keptAfterStoppedResult?: boolean;
+  /** The turn's result had arrived when this Stop's answer was read. */
+  answeredAfterResult?: boolean;
 }
 
 interface World {
@@ -140,6 +143,7 @@ function moves(w: World): Move[] {
       const kinds: CancelKind[] = w.gone ? ["lost"] : ["kept", "unanswered"];
       for (const kind of kinds) out.push({ name: `cancel${i}:${kind}`, run: (w) => {
         const s = w.stops[i]!;
+        s.answeredAfterResult = w.tracker.resultArrived(w.request);
         w.tracker.cancelling(w.request, false);
         const done = apply(w, s, stopStep(view(w), { at: "cancel-answered", answer: kind }));
         if (done === "interrupt") { s.interruptSent = true; s.phase = "interrupt-out"; } else settled(s, done);
@@ -149,6 +153,7 @@ function moves(w: World): Move[] {
       const kinds: InterruptKind[] = w.gone ? ["lost"] : ["receipt", "listed", "refused", "timeout"];
       for (const kind of kinds) out.push({ name: `interrupt${i}:${kind}`, run: (w) => {
         const s = w.stops[i]!;
+        s.answeredAfterResult = w.tracker.resultArrived(w.request);
         if (kind === "receipt" && w.current && !w.resultArrived) w.took = true;
         if ((kind === "refused" || kind === "listed") && s.resultWhileOut && w.request.replyContext.stopped === true) s.keptAfterStoppedResult = true;
         const answer = {
@@ -207,6 +212,8 @@ function disagreements(w: World): string[] {
   const endedStopped = w.ending?.startsWith("stopped") === true;
   if (said && !endedStopped) found.push(`said-stopped-ended-${w.ending ?? "running"}`);
   if (endedStopped && !said) found.push(`stopped-unsaid-${w.ending}`);
+  // A turn whose result had arrived is over: nothing of it will still run.
+  if (w.stops.some((s) => s.outcome === "still-running" && s.answeredAfterResult)) found.push("still-running-after-result");
   if ((w.tracker.markOf(w.request)?.asks?.size ?? 0) > 0) found.push("ask-left");
   return found;
 }

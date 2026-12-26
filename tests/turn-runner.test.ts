@@ -486,6 +486,20 @@ describe("TurnRunner reply turns", () => {
     expect(h.typingStops).toEqual([{ clear: true }]);
   });
 
+  it.each([true, false])("a steer merged into a turn that hit the usage limit tells its own hook, once (error already shown: %s)", async (shown) => {
+    const limit = "You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)";
+    const failure = new SdkResultError(limit, "success", [], 1, { kind: "rate_limit", nothingRan: true });
+    failure.limitResetsAt = 1_800_000_000_000;
+    const hits: unknown[] = [];
+    const h = makeHarness(async (req) => {
+      req.replyContext!.joinedFailure = { error: failure, shown };
+      return STEER_MERGED;
+    });
+    const spec = replySpec(h, { delivery: { kind: "reply", channel: h.channel, chatId: "123", steer: true } });
+    await h.runner.runTurn({ ...spec, errors: { ...spec.errors, onUsageLimit: (hit) => { hits.push(hit); } } });
+    expect(hits).toEqual([{ detail: limit, resetsAt: 1_800_000_000_000 }]);
+  });
+
   it("delivers thrown errors as [error] text through channel.send", async () => {
     const h = makeHarness(async () => { throw new Error("boom"); });
     const result = await h.runner.runTurn(replySpec(h));
@@ -1131,6 +1145,31 @@ describe("TurnRunner: an error the policy kept out of the chat", () => {
       { reportSuppressedError: (...args) => { reports.push(args); } });
     await h.runner.runTurn(sendSpec(h, { errors: noteOnly() }));
     expect(reports).toEqual([["telegram:123", ownerNotice, limit, "rate_limit"]]);
+  });
+
+  it("a usage-limit failure is told to the policy's hook, with the SDK's reset time when the error carries one; other failures are not", async () => {
+    const limit = "You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)";
+    const run = async (respond: () => Promise<string>, errors: Partial<TurnSpec["errors"]> = {}) => {
+      const hits: unknown[] = [];
+      const h = makeHarness(respond);
+      await h.runner.runTurn(sendSpec(h, { errors: { ...noteOnly(), ...errors, onUsageLimit: (hit) => { hits.push(hit); } } }));
+      return hits;
+    };
+    const withReset = new SdkResultError(limit, "success", [], 1, { kind: "rate_limit", nothingRan: true });
+    withReset.limitResetsAt = 1_800_000_000_000;
+    withReset.limitWindow = "seven_day_opus";
+    expect(await run(async () => { throw withReset; })).toEqual([{ detail: limit, resetsAt: 1_800_000_000_000, window: "seven_day_opus" }]);
+    // Whatever the policy does with the error itself.
+    expect(await run(async () => { throw new SdkResultError(limit, "success"); }, { thrown: "deliver" })).toEqual([{ detail: limit }]);
+    expect(await run(async () => { throw new SdkResultError(limit, "success"); }, { thrown: "ignore" })).toEqual([{ detail: limit }]);
+    expect(await run(async () => { throw new SdkResultError("worded some new way", "success", [], 1, { kind: "rate_limit", nothingRan: true }); })).toEqual([{ detail: "worded some new way" }]);
+    expect(await run(async () => { throw new Error("boom"); })).toEqual([]);
+    expect(await run(async () => "API Error: 529 overloaded")).toEqual([]);
+    expect(await run(async () => "all good")).toEqual([]);
+    // A hook that throws does not break the turn's own error handling.
+    const h = makeHarness(async () => { throw new SdkResultError(limit, "success"); });
+    expect(turnRan(await h.runner.runTurn(sendSpec(h, { errors: { ...noteOnly(), onUsageLimit: () => { throw new Error("hook down"); } } })))).toBe(false);
+    expect(h.typingStops).toEqual([{ clear: true }]);
   });
 
   const SAFEGUARD = "API Error: Example Model's safeguards flagged this message (https://example.invalid). Details follow.\n\nRequest ID: req_1";

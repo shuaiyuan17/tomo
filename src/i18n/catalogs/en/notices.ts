@@ -84,6 +84,7 @@ export const notices = {
       cronJob: "Cron job \"{{name}}\"", heartbeat: "A heartbeat turn", restart: "A restart notice turn",
       interruptedAgents: "An interrupted-subagents notice turn",
       interruptedMessage: "A turn answering a message a restart cut short",
+      usageLimitWake: "A turn catching a group up after a usage limit reset",
       subsessionReport: "A sub-session report turn",
       subsessionMirror: "A turn that watched a sub-session conversation",
       subsessionMessage: "A turn that passed on what a sub-session handed over",

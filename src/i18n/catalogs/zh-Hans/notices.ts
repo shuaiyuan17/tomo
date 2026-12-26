@@ -75,6 +75,7 @@ export const notices = {
       cronJob: "cron 任务“{{name}}”", heartbeat: "一个心跳回合", restart: "一个重启通知回合",
       interruptedAgents: "一个中断 subagent 通知回合",
       interruptedMessage: "一个回复被重启打断的消息的回合",
+      usageLimitWake: "用量限额重置后让群聊补上进度的回合",
       subsessionReport: "一个子会话汇报回合",
       subsessionMirror: "一个旁观子会话对话的回合",
       subsessionMessage: "一个转达子会话消息的回合",

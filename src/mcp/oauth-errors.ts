@@ -12,9 +12,14 @@ export type McpOAuthFailure =
   | "request_refused"
   | "unavailable"
   | "discovery_failed"
+  | "issuer_mismatch"
+  | "pkce_unsupported"
+  | "provider_changed"
   | "client_registration"
   | "bad_response"
   | "bad_callback"
+  | "callback_issuer_missing"
+  | "callback_issuer_mismatch"
   | "timed_out"
   | "callback_listener"
   | "token_store"
@@ -31,9 +36,14 @@ const MESSAGES: Record<McpOAuthFailure, string> = {
   request_refused: "the provider refused the sign-in request",
   unavailable: "the provider could not be reached or is having trouble",
   discovery_failed: "the provider's OAuth settings could not be found",
+  issuer_mismatch: "the provider's OAuth settings name another issuer than the address Tomo asked (issuer mismatch)",
+  pkce_unsupported: "the provider's OAuth settings do not list PKCE with S256 (code_challenge_methods_supported), which an MCP sign-in needs",
+  provider_changed: "the server now signs in with another provider than the one oauth.clientId was used with",
   client_registration: "Tomo could not register as a client with the provider",
   bad_response: "the provider sent an answer Tomo could not use",
   bad_callback: "the browser came back without a usable sign-in code",
+  callback_issuer_missing: "the browser came back without the provider's name (iss), which this provider says it always sends",
+  callback_issuer_mismatch: "the browser came back from another provider than the one Tomo asked (iss mismatch)",
   timed_out: "nobody finished the sign-in in time",
   callback_listener: "Tomo could not listen on the redirect address",
   token_store: "Tomo could not read or write its saved sign-ins",

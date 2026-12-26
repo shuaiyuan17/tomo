@@ -5,7 +5,7 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { log } from "../logger.js";
-import { failureFromProviderCode, McpOAuthError } from "./oauth-errors.js";
+import { failureFromProviderCode, McpOAuthError, type McpOAuthFailure } from "./oauth-errors.js";
 
 export const AUTH_TIMEOUT_MS = 10 * 60 * 1000;
 
@@ -14,7 +14,7 @@ export function addressOf(url: URL): string {
   return url.origin + url.pathname;
 }
 
-export function parsePastedCallback(text: string): { code: string; state?: string } | { error: string; state?: string; address: string } | null {
+export function parsePastedCallback(text: string): { code: string; state?: string; iss?: string } | { error: string; state?: string; iss?: string; address: string } | null {
   const trimmed = text.trim();
   let params: URLSearchParams;
   let urlForm = false;
@@ -35,17 +35,18 @@ export function parsePastedCallback(text: string): { code: string; state?: strin
   }
   const code = params.get("code");
   const state = params.get("state") ?? undefined;
+  const iss = params.get("iss") ?? undefined;
   if (!code) {
     // A refused sign-in comes back with the provider's error text in the
     // address. Only to our own loopback redirect: elsewhere it is a link.
     const error = params.get("error");
-    return address && error ? { error, state, address } : null;
+    return address && error ? { error, state, iss, address } : null;
   }
   // A random link with ?code= is ordinary chat content. Only a full redirect
   // carrying its state is callback-shaped; the state-less form is limited to
   // a bare `code=`.
   if (urlForm && !state) return null;
-  return { code, state };
+  return { code, state, iss };
 }
 
 /** Not `req.headers.host`: a malformed one makes `new URL` throw in the listener, which exits the daemon. */
@@ -61,6 +62,16 @@ function parseCallbackTarget(target: string | undefined): URL | null {
   }
 }
 
+/** `required`: the provider says it always names itself (`authorization_response_iss_parameter_supported`). */
+interface ExpectedIssuer { issuer: string; required: boolean }
+
+/** RFC 9207 §2.4: an exact string comparison, nothing normalized. */
+function issuerFailure(expected: ExpectedIssuer | undefined, iss: string | undefined): McpOAuthFailure | undefined {
+  if (!expected) return undefined;
+  if (iss === undefined) return expected.required ? "callback_issuer_missing" : undefined;
+  return iss === expected.issuer ? undefined : "callback_issuer_mismatch";
+}
+
 /** Started by `McpOAuthManager` for each browser sign-in. */
 export async function startCallbackServer(expectedState: string, configuredRedirectUri?: string) {
   const configured = configuredRedirectUri ? URL.parse(configuredRedirectUri) : undefined;
@@ -73,6 +84,7 @@ export async function startCallbackServer(expectedState: string, configuredRedir
   let resolveCallback: ((value: { code: string; state: string | null }) => void) | null = null;
   let rejectCallback: ((err: Error) => void) | null = null;
   let callbackSettled = false;
+  let issuer: ExpectedIssuer | undefined;
 
   const callbackPromise = new Promise<{ code: string; state: string | null }>((resolve, reject) => {
     resolveCallback = resolve;
@@ -122,10 +134,17 @@ export async function startCallbackServer(expectedState: string, configuredRedir
       res.end("This is not the sign-in Tomo is waiting for. You can close this tab.");
       return;
     }
+    const iss = url.searchParams.get("iss") ?? undefined;
+    if (issuerFailure(issuer, iss)) {
+      res.writeHead(400);
+      res.end("This answer does not name the provider Tomo asked. You can close this tab.");
+      fail(error ?? "", iss);
+      return;
+    }
     if (error) {
       res.writeHead(400);
       res.end("OAuth failed. You can close this tab.");
-      fail(error);
+      fail(error, iss);
       return;
     }
     const code = url.searchParams.get("code");
@@ -140,18 +159,21 @@ export async function startCallbackServer(expectedState: string, configuredRedir
     }
     res.writeHead(200, { "Content-Type": "text/plain" });
     res.end("Tomo received the OAuth login. You can close this tab.");
-    complete(code, url.searchParams.get("state"));
+    complete(code, url.searchParams.get("state"), iss);
   };
 
-  const fail = (error: string): boolean => {
+  // Both ways back (this listener and a pasted address) pass the issuer check
+  // here. On a failed one the provider's error is not looked at either.
+  const fail = (error: string, iss: string | undefined): boolean => {
     if (callbackSettled) return false;
     callbackSettled = true;
-    rejectCallback?.(new McpOAuthError(failureFromProviderCode(error)));
+    rejectCallback?.(new McpOAuthError(issuerFailure(issuer, iss) ?? failureFromProviderCode(error)));
     return true;
   };
 
-  const complete = (code: string, state: string | null): boolean => {
+  const complete = (code: string, state: string | null, iss: string | undefined): boolean => {
     if (callbackSettled) return false;
+    if (issuerFailure(issuer, iss)) return fail("", iss);
     callbackSettled = true;
     resolveCallback?.({ code, state });
     return true;
@@ -178,7 +200,9 @@ export async function startCallbackServer(expectedState: string, configuredRedir
       if (result.state !== expectedState) throw new McpOAuthError("bad_callback");
       return result;
     },
-    complete: (code: string, state: string) => complete(code, state),
+    /** Call before the link goes out: whose answer the sign-in takes. */
+    expectIssuer: (expected: ExpectedIssuer) => { issuer = expected; },
+    complete,
     fail,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };

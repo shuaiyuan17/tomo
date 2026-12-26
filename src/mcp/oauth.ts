@@ -38,6 +38,7 @@ export interface OAuthTokenRecord {
   scope?: string;
   clientId?: string;
   clientSecret?: string;
+  /** The provider's issuer identifier, which `clientId` belongs to. */
   authorizationServer?: string;
   authorizationEndpoint?: string;
   tokenEndpoint?: string;
@@ -45,6 +46,8 @@ export interface OAuthTokenRecord {
   resource?: string;
   /** The issuer dropped this client; the next browser flow registers a new one. */
   clientRejectedAt?: number;
+  /** The configured id this provider rejected, once a registered client has replaced it: still this provider's, never sent to another. */
+  replacedClientId?: string;
   updatedAt: number;
 }
 
@@ -138,9 +141,9 @@ interface PendingCallback {
   tokenStoreKey: string;
   startedAt: number;
   redirectUri: string;
-  complete(code: string, state: string): boolean;
+  complete(code: string, state: string, iss: string | undefined): boolean;
   /** The provider sent the browser back with an error instead of a code. */
-  fail(error: string): boolean;
+  fail(error: string, iss: string | undefined): boolean;
 }
 
 export class McpOAuthManager {
@@ -285,7 +288,7 @@ export class McpOAuthManager {
 
     const pending = this.pendingCallbacks.get(state);
     if (!pending) return { status: "unknown-state" };
-    const taken = "error" in parsed ? pending.fail(parsed.error) : pending.complete(parsed.code, state);
+    const taken = "error" in parsed ? pending.fail(parsed.error, parsed.iss) : pending.complete(parsed.code, state, parsed.iss);
     if (!taken) {
       return { status: "already-completed", serverName: pending.serverName };
     }
@@ -656,13 +659,17 @@ export class McpOAuthManager {
       if (scope) authUrl.searchParams.set("scope", scope);
       if (discovery.resource.resource) authUrl.searchParams.set("resource", discovery.resource.resource);
 
+      callback.expectIssuer({
+        issuer: discovery.auth.issuer,
+        required: discovery.auth.authorization_response_iss_parameter_supported === true,
+      });
       this.pendingCallbacks.set(state, {
         serverName,
         tokenStoreKey: oauth.tokenStoreKey,
         startedAt: this.now(),
         redirectUri: callback.redirectUri,
-        complete: (code, callbackState) => callback.complete(code, callbackState),
-        fail: (error) => callback.fail(error),
+        complete: callback.complete,
+        fail: callback.fail,
       });
       await sendAuthorizeUrl(serverName, authUrl.toString());
       const callbackResult = await callback.waitForCallback(state);
@@ -677,10 +684,13 @@ export class McpOAuthManager {
         ...(discovery.resource.resource ? { resource: discovery.resource.resource } : {}),
       });
 
+      const before = existing?.authorizationServer === discovery.auth.issuer ? existing : undefined;
+      const replacedClientId = before?.clientId === oauth.clientId && client.clientId !== oauth.clientId ? oauth.clientId : before?.replacedClientId;
       return normalizeToken(token, this.now(), {
+        ...(replacedClientId ? { replacedClientId } : {}),
         clientId: client.clientId,
         clientSecret: client.clientSecret,
-        authorizationServer: discovery.authorizationServer,
+        authorizationServer: discovery.auth.issuer,
         authorizationEndpoint: discovery.auth.authorization_endpoint,
         tokenEndpoint: discovery.auth.token_endpoint,
         registrationEndpoint: discovery.auth.registration_endpoint,

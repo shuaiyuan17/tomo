@@ -32,9 +32,16 @@ function tokenResponse(fields: { access_token: string; refresh_token?: string; e
   return jsonResponse({ token_type: "Bearer", ...fields });
 }
 
+const METADATA = {
+  issuer: "https://auth.example",
+  authorization_endpoint: "https://auth.example/authorize",
+  token_endpoint: TOKEN_ENDPOINT,
+  code_challenge_methods_supported: ["S256"],
+};
+
 /** auth.example's authorization-server metadata. */
 function metadataResponse(): Response {
-  return jsonResponse({ authorization_endpoint: "https://auth.example/authorize", token_endpoint: TOKEN_ENDPOINT });
+  return jsonResponse({ ...METADATA });
 }
 
 /** A stored token record, refreshable at auth.example for client-123 unless a field says otherwise. */
@@ -336,6 +343,8 @@ describe("McpOAuthManager", () => {
         }
         if (String(input) === "https://auth.robinhood.com/.well-known/oauth-authorization-server") {
           return jsonResponse({
+            issuer: "https://auth.robinhood.com",
+            code_challenge_methods_supported: ["S256"],
             authorization_endpoint: "https://auth.robinhood.com/authorize",
             token_endpoint: "https://auth.robinhood.com/token",
           });
@@ -1423,8 +1432,7 @@ describe("McpOAuthManager — issuer-rejected client", () => {
       if (url === TOKEN_ENDPOINT) return tokenAnswer();
       if (url === "https://auth.example/.well-known/oauth-authorization-server") {
         return jsonResponse({
-          authorization_endpoint: "https://auth.example/authorize",
-          token_endpoint: TOKEN_ENDPOINT,
+          ...METADATA,
           registration_endpoint: "https://auth.example/register",
         });
       }
@@ -1527,5 +1535,129 @@ describe("McpOAuthManager — issuer-rejected client", () => {
     const stored = storedRecord(oauthPath, "cloudflare");
     expect(stored.accessToken).toBe("login-access");
     expect(stored.clientRejectedAt).toBeUndefined();
+  });
+});
+
+describe("the provider checks of an MCP sign-in", () => {
+  const RESOURCE = "https://docs.example/mcp";
+  const OTHER = "https://other.example";
+  const docs = (oauth: Partial<NonNullable<ExternalMcpServerConfig["oauth"]>> = {}): Record<string, ExternalMcpServerConfig> => ({
+    docs: { server: { type: "http", url: RESOURCE }, oauth: { scopes: [], tokenStoreKey: "docs", ...oauth } },
+  });
+
+  /** docs.example, whose sign-in is `provider`'s; its metadata has `metadata` over the good one. */
+  function setup({ provider = "https://auth.example", metadata = {}, stored }: { provider?: string; metadata?: Record<string, unknown>; stored?: Record<string, unknown> } = {}) {
+    if (stored) seedStore({ docs: stored }); else resetDir();
+    const registrations: Array<Record<string, unknown>> = [];
+    const exchanged: URLSearchParams[] = [];
+    const manager = new McpOAuthManager({
+      workspaceDir: TEST_DIR,
+      now: () => 1_000_000,
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        if (url === RESOURCE) return new Response("", { status: 401 });
+        if (url.includes("oauth-protected-resource")) return jsonResponse({ resource: RESOURCE, authorization_servers: [provider] });
+        if (url === `${provider}/.well-known/oauth-authorization-server`) {
+          return jsonResponse({ ...METADATA, issuer: provider, registration_endpoint: `${provider}/register`, ...metadata });
+        }
+        if (url === `${provider}/register`) {
+          registrations.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+          return jsonResponse({ client_id: "registered" }, 201);
+        }
+        if (url === TOKEN_ENDPOINT) {
+          exchanged.push(new URLSearchParams(String(init?.body)));
+          return tokenResponse({ access_token: "access", refresh_token: "refresh-2", expires_in: 3600 });
+        }
+        return new Response("", { status: 404 });
+      },
+    });
+    return { manager, registrations, exchanged };
+  }
+
+  /** Where the browser is sent back to, with these parameters beside the state. */
+  function redirectOf(link: string, params: Record<string, string>): string {
+    const url = new URL(link);
+    const back = new URL(url.searchParams.get("redirect_uri")!);
+    for (const [name, value] of Object.entries({ state: url.searchParams.get("state")!, ...params })) back.searchParams.set(name, value);
+    return back.toString();
+  }
+
+  it.each([
+    ["another issuer", { issuer: "https://honest.example" }, "issuer_mismatch"],
+    ["an issuer that differs by a slash", { issuer: "https://auth.example/" }, "issuer_mismatch"],
+    ["no issuer", { issuer: undefined }, "issuer_mismatch"],
+    ["no PKCE methods", { code_challenge_methods_supported: undefined }, "pkce_unsupported"],
+    ["only plain PKCE", { code_challenge_methods_supported: ["plain"] }, "pkce_unsupported"],
+  ])("refuses metadata with %s before anything is registered", async (_name, metadata, kind) => {
+    const { manager, registrations } = setup({ metadata });
+    await expect(manager.startLogin("docs", docs())).rejects.toMatchObject({ kind });
+    expect(registrations).toEqual([]);
+  });
+
+  const SAYS_ISS = { authorization_response_iss_parameter_supported: true };
+  it.each([
+    ["its own iss", {}, { code: "c", iss: "https://auth.example" }, undefined],
+    ["its own iss, promised", SAYS_ISS, { code: "c", iss: "https://auth.example" }, undefined],
+    ["no iss, never promised", {}, { code: "c" }, undefined],
+    ["no iss, though promised", SAYS_ISS, { code: "c" }, "callback_issuer_missing"],
+    ["another iss, never promised", {}, { code: "c", iss: "https://evil.example" }, "callback_issuer_mismatch"],
+    ["an iss that differs by a slash", {}, { code: "c", iss: "https://auth.example/" }, "callback_issuer_mismatch"],
+    ["an error from another iss", {}, { error: "access_denied", iss: "https://evil.example" }, "callback_issuer_mismatch"],
+  ] as Array<[string, Record<string, unknown>, Record<string, string>, string | undefined]>)("judges an answer with %s, in the browser and pasted", async (_name, metadata, answer, kind) => {
+    for (const way of ["browser", "pasted"]) {
+      const { manager, exchanged } = setup({ metadata });
+      const { url } = await manager.startLogin("docs", docs());
+      const back = redirectOf(url, answer);
+      if (way === "pasted") {
+        await expect(manager.completeAuthorizationFromChat(back)).resolves.toMatchObject(kind ? { status: "failed", error: { kind } } : { status: "completed" });
+      } else {
+        expect((await fetch(back)).status).toBe(kind ? 400 : 200);
+        await vi.waitFor(() => expect(manager.getServerStatuses(docs())[0]).toMatchObject(kind ? { state: "auth-failed", lastError: { kind } } : { authRequired: false }));
+      }
+      // A code that failed the check never reaches a token endpoint.
+      expect(exchanged).toHaveLength(kind ? 0 : 1);
+    }
+  });
+
+  it("registers as a native app, and signs in again with the same client", async () => {
+    const { manager, registrations } = setup();
+    for (let i = 0; i < 2; i++) {
+      const { url } = await manager.startLogin("docs", docs());
+      expect(new URL(url).searchParams.get("client_id")).toBe("registered");
+      await expect(manager.completeAuthorizationFromChat(redirectOf(url, { code: "c" }))).resolves.toMatchObject({ status: "completed" });
+    }
+    expect(registrations).toEqual([expect.objectContaining({ application_type: "native" })]);
+  });
+
+  it("registers anew when the server changed provider; the stored sign-in refreshes until then", async () => {
+    const stored = record({ expiresAt: 1_000_000, authorizationServer: "https://auth.example", resource: RESOURCE, clientSecret: "old-secret" });
+    const { manager, registrations, exchanged } = setup({ provider: OTHER, stored });
+    await expect(manager.refreshServerToken("docs", docs())).resolves.toBe("refreshed");
+    expect(exchanged[0]?.get("client_id")).toBe("client-123");
+    const { url } = await manager.startLogin("docs", docs());
+    expect(new URL(url).searchParams.get("client_id")).toBe("registered");
+    await manager.completeAuthorizationFromChat(redirectOf(url, { code: "c" }));
+    expect(registrations).toHaveLength(1);
+    expect(exchanged[1]?.get("client_secret")).toBeNull();
+    expect(storedRecord(join(TEST_DIR, "secrets", "mcp-oauth.json"), "docs")).toMatchObject({ clientId: "registered", authorizationServer: OTHER });
+  });
+
+  it("says so when the configured client id was the former provider's", async () => {
+    const stored = record({ expiresAt: 1_000_000, authorizationServer: "https://auth.example" });
+    const { manager } = setup({ provider: OTHER, stored });
+    await expect(manager.startLogin("docs", docs({ clientId: "client-123" }))).rejects.toMatchObject({ kind: "provider_changed" });
+    await expect(manager.startLogin("docs", docs({ clientId: "client-new" }))).resolves.toMatchObject({ url: expect.stringContaining("client_id=client-new") });
+    await expect(setup({ provider: OTHER, stored }).manager.startLogin("docs", docs({ clientId: "client-123", authorizationServer: OTHER }))).resolves.toMatchObject({ url: expect.stringContaining("client_id=client-123") });
+  });
+
+  it("still knows whose the configured client id was after a registered client replaced it", async () => {
+    const config = docs({ clientId: "client-123" });
+    const first = setup({ stored: record({ expiresAt: 1_000_000, authorizationServer: "https://auth.example", clientRejectedAt: 1 }) });
+    const { url } = await first.manager.startLogin("docs", config);
+    await first.manager.completeAuthorizationFromChat(redirectOf(url, { code: "c" }));
+    await first.manager.refreshServerToken("docs", config);
+    const stored = storedRecord(join(TEST_DIR, "secrets", "mcp-oauth.json"), "docs");
+    expect(stored).toMatchObject({ clientId: "registered", refreshToken: "refresh-2" });
+    await expect(setup({ provider: OTHER, stored }).manager.startLogin("docs", config)).rejects.toMatchObject({ kind: "provider_changed" });
   });
 });

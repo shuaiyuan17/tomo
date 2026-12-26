@@ -110,7 +110,6 @@ export function bury(w: StoreWorld): void {
   }
 }
 
-
 // ---------------------------------------------------------------------------
 // Runs
 
@@ -318,7 +317,7 @@ export async function interleave<C>(
       place: (w, c) => {
         const placeAt = (index: number): void => {
           seam.at(actor, index, () => {
-            // On disk too: between its release's bookkeeping and the lock dir's removal the daemon no longer holds it in memory.
+            // On disk too: between its release's bookkeeping and the lock dir's removal the lock is gone from memory and still on disk.
             const held = locks(w).some((l) => isFileLockHeldSync(l) || seam.real.existsSync(l)) || inTransaction(w);
             if (held) { placeAt(index + 1); return; }
             placedAt = String(index);
@@ -361,7 +360,7 @@ export function pinnedStore(id: string): string {
   return `pinned finding ${id} (docs/store-invariants.md): if this now fails because the finding was fixed, update the doc and flip the pin`;
 }
 
-/** A code a run may show, and why: the finding it belongs to, and where it shows (labels exactly, or a test each label passes). */
+/** A code a run may show, and why: the finding it belongs to, and the point labels it shows at. */
 export interface Allowed {
   id: string;
   /** Every point label the code shows at: exactly these (a fix that removes one, or a new one, fails the pin). */

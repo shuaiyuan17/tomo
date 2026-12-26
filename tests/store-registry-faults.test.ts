@@ -47,7 +47,7 @@ describe.each(WRITE_FAULTS)("%s at each write point", (_name, inj) => {
   it("expiry cleanup at start", () => expectRun(S.CLEANUP, inj, R2, 30));
   it.each([
     ["link a stub", S.LINK_STUB], ["retire", S.RETIRE], ["rewind", S.REWIND], ["switch runtime", S.SWITCH],
-    ["bookkeeping", S.BOOKKEEPING], ["re-key", S.REKEY], ["recovery from .bak", S.RECOVER_BAK], ["seed .bak", S.SEED_BAK],
+    ["bookkeeping", S.BOOKKEEPING], ["re-key", S.REKEY], ["recovery from .bak", S.RECOVER_BAK], ["seed .bak", S.SEED_BAK], ["expiry cleanup of a shared id", S.CLEANUP_SHARED],
   ])("%s", (_n, s) => expectRun(s, inj, {}, 15));
 });
 

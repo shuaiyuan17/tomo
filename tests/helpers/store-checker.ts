@@ -206,6 +206,12 @@ export interface CronFacts {
   names: Map<string, string>;
   /** Jobs named in an owner report that was delivered. */
   told: Set<string>;
+  /** How many delivered reports named each job: one incident is told once. */
+  toldCount?: Map<string, number>;
+  /** Single-fire jobs: any second turn is a duplicate, whatever slot it read. */
+  oneShots?: Set<string>;
+  /** The daemon died during the stretch: only then may a run read as interrupted. */
+  killed?: boolean;
   /** When the simulated stretch ended. */
   now: number;
 }
@@ -223,7 +229,7 @@ export function checkCron(f: CronFacts): string[] {
   const n = (id: string) => f.names.get(id) ?? id;
   const bySlot = new Map<string, number>();
   for (const r of f.runs) {
-    const k = `${r.jobId}@${r.slot}`;
+    const k = f.oneShots?.has(r.jobId) ? `${r.jobId}@once` : `${r.jobId}@${r.slot}`;
     bySlot.set(k, (bySlot.get(k) ?? 0) + 1);
     const removedAt = f.removed.get(r.jobId);
     if (removedAt !== undefined && removedAt < r.seq) v.push(`ran-after-remove:${n(r.jobId)}`);
@@ -241,6 +247,10 @@ export function checkCron(f: CronFacts): string[] {
     if (!ran && (!job || !accountedFor(job, f))) v.push(`lost-run:${n(id)}`);
     const completed = f.runs.some((r) => r.jobId === id && r.completed);
     if (job && job.lastStatus === "ok" && !completed) v.push(`false-ok:${n(id)}`);
+  }
+  for (const [id, count] of f.toldCount ?? []) if (count > 1) v.push(`told-twice:${n(id)}`);
+  if (f.killed === false) {
+    for (const job of f.after) if (job.lastStatus === "interrupted" || job.lastInterruptedAt != null) v.push(`false-interrupted:${n(job.id)}`);
   }
   for (const job of f.after) {
     if (job.enabled && job.nextRunAt === null) v.push(`dead-shape:${n(job.id)}`);

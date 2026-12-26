@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -230,6 +230,19 @@ describe("invariants a scenario does not show on its own", () => {
     });
     expect(seam.points.filter((p) => p.write)).toEqual([]);
     seam.reset();
+  });
+
+  it.each([
+    ["not JSON", "{\"version\":1,\"pauses\":{\"telegram:-100\":"],
+    ["no rows object", "{\"version\":1}"],
+  ])("a whole-file store whose file is %s at start is never written over", (_what, text) => {
+    const w = makeStoreWorld();
+    const path = join(w.dataDir, "pauses.json");
+    writeFileSync(path, text);
+    const store = new PauseStore(path);
+    store.pause("telegram:-200", "Cy");
+    expect(store.isPaused("telegram:-200")).toBe(true);
+    expect(readFileSync(path, "utf-8")).toBe(text);
   });
 
   it("an outcome write that keeps failing is retried once per tick, three times, then the job is parked; never run twice", async () => {

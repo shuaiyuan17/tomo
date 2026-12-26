@@ -59,6 +59,7 @@ describe.each([
   ["switch runtime", S.SWITCH],
   ["bookkeeping", S.BOOKKEEPING],
   ["seed .bak at start", S.SEED_BAK],
+  ["expiry cleanup of an id a live entry holds", S.CLEANUP_SHARED],
 ])("%s", (_name, s) => {
   it("killed before each write point", () => expectRun(s, KILL_BEFORE, {}, 15));
   it("killed after each write point", () => expectRun(s, KILL_AFTER, {}, 15));

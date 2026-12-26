@@ -308,12 +308,12 @@ const REKEY = registryScenario({
   },
 });
 
-/** An expired entry and its SDK file, as the fixture adds it by hand. */
-function addExpired(w: StoreWorld): void {
+/** An expired entry holding `sid`, as the fixture adds it by hand (X1's SDK file is the fixture's). */
+function addExpired(w: StoreWorld, sid = X1): void {
   const path = registryPath(w);
   const data = JSON.parse(readFileSync(path, "utf-8")) as { version: number; sessions: SessionEntry[] };
   const past = Date.now() - 31 * 86_400_000;
-  data.sessions.push({ sdkSessionId: X1, channelKey: EXPIRED, createdAt: past, lastActiveAt: past, unlinkedAt: past, expiresAt: past + 86_400_000 } as SessionEntry);
+  data.sessions.push({ sdkSessionId: sid, channelKey: EXPIRED, createdAt: past, lastActiveAt: past, unlinkedAt: past, expiresAt: past + 86_400_000 } as SessionEntry);
   writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`);
 }
 
@@ -329,7 +329,22 @@ const CLEANUP = registryScenario({
     const ids = sdkIds(w);
     if (readFailed(out, "registry") && c.sdkBefore.some((sid) => !ids.includes(sid) && sid !== X1)) v.push("cleaned-unreadable");
     if (ids.includes(X1) || entries(w).some((e) => e.sdkSessionId === X1)) v.push(`expired-kept:${X1}`);
+    const ledger = readOrNull(join(w.sessionsDir, "_legacy_stems.json")) ?? "";
+    if (!entries(w).some((e) => e.channelKey === EXPIRED) && !ledger.includes(`"${EXPIRED}"`)) v.push(`unrecorded-stem:${EXPIRED}`);
     return v;
+  },
+});
+
+/** A start that finds an expired entry naming the group's live session: the entry goes, the file stays. */
+const CLEANUP_SHARED = registryScenario({
+  name: "expiry cleanup of a shared id",
+  key: EXPIRED,
+  start: true,
+  setup: (w) => addExpired(w, S2),
+  op: (_s, w) => { newStore(w); },
+  extra: (w) => {
+    const ledger = readOrNull(join(w.sessionsDir, "_legacy_stems.json")) ?? "";
+    return !entries(w).some((e) => e.channelKey === EXPIRED) && !ledger.includes(`"${EXPIRED}"`) ? [`unrecorded-stem:${EXPIRED}`] : [];
   },
 });
 
@@ -353,7 +368,7 @@ const SEED_BAK = registryScenario({
   extra: (w) => (readOrNull(`${registryPath(w)}.bak`) === null ? ["bak-missing"] : []),
 });
 
-export const REGISTRY_SCENARIOS = { LINK_NEW, LINK_STUB, RETIRE, CLEAR_STUB, REWIND, SWITCH, BOOKKEEPING, REKEY, CLEANUP, RECOVER_BAK, SEED_BAK };
+export const REGISTRY_SCENARIOS = { LINK_NEW, LINK_STUB, RETIRE, CLEAR_STUB, REWIND, SWITCH, BOOKKEEPING, REKEY, CLEANUP, CLEANUP_SHARED, RECOVER_BAK, SEED_BAK };
 
 /** The registry's locks: another process placed inside one would wait there. */
 export function registryLocks(w: StoreWorld): string[] {

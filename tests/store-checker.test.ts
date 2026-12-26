@@ -160,6 +160,23 @@ describe("checkCron", () => {
     expect(checkCron(good)).not.toContain(code);
   });
 
+  it("a one-shot run twice is a duplicate whatever slot each turn read; a recurring job's two slots are not", () => {
+    const twice = [{ jobId: "h", slot: 1, completed: true, seq: 1 }, { jobId: "h", slot: 2, completed: true, seq: 2 }];
+    expect(checkCron(cron({ runs: twice, oneShots: new Set(["h"]) }))).toContain("ran-twice:hourly");
+    expect(checkCron(cron({ runs: twice }))).not.toContain("ran-twice:hourly");
+  });
+
+  it("false-interrupted:hourly only when no process died", () => {
+    const interrupted = cron({ after: [job("h", { lastStatus: "interrupted", lastInterruptedAt: NOW } as Partial<CronJob>)] });
+    expect(checkCron({ ...interrupted, killed: false })).toContain("false-interrupted:hourly");
+    expect(checkCron({ ...interrupted, killed: true })).not.toContain("false-interrupted:hourly");
+  });
+
+  it("told-twice:hourly, and the nearest state without it", () => {
+    expect(checkCron(cron({ toldCount: new Map([["h", 2]]) }))).toContain("told-twice:hourly");
+    expect(checkCron(cron({ toldCount: new Map([["h", 1]]) }))).not.toContain("told-twice:hourly");
+  });
+
   it("a due run the owner's own change replaced is not lost", () => {
     const gone = cron({ runs: [], after: [job("h", { nextRunAt: NOW + 3_600_000 })] });
     expect(checkCron(gone)).toContain("lost-run:hourly");

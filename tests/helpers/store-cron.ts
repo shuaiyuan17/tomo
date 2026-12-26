@@ -147,6 +147,7 @@ export interface SchedCtx {
   runs: CronRun[];
   seq: { n: number };
   told: Set<string>;
+  toldCount: Map<string, number>;
   reports: string[];
   ids: Map<string, string>;
   dueAtStart: string[];
@@ -175,7 +176,11 @@ function fakeAgent(c: SchedCtx): Agent {
     },
     notifyOwner: async (text: string) => {
       seam.call("turn", "owner", () => { c.reports.push(text); });
-      for (const jobId of c.ids.values()) if (text.includes(jobId)) c.told.add(jobId);
+      for (const jobId of c.ids.values()) {
+        if (!text.includes(jobId)) continue;
+        c.told.add(jobId);
+        c.toldCount.set(jobId, (c.toldCount.get(jobId) ?? 0) + 1);
+      }
       return true;
     },
   } as unknown as Agent;
@@ -194,7 +199,6 @@ interface SchedulerOpts {
   name: string;
   /** How long the daemon is down after a kill (or before the next tick when it lives). */
   downMs?: number;
-  /** Another process's change, placed by `interleave`. */
 }
 
 const POLL = 30_000;
@@ -213,7 +217,7 @@ function schedulerScenario(opts: SchedulerOpts): Scenario<SchedCtx> {
       const store = cronFixture(w);
       const ids = new Map(store.list().map((j) => [j.name, j.id]));
       const c: SchedCtx = {
-        w, store, scheduler: null as unknown as CronScheduler, runs: [], seq: { n: 0 }, told: new Set(), reports: [], ids,
+        w, store, scheduler: null as unknown as CronScheduler, runs: [], seq: { n: 0 }, told: new Set(), toldCount: new Map(), reports: [], ids,
         dueAtStart: [ids.get("hourly")!, ids.get("reminder")!], removed: new Map(), disabled: new Map(), rescheduled: new Map(), start: Date.now(),
       };
       c.scheduler = newScheduler(c);
@@ -231,8 +235,9 @@ function schedulerScenario(opts: SchedulerOpts): Scenario<SchedCtx> {
       c.scheduler = newScheduler(c);
       await tick(c.scheduler);
     },
-    check(c, w) {
+    check(c, w, out) {
       return checkCron({
+        killed: out.killed,
         dueAtStart: c.dueAtStart,
         runs: c.runs,
         after: quiet(() => quietStore(w).list()),
@@ -241,6 +246,8 @@ function schedulerScenario(opts: SchedulerOpts): Scenario<SchedCtx> {
         rescheduled: c.rescheduled,
         names: new Map([...c.ids].map(([name, jid]) => [jid, name])),
         told: c.told,
+        toldCount: c.toldCount,
+        oneShots: new Set([c.ids.get("reminder")!, c.ids.get("later")!]),
         now: Date.now(),
       });
     },

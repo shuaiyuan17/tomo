@@ -362,10 +362,7 @@ export function buildAgentParts(state: AgentState) {
     blockedBy: (key) => ports.forceCompactor.get().blocked(key),
     onBlocked: (key, reason) => ports.forceCompactor.get().tellPaused(key, reason),
     // A compact `tomo lcm` published from a terminal: nothing in this process ran it.
-    compactPending: (key) => {
-      const sid = sessions.getSdkSessionId(key);
-      return sid !== undefined && pendingTriggerIsCompact(sid, config.sdkSessionsDir);
-    },
+    compactPending: (key) => pendingTriggerIsCompact(sessions.getSdkSessionId(key), config.sdkSessionsDir),
   } satisfies AllDeps<ContextBlockDeps, "now" | "timers">);
   const wakes: SubsessionWakes = new SubsessionWakes({
     enqueue: (key, task) => sessionQueue.enqueue(key, task),

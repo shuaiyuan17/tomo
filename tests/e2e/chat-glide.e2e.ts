@@ -297,7 +297,8 @@ it("every message that comes while the page is looked at comes in the same way, 
   // Its entrance over before the next read moves it under "Not recorded yet": a move while it rises
   // replays the rise (the pinned test below), which is not what this test is about.
   await entranceOver(page, "From the phone, meanwhile.");
-  await page.unroute("**/sessions/*/messages*");
+  // Waits for the filtering handler still running, or its answer would land after it was taken away.
+  await page.unrouteAll({ behavior: "wait" });
 
   // A read that fails once.
   await page.route("**/sessions/*/messages*", (route) => route.abort(), { times: 1 });
@@ -323,17 +324,23 @@ it("pinned bug: a message moved while it rises (the history catching up with one
   hold();
   await input(page).fill("Not recorded yet"); await input(page).press("Enter");
   await browserExpect.poll(() => fadedIn(page, "Not recorded yet")).toBe(1);
+  // From here the page's clock stands still and moves 4 ms at a time while the reads are on their way,
+  // so the second read lands well inside the entrance hold (APPEARED_HOLD_MS) however slow the machine.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1_000);
+  // `steps` of 4 ms at most: the second read's 60 are under the hold's 400.
+  const until = async (text: string, steps: number) => {
+    for (let i = 0; i < steps && await fadedIn(page, text) === 0; i++) {
+      await page.clock.runFor(4);
+      await page.waitForTimeout(50); // wait-ok: a poll's interval while a read is on its way; the held clock bounds the loop, not this
+    }
+  };
   inbound("From the phone, meanwhile.");
-  await browserExpect.poll(() => fadedIn(page, "From the phone, meanwhile.")).toBe(1);
-  // The page's clock stands still from here and moves 4 ms at a time, so the entrance is still held
-  // (well inside APPEARED_HOLD_MS) when the read lands, however slow the machine.
-  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1);
-  await page.unroute("**/sessions/*/messages*");
+  await until("From the phone, meanwhile.", 200);
+  expect(await fadedIn(page, "From the phone, meanwhile.")).toBe(1);
+  // Waits for the filtering handler still running, or its answer would land after it was taken away.
+  await page.unrouteAll({ behavior: "wait" });
   inbound("And the history caught up.");
-  for (let i = 0; i < 40 && await fadedIn(page, "And the history caught up.") === 0; i++) {
-    await page.clock.runFor(4);
-    await page.waitForTimeout(50); // wait-ok: a poll's interval while the read is on its way; the held clock bounds the loop, not this
-  }
+  await until("And the history caught up.", 60);
   expect(await fadedIn(page, "And the history caught up.")).toBe(1);
   // Recorded now, one's own message has moved above it.
   const order = await page.locator("[data-message-id]").evaluateAll((rows) => rows.slice(-3).map((row) => row.textContent ?? ""));

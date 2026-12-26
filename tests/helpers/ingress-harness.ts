@@ -159,7 +159,7 @@ export type TraceEvent =
  * at the next poll whatever the handler did. Both deliver at `start()` every
  * message the provider was never told was taken.
  */
-export class ScriptedChannel implements Channel {
+class ScriptedChannel implements Channel {
   readonly name: ChannelKind;
   readonly redeliversUnacknowledged: boolean;
   private handler: MessageHandler | null = null;

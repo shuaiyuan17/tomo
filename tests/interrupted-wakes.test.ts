@@ -76,6 +76,13 @@ describe("InterruptedWakes", () => {
     expect(s.stored.size).toBe(0);
   });
 
+  it("answers where a reply to the message goes, not where it came from, when the two differ", async () => {
+    const s = setup({ [OWNER]: mark({ replyTarget: { channelName: "telegram", chatId: "777" } }) });
+    s.wakes.wakeAfterStart(none, { countAttempts: false });
+    await s.runAll();
+    expect(s.runs.map((r) => [r.target.channel.name, r.target.chatId])).toEqual([["telegram", "777"]]);
+  });
+
   it("after a clean stop it neither counts nor gives up", () => {
     const s = setup({ [OWNER]: mark({ attempts: 5 }) });
     s.wakes.wakeAfterStart(none, { countAttempts: false });

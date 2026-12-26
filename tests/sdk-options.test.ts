@@ -388,12 +388,23 @@ describe("sdkOptions plugins with hooks", () => {
     mkdirSync(join(mod, "hooks"));
     writeFileSync(join(mod, "hooks", "hooks.json"), JSON.stringify({ modules: ["./register.js"] }));
     const inline = plugin("inline", { hooks: { PreToolUse: [] } });
+    const skill = plugin("skill");
+    mkdirSync(join(skill, "skills", "x"), { recursive: true });
+    writeFileSync(join(skill, "skills", "x", "SKILL.md"), "---\nname: x\nhooks:\n  PreToolUse: []\n---\nText\n");
+    // Its text and description only mention hooks.
+    mkdirSync(join(plain, "skills", "y"), { recursive: true });
+    writeFileSync(join(plain, "skills", "y", "SKILL.md"), "---\nname: y\ndescription: about React hooks\n---\nhooks: none\n");
+    // A folder of plugins: each one inside is loaded.
+    plugin(join("folder", "mod"));
+    mkdirSync(join(root, "folder", "mod", "hooks"));
+    const folder = join(root, "folder");
+    const hooked = [mod, inline, skill, folder];
     resetConfig();
-    mockConfig.plugins = [plain, mod, inline].map((ref) => ({ ref, isPath: true }));
+    mockConfig.plugins = [plain, ...hooked].map((ref) => ({ ref, isPath: true }));
     const loaded = (context: Parameters<typeof sdkOptions>[3]) => (sdkOptions(internalServer, undefined, undefined, context).plugins ?? []).map((entry) => entry.path);
     const task = (groupScope: boolean) => ({ sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope } });
     try {
-      for (const owners of [{ sessionKey: "dm:shuai" }, task(false)]) expect(loaded(owners)).toEqual([plain, mod, inline]);
+      for (const owners of [{ sessionKey: "dm:shuai" }, task(false)]) expect(loaded(owners)).toEqual([plain, ...hooked]);
       for (const steered of [{ sessionKey: "telegram:-100123" }, task(true), { sessionKey: "dm:shuai", sharedPrompt: true }]) expect(loaded(steered)).toEqual([plain]);
     } finally {
       rmSync(root, { recursive: true, force: true });

@@ -282,7 +282,7 @@ Entries can be:
 Unresolvable entries are skipped with a warning in the logs — a bad plugin ref never blocks startup. `tomo doctor` lists where each entry resolves to, or why it was skipped. Plugins whose functionality is defined entirely in their *marketplace entry* (rather than in the plugin directory, e.g. some LSP-only plugins) cannot be loaded this way; Tomo logs a warning when a plugin directory contains no recognizable components.
 
 > [!NOTE]
-> A plugin that carries hooks (a `hooks/` folder, or `hooks` in its `plugin.json`; every mod is one) is not loaded in a session a group steers, with everything else in it; the log names it. See [Permissions and privacy](permissions-and-privacy.md#private-memory-and-group-turns).
+> A plugin that carries hooks (a `hooks/` folder, as every mod has, or `hooks` in its `plugin.json` or in a skill's or command's front matter) is not loaded in a session a group steers, with everything else in it; the log names it. See [Permissions and privacy](permissions-and-privacy.md#private-memory-and-group-turns).
 
 ## Memory writes
 

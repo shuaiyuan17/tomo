@@ -504,7 +504,11 @@ export function buildSdkEnv(args: {
     if (window !== null && !args.disableAutoCompact) env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(window);
     else delete env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
   }
-  if (args.groupSteered) Object.assign(env, GROUP_SDK_ENV);
+  if (args.groupSteered) {
+    Object.assign(env, GROUP_SDK_ENV);
+    // Would load plugins `sdkOptions` has not looked into.
+    delete env.CLAUDE_CODE_PLUGIN_DIRS;
+  }
   if (args.cliTempDir) env.CLAUDE_CODE_TMPDIR = args.cliTempDir;
   stampSessionIdentity(env, args.sessionKey);
   // Keep the 1-hour cache TTL under api-key auth (else 5 minutes, re-paying

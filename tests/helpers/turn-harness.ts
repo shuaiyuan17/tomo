@@ -594,17 +594,14 @@ export function checkTrace(h: TurnHarness): string[] {
 
   // P1: a turn marked stopped had a Stop on it that answered `stopped` (or a
   // task's stop-for-good, I2), or ended not run because the CLI dropped its
-  // message (after a Stop asked about it, whatever that Stop answered). F15 is
-  // the one known exception: its result arrived while the interrupt was held,
-  // marking it, and the CLI then refused it or listed the message as surviving.
+  // message (after a Stop asked about it, whatever that Stop answered).
   for (const t of h.handles) {
     if (t.replyContext.stopped !== true || t.rewound || t.shutdownInterrupted || h.stoppedForGood.has(t.key)) continue;
     if (t.replyContext.notRun === true && sdk.inputsOn(t.key).some((i) => i.text === t.prompt && i.cancelled)) continue;
     const on = h.stops.filter((s) => s.target === t.id);
     // A Stop still waiting for its answer may yet say `stopped`.
     if (on.some((s) => s.ok || s.outcome === undefined)) continue;
-    const f15 = on.some((s) => s.outcome === "still-running" && s.interruptedTurn !== undefined && s.resultBeforeAnswer);
-    add(f15 ? `F15:marked-then-kept:${t.id}` : `stop-marked-unanswered:${t.id}`);
+    add(`stop-marked-unanswered:${t.id}`);
   }
   // P1, P2: a Stop that said `stopped` ended its turn stopped; it never fails
   // with an error of its own. Only one of Tomo's closes (the hard stop, /rewind,

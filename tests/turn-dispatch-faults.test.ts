@@ -1914,7 +1914,9 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
       for (let i = 0; i < ticks; i++) await Promise.resolve();
       scriptedSdk.answerOneInterrupt("reject");
       await h.settle();
-      expect([await first, await second]).toEqual([true, false]);
+      // With 8 ticks between, the interrupted turn's result settles stopped before Stop reads the refusal (the refusal
+      // takes a few microtasks to reach it): the turn is over, and the second Stop says so (F15). Fewer: refused, still-running.
+      expect([await first, await second]).toEqual([true, ticks >= 8]);
       scriptedSdk.gates.release("hold");
       await h.settle();
       expect(t.replyContext.stopped).toBe(true);
@@ -1944,7 +1946,7 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
     await expectHealthy(h);
   });
 
-  it("F15: the turn's result arriving while Stop's interrupt is held, then the CLI refusing it: Stop says still-running, yet the turn that ran whole is marked stopped [P1]", async () => {
+  it("F15 (fixed): the turn's result arriving while Stop's interrupt is held, then the CLI refusing it: the result settled stopped, so Stop says stopped, as recorded [P1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.script([{ tool: "Bash" }, { gate: "hold" }, { text: "done" }, { result: "success" }]);
     const t = h.send("p");
@@ -1955,14 +1957,39 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
     scriptedSdk.gates.release("hold");
     await h.settle();
     expect(resolvedWith(t)).toBe("done");
+    expect(t.replyContext.stopped).toBe(true);
+    scriptedSdk.answerOneInterrupt("reject");
+    await h.settle();
+    expect(await said).toBe(true);
+    expect(h.stops.map((x) => x.outcome)).toEqual(["stopped"]);
+    expect(h.stops[0]!.resultBeforeAnswer).toBe(true);
+    expect(t.replyContext.stopped).toBe(true);
+    expect(checkTrace(h)).toEqual([]);
+    scriptedSdk.gates.release("sdk.interrupt");
+    await expectHealthy(h);
+  });
+
+  it("F15's boundary: the CLI refusing the interrupt once the turn's result arrived but before it settled: the slot clears, the turn settles unstopped, and Stop says still-running [P1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { text: "almost" }, { gate: "hold" }, { text: "done" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    scriptedSdk.gates.arm("sdk.interrupt");
+    const said = h.stop(OWNER);
+    await h.settle();
+    // The result arrives while "almost" is still being delivered, so it is not yet settled.
+    scriptedSdk.gates.arm("sink.block");
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(t.outcome).toBeUndefined();
     scriptedSdk.answerOneInterrupt("reject");
     await h.settle();
     expect(await said).toBe(false);
-    expect(h.stops.map((x) => x.outcome)).toEqual(["still-running"]);
-    expect(h.stops[0]!.resultBeforeAnswer).toBe(true);
-    // P1 wants it unmarked (Stop said the CLI kept it): F15 marks it.
-    expect(t.replyContext.stopped, pinned("F15/P1")).toBe(true);
-    expect(checkTrace(h)).toEqual(["F15:marked-then-kept:T1"]);
+    scriptedSdk.gates.release("sink.block");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("almost\ndone");
+    expect(t.replyContext.stopped).toBeUndefined();
+    expect(checkTrace(h)).toEqual([]);
     scriptedSdk.gates.release("sdk.interrupt");
     await expectHealthy(h);
   });

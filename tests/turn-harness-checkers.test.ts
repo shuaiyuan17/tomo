@@ -165,7 +165,7 @@ describe("each bad trace is rejected", () => {
     });
   }
 
-  it("a turn marked stopped passes when a Stop on it said stopped, one is still unanswered, or a task's stop-for-good marked its key; F15's shape is named, and only it", async () => {
+  it("a turn marked stopped passes when a Stop on it said stopped, one is still unanswered, or a task's stop-for-good marked its key; any other marked turn is named, the F15 shape too", async () => {
     const marked = async (stop?: Partial<Harness["stops"][number]>, forGood = false) => {
       const h = await trace();
       h.handles[2]!.replyContext.stopped = true;
@@ -187,9 +187,9 @@ describe("each bad trace is rejected", () => {
     expect(dropped).toEqual([["stop-marked-unanswered:T3"], []]);
     expect(await marked({})).toEqual([]);
     expect(await marked(undefined, true)).toEqual([]);
-    // The result arrived while the interrupt was held, then the CLI refused it.
-    expect(await marked({ outcome: "still-running", ok: false, interruptedTurn: 0, resultBeforeAnswer: true })).toEqual(["F15:marked-then-kept:T3"]);
-    // Refused with no result between, or with no interrupt sent (the cancel kept it): not F15.
+    // The result arrived while the interrupt was held, then the CLI refused it (F15's shape): no exemption, as Stop says stopped there.
+    expect(await marked({ outcome: "still-running", ok: false, interruptedTurn: 0, resultBeforeAnswer: true })).toEqual(["stop-marked-unanswered:T3"]);
+    // Refused with no result between, or with no interrupt sent (the cancel kept it).
     expect(await marked({ outcome: "still-running", ok: false, interruptedTurn: 0 })).toEqual(["stop-marked-unanswered:T3"]);
     expect(await marked({ outcome: "still-running", ok: false, resultBeforeAnswer: true })).toEqual(["stop-marked-unanswered:T3"]);
     expect(await marked({ outcome: "nothing-running", ok: false, interruptedTurn: 0, resultBeforeAnswer: true })).toEqual(["stop-marked-unanswered:T3"]);

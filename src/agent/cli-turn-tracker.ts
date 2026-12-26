@@ -626,6 +626,11 @@ function afterInterrupt(view: StopView, answer: InterruptAnswer): StopActionAfte
     if (view.endedStopped || view.alive) return { do: "answer", outcome: "stopped" };
     return { do: "kept", outcome: "nothing-running", why: "lost" };
   }
+  // The turn's result settled stopped while this interrupt was out (Stop's
+  // slot named it), and consumers have read that: a refusal or a receipt
+  // listing the message, read after, cannot take it back, and the turn is
+  // over, so nothing of it will still run. Stop says what was recorded.
+  if (view.endedStopped) return { do: "answer", outcome: "stopped" };
   // Refused, and the CLI keeps running the turn; nothing is left once the session is gone.
   if (answer.failed) return { do: "kept", outcome: view.alive ? "still-running" : "nothing-running", why: "refused" };
   const listed = view.uuid !== undefined && answer.stillQueued?.includes(view.uuid) === true;

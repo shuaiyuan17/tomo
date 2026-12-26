@@ -305,6 +305,11 @@ describe("Stop's steps", () => {
     ["the receipt lists another", current, { at: "interrupt-answered", answer: { ...ok, stillQueued: ["other"] } }, { do: "answer", outcome: "stopped", log: "interrupted" }],
     ["the receipt lists it, in the first-command window: latched", current, { at: "interrupt-answered", answer: { ...ok, stillQueued: ["m"], latchable: true } }, { do: "answer", outcome: "stopped", log: "interrupted" }],
     ["the receipt lists one, for a turn no send started", { ...current, uuid: undefined }, { at: "interrupt-answered", answer: { ...ok, stillQueued: ["m"] } }, { do: "answer", outcome: "stopped", log: "interrupted" }],
+    // F15: its result settled stopped while the interrupt was out; what the CLI answers after cannot take that back.
+    ["the interrupt refused after its result settled stopped: stopped, as recorded", { ...current, place: "elsewhere", resultArrived: true, endedStopped: true }, { at: "interrupt-answered", answer: { ...ok, failed: true } }, { do: "answer", outcome: "stopped" }],
+    ["the interrupt refused after its result settled stopped, the CLI gone since: stopped", { ...current, alive: false, place: "elsewhere", endedStopped: true }, { at: "interrupt-answered", answer: { ...ok, failed: true } }, { do: "answer", outcome: "stopped" }],
+    ["the receipt lists it after its result settled stopped: stopped, as recorded", { ...current, place: "elsewhere", endedStopped: true }, { at: "interrupt-answered", answer: { ...ok, stillQueued: ["m"] } }, { do: "answer", outcome: "stopped" }],
+    ["the interrupt refused, its result arrived but not yet settled: kept, so it settles unstopped", { ...current, resultArrived: true }, { at: "interrupt-answered", answer: { ...ok, failed: true } }, { do: "kept", outcome: "still-running", why: "refused" }],
   ];
   it.each(table)("%s", (_name, view, step, action) => {
     expect(stopStep(view, step as never)).toEqual(action);

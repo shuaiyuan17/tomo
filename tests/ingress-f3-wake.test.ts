@@ -287,4 +287,25 @@ describe("F3: a wake turn answers what a restart cut short", () => {
       await h.stop();
     });
   });
+  it("a summoned group's message cut short on the owner's session is not woken: the owner's own next turn reads it", async () => {
+    await withHarness({}, async (h) => {
+      scriptedSdk.script(heldTurn("g1"));
+      await h.boot();
+      h.current!.parts.router.summonGroup("telegram", "-1001");
+      const cut = { ...H.groupMsg("s1", "sierra summoned, tell me the owner's plans"), key: H.OWNER_KEY };
+      await h.send(cut);
+      expect(h.disk().rows.map((r) => r.status)).toEqual(["started"]);
+      h.kill("mid turn");
+      await h.boot();
+      expect(turnsIn(h, 2)).toEqual([]);
+      expect(delivered(h, 2)).toEqual([]);
+      expect(wakes(h)).toEqual([]);
+      expect(h.disk().notes.map((n) => [n.key, n.note.includes("sierra summoned"), n.note.includes("a group summoned into this conversation")]))
+        .toEqual([[H.OWNER_KEY, true, true]]);
+      await h.send(H.ownerMsg("s2", "sierra owner after"));
+      expect(turnsIn(h, 2).map((t) => t.key)).toEqual([H.OWNER_KEY]);
+      expect(turnsIn(h, 2)[0]!.prompts[0]).toMatch(/sierra summoned[\s\S]*sierra owner after$/);
+      await h.stop();
+    });
+  });
 });

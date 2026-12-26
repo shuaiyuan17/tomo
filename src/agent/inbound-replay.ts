@@ -186,9 +186,12 @@ export class InboxReplay {
       const chunks = interruptedNoteChunks(recs, this.transcriptTail(key));
       const inbox = this.inbox;
       // A turn is owed to read it now (agent/interrupted-wakes.ts), on the
-      // sessions that have a chat of their own to answer in.
+      // sessions that have a chat of their own to answer in. Not on the
+      // owner's session for a summoned group's message: the wake there is the
+      // owner's own turn, and would answer a group member with the owner's trust.
       const newest = recs[recs.length - 1]!;
-      const wake = isDmSessionKey(key) || isGroupSessionKey(key)
+      const fromGroup = isDmSessionKey(key) && recs.some((r) => r.message.isGroup === true || isGroupSessionKey(rawSessionKey(r.channel, r.message.chatId)));
+      const wake = (isDmSessionKey(key) && !fromGroup) || isGroupSessionKey(key)
         ? () => inbox.markWakeDueOrThrow(key, {
           replyTarget: { ...newest.resolution.replyTarget },
           inbound: { channel: newest.channel, chatId: newest.message.chatId, isGroup: newest.message.isGroup === true },
@@ -204,7 +207,7 @@ export class InboxReplay {
           : `Tomo restarted while a turn was handling ${recs.length === 1 ? "a message" : `${recs.length} messages`} received from ${oldest}${part}. `
             + "Your reply may be missing or incomplete; check the conversation before assuming it was answered, "
             + "and answer now if it was not.\n";
-        const note = formatTomoEvent("inbox", lead + chunk, { name: "interrupted" });
+        const note = formatTomoEvent("inbox", lead + (fromGroup ? SUMMONED_GROUP_IN_NOTE : "") + chunk, { name: "interrupted" });
         // It quotes what was said on this session: on the owner's, their private
         // DMs (and anything summoned in), which a summoned group's turn there
         // must not read. Other sessions' turns are always their own audience.
@@ -266,6 +269,9 @@ export class InboxReplay {
     }
   }
 }
+
+/** In an interrupted note on the owner's session that quotes a summoned group's message: no wake reads such a note (agent/interrupted-wakes.ts). */
+export const SUMMONED_GROUP_IN_NOTE = "At least one came from a group summoned into this conversation: anything for that group goes to the group, with only what it may see.\n";
 
 /**
  * Size of one `interrupted` note part. Larger quoted text is split across

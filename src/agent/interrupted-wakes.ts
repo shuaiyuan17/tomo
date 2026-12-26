@@ -7,7 +7,7 @@ import type { PauseStore } from "../sessions/pause-store.js";
 import { isDmSessionKey, isGroupSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import type { DurableInbox, WakeMark } from "./durable-inbox.js";
-import type { ReplayOutcome } from "./inbound-replay.js";
+import { SUMMONED_GROUP_IN_NOTE, type ReplayOutcome } from "./inbound-replay.js";
 import type { PendingNotesQueue } from "./pending-notes-queue.js";
 
 /** What waking sessions about messages a restart cut short needs. All read at call time. */
@@ -42,6 +42,13 @@ const wakePrompt = (): string => formatTomoEvent("inbox",
   + "reply NO_REPLY.", { name: "wake" });
 
 const isInterruptedNote = (note: string): boolean => note.includes('<tomo-event type="inbox" name="interrupted"');
+
+/**
+ * What the session's pending interrupted notes leave a wake to do. "group": one
+ * quotes a summoned group's message on the owner's session, which the
+ * owner's own turn must not answer unprompted, so none of them is woken.
+ */
+type Owed = "none" | "group" | "fresh";
 
 /**
  * After a start's replay, one turn per session that the inbox's interrupted
@@ -100,6 +107,13 @@ export class InterruptedWakes {
     return undefined;
   }
 
+  private owed(key: string): Owed {
+    const notes = this.deps.pendingNotesQueue.peekNotes(key).filter(isInterruptedNote);
+    if (notes.length === 0) return "none";
+    if (notes.some((n) => n.includes(SUMMONED_GROUP_IN_NOTE))) return "group";
+    return "fresh";
+  }
+
   /** Where a reply to the message would go: its reply target, else, for a private chat, the chat it came from (as `resolveReplyDestination`). */
   private target(key: string, mark: WakeMark): { channel: Channel; chatId: string } | undefined {
     const channel = this.deps.getChannel(mark.replyTarget.channelName);
@@ -122,8 +136,9 @@ export class InterruptedWakes {
         keep = true;
         return;
       }
-      if (!this.deps.pendingNotesQueue.peekNotes(key).some(isInterruptedNote)) {
-        log.info({ sessionKey: key }, "Interrupted note already read by an earlier turn; no wake needed");
+      const owed = this.owed(key);
+      if (owed !== "fresh") {
+        log.info({ sessionKey: key, owed }, "No interrupted note for a wake to read; none run");
         return;
       }
       log.info({ sessionKey: key, channel: target.channel.name }, "Waking the session to answer a message a restart cut short");

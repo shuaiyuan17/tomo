@@ -4,6 +4,7 @@ vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js"
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 const { InterruptedWakes } = await import("../src/agent/interrupted-wakes.js");
+const { SUMMONED_GROUP_IN_NOTE } = await import("../src/agent/inbound-replay.js");
 const { resetConfig } = await import("./helpers/agent-harness.js");
 type Deps = import("../src/agent/interrupted-wakes.js").InterruptedWakesDeps;
 type WakeMark = import("../src/agent/durable-inbox.js").WakeMark;
@@ -151,6 +152,15 @@ describe("InterruptedWakes", () => {
     });
   }
 
+  it("a note quoting a summoned group's message on the owner's session: no wake, whatever mark is there", async () => {
+    const s = setup({ [OWNER]: mark() });
+    s.notes.set(OWNER, [INTERRUPTED, `<tomo-event type="inbox" name="interrupted">${SUMMONED_GROUP_IN_NOTE}Message 1 — Pat: hi</tomo-event>`]);
+    s.wakes.wakeAfterStart(none, { countAttempts: false });
+    await s.runAll();
+    expect(s.runs).toEqual([]);
+    expect(s.stored.size).toBe(0);
+  });
+
   it("a note an earlier turn already read: no model call, the mark cleared", async () => {
     const s = setup({ [OWNER]: mark() });
     s.wakes.wakeAfterStart(none, { countAttempts: true });
@@ -244,6 +254,15 @@ describe("InboxReplay: the interrupted note and its wake mark", () => {
     const r = replay([row("a", OWNER), row("b", GROUP), row("c", "task:t1"), row("d", OWNER, "received")], []);
     expect(r.marked.sort()).toEqual([GROUP, OWNER].sort());
     expect([...r.outcome.replayedOn]).toEqual([OWNER]);
+    // A summoned group's message cut short on the owner's session, alone or with the owner's own: no wake.
+    const groupOnOwner = { ...row("g", OWNER), channel: "telegram", message: { ...row("g", OWNER).message, chatId: "-1001", isGroup: true } };
+    for (const batch of [[groupOnOwner], [row("o", OWNER), groupOnOwner]]) {
+      const r2 = replay(batch, []);
+      expect(r2.marked).toEqual([]);
+      expect(r2.note(OWNER)).toContain(SUMMONED_GROUP_IN_NOTE.trim());
+    }
+    // Known as a group's by its chat even where the message does not say so.
+    expect(replay([{ ...groupOnOwner, message: { ...groupOnOwner.message, isGroup: undefined } }], []).marked).toEqual([]);
     // A summoned group's message replayed on the owner's session is not the owner's audience.
     const summoned = { ...row("e", OWNER, "received"), message: { ...row("e", OWNER).message, isGroup: true } };
     expect([...replay([summoned], []).outcome.replayedOn]).toEqual([]);

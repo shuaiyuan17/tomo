@@ -25,6 +25,7 @@ const cases: Array<{ scenario: typeof S.ONE_IMESSAGE; codes: Record<string, stri
   { scenario: S.ONE_IMESSAGE, codes: {} },
   { scenario: S.ONE_TELEGRAM, codes: {} },
   { scenario: S.STEER, codes: { "order:s1:s2": "F2" } },
+  { scenario: S.STEER_INTO_CRON, codes: {} },
   { scenario: S.BATCH_BEHIND_CRON, codes: {} },
   { scenario: S.TWO_KEYS, codes: {} },
   { scenario: S.ACROSS_RESTART, codes: { "order:r1:r3": "F2", "waiting:r1": "F3", "waiting:r2": "F3" } },

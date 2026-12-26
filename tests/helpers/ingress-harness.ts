@@ -118,7 +118,7 @@ class ProcessDied extends Error {
 
 export type PointKind =
   | "inbox.accept" | "inbox.recorded" | "inbox.waiting" | "inbox.replay" | "inbox.start" | "inbox.selfRestart" | "inbox.done" | "inbox.cleanStop"
-  | "transcript" | "notes" | "ack" | "send" | "pull";
+  | "inbox.row" | "transcript" | "notes" | "ack" | "send" | "pull";
 
 export interface Point { world: number; index: number; kind: PointKind; detail: string }
 
@@ -159,7 +159,7 @@ export type TraceEvent =
  * at the next poll whatever the handler did. Both deliver at `start()` every
  * message the provider was never told was taken.
  */
-class ScriptedChannel implements Channel {
+export class ScriptedChannel implements Channel {
   readonly name: ChannelKind;
   readonly redeliversUnacknowledged: boolean;
   private handler: MessageHandler | null = null;
@@ -181,7 +181,11 @@ class ScriptedChannel implements Channel {
   }
 
   closeIngestion(): void { this.ingesting = false; }
-  async quiesce(): Promise<void> {}
+  /** Set by a test: the channel's quiesce rejects, as a channel that cannot settle its in-flight hand-offs does. */
+  failQuiesce = false;
+  async quiesce(): Promise<void> {
+    if (this.failQuiesce) throw new Error("quiesce failed (injected)");
+  }
   async teardown(): Promise<void> {}
   async stop(): Promise<void> { this.closeIngestion(); }
 
@@ -410,8 +414,23 @@ export class IngressHarness {
       custody.inbox = new DurableInbox({
         dbPath,
         legacyPath: join(this.home, "data", "inbox.jsonl"),
-        fault: (write, ids) => { this.writePoint(world, `inbox.${write}`, ids.map(idOfRow).join(",")); },
+        fault: (write, ids) => {
+          this.writePoint(world, `inbox.${write}`, ids.map(idOfRow).join(","));
+          multiRow = ids.length > 1;
+        },
       });
+      // A write of several rows is several statements: a point after each (`inbox.row`), so a
+      // crash or a failing statement can land between them. Inside its transaction either rolls
+      // back the rows before it.
+      let multiRow = false;
+      const db = sharedTomoDb(dbPath);
+      const run = db.run.bind(db);
+      db.run = (sql, ...params) => {
+        const changes = run(sql, ...params);
+        const id = params.find((p): p is string => typeof p === "string" && p.startsWith("[\""));
+        if (multiRow && /^\s*(UPDATE|INSERT INTO) inbox\b/.test(sql) && id !== undefined) this.writePoint(world, "inbox.row", idOfRow(id));
+        return changes;
+      };
     }
     const sessions = parts.sessions;
     const append = sessions.append.bind(sessions);

@@ -29,6 +29,9 @@ describe("IR6: a replayed group message keeps its audience", () => {
       const turns = h.turns();
       expect(turns.map((t) => t.key)).toEqual([H.GROUP_KEY]);
       expect(turns[0]!.systemPrompt).toContain(GROUP_PROMPT_MARK);
+      // The "answered late" note rides the group's turn, not the owner's session.
+      expect(turns[0]!.prompts[0]).toContain("being answered late");
+      expect(h.disk().notes).toEqual([]);
       expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
       await h.stop();
     });

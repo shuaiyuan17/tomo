@@ -34,6 +34,17 @@ export const STEER: Scenario = {
   steps: [send(ownerMsg("s1", "sierra first")), send(ownerMsg("s2", "sierra second")), release("g1")],
 };
 
+/** A message arrives while a cron turn runs and is steered into it: its row stays open until that turn's reply lands. */
+export const STEER_INTO_CRON: Scenario = {
+  name: "a message steered into a running cron turn",
+  setup: () => { scriptedSdk.script(heldTurn("cron")); },
+  steps: [
+    step("cron fires", (h: IngressHarness) => { h.cron(OWNER_KEY, "CRON check the weather"); }),
+    send(ownerMsg("c1", "charlie into cron")),
+    release("cron"),
+  ],
+};
+
 /** Two messages pile up behind a cron turn the session is running and run together as one batch after it. */
 export const BATCH_BEHIND_CRON: Scenario = {
   name: "two messages batched behind a cron turn",

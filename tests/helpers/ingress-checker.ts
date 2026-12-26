@@ -57,6 +57,7 @@ function toldIn(turns: readonly TurnRecord[], m: Pick<Msg, "text">): TurnRecord[
 const CLI_DIED = new Set(["exit", "throws", "end"]);
 
 const REPLAY_NOTE = "being answered late";
+const INTERRUPTED = /<tomo-event type="inbox" name="interrupted"[\s\S]*?<\/tomo-event>/g;
 
 /** The text a turn's reply carries of its own: the scripted reply is `re:<prompt>`, and the prompt's last line is its first message's. */
 function replyDelivered(delivered: ReadonlyArray<{ world: number; text: string }>, turn: TurnRecord): boolean {
@@ -96,6 +97,13 @@ export function checkIngress(f: RunFacts, opts: CheckOptions = {}): string[] {
     const recordedUnprocessed = userAt >= 0 && lines.slice(userAt + 1).some((l) => l.role === "assistant" && l.content.startsWith("[not processed"));
     const cancelled = cancels.some((c) => c.key === m.key);
     if (!answered && !told && !recordedUnprocessed && !cancelled) add(`${waiting ? "waiting" : "lost"}:${m.id}`);
+
+    // A message is told as interrupted once: in a note a completed turn read, or one still waiting.
+    const interruptedNotes = [
+      ...f.turns.filter((t) => t.end === "result").flatMap((t) => t.prompts.flatMap((p) => p.match(INTERRUPTED) ?? [])),
+      ...f.disk.notes.flatMap((n) => n.note.match(INTERRUPTED) ?? []),
+    ].filter((note) => note.includes(m.text));
+    if (interruptedNotes.length > 1) add(`told-twice:${m.id}`);
 
     // IR1 (at most once): one turn takes it, or a second only after a CLI died under the first (R1).
     if (takes.length > 1) {
@@ -146,6 +154,8 @@ export function checkIngress(f: RunFacts, opts: CheckOptions = {}): string[] {
     const own = msgs.filter((m) => takesOf([turn], m).length > 0);
     if (!own.some((m) => replayed.has(m.id))) add(`late-note-misplaced:${own.map((m) => m.id).join("+") || `turn${turn.n}`}`);
   }
+  // Each "answered late" note is read by its replayed message's turn: one still waiting once all is idle is on the wrong session.
+  if (opts.final) for (const n of f.disk.notes) if (n.note.includes(REPLAY_NOTE)) add(`late-note-left:${n.key}`);
 
   for (const d of f.divergence) add(`nondeterministic:${d}`);
   for (const r of f.rejections) add(`unhandled:${String((r as Error)?.message ?? r).slice(0, 60)}`);

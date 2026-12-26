@@ -66,6 +66,13 @@ describe("checkIngress", () => {
     expect(checkIngress(facts({ sent: [b], turns: [t], trace }))).toEqual(["late-note-misplaced:b"]);
   });
 
+  it("told-twice: two interrupted notes for one message; late-note-left: an answered-late note nobody read", () => {
+    const note = '<tomo-event type="inbox" name="interrupted">Message 1 — alpha text</tomo-event>';
+    const t = turn([`${note}\n\nbravo text`]);
+    const disk = { rows: [], notes: [{ key: "dm:owner", note }, { key: "dm:owner", note: "<tomo-event>being answered late</tomo-event>" }], transcripts: new Map() };
+    expect(checkIngress(facts({ sent: [a, b], turns: [t], trace: [reply("bravo text")], disk }), { final: true })).toEqual(["late-note-left:dm:owner", "told-twice:a"]);
+  });
+
   it("audience: a group's message on the owner's session", () => {
     const g = groupMsg("g", "golf text");
     expect(checkIngress(facts({ sent: [g], turns: [turn(["golf text"])], trace: [reply("golf text")] }))).toEqual(["audience:g"]);

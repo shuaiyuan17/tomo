@@ -45,6 +45,19 @@ describe("IR8: shutdown", () => {
     });
   });
 
+  it("a stop whose channel cannot settle writes no clean-stop mark, so the next start counts its replays", async () => {
+    await withHarness({}, async (h) => {
+      await h.boot();
+      (h.current!.channels.get("imessage")!).failQuiesce = true;
+      await h.stop();
+      expect(h.points.filter((p) => p.world === 1).map((p) => p.kind)).toEqual(["inbox.cleanStop"]);
+      await h.boot();
+      await h.stop();
+      // The mark a stop that settled writes, for comparison.
+      expect(h.points.filter((p) => p.world === 2).map((p) => p.kind)).toEqual(["inbox.cleanStop", "inbox.cleanStop"]);
+    });
+  });
+
   it("a message sent while ingestion is closed stays with its provider and is answered by the next start", async () => {
     await withHarness({}, async (h) => {
       await h.boot();

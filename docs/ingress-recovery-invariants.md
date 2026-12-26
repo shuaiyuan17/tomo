@@ -10,7 +10,7 @@ What happens inside a turn once it is dispatched is `docs/turn-dispatch-invarian
 
 The channels' custody outlives every world (`Source`): which messages the provider still holds and which it was told were taken. imsg acknowledges only after a hand-off that resolved true and redelivers what it was not told it took; Telegram confirms whatever the handler did.
 
-**Points** are every place the path makes durable state or talks to the outside: each inbox write (through `DurableInbox`'s `fault` seam, inside its transaction), each transcript append and pending-notes write, each acknowledgement, each delivery, each prompt a CLI takes. `tests/helpers/ingress-runner.ts` runs a scenario once to record them, then once per point killing the process just before it (`enumerateCrashes`), or failing it (`enumerateFaults`: SQLite I/O error, `SQLITE_BUSY`, disk full, `ENOSPC`, a lost acknowledgement, a delivery that throws, a CLI that dies). Every point is run; `INGRESS_CRASH_DEPTH=2` also kills the recovery process at each of its own points. Each run then recovers (restart if dead, settle, clean stop and start, settle) and `tests/helpers/ingress-checker.ts` checks the whole trace, naming each violation with a stable code.
+**Points** are every place the path makes durable state or talks to the outside: each inbox write (through `DurableInbox`'s `fault` seam, inside its transaction, and after each statement of a write that spans several rows), each transcript append and pending-notes write, each acknowledgement, each delivery, each prompt a CLI takes. `tests/helpers/ingress-runner.ts` runs a scenario once to record them, then once per point killing the process just before it (`enumerateCrashes`), or failing it (`enumerateFaults`: SQLite I/O error, `SQLITE_BUSY`, disk full, `ENOSPC`, a lost acknowledgement, a delivery that throws, a CLI that dies). Every point is run; `INGRESS_CRASH_DEPTH=2` also kills the recovery process at each of its own points. Each run then recovers (restart if dead, settle, clean stop and start, settle) and `tests/helpers/ingress-checker.ts` checks the whole trace, naming each violation with a stable code.
 
 | Code | Meaning |
 |---|---|
@@ -24,7 +24,8 @@ The channels' custody outlives every world (`Source`): which messages the provid
 | `audience:<id>`, `audience-prompt:<id>` | Run on another session than it was admitted to, or a group's message on the owner's prompt |
 | `stuck:<id>:<status>` | An inbox row still open once recovery has run and the process is idle |
 | `transcript-twice:<id>` | Its user entry is in the transcript twice |
-| `late-note-misplaced:<id>` | The "answered late" note rode a turn of a message that was not replayed |
+| `late-note-misplaced:<id>`, `late-note-left:<key>` | The "answered late" note rode a turn of a message that was not replayed, or still waits once all is idle |
+| `told-twice:<id>` | Told to its session as interrupted in two notes |
 | `nondeterministic:…`, `unhandled:…` | A crash run reached another point than its dry run; an unhandled rejection |
 
 ## Invariants

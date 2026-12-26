@@ -7,6 +7,7 @@ import { resumeGateHooks } from "./running-agents-ledger.js";
 import { CROSS_SESSION_DISALLOWED_TOOLS, CROSS_SESSION_SETTINGS, OwnSubagents, ownSubagentHooks, sendMessageTargetHooks } from "./cross-session-guard.js";
 import { config } from "../config.js";
 import { log } from "../logger.js";
+import { pluginHookSource } from "./bash-sandbox.js";
 import type { PromptContextLines } from "../workspace/prompt-context-diff.js";
 import { buildSessionPrompt, groupMemoryView, promptIsOwners } from "./session-prompt.js";
 import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey } from "../sessions/keys.js";
@@ -242,8 +243,14 @@ export function sdkOptions(
 
   // Resolved at spawn: plugin paths are version-pinned and change on update. A
   // sub-session, and a group given none, keep skills, hooks and agents, never
-  // the plugins' MCP servers.
+  // the plugins' MCP servers. A session a group steers gets no plugin with
+  // hooks: a mod in one can approve a call Tomo's PreToolUse guards blocked.
   const plugins = resolvePlugins(config.plugins ?? [], undefined, config.tomoHome || undefined)
+    .filter(({ path }) => {
+      const hooks = groupSteered ? pluginHookSource(path) : null;
+      if (hooks) log.warn({ plugin: path, hooks, sessionKey: sessionContext?.sessionKey }, "Plugin has hooks; not loaded in a session a group steers");
+      return hooks === null;
+    })
     .map((entry) => (noPluginMcp ? { ...entry, skipMcpDiscovery: true } : entry));
 
   const options = {
@@ -497,7 +504,11 @@ export function buildSdkEnv(args: {
     if (window !== null && !args.disableAutoCompact) env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(window);
     else delete env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
   }
-  if (args.groupSteered) Object.assign(env, GROUP_SDK_ENV);
+  if (args.groupSteered) {
+    Object.assign(env, GROUP_SDK_ENV);
+    // Would load plugins `sdkOptions` has not looked into.
+    delete env.CLAUDE_CODE_PLUGIN_DIRS;
+  }
   if (args.cliTempDir) env.CLAUDE_CODE_TMPDIR = args.cliTempDir;
   stampSessionIdentity(env, args.sessionKey);
   // Keep the 1-hour cache TTL under api-key auth (else 5 minutes, re-paying

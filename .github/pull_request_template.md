@@ -17,6 +17,13 @@ the Evidence section is what reviewers read first.
 The concrete user or operational problem. For fixes, start with
 "Fixes an issue where <doing X> would <Y> when <condition>." Name the channel or
 workflow affected. Keep the code-level cause for the next section.
+
+For a fix, end with one line saying where the defect came from, as the first
+words of the line, so escapes can be counted later (docs/regression-confidence.md):
+  Origin: introduced by #123
+  Origin: there since the feature was written
+  Origin: a dependency changed (name and version)
+  Origin: an earlier fix was incomplete (#123)
 -->
 
 ## Why this change

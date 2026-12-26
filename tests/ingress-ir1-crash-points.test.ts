@@ -38,6 +38,11 @@ describe("IR1: every crash point of every scenario", () => {
       expect([...tally].filter(([, where]) => where.includes("none")).map(([code]) => code), pinnedIngress("F3")).toEqual(dry);
       const findings = [...new Set(Object.values(codes))].join(", ");
       expect([...tally.keys()].sort(), `${pinnedIngress(findings)}\n${describeTally(tally)}`).toEqual(Object.keys(codes).sort());
+      // Q1's window is exactly the gap between the entry and its mark, F1's the gap before the start mark.
+      for (const [code, where] of tally) {
+        if (code.startsWith("transcript-twice:")) expect(where.every((w) => /:inbox\.recorded\(/.test(w)), `${code}: ${where.join(" | ")}`).toBe(true);
+        if (code.startsWith("order:")) expect(where.every((w) => !/:(inbox\.done|send|pull)\(/.test(w)), `${code}: ${where.join(" | ")}`).toBe(true);
+      }
     }, 60_000);
   }
 });

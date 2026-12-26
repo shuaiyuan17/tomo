@@ -93,7 +93,7 @@ Ranked by severity. Each is pinned in a test (`pinnedIngress("F…")`): when a f
 
 ### F2: a message whose transcript entry cannot be written is left unanswered, and untold, until the next start
 
-- **Sequence**: `appendInboundUser` throws (disk full, I/O error). The error leaves `InboundTurns` before the turn; `processInboundItems` leaves the row `received` for replay. Nothing retries it and nothing tells the owner; later messages are answered.
+- **Sequence**: `appendInboundUser` throws (disk full, I/O error). The error leaves `InboundTurns` before the turn; `processInboundItems` leaves the row `received` for replay, on purpose (nothing consumed it). But nothing retries it before the next start and nothing tells the owner; later messages are answered.
 - **Owner sees**: silence for that one message until Tomo next restarts, then a late answer, after the later ones (an F1-shaped order break).
 - **Likelihood**: low (a write failure on the sessions directory while the database still writes).
 - **Fix** (S): report through `InboxCustody.reportFault` (as an unsaved acceptance is) and run the turn without the entry, or end the item with an error reply so the owner knows.

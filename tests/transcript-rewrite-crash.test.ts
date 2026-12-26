@@ -39,11 +39,9 @@ const writeFaults = (trigger: boolean): Record<string, Allowed> => (trigger ? { 
 describe("compact (the chain-checked rollup)", () => {
   const r = sdk(COMPACT);
   it("killed before each write point", () => expectRun(r, KILL_BEFORE, {
-    "orphan-verify": { id: "F6", at: ["writeFile:verify"] },
     "no-trigger": { id: "F2", at: ["appendFile:trigger", "fsync:dir"] },
   }, 20));
   it("killed after each write point", () => expectRun(r, KILL_AFTER, {
-    "orphan-verify": { id: "F6", at: ["mkdir:verify"] },
     "no-trigger": { id: "F2", at: ["fsync:dir", "rename:session"] },
   }, 20));
   it("ENOSPC at each write point", () => expectRun(r, ENOSPC, writeFaults(true), 20));

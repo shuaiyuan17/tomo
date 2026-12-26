@@ -3,7 +3,8 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("node:fs", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamFs(await importOriginal()));
 vi.mock("../src/sleep.js", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamSleep(await importOriginal()));
 
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { compactSession } from "../src/lcm/compact.js";
 import {
   COMPACT, PRUNE, REPAIR, SUMMARY, appendRecord, disposeWorld, heldAppend, makeWorld, partialAppend, pathAppend, pinnedRewrite, runOnce,
@@ -154,13 +155,28 @@ describe("F5: rotation drops an unfinished last line", () => {
   });
 });
 
-describe("F6: a kill between the verify dir's mkdir and its marker leaves the dir for good", () => {
-  it("the next compact's sweep skips a dir with no marker", async () => {
+describe("F6 (fixed): a verify dir a kill left empty is swept", () => {
+  it("killed between its mkdir and its marker: the next compact's sweep removes the empty dir", async () => {
     const mkdir = await pointOf(COMPACT, "mkdir:verify");
     const plan: Plan = { kind: "kill", actor: "cli", index: mkdir, when: "after" };
     const r = await runOnce(COMPACT, { plan });
-    expect(r.facts.final.files.projects.filter((n) => n.includes("-lcm-verify-")).length, pinnedRewrite("F6")).toBe(1);
-    expect(r.violations, pinnedRewrite("F6")).toEqual(["orphan-verify"]);
+    expect(r.facts.final.files.projects.filter((n) => n.includes("-lcm-verify-"))).toEqual([]);
+    expect(r.violations).toEqual([]);
+  });
+
+  it("a dir of that name with something else in it and no marker is left alone", async () => {
+    const w = makeWorld();
+    try {
+      sessionFixture(w);
+      const stranger = `${w.sdkDir}-lcm-verify-${"a".repeat(32)}`;
+      mkdirSync(stranger);
+      writeFileSync(join(stranger, "not-ours.txt"), "x");
+      vi.setSystemTime(Date.now() + 2 * 60 * 60 * 1000);
+      await COMPACT.rerun(w);
+      expect(readFileSync(join(stranger, "not-ours.txt"), "utf8")).toBe("x");
+    } finally {
+      disposeWorld(w);
+    }
   });
 });
 

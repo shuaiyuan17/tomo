@@ -30,8 +30,8 @@ async function expectRun(inj: Injection, allowed: Record<string, Allowed>): Prom
 }
 
 describe("forced compaction", () => {
-  it("killed before each write point", () => expectRun({ kind: "kill", when: "before" }, { "orphan-verify": { id: "F6", at: ["writeFile:verify"] } }));
-  it("killed after each write point", () => expectRun({ kind: "kill", when: "after" }, { "orphan-verify": { id: "F6", at: ["mkdir:verify"] } }));
+  it("killed before each write point", () => expectRun({ kind: "kill", when: "before" }, {}));
+  it("killed after each write point", () => expectRun({ kind: "kill", when: "after" }, {}));
   for (const inj of [
     { kind: "fault", code: "ENOSPC" }, { kind: "fault", code: "ENOSPC", torn: true }, { kind: "fault", code: "EIO" },
     { kind: "fault", code: "EACCES" }, { kind: "fault", code: "EIO", reads: true },

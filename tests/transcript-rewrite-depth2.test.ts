@@ -22,10 +22,9 @@ const parts = (label: string): [string, string] => label.split(" then ") as [str
 const F2_WINDOW = new Set(["rename:session", "fsync:dir"]);
 
 describe("crash, then a crash in the retry", () => {
-  it("compact: only an empty verify dir and the lost trigger", async () => {
+  it("compact: only the lost trigger", async () => {
     const { tally, runs } = await enumerateDepth2(COMPACT);
     expectCodes(tally, {
-      "orphan-verify": { id: "F6", at: (l) => parts(l).includes("mkdir:verify") },
       "no-trigger": { id: "F2", at: (l) => F2_WINDOW.has(parts(l)[0]) },
     });
     expect(runs).toBeGreaterThanOrEqual(400);

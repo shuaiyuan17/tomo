@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { getSessionMessages, type SessionMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -165,7 +165,11 @@ async function checkStaged(
   }
 }
 
-/** Only an exact `<project dir>-lcm-verify-<32 hex>` holding the marker is ours. */
+/**
+ * Only an exact `<project dir>-lcm-verify-<32 hex>` holding the marker is
+ * ours, or one that exact name left empty (a check killed between its `mkdir`
+ * and the marker), which `rmdir` alone removes.
+ */
 function sweepStaleVerifyDirs(sdkSessionsDir: string, now = Date.now()): void {
   const projects = dirname(sdkSessionsDir);
   const base = basename(sdkSessionsDir);
@@ -175,9 +179,11 @@ function sweepStaleVerifyDirs(sdkSessionsDir: string, now = Date.now()): void {
     if (!name.startsWith(base) || !VERIFY_SUFFIX_RE.test(name.slice(base.length))) continue;
     const full = join(projects, name);
     try {
-      if (!existsSync(join(full, VERIFY_MARKER_FILE))) continue;
+      const marked = existsSync(join(full, VERIFY_MARKER_FILE));
+      if (!marked && readdirSync(full).length > 0) continue;
       if (now - statSync(full).mtimeMs < VERIFY_DIR_MAX_AGE_MS) continue;
-      rmSync(full, { recursive: true, force: true });
+      if (marked) rmSync(full, { recursive: true, force: true });
+      else rmdirSync(full);
     } catch { /* raced with another sweep */ }
   }
 }

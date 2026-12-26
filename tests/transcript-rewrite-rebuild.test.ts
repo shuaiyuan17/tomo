@@ -37,11 +37,9 @@ const WRITE_FAULTS: Record<string, Allowed> = { "no-trigger": { id: "F2", at: ["
 describe("rebuild of a day's block", () => {
   it("killed before or after each write point", async () => {
     await expectRun({ kind: "kill", when: "before" }, {
-      "orphan-verify": { id: "F6", at: ["writeFile:verify"] },
       "no-trigger": { id: "F2", at: ["appendFile:trigger", "fsync:dir"] },
     });
     await expectRun({ kind: "kill", when: "after" }, {
-      "orphan-verify": { id: "F6", at: ["mkdir:verify"] },
       "no-trigger": { id: "F2", at: ["fsync:dir", "rename:session"] },
     });
   });

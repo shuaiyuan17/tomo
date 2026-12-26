@@ -63,6 +63,7 @@ const STOP_CANCELLED = "shape:stop-cancelled-queued";
 const STOP_CANCEL_REFUSED = "shape:stop-cancel-refused";
 const BEHIND_CLI_TURN = "shape:behind-cli-turn";
 const STOP_OUTLIVED = "shape:stop-outlived";
+const F17 = "F17:stray-interrupt";
 
 describe("schedules", () => {
   it("are every interleaving of the gates (in order) with every order of the actions", () => {
@@ -150,7 +151,7 @@ describe("every interleaving keeps the turn path's invariants", { timeout: Math.
   });
 
   it("a turn the CLI started itself, a second message, two Stops and the CLI's answer (sampled) [B2, P1, F9]", async (run) => {
-    await expectOnly(run, ["cliTurn", "send", "stop", "stop2", "answer"], []);
+    await expectOnly(run, ["cliTurn", "send", "stop", "stop2", "answer"], [F17]);
   });
 
   it("two Stops, one with only its cancel out (held) while the other is refused, the turn's result arriving meanwhile (sampled): no turn is marked stopped that no Stop said was [P1, P2]", async (run) => {

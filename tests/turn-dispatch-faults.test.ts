@@ -1926,6 +1926,39 @@ describe("a CLI that dies with the owner's Stop pending (P2)", () => {
     await expectHealthy(h);
   });
 
+  it("Stop's interrupt held while the turn finishes on its own and a steer queued in the CLI starts its turn: answered then, it ends the steer's turn, which fails having run nothing, and the finished turn is recorded stopped (F17) [P1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ tool: "Bash" }, { gate: "hold" }, { text: "done" }, { result: "success" }], [{ gate: "hold2" }, { text: "s-reply" }, { result: "success" }]);
+    const t = h.send("p1");
+    await h.settle();
+    const s = h.steer("s");
+    await h.settle();
+    scriptedSdk.gates.arm("sdk.interrupt");
+    const said = h.stop(OWNER);
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    // p1 ran whole; the steer's turn has started on the CLI.
+    expect(resolvedWith(t)).toBe("done");
+    const q = scriptedSdk.current(OWNER)!;
+    expect(q.turns.map((turn) => turn.end)).toEqual(["result", undefined]);
+    // The interrupt reaches the CLI now, and ends the turn running then (observed: afterResultQueued).
+    scriptedSdk.answerOneInterrupt("answer");
+    await h.settle();
+    expect(await said).toBe(true);
+    expect(q.turns.map((turn) => turn.end)).toEqual(["result", "interrupted"]);
+    expect(q.interruptsEnded).toEqual([q.turns[1]!.n]);
+    // P1 wants Stop to end only p1's turn: F17 records p1, which ran whole, stopped, and fails the steer, which ran nothing.
+    expect(t.replyContext.stopped, pinned("F17/P1")).toBe(true);
+    expect(t.delivered).toEqual(["done"]);
+    expect(rejectedWith(s).message, pinned("F17/P1")).toMatch(/stopped early/);
+    expect(s.delivered).toEqual([]);
+    expect(checkTrace(h)).toEqual(["F17:stray-interrupt:T1"]);
+    scriptedSdk.gates.release("hold2");
+    scriptedSdk.gates.release("sdk.interrupt");
+    await expectHealthy(h);
+  });
+
   for (const ticks of [0, 1, 2, 4, 8]) {
     it(`H2 (${ticks} microtasks between): two Stops' interrupts out, the first answered and the second refused all but at once: the first said stopped, so the turn's result settles stopped [P1, P2]`, async () => {
       const h = createTurnHarness();

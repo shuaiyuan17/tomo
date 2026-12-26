@@ -84,8 +84,10 @@ interface StopRecord {
   queued: boolean;
   /** The target's latest CLI turn had already ended with a result (one resent after a refused login starts another). */
   afterResult: boolean;
-  /** The CLI turn the interrupt landed on (0: none running), once it was sent. */
+  /** The CLI turn running when the interrupt was sent (0: none), once it was sent. */
   interruptedTurn?: number;
+  /** Which of its CLI's interrupts was this Stop's (`FakeQuery.interrupts`): `interruptsEnded` says what it ended once answered, read when checked. */
+  interruptIndex?: number;
   /** Stop asked the CLI to cancel the target's message (`cancelAsyncMessage`). */
   cancelAsked?: boolean;
   /** A cancel or interrupt this Stop sent was rejected unanswered as the query ended (`FakeQuery.lostControls`). */
@@ -335,7 +337,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     const ended = target ? turnsOwnedBy(sdk, target).at(-1)?.end : undefined;
     if (!record.afterResult && (ended === "result" || ended === "error-result")) record.resultBeforeAnswer = true;
     record.ok = record.outcome === "stopped";
-    if (q && q.interrupts.length > before) record.interruptedTurn = q.interrupts[before];
+    if (q && q.interrupts.length > before) { record.interruptedTurn = q.interrupts[before]; record.interruptIndex = before; }
     if (q && q.cancels.length > cancelsBefore) record.cancelAsked = true;
     if (q && q.lostControls > lostBefore) record.lost = true;
     return record.ok === true;
@@ -574,9 +576,16 @@ export function checkTrace(h: TurnHarness): string[] {
     // Another ending came first: shutdown cut the turn short, or a rewind took it.
     if (t.shutdownInterrupted || t.rewound) continue;
     const resolvedUnstopped = t.outcome?.kind === "resolved" && t.replyContext.stopped !== true;
-    // Its interrupt ended another request's CLI turn (after the result, the CLI may be running the next one).
-    const hit = s.interruptedTurn ? turnByNumber(sdk, s.interruptedTurn) : undefined;
-    if (hit && ownerText(sdk, t.key, hit) !== t.prompt) add(`stop-hit-other:${t.id}`);
+    // Its interrupt ended another request's CLI turn, as the CLI stood when it answered (after the
+    // result, the CLI may be running the next one). F17 is the one known exception: sent while the
+    // target's own turn ran, which then finished on its own, it ended the next turn.
+    const ended = s.interruptIndex === undefined ? undefined : sdk.queries[s.cli]?.interruptsEnded[s.interruptIndex];
+    const hit = ended ? turnByNumber(sdk, ended) : undefined;
+    if (hit && ownerText(sdk, t.key, hit) !== t.prompt) {
+      const sentOn = s.interruptedTurn ? turnByNumber(sdk, s.interruptedTurn) : undefined;
+      const f17 = sentOn !== undefined && sentOn.end === "result" && ownerText(sdk, t.key, sentOn) === t.prompt;
+      add(f17 ? `F17:stray-interrupt:${t.id}` : `stop-hit-other:${t.id}`);
+    }
     // A prompt still in Tomo's queue is taken back: no interrupt, which could only reach another turn.
     if (s.queued && s.interruptedTurn !== undefined) add(`stop-withdrawn-interrupt:${t.id}`);
     if (s.afterResult) {

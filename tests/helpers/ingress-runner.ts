@@ -1,3 +1,4 @@
+import type { FakeTimersConfig } from "vitest";
 import type { mockConfig } from "./agent-mocks.js";
 import { checkIngress, factsOf, type RunFacts } from "./ingress-checker.js";
 import { IngressHarness, pointLabel, type CrashPlan, type FaultKind, type FaultPlan, type Msg, type Point } from "./ingress-harness.js";
@@ -30,9 +31,8 @@ export interface Scenario {
 
 export const send = (m: Msg): Step => ({ label: `send ${m.id}`, send: m });
 export const step = (label: string, run: (h: IngressHarness) => Promise<void> | void): Step => ({ label, run });
-export const cleanRestart: Step = step("clean restart", async (h) => { await h.stop(); await h.boot(); });
 
-export interface RunResult {
+interface RunResult {
   violations: string[];
   /** Points reached before recovery began (the scenario's own worlds), in order. */
   points: Point[];
@@ -41,14 +41,14 @@ export interface RunResult {
   at?: string;
 }
 
-export interface RunPlan {
+interface RunPlan {
   crash?: CrashPlan[];
   fault?: FaultPlan;
   expected?: ReadonlyMap<string, string>;
 }
 
 /** One run of `s` under `plan`, then recovery, then the checks. */
-export async function runScenario(s: Scenario, plan: RunPlan = {}): Promise<RunResult> {
+async function runScenario(s: Scenario, plan: RunPlan = {}): Promise<RunResult> {
   const h = new IngressHarness({ ...(s.config ? { config: s.config } : {}), ...plan });
   try {
     s.setup?.(h);
@@ -162,14 +162,6 @@ export function describeTally(t: Tally, limit = 3): string {
 }
 
 /**
- * Every code in `t` must be one `allowed` names (exactly, or as a prefix
- * ending in ":"), and every allowed code that is a finding must be seen.
- */
-export function unexpected(t: Tally, allowed: readonly string[]): string[] {
-  return [...t.keys()].filter((code) => !allowed.some((a) => code === a || (a.endsWith(":") && code.startsWith(a))));
-}
-
-/**
  * The message on an assertion that pins a finding's current behaviour
  * (docs/ingress-recovery-invariants.md "Findings"): when a fix makes it
  * fail, it says what to do.
@@ -179,7 +171,7 @@ export function pinnedIngress(finding: string): string {
 }
 
 /** Fake timers as every ingress test runs them: time moves only when a test moves it. */
-export const INGRESS_FAKE_TIMERS = { toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] } as const;
+export const INGRESS_FAKE_TIMERS: FakeTimersConfig = { toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] };
 
 /** Run `fn` on a fresh harness and dispose of it whatever happens. */
 export async function withHarness<T>(opts: ConstructorParameters<typeof IngressHarness>[0], fn: (h: IngressHarness) => Promise<T>): Promise<T> {

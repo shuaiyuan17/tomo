@@ -50,15 +50,15 @@ import { scriptedSdk } from "./scripted-sdk.js";
  */
 
 /** The instant every run starts at (with fake timers). */
-export const RUN_EPOCH = new Date("2026-12-25T23:00:00-08:00");
+const RUN_EPOCH = new Date("2026-12-25T23:00:00-08:00");
 
 /** The owner, their handles, and the chats the scenarios use. */
 export const OWNER_KEY = "dm:owner";
 export const OWNER_IMSG = "+15550001111";
-export const OWNER_TG = "777";
-export const GROUP_TG = "-1001";
+const OWNER_TG = "777";
+const GROUP_TG = "-1001";
 export const GROUP_KEY = `telegram:${GROUP_TG}`;
-export const STRANGER_IMSG = "+15559999999";
+const STRANGER_IMSG = "+15559999999";
 
 /** What a channel kind does with custody (src/channels): imsg redelivers what it was not told it took; Telegram confirms an update whatever the handler did. */
 export type ChannelKind = "imessage" | "telegram";
@@ -109,7 +109,7 @@ function incoming(m: Msg): IncomingMessage {
 }
 
 /** The process this belongs to is dead: what it does from here reaches nothing. */
-export class ProcessDied extends Error {
+class ProcessDied extends Error {
   constructor(what: string) {
     super(`process died: ${what}`);
     this.name = "ProcessDied";
@@ -666,7 +666,7 @@ export interface TurnRecord {
   systemPrompt: string;
 }
 
-export interface Row { id: string; msgId: string; status: string; record: string | null }
+interface Row { id: string; msgId: string; status: string; record: string | null }
 
 export interface DiskState {
   rows: Row[];

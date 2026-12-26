@@ -5,9 +5,9 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/scripted-sdk.js")).scriptedSdkModuleMock());
 
-const { withHarness, pinnedIngress, INGRESS_FAKE_TIMERS } = await import("./helpers/ingress-runner.js");
+const { withHarness, INGRESS_FAKE_TIMERS } = await import("./helpers/ingress-runner.js");
 const H = await import("./helpers/ingress-harness.js");
-const { checkIngress, factsOf, takesOf } = await import("./helpers/ingress-checker.js");
+const { checkIngress, factsOf } = await import("./helpers/ingress-checker.js");
 const { scriptedSdk } = await import("./helpers/scripted-sdk.js");
 const { heldTurn } = await import("./helpers/ingress-scenarios.js");
 const { GROUP_PROMPT_MARK } = await import("./helpers/agent-mocks.js");

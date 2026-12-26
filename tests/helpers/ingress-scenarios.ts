@@ -1,5 +1,5 @@
-import { GROUP_KEY, OWNER_KEY, groupMsg, ownerMsg, type IngressHarness } from "./ingress-harness.js";
-import { cleanRestart, send, step, type Scenario } from "./ingress-runner.js";
+import { OWNER_KEY, groupMsg, ownerMsg, type IngressHarness } from "./ingress-harness.js";
+import { send, step, type Scenario } from "./ingress-runner.js";
 import { replyTo, scriptedSdk, type ScriptStep } from "./scripted-sdk.js";
 
 /**
@@ -15,7 +15,7 @@ export const heldTurn = (gate: string): ((prompt: string) => ScriptStep[]) => (p
   { gate }, { tool: "Bash", id: "t1" }, { echo: true }, { toolResult: "ok", id: "t1" }, { text: replyTo(prompt) }, { result: "success" },
 ];
 
-export const release = (gate: string) => step(`release ${gate}`, () => { scriptedSdk.gates.release(gate); });
+const release = (gate: string) => step(`release ${gate}`, () => { scriptedSdk.gates.release(gate); });
 
 export const ONE_IMESSAGE: Scenario = {
   name: "one owner message over iMessage",
@@ -65,7 +65,3 @@ export const ACROSS_RESTART: Scenario = {
     step("start again", async (h) => { await h.boot(); }),
   ],
 };
-
-export const CRASH_SCENARIOS: readonly Scenario[] = [ONE_IMESSAGE, ONE_TELEGRAM, STEER, BATCH_BEHIND_CRON, TWO_KEYS, ACROSS_RESTART];
-
-export { GROUP_KEY, cleanRestart };

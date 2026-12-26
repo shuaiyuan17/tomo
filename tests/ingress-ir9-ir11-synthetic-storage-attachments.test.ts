@@ -7,7 +7,8 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/s
 
 const { withHarness, pinnedIngress, INGRESS_FAKE_TIMERS } = await import("./helpers/ingress-runner.js");
 const H = await import("./helpers/ingress-harness.js");
-const { checkIngress, factsOf, takesOf } = await import("./helpers/ingress-checker.js");
+type Msg = import("./helpers/ingress-harness.js").Msg;
+const { checkIngress, factsOf } = await import("./helpers/ingress-checker.js");
 const { scriptedSdk } = await import("./helpers/scripted-sdk.js");
 const { heldTurn } = await import("./helpers/ingress-scenarios.js");
 
@@ -84,7 +85,7 @@ describe("IR11: attachments at replay", () => {
     const path = join(h.home, "media", `${id}.jpg`);
     mkdirSync(join(h.home, "media"), { recursive: true });
     writeFileSync(path, "jpeg");
-    return { path, msg: { ...H.ownerMsg(id, text), images: [{ base64: "", mediaType: "image/jpeg", savedPath: path }] } as H.Msg };
+    return { path, msg: { ...H.ownerMsg(id, text), images: [{ data: "anBlZw==", mediaType: "image/jpeg", savedPath: path }] } satisfies Msg };
   };
 
   it("received at the crash, its file gone: replayed with a line saying an attachment could not be restored", async () => {

@@ -35,7 +35,7 @@ export interface CheckOptions {
 const ENVELOPE = /<tomo-event\b[\s\S]*?<\/tomo-event>/g;
 
 /** The prompt with every harness envelope cut out: what people wrote, framed. */
-export const outsideEnvelopes = (prompt: string): string => prompt.replace(ENVELOPE, "");
+const outsideEnvelopes = (prompt: string): string => prompt.replace(ENVELOPE, "");
 
 /** The turns that took `m`, with where in their prompt its text first appears. */
 export function takesOf(turns: readonly TurnRecord[], m: Pick<Msg, "text">): Array<{ turn: TurnRecord; at: number }> {

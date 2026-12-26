@@ -7,7 +7,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/s
 
 const { withHarness, pinnedIngress, describeTally, INGRESS_FAKE_TIMERS } = await import("./helpers/ingress-runner.js");
 const H = await import("./helpers/ingress-harness.js");
-const { checkIngress, factsOf, takesOf } = await import("./helpers/ingress-checker.js");
+const { checkIngress, factsOf } = await import("./helpers/ingress-checker.js");
 const { scriptedSdk } = await import("./helpers/scripted-sdk.js");
 const { heldTurn } = await import("./helpers/ingress-scenarios.js");
 

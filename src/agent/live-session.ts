@@ -192,6 +192,8 @@ export class LiveSession implements RuntimeSession {
   private turnSawAssistant = false;
   /** The CLI's API error text while it is the turn's last top-level assistant frame; never a reply (handleEvent). */
   private turnApiError: { kind: SdkErrorKind; text: string } | null = null;
+  /** The SDK's last rate_limit event, while it said the account is rejected: the CLI says so once, not with each failure after it. */
+  private limitRejected: { resetsAt?: number; window?: string } | undefined;
   /** Whether the turn in flight has a top-level frame of the model's own (text, thinking or a tool call). */
   private turnHadModelFrame = false;
   // Steered requests confirmed merged into the in-flight turn (we saw the CLI
@@ -1186,6 +1188,11 @@ export class LiveSession implements RuntimeSession {
     this.turnApiError = null;
     this.turnHadModelFrame = false;
     const failure = stopped ? null : describeResultFailure(result, apiError ? { ...apiError, nothingRan } : undefined);
+    // A reset time already past is an earlier limit's: the error's own text is read instead.
+    if (failure && apiError?.kind === "rate_limit" && this.limitRejected?.resetsAt !== undefined && this.limitRejected.resetsAt > Date.now()) {
+      failure.limitResetsAt = this.limitRejected.resetsAt;
+      if (this.limitRejected.window !== undefined) failure.limitWindow = this.limitRejected.window;
+    }
     if (failure) {
       log.warn(
         { session: this.sessionKey, subtype: result.subtype, errors: result.errors, turns: result.num_turns },
@@ -1366,6 +1373,11 @@ export class LiveSession implements RuntimeSession {
   }
 
   private publishSignal(signal: SdkSignal): void {
+    if (signal.kind === "rate_limit") {
+      this.limitRejected = signal.status === "rejected"
+        ? { ...(signal.resetsAt !== undefined ? { resetsAt: signal.resetsAt } : {}), ...(signal.limit !== undefined ? { window: signal.limit } : {}) }
+        : undefined;
+    }
     if (signal.kind === "rate_limit" && signal.status === "rejected"
       && (signal.limit === "five_hour" || signal.limit === "seven_day")) {
       this.onSubscriptionLimit?.(signal.limit, signal.resetsAt);

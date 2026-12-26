@@ -11,8 +11,7 @@ import type { UsageAttribution } from "../usage/ledger.js";
 import { usageAttributionFor } from "./turn-usage.js";
 import { isTaskSessionKey } from "../sessions/keys.js";
 import type { MessageOrigin } from "../runtime/session.js";
-import { EMPTY_REPLY, STEER_MERGED, TurnInterruptedError } from "./sdk-result.js";
-import { SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, apiErrorKindOf } from "./sdk-result.js";
+import { EMPTY_REPLY, STEER_MERGED, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, TurnInterruptedError, apiErrorKindOf } from "./sdk-result.js";
 import type { SdkErrorKind } from "./sdk-signals.js";
 import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, judgeResponse, type JoinedResponse } from "./text-utils.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
@@ -25,6 +24,8 @@ import { suppressedAttachmentsNote, undeliveredBlockNote, unansweredNote, withhe
 import { Doorbell } from "./doorbell.js";
 import type { OwnerText } from "../i18n/index.js";
 import { formatVisibleError, isSafeguardError, type VisibleErrorKind } from "./api-errors.js";
+import type { UsageLimitHit } from "./usage-limit-reset.js";
+import { tellUsageLimit } from "./usage-limit-wakes.js";
 import { sleep } from "../sleep.js";
 import { turnRan, type TurnEndKind, type TurnOutcome } from "./turn-outcome.js";
 import { DELIVERY_TIMEOUT_MS, withDeliveryTimeout } from "./turn-timeouts.js";
@@ -231,6 +232,11 @@ interface TurnErrorPolicy {
    * (the same detail an owner notice would carry). Must not throw.
    */
   onSuppressedError?: (detail: string) => void;
+  /**
+   * Told when the turn failed on a usage limit, whatever this policy then
+   * does with the error (agent/usage-limit-wakes.ts). Must not throw.
+   */
+  onUsageLimit?: (hit: UsageLimitHit) => void;
 }
 
 /** The parts of an owner notice the spec builder knows (see SuppressedErrorReport). */
@@ -396,7 +402,7 @@ export interface TurnRunnerDeps {
   /** The reply to a message from Tomo for iOS is in the conversation (`text` without its attachment tags): tell the phone. */
   pushReply?(sessionKey: string, text: string): void;
   /** Every turn's outcome, after it ends (as returned by runTurn). */
-  recordTurnOutcome?(sessionKey: string, outcome: TurnOutcome): void;
+  recordTurnOutcome?(sessionKey: string, outcome: TurnOutcome, source: TurnSource): void;
 }
 
 /**
@@ -561,7 +567,7 @@ export class TurnRunner {
         if (mirrorNote) this.deps.settleMirrorNote?.(mirrorNote, told);
         if (handoff.ticket) this.deps.settleHandoff?.(handoff.ticket, told);
         const ok = turnRan(outcome());
-        this.deps.recordTurnOutcome?.(spec.key, outcome());
+        this.deps.recordTurnOutcome?.(spec.key, outcome(), spec.source);
         watchBus.publish({
           type: "turn.end",
           ...(spec.requestId ? { requestId: spec.requestId } : {}),
@@ -758,6 +764,7 @@ export class TurnRunner {
         this.deps.queueDeliveryFailureNote?.(spec.key, unansweredNote(spec.prompt), reply.steerAudience?.includes(spec.key) ?? true);
       }
       if (!failed.shown) throw failed.error;
+      tellUsageLimit(spec.errors.onUsageLimit, shortErrorMessage(failed.error), failed.error);
     }
     await stopTyping({ clear: true });
     return failed ? "failed" : "merged";
@@ -794,6 +801,7 @@ export class TurnRunner {
   /** An error-shaped response: noted for the next turn, then shown or kept out of the chat by the spec's error policy. */
   private async endOnErrorResponse(spec: TurnSpec, response: string, stopTyping: StopTyping): Promise<TurnEndKind> {
     const visibleError = formatVisibleError(spec.errors.visibleError, response);
+    tellUsageLimit(spec.errors.onUsageLimit, response);
     if (!isSafeguardError(response)) this.deps.queuePendingErrorNote(spec.key, formatVisibleError(spec.errors.visibleError, response, "en"));
     if (spec.errors.response === "note-only") {
       if (spec.errors.responseSuppressedLog) {
@@ -1155,6 +1163,7 @@ export class TurnRunner {
     // notice), so it is the short message only: never stderr or RPC payloads
     // (those are in the log line above), never "[object Object]".
     const detail = shortErrorMessage(err);
+    tellUsageLimit(spec.errors.onUsageLimit, detail, err);
     if (spec.errors.thrown === "ignore") {
       this.reportSuppressed(spec, detail, apiErrorKindOf(err));
       await stopTyping({ clear: true });

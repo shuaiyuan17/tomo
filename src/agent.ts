@@ -496,6 +496,7 @@ export class Agent {
     } catch (err) {
       log.error({ err }, "Could not wake the sessions owed an interrupted note");
     }
+    this.parts.usageLimitWakes.start();
   }
 
   /** Replay is recovery, never a startup prerequisite. */
@@ -551,6 +552,7 @@ export class Agent {
     }
     this.parts.subsessionWiring.stopService();
     this.parts.wakes.stop();
+    this.parts.usageLimitWakes.stop();
     // Before any session is closed: closing empties its task set, and what is
     // still running now was interrupted, not finished.
     this.parts.runningAgents?.freeze();

@@ -426,12 +426,18 @@ function attachmentIn(kind: AttachmentKind): JourneyRun {
     h.repliesAssertedByJourney("a reply in its own words");
     scriptedSdk.script([{ text: "Got it." }, { result: "success" }]);
     const m = side.attachment(kind, { photo: "look at this route", pdf: "here is the plan", video: "my send from today" }[kind]);
-    await h.idle();
-    const input = scriptedSdk.inputsOn(OWNER_KEY).at(-1);
-    expect(input?.text).toContain(m.text);
+    const savedIn = (text: string) => /\[(?:Sent an image|Sent a document|Sent a file)[^\]]*?\s(\/[^\]\s,]+?)\.?(?=[\]\s,])/.exec(text)?.[1];
+    const inputWithCaption = () => scriptedSdk.inputsOn(OWNER_KEY).find((i) => i.text.includes(m.text));
+    // Reading and saving the file is file I/O alone, which idle may not see: wait for what the journey is about, the model's input naming a saved copy that is on disk.
+    await h.until("the model's input naming the saved copy", () => {
+      const path = savedIn(inputWithCaption()?.text ?? "");
+      return path !== undefined && existsSync(path);
+    });
+    const input = inputWithCaption();
+    expect(scriptedSdk.inputsOn(OWNER_KEY)).toHaveLength(1);
     // A picture or a PDF reaches the model as a content block ahead of the words; a video only by its path. The marker names the saved copy either way.
     expect(input?.blocks?.[0]).toBe({ photo: "image", pdf: "document", video: "text" }[kind]);
-    const saved = /\[(?:Sent an image|Sent a document|Sent a file)[^\]]*?\s(\/[^\]\s,]+?)\.?(?=[\]\s,])/.exec(input?.text ?? "")?.[1];
+    const saved = savedIn(input?.text ?? "");
     expect(saved && existsSync(saved), `saved copy named in ${input?.text}`).toBe(true);
     expect(saved!.startsWith(mockConfig.workspaceDir)).toBe(true);
     // Answered and closed; the bytes are kept only in the saved copy: not in the inbox, a transcript, a half-written file in the workspace or any other file of Tomo's.
@@ -783,6 +789,8 @@ const restartDuringPhotoDownload: JourneyRun = async ({ h }) => {
   h.telegram.releaseDownloads();
   await h.boot();
   await h.advance(5_000);
+  // The new process's download and save are file I/O alone (see `until`).
+  await h.until("the photo's turn in the new process", () => h.prompts(OWNER_KEY).length > 0);
   // Telegram sends it again to the new process, which downloads it and answers it once.
   expect(h.prompts(OWNER_KEY)).toEqual([expect.stringContaining(m.text)]);
   expect(textsIn(sideOf(h, "telegram"), String(TG.ownerChat.id))).toHaveLength(1);

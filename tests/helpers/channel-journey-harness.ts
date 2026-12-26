@@ -294,7 +294,10 @@ export class JourneyHarness {
     for (let i = 0; i < rounds; i++) await new Promise<void>((resolve) => { setImmediate(resolve); });
   }
 
-  /** Settle until nothing more happens: no transport call, CLI event or trace event in two rounds, and no file system request out. Throws, naming what still moved, when that never comes. */
+  /**
+   * Settle until nothing more happens: no transport call, CLI event or trace event in two rounds, and no file system request out. Throws, naming what still moved, when that never comes.
+   * Blind spot: "no request out" is what `process.getActiveResourcesInfo()` lists, an experimental API that does not list every `fs/promises` request on every Node version. Work that is only file I/O, with nothing else moving (a channel reading and saving an attachment before it hands the message on), can look idle: wait for its outcome with `until`.
+   */
   async idle(): Promise<void> {
     let last = "";
     let still = 0;
@@ -313,6 +316,19 @@ export class JourneyHarness {
     // A run that never settles (Tomo answering its own messages, a retry loop) fails here, with what it was doing, instead of hanging the test run.
     const io = [...countResources()].filter(([kind, n]) => kind !== "Immediate" && kind !== "Timeout" && n > (this.baseline.get(kind) ?? 0));
     throw new Error(`never went idle (${IDLE_ROUNDS} rounds or ${IDLE_BUDGET_MS} ms of real time): ${last}${io.length > 0 ? `; I/O still out: ${io.map(([k, n]) => `${k}×${n}`).join(", ")}` : ""}`);
+  }
+
+  /** Settle until `ready()` holds, then until idle. Throws, naming `what`, when it does not hold within the real-time budget. */
+  async until(what: string, ready: () => boolean): Promise<void> {
+    const deadline = performance.now() + IDLE_BUDGET_MS;
+    while (!ready()) {
+      if (this.disposed) throw new Error("journey harness disposed while the journey still ran (it timed out or failed earlier)");
+      const runaway = this.telegram.runaway ?? this.imsg.runaway;
+      if (runaway) throw new Error(`never saw ${what}: ${runaway} (${this.activity()})`);
+      if (performance.now() > deadline) throw new Error(`never saw ${what} in ${IDLE_BUDGET_MS} ms of real time (${this.activity()})`);
+      await this.settle(1);
+    }
+    await this.idle();
   }
 
   private activity(): string {
@@ -498,6 +514,8 @@ export class JourneyHarness {
       w.alive = false;
       this.telegram.kill(w.telegramClient);
       this.imsg.kill(w.n);
+      // The parts too, as `kill` does: a channel still reading an attachment holds its handler, and would carry a dead journey's turn into the next test's record.
+      for (const name of POISONED_PARTS) poison((w.parts as Record<string, object>)[name]!, name);
       poison(w.agent, "agent");
     }
     this.telegram.releaseDownloads();

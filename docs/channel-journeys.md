@@ -79,7 +79,8 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
 - The model's judgement: the scripted CLI answers whatever it is told (`re:<prompt>`), so a prompt that tells the model to hold back is never obeyed.
 - Voice transcription, Shelf links and the web channel (the browser e2e files cover it).
 - Real time: the clock moves only when a journey moves it.
-- A run that never settles fails rather than hangs. `idle()` throws, naming what still moved, after 4000 rounds or 4 s of real time. Past 50 sends in one run a fake transport calls it a runaway and goes dark. Each test file disposes of any harness left live in `afterEach`, so a timed-out journey is cleaned up too.
+- A run that never settles fails rather than hangs. `idle()` throws, naming what still moved, after 4000 rounds or 4 s of real time. Past 50 sends in one run a fake transport calls it a runaway and goes dark. Each test file disposes of any harness left live in `afterEach`, so a timed-out journey is cleaned up too. Disposing kills the process's parts as a crash does, so a journey's late work never lands in the next test's record.
+- `idle()` cannot always see file I/O. It counts a file request as work only when `process.getActiveResourcesInfo()` lists it, and that experimental API does not list every `fs/promises` request on every Node version. So a step that is file I/O alone, with no transport call or CLI event to show for it, can look idle. The attachment journeys failed this way on CI's Node 26 run: the channel was still reading and saving the file when the journey looked for the model's input. A journey about such a step waits for its outcome with `until(what, ready)`: the attachment journeys wait for the model's input naming a saved copy that exists on disk.
 
 ## The table
 

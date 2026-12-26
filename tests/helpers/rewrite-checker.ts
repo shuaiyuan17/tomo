@@ -43,6 +43,8 @@ export interface RewriteFacts {
   range: ReadonlySet<string>;
   /** A compact's block tag. */
   tag?: string;
+  /** The operation's contract says it never throws (the repair and relink before a resume, the usage cap). */
+  neverThrows?: boolean;
 }
 
 interface Line {
@@ -127,10 +129,10 @@ export function checkRewrite(facts: RewriteFacts): string[] {
     positions.set(l.key, list);
   });
   const archived = new Map<string, number>();
-  // A pre-prune snapshot copies records as they were: a compact's dedupe counts them as archived.
-  const snapshot = new Set<string>();
+  // A pre-prune snapshot copies records as they were (as their JSON text, by key).
+  const snapshot = new Map<string, string[]>();
   for (const l of archive) {
-    if (l.rec && l.rec._archived !== true && l.key !== undefined) snapshot.add(l.key);
+    if (l.rec && l.rec._archived !== true && l.rec._superseded !== true && l.key !== undefined) snapshot.set(l.key, [...(snapshot.get(l.key) ?? []), JSON.stringify(l.rec)]);
     if (l.rec?._archived !== true) continue;
     const event: Record<string, unknown> = { ...l.rec };
     for (const mark of ["_archived", "_archivedAt", "_originalIdx"]) delete event[mark];
@@ -149,7 +151,9 @@ export function checkRewrite(facts: RewriteFacts): string[] {
     if (l.key === undefined) continue;
     const at = positions.get(l.key) ?? [];
     const inArchive = archived.get(l.key) ?? 0;
-    if (at.length === 0 && inArchive === 0 && !snapshot.has(l.key)) add(`lost:${l.key}`);
+    // A compact's dedupe counts a snapshot copy as archived, by uuid only; nothing else removes a record.
+    const inSnapshot = modes.has("compact") && typeof l.rec?.uuid === "string" && snapshot.has(l.key);
+    if (at.length === 0 && inArchive === 0 && !inSnapshot) add(`lost:${l.key}`);
     if (at.length > 1) add(`dup:${l.key}`);
     if (inArchive > 1) add(`archived-twice:${l.key}`);
     if (facts.mode === "compact" && hasBlock && facts.range.has(l.key) && at.length > 0) add(`stale:${l.key}`);
@@ -159,13 +163,28 @@ export function checkRewrite(facts: RewriteFacts): string[] {
         if (allowedChange(modes, f)) continue;
         if (JSON.stringify(l.rec[f]) !== JSON.stringify(now[f])) add(`altered:${l.key}:${f}`);
       }
-      const was = textBlocks(l.rec);
-      const is = textBlocks(now);
-      const textOk = JSON.stringify(was) === JSON.stringify(is)
-        || (modes.has("prune") && is.every((t, i) => t === was[i] || t.startsWith("[pruned")))
-        || (modes.has("repair") && was.some((t) => t === ""));
-      if (!textOk) add(`altered:${l.key}:text`);
-      if (JSON.stringify(blockIds(l.rec)) !== JSON.stringify(blockIds(now))) add(`altered:${l.key}:blocks`);
+      const mWas = isObj(l.rec.message) ? l.rec.message : {};
+      const mNow = isObj(now.message) ? now.message : {};
+      for (const f of new Set([...Object.keys(mWas), ...Object.keys(mNow)])) {
+        if (f === "content" || (f === "usage" && modes.has("cap"))) continue;
+        if (JSON.stringify(mWas[f]) !== JSON.stringify(mNow[f])) add(`altered:${l.key}:message.${f}`);
+      }
+      const contentChanged = JSON.stringify(mWas.content) !== JSON.stringify(mNow.content);
+      if (!modes.has("prune") && !modes.has("repair")) {
+        if (contentChanged) add(`altered:${l.key}:content`);
+      } else {
+        // Content a prune or a repair may change: its text only by their own stubs and fills, its tool blocks never.
+        const was = textBlocks(l.rec);
+        const is = textBlocks(now);
+        const textOk = JSON.stringify(was) === JSON.stringify(is)
+          || (modes.has("prune") && is.every((t, i) => t === was[i] || t.startsWith("[pruned")))
+          || (modes.has("repair") && was.some((t) => t === ""));
+        if (!textOk) add(`altered:${l.key}:text`);
+        if (JSON.stringify(blockIds(l.rec)) !== JSON.stringify(blockIds(now))) add(`altered:${l.key}:blocks`);
+      }
+      // What a prune stubbed is in its pre-prune snapshot, as it was.
+      const stubbed = modes.has("prune") && (contentChanged || JSON.stringify(l.rec.toolUseResult) !== JSON.stringify(now.toolUseResult));
+      if (stubbed && !modes.has("repair") && !(snapshot.get(l.key) ?? []).includes(JSON.stringify(l.rec))) add(`pruned-unkept:${l.key}`);
       const pWas = l.rec.parentUuid;
       const pNow = now.parentUuid;
       if (pWas !== pNow && !(typeof pNow === "string" && summaryUuids.has(pNow))) add(`reparented:${l.key}`);
@@ -190,6 +209,17 @@ export function checkRewrite(facts: RewriteFacts): string[] {
     const prevAt = prev?.key === undefined ? -1 : positions.get(prev.key)![0]!;
     const nextAt = next?.key === undefined ? Infinity : positions.get(next.key)![0]!;
     if (!(prevAt < at && at < nextAt)) add(`raw-moved:${tag}`);
+  }
+
+  // A rebuilt block: the one it replaced is archived as superseded.
+  const blocksIn = (text: string | null) => splitFile(text ?? "").lines
+    .filter((l) => l.rec?.isCompactSummary === true && typeof l.rec.blockTag === "string" && typeof l.rec.uuid === "string")
+    .map((l) => ({ tag: String(l.rec!.blockTag), uuid: String(l.rec!.uuid) }));
+  const finalBlocks = blocksIn(facts.final.session);
+  const supersededUuids = new Set(archive.filter((l) => l.rec?._superseded === true).map((l) => String(l.rec!.supersededUuid)));
+  for (const b of [...blocksIn(facts.original), ...blocksIn(facts.afterOp.session)]) {
+    const replaced = !finalBlocks.some((f) => f.uuid === b.uuid) && finalBlocks.some((f) => f.tag === b.tag);
+    if (replaced && !supersededUuids.has(b.uuid)) add("no-superseded");
   }
 
   // Order of what was kept.
@@ -218,6 +248,7 @@ export function checkRewrite(facts: RewriteFacts): string[] {
 
   // What the operation said, and whether the live session is told to reload.
   const { published, outcome, triggered } = facts.afterOp;
+  if (facts.neverThrows && outcome === "threw") add("threw");
   if (facts.compound) return [...out].sort();
   if ((facts.mode === "compact" || facts.mode === "prune") && published && !triggered) add("no-trigger");
   if (outcome === "ok" && facts.mode === "compact" && !published) add("false-ok");

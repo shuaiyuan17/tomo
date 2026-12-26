@@ -85,7 +85,13 @@ describe("checkRewrite", () => {
     const marked = (extra: Record<string, unknown>) => withFinal({ ...goodCompact(), original: lines(A, B, RAW, C, rec("d", "c", { promptId: "p" })) }, { session: lines(s, RAW, rec("c", "s"), rec("d", "c", extra)) });
     expect(checkRewrite(marked({ promptId: "p" }))).toEqual([]);
     expect(checkRewrite(marked({}))).toEqual(["altered:d:promptId"]);
-    expect(checkRewrite(withFinal(goodCompact(), { session: lines(s, RAW, rec("c", "s", { message: { role: "user", content: [{ type: "text", text: "other" }] } }), D) }))).toEqual(["altered:c:text"]);
+    expect(checkRewrite(withFinal(goodCompact(), { session: lines(s, RAW, rec("c", "s", { message: { role: "user", content: [{ type: "text", text: "other" }] } }), D) }))).toEqual(["altered:c:content"]);
+    // The message's other fields too (usage, model, id), and blocks that are not text.
+    const withUsage = (u: number) => rec("d", "c", { message: { role: "user", content: [{ type: "text", text: "text d" }], usage: { input_tokens: u } } });
+    const usageFacts = (u: number) => withFinal({ ...goodCompact(), original: lines(A, B, RAW, C, withUsage(9)) }, { session: lines(s, RAW, rec("c", "s"), withUsage(u)) });
+    expect(checkRewrite(usageFacts(9))).toEqual([]);
+    expect(checkRewrite(usageFacts(1))).toEqual(["altered:d:message.usage"]);
+    expect(checkRewrite({ ...usageFacts(1), others: ["cap"] })).toEqual([]);
     expect(checkRewrite(withFinal(goodCompact(), { session: lines(s, RAW, rec("c", "zz"), D) }))).toEqual(["reparented:c"]);
     expect(checkRewrite(withFinal(goodCompact(), { session: lines(s, RAW, rec("c", "s"), rec("d", "b")) }))).toEqual(["dangling:d", "reparented:d"]);
   });
@@ -94,9 +100,13 @@ describe("checkRewrite", () => {
     const stub = rec("c", "b", { message: { role: "user", content: [{ type: "text", text: "[pruned — image/png, 1KB base64]" }] } });
     const capped = rec("d", "c", { tomoUsageCapped: { from: 9, to: 1 } });
     const relinked: RewriteFacts = { ...withFinal(goodCompact(), { session: lines(A, B, RAW, stub, capped), archive: "", chain: ["a", "b", "c", "d"] }), mode: "relink", range: new Set(), afterOp: { session: "", triggered: false, outcome: "ok", published: true } };
-    expect(checkRewrite(relinked)).toEqual(["altered:c:text", "altered:d:tomoUsageCapped"]);
-    expect(checkRewrite({ ...relinked, others: ["prune"] })).toEqual(["altered:d:tomoUsageCapped"]);
-    expect(checkRewrite({ ...relinked, others: ["prune", "cap"] })).toEqual([]);
+    expect(checkRewrite(relinked)).toEqual(["altered:c:content", "altered:d:tomoUsageCapped"]);
+    // A stub is allowed only with the original in a pre-prune snapshot.
+    expect(checkRewrite({ ...relinked, others: ["prune"] })).toEqual(["altered:d:tomoUsageCapped", "pruned-unkept:c"]);
+    const snapshotted = { ...relinked, final: { ...relinked.final, archive: lines(A, B, C, D) } };
+    expect(checkRewrite({ ...snapshotted, others: ["prune", "cap"] })).toEqual([]);
+    expect(checkRewrite({ ...relinked, final: { ...relinked.final, archive: lines(rec("c", "b", { message: { role: "user", content: "changed" } })) }, others: ["prune", "cap"] }))
+      .toEqual(["pruned-unkept:c"]);
   });
 
   it("names a torn last line, a lost unfinished line, leftovers, a missing file", () => {
@@ -109,6 +119,36 @@ describe("checkRewrite", () => {
     const failed = goodCompact();
     expect(checkRewrite({ ...failed, afterOp: { ...failed.afterOp, tmpLeft: true } })).toEqual(["tmp-left"]);
     expect(checkRewrite({ ...failed, afterOp: { ...failed.afterOp, tmpLeft: true, outcome: "killed" } })).toEqual([]);
+  });
+
+  it("counts a snapshot copy as archived only for a compact, and only by uuid", () => {
+    const meta = JSON.stringify({ type: "last-prompt", timestamp: "t-lp", lastPrompt: "x" });
+    const original = lines(A, B, RAW, C, D, meta);
+    const pruned: RewriteFacts = {
+      ...withFinal(goodCompact(), { session: lines(A, B, RAW, C, D), archive: lines(A, B, C, D, meta), chain: ["a", "b", "c", "d"] }),
+      original, mode: "prune", range: new Set(), tag: undefined, afterOp: { session: "", triggered: true, outcome: "ok", published: true },
+    };
+    expect(checkRewrite(pruned)).toEqual(["lost:last-prompt@t-lp"]);
+    const dropped = { ...pruned, final: { ...pruned.final, session: lines(A, B, RAW, C), chain: ["a", "b", "c"] } };
+    expect(checkRewrite(dropped)).toEqual(["lost:d", "lost:last-prompt@t-lp"]);
+    // A compact whose dedupe found the range in a snapshot: archived.
+    const s = summary("s", null);
+    expect(checkRewrite(withFinal({ ...goodCompact(), original }, { session: lines(s, RAW, rec("c", "s"), D, meta), archive: lines(A, B) }))).toEqual([]);
+  });
+
+  it("names a rebuilt block whose predecessor is not archived as superseded", () => {
+    const old = summary("s-old", null);
+    const s = summary("s", null);
+    const rebuilt = withFinal({ ...goodCompact(), original: lines(old, RAW, C, D), range: new Set(["s-old"]) }, { session: lines(s, RAW, rec("c", "s"), D), archive: lines(archived(old)) });
+    expect(checkRewrite(rebuilt)).toEqual(["no-superseded"]);
+    const kept = JSON.stringify({ _superseded: true, blockTag: "daily D1", supersededUuid: "s-old", summary: "[Summary]", length: 9 });
+    expect(checkRewrite(withFinal(rebuilt, { archive: lines(archived(old), kept) }))).toEqual([]);
+  });
+
+  it("names a throw from an operation whose contract says it never throws", () => {
+    const f = { ...goodCompact(), afterOp: { ...goodCompact().afterOp, outcome: "threw" as const, published: false, triggered: false } };
+    expect(checkRewrite({ ...f, final: { ...f.final, session: ORIGINAL, archive: "", chain: ["a", "b", "c", "d"] } })).toEqual([]);
+    expect(checkRewrite({ ...f, final: { ...f.final, session: ORIGINAL, archive: "", chain: ["a", "b", "c", "d"] }, neverThrows: true })).toEqual(["threw"]);
   });
 
   it("names what the SDK's loader resumes without the block or the newest record", () => {

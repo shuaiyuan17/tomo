@@ -78,6 +78,16 @@ describe("IR10: a damaged database", () => {
   });
 });
 
+describe("Q5: the notice in every locale", () => {
+  it("the Chinese notice names `tomo db repair` as often as the English one: the messages sentence is there too", async () => {
+    const { notices: en } = await import("../src/i18n/catalogs/en/notices.js");
+    const { notices: zh } = await import("../src/i18n/catalogs/zh-Hans/notices.js");
+    const repairs = (text: string) => text.split("`tomo db repair`").length - 1;
+    expect(repairs(en.databaseDamaged)).toBe(2);
+    expect(repairs(zh.databaseDamaged)).toBe(repairs(en.databaseDamaged));
+  });
+});
+
 /**
  * IR11, attachments: what a replayed row references either exists or the
  * replay says it does not.

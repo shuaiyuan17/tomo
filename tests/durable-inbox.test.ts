@@ -593,7 +593,7 @@ describe("DurableInbox: the old inbox.jsonl", () => {
 });
 
 describe("DurableInbox: wake marks (agent/interrupted-wakes.ts)", () => {
-  const due = { replyTarget: { channelName: "imessage", chatId: "+15550001" }, inbound: { channel: "imessage", chatId: "+15550001", isGroup: false }, receivedAt: 5 };
+  const due = { replyTarget: { channelName: "imessage", chatId: "+15550001" }, inbound: { channel: "imessage", chatId: "+15550001", isGroup: false }, receivedAt: 5, mentioned: false };
 
   it("a mark is written in its caller's transaction: rolled back with it, kept across a restart when committed", () => {
     const inbox = reopen();
@@ -611,6 +611,10 @@ describe("DurableInbox: wake marks (agent/interrupted-wakes.ts)", () => {
     inbox = reopen();
     inbox.markWakeDueOrThrow("dm:owner", { ...due, receivedAt: 9 });
     expect(inbox.wakes().get("dm:owner")).toEqual({ ...due, receivedAt: 9, attempts: 1 });
+    // Addressed once, addressed: a later batch that did not mention Tomo does not take it back.
+    inbox.markWakeDueOrThrow("dm:owner", { ...due, mentioned: true });
+    inbox.markWakeDueOrThrow("dm:owner", due);
+    expect(inbox.wakes().get("dm:owner")?.mentioned).toBe(true);
     // Another session's mark is its own.
     inbox.markWakeDueOrThrow("telegram:-1001", due);
     expect(inbox.clearWake("dm:owner")).toBe(true);

@@ -181,6 +181,22 @@ describe("F3: a wake turn answers what a restart cut short", () => {
     });
   }
 
+  it("a passive-listen group's message that did not address Tomo is not woken; one that did is", async () => {
+    for (const isMentioned of [false, true]) {
+      await withHarness({ config: { passiveGroups: { telegram: ["-1001"] } } as never }, async (h) => {
+        scriptedSdk.script(heldTurn("g1"));
+        await h.boot();
+        await h.send({ ...H.groupMsg(`p${String(isMentioned)}`, "papa chatter"), isMentioned });
+        expect(h.disk().rows.map((r) => r.status)).toEqual(["started"]);
+        h.kill("mid turn");
+        await h.boot();
+        expect(turnsIn(h, 2).map((t) => t.key)).toEqual(isMentioned ? [H.GROUP_KEY] : []);
+        expect(checkIngress(factsOf(h), { final: true })).toEqual(isMentioned ? [] : [`waiting:p${String(isMentioned)}`]);
+        await h.stop();
+      });
+    }
+  });
+
   it("a message too old to answer is not woken (a long downtime, a backup restored): the note waits", async () => {
     await withHarness({}, async (h) => {
       await cutShort(h, H.ownerMsg("w5", "whiskey long ago"));

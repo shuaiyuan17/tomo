@@ -26,6 +26,7 @@ const mark = (over: Partial<WakeMark> = {}): WakeMark => ({
   replyTarget: { channelName: "imessage", chatId: "+1555" },
   inbound: { channel: "imessage", chatId: "+1555", isGroup: false },
   receivedAt: Date.now(),
+  mentioned: true,
   ...over,
 });
 const groupMark = (over: Partial<WakeMark> = {}) => mark({ replyTarget: { channelName: "telegram", chatId: "-1001" }, inbound: { channel: "telegram", chatId: "-1001", isGroup: true }, ...over });
@@ -146,6 +147,7 @@ describe("InterruptedWakes", () => {
     ["a space", { "space:s1": mark() }, {}, none],
     ["a session a replayed message of its own reads first", { [OWNER]: mark() }, {}, { ...none, replayedOn: new Set([OWNER]) }],
     ["a message too old to answer", { [OWNER]: mark({ receivedAt: Date.now() - 7 * 60 * 60_000 }) }, {}, none],
+    ["a passive group's message that did not address Tomo", { [GROUP]: groupMark({ mentioned: false }) }, {}, none],
     ["a paused group", { [GROUP]: groupMark() }, { pauses: { isPaused: (k: string) => k === GROUP } }, none],
     ["a group no longer allowlisted", { [GROUP]: groupMark() }, { router: { isAllowed: () => false, ownerSessionKey: () => OWNER } }, none],
     ["a group summoned into the owner's session", { [GROUP]: groupMark() }, { summonedDmKeyForGroupSession: () => OWNER }, none],

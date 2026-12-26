@@ -196,6 +196,7 @@ export class InboxReplay {
           replyTarget: { ...newest.resolution.replyTarget },
           inbound: { channel: newest.channel, chatId: newest.message.chatId, isGroup: newest.message.isGroup === true },
           receivedAt: newest.receivedAt,
+          mentioned: recs.some((r) => r.message.isMentioned === true),
         })
         : () => {};
       const notes = chunks.map((chunk, i) => {

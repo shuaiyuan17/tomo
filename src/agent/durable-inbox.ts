@@ -99,6 +99,8 @@ export interface WakeMark {
   replyTarget: ReplyTarget;
   inbound: { channel: string; chatId: string; isGroup: boolean };
   receivedAt: number;
+  /** A message it is owed for addressed Tomo (in a passive-listen group, most do not). */
+  mentioned: boolean;
 }
 
 export interface DurableInboxOptions {
@@ -671,8 +673,8 @@ export class DurableInbox {
   markWakeDueOrThrow(key: string, due: Omit<WakeMark, "attempts">): void {
     if (this.closed) return;
     this.write("wake", [key], () => {
-      const attempts = this.wakeMark(key)?.attempts ?? 0;
-      setMeta(this.db, WAKE_PREFIX + key, JSON.stringify({ ...due, attempts } satisfies WakeMark));
+      const old = this.wakeMark(key);
+      setMeta(this.db, WAKE_PREFIX + key, JSON.stringify({ ...due, attempts: old?.attempts ?? 0, mentioned: due.mentioned || old?.mentioned === true } satisfies WakeMark));
     });
   }
 

@@ -107,6 +107,8 @@ export class InterruptedWakes {
     const maxAgeMs = config.inboxReplayMaxAgeMinutes * 60_000;
     if (maxAgeMs <= 0 || Date.now() - mark.receivedAt > maxAgeMs) return "too old to answer";
     if (!isGroupSessionKey(key)) return undefined;
+    // A passive-listen group's chatter: the cut turn was most likely to stay silent.
+    if (!mark.mentioned) return "Tomo was not addressed";
     if (!this.deps.router.isAllowed(mark.inbound.channel, mark.inbound.chatId)) return "group not allowlisted";
     if (this.deps.pauses.isPaused(key)) return "group paused";
     if (this.deps.summonedDmKeyForGroupSession(key)) return "group summoned into the owner's session";

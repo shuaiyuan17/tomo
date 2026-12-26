@@ -8,6 +8,7 @@ import type { AgentParts } from "../../src/agent/agent-parts.js";
 import { TelegramChannel } from "../../src/channels/telegram.js";
 import { ImsgChannel } from "../../src/channels/imessage-imsg.js";
 import type { ImsgCapabilities } from "../../src/channels/imsg-rpc.js";
+import type { IncomingMessage } from "../../src/channels/types.js";
 import { closeSharedTomoDbs, relaxDurabilityForTests } from "../../src/db/index.js";
 import { transcriptFileStem } from "../../src/sessions/transcript-names.js";
 import { dmSessionKeyForIdentity, rawSessionKey } from "../../src/sessions/keys.js";
@@ -89,7 +90,7 @@ const GROUP_KEYS = {
 export type ChannelName = "telegram" | "imessage";
 
 /** One landed message, either transport, in one shape. */
-export interface Landed { channel: ChannelName; chatId: string; text: string; kind: string; replyTo?: string; file?: string; world: number }
+export interface Landed { channel: ChannelName; chatId: string; text: string; kind: string; replyTo?: string; file?: string; world: number; /** The provider's id for it (Telegram message_id, iMessage GUID). */ id: string }
 
 export interface JourneyOptions {
   config?: Partial<typeof mockConfig>;
@@ -133,6 +134,13 @@ export class JourneyHarness {
   private readonly clientWorld = new Map<number, number>();
   private readonly baseline = countResources();
   private readonly imsgCaps: ImsgCapabilities;
+  /**
+   * One shot: the process dies right after the agent took custody of the
+   * message this matches, before the channel acknowledges it to its transport
+   * (Telegram's next offset, the imsg cursor): the window a restart must
+   * cover without losing or doubling the message.
+   */
+  killAfterCustody: ((m: IncomingMessage) => boolean) | undefined;
 
   constructor(opts: JourneyOptions = {}) {
     if (!vi.isFakeTimers()) vi.useFakeTimers(INGRESS_FAKE_TIMERS);
@@ -203,11 +211,25 @@ export class JourneyHarness {
     this.worlds.push(world);
     agent.addChannel(telegram);
     agent.addChannel(imessage);
+    for (const channel of [telegram, imessage]) this.wrapHandlers(channel);
     const rows = diskStateOf(this.home, mockConfig.sessionsDir).rows;
     this.trace.push({ type: "boot", world: n, replayed: rows.filter((r) => r.status !== "done").map((r) => r.msgId), rows: rows.map((r) => [r.msgId, r.status]) });
     await agent.start();
     await this.idle();
     return world;
+  }
+
+  private wrapHandlers(channel: TelegramChannel | ImsgChannel): void {
+    const c = channel as unknown as { handlers: Array<(m: IncomingMessage) => Promise<boolean>> };
+    c.handlers = c.handlers.map((handler) => async (m: IncomingMessage) => {
+      const took = await handler(m);
+      if (this.killAfterCustody?.(m)) {
+        this.killAfterCustody = undefined;
+        this.kill(`after custody of ${m.id}`);
+        return await new Promise<boolean>(() => {});
+      }
+      return took;
+    });
   }
 
   /** The current process dies now: nothing it still has in flight reaches disk or a person. */
@@ -332,8 +354,8 @@ export class JourneyHarness {
   /** Every message that landed on either transport, in order per transport (Telegram first). */
   landed(): Landed[] {
     return [
-      ...this.telegram.delivered.map((d) => ({ channel: "telegram" as const, chatId: d.chatId, text: d.text ?? "", kind: d.kind, world: this.clientWorld.get(d.client) ?? 0, ...(d.replyTo !== undefined ? { replyTo: String(d.replyTo) } : {}), ...(d.file ? { file: d.file } : {}) })),
-      ...this.imsg.delivered.map((d) => ({ channel: "imessage" as const, chatId: d.chatGuid, text: d.text ?? "", kind: d.file ? "file" : "text", world: d.world, ...(d.replyTo ? { replyTo: d.replyTo } : {}), ...(d.file ? { file: d.file } : {}) })),
+      ...this.telegram.delivered.map((d) => ({ channel: "telegram" as const, id: String(d.messageId), chatId: d.chatId, text: d.text ?? "", kind: d.kind, world: this.clientWorld.get(d.client) ?? 0, ...(d.replyTo !== undefined ? { replyTo: String(d.replyTo) } : {}), ...(d.file ? { file: d.file } : {}) })),
+      ...this.imsg.delivered.map((d) => ({ channel: "imessage" as const, id: d.guid, chatId: d.chatGuid, text: d.text ?? "", kind: d.file ? "file" : "text", world: d.world, ...(d.replyTo ? { replyTo: d.replyTo } : {}), ...(d.file ? { file: d.file } : {}) })),
     ];
   }
 

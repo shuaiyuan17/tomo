@@ -210,6 +210,11 @@ export class FakeTelegramApi {
   /** Updates not yet confirmed (Telegram would send them again). */
   get unconfirmed(): number[] { return this.pending.map((u) => u.update_id); }
 
+  /** The `message_id`s of messages whose updates are not yet confirmed. */
+  unconfirmedMessages(): number[] {
+    return this.pending.map((u) => (u.message as { message_id?: number } | undefined)?.message_id).filter((id): id is number => id !== undefined);
+  }
+
   /** Telegram receives an update for the bot; returns it with its id. */
   push(update: Record<string, unknown>): Record<string, unknown> & { update_id: number } {
     const full: Record<string, unknown> & { update_id: number } = { ...update, update_id: this.nextUpdateId++ };

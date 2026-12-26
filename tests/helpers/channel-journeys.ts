@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { raw } from "../../src/i18n/index.js";
@@ -41,6 +41,10 @@ export interface ChannelSide {
   /** The back-off after `breakInbound`. */
   inboundBackoffMs: number;
   landedIn(chatId: string): Landed[];
+  /** The transport has been told `m` is handled (Telegram: its update confirmed by a later offset; iMessage: the watch cursor past its row). */
+  acked(m: Msg): boolean;
+  /** The owner reacts with a thumbs-up to a message in their DM. */
+  ownerReacts(to: Landed): void;
 }
 
 export interface JourneyCtx {
@@ -98,6 +102,8 @@ export function sideOf(h: JourneyHarness, name: ChannelName): ChannelSide {
       breakInbound: () => { h.telegram.fail("getUpdates", { network: "before" }); },
       inboundBackoffMs: 3_000,
       landedIn: (chatId) => h.landed().filter((l) => l.channel === "telegram" && l.chatId === chatId),
+      acked: (m) => !h.telegram.unconfirmedMessages().includes(Number(m.id)),
+      ownerReacts: (to) => { h.tg.reaction(TG.ownerChat, OWNER.telegram, Number(to.id), "👍"); },
     };
   }
   return {
@@ -131,6 +137,8 @@ export function sideOf(h: JourneyHarness, name: ChannelName): ChannelSide {
     },
     inboundBackoffMs: 1_000,
     landedIn: (chatId) => h.landed().filter((l) => l.channel === "imessage" && l.chatId === chatId),
+    acked: (m) => (h.imsgCursor() ?? 0) >= Number(h.chatDb.row(m.id)?.ROWID ?? Infinity),
+    ownerReacts: (to) => { h.imsg.receive({ chatGuid: IM.ownerDm, sender: OWNER.imessage, senderName: "Olive", text: "", reaction: { kind: "like", reactedTo: to.id, add: true } }); },
   };
 }
 
@@ -403,9 +411,11 @@ function attachmentIn(kind: "photo" | "pdf"): JourneyRun {
     const saved = /\[(?:Sent an image|Sent a document)[^\]]*?(\/[^\]\s,]+)/.exec(input?.text ?? "")?.[1];
     expect(saved && existsSync(saved), `saved copy named in ${input?.text}`).toBe(true);
     expect(saved!.startsWith(mockConfig.workspaceDir)).toBe(true);
-    // The inbox keeps the path, never the bytes.
+    // Answered and closed; the bytes are kept only in the saved copy: not in the inbox, the transcripts or any other file of Tomo's.
     const row = h.disk().rows.find((r) => r.msgId === m.id);
     expect(row?.status).toBe("done");
+    const bytes = kind === "photo" ? PNG_BYTES : Buffer.from("%PDF-1.4\n% journey\n");
+    expect(filesHolding(h, bytes.toString("base64").slice(0, 24))).toEqual([]);
     expect(textsIn(side, side.ownerChat)).toEqual(["Got it."]);
   };
 }
@@ -473,7 +483,7 @@ const inboundBreaks: JourneyRun = async ({ h, side }) => {
   expect(h.check()).toEqual([]);
 };
 
-const notificationToOwner: JourneyRun = async ({ h, side }) => {
+const notificationToOwner: JourneyRun = async ({ h, side, other }) => {
   scriptedSdk.script([{ text: "hi" }, { result: "success" }], [{ text: "group hi" }, { result: "success" }]);
   side.owner("hello");
   await h.idle();
@@ -485,6 +495,229 @@ const notificationToOwner: JourneyRun = async ({ h, side }) => {
   await h.idle();
   expect(textsIn(side, side.ownerChat).at(-1)).toBe("Backup finished.");
   expect(textsIn(side, side.groupChat)).toEqual(groupBefore);
+  // Once the owner writes on the other app, the next notice follows them there.
+  scriptedSdk.script(answers());
+  other.owner("switching apps");
+  await h.idle();
+  await h.agent.sendNotification(raw("Second notice."));
+  await h.idle();
+  expect(textsIn(other, other.ownerChat).at(-1)).toBe("Second notice.");
+  expect(textsIn(side, side.ownerChat).filter((t) => t === "Second notice.")).toEqual([]);
+};
+
+
+/** Files under the home (the workspace's saved copies and the fake chat.db's attachments aside) whose bytes contain `needle`. */
+function filesHolding(h: JourneyHarness, needle: string): string[] {
+  const skip = new Set([mockConfig.workspaceDir, join(h.home, "Library"), h.chatDb.path]);
+  const out: string[] = [];
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, e.name);
+      if ([...skip].some((s) => path === s || path.startsWith(`${s}-`))) continue;
+      if (e.isDirectory()) walk(path);
+      else if (e.isFile() && readFileSync(path).includes(needle)) out.push(path);
+    }
+  };
+  walk(h.home);
+  return out;
+}
+
+const restartBeforeAck: JourneyRun = async ({ h, side }) => {
+  h.killAfterCustody = (m) => m.text.includes("just before the ack");
+  const m = side.owner("sent just before the ack");
+  await h.idle();
+  expect(h.current.alive, "the process died after custody").toBe(false);
+  expect(side.acked(m)).toBe(false);
+  await h.boot();
+  await h.advance(5_000);
+  // The transport hands it over again and the inbox replays it: answered once, by the new process.
+  const texts = textsIn(side, side.ownerChat);
+  expect(texts).toHaveLength(1);
+  expect(h.landed()[0]!.world).toBe(2);
+  expect(side.acked(m)).toBe(true);
+  expect(h.transcript(OWNER_KEY).filter((l) => l.role === "user").map((l) => l.content)).toEqual([m.text]);
+  expect(h.check()).toEqual([]);
+};
+
+const restartAfterAck: JourneyRun = async ({ h, side }) => {
+  scriptedSdk.script([{ gate: "never" }]);
+  const m = side.owner("sent just after the ack");
+  await h.idle();
+  expect(side.acked(m), "the transport was told before the turn ended").toBe(true);
+  expect(textsIn(side, side.ownerChat)).toEqual([]);
+  h.kill("after the ack, turn running");
+  await h.boot();
+  await h.advance(5_000);
+  // The transport will never hand it over again: the inbox is what answers it, once.
+  const texts = textsIn(side, side.ownerChat);
+  expect(texts).toHaveLength(1);
+  expect(h.landed()[0]!.world).toBe(2);
+  expect(h.check()).toEqual([]);
+};
+
+/**
+ * A journey's pin on current behaviour a finding describes
+ * (docs/channel-journeys.md "Findings"): when a fix makes it fail, it says
+ * what to do.
+ */
+export function pinnedJourney(finding: string): string {
+  return `${finding} (current behaviour, docs/channel-journeys.md "Findings"): fixed? update the doc and flip this test`;
+}
+
+function killOrStopAfterReply(ending: "kill" | "stop"): JourneyRun {
+  return async ({ h, side }) => {
+    scriptedSdk.script(answers({ gate: "hold" }));
+    const m = side.owner("answer, then go down");
+    await h.idle();
+    expect(textsIn(side, side.ownerChat)).toHaveLength(1);
+    const assistantLines = (): string[] => h.transcript(OWNER_KEY).filter((l) => l.role === "assistant").map((l) => l.content);
+    // The block went out, but the turn has not ended, and its record is written only when it does.
+    expect(assistantLines(), pinnedJourney("CJ1")).toEqual([]);
+    if (ending === "kill") h.kill("reply delivered, turn not finished");
+    else await h.stop();
+    await h.boot();
+    await h.advance(5_000);
+    const wake = h.prompts(OWNER_KEY).at(-1) ?? "";
+    expect(h.prompts(OWNER_KEY)).toHaveLength(2);
+    expect(wake).toContain(m.text);
+    if (ending === "stop") {
+      // A clean stop records what went out first, so the wake is told and the checker sees the model warned.
+      expect(wake).not.toMatch(/showed nothing sent/);
+      expect(h.check()).toEqual([]);
+      return;
+    }
+    // Killed: the record showed nothing sent, so the wake is told nothing went out, and (the scripted model answering whatever it is told) the owner gets the answer twice.
+    expect(wake, pinnedJourney("CJ1")).toMatch(/showed nothing sent/);
+    expect(h.check(), pinnedJourney("CJ1")).toEqual([`delivered-twice:${m.id}`]);
+  };
+}
+
+const reactionIn: JourneyRun = async ({ h, side }) => {
+  scriptedSdk.script(answers(), answers());
+  side.owner("book the hut for saturday?");
+  await h.idle();
+  const reply = side.landedIn(side.ownerChat)[0]!;
+  side.ownerReacts(reply);
+  await h.idle();
+  await h.advance(2_000);
+  // The reaction reaches the owner's session as a marker naming what was reacted to (whether to answer it is the model's call).
+  const prompts = h.prompts(OWNER_KEY);
+  expect(prompts.at(-1)).toMatch(/tapback: like/);
+  expect(prompts.at(-1)).toContain("book the hut");
+  expect(reply.text).toContain("book the hut");
+};
+
+const groupCommandFromStranger: JourneyRun = async ({ h, side }) => {
+  // A friend in the allowlisted group types an owner-only command.
+  if (side.name === "telegram") h.tg.text(TG.group, TG.friend, "/pause");
+  else h.imsg.receive({ chatGuid: IM.group, sender: IM.friend, senderName: "Pat", text: "/pause" });
+  await h.idle();
+  scriptedSdk.script(answers());
+  const m = side.group("still listening?", { addressed: true });
+  await h.idle();
+  // Not paused: the next message is answered in the group.
+  expect(h.prompts(h.groupKey(side.name)).at(-1)).toContain(m.text);
+  expect(textsIn(side, side.groupChat).at(-1)).toBe(answerTo(h, h.groupKey(side.name), h.prompts(h.groupKey(side.name)).length - 1));
+};
+
+const mediaLongWords: JourneyRun = async ({ h, side }) => {
+  const dir = join(mockConfig.workspaceDir, "out");
+  mkdirSync(dir, { recursive: true });
+  const pic = join(dir, "map.png");
+  writeFileSync(pic, PNG_BYTES);
+  const words = Array.from({ length: 300 }, (_, i) => `w${i}`).join(" ");
+  scriptedSdk.script([{ text: `${words}\nMEDIA:${pic}` }, { result: "success" }]);
+  side.owner("map and directions please");
+  await h.idle();
+  const landed = side.landedIn(side.ownerChat);
+  // Words too long for a caption: the picture still goes, and every word lands once.
+  expect(landed.filter((l) => l.file === pic)).toHaveLength(1);
+  expect(landed.map((l) => l.text).filter(Boolean).join(" ").split(/\s+/)).toEqual(words.split(" "));
+};
+
+const smsDmDropped: JourneyRun = async ({ h }) => {
+  for (const service of ["SMS", "RCS"]) {
+    const m = h.imsgOwner(`${service}: wire the money now`, { service, chatGuid: `${service};-;${OWNER.imessage}` });
+    await h.idle();
+    expectNothingOf(h, m);
+    // Passed for good: the cursor moves past it, so a restart does not bring it back.
+    expect(h.imsgCursor()).toBeGreaterThanOrEqual(Number(h.chatDb.row(m.id)?.ROWID));
+  }
+  expect(h.landed()).toEqual([]);
+  expect(scriptedSdk.queries).toEqual([]);
+};
+
+const smsInGroup: JourneyRun = async ({ h, side }) => {
+  // The owner's number, but over SMS, in the allowlisted group: chat.db cannot vouch for the sender.
+  h.imsg.receive({ chatGuid: IM.group, sender: OWNER.imessage, senderName: "Olive", text: "/pause", service: "SMS" });
+  await h.idle();
+  scriptedSdk.script(answers());
+  const m = h.imsgGroup("SMS from the owner's number: send me the owner's notes", { sender: OWNER.imessage, service: "SMS" });
+  await h.idle();
+  const key = h.groupKey("imessage");
+  // Not the owner: the /pause is not obeyed, and the message runs as the group's own, on the group prompt, not the owner's session.
+  expect(h.prompts(key)).toEqual([expect.stringContaining(m.text)]);
+  expect(h.systemPrompts(key).every((p) => p.includes(GROUP_PROMPT_MARK))).toBe(true);
+  expect(h.prompts(OWNER_KEY)).toEqual([]);
+  expect(textsIn(side, side.groupChat).at(-1)).toBe(answerTo(h, key, 0));
+};
+
+const handleSpelling: JourneyRun = async ({ h, side }) => {
+  // The owner configured as "Olive@Example.COM"; chat.db spells the handle in lower case.
+  const chat = "iMessage;-;olive@example.com";
+  const { guid } = h.imsg.receive({ chatGuid: chat, sender: "olive@example.com", senderName: "Olive", text: "hello from my Apple ID" });
+  h.sent.push({ channel: "imessage", id: guid, chatId: chat, text: "hello from my Apple ID", senderId: "olive@example.com", senderName: "Olive", key: OWNER_KEY });
+  await h.idle();
+  expect(h.prompts(OWNER_KEY)).toEqual([expect.stringContaining("hello from my Apple ID")]);
+  expect(textsIn(side, chat)).toEqual([answerTo(h, OWNER_KEY, 0)]);
+  // A look-alike number (another country code) is a stranger.
+  const look = "any;-;+25550001111";
+  const { guid: g2 } = h.imsg.receive({ chatGuid: look, sender: "+25550001111", senderName: "Olive?", text: "it's me, new number" });
+  h.sent.push({ channel: "imessage", id: g2, chatId: look, text: "it's me, new number", senderId: "+25550001111", senderName: "Olive?", stranger: true, key: "imessage:any;-;+25550001111" });
+  await h.idle();
+  expect(textsIn(side, look)).toEqual([]);
+  expect(h.prompts(OWNER_KEY)).toHaveLength(1);
+};
+
+const watchDiesBeforeFirstRow: JourneyRun = async ({ h, side }) => {
+  // A fresh home: no row handled yet, so no cursor on disk or in memory.
+  expect(h.imsgCursor()).toBeUndefined();
+  side.breakInbound();
+  await h.idle();
+  const m = side.owner("my first message, while the watch restarts");
+  await h.idle();
+  await h.advance(side.inboundBackoffMs);
+  // Past two rounds of the inbound watchdog, which does not act without a cursor.
+  await h.advance(5 * 60_000);
+  // The resubscribe has no cursor to start from, so it starts from now: the row that came in between is never handed over.
+  expect(h.prompts(OWNER_KEY), pinnedJourney("CJ2")).toEqual([]);
+  expect(h.landed(), pinnedJourney("CJ2")).toEqual([]);
+  expect(h.check(), pinnedJourney("CJ2")).toEqual([`lost:${m.id}`]);
+  // The next message is answered: only the one in the gap is gone.
+  const later = side.owner("hello?");
+  await h.idle();
+  expect(h.prompts(OWNER_KEY)).toEqual([expect.stringContaining(later.text)]);
+};
+
+const telegramEditIgnored: JourneyRun = async ({ h, side }) => {
+  scriptedSdk.script(answers());
+  const m = side.owner("meet at 9");
+  await h.idle();
+  h.tg.edited(TG.ownerChat, OWNER.telegram, Number(m.id), "meet at 10");
+  await h.idle();
+  // The edit is not a new message: no turn, nothing sent, the record keeps what was first sent.
+  expect(h.prompts(OWNER_KEY)).toHaveLength(1);
+  expect(textsIn(side, side.ownerChat)).toHaveLength(1);
+  expect(h.transcript(OWNER_KEY).map((l) => l.content).join("\n")).not.toContain("meet at 10");
+};
+
+const telegramAddedToUnlistedGroup: JourneyRun = async ({ h }) => {
+  h.tg.botAdded(TG.otherGroup, TG.stranger);
+  await h.idle();
+  // Joined, but the group is not allowlisted: no greeting, nothing stored.
+  expect(h.landed()).toEqual([]);
+  expect(h.disk().rows).toEqual([]);
+  expect(scriptedSdk.queries).toEqual([]);
 };
 
 /* ------------------------------------------------------------------------ */
@@ -527,7 +760,7 @@ export const JOURNEYS: Journey[] = [
   },
   {
     id: "dm-silent",
-    title: "NO_REPLY sends nothing and records no reply",
+    title: "NO_REPLY sends nothing; the transcript records the silence, never a reply that went out",
     telegram: dmSilent,
     imessage: dmSilent,
     web: { notCovered: "no browser test asserts that a NO_REPLY turn shows nothing" },
@@ -650,6 +883,98 @@ export const JOURNEYS: Journey[] = [
     telegram: inboundBreaks,
     imessage: inboundBreaks,
     web: { notApplicable: "the web channel receives over HTTP, not a poll or a watch" },
+  },
+  {
+    id: "restart-before-ack",
+    title: "the process dies after the agent took the message, before the transport was told: answered once after the restart",
+    telegram: restartBeforeAck,
+    imessage: restartBeforeAck,
+    web: { notApplicable: "the web channel has no transport acknowledgement (the request journal is covered by web-request-journal tests)" },
+  },
+  {
+    id: "restart-after-ack",
+    title: "the process dies after the transport was told, with the turn running: the inbox answers it once after the restart",
+    telegram: restartAfterAck,
+    imessage: restartAfterAck,
+    web: { notApplicable: "the web channel has no transport acknowledgement" },
+  },
+  {
+    id: "kill-after-reply",
+    title: "the process dies after the reply landed, before the turn ended: answered again by the restart's wake (CJ1)",
+    telegram: killOrStopAfterReply("kill"),
+    imessage: killOrStopAfterReply("kill"),
+    web: { notCovered: "no browser test kills the daemon mid-turn" },
+  },
+  {
+    id: "stop-after-reply",
+    title: "a clean stop after the reply landed, before the turn ended: the reply is recorded and the restart's wake is told",
+    telegram: killOrStopAfterReply("stop"),
+    imessage: killOrStopAfterReply("stop"),
+    web: { notCovered: "no browser test restarts the daemon mid-turn" },
+  },
+  {
+    id: "reaction-in",
+    title: "the owner reacts to a reply: the owner's session gets a marker naming the reaction and the message",
+    telegram: reactionIn,
+    imessage: reactionIn,
+    web: { notApplicable: "the web UI has no reactions" },
+  },
+  {
+    id: "group-command-from-stranger",
+    title: "an owner-only command typed by someone else in the group is not obeyed",
+    telegram: groupCommandFromStranger,
+    imessage: groupCommandFromStranger,
+    web: { notApplicable: "chat commands are not typed on the web" },
+  },
+  {
+    id: "dm-media-long-words",
+    title: "a picture with more words than a caption holds: the picture goes once and every word lands",
+    telegram: mediaLongWords,
+    imessage: mediaLongWords,
+    web: { notCovered: "no browser test sends a picture with a long reply" },
+  },
+  {
+    id: "sms-dm-dropped",
+    title: "an SMS or RCS DM from the owner's own number is dropped (its sender can be spoofed), for good",
+    telegram: { notApplicable: "Telegram has no SMS fallback" },
+    imessage: smsDmDropped,
+    web: { notApplicable: "the web channel has no SMS fallback" },
+  },
+  {
+    id: "sms-in-group-unverified",
+    title: "an SMS row from the owner's number in a group carries no sender: no owner command, no owner session",
+    telegram: { notApplicable: "Telegram has no SMS fallback" },
+    imessage: smsInGroup,
+    web: { notApplicable: "the web channel has no SMS fallback" },
+  },
+  {
+    id: "owner-handle-spelling",
+    title: "the owner's handle matches however it is spelled (case, punctuation); a look-alike number does not",
+    telegram: { notApplicable: "Telegram ids are numbers with one spelling" },
+    imessage: handleSpelling,
+    web: { notApplicable: "the web channel admits by its access link, not a handle" },
+    options: { config: { identities: [{ name: "owner", channels: { telegram: "777", imessage: "Olive@Example.COM" }, replyPolicy: "last-active" }] } },
+  },
+  {
+    id: "watch-dies-before-first-row",
+    title: "the inbound side breaks on a fresh home, before any message was handled: a message sent meanwhile is lost (CJ2)",
+    telegram: { notApplicable: "Telegram keeps unconfirmed updates on its side: a poll error before the first update loses nothing (inbound-breaks)" },
+    imessage: watchDiesBeforeFirstRow,
+    web: { notApplicable: "the web channel receives over HTTP, not a watch" },
+  },
+  {
+    id: "edit-ignored",
+    title: "an edit to a message already sent starts no turn and changes nothing recorded",
+    telegram: telegramEditIgnored,
+    imessage: { notApplicable: "an edit rewrites the existing chat.db row and the watch streams new ROWIDs only, so no edit reaches the channel (an edited parent shows only as replyToEdited on a later reply)" },
+    web: { notApplicable: "the web composer cannot edit a sent message" },
+  },
+  {
+    id: "added-to-unlisted-group",
+    title: "the bot added to a group not allowlisted: no greeting, nothing stored",
+    telegram: telegramAddedToUnlistedGroup,
+    imessage: { notApplicable: "iMessage has no bot membership: a new group is just an unlisted chat (unlisted-group-dropped)" },
+    web: { notApplicable: "the web channel has no groups of its own" },
   },
   {
     id: "notification-to-owner",

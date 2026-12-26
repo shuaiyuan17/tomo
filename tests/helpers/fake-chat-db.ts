@@ -140,7 +140,7 @@ export class FakeChatDb {
 
   /** The row with that GUID, if any. */
   row(guid: string): Record<string, unknown> | undefined {
-    return this.db.prepare("SELECT * FROM message WHERE guid = ?").get(guid);
+    return this.db.prepare("SELECT ROWID, guid, text, service, is_from_me, handle_id FROM message WHERE guid = ?").get(guid);
   }
 
   /** Rows after `sinceRowId` as `imsg rpc` emits them on the watch stream. */

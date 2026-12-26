@@ -207,6 +207,16 @@ describe("InterruptedWakes", () => {
     expect(s.stored.size).toBe(0);
   });
 
+  it("a note a turn queued at start took and did not finish (its CLI died): the wake makes no model call", async () => {
+    const s = setup({ [OWNER]: mark() });
+    s.wakes.wakeAfterStart(none, { countAttempts: false });
+    expect(s.tasks).toHaveLength(1);
+    s.notes.set(OWNER, [`${INTERRUPTED_NOTE_MARKER}\n${INTERRUPTED}`]);
+    await s.runAll();
+    expect(s.runs).toEqual([]);
+    expect(s.stored.size).toBe(0);
+  });
+
   it("a note an earlier turn already read: no model call, the mark cleared", async () => {
     const s = setup({ [OWNER]: mark() });
     s.wakes.wakeAfterStart(none, { countAttempts: true });

@@ -70,6 +70,21 @@ describe("F3: a wake turn answers what a restart cut short", () => {
     });
   });
 
+  it("a restart notice that took the note and whose CLI died: the wake does not read it again", async () => {
+    await withHarness({}, async (h) => {
+      await cutShort(h, H.ownerMsg("w19", "whiskey restart turn dies"));
+      writeRestartReasonFile(agentEnv.restartReasonFilePath, { reason: "tomo update" });
+      scriptedSdk.script([{ exit: 1 }], [{ exit: 1 }]);
+      await h.boot();
+      const turns = turnsIn(h, 2);
+      expect(turns.length).toBeGreaterThan(0);
+      expect(turns.every((t) => t.prompts[0]!.includes('type="restart"') && !t.prompts[0]!.includes(WAKE))).toBe(true);
+      expect(h.disk().notes.map((n) => n.note.startsWith(INTERRUPTED_NOTE_MARKER))).toEqual([true]);
+      expect(wakes(h)).toEqual([]);
+      await h.stop();
+    });
+  });
+
   it("the interrupted-subagents check due on the same session reads the note: one model turn", async () => {
     await withHarness({ config: { interruptedAgents: true } }, async (h) => {
       scriptedSdk.script(heldTurn("g1"));

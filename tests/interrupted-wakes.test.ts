@@ -76,6 +76,8 @@ describe("InterruptedWakes", () => {
     await s.runAll();
     expect(s.runs.map((r) => [r.key, r.target.channel.name, r.target.chatId])).toEqual([[OWNER, "imessage", "+1555"]]);
     expect(s.runs[0]!.prompt).toMatch(/<tomo-event type="inbox" name="wake"[\s\S]*NO_REPLY/);
+    // iMessage marks every group message as addressing Tomo: the prompt says what a listen-only group is owed.
+    expect(s.runs[0]!.prompt).toContain("In a group where you only listen, nothing is owed unless you were addressed.");
     expect(s.stored.size).toBe(0);
   });
 

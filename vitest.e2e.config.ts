@@ -6,7 +6,8 @@ export default defineConfig({ test: {
   // software rasteriser that takes every core; run side by side they starve the chat tests' timing.
   fileParallelism: false,
   // A temp HOME per file (and for every process it starts): see tests/setup/isolate-home.ts.
-  setupFiles: ["./tests/setup/isolate-home.ts"],
+  // With TOMO_E2E_CPU_SLOWDOWN, every page runs that many times slower: see tests/setup/e2e-cpu-slowdown.ts.
+  setupFiles: ["./tests/setup/isolate-home.ts", ...(process.env.TOMO_E2E_CPU_SLOWDOWN ? ["./tests/setup/e2e-cpu-slowdown.ts"] : [])],
   // A temp dir for the whole run, removed when it ends: see tests/setup/run-temp-root.ts.
   globalSetup: ["./tests/setup/run-temp-root.ts"],
   env: { TOMO_LOG_INLINE: "1", TOMO_LOG_FILE: "" },

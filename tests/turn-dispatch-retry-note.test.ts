@@ -50,10 +50,14 @@ function retryBody(text: string, key = OWNER): string {
   const notes = notesFor(text, key);
   expect(notes).toHaveLength(2);
   expect(notes[0]).toBeUndefined();
+  expect(isWellFormed(notes[1]!)).toBe(true);
   const event = parseTomoEvent(notes[1]!);
   expect(event?.type).toBe("retry");
   return event!.body;
 }
+
+/** `String.prototype.isWellFormed` (Node 20+), which the ES2022 lib the tests compile against does not declare. */
+const isWellFormed = (text: string): boolean => (text as string & { isWellFormed(): boolean }).isWellFormed();
 
 const HEAD = [
   "An earlier attempt at answering the message after this note was cut short: the process running it stopped before the turn finished. The message after this note is that same message, sent again, not a new one. The conversation above may end with that attempt, including tool results that say a call was interrupted.",

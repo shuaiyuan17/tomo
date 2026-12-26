@@ -13,6 +13,7 @@ import { isRecord } from "../is-record.js";
 import { scrubSecretValues } from "../redact.js";
 import { isGroupSessionKey, normalizeImessageHandle, rawSessionKey } from "../sessions/keys.js";
 import { errorMessage } from "../error-text.js";
+import { cutTo } from "../truncate.js";
 
 /**
  * `request_permission`: a sandboxed group turn asks the owner for one more path
@@ -321,13 +322,6 @@ function promptDiff(expected: string, received: string) {
   const escaped = (value: string) => JSON.stringify(value.slice(start, value.length - end))
     .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (ch) => "\\u{" + ch.codePointAt(0)!.toString(16) + "}");
   return { offset: start, expected: escaped(left), received: escaped(right) };
-}
-
-/** The first `max` code units of `text`, cut between characters (never inside a surrogate pair). */
-function cutTo(text: string, max: number): string {
-  let end = Math.max(0, max);
-  if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1] ?? "")) end--;
-  return text.slice(0, end);
 }
 
 /** The full request, for the owner's private chat, in their language (default: config `locale`). */

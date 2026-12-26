@@ -7,6 +7,7 @@ import { toClaudeMcpServer } from "../mcp/claude-server.js";
 import { adaptiveThinkingFor, resolveModelName } from "../models.js";
 import { sdkCallUsage, type ForceSummaryUsage } from "../lcm/force-summarizer.js";
 import type { RuntimeTool } from "../runtime/types.js";
+import { providerTrouble } from "../agent/provider-trouble.js";
 import { CROSS_SESSION_SETTINGS } from "../agent/cross-session-guard.js";
 import { errorMessage } from "../error-text.js";
 
@@ -54,19 +55,6 @@ export class VerifyUnavailableError extends VerifySessionError {
   }
 }
 
-/** Trouble on the provider's side or on the way to it: every later session would meet it too. */
-const PROVIDER = /rate.?limit|usage limit|overloaded|\b(?:429|529)\b|ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ENETUNREACH|fetch failed|socket hang up|network|connection (?:error|refused|reset)/i;
-
-/** Which failure an error text names (only matched: the text itself is never kept). */
-function classify(text: string): "unavailable" | "provider" | undefined {
-  if (UNAVAILABLE.test(text)) return "unavailable";
-  if (PROVIDER.test(text)) return "provider";
-  return undefined;
-}
-
-/** An SDK error that says Claude is not usable, as opposed to a call that went wrong. */
-const UNAVAILABLE = /not logged in|please run \/login|invalid api key|authentication_error|authentication failed|OAuth token has expired|credit balance is too low|spawn \S+ ENOENT|executable not found/i;
-
 export interface SdkVerifySessionOptions {
   /** Model alias or id (config memory.verify.model). */
   model: string;
@@ -83,7 +71,7 @@ export function verifyAllowedToolNames(tools: readonly RuntimeTool[]): string[] 
 /** What a result that is not a success fails the session with. The SDK's words are only matched, never kept: the reason is fixed text. */
 function resultFailure(msg: SDKResultMessage): VerifySessionError | VerifyUnavailableError {
   const detail = msg.subtype === "success" ? msg.result : (msg as { errors?: string[] }).errors?.join("; ");
-  const kind = classify(detail ?? "");
+  const kind = providerTrouble(detail ?? "");
   if (kind === "unavailable") return new VerifyUnavailableError();
   if (kind) return new VerifySessionError(kind);
   return new VerifySessionError(msg.subtype === "error_max_turns" ? "max-turns" : "error");
@@ -95,7 +83,7 @@ function sessionFailure(err: unknown, aborted: boolean, timedOut: boolean): Veri
   if (aborted) return new VerifySessionError("stopped", { cause: err });
   if (timedOut) return new VerifySessionError("timeout", { cause: err });
   if (err instanceof VerifySessionError) return err;
-  const kind = classify(errorMessage(err));
+  const kind = providerTrouble(errorMessage(err));
   if (kind === "unavailable") return new VerifyUnavailableError({ cause: err });
   return new VerifySessionError(kind ?? "error", { cause: err });
 }

@@ -1,13 +1,14 @@
 import { config } from "../config.js";
 import { log } from "../logger.js";
 import { errorMessage } from "../error-text.js";
-import { joinText, ownerT, type OwnerText } from "../i18n/index.js";
+import { joinText, ownerLocale, ownerT, type OwnerText } from "../i18n/index.js";
 import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
 import { isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, sessionKind, spaceIdFromSessionKey } from "../sessions/keys.js";
 import { localDateTag } from "../lcm/blocks.js";
 import type { ForceCompactReport } from "../lcm/force-compact.js";
 import type { ForceCompactHold } from "./live-session-manager-deps.js";
 import type { QueryResult } from "./sdk-result.js";
+import { formatReset } from "./usage-format.js";
 import type { RunningTaskRecord } from "./running-agents-ledger.js";
 import { FORCE_COMPACT_SHUTDOWN_TIMEOUT_MS } from "./shutdown-step.js";
 
@@ -28,12 +29,23 @@ import { FORCE_COMPACT_SHUTDOWN_TIMEOUT_MS } from "./shutdown-step.js";
  * Refused for size again before any turn got through: the estimate it stopped
  * on was too low, and the next run is told so (`provenOver`). Never the first
  * run: its refusal may be the CLI's own, on a stale reading.
+ * No summary to be had for now (usage limit, outage): the run ends without
+ * archiving, does not count toward the hourly limit, and no other starts until
+ * the limit resets, or for SUMMARY_WAIT_MS. The owner is told once.
  * At most FORCE_COMPACT_MAX_PER_HOUR runs per key an hour, then the owner is
  * told once and the session left alone.
  */
 
 export const FORCE_COMPACT_MAX_PER_HOUR = 3;
 const HOUR_MS = 60 * 60_000;
+/** Between tries when the summary model is unavailable and nothing says until when. */
+export const SUMMARY_WAIT_MS = 30 * 60_000;
+/** A reset time is to the second, and the account may lag behind it. */
+const RESET_SLACK_MS = 60_000;
+/** The longest usage window: a reset further off is not believed. */
+const MAX_RESET_WAIT_MS = 7 * 24 * HOUR_MS;
+/** Tries that end on a failure of unclear cause before the next may archive the stretch. */
+export const MAX_UNCLEAR_TRIES = 3;
 
 export interface ForceCompactorDeps {
   hold(key: string): ForceCompactHold | null;
@@ -42,7 +54,7 @@ export interface ForceCompactorDeps {
   markInterrupted(key: string): RunningTaskRecord[] | null;
   /** The session `markInterrupted` was called for is closed. */
   sessionClosed(key: string): void;
-  compact(args: { key: string; sdkSessionId: string; contextUsed?: number; contextMax: number; provenOver: boolean; signal: AbortSignal }): Promise<ForceCompactReport>;
+  compact(args: { key: string; sdkSessionId: string; contextUsed?: number; contextMax: number; provenOver: boolean; archiveUnclear: boolean; signal: AbortSignal }): Promise<ForceCompactReport>;
   /** The window last recorded for the key in the session registry (stats), for a refusal right after a restart. */
   persistedWindow?(key: string): number | undefined;
   queueNote(key: string, note: string): boolean;
@@ -69,6 +81,8 @@ export class ForceCompactor {
   private pendingVerify = new Map<string, { notice: OwnerText; session: string; before: number; after: number }>();
   /** Per key, the SDK session whose usage readings a forced compaction brought up to date, until a turn gets through: a size refusal meanwhile is no stale reading. */
   private unprovenFit = new Map<string, string>();
+  /** Per key: no summary could be had. `until`: when to try again; `unclear`: tries in a row that failed on one stretch for no known reason. */
+  private summaryWaits = new Map<string, { session: string; until: number; unclear: number }>();
   private readonly now: () => number;
   private readonly shutdown = new AbortController();
 
@@ -123,8 +137,9 @@ export class ForceCompactor {
     if (real) this.windows.set(key, real.contextMax);
     if (this.inFlight.has(key)) return true;
     const pct = real ? (real.contextUsed / real.contextMax) * 100 : undefined;
+    if (this.waitingForSummary(key, reading, reason, pct)) return false;
     if (reason === "threshold" && (pct === undefined || pct < config.lcm.forceCompactAtPct)) return false;
-    const contextMax = real?.contextMax ?? this.windows.get(key) ?? (this.deps.persistedWindow?.(key) || undefined);
+    const contextMax = real?.contextMax ?? this.lastWindow(key);
     if (!contextMax) {
       log.warn({ key, reason }, "Forced compaction skipped: no context window known for this session yet");
       return false;
@@ -155,6 +170,49 @@ export class ForceCompactor {
     return true;
   }
 
+  private lastWindow(key: string): number | undefined {
+    return this.windows.get(key) ?? (this.deps.persistedWindow?.(key) || undefined);
+  }
+
+  private unclearTries(key: string, session: string): number {
+    const wait = this.summaryWaits.get(key);
+    return wait?.session === session ? wait.unclear : 0;
+  }
+
+  /** Whether a run now would only fail again on the summary model. A turn that got through under the threshold ends the matter. */
+  private waitingForSummary(key: string, reading: QueryResult | null, reason: ForceCompactReason, pct: number | undefined): boolean {
+    const wait = this.summaryWaits.get(key);
+    if (!wait) return false;
+    if (reason === "threshold" && reading && tokensIn(reading) && pct !== undefined && pct < config.lcm.forceCompactAtPct) {
+      this.summaryWaits.delete(key);
+      return false;
+    }
+    return this.now() < wait.until;
+  }
+
+  /** After a run: when the next may start, or that nothing is in its way. True when it is the first to end without a summary. */
+  private noteSummaries(key: string, session: string, report: ForceCompactReport): boolean {
+    const last = this.summaryWaits.get(key);
+    const before = last?.session === session ? last : undefined;
+    const missing = report.summaryUnavailable;
+    if (!missing) {
+      if (report.ok) this.summaryWaits.delete(key);
+      return false;
+    }
+    const now = this.now();
+    const { resetsAt } = missing;
+    const known = resetsAt !== undefined && resetsAt > now && resetsAt - now <= MAX_RESET_WAIT_MS;
+    const earlier = report.summarized.length > 0 ? 0 : before?.unclear ?? 0;
+    this.summaryWaits.set(key, {
+      session,
+      until: known ? resetsAt + RESET_SLACK_MS : now + SUMMARY_WAIT_MS,
+      unclear: earlier + (missing.unclear ? 1 : 0),
+    });
+    // It says nothing about the session refilling.
+    this.runs.get(key)?.pop();
+    return !before;
+  }
+
   private async run(
     hold: ForceCompactHold,
     args: { reason: ForceCompactReason; contextUsed?: number; contextMax: number; beforePct: number },
@@ -164,6 +222,7 @@ export class ForceCompactor {
     let interrupted: RunningTaskRecord[] = [];
     let report: ForceCompactReport | null = null;
     let failure: string | null = null;
+    let firstWait = false;
     try {
       const sdkSessionId = await this.deps.quiesce(hold, () => {
         const recorded = this.deps.markInterrupted(key);
@@ -175,7 +234,8 @@ export class ForceCompactor {
         failure = "no session to compact, or its background work could not be recorded";
       } else {
         const provenOver = args.reason === "prompt-too-long" && this.unprovenFit.get(key) === sdkSessionId;
-        report = await this.deps.compact({ key, sdkSessionId, contextUsed: args.contextUsed, contextMax: args.contextMax, provenOver, signal: this.shutdown.signal });
+        report = await this.deps.compact({ key, sdkSessionId, contextUsed: args.contextUsed, contextMax: args.contextMax, provenOver, archiveUnclear: this.unclearTries(key, sdkSessionId) >= MAX_UNCLEAR_TRIES, signal: this.shutdown.signal });
+        firstWait = this.noteSummaries(key, sdkSessionId, report);
         if (report.usageCurrent) this.unprovenFit.set(key, sdkSessionId);
         if (!report.ok) failure = report.errors.join("; ") || "the compaction did not complete";
       }
@@ -218,18 +278,35 @@ export class ForceCompactor {
       }
       hold.release();
     }
+    await this.conclude(key, args.beforePct, { report, failure, firstWait, interrupted: interrupted.length });
+  }
+
+  /** Log a run's result and tell the owner, now or (`pendingVerify`) once the next turn shows it. */
+  private async conclude(
+    key: string, beforePct: number,
+    { report, failure, firstWait, interrupted }: { report: ForceCompactReport | null; failure: string | null; firstWait: boolean; interrupted: number },
+  ): Promise<void> {
     const session = this.sessionName(key);
+    if (report?.summaryUnavailable) {
+      const until = this.summaryWaits.get(key)?.until;
+      log.warn({ key, result: "summary-unavailable", before: beforePct, until, ...report.summaryUnavailable }, "Forced compaction result");
+      // An archived stretch is news of its own.
+      if (!firstWait && report.archived.length === 0) return;
+      await this.deps.notifyOwner(waitNotice(session, beforePct, report, until ?? this.now(), this.now()))
+        .catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
+      return;
+    }
     if (failure || !report) {
       log.error({ key, failure }, "Forced compaction did not complete");
-      const notice = failedNotice(session, args.beforePct, report);
-      log.error({ key, result: "failed", before: args.beforePct, failure }, "Forced compaction result");
+      const notice = failedNotice(session, beforePct, report);
+      log.error({ key, result: "failed", before: beforePct, failure }, "Forced compaction result");
       await this.deps.notifyOwner(notice).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
       return;
     }
     const after = Math.round((report.afterTokens / report.contextMax) * 100);
     // "ok" from the rewrite is not recovery (the CLI can still refuse
     // locally). The verdict waits for the session's next turn.
-    this.pendingVerify.set(key, { notice: doneNotice(session, args.beforePct, after, report, interrupted.length), session, before: args.beforePct, after });
+    this.pendingVerify.set(key, { notice: doneNotice(session, beforePct, after, report, interrupted), session, before: beforePct, after });
   }
 
   /**
@@ -285,6 +362,16 @@ function failedNotice(session: string, before: number, report: ForceCompactRepor
   return report && changedAnything(report)
     ? t("forceCompact.partial", { session, before, after: Math.round((report.afterTokens / report.contextMax) * 100) })
     : t("forceCompact.failed", { session, before });
+}
+
+/** The owner's notice of a forced compaction that waits for the summary model. */
+function waitNotice(session: string, before: number, report: ForceCompactReport, until: number, now: number): OwnerText {
+  const t = ownerT("notices");
+  const after = Math.round((report.afterTokens / report.contextMax) * 100);
+  return joinText([
+    t("forceCompact.waiting", { session, before, after, time: formatReset(new Date(until).toISOString(), now, ownerLocale()).clock }),
+    ...(report.archived.length > 0 ? [t("forceCompact.archived")] : []),
+  ], " ");
 }
 
 /** The owner's notice of a forced compaction that completed, told once the next turn shows it worked. */

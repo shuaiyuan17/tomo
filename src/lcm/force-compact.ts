@@ -11,6 +11,7 @@ import { pruneTools } from "./prune-tools.js";
 import { computeContextStatsFromEvents, estimateTokens } from "./stats.js";
 import { capStaleUsageInFile } from "./stale-usage.js";
 import { summaryStamp, toolCallText, toolResultText } from "./summary-input.js";
+import { SummaryCallError, errorInPlaceOfSummary, type SummaryRetry } from "./summary-failure.js";
 import { withoutHeaderForMerge } from "./summary-reader.js";
 
 /**
@@ -18,9 +19,10 @@ import { withoutHeaderForMerge } from "./summary-reader.js";
  * half is `src/agent/force-compactor.ts`). A session at the edge of its window
  * cannot summarize itself, so: prune; then summarize the oldest raw stretch
  * with a clean model call and publish it through `compactSessionChecked`,
- * tagged `daily <day>` so a later rollup rebuilds it in place; on a failed
- * summary, archive the stretch behind a placeholder; a refused rewrite stops.
- * Last, cap stale usage (`stale-usage.ts`).
+ * tagged `daily <day>` so a later rollup rebuilds it in place. A summary that
+ * cannot be had now ends the rounds and leaves the stretch as it is; one that
+ * never can (summary-failure.ts) archives it behind a placeholder; a refused
+ * rewrite stops. Last, cap stale usage (`stale-usage.ts`).
  *
  * The estimate is the active chain's content plus an `overhead` for what the
  * file lacks: measured once from a real reading (at most half the window),
@@ -91,6 +93,8 @@ export interface ForceCompactOptions {
   contextMax: number;
   /** Refused for size although a forced compaction had capped the stale readings: the conversation really fills the window. */
   provenOver?: boolean;
+  /** Runs before this one stopped on a summary failure of unclear cause: archive one such stretch, so that it cannot block the session for good. */
+  archiveUnclear?: boolean;
   freshTail: number;
   summarize: (stretch: StretchForSummary) => Promise<string>;
   safePct?: number;
@@ -118,9 +122,11 @@ export interface ForceCompactReport {
   usageCapped: number;
   /** The usage pass ran to its end: no reading above the estimate is left for the CLI to refuse on. */
   usageCurrent: boolean;
+  /** The rounds ended because no summary could be had now; the stretch was left as it is. */
+  summaryUnavailable?: { reason: string; resetsAt?: number; unclear: boolean };
   /** The estimate ended at or under the safe line. */
   reachedSafe: boolean;
-  /** No rewrite refused and stale usage capped; false is a failure the owner must hear of. */
+  /** No rewrite refused, no summary owed and stale usage capped; false is a failure the owner must hear of. */
   ok: boolean;
   /** Anything that failed along the way (a refused rewrite stops the run). */
   errors: string[];
@@ -371,6 +377,20 @@ export function forceArchivePlaceholder(stretch: Pick<Stretch, "events" | "from"
 }
 
 
+/** The stretch's summary, or why there is none: a failed call, or an answer that cannot stand in for the stretch. */
+async function summaryOf(o: ForceCompactOptions, stretch: StretchForSummary): Promise<{ text: string } | { why: string; retry: SummaryRetry; resetsAt?: number }> {
+  try {
+    const summary = await o.summarize(stretch);
+    const error = errorInPlaceOfSummary(summary);
+    if (error) throw error;
+    const why = summaryRejection(summary);
+    return why ? { why, retry: "never" } : { text: summary.trim() };
+  } catch (err) {
+    const known = err instanceof SummaryCallError ? err : undefined;
+    return { why: errorMessage(err), retry: known?.retry ?? "unclear", ...(known?.resetsAt !== undefined ? { resetsAt: known.resetsAt } : {}) };
+  }
+}
+
 /** Fixed part plus content: `overhead + scale * content`. */
 interface SizeModel { overhead: number; scale: number }
 
@@ -457,6 +477,7 @@ export async function forceCompactSession(o: ForceCompactOptions): Promise<Force
 
   // 2. / 3. Summarize (or archive) the oldest stretch until under the safe line.
   let stopped = false;
+  let archiveUnclear = o.archiveUnclear === true;
   for (let round = 0; round < (o.maxRounds ?? FORCE_COMPACT_MAX_ROUNDS) && !stopped && !aborted() && estimate() > safeTokens; round++) {
     const events = loadSdkEvents<Ev>(o.sdkSessionId, o.sdkSessionsDir);
     // Counted with the same estimate as the content, so an estimate known to be low lowers it.
@@ -479,17 +500,20 @@ export async function forceCompactSession(o: ForceCompactOptions): Promise<Force
       dropUnparseable: false,
     };
 
-    let summary: string | null = null;
-    try {
-      summary = await o.summarize(stretch);
-    } catch (err) {
-      report.errors.push(`summary ${stretch.from}–${stretch.to}: ${errorMessage(err)}`);
-    }
-    const rejection = summary === null ? "summary call failed" : summaryRejection(summary);
-    if (summary !== null && rejection) report.errors.push(`summary ${stretch.from}–${stretch.to}: ${rejection}`);
+    const summary = await summaryOf(o, stretch);
+    if ("why" in summary) report.errors.push(`summary ${stretch.from}–${stretch.to}: ${summary.why}`);
     if (aborted()) break;
-    if (!rejection) {
-      const text = `(Forced compaction: written by a separate summary model from the original messages, ${stretch.from} → ${stretch.to}.)\n\n${summary!.trim()}`;
+    if ("why" in summary && summary.retry !== "never") {
+      const unclear = summary.retry === "unclear";
+      if (!unclear || !archiveUnclear) {
+        report.summaryUnavailable = { reason: summary.why, unclear, ...(summary.resetsAt !== undefined ? { resetsAt: summary.resetsAt } : {}) };
+        report.errors.push("summary temporarily unavailable: stopped, the stretch left as it is");
+        break;
+      }
+      archiveUnclear = false;
+    }
+    if ("text" in summary) {
+      const text = `(Forced compaction: written by a separate summary model from the original messages, ${stretch.from} → ${stretch.to}.)\n\n${summary.text}`;
       const res = await compactSessionChecked({ ...range, summary: text }, chainOpts);
       if (res.success) {
         report.summarized.push(step);
@@ -524,8 +548,9 @@ export async function forceCompactSession(o: ForceCompactOptions): Promise<Force
       report.usageCapped = capped.capped;
       report.usageCurrent = true;
       // A run that changed nothing did not recover anything.
-      report.ok = !!report.pruned || report.summarized.length > 0 || report.archived.length > 0 || capped.capped > 0;
-      if (!report.ok) report.errors.push(nothingDoneReason(after, safeTokens, window, o.freshTail));
+      const changed = !!report.pruned || report.summarized.length > 0 || report.archived.length > 0 || capped.capped > 0;
+      report.ok = changed && !report.summaryUnavailable;
+      if (!changed && !report.summaryUnavailable) report.errors.push(nothingDoneReason(after, safeTokens, window, o.freshTail));
     } else report.errors.push(`usage cap: ${capped.error ?? "failed"}`);
   }
 
@@ -546,6 +571,7 @@ export async function forceCompactSession(o: ForceCompactOptions): Promise<Force
     summarized: report.summarized.length,
     archived: report.archived.length,
     usageCapped: report.usageCapped,
+    summaryUnavailable: report.summaryUnavailable,
     errors: report.errors,
   }, "Forced compaction finished");
   return report;

@@ -4,7 +4,7 @@ const { cfg } = vi.hoisted(() => ({ cfg: { lcm: { forceCompactAtPct: 95 }, local
 vi.mock("../src/config.js", () => ({ config: cfg }));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-const { ForceCompactor, FORCE_COMPACT_MAX_PER_HOUR, sessionNote, memoryPassNote } = await import("../src/agent/force-compactor.js");
+const { ForceCompactor, FORCE_COMPACT_MAX_PER_HOUR, MAX_UNCLEAR_TRIES, SUMMARY_WAIT_MS, sessionNote, memoryPassNote } = await import("../src/agent/force-compactor.js");
 import type { ForceCompactorDeps } from "../src/agent/force-compactor.js";
 import type { ForceCompactReport } from "../src/lcm/force-compact.js";
 import type { RunningTaskRecord } from "../src/agent/running-agents-ledger.js";
@@ -335,6 +335,113 @@ describe("a refusal after a forced compaction (provenOver)", () => {
   it("is not claimed for a run the threshold started: its reading is real", async () => {
     expect(await turns(["full", "full"])).toEqual([false, false]);
     expect(await turns(["refused", (fc) => fc.maybeStart("dm:owner", reading(990, 1000, false, 0), "threshold")])).toEqual([false, false]);
+  });
+});
+
+describe("no summary to be had for now", () => {
+  const START = new Date(2026, 10, 23, 15, 0).getTime();
+  const unavailable = (over: Partial<NonNullable<ForceCompactReport["summaryUnavailable"]>> = {}, report: Partial<ForceCompactReport> = {}) => okReport({
+    ok: false, pruned: null, summarized: [], usageCapped: 0, reachedSafe: false, afterTokens: 900, errors: ["summary temporarily unavailable"],
+    summaryUnavailable: { reason: "limit", unclear: false, ...over }, ...report,
+  });
+  function start(report: () => ForceCompactReport) {
+    const clock = { now: START };
+    const compact = vi.fn<ForceCompactorDeps["compact"]>(async () => report());
+    const { deps } = makeDeps({ compact, now: () => clock.now });
+    const fc = new ForceCompactor(deps);
+    const refuse = async (key = "dm:owner") => {
+      const started = fc.maybeStart(key, reading(1060, 1000, false, 0), "prompt-too-long");
+      await fc.running(key);
+      return started;
+    };
+    return { clock, compact, deps, fc, refuse };
+  }
+
+  it("turns meanwhile start no run: nothing closed, stopped or told again", async () => {
+    const t = start(() => unavailable());
+    expect(await t.refuse()).toBe(true);
+    for (let i = 0; i < 10; i++) {
+      t.clock.now += 60_000;
+      expect(await t.refuse()).toBe(false);
+      expect(t.fc.maybeStart("dm:owner", reading(990), "threshold")).toBe(false);
+    }
+    for (const step of [t.deps.hold, t.deps.quiesce, t.deps.markInterrupted, t.deps.compact, t.deps.notifyOwner]) expect(step).toHaveBeenCalledTimes(1);
+    expect(String(t.deps.notifyOwner.mock.calls[0][0])).toMatch(/summary model is unavailable.*tries again on the first message after/);
+  });
+
+  it("does not count toward the hourly limit, and tells the owner once however many tries it takes", async () => {
+    const t = start(() => unavailable({ resetsAt: t.clock.now + 60_000 }));
+    for (let i = 0; i < FORCE_COMPACT_MAX_PER_HOUR + 3; i++) {
+      expect(await t.refuse()).toBe(true);
+      t.clock.now += 3 * 60_000;
+    }
+    expect(t.deps.notifyOwner).toHaveBeenCalledTimes(1);
+    t.compact.mockImplementation(async () => okReport());
+    expect(await t.refuse()).toBe(true);
+    t.fc.maybeStart("dm:owner", reading(300), "threshold");
+    expect(String(t.deps.notifyOwner.mock.calls.at(-1)![0])).toMatch(/now about 40%/);
+  });
+
+  it("waits for the reset when it is known, else a fixed while", async () => {
+    const hours = 3 * 60 * 60_000;
+    const known = start(() => unavailable({ resetsAt: START + hours }));
+    await known.refuse();
+    known.clock.now = START + hours;
+    expect(await known.refuse()).toBe(false);
+    known.clock.now = START + hours + 60_000;
+    expect(await known.refuse()).toBe(true);
+
+    // Past, or further off than any usage window: not believed.
+    for (const resetsAt of [undefined, START - 1, START + 30 * 24 * hours]) {
+      const t = start(() => unavailable(resetsAt === undefined ? {} : { resetsAt }));
+      await t.refuse();
+      t.clock.now = START + SUMMARY_WAIT_MS - 1;
+      expect(await t.refuse()).toBe(false);
+      t.clock.now = START + SUMMARY_WAIT_MS;
+      expect(await t.refuse()).toBe(true);
+    }
+  });
+
+  it("the run after the wait is still told the estimate was too low", async () => {
+    const reports = [okReport(), unavailable({}, { usageCurrent: true }), unavailable({}, { usageCurrent: false }), okReport()];
+    const t = start(() => reports.shift()!);
+    await t.refuse();
+    for (let i = 0; i < 3; i++) { await t.refuse(); t.clock.now += SUMMARY_WAIT_MS; }
+    expect(t.compact.mock.calls.map(([a]) => a.provenOver)).toEqual([false, true, true, true]);
+  });
+
+  it("lets a stretch be archived only after tries in a row failed on it for no known reason", async () => {
+    const after = async (reports: ForceCompactReport[]) => {
+      const t = start(() => reports.shift()!);
+      while (reports.length > 0) { await t.refuse(); t.clock.now += SUMMARY_WAIT_MS; }
+      return t.compact.mock.calls.map(([a]) => a.archiveUnclear);
+    };
+    const unclear = () => unavailable({ unclear: true });
+    const tries = Array.from({ length: MAX_UNCLEAR_TRIES }, unclear);
+    expect(await after([...tries, okReport()])).toEqual([...tries.map(() => false), true]);
+    expect(await after(Array.from({ length: 6 }, () => unavailable()))).toEqual(Array(6).fill(false));
+    // A stretch summarized in between: the one that fails now is another.
+    const moved = unavailable({ unclear: true }, { summarized: okReport().summarized });
+    expect(await after([unclear(), unclear(), moved, unclear(), okReport()])).toEqual(Array(5).fill(false));
+  });
+
+  it("tells the owner of an archived stretch even while it waits", async () => {
+    const reports = [unavailable({ unclear: true }), unavailable({ unclear: true }, { archived: [{ from: "a", to: "b", events: 5 }] })];
+    const t = start(() => reports.shift()!);
+    await t.refuse();
+    t.clock.now += SUMMARY_WAIT_MS;
+    await t.refuse();
+    expect(String(t.deps.notifyOwner.mock.calls[1][0])).toMatch(/archived instead/);
+  });
+
+  it("ends when a turn gets through with room, not when one does over the threshold; other sessions never wait", async () => {
+    const t = start(() => unavailable());
+    await t.refuse();
+    expect(await t.refuse("telegram:-100")).toBe(true);
+    expect(t.fc.maybeStart("dm:owner", reading(960), "threshold")).toBe(false);
+    expect(await t.refuse()).toBe(false);
+    expect(t.fc.maybeStart("dm:owner", reading(300), "threshold")).toBe(false);
+    expect(await t.refuse()).toBe(true);
   });
 });
 

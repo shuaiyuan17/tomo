@@ -604,7 +604,7 @@ export function buildAgentParts(state: AgentState) {
     quiesce: (hold, beforeClose) => liveSessionManager.quiesceForForceCompact(hold, beforeClose),
     markInterrupted: (key) => runningAgents ? runningAgents.markSessionInterrupted(key) : [],
     sessionClosed: (key) => runningAgents?.sessionClosed(key),
-    compact: ({ key, sdkSessionId, contextUsed, contextMax, provenOver, signal }) => forceCompactSession({
+    compact: ({ key, sdkSessionId, contextUsed, contextMax, provenOver, archiveUnclear, signal }) => forceCompactSession({
       sdkSessionId,
       sdkSessionsDir: config.sdkSessionsDir,
       sessionsDir: config.sessionsDir,
@@ -612,6 +612,7 @@ export function buildAgentParts(state: AgentState) {
       contextUsed,
       contextMax,
       provenOver,
+      archiveUnclear,
       freshTail: config.lcm.dailyFreshTail,
       summarize: sdkForceSummarizer({
         model: config.lcm.forceCompactModel,

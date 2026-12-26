@@ -13,6 +13,7 @@ export const notices = {
     partial: "⚠️ The context of {{session}} was full ({{before}}%). Tomo compacted part of it itself (now about {{after}}%) but could not finish; details are in the log.",
     stillOver: "⚠️ Tomo force-compacted {{session}} ({{before}}% → about {{after}}%), but the next turn was still refused as too long. Stuck at: the CLI's size check after the compaction. By hand: `tomo lcm prune-tools` and `tomo lcm daily` on that session, or start it fresh with /new.",
     failed: "⚠️ The context of {{session}} is full ({{before}}%) and Tomo could not compact it itself (stuck at the prune/summary/archive rewrite). Nothing was changed; details are in the log (\"Forced compaction result\"). By hand: `tomo lcm prune-tools` and `tomo lcm daily` on that session, or /new.",
+    waiting: "⚠️ The context of {{session}} is full ({{before}}%). Tomo could not finish compacting it (now about {{after}}%): the summary model is unavailable for now (usage limit, or the service cannot be reached). The rest of the history stays as it is, and Tomo tries again on the first message after {{time}}. Until then replies may fail; /new starts fresh.",
     gaveUp: "⚠️ The context of {{session}} keeps filling up: Tomo has already force-compacted it {{count}} times in the last hour and stops trying for now. Please have a look.",
     sessionDm: "your conversation",
     sessionGroup: "the group “{{title}}”",

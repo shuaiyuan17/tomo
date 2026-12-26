@@ -11,7 +11,8 @@ import { computeContextStats, estimateTokens } from "../src/lcm/stats.js";
 import {
   forceArchivePlaceholder, forceCompactSession, renderEventForSummary, selectOldestStretch, summaryRejection, type StretchForSummary,
 } from "../src/lcm/force-compact.js";
-import { ForceCompactor, type ForceCompactorDeps } from "../src/agent/force-compactor.js";
+import { SummaryCallError } from "../src/lcm/summary-failure.js";
+import { ForceCompactor, SUMMARY_WAIT_MS, type ForceCompactorDeps } from "../src/agent/force-compactor.js";
 import type { ForceCompactReport } from "../src/lcm/force-compact.js";
 import { capStaleUsage, capStaleUsageInFile, cliAnchorUsage } from "../src/lcm/stale-usage.js";
 
@@ -364,7 +365,8 @@ describe("forceCompactSession", () => {
   });
 
   it.each([
-    ["the summary call throws", async () => { throw new Error("529 overloaded"); }],
+    ["the summary is refused for its text", async () => { throw new SummaryCallError("too long", "never"); }],
+    ["the summary is the CLI's refusal of its size", async () => "Prompt is too long · the request is ~1012000 tokens (limit 1000000)"],
     ["the summary is empty", async () => ""],
   ])("archives the stretch with a placeholder when %s", async (_label, impl) => {
     const b = build();
@@ -377,6 +379,48 @@ describe("forceCompactSession", () => {
     expect(block.message.content).toContain("tomo lcm search");
     expect(readFileSync(join(sessionsDir, `_archive_${b.sessionId}.jsonl`), "utf8")).toContain("day 22 #0");
     expect((await chain(b.sessionId))[0]).toBe(block.uuid);
+  });
+
+  it.each([
+    ["the account is at its limit", async () => { throw new SummaryCallError("limit", "later", 5_000); }, { reason: "limit", unclear: false, resetsAt: 5_000 }],
+    ["the limit's line comes as the summary", async () => "You've hit your limit · resets 5pm", { reason: expect.stringContaining("resets 5pm"), unclear: false }],
+    ["an outage's line comes as the summary", async () => "API Error: 529 overloaded_error: the service is overloaded, try later", { reason: expect.stringContaining("529"), unclear: false }],
+    ["it fails for no known reason", async () => { throw new Error("odd"); }, { reason: "odd", unclear: true }],
+  ])("stops without archiving when no summary can be had now, and keeps the days already summarized: %s", async (_label, fail, unavailable) => {
+    const b = build({ usage: 977_000 });
+    const before = await chain(b.sessionId);
+    const summarize = vi.fn(async (s: StretchForSummary) => (s.from.startsWith("2026-11-22") ? `Summary of ${s.from}–${s.to}: the owner asked questions; Tomo answered.` : fail()));
+    const r = await forceCompactSession({ ...common(), sdkSessionId: b.sessionId, ...windowAt(b.sessionId, 96), safePct: 10, summarize });
+    expect(summarize).toHaveBeenCalledTimes(2);
+    expect(r.summarized.map((x) => x.blockTag)).toEqual(["daily 2026-11-22"]);
+    expect(r.archived).toEqual([]);
+    expect(r.summaryUnavailable).toEqual(unavailable);
+    expect(r.ok).toBe(false);
+    expect(r.errors.join("\n")).toContain("summary temporarily unavailable");
+    expect(JSON.stringify(fileEvents(b.sessionId))).not.toContain("[force-archived");
+    const day22 = new Set(b.uuidsByDay.get(22));
+    expect((await chain(b.sessionId)).slice(1)).toEqual(before.filter((u) => !day22.has(u)));
+    // The stale reading must not keep the CLI from asking the API meanwhile.
+    expect(r.usageCurrent).toBe(true);
+    expect(cliAnchorUsage(fileEvents(b.sessionId))).toBe(r.afterTokens);
+  });
+
+  it("prunes all the same when no summary can be had", async () => {
+    const b = build({ giantToolResult: 200_000 });
+    const r = await forceCompactSession({ ...common(), sdkSessionId: b.sessionId, ...windowAt(b.sessionId, 96), safePct: 5, summarize: async () => { throw new SummaryCallError("limit", "later"); } });
+    expect(r.pruned?.entries).toBeGreaterThan(0);
+    expect(r.archived).toEqual([]);
+  });
+
+  it("archives one stretch, not more, on failures of unclear cause once told to, and never on a limit", async () => {
+    const run = (error: Error) => {
+      const b = build({ usage: 977_000 });
+      return forceCompactSession({ ...common(), sdkSessionId: b.sessionId, ...windowAt(b.sessionId, 96), safePct: 10, archiveUnclear: true, summarize: async () => { throw error; } });
+    };
+    const unclear = await run(new SummaryCallError("odd", "unclear"));
+    expect(unclear.archived.map((x) => x.blockTag)).toEqual(["daily 2026-11-22"]);
+    expect(unclear.summaryUnavailable).toMatchObject({ unclear: true });
+    expect((await run(new SummaryCallError("limit", "later"))).archived).toEqual([]);
   });
 
   it("fails closed when the chain check refuses: no block, nothing archived", async () => {
@@ -564,18 +608,22 @@ describe("a session the estimate undercounts", () => {
   const WINDOW = 1_000_000;
   const FIXED = 40_000;
 
-  function drive(b: Built, ratio: number) {
+  function drive(b: Built, ratio: number, account: { limited: boolean; now: number } = { limited: false, now: 0 }) {
     const reports: ForceCompactReport[] = [];
     const stretches: StretchForSummary[] = [];
     const deps = {
       hold: (key: string) => ({ key, release: () => {} }),
       quiesce: async (_h: unknown, beforeClose: () => boolean) => (beforeClose() ? b.sessionId : null),
       markInterrupted: () => [], sessionClosed: () => {}, queueNote: () => true, notifyOwner: async () => true,
-      groupTitle: () => undefined, reportInterrupted: () => {},
+      groupTitle: () => undefined, reportInterrupted: () => {}, now: () => account.now,
       compact: async ({ key: _key, ...args }) => {
         const r = await forceCompactSession({
           sdkSessionsDir, sessionsDir, workspaceDir: workspace, freshTail: 4, ...args,
-          summarize: async (s) => { stretches.push(s); return `Summary of ${s.from}–${s.to}: the owner asked questions; Tomo answered.`; },
+          summarize: async (s) => {
+            if (account.limited) throw new SummaryCallError("You've hit your limit", "later");
+            stretches.push(s);
+            return `Summary of ${s.from}–${s.to}: the owner asked questions; Tomo answered.`;
+          },
         });
         reports.push(r);
         return r;
@@ -618,6 +666,25 @@ describe("a session the estimate undercounts", () => {
 
     expect(await s.turn()).toBe("answered");
     expect(s.reports).toHaveLength(2);
+  }, 30_000);
+
+  it("out of quota it archives nothing and waits; with quota back the next refusal still summarizes it until it fits", async () => {
+    const b = build({ perDay: 25, chars: 16_000, usage: 1_059_000 });
+    const account = { limited: true, now: 1 };
+    const s = drive(b, 2, account);
+    await s.turn();
+    const before = await chain(b.sessionId);
+    for (let i = 0; i < 6; i++) expect(await s.turn()).toBe("refused by the API");
+    expect(s.reports).toHaveLength(2);
+    expect(s.reports[1].archived).toEqual([]);
+    expect(await chain(b.sessionId)).toEqual(before);
+
+    account.limited = false;
+    account.now += SUMMARY_WAIT_MS;
+    expect(await s.turn()).toBe("refused by the API");
+    expect(s.reports[2].summarized.length).toBeGreaterThan(0);
+    expect(s.reports[2].reachedSafe).toBe(true);
+    expect(await s.turn()).toBe("answered");
   }, 30_000);
 
   it("refused only on the CLI's stale reading, it loses nothing: the cap is enough", async () => {

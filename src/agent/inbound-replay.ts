@@ -95,8 +95,9 @@ export class InboxReplay {
     // Per session, and apart: a turn cut short by the `tomo restart` it ran
     // itself gets its own wording (see selfRestartLead).
     const interrupted = new Map<string, { session: string; selfRestart: boolean; recs: InboxRecord[] }>();
-    const stale = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean; markerNote?: string }>>();
-    const givenUp = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean; markerNote?: string }>>();
+    // `replayed`: their entry may be in the transcript from a run that died before marking it.
+    const stale = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean; replayed: true; markerNote?: string }>>();
+    const givenUp = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean; replayed: true; markerNote?: string }>>();
     const replay: Array<{ rec: InboxRecord; channel: Channel }> = [];
     for (const rec of records) {
       const key = rec.resolution.sessionKey;
@@ -147,13 +148,13 @@ export class InboxReplay {
             continue;
           }
         }
-        stale.set(recordAt, [...(stale.get(recordAt) ?? []), { channel: channel ?? { name: rec.channel }, message, inboxId: rec.id, ...(rec.waitingSince !== undefined || rec.userRecorded ? { userRecorded: true } : {}), ...droppedAttachments(rec.message) }]);
+        stale.set(recordAt, [...(stale.get(recordAt) ?? []), { channel: channel ?? { name: rec.channel }, message, inboxId: rec.id, replayed: true, ...(rec.waitingSince !== undefined || rec.userRecorded ? { userRecorded: true } : {}), ...droppedAttachments(rec.message) }]);
         continue;
       }
       // A sub-session's message may wait in the task's queue across restarts: never given up on here.
       if (!forTask && opts.countReplays && (rec.replays ?? 0) >= INBOX_MAX_REPLAYS) {
         const message = restoreMessage({ ...rec.message, images: undefined, documents: undefined });
-        givenUp.set(key, [...(givenUp.get(key) ?? []), { channel, message, inboxId: rec.id, ...(rec.userRecorded ? { userRecorded: true } : {}), ...droppedAttachments(rec.message) }]);
+        givenUp.set(key, [...(givenUp.get(key) ?? []), { channel, message, inboxId: rec.id, replayed: true, ...(rec.userRecorded ? { userRecorded: true } : {}), ...droppedAttachments(rec.message) }]);
         continue;
       }
       replay.push({ rec, channel });

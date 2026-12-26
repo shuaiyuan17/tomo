@@ -35,7 +35,7 @@ export class InboundTranscript {
     channel: Pick<Channel, "name">,
     message: IncomingMessage,
     content: string,
-    opts: { webRequestId: boolean; inboxId?: string; groupOrigin?: SummonedGroupOrigin },
+    opts: { webRequestId: boolean; inboxId?: string; replayed?: boolean; groupOrigin?: SummonedGroupOrigin },
   ): number | undefined {
     const seq = this.appendUser(key, channel, message, content, opts);
     if (opts.inboxId) this.deps.inbox()?.markRecorded(opts.inboxId, seq);
@@ -43,18 +43,21 @@ export class InboundTranscript {
   }
 
   /**
-   * Write the user entry, carrying its inbox row's id, unless the transcript's
-   * tail already has one for that row: a crash between the append and the
-   * row's mark left it there, and the replay must not write it again.
+   * Write the user entry, carrying its inbox row's id, unless a replayed row's
+   * entry is already in the transcript's tail: a crash between the append and
+   * the row's mark left it there. Only a replay can meet that: within a run
+   * an entry once written is carried as `userRecorded`, and a message the
+   * provider sends again past the dedup window is a new run of it, with a
+   * line of its own.
    */
   private appendUser(
     key: string,
     channel: Pick<Channel, "name">,
     message: IncomingMessage,
     content: string,
-    opts: { webRequestId: boolean; inboxId?: string; groupOrigin?: SummonedGroupOrigin },
+    opts: { webRequestId: boolean; inboxId?: string; replayed?: boolean; groupOrigin?: SummonedGroupOrigin },
   ): number | undefined {
-    const existing = opts.inboxId ? this.recordedEntry(key, opts.inboxId) : undefined;
+    const existing = opts.inboxId && opts.replayed ? this.recordedEntry(key, opts.inboxId) : undefined;
     if (existing) {
       log.info({ sessionKey: key, seq: existing.seq }, "Inbound message already in the transcript; not writing it again");
       return existing.seq;
@@ -75,15 +78,16 @@ export class InboundTranscript {
 
   /**
    * The user entry for this inbox row in the transcript's loaded tail (bounded
-   * by the store). A tail that cannot be read counts as having none: a second
-   * copy of the line is the safer error than a message missing from the record.
+   * by the store). A tail that cannot be read is not taken as holding it, so
+   * the append is tried; the store's append reads the session the same way and
+   * fails with it, and the row stays `received` for the next start.
    */
   private recordedEntry(key: string, inboxId: string): SessionMessage | undefined {
     let messages: readonly SessionMessage[];
     try {
       messages = this.deps.sessions.get(key).messages;
     } catch (err) {
-      log.warn({ err, sessionKey: key }, "Could not read the transcript's tail to check for this message's entry; writing it");
+      log.warn({ err, sessionKey: key }, "Could not read the transcript's tail to check for this message's entry; trying the append");
       return undefined;
     }
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -95,7 +99,7 @@ export class InboundTranscript {
 
   /** `markerNote`: a line the item's marker carries under it (attachments the record drops). */
   recordInboundItems(
-    pending: Map<string, Array<Pick<InboundItem, "message" | "inboxId" | "userRecorded"> & { channel: Pick<Channel, "name">; markerNote?: string }>>,
+    pending: Map<string, Array<Pick<InboundItem, "message" | "inboxId" | "userRecorded" | "replayed"> & { channel: Pick<Channel, "name">; markerNote?: string }>>,
     marker: string = SHUTDOWN_NOT_PROCESSED,
   ): void {
     const people = createPeopleSnapshot();
@@ -107,11 +111,11 @@ export class InboundTranscript {
         log.info({ sessionKey: key, count: leftForReplay }, "Inbound messages left in the durable inbox for replay on next start");
       }
       if (items.length === 0) continue;
-      for (const { channel, message, userRecorded, inboxId, markerNote } of items) {
+      for (const { channel, message, userRecorded, inboxId, replayed, markerNote } of items) {
         if (!userRecorded) {
           const groupOrigin = this.summonedGroupOrigin(channel, message, key, people);
           // Not marked recorded: the done mark below closes the row.
-          this.appendUser(key, channel, message, this.formatGroupText(channel, message, key, people), { webRequestId: true, ...(inboxId ? { inboxId } : {}), ...(groupOrigin ? { groupOrigin } : {}) });
+          this.appendUser(key, channel, message, this.formatGroupText(channel, message, key, people), { webRequestId: true, ...(inboxId ? { inboxId } : {}), ...(replayed ? { replayed } : {}), ...(groupOrigin ? { groupOrigin } : {}) });
         }
         this.deps.sessions.append(key, {
           role: "assistant",

@@ -19,7 +19,7 @@ export interface InboundItem {
   inboxId?: string;
   /** A group's message that could not run on the owner's session yet: its place in line (deferred-group-turns.ts). */
   deferredSince?: number;
-  /** Dispatched again by the inbox replay at start: its turn's prompt says it is answered late. Memory only, so a replay that does not reach its turn leaves nothing behind. */
+  /** Dispatched again by the inbox replay at start: its turn's prompt says it is answered late, and its user entry is looked for in the transcript before it is written (a run that died before marking it may have written it). Memory only, so a replay that does not reach its turn leaves nothing behind. */
   replayed?: true;
 }
 

@@ -198,7 +198,7 @@ export class InboundTurns {
 
     if (!userRecorded) {
       const groupOrigin = this.deps.transcript.summonedGroupOrigin(channel, message, key, people);
-      const seq = this.deps.transcript.appendInboundUser(key, channel, message, textForAgent, { webRequestId: true, ...(item?.inboxId ? { inboxId: item.inboxId } : {}), ...(groupOrigin ? { groupOrigin } : {}) });
+      const seq = this.deps.transcript.appendInboundUser(key, channel, message, textForAgent, { webRequestId: true, ...(item?.inboxId ? { inboxId: item.inboxId } : {}), ...(item?.replayed ? { replayed: true } : {}), ...(groupOrigin ? { groupOrigin } : {}) });
       if (item) item.recordedSeq = seq;
     }
 
@@ -268,7 +268,7 @@ export class InboundTurns {
         } catch { /* ignore */ }
       }
       const groupOrigin = userRecorded ? undefined : this.deps.transcript.summonedGroupOrigin(channel, message, key, people);
-      if (!userRecorded) item.recordedSeq = this.deps.transcript.appendInboundUser(key, channel, message, transcriptText, { webRequestId: false, ...(item.inboxId ? { inboxId: item.inboxId } : {}), ...(groupOrigin ? { groupOrigin } : {}) });
+      if (!userRecorded) item.recordedSeq = this.deps.transcript.appendInboundUser(key, channel, message, transcriptText, { webRequestId: false, ...(item.inboxId ? { inboxId: item.inboxId } : {}), ...(item.replayed ? { replayed: true } : {}), ...(groupOrigin ? { groupOrigin } : {}) });
     }
 
     if (!destination) return;

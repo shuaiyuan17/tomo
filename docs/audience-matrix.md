@@ -39,15 +39,15 @@ The session-kind behaviour table (what each kind of session does for Stop, `/new
 - `n/a: <why>`.
 - `declared-only: <allowed|denied>: <why>`: the decision is written down, but no test here checks it. The count of these cells is a measure to drive down.
 
-Today the matrix has 144 rows × 13 columns, 1,872 cells: 1,187 checked (6 of them pinned), 254 declared-only, 431 n/a. The meta test holds the declared-only count to an exact number, so a check that lands forces it down.
+Today the matrix has 173 rows × 13 columns, 2,249 cells: 1,487 checked (18 of them pinned), 265 declared-only, 497 n/a. The meta test holds the declared-only count to an exact number, so a check that lands forces it down.
 
 | Section | Rows | Checked | Declared-only | n/a |
 |---|---|---|---|---|
 | tool | 53 | 636 | 0 | 53 |
 | builtin | 16 | 192 | 0 | 16 |
-| source | 20 | 230 | 7 | 23 |
-| outlet | 10 | 75 (6 pinned) | 20 | 35 |
-| event | 45 | 54 | 227 | 304 |
+| source | 42 | 478 | 17 | 51 |
+| outlet | 15 | 93 (18 pinned) | 44 | 58 |
+| event | 47 | 88 | 204 | 319 |
 
 ## Mechanisms
 
@@ -126,11 +126,12 @@ The shared and group prompt variants drop the `MEMORY.md` lines that link into `
 Each says why it is not checked.
 
 - **Events: 204 cells.** Most `formatTomoEvent` producers put their note in the session they are about, with no audience mark of their own: their audience is the session's, which the `note-drain` rows check for the marks. Every producer that sets an owner mark is mapped by the meta test; ten are checked through the real producer. Three are declared, each because no world here reaches it: `skipped-message` (only when the owner cannot be reached at all), the forced compaction's memory pass (`force-compacted/memory-pass`, after a compaction run), and the restart replay's `inbox` notes (at start, from the durable inbox).
-- **Outlets: 20 cells.**
+- **Outlets: 44 cells.**
   - The fixed harness notices (commands, activation, budget, summon expiry, permission prompts) are text from `src/i18n`, with no model text.
   - Reply text from a mixed or unattributable batch, a task, a space or a background turn is not driven end to end.
   - The sub-session notices go to the chat that owns the task.
-- **Sources: 7 cells.**
+  - `sendNotification` and the web's read routes (24 cells): neither changes with the turn's audience, so each is checked once per configuration or per route, not per column (see Mechanisms).
+- **Sources: 17 cells.**
   - `task_status` from a task: a single task is spawned per kind, so a second one cannot be seen.
   - A space's temp dir: a space has no tool that would use it.
   - A private attachment from a mixed, unattributable or background turn.
@@ -149,7 +150,7 @@ The unattributable column (`unknown`), the tasks, the space and a group's backgr
 - **The OpenCode runtime.** Every check builds the Claude runtime. `buildOpencodeRequest` keys on the same session key, but no cell drives it.
 - **The model.** Prompt guidance ("do not post private things in a group") is not a gate, and is not checked.
 - **What a full-access or `unsandboxed` group's shell can do.** It has full trust by the owner's choice. The matrix checks only that the trust is given exactly there.
-- **The web feed's SSE content per session.** The web routes are checked as login-gated. That the owner is their only reader is the web's own model (`src/web/AGENTS.md`).
+- **The web feed's SSE content per session.** Every web route is checked as login-gated. That the owner is their only reader is the web's own model (`src/web/AGENTS.md`).
 - **Channel transport.** Delivery is checked down to the `Channel` call on a mock channel. The channel journey tests (`docs/channel-journeys.md`) cover the transport.
 - **A channel method reached without a property access** (see the robustness table above).
 
@@ -157,7 +158,7 @@ The unattributable column (`unknown`), the tasks, the space and a group's backgr
 
 Each mechanism was seen to fail. A mutant breaks one production guard at a time in a scratch copy, then runs the four matrix files. The script is kept outside the repository.
 
-34 mutants: 32 killed and 2 survived.
+Two sets were run: 34 written with the matrix (33 killed) and 25 from an independent review (24 killed).
 
 | Area | Guard broken | Caught by |
 |---|---|---|
@@ -171,7 +172,13 @@ Each mechanism was seen to fail. A mutant breaks one production guard at a time 
 | Notes | Owner-audience and full-prompt holds removed; task and interrupted-agents notes unmarked | note-drain, event |
 | Attachments | A private picture in a reply not blocked; `send_message` sending a private file | delivery, tool-reach |
 | Delivery | Chat actions in any chat; a summoned turn's reply into the group | chat-reach, delivery |
-| Web feed | A read without the login cookie | web-route |
+| Web feed | A read without the login cookie; the `stream` gate served before the login | web-route (every route) |
+| Sources | `memory_search` and `memory_list` returning private files to a group; a space's memory tools given the whole tree; private people records to a group's own turn | tool-reach |
+| Tasks, cron | A group's task given the owner's scope; the owner's jobs shown to a summoned turn | tool, tool-reach |
+| Notes | The owner's app actions and the memory-change note drained into a summoned turn | event (through the real producer) |
+| Attribution | A summoned group's message attributed as the owner's; a group's delegate run as the owner's; an unknown audience taken as the owner | attribution test, delivery, tool |
+| Shell | Every group, a summoned turn, or a partial policy left unsandboxed | file-gate |
+| Notices | `sendNotification`'s fallback with no owner configured going to a group | delivery (the no-owner test) |
 | **Survived** | `sendToOwnerDm` (command replies to the owner's DM) refusing a reply target that is a group | Not driven: the router never gives a group as the owner's DM target, so this guard is defence in depth |
-| **Survived** | `sendNotification`'s fallback with no owner configured skipping group sessions | Not driven: every check runs with an owner configured. `tests/agent-admission.test.ts` also passes with this mutant, so nothing pins the no-owner fallback against a group |
+| **Survived** | The attachment guard's first private-memory check removed | Not a leak: the later checks in `attachmentBarredFor` (the group's hidden memory paths, the private-attachment check) still drop a private file for every barred column, so the check is redundant there |
 

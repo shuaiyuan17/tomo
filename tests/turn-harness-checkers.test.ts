@@ -299,19 +299,19 @@ describe("the retry note (R1, Q2 decided): a retry after a session error carries
   it("passes with no note when no tool call was started, and is named retry-noted-idle with one", async () => {
     const h = await retried([{ thinking: "t" }]);
     expect(checkTrace(h)).toEqual([]);
-    retryInput().note = '<tomo-event type="retry" ts="x">\n1. Bash {}\n   Result seen: it completed.\n</tomo-event>';
+    retryInput().note = '<tomo-event type="retry" ts="x">\n1. Tool "Bash"\n   Input: {}\n   Result seen: it completed.\n</tomo-event>';
     expect(checkTrace(h)).toEqual(["retry-noted-idle:T1"]);
   });
 
   it("is named retry-note-wrong when a call's class, its order, or a call is wrong", async () => {
     const h = await retried([{ tool: "Bash", id: "t1" }, { toolResult: "ok", id: "t1" }, { tool: "Read", id: "t2" }]);
     const note = retryInput().note!;
-    const swapped = note.replace("   Result seen", "   Started, no result seen");
+    const swapped = note.replace("   Result seen: it completed.", "   No result seen.");
     retryInput().note = swapped;
     expect(checkTrace(h)).toEqual(["retry-note-wrong:T1"]);
-    retryInput().note = note.replace("1. Bash", "1. Read").replace("2. Read", "2. Bash");
+    retryInput().note = note.replace('1. Tool "Bash"', '1. Tool "Read"').replace('2. Tool "Read"', '2. Tool "Bash"');
     expect(checkTrace(h)).toEqual(["retry-note-wrong:T1"]);
-    retryInput().note = note.replace(/\n2\. Read[^\n]*\n[^\n]*/, "");
+    retryInput().note = note.replace(/\n2\. Tool "Read"\n[^\n]*\n[^\n]*/, "");
     expect(checkTrace(h)).toEqual(["retry-note-wrong:T1"]);
     retryInput().note = note;
     expect(checkTrace(h)).toEqual([]);

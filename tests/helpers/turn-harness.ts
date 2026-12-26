@@ -446,11 +446,11 @@ function foldMergesIntoRetry(sdk: ScriptedSdk, t: TurnHandle, turn: FakeTurn): b
 /** The note's numbered entries: each call's tool name and its class, in the order listed. */
 function noteEntries(note: string): Array<{ name: string; seen: boolean }> {
   const out: Array<{ name: string; seen: boolean }> = [];
-  const lines = note.split("\n");
-  lines.forEach((line, i) => {
-    const m = /^\d+\. (\S+) /.exec(line);
-    if (m) out.push({ name: m[1]!, seen: (lines[i + 1] ?? "").startsWith("   Result seen") });
-  });
+  for (const line of note.split("\n")) {
+    const m = /^\d+\. Tool (".*")$/.exec(line);
+    if (m) out.push({ name: JSON.parse(m[1]!) as string, seen: false });
+    else if (line.startsWith("   Result seen") && out.length > 0) out.at(-1)!.seen = true;
+  }
   return out;
 }
 

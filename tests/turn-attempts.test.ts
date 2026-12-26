@@ -178,12 +178,12 @@ describe("an attempt's facts and the request's", () => {
     b.toolCalls.started({ id: "t2", name: "B", input: {} });
     const c = turn.begin();
     c.toolCalls.started({ id: "t3", name: "C", input: {} });
-    expect(b.retryNote()).toContain("1. A {}");
-    expect(b.retryNote()).not.toContain("B {}");
+    expect(b.retryNote()).toContain(`1. Tool "A"`);
+    expect(b.retryNote()).not.toContain(`Tool "B"`);
     const note = c.retryNote()!;
     expect(note).toContain("Earlier attempts at answering the message after this note were cut short");
-    expect(note.indexOf("1. A {}")).toBeLessThan(note.indexOf("2. B {}"));
-    expect(note).not.toContain("C {}");
+    expect(note.indexOf(`1. Tool "A"`)).toBeLessThan(note.indexOf(`2. Tool "B"`));
+    expect(note).not.toContain(`Tool "C"`);
   });
 
   it("a retry whose earlier attempt started no tool call has no note", () => {

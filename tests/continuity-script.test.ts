@@ -155,7 +155,7 @@ describe("runContinuityScript", () => {
 
 type RunnerAgent = ConstructorParameters<typeof ContinuityRunner>[0];
 
-function agentStub(handleContinuity: (prompt: string) => Promise<void>): RunnerAgent {
+function agentStub(handleContinuity: (prompt: string, opts?: { replaceable?: boolean }) => Promise<void>): RunnerAgent {
   return { handleContinuity } satisfies Partial<RunnerAgent> as RunnerAgent;
 }
 
@@ -178,6 +178,8 @@ describe("ContinuityRunner", () => {
 
     expect(handleContinuity).toHaveBeenCalledTimes(1);
     const prompt = handleContinuity.mock.calls[0][0] as string;
+    // What the script printed may be said once: a newer heartbeat does not replace this one while it waits.
+    expect(handleContinuity.mock.calls[0][1]).toEqual({ replaceable: false });
     expect(prompt).toMatch(/^<tomo-event type="heartbeat" ts="[^"]+">/);
     expect(prompt.trimEnd()).toMatch(/<\/tomo-event>$/);
     expect(prompt).toContain("Read CONTINUITY.md");
@@ -268,6 +270,8 @@ describe("ContinuityRunner", () => {
 
     expect(String(fetchMock.mock.calls[0][0])).toContain(`/${encodeURIComponent("São Paulo")}?`);
     expect(handleContinuity.mock.calls[0][0]).toContain("Weather outside: ☀️ +12°C 40% ↗10km/h.");
+    // No script: nothing one-time, so a held heartbeat may give way to the newest.
+    expect(handleContinuity.mock.calls[0][1]).toEqual({ replaceable: true });
     // A failed lookup is no weather, not an error, and the heartbeat still runs.
     expect(handleContinuity).toHaveBeenCalledTimes(2);
     expect(handleContinuity.mock.calls[1][0]).not.toContain("Weather outside");

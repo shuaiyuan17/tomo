@@ -125,7 +125,11 @@ export class BackgroundTurns {
   }
 
   /** A continuity heartbeat: runs on the owner's session, else the first channel's last chat (queued). */
-  async handleContinuity(prompt: string): Promise<void> {
+  /**
+   * `replaceable`: the prompt carries nothing a newer heartbeat does not (no
+   * continuity script's output), so a held one gives way to the newest.
+   */
+  async handleContinuity(prompt: string, opts: { replaceable?: boolean } = {}): Promise<void> {
     const dmKey = this.deps.router.ownerSessionKey();
     let key: string;
 
@@ -139,7 +143,8 @@ export class BackgroundTurns {
       key = rawSessionKey(channel.name, chatId);
     }
 
-    return this.deps.enqueueForSession(key, () => this.processContinuity(prompt, key, undefined, ownerT("notices")("suppressed.turn.heartbeat"), "heartbeat"))
+    const replaceable = opts.replaceable === true;
+    return this.deps.enqueueForSession(key, () => this.processContinuity(prompt, key, undefined, ownerT("notices")("suppressed.turn.heartbeat"), "heartbeat", undefined, undefined, replaceable))
       .then(() => {})
       .catch((err) => {
         log.error({ err, sessionKey: key }, "Continuity failed in queue");
@@ -195,15 +200,22 @@ export class BackgroundTurns {
     taskId?: string,
     /** A summoned group's restart notice that already waited for the owner's session. */
     waiting?: WaitingTurn,
+    /** A heartbeat that carries nothing one-time (BackgroundTurns.handleContinuity). */
+    replaceable = false,
   ): Promise<TurnEnd> {
-    // Heartbeats differ only by their clock: one waits, on the newest. Any other prompt merges only with its exact copy.
-    const coalesce = eventTypeOf(prompt) === "heartbeat" ? "heartbeat" : `${usageSource}\n${prompt}`;
+    // Merging drops every prompt but the newest, so only true copies merge:
+    // the same everything, down to the deferred row. A heartbeat differs from
+    // the next only by its clock, so one waits, on the newest, unless it
+    // carries something one-time.
+    const coalesce = replaceable && eventTypeOf(prompt) === "heartbeat"
+      ? "heartbeat"
+      : JSON.stringify([usageSource, turnKind, taskId ?? null, audiences ?? null, waiting?.rowId ?? null, prompt]);
     return this.deps.contextBlock.through(key, { kind: continuityTurnKind(prompt, usageSource), coalesce }, async () => {
       if (audiences?.some((a) => isGroupSessionKey(a))) {
         return this.runGroupBackgroundTurn(
           key,
           restartBackgroundTurn(prompt, audiences),
-          { run: (again) => this.processContinuity(prompt, key, audiences, turnKind, usageSource, taskId, again) },
+          { run: (again) => this.processContinuity(prompt, key, audiences, turnKind, usageSource, taskId, again, replaceable) },
           waiting,
           (hooks) => this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId, hooks),
         );

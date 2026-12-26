@@ -150,7 +150,8 @@ export class ContinuityRunner {
     watchBus.publish({ type: "heartbeat" });
 
     try {
-      await this.agent.handleContinuity(prompt);
+      // A script's output may say something once (a reminder, an alert), so such a heartbeat is not replaced by the next.
+      await this.agent.handleContinuity(prompt, { replaceable: this.script === null });
       log.info("Continuity heartbeat completed");
     } catch (err) {
       log.error({ err }, "Continuity heartbeat failed");

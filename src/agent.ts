@@ -228,8 +228,9 @@ export class Agent {
     return this.parts.backgroundTurns.handleCronMessage(message, sessionKey, options);
   }
 
-  async handleContinuity(prompt: string): Promise<void> {
-    return this.parts.backgroundTurns.handleContinuity(prompt);
+  /** `replaceable`: a held heartbeat may give way to a newer one (BackgroundTurns.handleContinuity). */
+  async handleContinuity(prompt: string, opts?: { replaceable?: boolean }): Promise<void> {
+    return this.parts.backgroundTurns.handleContinuity(prompt, opts);
   }
 
   /** Recall over a session's transcript and the group chats, from the daemon's session store (the memory check). */

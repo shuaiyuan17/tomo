@@ -114,7 +114,7 @@ export class InboxReplay {
     const givenUp = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean; replayed: true; markerNote?: string }>>();
     const replay: Array<{ rec: InboxRecord; channel: Channel }> = [];
     // The owner's own messages on their session found too old to answer: told
-    // in one notice. A summoned group's are told by `tellDeferredGivenUp`, and
+    // in one notice per pass (a channel that came up late has a pass of its own). A summoned group's are told by `tellDeferredGivenUp`, and
     // one sent to a sub-session by its own note, so neither is counted here.
     let ownTooOld = 0;
     for (const rec of records) {

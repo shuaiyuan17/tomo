@@ -89,7 +89,7 @@ The compact's dry run (a daily rollup of day 1, 45 points, 21 writes), and what 
 | Points | Writes | A kill there leaves |
 |---|---|---|
 | 9–13 | The chain check's sibling project dir: `mkdir`, the marker, the staged file, `rm` | The session untouched. Killed between `mkdir` and the marker: an empty verify dir nobody removes (F6) |
-| 19–30 | The archive append: lock dir prepared and renamed in, `open`, `write`, `fsync`, dir `fsync`, lock removed | The session untouched; the range in the archive, whole or not at all (after a torn write, the next append starts with a newline, so the fragment stays one bad line). The retry archives nothing twice (dedupe) and the lock, its owner dead, is taken over |
+| 19–30 | The archive append: lock dir prepared and renamed in, `open`, `write`, `fsync`, dir `fsync`, lock removed | The session untouched; the range in the archive, or part of it after a torn write: the retry archives what is missing (dedupe by uuid), and its append starts with a newline, so the fragment stays one bad line. The retry archives nothing twice (dedupe) and the lock, its owner dead, is taken over |
 | 32–34 | The staging file: `open`, `write`, `fsync` | The session untouched; a `<id>.jsonl.<pid>.<uuid>.tmp` the next compact sweeps after an hour |
 | 37 | `rename:session` | Before: as above. After: the compacted file, no trigger (F2) |
 | 38, 40 | `chmod` after the rename, dir `fsync` | The compacted file, no trigger (F2). A fault in `chmod` throws: F3 |

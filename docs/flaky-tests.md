@@ -1,0 +1,78 @@
+# Flaky tests
+
+A red CI run must mean a real defect. This page has the rules that keep it so, and what was
+found when they were written.
+
+## The rules for a browser test
+
+- **Wait for the condition, never for a time.** A fixed `waitForTimeout` as a synchroniser passes
+  on a laptop and fails on a loaded two-core runner. Wait on what the page shows: a locator
+  assertion, `expect.poll`, and the helpers in `tests/helpers/`:
+  - `e2e-box.ts`: `settledBox` (a box that has stopped moving), `boxValue`, `settledScroll` (a
+    scroll position that has stopped), `animationsDone` (every finite animation on the page has
+    ended: the condition a sleep "for the animation" hoped for).
+  - `e2e-web.ts`: `webPort`, the web process's port once it is up. `WebSupervisor.start()` also
+    resolves when its child missed the startup deadline and another is on its way.
+  - `held-clock.ts`: to look at an animation's frames, hold the page's clock (and with
+    `css: true` its CSS animations) and move it a frame at a time: `framesUntil` reads every frame
+    until the change has settled. The browser's own frames are as many as the runner had time to
+    draw, which can be none of a 150 ms fade.
+- **A wait that must be a time says why on its line**: `// wait-ok: <reason>`, on the line or the
+  one above. The fair reasons: a window in which something must *not* happen, a sampling window,
+  a press held past a threshold the UI defines, a poll's interval. The lint rule
+  `e2e-waits/no-bare-wait` (`eslint.config.js`) enforces it in `tests/e2e/` and `tests/helpers/`.
+  The waits that predate it are listed in `eslint-suppressions.json`, which only shrinks; fix one
+  and `npm run lint:prune`.
+- **No retries.** Nothing here retries a failed test, in vitest or in CI. A flake is fixed, or
+  quarantined (below), never re-run until green.
+- **A timing claim is relative.** A unit test that wants "linear" compares two sizes (see
+  `tests/web-highlight.test.ts`); a budget in ms is what a loaded runner overshoots.
+
+To see a test fail the way it does on CI, slow the browser down:
+`TOMO_E2E_CPU_SLOWDOWN=20 npx vitest run --config vitest.e2e.config.ts tests/e2e/<file>`
+(Chrome's CPU throttling on every page, `tests/setup/e2e-cpu-slowdown.ts`). Run one browser at a time.
+
+## Quarantine
+
+For a flake that could not be fixed yet, and only that: add it to `tests/e2e/quarantine.json` with
+the file, the test's exact title, the date (`since`) and how it failed. The blocking `e2e (...)`
+jobs then skip it (`TOMO_E2E_QUARANTINE=skip`), and `e2e (quarantine)` runs only the listed tests,
+continuing on error. That job must never be a required check.
+
+`tests/e2e-quarantine.test.ts` fails the unit suite when the list holds **more than three** tests,
+one **older than 14 days**, or a title that is not in its file. At 14 days: fix it, or delete the
+test. Moving the date is not a fix. To fix one, take it off the list in the same change.
+
+## What was found (2026-12-26)
+
+Every failed CI run on main since 2026-12-08 (of 400), and every attempt of a pull request's run
+that was then re-run (since 2026-12-13): 71 failures of browser tests across 25 tests, and 25 of
+unit tests across 13. A few on pull requests were the change itself; most were flakes, and most of
+those were already fixed by the time this was written. What was left:
+
+| Test | Failures | Cause | Now |
+|---|---|---|---|
+| `small-transitions`: an icon swap cross-fades | 7 (3 on main) | test: frames counted on the machine's clock; a loaded runner drew one frame of a 150 ms fade | held clock; reproduced at 20x throttle, fixed |
+| `small-transitions`: a deleted cron job collapses; the reduced-motion one | 3 | test: the same, and a 1.5 s window the server's answer outlasted | held clock, CSS animations held too; waits for the row count |
+| `chat-glide`: every message comes in the same way, once | 1 | **product**: a message the list moves within the 400 ms entrance hold replays its CSS entrance (it blinks out and rises again), and the hold ending cuts it short | pinned by a test that reproduces it on a held clock; the old test waits for the entrance to end first |
+| `home`: the room sits on the theme | 1 (main) | test: read the web process's port before it was up (`127.0.0.1:null`) | `webPort`, in all 34 files |
+| `chat-media`: a PDF in the chat opens in the page | 2 (main) | unknown: timed out waiting for the Download button's download; not reproduced in 8 runs at 6x throttle | quarantined |
+| `chat` › 16,000 three-byte characters | 1 (main) | unknown: a 30 s timeout on a 2 s test; not reproduced | watched |
+| `web-highlight` › linear in unclosed openers | 2 (main) | test: a 25 ms budget, overshot at 26 and 28 ms | compares 10k against 40k characters |
+
+Fixed before this page, each after its failures: `motion` (frames on the machine's clock, now a
+held clock), `signals` and `home` › trade places (a box measured before it was laid out),
+`selection-glide` › the type chip (a label's colour fading ahead of the pill, a product fix),
+`chat-history` › jump-to-latest, `chat-glide` › a message just as the conversation opened,
+`spaces` (a menu still leaving), `shelf` › PDF full screen (a box mid-glide), `chat-media` › a
+bubble's height (sub-pixel), `subsessions-panel` (a reply set after the send), `study-cost`,
+`imsg-inbound-attachments` (a budget a slow machine ran out of).
+
+Not reproduced and not touched: `pidfile` › a CLI in another time zone finds the daemon (one 5 s
+timeout), `recall-scope-all` and `recall-scope-all-turns` (one each), `bash-sandbox` › `..` the way
+the kernel does (Node 26 only, none since 2026-12-16).
+
+The remaining bare waits in the suppressions are mostly windows of absence that only need their
+reason written down; the riskiest synchronisers left are `drawn()` in `home.e2e.ts` (1.8 s for the
+room's walks and fades; it needs an idle signal from the room), `chat-order.e2e.ts`, and
+`message-menu.e2e.ts`, whose long-press `hold()` is 520 ms against a 450 ms threshold.

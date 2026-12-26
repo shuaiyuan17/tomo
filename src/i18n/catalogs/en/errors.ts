@@ -75,7 +75,7 @@ export const errors = {
     other: "another error",
   },
   mcpOAuthNext: {
-    provider: "Tomo does not sign in past this check. The provider has to correct it, or oauth.authorizationServer of this server in config.json if you set it. Then send /mcp login {{server}}.",
+    provider: "Tomo does not sign in past this check. The provider has to correct it. For an issuer mismatch, if you know the provider's exact issuer (often only a slash at the end differs), you can set it as this server's oauth.authorizationServer in config.json and restart Tomo. Then send /mcp login {{server}}.",
     providerChanged: "In config.json, set this server's oauth.clientId to one from the new provider, or set oauth.authorizationServer if it is still right. Restart Tomo, then send /mcp login {{server}}.",
     wholeAddress: "Send /mcp login {{server}} to sign in again. If you paste the address, paste all of it.",
     login: "To sign in again, send /mcp login {{server}}.",

@@ -133,7 +133,8 @@ export class OAuthProviderClient {
   ): Promise<{ clientId: string; clientSecret?: string }> {
     // A client id means something only to the provider that gave it out.
     const existing = stored?.authorizationServer === discovery.auth.issuer ? stored : undefined;
-    if (!existing && stored?.authorizationServer && oauth.clientId && oauth.clientId === stored.clientId && !oauth.authorizationServer) {
+    const formers = !existing && stored?.authorizationServer ? [stored.clientId, stored.replacedClientId] : [];
+    if (oauth.clientId && !oauth.authorizationServer && formers.includes(oauth.clientId)) {
       throw new McpOAuthError("provider_changed");
     }
     // A client the issuer has rejected is reused only when there is nothing to

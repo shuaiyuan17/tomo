@@ -46,6 +46,8 @@ export interface OAuthTokenRecord {
   resource?: string;
   /** The issuer dropped this client; the next browser flow registers a new one. */
   clientRejectedAt?: number;
+  /** The configured id this provider rejected, once a registered client has replaced it: still this provider's, never sent to another. */
+  replacedClientId?: string;
   updatedAt: number;
 }
 
@@ -682,7 +684,10 @@ export class McpOAuthManager {
         ...(discovery.resource.resource ? { resource: discovery.resource.resource } : {}),
       });
 
+      const before = existing?.authorizationServer === discovery.auth.issuer ? existing : undefined;
+      const replacedClientId = before?.clientId === oauth.clientId && client.clientId !== oauth.clientId ? oauth.clientId : before?.replacedClientId;
       return normalizeToken(token, this.now(), {
+        ...(replacedClientId ? { replacedClientId } : {}),
         clientId: client.clientId,
         clientSecret: client.clientSecret,
         authorizationServer: discovery.auth.issuer,

@@ -70,7 +70,7 @@ export const errors = {
     other: "其他错误",
   },
   mcpOAuthNext: {
-    provider: "这项核对不通过，Tomo 就不会继续登录。需要服务商改正；如果你在 config.json 里给这个服务器填了 oauth.authorizationServer，也请检查它。改好后再发送 /mcp login {{server}}。",
+    provider: "这项核对不通过，Tomo 就不会继续登录。需要服务商改正。如果是 issuer 不一致，而你确知服务商准确的 issuer（常常只差末尾一个斜杠），可以在 config.json 里把它填成这个服务器的 oauth.authorizationServer，再重启 Tomo。然后发送 /mcp login {{server}}。",
     providerChanged: "请在 config.json 里把这个服务器的 oauth.clientId 换成新服务商的；如果原来的仍然正确，就填上 oauth.authorizationServer。重启 Tomo，再发送 /mcp login {{server}}。",
     wholeAddress: "请发送 /mcp login {{server}} 重新登录。如果要粘贴网址，请粘贴完整的。",
     login: "要重新登录，请发送 /mcp login {{server}}。",

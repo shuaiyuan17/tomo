@@ -1647,5 +1647,17 @@ describe("the provider checks of an MCP sign-in", () => {
     const { manager } = setup({ provider: OTHER, stored });
     await expect(manager.startLogin("docs", docs({ clientId: "client-123" }))).rejects.toMatchObject({ kind: "provider_changed" });
     await expect(manager.startLogin("docs", docs({ clientId: "client-new" }))).resolves.toMatchObject({ url: expect.stringContaining("client_id=client-new") });
+    await expect(setup({ provider: OTHER, stored }).manager.startLogin("docs", docs({ clientId: "client-123", authorizationServer: OTHER }))).resolves.toMatchObject({ url: expect.stringContaining("client_id=client-123") });
+  });
+
+  it("still knows whose the configured client id was after a registered client replaced it", async () => {
+    const config = docs({ clientId: "client-123" });
+    const first = setup({ stored: record({ expiresAt: 1_000_000, authorizationServer: "https://auth.example", clientRejectedAt: 1 }) });
+    const { url } = await first.manager.startLogin("docs", config);
+    await first.manager.completeAuthorizationFromChat(redirectOf(url, { code: "c" }));
+    await first.manager.refreshServerToken("docs", config);
+    const stored = storedRecord(join(TEST_DIR, "secrets", "mcp-oauth.json"), "docs");
+    expect(stored).toMatchObject({ clientId: "registered", refreshToken: "refresh-2" });
+    await expect(setup({ provider: OTHER, stored }).manager.startLogin("docs", config)).rejects.toMatchObject({ kind: "provider_changed" });
   });
 });

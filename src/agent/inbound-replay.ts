@@ -1,12 +1,14 @@
+import { accessSync, constants } from "node:fs";
 import type { Channel, IncomingMessage } from "../channels/types.js";
 import { config } from "../config.js";
+import { isEnoent } from "../fs-utils.js";
 import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import { isDmSessionKey, isTaskSessionKey, rawSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
 import type { GroupWaitNotices } from "./deferred-group-turns.js";
-import { INBOX_STALE_NOT_PROCESSED, restoreMessage, type DurableInbox, type InboxRecord } from "./durable-inbox.js";
+import { ATTACHMENT_NOT_RESTORED, INBOX_STALE_NOT_PROCESSED, restoreMessage, type DurableInbox, type InboxRecord, type PersistedMessage } from "./durable-inbox.js";
 import type { InboundItem } from "./inbound-batcher.js";
 import type { InboundQueue } from "./inbound-queue.js";
 import type { InboundTranscript } from "./inbound-transcript.js";
@@ -43,6 +45,11 @@ const INBOX_MAX_REPLAYS = 2;
 
 /** Transcript marker for a message given up on after {@link INBOX_MAX_REPLAYS} replays. */
 export const INBOX_GIVEN_UP_NOT_PROCESSED = "[not processed — Tomo stopped while handling it, again after restarting, so it was given up]";
+
+/** A message recorded as not processed drops its attachments: its record says so. */
+function droppedAttachments(message: PersistedMessage): { markerNote?: string } {
+  return (message.images?.length ?? 0) + (message.documents?.length ?? 0) > 0 ? { markerNote: ATTACHMENT_NOT_RESTORED } : {};
+}
 
 function recordedPart(rec: InboxRecord): Pick<InboundItem, "userRecorded" | "recordedSeq"> | undefined {
   if (!rec.userRecorded) return undefined;
@@ -88,8 +95,8 @@ export class InboxReplay {
     // Per session, and apart: a turn cut short by the `tomo restart` it ran
     // itself gets its own wording (see selfRestartLead).
     const interrupted = new Map<string, { session: string; selfRestart: boolean; recs: InboxRecord[] }>();
-    const stale = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean }>>();
-    const givenUp = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean }>>();
+    const stale = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean; markerNote?: string }>>();
+    const givenUp = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean; markerNote?: string }>>();
     const replay: Array<{ rec: InboxRecord; channel: Channel }> = [];
     for (const rec of records) {
       const key = rec.resolution.sessionKey;
@@ -140,13 +147,13 @@ export class InboxReplay {
             continue;
           }
         }
-        stale.set(recordAt, [...(stale.get(recordAt) ?? []), { channel: channel ?? { name: rec.channel }, message, inboxId: rec.id, ...(rec.waitingSince !== undefined || rec.userRecorded ? { userRecorded: true } : {}) }]);
+        stale.set(recordAt, [...(stale.get(recordAt) ?? []), { channel: channel ?? { name: rec.channel }, message, inboxId: rec.id, ...(rec.waitingSince !== undefined || rec.userRecorded ? { userRecorded: true } : {}), ...droppedAttachments(rec.message) }]);
         continue;
       }
       // A sub-session's message may wait in the task's queue across restarts: never given up on here.
       if (!forTask && opts.countReplays && (rec.replays ?? 0) >= INBOX_MAX_REPLAYS) {
         const message = restoreMessage({ ...rec.message, images: undefined, documents: undefined });
-        givenUp.set(key, [...(givenUp.get(key) ?? []), { channel, message, inboxId: rec.id, ...(rec.userRecorded ? { userRecorded: true } : {}) }]);
+        givenUp.set(key, [...(givenUp.get(key) ?? []), { channel, message, inboxId: rec.id, ...(rec.userRecorded ? { userRecorded: true } : {}), ...droppedAttachments(rec.message) }]);
         continue;
       }
       replay.push({ rec, channel });
@@ -240,12 +247,23 @@ function selfRestartLead(recs: InboxRecord[], oldest: string, part: string): str
     + "was unfinished, deliver or continue it now; reply NO_REPLY only when nothing is owed.\n";
 }
 
+/** Where an interrupted message's attachment is, as the note names it: a file gone since is said to be gone, as a replay says it (`restoreMessage`). */
+function attachmentWhere(path: string | undefined): string {
+  if (!path) return "not saved";
+  try {
+    accessSync(path, constants.R_OK);
+    return path;
+  } catch (err) {
+    return isEnoent(err) ? `${path} (the file no longer exists)` : `${path} (the file could not be read)`;
+  }
+}
+
 /** One interrupted message as quoted in the note, in full: sender, text, saved attachments. */
 function formatInterruptedMessage(rec: InboxRecord, i: number, total: number): string {
   const text = rec.message.text ?? "";
   const sender = rec.message.senderName ? `${rec.message.senderName}: ` : "";
   const attachments = [...(rec.message.images ?? []), ...(rec.message.documents ?? [])]
-    .map((a) => `\n  [attachment ${a.mediaType}: ${a.savedPath ?? "not saved"}]`).join("");
+    .map((a) => `\n  [attachment ${a.mediaType}: ${attachmentWhere(a.savedPath)}]`).join("");
   return `Message ${i + 1}${total > 1 ? ` of ${total}` : ""} (${new Date(rec.receivedAt).toISOString()}) — ${neutralizeTomoEventTags(`${sender}${text}`)}${attachments}`;
 }
 

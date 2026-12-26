@@ -93,8 +93,9 @@ export class InboundTranscript {
     return undefined;
   }
 
+  /** `markerNote`: a line the item's marker carries under it (attachments the record drops). */
   recordInboundItems(
-    pending: Map<string, Array<Pick<InboundItem, "message" | "inboxId" | "userRecorded"> & { channel: Pick<Channel, "name"> }>>,
+    pending: Map<string, Array<Pick<InboundItem, "message" | "inboxId" | "userRecorded"> & { channel: Pick<Channel, "name">; markerNote?: string }>>,
     marker: string = SHUTDOWN_NOT_PROCESSED,
   ): void {
     const people = createPeopleSnapshot();
@@ -106,7 +107,7 @@ export class InboundTranscript {
         log.info({ sessionKey: key, count: leftForReplay }, "Inbound messages left in the durable inbox for replay on next start");
       }
       if (items.length === 0) continue;
-      for (const { channel, message, userRecorded, inboxId } of items) {
+      for (const { channel, message, userRecorded, inboxId, markerNote } of items) {
         if (!userRecorded) {
           const groupOrigin = this.summonedGroupOrigin(channel, message, key, people);
           // Not marked recorded: the done mark below closes the row.
@@ -114,7 +115,7 @@ export class InboundTranscript {
         }
         this.deps.sessions.append(key, {
           role: "assistant",
-          content: marker,
+          content: markerNote ? `${marker}\n${markerNote}` : marker,
           channel: channel.name,
           ...(channel.name === "web" ? { requestId: message.id } : {}),
           timestamp: Date.now(),

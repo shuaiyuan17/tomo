@@ -16,7 +16,7 @@ beforeEach(() => { vi.useFakeTimers(INGRESS_FAKE_TIMERS); });
 afterEach(() => { vi.useRealTimers(); });
 const { writeFileSync, readFileSync, mkdirSync, rmSync } = await import("node:fs");
 const { join } = await import("node:path");
-const { INBOX_STALE_NOT_PROCESSED } = await import("../src/agent/durable-inbox.js");
+const { ATTACHMENT_NOT_RESTORED, INBOX_STALE_NOT_PROCESSED } = await import("../src/agent/durable-inbox.js");
 
 /**
  * IR9, synthetic work: a cron or heartbeat turn is not durable (no inbox row):
@@ -101,7 +101,7 @@ describe("IR11: attachments at replay", () => {
     });
   });
 
-  it("F5: started at the crash, its file gone: the interrupted note names the file as if it were there", async () => {
+  it("F5 (fixed): started at the crash, its file gone: the interrupted note says the file no longer exists", async () => {
     await withHarness({}, async (h) => {
       const { path, msg } = withPicture(h, "p2", "papa mid turn");
       scriptedSdk.script(heldTurn("g1"));
@@ -112,13 +112,26 @@ describe("IR11: attachments at replay", () => {
       await h.boot();
       // On disk, or read by a turn: the same note.
       const [note] = interruptedNotesOf(factsOf(h), msg);
-      expect(note!.note, pinnedIngress("F5")).toContain(`[attachment image/jpeg: ${path}]`);
-      expect(note!.note, pinnedIngress("F5")).not.toMatch(/could not be restored|no longer exists|not found/);
+      expect(note!.note).toContain(`[attachment image/jpeg: ${path} (the file no longer exists)]`);
       await h.stop();
     });
   });
 
-  it("F6: too old to answer: recorded as not processed, its picture dropped without a word", async () => {
+  it("started at the crash, its file still there: the interrupted note names it as it is", async () => {
+    await withHarness({}, async (h) => {
+      const { path, msg } = withPicture(h, "p4", "papa kept");
+      scriptedSdk.script(heldTurn("g1"));
+      await h.boot();
+      await h.send(msg);
+      h.kill("mid turn");
+      await h.boot();
+      const [note] = interruptedNotesOf(factsOf(h), msg);
+      expect(note!.note).toContain(`[attachment image/jpeg: ${path}]`);
+      await h.stop();
+    });
+  });
+
+  it("F6 (fixed): too old to answer: recorded as not processed, and the record says its picture was not restored", async () => {
     await withHarness({ crash: [{ world: 1, kind: "inbox.start" }] }, async (h) => {
       const { msg } = withPicture(h, "p3", "papa stale");
       await h.boot();
@@ -127,7 +140,8 @@ describe("IR11: attachments at replay", () => {
       await h.boot();
       expect(h.turns()).toEqual([]);
       const lines = h.disk().transcripts.get("dm_owner") ?? [];
-      expect(lines, pinnedIngress("F6")).toEqual([{ role: "user", content: "papa stale" }, { role: "assistant", content: INBOX_STALE_NOT_PROCESSED }]);
+      expect(lines).toEqual([{ role: "user", content: "papa stale" }, { role: "assistant", content: `${INBOX_STALE_NOT_PROCESSED}\n${ATTACHMENT_NOT_RESTORED}` }]);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
       await h.stop();
     });
   });

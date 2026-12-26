@@ -98,7 +98,7 @@ Ranked by how much each could hide.
 | IR8 | Nothing handed over once `Agent.stop` began is lost or run half. No inbound turn starts once it began. | `closeIngestion` first; `InboundQueue.processInboundItems` (declines once stopping); the batcher's `drainForShutdown`; `recordUnprocessedInbound` (pending rows left for replay, a deferred group turn with no row recorded); `LiveSessionManager.stop` | `ingress-ir8-shutdown` (F4, Q4), `deferred-group-turns` |
 | IR9 | A cron run is durable through the cron store: a run cut short is recorded as interrupted, the owner is messaged, and it is not re-run (`CronScheduler`, `CronStore.recoverInterrupted`). A continuity heartbeat is not durable at all. Neither has an inbox row; messages queued behind either are. | `handleCronMessage` (no `inbox.accept`); the cron store's run tokens | `ingress-ir9-ir11-synthetic-storage-attachments` |
 | IR10 | Unreadable is not empty: a damaged database is left as it was and the owner told. An inbox table that cannot be read replays nothing and keeps its rows. | `openInbox` (undefined on a throw); `DurableInbox.pending` (`[]` on a read error, rows kept) | `ingress-ir9-ir11-…` (IR10), `ingress-ir4-row-states`, `tests/durable-inbox.test.ts` |
-| IR11 | What a replayed row references exists, or the replay says it does not. | `restoreMessage` (`ATTACHMENT_NOT_RESTORED`) | `ingress-ir9-ir11-…` (IR11: F5, F6) |
+| IR11 | What a replayed, noted or recorded row references exists, or what Tomo writes for it says it does not. | `restoreMessage` (`ATTACHMENT_NOT_RESTORED`); the interrupted note (`attachmentWhere`); a not-processed record (`markerNote`) | `ingress-ir9-ir11-…` (IR11: F5, F6) |
 
 **IR1, "told to its session"**: the pending note reaches the model, and that guarantee ends there. It is delivery to the model, not an answer to the person. Whether the person hears anything is F3.
 
@@ -139,8 +139,6 @@ Ranked by severity. Each one is pinned in a test (`pinnedIngress("F…")`); when
 | 1 | F3: a message a restart cut short gets no answer, and on some paths no word | High | High | M |
 | 2 | F1: a message sent while Tomo is down can be answered before older ones still in the inbox | Medium | Low to moderate | M |
 | 3 | F2: a message whose transcript entry cannot be written waits for the next start | Low | Low | S |
-| 4 | F5: the interrupted note names a file that is gone | Low | Low | XS |
-| 5 | F6: a message too old to answer loses its attachments without saying so | Low | Low | XS |
 
 Fixed findings keep their ids; each is a short record under "Fixed" below.
 
@@ -166,7 +164,7 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
 - **Tests**:
   - `ingress-ir4-row-states` ("F3: …").
   - `waiting:` codes in `ingress-ir1-crashes-*`, `ingress-faults-restart` and `ingress-interleavings-*`.
-  - The tests that inspect the note (`ingress-ir6-audience`, `ingress-ir7-folded`, `ingress-ir9-ir11-…` F5) read it from disk or from the turn that read it, so they hold either way.
+  - The tests that inspect the note (`ingress-ir6-audience`, `ingress-ir7-folded`, `ingress-ir9-ir11-…`) read it from disk or from the turn that read it, so they hold either way.
 
 ### F1: a message sent while Tomo is down can be answered before older ones still in the inbox
 
@@ -196,25 +194,9 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
 - **Fix** (S): report through `InboxCustody.reportFault` (as an unsaved acceptance is) and run the turn without the entry, or end the item with an error reply so the owner knows.
 - **Tests**: `ingress-faults` ("F2"), and `order:s1:s2` in `ingress-faults-two-messages`.
 
-### F5: the interrupted note names an attachment's file as if it were there
-
-- **Sequence**: a message with a picture is `started` at the crash, and the file under `media/` is gone by the start (cleanup, a moved home). `formatInterruptedMessage` lists `[attachment image/jpeg: <path>]` without checking it.
-- **Owner sees**: a reply that refers to, or fails to open, a picture that no longer exists.
-- **Likelihood**: low.
-- **Fix** (XS): check the path and say it no longer exists, as `restoreMessage` does for a replay.
-- **Tests**: `ingress-ir9-ir11-…`.
-
-### F6: a message too old to answer loses its attachments without saying so
-
-- **Sequence**: a `received` row older than `inboxReplayMaxAgeMinutes` (6 h) at start is recorded as not processed, with `images` and `documents` dropped and no `ATTACHMENT_NOT_RESTORED` line.
-- **Owner sees**: in the transcript (and the web UI), a text-only message marked not processed; the picture they sent is not mentioned.
-- **Likelihood**: low (a downtime over six hours with a queued message that had attachments).
-- **Fix** (XS): add the not-restored line when the record had attachments.
-- **Tests**: `ingress-ir9-ir11-…`.
-
 ### Fixed
 
-What each fixed finding now guarantees, and the test that holds it.
+What each fixed finding's fix guarantees, and the test that holds it.
 
 - **F8**: a note quoting what was said on the owner's session is owner-audience (`markOwnerAudience`): the interrupted-turn note `replayInbox` writes for a `dm:` key, and the browser's interrupted-requests note (`Agent.noteInterruptedWebRequests`). A summoned group's turn there (`holdOwnerAudience`) does not drain it; the owner's own next turn does. The other notes recovery queues on the owner's session are marked too (the stale sub-session note, the group give-up notice `tellDeferredGivenUp`, `skipped-message`). A group's or task's note is unmarked: only a `dm:` key runs turns that are not its own audience. Held by `ingress-f8-interrupted-note-audience` (both sides) and `web-routing` ("holds the interrupted-browser-messages note back …").
 
@@ -223,6 +205,10 @@ What each fixed finding now guarantees, and the test that holds it.
 - **F9**: a done mark that cannot be written (`DurableInbox.markDone`) is held in memory, as a start mark is: the row counts as consumed for this process (`isPending`, `get`, `pending`), and the mark is written ahead of the next inbox write of any kind, the clean-stop mark, or the close at stop, once each, never in a loop. Only a crash before then leaves an answered row `started` (a kill cannot know; `told-answered:` exempts it). Held by `ingress-ir4-row-states` ("F9 (fixed)": the next acceptance writes it; with no later message, the clean stop does), `durable-inbox` ("a consumed mark that cannot be written is held …"), and the faults enumeration, which pins no `told-answered:` code.
 
 - **F7**: the "answered late" framing rides the replayed message's own turn, never the session's pending notes. `replayInbox` dispatches each replayed row with `InboundItem.replayed`, a memory-only flag the item keeps through the batcher, the queue, deferral and a declined steer; the turn that answers it puts an `inbox`/`replay` envelope on its own prompt (`answeredLateNote` in `inbound-turns.ts`), naming the replayed messages by their number when a batch mixes them with fresh ones. A replay that never reaches its turn (a crash, a stop, a later give-up or stale record) leaves nothing behind, and the next start frames it again. This was chosen over dropping a session's replay notes when its rows close, which needs the notes tied to rows and a write for each close: the flag is less state. A message replayed to a sub-session gets no framing: it waits in the task's own queue like any other input. Held by `ingress-ir4-row-states` (the given-up test), `durable-inbox-agent` (the framing of a replayed batch, and of one mixed with a fresh message), and the `late-note-*` checks of every enumerated run, at `INGRESS_CRASH_DEPTH=2` too (no `deep` F7 code).
+
+- **F5**: the interrupted note checks each attachment's saved path (`attachmentWhere` in `inbound-replay.ts`) and says when the file no longer exists (or cannot be read), as `restoreMessage` does for a replay. Held by `ingress-ir9-ir11-…` ("F5 (fixed)", and a file still there named as it is).
+
+- **F6**: a message recorded as not processed drops its attachments, and its record says so: the marker carries `ATTACHMENT_NOT_RESTORED` under it (`recordInboundItems`' `markerNote`), for a stale row and for a given-up one. The user entry keeps the text as typed. Held by `ingress-ir9-ir11-…` ("F6 (fixed)").
 
 ## Questions and trade-offs
 

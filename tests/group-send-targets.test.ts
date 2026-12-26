@@ -50,7 +50,7 @@ afterEach(async () => {
 async function boot(): Promise<{ agent: AgentInstance; tg: MockChannel; im: MockChannel }> {
   useRealAdmission();
   resetConfig({
-    identities: [ownerIdentity("alex", { telegram: OWNER_TG })],
+    identities: [ownerIdentity("alex", { telegram: OWNER_TG, imessage: "alex@example.com" })],
     channelAllowlists: { telegram: [GROUP, OTHER, LOOSE, FULL].map((k) => k.slice("telegram:".length)), imessage: ["chat5150"] },
     groupPolicies: { [LOOSE]: { preset: "unsandboxed" } },
     groupFullAccess: [FULL],
@@ -98,6 +98,8 @@ const TARGETS: Target[] = [
   { name: "\"owner\"", target: "owner", lands: { channel: "telegram", chatId: OWNER_TG }, groupMay: true },
   { name: "the owner's dm: key", target: DM, lands: { channel: "telegram", chatId: OWNER_TG }, groupMay: true },
   { name: "the owner's own handle", target: `telegram:${OWNER_TG}`, lands: { channel: "telegram", chatId: OWNER_TG }, groupMay: true },
+  // Matched as iMessage matches handles (case, formatting), not as typed.
+  { name: "the owner's iMessage handle, written differently", target: "imessage:Alex@Example.COM", lands: { channel: "imessage", chatId: "Alex@Example.COM" }, groupMay: true },
   { name: "an allowlisted Telegram group", target: OTHER, lands: { channel: "telegram", chatId: "-100272" }, groupMay: true },
   { name: "an allowlisted iMessage group", target: IM_GROUP, lands: { channel: "imessage", chatId: IM_GROUP_ID }, groupMay: true },
   { name: "a group with a session entry, not allowlisted", target: LAPSED, lands: { channel: "telegram", chatId: "-100999" }, groupMay: false },

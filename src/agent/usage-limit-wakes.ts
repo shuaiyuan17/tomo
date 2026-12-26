@@ -167,7 +167,7 @@ export function usageLimitWakePrompt(mark: Pick<UsageLimitWakeMark, "firstMissed
     + "Nobody in the chat was told why you were silent. If a reply is still useful, give one now, for all of them together, "
     + "and say in a few words that it is late. "
     + (mark.cutOnce ? "You were already woken for this once, and a restart cut that turn short: do not repeat anything it did or said. " : "")
-    + "If the conversation has moved on, or nothing is owed, reply NO_REPLY.", { name: "limit-wake" });
+    + "If the conversation has moved on, you have answered since, or nothing is owed, reply NO_REPLY.", { name: "limit-wake" });
 }
 
 export class UsageLimitWakes {
@@ -258,7 +258,7 @@ export class UsageLimitWakes {
     const carries = old !== undefined
       && (from.wake === true || now - old.lastMissedAt <= EPISODE_MAX_AGE_MS);
     return carries
-      ? { ...old, target: from.target, addressed: old.addressed || from.addressed, ...(from.wake ? {} : { lastMissedAt: now }) }
+      ? { ...old, target: from.target, addressed: old.addressed || from.addressed, ...(from.wake ? {} : { lastMissedAt: now, cutOnce: undefined }) }
       // Which reset a wake was run for outlives the episode: that reset is never tried twice.
       : { target: from.target, addressed: from.addressed, firstMissedAt: now, lastMissedAt: now, guesses: 0, ...(old?.triedResetsAt !== undefined ? { triedResetsAt: old.triedResetsAt } : {}) };
   }

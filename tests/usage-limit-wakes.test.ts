@@ -487,6 +487,15 @@ describe("UsageLimitWakes: across a restart", () => {
     expect(prompts).toHaveLength(2);
     expect(prompts[0]).not.toContain("a restart cut that turn short");
     expect(prompts[1]).toContain("a restart cut that turn short");
+
+    // A message missed later is owed a wake of its own, which nothing has cut short yet.
+    const later = world();
+    later.wakes.start();
+    later.wakes.missed(GROUP_A, { detail: LIMIT_1, resetsAt: Date.now() + 60 * MINUTE }, from(GROUP_A));
+    expect(later.store.load().get(GROUP_A)?.cutOnce).toBeUndefined();
+    await advance(2 * 60 * MINUTE);
+    expect(later.runs).toHaveLength(1);
+    expect(later.runs[0]!.prompt).not.toContain("a restart cut that turn short");
   });
 
   it("a wake cut short before the stop is known here is not run again in this process", async () => {

@@ -249,6 +249,8 @@ describe("invariants a scenario does not show on its own", () => {
     const w = makeStoreWorld();
     const store = cronFixture(w);
     const reminder = jobsByName(w).get("reminder")!;
+    // Only the reminder's outcome and the hourly job's claim write in these ticks, whatever the hour.
+    store.setEnabled(jobsByName(w).get("daily")!.id, false);
     let runs = 0;
     const agent = {
       handleCronMessage: async (_m: string, _k: string, o: { jobId?: string }) => {
@@ -290,13 +292,14 @@ describe("invariants a scenario does not show on its own", () => {
     const w = makeStoreWorld();
     const store = cronFixture(w);
     const reminder = jobsByName(w).get("reminder")!;
+    const hourly = jobsByName(w).get("hourly")!;
     store.markStarted(reminder.id, Date.now());
     bury(w);
     advance(120_000);
     const told: string[] = [];
-    let ran = 0;
+    const ran = new Map<string, number>();
     const agent = {
-      handleCronMessage: async () => { ran++; return true; },
+      handleCronMessage: async (_m: string, _k: string, o: { jobId?: string }) => { ran.set(o.jobId!, (ran.get(o.jobId!) ?? 0) + 1); return true; },
       notifyOwner: async (text: string) => { told.push(text); return true; },
     } as unknown as Agent;
     const s = new CronScheduler(agent, new CronStore(w.dbPath));
@@ -304,7 +307,8 @@ describe("invariants a scenario does not show on its own", () => {
     await tick();
     advance(11 * 60_000);
     await tick();
-    expect(ran).toBe(1); // the hourly job, due at start; the reminder is parked
+    expect(ran.get(reminder.id)).toBeUndefined();
+    expect(ran.get(hourly.id)).toBe(1);
     expect(told.filter((t) => t.includes(reminder.id))).toHaveLength(1);
     const parked = new CronStore(w.dbPath).get(reminder.id)!;
     expect(parked.enabled).toBe(false);

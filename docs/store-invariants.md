@@ -16,6 +16,8 @@ Out of scope: the sub-session store (`task:` rows, `src/agent/subsessions/`): a 
 
 At a point the seam can kill the process just before or just after the call, or fail it: a file write with `ENOSPC` (also torn: half the bytes written), `EIO` or `EACCES`, a file read with `EIO`, a SQLite statement that writes with `SQLITE_FULL` or `SQLITE_IOERR`, a read with `SQLITE_IOERR`, a `BEGIN` with `SQLITE_BUSY`. A kill closes the dead process's database connections (SQLite rolls back the open transaction, as it does for a dead process), leaves its locks with a dead owner pid, and the next start runs two hours later (cron: two minutes, and three hours for the downtime runs).
 
+Every run starts at one fixed instant in one fixed zone (`TZ=UTC`, set by the harness, whatever the machine's): cron expressions are read in local time, so no result may depend on the hour or the zone the suite starts in. `TOMO_STORE_HARNESS_BASE` (an ISO instant) moves the start to run the set at other hours.
+
 `enumerate` records a dry run's points, then runs once per point: every point, none sampled. `interleave` runs another process's whole operation just before each point, deferred while the operation holds the registry, ledger or transcripts lock or is inside a SQLite write transaction (it would wait there), and once more at the end. After each run comes what a real install does next:
 
 - registry: the operation's process answers (after a throw, what it says the key holds), then the next start (`new SessionStore`: sweep, seed, cleanup), and for the re-key the owner adoption's retry;
@@ -68,7 +70,7 @@ The runs:
 | `store-keyed-files.test.ts` | `/pause`, `/resume`, `/summon`, `/dismiss`: kills, write faults, read faults |
 | `store-findings.test.ts` | One run per finding, with what the stores hold afterwards (`pinnedStore("…")`), and invariants a sweep cannot show |
 
-In all 3,168 runs of a scenario, each checked: 1,997 kills and faults and 311 placements for the registry, 520 and 252 for cron, 88 for the keyed files; plus the findings tests' single runs. The new files take about 13 s with two workers.
+In all 3,168 runs of a scenario, each checked: 1,997 kills and faults and 311 placements for the registry, 520 and 252 for cron, 88 for the keyed files; plus the findings tests' single runs. The new files take about 13 s with two workers, at any start hour and in any `TZ`.
 
 ### Harness fidelity: what it does not model
 

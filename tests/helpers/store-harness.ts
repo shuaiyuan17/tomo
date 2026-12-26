@@ -29,14 +29,18 @@ const DEAD_PID = deadPid();
 const HOUR = 3_600_000;
 
 /**
- * The harness clock: the real time when the process started, moved by
- * `TOMO_STORE_HARNESS_OFFSET_DAYS` (the far-date run). Fixtures take every
- * time from it, never from a fixed date. Not before the real time: file
- * mtimes are real, and the temp sweep judges age by both.
+ * The harness clock and zone, the same for every run whatever the machine's:
+ * cron expressions are read in local time, so a schedule's result must not
+ * depend on the hour or the zone the suite starts in. The base is a fixed
+ * instant far ahead of the real time (file mtimes are real, and the temp
+ * sweep judges age against the fake clock). `TOMO_STORE_HARNESS_BASE` (an ISO
+ * instant) moves it, to run the set at other hours of the day.
  */
-const OFFSET_DAYS = Number(process.env.TOMO_STORE_HARNESS_OFFSET_DAYS ?? "0");
-if (!Number.isFinite(OFFSET_DAYS) || OFFSET_DAYS < 0) throw new Error("TOMO_STORE_HARNESS_OFFSET_DAYS must be a whole number of days, 0 or more");
-const BASE = Math.floor((vi.getRealSystemTime() + OFFSET_DAYS * 86_400_000) / 60_000) * 60_000;
+process.env.TZ = "UTC";
+const DEFAULT_BASE = Date.UTC(2100, 2, 2, 12, 0);
+const BASE = process.env.TOMO_STORE_HARNESS_BASE ? Date.parse(process.env.TOMO_STORE_HARNESS_BASE) : DEFAULT_BASE;
+if (!Number.isFinite(BASE) || BASE % 60_000 !== 0) throw new Error("TOMO_STORE_HARNESS_BASE must be an ISO instant on a whole minute");
+if (BASE < vi.getRealSystemTime() + 86_400_000) throw new Error("TOMO_STORE_HARNESS_BASE must be at least a day after the real time");
 
 /** Move the fake clock forward. */
 export function advance(ms: number): void {

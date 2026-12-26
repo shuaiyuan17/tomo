@@ -138,9 +138,28 @@ describe.each(UNASKED)("%s, by where the owner last wrote from", (_name, speak) 
     const { agent, tg } = await setup({ source: "ios", phones: 2 });
     relay.answer = () => 502;
     await speak(agent);
+    // Each phone's one more try included. Settling cuts a try short.
+    await waitFor(() => expect(relay.pushes).toHaveLength(4));
     await settle(agent);
-    expect(relay.pushes).toHaveLength(2);
     expect(texts(tg)).toEqual(["the news"]);
+    await agent.stop();
+  });
+
+  it("one phone of two misses them → the chat too, but only the first in a row", async () => {
+    const { agent, tg } = await setup({ source: "ios", phones: 2 });
+    const down = relay.phones[1]!.token;
+    const send = async (text: string) => { await agent.toolPorts.send.sendToSession("owner", text); await settle(agent); };
+    relay.answer = ({ token }) => (token === down ? 400 : 200);
+    vi.spyOn(tg, "send").mockRejectedValueOnce(new Error("chat down"));
+    await send("zero");
+    await send("one");
+    await send("two");
+    expect(texts(tg)).toEqual(["one"]);
+    relay.answer = () => 200;
+    await send("three");
+    relay.answer = ({ token }) => (token === down ? 400 : 200);
+    await send("four");
+    expect(texts(tg)).toEqual(["one", "four"]);
     await agent.stop();
   });
 
@@ -391,7 +410,7 @@ describe("with proactiveDelivery set", () => {
     relay.answer = () => status;
     await agent.toolPorts.send.sendToSession("owner", "the news");
     await settle(agent);
-    expect(pushed()).toEqual(["the news"]);
+    expect([...new Set(pushed())]).toEqual(["the news"]);
     expect(texts(tg)).toEqual(chat);
     await agent.stop();
   });
@@ -485,11 +504,15 @@ describe("a push", () => {
     await settle(agent);
     relay.answer = () => 502;
     mockSdk.responseFn = () => "yes";
+    const before = relay.pushes.length;
     await write(agent, web, "ios");
+    await waitFor(() => expect(relay.pushes).toHaveLength(before + 2));
     await settle(agent);
+    const device = relay.phones[0]!.token.slice(0, 8);
     const lines = info.mock.calls.filter((call) => call[1] === "Push").map((call) => call[0]);
     expect(lines).toEqual([
-      { kind: "message", reply: false, sent: true, chat: "nothing" }, { kind: "message", reply: true, sent: false, chat: "line" }]);
+      { kind: "message", reply: false, sent: true, phones: [{ device, outcome: "sent", tries: 1 }], chat: "nothing" },
+      { kind: "message", reply: true, sent: false, phones: [{ device, outcome: "failed", tries: 2 }], chat: "line" }]);
     await agent.stop();
   });
 });

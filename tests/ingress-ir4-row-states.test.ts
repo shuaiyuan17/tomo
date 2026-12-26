@@ -56,6 +56,21 @@ describe("IR4: the inbox row's states", () => {
     });
   });
 
+  it("Q1 (fixed): a crash between the user entry and its mark: the replay finds the entry and does not write it again", async () => {
+    await withHarness({ crash: [{ world: 1, kind: "inbox.recorded" }] }, async (h) => {
+      await h.boot();
+      await h.send(H.ownerMsg("u1", "uniform once"));
+      const before = h.disk().transcripts.get("dm_owner") ?? [];
+      expect(before).toEqual([{ role: "user", content: "uniform once" }]);
+      expect(h.disk().rows.map((r) => r.record?.includes("userRecorded") ?? false)).toEqual([false]);
+      await h.boot();
+      const lines = h.disk().transcripts.get("dm_owner") ?? [];
+      expect(lines.filter((l) => l.role === "user")).toEqual([{ role: "user", content: "uniform once" }]);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
+      await h.stop();
+    });
+  });
+
   it("F3: started at the crash: not run again, and the session is told only when the owner next writes", async () => {
     await withHarness({}, async (h) => {
       scriptedSdk.script(heldTurn("g1"));

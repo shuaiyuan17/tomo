@@ -116,7 +116,7 @@ These are the points of one owner message over iMessage, a turn that answers it,
 | 0 | `inbox.cleanStop` (start) | `takeCleanStop` deletes the clean-stop mark | The previous run's mark: the next start counts no replay |
 | 1 | `inbox.accept` | The row, `received`, keyed by its dedup id | Nothing. The provider still has it (imsg not acknowledged, Telegram not confirmed) and delivers it at the next start |
 | 2 | `transcript` (user) | The message's transcript entry | A `received` row: replayed whole, told as late. The redelivery is a duplicate |
-| 3 | `inbox.recorded` | `userRecorded` / `recordedSeq` on the row | The entry without the mark: the replay writes it again (Q1) |
+| 3 | `inbox.recorded` | `userRecorded` / `recordedSeq` on the row | The entry without the mark: the replay finds it by its `inboxId` in the transcript's tail and does not write it again (Q1, fixed) |
 | 4 | `ack` | imsg's cursor (Telegram confirms at its next poll) | A recorded `received` row. The redelivery is a duplicate |
 | 5 | `inbox.start` | `received` → `started`, in the hand-off's hook | A `received` row: replayed whole, told as late. A message that arrives while Tomo is down can be answered first (F1) |
 | 6 | `pull` | The CLI takes the prompt (same hand-off as 5) | A `started` row: told as interrupted in a note, not rerun. When anyone hears of it is F3 |
@@ -128,7 +128,7 @@ These are the points of one owner message over iMessage, a turn that answers it,
 At recovery:
 - An interrupted note and the row's done mark are one transaction (`notes`, then `inbox.done` inside it).
 - The replay counter (`inbox.replay`) is written before the replayed message is dispatched.
-- A stale or given-up row's transcript record and its done mark follow one another (`recordInboundItems`), so a crash between them rewrites the record (Q1's shape).
+- A stale or given-up row's transcript record and its done mark follow one another (`recordInboundItems`), so a crash between them writes the not-processed marker again; the user entry is found by its `inboxId` and written once.
 
 ## Findings
 
@@ -235,10 +235,8 @@ What each fixed finding now guarantees, and the test that holds it.
 
 These are deliberate, or at least defensible. Each is pinned so that changing it is a decision. The recommendation beside each comes from an independent review. It is a recommendation, not a decision.
 
-- **Q1: the user entry can be written twice.** It goes to the transcript JSONL and its mark to SQLite, so a crash between the two makes the replay write it again (`transcript-twice:`). The entry already carries `inboxId`.
-  - Pinned in `ingress-ir1-crashes-*`.
-  - *Recommended: fix.* Skip the append when the transcript's tail already has a user line with that `inboxId` (S).
-- **Q2: the dedup window.** A done row is a tombstone for 7 days (or 10 000 ids); past that, a message the provider sends again runs again. The channels' own dedup (imsg's GUID store, Telegram's update offset) covers longer.
+- **Q1 (fixed): the user entry is written once.** It goes to the transcript JSONL and its mark to SQLite, two writes with no transaction across them. The entry carries its row's `inboxId` (`SessionMessage.inboxId`), and `InboundTranscript.appendUser` skips the append when the transcript's loaded tail (bounded by the store) already has a user line with that id, marking the row with the line's seq. A tail that cannot be read counts as having none, and the entry is written: a duplicate line is the safer error than a missing one. A stale or given-up record (`recordInboundItems`) dedups the same way. Held by `ingress-ir4-row-states` ("Q1 (fixed)"), `inbound-transcript-dedup`, and the crash enumeration, which pins no `transcript-twice:` code.
+- **Q2: the dedup window.** A done row is a tombstone for 7 days (or 10 000 ids); past that, a message the provider sends again runs again (its transcript entry is not written again while the first one is in the loaded tail: Q1). The channels' own dedup (imsg's GUID store, Telegram's update offset) covers longer.
   - Pinned in `ingress-ir2-custody`.
   - *Recommended: keep.*
 - **Q3: a start mark that cannot be written** is retried once, then held in memory. The owner is warned, and a crash before the turn ends runs the message again.

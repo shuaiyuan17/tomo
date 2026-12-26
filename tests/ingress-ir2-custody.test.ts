@@ -123,7 +123,8 @@ describe("IR2: custody", () => {
       await h.send(H.ownerMsg("d2", "delta later"));
       await h.duplicate(m);
       expect(takesOf(h.turns(), m), pinnedIngress("Q2")).toHaveLength(2);
-      expect(checkIngress(factsOf(h), { final: true }), pinnedIngress("Q2")).toEqual(["rerun:d1", "transcript-twice:d1"]);
+      // Run again, but its transcript entry is written once: the same provider id is the same inbox id, found in the tail (Q1).
+      expect(checkIngress(factsOf(h), { final: true }), pinnedIngress("Q2")).toEqual(["rerun:d1"]);
       await h.stop();
     });
   });

@@ -27,10 +27,11 @@ export class HistoryReadError extends Error {
 }
 /**
  * `group`: a summoned group's message in the owner's conversation (summoned-group-line.ts); the record's
- * own `groupOrigin` is not sent. `groupChat`: that group's session key, for the route to authorize the
- * line's attachments; the route removes it before sending.
+ * own `groupOrigin` is not sent, nor a user entry's `inboxId` (Tomo's own bookkeeping, holding a chat id).
+ * `groupChat`: that group's session key, for the route to authorize the line's attachments; the route
+ * removes it before sending.
  */
-export interface HistoryRecord extends Omit<SessionMessage, "groupOrigin"> { id: string; group?: SummonedGroupLine; groupChat?: string }
+export interface HistoryRecord extends Omit<SessionMessage, "groupOrigin" | "inboxId"> { id: string; group?: SummonedGroupLine; groupChat?: string }
 /** The record before a page's first (protocol.ts, HistoryPage). */
 export interface PreviousRecord { id: string; role: SessionMessage["role"]; at: number; saidAt?: number }
 interface CandidateRecord {

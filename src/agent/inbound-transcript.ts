@@ -15,7 +15,7 @@ export function inboxIdsOf(items: ReadonlyArray<{ inboxId?: string }>): string[]
 }
 
 export interface InboundTranscriptDeps {
-  sessions: Pick<SessionStore, "append" | "getEntry">;
+  sessions: Pick<SessionStore, "append" | "getEntry" | "get">;
   router: Pick<OwnerRouter, "isOwnerSender">;
   /** Read at call time: a test swaps the inbox after construction. */
   inbox: () => DurableInbox | undefined;
@@ -29,6 +29,7 @@ export interface InboundTranscriptDeps {
 export class InboundTranscript {
   constructor(private readonly deps: InboundTranscriptDeps) {}
 
+  /** The message's user entry, marked on its inbox row; returns its seq. */
   appendInboundUser(
     key: string,
     channel: Pick<Channel, "name">,
@@ -36,18 +37,60 @@ export class InboundTranscript {
     content: string,
     opts: { webRequestId: boolean; inboxId?: string; groupOrigin?: SummonedGroupOrigin },
   ): number | undefined {
+    const seq = this.appendUser(key, channel, message, content, opts);
+    if (opts.inboxId) this.deps.inbox()?.markRecorded(opts.inboxId, seq);
+    return seq;
+  }
+
+  /**
+   * Write the user entry, carrying its inbox row's id, unless the transcript's
+   * tail already has one for that row: a crash between the append and the
+   * row's mark left it there, and the replay must not write it again.
+   */
+  private appendUser(
+    key: string,
+    channel: Pick<Channel, "name">,
+    message: IncomingMessage,
+    content: string,
+    opts: { webRequestId: boolean; inboxId?: string; groupOrigin?: SummonedGroupOrigin },
+  ): number | undefined {
+    const existing = opts.inboxId ? this.recordedEntry(key, opts.inboxId) : undefined;
+    if (existing) {
+      log.info({ sessionKey: key, seq: existing.seq }, "Inbound message already in the transcript; not writing it again");
+      return existing.seq;
+    }
     const record: SessionMessage = {
       role: "user",
       content,
       channel: channel.name,
       ...(opts.webRequestId && channel.name === "web" ? { requestId: message.id } : {}),
+      ...(opts.inboxId ? { inboxId: opts.inboxId } : {}),
       senderName: message.senderName,
       timestamp: message.timestamp,
       ...(opts.groupOrigin ? { groupOrigin: opts.groupOrigin } : {}),
     };
     this.deps.sessions.append(key, record);
-    if (opts.inboxId) this.deps.inbox()?.markRecorded(opts.inboxId, record.seq);
     return record.seq;
+  }
+
+  /**
+   * The user entry for this inbox row in the transcript's loaded tail (bounded
+   * by the store). A tail that cannot be read counts as having none: a second
+   * copy of the line is the safer error than a message missing from the record.
+   */
+  private recordedEntry(key: string, inboxId: string): SessionMessage | undefined {
+    let messages: readonly SessionMessage[];
+    try {
+      messages = this.deps.sessions.get(key).messages;
+    } catch (err) {
+      log.warn({ err, sessionKey: key }, "Could not read the transcript's tail to check for this message's entry; writing it");
+      return undefined;
+    }
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m?.role === "user" && m.inboxId === inboxId) return m;
+    }
+    return undefined;
   }
 
   recordInboundItems(
@@ -63,10 +106,11 @@ export class InboundTranscript {
         log.info({ sessionKey: key, count: leftForReplay }, "Inbound messages left in the durable inbox for replay on next start");
       }
       if (items.length === 0) continue;
-      for (const { channel, message, userRecorded } of items) {
+      for (const { channel, message, userRecorded, inboxId } of items) {
         if (!userRecorded) {
           const groupOrigin = this.summonedGroupOrigin(channel, message, key, people);
-          this.appendInboundUser(key, channel, message, this.formatGroupText(channel, message, key, people), { webRequestId: true, ...(groupOrigin ? { groupOrigin } : {}) });
+          // Not marked recorded: the done mark below closes the row.
+          this.appendUser(key, channel, message, this.formatGroupText(channel, message, key, people), { webRequestId: true, ...(inboxId ? { inboxId } : {}), ...(groupOrigin ? { groupOrigin } : {}) });
         }
         this.deps.sessions.append(key, {
           role: "assistant",

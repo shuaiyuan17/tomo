@@ -56,6 +56,22 @@ export function buildSummonReminder(targets: string[], opts: { withOwnerDm?: boo
   );
 }
 
+/**
+ * The harness's line for messages the inbox replay dispatched again at start,
+ * on the prompt of the turn that answers them (numbered as a batch numbers
+ * them); empty when none was.
+ */
+function answeredLateNote(items: readonly Pick<InboundItem, "replayed">[]): string {
+  const late = items.flatMap((it, i) => (it.replayed ? [i + 1] : []));
+  if (late.length === 0) return "";
+  const which = items.length === 1
+    ? "The next message arrived"
+    : late.length === items.length
+      ? `These ${items.length} messages arrived`
+      : `${late.length === 1 ? "Message" : "Messages"} ${late.join(", ")} below arrived`;
+  return `${formatTomoEvent("inbox", `${which} before Tomo restarted and ${late.length === 1 ? "is" : "are"} being answered late.`, { name: "replay" })}\n`;
+}
+
 /** Activate a group chat by adding it to the channel's allowlist. */
 export async function activateGroupChat(router: Pick<OwnerRouter, "addToAllowlist">, channel: Channel, chatId: string): Promise<void> {
   try {
@@ -119,7 +135,7 @@ export class InboundTurns {
     userRecorded = false,
     inboxHooks?: InboxTurnHooks,
     /** The queued item, when there is one: the seq of its transcript entry is kept on it. */
-    item?: Pick<InboundItem, "recordedSeq" | "inboxId" | "deferredSince">,
+    item?: Pick<InboundItem, "recordedSeq" | "inboxId" | "deferredSince" | "replayed">,
   ): Promise<void> {
     if (this.deps.isRestoring()) {
       channel.settleMessage?.(message.id, "refused");
@@ -205,6 +221,7 @@ export class InboundTurns {
         ...(item?.recordedSeq !== undefined ? { recordedSeq: item.recordedSeq } : {}),
         ...(item?.inboxId ? { inboxId: item.inboxId } : {}),
         ...(item?.deferredSince !== undefined ? { deferredSince: item.deferredSince } : {}),
+        ...(item?.replayed ? { replayed: true as const } : {}),
       }],
       body: textForAgent,
       destination,
@@ -335,12 +352,13 @@ export class InboundTurns {
     // goes to the owner and the group hears send_message alone.
     const strict = !isDm && groupStrictDelivery(key, config);
     const strictNote = strict ? `\n${strictDeliveryReminder(key)}` : "";
+    const lateNote = answeredLateNote(items);
 
     try {
       await this.runUserTurn({
         key,
         // The body is what people wrote, framed; only the notes around it are the harness's.
-        promptText: `${switchNote}${neutralizeTomoEventTags(turn.body)}${reminder}${voiceNote}${strictNote}`,
+        promptText: `${switchNote}${lateNote}${neutralizeTomoEventTags(turn.body)}${reminder}${voiceNote}${strictNote}`,
         ...(transcriptSeqs.length > 0 ? { transcriptSeqs } : {}),
         sourceChannelName: last.channel.name,
         stampSource: stampSource(last.channel.name, last.message.client),

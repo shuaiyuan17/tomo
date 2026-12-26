@@ -30,23 +30,22 @@ type ScenarioName = keyof typeof SCENARIOS;
  * it reaches, the process killed just before it, then recovered (restart,
  * clean stop and start) and the whole trace checked. `dry`: codes the run
  * with no crash has (a clean stop cuts a turn short too). `deep`: the codes
- * `INGRESS_CRASH_DEPTH=2` adds by killing the recovery too: a replayed turn
- * killed leaves its "answered late" note (F7), a note's turn killed before it
- * settles has it read again (Q9).
+ * `INGRESS_CRASH_DEPTH=2` adds by killing the recovery too: a note's turn
+ * killed before it settles has it read again (Q9).
  */
 const CRASHES: Record<ScenarioName, { codes: Record<string, string>; dry?: Record<string, string>; deep?: Record<string, string> }> = {
-  ONE_IMESSAGE: { codes: { "waiting:a1": "F3" }, deep: { "late-note-left:dm:owner": "F7" } },
-  ONE_TELEGRAM: { codes: { "waiting:t1": "F3" }, deep: { "late-note-left:dm:owner": "F7" } },
-  STEER: { codes: { "order:s1:s2": "F1", "waiting:s1": "F3", "waiting:s2": "F3" }, deep: { "late-note-left:dm:owner": "F7", "told-twice:s1": "Q9" } },
-  STEER_INTO_CRON: { codes: { "waiting:c1": "F3" }, deep: { "late-note-left:dm:owner": "F7" } },
-  BATCH_BEHIND_CRON: { codes: { "order:b1:b2": "F1", "waiting:b1": "F3", "waiting:b2": "F3" }, deep: { "late-note-left:dm:owner": "F7" } },
-  TWO_KEYS: { codes: { "waiting:k1": "F3", "waiting:k2": "F3" }, deep: { "late-note-left:dm:owner": "F7", "late-note-left:telegram:-1001": "F7" } },
+  ONE_IMESSAGE: { codes: { "waiting:a1": "F3" } },
+  ONE_TELEGRAM: { codes: { "waiting:t1": "F3" } },
+  STEER: { codes: { "order:s1:s2": "F1", "waiting:s1": "F3", "waiting:s2": "F3" }, deep: { "told-twice:s1": "Q9" } },
+  STEER_INTO_CRON: { codes: { "waiting:c1": "F3" } },
+  BATCH_BEHIND_CRON: { codes: { "order:b1:b2": "F1", "waiting:b1": "F3", "waiting:b2": "F3" } },
+  TWO_KEYS: { codes: { "waiting:k1": "F3", "waiting:k2": "F3" } },
   // Dry: r1's interrupted note is queued after r3, sent while Tomo was down, already ran (F1), and
   // no turn wakes for it (F3); either fix has a turn read it.
   ACROSS_RESTART: {
     codes: { "order:r1:r3": "F1", "waiting:r1": "F1, F3", "waiting:r2": "F3", "waiting:r3": "F3" },
     dry: { "waiting:r1": "F1, F3" },
-    deep: { "late-note-left:dm:owner": "F7", "late-note-left:telegram:-1001": "F7", "told-twice:r1": "Q9" },
+    deep: { "told-twice:r1": "Q9" },
   },
 };
 

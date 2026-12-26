@@ -20,7 +20,7 @@ export interface InboxReplayDeps {
   taskRouting: Pick<TaskOwnerRouting, "taskHasOwnerMessage">;
   pendingNotesQueue: Pick<PendingNotesQueue, "queueNotesWith" | "queueNote">;
   getChannel(name: string): Channel | undefined;
-  /** `dispatchInbound`: live ingress's path, `recorded` when its user entry is in the transcript already. `keepWaiting`: a group's message that was waiting for the owner's session goes back to its place in that line (agent/deferred-group-turns.ts), which also decides when it has waited too long. */
+  /** `dispatchInbound`: live ingress's path, `recorded` when its user entry is in the transcript already, `replayed` so its turn says it is answered late. `keepWaiting`: a group's message that was waiting for the owner's session goes back to its place in that line (agent/deferred-group-turns.ts), which also decides when it has waited too long. */
   queue: Pick<InboundQueue, "dispatchInbound" | "keepWaiting">;
   /** Writes messages to the transcript with a not-processed marker. */
   transcript: Pick<InboundTranscript, "recordInboundItems">;
@@ -60,7 +60,7 @@ export class InboxReplay {
   private get pendingNotesQueue(): Pick<PendingNotesQueue, "queueNotesWith"> { return this.deps.pendingNotesQueue; }
   private getChannel(name: string): Channel | undefined { return this.deps.getChannel(name); }
   private queuePendingNote(sessionKey: string, note: string): boolean { return this.deps.pendingNotesQueue.queueNote(sessionKey, note); }
-  private dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined, recorded?: Pick<InboundItem, "userRecorded" | "recordedSeq">): boolean {
+  private dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined, recorded?: Pick<InboundItem, "userRecorded" | "recordedSeq" | "replayed">): boolean {
     return this.deps.queue.dispatchInbound(channel, message, resolution, inboxId, recorded);
   }
   private recordInboundItems(pending: Parameters<InboundTranscript["recordInboundItems"]>[0], marker: string): void {
@@ -73,8 +73,9 @@ export class InboxReplay {
 
   /**
    * Settle the previous run's inbox, once, after the channels are up.
-   * `received`: dispatched again through normal ingress, told as late (or put
-   * back in line for the owner's session). `started`: not rerun (tools may have
+   * `received`: dispatched again through normal ingress, its turn told it is
+   * answered late (`InboundItem.replayed`; or put back in line for the owner's
+   * session). `started`: not rerun (tools may have
    * run), with a note to check. Too old, channel gone, or past
    * {@link INBOX_MAX_REPLAYS} (owner told): recorded as not processed.
    * `countReplays: false` after a clean stop (`DurableInbox.takeCleanStop`; see {@link INBOX_MAX_REPLAYS}).
@@ -212,17 +213,10 @@ export class InboxReplay {
 
     const perSession = new Map<string, number>();
     for (const { rec } of replay) perSession.set(rec.resolution.sessionKey, (perSession.get(rec.resolution.sessionKey) ?? 0) + 1);
-    for (const [key, count] of perSession) {
-      this.queuePendingNote(key, formatTomoEvent(
-        "inbox",
-        `${count === 1 ? "The next message" : `The next ${count} messages`} arrived before Tomo restarted and ${count === 1 ? "is" : "are"} being answered late.`,
-        { name: "replay" },
-      ));
-      log.info({ sessionKey: key, count }, "Durable inbox: replaying messages received before the restart");
-    }
+    for (const [key, count] of perSession) log.info({ sessionKey: key, count }, "Durable inbox: replaying messages received before the restart");
     if (opts.countReplays) this.inbox.countReplays(replay.map(({ rec }) => rec.id));
     for (const { rec, channel } of replay) {
-      this.dispatchInbound(channel, restoreMessage(rec.message), rec.resolution, rec.id, recordedPart(rec));
+      this.dispatchInbound(channel, restoreMessage(rec.message), rec.resolution, rec.id, { ...recordedPart(rec), replayed: true });
     }
   }
 }

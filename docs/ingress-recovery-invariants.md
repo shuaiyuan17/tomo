@@ -65,7 +65,7 @@ The enumerated cases and their pinned codes are in `tests/helpers/ingress-cases.
 | `audience:<id>`, `audience-prompt:<id>` | Run on another session than it was admitted to, or a group's message run without the group's prompt. |
 | `stuck:<id>:<status>` | An inbox row still open once recovery has run and the process is idle. |
 | `transcript-twice:<id>` | Its user entry is in the transcript twice. |
-| `late-note-misplaced:<id>`, `late-note-left:<key>` | The "answered late" note rode a turn of a message that was not replayed, or still waits once all is idle. |
+| `late-note-misplaced:<id>`, `late-note-left:<key>` | The "answered late" framing rode a turn of a message that was not replayed, or a note carrying it still waits once all is idle. |
 | `split:<ids>` | Messages one prompt carried (a batch) were found in different row states by the next start. |
 | `nondeterministic:…`, `unhandled:…` | A crash run reached another point than its dry run did, or a live process left an unhandled rejection. |
 
@@ -139,9 +139,8 @@ Ranked by severity. Each one is pinned in a test (`pinnedIngress("F…")`); when
 | 1 | F3: a message a restart cut short gets no answer, and on some paths no word | High | High | M |
 | 2 | F1: a message sent while Tomo is down can be answered before older ones still in the inbox | Medium | Low to moderate | M |
 | 3 | F2: a message whose transcript entry cannot be written waits for the next start | Low | Low | S |
-| 4 | F7: an "answered late" note outlives its replay | Low | Low | S |
-| 5 | F5: the interrupted note names a file that is gone | Low | Low | XS |
-| 6 | F6: a message too old to answer loses its attachments without saying so | Low | Low | XS |
+| 4 | F5: the interrupted note names a file that is gone | Low | Low | XS |
+| 5 | F6: a message too old to answer loses its attachments without saying so | Low | Low | XS |
 
 Fixed findings keep their ids; each is a short record under "Fixed" below.
 
@@ -197,14 +196,6 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
 - **Fix** (S): report through `InboxCustody.reportFault` (as an unsaved acceptance is) and run the turn without the entry, or end the item with an error reply so the owner knows.
 - **Tests**: `ingress-faults` ("F2"), and `order:s1:s2` in `ingress-faults-two-messages`.
 
-### F7: an "answered late" note outlives its replay
-
-- **Sequence**: at start, `replayInbox` queues "The next message arrived before Tomo restarted and is being answered late" on the session's pending notes, then dispatches the row. If the process dies before that turn starts or while it runs, or the row is later given up or recorded stale, the note stays. Each further replay adds another. The next turn on the session, the owner's next new message, carries them.
-- **Owner sees**: an answer to a fresh message that apologises for lateness, or treats it as old.
-- **Likelihood**: low (a crash before the replayed message's turn starts; the given-up path always ends this way).
-- **Fix** (S): put the late framing in the replayed item's own prompt instead of the session's notes, or drop a session's replay notes when its replayed rows are given up or recorded.
-- **Tests**: `ingress-ir4-row-states` (the given-up test), the `late-note-left:` check, and the `deep` codes of `ingress-ir1-crashes-*` (`INGRESS_CRASH_DEPTH=2`: the replayed turn killed).
-
 ### F5: the interrupted note names an attachment's file as if it were there
 
 - **Sequence**: a message with a picture is `started` at the crash, and the file under `media/` is gone by the start (cleanup, a moved home). `formatInterruptedMessage` lists `[attachment image/jpeg: <path>]` without checking it.
@@ -225,11 +216,13 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
 
 What each fixed finding now guarantees, and the test that holds it.
 
-- **F8**: a note quoting what was said on the owner's session is owner-audience (`markOwnerAudience`): the interrupted-turn note `replayInbox` writes for a `dm:` key, and the browser's interrupted-requests note (`Agent.noteInterruptedWebRequests`). A summoned group's turn there (`holdOwnerAudience`) does not drain it; the owner's own next turn does. The other notes recovery queues on the owner's session are marked too (the stale sub-session note, the group give-up notice `tellDeferredGivenUp`, `skipped-message`) or quote nothing (the "answered late" note). A group's or task's note is unmarked: only a `dm:` key runs turns that are not its own audience. Held by `ingress-f8-interrupted-note-audience` (both sides) and `web-routing` ("holds the interrupted-browser-messages note back …").
+- **F8**: a note quoting what was said on the owner's session is owner-audience (`markOwnerAudience`): the interrupted-turn note `replayInbox` writes for a `dm:` key, and the browser's interrupted-requests note (`Agent.noteInterruptedWebRequests`). A summoned group's turn there (`holdOwnerAudience`) does not drain it; the owner's own next turn does. The other notes recovery queues on the owner's session are marked too (the stale sub-session note, the group give-up notice `tellDeferredGivenUp`, `skipped-message`). A group's or task's note is unmarked: only a `dm:` key runs turns that are not its own audience. Held by `ingress-f8-interrupted-note-audience` (both sides) and `web-routing` ("holds the interrupted-browser-messages note back …").
 
 - **F4**: once `Agent.stop` has begun (`state.stopping`), `InboundQueue.processInboundItems`, which every inbound turn passes on its way to start (a queued successor, a batch drain, a steer, a hand-off finishing during `quiesce`), starts none. Its rows stay `received` and the next start replays them whole; an item with no pending row (no inbox, Q5, or an acceptance that failed) is recorded as not processed through `recordInboundItems`, as the shutdown sweep records it. Nothing waits on the declined work: the session queue task returns, custody already given back stays valid because the row is durable, and the stop goes on to its clean-stop mark. Held by `ingress-ir8-shutdown` ("F4 (fixed)": both ways in, and the no-inbox case).
 
 - **F9**: a done mark that cannot be written (`DurableInbox.markDone`) is held in memory, as a start mark is: the row counts as consumed for this process (`isPending`, `get`, `pending`), and the mark is written ahead of the next inbox write of any kind, the clean-stop mark, or the close at stop, once each, never in a loop. Only a crash before then leaves an answered row `started` (a kill cannot know; `told-answered:` exempts it). Held by `ingress-ir4-row-states` ("F9 (fixed)": the next acceptance writes it; with no later message, the clean stop does), `durable-inbox` ("a consumed mark that cannot be written is held …"), and the faults enumeration, which pins no `told-answered:` code.
+
+- **F7**: the "answered late" framing rides the replayed message's own turn, never the session's pending notes. `replayInbox` dispatches each replayed row with `InboundItem.replayed`, a memory-only flag the item keeps through the batcher, the queue, deferral and a declined steer; the turn that answers it puts an `inbox`/`replay` envelope on its own prompt (`answeredLateNote` in `inbound-turns.ts`), naming the replayed messages by their number when a batch mixes them with fresh ones. A replay that never reaches its turn (a crash, a stop, a later give-up or stale record) leaves nothing behind, and the next start frames it again. This was chosen over dropping a session's replay notes when its rows close, which needs the notes tied to rows and a write for each close: the flag is less state. A message replayed to a sub-session gets no framing: it waits in the task's own queue like any other input. Held by `ingress-ir4-row-states` (the given-up test), `durable-inbox-agent` (the framing of a replayed batch, and of one mixed with a fresh message), and the `late-note-*` checks of every enumerated run, at `INGRESS_CRASH_DEPTH=2` too (no `deep` F7 code).
 
 ## Questions and trade-offs
 

@@ -150,7 +150,7 @@ export class InboundQueue {
     message: IncomingMessage,
     resolution: SessionResolution,
     inboxId: string | undefined,
-    recorded?: Pick<InboundItem, "userRecorded" | "recordedSeq">,
+    recorded?: Pick<InboundItem, "userRecorded" | "recordedSeq" | "replayed">,
   ): boolean {
     if (isTaskSessionKey(resolution.sessionKey)) {
       const delivered = this.deps.taskRouting.deliverToTask(channel, message, resolution, inboxId);

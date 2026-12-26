@@ -32,7 +32,7 @@ Every synchronous fs call the operation makes is a **point**, named `<op>:<role>
 | `summary-dup` | Two blocks with the compact's tag. |
 | `altered:<key>:<what>` | A kept record changed beyond its rewriter's own change (prune: stubbed results and `toolUseResult`; cap: `tomoUsageCapped`; repair: an empty text block filled). |
 | `reparented:<key>`, `dangling:<key>` | A kept record's parent changed to anything but a block; its parent was in the file and is gone. |
-| `order:<a>:<b>`, `raw-moved:<n>` | Kept records out of order; an unparseable line no longer between the same kept neighbours. Rotation `order:<file>`. |
+| `order:<a>:<b>`, `raw-moved:<n>` | Kept records out of order; an unparseable line not between the same kept neighbours as before. Rotation `order:<file>`. |
 | `misfiled:<seq>` | A transcript record in the wrong month's file. |
 | `chain-summary`, `chain-leaf` | The SDK's loader resumes without the new block, or not from the newest conversation record. |
 | `torn-session`, `missing-session` | The session ends in bytes no writer left unfinished; the file is gone. Rotation `torn-transcript`, `missing-transcript`. |

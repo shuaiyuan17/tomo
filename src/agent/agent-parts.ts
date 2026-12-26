@@ -453,8 +453,8 @@ export function buildAgentParts(state: AgentState) {
     handleTurnComplete: (key) => { restarts.handleTurnComplete(key); },
     onCompacted: (key) => {
       contextNudger.noteCompacted(key);
-      // A compact the session just loaded: one held turn may try it.
-      contextBlock.compacted(key, true);
+      // A compact the session just loaded: the refusal was of the file before it.
+      ports.forceCompactor.get().fileChanged(key);
     },
     maybeNudgeCompact: (key, ctx = liveSessionManager.lastResult(key)) => contextNudger.maybeNudgeCompact(key, ctx),
     onContextOverflow: (key, reading, reason) => ports.forceCompactor.get().maybeStart(key, reading, reason),
@@ -565,6 +565,8 @@ export function buildAgentParts(state: AgentState) {
     isStopping: () => state.stopping,
     workspaceDir: () => config.workspaceDir,
     sdkSessionsDir: () => config.sdkSessionsDir,
+    // A shorter conversation may fit: one held turn tries it.
+    rewound: (key) => ports.forceCompactor.get().fileChanged(key),
   } satisfies AllDeps<RewindCoordinatorDeps>);
   /** Group turns waiting until the owner's session can be reloaded without their private context. */
   const deferredTurns = new DeferredGroupTurns({
@@ -755,18 +757,13 @@ export function buildAgentParts(state: AgentState) {
     providerModels: runtime.providerModels,
     closeForNewSession: (key) => {
       liveSessionManager.closeForNewSession(key);
-      // /new: the conversation that was too full is left behind.
-      contextBlock.open(key, "the session started over");
+      // /new: the conversation that was too full is left behind, and what the compactor knew of it.
+      forceCompactor.startedOver(key);
       usageLimitWakes.settled(key);
     },
     closeToResume: (key) => liveSessionManager.closeToResume(key),
     isSessionLive: (key) => liveSessionManager.isAlive(key),
-    rewindSession: async (key, count) => {
-      const rewound = await rewinds.rewind(key, count);
-      // A shorter conversation may fit: one held turn tries it.
-      if (!rewound.nothingToRewind) contextBlock.compacted(key, true);
-      return rewound;
-    },
+    rewindSession: (key, count) => rewinds.rewind(key, count),
     queuePendingNote: (key, note) => pendingNotesQueue.queueNote(key, note),
     getExternalMcpStatuses: (key) => mcpOAuthManager.getServerStatuses(config.mcpServers ?? {}, liveSessionManager.mcp.mountedExternalMcpServers(key)),
     readLiveMcpStatus: (key) => liveSessionManager.mcp.readMcpStatus(key),

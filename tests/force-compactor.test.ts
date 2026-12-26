@@ -530,6 +530,55 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
     expect(gate.isBlocked("dm:owner")).toBe(false);
   });
 
+  it("a /rewind or a compact the session loaded ends the refusal: the gate does not close on the file as it was", async () => {
+    const { fc, gate, paused, refusedTurn } = gated({ compact: vi.fn(async () => okReport({ pruned: null, summarized: [], usageCapped: 0 })) });
+    for (let i = 0; i < FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
+    expect(fc.blocked("dm:owner")).toMatchObject({ reason: "gave-up" });
+    fc.fileChanged("dm:owner");
+    expect(fc.blocked("dm:owner")).toBeUndefined();
+    const run = vi.fn(async () => true);
+    await gate.through("dm:owner", { kind: "heartbeat" }, run);
+    expect(run).toHaveBeenCalledOnce();
+    expect(paused()).toHaveLength(0);
+  });
+
+  describe("the conversation starts over (/new)", () => {
+    it("forgets the old conversation's refusal and its runs: the gate opens, and a refused turn in the new one is compacted, not given up on", async () => {
+      const { fc, gate, paused, refusedTurn } = gated();
+      for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
+      expect(gate.isBlocked("dm:owner")).toBe(true);
+      fc.startedOver("dm:owner");
+      expect(gate.isBlocked("dm:owner")).toBe(false);
+      expect(fc.blocked("dm:owner")).toBeUndefined();
+      const run = vi.fn(async () => true);
+      await gate.through("dm:owner", { kind: "heartbeat" }, run);
+      expect(run).toHaveBeenCalledOnce();
+      expect(await refusedTurn()).toBe(true);
+      expect(paused()).toHaveLength(1);
+    });
+
+    it("a result that waited for the next turn is not told of the new conversation", async () => {
+      const { fc, deps, refusedTurn } = gated();
+      await refusedTurn();
+      deps.notifyOwner.mockClear();
+      fc.startedOver("dm:owner");
+      fc.maybeStart("dm:owner", reading(100), "threshold");
+      expect(deps.notifyOwner).not.toHaveBeenCalled();
+    });
+
+    it("a run still going when it starts over keeps nothing and tells nothing when it ends", async () => {
+      const { fc, gate, deps } = gated({ compact: vi.fn(async () => nothingChanged()) });
+      for (let i = 0; i < FORCE_COMPACT_FAILED_BLOCKS; i++) {
+        expect(fc.maybeStart("dm:owner", refusedReading(), "prompt-too-long")).toBe(true);
+        fc.startedOver("dm:owner");
+        await fc.running("dm:owner");
+      }
+      expect(deps.notifyOwner).not.toHaveBeenCalled();
+      expect(gate.isBlocked("dm:owner")).toBe(false);
+      expect(fc.blocked("dm:owner")).toBeUndefined();
+    });
+  });
+
   it("a run that changed nothing leaves the refusal standing: at the hourly limit the gate closes on the next automated turn, and the owner is told once", async () => {
     const { fc, gate, paused, refusedTurn } = gated({ compact: vi.fn(async () => okReport({ pruned: null, summarized: [], usageCapped: 0 })) });
     for (let i = 0; i < FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();

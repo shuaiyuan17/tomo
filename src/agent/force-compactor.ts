@@ -79,6 +79,8 @@ export class ForceCompactor {
   private failedInARow = new Map<string, number>();
   /** Keys whose last word on size is a refusal: no turn has reached the model since, and no run has changed the file. */
   private refusedForSize = new Set<string>();
+  /** Bumped when a key's conversation starts over: a run that began on the old one settles nothing. */
+  private conversations = new Map<string, number>();
   private readonly now: () => number;
   private readonly shutdown = new AbortController();
 
@@ -161,6 +163,36 @@ export class ForceCompactor {
     return undefined;
   }
 
+  /**
+   * The key's conversation started over (/new). What this knew of the old one
+   * (its refusal, its runs this hour, a result waiting for the next turn) says
+   * nothing of the new one: kept, it would close the gate again on the next
+   * automated turn and tell the owner a second time. The gate opens.
+   */
+  startedOver(key: string): void {
+    this.conversations.set(key, this.conversationOf(key) + 1);
+    this.runs.delete(key);
+    this.refusedForSize.delete(key);
+    this.failedInARow.delete(key);
+    this.pendingVerify.delete(key);
+    this.gateFor(key)?.open(key, "the session started over");
+  }
+
+  /**
+   * The key's file changed outside a forced compaction (a /rewind, a compact
+   * the session loaded): the refusal was of the file as it was, and one held
+   * turn may try the new one. The runs this hour still count.
+   */
+  fileChanged(key: string): void {
+    this.refusedForSize.delete(key);
+    this.failedInARow.delete(key);
+    this.gateFor(key)?.compacted(key, true);
+  }
+
+  private conversationOf(key: string): number {
+    return this.conversations.get(key) ?? 0;
+  }
+
   /** A block began (here, or on the gate's own question): the owner is told once. */
   tellPaused(key: string, reason: ContextBlockReason): void {
     // A wait for the summary model has its own notice, sent as the wait begins.
@@ -216,7 +248,7 @@ export class ForceCompactor {
       return "deferred";
     }
     recent.push(now);
-    const run: Promise<void> = this.run(hold, args)
+    const run: Promise<void> = this.run(hold, { ...args, conversation: this.conversationOf(key) })
       .catch((err) => { log.error({ err, key }, "Forced compaction failed"); return undefined; })
       .then((after) => {
         if (this.inFlight.get(key) === run) this.inFlight.delete(key);
@@ -228,7 +260,7 @@ export class ForceCompactor {
   }
 
   /** Resolves with what is left to do once the run is no longer in flight (the gate's part). */
-  private async run(hold: ForceCompactHold, args: RunArgs): Promise<(() => void) | undefined> {
+  private async run(hold: ForceCompactHold, args: RunArgs & { conversation: number }): Promise<(() => void) | undefined> {
     const { key } = hold;
     log.warn({ key, reason: args.reason, pct: args.beforePct }, "Context full: the harness is compacting the session itself");
     let interrupted: RunningTaskRecord[] = [];
@@ -285,6 +317,11 @@ export class ForceCompactor {
         }
       }
       hold.release();
+    }
+    if (args.conversation !== this.conversationOf(key)) {
+      // /new while it ran: what it found is about a conversation that is gone.
+      log.info({ key, failure }, "Forced compaction ended after the conversation started over; its result is not kept");
+      return undefined;
     }
     if (failure || !report) return this.settleFailed(key, args, report, failure);
     return this.settleDone(key, args, report, interrupted.length);

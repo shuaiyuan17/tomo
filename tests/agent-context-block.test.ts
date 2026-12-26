@@ -1,3 +1,4 @@
+import { mkdirSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
@@ -8,9 +9,16 @@ vi.mock("../src/lcm/force-compact.js", async (original) => ({
   ...await original<typeof import("../src/lcm/force-compact.js")>(),
   forceCompactSession: vi.fn(),
 }));
+// /rewind's disk step: the fork it would write. The command and the wiring after it are real.
+const prepareRewind = vi.hoisted(() => vi.fn());
+vi.mock("../src/agent/session-rewind.js", async (original) => ({
+  ...await original<typeof import("../src/agent/session-rewind.js")>(),
+  prepareSessionRewind: prepareRewind,
+}));
 
 import { FORCE_COMPACT_MAX_PER_HOUR } from "../src/agent/force-compactor.js";
 import { ownerT } from "../src/i18n/index.js";
+import { appendCompactTrigger } from "../src/lcm/compact.js";
 import { forceCompactSession, type ForceCompactReport } from "../src/lcm/force-compact.js";
 import { log } from "../src/logger.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
@@ -176,22 +184,100 @@ describe("a session too full for a turn, after forced compaction gave up", () =>
     }
   });
 
-  it("/new opens it: the conversation that was too full is left behind", async () => {
-    const { agent, tg } = await ownerSession();
-    try {
-      await untilCompactionGivesUp(agent, tg);
-      const cron = agent.handleCronMessage(formatTomoEvent("cron", "Say good morning.", { name: "morning" }), KEY, { jobId: "job-1", jobName: "morning" });
-      await drainQueue(agent);
-      expect(agent.isContextBlocked(KEY)).toBe(true);
+  describe("the conversation starts over or changes: /new, /rewind, a compact the session loads", () => {
+    it("/new, the command itself: what waited runs, with no model call for the command", async () => {
+      const { agent, tg } = await ownerSession();
+      try {
+        await untilCompactionGivesUp(agent, tg);
+        const cron = agent.handleCronMessage(formatTomoEvent("cron", "Say good morning.", { name: "morning" }), KEY, { jobId: "job-1", jobName: "morning" });
+        await drainQueue(agent);
+        expect(agent.isContextBlocked(KEY)).toBe(true);
+        const before = modelCalls().length;
 
-      mockSdk.responseFn = () => "Good morning.";
-      await tg.simulateMessage(makeMsg({ text: "/new" }));
-      await expect(cron).resolves.toBe(true);
-      expect(agent.isContextBlocked(KEY)).toBe(false);
-      expect(modelCalls().at(-1)).toContain("Say good morning");
-    } finally {
-      await agent.stop();
-    }
+        mockSdk.responseFn = () => "Good morning.";
+        await tg.simulateCommand("new", "12345", "Owner", undefined, "12345");
+        expect(tg.sent.at(-1)?.text).toContain("New session");
+        expect(agent.isContextBlocked(KEY)).toBe(false);
+        await waitFor(() => expect(modelCalls()).toHaveLength(before + 1));
+        expect(modelCalls().at(-1)).toContain("Say good morning");
+        await expect(cron).resolves.toBe(true);
+      } finally {
+        await agent.stop();
+      }
+    });
+
+    it("/new with nothing waiting: the next automated turn runs in the new conversation, and the owner is not told a second time", async () => {
+      const { agent, tg } = await ownerSession();
+      try {
+        await untilCompactionGivesUp(agent, tg);
+        expect(pausedNotices(tg)).toHaveLength(1);
+        mockSdk.responseFn = () => "NO_REPLY";
+        await tg.simulateCommand("new", "12345", "Owner", undefined, "12345");
+        const before = modelCalls().length;
+
+        // A heartbeat before the owner's next message.
+        await agent.handleContinuity(formatTomoEvent("heartbeat", "It is 03:00. Free time."));
+        await drainQueue(agent);
+        expect(modelCalls()).toHaveLength(before + 1);
+        expect(modelCalls().at(-1)).toContain("It is 03:00");
+        expect(agent.isContextBlocked(KEY)).toBe(false);
+        expect(pausedNotices(tg)).toHaveLength(1);
+      } finally {
+        await agent.stop();
+      }
+    });
+
+    it("/rewind, the command itself: the shorter conversation is tried by one held turn", async () => {
+      const { agent, tg } = await ownerSession();
+      try {
+        prepareRewind.mockReset().mockImplementation(async (_sid: string, count: number) =>
+          ({ sessionId: "fork-1", count, preview: "earlier", assertUnchanged: () => {}, discard: async () => {} }));
+        await untilCompactionGivesUp(agent, tg);
+        const cron = agent.handleCronMessage(formatTomoEvent("cron", "Say good morning.", { name: "morning" }), KEY, { jobId: "job-1", jobName: "morning" });
+        const notice = agent.handleCronMessage(formatTomoEvent("credential", "The owner stored it.", { name: "result" }), KEY, { showTyping: false });
+        await drainQueue(agent);
+        const before = modelCalls().length;
+
+        mockSdk.responseFn = () => "Good morning.";
+        await tg.simulateCommand("rewind", "12345", "Owner", "1", "12345");
+        expect(prepareRewind).toHaveBeenCalledOnce();
+        // The oldest held turn is the probe; it reached the model, so the rest follow.
+        await waitFor(() => expect(modelCalls()).toHaveLength(before + 2));
+        expect(modelCalls()[before]).toContain("Say good morning");
+        expect(modelCalls()[before + 1]).toContain('type="credential"');
+        await expect(cron).resolves.toBe(true);
+        await expect(notice).resolves.toBe(true);
+        expect(agent.isContextBlocked(KEY)).toBe(false);
+      } finally {
+        await agent.stop();
+      }
+    });
+
+    it("a compact the session loads at the end of a turn (published from a terminal during it) is tried by one held turn", async () => {
+      const { agent, tg } = await ownerSession();
+      try {
+        await untilCompactionGivesUp(agent, tg);
+        const cron = agent.handleCronMessage(formatTomoEvent("cron", "Say good morning.", { name: "morning" }), KEY, { jobId: "job-1", jobName: "morning" });
+        await drainQueue(agent);
+        const sid = agentInternals(agent).sessions.getSdkSessionId(KEY)!;
+        mockSdk.responseFn = (text) => {
+          if (!text.includes("compacting by hand")) return "Good morning.";
+          // `tomo lcm daily` publishes while this turn runs; the turn itself is still refused.
+          mkdirSync(mockConfig.sdkSessionsDir, { recursive: true });
+          appendCompactTrigger(sid, mockConfig.sdkSessionsDir, "compact");
+          mockSdk.nextResult = { subtype: "success", is_error: true, result: "Prompt is too long" };
+          return [];
+        };
+        const before = modelCalls().length;
+        await ownerWrites(agent, tg, "compacting by hand");
+        await waitFor(() => expect(modelCalls()).toHaveLength(before + 2));
+        expect(modelCalls()[before + 1]).toContain("Say good morning");
+        await expect(cron).resolves.toBe(true);
+        expect(agent.isContextBlocked(KEY)).toBe(false);
+      } finally {
+        await agent.stop();
+      }
+    });
   });
 
   it("at shutdown gives a held scheduled job back as refused: it is still due after the restart", async () => {

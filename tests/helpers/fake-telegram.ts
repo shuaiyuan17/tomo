@@ -139,7 +139,7 @@ const TELEGRAM_FILE_LIMIT = 20 * 1024 * 1024;
 const DEFAULT_TYPES_OFF = new Set(["chat_member", "message_reaction", "message_reaction_count"]);
 
 /** The first unclosed legacy-Markdown entity, as Telegram's byte offset; null when it parses (the subset described above). */
-export function legacyMarkdownError(text: string): number | null {
+function legacyMarkdownError(text: string): number | null {
   let i = 0;
   while (i < text.length) {
     const c = text[i]!;

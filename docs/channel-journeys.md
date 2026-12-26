@@ -104,6 +104,7 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
 | `inbound-breaks` | covered | covered | n/a: receives over HTTP |
 | `watch-dies-before-first-row` | n/a: Telegram keeps unconfirmed updates | covered (pins CJ2) | n/a: receives over HTTP |
 | `restart-before-ack` | covered | covered | n/a: no transport acknowledgement |
+| `restart-during-photo-download` | covered | n/a: a still-downloading attachment is not modelled | n/a: uploads before it sends |
 | `queued-behind-media-crash` | covered (pins a stated cost) | n/a: imsg acknowledges after the hand-off | n/a: journals before it answers |
 | `restart-after-ack` | covered | covered | n/a: no transport acknowledgement |
 | `kill-after-reply` | covered (pins CJ1) | covered (pins CJ1) | not covered: no browser test kills the daemon mid-turn |
@@ -151,7 +152,43 @@ Pinned with `pinnedJourney("<id>")`, so a fix fails the pin and says to update t
 
 ## Mutation record
 
-The journeys were checked by breaking one production line at a time in a scratch copy and running them. A mutant is killed when a journey fails. See the PR description of the change that added this file for the list; add a row there when a new journey kills a mutant no other did.
+Each mutant broke one production line in a scratch copy; the journeys then ran on both channels. A mutant is killed when at least one journey fails. When a new journey kills a mutant that no other journey catches, add it here.
+
+| Mutant (one line changed) | Killed by |
+|---|---|
+| Telegram: text chunk limit 4096 → 8192 | `dm-long-reply` |
+| Telegram: no plain-text resend on a Markdown parse error | `dm-special-characters` (and two restart journeys whose replies happen to hold unpaired Markdown characters) |
+| Telegram: `reply_parameters` never sent | `group-addressed` |
+| Telegram: a `GrammyError` not marked nothing-sent | `send-fails-once`, `send-fails-for-good`, `provider-busy` |
+| Telegram: `ingest` hands grammY back before custody | `restart-during-photo-download` |
+| Telegram: a long caption kept on the photo | `dm-media-long-words` |
+| Telegram: reactions not in `allowed_updates` | `reaction-in` |
+| iMessage: a non-iMessage DM row not dropped | `sms-dm-dropped` (the `any;-;` shape) |
+| iMessage: a non-iMessage group row keeps its sender | `sms-in-group-unverified` |
+| iMessage: cursor advanced before the hand-off | `restart-before-ack` |
+| iMessage: resubscribe without `since_rowid` | `inbound-breaks` |
+| iMessage: text chunk limit 4000 → 8000 | `dm-long-reply` |
+| iMessage: Tomo's own rows not skipped | the run hangs (Tomo answers its own rows): a CI timeout catches it, not an assertion |
+| iMessage: cursor never persisted | `restart-before-ack`, `restart-after-ack`, `sms-dm-dropped` |
+| Router: an unlisted group admitted | `unlisted-group-dropped` |
+| Owner handle compared with `===` | every iMessage owner journey |
+| Dispatcher: an inbox duplicate dispatched again | `restart-before-ack` |
+| Dispatcher: a paused group not dropped | `pause-resume` |
+| Router: summon ignored | `summon-dismiss` |
+| `/new` keeps the live session; `/new` keeps the SDK session id (two mutants) | `new-mid-turn` |
+| Group reply not threaded to its message | `group-addressed` |
+| Delivery: a nothing-sent failure not re-sent | `send-fails-once`, `send-fails-for-good`, `provider-busy` |
+| Delivery: every failure re-sent | `send-ambiguous` |
+| Delivery: Telegram's `retry_after` ignored | `provider-busy` |
+| Delivery: the undelivered-block note not queued | `send-fails-for-good` |
+
+Survivors, and why:
+
+- **Telegram: an `@username` mention found by text ignored.** Equivalent here: the entity check finds it too, and Telegram always sends a `mention` entity.
+- **Router: an `SMS;-;` DM GUID admitted.** A second layer: the channel's `rowOrigin` drops the row first.
+- **Delivery: a bare `NO_REPLY` block shipped by the turn runner.** A second layer: `deliverResponse` drops it.
+- **Notices: the persisted last-active chat ignored.** With `replyPolicy: last-active` the configured target is the same chat.
+- **Notices: a target that is not one of the owner's handles accepted.** No journey makes the owner's reply target a group, so the guard is not reached.
 
 ## Not covered, and why
 

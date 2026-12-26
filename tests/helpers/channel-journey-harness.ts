@@ -53,7 +53,7 @@ import { INGRESS_FAKE_TIMERS } from "./ingress-runner.js";
  */
 
 /** Far from any real date, so nothing can lean on the machine's clock. */
-export const JOURNEY_EPOCH = new Date("2034-03-15T09:30:00Z");
+const JOURNEY_EPOCH = new Date("2034-03-15T09:30:00Z");
 
 export const OWNER = {
   name: "owner",

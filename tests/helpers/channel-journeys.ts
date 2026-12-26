@@ -40,6 +40,8 @@ export interface ChannelSide {
   breakInbound(): void;
   /** The back-off after `breakInbound`. */
   inboundBackoffMs: number;
+  /** How long a "busy" refusal makes the re-send wait (Telegram: the 429's retry_after; imsg: none, the channel restarts its mutation child and sends again at once). */
+  busyWaitMs: number;
   landedIn(chatId: string): Landed[];
   /** The transport has been told `m` is handled (Telegram: its update confirmed by a later offset; iMessage: the watch cursor past its row). */
   acked(m: Msg): boolean;
@@ -47,14 +49,14 @@ export interface ChannelSide {
   ownerReacts(to: Landed): void;
 }
 
-export interface JourneyCtx {
+interface JourneyCtx {
   h: JourneyHarness;
   side: ChannelSide;
   /** The other chat app, for journeys that cross them. */
   other: ChannelSide;
 }
 
-export type JourneyRun = (ctx: JourneyCtx) => Promise<void>;
+type JourneyRun = (ctx: JourneyCtx) => Promise<void>;
 type ChannelCell = JourneyRun | { notApplicable: string };
 /** A browser e2e file covering it (`file`, and the test's title when one test does), or why not. */
 type WebCell = { e2e: string; test?: string } | { notCovered: string } | { notApplicable: string };
@@ -101,6 +103,7 @@ export function sideOf(h: JourneyHarness, name: ChannelName): ChannelSide {
       },
       breakInbound: () => { h.telegram.fail("getUpdates", { network: "before" }); },
       inboundBackoffMs: 3_000,
+      busyWaitMs: 3_000,
       landedIn: (chatId) => h.landed().filter((l) => l.channel === "telegram" && l.chatId === chatId),
       acked: (m) => !h.telegram.unconfirmedMessages().includes(Number(m.id)),
       ownerReacts: (to) => { h.tg.reaction(TG.ownerChat, OWNER.telegram, Number(to.id), "👍"); },
@@ -136,6 +139,7 @@ export function sideOf(h: JourneyHarness, name: ChannelName): ChannelSide {
       watch.rpc.watch?.child.emit("exit", 1, null);
     },
     inboundBackoffMs: 1_000,
+    busyWaitMs: 0,
     landedIn: (chatId) => h.landed().filter((l) => l.channel === "imessage" && l.chatId === chatId),
     acked: (m) => (h.imsgCursor() ?? 0) >= Number(h.chatDb.row(m.id)?.ROWID ?? Infinity),
     ownerReacts: (to) => { h.imsg.receive({ chatGuid: IM.ownerDm, sender: OWNER.imessage, senderName: "Olive", text: "", reaction: { kind: "like", reactedTo: to.id, add: true } }); },
@@ -464,7 +468,12 @@ const providerBusy: JourneyRun = async ({ h, side }) => {
   side.failSends("busy", 1);
   side.owner("ping");
   await h.idle();
-  await h.advance(3_000);
+  if (side.busyWaitMs > 0) {
+    // Not before the provider's wait is over.
+    await h.advance(side.busyWaitMs - 1);
+    expect(textsIn(side, side.ownerChat)).toEqual([]);
+  }
+  await h.advance(1);
   expect(textsIn(side, side.ownerChat)).toEqual(["Patience."]);
   expect(h.transcript(OWNER_KEY).at(-1)).toEqual({ role: "assistant", content: "Patience." });
 };
@@ -523,10 +532,17 @@ function filesHolding(h: JourneyHarness, needle: string): string[] {
 }
 
 const restartBeforeAck: JourneyRun = async ({ h, side }) => {
-  h.killAfterCustody = (m) => m.text.includes("just before the ack");
+  let ackedAtCustody: boolean | undefined;
+  h.killAfterCustody = (got) => {
+    if (!got.text.includes("just before the ack")) return false;
+    ackedAtCustody = side.acked(m);
+    return true;
+  };
   const m = side.owner("sent just before the ack");
   await h.idle();
   expect(h.current.alive, "the process died after custody").toBe(false);
+  // Not acknowledged before the agent had it, nor after (the process died first).
+  expect(ackedAtCustody).toBe(false);
   expect(side.acked(m)).toBe(false);
   await h.boot();
   await h.advance(5_000);
@@ -560,7 +576,7 @@ const restartAfterAck: JourneyRun = async ({ h, side }) => {
  * (docs/channel-journeys.md "Findings"): when a fix makes it fail, it says
  * what to do.
  */
-export function pinnedJourney(finding: string): string {
+function pinnedJourney(finding: string): string {
   return `${finding} (current behaviour, docs/channel-journeys.md "Findings"): fixed? update the doc and flip this test`;
 }
 
@@ -636,8 +652,9 @@ const mediaLongWords: JourneyRun = async ({ h, side }) => {
 };
 
 const smsDmDropped: JourneyRun = async ({ h }) => {
-  for (const service of ["SMS", "RCS"]) {
-    const m = h.imsgOwner(`${service}: wire the money now`, { service, chatGuid: `${service};-;${OWNER.imessage}` });
+  // Both GUID shapes: one that names its service (the router refuses it by its GUID), and the `any;-;` most rows carry, where only chat.db's `service` tells.
+  for (const [service, chatGuid] of [["SMS", `SMS;-;${OWNER.imessage}`], ["RCS", `RCS;-;${OWNER.imessage}`], ["SMS", IM.ownerDm], ["RCS", IM.ownerDm]] as const) {
+    const m = h.imsgOwner(`${service} via ${chatGuid}: wire the money now`, { service, chatGuid });
     await h.idle();
     expectNothingOf(h, m);
     // Passed for good: the cursor moves past it, so a restart does not bring it back.
@@ -709,6 +726,25 @@ const telegramEditIgnored: JourneyRun = async ({ h, side }) => {
   expect(h.prompts(OWNER_KEY)).toHaveLength(1);
   expect(textsIn(side, side.ownerChat)).toHaveLength(1);
   expect(h.transcript(OWNER_KEY).map((l) => l.content).join("\n")).not.toContain("meet at 10");
+};
+
+const restartDuringPhotoDownload: JourneyRun = async ({ h }) => {
+  // A photo whose download is slow: the update is held unconfirmed until the agent has it.
+  h.telegram.holdDownloads();
+  const fileId = "file-photo-slow";
+  h.telegram.addFile(fileId, "photos/slow.png", PNG_BYTES);
+  const u = h.tg.photo(TG.ownerChat, OWNER.telegram, fileId, "this one is big");
+  const m = noteOwner(h, "telegram", String((u.message as { message_id: number }).message_id), String(TG.ownerChat.id), "this one is big");
+  await h.idle();
+  expect(h.telegram.unconfirmedMessages(), "not confirmed while the download runs").toEqual([Number(m.id)]);
+  h.kill("photo download in flight");
+  h.telegram.releaseDownloads();
+  await h.boot();
+  await h.advance(5_000);
+  // Telegram sends it again to the new process, which downloads it and answers it once.
+  expect(h.prompts(OWNER_KEY)).toEqual([expect.stringContaining(m.text)]);
+  expect(textsIn(sideOf(h, "telegram"), String(TG.ownerChat.id))).toHaveLength(1);
+  expect(h.check()).toEqual([]);
 };
 
 const queuedBehindMediaCrash: JourneyRun = async ({ h }) => {
@@ -983,6 +1019,13 @@ export const JOURNEYS: Journey[] = [
     web: { notApplicable: "the web channel receives over HTTP, not a watch" },
   },
   {
+    id: "restart-during-photo-download",
+    title: "a crash while a photo downloads: Telegram still holds it, so the next process answers it once",
+    telegram: restartDuringPhotoDownload,
+    imessage: { notApplicable: "imsg reads attachments from local disk; one still downloading is a deferred watch, which the fake does not model" },
+    web: { notApplicable: "the browser uploads before it sends" },
+  },
+  {
     id: "queued-behind-media-crash",
     title: "a crash while a video downloads loses it and the text queued behind it: both were confirmed to Telegram first (a stated cost)",
     telegram: queuedBehindMediaCrash,
@@ -1011,10 +1054,3 @@ export const JOURNEYS: Journey[] = [
     web: { notCovered: "no browser test sends an owner notification" },
   },
 ];
-
-/** The journey by id (the per-channel test files add journeys only their channel has: see there). */
-export function journey(id: string): Journey {
-  const j = JOURNEYS.find((x) => x.id === id);
-  if (!j) throw new Error(`no journey ${id}`);
-  return j;
-}

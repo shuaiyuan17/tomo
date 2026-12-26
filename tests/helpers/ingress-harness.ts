@@ -130,8 +130,8 @@ export type FaultKind = "ioerr" | "busy" | "full";
 
 /** Kill world `world` before its point `at`, or before its first point of `kind`. */
 export interface CrashPlan { world: number; at?: number; kind?: PointKind }
-/** Fail the point at `at`, and the next `times - 1` points of the same kind in that world (a failure that persists). */
-export interface FaultPlan { world: number; at: number; kind: FaultKind; times?: number }
+/** Fail the point at `at` (or the first of kind `on`), and the next `times - 1` points of the same kind in that world (a failure that persists). */
+export interface FaultPlan { world: number; at?: number; on?: PointKind; kind: FaultKind; times?: number }
 
 /** The provider's side of one channel: every message it was sent, and which it was told were taken. Outlives every world. */
 class Source {
@@ -150,14 +150,21 @@ export type TraceEvent =
   | { type: "ack"; world: number; id: string; durable: boolean }
   | { type: "deliver"; world: number; chatId: string; text: string }
   | { type: "fault"; world: number; point: string }
-  | { type: "ownerCancel"; world: number; key: string; what: string };
+  /** `ids`: the messages on the key the cancel can account for (its open rows, and what the key's last turn took). */
+  | { type: "ownerCancel"; world: number; key: string; what: string; ids: string[] };
 
 /**
  * One world's channel: hands the provider's messages to the Agent and keeps
  * the custody outcome on the `Source`. imsg acknowledges (moves its cursor)
  * only after a hand-off that resolved true; Telegram's update is confirmed
- * at the next poll whatever the handler did. Both deliver at `start()` every
- * message the provider was never told was taken.
+ * whatever the handler did. Both deliver at `start()` every message the
+ * provider was never told was taken.
+ *
+ * Not modelled (docs/ingress-recovery-invariants.md, "Harness fidelity"):
+ * Telegram confirms at its next `getUpdates`, not at once, and confirms a
+ * detached (voice) or chat-chained update before it reaches custody; imsg
+ * gives up on a row that keeps failing for a reason other than storage only
+ * after a time window too, where this gives up after three tries.
  */
 class ScriptedChannel implements Channel {
   readonly name: ChannelKind;
@@ -166,6 +173,11 @@ class ScriptedChannel implements Channel {
   private commandHandler: CommandHandler | null = null;
   private ingesting = true;
   private deaf = false;
+  /** imsg: a row whose hand-off failed for storage holds every later row until it is taken (`isStorageFailure`, imsg-rpc.ts). */
+  private blocked = false;
+  /** imsg: rows this process gave up on (its cursor moved past them). */
+  private readonly givenUp = new Set<string>();
+  private quiesceHold: Promise<void> | undefined;
 
   constructor(private readonly h: IngressHarness, private readonly world: World, private readonly source: Source) {
     this.name = source.name;
@@ -177,14 +189,21 @@ class ScriptedChannel implements Channel {
   startTyping(): () => void { return () => {}; }
 
   async start(): Promise<void> {
-    for (const m of this.source.unacked()) await this.deliver(m);
+    for (const m of this.source.unacked()) if (!this.source.acked.has(m.id)) await this.deliver(m);
   }
 
   closeIngestion(): void { this.ingesting = false; }
   /** Set by a test: the channel's quiesce rejects, as a channel that cannot settle its in-flight hand-offs does. */
   failQuiesce = false;
   async quiesce(): Promise<void> {
+    await this.quiesceHold;
     if (this.failQuiesce) throw new Error("quiesce failed (injected)");
+  }
+  /** Hold `quiesce()` (a stop waits here) until the returned release is called. */
+  holdQuiesce(): () => void {
+    let release!: () => void;
+    this.quiesceHold = new Promise<void>((resolve) => { release = resolve; });
+    return () => { this.quiesceHold = undefined; release(); };
   }
   async teardown(): Promise<void> {}
   async stop(): Promise<void> { this.closeIngestion(); }
@@ -201,9 +220,24 @@ class ScriptedChannel implements Channel {
   /**
    * Hand `m` over. imsg's failed hand-off halts its watch at that row and
    * resubscribes from it (`recoverFromGap`), so the row is tried again
-   * before any later one; modelled as two immediate retries.
+   * before any later one; modelled as two immediate retries. A row that
+   * failed for storage is never given up on: it blocks the rows after it,
+   * and each later delivery tries the backlog again from it, in order.
    */
   async deliver(m: Msg, inFlight = false): Promise<void> {
+    if (!this.blocked) {
+      await this.deliverOne(m, inFlight);
+      return;
+    }
+    for (const row of this.source.unacked()) {
+      if (this.givenUp.has(row.id) || this.source.acked.has(row.id)) continue;
+      await this.deliverOne(row, inFlight);
+      if (this.blocked) return;
+    }
+  }
+
+  private async deliverOne(m: Msg, inFlight: boolean): Promise<void> {
+    let storage = false;
     for (let attempt = 0; attempt < (this.source.redelivers ? 3 : 1); attempt++) {
       if (this.deaf || (!this.ingesting && !inFlight) || !this.handler) return;
       let outcome: "taken" | "refused" | "threw";
@@ -212,12 +246,19 @@ class ScriptedChannel implements Channel {
       } catch (err) {
         if (err instanceof ProcessDied || this.deaf) return;
         outcome = "threw";
+        storage = isStorageFailure(err);
       }
       if (this.deaf) return;
       this.h.trace.push({ type: "handoff", world: this.world.n, id: m.id, outcome });
       if (outcome === "taken" || !this.source.redelivers) this.ack(m);
-      if (outcome !== "threw") return;
+      if (outcome !== "threw") {
+        this.blocked = false;
+        return;
+      }
     }
+    if (!this.source.redelivers) return;
+    if (storage) this.blocked = true;
+    else this.givenUp.add(m.id);
   }
 
   private ack(m: Msg): void {
@@ -236,6 +277,12 @@ class ScriptedChannel implements Channel {
     if (this.deaf) return;
     await this.commandHandler?.(name, chatId, "Owner", undefined, senderId);
   }
+}
+
+/** What imsg counts as a storage failure, which it never gives up on (`isStorageFailure` in imsg-rpc.ts). */
+function isStorageFailure(err: unknown): boolean {
+  const { name, errcode } = (err ?? {}) as { name?: unknown; errcode?: unknown };
+  return name === "InboxPersistError" || (typeof errcode === "number" && [5, 6, 7, 8, 10, 11, 13, 14, 26].includes(errcode & 0xff));
 }
 
 const short = (s: string): string => (s.length > 40 ? `${s.slice(0, 40)}…` : s).replace(/\n/g, " ");
@@ -298,6 +345,7 @@ export class IngressHarness {
   readonly divergence: string[] = [];
   private readonly counts = new Map<number, number>();
   private faultKind: { kind: PointKind; left: number } | undefined;
+  private faultArmed = false;
   private readonly opts: HarnessOptions;
   private readonly rejections: unknown[] = [];
   private readonly onRejection = (reason: unknown) => { this.rejections.push(reason); };
@@ -363,7 +411,10 @@ export class IngressHarness {
       throw new ProcessDied(pointLabel(p));
     }
     const f = this.opts.fault;
-    if (f && f.world === world.n && f.at === index) this.faultKind = { kind, left: f.times ?? 1 };
+    if (f && f.world === world.n && !this.faultArmed && (f.at === undefined ? f.on === kind : f.at === index)) {
+      this.faultArmed = true;
+      this.faultKind = { kind, left: f.times ?? 1 };
+    }
     if (this.faultKind && this.faultKind.kind === kind && this.faultKind.left > 0 && f?.world === world.n) {
       this.faultKind.left--;
       this.trace.push({ type: "fault", world: world.n, point: pointLabel(p) });
@@ -405,6 +456,10 @@ export class IngressHarness {
       }
     }
     const world: World = { n, agent, parts, dbPath, alive: true, channels: new Map(), queryFrom: scriptedSdk.queries.length };
+    // Not ingress code, and each costs a run time on every boot or turn: the
+    // tool-picture pruner's first sweep, and the usage ledger's row writes.
+    parts.toolImages.start = () => {};
+    (parts.usageLedger as unknown as { writeOne: () => Promise<void> }).writeOne = async () => {};
     this.worlds.push(world);
     // The same inbox the daemon opened (`openInbox`), with its writes made points. None opened
     // (the database could not be opened): none here either, as in the daemon.
@@ -475,7 +530,7 @@ export class IngressHarness {
     scriptedSdk.dropScripts();
     vi.clearAllTimers();
     for (const ch of w.channels.values()) ch.freeze();
-    try { sharedTomoDb(w.dbPath).close(); } catch { /* never opened */ }
+    closeDb(w);
     for (const name of POISONED_PARTS) poison((w.parts as Record<string, object>)[name]!, name);
     poison(w.agent, "agent");
     this.trace.push({ type: "kill", world: w.n, ...(at ? { at } : {}) });
@@ -491,7 +546,7 @@ export class IngressHarness {
     if (!w.alive) return;
     w.alive = false;
     for (const ch of w.channels.values()) ch.freeze();
-    try { sharedTomoDb(w.dbPath).close(); } catch { /* never opened */ }
+    closeDb(w);
     this.trace.push({ type: "stop", world: w.n });
   }
 
@@ -520,7 +575,8 @@ export class IngressHarness {
   async redeliver(channel: ChannelKind): Promise<void> {
     const ch = this.current?.alive ? this.current.channels.get(channel) : undefined;
     if (!ch) return;
-    for (const m of this.sources.get(channel)!.unacked()) await ch.deliver(m);
+    const source = this.sources.get(channel)!;
+    for (const m of source.unacked()) if (!source.acked.has(m.id)) await ch.deliver(m);
     await this.quiesce();
   }
 
@@ -538,11 +594,20 @@ export class IngressHarness {
     this.pending.push(w.agent.handleCronMessage(text, key).catch(() => false));
   }
 
+  /** What a cancel on `key` now can account for: messages with an open inbox row, and those the key's last turn took. */
+  private cancellable(w: World, key: string): string[] {
+    const onKey = this.sent.filter((m) => m.key === key);
+    const open = new Set(readRows(w.dbPath).filter((r) => r.status !== "done").map((r) => r.msgId));
+    const last = this.turns().filter((t) => t.key === key).at(-1);
+    const took = (m: Msg) => last?.prompts.some((p) => p.includes(m.text)) === true;
+    return onKey.filter((m) => open.has(m.id) || took(m)).map((m) => m.id);
+  }
+
   /** The owner presses Stop on `key`. */
   stopTurn(key: string): void {
     const w = this.current;
     if (!w?.alive) return;
-    this.trace.push({ type: "ownerCancel", world: w.n, key, what: "stop" });
+    this.trace.push({ type: "ownerCancel", world: w.n, key, what: "stop", ids: this.cancellable(w, key) });
     this.pending.push(w.agent.stopTurn(key).catch(() => undefined));
   }
 
@@ -550,7 +615,7 @@ export class IngressHarness {
   newSession(): void {
     const w = this.current;
     if (!w?.alive) return;
-    this.trace.push({ type: "ownerCancel", world: w.n, key: OWNER_KEY, what: "new" });
+    this.trace.push({ type: "ownerCancel", world: w.n, key: OWNER_KEY, what: "new", ids: this.cancellable(w, OWNER_KEY) });
     this.pending.push(w.channels.get("imessage")!.command("new", OWNER_IMSG, OWNER_IMSG).catch(() => undefined));
   }
 
@@ -558,7 +623,7 @@ export class IngressHarness {
   rewind(): void {
     const w = this.current;
     if (!w?.alive) return;
-    this.trace.push({ type: "ownerCancel", world: w.n, key: OWNER_KEY, what: "rewind" });
+    this.trace.push({ type: "ownerCancel", world: w.n, key: OWNER_KEY, what: "rewind", ids: this.cancellable(w, OWNER_KEY) });
     this.pending.push(w.channels.get("imessage")!.command("rewind", OWNER_IMSG, OWNER_IMSG).catch(() => undefined));
   }
 
@@ -575,7 +640,7 @@ export class IngressHarness {
       if (!w.alive) return;
       w.alive = false;
       for (const ch of w.channels.values()) ch.freeze();
-      try { sharedTomoDb(w.dbPath).close(); } catch { /* never opened */ }
+      closeDb(w);
       this.trace.push({ type: "stop", world: w.n });
     }, () => undefined));
   }
@@ -593,15 +658,15 @@ export class IngressHarness {
 
   /**
    * Settle until nothing more happens: no point, trace event or SDK event in
-   * three rounds, and no file system request of the process still out (an
+   * two rounds, and no file system request of the process still out (an
    * async fs call outlasts a few event-loop turns on a loaded machine, and a
    * run that stopped waiting for it would not be deterministic).
    */
   async quiesce(): Promise<void> {
     let last = "";
     let still = 0;
-    for (let i = 0; i < 2000 && still < 3; i++) {
-      await this.settle(8);
+    for (let i = 0; i < 4000 && still < 2; i++) {
+      await this.settle(3);
       const sig = `${this.points.length}/${this.trace.length}/${scriptedSdk.events.length}`;
       const busy = this.ioOutstanding();
       still = sig === last && !busy ? still + 1 : 0;
@@ -622,7 +687,7 @@ export class IngressHarness {
 
   /** Unhandled rejections that were not a dead process's. */
   liveRejections(): unknown[] {
-    return this.rejections.filter((r) => !(r instanceof ProcessDied) && !/database is not open|process died/.test(String((r as Error)?.message ?? r)));
+    return this.rejections.filter((r) => !(r instanceof ProcessDied) && !/process died/.test(String((r as Error)?.message ?? r)));
   }
 
   /** Drop the home and every connection. Call once, when the run is over. */
@@ -701,6 +766,23 @@ export interface DiskState {
   notes: Array<{ key: string; note: string }>;
   /** By transcript file stem. */
   transcripts: Map<string, Array<{ role: string; content: string }>>;
+}
+
+/**
+ * Close the process's connection and make it throw `ProcessDied` from then
+ * on, so a dead process's late write is told apart from a live one's
+ * "database is not open" (which `liveRejections` reports).
+ */
+function closeDb(w: World): void {
+  let db: ReturnType<typeof sharedTomoDb>;
+  try { db = sharedTomoDb(w.dbPath); } catch { return; }
+  db.close();
+  for (let p: object | null = db; p && p !== Object.prototype; p = Object.getPrototypeOf(p) as object | null) {
+    for (const name of Object.getOwnPropertyNames(p)) {
+      if (name === "constructor" || name === "close" || typeof (db as unknown as Record<string, unknown>)[name] !== "function") continue;
+      Object.defineProperty(db, name, { value: () => { throw new ProcessDied(`db.${name}`); }, configurable: true, writable: true });
+    }
+  }
 }
 
 function countResources(): Map<string, number> {

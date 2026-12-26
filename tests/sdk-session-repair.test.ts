@@ -228,6 +228,44 @@ describe("repairSdkSessionFile", () => {
     expect(existsSync(`${path}.repair.bak`)).toBe(false);
   });
 
+  it("repairs a last line that is a whole record without its newline, and ends the file with one", () => {
+    const path = tempSessionPath();
+    const first = JSON.stringify({ type: "user", uuid: "u1", message: { role: "user", content: "hi" } });
+    const last = { type: "assistant", uuid: "a1", message: { role: "assistant", content: [{ type: "text", text: "" }] } };
+    writeFileSync(path, `${first}\n${JSON.stringify(last)}`);
+
+    const result = repairSdkSessionFile(path);
+
+    expect(result).toMatchObject({ repaired: true, changedBlocks: 1 });
+    expect(result.error).toBeUndefined();
+    const lines = readFileSync(path, "utf-8").split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toBe(first);
+    expect(JSON.parse(lines[1]!)).toMatchObject({ uuid: "a1", message: { content: [{ type: "text", text: "[empty text block repaired by Tomo]" }] } });
+    expect(lines[2]).toBe("");
+  });
+
+  it("repairs a file that is one whole record without its newline", () => {
+    const path = tempSessionPath();
+    writeFileSync(path, JSON.stringify({ type: "assistant", uuid: "a1", message: { role: "assistant", content: "" } }));
+
+    const result = repairSdkSessionFile(path);
+
+    expect(result.repaired).toBe(true);
+    expect(readFileSync(path, "utf-8")).toMatch(/"uuid":"a1".*\n$/);
+  });
+
+  it("refuses a last line that parses as JSON but not as a record (a number may still be growing)", () => {
+    const path = tempSessionPath();
+    const original = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "" }] } }) + "\n12";
+    writeFileSync(path, original);
+
+    const result = repairSdkSessionFile(path);
+
+    expect(result.error).toMatch(/unfinished/);
+    expect(readFileSync(path, "utf-8")).toBe(original);
+  });
+
   it("leaves a file with nothing to repair alone: not rewritten, no backup", () => {
     const path = tempSessionPath();
     // Spacing JSON.stringify would not write: a rewrite would show.

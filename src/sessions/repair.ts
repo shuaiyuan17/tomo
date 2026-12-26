@@ -1,4 +1,4 @@
-import { closeSync, copyFileSync, openSync } from "node:fs";
+import { closeSync, copyFileSync, fstatSync, openSync, readSync } from "node:fs";
 import { log } from "../logger.js";
 import { isEnoent, refuseIfReplaced, writeFileAtomicSync } from "../fs-utils.js";
 import { isRawJsonlLine, parseJsonl, reportRawJsonlLines, serializeJsonlRecord } from "../jsonl.js";
@@ -64,12 +64,19 @@ export function repairSdkSessionFile(path: string, transcript: SessionMessage[] 
  * appended meanwhile spliced in before the rename (a line still in flight
  * refuses), and the old inode drained after it. The writer this guards against
  * is another process on the same file: an orphan CLI, or a `claude --resume`
- * in a terminal.
+ * in a terminal. A last line that is a whole object without its newline counts
+ * as complete (`unterminatedRecordAt`).
  */
 function repairFromFd(path: string, fd: number, transcript: SessionMessage[], result: SdkSessionRepairResult): SdkSessionRepairResult {
   const snapshot = readWholeFileFromFd(fd);
-  if (!snapshot.text.trim()) return result;
   const events: SdkEntry[] = parseJsonl<SdkEvent>(snapshot.text, { preserveUnparseable: true });
+  let snapshotEnd = snapshot.size;
+  const lastLine = snapshot.hasPartialTail ? unterminatedRecordAt(fd, snapshotEnd) : undefined;
+  if (lastLine) {
+    events.push(lastLine.event);
+    snapshotEnd = lastLine.end;
+  }
+  if (events.length === 0) return result;
   reportRawJsonlLines(events, { file: path, op: "repair" });
 
   const assistantTranscript = transcript
@@ -100,10 +107,17 @@ function repairFromFd(path: string, fd: number, transcript: SessionMessage[], re
   repairAll(events);
   if (result.changedBlocks === 0) return result;
 
-  const { late, seenLateUuids, cursor, partial } = readLateAppends(fd, snapshot.size);
+  const { late, seenLateUuids, cursor: lateEnd, partial } = readLateAppends(fd, snapshotEnd);
+  let cursor = lateEnd;
   if (partial) {
-    result.error = "A write to the SDK session file is unfinished; not repaired this time";
-    return result;
+    const lateLast = unterminatedRecordAt(fd, cursor);
+    if (!lateLast) {
+      result.error = "A write to the SDK session file is unfinished; not repaired this time";
+      return result;
+    }
+    late.push(lateLast.event);
+    if (lateLast.event.uuid) seenLateUuids.add(lateLast.event.uuid);
+    cursor = lateLast.end;
   }
   repairAll(late);
 
@@ -122,6 +136,31 @@ function repairFromFd(path: string, fd: number, transcript: SessionMessage[], re
     "Repaired SDK session empty text blocks before resume",
   );
   return result;
+}
+
+/**
+ * The bytes from `offset` to EOF, when they hold no newline and are one whole
+ * JSON object. No proper prefix of an object parses, so a writer's single
+ * `line + "\n"` write seen part way is missing at most its newline: the line is
+ * complete, and a newline that lands on the old inode after the rename drains
+ * as a blank line. Anything else is a line still in flight.
+ */
+function unterminatedRecordAt(fd: number, offset: number): { event: SdkEvent; end: number } | undefined {
+  const size = fstatSync(fd).size;
+  if (size <= offset) return undefined;
+  const buf = Buffer.alloc(size - offset);
+  let total = 0;
+  while (total < buf.length) {
+    const n = readSync(fd, buf, total, buf.length - total, offset + total);
+    if (n === 0) break;
+    total += n;
+  }
+  const bytes = buf.subarray(0, total);
+  if (bytes.includes(0x0a)) return undefined;
+  const entries = parseJsonl<SdkEvent>(bytes.toString("utf-8"), { preserveUnparseable: true });
+  const [entry] = entries;
+  if (entries.length !== 1 || !entry || isRawJsonlLine(entry)) return undefined;
+  return { event: entry, end: offset + total };
 }
 
 interface RepairEventResult {

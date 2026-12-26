@@ -62,6 +62,35 @@ describe("F1, Q3 (fixed): repair before resume splices late appends, drains the 
     expect(r.violations).toEqual([]);
   });
 
+  it("a whole record whose newline has not landed by the late read is kept once, and its newline drains as a blank line", async () => {
+    const lateRead = await pointOf(REPAIR, "fstat:session", 1);
+    let newline: (() => void) | undefined;
+    let renamed = false;
+    let appended = "";
+    const r = await runOnce(REPAIR, {
+      setup: (w, app) => {
+        fsSeam().at("cli", lateRead, () => {
+          const fs = fsSeam().real;
+          const line = appendRecord(w);
+          appended = (JSON.parse(line) as { uuid: string }).uuid;
+          const fd = fs.openSync(w.sessionPath, "a");
+          app.fds.push(fd);
+          fs.writeSync(fd, line);
+          newline = () => { fs.writeSync(fd, "\n"); app.lines.push(line); };
+        });
+        // By label: the late read's waits add points, so an index from a clean run would land before the rename.
+        fsSeam().onPoint = (p) => {
+          if (renamed) { newline?.(); newline = undefined; }
+          if (p.label === "rename:session") renamed = true;
+        };
+      },
+    });
+    expect(r.outcome).toBe("ok");
+    expect(uuidsIn(r.facts.afterOp.session).filter((u) => u === appended)).toHaveLength(1);
+    expect(r.facts.afterOp.session?.endsWith("\n")).toBe(true);
+    expect(r.violations).toEqual([]);
+  });
+
   it("a write through an fd opened before its rename is drained into the new file", async () => {
     const rename = await pointOf(REPAIR, "rename:session");
     let held: { write: () => void } | undefined;

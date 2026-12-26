@@ -124,7 +124,7 @@ Ranked by severity times likelihood for one owner on one Mac. An open finding is
 
 Each with the invariant that holds and the test that holds it.
 
-- **F1, Q3: the repair before resume.** It reads a snapshot to the last complete line through the fd it renames over, carries unparseable lines byte for byte (`parseJsonl(…, { preserveUnparseable: true })`), splices lines appended meanwhile with `readLateAppends` (a line still in flight refuses), and drains the old inode after the rename, as the cap does (`src/sessions/repair.ts`). TR1, TR2. Tests: findings `F1, Q3 (fixed)`; interleave-others, repair (`append`, `held`, `partial`: only Q1 remains); the repair scenario's fixture has the unparseable lines; `sdk-session-repair.test.ts`.
+- **F1, Q3: the repair before resume.** It reads a snapshot to the last complete line through the fd it renames over, carries unparseable lines byte for byte (`parseJsonl(…, { preserveUnparseable: true })`), splices lines appended meanwhile with `readLateAppends` (a line still in flight refuses), and drains the old inode after the rename, as the cap does (`src/sessions/repair.ts`). A last line that is one whole JSON object without its newline is complete, at the snapshot and at the late read (`unterminatedRecordAt`): no proper prefix of an object parses, so a writer part way through its single `line + "\n"` write lacks at most the newline, and a newline that lands on the old inode after the rename drains as a blank line. A last line that does not parse, or parses as anything but an object (a number may still be growing), refuses. The other rewriters still refuse any unterminated last line. TR1, TR2. Tests: findings `F1, Q3 (fixed)`; interleave-others, repair (`append`, `held`, `partial`: only Q1 remains); the repair scenario's fixture has the unparseable lines; `sdk-session-repair.test.ts`.
 - **F3: nothing after a rewrite's rename throws.** `writeFileAtomicSync` sets the mode on the temp before the rename, so a throw always means `path` is untouched; `drainOldInodeAfterRename` ends with a warning on a failed read or append. A published rewrite is reported as published and writes its trigger. TR7, TR8. Tests: findings `F3 (fixed)`; crash runs (no `false-fail` anywhere; a read fault in the drain is `{}`).
 - **F4: the archive dedupe read is under the archive lock** with its append (`archiveEvents`), so two ungated compacts of one range archive it once. TR3. Tests: findings `F4 (fixed)`; interleave and rebuild, against a second compact at every point.
 - **F5: rotation never renames over an unfinished last line.** A half line at its first read skips the pass, nothing written; one that arrives before its splice abandons it before the rename (`readCompleteLinesFromFd`'s `partial`). The store's next append ends a dead writer's half line (`appendLinesSync`), and a later pass rotates; the harness's rotation recovery models that next message. TR11, `lost-partial`. Tests: findings `F5 (fixed)`; interleave-others, rotation `partial` (begun at or before the splice's read: nothing; after it: Q1).
@@ -188,9 +188,10 @@ Mutants of the fixes, each applied alone to a scratch copy and run against the h
 | Mutant | Killed by |
 |---|---|
 | repair: no late splice; no drain; drops unparseable lines; a throw out of it | findings, interleave-others, crash |
+| repair: late appends spliced unrepaired; a whole unterminated last line refused at the snapshot, at the late read | findings, `sdk-session-repair.test.ts` |
 | drain: a failed read or append throws past the publish | findings, crash |
 | archive dedupe read outside the archive lock | findings, interleave, rebuild |
-| verify sweep: skips an empty unmarked dir; removes an unmarked dir that holds something | findings, crash |
+| verify sweep: skips an empty unmarked dir; removes an unmarked dir that holds something; ignores the empty dir's age | findings, crash |
 | rotation: no skip on a half line at its first read; no abandon on one at its splice | findings, interleave-others |
 | the tool path does not report `triggerMissing`; the manager ignores it | `lcm-mcp-tools.test.ts`, `live-session-manager.test.ts` |
 

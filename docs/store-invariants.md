@@ -18,7 +18,7 @@ At a point the seam can kill the process just before or just after the call, or 
 
 Every run starts at one fixed instant in one fixed zone (`TZ=UTC`, set by the harness, whatever the machine's): cron expressions are read in local time, so no result may depend on the hour or the zone the suite starts in. `TOMO_STORE_HARNESS_BASE` (an ISO instant) moves the start to run the set at other hours.
 
-`enumerate` records a dry run's points, then runs once per point: every point, none sampled. `interleave` runs another process's whole operation just before each point, deferred while the operation holds the registry, ledger or transcripts lock or is inside a SQLite write transaction (it would wait there), and once more at the end. After each run comes what a real install does next:
+`enumerate` records a dry run's points, then runs once per point: every point, none sampled. The dry run is checked too (labelled `dry run`), and a registry scenario's dry run must also land its expected result (`wrong-result`), so a change every run shares cannot pass as the reference. `interleave` runs another process's whole operation just before each point, deferred while the operation holds the registry, ledger or transcripts lock or is inside a SQLite write transaction (it would wait there), and once more at the end. After each run comes what a real install does next:
 
 - registry: the operation's process answers (after a throw, what it says the key holds), then the next start (`new SessionStore`: sweep, seed, cleanup), and for the re-key the owner adoption's retry;
 - keyed files: the next start, which sweeps `data/` as `AgentMaintenance` does, then reads the file;
@@ -55,6 +55,7 @@ Then `tests/helpers/store-checker.ts` names each violation with a stable code:
 | `lost-run:<job>` | A job due at the start never ran, and nothing will tell the owner or fire it (not removed, disabled or rescheduled by the owner meanwhile). |
 | `dead-shape:<job>`, `ghost-next:<job>` | Enabled with no next run (nothing ever fires it); disabled with a next run (shown, never fired). |
 | `untold:<job>` | A notice for the owner (skipped, interrupted) is still pending after the stretch, though reports went through. |
+| `wrong-result` | A registry scenario's undisturbed run did not land the result the scenario expects. |
 | `nondeterministic:<i>` | A run fired at another point than its dry run reached there. |
 
 Every check is a pure function of `store-checker.ts`, and `tests/store-checker.test.ts` tests every code above both ways: the state that must raise it, and the nearest state that must not (`nondeterministic` through `enumerate` itself, on a scenario that changes its calls between runs).
@@ -215,29 +216,31 @@ A lost `/summon` is the safe direction and heals itself: the group's next messag
 
 ## Mutation check
 
-36 mutants of the slice, each applied alone to a scratch copy and run against the new tests and the existing tests of the slice (46 files: `session-*`, `session-registry-*`, `cron-*`, the file lock, fs-utils, durable rewrites, the ledger, the pause and summon stores, pending notes, agent cron, the router, owner migration, commands, the `db` CLI, the cross-process lock test). The first round found five mutants the new tests missed (M03, M04, M22, M25, M36) and one they caught only through a pin (M24); the tests and codes added for them (an expiry of a shared id, `unrecorded-stem` on a cleanup, a corrupt keyed file, `ran-twice` for a one-shot at any slot, `told-twice`, `false-interrupted`) kill all six on a violation in a rerun. "Pin" means the new tests failed through a pinned finding's label list, not a sweep's own violation; "findings" means a single run in `store-findings.test.ts`.
+42 mutants of the slice, each applied alone to a scratch copy and run against the new tests and the existing tests of the slice (46 files: `session-*`, `session-registry-*`, `cron-*`, the file lock, fs-utils, durable rewrites, the ledger, the pause and summon stores, pending notes, agent cron, the router, owner migration, commands, the `db` CLI, the cross-process lock test). "Killed" means a sweep failed on a violation of its own; "findings" a single run in `store-findings.test.ts`; "pin" a pinned finding's label list; "shape" a label list naming a point the mutant removed.
 
 | Mutant | New tests | Existing |
 |---|---|---|
 | link without retiring the old link (M01); stub not upgraded in place (M02); cleanup ignores a shared id (M03); cleanup forgets when the ledger failed (M04); cleanup expires early (M05) | killed | killed |
 | failed link change not re-read (M07); no `.bak` after a link change (M08); recovery renames the bad file away (M09); a read error reads as empty (M10); no `.bak` seeded (M14) | killed | killed |
+| cleanup ignores parked ids (M37); retire drops parked links (M38) | killed | killed |
 | atomic write in place (M16); no temp sweep at start (M18); lock dir left on release (M19) | killed | killed |
-| unreadable keyed file written (M20); wrong-shape rows dropped (M21); corrupt keyed file reads as empty (M22) | killed | killed |
+| unreadable keyed file written (M20); wrong-shape rows dropped (M21) | killed | killed |
 | cron mutation outside a transaction (M23); markRun leaves the token open (M24); interrupted one-shot re-armed (M25); due-scan before recovery (M26); no run token (M27); report acknowledged unsent (M31); no rollback (M34); recovery leaves the token open (M36) | killed | killed |
-| outcome retried in a loop within a tick (M28) | killed (findings) | survived |
-| failed bookkeeping save not marked dirty (M12); 0-byte registry with history starts empty (M11) | killed (findings) | killed |
+| the import records no digest (M39); recovery marked done although it failed (M41) | killed | killed |
+| failed bookkeeping save not marked dirty (M12); 0-byte registry with history starts empty (M11); corrupt keyed file reads as empty (M22) | killed (findings) | killed |
+| outcome retried in a loop within a tick (M28); a summon's activity never saved (M42) | killed (findings) | survived |
 | disabling keeps the next run (M30); `markStarted` claims a job no longer due (M35) | killed (pin: `ghost-next`, `ran-disabled` at new labels) | killed |
-| a lock that cannot be created refuses, Q1 fixed (M15) | killed (pin) | survived |
-| no forced re-read under the lock (M06) | killed (pin, Q1 only) | survived |
+| a lock that cannot be created refuses, Q1 fixed (M15); no forced re-read under the lock (M06) | killed (pin) | survived |
 | atomic write without `fsync` (M17) | shape | killed |
-| `save` publishes unlocked when the lock is held (M13) | survived | survived |
+| `save` publishes unlocked when the lock is held (M13); a link change goes ahead unlocked on a lock timeout (M40) | survived | survived |
 | finished one-shot not deleted (M29); a stale run never skipped (M32); `jobs.json` imported again over the table (M33) | survived | killed |
 
 Why the rest survive:
 
 - **M06, equivalent in practice**: every save is a rename, so the inode in the stat cache changes and the next load re-reads anyway; the forced re-read guards a same-inode edit (an editor writing in place), which no actor here makes.
 - **M13, unreachable from a mutator**: inside `mutate` the lock is already held (re-entrant), so `save`'s own lock never times out; only `migrateOldFormat`'s save from `load` reaches it, and no test runs that path.
-- **M17, power loss** (fidelity 1): `fsync` is a point that flushes nothing; the new tests fail only because pinned label lists name `fsync:registry.tmp` ("shape").
+- **M40, equivalent**: the change runs unlocked, then `save` takes the lock itself and refuses on the same timeout, and the failed change is dropped from memory; the file and the answer are the same as refusing first (findings: "a registry lock held by a live process past the timeout").
+- **M17, power loss** (fidelity 1): `fsync` is a point that flushes nothing.
 - **M29, M32, policy, not an invariant here**: a finished one-shot kept disabled, or a stale run fired late, breaks no code of this checker; `cron-store.test.ts` and `cron-stale-one-shot.test.ts` hold them.
 - **M33, equivalent under a crash**: the import after a crash reads the same file and writes the same rows; losing a change needs another process to edit between the import's commit and the placeholder, which no run places.
 
@@ -249,4 +252,5 @@ In order of value:
 2. The sub-session store.
 3. Two processes inside a lock or a transaction at once (fidelity 2): held by the real-process lock tests only.
 4. The link store and the commands around these stores, beyond the findings' single runs.
-5. Kills during a kill's own recovery (depth 2), run for transcripts but not here.
+5. Kills during a kill's own recovery (depth 2), run for transcripts but not here; a fault during the cron recovery itself is covered (the first tick after a crash mid-run).
+6. The migration from `_sdk_sessions.json` (the one path where `save` meets a held lock, M13).

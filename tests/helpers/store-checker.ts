@@ -344,3 +344,8 @@ export function checkImport(f: ImportFacts): string[] {
   if (f.undigested) v.push("undigested-import");
   return v;
 }
+
+/** The undisturbed run is the reference every other run is judged by: it must land what the scenario expects (`landed` null: nothing to judge). */
+export function checkReference(f: { undisturbed: boolean; landed: boolean | null }): string[] {
+  return f.undisturbed && f.landed === false ? ["wrong-result"] : [];
+}

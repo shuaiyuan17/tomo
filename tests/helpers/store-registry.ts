@@ -5,7 +5,7 @@ import { dmSessionKeyForIdentity, rawSessionKey } from "../../src/sessions/keys.
 import { transcriptFileStem } from "../../src/sessions/transcript-names.js";
 import type { SessionEntry } from "../../src/sessions/types.js";
 import { advance, list, readFailed, wroteAfterFailedRead, type OpOutcome, type Scenario, type StoreWorld } from "./store-harness.js";
-import { checkCleanup, checkRegistry, checkRekey, checkSeed, checkStemRecorded, linkSignature, parseRegistry } from "./store-checker.js";
+import { checkCleanup, checkReference, checkRegistry, checkRekey, checkSeed, checkStemRecorded, linkSignature, parseRegistry } from "./store-checker.js";
 
 /**
  * The session registry's scenarios (`docs/store-invariants.md`): each link
@@ -194,7 +194,7 @@ function registryScenario(spec: RegistrySpec): Scenario<RegCtx> {
         now: Date.now(),
       });
       // The reference itself must be right: a change of behaviour the dry run shares with every run would otherwise pass as "expected".
-      const wrong = !out.planned && spec.landed && Array.isArray(parsed) && !spec.landed(parsed) ? ["wrong-result"] : [];
+      const wrong = checkReference({ undisturbed: !out.planned, landed: spec.landed && Array.isArray(parsed) ? spec.landed(parsed) : null });
       return [...v, ...wrong, ...(spec.extra?.(w, c, out) ?? []), ...c.extra];
     },
   };

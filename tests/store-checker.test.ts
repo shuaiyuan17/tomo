@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { SessionEntry } from "../src/sessions/types.js";
 import type { CronJob } from "../src/cron/types.js";
 import {
-  backupBehind, checkCleanup, checkCron, checkImport, checkRegistry, checkRekey, checkSeed, checkStemRecorded, checkTable, checkWholeFile, linkSignature, parseRegistry,
+  backupBehind, checkCleanup, checkCron, checkReference, checkImport, checkRegistry, checkRekey, checkSeed, checkStemRecorded, checkTable, checkWholeFile, linkSignature, parseRegistry,
   type CleanupFacts, type CronFacts, type RegistryFacts, type RekeyFacts, type WholeFileFacts,
 } from "./helpers/store-checker.js";
 import { enumerate, KILL_BEFORE, type Scenario } from "./helpers/store-harness.js";
@@ -249,6 +249,15 @@ describe("the checks beside the registry", () => {
   ])("%s, and the nearest state without it", (code, bad, good) => {
     expect(checkCleanup(cleanup(bad))).toContain(code);
     expect(checkCleanup(cleanup(good))).not.toContain(code);
+  });
+});
+
+describe("checkReference", () => {
+  it("wrong-result, and the nearest states without it", () => {
+    expect(checkReference({ undisturbed: true, landed: false })).toEqual(["wrong-result"]);
+    expect(checkReference({ undisturbed: true, landed: true })).toEqual([]);
+    expect(checkReference({ undisturbed: false, landed: false })).toEqual([]);
+    expect(checkReference({ undisturbed: true, landed: null })).toEqual([]);
   });
 });
 

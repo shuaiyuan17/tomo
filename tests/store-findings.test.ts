@@ -160,6 +160,7 @@ describe("a registry lock held by a live process past the timeout", () => {
     seam.sleepHook = (ms) => advance(ms);
     holdFileLockAsLiveOwner(`${registryPath(w)}.lock`);
     expect(() => store.setSdkSessionId(STUB, N1)).toThrow(FileLockTimeoutError);
+    expect(store.getSdkSessionId(STUB)).toBeUndefined();
     expect(() => store.setChatTitle(STUB, "Renamed")).not.toThrow();
     expect(readFileSync(registryPath(w), "utf-8")).toBe(before);
     seam.reset();

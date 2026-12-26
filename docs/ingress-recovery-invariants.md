@@ -35,7 +35,7 @@ The channels' custody outlives every world (`Source`): which messages the provid
 | IR1 | An admitted message is answered at most once, and at least once (told to its session counts, short of the owner stopping it), across any crash or restart | dedup id (`DurableInbox.idFor`), `received` replayed / `started` noted (`InboxReplay.replayInbox`), the note and the done mark in one transaction (`queueNotesWith`) | `ingress-ir1-crash-points`, `ingress-faults`, `ingress-interleavings` |
 | IR2 | Custody: a channel is told a message was taken only once its row is committed (Telegram: or the owner is told it is not); a message sent again is not run again while its dedup id lives | `enqueueMessage` (`InboxPersistError` for `redeliversUnacknowledged`, `custody.reportFault` otherwise), `DurableInbox.accept` (duplicate) | `ingress-ir2-custody` |
 | IR3 | Per key, messages reach the model in the order they arrived, across a restart too | `SessionQueue`, the batcher, `pending()` by `received_at, seq` | `ingress-ir3-order` (F1) |
-| IR4 | A row goes `received` → `started` → `done`, each by one write; none is left open once recovery has run | `accept`, `markStarted` (from `onPromptHandedOff`), `markDone` / `markDoneOrThrow`, `recordInboundItems` | `ingress-ir4-row-states`, the `stuck:` check in every run |
+| IR4 | A row goes `received` → `started` → `done`, each by one write; none is left open once recovery has run, and nothing recovery queued for it outlives it | `accept`, `markStarted` (from `onPromptHandedOff`), `markDone` / `markDoneOrThrow`, `recordInboundItems` | `ingress-ir4-row-states` (F7), the `stuck:` and `late-note-left:` checks in every run |
 | IR5 | Admission fails closed and comes before durability: nothing of a refused sender is stored or run | `enqueueMessage` (admission before `inbox.accept`), `OwnerRouter.isAllowed` | `ingress-ir5-admission` |
 | IR6 | A replayed group message keeps its audience: the group's session and prompt; an interrupted group turn's note goes to the group's session | the row's `resolution` (replayed as stored), `replayInbox` (notes per `resolution.sessionKey`) | `ingress-ir6-audience` |
 | IR7 | A folded message (a steer, a batch) ends with its turn: started when the CLI takes it, done when the turn ends; a crash between tells the session about all of them and runs none again | `processInboundItems` hooks, the deferred `markDone` for a steer | `ingress-ir7-folded` |
@@ -99,6 +99,14 @@ Ranked by severity. Each is pinned in a test (`pinnedIngress("F…")`): when a f
 - **Likelihood**: low (a write failure on the sessions directory while the database still writes).
 - **Fix** (S): report through `InboxCustody.reportFault` (as an unsaved acceptance is) and run the turn without the entry, or end the item with an error reply so the owner knows.
 - **Tests**: `ingress-faults` ("F2"), `order:` codes there.
+
+### F7: an "answered late" note outlives the replay it was for, and frames the next new message as late
+
+- **Sequence**: at start `replayInbox` queues "The next message arrived before Tomo restarted and is being answered late" on the session's pending notes, then dispatches the row. If the process dies before that turn starts (or the row is later given up, or recorded stale), the note stays; each further replay adds another. The next turn on the session, the owner's next new message, carries them.
+- **Owner sees**: an answer to a fresh message that apologises for lateness, or treats it as old.
+- **Likelihood**: low (a crash before the replayed message's turn starts; the given-up path always ends this way).
+- **Fix** (S): put the late framing in the replayed item's own prompt instead of the session's notes, or drop a session's replay notes when its replayed rows are given up or recorded.
+- **Tests**: `ingress-ir4-row-states` (the given-up test), the `late-note-left:` check.
 
 ### F5: the interrupted note names an attachment's file as if it were there
 

@@ -80,7 +80,7 @@ describe("IR4: the inbox row's states", () => {
     });
   });
 
-  it("received across three crashes: given up at the third start, recorded as not processed, the owner told", async () => {
+  it("received across three crashes: given up at the third start, recorded as not processed, the owner told (F7)", async () => {
     const crash = [1, 2, 3].map((world) => ({ world, kind: "inbox.start" as const }));
     await withHarness({ crash }, async (h) => {
       await h.boot();
@@ -94,7 +94,12 @@ describe("IR4: the inbox row's states", () => {
       const lines = h.disk().transcripts.get("dm_owner") ?? [];
       expect(lines.at(-1)).toEqual({ role: "assistant", content: INBOX_GIVEN_UP_NOT_PROCESSED });
       expect(h.disk().rows.map((r) => r.status)).toEqual(["done"]);
-      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
+      // F7: the "answered late" notes the replays queued were never read; they wait for the owner's next message.
+      expect(checkIngress(factsOf(h), { final: true }), pinnedIngress("F7")).toEqual(["late-note-left:dm:owner"]);
+      await h.send(H.ownerMsg("g2", "golf new"));
+      const [next] = h.turns().filter((t) => t.world === 4);
+      expect(next!.prompts[0], pinnedIngress("F7")).toMatch(/being answered late[\s\S]*golf new$/);
+      expect(checkIngress(factsOf(h), { final: true }), pinnedIngress("F7")).toEqual(["late-note-misplaced:g2"]);
       await h.stop();
     });
   });

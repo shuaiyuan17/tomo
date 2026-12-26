@@ -95,7 +95,7 @@ export const KIND_ROWS: KindRow[] = [
   } },
   { id: "compaction", behaviour: "Compaction and pruning (Tomo's LCM, or the SDK's own)", cells: {
     ownerDm: p("sdk-options.test.ts", "sets DISABLE_AUTO_COMPACT only for a session whose compaction Tomo runs (LCM)"),
-    summoned: u("usesLcmCompact goes by session key, so a summoned turn shares dm:'s LCM compaction; no test compacts from a summoned turn"),
+    summoned: p("lcm-runner.test.ts", "defers the rollup without arming its cooldown, and asks on the first tick after the summon ends"),
     group: p("sdk-options.test.ts", "usesLcmCompact: groupCompactStyle"),
     task: p("sdk-options.test.ts", "passes nothing when unset, not even a window Tomo inherited: the SDK keeps its own default"),
     space: u("usesLcmCompact is false for a space key, so the SDK auto-compacts a space and lcm_rollup/lcm_prune are not offered; no test says so"),
@@ -107,7 +107,7 @@ export const KIND_ROWS: KindRow[] = [
     group: p("ingress-f3-wake.test.ts", "a group's wake runs on the group's session and prompt, and answers in the group"),
     task: p("subsessions-service-recovery.test.ts", "resumes an active task through the scheduler with a resume event"),
     space: p("web-spaces.test.ts", "hears of its own interrupted messages; the owner's DM does not"),
-    legacyDm: u("InterruptedWakes skips a raw DM key and InboxReplay marks wakes only for dm: and group keys: a message cut short on a legacy key is never woken"),
+    legacyDm: u("InterruptedWakes skips a raw DM key and InboxReplay marks wakes only for dm: and group keys: a message cut short on a legacy key is never woken, though its interrupted note is queued on that key and read by its next turn"),
   } },
   { id: "usage-limit", behaviour: "A turn that failed on a usage limit", cells: {
     ownerDm: p("agent-usage-limit-wake.test.ts", "the owner's own session is not woken: only a group's"),
@@ -122,7 +122,7 @@ export const KIND_ROWS: KindRow[] = [
     summoned: p("agent-owner-error-notice.test.ts", "a summoned group's failure is labelled as the group's and delivered to the owner's DM, with /rewind"),
     group: p("agent-owner-error-notice.test.ts", "passive group safeguard refusal: one owner DM, nothing in the group"),
     task: p("subsessions-notice-via-main.test.ts", "a pinned note on the owning session, a wake, nothing to the chat"),
-    space: u("OwnerNotices.ownerNoticeTarget labels a space's held-back failure as the space's and sends it to the owner's private chat, with no /rewind; untested"),
+    space: u("pinned by audience-session-kinds.test.ts: OwnerNotices.ownerNoticeTarget labels a space's held-back failure as the space's, for the owner's private chat, with no /rewind"),
     legacyDm: u("ownerNoticeTarget labels a raw key's failure as a private chat's and sends it only to the owner's own handles; tested only for a group's failure"),
   } },
   { id: "attachments", behaviour: "Pictures and files the person sends", cells: {

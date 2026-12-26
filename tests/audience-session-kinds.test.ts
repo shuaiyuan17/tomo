@@ -16,6 +16,10 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 
 import { agentInternals, installAgentTestHooks, makeMsg } from "./helpers/agent-harness.js";
 import { stopAll } from "./helpers/group-session.js";
+import { raw } from "../src/i18n/index.js";
+import { spaceSessionKey } from "../src/sessions/keys.js";
+
+const SPACE_KEY = spaceSessionKey("c9");
 import { DM, OWNER_CHAT, SUMMONED, bootWorld } from "./helpers/audience-world.js";
 import { SourceIndex } from "./helpers/audience-registry.js";
 import { KIND_COLUMNS, KIND_COLUMN_IDS, KIND_ROWS, emptyKindCells, undecidedKindCells, type KindRow } from "./helpers/audience-session-kinds.js";
@@ -92,6 +96,16 @@ describe("the session-kind behaviour table", () => {
 });
 
 describe("pins the table needed", () => {
+  it("a space's held-back failure is labelled as the space's and goes to the owner's private chat, with no /rewind (undecided: docs/session-kind-behaviours.md)", async () => {
+    const world = await bootWorld();
+    const target = agentInternals(world.agent).ownerNotices.ownerNoticeTarget(SPACE_KEY, raw("a turn"));
+    expect(target.noticeKey).toBe(SPACE_KEY);
+    expect(target.label).toContain(SPACE_KEY);
+    expect(target).not.toHaveProperty("rewindable");
+    expect(target).not.toHaveProperty("deliverTo");
+    await stopAll();
+  });
+
   it("the owner's /new typed in a summoned group resets the group's own session, not the dm: session the summoned turns run on (undecided: docs/session-kind-behaviours.md)", async () => {
     const world = await bootWorld();
     const parts = agentInternals(world.agent);

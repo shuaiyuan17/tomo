@@ -30,6 +30,7 @@ export type TomoEventType =
   | "skipped-message"  // an inbound message the channel gave up on, when the owner could not be told directly
   | "dismiss"          // dismissed from a summoned group
   | "audience"         // audience switch/check on a dm session (name = switch|check)
+  | "pending-notes"    // notes a failed turn carried, still open: they are higher up in the conversation (name = above-<n>)
   | "errors"           // recent harness errors surfaced as operational context
   | "direct-send"      // echo of an earlier direct send into this conversation
   | "delegate"         // compose-and-send request from another session
@@ -178,6 +179,14 @@ export function formatTomoEvent(type: TomoEventType, body: string, opts: TomoEve
   const name = opts.name !== undefined ? ` name="${escapeAttr(opts.name)}"` : "";
   const ts = isoTimestampWithOffset(opts.ts);
   return `${TOMO_EVENT_OPEN_TAG} type="${type}"${name} ts="${ts}">\n${escapeBody(body)}\n</tomo-event>`;
+}
+
+/** A note's envelope in a few words, for naming it without repeating it: its type and name, else its time. */
+export function tomoEventLabel(note: string): string {
+  const tag = /<tomo-event\b[^>]*>/.exec(note)?.[0];
+  if (!tag) return "a note";
+  const attr = (name: string): string | undefined => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+  return [attr("type"), attr("name") ?? attr("ts")].filter(Boolean).join(" ") || "a note";
 }
 
 const OWNER_AUDIENCE_ATTR = ' audience="owner"';

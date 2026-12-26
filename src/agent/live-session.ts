@@ -8,6 +8,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { log } from "../logger.js";
 import { sanitizeMcpConnections, type McpConnection } from "../mcp/live-status.js";
+import type { SentPrompt } from "./context-view.js";
 import { ModelHolds, readAhead } from "./model-holds.js";
 import { QueryTooling } from "./query-tooling.js";
 import { shortErrorMessage } from "../error-text.js";
@@ -167,7 +168,7 @@ export class LiveSession implements RuntimeSession {
   // is what lets steer() inject a message while a turn is in flight.
   private inputQueue: SDKUserMessage[] = [];
   /** Called as the SDK takes a message off inputQueue (see messageGenerator). */
-  private readonly onInputTaken = new WeakMap<SDKUserMessage, () => void>();
+  private readonly onInputTaken = new WeakMap<SDKUserMessage, (sent?: SentPrompt) => void>();
   /** Which messages the model run in flight holds (`onModelHolds`). */
   private readonly modelHolds = new ModelHolds();
   private inputWaiter: (() => void) | null = null;
@@ -351,12 +352,12 @@ export class LiveSession implements RuntimeSession {
       // a crash there never reached the model. Only now is it handed off.
       const taken = this.onInputTaken.get(msg);
       this.onInputTaken.delete(msg);
-      try { taken?.(); } catch (err) { log.warn({ err, session: this.sessionKey }, "input hand-off callback threw"); }
+      try { taken?.(msg.uuid ? { uuid: msg.uuid, sessionId: () => this.sessionId } : undefined); } catch (err) { log.warn({ err, session: this.sessionKey }, "input hand-off callback threw"); }
       yield msg;
     }
   }
 
-  private pushInput(msg: SDKUserMessage, requestId?: string, onTaken?: () => void): void {
+  private pushInput(msg: SDKUserMessage, requestId?: string, onTaken?: (sent?: SentPrompt) => void): void {
     // A client uuid on every send: the CLI stamps it back on the turn's frames
     // and result (`user_message_uuids`), for attributeResult and read receipts.
     msg.uuid ??= randomUUID();
@@ -369,9 +370,9 @@ export class LiveSession implements RuntimeSession {
   /** Push the message of a turn of its own (not a steer). */
   private pushOwnTurn(req: MessageRequest): void {
     const { message, onModelHolds } = req;
-    this.pushInput(message, req.replyContext?.requestId, () => {
+    this.pushInput(message, req.replyContext?.requestId, (sent) => {
       if (onModelHolds && message.uuid) this.modelHolds.handedOff(message.uuid, onModelHolds);
-      req.onPromptHandedOff?.();
+      req.onPromptHandedOff?.(sent);
     });
   }
 

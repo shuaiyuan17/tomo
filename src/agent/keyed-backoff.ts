@@ -17,6 +17,9 @@ const realTimers: BackoffTimers = {
   clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
+/** The longest one timer waits for a set time: timers stand still while the machine sleeps, so the clock is asked again. */
+export const CLOCK_CHECK_MS = 10 * 60_000;
+
 /** The delay before retry `attempt` (1-based): base, doubled per attempt, at most cap. */
 export function backoffDelay(attempt: number, baseMs: number, capMs: number): number {
   return Math.min(capMs, baseMs * 2 ** Math.min(Math.max(attempt - 1, 0), 30));
@@ -48,12 +51,25 @@ export class KeyedBackoff {
     this.attempts.set(key, attempt);
     const delayMs = backoffDelay(attempt, this.baseMs, this.capMs);
     const capped = delayMs >= this.capMs && backoffDelay(attempt - 1, this.baseMs, this.capMs) < this.capMs;
-    const handle = this.timerApi.set(() => {
-      this.timers.delete(key);
-      this.fire(key);
-    }, delayMs);
-    this.timers.set(key, handle);
+    this.arm(key, delayMs, () => { this.fire(key); });
     return { attempt, delayMs, capped };
+  }
+
+  /** Arm the key's timer for the time `at` (ms epoch), in place of a pending one. Not an attempt: the backoff stays where it was. */
+  scheduleAt(key: string, at: number): void {
+    const pending = this.timers.get(key);
+    if (pending !== undefined) this.timerApi.clear(pending);
+    this.arm(key, Math.min(CLOCK_CHECK_MS, Math.max(0, at - Date.now())), () => {
+      if (Date.now() < at) this.scheduleAt(key, at);
+      else this.fire(key);
+    });
+  }
+
+  private arm(key: string, ms: number, then: () => void): void {
+    this.timers.set(key, this.timerApi.set(() => {
+      this.timers.delete(key);
+      then();
+    }, ms));
   }
 
   /** Forget the key's attempts and drop its pending timer. */

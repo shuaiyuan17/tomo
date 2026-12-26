@@ -1207,9 +1207,9 @@ export class LiveSessionManager {
     if (!tokens) this.dispatches.set(req.key, tokens = new Set());
     tokens.add(token);
     const endHandoffTurn = this.links.beginTurn(req);
-    const turn = new RequestDispatch(req, token, () => {
+    const turn = new RequestDispatch(req, token, (sent) => {
       if (req.transcriptSeqs) this.links.promptHandedOff(req.key, req.transcriptSeqs);
-      req.onPromptHandedOff?.();
+      req.onPromptHandedOff?.(sent);
     });
     try {
       // The request's attempts: the first, then at most one R1 retry (settleAttempt).

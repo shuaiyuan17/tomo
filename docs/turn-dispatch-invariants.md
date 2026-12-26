@@ -99,6 +99,29 @@ Where a finding contradicts an invariant, the row says which.
 | C1 | A forced compaction holds the key: turns sent meanwhile wait for the hold. It waits for the running turn (bounded 5 min, then interrupts it, I1) and for the child to exit before it hands back the SDK id; if the child does not exit in time it rewrites nothing, and the key stays closed until it does. | `holdForForceCompact`, `quiesceForForceCompact` | F "forced compaction" (three); `agent-force-compact`, `force-compactor` | The transcript rewritten under a live writer: a corrupt chain. |
 | C2 | A compact reservation (rollups, `/compact`) is refused while a background task runs or its report is owed, and never refuses because a turn is running. | `reserveCompact` (`compact-reservations.ts`) | F "a compact reservation is refused"; `live-session-manager` | A task's report lost to a compaction that rewrote the turn it belongs to. |
 
+### Notes in front of a prompt
+
+A turn's prompt starts with the notes queued for its session (`PendingNotesQueue`), whatever started the turn.
+
+| # | Invariant | Kept by | Tests | If it broke |
+|---|---|---|---|---|
+| NC1 | A note a failed turn carried is carried in full again unless the next turn is shown it where it stands. Shown means: in the transcript of the Claude session the key resumes, the prompt that carried it (by the uuid Tomo sent it with) is a user record on the active chain, after the newest compact boundary, with the note's words in it, and no compaction has run since. Then the next prompts only name it, in one `pending-notes` line. How the turn failed is never asked. What was carried where is in memory only: a restart carries everything in full. | `readContextView`, `forgetUnseen`, `noteCarried` | `pending-notes-pointer`, `context-view`, `claude-cli-context-contract` (the real CLI); via-main-agent "a usage limit through the Agent" | Hours of failing turns fill the conversation with copies of the same notes; or a note is pointed to that nobody can see. |
+| NC2 | A note is read only by a turn that reached its result, on a prompt that carried it in full or on a session that showed it at the end of that turn. A turn that answered on another session (its resume found nothing, R1), on another runtime, or was compacted on the way has not read what it was pointed to: that goes back in full. | `settle` with the turn's `SentPrompt` | `pending-notes-pointer` "a turn that answered on a pointer"; via-main-agent "a turn that answered on a conversation without the notes…" | The turn after a lost conversation consumes notes it never saw. |
+
+What the real CLI does (SDK 0.3.358), run by `claude-cli-context-contract` against a model on a local port. In every case the prompt was in the next model request exactly when it was on the chain, in the same process and in one that resumed:
+
+| The turn ended by | Its prompt afterwards |
+|---|---|
+| The subscription's limit (before any work, or after a tool ran), an API error (400, 500), a dropped connection, a stream cut mid-reply | On the chain, shown |
+| "Prompt is too long", from the API or the CLI's own refusal with no request made | On the chain, shown once the context fits. Making it fit is a compaction, so the notes are then carried in full |
+| An interrupt while the model request is open | On the chain, shown |
+| The CLI killed while a tool runs | On the chain, shown |
+| The CLI killed just as its request reached the model | Observed not written, so not shown, though the model may have had it |
+| A resume that finds no conversation | Not written: the CLI exits before it reads the prompt |
+| `/compact` after the failure | Behind the boundary, not shown |
+
+A steer the CLI folded into another turn is an attachment record, not a user one, and counts as not shown.
+
 ### The stretch a forced compaction summarizes
 
 Checked over generated transcripts against an active chain the test computes itself (S). Each holds for every stretch returned; `null` is always allowed.

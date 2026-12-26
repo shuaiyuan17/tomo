@@ -6,6 +6,8 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/a
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { Agent, MockChannel, installAgentTestHooks, makeMsg, mockConfig, mockSdk, peekPendingNotes, resetConfig, waitFor, agentInternals } from "./helpers/agent-harness.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
 import { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS } from "../src/agent/subsessions/wakes.js";
@@ -261,6 +263,95 @@ describe("via-main through the Agent", () => {
     expect(retries[0].cleared).toBe(false);
     await agent.stop();
     expect(retries[0].cleared).toBe(true);
+  });
+});
+
+describe("a usage limit through the Agent", () => {
+  const KEY = "dm:alex";
+  const HOUR = 3_600_000;
+  const SESSION = "mock-sdk-session-123"; // What the mock SDK's results say.
+  const transcript = () => join(mockConfig.sdkSessionsDir, `${SESSION}.jsonl`);
+
+  /** Boots with the mock CLI writing its transcript and the account out of quota until `reset`; `limited.on = false` lifts it. */
+  async function limitedAgent() {
+    const booted = await boot();
+    mockSdk.transcriptPath = transcript();
+    const limited = { on: true, reset: Date.now() + 5 * HOUR };
+    let told = 0;
+    mockSdk.responseFn = () => {
+      if (!limited.on) return "NO_REPLY";
+      const cli = mockSdk.queryControllers.at(-1)!;
+      if (told !== limited.reset) cli.pushEvent({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: Math.floor(limited.reset / 1000) } });
+      told = limited.reset;
+      const text = "You've hit your limit · resets 5pm";
+      cli.pushEvent({ type: "assistant", error: "rate_limit", message: { model: "<synthetic>", content: [{ type: "text", text }] } });
+      mockSdk.nextResult = { is_error: true, api_error_status: 429, result: text };
+      return [];
+    };
+    return { ...booted, limited, internals: retryInternals(booted.agent), timers: interceptRetryTimers(booted.agent) };
+  }
+  const news = (n: number) => formatTomoEvent("subsession-message", `NEWS-${n}.`, { name: `s1:notify:${n}` });
+  const times = (text: string, part: string) => text.split(part).length - 1;
+
+  it("each note is in the conversation once, however many turns of any kind fail; past the reset one wake reads them all", async () => {
+    const { agent, channel, limited, internals, timers } = await limitedAgent();
+    const cron = () => (agentInternals(agent) as unknown as { backgroundTurns: { handleCronMessage(text: string, key: string): Promise<unknown> } }).backgroundTurns.handleCronMessage("cron job", KEY);
+    for (let n = 0; n < 4; n++) {
+      internals.subsessions.deps.queuePendingNote(KEY, news(n));
+      internals.subsessions.deps.messageWake(KEY);
+      // The first wake finds the limit; the later ones wait for the reset.
+      if (n === 0) await waitFor(() => expect(prompts(KEY)).toHaveLength(1));
+      await cron();
+      await channel.simulateMessage(makeMsg({ chatId: "12345", text: `hello ${n}` }));
+      await waitFor(() => expect(prompts(KEY)).toHaveLength(1 + 2 * (n + 1)));
+    }
+    await waitFor(() => expect(messageNotes(agent, KEY)).toHaveLength(4));
+    const conversation = () => prompts(KEY).join("\n");
+    for (let n = 0; n < 4; n++) expect(times(conversation(), `NEWS-${n}.`)).toBe(1);
+
+    // One timer, and no wake before the reset.
+    const failed = prompts(KEY).length;
+    expect(timers.filter((t) => !t.cleared)).toHaveLength(1);
+    limited.on = false;
+    vi.useFakeTimers({ toFake: ["Date"], now: limited.reset - 1000 });
+    try {
+      timers.at(-1)!.fn();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(prompts(KEY)).toHaveLength(failed);
+      vi.setSystemTime(limited.reset + 5 * 60_000);
+      timers.at(-1)!.fn();
+      await waitFor(() => expect(messageNotes(agent, KEY)).toEqual([]));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(prompts(KEY)).toHaveLength(failed + 1);
+    const last = prompts(KEY).at(-1)!;
+    for (let n = 0; n < 4; n++) expect(last).toContain(`s1:notify:${n}`);
+    expect(times(conversation(), "NEWS-")).toBe(4);
+    await agent.stop();
+  });
+
+  it("a turn that answered on a conversation without the notes it was pointed to: they come back in full, and are woken for at once", async () => {
+    const { agent, internals, timers } = await limitedAgent();
+    internals.subsessions.deps.queuePendingNote(KEY, news(1));
+    internals.subsessions.deps.messageWake(KEY);
+    await waitFor(() => expect(timers).toHaveLength(1));
+    // The conversation is lost under the next turn: what answers it starts from nothing.
+    mockSdk.responseFn = () => {
+      rmSync(transcript(), { force: true });
+      mockSdk.transcriptPath = null;
+      return "NO_REPLY";
+    };
+    const before = prompts(KEY).length;
+    await (agentInternals(agent) as unknown as { backgroundTurns: { handleCronMessage(text: string, key: string): Promise<unknown> } }).backgroundTurns.handleCronMessage("cron job", KEY);
+    await waitFor(() => expect(prompts(KEY).length).toBeGreaterThan(before + 1));
+    await waitFor(() => expect(messageNotes(agent, KEY)).toEqual([]));
+    const [pointed, full, ...rest] = prompts(KEY).slice(before);
+    expect(rest).toEqual([]);
+    expect(pointed).toContain('type="pending-notes"');
+    expect(pointed).not.toContain("NEWS-1.");
+    expect(full).toContain("NEWS-1.");
+    await agent.stop();
   });
 });
 

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { KeyedBackoff, backoffDelay, type BackoffTimers } from "../src/agent/keyed-backoff.js";
+import { describe, expect, it, vi } from "vitest";
+import { CLOCK_CHECK_MS, KeyedBackoff, backoffDelay, type BackoffTimers } from "../src/agent/keyed-backoff.js";
 
 function fakeTimers(): BackoffTimers & { live: Array<{ fn: () => void; ms: number; cleared: boolean }> } {
   const live: Array<{ fn: () => void; ms: number; cleared: boolean }> = [];
@@ -35,6 +35,30 @@ describe("KeyedBackoff", () => {
     expect(b.schedule("a")).toEqual({ attempt: 4, delayMs: 40, capped: false });
     // Another key is independent.
     expect(b.schedule("b")).toEqual({ attempt: 1, delayMs: 10, capped: false });
+  });
+
+  it("scheduleAt replaces a pending timer, checks the clock in steps, and is no attempt", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+    try {
+      const timers = fakeTimers();
+      const fired: string[] = [];
+      const b = new KeyedBackoff(10, 40, (k) => fired.push(k), timers);
+      b.schedule("a");
+      b.scheduleAt("a", Date.now() + CLOCK_CHECK_MS + 5);
+      expect(timers.live.map((t) => [t.ms, t.cleared])).toEqual([[10, true], [CLOCK_CHECK_MS, false]]);
+      // The timer ran out with the clock short of the time (a step, or a timer that ran early).
+      vi.setSystemTime(Date.now() + CLOCK_CHECK_MS);
+      timers.live[1].fn();
+      expect(fired).toEqual([]);
+      expect(timers.live[2].ms).toBe(5);
+      vi.setSystemTime(Date.now() + 5);
+      timers.live[2].fn();
+      expect(fired).toEqual(["a"]);
+      expect(b.isPending("a")).toBe(false);
+      expect(b.schedule("a")).toMatchObject({ attempt: 2 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("reset clears the pending timer and the attempt count", () => {

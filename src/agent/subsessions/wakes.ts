@@ -4,6 +4,9 @@ import { isTaskSessionKey } from "../../sessions/keys.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import { CoalescedWake } from "../coalesced-wake.js";
 import { KeyedBackoff } from "../keyed-backoff.js";
+import { UsageLimits, retryAfterUsageLimit } from "../usage-limits.js";
+import { watchBus } from "../../watch/bus.js";
+import type { WatchEvent } from "../../watch/protocol.js";
 import type { MirrorTicket } from "../turn-runner.js";
 import type { WaitingTask } from "../push-bell.js";
 import type { SubsessionService } from "./service.js";
@@ -28,8 +31,17 @@ export interface SubsessionWakesDeps {
   isOwnAudienceTurn(key: string): boolean;
   /** The registry's active entries (SessionStore.listActiveEntries). */
   listActiveEntries(): Array<{ channelKey: string }>;
+  /** The session's conversation is on Claude: a turn that worked there says the account takes calls. */
+  onClaude(key: string): boolean;
   /** A silent `task-relay` continuity turn on `key` (BackgroundTurns.processContinuity). `waiting`: the task it is to tell the owner about. */
   runRelayTurn(prompt: string, key: string, turnKind: OwnerText, waiting?: WaitingTask): Promise<void>;
+}
+
+/** A session whose message wake waits for the usage limit to reset. */
+interface LimitWait {
+  /** When the turn that hit the limit had ended. */
+  since: number;
+  resetsAt: number | undefined;
 }
 
 /** The owning session's side of task notes: the mirror note and the silent wakes (with their retry backoff). */
@@ -42,11 +54,24 @@ export class SubsessionWakes {
   private readonly messageWakes: CoalescedWake;
   /** Message wake retries per session, after turns that left the note unread: one timer per session. */
   private readonly retry: KeyedBackoff;
+  private readonly limits = new UsageLimits();
+  /** Sessions held for a usage limit: no message wake until the retry timer fires, or a turn shows the account works. */
+  private readonly limitWaits = new Map<string, LimitWait>();
+  /** The reset time a session's wake was already tried ahead of, on another session's word: once for each. */
+  private readonly triedEarly = new Map<string, number | undefined>();
+  private readonly unsubscribe: () => void;
 
   constructor(private readonly deps: SubsessionWakesDeps) {
     this.mirrorWakes = new CoalescedWake((key, task) => this.deps.enqueue(key, task));
     this.messageWakes = new CoalescedWake((key, task) => this.deps.enqueue(key, task));
-    this.retry = new KeyedBackoff(MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS, (key) => this.message(key));
+    this.retry = new KeyedBackoff(MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS, (key) => {
+      this.limitWaits.delete(key);
+      this.message(key);
+    });
+    this.unsubscribe = watchBus.subscribe((event) => {
+      this.limits.observe(event);
+      if (event.type === "turn.end" && event.ok) this.accountWorked(event);
+    });
   }
 
   private get subsessions(): SubsessionService | undefined {
@@ -83,10 +108,11 @@ export class SubsessionWakes {
    * A silent turn on the owning session for its tasks' message and report
    * notes, carried as the pending-notes prefix; the turn decides what the
    * owner hears. One queued per session, skipped if another turn read them
-   * all. Not held at the quota pause: these are for the owner.
+   * all. Not held at the quota pause: these are for the owner. Held while a
+   * usage limit is known to fail it (retryMessage).
    */
   message(parentKey: string): void {
-    if (this.messageWakes.isQueued(parentKey)) return;
+    if (this.messageWakes.isQueued(parentKey) || this.limitWaits.has(parentKey)) return;
     const prompt = formatTomoEvent("subsession-message",
       "A sub-session (or the harness, about one) handed you something; it is in a note above. Act on it as that note says. A message for the owner: pass it on (send_message), hold it for a better moment, or fold it into other news. A question is for you: answer it with task_message, or ask the owner first when the call is theirs. A task the harness paused goes on with a task_message of yours once the owner says so (the note says which kind it is). A note that a sub-session is idle is for you alone: decide whether to compact it (task_compact). If nothing needs doing, end with NO_REPLY.",
       { name: "check" });
@@ -130,6 +156,10 @@ export class SubsessionWakes {
    * waits for it rather than resetting (a wake cannot tell new from repeated,
    * and resets would defeat the backoff). A quiet session resets it. In memory:
    * after a restart wakeUnread starts from the base.
+   *
+   * A turn a usage limit ended is tried again once the limit resets, not
+   * before: every try would fail at once and leave its prompt in the
+   * conversation.
    */
   private retryMessage(parentKey: string): void {
     if (!this.subsessions?.hasWakeNote(parentKey)) {
@@ -137,12 +167,40 @@ export class SubsessionWakes {
       return;
     }
     if (this.deps.isStopping() || this.messageWakes.isQueued(parentKey)) return;
+    const hit = this.limits.hit(parentKey);
+    if (hit) {
+      const now = Date.now(), at = retryAfterUsageLimit(hit.resetsAt, now);
+      this.limitWaits.set(parentKey, { since: now, resetsAt: hit.resetsAt });
+      this.retry.scheduleAt(parentKey, at);
+      log.warn({ sessionKey: parentKey, retryAt: new Date(at).toISOString(), resetKnown: hit.resetsAt !== undefined },
+        "Sub-session message turn hit the usage limit; the note waits for the reset");
+      return;
+    }
     const next = this.retry.schedule(parentKey);
     if (!next) return;
     const fields = { sessionKey: parentKey, attempt: next.attempt, delayMs: next.delayMs };
     if (next.attempt === 1) log.warn(fields, "Sub-session message turn left the note unread; retrying with backoff");
     else if (next.capped) log.warn(fields, "Sub-session message turns keep failing; retrying at the longest interval while the note stays unread");
     else log.debug(fields, "Sub-session message turn retry scheduled");
+  }
+
+  /**
+   * A turn worked: the wakes held for the limit may not have to wait for its
+   * reset. At once for the session it ran on; for another only if the turn
+   * began after the limit was hit, and once per reset time, since that
+   * session may be on another account or model.
+   */
+  private accountWorked(turn: Extract<WatchEvent, { type: "turn.end" }>): void {
+    for (const [key, wait] of [...this.limitWaits]) {
+      if (key !== turn.sessionKey) {
+        if (turn.ts - turn.durationMs < wait.since || !this.deps.onClaude(turn.sessionKey)) continue;
+        if (this.triedEarly.has(key) && this.triedEarly.get(key) === wait.resetsAt) continue;
+        this.triedEarly.set(key, wait.resetsAt);
+      }
+      this.limitWaits.delete(key);
+      this.retry.reset(key);
+      if (this.subsessions?.hasWakeNote(key)) this.message(key);
+    }
   }
 
   /** A turn that took a mirror note is over: the session may take the next one. */
@@ -152,6 +210,8 @@ export class SubsessionWakes {
 
   /** Drops the pending message-wake retry timers (Agent.stop). */
   stop(): void {
+    this.unsubscribe();
+    this.limitWaits.clear();
     this.retry.stop();
   }
 }

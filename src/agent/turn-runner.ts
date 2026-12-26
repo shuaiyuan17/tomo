@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ReplyContext, SendOptions, TurnRequest } from "./turn-request.js";
 import type { HandoffTicket } from "./session-links.js";
 import type { PromptContextTicket } from "./live-session-manager-deps.js";
+import type { SentPrompt } from "./context-view.js";
 import type { Channel, IncomingMessage, StopTyping } from "../channels/types.js";
 import { log } from "../logger.js";
 import { shortErrorMessage } from "../error-text.js";
@@ -57,7 +58,7 @@ export interface RunWithRetryRequest {
   /** Called as the CLI folds this steer into another request's turn (TurnRequest.onFolded). Observers only. */
   onFolded?: () => void;
   /** See MessageRequest.onPromptHandedOff. May fire once per attempt. */
-  onPromptHandedOff?: () => void;
+  onPromptHandedOff?: (sent?: SentPrompt) => void;
   /** See TurnInputOptions.onModelHolds. May start and end once per attempt. */
   onModelHolds?: SendOptions["onModelHolds"];
   /** The owner's /rewind stopped this turn (not another interrupt). */
@@ -270,6 +271,8 @@ export interface TurnSpec {
   onRewound?: () => void;
   /** Set once the SDK has taken this turn's prompt (notes included). */
   promptTaken?: boolean;
+  /** How the transcript names the prompt the SDK last took for this turn (the retry's, when there was one). */
+  sentPrompt?: SentPrompt;
   /** Set when runWithRetry returned normally (the turn reached its result). */
   completed?: boolean;
   requestId?: string;
@@ -335,11 +338,12 @@ export interface TurnRunnerDeps {
   /** Put drained notes back: the turn they were drained for never ran. */
   restorePendingNotes?(sessionKey: string, drained: string): void;
   /** The turn the notes were drained for has ended: drop them from the
-   *  durable store (until now a crash re-delivers them). */
-  settlePendingNotes?(sessionKey: string, drained: string): void;
+   *  durable store (until now a crash re-delivers them). `sent`: the prompt
+   *  that carried them. */
+  settlePendingNotes?(sessionKey: string, drained: string, sent?: SentPrompt): void;
   /** The prompt carrying the notes reached the model but the turn did not
    *  finish normally: put them back, marked as possibly partly answered. */
-  restoreInterruptedPendingNotes?(sessionKey: string, drained: string): void;
+  restoreInterruptedPendingNotes?(sessionKey: string, drained: string, sent?: SentPrompt): void;
   /** A memory-change note for the key's live session (never durable: see
    *  PromptContextNotes.take), put ahead of the notes. */
   takePromptContextNote?(sessionKey: string): PromptContextTicket | undefined;
@@ -555,8 +559,8 @@ export class TurnRunner {
         // it ran (`notRun`), the SDK's pull notwithstanding: nothing read them.
         if (notes) {
           if (!spec.promptTaken || spec.replyContext?.notRun) this.deps.restorePendingNotes?.(spec.key, notes);
-          else if (spec.completed && !spec.shutdownInterrupted) this.deps.settlePendingNotes?.(spec.key, notes);
-          else this.deps.restoreInterruptedPendingNotes?.(spec.key, notes);
+          else if (spec.completed && !spec.shutdownInterrupted) this.deps.settlePendingNotes?.(spec.key, notes, spec.sentPrompt);
+          else this.deps.restoreInterruptedPendingNotes?.(spec.key, notes, spec.sentPrompt);
         }
         // Unlike the notes above, a stopped turn does not count as told: Stop
         // says this turn needs no further answer, not that the model took in
@@ -733,7 +737,7 @@ export class TurnRunner {
       hasShipped: () => spec.joined === true || spec.handedOff === true || sink.hasShipped(),
       replyContext: spec.replyContext,
       ...(spec.requestId && reply?.steer ? steerJoinHooks(spec) : {}),
-      onPromptHandedOff: () => { spec.promptTaken = true; spec.onPromptHandedOff?.(); }, onModelHolds: spec.onModelHolds,
+      onPromptHandedOff: (sent) => { spec.promptTaken = true; spec.sentPrompt = sent; spec.onPromptHandedOff?.(); }, onModelHolds: spec.onModelHolds,
       ...(spec.onRewound ? { onRewound: spec.onRewound } : {}),
       flushOnShutdown: sink.flushBlockTranscript,
       onShutdownInterrupted: () => {

@@ -1,11 +1,14 @@
 import * as fc from "fast-check";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import { MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS, SubsessionWakes } from "../src/agent/subsessions/wakes.js";
 import type { SubsessionService } from "../src/agent/subsessions/service.js";
-import type { BackoffTimers } from "../src/agent/keyed-backoff.js";
+import { CLOCK_CHECK_MS, type BackoffTimers } from "../src/agent/keyed-backoff.js";
+import { USAGE_LIMIT_RETRY_MS } from "../src/agent/usage-limits.js";
+import type { SdkSignal } from "../src/agent/sdk-signals.js";
+import { watchBus } from "../src/watch/bus.js";
 
 // The owning session's wakes, with every collaborator faked: a serial turn
 // queue per session, a note table, and retry timers the test fires by hand.
@@ -85,6 +88,7 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
     isStopping: () => w.stopping,
     isOwnAudienceTurn: (key) => w.audienceOk(key),
     listActiveEntries: () => w.activeKeys.map((channelKey) => ({ channelKey })),
+    onClaude: (key) => !key.startsWith("dm:elsewhere"),
     runRelayTurn: async (prompt, key, turnKind) => {
       const outcome = next();
       const kind = String(turnKind);
@@ -248,6 +252,157 @@ describe("SubsessionWakes: message wakes", () => {
     expect(w.notes.has("dm:owner")).toBe(false);
     expect(w.timers).toHaveLength(failures);
     expect(w.timers.at(-1)!.ms).toBe(MESSAGE_WAKE_RETRY_CAP_MS);
+  });
+});
+
+describe("SubsessionWakes: a usage limit", () => {
+  const KEY = "dm:owner";
+  const HOUR = 3_600_000;
+  const START = 1_800_000_000_000;
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: START }); });
+  afterEach(() => { vi.useRealTimers(); watchBus.reset(); });
+
+  const signal = (s: SdkSignal, sessionKey = KEY) => { watchBus.publish({ type: "sdk", sessionKey, signal: s }); };
+  const ended = (sessionKey: string, ok: boolean, durationMs = 0) => { watchBus.publish({ type: "turn.end", sessionKey, source: "user", ok, durationMs }); };
+  const tick = async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); };
+  const at = (ms: number) => { vi.setSystemTime(START + ms); };
+
+  /** A world whose message turns hit the limit while `limit` is set, saying it as the CLI does: the reset time only when it is a new one. */
+  function limited(resetsAt: number | undefined) {
+    const w = world();
+    const state = { w, limit: { resetsAt } as { resetsAt: number | undefined } | null };
+    let told: unknown = "none";
+    const run = w.wakes["deps"].runRelayTurn;
+    w.wakes["deps"].runRelayTurn = async (prompt, key, kind, waiting) => {
+      watchBus.publish({ type: "turn.start", sessionKey: key, source: "cron" });
+      if (state.limit) {
+        w.outcomes.unshift("unread");
+        if (told !== state.limit.resetsAt) signal({ kind: "rate_limit", status: "rejected", limit: "five_hour", ...(state.limit.resetsAt !== undefined ? { resetsAt: state.limit.resetsAt } : {}) }, key);
+        told = state.limit.resetsAt;
+        signal({ kind: "error", error: "rate_limit" }, key);
+      }
+      await run(prompt, key, kind, waiting);
+      ended(key, state.limit === null);
+    };
+    w.notes.set(KEY, 1);
+    return state;
+  }
+  /** Fire the pending timers until one that is due has run, as time passes; how long that took. */
+  async function untilTurn(w: World): Promise<number> {
+    const from = Date.now(), turns = w.turns.length;
+    for (let guard = 0; w.turns.length === turns && guard < 1000; guard++) {
+      const [timer, ...rest] = pendingTimers(w);
+      expect(rest).toEqual([]);
+      vi.setSystemTime(Date.now() + timer.ms);
+      timer.fired = true;
+      timer.fn();
+      await tick();
+    }
+    return Date.now() - from;
+  }
+
+  it("tries again just past the reset, not every few minutes, however long that is", async () => {
+    const { w } = limited(START + 5 * HOUR);
+    w.wakes.message(KEY);
+    await tick();
+    expect(w.turns).toHaveLength(1);
+    expect(pendingTimers(w)[0].ms).toBeLessThanOrEqual(CLOCK_CHECK_MS);
+    const waited = await untilTurn(w);
+    expect(waited).toBeGreaterThan(5 * HOUR);
+    expect(waited).toBeLessThan(5 * HOUR + 5 * 60_000);
+    expect(w.turns).toHaveLength(2);
+  });
+
+  it("a limit hit again waits for the new reset; once it is gone the note is read and nothing is left pending", async () => {
+    const state = limited(START + HOUR);
+    const { w } = state;
+    w.wakes.message(KEY);
+    await tick();
+    const second = START + 7 * HOUR;
+    state.limit = { resetsAt: second };
+    await untilTurn(w);
+    expect(w.turns).toHaveLength(2);
+    state.limit = null;
+    await untilTurn(w);
+    expect(Date.now()).toBeGreaterThan(second);
+    expect(w.notes.has(KEY)).toBe(false);
+    expect(pendingTimers(w)).toEqual([]);
+  });
+
+  it("with no reset time, or one already past, it is a slow retry", async () => {
+    for (const resetsAt of [undefined, START - HOUR]) {
+      at(0);
+      const { w } = limited(resetsAt);
+      w.wakes.message(KEY);
+      await tick();
+      expect(await untilTurn(w)).toBe(USAGE_LIMIT_RETRY_MS);
+      w.wakes.stop();
+    }
+  });
+
+  it("a new note does not wake the session before the reset either", async () => {
+    const { w } = limited(START + HOUR);
+    w.wakes.message(KEY);
+    await tick();
+    for (let i = 0; i < 5; i++) { w.wakes.message(KEY); await tick(); }
+    expect(w.turns).toHaveLength(1);
+    expect(pendingTimers(w)).toHaveLength(1);
+  });
+
+  it("the session's own turn working ends the wait: a note that came meanwhile is woken for at once", async () => {
+    const state = limited(START + HOUR);
+    const { w } = state;
+    w.wakes.message(KEY);
+    await tick();
+    state.limit = null;
+    at(1000);
+    ended(KEY, true);
+    await tick();
+    expect(w.notes.has(KEY)).toBe(false);
+    expect(w.turns).toHaveLength(2);
+    expect(pendingTimers(w)).toEqual([]);
+  });
+
+  it("another session's turn working is tried on once per reset time; one that began before the limit, failed, or was not on Claude is not", async () => {
+    const { w } = limited(START + 5 * HOUR);
+    w.wakes.message(KEY);
+    await tick();
+    at(60_000);
+    ended("telegram:-1", true, 120_000);
+    ended("telegram:-1", false, 1000);
+    ended("dm:elsewhere", true, 1000);
+    await tick();
+    expect(w.turns).toHaveLength(1);
+    ended("telegram:-1", true, 1000);
+    await tick();
+    expect(w.turns).toHaveLength(2);
+    // Still limited, for this session: not again on that word.
+    at(120_000);
+    ended("telegram:-1", true, 1000);
+    await tick();
+    expect(w.turns).toHaveLength(2);
+    expect(pendingTimers(w)).toHaveLength(1);
+  });
+
+  it("another failure keeps the short backoff", async () => {
+    const w = world({ outcomes: ["throw"] });
+    w.notes.set(KEY, 1);
+    signal({ kind: "rate_limit", status: "rejected", resetsAt: START + HOUR });
+    signal({ kind: "error", error: "server_error" });
+    w.wakes.message(KEY);
+    await tick();
+    expect(pendingTimers(w).map((t) => t.ms)).toEqual([MESSAGE_WAKE_RETRY_BASE_MS]);
+  });
+
+  it("stop() drops the wait and stops listening", async () => {
+    const { w } = limited(START + HOUR);
+    w.wakes.message(KEY);
+    await tick();
+    w.wakes.stop();
+    ended(KEY, true);
+    await tick();
+    expect(w.turns).toHaveLength(1);
+    expect(pendingTimers(w)).toEqual([]);
   });
 });
 

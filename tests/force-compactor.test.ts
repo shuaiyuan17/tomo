@@ -456,6 +456,16 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
     expect(gate.isBlocked("dm:owner")).toBe(false);
   });
 
+  it("a turn the model answered opens it even when its usage reading could not be read", async () => {
+    const { fc, gate, refusedTurn } = gated();
+    for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
+    expect(gate.isBlocked("dm:owner")).toBe(true);
+    // getContextUsage() failed: the reading is an estimate, but the result says the API took tokens in.
+    fc.maybeStart("dm:owner", reading(50, 1000, true), "threshold");
+    expect(gate.isBlocked("dm:owner")).toBe(false);
+    expect(fc.blocked("dm:owner")).toBeUndefined();
+  });
+
   it("when the cooldown is over it compacts again by itself; a turn then tries it, and a turn that gets through opens the gate", async () => {
     const { fc, gate, deps, compact, advance, refusedTurn } = gated();
     for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();

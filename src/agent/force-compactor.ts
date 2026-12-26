@@ -132,8 +132,13 @@ export class ForceCompactor {
     // reached the API: a turn the CLI refused locally (no tokens in or out)
     // reports the CLI's own estimate, built on the very stale usage this run
     // is about to cap. Taking it as the truth would compact far too much.
-    const reachedApi = !!real && real.inputTokens + real.cacheReadTokens + real.cacheCreationTokens > 0;
-    const held = this.tellGate(key, reason, reachedApi);
+    const reachedApi = !!real && tokensIn(real) > 0;
+    // Answered: the turn reached its result and the API took tokens in. The
+    // usage reading is not asked: when getContextUsage() fails the turn still
+    // proves the session takes turns, and waiting for a real reading would
+    // leave the gate shut while the owner's own turns work.
+    const answered = reason === "threshold" && !!reading && tokensIn(reading) > 0;
+    const held = this.tellGate(key, reason, answered);
     if (this.inFlight.has(key)) return true;
     const pct = real ? (real.contextUsed / real.contextMax) * 100 : undefined;
     if (reason === "threshold" && (pct === undefined || pct < config.lcm.forceCompactAtPct)) return false;
@@ -202,13 +207,12 @@ export class ForceCompactor {
   }
 
   /**
-   * What a turn's end means for the held automated turns: one that reached
-   * the model and its result opens the gate; one refused for size closes it
-   * again after a probe. True when the key is held and its next compaction is
-   * not due.
+   * What a turn's end means for the held automated turns: one the model
+   * answered opens the gate; one refused for size closes it again after a
+   * probe. True when the key is held and its next compaction is not due.
    */
-  private tellGate(key: string, reason: ForceCompactReason, reachedApi: boolean): boolean {
-    if (reason === "threshold" && reachedApi) {
+  private tellGate(key: string, reason: ForceCompactReason, answered: boolean): boolean {
+    if (answered) {
       this.failedInARow.delete(key);
       this.refusedForSize.delete(key);
       this.deps.gate?.open(key, "a turn reached the model");
@@ -379,7 +383,7 @@ export class ForceCompactor {
   private verify(key: string, reading: QueryResult | null, reason: ForceCompactReason): void {
     const pending = this.pendingVerify.get(key);
     if (!pending || this.inFlight.has(key)) return;
-    const reachedApi = !!reading && reading.inputTokens + reading.cacheReadTokens + reading.cacheCreationTokens > 0;
+    const reachedApi = !!reading && tokensIn(reading) > 0;
     // Judged once, on the turn's real outcome: a turn that ended normally
     // after reaching the API recovered; one refused for size is still over.
     // Any other failure says nothing about size: wait for the next turn.
@@ -449,6 +453,11 @@ function doneNotice(session: string, before: number, after: number, report: Forc
     ...(report.archived.length > 0 ? [t("forceCompact.archived")] : []),
     ...(interrupted > 0 ? [t("forceCompact.agents", { count: interrupted })] : []),
   ], " ");
+}
+
+/** What the API took in for the turn, from the result's own usage (not the context reading). */
+function tokensIn(r: QueryResult): number {
+  return r.inputTokens + r.cacheReadTokens + r.cacheCreationTokens;
 }
 
 function changedAnything(r: ForceCompactReport): boolean {

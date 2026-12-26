@@ -184,6 +184,26 @@ describe("a session too full for a turn, after forced compaction gave up", () =>
     }
   });
 
+  it("the owner's turn that gets an answer opens it even when the usage reading cannot be had", async () => {
+    const { agent, tg } = await ownerSession();
+    try {
+      await untilCompactionGivesUp(agent, tg);
+      const cron = agent.handleCronMessage(formatTomoEvent("cron", "Say good morning.", { name: "morning" }), KEY, { jobId: "job-1", jobName: "morning" });
+      await drainQueue(agent);
+      const before = modelCalls().length;
+
+      mockSdk.contextUsageFails = true;
+      mockSdk.responseFn = () => "Fine.";
+      await ownerWrites(agent, tg, "better now?");
+      await waitFor(() => expect(modelCalls()).toHaveLength(before + 2));
+      expect(modelCalls().at(-1)).toContain("Say good morning");
+      await expect(cron).resolves.toBe(true);
+      expect(agent.isContextBlocked(KEY)).toBe(false);
+    } finally {
+      await agent.stop();
+    }
+  });
+
   describe("the conversation starts over or changes: /new, /rewind, a compact the session loads", () => {
     it("/new, the command itself: what waited runs, with no model call for the command", async () => {
       const { agent, tg } = await ownerSession();

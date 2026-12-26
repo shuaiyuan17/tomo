@@ -318,6 +318,31 @@ describe("F3: a wake turn answers what a restart cut short", () => {
     });
   });
 
+  it("a spent mark does not outlive its notes: once they are read, a later message cut short is woken", async () => {
+    await withHarness({}, async (h) => {
+      await cutShort(h, H.ownerMsg("w16", "whiskey first cut"));
+      // The owner restarts Tomo while the wake runs: the next start finds the note taken and gives up.
+      scriptedSdk.script(heldTurn("g2"));
+      await h.boot();
+      await h.stop();
+      await h.boot();
+      expect(turnsIn(h, 3)).toEqual([]);
+      // The owner writes; that turn reads the note and settles it.
+      await h.send(H.ownerMsg("w17", "whiskey owner writes"));
+      expect(h.disk().notes).toEqual([]);
+      // Later a crash cuts another message.
+      scriptedSdk.script(heldTurn("g3"));
+      await h.send(H.ownerMsg("w18", "whiskey cut days later"));
+      h.kill("a crash");
+      await h.boot();
+      const [wake, ...rest] = turnsIn(h, 4);
+      expect(rest).toEqual([]);
+      expect(wake!.prompts[0]).toMatch(/whiskey cut days later[\s\S]*name="wake"/);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
+      await h.stop();
+    });
+  });
+
   it("a wake whose CLI dies (and dies again on its retry) puts the note back and is not tried again", async () => {
     await withHarness({ fault: { world: 2, on: "pull", kind: "ioerr", times: 2 } }, async (h) => {
       await cutShort(h, H.ownerMsg("w11", "whiskey cli died"));

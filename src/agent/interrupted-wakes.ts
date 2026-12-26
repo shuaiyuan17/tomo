@@ -7,7 +7,7 @@ import type { PauseStore } from "../sessions/pause-store.js";
 import { isDmSessionKey, isGroupSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import type { DurableInbox, WakeMark } from "./durable-inbox.js";
-import { SUMMONED_GROUP_IN_NOTE, type ReplayOutcome } from "./inbound-replay.js";
+import { isInterruptedNote, SUMMONED_GROUP_IN_NOTE, type ReplayOutcome } from "./inbound-replay.js";
 import { INTERRUPTED_NOTE_MARKER, type PendingNotesQueue } from "./pending-notes-queue.js";
 
 /** What waking sessions about messages a restart cut short needs. All read at call time. */
@@ -41,7 +41,6 @@ const wakePrompt = (): string => formatTomoEvent("inbox",
   + "the answer, answer now, without repeating what they already have. If it was answered, or nothing is owed, "
   + "reply NO_REPLY.", { name: "wake" });
 
-const isInterruptedNote = (note: string): boolean => note.includes('<tomo-event type="inbox" name="interrupted"');
 
 /**
  * What the session's pending interrupted notes leave a wake to do. "group": one

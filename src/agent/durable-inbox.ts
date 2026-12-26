@@ -666,14 +666,16 @@ export class DurableInbox {
   /**
    * `key` is owed a turn that reads the interrupted note queued for it, in
    * the caller's transaction (with that note and the records' done marks):
-   * a crash leaves the note and its mark, or neither. A mark already there
-   * keeps its attempts, so a note that keeps taking Tomo down is still
-   * counted. Throws on a failed write.
+   * a crash leaves the note and its mark, or neither. `joins`: an earlier
+   * interrupted note is still pending there, which the wake will read too,
+   * so a mark already there keeps its attempts (a note that keeps taking
+   * Tomo down is still counted); otherwise the mark starts afresh, as a mark
+   * left by notes since read is about nothing pending. Throws on a failed write.
    */
-  markWakeDueOrThrow(key: string, due: Omit<WakeMark, "attempts">): void {
+  markWakeDueOrThrow(key: string, due: Omit<WakeMark, "attempts">, joins: boolean): void {
     if (this.closed) return;
     this.write("wake", [key], () => {
-      const old = this.wakeMark(key);
+      const old = joins ? this.wakeMark(key) : undefined;
       setMeta(this.db, WAKE_PREFIX + key, JSON.stringify({ ...due, attempts: old?.attempts ?? 0, mentioned: due.mentioned || old?.mentioned === true } satisfies WakeMark));
     });
   }

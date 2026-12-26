@@ -23,7 +23,7 @@ export interface InboxReplayDeps {
   inbox(): DurableInbox | undefined;
   router: Pick<OwnerRouter, "ownerSessionKey">;
   taskRouting: Pick<TaskOwnerRouting, "taskHasOwnerMessage">;
-  pendingNotesQueue: Pick<PendingNotesQueue, "queueNotesWith" | "queueNote">;
+  pendingNotesQueue: Pick<PendingNotesQueue, "queueNotesWith" | "queueNote" | "peekNotes">;
   getChannel(name: string): Channel | undefined;
   /** `dispatchInbound`: live ingress's path, `recorded` when its user entry is in the transcript already, `replayed` so its turn says it is answered late. `keepWaiting`: a group's message that was waiting for the owner's session goes back to its place in that line (agent/deferred-group-turns.ts), which also decides when it has waited too long. */
   queue: Pick<InboundQueue, "dispatchInbound" | "keepWaiting">;
@@ -77,7 +77,7 @@ export class InboxReplay {
   private get inbox(): DurableInbox | undefined { return this.deps.inbox(); }
   private get router(): Pick<OwnerRouter, "ownerSessionKey"> { return this.deps.router; }
   private get taskRouting(): Pick<TaskOwnerRouting, "taskHasOwnerMessage"> { return this.deps.taskRouting; }
-  private get pendingNotesQueue(): Pick<PendingNotesQueue, "queueNotesWith"> { return this.deps.pendingNotesQueue; }
+  private get pendingNotesQueue(): Pick<PendingNotesQueue, "queueNotesWith" | "peekNotes"> { return this.deps.pendingNotesQueue; }
   private getChannel(name: string): Channel | undefined { return this.deps.getChannel(name); }
   private queuePendingNote(sessionKey: string, note: string): boolean { return this.deps.pendingNotesQueue.queueNote(sessionKey, note); }
   private dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined, recorded?: Pick<InboundItem, "userRecorded" | "recordedSeq" | "replayed">): boolean {
@@ -191,13 +191,14 @@ export class InboxReplay {
       // owner's own turn, and would answer a group member with the owner's trust.
       const newest = recs[recs.length - 1]!;
       const fromGroup = isDmSessionKey(key) && recs.some((r) => r.message.isGroup === true || isGroupSessionKey(rawSessionKey(r.channel, r.message.chatId)));
+      const joins = this.pendingNotesQueue.peekNotes(key).some(isInterruptedNote);
       const wake = (isDmSessionKey(key) && !fromGroup) || isGroupSessionKey(key)
         ? () => inbox.markWakeDueOrThrow(key, {
           replyTarget: { ...newest.resolution.replyTarget },
           inbound: { channel: newest.channel, chatId: newest.message.chatId, isGroup: newest.message.isGroup === true },
           receivedAt: newest.receivedAt,
           mentioned: recs.some((r) => r.message.isMentioned === true),
-        })
+        }, joins)
         : () => {};
       const notes = chunks.map((chunk, i) => {
         const part = chunks.length > 1
@@ -272,6 +273,9 @@ export class InboxReplay {
 }
 
 const INBOX_NOT_PROCESSED_PREFIX = "[not processed";
+
+/** The note `replayInbox` writes for messages a restart cut short, as read back from pending notes (a marker may lead it). */
+export const isInterruptedNote = (note: string): boolean => note.includes('<tomo-event type="inbox" name="interrupted"');
 
 /** In an interrupted note on the owner's session that quotes a summoned group's message: no wake reads such a note (agent/interrupted-wakes.ts). */
 export const SUMMONED_GROUP_IN_NOTE = "At least one came from a group summoned into this conversation: anything for that group goes to the group, with only what it may see.\n";

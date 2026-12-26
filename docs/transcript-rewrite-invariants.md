@@ -1,0 +1,183 @@
+# Transcript rewrites: invariants
+
+This file covers every code path that rewrites a session's JSONL file in place, and what each keeps true when the process dies, a write fails, or another process writes the same file meanwhile:
+
+- the SDK's session file (`<sdk dir>/<id>.jsonl`): the chain-checked compact and rollup (`compactSessionChecked` → `compactSessionGated` → `commitRewrite`, `src/lcm/compact.ts`, `chain-check.ts`), the prune (`prune-tools.ts`), the re-link at resume (`relink.ts`), the usage cap (`stale-usage.ts`), the empty-text repair before resume (`src/sessions/repair.ts`), and forced compaction, which runs them in turn (`force-compact.ts`);
+- Tomo's own transcript (`<sessions dir>/<stem>.jsonl`): the monthly rotation (`src/sessions/transcript-rotator.ts`, `transcript-rotation.ts`);
+- what they share: the atomic write (`writeFileAtomicSync`, `refuseIfReplaced`, `src/fs-utils.ts`), the late-append reads and the post-rename drain (`src/lcm/transcript-io.ts`), the archive append under the archive lock (`archiveEvents`, `src/sessions/archive-lock.ts`), the reload trigger (`appendCompactTrigger`).
+
+For each invariant it says where the code keeps it, which test holds it, and what the owner sees when it breaks. It is written from the code; when the two disagree, the code is right and this file needs a fix.
+
+Out of scope: `/rewind` (the SDK's `forkSession` and `deleteSession`; no Tomo rewrite of a JSONL file), `/new` (a registry change), the image strip of an archive (`archive-image-strip.ts`, which takes the same archive lock), and every `fs/promises` path.
+
+## The harness
+
+`tests/helpers/rewrite-harness.ts` runs the real rewriters on a real temp directory, with the SDK's real loader (`getSessionMessages`) reading the result. `tests/helpers/rewrite-fs-seam.ts` replaces `node:fs` for the modules under test (the test file mocks `node:fs` and `src/sleep.js` with it; the SDK in `node_modules` keeps the real fs) and fakes `Date`.
+
+Every synchronous fs call the operation makes is a **point**, named `<op>:<role>` (`rename:session`, `write:archive`, `mkdir:verify`, `appendFile:trigger`...). A write point is one that changes the disk. `sleep:clock` (the splice and drain waits) and `load:loader` (the chain check's await) are points too: the only places another actor's work can land inside an operation. At a point the seam can:
+
+- **kill** the process just before or just after the call: the call (and every later one of that actor) throws, its fds close, its locks are left with a dead owner pid, the next step runs two hours later;
+- **fail** the call with `ENOSPC` (also torn: half the bytes written first), `EIO` or `EACCES`; a read point with `EIO`;
+- run another actor first: the SDK appending a whole line (`append`); a write through an fd opened before the rename, landing at a later point (`held`); half a line now and the rest at a later point, at the end, or never (`partial`); a second rewriter run whole (`{ rewriter }`).
+
+`enumerate` records a dry run's points, then runs once per point: every point, none sampled. `interleave` places each actor at every point where it can make a difference. `enumerateDepth2` kills the operation just after each write point, then kills the retry just after each of its own. After each run comes the recovery a real install runs next: the resume's relink and repair, the staging sweep of the next compact, the store's temp sweep at start, and the operation again. Then `tests/helpers/rewrite-checker.ts` compares what is on disk with what was there and what was appended, and names each violation with a stable code. Rotation has its own scenario (`rewrite-rotation.ts`) and checker (`checkRotation`).
+
+| Code | Meaning |
+|---|---|
+| `lost:<key>` | A record (by uuid; type and timestamp for one without) that was in the file or was appended while it ran is in neither the session nor the archive. A pre-prune snapshot copy counts as archived. Rotation: by `seq`, in no file. |
+| `lost-raw:<n>` | The n-th unparseable line is not in the session byte for byte. |
+| `lost-partial` | An unfinished line another writer left at the end is gone. |
+| `dup:<key>`, `archived-twice:<key>` | A record twice in the session (rotation: in two files), or twice in the archive. |
+| `stale:<key>` | A compact's block is in the file and so is a record of its range. |
+| `summary-dup` | Two blocks with the compact's tag. |
+| `altered:<key>:<what>` | A kept record changed beyond its rewriter's own change (prune: stubbed results and `toolUseResult`; cap: `tomoUsageCapped`; repair: an empty text block filled). |
+| `reparented:<key>`, `dangling:<key>` | A kept record's parent changed to anything but a block; its parent was in the file and is gone. |
+| `order:<a>:<b>`, `raw-moved:<n>` | Kept records out of order; an unparseable line no longer between the same kept neighbours. Rotation `order:<file>`. |
+| `misfiled:<seq>` | A transcript record in the wrong month's file. |
+| `chain-summary`, `chain-leaf` | The SDK's loader resumes without the new block, or not from the newest conversation record. |
+| `torn-session`, `missing-session` | The session ends in bytes no writer left unfinished; the file is gone. Rotation `torn-transcript`, `missing-transcript`. |
+| `orphan-tmp`, `orphan-verify`, `lock-left` | A staging file, a chain-check project dir or a rotation lock left once recovery has run. |
+| `no-trigger` | A compact or prune published, and no reload trigger is on disk. |
+| `false-ok`, `false-fail` | A compact said it published and did not; an operation said it failed (refused or threw) and its rename had completed. |
+| `nondeterministic:<i>` | A run fired at another point than its dry run reached there. |
+
+`tests/transcript-rewrite-checker.test.ts` tests the checker both ways: each code on a hand-made trace that breaks one invariant, and none on the same trace intact.
+
+The runs and their pinned codes:
+
+| File | What |
+|---|---|
+| `transcript-rewrite-crash.test.ts` | Each scenario: kill before and after each write point; ENOSPC (whole and torn), EIO, EACCES at each write point; EIO at each read point |
+| `transcript-rewrite-interleave.test.ts`, `-interleave-others.test.ts` | Each scenario against an appender, a held write, a split line, and each second rewriter, at every point |
+| `transcript-rewrite-depth2.test.ts` | Compact and prune, killed, then killed again in the retry, every pair |
+| `transcript-rewrite-force.test.ts` | Forced compaction under every kill and fault, with appends; and its stop on a lasting archive failure |
+| `transcript-rewrite-findings.test.ts` | One run per finding, with what the files hold afterwards (`pinnedRewrite("F…")`) |
+
+### Harness fidelity: what it does not model
+
+Ranked by how much each could hide.
+
+1. **Power loss.** A kill keeps every completed write; `fsync` is a point but flushes nothing. Whether the archive is on disk before the session is renamed (the reason for `durable: true` and `fsync: true`) is therefore not tested here; mutants that drop either survive. `tests/durable-rewrites.test.ts` covers the call order.
+2. **Atomic insertion.** Another actor's work runs whole between two of the operation's calls. A real appender's `write` can interleave with a read inside one call, and a second rewriter runs concurrently, not as one block. A second rewriter is deferred while the first holds the archive lock (it would block there), so the lock's own exclusion is assumed, not tested.
+3. **One process.** All actors share one pid, so lock re-entry (`heldLocks`) and stale-lock judgement by pid are simulated: a killed actor's lock records are rewritten to a dead pid.
+4. **The SDK.** Its loader reads with the real fs, outside the seam; its own appends are modelled as single `appendFileSync` calls of one line. An orphan CLI's writes are the `held` and `partial` placements.
+5. **Size.** The fixture is small: the archive dedupe's 4 MiB / 5000-line tail window, and multi-chunk reads and writes, are never reached.
+6. **The daemon.** Reservations (`CompactReservations`), the live session's reload, and `lcm_prune`'s path through the MCP tool are not in the harness; the second-rewriter runs are what an ungated run meets.
+
+## Invariants
+
+| Id | Invariant | Where the code holds it | Test |
+|---|---|---|---|
+| TR1 | No record is lost: everything in the file, or appended while a rewrite runs, ends in the session or (a compact's range, a prune's originals when it is given an archive) in the archive. | Snapshot through an fd held to the rename (`readWholeFileFromFd`); late splice before the rename (`spliceLateAppends`, `readLateAppends`); refusal on a line still in flight; archive before publish; tmp + rename; post-rename drain (`drainOldInodeAfterRename`; rotation `spliceAppendsSince` twice) | crash, interleave, depth2, force (F1, F5, Q1 are the exceptions) |
+| TR2 | An unparseable line is kept, byte for byte, where it was. | `parseJsonl(…, { preserveUnparseable: true })` + `serializeJsonlRecord`; late reads parse the same way; repair refuses instead (Q3) | every run (`lost-raw:`, `raw-moved:`) |
+| TR3 | No record is duplicated, in the session or the archive. | `seenLateUuids` in splice and drain; `archivedUuidsInTail` dedupe; rotation `isAfterMessage` | every run; depth2 (F4 is the exception) |
+| TR4 | A kept record changes only by its rewriter's own change, and keeps its order. | Records re-serialized as parsed; each rewriter's single mutation | every run (`altered:`, `order:`) |
+| TR5 | The SDK resumes the rewritten file from its newest record, through the block; no kept record's parent is gone. | The chain-check gate (`compactSessionChecked`, published only if the loader sees block, older blocks and tail); re-parenting in splice and drain; `relinkCompactOrphans` at resume | every run (`chain-*`, `dangling:`, `stale:`) |
+| TR6 | A rewrite never undoes another's publish. | `refuseIfReplaced` before the rename; `pathStillOnInode` after the gate; rotation's lock and inode checks | second-rewriter runs (TOCTOU: Q4) |
+| TR7 | A published compact or prune leaves the reload trigger; an operation reports what it did. | `appendCompactTrigger` after the drain; refusals before any rename | crash runs (F2, F3 are the exceptions) |
+| TR8 | A failure before the rename leaves the session as it was and says so. | Archive failure returns a refusal; `writeFileAtomicSync` unlinks its temp on a throw | fault runs (no `false-ok`, no loss) |
+| TR9 | A retry after any crash converges: one block, the range archived once. | Archive dedupe; `resolveBlockRange` finds a done range | depth2 |
+| TR10 | Nothing is left behind once recovery has run. | Temp cleanup; `sweepStaleStagingFiles` at the next compact (1 h); `sweepStaleTempFiles` at store start; verify dirs swept by marker; locks released or taken over when stale | every run (F6, N1 are the exceptions) |
+| TR11 | Rotation puts each transcript record in exactly one file, its month's. | Archives appended durably before the rename, dedupe by the archive's last record; splice before and after the rename; lock and inode checks | rotation runs (F5, Q1 are the exceptions) |
+| TR12 | Forced compaction stops: a rewrite that keeps failing is not retried in a loop. | A refused rewrite ends the rounds (`stopped`) | force: one summary call, three archive attempts, then stop |
+
+## Write points
+
+The compact's dry run (a daily rollup of day 1, 45 points, 21 writes), and what a kill just before or after each one leaves. Every row was run.
+
+| Points | Writes | A kill there leaves |
+|---|---|---|
+| 9–13 | The chain check's sibling project dir: `mkdir`, the marker, the staged file, `rm` | The session untouched. Killed between `mkdir` and the marker: an empty verify dir nobody removes (F6) |
+| 19–30 | The archive append: lock dir prepared and renamed in, `open`, `write`, `fsync`, dir `fsync`, lock removed | The session untouched; the range in the archive (whole, or a torn tail ended by the next append's newline). The retry archives nothing twice (dedupe) and the lock, its owner dead, is taken over |
+| 32–34 | The staging file: `open`, `write`, `fsync` | The session untouched; a `<id>.jsonl.<pid>.<uuid>.tmp` the next compact sweeps after an hour |
+| 37 | `rename:session` | Before: as above. After: the compacted file, no trigger (F2) |
+| 38, 40 | `chmod` after the rename, dir `fsync` | The compacted file, no trigger (F2). A fault in `chmod` throws: F3 |
+| 41–43 | The drain: `fstat`, `read`, 5 ms waits | The compacted file, no trigger; a write that reached the old inode and was not yet drained is lost (F3 for a fault, Q1 for a kill) |
+| 44 | `appendFile:trigger` | Before: no trigger (F2). After: done |
+
+The prune (17 writes) has the same shape without the chain check: the pre-prune snapshot archive (6–17), staging (19–21), `rename` (24), `chmod` and dir `fsync` (25, 27), drain, trigger (31). The relink and the cap (6 writes each) stage, rename, `chmod`, dir `fsync` and drain, with no archive and no trigger. The repair (7 writes) copies the file to `<id>.jsonl.repair.bak`, stages and renames: no late splice, no drain (F1). Forced compaction (64 writes) is a prune, two chain-checked compacts and a cap, then removes the trigger. Rotation (15 writes) takes the rotation lock, appends each earlier month to its archive durably, writes the temp, splices appends, checks lock and inode, `fsync`s and renames, drains, and releases the lock.
+
+## Findings
+
+Ranked by severity times likelihood for one owner on one Mac. Each is pinned in a test (`pinnedRewrite("F…")`); when a fix makes that test fail, update this section and flip the pin. Likelihoods are estimates, not measurements.
+
+| Rank | Finding | Severity | Likelihood | Fix size |
+|---|---|---|---|---|
+| 1 | F1: the repair before resume can lose a record another process appends during it | Medium | Very low | S |
+| 2 | F2: a published compact or prune can leave no reload trigger | Low | Very low | S |
+| 3 | F3: a failure after the rename throws as if nothing was published, and skips the drain and the trigger | Low | Very low | XS |
+| 4 | F4: two ungated compacts of one range can archive it twice | Low | Very low | XS |
+| 5 | F5: rotation drops an unfinished last line | Low | Low | S |
+| 6 | F6: a kill between the verify dir's `mkdir` and its marker leaves the dir for good | Trivial | Very low | XS |
+
+### F1: the repair before resume can lose a record another process appends during it
+
+- **Sequence**: `repairSdkSessionFile` reads the whole file (`readFileSync(fd)`), fills empty text blocks, copies the file to `.repair.bak`, and renames the rewrite in with `refuseIfReplaced`. Unlike every other rewriter it has no late-append splice and no post-rename drain. A line appended between its read and its rename is renamed over; a write through an fd opened before the rename lands on the old inode.
+- **Owner sees**: the model loses one record of the session (a user message or a reply) from its context after the resume. The Tomo transcript still has it; the `.repair.bak` copy has it only if the append came before the copy.
+- **Exact conditions**: all of: (1) the file has an empty text block (the repair writes nothing otherwise; these come from a resume across providers); (2) the file has no unparseable line (else the repair refuses, Q3); (3) another process writes that SDK file in the repair's few milliseconds. `prepareResume` runs before the manager opens the key's live session, so the daemon's own CLI for that key is not running: the writer is an orphan CLI of a daemon that died, or the owner's own `claude --resume` in a terminal. No lock or reservation covers it; the inode check catches only another rename.
+- **Fix** (S): read through `readWholeFileFromFd`, splice with `readLateAppends` (refusing on a partial line), and drain after the rename, as the cap does.
+- **Tests**: findings `F1` (an append before the rename, a held write after it); interleave-others, repair `append`, `held`, `partial`.
+
+### F2: a published compact or prune can leave no reload trigger
+
+- **Sequence**: the trigger is appended after the rename, the dir `fsync` and the drain. A process killed after `rename:session` and before `appendFile:trigger` leaves the new file and no trigger. An `appendFile` that fails (`ENOSPC`, `EIO`, `EACCES`) only logs a warning, and the run reports success. The retry cannot help: the range is already compacted, so it does nothing and writes no trigger.
+- **Owner sees**: nothing at once. The daemon reloads a live session only on the trigger (`reloadDueBeforeTurn`, `consumeReloadTrigger`), and a reservation whose rewriter never reports back is released when no trigger appears (`compact-reservations.ts`). The live session goes on with its pre-compact context until it is next opened (idle close, restart); its CLI's appends parented on removed records are re-linked at that resume. Costs: the compaction takes effect late, the context keeps growing toward the CLI's own compaction or the force compactor.
+- **Exact conditions**: a kill (crash, `kill -9`, power loss) in the window between the rename and the trigger: a `chmod`, a dir `fsync` and at least two drain passes 5 ms apart, so about 10 ms, or the disk filling between the staging write and a 30-byte append. A gated rollup and `lcm_prune` both run with the daemon's live session open, so both reach it.
+- **Fix** (S): write the trigger before the rename (a trigger with nothing new to reload costs one reload), or have the daemon reload on the rewriter's `finish` report as well.
+- **Tests**: findings `F2`; crash runs (`no-trigger` at `rename`, `chmod`, `fsync:dir`, `appendFile:trigger`); depth2.
+
+### F3: a failure after the rename throws as if nothing was published
+
+- **Sequence**: in `writeFileAtomicSync`, `chmodSync(path, mode)` runs after the rename, inside the `try` whose `catch` deletes the (already renamed) temp and rethrows. In the drain, `fstatSync` and `appendFileSync` are not caught either. So a failure there throws out of `commitRewrite`: no drain, no trigger, and the caller reports a failure for a rewrite that is on disk (`false-fail`).
+- **Owner sees**: "compact failed" (or the prune tool's error) while the block is in place; no reload (F2's effect); a write that reached the old inode before the drain would have read it is lost.
+- **Exact conditions**: `chmod` on the session file failing right after a rename succeeded in the same directory (the file is the owner's; practically only `EIO`), or an `EIO` on `fstat` of an open fd. A failing disk.
+- **Fix** (XS): `chmod` the temp before the rename; catch in the drain and report, since the publish has happened.
+- **Tests**: findings `F3`; crash runs (`false-fail` at `chmod:session`, `fstat:session`).
+
+### F4: two ungated compacts of one range can archive it twice
+
+- **Sequence**: `archiveEvents` reads the archive's tail for dedupe (`archivedUuidsInTail`) outside the archive lock, then appends under it. A second compact of the same range that archives between the first one's read and its append makes the first one append the range again. The first then refuses at the rename (the second published), so the session is right; the archive holds the range twice.
+- **Owner sees**: `search_archive` and `tomo lcm search` show those messages twice. Nothing is lost.
+- **Exact conditions**: two compacts of one session at once with no daemon to serialize them: no daemon running (`approveRewrite` proceeds on `no-daemon`), or `--no-daemon-check`. The daemon's reservation refuses a second rewrite of a key (`already-pending`). It breaks the root rule that a read-modify-write holds its lock.
+- **Fix** (XS): read the tail inside `withArchiveLockSync`.
+- **Tests**: findings `F4`; interleave, compact against a second compact (`archived-twice:` at the four points between the read and the lock).
+
+### F5: rotation drops an unfinished last line
+
+- **Sequence**: rotation reads complete lines only (`readCompleteLinesFromFd`), and neither waits for nor refuses a partial last line, as the SDK rewriters do. The rename then discards the fragment. A write whose second half arrives after the rename and drain goes to the old inode, so the whole message is lost.
+- **Owner sees**: a fragment a dead writer left (unreadable either way) disappears; in the rarer case, one transcript message is missing from `/history`, search and recall. The model's context is the SDK file's, untouched.
+- **Exact conditions**: a Tomo process killed in the middle of a transcript append (or `ENOSPC` mid-write), then a rotation of that transcript; or a multi-chunk append from another process straddling the whole rotation. The appender is `appendLinesSync`, one write call for one message.
+- **Fix** (S): treat a partial tail as the SDK rewriters do: wait briefly, then abandon the rotation, or carry the fragment over as the last line.
+- **Tests**: findings `F5` (with the compact keeping the same line, for contrast); interleave-others, rotation `partial`.
+
+### F6: a kill between the verify dir's `mkdir` and its marker leaves the dir for good
+
+- **Sequence**: the chain check makes `<project dir>-lcm-verify-<hex>`, then writes its marker. `sweepStaleVerifyDirs` removes only dirs holding the marker, so an empty one stays.
+- **Owner sees**: an empty directory under `~/.claude/projects/`, which Claude Code may list as a project.
+- **Exact conditions**: a kill in the microseconds between the two calls.
+- **Fix** (XS): sweep an empty dir with the exact name pattern too, or write the marker by renaming a prepared dir in.
+- **Tests**: findings `F6`; crash and depth2 runs (`orphan-verify`).
+
+### Notes
+
+- **N1**: a prune, relink, cap or repair killed while staging leaves its temp file until a compact in that directory sweeps it (after an hour). Depth2 shows it when the retry dies after the recovery's sweep. Harmless.
+- Orphaned `.lock.<pid>.<token>` prepared dirs of a lock killed mid-acquire are never swept. Harmless.
+
+## Questions and trade-offs
+
+- **Q1: the drain's residual window.** A write through an fd opened before the rename that lands after the drain's last read (two quiet passes, about 10 ms), or a line whose first half precedes the last splice read and whose rest comes after the drain, is lost. Every rewriter documents this (rotation: "a microsecond window only a shared lock would close"). The SDK appends one line per `appendFile` call (open, write, close), so the window needs a writer descheduled between its `open` and `write` for longer than the drain. *Recommendation*: keep it; a shared lock with the SDK is not available. Pinned (`Q1`) so a change shows.
+- **Q2: `lcm_prune` keeps no copy of what it stubs.** The MCP tool passes no `archivePath` (`src/mcp/lcm-tools.ts`); the CLI archives only with `--channel-key`; forced compaction always archives. The stubbed tool results are gone for good. *Recommendation*: archive the pre-prune snapshot on every non-dry-run prune; it costs one durable append.
+- **Q3: the repair refuses a file with any unparseable line.** That keeps TR2, but the empty text block it exists to fix stays, and the resume goes ahead with it (the error is only logged). *Recommendation*: carry unparseable lines through as the other rewriters do (`preserveUnparseable`), which also closes the gap with F1's fix.
+- **Q4: between `refuseIfReplaced` and `renameSync`.** A rename by another process in that gap is overwritten. In the second-rewriter runs this never loses a record (the other rewrite's removals are archived, its additions recomputable), and the daemon's reservations keep rewriters apart. *Recommendation*: accept; closing it needs a compare-and-rename Node does not offer.
+- **Q5: compact counts the pre-prune snapshot as its archive.** Forced compaction prunes first; its compact then finds every range record in the snapshot (by uuid) and archives nothing new, and search reads snapshot lines as archived. Correct today, but the snapshot then carries the originals' only copy without `_archived` marks. *Recommendation*: keep, and state it in `archiveEvents`'s header.
+
+## Mutation check
+
+Mutants of the slice's production code, each made in a scratch copy, run against the new tests and against the existing tests of the slice (37 files: lcm, sessions, transcript, fs-utils, the force compactor, the live-session manager). The results are in the report of the change that added this file; the surviving ones are listed here with why.
+
+## Gaps not covered
+
+- Power loss (above), the archive dedupe window, and `fs/promises` paths.
+- The image strip racing a compact's archive append: both take the archive lock, which the harness assumes.
+- The daemon side of the trigger: `reloadDueBeforeTurn`, reservations, `finish`.
+- Two live daemons: the pid file prevents it.

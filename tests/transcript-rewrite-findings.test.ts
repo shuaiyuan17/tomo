@@ -3,8 +3,11 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("node:fs", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamFs(await importOriginal()));
 vi.mock("../src/sleep.js", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamSleep(await importOriginal()));
 
+import { readFileSync } from "node:fs";
+import { compactSession } from "../src/lcm/compact.js";
 import {
-  COMPACT, PRUNE, REPAIR, appendRecord, heldAppend, partialAppend, pathAppend, pinnedRewrite, runOnce, syncRollup, type Scenario,
+  COMPACT, PRUNE, REPAIR, SUMMARY, appendRecord, disposeWorld, heldAppend, makeWorld, partialAppend, pathAppend, pinnedRewrite, runOnce,
+  runOp, sessionFixture, syncRollup, type Scenario, type World,
 } from "./helpers/rewrite-harness.js";
 import { ROTATION, runRotation } from "./helpers/rewrite-rotation.js";
 import { fsSeam, type Plan } from "./helpers/rewrite-fs-seam.js";
@@ -174,4 +177,93 @@ describe("Q1: a write that reaches the old inode after the drain", () => {
     });
     expect(r.violations).toEqual([]);
   });
+});
+
+describe("TR5: a record appended during a compact, parented on a record the compact removes", () => {
+  /** A compact of everything from the first record to the newest: the SDK's next record is parented on a removed one. */
+  const compactAll = (w: World) => {
+    const uuids = uuidsIn(readFileSync(w.sessionPath, "utf8"));
+    return compactSession({
+      sdkSessionId: w.sid, sdkSessionsDir: w.sdkDir, fromIdx: -1, toIdx: -1, fromUuid: uuids[0]!, toUuid: uuids.at(-1)!,
+      summary: SUMMARY, transcriptPath: w.archivePath,
+    }).success;
+  };
+  const parentOf = (text: string, uuid: string) => text.split("\n").map((l) => { try { return JSON.parse(l) as { uuid?: string; parentUuid?: string }; } catch { return {}; } })
+    .find((r) => r.uuid === uuid)?.parentUuid;
+  const summaryOf = (text: string) => text.split("\n").map((l) => { try { return JSON.parse(l) as { uuid?: string; isCompactSummary?: boolean }; } catch { return {}; } })
+    .find((r) => r.isCompactSummary)?.uuid;
+
+  async function runWith(place: (w: World, points: { label: string; index: number }[], app: Parameters<typeof pathAppend>[2]) => void): Promise<string> {
+    const w = makeWorld();
+    try {
+      sessionFixture(w);
+      const dry = await runOp(w, "session", () => compactAll(w), {});
+      disposeWorld(w);
+      sessionFixture(w);
+      let appended = "";
+      const r = await runOp(w, "session", () => compactAll(w), { setup: (ww, app) => place(ww, dry.points, app) });
+      expect(r.outcome).toBe("ok");
+      appended = (JSON.parse(r.app.lines[0]!) as { uuid: string }).uuid;
+      // Read before any resume: the relink there would hide a record the rewrite left dangling.
+      const text = readFileSync(w.sessionPath, "utf8");
+      expect(parentOf(text, appended)).toBe(summaryOf(text));
+      return appended;
+    } finally {
+      disposeWorld(w);
+    }
+  }
+
+  it("spliced before the rename: re-pointed at the block", async () => {
+    await runWith((w, points, app) => {
+      const read = points.find((p) => p.label === "read:session")!.index;
+      const splice = points.find((p) => p.index > read && p.label === "fstat:session")!.index;
+      fsSeam().at("cli", splice, () => pathAppend(w.sessionPath, appendRecord(w), app));
+    });
+  });
+
+  it("drained after the rename: re-pointed at the block", async () => {
+    await runWith((w, points, app) => {
+      const rename = points.find((p) => p.label === "rename:session")!.index;
+      let held: { write: () => void } | undefined;
+      fsSeam().at("cli", rename, () => { held = heldAppend(w.sessionPath, appendRecord(w), app); });
+      fsSeam().at("cli", rename + 1, () => held?.write());
+    });
+  });
+});
+
+describe("TR1, TR2: what the late read picks up between the snapshot and the rename", () => {
+  /** The late read's first point: the first fstat of the session after the snapshot was read (and, for a compact, the chain check done). */
+  async function lateReadPoint(s: Scenario): Promise<number> {
+    const dry = await runOnce(s);
+    const after = s === COMPACT ? dry.points.find((p) => p.label === "rm:verify")!.index : dry.points.find((p) => p.label === "read:session")!.index;
+    return dry.points.find((p) => p.index > after && p.label === "fstat:session")!.index;
+  }
+
+  for (const s of [COMPACT, PRUNE]) {
+    it(`${s.name}: a whole line and half of the next, read together, then finished during the wait: both kept`, async () => {
+      const at = await lateReadPoint(s);
+      let half: { finish: () => void } | undefined;
+      const r = await runOnce(s, {
+        setup: (w, app) => {
+          const seam = fsSeam();
+          seam.at("cli", at, () => {
+            pathAppend(w.sessionPath, appendRecord(w), app);
+            half = partialAppend(w.sessionPath, appendRecord(w), app);
+          });
+          seam.onPoint = (p) => { if (p.op === "sleep" && half) { half.finish(); half = undefined; } };
+        },
+      });
+      expect(r.outcome).toBe("ok");
+      expect(r.facts.appended).toHaveLength(2);
+      expect(r.violations).toEqual([]);
+    });
+
+    it(`${s.name}: an unparseable line appended meanwhile is carried over as it is`, async () => {
+      const at = await lateReadPoint(s);
+      const r = await runOnce(s, { setup: (w, app) => fsSeam().at("cli", at, () => pathAppend(w.sessionPath, "{\"type\":\"progress\",broken", app)) });
+      expect(r.outcome).toBe("ok");
+      expect(r.violations).toEqual([]);
+      expect(r.facts.final.session).toContain("{\"type\":\"progress\",broken\n");
+    });
+  }
 });

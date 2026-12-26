@@ -528,7 +528,12 @@ export class IngressHarness {
     scriptedSdk.gates = new (scriptedSdk.gates.constructor as new () => typeof scriptedSdk.gates)();
     // Scripts were the dead process's turns: the next process's turns answer plainly.
     scriptedSdk.dropScripts();
+    // Dropping the dead process's timers also puts a faked clock back at the
+    // real time it was installed at; the next process must wake at the run's
+    // own time, or how old a message is would depend on when the test ran.
+    const clock = Date.now();
     vi.clearAllTimers();
+    if (vi.isFakeTimers()) vi.setSystemTime(clock);
     for (const ch of w.channels.values()) ch.freeze();
     closeDb(w);
     for (const name of POISONED_PARTS) poison((w.parts as Record<string, object>)[name]!, name);

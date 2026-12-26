@@ -472,6 +472,33 @@ describe("UsageLimitWakes: across a restart", () => {
     expect((onDisk as { dueAt?: number }).dueAt).toBeUndefined();
   });
 
+  it("a wake cut short is run once more, told so, and never a third time", async () => {
+    const first = world();
+    first.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A));
+    const prompts: string[] = [];
+    let w = first;
+    for (let start = 0; start < 4; start++) {
+      if (start > 0) { w = world(); w.wakes.start(); }
+      w.outcomes.push("cut");
+      await advance(4 * 60 * MINUTE);
+      prompts.push(...w.runs.map((r) => r.prompt));
+      w.wakes.stop();
+    }
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).not.toContain("a restart cut that turn short");
+    expect(prompts[1]).toContain("a restart cut that turn short");
+  });
+
+  it("a wake cut short before the stop is known here is not run again in this process", async () => {
+    const w = world();
+    w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A));
+    w.outcomes.push("cut");
+    await advance(24 * 60 * MINUTE);
+    expect(w.state.stopping).toBe(false);
+    expect(w.runs).toHaveLength(1);
+    expect(w.store.load().get(GROUP_A)?.dueAt).toBe(RESET_1 + RESET_MARGIN_MS);
+  });
+
   it("a mark that cannot be written spent is not run; it is looked at again later, by timer", async () => {
     const w = world();
     w.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A));

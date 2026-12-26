@@ -20,6 +20,7 @@ import { GUESS_DELAYS_MS, RESET_MARGIN_MS, isAccountWideLimit, usageLimitResetOf
  *
  * One wake per session per reset time, never more: a wake that hits the limit
  * again is armed again only for a later reset than the one it was run for.
+ * The one exception: a wake a stop cut short is run once more after the start.
  * The owner's session is left alone (its heartbeat already reads what it
  * missed), and so is a group nobody addressed Tomo in, as after a restart.
  */
@@ -59,6 +60,8 @@ export interface UsageLimitWakeMark {
   triedResetsAt?: number;
   /** Wakes run at a guess, with no reset time known. */
   guesses: number;
+  /** A stop cut a wake short after the model had it: it is run once more, never again (it may have answered, or have asked for the restart). */
+  cutOnce?: boolean;
 }
 
 const WAKE_PREFIX = "limit_wake:";
@@ -154,7 +157,7 @@ function ago(ms: number): string {
 }
 
 /** The wake turn's prompt. It carries no message: each is in the conversation already, and a second copy would read as said twice. */
-export function usageLimitWakePrompt(mark: Pick<UsageLimitWakeMark, "firstMissedAt" | "lastMissedAt">, now: number): string {
+export function usageLimitWakePrompt(mark: Pick<UsageLimitWakeMark, "firstMissedAt" | "lastMissedAt" | "cutOnce">, now: number): string {
   const first = ago(now - mark.firstMissedAt);
   const last = ago(now - mark.lastMissedAt);
   const when = first === last ? `about ${first} ago` : `between about ${first} and ${last} ago`;
@@ -163,7 +166,8 @@ export function usageLimitWakePrompt(mark: Pick<UsageLimitWakeMark, "firstMissed
     + "each is already in your conversation above, followed by the limit error where a reply would be, so read them there (they are not repeated here). "
     + "Nobody in the chat was told why you were silent. If a reply is still useful, give one now, for all of them together, "
     + "and say in a few words that it is late. "
-    + "If the conversation has moved on, you have answered since, or nothing is owed, reply NO_REPLY.", { name: "limit-wake" });
+    + (mark.cutOnce ? "You were already woken for this once, and a restart cut that turn short: do not repeat anything it did or said. " : "")
+    + "If the conversation has moved on, or nothing is owed, reply NO_REPLY.", { name: "limit-wake" });
 }
 
 export class UsageLimitWakes {
@@ -365,6 +369,7 @@ export class UsageLimitWakes {
     }
     this.marks.set(key, spent);
     let cut = false;
+    let cutOnce = false;
     try {
       await this.deps.enqueueForSession(key, async () => {
         if (this.deps.isStopping()) {
@@ -387,19 +392,22 @@ export class UsageLimitWakes {
         const outcome = await this.deps.runWakeTurn(key, usageLimitWakePrompt(mark, this.now()), { channel, chatId: mark.target.chatId },
           (hit) => this.missed(key, hit, { target: mark.target, addressed: mark.addressed, wake: true }));
         const ran = outcome !== undefined && turnRan(outcome);
-        // A turn a stop cut short ends as a silent one.
-        cut = outcome?.cutShort === true || (!ran && this.deps.isStopping());
+        // A turn a stop cut short ends as a silent one. It can be told so before `isStopping` is true.
+        cutOnce = outcome?.cutShort === true;
+        cut = cutOnce || outcome?.end === "refused-shutdown" || (!ran && this.deps.isStopping());
         if (ran && !cut) this.forget(key);
       });
     } catch (err) {
       log.error({ err, sessionKey: key }, "Usage-limit wake failed in queue");
     }
-    // Cut short by a stop, not by the limit: the next start runs it.
+    if (!cut) return;
+    // Shutdown has begun, and the mark put back is due already: no timer may run it in this process.
+    this.stop();
     const after = this.marks.get(key);
-    if (cut && after && after.dueAt === undefined) {
-      this.marks.set(key, mark);
-      this.deps.store.save(key, mark);
-    }
+    if (!after || after.dueAt !== undefined || (cutOnce && mark.cutOnce)) return;
+    const kept = cutOnce ? { ...mark, cutOnce } : mark;
+    this.marks.set(key, kept);
+    this.deps.store.save(key, kept);
   }
 
   private hold(key: string, mark: UsageLimitWakeMark): void {

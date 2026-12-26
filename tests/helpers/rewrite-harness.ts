@@ -4,11 +4,11 @@ import { basename, join } from "node:path";
 import { expect, vi } from "vitest";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 import { compactSessionChecked } from "../../src/lcm/chain-check.js";
-import { compactSession, getCompactTriggerPath } from "../../src/lcm/compact.js";
+import { archiveEvents, compactSession, getCompactTriggerPath } from "../../src/lcm/compact.js";
 import { pruneTools } from "../../src/lcm/prune-tools.js";
 import { relinkCompactOrphans } from "../../src/lcm/relink.js";
 import { capStaleUsageInFile } from "../../src/lcm/stale-usage.js";
-import { sweepStaleStagingFiles } from "../../src/lcm/transcript-io.js";
+import { sweepStaleStagingFiles, type SdkEvent } from "../../src/lcm/transcript-io.js";
 import { localDateTag, resolveBlockRange } from "../../src/lcm/blocks.js";
 import { repairSdkSessionForResume } from "../../src/sessions/repair.js";
 import { forceCompactSession } from "../../src/lcm/force-compact.js";
@@ -305,6 +305,22 @@ export const FORCE: Scenario = {
 };
 
 export const PRUNE: Scenario = { name: "prune", mode: "prune", op: prune, rerun: prune };
+/**
+ * A prune over an archive that already holds the original of the tool result
+ * it stubs, as a try killed between its archive append and its rename leaves
+ * it: the dedupe read runs under the lock, that record is skipped, the image
+ * archived.
+ */
+export const PRUNE_OVER_ARCHIVE: Scenario = {
+  ...PRUNE,
+  name: "prune over an archive",
+  prepare: (w) => {
+    const lines = readFileSync(w.sessionPath, "utf8").split("\n");
+    const idx = lines.findIndex((l) => l.includes("\"tool_result\""));
+    archiveEvents(w.archivePath, new Map([[idx, JSON.parse(lines[idx]!) as SdkEvent]]));
+    return Promise.resolve();
+  },
+};
 // Relink and repair run in `prepareResume`, whose contract is that it never throws ("a repair that failed" is logged).
 export const RELINK: Scenario = { name: "relink", mode: "relink", fixture: { orphan: true }, op: relink, rerun: relink, neverThrows: true };
 export const CAP: Scenario = { name: "cap", mode: "cap", op: cap, rerun: cap };

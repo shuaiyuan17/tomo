@@ -241,6 +241,17 @@ describe("lcm tools", () => {
       expect(finished).toHaveLength(1);
     });
 
+    it("archives the record it stubs, as it was, to the session's archive; a dry run archives nothing", async () => {
+      const archive = join(sessionsDir, `_archive_${sessionId}.jsonl`);
+      await run({ dry_run: true });
+      expect(existsSync(archive)).toBe(false);
+      await run();
+      const lines = readFileSync(archive, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { _archived?: boolean; message: { content: Array<{ content?: string }> } });
+      expect(lines).toHaveLength(1);
+      expect(lines[0]!._archived).toBe(true);
+      expect(lines[0]!.message.content[0]!.content).toBe(bulky);
+    });
+
     it("a published prune whose drain failed says so in its result", async () => {
       drain.fails = true;
       expect(await run()).toMatchObject({ status: "ok", pruned: 1, drainIncomplete: true, warning: expect.stringContaining("may be missing") });

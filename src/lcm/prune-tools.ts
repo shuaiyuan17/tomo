@@ -1,10 +1,8 @@
-import { existsSync, mkdirSync, openSync, closeSync } from "node:fs";
-import { dirname } from "node:path";
-import { appendLinesSync, FileReplacedError, refuseIfReplaced, writeFileAtomicSync } from "../fs-utils.js";
+import { existsSync, openSync, closeSync } from "node:fs";
+import { FileReplacedError, refuseIfReplaced, writeFileAtomicSync } from "../fs-utils.js";
 import { getSdkSessionPath } from "../sessions/index.js";
-import { appendCompactTrigger } from "./compact.js";
+import { appendCompactTrigger, archiveEvents } from "./compact.js";
 import { log } from "../logger.js";
-import { withArchiveLockSync } from "../sessions/archive-lock.js";
 import {
   drainOldInodeAfterRename, readLateAppends, readWholeFileFromFd, type SdkEntry, type SdkEvent,
 } from "./transcript-io.js";
@@ -28,7 +26,11 @@ export interface PruneToolsRequest {
   dryRun?: boolean;
   /** Off by default (`--drop-unparseable`). */
   dropUnparseable?: boolean;
-  /** Where the pre-prune snapshot is archived. */
+  /**
+   * The session's archive (`compactionArchivePath`): the records a prune
+   * stubs go there as they were, before the rename. Every caller that
+   * rewrites passes it; without it the originals are not kept.
+   */
   archivePath?: string;
 }
 
@@ -86,8 +88,8 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
   }
 
   const pruner = new BlockPruner(req, toolNamesById(events));
-  for (const evt of events) {
-    if (!isRawJsonlLine(evt)) pruner.pruneEvent(evt);
+  for (const [idx, evt] of events.entries()) {
+    if (!isRawJsonlLine(evt)) pruner.pruneEvent(evt, idx);
   }
   const pruned = pruner.pruned;
 
@@ -111,19 +113,23 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
     return { success: false, pruned: [], totalCharsRemoved: 0, error: "Partial SDK write in flight; retry" };
   }
 
-  // The pinned snapshot, archived before the rewrite: a failure leaves the
+  // The stubbed records as they were, archived before the rename, so a kill
+  // never leaves a stub whose original is nowhere. Only those records: a
+  // whole-file copy would grow the archive by the session at every prune and
+  // fill the dedupe's tail window. Deduped by uuid under the archive lock, so
+  // a retry after a kill keeps each original once. A failure leaves the
   // session untouched and is reported.
   if (req.archivePath) {
     try {
-      archiveOriginals(req.archivePath, snapshot.text, req.sdkSessionId);
+      archiveEvents(req.archivePath, pruner.originals);
     } catch (err) {
       log.warn({ err, sessionId: req.sdkSessionId, archivePath: req.archivePath },
-        "Prune aborted: could not archive the pre-prune snapshot");
+        "Prune aborted: could not archive the originals of the stubbed records");
       return {
         success: false,
         pruned: [],
         totalCharsRemoved: 0,
-        error: `Could not archive the pre-prune snapshot to ${req.archivePath}: ` +
+        error: `Could not archive the originals of the stubbed records to ${req.archivePath}: ` +
           `${errorMessage(err)}; session left unchanged`,
       };
     }
@@ -189,6 +195,9 @@ function toolNamesById(events: readonly SdkEntry[]): Map<string, string> {
  */
 class BlockPruner {
   readonly pruned: PrunedEntry[] = [];
+  /** Each stubbed record as it was before its first stub, by its index in the file. */
+  readonly originals = new Map<number, SdkEvent>();
+  private current?: { evt: SdkEvent; idx: number };
   private readonly minSize: number;
   private readonly toolFilter: Set<string> | null;
   private readonly includeImages: boolean;
@@ -201,7 +210,8 @@ class BlockPruner {
     this.dryRun = Boolean(req.dryRun);
   }
 
-  pruneEvent(evt: SdkEvent): void {
+  pruneEvent(evt: SdkEvent, idx: number): void {
+    this.current = { evt, idx };
     const content = contentBlocks(evt);
     for (let i = 0; i < content.length; i++) {
       // A block that is not an object is carried as it is: the rewrite keeps
@@ -230,6 +240,7 @@ class BlockPruner {
     if (size < this.minSize) return;
     this.pruned.push({ category: "tool", tool: toolName, originalSize: size });
     if (!this.dryRun) {
+      this.keepOriginal();
       block.content = `[pruned — ${size.toLocaleString()} chars from ${toolName}]`;
     }
   }
@@ -243,11 +254,18 @@ class BlockPruner {
     const sizeKb = Math.round(size / 1024);
     this.pruned.push({ category: "image", mediaType, originalSize: size });
     if (!this.dryRun) {
+      this.keepOriginal();
       content[i] = {
         type: "text",
         text: `[pruned — ${mediaType}, ${sizeKb}KB base64]`,
       };
     }
+  }
+
+  /** Called before each stub: copies the record once, before anything in it changed. */
+  private keepOriginal(): void {
+    const at = this.current;
+    if (at && !this.originals.has(at.idx)) this.originals.set(at.idx, structuredClone(at.evt));
   }
 
   /** The event-level toolUseResult (SDK visual previews). */
@@ -260,6 +278,7 @@ class BlockPruner {
     const sizeKb = Math.round(size / 1024);
     this.pruned.push({ category: "image", mediaType, originalSize: size });
     if (!this.dryRun) {
+      this.keepOriginal();
       evt.toolUseResult = { type: "text", text: `[pruned — ${mediaType}, ${sizeKb}KB base64]` };
     }
   }
@@ -277,13 +296,4 @@ function isNonEmptyString(value: unknown): value is string {
 
 function stringOr(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : fallback;
-}
-
-function archiveOriginals(archivePath: string, snapshotText: string, sessionId: string): void {
-  const dir = dirname(archivePath);
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  // Under the archive lock: the image strip swaps this file by rename.
-  withArchiveLockSync(archivePath, () => {
-    appendLinesSync(archivePath, `# pre-prune snapshot of ${sessionId} at ${new Date().toISOString()}\n${snapshotText}`, { durable: true });
-  });
 }

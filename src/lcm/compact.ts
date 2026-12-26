@@ -717,8 +717,15 @@ function supersededKey(uuid: string | undefined, summary: string): string {
   return `superseded:${uuid ?? ""}:${hash}`;
 }
 
-/** Idempotent over the archive's tail, so it can run before the publish. */
-function archiveEvents(
+/**
+ * Appends records to a session's archive as `_archived` lines: a compact's
+ * removed range, and a prune's stubbed records as they were. Idempotent over
+ * the archive's tail (by uuid), so it can run before the publish. A line of
+ * an older archive's pre-prune whole-file snapshot carries no `_archived`
+ * mark and counts by its uuid too: a compact after such a prune archives
+ * nothing those lines already hold.
+ */
+export function archiveEvents(
   transcriptPath: string,
   removed: ReadonlyMap<number, SdkEvent>,
   superseded: readonly SupersededRecord[] = [],

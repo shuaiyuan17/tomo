@@ -194,15 +194,57 @@ describe("pruneTools", () => {
     expect(existsSync(getCompactTriggerPath(sessionId))).toBe(false);
   });
 
-  it("archives the pre-prune snapshot when requested", () => {
-    const { bigContent } = seedSession();
+  /** The archive's records, their marks taken off, and the marks. */
+  function archived(): Array<{ event: Record<string, unknown>; marks: Record<string, unknown> }> {
+    return readFileSync(archivePath, "utf-8").trimEnd().split("\n").map((line) => {
+      const { _archived, _archivedAt, _originalIdx, ...event } = JSON.parse(line) as Record<string, unknown>;
+      return { event, marks: { _archived, _archivedAt, _originalIdx } };
+    });
+  }
+
+  it("archives only the records it stubs, each as it was, and nothing else of the file", () => {
+    const bigContent = "x".repeat(1000);
+    const use = mkToolUseEvent(null, "tool-1", "Read");
+    const result = mkToolResultEvent(use.uuid, "tool-1", bigContent);
+    const tail = mkUserEvent(result.uuid, "thanks");
+    writeEvents(path, [use, result, tail]);
 
     const res = pruneTools({ sdkSessionId: sessionId, minSize: 500, archivePath });
 
     expect(res.success).toBe(true);
-    const archive = readFileSync(archivePath, "utf-8");
-    expect(archive).toContain("# pre-prune snapshot");
-    expect(archive).toContain(bigContent);
+    expect(archived()).toEqual([{ event: result, marks: { _archived: true, _archivedAt: expect.any(String), _originalIdx: 1 } }]);
+    expect(readFileSync(path, "utf-8")).not.toContain(bigContent);
+  });
+
+  it("keeps the original of an image block and of a preview, not their stubs", () => {
+    const b64 = "A".repeat(2048);
+    const picture = {
+      type: "user", uuid: randomUUID(), parentUuid: null, timestamp: "2026-06-09T00:00:00.000Z", isSidechain: false,
+      message: { role: "user", content: [{ type: "text", text: "look" }, { type: "image", source: { type: "base64", media_type: "image/png", data: b64 } }] },
+      toolUseResult: { type: "image", file: { base64: b64, type: "image/png" } },
+    };
+    writeEvents(path, [picture]);
+
+    expect(pruneTools({ sdkSessionId: sessionId, minSize: 500, archivePath }).pruned).toHaveLength(2);
+    expect(archived().map((a) => a.event)).toEqual([picture]);
+  });
+
+  it("pruning again archives no record twice: what is already stubbed is not stubbed again, and a retry is deduped by uuid", () => {
+    const { bigContent } = seedSession();
+    const original = readFileSync(path, "utf-8");
+    expect(pruneTools({ sdkSessionId: sessionId, minSize: 500, archivePath }).pruned).toHaveLength(1);
+    expect(pruneTools({ sdkSessionId: sessionId, minSize: 500, archivePath }).pruned).toHaveLength(0);
+    // The file put back as it was, as a prune killed after its archive and before its rename leaves it.
+    writeFileSync(path, original);
+    expect(pruneTools({ sdkSessionId: sessionId, minSize: 500, archivePath }).pruned).toHaveLength(1);
+    expect(archived()).toHaveLength(1);
+    expect(JSON.stringify(archived()[0]!.event)).toContain(bigContent);
+  });
+
+  it("a dry run archives nothing", () => {
+    seedSession();
+    expect(pruneTools({ sdkSessionId: sessionId, minSize: 500, archivePath, dryRun: true }).pruned).toHaveLength(1);
+    expect(existsSync(archivePath)).toBe(false);
   });
 
   describe("what is pruned", () => {
@@ -366,7 +408,7 @@ describe("pruneTools", () => {
       const res = pruneTools({ sdkSessionId: sessionId, minSize: 500, archivePath });
 
       expect(res.success).toBe(false);
-      expect(res.error).toMatch(/Could not archive the pre-prune snapshot .*session left unchanged/);
+      expect(res.error).toMatch(/Could not archive the originals of the stubbed records .*session left unchanged/);
       expect(readFileSync(path, "utf-8")).toBe(before);
       expect(before).toContain(bigContent);
       expect(existsSync(getCompactTriggerPath(sessionId))).toBe(false);

@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("node:fs", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamFs(await importOriginal()));
 vi.mock("../src/sleep.js", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamSleep(await importOriginal()));
 
-import { COMPACT, PRUNE, cap, expectCodes, interleave, prune, relink, sdk, syncRollup, type Allowed, type Placement, type Runnable } from "./helpers/rewrite-harness.js";
+import { COMPACT, PRUNE, PRUNE_OVER_ARCHIVE, cap, expectCodes, interleave, prune, relink, sdk, syncRollup, type Allowed, type Placement, type Runnable } from "./helpers/rewrite-harness.js";
 
 /**
  * The compact and the prune against another writer, at every point of their
@@ -67,4 +67,7 @@ describe("prune against a second rewriter", () => {
     await expectPlaced(r, { rewriter: "cap", run: cap }, {}, 30);
     await expectPlaced(r, { rewriter: "compact", run: syncRollup }, {}, 30);
   });
+  // Both archive what they stub, under the archive lock with the dedupe read: each original is kept once, as it was.
+  it("two prunes over an archive that already holds one of the originals: each original kept once", () =>
+    expectPlaced(sdk(PRUNE_OVER_ARCHIVE), { rewriter: "prune", run: prune }, {}, 30));
 });

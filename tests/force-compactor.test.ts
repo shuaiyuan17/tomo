@@ -4,7 +4,7 @@ const { cfg } = vi.hoisted(() => ({ cfg: { lcm: { forceCompactAtPct: 95 }, local
 vi.mock("../src/config.js", () => ({ config: cfg }));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-const { ForceCompactor, FORCE_COMPACT_MAX_PER_HOUR, FORCE_COMPACT_FAILED_BLOCKS, sessionNote, memoryPassNote } = await import("../src/agent/force-compactor.js");
+const { ForceCompactor, FORCE_COMPACT_MAX_PER_HOUR, FORCE_COMPACT_FAILED_BLOCKS, sessionNote, memoryPassNote, heldDroppedNotice } = await import("../src/agent/force-compactor.js");
 const { ContextBlock } = await import("../src/agent/context-block.js");
 import type { ForceCompactorDeps } from "../src/agent/force-compactor.js";
 import type { ForceCompactReport } from "../src/lcm/force-compact.js";
@@ -398,6 +398,49 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
     } finally {
       cfg.locale = undefined;
     }
+  });
+
+  it.each([
+    [undefined, /only the scheduled jobs are kept/, /skipped until its next time/],
+    ["zh-Hans", /只有定时任务会保留/, /错过太久的定时任务会跳过/],
+  ])("the paused notice (%s) says what a restart keeps and what is skipped", async (locale, kept, skipped) => {
+    cfg.locale = locale;
+    try {
+      const { refusedTurn, deps } = gated();
+      for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
+      const text = String(deps.notifyOwner.mock.calls.at(-1)?.[0]);
+      expect(text).toMatch(kept);
+      expect(text).toMatch(skipped);
+    } finally {
+      cfg.locale = undefined;
+    }
+  });
+
+  describe("what a shutdown dropped (heldDroppedNotice)", () => {
+    it("counts the dropped turns and names their kinds once each, in the order first seen", () => {
+      expect(heldDroppedNotice([])).toBeNull();
+      expect(heldDroppedNotice([{ key: "dm:owner", category: "heartbeat" }])).toBe(
+        "⚠️ Tomo stopped while 1 automated turn (heartbeat) was paused because a session's context was full. It was not run and will not be run after the restart. Scheduled jobs are kept and run at their time.",
+      );
+      expect(heldDroppedNotice([
+        { key: "dm:owner", category: "subsessionReport" },
+        { key: "dm:owner", category: "heartbeat" },
+        { key: "imessage:g", category: "subsessionReport" },
+      ])).toBe(
+        "⚠️ Tomo stopped while 3 automated turns (sub-session report and heartbeat) were paused because a session's context was full. They were not run and will not be run after the restart. Scheduled jobs are kept and run at their time.",
+      );
+    });
+
+    it("in Chinese too", () => {
+      cfg.locale = "zh-Hans";
+      try {
+        expect(heldDroppedNotice([{ key: "dm:owner", category: "systemNotice" }, { key: "dm:owner", category: "restartNotice" }])).toBe(
+          "⚠️ Tomo 停止时，有 2 个自动轮次（系统通知和重启通知）因为会话上下文已满而在暂停中。它们没有运行，重启后也不会再运行。定时任务会保留，到时间照常运行。",
+        );
+      } finally {
+        cfg.locale = undefined;
+      }
+    });
   });
 
   it("a give-up at the threshold, where turns still run, holds nothing: the notice is the old one", async () => {

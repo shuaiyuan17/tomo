@@ -58,9 +58,22 @@ export interface CompactorBlock {
   until?: number;
 }
 
+/** What a held turn is, as the owner is told it was dropped at shutdown. */
+export type HeldTurnCategory = "heartbeat" | "subsessionReport" | "systemNotice" | "restartNotice" | "other";
+
+/** A held turn a shutdown dropped, with nothing on disk to run it after the restart. */
+export interface DroppedHeldTurn {
+  key: string;
+  category: HeldTurnCategory;
+}
+
 export interface HeldTurnInfo {
   /** What kind of turn it is, for the log: `scheduled job "x"`, `heartbeat`, `task-relay: subsession-report`. */
   kind: string;
+  /** For the owner, when a shutdown drops it. */
+  category?: HeldTurnCategory;
+  /** Something on disk runs it after a restart (a due scheduled job, a reserved deferred turn). */
+  kept?: boolean;
   /** Turns with the same value are one while they wait; the newest prompt runs. Absent: each waits on its own. */
   coalesce?: string;
   /** `skip`: not kept, false at once (its producer asks again by itself). */
@@ -312,14 +325,20 @@ export class ContextBlock {
     return this.blocks.get(key);
   }
 
-  /** Shutdown: nothing waits past it. A scheduled job is still due on disk; the rest were in memory only. */
-  stop(): void {
+  /**
+   * Shutdown: nothing waits past it. What was kept on disk (a scheduled job
+   * still due) runs after the restart; the rest were in memory only, and
+   * are returned so the owner can be told.
+   */
+  stop(): DroppedHeldTurn[] {
     this.stopped = true;
+    const dropped: DroppedHeldTurn[] = [];
     for (const [key, block] of this.blocks) {
       this.clearRetry(block);
       this.clearProbeTimer(block);
       if (block.held.length > 0) log.warn({ sessionKey: key, waiting: block.held.map((h) => h.info.kind) }, "Shutdown with automated turns still held for a full context");
       for (const turn of block.held.splice(0)) {
+        if (!turn.info.kept) dropped.push({ key, category: turn.info.category ?? "other" });
         try {
           turn.info.onShutdown?.();
         } catch (err) {
@@ -329,6 +348,7 @@ export class ContextBlock {
       }
     }
     this.blocks.clear();
+    return dropped;
   }
 
   private hold(key: string, block: Block, info: HeldTurnInfo, run: (held: boolean) => Promise<TurnEnd>): TurnEnd {

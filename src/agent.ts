@@ -12,6 +12,7 @@ import { DOORBELL_SHUTDOWN_TIMEOUT_MS } from "./agent/doorbell.js";
 import { mcpConnectionStatusPath, seenMcpServerNames } from "./mcp/connection-status-file.js";
 import { log } from "./logger.js";
 import { startChannels } from "./agent/channel-starter.js";
+import { heldDroppedNotice } from "./agent/force-compactor.js";
 import type { ChannelHealth } from "./startup-report.js";
 import type { InboxRecord } from "./agent/durable-inbox.js";
 import type { ReplayOutcome } from "./agent/inbound-replay.js";
@@ -559,7 +560,11 @@ export class Agent {
     this.parts.subsessionWiring.stopService();
     this.parts.wakes.stop();
     // A turn held for a full context is not run by a stopping agent: a scheduled job is given back as refused.
-    this.parts.contextBlock.stop();
+    // The owner hears what else was dropped; the notice rides the channel quiesce bound below.
+    const droppedNotice = heldDroppedNotice(this.parts.contextBlock.stop());
+    const toldDropped = droppedNotice ? this.notifyOwner(droppedNotice).catch((err: unknown) => {
+      log.warn({ err }, "Could not tell the owner which held automated turns a shutdown dropped");
+    }) : undefined;
     this.parts.usageLimitWakes.stop();
     // Before any session is closed: closing empties its task set, and what is
     // still running now was interrupted, not finished.
@@ -591,7 +596,7 @@ export class Agent {
       quiesced = await boundedShutdownStep(
         "channel quiesce",
         CHANNEL_QUIESCE_TIMEOUT_MS,
-        () => Promise.all(this.state.channels.map((ch) => ch.quiesce())),
+        () => Promise.all([...this.state.channels.map((ch) => ch.quiesce()), toldDropped]),
       );
     } finally {
       try {

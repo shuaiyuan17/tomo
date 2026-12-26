@@ -16,7 +16,7 @@ import type { CronTurnOptions } from "./agent-turn-types.js";
 import { formatVisibleError } from "./api-errors.js";
 import type { UsageLimitHit } from "./usage-limit-reset.js";
 import { createOrderedBlockTranscript } from "./block-transcript.js";
-import type { ContextBlock } from "./context-block.js";
+import type { ContextBlock, HeldTurnCategory } from "./context-block.js";
 import type {
   BackgroundTurn,
   DeferredBackground,
@@ -93,6 +93,13 @@ function cronTurnKind(message: string, options: CronTurnOptions): string {
 function continuityTurnKind(prompt: string, usageSource: UsageSource): string {
   const type = eventTypeOf(prompt);
   return type && type !== usageSource ? `${usageSource}: ${type}` : usageSource;
+}
+
+function continuityCategory(usageSource: UsageSource): HeldTurnCategory {
+  if (usageSource === "heartbeat") return "heartbeat";
+  if (usageSource === "task-relay") return "subsessionReport";
+  if (usageSource === "restart") return "restartNotice";
+  return "other";
 }
 
 /**
@@ -210,7 +217,12 @@ export class BackgroundTurns {
     const coalesce = replaceable && eventTypeOf(prompt) === "heartbeat"
       ? "heartbeat"
       : JSON.stringify([usageSource, turnKind, taskId ?? null, audiences ?? null, waiting?.rowId ?? null, prompt]);
-    return this.deps.contextBlock.through(key, { kind: continuityTurnKind(prompt, usageSource), coalesce }, async () => {
+    return this.deps.contextBlock.through(key, {
+      kind: continuityTurnKind(prompt, usageSource),
+      category: continuityCategory(usageSource),
+      kept: waiting?.rowId !== undefined,
+      coalesce,
+    }, async () => {
       if (audiences?.some((a) => isGroupSessionKey(a))) {
         return this.runGroupBackgroundTurn(
           key,
@@ -522,6 +534,8 @@ export class BackgroundTurns {
     if (options.whenContextFull === "run") return run();
     return this.deps.contextBlock.through(key, {
       kind: cronTurnKind(message, options),
+      category: options.jobId || options.usageSource === "delegate" ? "other" : "systemNotice",
+      kept: options.jobId !== undefined || waiting?.rowId !== undefined,
       ...(options.whenContextFull === "skip" ? { whenBlocked: "skip" as const } : {}),
       // A scheduled job waits as one does for a busy session: due again on disk, claimed again when it runs.
       onHeld: () => options.whileWaiting?.release(),

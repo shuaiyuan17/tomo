@@ -193,6 +193,23 @@ describe("ContextBlock: blocked", () => {
     expect(run).not.toHaveBeenCalled();
     expect(gate.isBlocked(KEY)).toBe(false);
   });
+
+  it("at shutdown returns what nothing on disk will run after the restart, with what it was", async () => {
+    const { gate, now } = world();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    gate.block("imessage:g", "gave-up", now() + 3_600_000);
+    const run = vi.fn(async () => true);
+    await gate.through(KEY, { kind: 'scheduled job "x"', kept: true }, run);
+    await gate.through(KEY, { kind: "heartbeat", category: "heartbeat" }, run);
+    await gate.through("imessage:g", { kind: "task-relay", category: "subsessionReport" }, run);
+    await gate.through("imessage:g", { kind: "something" }, run);
+    expect(gate.stop()).toEqual([
+      { key: KEY, category: "heartbeat" },
+      { key: "imessage:g", category: "subsessionReport" },
+      { key: "imessage:g", category: "other" },
+    ]);
+    expect(run).not.toHaveBeenCalled();
+  });
 });
 
 describe("ContextBlock: the compaction retry and the probe", () => {

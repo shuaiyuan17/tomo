@@ -1,12 +1,12 @@
 import { config } from "../config.js";
 import { log } from "../logger.js";
 import { errorMessage } from "../error-text.js";
-import { joinText, ownerT, type OwnerText } from "../i18n/index.js";
+import { joinText, ownerLocale, ownerT, type OwnerText } from "../i18n/index.js";
 import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
 import { isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, sessionKind, spaceIdFromSessionKey } from "../sessions/keys.js";
 import { localDateTag } from "../lcm/blocks.js";
 import type { ForceCompactReport } from "../lcm/force-compact.js";
-import { CONTEXT_BLOCK_RETRY_BASE_MS, ContextBlock, type CompactorBlock, type ContextBlockReason } from "./context-block.js";
+import { CONTEXT_BLOCK_RETRY_BASE_MS, ContextBlock, type CompactorBlock, type ContextBlockReason, type DroppedHeldTurn } from "./context-block.js";
 import type { ForceCompactHold } from "./live-session-manager-deps.js";
 import type { QueryResult } from "./sdk-result.js";
 import type { RunningTaskRecord } from "./running-agents-ledger.js";
@@ -455,6 +455,20 @@ interface RunArgs {
 }
 
 /** The owner's notice of a forced compaction that did not complete: what it changed, if anything. */
+// i18n-dynamic: notices:forceCompact.heldKind.*
+/**
+ * What the owner is told when a shutdown dropped held turns (ContextBlock.stop):
+ * how many, and what kinds, in the order first seen. Null when none.
+ */
+export function heldDroppedNotice(dropped: readonly DroppedHeldTurn[]): OwnerText | null {
+  if (dropped.length === 0) return null;
+  const locale = ownerLocale();
+  const t = ownerT("notices", locale);
+  const kinds = [...new Set(dropped.map((d) => d.category))].map((c) => t(`forceCompact.heldKind.${c}`));
+  const list = new Intl.ListFormat(locale, { type: "conjunction" }).format(kinds);
+  return t("forceCompact.heldDropped", { count: dropped.length, kinds: list });
+}
+
 function failedNotice(session: string, before: number, report: ForceCompactReport | null): OwnerText {
   const t = ownerT("notices");
   return report && changedAnything(report)

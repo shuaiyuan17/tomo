@@ -361,8 +361,9 @@ export class Agent {
   /**
    * Tell the owner, once per start, that Tomo's database failed its check:
    * nothing was changed, notes are held in memory until it is repaired, and
-   * `tomo db repair` (with Tomo stopped) copies it aside. Every start that
-   * still finds it damaged says so again.
+   * so are incoming messages (no durable inbox: a crash loses one not yet
+   * answered), and `tomo db repair` (with Tomo stopped) copies it aside.
+   * Every start that still finds it damaged says so again.
    */
   private tellDatabaseDamaged(): void {
     const damage = this.parts.sessions.pendingNotesDbDamage();

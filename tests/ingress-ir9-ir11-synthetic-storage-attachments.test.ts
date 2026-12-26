@@ -5,7 +5,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/scripted-sdk.js")).scriptedSdkModuleMock());
 
-const { withHarness, pinnedIngress, INGRESS_FAKE_TIMERS } = await import("./helpers/ingress-runner.js");
+const { withHarness, INGRESS_FAKE_TIMERS } = await import("./helpers/ingress-runner.js");
 const H = await import("./helpers/ingress-harness.js");
 type Msg = import("./helpers/ingress-harness.js").Msg;
 const { checkIngress, factsOf, interruptedNotesOf } = await import("./helpers/ingress-checker.js");
@@ -63,16 +63,17 @@ describe("IR10: a damaged database", () => {
     });
   });
 
-  it("Q5: with no inbox, imsg is told a message was taken that exists only in memory; a crash then loses it, and the notice did not say so", async () => {
+  it("Q5: with no inbox, imsg is told a message was taken that exists only in memory and a crash then loses it, as the notice says", async () => {
     await withHarness({}, async (h) => {
       writeFileSync(join(h.home, "data", "tomo.db"), "this is not a database at all\n".repeat(200));
       scriptedSdk.script(heldTurn("g1"));
       await h.boot();
-      expect(h.trace.some((e) => e.type === "deliver" && /incoming messages|messages you send/i.test(e.text)), pinnedIngress("Q5")).toBe(false);
+      const notices = h.trace.flatMap((e) => (e.type === "deliver" ? [e.text] : []));
+      expect(notices).toEqual([expect.stringContaining("Incoming messages are not crash-safe until `tomo db repair` is run with Tomo stopped")]);
       await h.send(H.ownerMsg("f2", "foxtrot held in memory"));
       h.kill("mid turn");
       await h.boot();
-      expect(checkIngress(factsOf(h)), pinnedIngress("Q5")).toEqual(["acked-undurable:f2", "lost:f2"]);
+      expect(checkIngress(factsOf(h)), "Q5 (kept): no inbox, no custody").toEqual(["acked-undurable:f2", "lost:f2"]);
     });
   });
 });

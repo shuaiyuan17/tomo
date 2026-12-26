@@ -213,9 +213,8 @@ These are deliberate, or at least defensible. Each is pinned so that changing it
 - **Q4: a stop cuts running turns.** The reply may have reached the owner yet be recorded `[delivery status unknown]`. The interrupted note says so for that message (a reply going out when Tomo stopped, fate unknown), or that a reply is on record, or that none is, and the wake turn at the next start reads it and is asked to check before answering again. Letting a turn finish would hold shutdown for a whole turn.
   - Pinned in `ingress-ir8-shutdown`; the note's wording in `interrupted-wakes` and `ingress-f3-wake`.
   - *Recommended: keep.*
-- **Q5: no inbox, no custody.** A damaged database starts the daemon without an inbox. The owner is told about notes and sub-sessions, not about messages. imsg is then told messages were taken that exist only in memory, and a crash loses them. Refusing them would leave Tomo deaf until a repair.
-  - Pinned in `ingress-ir9-ir11-…` (IR10).
-  - *Recommended: keep, but the owner's notice must say incoming messages are not crash-safe until `tomo db repair`.*
+- **Q5 (decided: kept, and the notice says so): no inbox, no custody.** A damaged database starts the daemon without an inbox. imsg is then told messages were taken that exist only in memory, and a crash loses them. Refusing them would leave Tomo deaf until a repair. The owner's notice (`notices:databaseDamaged`, `Agent.tellDatabaseDamaged`) says so beside notes and sub-sessions: incoming messages are not crash-safe until `tomo db repair` is run with Tomo stopped.
+  - Held in `ingress-ir9-ir11-…` (IR10): the notice's sentence, and the loss after a kill (`acked-undurable:`, `lost:`).
 - **Q6: an owner's message too old to answer is not told to the owner.** It is recorded as not processed. A group's message waiting for the owner's session gets an owner notice; an owner's own message does not.
   - *Recommended: tell the owner, with one notice per start that counts them.*
 - **Q7: a continuity heartbeat is not durable.** A crash in one is neither replayed nor noted, and the next heartbeat is the retry. (Cron runs are durable: IR9.)

@@ -113,6 +113,10 @@ export class InboxReplay {
     const stale = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean; replayed: true; markerNote?: string }>>();
     const givenUp = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean; replayed: true; markerNote?: string }>>();
     const replay: Array<{ rec: InboxRecord; channel: Channel }> = [];
+    // The owner's own messages on their session found too old to answer: told
+    // in one notice. A summoned group's are told by `tellDeferredGivenUp`, and
+    // one sent to a sub-session by its own note, so neither is counted here.
+    let ownTooOld = 0;
     for (const rec of records) {
       const key = rec.resolution.sessionKey;
       if (rec.status === "started") {
@@ -163,6 +167,7 @@ export class InboxReplay {
           }
         }
         stale.set(recordAt, [...(stale.get(recordAt) ?? []), { channel: channel ?? { name: rec.channel }, message, inboxId: rec.id, replayed: true, ...(rec.waitingSince !== undefined || rec.userRecorded ? { userRecorded: true } : {}), ...droppedAttachments(rec.message) }]);
+        if (isDmSessionKey(key) && !fromGroupChat(rec) && (maxAgeMs <= 0 || now - rec.receivedAt > maxAgeMs)) ownTooOld++;
         continue;
       }
       // A sub-session's message may wait in the task's queue across restarts: never given up on here.
@@ -190,7 +195,7 @@ export class InboxReplay {
       // owner's session for a summoned group's message: the wake there is the
       // owner's own turn, and would answer a group member with the owner's trust.
       const newest = recs[recs.length - 1]!;
-      const fromGroup = isDmSessionKey(key) && recs.some((r) => r.message.isGroup === true || isGroupSessionKey(rawSessionKey(r.channel, r.message.chatId)));
+      const fromGroup = isDmSessionKey(key) && recs.some(fromGroupChat);
       const joins = this.pendingNotesQueue.peekNotes(key).some(isInterruptedNote);
       const wake = (isDmSessionKey(key) && !fromGroup) || isGroupSessionKey(key)
         ? () => inbox.markWakeDueOrThrow(key, {
@@ -239,6 +244,10 @@ export class InboxReplay {
       }
     }
     if (stale.size > 0) this.recordInboundItems(stale, INBOX_STALE_NOT_PROCESSED);
+    if (ownTooOld > 0) {
+      void this.deps.notifyOwner(ownerT("notices")("inbox.tooOld", { count: ownTooOld }))
+        .catch((err) => log.warn({ err }, "Could not tell the owner about their messages too old to answer"));
+    }
 
     if (givenUp.size > 0) {
       const count = [...givenUp.values()].reduce((n, items) => n + items.length, 0);
@@ -273,6 +282,9 @@ export class InboxReplay {
 }
 
 const INBOX_NOT_PROCESSED_PREFIX = "[not processed";
+
+/** A row that came from a group's chat: on the owner's session, a summoned group's message. */
+const fromGroupChat = (rec: InboxRecord): boolean => rec.message.isGroup === true || isGroupSessionKey(rawSessionKey(rec.channel, rec.message.chatId));
 
 /** The note `replayInbox` writes for messages a restart cut short, as read back from pending notes (a marker may lead it). */
 export const isInterruptedNote = (note: string): boolean => note.includes('<tomo-event type="inbox" name="interrupted"');

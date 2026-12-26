@@ -59,6 +59,7 @@ import { InboxReplay, type InboxReplayDeps } from "./inbound-replay.js";
 import { InboundTranscript, type InboundTranscriptDeps } from "./inbound-transcript.js";
 import { InboundTurns, type InboundTurnsDeps } from "./inbound-turns.js";
 import { InterruptedAgentNotices } from "./interrupted-agent-notices.js";
+import { InterruptedWakes, type InterruptedWakesDeps } from "./interrupted-wakes.js";
 import { LiveSessionManager } from "./live-session-manager.js";
 import type { LiveSessionManagerDeps, PromptVariantNeed } from "./live-session-manager-deps.js";
 import { AgentMaintenance } from "./maintenance.js";
@@ -552,6 +553,15 @@ export function buildAgentParts(state: AgentState) {
     store: new DeferredTurnStore(config.dbPath),
   });
 
+  // Active summon owner for a raw group-session key, without extending the
+  // inactivity clock (cron/restart work is not fresh group traffic).
+  const summonedDmKeyForGroupSession = (key: string): string | undefined => {
+    if (!isGroupSessionKey(key)) return undefined;
+    const parsed = parseRawSessionKey(key);
+    if (!parsed) return undefined;
+    const identity = router.getSummonedIdentity(parsed.channelName, parsed.chatId);
+    return identity ? dmSessionKeyForIdentity(identity) : undefined;
+  };
   const backgroundTurns: BackgroundTurns = new BackgroundTurns({
     scope: turnScope,
     access: sessionAccess,
@@ -565,15 +575,7 @@ export function buildAgentParts(state: AgentState) {
     sandboxReload,
     subsessions: () => subsessionsNow(),
     enqueueForSession: (key, task) => sessionQueue.enqueue(key, task),
-    // Active summon owner for a raw group-session key, without extending the
-    // inactivity clock (cron/restart work is not fresh group traffic).
-    summonedDmKeyForGroupSession: (key) => {
-      if (!isGroupSessionKey(key)) return undefined;
-      const parsed = parseRawSessionKey(key);
-      if (!parsed) return undefined;
-      const identity = router.getSummonedIdentity(parsed.channelName, parsed.chatId);
-      return identity ? dmSessionKeyForIdentity(identity) : undefined;
-    },
+    summonedDmKeyForGroupSession: (key) => summonedDmKeyForGroupSession(key),
     firstChannel: () => state.channels[0],
     getChannel,
     maybeNudgeCompact: (key) => contextNudger.maybeNudgeCompact(key, liveSessionManager.lastResult(key)),
@@ -820,7 +822,21 @@ export function buildAgentParts(state: AgentState) {
     transcript: inboundTranscript,
     waitNotices: groupWaitNotices,
     notifyOwner: (text) => ownerNotices.notifyOwner(text),
+    sessions,
   } satisfies AllDeps<InboxReplayDeps>);
+  /** After the replay, a turn on each session owed the interrupted note it wrote (agent/interrupted-wakes.ts). */
+  const interruptedWakes = new InterruptedWakes({
+    inbox: () => inboxCustody.inbox,
+    router,
+    pauses,
+    pendingNotesQueue,
+    getChannel,
+    summonedDmKeyForGroupSession: (key) => summonedDmKeyForGroupSession(key),
+    enqueueForSession: (key, task) => sessionQueue.enqueue(key, task),
+    runWakeTurn: (key, prompt, target) => backgroundTurns.runInterruptedWake(key, prompt, target),
+    notifyOwner: (text) => ownerNotices.notifyOwner(text),
+    isStopping: () => state.stopping,
+  } satisfies AllDeps<InterruptedWakesDeps>);
 
   // Tomo's tools and the web views.
   /** What Tomo's own tools are built from (mcp/internal-server.ts). */
@@ -865,7 +881,7 @@ export function buildAgentParts(state: AgentState) {
     liveSessionManager, drainPendingNotes, turnRunner, rewinds, deferredTurns, backgroundTurns,
     interruptedNotices, forceCompactor, credentialBroker, permissionBroker, browserTakeover,
     proactive, subsessionWiring, subsessions, taskRouting, commands, inboundTurns, steering,
-    inboundQueue, inboundDispatcher, inboxReplay, toolPorts, groupPolicyPage, mcpWeb, toolImages,
+    inboundQueue, inboundDispatcher, inboxReplay, interruptedWakes, toolPorts, groupPolicyPage, mcpWeb, toolImages,
   });
 }
 

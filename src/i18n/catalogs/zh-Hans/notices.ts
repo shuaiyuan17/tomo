@@ -21,6 +21,7 @@ export const notices = {
   },
   inbox: {
     givenUp_other: "⚠️ Tomo 回复 {{count}} 条消息时停止了，每次重启后再试又停止，所以已放弃。消息留在对话里，标为未处理。如果仍需要回复，请重新发送：Tomo 停止可能正是它引起的。",
+    wakeGivenUp: "⚠️ Tomo 回头处理一条被重启打断的消息时又停止了，所以不会再自己重试。你下次在这里发消息时它会一并处理；如果现在就需要回复，请重新发送：Tomo 停止可能正是它引起的。",
     unsaved: "⚠️ Tomo 没能在回复前把一条收到的 {{channel}} 消息存到磁盘。现在正在回复它，但如果 Tomo 先崩溃，这条消息会丢失。请检查 ~/.tomo/data 所在的磁盘。",
     unmarked_other: "⚠️ Tomo 没能在磁盘上记下它已开始回复 {{session}} 里的 {{count}} 条消息。回复会照常进行；如果 Tomo 在回复完成前崩溃，重启后这些消息可能会被回复两次。请检查 ~/.tomo/data 所在的磁盘。",
   },
@@ -71,6 +72,7 @@ export const notices = {
       message: "一个消息回合", background: "一个后台回合", backgroundTask: "一个后台任务回合",
       cronJob: "cron 任务“{{name}}”", heartbeat: "一个心跳回合", restart: "一个重启通知回合",
       interruptedAgents: "一个中断 subagent 通知回合",
+      interruptedMessage: "一个回复被重启打断的消息的回合",
       subsessionReport: "一个子会话汇报回合",
       subsessionMirror: "一个旁观子会话对话的回合",
       subsessionMessage: "一个转达子会话消息的回合",

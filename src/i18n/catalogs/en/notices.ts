@@ -26,6 +26,7 @@ export const notices = {
   inbox: {
     givenUp_one: "⚠️ Tomo stopped while answering a message, and again each time it restarted and tried, so it has given up on it. The message is kept in the conversation, marked as not processed. If it still needs an answer, send it again: it may be what stopped Tomo.",
     givenUp_other: "⚠️ Tomo stopped while answering {{count}} messages, and again each time it restarted and tried, so it has given up on them. They are kept in the conversation, marked as not processed. If they still need an answer, send them again: they may be what stopped Tomo.",
+    wakeGivenUp: "⚠️ Tomo stopped again while getting back to a message a restart had cut short, so it will not try again by itself. The message comes up the next time you write here; if it needs an answer now, send it again: it may be what stopped Tomo.",
     unsaved: "⚠️ Tomo could not save an incoming {{channel}} message to disk before answering it. It is being answered now, but would be lost if Tomo crashed first. Check the disk under ~/.tomo/data.",
     unmarked_one: "⚠️ Tomo could not record on disk that it started answering a message in {{session}}. The reply is going ahead; if Tomo crashes before it finishes, the message may be answered twice after the restart. Check the disk under ~/.tomo/data.",
     unmarked_other: "⚠️ Tomo could not record on disk that it started answering {{count}} messages in {{session}}. The reply is going ahead; if Tomo crashes before it finishes, the message may be answered twice after the restart. Check the disk under ~/.tomo/data.",
@@ -79,6 +80,7 @@ export const notices = {
       message: "A message turn", background: "A background turn", backgroundTask: "A background task turn",
       cronJob: "Cron job \"{{name}}\"", heartbeat: "A heartbeat turn", restart: "A restart notice turn",
       interruptedAgents: "An interrupted-subagents notice turn",
+      interruptedMessage: "A turn answering a message a restart cut short",
       subsessionReport: "A sub-session report turn",
       subsessionMirror: "A turn that watched a sub-session conversation",
       subsessionMessage: "A turn that passed on what a sub-session handed over",

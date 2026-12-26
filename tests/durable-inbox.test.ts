@@ -591,3 +591,52 @@ describe("DurableInbox: the old inbox.jsonl", () => {
     expect(ids).toEqual([b, a]);
   });
 });
+
+describe("DurableInbox: wake marks (agent/interrupted-wakes.ts)", () => {
+  const due = { replyTarget: { channelName: "imessage", chatId: "+15550001" }, inbound: { channel: "imessage", chatId: "+15550001", isGroup: false }, receivedAt: 5, mentioned: false };
+
+  it("a mark is written in its caller's transaction: rolled back with it, kept across a restart when committed", () => {
+    const inbox = reopen();
+    const db = sharedTomoDb(dbPath);
+    expect(() => db.transaction(() => { inbox.markWakeDueOrThrow("dm:owner", due, false); throw new Error("the note write failed"); })).toThrow();
+    expect(inbox.wakes().size).toBe(0);
+    db.transaction(() => { inbox.markWakeDueOrThrow("dm:owner", due, false); });
+    expect([...reopen().wakes()]).toEqual([["dm:owner", { ...due, attempts: 0 }]]);
+  });
+
+  it("counts dispatches, keeps the count when a note joins one still pending, starts afresh otherwise, and clears", () => {
+    let inbox = reopen();
+    inbox.markWakeDueOrThrow("dm:owner", due, false);
+    expect(inbox.countWake("dm:owner")).toBe(true);
+    expect(inbox.countWake("dm:owner", 7)).toBe(true);
+    expect(inbox.wakes().get("dm:owner")?.attempts).toBe(7);
+    expect(inbox.countWake("dm:owner", 1)).toBe(true);
+    inbox = reopen();
+    inbox.markWakeDueOrThrow("dm:owner", { ...due, receivedAt: 9 }, true);
+    expect(inbox.wakes().get("dm:owner")).toEqual({ ...due, receivedAt: 9, attempts: 1 });
+    // Addressed once, addressed: a later batch that did not mention Tomo does not take it back.
+    inbox.markWakeDueOrThrow("dm:owner", { ...due, mentioned: true }, true);
+    inbox.markWakeDueOrThrow("dm:owner", due, true);
+    expect(inbox.wakes().get("dm:owner")?.mentioned).toBe(true);
+    // Nothing of the old mark's pending any more: a new note starts its own count.
+    inbox.markWakeDueOrThrow("dm:owner", due, false);
+    expect(inbox.wakes().get("dm:owner")).toEqual({ ...due, attempts: 0 });
+    // Another session's mark is its own.
+    inbox.markWakeDueOrThrow("telegram:-1001", due, false);
+    expect(inbox.clearWake("dm:owner")).toBe(true);
+    expect([...reopen().wakes().keys()]).toEqual(["telegram:-1001"]);
+  });
+
+  it("a write that fails says so and changes nothing; a mark that does not parse is read as none and left", () => {
+    const inbox = reopen();
+    inbox.markWakeDueOrThrow("dm:owner", due, false);
+    const broken = reopen({ fault: failing(["wake"]) });
+    expect(broken.countWake("dm:owner")).toBe(false);
+    expect(broken.clearWake("dm:owner")).toBe(false);
+    expect(broken.wakes().get("dm:owner")?.attempts).toBe(0);
+    expect(() => broken.markWakeDueOrThrow("dm:other", due, false)).toThrow();
+    sharedTomoDb(dbPath).run("INSERT INTO meta (key, value) VALUES ('inbox_wake:telegram:-1002', 'not json')");
+    expect([...reopen().wakes().keys()]).toEqual(["dm:owner"]);
+    expect(metaValue(sharedTomoDb(dbPath), "inbox_wake:telegram:-1002")).toBe("not json");
+  });
+});

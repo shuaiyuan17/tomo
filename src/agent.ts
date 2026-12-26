@@ -14,6 +14,7 @@ import { log } from "./logger.js";
 import { startChannels } from "./agent/channel-starter.js";
 import type { ChannelHealth } from "./startup-report.js";
 import type { InboxRecord } from "./agent/durable-inbox.js";
+import type { ReplayOutcome } from "./agent/inbound-replay.js";
 import { boundCommandHandoff, isDetachableCommand } from "./agent/command-handoff.js";
 import type { TaskBoard } from "./web/tasks.js";
 import { describeSessionModel, forgetSessionSettings, switchSessionModel, type ModelSwitchOutcome } from "./agent/model-switch.js";
@@ -432,7 +433,7 @@ export class Agent {
     const waits = (rec: InboxRecord) => rec.status === "received" && (down.has(rec.channel) || retrying.has(rec.channel));
     // Ahead of the inbox: a group message replayed there that never waited goes behind them.
     this.parts.deferredTurns.load();
-    this.replayInbox(recovered.filter((rec) => !waits(rec)), countReplays);
+    const replayed = this.replayInbox(recovered.filter((rec) => !waits(rec)), countReplays);
     for (const name of retrying) {
       const held = recovered.filter((rec) => rec.status === "received" && rec.channel === name);
       if (held.length > 0) whenUp.set(name, () => { whenUp.delete(name); if (!this.state.stopping) this.replayInbox(held, countReplays); });
@@ -484,14 +485,21 @@ export class Agent {
         : this.parts.backgroundTurns.handleContinuity(prompt);
       delivery.catch((err) => log.error({ err }, "Failed to send restart reason"));
     }
+    try {
+      // Last: a turn queued on a session above reads its interrupted note first, and its wake then has nothing to do.
+      this.parts.interruptedWakes.wakeAfterStart(replayed, { countAttempts: countReplays });
+    } catch (err) {
+      log.error({ err }, "Could not wake the sessions owed an interrupted note");
+    }
   }
 
   /** Replay is recovery, never a startup prerequisite. */
-  private replayInbox(records: InboxRecord[], countReplays: boolean): void {
+  private replayInbox(records: InboxRecord[], countReplays: boolean): ReplayOutcome {
     try {
-      this.parts.inboxReplay.replayInbox(records, { countReplays });
+      return this.parts.inboxReplay.replayInbox(records, { countReplays });
     } catch (err) {
       log.error({ err }, "Durable inbox replay failed");
+      return { replayedOn: new Set(), toldGivenUp: false };
     }
   }
 

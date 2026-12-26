@@ -28,13 +28,19 @@ export function getCompactTriggerPath(sdkSessionId: string, sdkSessionsDir: stri
   return join(sdkSessionsDir, `${sdkSessionId}.compact-trigger`);
 }
 
-/** Appended (an earlier compact or prune may have left one). After publish, so a failure only warns: the rewrite is durable. */
-export function appendCompactTrigger(sdkSessionId: string, sdkSessionsDir: string, kind: "compact" | "prune"): void {
+/**
+ * Appended (an earlier compact or prune may have left one). After publish, so
+ * a failure only warns: the rewrite is durable. False when it failed: the
+ * daemon's tool path then reloads the session without it (`triggerMissing`).
+ */
+export function appendCompactTrigger(sdkSessionId: string, sdkSessionsDir: string, kind: "compact" | "prune"): boolean {
   const triggerPath = getCompactTriggerPath(sdkSessionId, sdkSessionsDir);
   try {
     appendFileSync(triggerPath, `${kind === "compact" ? COMPACT_TRIGGER_MARK : "prune "}${new Date().toISOString()}\n`);
+    return true;
   } catch (err) {
-    log.warn({ err, sessionId: sdkSessionId, triggerPath }, "Could not write the reload trigger; the rewrite is published, but the live session is not told to reload");
+    log.warn({ err, sessionId: sdkSessionId, triggerPath }, "Could not write the reload trigger; the rewrite is published, but only a rewrite run inside the daemon gets its session reloaded without it");
+    return false;
   }
 }
 
@@ -102,6 +108,8 @@ export interface CompactResult {
   error?: string;
   /** Blocks with the same tag this rerun replaced, each archived as `_superseded`. */
   replaced?: ReplacedBlock[];
+  /** Published, but the reload trigger could not be written. */
+  triggerMissing?: true;
 }
 
 /** A summary block a rebuild replaced, as reported to the caller. */
@@ -563,7 +571,7 @@ function commitRewrite(
     }, "Post-rename old-inode drain stopped with partial SDK write still pending");
   }
 
-  appendCompactTrigger(req.sdkSessionId, req.sdkSessionsDir, "compact");
+  const triggered = appendCompactTrigger(req.sdkSessionId, req.sdkSessionsDir, "compact");
 
   const eventsRemoved = removed.size;
   const eventsAfter = newEvents.length + postRenameDrain.appended;
@@ -584,6 +592,7 @@ function commitRewrite(
     eventsRemoved,
     eventsAfter,
     ...(replaced.length > 0 ? { replaced } : {}),
+    ...(triggered ? {} : { triggerMissing: true as const }),
   };
 }
 

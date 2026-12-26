@@ -80,7 +80,8 @@ describe("lcm tools", () => {
 
   let reserveCalls: string[] = [];
   let finished: unknown[] = [];
-  beforeEach(() => { reserveCalls = []; finished = []; });
+  let untriggered: unknown[] = [];
+  beforeEach(() => { reserveCalls = []; finished = []; untriggered = []; });
 
   function tool(opts: { noSessionId?: boolean; backgroundTasks?: number; workspaceDir?: string; name?: string } = {}): ToolHandle {
     const tools = buildLcmTools({
@@ -95,7 +96,7 @@ describe("lcm tools", () => {
           ? { ok: false, key: "telegram:-100", reason: "background-tasks", state: { activeBackgroundTasks: opts.backgroundTasks!, awaitingTaskReport: false } }
           : { ok: true, key: "telegram:-100", reservationId: "r-1" };
       },
-      finishCompact: (r) => { finished.push(r); },
+      finishCompact: (r, u) => { finished.push(r); if (u) untriggered.push(u); },
     }) as unknown as ToolHandle[];
     const name = opts.name ?? "lcm_rollup";
     const found = tools.find((t) => t.name === name);
@@ -121,6 +122,15 @@ describe("lcm tools", () => {
     expect(existsSync(getCompactTriggerPath(sessionId, sdkSessionsDir))).toBe(true);
     // The archive holds the originals.
     expect(existsSync(join(sessionsDir, `_archive_${sessionId}.jsonl`))).toBe(true);
+  });
+
+  it("a published block whose trigger cannot be written is reported to the daemon, which reloads the session without it", async () => {
+    // A directory where the trigger file goes: the append fails after the publish.
+    mkdirSync(getCompactTriggerPath(sessionId, sdkSessionsDir), { recursive: true });
+    const res = await tool().handler({ level: "daily", period: "2026-09-08", summary: "9/8: two exchanges." }, {});
+    expect(JSON.parse(res.content[0]!.text).status).toBe("ok");
+    expect(finished).toEqual([{ ok: true, key: "telegram:-100", reservationId: "r-1" }]);
+    expect(untriggered).toEqual([{ sdkSessionId: sessionId, kind: "compact" }]);
   });
 
   it("reports a refused chain check as an error and leaves the session untouched", async () => {
@@ -211,6 +221,13 @@ describe("lcm tools", () => {
       expect(existsSync(getCompactTriggerPath(sessionId, sdkSessionsDir))).toBe(true);
       expect(reserveCalls).toEqual([sessionId]);
       expect(finished).toHaveLength(1);
+    });
+
+    it("a published prune whose trigger cannot be written is reported to the daemon", async () => {
+      mkdirSync(getCompactTriggerPath(sessionId, sdkSessionsDir), { recursive: true });
+      expect(await run()).toMatchObject({ status: "ok", pruned: 1 });
+      expect(readFileSync(path(), "utf8")).not.toContain(bulky);
+      expect(untriggered).toEqual([{ sdkSessionId: sessionId, kind: "prune" }]);
     });
 
     it.each([

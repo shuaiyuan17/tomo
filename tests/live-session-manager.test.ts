@@ -2598,6 +2598,44 @@ describe("LiveSessionManager.runWithRetry", () => {
     expect(onCompacted).toHaveBeenCalledTimes(1);
   });
 
+  it("reloads an idle session BEFORE its next turn when a rewrite here published but could not write its trigger", async () => {
+    const onCompacted = vi.fn();
+    const manager = new LiveSessionManager(makeDeps({ getSdkSessionId: vi.fn(() => "sdk-1"), onCompacted }));
+    const ranOn: FakeSession[] = [];
+    mockState.sendImpl = async (_prompt, session) => { ranOn.push(session); return "done"; };
+    await manager.runWithRetry({ key: "telegram:1", prompt: "one" });
+
+    const r = manager.reserveCompact("telegram:1", "sdk-1");
+    if (!r.ok) throw new Error("expected approval");
+    manager.finishCompact(r, { sdkSessionId: "sdk-1", kind: "compact" });
+    // Held like a rewrite whose trigger is on disk: a background launch now would die in the reload.
+    expect(manager.isCompactPending("telegram:1")).toBe(true);
+
+    await manager.runWithRetry({ key: "telegram:1", prompt: "two" });
+    expect(mockState.instances).toHaveLength(2);
+    expect(ranOn).toEqual([mockState.instances[0], mockState.instances[1]]);
+    expect(mockState.instances[0].closed).toBe(true);
+    // Taken once: the turn's end finds nothing left to reload for.
+    expect(mockState.instances[1].closed).toBe(false);
+    expect(onCompacted).toHaveBeenCalledTimes(1);
+    expect(manager.isCompactPending("telegram:1")).toBe(false);
+  });
+
+  it("reloads after the turn whose tool published a prune without its trigger", async () => {
+    const onCompacted = vi.fn();
+    const manager = new LiveSessionManager(makeDeps({ getSdkSessionId: vi.fn(() => "sdk-1"), onCompacted }));
+    mockState.sendImpl = async () => {
+      const r = manager.reserveCompact("telegram:1", "sdk-1");
+      if (r.ok) manager.finishCompact(r, { sdkSessionId: "sdk-1", kind: "prune" });
+      return "pruned";
+    };
+    await manager.runWithRetry({ key: "telegram:1", prompt: "prune" });
+    expect(mockState.instances[0].closed).toBe(true);
+    expect(manager.isCompactPending("telegram:1")).toBe(false);
+    // A prune is not a compact: the nudger's compaction bookkeeping is not touched.
+    expect(onCompacted).not.toHaveBeenCalled();
+  });
+
   it("re-links records orphaned by a compact before it resumes the session", async () => {
     const { readFileSync, rmSync, writeFileSync } = await import("node:fs");
     const { join } = await import("node:path");

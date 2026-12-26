@@ -299,7 +299,7 @@ describe("compactSession", () => {
         summary: "compacted middle", transcriptPath: archivePath,
       });
 
-      expect(result).toMatchObject({ success: true, eventsRemoved: 3, eventsAfter: 3 });
+      expect(result).toMatchObject({ success: true, eventsRemoved: 3, eventsAfter: 3, triggerMissing: true });
       expect(readFileSync(path, "utf-8").trim().split("\n")).toHaveLength(3);
       expect(warn).toHaveBeenCalledWith(expect.objectContaining({ sessionId, err: expect.anything() }), expect.stringContaining("reload trigger"));
     } finally {

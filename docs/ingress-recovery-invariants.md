@@ -95,7 +95,7 @@ Ranked by how much each could hide.
 | IR5 | Admission fails closed and comes before durability: nothing of a refused sender is stored or run. | `enqueueMessage` (admission before `inbox.accept`), `OwnerRouter.isAllowed` | `ingress-ir5-admission` |
 | IR6 | A replayed group message keeps its audience: the group's session and prompt. An interrupted turn's note goes to its own session and audience; on the owner's session it is owner-audience, so a summoned group's turn there does not read it. | The row's `resolution` (replayed as stored); `replayInbox` (notes per `resolution.sessionKey`, `markOwnerAudience` on a `dm:` key) | `ingress-ir6-audience`, `ingress-f8-interrupted-note-audience` |
 | IR7 | A folded message (a steer, a batch) ends with its turn: started when the CLI takes it, done when the turn ends. A crash in between tells the session about all of them and runs none again. | `processInboundItems` hooks; the deferred `markDone` for a steer | `ingress-ir7-folded` |
-| IR8 | Nothing handed over once `Agent.stop` began is lost or run half. | `closeIngestion` first; the batcher's `drainForShutdown`; `recordUnprocessedInbound` (pending rows left for replay, a deferred group turn with no row recorded); `LiveSessionManager.stop` | `ingress-ir8-shutdown` (F4, Q4), `deferred-group-turns` |
+| IR8 | Nothing handed over once `Agent.stop` began is lost or run half. No inbound turn starts once it began. | `closeIngestion` first; `InboundQueue.processInboundItems` (declines once stopping); the batcher's `drainForShutdown`; `recordUnprocessedInbound` (pending rows left for replay, a deferred group turn with no row recorded); `LiveSessionManager.stop` | `ingress-ir8-shutdown` (F4, Q4), `deferred-group-turns` |
 | IR9 | A cron run is durable through the cron store: a run cut short is recorded as interrupted, the owner is messaged, and it is not re-run (`CronScheduler`, `CronStore.recoverInterrupted`). A continuity heartbeat is not durable at all. Neither has an inbox row; messages queued behind either are. | `handleCronMessage` (no `inbox.accept`); the cron store's run tokens | `ingress-ir9-ir11-synthetic-storage-attachments` |
 | IR10 | Unreadable is not empty: a damaged database is left as it was and the owner told. An inbox table that cannot be read replays nothing and keeps its rows. | `openInbox` (undefined on a throw); `DurableInbox.pending` (`[]` on a read error, rows kept) | `ingress-ir9-ir11-…` (IR10), `ingress-ir4-row-states`, `tests/durable-inbox.test.ts` |
 | IR11 | What a replayed row references exists, or the replay says it does not. | `restoreMessage` (`ATTACHMENT_NOT_RESTORED`) | `ingress-ir9-ir11-…` (IR11: F5, F6) |
@@ -138,12 +138,11 @@ Ranked by severity. Each one is pinned in a test (`pinnedIngress("F…")`); when
 |---|---|---|---|---|
 | 1 | F3: a message a restart cut short gets no answer, and on some paths no word | High | High | M |
 | 2 | F1: a message sent while Tomo is down can be answered before older ones still in the inbox | Medium | Low to moderate | M |
-| 3 | F4: a turn that starts while `Agent.stop` runs is cut short | Medium | Low | S |
-| 4 | F9: a failed done mark makes an answered message read as cut short | Low to medium | Low | S |
-| 5 | F2: a message whose transcript entry cannot be written waits for the next start | Low | Low | S |
-| 6 | F7: an "answered late" note outlives its replay | Low | Low | S |
-| 7 | F5: the interrupted note names a file that is gone | Low | Low | XS |
-| 8 | F6: a message too old to answer loses its attachments without saying so | Low | Low | XS |
+| 3 | F9: a failed done mark makes an answered message read as cut short | Low to medium | Low | S |
+| 4 | F2: a message whose transcript entry cannot be written waits for the next start | Low | Low | S |
+| 5 | F7: an "answered late" note outlives its replay | Low | Low | S |
+| 6 | F5: the interrupted note names a file that is gone | Low | Low | XS |
+| 7 | F6: a message too old to answer loses its attachments without saying so | Low | Low | XS |
 
 Fixed findings keep their ids; each is a short record under "Fixed" below.
 
@@ -169,7 +168,7 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
 - **Tests**:
   - `ingress-ir4-row-states` ("F3: …").
   - `waiting:` codes in `ingress-ir1-crashes-*`, `ingress-faults-restart` and `ingress-interleavings-*`.
-  - F3-dependent assertions in `ingress-ir8-shutdown` (`"F4, F3"`) and `ingress-ir4-row-states` (`"F9, F3"`).
+  - F3-dependent assertions in `ingress-ir4-row-states` (`"F9, F3"`).
   - The tests that inspect the note (`ingress-ir6-audience`, `ingress-ir7-folded`, `ingress-ir9-ir11-…` F5) read it from disk or from the turn that read it, so they hold either way.
 
 ### F1: a message sent while Tomo is down can be answered before older ones still in the inbox
@@ -191,16 +190,6 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
   - `order:` codes in `ingress-ir1-crashes-*`.
   - `order:r1:r3` in `ingress-faults-restart`, where F2 leaves `r1` for replay and F1 lets `r3` overtake it.
   - The dry run's `waiting:r1` in `ingress-ir1-crashes-restart` (`"F1, F3"`): `r1`'s note is queued after `r3` already ran.
-
-### F4: a turn that starts while `Agent.stop` runs is cut short
-
-- **Sequence**: `stop()` closes ingestion first (`agent.ts`, `closeIngestion`). Then it awaits the compactor, task backends, the MCP sweep and the channels' `quiesce` before `LiveSessionManager.stop`, which is where the manager stops admitting turns. A turn that starts in that window gets a fresh CLI turn and is closed before Tomo reads the reply: `NO_REPLY` is recorded and the row is left `started`. Two ways in:
-  - A hand-off in flight that finishes during `quiesce`: it is accepted (durable, acknowledged) and dispatched.
-  - A queued successor whose predecessor ends during those awaits: the session queue starts it.
-- **Owner sees**: no answer. After the restart the message is told as interrupted instead of replayed whole, and then waits as in F3.
-- **Likelihood**: low. It needs a hand-off in flight as the stop begins (an attachment download, the iMessage settle window), or a turn ending in the seconds a stop takes.
-- **Fix** (S): in the `InboundQueue` worker, start no turn once stopping and leave the rows `received`; the shutdown sweep already leaves `received` rows for replay. Guarding only the dispatcher misses the queued successor.
-- **Tests**: `ingress-ir8-shutdown` (both ways in).
 
 ### F9: a failed done mark makes an answered message read as cut short
 
@@ -247,6 +236,8 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
 What each fixed finding now guarantees, and the test that holds it.
 
 - **F8**: a note quoting what was said on the owner's session is owner-audience (`markOwnerAudience`): the interrupted-turn note `replayInbox` writes for a `dm:` key, and the browser's interrupted-requests note (`Agent.noteInterruptedWebRequests`). A summoned group's turn there (`holdOwnerAudience`) does not drain it; the owner's own next turn does. The other notes recovery queues on the owner's session are marked too (the stale sub-session note, the group give-up notice `tellDeferredGivenUp`, `skipped-message`) or quote nothing (the "answered late" note). A group's or task's note is unmarked: only a `dm:` key runs turns that are not its own audience. Held by `ingress-f8-interrupted-note-audience` (both sides) and `web-routing` ("holds the interrupted-browser-messages note back …").
+
+- **F4**: once `Agent.stop` has begun (`state.stopping`), `InboundQueue.processInboundItems`, which every inbound turn passes on its way to start (a queued successor, a batch drain, a steer, a hand-off finishing during `quiesce`), starts none. Its rows stay `received` and the next start replays them whole; an item with no pending row (no inbox, Q5, or an acceptance that failed) is recorded as not processed through `recordInboundItems`, as the shutdown sweep records it. Nothing waits on the declined work: the session queue task returns, custody already given back stays valid because the row is durable, and the stop goes on to its clean-stop mark. Held by `ingress-ir8-shutdown` ("F4 (fixed)": both ways in, and the no-inbox case).
 
 ## Questions and trade-offs
 

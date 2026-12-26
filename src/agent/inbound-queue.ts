@@ -116,6 +116,8 @@ export interface InboundQueueDeps {
   taskRouting: Pick<TaskOwnerRouting, "deliverToTask">;
   steering: SteeringGate;
   routing: Pick<DeliveryRouting, "isPassiveListenGroup">;
+  /** `Agent.stop` has begun: a turn started now would be closed before its reply is read. */
+  isStopping: () => boolean;
 }
 
 /**
@@ -175,6 +177,20 @@ export class InboundQueue {
   }
 
   async processInboundItems(items: InboundItem[], steer = false): Promise<void> {
+    // Every way a turn starts from here (a queued successor, a batch drain, a
+    // steer, a hand-off finishing during quiesce) passes this point. Once the
+    // stop has begun, the turn would be cut short and its rows read as
+    // interrupted; started not at all, they stay `received` and the next start
+    // replays them whole. What has no pending row is recorded as not processed,
+    // as the shutdown sweep records it.
+    if (!this.deps.isStopping()) return this.runInboundItems(items, steer);
+    const key = items[0]?.resolution.sessionKey;
+    if (key === undefined) return;
+    log.info({ sessionKey: key, count: items.length }, "Inbound turn not started: shutting down");
+    this.deps.transcript.recordInboundItems(new Map([[key, items]]));
+  }
+
+  private async runInboundItems(items: InboundItem[], steer: boolean): Promise<void> {
     const allowed = items.filter((it) =>
       this.deps.router.isAllowed(it.channel.name, it.message.chatId)
       && !((it.message.isGroup ?? false) && this.deps.pauses.isPaused(rawSessionKey(it.channel.name, it.message.chatId))));

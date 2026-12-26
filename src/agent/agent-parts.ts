@@ -790,6 +790,7 @@ export function buildAgentParts(state: AgentState) {
     taskRouting,
     steering,
     routing: deliveryRouting,
+    isStopping: () => state.stopping,
   } satisfies AllDeps<InboundQueueDeps>);
   ports.inboundQueue.set(inboundQueue);
   /** The front door: admission and the gates, the durable inbox, then the queue (agent/inbound-dispatcher.ts). */

@@ -56,6 +56,21 @@ describe("IR4: the inbox row's states", () => {
     });
   });
 
+  it("Q1 (fixed): a crash between the user entry and its mark: the replay finds the entry and does not write it again", async () => {
+    await withHarness({ crash: [{ world: 1, kind: "inbox.recorded" }] }, async (h) => {
+      await h.boot();
+      await h.send(H.ownerMsg("u1", "uniform once"));
+      const before = h.disk().transcripts.get("dm_owner") ?? [];
+      expect(before).toEqual([{ role: "user", content: "uniform once" }]);
+      expect(h.disk().rows.map((r) => r.record?.includes("userRecorded") ?? false)).toEqual([false]);
+      await h.boot();
+      const lines = h.disk().transcripts.get("dm_owner") ?? [];
+      expect(lines.filter((l) => l.role === "user")).toEqual([{ role: "user", content: "uniform once" }]);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
+      await h.stop();
+    });
+  });
+
   it("F3: started at the crash: not run again, and the session is told only when the owner next writes", async () => {
     await withHarness({}, async (h) => {
       scriptedSdk.script(heldTurn("g1"));
@@ -80,17 +95,38 @@ describe("IR4: the inbox row's states", () => {
     });
   });
 
-  it("F9: a done mark that cannot be written: the answered message is told as cut short at the next start", async () => {
+  it("F9 (fixed): a done mark that cannot be written is held, and written with the next inbox write", async () => {
     await withHarness({ fault: { world: 1, on: "inbox.done", kind: "ioerr" } }, async (h) => {
       await h.boot();
       const m = H.ownerMsg("n1", "november answered");
       await h.send(m);
       expect(delivered(h, 1)).toEqual([expect.stringMatching(/^re:.*november answered$/)]);
-      expect(h.disk().rows.map((r) => r.status), pinnedIngress("F9")).toEqual(["started"]);
+      // Held in memory: started on disk until the next write.
+      expect(h.disk().rows.map((r) => r.status)).toEqual(["started"]);
+      await h.send(H.ownerMsg("n2", "november next"));
+      // The next message's acceptance wrote it first.
+      const n2Accept = h.points.findIndex((p) => p.kind === "inbox.accept" && p.detail === "n2");
+      expect(h.points.slice(n2Accept + 1).find((p) => p.kind === "inbox.done")?.detail).toBe("n1");
+      expect(h.disk().rows.map((r) => [r.msgId, r.status])).toEqual([["n1", "done"], ["n2", "done"]]);
       await h.stop();
       await h.boot();
-      expect(interruptedNotesOf(factsOf(h), m).map((n) => n.key), pinnedIngress("F9")).toEqual([H.OWNER_KEY]);
-      expect(checkIngress(factsOf(h), { final: true }), pinnedIngress("F9, F3")).toEqual(["told-answered:n1"]);
+      expect(interruptedNotesOf(factsOf(h), m)).toEqual([]);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
+      await h.stop();
+    });
+  });
+
+  it("F9 (fixed): a held done mark with no later message is written at the clean stop", async () => {
+    await withHarness({ fault: { world: 1, on: "inbox.done", kind: "ioerr" } }, async (h) => {
+      await h.boot();
+      const m = H.ownerMsg("n3", "november alone");
+      await h.send(m);
+      expect(h.disk().rows.map((r) => r.status)).toEqual(["started"]);
+      await h.stop();
+      expect(h.disk().rows.map((r) => r.status)).toEqual(["done"]);
+      await h.boot();
+      expect(interruptedNotesOf(factsOf(h), m)).toEqual([]);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
       await h.stop();
     });
   });
@@ -116,7 +152,7 @@ describe("IR4: the inbox row's states", () => {
     });
   });
 
-  it("received across three crashes: given up at the third start, recorded as not processed, the owner told (F7)", async () => {
+  it("received across three crashes: given up at the third start, recorded as not processed, the owner told, and no late framing left behind (F7, fixed)", async () => {
     const crash = [1, 2, 3].map((world) => ({ world, kind: "inbox.start" as const }));
     await withHarness({ crash }, async (h) => {
       await h.boot();
@@ -130,12 +166,13 @@ describe("IR4: the inbox row's states", () => {
       const lines = h.disk().transcripts.get("dm_owner") ?? [];
       expect(lines.at(-1)).toEqual({ role: "assistant", content: INBOX_GIVEN_UP_NOT_PROCESSED });
       expect(h.disk().rows.map((r) => r.status)).toEqual(["done"]);
-      // F7: the "answered late" notes the replays queued were never read; they wait for the owner's next message.
-      expect(checkIngress(factsOf(h), { final: true }), pinnedIngress("F7")).toEqual(["late-note-left:dm:owner"]);
+      // The replays' late framing rode only their own prompts, which never ran: nothing waits for the owner's next message.
+      expect(h.disk().notes).toEqual([]);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
       await h.send(H.ownerMsg("g2", "golf new"));
       const [next] = h.turns().filter((t) => t.world === 4);
-      expect(next!.prompts[0], pinnedIngress("F7")).toMatch(/being answered late[\s\S]*golf new$/);
-      expect(checkIngress(factsOf(h), { final: true }), pinnedIngress("F7")).toEqual(["late-note-misplaced:g2"]);
+      expect(next!.prompts[0]).not.toContain("being answered late");
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
       await h.stop();
     });
   });

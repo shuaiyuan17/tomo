@@ -65,7 +65,7 @@ The enumerated cases and their pinned codes are in `tests/helpers/ingress-cases.
 | `audience:<id>`, `audience-prompt:<id>` | Run on another session than it was admitted to, or a group's message run without the group's prompt. |
 | `stuck:<id>:<status>` | An inbox row still open once recovery has run and the process is idle. |
 | `transcript-twice:<id>` | Its user entry is in the transcript twice. |
-| `late-note-misplaced:<id>`, `late-note-left:<key>` | The "answered late" note rode a turn of a message that was not replayed, or still waits once all is idle. |
+| `late-note-misplaced:<id>`, `late-note-left:<key>` | The "answered late" framing rode a turn of a message that was not replayed, or a note carrying it still waits once all is idle. |
 | `split:<ids>` | Messages one prompt carried (a batch) were found in different row states by the next start. |
 | `nondeterministic:…`, `unhandled:…` | A crash run reached another point than its dry run did, or a live process left an unhandled rejection. |
 
@@ -91,14 +91,14 @@ Ranked by how much each could hide.
 | IR1 | An admitted message is answered at most once, and at least once: answered, told to its session, recorded as not processed, or cancelled by the owner. Its words reach only its own session and audience. | Dedup id (`DurableInbox.idFor`); `received` rows replayed and `started` rows noted (`InboxReplay.replayInbox`); the note and the done mark in one transaction (`queueNotesWith`) | `ingress-ir1-crashes-*`, `ingress-faults-*`, `ingress-interleavings-*` |
 | IR2 | Custody: a channel is told a message was taken only once its row is committed (Telegram: or the owner is told it is not). A message sent again is not run again while its dedup id lives. | `enqueueMessage` (`InboxPersistError` for `redeliversUnacknowledged`, `custody.reportFault` otherwise); `DurableInbox.accept` (duplicate) | `ingress-ir2-custody` |
 | IR3 | Per key, messages reach the model in the order they arrived, across a restart too. | `SessionQueue`, the batcher, `pending()` ordered by `received_at, seq` | `ingress-ir3-order` (F1) |
-| IR4 | A row goes `received` → `started` → `done`, each by one write. None is left open once recovery has run, and nothing recovery queued for it outlives it. | `accept`, `markStarted` (from `onPromptHandedOff`), `markDone` / `markDoneOrThrow`, `recordInboundItems` | `ingress-ir4-row-states` (F7, F9, Q9); the `stuck:` and `late-note-left:` checks in every run |
+| IR4 | A row goes `received` → `started` → `done`, each by one write. None is left open once recovery has run, and nothing recovery queued for it outlives it. | `accept`, `markStarted` (from `onPromptHandedOff`), `markDone` (a failed mark held in memory, written with the next write) / `markDoneOrThrow`, `recordInboundItems` | `ingress-ir4-row-states` (F7, F9, Q9); the `stuck:` and `late-note-left:` checks in every run |
 | IR5 | Admission fails closed and comes before durability: nothing of a refused sender is stored or run. | `enqueueMessage` (admission before `inbox.accept`), `OwnerRouter.isAllowed` | `ingress-ir5-admission` |
-| IR6 | A replayed group message keeps its audience: the group's session and prompt. An interrupted turn's note goes to its own session and audience. | The row's `resolution` (replayed as stored); `replayInbox` (notes per `resolution.sessionKey`) | `ingress-ir6-audience`, `ingress-f8-interrupted-note-audience` (F8) |
+| IR6 | A replayed group message keeps its audience: the group's session and prompt. An interrupted turn's note goes to its own session and audience; on the owner's session it is owner-audience, so a summoned group's turn there does not read it. | The row's `resolution` (replayed as stored); `replayInbox` (notes per `resolution.sessionKey`, `markOwnerAudience` on a `dm:` key) | `ingress-ir6-audience`, `ingress-f8-interrupted-note-audience` |
 | IR7 | A folded message (a steer, a batch) ends with its turn: started when the CLI takes it, done when the turn ends. A crash in between tells the session about all of them and runs none again. | `processInboundItems` hooks; the deferred `markDone` for a steer | `ingress-ir7-folded` |
-| IR8 | Nothing handed over once `Agent.stop` began is lost or run half. | `closeIngestion` first; the batcher's `drainForShutdown`; `recordUnprocessedInbound` (pending rows left for replay, a deferred group turn with no row recorded); `LiveSessionManager.stop` | `ingress-ir8-shutdown` (F4, Q4), `deferred-group-turns` |
+| IR8 | Nothing handed over once `Agent.stop` began is lost or run half. No inbound turn starts once it began. | `closeIngestion` first; `InboundQueue.processInboundItems` (declines once stopping); the batcher's `drainForShutdown`; `recordUnprocessedInbound` (pending rows left for replay, a deferred group turn with no row recorded); `LiveSessionManager.stop` | `ingress-ir8-shutdown` (F4, Q4), `deferred-group-turns` |
 | IR9 | A cron run is durable through the cron store: a run cut short is recorded as interrupted, the owner is messaged, and it is not re-run (`CronScheduler`, `CronStore.recoverInterrupted`). A continuity heartbeat is not durable at all. Neither has an inbox row; messages queued behind either are. | `handleCronMessage` (no `inbox.accept`); the cron store's run tokens | `ingress-ir9-ir11-synthetic-storage-attachments` |
 | IR10 | Unreadable is not empty: a damaged database is left as it was and the owner told. An inbox table that cannot be read replays nothing and keeps its rows. | `openInbox` (undefined on a throw); `DurableInbox.pending` (`[]` on a read error, rows kept) | `ingress-ir9-ir11-…` (IR10), `ingress-ir4-row-states`, `tests/durable-inbox.test.ts` |
-| IR11 | What a replayed row references exists, or the replay says it does not. | `restoreMessage` (`ATTACHMENT_NOT_RESTORED`) | `ingress-ir9-ir11-…` (IR11: F5, F6) |
+| IR11 | What a replayed, noted or recorded row references exists, or what Tomo writes for it says it does not. | `restoreMessage` (`ATTACHMENT_NOT_RESTORED`); the interrupted note (`attachmentWhere`); a not-processed record (`markerNote`) | `ingress-ir9-ir11-…` (IR11: F5, F6) |
 
 **IR1, "told to its session"**: the pending note reaches the model, and that guarantee ends there. It is delivery to the model, not an answer to the person. Whether the person hears anything is F3.
 
@@ -116,19 +116,19 @@ These are the points of one owner message over iMessage, a turn that answers it,
 | 0 | `inbox.cleanStop` (start) | `takeCleanStop` deletes the clean-stop mark | The previous run's mark: the next start counts no replay |
 | 1 | `inbox.accept` | The row, `received`, keyed by its dedup id | Nothing. The provider still has it (imsg not acknowledged, Telegram not confirmed) and delivers it at the next start |
 | 2 | `transcript` (user) | The message's transcript entry | A `received` row: replayed whole, told as late. The redelivery is a duplicate |
-| 3 | `inbox.recorded` | `userRecorded` / `recordedSeq` on the row | The entry without the mark: the replay writes it again (Q1) |
+| 3 | `inbox.recorded` | `userRecorded` / `recordedSeq` on the row | The entry without the mark: the replay finds it by its `inboxId` in the transcript's tail and does not write it again (Q1, fixed) |
 | 4 | `ack` | imsg's cursor (Telegram confirms at its next poll) | A recorded `received` row. The redelivery is a duplicate |
 | 5 | `inbox.start` | `received` → `started`, in the hand-off's hook | A `received` row: replayed whole, told as late. A message that arrives while Tomo is down can be answered first (F1) |
 | 6 | `pull` | The CLI takes the prompt (same hand-off as 5) | A `started` row: told as interrupted in a note, not rerun. When anyone hears of it is F3 |
 | 7 | `send` | A reply block reaches the chat | The same (F3) |
 | 8 | `transcript` (assistant) | The reply's transcript entry | A `started` row whose reply was delivered: the note says "your reply may be missing" (F3, Q4) |
-| 9 | `inbox.done` | `started` → `done`; prune after commit | The same. A failed write here, the process going on, is F9 |
+| 9 | `inbox.done` | `started` → `done`; prune after commit | The same. A failed write here, the process going on, is held and written with the next inbox write (F9, fixed) |
 | 10 | `inbox.cleanStop` (stop) | The clean-stop mark, only when the inbound shutdown steps all worked | A start that counts replays |
 
 At recovery:
 - An interrupted note and the row's done mark are one transaction (`notes`, then `inbox.done` inside it).
 - The replay counter (`inbox.replay`) is written before the replayed message is dispatched.
-- A stale or given-up row's transcript record and its done mark follow one another (`recordInboundItems`), so a crash between them rewrites the record (Q1's shape).
+- A stale or given-up row's transcript record and its done mark follow one another (`recordInboundItems`), so a crash between them writes the not-processed marker again; the user entry is found by its `inboxId` and written once.
 
 ## Findings
 
@@ -136,27 +136,11 @@ Ranked by severity. Each one is pinned in a test (`pinnedIngress("F…")`); when
 
 | Rank | Finding | Severity | Likelihood | Fix size |
 |---|---|---|---|---|
-| 1 | F8: the interrupted note carries the owner's private words to a summoned group's turn | High (privacy) | Low | XS |
-| 2 | F3: a message a restart cut short gets no answer, and on some paths no word | High | High | M |
-| 3 | F1: a message sent while Tomo is down can be answered before older ones still in the inbox | Medium | Low to moderate | M |
-| 4 | F4: a turn that starts while `Agent.stop` runs is cut short | Medium | Low | S |
-| 5 | F9: a failed done mark makes an answered message read as cut short | Low to medium | Low | S |
-| 6 | F2: a message whose transcript entry cannot be written waits for the next start | Low | Low | S |
-| 7 | F7: an "answered late" note outlives its replay | Low | Low | S |
-| 8 | F5: the interrupted note names a file that is gone | Low | Low | XS |
-| 9 | F6: a message too old to answer loses its attachments without saying so | Low | Low | XS |
+| 1 | F3: a message a restart cut short gets no answer, and on some paths no word | High | High | M |
+| 2 | F1: a message sent while Tomo is down can be answered before older ones still in the inbox | Medium | Low to moderate | M |
+| 3 | F2: a message whose transcript entry cannot be written waits for the next start | Low | Low | S |
 
-### F8: the interrupted note carries the owner's private words to a summoned group's turn
-
-- **Sequence**:
-  1. A turn on `dm:<owner>` handling the owner's DM is cut short by a crash or a stop.
-  2. At start, `replayInbox` writes an interrupted note that quotes the messages in full (`inbound-replay.ts`, the `interrupted` notes). Unlike the stale sub-session note just above it, the note is not marked `markOwnerAudience`.
-  3. `PendingNotesQueue.drain` holds owner-audience notes back only from turns that are not the owner's own: `holdOwnerAudience` is `!turnScope.isOwnAudienceTurn(sessionKey)` in `agent-parts.ts`.
-  4. So the next turn on `dm:<owner>` drains the note whoever it is for. That includes a summoned group's turn, which runs on the shared prompt.
-- **Owner sees**: a group's turn reads the owner's private DM, and is told to answer it if it was not answered. This breaks the root rule that private memory never reaches a group, on any path.
-- **Likelihood**: low. It needs a group summoned into the owner's session, with its next turn there before any turn of the owner's own after a restart that cut an owner turn short. That gets likelier once F3 is fixed by a wake turn on the session.
-- **Fix** (XS): `markOwnerAudience` on the interrupted notes of the owner's session, as the stale-task note has. The checker's `told-elsewhere:` check flags this class in harness runs.
-- **Tests**: `ingress-f8-interrupted-note-audience`. It is unit-level: a replay of one started owner row, then a drain with `holdOwnerAudience: true`, which today returns the private text.
+Fixed findings keep their ids; each is a short record under "Fixed" below.
 
 ### F3: a message a restart cut short gets no answer, and on some paths no word
 
@@ -170,18 +154,17 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
   - **A crash or a kill** (including a power loss): the owner is told once per streak that the last run did not stop cleanly and that "Anything it was doing then may not have finished" (`previousRunCrashed` / `previousRunKilled`, `tellUncleanExit` in `cli/start.ts`). The cut message itself gets no answer until the owner writes again.
   - **`tomo update`** (which restarts with `--reason`), **a self-restart, `/login` or `/restore`**: the restart turn on that session reads the reason file (`consumeRestartReasonFile`, then `handleRestartForSession` or `handleContinuity` in `agent.ts`). Being the next turn there, it drains the interrupted note too, so the model sees both.
   - **Silent**: a `tomo stop` or `tomo restart` with no reason, a launchd stop at Mac shutdown, and any group session (no restart turn goes there). Nobody is told; the note waits for the session's next message.
-  - Whichever path: a reply that was already delivered is followed, at that next turn, by a note telling the model the reply "may be missing … answer now if it was not". That invites a repeat (Q4, F9).
+  - Whichever path: a reply that was already delivered is followed, at that next turn, by a note telling the model the reply "may be missing … answer now if it was not". That invites a repeat (Q4).
 - **Likelihood**: high. Every crash mid-turn, and every clean stop or restart while a turn runs.
 - **Fix** (M): after replay, start one harness turn per session that has interrupted notes, on the note alone; the model answers what is owed or says `NO_REPLY`. The fix must also:
   - cap it per message across starts, so a poison message that crashes Tomo is not quoted into a new turn every start (count it like `replays`);
   - merge with the restart-reason turn when both are due on one session, so the owner gets one turn, not two;
   - make the wake turn's note say when a reply may already have been delivered (`DELIVERY_UNKNOWN_MARKER` on the transcript line, a `send` before the cut), so the model checks before answering again. This is also where fidelity gap 1 bites: a reply that reached Telegram without Tomo knowing;
-  - land after F8, or with it: a wake turn on the owner's session must not be a group's.
+  - keep the wake turn on the owner's session the owner's own: the interrupted note there is owner-audience (F8, fixed), and a group's turn must not be the one that reads it.
 - **Tests**:
   - `ingress-ir4-row-states` ("F3: …").
   - `waiting:` codes in `ingress-ir1-crashes-*`, `ingress-faults-restart` and `ingress-interleavings-*`.
-  - F3-dependent assertions in `ingress-ir8-shutdown` (`"F4, F3"`) and `ingress-ir4-row-states` (`"F9, F3"`).
-  - The tests that inspect the note (`ingress-ir6-audience`, `ingress-ir7-folded`, `ingress-ir9-ir11-…` F5) read it from disk or from the turn that read it, so they hold either way.
+  - The tests that inspect the note (`ingress-ir6-audience`, `ingress-ir7-folded`, `ingress-ir9-ir11-…`) read it from disk or from the turn that read it, so they hold either way.
 
 ### F1: a message sent while Tomo is down can be answered before older ones still in the inbox
 
@@ -203,24 +186,6 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
   - `order:r1:r3` in `ingress-faults-restart`, where F2 leaves `r1` for replay and F1 lets `r3` overtake it.
   - The dry run's `waiting:r1` in `ingress-ir1-crashes-restart` (`"F1, F3"`): `r1`'s note is queued after `r3` already ran.
 
-### F4: a turn that starts while `Agent.stop` runs is cut short
-
-- **Sequence**: `stop()` closes ingestion first (`agent.ts`, `closeIngestion`). Then it awaits the compactor, task backends, the MCP sweep and the channels' `quiesce` before `LiveSessionManager.stop`, which is where the manager stops admitting turns. A turn that starts in that window gets a fresh CLI turn and is closed before Tomo reads the reply: `NO_REPLY` is recorded and the row is left `started`. Two ways in:
-  - A hand-off in flight that finishes during `quiesce`: it is accepted (durable, acknowledged) and dispatched.
-  - A queued successor whose predecessor ends during those awaits: the session queue starts it.
-- **Owner sees**: no answer. After the restart the message is told as interrupted instead of replayed whole, and then waits as in F3.
-- **Likelihood**: low. It needs a hand-off in flight as the stop begins (an attachment download, the iMessage settle window), or a turn ending in the seconds a stop takes.
-- **Fix** (S): in the `InboundQueue` worker, start no turn once stopping and leave the rows `received`; the shutdown sweep already leaves `received` rows for replay. Guarding only the dispatcher misses the queued successor.
-- **Tests**: `ingress-ir8-shutdown` (both ways in).
-
-### F9: a failed done mark makes an answered message read as cut short
-
-- **Sequence**: the turn answers and its reply is delivered, but `markDone` fails (I/O error, disk full). `DurableInbox.markDone` logs it and keeps no record to retry, so the row stays `started`. At the next start the session is told the turn was cut short: "Your reply may be missing or incomplete … answer now if it was not."
-- **Owner sees**: usually nothing, since the model can see its reply in the conversation. Sometimes a second answer. Once F3 adds a wake turn, that turn runs for every such row.
-- **Likelihood**: low (a failed write on a database that just worked).
-- **Fix** (S): hold failed done ids in memory, like `unwrittenStarts`, and write them with the next inbox write or the clean-stop mark (never in a loop).
-- **Tests**: `ingress-ir4-row-states` ("F9: …"), and `told-answered:` codes in `ingress-faults-*`.
-
 ### F2: a message whose transcript entry cannot be written waits for the next start
 
 - **Sequence**: `appendInboundUser` throws (disk full, I/O error). The error leaves `InboundTurns` before the turn. `processInboundItems` leaves the row `received` for replay, on purpose (nothing consumed it). But nothing retries it before the next start, and later messages are answered.
@@ -229,38 +194,28 @@ The note itself is designed: `started` rows are "only noted (the turn may have a
 - **Fix** (S): report through `InboxCustody.reportFault` (as an unsaved acceptance is) and run the turn without the entry, or end the item with an error reply so the owner knows.
 - **Tests**: `ingress-faults` ("F2"), and `order:s1:s2` in `ingress-faults-two-messages`.
 
-### F7: an "answered late" note outlives its replay
+### Fixed
 
-- **Sequence**: at start, `replayInbox` queues "The next message arrived before Tomo restarted and is being answered late" on the session's pending notes, then dispatches the row. If the process dies before that turn starts or while it runs, or the row is later given up or recorded stale, the note stays. Each further replay adds another. The next turn on the session, the owner's next new message, carries them.
-- **Owner sees**: an answer to a fresh message that apologises for lateness, or treats it as old.
-- **Likelihood**: low (a crash before the replayed message's turn starts; the given-up path always ends this way).
-- **Fix** (S): put the late framing in the replayed item's own prompt instead of the session's notes, or drop a session's replay notes when its replayed rows are given up or recorded.
-- **Tests**: `ingress-ir4-row-states` (the given-up test), the `late-note-left:` check, and the `deep` codes of `ingress-ir1-crashes-*` (`INGRESS_CRASH_DEPTH=2`: the replayed turn killed).
+What each fixed finding's fix guarantees, and the test that holds it.
 
-### F5: the interrupted note names an attachment's file as if it were there
+- **F8**: a note quoting what was said on the owner's session is owner-audience (`markOwnerAudience`): the interrupted-turn note `replayInbox` writes for a `dm:` key, the browser's interrupted-requests note (`Agent.noteInterruptedWebRequests`), and the `interrupted-agents` note listing the subagents and commands a restart or a forced compaction cut off (`InterruptedAgentNotices`: it quotes their descriptions and transcript paths). A summoned group's turn there (`holdOwnerAudience`) does not drain it; the owner's own next turn does. The other notes recovery queues on the owner's session are marked too (the stale sub-session note, the group give-up notice `tellDeferredGivenUp`, `skipped-message`). A group's or task's note is unmarked: only a `dm:` key runs turns that are not its own audience. Held by `ingress-f8-interrupted-note-audience` (both sides, for the inbox note and the interrupted-agents one) and `web-routing` ("holds the interrupted-browser-messages note back …").
 
-- **Sequence**: a message with a picture is `started` at the crash, and the file under `media/` is gone by the start (cleanup, a moved home). `formatInterruptedMessage` lists `[attachment image/jpeg: <path>]` without checking it.
-- **Owner sees**: a reply that refers to, or fails to open, a picture that no longer exists.
-- **Likelihood**: low.
-- **Fix** (XS): check the path and say it no longer exists, as `restoreMessage` does for a replay.
-- **Tests**: `ingress-ir9-ir11-…`.
+- **F4**: once `Agent.stop` has begun (`state.stopping`), `InboundQueue.processInboundItems`, which every inbound turn passes on its way to start (a queued successor, a batch drain, a steer, a hand-off finishing during `quiesce`), starts none. Its rows stay `received` and the next start replays them whole; an item with no pending row (no inbox, Q5, or an acceptance that failed) is recorded as not processed through `recordInboundItems`, as the shutdown sweep records it. Nothing waits on the declined work: the session queue task returns, custody already given back stays valid because the row is durable, and the stop goes on to its clean-stop mark. Held by `ingress-ir8-shutdown` ("F4 (fixed)": both ways in, and the no-inbox case).
 
-### F6: a message too old to answer loses its attachments without saying so
+- **F9**: a done mark that cannot be written (`DurableInbox.markDone`) is held in memory, as a start mark is: the row counts as consumed for this process (`isPending`, `get`, `pending`), and the mark is written ahead of the next inbox write of any kind, the clean-stop mark, or the close at stop, once each, never in a loop. Only a crash before then leaves an answered row `started` (a kill cannot know; `told-answered:` exempts it). Held by `ingress-ir4-row-states` ("F9 (fixed)": the next acceptance writes it; with no later message, the clean stop does), `durable-inbox` ("a consumed mark that cannot be written is held …"), and the faults enumeration, which pins no `told-answered:` code.
 
-- **Sequence**: a `received` row older than `inboxReplayMaxAgeMinutes` (6 h) at start is recorded as not processed, with `images` and `documents` dropped and no `ATTACHMENT_NOT_RESTORED` line.
-- **Owner sees**: in the transcript (and the web UI), a text-only message marked not processed; the picture they sent is not mentioned.
-- **Likelihood**: low (a downtime over six hours with a queued message that had attachments).
-- **Fix** (XS): add the not-restored line when the record had attachments.
-- **Tests**: `ingress-ir9-ir11-…`.
+- **F7**: the "answered late" framing rides the replayed message's own turn, never the session's pending notes. `replayInbox` dispatches each replayed row with `InboundItem.replayed`, a memory-only flag the item keeps through the batcher, the queue, deferral and a declined steer; the turn that answers it puts an `inbox`/`replay` envelope on its own prompt (`answeredLateNote` in `inbound-turns.ts`), naming the replayed messages by their number when a batch mixes them with fresh ones. A replay that never reaches its turn (a crash, a stop, a later give-up or stale record) leaves nothing behind, and the next start frames it again. This was chosen over dropping a session's replay notes when its rows close, which needs the notes tied to rows and a write for each close: the flag is less state. A message replayed to a sub-session gets no framing: it waits in the task's own queue like any other input. Held by `ingress-ir4-row-states` (the given-up test), `durable-inbox-agent` (the framing of a replayed batch, and of one mixed with a fresh message), and the `late-note-*` checks of every enumerated run, at `INGRESS_CRASH_DEPTH=2` too (no `deep` F7 code).
+
+- **F5**: the interrupted note checks each attachment's saved path (`attachmentWhere` in `inbound-replay.ts`) and says when the file no longer exists (or cannot be read), as `restoreMessage` does for a replay. Held by `ingress-ir9-ir11-…` ("F5 (fixed)", and a file still there named as it is).
+
+- **F6**: a message recorded as not processed drops its attachments, and its record says so: the marker carries `ATTACHMENT_NOT_RESTORED` under it (`recordInboundItems`' `markerNote`), for a stale row and for a given-up one. The user entry keeps the text as typed. Held by `ingress-ir9-ir11-…` ("F6 (fixed)": the stale row and the given-up one).
 
 ## Questions and trade-offs
 
 These are deliberate, or at least defensible. Each is pinned so that changing it is a decision. The recommendation beside each comes from an independent review. It is a recommendation, not a decision.
 
-- **Q1: the user entry can be written twice.** It goes to the transcript JSONL and its mark to SQLite, so a crash between the two makes the replay write it again (`transcript-twice:`). The entry already carries `inboxId`.
-  - Pinned in `ingress-ir1-crashes-*`.
-  - *Recommended: fix.* Skip the append when the transcript's tail already has a user line with that `inboxId` (S).
-- **Q2: the dedup window.** A done row is a tombstone for 7 days (or 10 000 ids); past that, a message the provider sends again runs again. The channels' own dedup (imsg's GUID store, Telegram's update offset) covers longer.
+- **Q1 (fixed): the user entry is written once.** It goes to the transcript JSONL and its mark to SQLite, two writes with no transaction across them. The entry carries its row's `inboxId` (`SessionMessage.inboxId`). For a row the start found in the inbox (`InboundItem.replayed`: a replayed message, or a stale or given-up record), `InboundTranscript.appendUser` skips the append when the transcript's loaded tail (bounded by the store) already has a user line with that id, and marks the row with the line's seq. Only a replay can meet the crash window: within a run a written entry travels as `userRecorded`, and a message the provider sends again past the dedup window (Q2) is a new run with a line of its own. A tail that cannot be read is not taken as holding the entry, so the append is tried; the store's append reads the session the same way and fails with it, so the row stays `received` for the next start (F2's shape), and no line is written twice or lost. Held by `ingress-ir4-row-states` ("Q1 (fixed)"), `inbound-transcript-dedup`, `ingress-ir2-custody` (Q2's rerun writes its own line), and the crash enumeration, which pins no `transcript-twice:` code.
+- **Q2: the dedup window.** A done row is a tombstone for 7 days (or 10 000 ids); past that, a message the provider sends again runs again, with a transcript line of its own (`transcript-twice:` beside `rerun:`). The channels' own dedup (imsg's GUID store, Telegram's update offset) covers longer.
   - Pinned in `ingress-ir2-custody`.
   - *Recommended: keep.*
 - **Q3: a start mark that cannot be written** is retried once, then held in memory. The owner is warned, and a crash before the turn ends runs the message again.
@@ -288,5 +243,5 @@ These are deliberate, or at least defensible. Each is pinned so that changing it
 - **Not covered**:
   - What a turn does once dispatched (retries, steers inside the CLI, delivery): `docs/turn-dispatch-invariants.md`.
   - The channels' own code: imsg's watcher, cursor and GUID store; grammY's polling and offset. The harness models their custody, not their implementation (see the fidelity list).
-  - The web channel (its journal replaces the inbox), sub-session (`task:`) and space keys, `/summon` (F8 is pinned at unit level), the deferred-group line (`keepWaiting`) beyond its replay, and self-restart (`markSelfRestart`).
+  - The web channel (its journal replaces the inbox), sub-session (`task:`) and space keys, `/summon` (the interrupted note's audience is held at unit level), the deferred-group line (`keepWaiting`) beyond its replay, and self-restart (`markSelfRestart`).
   - The next slices, in order: JSONL rewriters and compaction (`src/lcm/`), the session registry (`src/sessions/`), the cron store and scheduler (`src/cron/`), the sub-session store.

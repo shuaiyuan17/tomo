@@ -23,7 +23,9 @@ import { fileTimestamp } from "../sessions/transcript-names.js";
  * (sharedTomoDb), so a write inside another store's transaction joins it.
  * The pre-database `data/inbox.jsonl` is imported once (see importLegacy).
  * Accepted limit: a `start` that fails twice leaves the row `received` on disk,
- * so a crash then may answer twice (see markStarted).
+ * so a crash then may answer twice (see markStarted). A `done` that fails is
+ * held in memory and written with the next write (see markDone): only a crash
+ * before then leaves an answered row `started`.
  */
 
 type InboxStatus = "received" | "started";
@@ -383,6 +385,8 @@ export class DurableInbox {
   private closed: boolean;
   /** `start` marks that could not be written (id → when): started for every purpose here. */
   private readonly unwrittenStarts = new Map<string, number>();
+  /** `done` marks that could not be written: consumed for every purpose here. */
+  private readonly unwrittenDones = new Set<string>();
   private donesSincePrune = 0;
   /**
    * The old log is still there, not imported. No dedup id is pruned until it
@@ -427,7 +431,7 @@ export class DurableInbox {
 
   /** Is this record still waiting for a turn (accepted, never started)? */
   isPending(id: string): boolean {
-    if (this.unwrittenStarts.has(id)) return false;
+    if (this.unwrittenStarts.has(id) || this.unwrittenDones.has(id)) return false;
     try {
       return this.db.get<{ status: string }>("SELECT status FROM inbox WHERE id = ?", id)?.status === "received";
     } catch (err) {
@@ -496,7 +500,7 @@ export class DurableInbox {
       log.error({ err, path: this.dbPath, channel: channelName }, "Durable inbox: could not persist inbound message");
       return { status: "unpersisted", reason: "failed" };
     }
-    this.flushUnwrittenStarts();
+    this.flushHeld();
     return { status: "accepted", id };
   }
 
@@ -507,7 +511,7 @@ export class DurableInbox {
    * Returns the ids whose `start` is not on disk.
    */
   markStarted(ids: readonly string[]): string[] {
-    this.flushUnwrittenStarts();
+    this.flushHeld();
     let todo: string[];
     try {
       todo = ids.filter((id) => !this.unwrittenStarts.has(id)
@@ -545,6 +549,7 @@ export class DurableInbox {
    */
   markRecorded(id: string, seq: number | undefined): void {
     if (this.closed) return;
+    this.flushHeld();
     try {
       this.write("recorded", [id], () => {
         if (seq === undefined) this.db.run("UPDATE inbox SET record = json_set(record, '$.userRecorded', json('true')) WHERE id = ? AND status = 'received'", id);
@@ -562,6 +567,7 @@ export class DurableInbox {
    */
   countReplays(ids: readonly string[]): void {
     if (this.closed || ids.length === 0) return;
+    this.flushHeld();
     try {
       this.write("replay", ids, () => {
         for (const id of ids) {
@@ -576,6 +582,7 @@ export class DurableInbox {
   /** The run ends with everything a replay relies on settled. Best effort: lost, the next start counts its replays. */
   markCleanStop(): void {
     if (this.closed) return;
+    this.flushHeld();
     try {
       this.write("cleanStop", [], () => setMeta(this.db, INBOX_CLEAN_STOP_KEY, new Date(this.now()).toISOString()));
     } catch (err) {
@@ -607,6 +614,7 @@ export class DurableInbox {
    */
   markWaiting(waiting: ReadonlyArray<{ id: string; since: number }>): void {
     if (this.closed || waiting.length === 0) return;
+    this.flushHeld();
     try {
       this.write("waiting", waiting.map((w) => w.id), () => {
         for (const { id, since } of waiting) this.db.run("UPDATE inbox SET record = json_set(record, '$.waitingSince', ?) WHERE id = ? AND status = 'received'", since, id);
@@ -623,7 +631,7 @@ export class DurableInbox {
    */
   markSelfRestart(ids: readonly string[], reason?: string): void {
     if (this.closed || ids.length === 0) return;
-    this.flushUnwrittenStarts();
+    this.flushHeld();
     const mark = JSON.stringify(reason ? { reason } : {});
     try {
       this.write("selfRestart", ids, () => {
@@ -635,16 +643,19 @@ export class DurableInbox {
   }
 
   /**
-   * Consumed: kept only as a dedup tombstone. Best effort: a failed write means
-   * at worst a replay of something handled, the safer error.
+   * Consumed: kept only as a dedup tombstone. A failed write is held in memory
+   * and written with the next write of any kind, or at the clean stop or the
+   * close: left `started` on disk, the next start would tell the session an
+   * answered turn was cut short. Never retried in a loop.
    */
   markDone(ids: readonly string[]): void {
     if (this.closed || ids.length === 0) return;
-    this.flushUnwrittenStarts();
+    this.flushHeld();
     try {
       this.markDoneOrThrow(ids);
     } catch (err) {
-      log.warn({ err, path: this.dbPath }, "Durable inbox: could not record messages as consumed");
+      for (const id of ids) this.unwrittenDones.add(id);
+      log.warn({ err, path: this.dbPath, ids }, "Durable inbox: could not record messages as consumed; held, and written with the next inbox write");
     }
   }
 
@@ -662,13 +673,17 @@ export class DurableInbox {
       }
     });
     this.db.afterCommit(() => {
-      for (const id of ids) this.unwrittenStarts.delete(id);
+      for (const id of ids) {
+        this.unwrittenStarts.delete(id);
+        this.unwrittenDones.delete(id);
+      }
       this.donesSincePrune += ids.length;
       if (this.donesSincePrune >= this.pruneEvery) this.prune();
     });
   }
 
   close(): void {
+    if (!this.closed) this.flushHeld();
     this.closed = true;
   }
 
@@ -680,12 +695,30 @@ export class DurableInbox {
     });
   }
 
-  /** The record as this process sees it: a start that could not be written counts as started. */
+  /** The record as this process sees it: a start that could not be written counts as started, a done as consumed. */
   private withMemory(rec: InboxRecord | undefined): InboxRecord | undefined {
-    if (!rec) return rec;
+    if (!rec || this.unwrittenDones.has(rec.id)) return undefined;
     const at = this.unwrittenStarts.get(rec.id);
     if (at === undefined || rec.status === "started") return rec;
     return { ...rec, status: "started", startedAt: at, unreplayable: true };
+  }
+
+  /** Write the marks held in memory: starts first, so a row held as both ends `done`. */
+  private flushHeld(): void {
+    this.flushUnwrittenStarts();
+    this.flushUnwrittenDones();
+  }
+
+  /** Best effort: write the `done` marks that could not be written before. Never inside another transaction. */
+  private flushUnwrittenDones(): void {
+    if (this.unwrittenDones.size === 0 || this.closed || this.db.inWriteTransaction()) return;
+    const ids = [...this.unwrittenDones];
+    try {
+      this.markDoneOrThrow(ids);
+    } catch {
+      return;
+    }
+    log.info({ ids }, "Durable inbox: recorded messages as consumed that could not be written before");
   }
 
   /** Best effort: write the `start` marks that could not be written before. Never inside another transaction. */

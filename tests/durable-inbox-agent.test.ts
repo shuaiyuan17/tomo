@@ -108,6 +108,24 @@ describe("durable inbox: crash and replay", () => {
     // Settled together, so they coalesced into one turn.
     expect(mockSdk.promptsBySession.filter((p) => p.text.includes("first thing"))).toHaveLength(1);
     expect(mockSdk.promptsBySession.find((p) => p.text.includes("first thing"))?.text).toContain("second thing");
+    // The turn that answers them says so, on its own prompt (F7: no pending note outlives it).
+    expect(mockSdk.promptsBySession.find((p) => p.text.includes("first thing"))?.text).toContain("These 2 messages arrived before Tomo restarted and are being answered late.");
+    expect(agentInternals(second.agent).pendingNotesQueue.peekNotes("imessage:556")).toEqual([]);
+    await second.agent.stop();
+  });
+
+  it("a replayed message batched with a fresh one: the late framing names only the replayed one", async () => {
+    const first = await boot(60_000);
+    await first.channel.simulateMessage(makeMsg({ id: "x1", chatId: "558", text: "old question" }));
+    crash(first.agent);
+
+    const second = await boot(300);
+    mockSdk.responseFn = async () => "ok";
+    await second.channel.simulateMessage(makeMsg({ id: "x2", chatId: "558", text: "new question" }));
+    await waitFor(() => expect(second.channel.delivered.length).toBeGreaterThan(0));
+    const prompt = mockSdk.promptsBySession.find((p) => p.text.includes("old question"))?.text ?? "";
+    expect(prompt).toContain("new question");
+    expect(prompt).toContain("Message 1 below arrived before Tomo restarted and is being answered late.");
     await second.agent.stop();
   });
 

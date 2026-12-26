@@ -5,11 +5,12 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/scripted-sdk.js")).scriptedSdkModuleMock());
 
-const { withHarness, pinnedIngress, INGRESS_FAKE_TIMERS } = await import("./helpers/ingress-runner.js");
+const { withHarness, INGRESS_FAKE_TIMERS } = await import("./helpers/ingress-runner.js");
 const H = await import("./helpers/ingress-harness.js");
 const { checkIngress, factsOf } = await import("./helpers/ingress-checker.js");
 const { scriptedSdk } = await import("./helpers/scripted-sdk.js");
 const { heldTurn } = await import("./helpers/ingress-scenarios.js");
+const { SHUTDOWN_NOT_PROCESSED } = await import("../src/agent/block-transcript.js");
 
 beforeEach(() => { vi.useFakeTimers(INGRESS_FAKE_TIMERS); });
 afterEach(() => { vi.useRealTimers(); });
@@ -20,35 +21,37 @@ const handoffs = (h: InstanceType<typeof H.IngressHarness>, id: string) =>
 /**
  * IR8, shutdown: nothing handed over once `Agent.stop` has begun is lost or
  * run half. A message refused stays with its channel; one accepted and
- * queued is replayed by the next start; a turn running is cut short and its
- * message told to the session as interrupted (Q4, F3).
+ * queued, or accepted after the stop began, starts no turn and is replayed by
+ * the next start; a turn running is cut short and its message told to the
+ * session as interrupted (Q4, F3).
  */
 describe("IR8: shutdown", () => {
-  it("F4: a hand-off landing while the stop waits for the channels starts a turn the stop cuts short", async () => {
+  it("F4 (fixed): a hand-off landing while the stop waits for the channels starts no turn; the next start replays it whole", async () => {
     await withHarness({}, async (h) => {
       await h.boot();
       h.startStop();
       await h.sendInFlight(H.ownerMsg("e1", "echo imsg in flight"));
       expect(h.dead).toBe(true);
-      // Accepted, acknowledged (durable), then a fresh CLI turn took it during the stop. The script ran to its
-      // result, but the stop closed the session before Tomo read the reply: nothing sent, NO_REPLY recorded.
+      // Accepted and acknowledged (durable), then left: no CLI turn took it, nothing was recorded for it.
       expect(h.trace.filter((e) => e.type === "ack")).toEqual([{ type: "ack", world: 1, id: "e1", durable: true }]);
-      expect(h.turns().map((t) => [t.world, t.end]), pinnedIngress("F4")).toEqual([[1, "result"]]);
-      expect(h.trace.filter((e) => e.type === "deliver"), pinnedIngress("F4")).toEqual([]);
-      expect(h.disk().transcripts.get("dm_owner")?.at(-1), pinnedIngress("F4")).toEqual({ role: "assistant", content: "NO_REPLY" });
-      expect(h.disk().rows.map((r) => r.status), pinnedIngress("F4")).toEqual(["started"]);
+      expect(h.turns()).toEqual([]);
+      expect(h.disk().transcripts.get("dm_owner") ?? []).toEqual([]);
+      expect(h.disk().rows.map((r) => r.status)).toEqual(["received"]);
+      // The stop settled what it held: the clean-stop mark is written.
+      expect(h.points.filter((p) => p.world === 1).map((p) => p.kind).at(-1)).toBe("inbox.cleanStop");
       await h.boot();
-      // Told as interrupted, not replayed whole; and then it waits for the owner's next message (F3).
-      expect(h.turns().filter((t) => t.world === 2), pinnedIngress("F4")).toEqual([]);
-      expect(checkIngress(factsOf(h), { final: true }), pinnedIngress("F4, F3")).toEqual(["waiting:e1"]);
+      // Replayed whole, told as late, answered.
+      const [turn] = h.turns().filter((t) => t.world === 2);
+      expect(turn!.prompts[0]).toMatch(/being answered late[\s\S]*echo imsg in flight$/);
+      expect(h.trace.filter((e) => e.type === "deliver" && e.world === 2).map((e) => e.type === "deliver" && e.text)).toEqual([expect.stringMatching(/re:[\s\S]*echo imsg in flight$/)]);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
       await h.stop();
     });
   });
 
-  it("F4: a queued successor whose predecessor ends while the stop waits for the channels starts, and the stop cuts it short", async () => {
+  it("F4 (fixed): a queued successor whose predecessor ends while the stop waits for the channels does not start; the next start replays it whole", async () => {
     await withHarness({ config: { steering: false } }, async (h) => {
       scriptedSdk.script(heldTurn("g1"));
-      scriptedSdk.script(heldTurn("g2"));
       await h.boot();
       await h.send(H.ownerMsg("f1", "foxtrot running"));
       await h.send(H.ownerMsg("f2", "foxtrot queued"));
@@ -58,17 +61,30 @@ describe("IR8: shutdown", () => {
       // Ingestion is closed and the stop waits on the channels; the running turn ends now.
       scriptedSdk.gates.release("g1");
       await h.quiesce();
-      expect(h.turns().map((t) => t.prompts[0]), pinnedIngress("F4")).toEqual([expect.stringMatching(/foxtrot running$/), expect.stringMatching(/foxtrot queued$/)]);
+      expect(h.turns().map((t) => t.prompts[0])).toEqual([expect.stringMatching(/foxtrot running$/)]);
       release();
       await h.quiesce();
       expect(h.dead).toBe(true);
-      // Still running when the stop closed the sessions: its row is started, so the next start tells it as
-      // interrupted, not replays it.
-      expect(h.disk().rows.map((r) => [r.msgId, r.status]), pinnedIngress("F4")).toEqual([["f1", "done"], ["f2", "started"]]);
+      expect(h.disk().rows.map((r) => [r.msgId, r.status])).toEqual([["f1", "done"], ["f2", "received"]]);
       await h.boot();
-      expect(h.turns().filter((t) => t.world === 2), pinnedIngress("F4")).toEqual([]);
-      expect(checkIngress(factsOf(h), { final: true }), pinnedIngress("F4, F3")).toEqual(["waiting:f2"]);
+      const [turn] = h.turns().filter((t) => t.world === 2);
+      expect(turn!.prompts[0]).toMatch(/being answered late[\s\S]*foxtrot queued$/);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
       await h.stop();
+    });
+  });
+
+  it("F4 (fixed), with no inbox (Q5): the hand-off that starts no turn is recorded as not processed, as the shutdown sweep records it", async () => {
+    await withHarness({ config: { inbox: false } }, async (h) => {
+      await h.boot();
+      h.startStop();
+      await h.sendInFlight(H.ownerMsg("e5", "echo no inbox"));
+      expect(h.dead).toBe(true);
+      expect(h.turns()).toEqual([]);
+      expect(h.disk().transcripts.get("dm_owner")).toEqual([
+        { role: "user", content: "echo no inbox" },
+        { role: "assistant", content: SHUTDOWN_NOT_PROCESSED },
+      ]);
     });
   });
 

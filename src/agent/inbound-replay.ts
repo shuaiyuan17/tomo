@@ -1,12 +1,14 @@
+import { accessSync, constants } from "node:fs";
 import type { Channel, IncomingMessage } from "../channels/types.js";
 import { config } from "../config.js";
+import { isEnoent } from "../fs-utils.js";
 import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import { isDmSessionKey, isTaskSessionKey, rawSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
 import type { GroupWaitNotices } from "./deferred-group-turns.js";
-import { INBOX_STALE_NOT_PROCESSED, restoreMessage, type DurableInbox, type InboxRecord } from "./durable-inbox.js";
+import { ATTACHMENT_NOT_RESTORED, INBOX_STALE_NOT_PROCESSED, restoreMessage, type DurableInbox, type InboxRecord, type PersistedMessage } from "./durable-inbox.js";
 import type { InboundItem } from "./inbound-batcher.js";
 import type { InboundQueue } from "./inbound-queue.js";
 import type { InboundTranscript } from "./inbound-transcript.js";
@@ -20,7 +22,7 @@ export interface InboxReplayDeps {
   taskRouting: Pick<TaskOwnerRouting, "taskHasOwnerMessage">;
   pendingNotesQueue: Pick<PendingNotesQueue, "queueNotesWith" | "queueNote">;
   getChannel(name: string): Channel | undefined;
-  /** `dispatchInbound`: live ingress's path, `recorded` when its user entry is in the transcript already. `keepWaiting`: a group's message that was waiting for the owner's session goes back to its place in that line (agent/deferred-group-turns.ts), which also decides when it has waited too long. */
+  /** `dispatchInbound`: live ingress's path, `recorded` when its user entry is in the transcript already, `replayed` so its turn says it is answered late. `keepWaiting`: a group's message that was waiting for the owner's session goes back to its place in that line (agent/deferred-group-turns.ts), which also decides when it has waited too long. */
   queue: Pick<InboundQueue, "dispatchInbound" | "keepWaiting">;
   /** Writes messages to the transcript with a not-processed marker. */
   transcript: Pick<InboundTranscript, "recordInboundItems">;
@@ -44,6 +46,11 @@ const INBOX_MAX_REPLAYS = 2;
 /** Transcript marker for a message given up on after {@link INBOX_MAX_REPLAYS} replays. */
 export const INBOX_GIVEN_UP_NOT_PROCESSED = "[not processed — Tomo stopped while handling it, again after restarting, so it was given up]";
 
+/** A message recorded as not processed drops its attachments: its record says so. */
+function droppedAttachments(message: PersistedMessage): { markerNote?: string } {
+  return (message.images?.length ?? 0) + (message.documents?.length ?? 0) > 0 ? { markerNote: ATTACHMENT_NOT_RESTORED } : {};
+}
+
 function recordedPart(rec: InboxRecord): Pick<InboundItem, "userRecorded" | "recordedSeq"> | undefined {
   if (!rec.userRecorded) return undefined;
   return { userRecorded: true, ...(rec.recordedSeq !== undefined ? { recordedSeq: rec.recordedSeq } : {}) };
@@ -60,7 +67,7 @@ export class InboxReplay {
   private get pendingNotesQueue(): Pick<PendingNotesQueue, "queueNotesWith"> { return this.deps.pendingNotesQueue; }
   private getChannel(name: string): Channel | undefined { return this.deps.getChannel(name); }
   private queuePendingNote(sessionKey: string, note: string): boolean { return this.deps.pendingNotesQueue.queueNote(sessionKey, note); }
-  private dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined, recorded?: Pick<InboundItem, "userRecorded" | "recordedSeq">): boolean {
+  private dispatchInbound(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string | undefined, recorded?: Pick<InboundItem, "userRecorded" | "recordedSeq" | "replayed">): boolean {
     return this.deps.queue.dispatchInbound(channel, message, resolution, inboxId, recorded);
   }
   private recordInboundItems(pending: Parameters<InboundTranscript["recordInboundItems"]>[0], marker: string): void {
@@ -73,8 +80,9 @@ export class InboxReplay {
 
   /**
    * Settle the previous run's inbox, once, after the channels are up.
-   * `received`: dispatched again through normal ingress, told as late (or put
-   * back in line for the owner's session). `started`: not rerun (tools may have
+   * `received`: dispatched again through normal ingress, its turn told it is
+   * answered late (`InboundItem.replayed`; or put back in line for the owner's
+   * session). `started`: not rerun (tools may have
    * run), with a note to check. Too old, channel gone, or past
    * {@link INBOX_MAX_REPLAYS} (owner told): recorded as not processed.
    * `countReplays: false` after a clean stop (`DurableInbox.takeCleanStop`; see {@link INBOX_MAX_REPLAYS}).
@@ -87,8 +95,9 @@ export class InboxReplay {
     // Per session, and apart: a turn cut short by the `tomo restart` it ran
     // itself gets its own wording (see selfRestartLead).
     const interrupted = new Map<string, { session: string; selfRestart: boolean; recs: InboxRecord[] }>();
-    const stale = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean }>>();
-    const givenUp = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean }>>();
+    // `replayed`: their entry may be in the transcript from a run that died before marking it.
+    const stale = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean; replayed: true; markerNote?: string }>>();
+    const givenUp = new Map<string, Array<{ channel: Pick<Channel, "name">; message: IncomingMessage; inboxId: string; userRecorded?: boolean; replayed: true; markerNote?: string }>>();
     const replay: Array<{ rec: InboxRecord; channel: Channel }> = [];
     for (const rec of records) {
       const key = rec.resolution.sessionKey;
@@ -139,13 +148,13 @@ export class InboxReplay {
             continue;
           }
         }
-        stale.set(recordAt, [...(stale.get(recordAt) ?? []), { channel: channel ?? { name: rec.channel }, message, inboxId: rec.id, ...(rec.waitingSince !== undefined || rec.userRecorded ? { userRecorded: true } : {}) }]);
+        stale.set(recordAt, [...(stale.get(recordAt) ?? []), { channel: channel ?? { name: rec.channel }, message, inboxId: rec.id, replayed: true, ...(rec.waitingSince !== undefined || rec.userRecorded ? { userRecorded: true } : {}), ...droppedAttachments(rec.message) }]);
         continue;
       }
       // A sub-session's message may wait in the task's queue across restarts: never given up on here.
       if (!forTask && opts.countReplays && (rec.replays ?? 0) >= INBOX_MAX_REPLAYS) {
         const message = restoreMessage({ ...rec.message, images: undefined, documents: undefined });
-        givenUp.set(key, [...(givenUp.get(key) ?? []), { channel, message, inboxId: rec.id, ...(rec.userRecorded ? { userRecorded: true } : {}) }]);
+        givenUp.set(key, [...(givenUp.get(key) ?? []), { channel, message, inboxId: rec.id, replayed: true, ...(rec.userRecorded ? { userRecorded: true } : {}), ...droppedAttachments(rec.message) }]);
         continue;
       }
       replay.push({ rec, channel });
@@ -171,7 +180,11 @@ export class InboxReplay {
           : `Tomo restarted while a turn was handling ${recs.length === 1 ? "a message" : `${recs.length} messages`} received from ${oldest}${part}. `
             + "Your reply may be missing or incomplete; check the conversation before assuming it was answered, "
             + "and answer now if it was not.\n";
-        return formatTomoEvent("inbox", lead + chunk, { name: "interrupted" });
+        const note = formatTomoEvent("inbox", lead + chunk, { name: "interrupted" });
+        // It quotes what was said on this session: on the owner's, their private
+        // DMs (and anything summoned in), which a summoned group's turn there
+        // must not read. Other sessions' turns are always their own audience.
+        return isDmSessionKey(key) ? markOwnerAudience(note) : note;
       });
       if (!this.pendingNotesQueue.queueNotesWith(key, notes, () => inbox.markDoneOrThrow(recs.map((r) => r.id)))) {
         log.error({ sessionKey: key, count: recs.length }, "Durable inbox: could not persist the interrupted-turn note; the inbox record is kept so the next start tells the session again");
@@ -208,17 +221,10 @@ export class InboxReplay {
 
     const perSession = new Map<string, number>();
     for (const { rec } of replay) perSession.set(rec.resolution.sessionKey, (perSession.get(rec.resolution.sessionKey) ?? 0) + 1);
-    for (const [key, count] of perSession) {
-      this.queuePendingNote(key, formatTomoEvent(
-        "inbox",
-        `${count === 1 ? "The next message" : `The next ${count} messages`} arrived before Tomo restarted and ${count === 1 ? "is" : "are"} being answered late.`,
-        { name: "replay" },
-      ));
-      log.info({ sessionKey: key, count }, "Durable inbox: replaying messages received before the restart");
-    }
+    for (const [key, count] of perSession) log.info({ sessionKey: key, count }, "Durable inbox: replaying messages received before the restart");
     if (opts.countReplays) this.inbox.countReplays(replay.map(({ rec }) => rec.id));
     for (const { rec, channel } of replay) {
-      this.dispatchInbound(channel, restoreMessage(rec.message), rec.resolution, rec.id, recordedPart(rec));
+      this.dispatchInbound(channel, restoreMessage(rec.message), rec.resolution, rec.id, { ...recordedPart(rec), replayed: true });
     }
   }
 }
@@ -242,12 +248,23 @@ function selfRestartLead(recs: InboxRecord[], oldest: string, part: string): str
     + "was unfinished, deliver or continue it now; reply NO_REPLY only when nothing is owed.\n";
 }
 
+/** Where an interrupted message's attachment is, as the note names it: a file gone since is said to be gone, as a replay says it (`restoreMessage`). */
+function attachmentWhere(path: string | undefined): string {
+  if (!path) return "not saved";
+  try {
+    accessSync(path, constants.R_OK);
+    return path;
+  } catch (err) {
+    return isEnoent(err) ? `${path} (the file no longer exists)` : `${path} (the file could not be read)`;
+  }
+}
+
 /** One interrupted message as quoted in the note, in full: sender, text, saved attachments. */
 function formatInterruptedMessage(rec: InboxRecord, i: number, total: number): string {
   const text = rec.message.text ?? "";
   const sender = rec.message.senderName ? `${rec.message.senderName}: ` : "";
   const attachments = [...(rec.message.images ?? []), ...(rec.message.documents ?? [])]
-    .map((a) => `\n  [attachment ${a.mediaType}: ${a.savedPath ?? "not saved"}]`).join("");
+    .map((a) => `\n  [attachment ${a.mediaType}: ${attachmentWhere(a.savedPath)}]`).join("");
   return `Message ${i + 1}${total > 1 ? ` of ${total}` : ""} (${new Date(rec.receivedAt).toISOString()}) — ${neutralizeTomoEventTags(`${sender}${text}`)}${attachments}`;
 }
 

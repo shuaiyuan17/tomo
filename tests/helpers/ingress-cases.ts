@@ -30,23 +30,22 @@ type ScenarioName = keyof typeof SCENARIOS;
  * it reaches, the process killed just before it, then recovered (restart,
  * clean stop and start) and the whole trace checked. `dry`: codes the run
  * with no crash has (a clean stop cuts a turn short too). `deep`: the codes
- * `INGRESS_CRASH_DEPTH=2` adds by killing the recovery too: a replayed turn
- * killed leaves its "answered late" note (F7), a note's turn killed before it
- * settles has it read again (Q9).
+ * `INGRESS_CRASH_DEPTH=2` adds by killing the recovery too: a note's turn
+ * killed before it settles has it read again (Q9).
  */
 const CRASHES: Record<ScenarioName, { codes: Record<string, string>; dry?: Record<string, string>; deep?: Record<string, string> }> = {
-  ONE_IMESSAGE: { codes: { "transcript-twice:a1": "Q1", "waiting:a1": "F3" }, deep: { "late-note-left:dm:owner": "F7" } },
-  ONE_TELEGRAM: { codes: { "transcript-twice:t1": "Q1", "waiting:t1": "F3" }, deep: { "late-note-left:dm:owner": "F7" } },
-  STEER: { codes: { "order:s1:s2": "F1", "transcript-twice:s1": "Q1", "transcript-twice:s2": "Q1", "waiting:s1": "F3", "waiting:s2": "F3" }, deep: { "late-note-left:dm:owner": "F7", "told-twice:s1": "Q9" } },
-  STEER_INTO_CRON: { codes: { "transcript-twice:c1": "Q1", "waiting:c1": "F3" }, deep: { "late-note-left:dm:owner": "F7" } },
-  BATCH_BEHIND_CRON: { codes: { "order:b1:b2": "F1", "transcript-twice:b1": "Q1", "transcript-twice:b2": "Q1", "waiting:b1": "F3", "waiting:b2": "F3" }, deep: { "late-note-left:dm:owner": "F7" } },
-  TWO_KEYS: { codes: { "transcript-twice:k1": "Q1", "transcript-twice:k2": "Q1", "waiting:k1": "F3", "waiting:k2": "F3" }, deep: { "late-note-left:dm:owner": "F7", "late-note-left:telegram:-1001": "F7" } },
+  ONE_IMESSAGE: { codes: { "waiting:a1": "F3" } },
+  ONE_TELEGRAM: { codes: { "waiting:t1": "F3" } },
+  STEER: { codes: { "order:s1:s2": "F1", "waiting:s1": "F3", "waiting:s2": "F3" }, deep: { "told-twice:s1": "Q9" } },
+  STEER_INTO_CRON: { codes: { "waiting:c1": "F3" } },
+  BATCH_BEHIND_CRON: { codes: { "order:b1:b2": "F1", "waiting:b1": "F3", "waiting:b2": "F3" } },
+  TWO_KEYS: { codes: { "waiting:k1": "F3", "waiting:k2": "F3" } },
   // Dry: r1's interrupted note is queued after r3, sent while Tomo was down, already ran (F1), and
   // no turn wakes for it (F3); either fix has a turn read it.
   ACROSS_RESTART: {
-    codes: { "order:r1:r3": "F1", "transcript-twice:r1": "Q1", "transcript-twice:r2": "Q1", "transcript-twice:r3": "Q1", "waiting:r1": "F1, F3", "waiting:r2": "F3", "waiting:r3": "F3" },
+    codes: { "order:r1:r3": "F1", "waiting:r1": "F1, F3", "waiting:r2": "F3", "waiting:r3": "F3" },
     dry: { "waiting:r1": "F1, F3" },
-    deep: { "late-note-left:dm:owner": "F7", "late-note-left:telegram:-1001": "F7", "told-twice:r1": "Q9" },
+    deep: { "told-twice:r1": "Q9" },
   },
 };
 
@@ -66,10 +65,8 @@ export function describeCrashes(names: readonly ScenarioName[]): void {
         if (process.env.INGRESS_CRASH_DEPTH === undefined) expect(runs).toBe(points.length + 1);
         expect([...tally].filter(([, where]) => where.includes("none")).map(([code]) => code), pinnedIngress(findingsOf(dry))).toEqual(Object.keys(dry));
         expect([...tally.keys()].sort(), `${pinnedIngress(findingsOf(codes))}\n${describeTally(tally)}`).toEqual(Object.keys(codes).sort());
-        // Q1's window is exactly the gap between the entry and its mark, F1's the gap before the start mark
-        // (each label is one kill point; at depth 2 a label is two).
+        // F1's window is exactly the gap before the start mark (each label is one kill point; at depth 2 a label is two).
         for (const [code, where] of process.env.INGRESS_CRASH_DEPTH === "2" ? [] : tally) {
-          if (code.startsWith("transcript-twice:")) expect(where.every((w) => /:inbox\.recorded\(/.test(w)), `${code}: ${where.join(" | ")}`).toBe(true);
           if (code.startsWith("order:")) expect(where.every((w) => !/:(inbox\.done|send|pull)\(/.test(w)), `${code}: ${where.join(" | ")}`).toBe(true);
         }
       }, process.env.INGRESS_CRASH_DEPTH === undefined ? 60_000 : 600_000);
@@ -85,18 +82,17 @@ export function describeCrashes(names: readonly ScenarioName[]): void {
  * recovery as a crash run, and the checks.
  */
 const FAULTS: Record<ScenarioName, Record<string, string>> = {
-  // Every scenario: a done mark that fails leaves the answered message's row started, and the next
-  // start tells its session it was cut short (F9).
-  ONE_IMESSAGE: { "told-answered:a1": "F9" },
-  ONE_TELEGRAM: { "told-answered:t1": "F9" },
+  // A done mark that fails is held and written with the next inbox write, so no answered message is told as cut short.
+  ONE_IMESSAGE: {},
+  ONE_TELEGRAM: {},
   // s1's entry cannot be written (F2): s1 waits for the next start while s2 is answered.
-  STEER: { "order:s1:s2": "F2", "told-answered:s1": "F9", "told-answered:s2": "F9" },
-  STEER_INTO_CRON: { "told-answered:c1": "F9" },
-  BATCH_BEHIND_CRON: { "told-answered:b1": "F9", "told-answered:b2": "F9" },
-  TWO_KEYS: { "told-answered:k1": "F9", "told-answered:k2": "F9" },
+  STEER: { "order:s1:s2": "F2" },
+  STEER_INTO_CRON: {},
+  BATCH_BEHIND_CRON: {},
+  TWO_KEYS: {},
   // r1's entry cannot be written (F2), so the stop leaves it for replay, and r3 overtakes the replay (F1).
   // r1's interrupted note waits when its notes write or done mark fails (F3).
-  ACROSS_RESTART: { "order:r1:r3": "F1", "told-answered:r2": "F9", "told-answered:r3": "F9", "waiting:r1": "F3", "waiting:r2": "F3" },
+  ACROSS_RESTART: { "order:r1:r3": "F1", "waiting:r1": "F3", "waiting:r2": "F3" },
 };
 
 export function describeFaults(names: readonly ScenarioName[]): void {

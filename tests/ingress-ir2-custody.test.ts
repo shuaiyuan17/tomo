@@ -123,7 +123,10 @@ describe("IR2: custody", () => {
       await h.send(H.ownerMsg("d2", "delta later"));
       await h.duplicate(m);
       expect(takesOf(h.turns(), m), pinnedIngress("Q2")).toHaveLength(2);
+      // Run again, with a transcript line of its own (the checker counts its text twice), after d2's.
       expect(checkIngress(factsOf(h), { final: true }), pinnedIngress("Q2")).toEqual(["rerun:d1", "transcript-twice:d1"]);
+      const users = (h.disk().transcripts.get("dm_owner") ?? []).filter((l) => l.role === "user").map((l) => l.content);
+      expect(users).toEqual(["delta first", "delta later", "delta first"]);
       await h.stop();
     });
   });

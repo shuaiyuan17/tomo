@@ -1,9 +1,9 @@
 import { config } from "../config.js";
 import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
-import { isTaskSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import type { SessionStore } from "../sessions/index.js";
-import { formatTomoEvent } from "../tomo-event.js";
+import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
 import type { UsageSource } from "../usage/ledger.js";
 import type { PendingNotesQueue } from "./pending-notes-queue.js";
 import { formatInterruptedAgentsNotice, isResumable, MAX_AUTO_RESUMES, type RunningAgentsLedger, type RunningTaskRecord } from "./running-agents-ledger.js";
@@ -35,6 +35,18 @@ export class InterruptedAgentNotices {
   private get sessions() { return this.deps.sessions(); }
   private get pendingNotesQueue() { return this.deps.pendingNotesQueue(); }
   private queuePendingNote(sessionKey: string, note: string): boolean { return this.deps.queuePendingNote(sessionKey, note); }
+
+  /**
+   * Queue the note listing a session's cut-off work. It quotes subagent
+   * descriptions and transcript paths, the owner's private work on the owner's
+   * session, so there it is owner-audience: a summoned group's turn on that
+   * session does not drain it, and the owner's own turn (the check turn below
+   * included) does.
+   */
+  private queueInterruptedNote(sessionKey: string, body: string): boolean {
+    const note = formatTomoEvent("interrupted-agents", body);
+    return this.queuePendingNote(sessionKey, isDmSessionKey(sessionKey) ? markOwnerAudience(note) : note);
+  }
   private enqueueForSession(sessionKey: string, task: () => Promise<void>): Promise<void> { return this.deps.enqueueForSession(sessionKey, task); }
   private processContinuity(prompt: string, key: string, audiences: string[] | undefined, turnKind: OwnerText, usageSource: UsageSource): Promise<void> {
     return this.deps.processContinuity(prompt, key, audiences, turnKind, usageSource);
@@ -67,7 +79,7 @@ export class InterruptedAgentNotices {
       const autoResume = config.interruptedAgentsAutoResume
         ? { failed: new Set(records.filter((r) => isResumable(r) && ledger.resumeCount(key, r.taskId) >= MAX_AUTO_RESUMES).map((r) => r.taskId)) }
         : undefined;
-      if (!this.queuePendingNote(key, formatTomoEvent("interrupted-agents", formatInterruptedAgentsNotice(records, undefined, autoResume)))) {
+      if (!this.queueInterruptedNote(key, formatInterruptedAgentsNotice(records, undefined, autoResume))) {
         log.error({ sessionKey: key }, "Could not persist the interrupted-subagents note; kept for the next start");
         continue;
       }
@@ -116,7 +128,7 @@ export class InterruptedAgentNotices {
     const autoResume = config.interruptedAgentsAutoResume
       ? { failed: new Set(records.filter((r) => isResumable(r) && ledger.resumeCount(key, r.taskId) >= MAX_AUTO_RESUMES).map((r) => r.taskId)) }
       : undefined;
-    if (!this.queuePendingNote(key, formatTomoEvent("interrupted-agents", formatInterruptedAgentsNotice(records, undefined, autoResume, "force-compact")))) {
+    if (!this.queueInterruptedNote(key, formatInterruptedAgentsNotice(records, undefined, autoResume, "force-compact"))) {
       log.error({ sessionKey: key }, "Could not persist the note about work a forced compaction interrupted; kept for the next start");
       return;
     }

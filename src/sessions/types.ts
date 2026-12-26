@@ -5,6 +5,8 @@ export interface SaidBlock { start: number; at: number }
 export interface SessionMessage {
   /** Web ingress correlation; absent in older/provider transcript records. */
   requestId?: string;
+  /** A user entry's durable-inbox row (`DurableInbox.idFor`): a replay finds it and does not write the entry again. */
+  inboxId?: string;
   /** Canonical reply shared by web messages that joined the same SDK turn. */
   turnId?: string;
   /** A non-web reply's attachments, filed for the web view under this id (Channel.mirrorMedia). */

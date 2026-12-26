@@ -18,7 +18,7 @@ export async function frames(target: Page, selector: string, read: string, act: 
   await act();
   // Until it has settled (however long the chunk and the frames take), and a little after.
   await browserExpect.poll(() => target.evaluate(() => (window as typeof window & { frames$: { out: Array<number | null> } }).frames$.out.at(-1)), { timeout: 10_000 }).toBe(settled);
-  await target.waitForTimeout(100);
+  await target.waitForTimeout(100); // wait-ok: frames after the settle, to show it stays there
   return target.evaluate(() => { const state = (window as typeof window & { frames$: { out: Array<number | null>; stop: boolean } }).frames$; state.stop = true; return state.out; });
 }
 /**
@@ -43,7 +43,7 @@ export async function slideFrames(target: Page, beside: string, panel: string, a
     requestAnimationFrame(tick);
   }, { beside, panel });
   await act();
-  await target.waitForTimeout(ms);
+  await target.waitForTimeout(ms); // wait-ok: the sampling window; expectSlide checks the slide ended inside it
   return target.evaluate(() => { const state = (window as typeof window & { slide$: { out: Array<{ shown: number; gap: number }>; stop: boolean } }).slide$; state.stop = true; return state.out; });
 }
 /**

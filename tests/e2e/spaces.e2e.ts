@@ -9,6 +9,8 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig, mockSdk, mockWorkspace } from "../helpers/agent-harness.js";
+import { animationsDone } from "../helpers/e2e-box.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -39,7 +41,7 @@ afterEach(async () => { await Promise.all(browser?.contexts().map((context) => c
 async function open(width: number, height: number, colorScheme: "light" | "dark" = "light", touch = false) {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme, hasTouch: touch, isMobile: touch });
   page = await context.newPage();
-  await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
   await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
 }
 
@@ -85,7 +87,7 @@ it("lists each space in its own section with its icon, one click away, and sets 
   await row.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Edit instructions…" }).click();
   await page.getByLabel("Instructions for Rewrite").fill("Rewrite each draft in my voice.");
-  await page.waitForTimeout(400);
+  await animationsDone(page);
   await page.screenshot({ path: `${SHOTS}/spaces-desktop-instructions.png` });
   await page.getByRole("button", { name: "Save" }).click();
   await browserExpect(page.getByText("Saved. They apply from your next message.")).toBeVisible();
@@ -124,7 +126,7 @@ it("lists each space in its own section with its icon, one click away, and sets 
   await page.getByRole("button", { name: "Save" }).click();
   await browserExpect(renamed.locator("svg.lucide-rocket")).toBeVisible();
   await newSpace("Notes");
-  await page.waitForTimeout(400);
+  await animationsDone(page);
   await page.screenshot({ path: `${SHOTS}/spaces-desktop-light.png` });
 
   // One click from the owner's conversation back to the space, its draft kept.
@@ -142,7 +144,7 @@ it("lists each space in its own section with its icon, one click away, and sets 
   await renamed.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Delete…" }).click();
   await browserExpect(page.getByRole("alertdialog")).toContainText("Delete Drafts?");
-  await page.waitForTimeout(400);
+  await animationsDone(page);
   await page.screenshot({ path: `${SHOTS}/spaces-desktop-delete.png` });
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await browserExpect(renamed).toHaveCount(0);
@@ -155,7 +157,7 @@ for (const scheme of ["light", "dark"] as const) it(`offers line icons, and an e
   await newSpace("Notes", "Notebook");
   await newSpace("Plain");
   await spaces().getByRole("button", { name: "Notes", exact: true }).click({ button: "right" });
-  await page.waitForTimeout(300);
+  await animationsDone(page);
   await page.screenshot({ path: `${SHOTS}/spaces-desktop-menu-${scheme}.png` });
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "New space" }).click();
@@ -164,7 +166,7 @@ for (const scheme of ["light", "dark"] as const) it(`offers line icons, and an e
   await browserExpect(page.getByRole("button", { name: "Create" })).toBeDisabled();
   await page.getByLabel("Or type an emoji").fill("🧭");
   await browserExpect(page.getByRole("radiogroup", { name: "Icon" }).getByRole("radio", { checked: true })).toHaveCount(0);
-  await page.waitForTimeout(400);
+  await animationsDone(page);
   await page.screenshot({ path: `${SHOTS}/spaces-desktop-new-${scheme}.png` });
   await page.getByRole("button", { name: "Create" }).click();
   await browserExpect(spaces().getByRole("button", { name: "Travel", exact: true })).toContainText("🧭");
@@ -179,7 +181,7 @@ for (const scheme of ["light", "dark"] as const) it(`offers line icons, and an e
   await spaces().getByRole("button", { name: "Notes", exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Change icon…" }).click();
   await browserExpect(page.getByRole("radio", { name: "Notebook" })).toBeChecked();
-  await page.waitForTimeout(400);
+  await animationsDone(page);
   await page.screenshot({ path: `${SHOTS}/spaces-desktop-picker-${scheme}.png` });
   await page.keyboard.press("Escape");
   await travel.click({ button: "right" });
@@ -217,7 +219,7 @@ for (const phone of [false, true]) {
     await newSpace("Rewrite", "Pen");
     await menu();
     await lit("Rewrite");
-    await page.waitForTimeout(500);
+    await animationsDone(page);
     await page.screenshot({ path: `${SHOTS}/spaces-current-${phone ? "phone" : "desktop"}.png` });
     await conversation.click();
     await browserExpect(field).toHaveAttribute("placeholder", "What's on your mind?");
@@ -271,7 +273,7 @@ for (const scheme of ["light", "dark"] as const) {
     await newSpace("改写", "Pen");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await page.getByRole("button", { name: /menu/i }).first().click();
-    await page.waitForTimeout(400);
+    await animationsDone(page);
     await page.screenshot({ path: `${SHOTS}/spaces-phone-${scheme}.png` });
     await longPress(spaces().getByRole("button", { name: "改写", exact: true }));
     await browserExpect(page.getByRole("menuitem", { name: "Edit instructions…" })).toBeVisible();
@@ -285,7 +287,7 @@ for (const scheme of ["light", "dark"] as const) {
     await longPress(spaces().getByRole("button", { name: "改写", exact: true }));
     await page.getByRole("menuitem", { name: "Change icon…" }).click();
     await browserExpect(page.getByRole("radio", { name: "Pen", exact: true })).toBeChecked();
-    await page.waitForTimeout(400);
+    await animationsDone(page);
     await page.screenshot({ path: `${SHOTS}/spaces-phone-picker-${scheme}.png` });
   });
 }

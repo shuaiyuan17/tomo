@@ -9,6 +9,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { mockSdk } from "../helpers/agent-mocks.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
@@ -43,7 +44,7 @@ beforeEach(async () => {
   const supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0 });
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
   await channel.start();
-  base = `http://127.0.0.1:${supervisor.status().port}`;
+  base = `http://127.0.0.1:${(await webPort(supervisor))}`;
   page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
   // Logged in once; every test then navigates to its hash.
   await page.goto(`${base}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
@@ -631,7 +632,7 @@ it("after a delete focus goes to the next row; ⌘Z undoes; a notice held by the
   await browserExpect(page.getByRole("button", { name: "Open Bravo" })).toBeFocused();
   await toast.getByRole("button", { name: "Undo" }).focus();
   await page.mouse.move(0, 0);
-  await page.waitForTimeout(7000);
+  await page.waitForTimeout(7000); // wait-ok: longer than the toast's own timeout, which a focused toast must outlast
   await browserExpect(toast).toContainText("Deleted “Alpha”");
   await page.keyboard.press("Enter");
   await browserExpect(page.locator('[data-shelf-item="a.md"]')).toHaveCount(1);
@@ -690,7 +691,7 @@ it("a delete the server quarantined says where it is kept, and the notice stays 
   const stuck = page.locator("[data-toast-stuck]");
   await browserExpect(stuck).toContainText("shelf/.trash/1700000000000-0123456789abcdef.suspect");
   await browserExpect(stuck.getByRole("button", { name: "Try again" })).toHaveCount(0);
-  await page.waitForTimeout(7000);
+  await page.waitForTimeout(7000); // wait-ok: longer than the toast's own timeout, which a stuck toast must outlast
   await browserExpect(stuck).toHaveCount(1);
   await stuck.getByRole("button", { name: "Dismiss" }).click();
   await browserExpect(stuck).toHaveCount(0);
@@ -746,7 +747,7 @@ it("a right click or a long press inside an item's open note is the note's, neve
   const at = (await note.boundingBox())!;
   const touch = { pointerType: "touch", isPrimary: true, bubbles: true, clientX: at.x + 10, clientY: at.y + 5 };
   await note.dispatchEvent("pointerdown", touch);
-  await page.waitForTimeout(700);
+  await page.waitForTimeout(700); // wait-ok: a press held past the long-press threshold (450 ms)
   await note.dispatchEvent("pointerup", touch);
   await browserExpect(page.getByRole("menu")).toHaveCount(0);
   await page.keyboard.press("Escape");

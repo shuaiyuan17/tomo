@@ -12,7 +12,7 @@
  * the same flaw: use {@link boxValue}, which reads a missing box as NaN, a
  * value every numeric matcher rejects, so the poll goes on.
  */
-import { expect as browserExpect, type Locator } from "@playwright/test";
+import { expect as browserExpect, type Locator, type Page } from "@playwright/test";
 
 export interface Box { x: number; y: number; width: number; height: number }
 
@@ -47,4 +47,13 @@ export async function settledScroll(locator: Locator, timeout = 10_000): Promise
     return settled !== null;
   }, { timeout, intervals: [50] }).toBe(true);
   return settled!;
+}
+
+/**
+ * Every finite animation on the page (CSS, transitions, Web Animations, a view transition) has ended: what a
+ * fixed sleep "for the animation" hoped for. Endless ones (a spinner, a shimmer) are not waited for.
+ */
+export async function animationsDone(page: Page, timeout = 10_000): Promise<void> {
+  await browserExpect.poll(() => page.evaluate(() => document.getAnimations()
+    .filter((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime !== Infinity).length), { timeout }).toBe(0);
 }

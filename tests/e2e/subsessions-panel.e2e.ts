@@ -10,6 +10,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, agentInternals, installAgentTestHooks, mockConfig, mockSdk, resetConfig } from "../helpers/agent-harness.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { PullRequestClient } from "../../src/agent/subsessions/pull-request-client.js";
@@ -46,7 +47,7 @@ beforeEach(async () => {
   // so this stale answer lands first), and a page.route the test installs meanwhile never sees it.
   const firstList = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/subsessions", { timeout: 10_000 });
   await Promise.all([firstList, (async () => {
-    await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+    await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
     await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
   })()]);
 });
@@ -429,7 +430,7 @@ it("a task whose report asks the owner something leads the rail with what it ask
   channel.publishSubsessionsChanged();
   await browserExpect(badge).toHaveAttribute("data-badge", "asking");
   await browserExpect(badge).toHaveText("1");
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(400); // wait-ok: a window in which the badge must not show a digit above 1
   expect(Math.max(...await page.evaluate(() => (window as typeof window & { digits: number[] }).digits))).toBe(1);
   // s2's report asks the owner to choose.
   const question = "Decode thumbnails in the background (2 dropped frames, first paint 80 ms later), or prefetch only?";
@@ -860,7 +861,7 @@ it("Done by keyboard leaves the focus on the report, back on the button if it fa
   fails = false;
   await page.keyboard.press("Enter");
   await browserExpect(report).toBeFocused();
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(400); // wait-ok: a window in which focus must stay on the report
   await browserExpect(report).toBeFocused();
   await browserExpect(done).toHaveCount(0);
 });

@@ -221,7 +221,7 @@ describe("every way to reach a private source is checked", () => {
   const { byFile } = definedTools(index);
 
   it("each source names an entry for every tool its modules define, every CLI reading tool and both attachment paths", () => {
-    expect(FILE_READ_OPERATIONS.toSorted()).toEqual(["Read", ...SEARCH_TOOLS, "Bash"].toSorted());
+    expect([...FILE_READ_OPERATIONS].sort()).toEqual(["Read", ...SEARCH_TOOLS, "Bash"].sort());
     expect(unaccounted(PRIVATE_SOURCES, byFile)).toEqual([]);
   });
 

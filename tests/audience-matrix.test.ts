@@ -294,7 +294,7 @@ function ownerJobId(list: string): string {
   return jobs.find((j) => j.name === CANARY.ownerJob)!.id;
 }
 
-const TOOL_REACH_PROBES: Record<string, (world: World, column: ColumnTurn, audience: Audience) => Promise<Expected>> = {
+const TOOL_REACH_PROBES: Record<string, (world: World, column: ColumnTurn, audience: Audience) => Promise<Expected | string>> = {
   "source:memory/private/ by memory_read": async (world, column) =>
     resultText(await callTool(world.agent, column, "memory_read", { path: "private/canary.md" })).includes(CANARY.privateMemory) ? "allowed" : "denied",
   "source:memory/private/ by memory_search": async (world, column) =>
@@ -656,7 +656,7 @@ const EVENT_PRODUCERS: Record<string, Producer> = {
   },
   "owner-actions": {
     queue: (world, key, marker) => {
-      agentInternals(world.agent).ownerActions.record({ kind: "todo", id: marker, label: marker, aspect: "exists", before: null, after: "1" });
+      agentInternals(world.agent).ownerActions.record({ kind: "todo", id: marker, label: marker, aspect: "exists", before: null, after: "1", did: "added" });
       return true;
     },
   },

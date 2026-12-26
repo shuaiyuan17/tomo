@@ -193,7 +193,7 @@ function source(id: string, mechanism: Mechanism, cells: Cells): MatrixRow {
  * each module in `modules` defines, the CLI's reading tools for `files`, both
  * attachment paths for `attachments`) and fails on one with no entry here.
  */
-export type Operation = { row: string[] } | { via: string; why: string } | { noContent: string };
+type Operation = { row: string[] } | { via: string; why: string } | { noContent: string };
 export interface PrivateSource { modules?: string[]; files?: true; attachments?: true; operations: Record<string, Operation> }
 
 const FILE_OPERATIONS = ["Read", "Glob", "Grep", "LS", "Bash"] as const;

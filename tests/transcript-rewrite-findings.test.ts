@@ -47,6 +47,21 @@ describe("F1, Q3 (fixed): repair before resume splices late appends, drains the 
     expect(r.violations).toEqual([]);
   });
 
+  it("a record appended before the late read, itself with an empty block, is spliced in repaired", async () => {
+    const lateRead = await pointOf(REPAIR, "fstat:session", 1);
+    const uuid = "late-empty-0000-0000-000000000000";
+    const r = await runOnce(REPAIR, {
+      setup: (w, app) => fsSeam().at("cli", lateRead, () => pathAppend(w.sessionPath, JSON.stringify({
+        parentUuid: null, isSidechain: false, uuid, type: "assistant", sessionId: w.sid, cwd: w.workspace,
+        timestamp: new Date(Date.now()).toISOString(), message: { role: "assistant", content: [{ type: "text", text: "" }] },
+      }), app)),
+    });
+    expect(r.outcome).toBe("ok");
+    expect(uuidsIn(r.facts.afterOp.session)).toContain(uuid);
+    expect(r.facts.afterOp.session).not.toContain("\"text\":\"\"");
+    expect(r.violations).toEqual([]);
+  });
+
   it("a write through an fd opened before its rename is drained into the new file", async () => {
     const rename = await pointOf(REPAIR, "rename:session");
     let held: { write: () => void } | undefined;

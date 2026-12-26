@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Stop just as a reply finishes**: when the reply finished while the Claude CLI was still answering your Stop, Tomo recorded the message as stopped (a scheduled job as interrupted); if the CLI then refused the Stop, the web chat said "Could not stop it. The message will still run." of a reply that was already over. Stop now says it stopped, as recorded.
+- **Stop just as a reply finishes**: when the reply finished while the Claude CLI was still answering your Stop and the CLI then refused it, the web chat said "Could not stop it. The message will still run." of a reply that was already over, sometimes while Tomo recorded the message as stopped (a scheduled job as interrupted). Stop now says it stopped when the message was recorded stopped, and that nothing was left running otherwise.
 - **Web app**: Chinese next to Latin letters or digits gets a thin gap, as in print (the text itself is unchanged); the reading font no longer moves lines as it first loads; and a task plan's done steps open in line with the rest.
 - **Videos in the web chat**: a video Tomo or you sent (`.mp4`, `.m4v`, `.mov`, `.webm`) plays where it stands in the conversation, full screen too, instead of only downloading; one the browser cannot show is still a file card. And a file, picture or video Tomo sent with `send_message` as the first thing in the message showed as its path (`MEDIA:/…`) in the web chat; it now shows as any other attachment, in messages already sent too.
 - **Spaces in the Chinese interface** are called 空间 everywhere; the sidebar heading, the new-space button and a few notes still said "Space".

@@ -170,7 +170,7 @@ Fixed findings keep their ids; each is a short record under "Fixed" below.
 - **Owner sees**: the same answer twice. Before the wake, the same note rode the session's next turn ("your reply may be missing"), with the same risk, but only once the person wrote again.
 - **Likelihood**: low: the window is the time between a send returning and its transcript append, in a process that dies right then.
 - **Fix** (M): record the block before the send as of unknown delivery (`DELIVERY_UNKNOWN_MARKER`) and settle it after, so a kill in between leaves "a reply was going out"; the note's wording for that case already tells the model the reply may have arrived.
-- **Tests**: `delivered-twice:` codes at the `transcript` (assistant) point in `ingress-ir1-crashes-*` (`"F10"`); the checker's own test in `ingress-harness-checkers`.
+- **Tests**: `delivered-twice:` codes at the `transcript` (assistant) point in `ingress-ir1-crashes-*` (`"F10"`, and in their `deep` codes for a kill at that point in the recovery); the checker's own test in `ingress-harness-checkers`.
 
 ### F2: a message whose transcript entry cannot be written waits for the next start
 

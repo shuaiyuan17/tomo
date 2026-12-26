@@ -62,7 +62,7 @@ Each row names one mechanism. Each mechanism is one parametrised test, which wal
 | `session-options` | What the session is built with: no `CLAUDE.md`, no skill shell, no plugin with hooks, the group's own temp dir | `sdkOptions` for each column |
 | `prompt` | The prompt variant the turn runs on (`promptVariantFor`). The real `buildSystemPrompt` shared and group variants hold none of the private lines (`audience-matrix-prompt.test.ts`) | Both |
 | `note-drain` | Whether a pending note marked owner-audience or full-prompt is drained into the turn. One extra case has no column: the owner's own turn on the shared prompt (a group summoned in), the one turn that tells the two marks apart | `drainPendingNotes` under each registered turn |
-| `event` | The same, for the note a real event producer queues: the five sub-session reports and `interrupted-agents` | The producers in the agent's wiring |
+| `event` | The same, for the note a real producer makes: the five sub-session reports, `interrupted-agents`, the interrupted browser messages (`web`), the memory check's urgent note, a group's turns given up (`summon-busy`), a failed delivery's note (`errors/delivery`), what the owner did in the app (`owner-actions`, a live note) and the memory-change note (`memory`, handed over by `promptNotes.take`). Every call that puts an owner mark on a note (`markOwnerAudience`, `markOwnerPrivate`, found by the checker) is mapped to its row, by module and count | The producers in the agent's wiring |
 | `delivery` | A turn run end to end: whether its reply reaches a group's chat, and whether a private picture goes out with it; where `sendNotification` lands | The agent with a mock channel |
 | `chat-reach` | React, edit, unsend, rename and `reply_to` aimed at another chat; `list_sessions` naming another group | Calling the real tools |
 | `web-route` | Every GET route is behind the login cookie, and a sample of them refuses a request without it | `ROUTES`, and the real web service |
@@ -125,7 +125,7 @@ The shared and group prompt variants drop the `MEMORY.md` lines that link into `
 
 Each says why it is not checked.
 
-- **Events: 227 cells.** Most `formatTomoEvent` producers put their note in the session they are about, with no audience mark of their own. Their audience is the session's, which the `note-drain` rows check for the marks. The six producers that set a mark of their own are checked. The rest are declared with the session they go to.
+- **Events: 204 cells.** Most `formatTomoEvent` producers put their note in the session they are about, with no audience mark of their own: their audience is the session's, which the `note-drain` rows check for the marks. Every producer that sets an owner mark is mapped by the meta test; ten are checked through the real producer. Three are declared, each because no world here reaches it: `skipped-message` (only when the owner cannot be reached at all), the forced compaction's memory pass (`force-compacted/memory-pass`, after a compaction run), and the restart replay's `inbox` notes (at start, from the durable inbox).
 - **Outlets: 20 cells.**
   - The fixed harness notices (commands, activation, budget, summon expiry, permission prompts) are text from `src/i18n`, with no model text.
   - Reply text from a mixed or unattributable batch, a task, a space or a background turn is not driven end to end.

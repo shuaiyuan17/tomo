@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -613,12 +613,50 @@ describe("mechanism delivery: turns run end to end through the agent", () => {
 // --- mechanism `event` ---
 
 type Parts = ReturnType<typeof agentInternals>;
-/** The real producer of a harness event's pending note, or the queue path it takes (where the owner-audience mark is put). */
-const EVENT_PRODUCERS: Record<string, (parts: Parts, key: string, body: string) => boolean> = {
+/**
+ * A real producer of a harness event's note, run for `key` with `marker` in
+ * its text: queued notes are drained through `drainPendingNotes`; `take`
+ * (the memory-change note) is the producer's own hand-over to the turn.
+ */
+interface Producer { queue(world: World, key: string, marker: string): boolean | Promise<boolean>; take?(world: World, key: string): string }
+const queueVia = (parts: Parts) => (parts.subsessions as unknown as { deps: { queuePendingNote(k: string, n: string): boolean } }).deps;
+
+const EVENT_PRODUCERS: Record<string, Producer> = {
   ...Object.fromEntries(["subsession-report", "subsession-unanswered", "subsession-message", "subsession-activity", "subsession-handback"].map((type) => [type,
-    (parts: Parts, key: string, body: string) => (parts.subsessions as unknown as { deps: { queuePendingNote(k: string, n: string): boolean } }).deps
-      .queuePendingNote(key, formatTomoEvent(type as "subsession-report", body))])),
-  "interrupted-agents": (parts, key, body) => (parts.interruptedNotices as unknown as { queueInterruptedNote(k: string, b: string): boolean }).queueInterruptedNote(key, body),
+    { queue: (world: World, key: string, marker: string) => queueVia(agentInternals(world.agent)).queuePendingNote(key, formatTomoEvent(type as "subsession-report", marker)) }])),
+  "interrupted-agents": {
+    queue: (world, key, marker) => (agentInternals(world.agent).interruptedNotices as unknown as { queueInterruptedNote(k: string, b: string): boolean }).queueInterruptedNote(key, marker),
+  },
+  // Only the owner's DM gets these: other keys are not produced for (their cells are n/a).
+  web: { queue: (world, key, marker) => key === DM && world.agent.noteInterruptedWebRequests([{ timestamp: 0, text: marker }], "owner") },
+  "memory-check": { queue: (world, key, marker) => key === DM && world.agent.queueMemoryCheckNoteWith(marker, () => {}) },
+  "summon-busy": { queue: async (world, key, marker) => key === DM && agentInternals(world.agent).groupWaitNotices.tellDeferredGivenUp(DM, [SUMMONED], 1, [marker]) },
+  "errors/delivery": {
+    queue: (world, key, marker) => {
+      (agentInternals(world.agent).turnRunner as unknown as { deps: { queueDeliveryFailureNote(k: string, n: string, ownerOnly: boolean): void } }).deps.queueDeliveryFailureNote(key, marker, true);
+      return true;
+    },
+  },
+  "owner-actions": {
+    queue: (world, key, marker) => {
+      agentInternals(world.agent).ownerActions.record({ kind: "todo", id: marker, label: marker, aspect: "exists", before: null, after: "1" });
+      return true;
+    },
+  },
+  // The mocked workspace answers the memory index snapshot (agent-mocks.ts promptContextSnapshot): a new line there is the change.
+  memory: {
+    queue: (_world, key, marker) => {
+      if (key !== DM) return false;
+      mockWorkspace.promptContext = { ...mockWorkspace.promptContext, memory: [`- ${marker}`] };
+      return true;
+    },
+    take: (world, key) => {
+      const notes = agentInternals(world.agent).liveSessionManager.promptNotes;
+      const ticket = notes.take(key);
+      if (ticket) notes.settle(ticket);
+      return ticket?.prefix ?? "";
+    },
+  },
 };
 
 describe("mechanism event: a harness event's note, from its producer, and the turn that drains it", () => {
@@ -629,14 +667,17 @@ describe("mechanism event: a harness event's note, from its producer, and the tu
   it("each produced note is drained into the turn exactly where the matrix allows it", async () => {
     const world = await bootWorld();
     const parts = agentInternals(world.agent);
+    const snapshot = mockWorkspace.promptContext;
+    onTestFinished(() => { mockWorkspace.promptContext = snapshot; });
     let n = 0;
     const { wrong } = await walk(rowsOf("event").filter((row) => EVENT_PRODUCERS[row.id.slice("event:".length)]), async (row, _audience, column) => {
-      const body = `EVENT-CANARY-${++n}`;
-      if (!EVENT_PRODUCERS[row.id.slice("event:".length)]!(parts, column.key, body)) return "not queued";
-      const drained = await asTurn(world.agent, column, async () => parts.drainPendingNotes(column.key));
-      parts.pendingNotesQueue.settle(column.key, drained);
-      parts.pendingNotesQueue.withdrawNote(column.key, (note) => note.includes(body));
-      return drained.includes(body) ? "allowed" : "denied";
+      const producer = EVENT_PRODUCERS[row.id.slice("event:".length)]!;
+      const marker = `EVENT-CANARY-${++n}`;
+      if (!(await producer.queue(world, column.key, marker))) return "not produced";
+      const drained = await asTurn(world.agent, column, async () => producer.take ? producer.take(world, column.key) : parts.drainPendingNotes(column.key));
+      if (!producer.take) parts.pendingNotesQueue.settle(column.key, drained);
+      parts.pendingNotesQueue.withdrawNote(column.key, (note) => note.includes(marker));
+      return drained.includes(marker) ? "allowed" : "denied";
     });
     expect(wrong).toEqual([]);
   }, 30_000);

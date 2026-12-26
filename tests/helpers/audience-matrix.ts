@@ -456,27 +456,34 @@ const TASK_TO_PARENT: Cells = {
   bgOwner: A, bgGroup: A, legacyDm: LEGACY,
 };
 
+/** Marked owner-audience by its producer, which runs for the owner's DM only: drained into the owner's own turns, held from a turn a group has a part in. Checked through the producer. */
+const OWNER_MARKED: Cells = {
+  ...ownerOnlyEvent("unused"), ownerDm: A, summoned: D, mixed: D, unknown: D, bgOwner: A,
+};
+
 const EVENT_ROWS: MatrixRow[] = [
   event("heartbeat", { ...ownerOnlyEvent("the continuity tick runs on the owner's DM only"), summoned: NOT_HERE("a heartbeat is a turn of its own, nobody sends it"), mixed: NOT_HERE("a turn of its own"), unknown: NOT_HERE("a turn of its own") }),
   event("restart", chatSessionEvent("the restart notice names the recorded reason; a group's restart notice runs on the shared prompt")),
   event("cron", { ...chatSessionEvent("a job runs on the session that scheduled it; a group's job handed to the owner's DM runs on the shared prompt"), taskOwner: ev(A, "a task schedules check-backs on itself"), taskGroup: ev(A, "a task schedules check-backs on itself") }),
   event("lcm-rollup", { ...chatSessionEvent("LCM sessions get rollup nudges"), summoned: NOT_HERE("a nudge is a background turn of its own"), mixed: NOT_HERE("a background turn of its own"), unknown: NOT_HERE("a background turn of its own") }),
   event("context-nudge", chatSessionEvent("context housekeeping, fixed text")),
+  event("force-compacted/memory-pass", ownerOnlyEvent("marked owner-audience (force-compactor.ts), queued only after a forced compaction run, which no world here drives; tests/force-compactor*.test.ts")),
   event("force-compacted", { ...chatSessionEvent("what the harness compacted, about the session itself"), taskOwner: ev(A, "a task's context is compacted too"), taskGroup: ev(A, "a task's context is compacted too") }),
   event("summon", ownerOnlyEvent("the owner summoned a group: told to the owner's session")),
   event("summon-reminder", { ...ownerOnlyEvent("the per-turn routing reminder rides on the summoned group's own message"), summoned: ev(A, "it rides on the summoned group's message: fixed text"), ownerDm: NOT_HERE("only on a summoned group's message"), bgOwner: NOT_HERE("only on a summoned group's message") }),
   event("strict-delivery", { ...chatSessionEvent("a strict-delivery group's turn reminder, fixed text"), ownerDm: NOT_HERE("groups only"), summoned: NOT_HERE("groups only"), mixed: NOT_HERE("groups only"), unknown: NOT_HERE("groups only"), bgOwner: NOT_HERE("groups only") }),
   event("voice-reply", chatSessionEvent("a voice message's reply will be spoken: fixed text")),
   event("summon-expired", ownerOnlyEvent("told to the owner's session when a summon lapses")),
-  event("summon-busy", ownerOnlyEvent("marked owner-audience (deferred-group-turns.ts)")),
-  event("skipped-message", chatSessionEvent("a message the channel gave up on, to the session it was for")),
+  event("summon-busy", OWNER_MARKED),
+  event("skipped-message", { ...ownerOnlyEvent("marked owner-audience (agent.ts), queued only when the owner cannot be reached at all, which no world here sets up") }),
   event("dismiss", ownerOnlyEvent("the owner dismissed a summoned group")),
   event("audience", { ...ownerOnlyEvent("audience switch/check, on the owner's DM"), summoned: ev(A, "it re-anchors a summoned turn's audience: group labels only"), mixed: ev(A, "the check names each audience in the batch: labels only") }),
-  event("errors", chatSessionEvent("recent harness errors of this session")),
+  event("errors/delivery", { ...OWNER_MARKED, group: A, unsandboxed: A, fullAccess: A, bgGroup: A }),
+  event("errors", chatSessionEvent("the session's own recent harness errors, drained into any turn on it (pending-notes-queue.ts); a failed delivery's note is its own row, errors/delivery")),
   event("direct-send", chatSessionEvent("an echo of an earlier direct send into this conversation")),
   event("delegate", chatSessionEvent("a compose request from another session, carrying the caller's audience (originAudienceFor)")),
   event("undelivered-reply", chatSessionEvent("the session's own dropped reply, fixed text")),
-  event("web", ownerOnlyEvent("a browser-channel notice: the web channel is the owner's")),
+  event("web", { ...OWNER_MARKED, space: ev(A, "a space's own interrupted browser messages, told to that space unmarked (agent.ts noteInterruptedWebRequests); no space is driven here") }),
   event("inbox", { ...chatSessionEvent("replay/interrupted notes of the session's own messages"), summoned: ev(D, "the owner's interrupted note is marked owner-audience (inbound-replay.ts)"), mixed: ev(D, "marked owner-audience"), unknown: ev(D, "marked owner-audience") }),
   event("interrupted-agents", { ...TASK_TO_PARENT, taskOwner: NOT_HERE("a task's cut-off work is resumed by its own wake, not this note"), taskGroup: NOT_HERE("as for the owner's task"), space: NOT_HERE("a space runs no subagents") }),
   event("retry", chatSessionEvent("the session's own attempt's tool calls, sent again on the same session")),
@@ -484,8 +491,8 @@ const EVENT_ROWS: MatrixRow[] = [
   event("permission", { ...chatSessionEvent("how a group's request_permission ended, to the asking session"), bgOwner: NOT_HERE("asked only by a group's turn") }),
   event("browser-takeover", { ...ownerOnlyEvent("how the owner's takeover ended"), taskOwner: ev(A, "the owner's task may ask for a takeover") }),
   event("runtime", ownerOnlyEvent("an own-audience full-prompt turn's runtime hand-off (runtime-handoff.ts)")),
-  event("memory", { ...chatSessionEvent("MEMORY.md/roster lines changed since the prompt was built: own audience only"), summoned: ev(D, "own audience only (agent/AGENTS.md)"), mixed: ev(D, "own audience only"), unknown: ev(D, "own audience only") }),
-  event("memory-check", { ...ownerOnlyEvent("marked owner-private: the owner's own turn on the full prompt"), summoned: ev(D, "held: needs the owner's own turn on the full prompt (markOwnerPrivate)") }),
+  event("memory", { ...chatSessionEvent("a group's session is always its own audience, so it is told (prompt-context-notes.ts take); not driven here"), ownerDm: A, summoned: D, mixed: D, unknown: D, bgOwner: A }),
+  event("memory-check", OWNER_MARKED),
   event("subsession-start", taskEvent("a task's first turn")),
   event("subsession-resume", taskEvent("a restart cut a task short")),
   event("subsession-reopen", taskEvent("an agent CLI task's session was lost")),
@@ -500,7 +507,7 @@ const EVENT_ROWS: MatrixRow[] = [
   event("subsession-message", TASK_TO_PARENT),
   event("subsession-activity", TASK_TO_PARENT),
   event("subsession-handback", TASK_TO_PARENT),
-  event("owner-actions", { ...ownerOnlyEvent("what the owner did by hand in the app: a live note only for the owner's own turn (agent-parts drainPendingNotes)"), bgOwner: ev(D, "only a turn that is the owner's own audience and on the owner's key; a background turn is, so it may be told") }),
+  event("owner-actions", OWNER_MARKED),
   event("note", chatSessionEvent("appendToTomoEventBody's fallback around the line it adds")),
 ];
 

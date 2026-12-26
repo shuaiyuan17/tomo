@@ -105,13 +105,51 @@ describe("every harness event type has a row", () => {
   it("each TomoEventType has an event row, and each event row a type", () => {
     expect(types.length).toBeGreaterThan(40);
     expect(rowlessNames("event", types)).toEqual([]);
-    expect([...ids("event")].filter((type) => !types.includes(type))).toEqual([]);
+    // `<type>/<producer>`: one producer's note of a type, checked on its own.
+    expect([...ids("event")].filter((id) => !types.includes(id.split("/")[0]!))).toEqual([]);
   });
 
   it("fails for a type added without a row", () => {
     expect(rowlessNames("event", [...types, "party-line"])).toEqual(["party-line"]);
   });
+
+  it("each call that marks a note for the owner (markOwnerAudience, markOwnerPrivate) is a producer with its own event row", () => {
+    expect(unmappedMarks(index.callsTo("markOwnerAudience", "markOwnerPrivate"))).toEqual([]);
+    const rows = new Set(MATRIX.map((row) => row.id));
+    expect(Object.values(OWNER_MARK_SITES).flatMap((site) => site.rows).filter((id) => !rows.has(id))).toEqual([]);
+  });
+
+  it("fails for a new place that marks a note, in a new module or a known one", () => {
+    const sites = index.callsTo("markOwnerAudience", "markOwnerPrivate");
+    expect(unmappedMarks([...sites, { at: "agent/new-notes.ts:3", file: "agent/new-notes.ts" }])).toEqual(["agent/new-notes.ts: 1 marking calls, 0 mapped"]);
+    expect(unmappedMarks([...sites, { at: "agent.ts:999", file: "agent.ts" }])).toEqual([`agent.ts: ${OWNER_MARK_SITES["agent.ts"]!.sites + 1} marking calls, ${OWNER_MARK_SITES["agent.ts"]!.sites} mapped`]);
+  });
 });
+
+/**
+ * Every module that puts an owner mark on a note, how many calls it makes,
+ * and the event rows for its notes (checked through the producer where the
+ * row's cells are checked, declared with the reason where not).
+ */
+const OWNER_MARK_SITES: Record<string, { sites: number; rows: string[] }> = {
+  "agent.ts": { sites: 3, rows: ["event:skipped-message", "event:web", "event:memory-check"] },
+  "agent/interrupted-agent-notices.ts": { sites: 1, rows: ["event:interrupted-agents"] },
+  "agent/force-compactor.ts": { sites: 1, rows: ["event:force-compacted/memory-pass"] },
+  "agent/inbound-replay.ts": { sites: 2, rows: ["event:inbox"] },
+  "agent/deferred-group-turns.ts": { sites: 1, rows: ["event:summon-busy"] },
+  "agent/agent-parts.ts": { sites: 1, rows: ["event:errors/delivery"] },
+  "agent/subsessions/wiring.ts": { sites: 2, rows: ["event:subsession-report", "event:subsession-unanswered", "event:subsession-message", "event:subsession-activity", "event:subsession-handback"] },
+  "owner-actions/note.ts": { sites: 1, rows: ["event:owner-actions"] },
+};
+
+function unmappedMarks(sites: Array<{ file: string }>): string[] {
+  const counts = new Map<string, number>();
+  for (const site of sites) if (site.file !== "tomo-event.ts") counts.set(site.file, (counts.get(site.file) ?? 0) + 1);
+  return [
+    ...[...counts].filter(([file, n]) => OWNER_MARK_SITES[file]?.sites !== n).map(([file, n]) => `${file}: ${n} marking calls, ${OWNER_MARK_SITES[file]?.sites ?? 0} mapped`),
+    ...Object.keys(OWNER_MARK_SITES).filter((file) => !counts.has(file)).map((file) => `${file}: mapped, but marks nothing now`),
+  ];
+}
 
 describe("every tool has a row", () => {
   it("each tool a defineTool call makes (and every name the group policy knows) has a tool row, and each tool row a tool", () => {
@@ -271,4 +309,4 @@ describe("the measure", () => {
   });
 });
 
-const DECLARED_ONLY_COUNT = 264;
+const DECLARED_ONLY_COUNT = 241;

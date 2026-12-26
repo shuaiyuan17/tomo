@@ -8,7 +8,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/s
 const { withHarness, pinnedIngress, INGRESS_FAKE_TIMERS } = await import("./helpers/ingress-runner.js");
 const H = await import("./helpers/ingress-harness.js");
 type Msg = import("./helpers/ingress-harness.js").Msg;
-const { checkIngress, factsOf } = await import("./helpers/ingress-checker.js");
+const { checkIngress, factsOf, interruptedNotesOf } = await import("./helpers/ingress-checker.js");
 const { scriptedSdk } = await import("./helpers/scripted-sdk.js");
 const { heldTurn } = await import("./helpers/ingress-scenarios.js");
 
@@ -110,7 +110,8 @@ describe("IR11: attachments at replay", () => {
       h.kill("mid turn");
       rmSync(path);
       await h.boot();
-      const [note] = h.disk().notes;
+      // On disk, or read by a turn: the same note.
+      const [note] = interruptedNotesOf(factsOf(h), msg);
       expect(note!.note, pinnedIngress("F5")).toContain(`[attachment image/jpeg: ${path}]`);
       expect(note!.note, pinnedIngress("F5")).not.toMatch(/could not be restored|no longer exists|not found/);
       await h.stop();

@@ -7,7 +7,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/s
 
 const { withHarness, pinnedIngress, INGRESS_FAKE_TIMERS } = await import("./helpers/ingress-runner.js");
 const H = await import("./helpers/ingress-harness.js");
-const { checkIngress, factsOf } = await import("./helpers/ingress-checker.js");
+const { checkIngress, factsOf, interruptedNotesOf } = await import("./helpers/ingress-checker.js");
 const { scriptedSdk } = await import("./helpers/scripted-sdk.js");
 const { heldTurn } = await import("./helpers/ingress-scenarios.js");
 
@@ -64,9 +64,9 @@ describe("IR4: the inbox row's states", () => {
       expect(h.disk().rows.map((r) => r.status)).toEqual(["started"]);
       h.kill("mid turn");
       await h.boot();
-      // Closed in the same transaction that wrote the note: done, with the note on disk.
+      // Closed in the same transaction that wrote the note: done, with the note on disk (no turn read it: F3).
       expect(h.disk().rows.map((r) => r.status)).toEqual(["done"]);
-      expect(h.disk().notes.map((n) => n.key)).toEqual([H.OWNER_KEY]);
+      expect(h.disk().notes.map((n) => n.key), pinnedIngress("F3")).toEqual([H.OWNER_KEY]);
       // Nothing ran, nothing reached the owner.
       expect(h.turns().filter((t) => t.world === 2), pinnedIngress("F3")).toEqual([]);
       expect(delivered(h, 2), pinnedIngress("F3")).toEqual([]);
@@ -74,8 +74,44 @@ describe("IR4: the inbox row's states", () => {
       // The owner's next message carries the note.
       await h.send(H.ownerMsg("j2", "juliet next"));
       const [next] = h.turns().filter((t) => t.world === 2);
-      expect(next!.prompts[0]).toMatch(/name="interrupted"[\s\S]*juliet mid turn[\s\S]*juliet next$/);
+      expect(next!.prompts[0], pinnedIngress("F3")).toMatch(/name="interrupted"[\s\S]*juliet mid turn[\s\S]*juliet next$/);
       expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
+      await h.stop();
+    });
+  });
+
+  it("F9: a done mark that cannot be written: the answered message is told as cut short at the next start", async () => {
+    await withHarness({ fault: { world: 1, on: "inbox.done", kind: "ioerr" } }, async (h) => {
+      await h.boot();
+      const m = H.ownerMsg("n1", "november answered");
+      await h.send(m);
+      expect(delivered(h, 1)).toEqual([expect.stringMatching(/^re:.*november answered$/)]);
+      expect(h.disk().rows.map((r) => r.status), pinnedIngress("F9")).toEqual(["started"]);
+      await h.stop();
+      await h.boot();
+      expect(interruptedNotesOf(factsOf(h), m).map((n) => n.key), pinnedIngress("F9")).toEqual([H.OWNER_KEY]);
+      expect(checkIngress(factsOf(h), { final: true }), pinnedIngress("F9, F3")).toEqual(["told-answered:n1"]);
+      await h.stop();
+    });
+  });
+
+  it("Q9: a note whose turn read it, when the write that settles it fails, is read again after the next start", async () => {
+    await withHarness({ crash: [{ world: 1, kind: "pull" }], fault: { world: 2, at: 12, kind: "ioerr" } }, async (h) => {
+      await h.boot();
+      const cut = H.ownerMsg("q1", "quebec cut short");
+      await h.send(cut);
+      await h.boot();
+      await h.send(H.ownerMsg("q2", "quebec next"));
+      // World 2's twelfth point: the notes write after q2's turn, that settles the note it read.
+      expect(h.trace.filter((e) => e.type === "fault")).toEqual([{ type: "fault", world: 2, point: "w2#12:notes(dm:owner:0)" }]);
+      await h.stop();
+      await h.boot();
+      await h.send(H.ownerMsg("q3", "quebec after"));
+      const reads = interruptedNotesOf(factsOf(h), cut).filter((n) => n.turn);
+      expect(reads.map((n) => n.turn!.world), pinnedIngress("Q9")).toEqual([2, 3]);
+      // Read again with the mark a note gets when its turn did not finish (INTERRUPTED_NOTE_MARKER).
+      expect(reads[1]!.turn!.prompts[0], pinnedIngress("Q9")).toContain("you may already have partly answered it");
+      expect(checkIngress(factsOf(h), { final: true }), pinnedIngress("Q9")).toEqual(["told-twice:q1"]);
       await h.stop();
     });
   });

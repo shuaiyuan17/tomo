@@ -37,6 +37,36 @@ describe("IR2: custody", () => {
     });
   });
 
+  it("imsg: a row whose acceptance keeps failing for storage holds every later row, which follow it in order once it is taken", async () => {
+    await withHarness({ fault: { world: 1, on: "inbox.accept", kind: "ioerr", times: 5 } }, async (h) => {
+      await h.boot();
+      await h.send(H.ownerMsg("u1", "uniform held"));
+      await h.send(H.ownerMsg("u2", "uniform behind"));
+      const handoffs = () => h.trace.flatMap((e) => (e.type === "handoff" ? [`${e.id}:${e.outcome}`] : []));
+      // u2's delivery tried u1 again first, failed twice more, then took it: u2 only after.
+      expect(handoffs()).toEqual(["u1:threw", "u1:threw", "u1:threw", "u1:threw", "u1:threw", "u1:taken", "u2:taken"]);
+      expect(acks(h).map((e) => e.type === "ack" && e.id)).toEqual(["u1", "u2"]);
+      expect(checkIngress(factsOf(h))).toEqual([]);
+      await h.stop();
+    });
+  });
+
+  it("imsg: while the held row still fails, no later row is handed over; the next start takes them in order", async () => {
+    await withHarness({ fault: { world: 1, on: "inbox.accept", kind: "ioerr", times: 6 } }, async (h) => {
+      await h.boot();
+      await h.send(H.ownerMsg("u1", "uniform held"));
+      await h.send(H.ownerMsg("u2", "uniform behind"));
+      const handoffs = (world: number) => h.trace.flatMap((e) => (e.type === "handoff" && e.world === world ? [`${e.id}:${e.outcome}`] : []));
+      expect(handoffs(1)).toEqual(Array.from({ length: 6 }, () => "u1:threw"));
+      expect(h.sources.get("imessage")!.acked.size).toBe(0);
+      await h.stop();
+      await h.boot();
+      expect(handoffs(2)).toEqual(["u1:taken", "u2:taken"]);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
+      await h.stop();
+    });
+  });
+
   it("Telegram: an acceptance that cannot be written is confirmed anyway, and the owner is told, and it is answered from memory", async () => {
     await withHarness({ fault: { world: 1, at: 1, kind: "full" } }, async (h) => {
       await h.boot();

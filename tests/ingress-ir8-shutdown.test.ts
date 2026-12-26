@@ -40,7 +40,34 @@ describe("IR8: shutdown", () => {
       await h.boot();
       // Told as interrupted, not replayed whole; and then it waits for the owner's next message (F3).
       expect(h.turns().filter((t) => t.world === 2), pinnedIngress("F4")).toEqual([]);
-      expect(checkIngress(factsOf(h), { final: true }), pinnedIngress("F4")).toEqual(["waiting:e1"]);
+      expect(checkIngress(factsOf(h), { final: true }), pinnedIngress("F4, F3")).toEqual(["waiting:e1"]);
+      await h.stop();
+    });
+  });
+
+  it("F4: a queued successor whose predecessor ends while the stop waits for the channels starts, and the stop cuts it short", async () => {
+    await withHarness({ config: { steering: false } }, async (h) => {
+      scriptedSdk.script(heldTurn("g1"));
+      scriptedSdk.script(heldTurn("g2"));
+      await h.boot();
+      await h.send(H.ownerMsg("f1", "foxtrot running"));
+      await h.send(H.ownerMsg("f2", "foxtrot queued"));
+      const release = h.current!.channels.get("imessage")!.holdQuiesce();
+      h.startStop();
+      await h.quiesce();
+      // Ingestion is closed and the stop waits on the channels; the running turn ends now.
+      scriptedSdk.gates.release("g1");
+      await h.quiesce();
+      expect(h.turns().map((t) => t.prompts[0]), pinnedIngress("F4")).toEqual([expect.stringMatching(/foxtrot running$/), expect.stringMatching(/foxtrot queued$/)]);
+      release();
+      await h.quiesce();
+      expect(h.dead).toBe(true);
+      // Still running when the stop closed the sessions: its row is started, so the next start tells it as
+      // interrupted, not replays it.
+      expect(h.disk().rows.map((r) => [r.msgId, r.status]), pinnedIngress("F4")).toEqual([["f1", "done"], ["f2", "started"]]);
+      await h.boot();
+      expect(h.turns().filter((t) => t.world === 2), pinnedIngress("F4")).toEqual([]);
+      expect(checkIngress(factsOf(h), { final: true }), pinnedIngress("F4, F3")).toEqual(["waiting:f2"]);
       await h.stop();
     });
   });

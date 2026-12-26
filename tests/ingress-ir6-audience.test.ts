@@ -7,7 +7,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/s
 
 const { withHarness, INGRESS_FAKE_TIMERS } = await import("./helpers/ingress-runner.js");
 const H = await import("./helpers/ingress-harness.js");
-const { checkIngress, factsOf } = await import("./helpers/ingress-checker.js");
+const { checkIngress, factsOf, interruptedNotesOf } = await import("./helpers/ingress-checker.js");
 const { scriptedSdk } = await import("./helpers/scripted-sdk.js");
 const { heldTurn } = await import("./helpers/ingress-scenarios.js");
 const { GROUP_PROMPT_MARK } = await import("./helpers/agent-mocks.js");
@@ -37,14 +37,16 @@ describe("IR6: a replayed group message keeps its audience", () => {
     });
   });
 
-  it("started at the crash: the interrupted note waits on the group's session", async () => {
+  it("started at the crash: the interrupted note is for the group's session", async () => {
     await withHarness({}, async (h) => {
       scriptedSdk.script(heldTurn("g1"));
       await h.boot();
-      await h.send(H.groupMsg("k3", "kilo group mid turn"));
+      const cut = H.groupMsg("k3", "kilo group mid turn");
+      await h.send(cut);
       h.kill("mid turn");
       await h.boot();
-      expect(h.disk().notes.map((n) => n.key)).toEqual([H.GROUP_KEY]);
+      // On disk, or read by a turn: on the group's session either way.
+      expect(interruptedNotesOf(factsOf(h), cut).map((n) => n.key)).toEqual([H.GROUP_KEY]);
       await h.send(H.ownerMsg("k4", "kilo owner after"));
       // The owner's turn does not carry the group's note.
       const owner = h.turns().filter((t) => t.key === H.OWNER_KEY);

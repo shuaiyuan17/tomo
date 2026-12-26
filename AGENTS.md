@@ -31,7 +31,7 @@ Open the file yourself: it may not load on its own (editing only a test, reading
 
 | Changing | Read first |
 |---|---|
-| Turns, live sessions, steering, delivery, the inbox, system prompt, group privacy and sandbox, commands | `src/agent/AGENTS.md`, then `docs/turn-dispatch-invariants.md` (the inbox and restarts: `docs/ingress-recovery-invariants.md`) |
+| Turns, live sessions, steering, delivery, the inbox, system prompt, group privacy and sandbox, commands | `src/agent/AGENTS.md`, then `docs/turn-dispatch-invariants.md` |
 | Sub-sessions, cloud tasks | `src/agent/subsessions/AGENTS.md`, then `docs/subsessions-invariants.md` |
 | Session registry, transcripts, session keys | `src/sessions/AGENTS.md` |
 | Compaction, rollups, pruning, anything that rewrites a JSONL file | `src/lcm/AGENTS.md` |

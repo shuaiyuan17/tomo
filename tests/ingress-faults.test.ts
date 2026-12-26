@@ -5,42 +5,13 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/scripted-sdk.js")).scriptedSdkModuleMock());
 
-const { enumerateFaults, describeTally, pinnedIngress, INGRESS_FAKE_TIMERS } = await import("./helpers/ingress-runner.js");
+const { pinnedIngress, INGRESS_FAKE_TIMERS } = await import("./helpers/ingress-runner.js");
 const { IngressHarness, ownerMsg } = await import("./helpers/ingress-harness.js");
 const { checkIngress, factsOf } = await import("./helpers/ingress-checker.js");
-const S = await import("./helpers/ingress-scenarios.js");
 
-/**
- * Storage and channel faults at every point of every scenario: each inbox
- * write fails as SQLite would (I/O error, SQLITE_BUSY past the busy
- * timeout, disk full), each transcript or notes write with ENOSPC, each
- * acknowledgement is lost, each delivery throws, each CLI dies as it takes
- * a prompt. One fault per run; the process goes on, then the same recovery
- * as a crash run, and the checks.
- */
+/** F2 in detail (the enumeration is in ingress-faults-*.test.ts). */
 
 afterEach(() => { vi.useRealTimers(); });
-
-const cases: Array<{ scenario: typeof S.ONE_IMESSAGE; codes: Record<string, string> }> = [
-  { scenario: S.ONE_IMESSAGE, codes: {} },
-  { scenario: S.ONE_TELEGRAM, codes: {} },
-  { scenario: S.STEER, codes: { "order:s1:s2": "F2" } },
-  { scenario: S.STEER_INTO_CRON, codes: {} },
-  { scenario: S.BATCH_BEHIND_CRON, codes: {} },
-  { scenario: S.TWO_KEYS, codes: {} },
-  { scenario: S.ACROSS_RESTART, codes: { "order:r1:r3": "F2", "waiting:r1": "F3", "waiting:r2": "F3" } },
-];
-
-describe("faults at every point of every scenario", () => {
-  for (const { scenario, codes } of cases) {
-    it(scenario.name, async () => {
-      vi.useFakeTimers(INGRESS_FAKE_TIMERS);
-      const { tally } = await enumerateFaults(scenario, ["ioerr", "busy", "full"]);
-      const findings = [...new Set(Object.values(codes))].join(", ") || "none";
-      expect([...tally.keys()].sort(), `${pinnedIngress(findings)}\n${describeTally(tally)}`).toEqual(Object.keys(codes).sort());
-    }, 60_000);
-  }
-});
 
 describe("F2: a message whose transcript entry cannot be written", () => {
   it("is left unanswered, and untold, until the next start, while later messages are answered", async () => {

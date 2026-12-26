@@ -57,21 +57,16 @@ async function runScenario(s: Scenario, plan: RunPlan = {}): Promise<RunResult> 
   try {
     s.setup?.(h);
     await h.boot();
-    for (const st of s.steps) {
-      if (st.send) await h.send(st.send);
-      else if (!h.dead || st.whileDead) await st.run?.(h);
-      await h.quiesce();
-    }
+    await runSteps(s, h);
     const points = [...h.points];
     // Recovery: a process that died restarts; then a clean stop and start, so
     // what a clean stop leaves for replay is answered too. A crash plan for a
-    // later world may kill the recovery process: it restarts again.
+    // later world may kill the recovery process: it restarts again. Each
+    // boot, send and stop settles before it returns.
     for (let i = 0; i < 4 && h.dead; i++) await h.boot();
-    await h.quiesce();
     await h.stop();
     await h.boot();
     for (let i = 0; i < 4 && h.dead; i++) await h.boot();
-    await h.quiesce();
     const facts = factsOf(h);
     const violations = checkIngress(facts, { final: true });
     await h.stop();
@@ -81,6 +76,17 @@ async function runScenario(s: Scenario, plan: RunPlan = {}): Promise<RunResult> 
     return { violations, points, facts, ...(at ? { at } : {}) };
   } finally {
     h.dispose();
+  }
+}
+
+/** The scenario's own steps; a send settles by itself, any other step is settled after. */
+async function runSteps(s: Scenario, h: IngressHarness): Promise<void> {
+  for (const st of s.steps) {
+    if (st.send) await h.send(st.send);
+    else if (!h.dead || st.whileDead) {
+      await st.run?.(h);
+      await h.quiesce();
+    }
   }
 }
 
@@ -130,13 +136,8 @@ async function recoveryPoints(s: Scenario, crash: CrashPlan, world: number): Pro
   try {
     s.setup?.(h);
     await h.boot();
-    for (const st of s.steps) {
-      if (st.send) await h.send(st.send);
-      else if (!h.dead || st.whileDead) await st.run?.(h);
-      await h.quiesce();
-    }
+    await runSteps(s, h);
     if (h.dead) await h.boot();
-    await h.quiesce();
     await h.stop();
     return h.points.filter((p) => p.world === world);
   } finally {
@@ -144,7 +145,12 @@ async function recoveryPoints(s: Scenario, crash: CrashPlan, world: number): Pro
   }
 }
 
-/** Fail each point the scenario reaches, once per kind, and check that the process recovers from it. */
+/**
+ * Fail each point the scenario reaches, once per kind, and check that the
+ * process recovers from it. Inbox points default to an I/O error alone: the
+ * inbox never branches on the SQLite error kind (busy and disk full each
+ * have their own test).
+ */
 export async function enumerateFaults(s: Scenario, kinds: readonly FaultKind[] = ["ioerr"]): Promise<{ points: string[]; tally: Tally; runs: number }> {
   const dry = await runScenario(s);
   const result: Tally = new Map();

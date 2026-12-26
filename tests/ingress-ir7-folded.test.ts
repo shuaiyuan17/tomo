@@ -7,7 +7,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/s
 
 const { withHarness, INGRESS_FAKE_TIMERS } = await import("./helpers/ingress-runner.js");
 const H = await import("./helpers/ingress-harness.js");
-const { checkIngress, factsOf } = await import("./helpers/ingress-checker.js");
+const { checkIngress, factsOf, interruptedNotesOf, takesOf } = await import("./helpers/ingress-checker.js");
 const { scriptedSdk } = await import("./helpers/scripted-sdk.js");
 const { heldTurn } = await import("./helpers/ingress-scenarios.js");
 
@@ -42,14 +42,18 @@ describe("IR7: a folded message's row ends with its turn", () => {
     await withHarness({}, async (h) => {
       scriptedSdk.script(heldTurn("g1"));
       await h.boot();
-      await h.send(H.ownerMsg("s1", "sierra first"));
-      await h.send(H.ownerMsg("s2", "sierra second"));
+      const s1 = H.ownerMsg("s1", "sierra first");
+      const s2 = H.ownerMsg("s2", "sierra second");
+      await h.send(s1);
+      await h.send(s2);
       h.kill("both taken");
       await h.boot();
-      const notes = h.disk().notes;
+      // On disk, or read by a turn: one note either way.
+      const notes = interruptedNotesOf(factsOf(h), s1);
       expect(notes).toHaveLength(1);
       expect(notes[0]!.note).toMatch(/2 messages[\s\S]*sierra first[\s\S]*sierra second/);
-      expect(h.turns().filter((t) => t.world === 2)).toEqual([]);
+      expect(interruptedNotesOf(factsOf(h), s2)).toEqual(notes);
+      expect(h.turns().filter((t) => t.world === 2 && (takesOf([t], s1).length > 0 || takesOf([t], s2).length > 0))).toEqual([]);
       await h.stop();
     });
   });

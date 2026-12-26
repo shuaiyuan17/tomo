@@ -62,7 +62,7 @@ const HEAD = [
 ];
 const TAIL = [
   "",
-  "The conversation's own record of these calls may differ: a call that finished can show no result there, or a result saying its outcome is unknown. A call listed here with a result seen did finish.",
+  "The conversation's own record of these calls may differ: a call that finished can show no result there, or a result saying its outcome is unknown. A call listed here as completed did finish.",
 ];
 const UNCERTAIN = "   Started, no result seen: its outcome is uncertain. Check whether it took effect before you run it again.";
 
@@ -83,7 +83,7 @@ describe("the retry after a CLI death carries what Tomo saw of the dead attempt'
     expect(retryBody("p1")).toBe([
       ...HEAD,
       `1. Bash {"command":"echo x >> marker.txt"}`,
-      `   Result seen: it completed. Result: "(Bash completed with no output)". Done: use what it did; do not run it again.`,
+      `   Result seen: it completed. Result: "(Bash completed with no output)". Use what it did; do not run it again.`,
       ...TAIL,
     ].join("\n"));
     expect(checkTrace(h)).toEqual([]);
@@ -110,9 +110,9 @@ describe("the retry after a CLI death carries what Tomo saw of the dead attempt'
     expect(retryBody("p1")).toBe([
       ...HEAD,
       `1. Bash {"command":"echo x"}`,
-      `   Result seen: it completed. Result: "x [image]". Done: use what it did; do not run it again.`,
+      `   Result seen: it completed. Result: "x [image]". Use what it did; do not run it again.`,
       `2. mcp__tomo-internal__send_message {"text":"hi"}`,
-      `   Result seen: it finished and reported an error. Result: "refused". Done: use what it did; do not run it again.`,
+      `   Result seen: it reported an error. Result: "refused". It may have done part of its work, or none: check before you run it again.`,
       `3. Bash {"command":"sleep 20"}`,
       UNCERTAIN,
       ...TAIL,
@@ -155,7 +155,7 @@ describe("the retry after a CLI death carries what Tomo saw of the dead attempt'
     await sent(h, "p1");
     const body = retryBody("p1");
     const omitted = calls - RETRY_NOTE_MAX_CALLS;
-    expect(body).toContain(`(${omitted} earlier calls are not listed: ${omitted - 2} with a result seen, 2 started with no result seen.`);
+    expect(body).toContain(`(${omitted} earlier calls are not listed: ${omitted - 2} completed, 0 reported an error, 2 with no result seen.`);
     const entries = body.split("\n").filter((l) => /^\d+\. /.test(l));
     expect(entries.map((l) => l.split(" ")[0])).toEqual(Array.from({ length: RETRY_NOTE_MAX_CALLS }, (_, i) => `${omitted + i + 1}.`));
     expect(entries[0]!.startsWith(`${omitted + 1}. Tool${omitted + 1} `)).toBe(true);

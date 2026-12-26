@@ -55,7 +55,7 @@ describe("retryNote", () => {
     expect(parseTomoEvent(note)?.type).toBe("retry");
     expect(entries(note)).toEqual([
       "1. A {}",
-      "   Result seen: it completed. Done: use what it did; do not run it again.",
+      "   Result seen: it completed. Use what it did; do not run it again.",
       "2. B {}",
       "   Started, no result seen: its outcome is uncertain. Check whether it took effect before you run it again.",
     ]);
@@ -64,7 +64,7 @@ describe("retryNote", () => {
   it("past the cap: the latest calls, numbered as they were started, and the earlier ones counted by class", () => {
     const calls = Array.from({ length: RETRY_NOTE_MAX_CALLS + 3 }, (_, i) => ({ id: `t${i}`, name: `T${i}`, ...(i === 1 ? {} : { result: { content: "ok" } }) }));
     const body = parseTomoEvent(retryNote([attempt(calls)])!)!.body;
-    expect(body).toContain("(3 earlier calls are not listed: 2 with a result seen, 1 started with no result seen.");
+    expect(body).toContain("(3 earlier calls are not listed: 2 completed, 0 reported an error, 1 with no result seen.");
     expect(body).toContain(`4. T3 {}`);
     expect(body).not.toContain("3. T2 {}");
     expect(body).toContain(`${RETRY_NOTE_MAX_CALLS + 3}. T${RETRY_NOTE_MAX_CALLS + 2} {}`);
@@ -72,7 +72,7 @@ describe("retryNote", () => {
 
   it("one call past the cap is counted in the singular", () => {
     const calls = Array.from({ length: RETRY_NOTE_MAX_CALLS + 1 }, (_, i) => ({ id: `t${i}`, name: `T${i}` }));
-    expect(parseTomoEvent(retryNote([attempt(calls)])!)!.body).toContain("(1 earlier call is not listed: 0 with a result seen, 1 started with no result seen.");
+    expect(parseTomoEvent(retryNote([attempt(calls)])!)!.body).toContain("(1 earlier call is not listed: 0 completed, 0 reported an error, 1 with no result seen.");
   });
 
   it("names, inputs and results are neutralised: no closer, no second opener, parsed back whole", () => {

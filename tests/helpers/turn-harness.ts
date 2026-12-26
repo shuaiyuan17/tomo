@@ -460,7 +460,7 @@ const NOTE_MAX_CALLS = 12;
 /**
  * R1 (Q2 decided): a retry of a message whose earlier CLI turn died after starting a tool call while
  * it was this message's turn carries the retry note, listing those calls (the latest, past the cap) in
- * order, each in its class (a result frame went out, or not); a retry whose dead turns started none
+ * order, each in its class (a result frame went out, or not; an error result counts as seen); a retry whose dead turns started none
  * carries no note. Read from the fake's record, independently of the code under test.
  */
 function retryNoteViolations(sdk: ScriptedSdk, t: TurnHandle): string[] {

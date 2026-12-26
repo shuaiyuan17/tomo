@@ -10,7 +10,8 @@ import type { ToolCallReport } from "./turn-request.js";
  * (observed on the CLI of SDK 0.3.358), and the conversation's own record of
  * the calls can be wrong (a result Tomo saw on the stream may never have been
  * written down). So the note lists each tool call of the dead attempt from
- * what Tomo saw, in two classes: a result seen, or started with none seen. It
+ * what Tomo saw: completed (a result seen, no error), reported an error (it
+ * may have done part of its work or none), or no result seen (uncertain). It
  * does not judge which tools have side effects. Everything in it came from
  * the same session's stream, so it tells the retry's model nothing the dead
  * attempt's model did not produce or receive.
@@ -85,8 +86,11 @@ function callLines(call: SeenToolCall, n: number): string[] {
     return [head, "   Started, no result seen: its outcome is uncertain. Check whether it took effect before you run it again."];
   }
   const excerpt = call.result.excerpt ? ` Result: "${quoted(call.result.excerpt)}".` : "";
-  const how = call.result.isError ? "it finished and reported an error" : "it completed";
-  return [head, `   Result seen: ${how}.${excerpt} Done: use what it did; do not run it again.`];
+  // An error result says nothing of how far the call got: refused before it
+  // ran, failed half way, or cut off by the CLI as it went down.
+  return call.result.isError
+    ? [head, `   Result seen: it reported an error.${excerpt} It may have done part of its work, or none: check before you run it again.`]
+    : [head, `   Result seen: it completed.${excerpt} Use what it did; do not run it again.`];
 }
 
 /**
@@ -108,10 +112,11 @@ export function retryNote(attempts: readonly AttemptToolCalls[]): string | undef
   ];
   if (omitted.length > 0) {
     const open = omitted.filter((c) => !c.result).length;
-    lines.push(`(${omitted.length} earlier ${omitted.length === 1 ? "call is" : "calls are"} not listed: ${omitted.length - open} with a result seen, ${open} started with no result seen. Check anything from them you cannot account for before you repeat it.)`);
+    const failed = omitted.filter((c) => c.result?.isError).length;
+    lines.push(`(${omitted.length} earlier ${omitted.length === 1 ? "call is" : "calls are"} not listed: ${omitted.length - open - failed} completed, ${failed} reported an error, ${open} with no result seen. Check anything from them you cannot account for before you repeat it.)`);
   }
   listed.forEach((call, i) => lines.push(...callLines(call, omitted.length + i + 1)));
-  lines.push("", "The conversation's own record of these calls may differ: a call that finished can show no result there, or a result saying its outcome is unknown. A call listed here with a result seen did finish.");
+  lines.push("", "The conversation's own record of these calls may differ: a call that finished can show no result there, or a result saying its outcome is unknown. A call listed here as completed did finish.");
   return formatTomoEvent("retry", lines.join("\n"));
 }
 

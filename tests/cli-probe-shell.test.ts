@@ -1,17 +1,25 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { config } from "../src/config.js";
 import { ENV_ALLOWLIST_PREFIX, SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
 import { closeProbes, fakeApi, type ApiRequest } from "./helpers/cli-probe.js";
 import { openTomoSession } from "./helpers/cli-probe-tomo.js";
-import { sandboxRunsHere } from "./helpers/sandbox-exec.js";
+import { sandboxPresence, sandboxRunsHere } from "./helpers/sandbox-exec.js";
+
+// Where sandbox-exec is missing (Linux) Tomo withholds a group's shell: that
+// path is run on every host by pretending it is missing here.
+vi.mock("node:fs", async (importOriginal) => (await import("./helpers/sandbox-exec.js")).fsWithSandboxPresence(await importOriginal()));
 
 // The shell the REAL CLI gives a tool call in a session built by Tomo's
 // options: docs/cli-contract.md, "The shell". Platform-gated: a group's shell
 // runs under sandbox-exec on macOS (this file asks `sandboxRunsHere`, so the
-// macOS sandbox lane runs it) and is refused elsewhere; both are asserted.
+// macOS sandbox lane runs it) and is withheld where it cannot be sandboxed,
+// which is asserted on every host.
 
 afterEach(closeProbes);
-beforeEach(() => { config.web = { ...config.web, enabled: false }; });
+beforeEach(() => {
+  sandboxPresence.reset();
+  config.web = { ...config.web, enabled: false };
+});
 
 const sandboxed = sandboxRunsHere(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
 
@@ -44,20 +52,19 @@ describe("the shell of a tool call", { timeout: 60_000 }, () => {
     expect(line(output, "KEY")).toBe("dm:owner");
   });
 
-  if (sandboxed) {
+  it.runIf(sandboxed)("a group's (macOS, sandbox-exec): it can write a temp file and one in the workspace, and remove both", async () => {
     // A bare `mktemp` asks macOS for the user's temp directory plus a suffix
     // (group-temp.ts): under the test runner's own TMPDIR that is not the
     // group's, so the file is named in $TMPDIR here.
-    it("a group's (macOS, sandbox-exec): it can write a temp file and one in the workspace, and remove both", async () => {
-      const { output, isError } = await bash("telegram:-100271", `t="$TMPDIR/probe.$$" && echo hi > "$t" && echo hi > "${config.workspaceDir}/w.txt" && rm "${config.workspaceDir}/w.txt" && rm "$t" && echo SHELL-OK`);
-      expect(isError, output).toBe(false);
-      expect(output).toContain("SHELL-OK");
-    });
-  } else {
-    it("a group's (no sandbox-exec here): refused, never run unsandboxed", async () => {
-      const { output, isError } = await bash("telegram:-100271", "echo SHELL-RAN");
-      expect(isError, output).toBe(true);
-      expect(output).not.toContain("SHELL-RAN");
-    });
-  }
+    const { output, isError } = await bash("telegram:-100271", `t="$TMPDIR/probe.$$" && echo hi > "$t" && echo hi > "${config.workspaceDir}/w.txt" && rm "${config.workspaceDir}/w.txt" && rm "$t" && echo SHELL-OK`);
+    expect(isError, output).toBe(false);
+    expect(output).toContain("SHELL-OK");
+  });
+
+  it("a group's where sandbox-exec is missing (Linux; pretended on macOS): withheld, never run unsandboxed", async () => {
+    sandboxPresence.missing.add(SANDBOX_EXEC_PATH);
+    const { output, isError } = await bash("telegram:-100271", "echo SHELL-RAN");
+    expect(isError, output).toBe(true);
+    expect(output).not.toContain("SHELL-RAN");
+  });
 });

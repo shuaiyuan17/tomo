@@ -107,7 +107,12 @@ export interface LiveSessionSettings {
   recordUsage?: UsageRecorder;
   /** The SDK reported MCP connection state itself (system/init `mcp_servers`, name and state). Must not throw. */
   onMcpStatus?: (connections: McpConnection[]) => void;
-  /** The SDK's `init` event arrived: a turn has started and the CLI has written the conversation's transcript. */
+  /**
+   * The SDK's `init` event arrived: a turn has started and the conversation's
+   * transcript file exists. The turn's message is not in it yet: the CLI writes
+   * on a flush timer, and a SIGKILL before it fires loses what it held
+   * (tests/cli-probe-session.test.ts).
+   */
   onInit?: () => void;
   /**
    * The SDK sent a `system/informational` line (already logged by the

@@ -54,7 +54,7 @@ describe("claude auth, offline", { timeout: 60_000 }, () => {
     writeFileSync(browser, `#!/bin/sh\nprintf '%s\\n' "$1" >> '${opened}'\n`);
     chmodSync(browser, 0o755);
     // /login's own env (claude-login.ts), but the browser is a script that notes the link.
-    const env = { ...claudeLoginEnv(probeEnv(dirs, api)), BROWSER: browser };
+    const env: NodeJS.ProcessEnv = { ...claudeLoginEnv(probeEnv(dirs, api)), BROWSER: browser };
     if (!full) delete env.CLAUDE_CODE_FULL_SIGN_IN_LINK;
     let output = "";
     const manager = new ClaudeLoginManager({

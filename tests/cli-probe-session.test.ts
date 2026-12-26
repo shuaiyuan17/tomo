@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createSdkMcpServer, tool, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, tool, type SDKMessage, type SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { sdkSessionsDirForWorkspace } from "../src/runtime-paths.js";
 import { transcriptHoldsMessage } from "../src/agent/folded-steer.js";
@@ -116,6 +116,22 @@ describe("the window in which a killed CLI loses the turn", { timeout: 60_000 },
     expect(PINNED.eagerFlushInTomoEnv).toBe(false);
   });
 
+  it("stopped with SIGTERM while its first tool call runs (no eager flush): the CLI writes the turn before it exits", async () => {
+    const api = await fakeApi();
+    const dirs = probeDirs();
+    const held = heldTool();
+    const s = openCli(api, { dirs, mcpServers: held.server(), allowedTools: ["mcp__t__step"] });
+    s.send("FIRST");
+    await api.answer(CALL);
+    await held.begun;
+    await s.kill("SIGTERM");
+    const kinds = s.records().filter((record) => record.type === "user" || record.type === "assistant").map((record) => {
+      const content = (record.message as { content: unknown }).content;
+      return Array.isArray(content) ? (content as Array<{ type: string }>).map((block) => block.type).join(",") : "text";
+    });
+    expect(kinds).toEqual(["text", "tool_use"]);
+  });
+
   it("killed while its first tool call runs (eager flush): a resume keeps the id and sends the prompt, the call, a synthesized result saying its outcome is unknown, and a stand-in answer", async () => {
     const api = await fakeApi();
     const dirs = probeDirs();
@@ -152,7 +168,7 @@ describe("the window in which a killed CLI loses the turn", { timeout: 60_000 },
     const missing = randomUUID();
     const s = openCli(api, { resume: missing });
     s.send("hello");
-    const result = await s.frame("the result", isResult) as Extract<SDKMessage, { type: "result" }> & { startup_failure_reason?: string };
+    const result = await s.frame("the result", isResult) as Extract<SDKResultMessage, { errors: string[] }> & { startup_failure_reason?: string };
     expect(result).toMatchObject({ subtype: "error_during_execution", is_error: true, num_turns: 0, errors: [`No conversation found with session ID: ${missing}`] });
     expect(result.startup_failure_reason).toBe("resume_target_not_found");
     expect(api.requests).toHaveLength(0);

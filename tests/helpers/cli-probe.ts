@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import { homedir } from "node:os";
@@ -194,10 +194,10 @@ export async function waitFor(what: string, met: () => boolean, seen: () => stri
 
 const cleanups: Array<() => void | Promise<void>> = [];
 const children: ChildProcess[] = [];
-export const running = (child: ChildProcess): boolean => child.pid !== undefined && child.exitCode === null && child.signalCode === null;
+const running = (child: ChildProcess): boolean => child.pid !== undefined && child.exitCode === null && child.signalCode === null;
 
 /** Kill the CLI and wait until it is gone (Query.close alone leaves a SIGTERM on an unref'd timer). */
-export async function killed(child: ChildProcess, signal: NodeJS.Signals = "SIGKILL"): Promise<void> {
+async function killed(child: ChildProcess, signal: NodeJS.Signals = "SIGKILL"): Promise<void> {
   if (!running(child)) return;
   let timer: NodeJS.Timeout | undefined;
   const exited = new Promise<void>((resolve, reject) => {
@@ -323,11 +323,12 @@ export interface ProbeSession {
 }
 
 /** The folder the CLI keeps `cwd`'s sessions in, under its config dir: as Tomo names it (runtime-paths.ts). */
-export function projectDir(dirs: ProbeDirs, cwd = dirs.cwd): string {
+function projectDir(dirs: ProbeDirs, cwd = dirs.cwd): string {
   return join(dirs.config, "projects", realpathSync.native(cwd).replace(/[^a-zA-Z0-9]/g, "-"));
 }
 
-export function frameLabel(frame: SDKMessage): string {
+/** A frame in a few words, for a failure message. */
+function frameLabel(frame: SDKMessage): string {
   const f = frame as Record<string, unknown> & { message?: { content?: unknown } };
   const content = Array.isArray(f.message?.content) ? (f.message.content as Array<{ type: string; name?: string }>).map((block) => block.name ? `${block.type}:${block.name}` : block.type).join(",") : "";
   return [f.type, f.subtype, content].filter(Boolean).join("/");
@@ -428,10 +429,4 @@ export function openCli(api: FakeMessagesApi, options: Partial<Options> & { dirs
     ended: () => ended,
     trace,
   } as ProbeSession;
-}
-
-/** Every file the CLI left under a directory, relative, for a failure message. */
-export function listFiles(dir: string, prefix = ""): string[] {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? listFiles(join(dir, entry.name), `${prefix}${entry.name}/`) : [`${prefix}${entry.name}`]);
 }

@@ -63,7 +63,7 @@ Status: `open`, `started`, `done`, or `owner` (only the repository's admin can d
 |---|---|---|---|
 | 1 | Require the `ci passed` check on `main` | Nothing is required to merge | `owner`, see below |
 | 2 | Browser tests whose red means a defect: root causes fixed, a rule against new bare waits, a short quarantine list | 7 of 11 failures on `main` in ten days were flakes; a required check must be trustworthy | `started` |
-| 3 | A real-CLI probe suite that runs when the SDK version changes | 15 defects and 3 of the 7 regressions came from the CLI or SDK | `open` |
+| 3 | A real-CLI probe suite that runs when the SDK version changes | 15 defects and 3 of the 7 regressions came from the CLI or SDK | `started`: probes, fake parity, prose corpus and bump check in `npm test` (`docs/cli-contract.md`); left: the inventory's unprobed rows, the manual probes it lists, and moving prose parsing to the typed fields |
 | 3a | The SDK's exact pin held by a test (`tests/agent-sdk-pin.test.ts`) | The rule was a comment, and an install wrote a caret range the next day | `done` |
 | 4 | A CI report of deleted tests, new skips, rewritten fixtures, a lowered floor or grown suppressions, each needing a stated reason; and a label, set from the paths a PR touches (privacy, migrations, deleting data), that marks it as needing a person's review | Nothing compares a PR's tests with its base; "review what is hard to undo" has no mechanism | `open` |
 | 5 | Channel journeys: a fake Bot API and a fake `chat.db` wired to the real agent, with a journey table | Telegram and iMessage are never tested end to end | `started` |

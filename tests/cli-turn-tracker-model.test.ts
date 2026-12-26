@@ -8,8 +8,10 @@ import type { StopOutcome } from "../src/runtime/session.js";
  * real `CliTurnTracker` and `stopStep`, checked against one property: every
  * Stop's answer agrees with how the turn is recorded as ending. A `stopped`
  * answer means the turn ends stopped (never an error, never run again); no
- * `stopped` answer means the turn is not recorded stopped. F15's exact shape
- * is the one named exemption (docs/turn-dispatch-invariants.md).
+ * `stopped` answer means the turn is not recorded stopped; and no Stop answers
+ * `still-running` once the turn's result has arrived. No exemption: a
+ * result settled stopped while an interrupt was out makes that Stop answer
+ * `stopped` whatever the CLI says after (F15, docs/turn-dispatch-invariants.md).
  *
  * The glue around the tracker is a small copy of LiveSession's:
  * - press: `stopTarget` ("current" only while the session is alive and the
@@ -45,6 +47,10 @@ interface StopState {
   interruptSent?: boolean;
   /** The turn's result arrived while this Stop's interrupt was out. */
   resultWhileOut?: boolean;
+  /** F15's shape: refused, or a receipt listing the message, read after the turn's result settled stopped while this interrupt was out. */
+  keptAfterStoppedResult?: boolean;
+  /** The turn's result had arrived when this Stop's answer was read. */
+  answeredAfterResult?: boolean;
 }
 
 interface World {
@@ -98,7 +104,8 @@ function apply(w: World, s: StopState, action: StopAction): StopOutcome | "inter
     s.ask!.interruptOut = false;
     if (action.do === "kept") w.tracker.stopKept(w.request, s.ask!);
     if (action.do === "outlived") w.tracker.stopInterrupting(w.request);
-    done = action.do === "answer" || action.do === "kept" ? action.outcome : "stopped";
+    const outcome = action.do === "answer" || action.do === "kept" ? action.outcome : "stopped";
+    done = outcome !== "as-settled" ? outcome : w.tracker.stopRequestedFor === w.request ? "stopped" : "nothing-running";
     const ask = s.ask!;
     const said = done;
     w.deferred.push(() => { w.tracker.answered(w.request, ask, said); });
@@ -137,6 +144,7 @@ function moves(w: World): Move[] {
       const kinds: CancelKind[] = w.gone ? ["lost"] : ["kept", "unanswered"];
       for (const kind of kinds) out.push({ name: `cancel${i}:${kind}`, run: (w) => {
         const s = w.stops[i]!;
+        s.answeredAfterResult = w.tracker.resultArrived(w.request);
         w.tracker.cancelling(w.request, false);
         const done = apply(w, s, stopStep(view(w), { at: "cancel-answered", answer: kind }));
         if (done === "interrupt") { s.interruptSent = true; s.phase = "interrupt-out"; } else settled(s, done);
@@ -146,7 +154,9 @@ function moves(w: World): Move[] {
       const kinds: InterruptKind[] = w.gone ? ["lost"] : ["receipt", "listed", "refused", "timeout"];
       for (const kind of kinds) out.push({ name: `interrupt${i}:${kind}`, run: (w) => {
         const s = w.stops[i]!;
+        s.answeredAfterResult = w.tracker.resultArrived(w.request);
         if (kind === "receipt" && w.current && !w.resultArrived) w.took = true;
+        if ((kind === "refused" || kind === "listed") && s.resultWhileOut && w.request.replyContext.stopped === true) s.keptAfterStoppedResult = true;
         const answer = {
           answered: kind !== "timeout", failed: kind === "refused" || kind === "lost", lost: kind === "lost",
           stillQueued: kind === "listed" ? [UUID] : [], latchable: false,
@@ -202,18 +212,18 @@ function disagreements(w: World): string[] {
   const said = w.stops.some((s) => s.outcome === "stopped");
   const endedStopped = w.ending?.startsWith("stopped") === true;
   if (said && !endedStopped) found.push(`said-stopped-ended-${w.ending ?? "running"}`);
-  if (endedStopped && !said) {
-    const f15 = w.ending === "stopped-result" && w.stops.some((s) => s.interruptSent && s.resultWhileOut && s.outcome === "still-running");
-    found.push(f15 ? "F15" : `stopped-unsaid-${w.ending}`);
-  }
+  if (endedStopped && !said) found.push(`stopped-unsaid-${w.ending}`);
+  // A turn whose result had arrived is over: nothing of it will still run.
+  if (w.stops.some((s) => s.outcome === "still-running" && s.answeredAfterResult)) found.push("still-running-after-result");
   if ((w.tracker.markOf(w.request)?.asks?.size ?? 0) > 0) found.push("ask-left");
   return found;
 }
 
 /** Depth-first over every ordering (state rebuilt by replaying the path: the tracker cannot be cloned). */
-function explore(stops: number, gap = false): { runs: number; found: Map<string, string[]> } {
+function explore(stops: number, gap = false): { runs: number; found: Map<string, string[]>; f15Reached: boolean } {
   const found = new Map<string, string[]>();
   let runs = 0;
+  let f15Reached = false;
   const replay = (path: number[]): { w: World; log: string[] } => {
     const w = fresh(stops, gap);
     const log: string[] = [];
@@ -226,29 +236,30 @@ function explore(stops: number, gap = false): { runs: number; found: Map<string,
     const finished = w.stops.every((s) => s.phase === "done") && w.deferred.length === 0 && !w.current;
     if (finished || next.length === 0) {
       runs++;
+      if (w.stops.some((s) => s.keptAfterStoppedResult)) f15Reached = true;
       for (const kind of disagreements(w)) if (!found.has(kind)) found.set(kind, log);
       return;
     }
     for (let i = 0; i < next.length; i++) walk([...path, i]);
   };
   walk([]);
-  return { runs, found };
+  return { runs, found, f15Reached };
 }
 
 const STOPS = Number(process.env.TRACKER_MODEL_STOPS ?? 2);
 
 describe("overlapping Stops on one turn, every ordering (the real tracker and stopStep)", () => {
-  it(`${STOPS} Stops: every answer agrees with the turn's recorded ending, F15 the one exemption [P1, P2]`, () => {
-    const { runs, found } = explore(STOPS);
-    const unexpected = [...found].filter(([kind]) => kind !== "F15").map(([kind, log]) => `${kind}: ${log.join(" → ")}`);
+  it(`${STOPS} Stops: every answer agrees with the turn's recorded ending [P1, P2]`, () => {
+    const { runs, found, f15Reached } = explore(STOPS);
+    const unexpected = [...found].map(([kind, log]) => `${kind}: ${log.join(" → ")}`);
     expect(unexpected).toEqual([]);
-    // The exemption is reached, so the search covers its shape.
-    expect([...found.keys()]).toContain("F15");
+    // F15's shape is reached (a result while an interrupt was out, then a refusal or a listing receipt), so the search covers it.
+    expect(f15Reached).toBe(true);
     expect(runs).toBeGreaterThan(1000);
   }, STOPS > 2 ? 3_600_000 : 120_000);
 
   it("finds the H2 gap when it is put back (the answer recorded a step after the decision)", () => {
     const { found } = explore(2, true);
-    expect([...found.keys()].filter((kind) => kind !== "F15")).not.toEqual([]);
+    expect([...found.keys()]).not.toEqual([]);
   }, 120_000);
 });

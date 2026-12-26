@@ -84,8 +84,10 @@ interface StopRecord {
   queued: boolean;
   /** The target's latest CLI turn had already ended with a result (one resent after a refused login starts another). */
   afterResult: boolean;
-  /** The CLI turn the interrupt landed on (0: none running), once it was sent. */
+  /** The CLI turn running when the interrupt was sent (0: none), once it was sent. */
   interruptedTurn?: number;
+  /** Which of its CLI's interrupts was this Stop's (`FakeQuery.interrupts`): `interruptsEnded` says what it ended once answered, read when checked. */
+  interruptIndex?: number;
   /** Stop asked the CLI to cancel the target's message (`cancelAsyncMessage`). */
   cancelAsked?: boolean;
   /** A cancel or interrupt this Stop sent was rejected unanswered as the query ended (`FakeQuery.lostControls`). */
@@ -335,7 +337,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     const ended = target ? turnsOwnedBy(sdk, target).at(-1)?.end : undefined;
     if (!record.afterResult && (ended === "result" || ended === "error-result")) record.resultBeforeAnswer = true;
     record.ok = record.outcome === "stopped";
-    if (q && q.interrupts.length > before) record.interruptedTurn = q.interrupts[before];
+    if (q && q.interrupts.length > before) { record.interruptedTurn = q.interrupts[before]; record.interruptIndex = before; }
     if (q && q.cancels.length > cancelsBefore) record.cancelAsked = true;
     if (q && q.lostControls > lostBefore) record.lost = true;
     return record.ok === true;
@@ -525,18 +527,10 @@ export function checkTrace(h: TurnHarness): string[] {
 
   // B2: an unowned-turn target gets only what a turn the CLI started itself
   // said before any message of ours was folded into it, and resolves with nothing else.
-  // F16 is the one known exception: a turn before the one that said it, on
-  // the same CLI, sent two results, so the second settled a later request
-  // ahead of its own turn.
-  const afterDuplicateResult = (p: { query: number; turn: number }) => {
-    const turns = sdk.queries[p.query]?.turns ?? [];
-    const at = turns.findIndex((x) => x.n === p.turn);
-    return turns.slice(0, Math.max(0, at)).some((x) => (x.results ?? 0) > 1);
-  };
   for (const u of h.unowned) {
     const foreign = (from: Array<{ query: number; turn: number; owner?: string }>, code: string) => {
       if (from.length === 0 || from.some((p) => producedFor(sdk, u.key, p) === undefined)) return;
-      add(from.every(afterDuplicateResult) ? `F16:duplicate-result:${u.id}` : code);
+      add(code);
     };
     for (const b of u.shipped) foreign(producers(sdk, b), `foreign-block:${u.id}:${b}`);
     if (u.outcome?.kind === "resolved") {
@@ -582,9 +576,16 @@ export function checkTrace(h: TurnHarness): string[] {
     // Another ending came first: shutdown cut the turn short, or a rewind took it.
     if (t.shutdownInterrupted || t.rewound) continue;
     const resolvedUnstopped = t.outcome?.kind === "resolved" && t.replyContext.stopped !== true;
-    // Its interrupt ended another request's CLI turn (after the result, the CLI may be running the next one).
-    const hit = s.interruptedTurn ? turnByNumber(sdk, s.interruptedTurn) : undefined;
-    if (hit && ownerText(sdk, t.key, hit) !== t.prompt) add(`stop-hit-other:${t.id}`);
+    // Its interrupt ended another request's CLI turn, as the CLI stood when it answered (after the
+    // result, the CLI may be running the next one). F17 is the one known exception: sent while the
+    // target's own turn ran, which then finished on its own, it ended the next turn.
+    const ended = s.interruptIndex === undefined ? undefined : sdk.queries[s.cli]?.interruptsEnded[s.interruptIndex];
+    const hit = ended ? turnByNumber(sdk, ended) : undefined;
+    if (hit && ownerText(sdk, t.key, hit) !== t.prompt) {
+      const sentOn = s.interruptedTurn ? turnByNumber(sdk, s.interruptedTurn) : undefined;
+      const f17 = sentOn !== undefined && sentOn.end === "result" && ownerText(sdk, t.key, sentOn) === t.prompt;
+      add(f17 ? `F17:stray-interrupt:${t.id}` : `stop-hit-other:${t.id}`);
+    }
     // A prompt still in Tomo's queue is taken back: no interrupt, which could only reach another turn.
     if (s.queued && s.interruptedTurn !== undefined) add(`stop-withdrawn-interrupt:${t.id}`);
     if (s.afterResult) {
@@ -602,17 +603,14 @@ export function checkTrace(h: TurnHarness): string[] {
 
   // P1: a turn marked stopped had a Stop on it that answered `stopped` (or a
   // task's stop-for-good, I2), or ended not run because the CLI dropped its
-  // message (after a Stop asked about it, whatever that Stop answered). F15 is
-  // the one known exception: its result arrived while the interrupt was held,
-  // marking it, and the CLI then refused it or listed the message as surviving.
+  // message (after a Stop asked about it, whatever that Stop answered).
   for (const t of h.handles) {
     if (t.replyContext.stopped !== true || t.rewound || t.shutdownInterrupted || h.stoppedForGood.has(t.key)) continue;
     if (t.replyContext.notRun === true && sdk.inputsOn(t.key).some((i) => i.text === t.prompt && i.cancelled)) continue;
     const on = h.stops.filter((s) => s.target === t.id);
     // A Stop still waiting for its answer may yet say `stopped`.
     if (on.some((s) => s.ok || s.outcome === undefined)) continue;
-    const f15 = on.some((s) => s.outcome === "still-running" && s.interruptedTurn !== undefined && s.resultBeforeAnswer);
-    add(f15 ? `F15:marked-then-kept:${t.id}` : `stop-marked-unanswered:${t.id}`);
+    add(`stop-marked-unanswered:${t.id}`);
   }
   // P1, P2: a Stop that said `stopped` ended its turn stopped; it never fails
   // with an error of its own. Only one of Tomo's closes (the hard stop, /rewind,

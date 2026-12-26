@@ -52,9 +52,15 @@ import { vi } from "vitest";
  *   user frame and a stamped `error_during_execution` result (the SDK stamps
  *   every turn that ran) and answers with the queued messages, which survive it
  *   (`still_queued`; a turn the CLI started itself is ended the same way,
- *   observed, F9); before the CLI's first turn
+ *   observed, F9); a second interrupt the turn's script has not yet moved past
+ *   ends nothing more (one result per turn, observed with two and three
+ *   interrupts in one turn on the CLI of SDK 0.3.358, F16), and one answered
+ *   once the next turn started ends that one; before the CLI's first turn
  *   it is latched instead: that turn starts already aborted, its message
- *   echoed, no output, the same result;
+ *   echoed, no output, the same result (latched also with no message pulled
+ *   yet, which a real CLI does not do, observed: Tomo sends no interrupt
+ *   before a hand-off, and the fake records a pulled message a few
+ *   microtasks after the session counts it handed off);
  * - `cancelAsyncMessage(uuid)` takes a queued message out (true; it never
  *   runs, no result), and is false for one a turn took; before the CLI's first
  *   turn it is false and drops the message when its turn would start, with no
@@ -252,10 +258,7 @@ export interface FakeTurn {
   unechoed: string[];
   /** API error frames and result errors it reported. */
   errors: string[];
-  /**
-   * Results it sent. More than one: two interrupts the fake answered before
-   * the turn's script moved on each ended it with a result of its own (F16).
-   */
+  /** Results it sent: at most one, as a real CLI turn sends (F16). */
   results?: number;
 }
 
@@ -274,6 +277,8 @@ export class FakeQuery {
   readonly inputs: TakenInput[] = [];
   readonly turns: FakeTurn[] = [];
   readonly interrupts: number[] = [];
+  /** Per interrupt (same index as `interrupts`), the turn it ended once answered (0: none); unset until answered. */
+  readonly interruptsEnded: number[] = [];
   /** The uuids `cancelAsyncMessage` was asked for, in order. */
   readonly cancels: string[] = [];
   /** Control requests (an interrupt, a cancel) rejected unanswered because the query ended. */
@@ -697,14 +702,18 @@ export class FakeQuery {
   }
 
   async interrupt(): Promise<{ still_queued: string[] }> {
-    this.interrupts.push(this.running?.turn.n ?? 0);
+    const at = this.interrupts.push(this.running?.turn.n ?? 0) - 1;
     this.sdk.event(`sdk${this.n}:interrupt:${this.running?.turn.n ?? 0}`);
     if (this.dead && !this.closed) throw notReady();
     // The SDK writes it behind the message it pulled, so the CLI reads the
-    // two in order: sent before the first turn started, it is latched.
+    // two in order: sent before the first turn started, it is latched. Also
+    // with no message recorded yet, unlike a real CLI with none sent (F16's
+    // probes): the session counts a message handed off a few microtasks
+    // before this pump records it, and Stop is sent in between.
     if (this.turns.length === 0 && !this.closed) this.latched = true;
     await this.pendingControl(this.sdk.gates.pass("sdk.interrupt"));
     const answer = this.sdk.interruptAnswers.shift() ?? this.sdk.interruptAnswer;
+    this.interruptsEnded[at] = 0;
     if (answer === "reject") throw new Error("interrupt refused");
     if (answer === "receipt-only") return { still_queued: [] };
     if (answer === "keeps") return { still_queued: [...(this.running?.turn.inputs ?? [])] };
@@ -712,10 +721,13 @@ export class FakeQuery {
     // a latched one is listed too, though its turn starts aborted.
     const stillQueued = [...this.doomed.splice(0), ...this.queued.map((m) => m.uuid!)];
     const running = this.running;
-    if (!running || this.closed) return { still_queued: stillQueued };
+    // An earlier interrupt already ended this turn: it ends once, with one result
+    // (observed with two and three interrupts in one turn, docs/turn-dispatch-invariants.md F16).
+    if (!running || running.aborted || this.closed) return { still_queued: stillQueued };
     running.aborted = true;
     running.turn.end = "interrupted";
     running.abort.resolve();
+    this.interruptsEnded[at] = running.turn.n;
     this.pushInterrupted(running.turn, { result: "error_during_execution", isError: true, ...(running.origin ? { origin: running.origin } : {}) });
     return { still_queued: stillQueued };
   }

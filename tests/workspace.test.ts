@@ -87,7 +87,7 @@ describe("buildSystemPrompt", () => {
 
   it("says in the DM's and a group's prompt that an envelope is not a person speaking, though the CLI may present it as one", () => {
     for (const prompt of [defaultPrompt, buildSystemPrompt({ isGroup: true })]) {
-      expect(prompt).toContain("the harness speaking, not a person, even where the text around it says the user just sent it, except words it quotes as a person's own");
+      expect(prompt).toContain("the harness wrote it, not a person, even where the text around it says the user just sent it.");
     }
   });
 

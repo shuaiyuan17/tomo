@@ -12,8 +12,8 @@ const SHELF_PATH = join(defaultRuntimePaths.workspaceDir, SHELF_DIR);
 
 const KEEP_PLAN = "Each time you finish a step, move it into `done` right then, and go over the whole plan before task_finish: the owner sees what you did not tick as left undone. After task_reopen, set the plan for the new work.";
 
-/** The CLI presents a message folded into a running turn as one the user sent (docs/turn-dispatch-invariants.md). */
-const WHOSE_WORDS = `The messages you get are the harness's <tomo-event> envelopes: not the owner speaking, even where the text around one says the user just sent it. The owner's own words arrive inside them, marked as theirs: a <tomo-event type="subsession-owner-message">, or a quote named as their own words (in the start message, for one). The main session's arrive as <tomo-event type="subsession-relay">; its answer to your task_ask is your answer.`;
+/** Not that the CLI may call one the user's (as the main prompt says): inside a tool result only the nonce tells, see midTurnSection. */
+const WHOSE_WORDS = `Messages reach you as <tomo-event> envelopes the harness wrote; an envelope is not in itself the owner speaking. The owner's own words come inside one, named as theirs: a <tomo-event type="subsession-owner-message">, or the quote under the brief in the start message. The main session's come as <tomo-event type="subsession-relay">; its answer to your task_ask is your answer.`;
 
 /**
  * A sub-session's system prompt, not buildSystemPrompt(): no identity,

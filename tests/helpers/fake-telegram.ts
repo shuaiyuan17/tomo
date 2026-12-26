@@ -174,6 +174,8 @@ export class FakeTelegramApi {
   private readonly dead = new Set<number>();
   private clients = 0;
   private readonly files = new Map<string, { path: string; bytes: Buffer }>();
+  /** Set while file downloads are held: each waits until `releaseDownloads`. */
+  private held: Array<() => void> | null = null;
   /** Messages in chats, by `<chatId>:<messageId>`: for reply targets and edits. */
   private readonly messages = new Map<string, { fromBot: boolean; text?: string; caption?: string }>();
   /** Runs at each call, before it is answered: a harness kills the process here. */
@@ -230,10 +232,20 @@ export class FakeTelegramApi {
   /** A new message id for an update the test builds. */
   messageId(): number { return this.nextMessageId++; }
 
+  /** File downloads wait (a slow download) until `releaseDownloads`. */
+  holdDownloads(): void { this.held ??= []; }
+
+  releaseDownloads(): void {
+    const waiting = this.held ?? [];
+    this.held = null;
+    for (const go of waiting) go();
+  }
+
   /** What `fetch` answers for a file URL (the harness routes `api.telegram.org/file/bot<token>/…` here). */
-  fetchFile(url: string): Response {
+  async fetchFile(url: string): Promise<Response> {
     const prefix = `https://api.telegram.org/file/bot${this.token}/`;
     if (!url.startsWith(prefix)) throw new Error(`no network in tests: ${url}`);
+    if (this.held) await new Promise<void>((resolve) => { this.held!.push(resolve); });
     const filePath = url.slice(prefix.length);
     const file = [...this.files.values()].find((f) => f.path === filePath);
     return file ? new Response(new Uint8Array(file.bytes)) : new Response("Not Found", { status: 404 });

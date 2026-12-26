@@ -711,6 +711,26 @@ const telegramEditIgnored: JourneyRun = async ({ h, side }) => {
   expect(h.transcript(OWNER_KEY).map((l) => l.content).join("\n")).not.toContain("meet at 10");
 };
 
+const queuedBehindMediaCrash: JourneyRun = async ({ h }) => {
+  // A video (its download is slow) and, right behind it in the same chat, a text.
+  h.telegram.holdDownloads();
+  const fileId = "file-video-slow";
+  h.telegram.addFile(fileId, "videos/clip.mp4", Buffer.from("not really an mp4"));
+  const v = h.tg.document(TG.ownerChat, OWNER.telegram, fileId, { file_name: "clip.mp4", mime_type: "video/mp4", file_size: 17 }, "watch this");
+  const video = noteOwner(h, "telegram", String((v.message as { message_id: number }).message_id), String(TG.ownerChat.id), "watch this");
+  const text = h.telegramOwner("and tell me what you think");
+  await h.idle();
+  // Both are confirmed to Telegram while the download still runs, and neither has reached the inbox.
+  expect(h.telegram.unconfirmedMessages()).toEqual([]);
+  expect(h.disk().rows).toEqual([]);
+  h.kill("download in flight");
+  await h.boot();
+  h.telegram.releaseDownloads();
+  await h.advance(5_000);
+  // The cost `TelegramChannel.ingest` states (docs/ingress-recovery-invariants.md, "Telegram's detached and chat-chained updates"): both are gone.
+  expect(h.check(), "known loss window: a fix should flip this").toEqual([`lost:${video.id}`, `lost:${text.id}`]);
+};
+
 const telegramAddedToUnlistedGroup: JourneyRun = async ({ h }) => {
   h.tg.botAdded(TG.otherGroup, TG.stranger);
   await h.idle();
@@ -961,6 +981,13 @@ export const JOURNEYS: Journey[] = [
     telegram: { notApplicable: "Telegram keeps unconfirmed updates on its side: a poll error before the first update loses nothing (inbound-breaks)" },
     imessage: watchDiesBeforeFirstRow,
     web: { notApplicable: "the web channel receives over HTTP, not a watch" },
+  },
+  {
+    id: "queued-behind-media-crash",
+    title: "a crash while a video downloads loses it and the text queued behind it: both were confirmed to Telegram first (a stated cost)",
+    telegram: queuedBehindMediaCrash,
+    imessage: { notApplicable: "imsg acknowledges each row only after its hand-off resolved (restart-before-ack)" },
+    web: { notApplicable: "the web channel journals before it answers" },
   },
   {
     id: "edit-ignored",

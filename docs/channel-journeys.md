@@ -104,6 +104,7 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
 | `inbound-breaks` | covered | covered | n/a: receives over HTTP |
 | `watch-dies-before-first-row` | n/a: Telegram keeps unconfirmed updates | covered (pins CJ2) | n/a: receives over HTTP |
 | `restart-before-ack` | covered | covered | n/a: no transport acknowledgement |
+| `queued-behind-media-crash` | covered (pins a stated cost) | n/a: imsg acknowledges after the hand-off | n/a: journals before it answers |
 | `restart-after-ack` | covered | covered | n/a: no transport acknowledgement |
 | `kill-after-reply` | covered (pins CJ1) | covered (pins CJ1) | not covered: no browser test kills the daemon mid-turn |
 | `stop-after-reply` | covered | covered | not covered: no browser test restarts the daemon mid-turn |
@@ -112,6 +113,7 @@ What each journey asserts is its title in `JOURNEYS` and the comments in its bod
 
 - **Stop** has no affordance in Telegram or iMessage: `agent.stopTurn` is reached only from the web. `/new` is the only way to end a running turn from a chat app (`new-mid-turn`).
 - **Attachments**: "cleaned up" means the bytes live only in the saved copy under the workspace. They are not in the inbox, a transcript or any other file of Tomo's (`attachment-*-in`). Nothing deletes saved copies (`docs/channels.md`, Files). The temporary copy a Telegram voice message gets for transcription is not covered: transcription is off in the harness.
+- **A stated cost, end to end**: `queued-behind-media-crash` shows the loss window that `TelegramChannel.ingest` and `docs/ingress-recovery-invariants.md` describe. A slow video and a text queued behind it in the same chat are both confirmed to Telegram before either reaches the inbox, so a crash then loses both. It is not counted as a finding here because it is already documented.
 - **Ack points**: for Telegram, the next `getUpdates` offset past the update. For iMessage, the watch cursor file past the row. `restart-before-ack` kills between the agent's custody and that point (`JourneyHarness.killAfterCustody`).
 
 ## Findings

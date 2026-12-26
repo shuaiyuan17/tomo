@@ -114,7 +114,7 @@ export interface World {
 function stubFetch(api: FakeTelegramApi): void {
   vi.stubGlobal("fetch", (input: string | URL | Request) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    return Promise.resolve(api.fetchFile(url));
+    return api.fetchFile(url);
   });
 }
 

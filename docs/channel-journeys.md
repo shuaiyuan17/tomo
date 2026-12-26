@@ -117,6 +117,12 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
 | `kill-after-reply` | covered (pins CJ1) | covered (pins CJ1) | not covered: no browser test kills the daemon mid-turn |
 | `stop-after-reply` | covered | covered | not covered: no browser test restarts the daemon mid-turn |
 
+In all, 41 journeys. Telegram runs 36 and iMessage 34. On the web, 10 are covered by a browser test, 8 are not covered, and 23 do not apply.
+
+Of the 8 web cells marked not covered, two are worth a browser test, written separately from this table:
+- `dm-silent`: NO_REPLY has leaked into the web history before.
+- `kill-after-reply`: CJ1 applies to a web turn as much as to a chat app's.
+
 What each journey asserts is its title in `JOURNEYS` and the comments in its body. Notes:
 
 - **What `group-addressed` proves about privacy, and what it does not.** It proves four things:

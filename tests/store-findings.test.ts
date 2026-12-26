@@ -19,6 +19,7 @@ import {
 import { cronFixture, jobsByName } from "./helpers/store-cron.js";
 import { pausedAfterRestart } from "./helpers/store-keyed.js";
 import { PauseStore } from "../src/sessions/pause-store.js";
+import { SummonStore } from "../src/sessions/summon-store.js";
 
 /**
  * One run per finding of docs/store-invariants.md, with what the stores hold
@@ -146,21 +147,111 @@ describe("Q1: a registry lock that cannot be created is written without it", () 
   });
 });
 
-describe("K1: a whole-file store whose rewrite failed keeps the change in memory only", () => {
-  it("/pause answered, then a restart unpauses the group", async () => {
+/** A `SummonStore` whose every rewrite fails while `fn` runs. */
+function withFailingKeyedWrites<T>(fn: () => T): T {
+  seam.reset();
+  seam.failing = { actor: "daemon", role: "keyed.tmp", code: "ENOSPC" };
+  try { return seam.as("daemon", fn); } finally { seam.failing = null; }
+}
+
+const MIN = 60_000;
+const GROUP_A = "telegram:-100";
+const GROUP_B = "telegram:-200";
+const summonedAfterRestart = (path: string, key: string, now: number) => new SummonStore(path).get(key, now).entry !== undefined;
+
+describe("K1d: a lost /dismiss brings the summon back after a restart", () => {
+  it("the dismissed group's own messages do not retry the write; after a restart its messages route to the owner's session again", () => {
+    const w = makeStoreWorld();
+    const path = join(w.dataDir, "summons.json");
+    const t0 = Date.now();
+    const store = new SummonStore(path);
+    store.set(GROUP_A, "alex", t0);
+    withFailingKeyedWrites(() => store.delete(GROUP_A));
+    // The group writes on: it is not summoned in memory, so nothing rewrites the file.
+    store.touch(GROUP_A, t0 + 5 * MIN);
+    expect(store.get(GROUP_A, t0 + 5 * MIN).entry).toBeUndefined();
+    // A restart within the expiry after the last persisted activity: summoned again.
+    expect(summonedAfterRestart(path, GROUP_A, t0 + 59 * MIN), pinnedStore("K1d")).toBe(true);
+    // Past it, the summon lapses at the group's first message.
+    expect(summonedAfterRestart(path, GROUP_A, t0 + 61 * MIN)).toBe(false);
+    seam.reset();
+  });
+
+  it("another summoned group's traffic rewrites the whole map, and the dismissal lands", () => {
+    const w = makeStoreWorld();
+    const path = join(w.dataDir, "summons.json");
+    const t0 = Date.now();
+    const store = new SummonStore(path);
+    store.set(GROUP_A, "alex", t0);
+    store.set(GROUP_B, "alex", t0);
+    withFailingKeyedWrites(() => store.delete(GROUP_A));
+    store.touch(GROUP_B, t0 + MIN);
+    expect(summonedAfterRestart(path, GROUP_A, t0 + 2 * MIN)).toBe(false);
+    expect(summonedAfterRestart(path, GROUP_B, t0 + 2 * MIN)).toBe(true);
+  });
+});
+
+describe("K1s: a failed /summon is retried by the group's next message", () => {
+  it("the first touch of a new summon rewrites the file", () => {
+    const w = makeStoreWorld();
+    const path = join(w.dataDir, "summons.json");
+    const t0 = Date.now();
+    const store = new SummonStore(path);
+    withFailingKeyedWrites(() => store.set(GROUP_A, "alex", t0));
+    expect(summonedAfterRestart(path, GROUP_A, t0 + MIN)).toBe(false);
+    store.touch(GROUP_A, t0 + 10_000);
+    expect(summonedAfterRestart(path, GROUP_A, t0 + MIN)).toBe(true);
+  });
+
+  it("later touches rewrite it at most once a minute", () => {
+    const w = makeStoreWorld();
+    const path = join(w.dataDir, "summons.json");
+    const t0 = Date.now();
+    const store = new SummonStore(path);
+    store.set(GROUP_A, "alex", t0);
+    store.touch(GROUP_A, t0 + 1000);
+    const stored = () => (JSON.parse(readFileSync(path, "utf-8")) as { summons: Record<string, { lastActivityAt: number }> }).summons[GROUP_A]!.lastActivityAt;
+    expect(stored()).toBe(t0 + 1000);
+    store.touch(GROUP_A, t0 + 30_000);
+    expect(stored()).toBe(t0 + 1000);
+    store.touch(GROUP_A, t0 + 61_000);
+    expect(stored()).toBe(t0 + 61_000);
+  });
+});
+
+describe("K1p: a lost /pause or /resume waits for the next change of pauses.json", () => {
+  it("/pause answered, then a restart unpauses the group", () => {
     const w = makeStoreWorld();
     const path = join(w.dataDir, "pauses.json");
-    seam.reset();
-    seam.failing = { actor: "daemon", role: "keyed.tmp", code: "ENOSPC" };
-    const store = seam.as("daemon", () => new PauseStore(path));
-    seam.as("daemon", () => store.pause("telegram:-200", "Cy"));
-    seam.failing = null;
-    expect(store.isPaused("telegram:-200")).toBe(true);
-    expect(pausedAfterRestart(w, "telegram:-200"), pinnedStore("K1")).toBe(false);
+    const store = withFailingKeyedWrites(() => {
+      const s = new PauseStore(path);
+      s.pause(GROUP_B, "Cy");
+      return s;
+    });
+    expect(store.isPaused(GROUP_B)).toBe(true);
+    expect(pausedAfterRestart(w, GROUP_B), pinnedStore("K1p")).toBe(false);
     // Any later save of the same process writes every row it holds.
     store.pause("telegram:-300", "Bea");
-    expect(pausedAfterRestart(w, "telegram:-200")).toBe(true);
+    expect(pausedAfterRestart(w, GROUP_B)).toBe(true);
     seam.reset();
+  });
+});
+
+describe("P1: an unreadable pauses.json lifts every pause", () => {
+  it.each([["0 bytes", ""], ["not JSON", "{\"version\":1,\"pauses\":{"]])("%s: no group is paused, and the file is kept", (_what, text) => {
+    const w = makeStoreWorld();
+    const path = join(w.dataDir, "pauses.json");
+    writeFileSync(path, text);
+    const store = new PauseStore(path);
+    expect(store.isPaused(GROUP_B), pinnedStore("P1")).toBe(false);
+    expect(readFileSync(path, "utf-8")).toBe(text);
+  });
+
+  it("an unreadable summons.json, by contrast, says so (the daemon treats the owner's session as mixed)", () => {
+    const w = makeStoreWorld();
+    const path = join(w.dataDir, "summons.json");
+    writeFileSync(path, "");
+    expect(new SummonStore(path).isUnreadable()).toBe(true);
   });
 });
 

@@ -18,11 +18,15 @@ import { KEYED_SCENARIOS } from "./helpers/store-keyed.js";
 vi.setConfig({ testTimeout: 60_000 });
 beforeAll(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
 
-/** K1: a failed rewrite is logged and the change lives in memory only: the command answers as if it held, and a restart undoes it. */
+/**
+ * K1: a failed rewrite is logged and the change lives in memory only: the
+ * command answers as if it held, and a restart undoes it (K1p for /pause and
+ * /resume, K1d for /dismiss, K1s for /summon; each command's own finding id).
+ */
 const K1: Record<string, Allowed> = { "false-ok": { id: "K1", at: ["chmod:keyed.tmp", "mkdir:other", "rename:pauses", "writeFile:keyed.tmp"] } };
 
-const forFile = (allowed: Record<string, Allowed>, file: "pauses" | "summons"): Record<string, Allowed> =>
-  Object.fromEntries(Object.entries(allowed).map(([code, a]) => [code, { ...a, at: a.at.map((l) => l.replace(":pauses", `:${file}`)) }]));
+const forFile = (allowed: Record<string, Allowed>, file: "pauses" | "summons", id: string): Record<string, Allowed> =>
+  Object.fromEntries(Object.entries(allowed).map(([code, a]) => [code, { id, at: a.at.map((l) => l.replace(":pauses", `:${file}`)) }]));
 
 const INJECTIONS: Array<[string, Injection, PointFilter | undefined, Record<string, Allowed>]> = [
   // A killed rewrite's temp file is swept at the next start (orphan-tmp never shows).
@@ -36,14 +40,14 @@ const INJECTIONS: Array<[string, Injection, PointFilter | undefined, Record<stri
 ];
 
 describe.each([
-  ["/pause", KEYED_SCENARIOS.PAUSE, "pauses"],
-  ["/resume", KEYED_SCENARIOS.RESUME, "pauses"],
-  ["/summon", KEYED_SCENARIOS.SUMMON, "summons"],
-  ["/dismiss", KEYED_SCENARIOS.DISMISS, "summons"],
-] as const)("%s", (_name, s, file) => {
+  ["/pause", KEYED_SCENARIOS.PAUSE, "pauses", "K1p"],
+  ["/resume", KEYED_SCENARIOS.RESUME, "pauses", "K1p"],
+  ["/summon", KEYED_SCENARIOS.SUMMON, "summons", "K1s"],
+  ["/dismiss", KEYED_SCENARIOS.DISMISS, "summons", "K1d"],
+] as const)("%s", (_name, s, file, id) => {
   it.each(INJECTIONS)("%s", async (_label, inj, filter, allowed) => {
     const { tally, runs } = await enumerate(s, inj, filter);
-    expectStoreCodes(tally, forFile(allowed, file));
+    expectStoreCodes(tally, forFile(allowed, file, id));
     expect(runs).toBeGreaterThanOrEqual(2);
   });
 });

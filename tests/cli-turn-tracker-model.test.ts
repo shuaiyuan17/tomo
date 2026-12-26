@@ -104,7 +104,8 @@ function apply(w: World, s: StopState, action: StopAction): StopOutcome | "inter
     s.ask!.interruptOut = false;
     if (action.do === "kept") w.tracker.stopKept(w.request, s.ask!);
     if (action.do === "outlived") w.tracker.stopInterrupting(w.request);
-    done = action.do === "answer" || action.do === "kept" ? action.outcome : "stopped";
+    const outcome = action.do === "answer" || action.do === "kept" ? action.outcome : "stopped";
+    done = outcome !== "as-settled" ? outcome : w.tracker.stopRequestedFor === w.request ? "stopped" : "nothing-running";
     const ask = s.ask!;
     const said = done;
     w.deferred.push(() => { w.tracker.answered(w.request, ask, said); });

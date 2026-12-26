@@ -78,9 +78,9 @@ describe("PIN (holds on main): the guard arguments sdkOptions derives from the s
     expect(await verdict({ sessionKey: "telegram:-100123" }, shellCall)).toBe("rewritten");
   });
 
-  it("a group's shell call is withheld when a mounted plugin ships hooks", async () => {
+  it.runIf(sandboxed)("a configured plugin that ships hooks is not loaded for a group, so its shell call stays sandboxed", async () => {
     resetConfig();
     mockConfig.plugins = [plugin("hooked-plugin", true)];
-    expect(await verdict({ sessionKey: "telegram:-100123" }, shellCall)).toBe("deny");
+    expect(await verdict({ sessionKey: "telegram:-100123" }, shellCall)).toBe("rewritten");
   });
 });

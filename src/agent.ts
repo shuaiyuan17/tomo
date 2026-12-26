@@ -501,6 +501,7 @@ export class Agent {
     } catch (err) {
       log.error({ err }, "Could not wake the sessions owed an interrupted note");
     }
+    this.parts.usageLimitWakes.start();
   }
 
   /** Replay is recovery, never a startup prerequisite. */
@@ -558,6 +559,7 @@ export class Agent {
     this.parts.wakes.stop();
     // A turn held for a full context is not run by a stopping agent: a scheduled job is given back as refused.
     this.parts.contextBlock.stop();
+    this.parts.usageLimitWakes.stop();
     // Before any session is closed: closing empties its task set, and what is
     // still running now was interrupted, not finished.
     this.parts.runningAgents?.freeze();

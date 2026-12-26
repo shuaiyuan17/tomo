@@ -30,6 +30,7 @@ import type { RuntimeSession, StopOutcome } from "../runtime/session.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
 import type { TurnAttempt } from "./turn-request.js";
 import { transcriptHoldsMessage } from "./folded-steer.js";
+import { withRetryNote } from "./retry-note.js";
 import {
   Attempt, RequestDispatch, classifyAttemptError, retryDiedWith, type AttemptOutcome, type DispatchToken, type FoldInto, type RetryDecision, type SessionErrorOutcome,
 } from "./turn-attempts.js";
@@ -1254,7 +1255,7 @@ export class LiveSessionManager {
         if (this.readyForPrompt(turn, attempt, session)) break;
       }
       this.noteAccountSend(attempt, attempt.session);
-      text = this.attemptPrompt(turn.req, attempt.session);
+      text = this.attemptPrompt(turn.req, attempt, attempt.session);
     } catch (err) {
       return await this.attemptFailed(turn, attempt, err);
     }
@@ -1293,9 +1294,13 @@ export class LiveSessionManager {
     bound.sent = true;
   }
 
-  /** The prompt as it goes to this session: its memory note and any runtime hand-off. */
-  private attemptPrompt(req: RunWithRetryRequest, session: RuntimeSession): string {
-    return this.links.handoffPrompt(req, session, this.promptNotes.promptFor(req.key, req.contextNote, session, req.prompt));
+  /**
+   * The prompt as it goes to this session: its memory note and any runtime
+   * hand-off, and on a retry, ahead of them, what Tomo saw of the dead
+   * attempt's tool calls (`Attempt.retryNote`).
+   */
+  private attemptPrompt(req: RunWithRetryRequest, attempt: Attempt, session: RuntimeSession): string {
+    return withRetryNote(attempt.retryNote(), this.links.handoffPrompt(req, session, this.promptNotes.promptFor(req.key, req.contextNote, session, req.prompt)));
   }
 
   /**
@@ -1310,7 +1315,7 @@ export class LiveSessionManager {
     const { key, images, documents, steerAudience, onBlockAbandoned, origin, silentDelivery, onModelHolds } = req;
     const { onBlock, onPromptHandedOff } = turn;
     const onBlockRetract = attempt.onBlockRetract();
-    const { onNotRun } = attempt;
+    const { onNotRun, toolCalls } = attempt;
     attempt.sent = true;
     let outcome: AttemptOutcome;
     try {
@@ -1318,8 +1323,8 @@ export class LiveSessionManager {
         ? session.steer({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience: steerAudience, join: {
           replyContext: req.replyContext, onJoined: req.onJoined, onHandedOff: req.onHandedOff,
           onPromptHandedOff, onFolded: turn.onFolded, onNotRun,
-          canJoin: () => this.deps.isOwnAudienceTurn(key) }, attempt: attempt.folds })
-        : session.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds, attempt: attempt.folds, onNotRun, abandoned: turn.abandoned })));
+          canJoin: () => this.deps.isOwnAudienceTurn(key) }, attempt: attempt.folds, toolCalls })
+        : session.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext: req.replyContext, onPromptHandedOff, onModelHolds, attempt: attempt.folds, toolCalls, onNotRun, abandoned: turn.abandoned })));
     } catch (err) {
       return await this.attemptFailed(turn, attempt, err);
     }
@@ -1492,7 +1497,7 @@ export class LiveSessionManager {
     // an SDK error result still ran, and its new session id must be kept.
     let text: string;
     try {
-      text = this.attemptPrompt(req, retry.session);
+      text = this.attemptPrompt(req, retry, retry.session);
     } catch (promptErr) {
       // Raised as is, unclassified: composing the prompt is not the session's failure.
       return await this.settleAttempt(turn, retry, { kind: "thrown", error: promptErr });

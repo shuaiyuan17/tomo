@@ -192,6 +192,8 @@ export class LiveSession implements RuntimeSession {
   private turnSawAssistant = false;
   /** The CLI's API error text while it is the turn's last top-level assistant frame; never a reply (handleEvent). */
   private turnApiError: { kind: SdkErrorKind; text: string } | null = null;
+  /** The SDK's last rate_limit event, while it said the account is rejected: the CLI says so once, not with each failure after it. */
+  private limitRejected: { resetsAt?: number; window?: string } | undefined;
   /** Whether the turn in flight has a top-level frame of the model's own (text, thinking or a tool call). */
   private turnHadModelFrame = false;
   // Steered requests confirmed merged into the in-flight turn (we saw the CLI
@@ -966,6 +968,7 @@ export class LiveSession implements RuntimeSession {
           }
           log.info({ tool: block.name }, summarizeToolInput(block.name, block.input));
           this.publishToolStart(block);
+          this.currentRequest?.toolCalls?.started({ id: block.id, name: block.name, input: block.input });
         }
       }
     }
@@ -1185,6 +1188,11 @@ export class LiveSession implements RuntimeSession {
     this.turnApiError = null;
     this.turnHadModelFrame = false;
     const failure = stopped ? null : describeResultFailure(result, apiError ? { ...apiError, nothingRan } : undefined);
+    // A reset time already past is an earlier limit's: the error's own text is read instead.
+    if (failure && apiError?.kind === "rate_limit" && this.limitRejected?.resetsAt !== undefined && this.limitRejected.resetsAt > Date.now()) {
+      failure.limitResetsAt = this.limitRejected.resetsAt;
+      if (this.limitRejected.window !== undefined) failure.limitWindow = this.limitRejected.window;
+    }
     if (failure) {
       log.warn(
         { session: this.sessionKey, subtype: result.subtype, errors: result.errors, turns: result.num_turns },
@@ -1365,6 +1373,11 @@ export class LiveSession implements RuntimeSession {
   }
 
   private publishSignal(signal: SdkSignal): void {
+    if (signal.kind === "rate_limit") {
+      this.limitRejected = signal.status === "rejected"
+        ? { ...(signal.resetsAt !== undefined ? { resetsAt: signal.resetsAt } : {}), ...(signal.limit !== undefined ? { window: signal.limit } : {}) }
+        : undefined;
+    }
     if (signal.kind === "rate_limit" && signal.status === "rejected"
       && (signal.limit === "five_hour" || signal.limit === "seven_day")) {
       this.onSubscriptionLimit?.(signal.limit, signal.resetsAt);
@@ -1709,6 +1722,7 @@ export class LiveSession implements RuntimeSession {
           this.subagentTypeById.delete(tr.tool_use_id);
           try { this.onToolAnswered?.(tr.tool_use_id, tr.is_error === true); } catch (err) { log.warn({ err, session: this.sessionKey }, "Tool-answered callback threw"); }
           if (!agent) this.onToolContent?.(tr.tool_use_id, tr.content, [content, structured]);
+          if (!agent) this.currentRequest?.toolCalls?.answered({ id: tr.tool_use_id, isError: tr.is_error === true, content: tr.content });
         }
         const summary = summarizeToolResult(tr.content, name);
         log.info(
@@ -1856,7 +1870,7 @@ export class LiveSession implements RuntimeSession {
   }
 
   async send(options: SendOptions): Promise<string> {
-    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext, onPromptHandedOff, onModelHolds, attempt, onNotRun, abandoned } = options;
+    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext, onPromptHandedOff, onModelHolds, attempt, toolCalls, onNotRun, abandoned } = options;
     if (!this.alive) throw new Error("Session is closed");
 
     const content = buildContentBlocks(text, images, documents);
@@ -1880,6 +1894,7 @@ export class LiveSession implements RuntimeSession {
         ...(onPromptHandedOff ? { onPromptHandedOff } : {}),
         ...(onModelHolds ? { onModelHolds } : {}),
         ...(attempt ? { attempt } : {}),
+        ...(toolCalls ? { toolCalls } : {}),
         ...(onNotRun ? { onNotRun } : {}),
         replyContext,
       };
@@ -1895,7 +1910,7 @@ export class LiveSession implements RuntimeSession {
    * when merged, else with that turn's response. A plain send() when idle.
    */
   async steer(options: SteerOptions): Promise<string> {
-    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience, attempt, join = {} } = options;
+    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience, attempt, toolCalls, join = {} } = options;
     const { replyContext, onJoined, canJoin, onHandedOff, onPromptHandedOff, onFolded, onNotRun } = join;
     if (!this.alive) throw new Error("Session is closed");
     // Re-checked at injection with no await: missing audience evidence fails
@@ -1903,7 +1918,7 @@ export class LiveSession implements RuntimeSession {
     if (replyContext?.channel === "web" && (!this.isBusy() || !this.isInteractiveTurn() || canJoin?.() !== true)) {
       throw new SteerDeclinedError();
     }
-    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff, ...(onModelHolds ? { onModelHolds } : {}), ...(attempt ? { attempt } : {}), ...(onNotRun ? { onNotRun } : {}) });
+    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff, ...(onModelHolds ? { onModelHolds } : {}), ...(attempt ? { attempt } : {}), ...(toolCalls ? { toolCalls } : {}), ...(onNotRun ? { onNotRun } : {}) });
 
     // A suppressed turn never delivers its reply text, so the note travels with
     // the message saying where to answer: the asker's chat (a summoned group's
@@ -1939,6 +1954,7 @@ export class LiveSession implements RuntimeSession {
         ...(onBlockRetract ? { onBlockRetract } : {}),
         ...(onFolded ? { onFolded } : {}),
         ...(attempt ? { attempt } : {}),
+        ...(toolCalls ? { toolCalls } : {}),
         ...(onNotRun ? { onNotRun } : {}),
       };
       // Keyed on the text the CLI received (note included): that is what it

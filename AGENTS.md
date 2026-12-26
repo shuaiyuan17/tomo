@@ -41,6 +41,7 @@ Open the file yourself: it may not load on its own (editing only a test, reading
 | Tomo's home (the 3D room) | `src/home/AGENTS.md` |
 | Scheduled jobs | `src/cron/AGENTS.md` |
 | Config keys, privacy as the owner sees it | `docs/configuration.md`, `docs/permissions-and-privacy.md` |
+| Tests, CI gates, what a feature PR owes | `docs/regression-confidence.md` |
 
 ## Where things are
 

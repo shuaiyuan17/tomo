@@ -179,3 +179,28 @@ jobs:
         with:
           name: browser-evidence-${{ matrix.group }}
           path: test-results/
+
+  # One check to require on main: it passes only when every job above passed.
+  # Branch protection names this job alone, so a renamed or added shard never
+  # leaves the gate pointing at a check that no longer reports. `always()`
+  # keeps it from being skipped when a job it needs fails: a skipped required
+  # check counts as passed.
+  required:
+    name: ci passed
+    if: always()
+    needs: [static, test, opencode-contract, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+
+    steps:
+      - name: Every CI job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              echo "::error::a CI job ended as: $r"
+              exit 1
+            fi
+          done

@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("node:fs", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamFs(await importOriginal()));
 vi.mock("../src/sleep.js", async (importOriginal) => (await import("./helpers/rewrite-fs-seam.js")).seamSleep(await importOriginal()));
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compactSession } from "../src/lcm/compact.js";
 import {
@@ -208,6 +208,25 @@ describe("F6 (fixed): a verify dir a kill left empty is swept", () => {
       vi.setSystemTime(Date.now() + 2 * 60 * 60 * 1000);
       await COMPACT.rerun(w);
       expect(readFileSync(join(stranger, "not-ours.txt"), "utf8")).toBe("x");
+    } finally {
+      disposeWorld(w);
+    }
+  });
+
+  it("an empty one under an hour old is left (a check may be about to write its marker), an older one is removed", async () => {
+    const w = makeWorld();
+    try {
+      sessionFixture(w);
+      const fresh = `${w.sdkDir}-lcm-verify-${"b".repeat(32)}`;
+      const old = `${w.sdkDir}-lcm-verify-${"c".repeat(32)}`;
+      mkdirSync(fresh);
+      mkdirSync(old);
+      const nowS = Date.now() / 1000;
+      utimesSync(fresh, nowS - 50 * 60, nowS - 50 * 60);
+      utimesSync(old, nowS - 70 * 60, nowS - 70 * 60);
+      await COMPACT.rerun(w);
+      expect(existsSync(fresh)).toBe(true);
+      expect(existsSync(old)).toBe(false);
     } finally {
       disposeWorld(w);
     }

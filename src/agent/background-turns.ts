@@ -246,10 +246,10 @@ export class BackgroundTurns {
       log.info({ sessionKey: key }, `${what} skipped: the group's daily budget is used up`);
       return undefined;
     }
-    // The interrupted note it would read stays pending: the session's next turn reads it.
+    // What the wake would read (an interrupted note, a group's unanswered messages) stays where it is: the session's next turn reads it.
     if (this.deps.contextBlock.isBlocked(key)) {
-      log.info({ sessionKey: key, turn: "interrupted-message wake" }, "Automated turn skipped without a model call (the session's context is full; its note waits for the session's next turn)");
-      return false;
+      log.info({ sessionKey: key, turn: what }, "Automated turn skipped without a model call (the session's context is full; what it would answer waits for the session's next turn)");
+      return undefined;
     }
     const suppressDelivery = groupStrictDelivery(key, config);
     return this.deps.turnRunner.runTurn({

@@ -18,6 +18,8 @@ export interface SdkSessionRepairResult {
   transcriptFilled: number;
   placeholderFilled: number;
   error?: string;
+  /** Repaired, but the drain after the rename failed (`drainOldInodeAfterRename`). */
+  drainIncomplete?: true;
 }
 
 export function repairSdkSessionForResume(
@@ -129,7 +131,8 @@ function repairFromFd(path: string, fd: number, transcript: SessionMessage[], re
     result.error = errorMessage(err);
     return result;
   }
-  drainOldInodeAfterRename({ sourceFd: fd, startOffset: cursor, path, removedUuids: new Set(), summaryUuid: "", seenLateUuids });
+  const drain = drainOldInodeAfterRename({ sourceFd: fd, startOffset: cursor, path, removedUuids: new Set(), summaryUuid: "", seenLateUuids });
+  if (drain.drainIncomplete) result.drainIncomplete = true;
   result.repaired = true;
   log.warn(
     { path, changedEvents: result.changedEvents, changedBlocks: result.changedBlocks },

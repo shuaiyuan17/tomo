@@ -5,6 +5,18 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 vi.mock("../src/config.js", () => ({
   config: { lcm: { dailyFreshTail: 1, globalFreshTail: false } },
 }));
+// A drain that fails after the publish, on request: the real one never does on a healthy disk.
+const drain = vi.hoisted(() => ({ fails: false }));
+vi.mock("../src/lcm/transcript-io.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/lcm/transcript-io.js")>();
+  return {
+    ...real,
+    drainOldInodeAfterRename: (args: Parameters<typeof real.drainOldInodeAfterRename>[0]) => {
+      const result = real.drainOldInodeAfterRename(args);
+      return drain.fails ? { ...result, drainIncomplete: true } : result;
+    },
+  };
+});
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -81,7 +93,7 @@ describe("lcm tools", () => {
   let reserveCalls: string[] = [];
   let finished: unknown[] = [];
   let untriggered: unknown[] = [];
-  beforeEach(() => { reserveCalls = []; finished = []; untriggered = []; });
+  beforeEach(() => { reserveCalls = []; finished = []; untriggered = []; drain.fails = false; });
 
   function tool(opts: { noSessionId?: boolean; backgroundTasks?: number; workspaceDir?: string; name?: string } = {}): ToolHandle {
     const tools = buildLcmTools({
@@ -122,6 +134,12 @@ describe("lcm tools", () => {
     expect(existsSync(getCompactTriggerPath(sessionId, sdkSessionsDir))).toBe(true);
     // The archive holds the originals.
     expect(existsSync(join(sessionsDir, `_archive_${sessionId}.jsonl`))).toBe(true);
+  });
+
+  it("a published block whose drain failed says so in its result", async () => {
+    drain.fails = true;
+    const body = JSON.parse((await tool().handler({ level: "daily", period: "2026-09-08", summary: "9/8: two exchanges." }, {})).content[0]!.text);
+    expect(body).toMatchObject({ status: "ok", drainIncomplete: true, warning: expect.stringContaining("may be missing") });
   });
 
   it("a published block whose trigger cannot be written is reported to the daemon, which reloads the session without it", async () => {
@@ -221,6 +239,11 @@ describe("lcm tools", () => {
       expect(existsSync(getCompactTriggerPath(sessionId, sdkSessionsDir))).toBe(true);
       expect(reserveCalls).toEqual([sessionId]);
       expect(finished).toHaveLength(1);
+    });
+
+    it("a published prune whose drain failed says so in its result", async () => {
+      drain.fails = true;
+      expect(await run()).toMatchObject({ status: "ok", pruned: 1, drainIncomplete: true, warning: expect.stringContaining("may be missing") });
     });
 
     it("a published prune whose trigger cannot be written is reported to the daemon", async () => {

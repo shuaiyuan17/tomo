@@ -9,7 +9,7 @@ import { getSdkSessionPath } from "../src/sessions/index.js";
 import { summaryBlocksFromEvents, withoutHeaderForMerge, withoutHeaderForPreview } from "../src/lcm/summary-reader.js";
 import {
   writeFileSync, mkdirSync, unlinkSync, existsSync, appendFileSync, readFileSync, statSync,
-  openSync, writeSync, closeSync, rmSync, readdirSync, utimesSync,
+  openSync, writeSync, closeSync, rmSync, readdirSync, utimesSync, renameSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -304,6 +304,33 @@ describe("compactSession", () => {
       expect(warn).toHaveBeenCalledWith(expect.objectContaining({ sessionId, err: expect.anything() }), expect.stringContaining("reload trigger"));
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  it("reports a published rewrite whose drain failed as done with drainIncomplete, and logs an error", () => {
+    const events = seedFiveEvents();
+    const error = vi.spyOn(log, "error");
+    let sdkFd: number | undefined;
+    try {
+      const result = compactSession({
+        sdkSessionId: sessionId, sdkSessionsDir, fromIdx: 1, toIdx: 3,
+        expectedFirstUuid: events[1].uuid, expectedLastUuid: events[3].uuid,
+        summary: "compacted middle", transcriptPath: archivePath,
+        beforeRenameForTest: () => { sdkFd = openSync(path, "a"); },
+        afterRenameForTest: () => {
+          // A line reaches the old inode, and the drain's append to the path fails.
+          writeSync(sdkFd!, JSON.stringify({ type: "user", uuid: "late-1", parentUuid: events[4].uuid, message: { role: "user", content: "late" } }) + "\n");
+          renameSync(path, `${path}.published`);
+          mkdirSync(path);
+        },
+      });
+
+      expect(result).toMatchObject({ success: true, drainIncomplete: true });
+      expect(readFileSync(`${path}.published`, "utf-8")).toContain("\"isCompactSummary\":true");
+      expect(error).toHaveBeenCalledWith(expect.objectContaining({ path }), expect.stringContaining("drain"));
+    } finally {
+      if (sdkFd !== undefined) closeSync(sdkFd);
+      error.mockRestore();
     }
   });
 

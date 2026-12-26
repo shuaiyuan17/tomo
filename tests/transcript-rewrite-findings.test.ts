@@ -166,6 +166,25 @@ describe("F3 (fixed): nothing after the rename throws, so a published rewrite is
   });
 });
 
+describe("F8: a drain append torn by a full disk leaves the new file ending in a half line", () => {
+  it("ENOSPC part way through the drain's append: the run reports success, and the session ends in bytes the next SDK append glues onto", async () => {
+    const rename = await pointOf(COMPACT, "rename:session");
+    let held: { write: () => void } | undefined;
+    const setup: Parameters<typeof runOnce>[1] = {
+      setup: (w, app) => {
+        fsSeam().at("cli", rename, () => { held = heldAppend(w.sessionPath, appendRecord(w), app); });
+        fsSeam().at("cli", rename + 1, () => held?.write());
+      },
+    };
+    const append = (await runOnce(COMPACT, setup)).points.find((p) => p.index > rename && p.label === "appendFile:session")!.index;
+    const r = await runOnce(COMPACT, { ...setup, plan: { kind: "fault", actor: "cli", index: append, code: "ENOSPC", torn: true } });
+    expect(r.outcome).toBe("ok");
+    expect(r.facts.afterOp.triggered).toBe(true);
+    expect(r.facts.afterOp.session?.endsWith("\n"), pinnedRewrite("F8")).toBe(false);
+    expect(r.violations, pinnedRewrite("F8")).toEqual(expect.arrayContaining(["torn-session"]));
+  });
+});
+
 describe("F4 (fixed): two ungated compacts of one range archive it once", () => {
   it("a second compact just before the first takes the archive lock: the first reads the tail under the lock, archives nothing again, and refuses", async () => {
     const lock = await pointOf(COMPACT, "mkdir:archive.lock");

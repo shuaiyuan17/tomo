@@ -6,6 +6,7 @@ import { compactionArchivePath } from "../sessions/transcript-names.js";
 import type { CompactResult } from "../lcm/compact.js";
 import { BLOCK_PERIOD_HINTS, resolveBlockRange, summaryBudgetCheck, summaryBudgetReport, type BlockLevel } from "../lcm/blocks.js";
 import { DEFAULT_PRUNE_MIN_SIZE, pruneTools, type PruneToolsResult } from "../lcm/prune-tools.js";
+import { drainIncompleteReport } from "../lcm/transcript-io.js";
 import { log } from "../logger.js";
 import { compactRefusal, type CompactReservation, type UntriggeredRewrite } from "../lcm/background-gate.js";
 
@@ -110,6 +111,7 @@ export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
           eventsAfter: result.eventsAfter,
           ...(result.replaced ? { replaced: result.replaced } : {}),
           ...summaryBudgetReport(level, summaryBudgetCheck(level, args.summary)),
+          ...drainIncompleteReport(result),
           note: "The live session reloads after this turn. Reply NO_REPLY to finish the housekeeping turn.",
         }));
       },
@@ -157,6 +159,7 @@ export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
           ...(args.dry_run ? { dryRun: true } : {}),
           pruned,
           charsRemoved: result.totalCharsRemoved,
+          ...drainIncompleteReport(result),
           ...(pruned > 0 && !args.dry_run ? { note: "The live session reloads after this turn. On a housekeeping turn, reply NO_REPLY to finish." } : {}),
         }));
       },

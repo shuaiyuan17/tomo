@@ -3,6 +3,7 @@ import { computeContextStats, resolveTimeRange } from "../lcm/stats.js";
 import { readSummaryBlocks, withoutHeaderForPreview } from "../lcm/summary-reader.js";
 import { compactSessionChecked } from "../lcm/chain-check.js";
 import { DEFAULT_PRUNE_MIN_SIZE, pruneTools } from "../lcm/prune-tools.js";
+import { DRAIN_INCOMPLETE_NOTE, drainIncompleteReport } from "../lcm/transcript-io.js";
 import { resolveBlockRange, summaryBudgetCheck, summaryBudgetReport, type BlockLevel } from "../lcm/blocks.js";
 import { SessionStore, getSdkSessionPath } from "../sessions/store.js";
 import { compactionArchivePath } from "../sessions/transcript-names.js";
@@ -197,6 +198,7 @@ function registerBlockLevel(level: BlockLevel, periodOpt: { flag: string; desc: 
           eventsAfter: result.eventsAfter,
           ...(result.replaced ? { replaced: result.replaced } : {}),
           ...summaryBudgetReport(level, summaryBudgetCheck(level, opts.summary)),
+          ...drainIncompleteReport(result),
         }));
       } else {
         console.error(JSON.stringify({ status: "error", error: result.error }));
@@ -320,6 +322,7 @@ lcmCommand
         timeRange: { from: fromTime, to: toTime },
         ...(opts.blockTag ? { blockTag: opts.blockTag } : {}),
         ...(result.replaced ? { replaced: result.replaced } : {}),
+        ...drainIncompleteReport(result),
       }));
     } else {
       console.error(JSON.stringify({ status: "error", error: result.error }));
@@ -424,6 +427,7 @@ lcmCommand
       process.exit(1);
     }
 
+    if (result.drainIncomplete) console.error(DRAIN_INCOMPLETE_NOTE);
     if (result.pruned.length === 0) {
       console.log("Nothing to prune.");
       return;

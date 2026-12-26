@@ -110,6 +110,8 @@ export interface CompactResult {
   replaced?: ReplacedBlock[];
   /** Published, but the reload trigger could not be written. */
   triggerMissing?: true;
+  /** Published, but the drain after the rename failed (`drainOldInodeAfterRename`). */
+  drainIncomplete?: true;
 }
 
 /** A summary block a rebuild replaced, as reported to the caller. */
@@ -593,6 +595,7 @@ function commitRewrite(
     eventsAfter,
     ...(replaced.length > 0 ? { replaced } : {}),
     ...(triggered ? {} : { triggerMissing: true as const }),
+    ...(postRenameDrain.drainIncomplete ? { drainIncomplete: true as const } : {}),
   };
 }
 

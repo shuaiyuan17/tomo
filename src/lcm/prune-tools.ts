@@ -46,6 +46,8 @@ export interface PruneToolsResult {
   error?: string;
   /** Published, but the reload trigger could not be written. */
   triggerMissing?: true;
+  /** Published, but the drain after the rename failed (`drainOldInodeAfterRename`). */
+  drainIncomplete?: true;
 }
 
 /**
@@ -160,7 +162,11 @@ function pruneToolsWithFd(req: PruneToolsRequest, path: string, sourceFd: number
     postRenameDrained: postRenameDrain.appended,
   }, "Tool results pruned");
 
-  return { success: true, pruned, totalCharsRemoved, ...(triggered ? {} : { triggerMissing: true as const }) };
+  return {
+    success: true, pruned, totalCharsRemoved,
+    ...(triggered ? {} : { triggerMissing: true as const }),
+    ...(postRenameDrain.drainIncomplete ? { drainIncomplete: true as const } : {}),
+  };
 }
 
 /** Each tool_use's tool name, by its id. */

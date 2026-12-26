@@ -113,9 +113,10 @@ export function readSinceOffsetFromFd(
 /**
  * Lines landing on the old inode after the rename, parents in `removedUuids`
  * re-pointed at `summaryUuid`. Never throws: the rewrite is published, so a
- * failed read or append ends the drain with a warning (what it had not carried
- * yet is lost, as after its last pass) and the caller goes on to report the
- * publish and write its trigger.
+ * failed read or append ends the drain with an error logged and
+ * `drainIncomplete` (what it had not carried yet is lost, as after its last
+ * pass), and the caller goes on to report the publish, with that flag, and
+ * write its trigger.
  */
 export function drainOldInodeAfterRename(args: {
   sourceFd: number;
@@ -124,12 +125,13 @@ export function drainOldInodeAfterRename(args: {
   removedUuids: Set<string>;
   summaryUuid: string;
   seenLateUuids: Set<string>;
-}): { appended: number; partialStillPending: boolean } {
-  const progress = { appended: 0, partialStillPending: false };
+}): { appended: number; partialStillPending: boolean; drainIncomplete: boolean } {
+  const progress = { appended: 0, partialStillPending: false, drainIncomplete: false };
   try {
     drainPasses(args, progress);
   } catch (err) {
-    log.warn({ err, path: args.path }, "The drain after a published rewrite failed; a write that reached the replaced file after the rename may be lost");
+    progress.drainIncomplete = true;
+    log.error({ err, path: args.path }, "The drain after a published rewrite failed; a write that reached the replaced file after the rename may be lost");
   }
   return progress;
 }
@@ -171,6 +173,14 @@ function drainPasses(
     if (quietPasses >= 2) break;
     if (pass < 9) sleepMs(5);
   }
+}
+
+/** What a rewrite's caller tells whoever ran it when `drainIncomplete` is set. */
+export const DRAIN_INCOMPLETE_NOTE = "The rewrite was published, but carrying over a write that reached the replaced file failed: that write may be missing (see the log)";
+
+/** The fields a rewrite's JSON report adds for `drainIncomplete`. */
+export function drainIncompleteReport(result: { drainIncomplete?: true }): { drainIncomplete?: true; warning?: string } {
+  return result.drainIncomplete ? { drainIncomplete: true, warning: DRAIN_INCOMPLETE_NOTE } : {};
 }
 
 /** For rewrites that change no chain; `partial`: a line was still half-written, so do not rename. */

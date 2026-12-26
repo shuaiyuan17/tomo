@@ -19,16 +19,21 @@ interface PushedMessage {
   waiting?: WaitingTask;
 }
 
-/** What the chat gets when no phone could be reached: the text, the doorbell's line, or nothing. */
+/** What the chat gets when a phone could not be reached: the text, the doorbell's line, or nothing. */
 export interface ChatFallback { with: "text" | "line" | "nothing"; send(): Promise<void> | void }
 
 /**
  * The doorbell's ring as a notification in Tomo for iOS (src/push/). Decides
  * push, nothing, or the chat after all, so the owner hears of a message once.
- * Knows no mode and no chat: `doorbell.ts` does.
+ * The exception: a phone that starts to miss pushes sends that message to the
+ * chat too, though another phone rang, or nothing would tell the owner. While
+ * it goes on missing them, one phone that rings is enough. Knows no mode and
+ * no chat: `doorbell.ts` does.
  */
 export class PushBell {
   private about: WaitingTask | undefined;
+  /** The phones that missed the last push, and the chat was told of it. */
+  private missing: ReadonlySet<string> = new Set();
 
   constructor(private readonly deps: PushBellDeps) {}
 
@@ -68,15 +73,21 @@ export class PushBell {
       return;
     }
     const kind = message.waiting ? "waiting" : "message";
-    const sent = await this.deps.service.push({
+    const phones = await this.deps.service.push({
       kind, body: message.text,
       ...(message.waiting ? { title: message.waiting.title, task: message.waiting.id } : {}),
     }, giveUp);
+    const sent = phones.some((phone) => phone.outcome === "sent");
+    const missed = phones.filter((phone) => phone.outcome === "failed" || phone.outcome === "refused").map((phone) => phone.device);
+    const told = missed.filter((device) => this.missing.has(device));
+    const enough = sent && told.length === missed.length;
+    this.missing = new Set(told);
     // One line per push, so they can be counted afterwards.
-    log.info({ kind, reply: message.reply === true, sent, chat: sent ? "nothing" : fallback.with }, "Push");
-    if (sent) return;
+    log.info({ kind, reply: message.reply === true, sent, phones, chat: enough ? "nothing" : fallback.with }, "Push");
+    if (enough) return;
     try {
       await fallback.send();
+      this.missing = new Set(missed);
     } catch (err) {
       log.warn({ error: errorMessage(err) }, "Push: the chat could not be reached either (the message itself is in the conversation)");
     }

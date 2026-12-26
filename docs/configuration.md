@@ -417,12 +417,13 @@ With at least one phone registered:
 | Tomo for iOS | In the app, and a push | In your conversation, and a push |
 | The web UI | In the web UI, no push | In your conversation, and a push; no push while the web UI is in use |
 
-- **One or the other.** A push the relay did not take for any phone (it is down, refuses, or takes over 5 s) falls back to the chat: the full text with `"chat"`, the fixed line with `"app"`, nothing with `"app-only"`. A reply's fallback is the line, since the reply is already in the app. A relay that took the push but answered too late cannot be told from one that did not: then both ring, rather than neither.
+- **One or the other.** A phone whose push fails for now (the relay or Apple is down, or takes over 5 s) is tried once more. When no phone took the push, it falls back to the chat: the full text with `"chat"`, the fixed line with `"app"`, nothing with `"app-only"`. A reply's fallback is the line, since the reply is already in the app. A relay that took the push but answered too late cannot be told from one that did not: then both ring, rather than neither.
+- **Several phones.** When one took the push and another still did not, the chat gets that message too: the phone that missed it may be the one with you. While the same phone goes on missing them, the others are enough and the chat stays quiet, so you are not told of every message twice; once it has taken a push, its next miss counts as new.
 - **In use** means a browser tab that is visible, has the focus, and saw the pointer, a key or a scroll in the last two minutes. The app never counts.
 - A message Tomo sends you with `send_message` while it answers you in the app or the web UI stays in that conversation, and is pushed like one it sends on its own. One it addresses to a chat by name goes to that chat.
 - Messages to and from groups are never pushed. Pictures and files go to the chat as before.
 - **What leaves your Mac.** The text is shortened, encrypted for the phone with a key only the phone and this Tomo hold, and decrypted on the phone. The relay and Apple see the phone's push token, the time, the size, and whether it is a message or a task waiting for you.
-- **How many went out.** Each push is one `"Push"` line in `~/.tomo/logs/tomo.log`, without the text: `kind`, `reply`, `sent`, and `chat` (what the chat got instead: `nothing`, `text` or `line`). `grep -c '"msg":"Push"' ~/.tomo/logs/tomo.log` counts them.
+- **How many went out.** Each push is one `"Push"` line in `~/.tomo/logs/tomo.log`, without the text: `kind`, `reply`, `sent` (to any phone), `phones` (each one's outcome and tries), and `chat` (what the chat got: `nothing`, `text` or `line`). `grep -c '"msg":"Push"' ~/.tomo/logs/tomo.log` counts them.
 - With no relay, no key in the Keychain or no phone registered, everything works as if this section did not exist.
 
 ## Durable inbox

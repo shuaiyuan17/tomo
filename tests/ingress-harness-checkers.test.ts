@@ -81,6 +81,24 @@ describe("checkIngress", () => {
     expect(checkIngress(facts({ sent: [a], turns: [turn(["alpha text"], { end: "exit" }), turn(["alpha text"])], trace: [reply("alpha text"), reply("alpha text")] }))).toEqual([]);
   });
 
+  it("misdelivered: the reply of a turn that read its interrupted note (a wake turn) in another chat than its message's", () => {
+    const g = groupMsg("g", "golf text");
+    const wake = (key: string, text: string) => turn([`${NOTE(text)}\n\n<tomo-event type="inbox" name="wake">answer it</tomo-event>`], { key, systemPrompt: key === GROUP_KEY ? GROUP_PROMPT_MARK : "" });
+    const woke = (m: typeof a, key: string, chatId: string, warned = false) => checkIngress(facts({
+      sent: [m], turns: [wake(key, m.text)],
+      trace: [{ type: "deliver", world: 1, chatId, text: `${warned ? "⚠️ [harness: …]\n" : ""}re:${NOTE(m.text)}` }],
+    }));
+    // Told, and answered where the message's reply would go: clean.
+    expect(woke(a, "dm:owner", OWNER_IMSG)).toEqual([]);
+    expect(woke(g, GROUP_KEY, g.chatId)).toEqual([]);
+    // In another chat: misdelivered, a harness warning ahead of it or not.
+    expect(woke(a, "dm:owner", g.chatId)).toEqual(["misdelivered:a"]);
+    expect(woke(a, "dm:owner", g.chatId, true)).toEqual(["misdelivered:a"]);
+    expect(woke(g, GROUP_KEY, OWNER_IMSG)).toEqual(["misdelivered:g"]);
+    // A delivery quoting the note but not a turn's reply is not one.
+    expect(checkIngress(facts({ sent: [a], turns: [wake("dm:owner", a.text)], trace: [{ type: "deliver", world: 1, chatId: g.chatId, text: NOTE(a.text) }] }))).toEqual([]);
+  });
+
   it("twice in one process, rerun across processes; a retry after the CLI died is allowed", () => {
     expect(checkIngress(facts({ sent: [a], turns: [turn(["alpha text"]), turn(["alpha text"])], trace: [reply("alpha text")] }))).toEqual(["twice:a"]);
     expect(checkIngress(facts({ sent: [a], turns: [turn(["alpha text"], { end: undefined }), turn(["alpha text"], { world: 2 })], trace: [reply("alpha text", 2)] }))).toEqual(["rerun:a"]);

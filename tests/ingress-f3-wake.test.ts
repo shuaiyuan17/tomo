@@ -1,0 +1,268 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
+vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
+vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
+vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/scripted-sdk.js")).scriptedSdkModuleMock());
+
+const { withHarness, INGRESS_FAKE_TIMERS } = await import("./helpers/ingress-runner.js");
+const H = await import("./helpers/ingress-harness.js");
+const { checkIngress, factsOf, interruptedNotesOf } = await import("./helpers/ingress-checker.js");
+const { scriptedSdk } = await import("./helpers/scripted-sdk.js");
+const { heldTurn } = await import("./helpers/ingress-scenarios.js");
+const { GROUP_PROMPT_MARK, SHARED_PROMPT_MARK, agentEnv, mockConfig } = await import("./helpers/agent-mocks.js");
+const { writeRestartReasonFile } = await import("../src/restart-reason.js");
+const { DurableInbox } = await import("../src/agent/durable-inbox.js");
+const { openTomoDb } = await import("../src/db/index.js");
+const { join } = await import("node:path");
+
+beforeEach(() => { vi.useFakeTimers(INGRESS_FAKE_TIMERS); });
+afterEach(() => { vi.useRealTimers(); });
+
+type Harness = InstanceType<typeof H.IngressHarness>;
+const delivered = (h: Harness, world: number) =>
+  h.trace.flatMap((e) => (e.type === "deliver" && e.world === world ? [{ chatId: e.chatId, text: e.text }] : []));
+const turnsIn = (h: Harness, world: number) => h.turns().filter((t) => t.world === world);
+/** The wake marks on disk, read with a connection of its own. */
+const wakes = (h: Harness): string[] => {
+  const db = openTomoDb(join(h.home, "data", "tomo.db"), { readOnly: true });
+  try {
+    return db.all<{ key: string }>("SELECT key FROM meta WHERE key LIKE 'inbox_wake:%'").map((r) => r.key);
+  } finally { db.close(); }
+};
+const WAKE = 'name="wake"';
+const GIVEN_UP = /will not try again by itself/;
+
+/** World 1 holds `m`'s turn mid-tool and dies: its row is `started`. */
+async function cutShort(h: Harness, m: ReturnType<typeof H.ownerMsg>): Promise<void> {
+  scriptedSdk.script(heldTurn("g1"));
+  await h.boot();
+  await h.send(m);
+  expect(h.disk().rows.map((r) => r.status)).toEqual(["started"]);
+  h.kill("mid turn");
+}
+
+/**
+ * F3 (docs/ingress-recovery-invariants.md, fixed): a message whose turn a
+ * restart cut short is answered without the person writing again. After the
+ * replay, each session owed an interrupted note gets one turn that reads it
+ * (agent/interrupted-wakes.ts), on its own session and audience, answering
+ * in the chat the message came from; a turn already queued there at start
+ * reads it instead, and a note whose turn keeps taking Tomo down is left for
+ * the next message after two tries, the owner told once.
+ */
+describe("F3: a wake turn answers what a restart cut short", () => {
+  it("a restart notice due on the same session reads the note: one model turn, and the wake makes none", async () => {
+    await withHarness({}, async (h) => {
+      await cutShort(h, H.ownerMsg("w1", "whiskey mid turn"));
+      writeRestartReasonFile(agentEnv.restartReasonFilePath, { reason: "tomo update" });
+      await h.boot();
+      const [only, ...rest] = turnsIn(h, 2);
+      expect(rest).toEqual([]);
+      expect(only!.key).toBe(H.OWNER_KEY);
+      expect(only!.prompts[0]).toMatch(/name="interrupted"[\s\S]*whiskey mid turn[\s\S]*type="restart"/);
+      expect(only!.prompts[0]).not.toContain(WAKE);
+      expect(wakes(h)).toEqual([]);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
+      await h.stop();
+    });
+  });
+
+  it("a turn cut short by its own `tomo restart`: the restart turn continues it, no wake on top", async () => {
+    await withHarness({}, async (h) => {
+      const m = H.ownerMsg("w2", "whiskey restart yourself");
+      scriptedSdk.script(heldTurn("g1"));
+      await h.boot();
+      await h.send(m);
+      const inbox = h.current!.parts.inboxCustody.inbox!;
+      inbox.markSelfRestart([DurableInbox.idFor("imessage", H.OWNER_IMSG, "w2")], "reload config");
+      writeRestartReasonFile(agentEnv.restartReasonFilePath, { reason: "reload config", sessionKey: H.OWNER_KEY });
+      h.kill("its own restart");
+      await h.boot();
+      const turns = turnsIn(h, 2);
+      expect(turns).toHaveLength(1);
+      expect(turns[0]!.prompts[0]).toMatch(/This turn restarted Tomo itself \(reason: reload config\)[\s\S]*type="restart"/);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
+      await h.stop();
+    });
+  });
+
+  it("a replayed message on the session reads the note in its own turn: one turn, the older message first", async () => {
+    await withHarness({ config: { steering: false } }, async (h) => {
+      scriptedSdk.script(heldTurn("g1"));
+      await h.boot();
+      await h.send(H.ownerMsg("w3", "whiskey first"));
+      await h.send(H.ownerMsg("w4", "whiskey queued"));
+      expect(h.disk().rows.map((r) => [r.msgId, r.status])).toEqual([["w3", "started"], ["w4", "received"]]);
+      h.kill("mid turn");
+      await h.boot();
+      const turns = turnsIn(h, 2);
+      expect(turns).toHaveLength(1);
+      expect(turns[0]!.prompts[0]).toMatch(/name="interrupted"[\s\S]*whiskey first[\s\S]*being answered late[\s\S]*whiskey queued/);
+      expect(wakes(h)).toEqual([]);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
+      await h.stop();
+    });
+  });
+
+  it("a group's wake runs on the group's session and prompt, and answers in the group", async () => {
+    await withHarness({}, async (h) => {
+      scriptedSdk.script(heldTurn("g1"));
+      await h.boot();
+      await h.send(H.groupMsg("g1", "golf mid turn"));
+      h.kill("mid turn");
+      await h.boot();
+      const turns = turnsIn(h, 2);
+      expect(turns.map((t) => t.key)).toEqual([H.GROUP_KEY]);
+      expect(turns[0]!.systemPrompt).toContain(GROUP_PROMPT_MARK);
+      expect(turns[0]!.prompts[0]).toContain(WAKE);
+      expect(delivered(h, 2).map((d) => d.chatId)).toEqual(["-1001"]);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
+      await h.stop();
+    });
+  });
+
+  it("a strict-delivery group's wake runs, and its text stays out of the group", async () => {
+    await withHarness({ config: { groupPolicies: { [H.GROUP_KEY]: { strictDelivery: true } } } as never }, async (h) => {
+      scriptedSdk.script(heldTurn("g1"));
+      await h.boot();
+      await h.send(H.groupMsg("g2", "golf strict"));
+      h.kill("mid turn");
+      await h.boot();
+      expect(turnsIn(h, 2).map((t) => t.key)).toEqual([H.GROUP_KEY]);
+      expect(delivered(h, 2)).toEqual([]);
+      await h.stop();
+    });
+  });
+
+  for (const [what, before] of [
+    ["paused", (h: Harness) => { h.current!.parts.pauses.pause(H.GROUP_KEY); }],
+    ["no longer allowlisted", () => { mockConfig.channelAllowlists = { telegram: [] }; }],
+  ] as const) {
+    it(`a group ${what} is not woken: the note waits for its next turn`, async () => {
+      await withHarness({}, async (h) => {
+        scriptedSdk.script(heldTurn("g1"));
+        await h.boot();
+        const cut = H.groupMsg("g3", "golf left alone");
+        await h.send(cut);
+        if (what === "paused") before(h);
+        h.kill("mid turn");
+        if (what !== "paused") before(h);
+        await h.boot();
+        expect(turnsIn(h, 2)).toEqual([]);
+        expect(delivered(h, 2)).toEqual([]);
+        expect(interruptedNotesOf(factsOf(h), cut).map((n) => n.key)).toEqual([H.GROUP_KEY]);
+        expect(wakes(h)).toEqual([]);
+        expect(checkIngress(factsOf(h), { final: true })).toEqual(["waiting:g3"]);
+        await h.stop();
+      });
+    });
+  }
+
+  it("a message too old to answer is not woken (a long downtime, a backup restored): the note waits", async () => {
+    await withHarness({}, async (h) => {
+      await cutShort(h, H.ownerMsg("w5", "whiskey long ago"));
+      vi.setSystemTime(Date.now() + 7 * 60 * 60_000);
+      await h.boot();
+      expect(turnsIn(h, 2)).toEqual([]);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual(["waiting:w5"]);
+      await h.stop();
+    });
+  });
+
+  it("the note says what the record shows was sent after the message", async () => {
+    // A reply delivered and recorded, the process dying before the done mark.
+    await withHarness({ crash: [{ world: 1, kind: "inbox.done" }] }, async (h) => {
+      await h.boot();
+      await h.send(H.ownerMsg("w6", "whiskey answered"));
+      await h.boot();
+      expect(turnsIn(h, 2)[0]!.prompts[0]).toMatch(/whiskey answered\n {2}\[Tomo's record shows something sent in this conversation after it: check it before answering again\.\]/);
+      await h.stop();
+    });
+    // Delivered, the process dying before the record: the record cannot say.
+    await withHarness({ crash: [{ world: 1, kind: "send" }] }, async (h) => {
+      await h.boot();
+      await h.send(H.ownerMsg("w7", "whiskey cut at send"));
+      await h.boot();
+      expect(turnsIn(h, 2)[0]!.prompts[0]).toMatch(/whiskey cut at send\n {2}\[Tomo's record shows nothing sent after it \(a reply going out the moment Tomo stopped may still have arrived\)\.\]/);
+      await h.stop();
+    });
+  });
+
+  it("a wake whose turn takes Tomo down is tried twice, then left for the next message, and the owner is told once", async () => {
+    const crash = [{ world: 2, kind: "pull" as const }, { world: 3, kind: "pull" as const }];
+    await withHarness({ crash }, async (h) => {
+      const cut = H.ownerMsg("w8", "whiskey poison");
+      await cutShort(h, cut);
+      await h.boot();
+      await h.boot();
+      expect(h.worlds.map((w) => w.alive)).toEqual([false, false, false]);
+      // Each start after an unclean stop counted its dispatch first.
+      expect(h.points.filter((p) => p.kind === "inbox.wake").map((p) => p.world)).toEqual([2, 2, 3]);
+      await h.boot();
+      expect(turnsIn(h, 4)).toEqual([]);
+      expect(delivered(h, 4).map((d) => [d.chatId, GIVEN_UP.test(d.text)])).toEqual([[H.OWNER_IMSG, true]]);
+      expect(h.disk().notes.map((n) => n.key)).toEqual([H.OWNER_KEY]);
+      expect(wakes(h)).toEqual([]);
+      // Another unclean start: no wake, and no second notice.
+      h.kill("again");
+      await h.boot();
+      expect(turnsIn(h, 5)).toEqual([]);
+      expect(delivered(h, 5)).toEqual([]);
+      // The owner's next message carries the note.
+      await h.send(H.ownerMsg("w9", "whiskey next"));
+      expect(turnsIn(h, 5)[0]!.prompts[0]).toMatch(/whiskey poison[\s\S]*whiskey next$/);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
+      await h.stop();
+    });
+  });
+
+  it("a wake a clean stop cuts short runs again at the next start, uncounted", async () => {
+    await withHarness({}, async (h) => {
+      await cutShort(h, H.ownerMsg("w10", "whiskey stopped"));
+      scriptedSdk.script(heldTurn("g2"));
+      await h.boot();
+      expect(turnsIn(h, 2).map((t) => t.prompts[0]!.includes(WAKE))).toEqual([true]);
+      await h.stop();
+      expect(wakes(h)).toEqual([`inbox_wake:${H.OWNER_KEY}`]);
+      await h.boot();
+      const again = turnsIn(h, 3);
+      expect(again.map((t) => t.prompts[0]!.includes(WAKE))).toEqual([true]);
+      // A clean start neither counts nor gives up.
+      expect(h.points.filter((p) => p.kind === "inbox.wake" && p.world === 3)).toHaveLength(1);
+      expect(delivered(h, 3).map((d) => d.chatId)).toEqual([H.OWNER_IMSG]);
+      expect(wakes(h)).toEqual([]);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
+      await h.stop();
+    });
+  });
+
+  it("a wake whose CLI dies (and dies again on its retry) puts the note back and is not tried again", async () => {
+    await withHarness({ fault: { world: 2, on: "pull", kind: "ioerr", times: 2 } }, async (h) => {
+      await cutShort(h, H.ownerMsg("w11", "whiskey cli died"));
+      await h.boot();
+      expect(h.trace.filter((e) => e.type === "fault")).toHaveLength(2);
+      await h.advance(10 * 60_000);
+      // No wake turn finished, no other started, and the note is kept, marked possibly partly answered.
+      expect(turnsIn(h, 2).every((t) => t.end !== "result")).toBe(true);
+      expect(h.disk().notes.map((n) => n.note)).toEqual([expect.stringContaining("you may already have partly answered it")]);
+      expect(wakes(h)).toEqual([]);
+      await h.send(H.ownerMsg("w12", "whiskey after"));
+      expect(turnsIn(h, 2).at(-1)!.prompts[0]).toMatch(/whiskey cli died[\s\S]*whiskey after$/);
+      expect(checkIngress(factsOf(h), { final: true })).toEqual([]);
+      await h.stop();
+    });
+  });
+
+  it("the owner's wake is on the owner's full prompt, not the shared one", async () => {
+    await withHarness({}, async (h) => {
+      await cutShort(h, H.ownerMsg("w13", "whiskey private"));
+      await h.boot();
+      const [wake] = turnsIn(h, 2);
+      expect(wake!.key).toBe(H.OWNER_KEY);
+      expect(wake!.systemPrompt).not.toContain(SHARED_PROMPT_MARK);
+      expect(wake!.systemPrompt).not.toContain(GROUP_PROMPT_MARK);
+      await h.stop();
+    });
+  });
+});

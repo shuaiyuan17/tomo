@@ -178,6 +178,42 @@ export class BackgroundTurns {
     return this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId);
   }
 
+  /**
+   * A turn that answers what a restart cut short on `key`
+   * (agent/interrupted-wakes.ts), on the interrupted note it drains. Its reply
+   * goes to `target`, the chat a reply to the message would have gone to, as
+   * a reply would: no doorbell, and a strict-delivery group's text kept out
+   * of the chat. Its errors stay out of the chat (nobody asked for this turn
+   * just now) and reach the owner. A group over its daily budget is not woken.
+   */
+  async runInterruptedWake(key: string, prompt: string, target: { channel: Channel; chatId: string }): Promise<boolean> {
+    if (isGroupSessionKey(key) && this.overBudget(key)) {
+      log.info({ sessionKey: key }, "Interrupted-message wake skipped: the group's daily budget is used up");
+      return false;
+    }
+    const suppressDelivery = groupStrictDelivery(key, config);
+    return turnRan(await this.deps.turnRunner.runTurn({
+      key,
+      source: "cron",
+      usage: { source: "restart", ...(triggerSnippet(prompt) ? { trigger: triggerSnippet(prompt) } : {}) },
+      prompt: suppressDelivery ? withUndeliveredReplyNote(prompt) : prompt,
+      stampChannelName: target.channel.name,
+      delivery: { kind: "send", channel: target.channel, chatId: target.chatId, suppressDelivery, suppressedLog: "Interrupted-message wake output kept out of the chat (strict delivery)" },
+      silentMatcher: isSilentReply,
+      silentLog: "Interrupted-message wake completed silently (nothing owed)",
+      transcript: "on-delivery",
+      errors: {
+        visibleError: "continuity",
+        response: "note-only",
+        responseSuppressedLog: "Interrupted-message wake returned an agent error response",
+        thrown: "note-only",
+        thrownSuppressedLog: "Interrupted-message wake error kept out of the chat",
+        thrownLogMessage: "Interrupted-message wake failed",
+        ownerNotice: this.deps.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.interruptedMessage")),
+      },
+    }));
+  }
+
   /** A background turn a previous run left waiting. */
   runStoredBackgroundTurn(key: string, turn: BackgroundTurn, waiting: WaitingTurn): Promise<TurnEnd> {
     if (turn.via === "restart") {

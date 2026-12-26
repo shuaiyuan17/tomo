@@ -30,7 +30,7 @@ function replayWith(record: InboxRecord) {
     setPendingNotes: (key, notes) => { stored.set(key, notes); },
     setPendingNotesWith: (key, notes, also) => { also(); stored.set(key, notes); },
   });
-  const inbox = { markDoneOrThrow: () => {}, markDone: () => {}, countReplays: () => {} };
+  const inbox = { markDoneOrThrow: () => {}, markDone: () => {}, countReplays: () => {}, markWakeDueOrThrow: () => {} };
   const deps = {
     inbox: () => inbox,
     router: { ownerSessionKey: () => OWNER },
@@ -41,6 +41,7 @@ function replayWith(record: InboxRecord) {
     transcript: { recordInboundItems: () => {} },
     waitNotices: { tellDeferredGivenUp: async () => true },
     notifyOwner: async () => true,
+    sessions: { get: () => ({ messages: [] }) },
   } as unknown as InboxReplayDeps;
   new InboxReplay(deps).replayInbox([record], { countReplays: true });
   return queue;

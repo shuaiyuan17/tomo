@@ -93,6 +93,15 @@ function replyDelivered(delivered: ReadonlyArray<{ world: number; text: string }
 /** A delivery that is a reply to a turn `m` started (`re:<prompt>`, with its text outside the prompt's envelopes). */
 const isReplyTo = (text: string, m: Pick<Msg, "text">): boolean => text.startsWith("re:") && outsideEnvelopes(text).includes(m.text);
 
+/**
+ * A delivery that is the reply of a turn that read `m` in an interrupted note
+ * (the wake turn after a restart): its `re:<prompt>` carries the note. The
+ * reply answers `m`, so it goes where `m`'s reply would. A harness warning
+ * may come first (the note's envelope reads as a forged marker).
+ */
+const answersNoteOf = (text: string, m: Pick<Msg, "text">): boolean =>
+  /(^|\n)re:/.test(text) && (text.match(INTERRUPTED) ?? []).some((note) => note.includes(m.text));
+
 /** Every interrupted-turn note quoting `m`: read by a turn that completed, or still on disk, with the session it is for. */
 export function interruptedNotesOf(f: Pick<RunFacts, "turns" | "disk">, m: Pick<Msg, "text">): Array<{ key: string; note: string; turn?: TurnRecord }> {
   return [
@@ -153,7 +162,8 @@ export function checkIngress(f: RunFacts, opts: CheckOptions = {}): string[] {
 
     // Its reply reaches its own chat (the owner's: any of their chats), once per turn that answered it.
     const replies = delivered.filter((d) => isReplyTo(d.text, m));
-    if (replies.some((d) => (m.isGroup ? d.chatId !== m.chatId : !ownerChats.has(d.chatId)))) add(`misdelivered:${m.id}`);
+    const misplaced = (d: { chatId: string }) => (m.isGroup ? d.chatId !== m.chatId : !ownerChats.has(d.chatId));
+    if (replies.some(misplaced) || delivered.some((d) => answersNoteOf(d.text, m) && misplaced(d))) add(`misdelivered:${m.id}`);
     const starters = takes.filter((t) => outsideEnvelopes(t.turn.prompts[0] ?? "").includes(m.text)).length;
     if (replies.length > Math.max(starters, 1)) add(`delivered-twice:${m.id}`);
 

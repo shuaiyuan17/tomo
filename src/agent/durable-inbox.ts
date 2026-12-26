@@ -8,6 +8,7 @@ import { isRawJsonlLine, parseJsonl } from "../jsonl.js";
 import { log } from "../logger.js";
 import type { SessionResolution } from "../router.js";
 import { fileTimestamp } from "../sessions/transcript-names.js";
+import type { ReplyTarget } from "../sessions/types.js";
 
 /**
  * Durable inbound inbox: one `inbox` row in `tomo.db` per message, committed
@@ -84,7 +85,21 @@ export type AcceptResult =
   | { status: "unpersisted"; reason: "closed" | "failed" };
 
 /** A write the inbox makes, as named to the test fault seam. */
-export type InboxWrite = "accept" | "recorded" | "waiting" | "replay" | "start" | "selfRestart" | "done" | "cleanStop";
+export type InboxWrite = "accept" | "recorded" | "waiting" | "replay" | "start" | "selfRestart" | "done" | "cleanStop" | "wake";
+
+/**
+ * A session owed a turn that reads the interrupted note just queued for it
+ * (agent/interrupted-wakes.ts), kept until that turn ends in a live process.
+ * Where and when its newest message was received, since its record is closed
+ * with the note.
+ */
+export interface WakeMark {
+  /** Starts after an unclean stop that dispatched this wake. */
+  attempts: number;
+  replyTarget: ReplyTarget;
+  inbound: { channel: string; chatId: string; isGroup: boolean };
+  receivedAt: number;
+}
 
 export interface DurableInboxOptions {
   /** Tomo's database (`RuntimePaths.dbPath`). */
@@ -116,6 +131,10 @@ const INBOX_EXPORTED_KEY = "legacy_inbox_exported";
 
 /** `meta` row: the last run stopped cleanly and no run has started since (see {@link DurableInbox.takeCleanStop}). */
 const INBOX_CLEAN_STOP_KEY = "inbox_clean_stop";
+
+/** `meta` rows `inbox_wake:<session key>`: a {@link WakeMark} each. `;` follows `:`, so the two bound every such key. */
+const WAKE_PREFIX = "inbox_wake:";
+const WAKE_PREFIX_END = "inbox_wake;";
 
 /** The old log's file name, in `data/`. */
 export const LEGACY_INBOX_FILENAME = "inbox.jsonl";
@@ -639,6 +658,74 @@ export class DurableInbox {
       });
     } catch (err) {
       log.warn({ err, path: this.dbPath }, "Durable inbox: could not record a self-restart");
+    }
+  }
+
+  /**
+   * `key` is owed a turn that reads the interrupted note queued for it, in
+   * the caller's transaction (with that note and the records' done marks):
+   * a crash leaves the note and its mark, or neither. A mark already there
+   * keeps its attempts, so a note that keeps taking Tomo down is still
+   * counted. Throws on a failed write.
+   */
+  markWakeDueOrThrow(key: string, due: Omit<WakeMark, "attempts">): void {
+    if (this.closed) return;
+    this.write("wake", [key], () => {
+      const attempts = this.wakeMark(key)?.attempts ?? 0;
+      setMeta(this.db, WAKE_PREFIX + key, JSON.stringify({ ...due, attempts } satisfies WakeMark));
+    });
+  }
+
+  /** Sessions owed a wake: due this start, or left by a run that ended before its wake did. Empty when unreadable. */
+  wakes(): Map<string, WakeMark> {
+    const out = new Map<string, WakeMark>();
+    try {
+      for (const { key } of this.db.all<{ key: string }>("SELECT key FROM meta WHERE key >= ? AND key < ? ORDER BY key", WAKE_PREFIX, WAKE_PREFIX_END)) {
+        const session = key.slice(WAKE_PREFIX.length);
+        const mark = this.wakeMark(session);
+        if (mark) out.set(session, mark);
+      }
+    } catch (err) {
+      log.warn({ err, path: this.dbPath }, "Durable inbox: could not read the wakes owed; none this start");
+    }
+    return out;
+  }
+
+  /** One more start dispatched `key`'s wake, written before it runs. False when it could not be written. */
+  countWake(key: string): boolean {
+    return this.writeWake(key, (mark) => setMeta(this.db, WAKE_PREFIX + key, JSON.stringify({ ...mark, attempts: mark.attempts + 1 })));
+  }
+
+  /** `key`'s wake is over (or will not run). False when that could not be written. */
+  clearWake(key: string): boolean {
+    return this.writeWake(key, () => { deleteMeta(this.db, WAKE_PREFIX + key); });
+  }
+
+  private writeWake(key: string, fn: (mark: WakeMark) => void): boolean {
+    if (this.closed) return false;
+    this.flushHeld();
+    try {
+      this.write("wake", [key], () => {
+        const mark = this.wakeMark(key);
+        if (mark) fn(mark);
+      });
+      return true;
+    } catch (err) {
+      log.warn({ err, path: this.dbPath, sessionKey: key }, "Durable inbox: could not update a wake mark");
+      return false;
+    }
+  }
+
+  /** A mark that does not parse is left as it is and read as none. */
+  private wakeMark(key: string): WakeMark | undefined {
+    const raw = metaValue(this.db, WAKE_PREFIX + key);
+    if (raw === undefined) return undefined;
+    try {
+      const mark = JSON.parse(raw) as WakeMark;
+      return typeof mark.attempts === "number" && typeof mark.receivedAt === "number" && mark.replyTarget && mark.inbound ? mark : undefined;
+    } catch {
+      log.warn({ sessionKey: key }, "Durable inbox: a wake mark does not parse; left as it is");
+      return undefined;
     }
   }
 

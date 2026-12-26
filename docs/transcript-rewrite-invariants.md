@@ -214,6 +214,7 @@ In order of value:
 3. The daemon side of the trigger: `reloadDueBeforeTurn`, reservations, `finish`. Unit tests hold the in-daemon reload without a trigger; nothing runs a rewriter process killed against a live daemon (F2).
 4. `fs/promises` paths.
 5. Two live daemons: the pid file prevents it.
+6. `prepareResume` reads `sessions.get(key).messages` before the repair, outside its catch. It throws only on a cache miss for a transcript that opens but cannot be read (EIO, or a directory at its path: `readSync` in `iterateJsonlBackwardsSync`); one that will not open (EACCES) reads as empty, and the repair then fills empty blocks with the placeholder instead of the transcript's text. A throw rejects `createLiveSession` and fails that turn, not the daemon; a turn for an inbound message has usually read the same session first (`inbound-transcript.ts`), so it fails there. Not a rewrite hazard; left as is.
 
 Judged not worth a harness:
 

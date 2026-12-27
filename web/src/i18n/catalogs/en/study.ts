@@ -167,9 +167,9 @@ export const study = {
         hint: "Needs an API key or environment variables? Paste JSON instead.",
         badName: "Give it a name: letters, digits, dots, dashes and underscores.", noTarget: "Give a command to run or a URL.",
       },
-      toggle: { on: "Turn {{name}} on", off: "Turn {{name}} off" },
+      toggle: { on: "Turn {{name}} on", off: "Turn {{name}} off" }, more: "More for {{name}}",
       remove: {
-        label: "Remove {{name}}", confirmTitle: "Remove {{name}}?",
+        confirmTitle: "Remove {{name}}?",
         confirmBody: "Deletes its entry from config.json; the old file is kept as config.json.bak. It stays loaded until Tomo restarts.",
         action: "Remove", running: "Removing…",
       },

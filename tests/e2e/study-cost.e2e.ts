@@ -118,6 +118,7 @@ it("the picked day leads, with the calendar beside its total where there is room
   const boxes = (target: Page) => target.evaluate(() => {
     const box = (el: Element | null) => { const r = el!.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
     return { total: box(document.querySelector('[data-testid="day-cost"]')), calendar: box(document.querySelector('#study section[aria-label="Ten weeks"]')),
+      said: box(document.querySelector('[data-testid="day-cost"] + p')), glance: box(document.querySelector('#study section[aria-label="At a glance"]')),
       chart: box(document.querySelector('#study [role="group"][aria-label="Cost by hour"]')) };
   });
   const page = await open({ viewport: { width: 1280, height: 900 } });
@@ -128,6 +129,14 @@ it("the picked day leads, with the calendar beside its total where there is room
   // The day's chart runs under both, across the column.
   expect(wide.chart.top).toBeGreaterThan(Math.max(wide.total.bottom, wide.calendar.bottom));
   expect(wide.chart.right).toBeGreaterThan(wide.calendar.left);
+  // Wider still, the figures are one row and the calendar is taller than the column beside it: what is left over is shared over and under the figures, not one hole between them and the day's total.
+  const roomy = await open({ viewport: { width: 1700, height: 900 } });
+  await browserExpect(roomy.getByRole("region", { name: longDay(day(0)) }).getByTestId("day-cost")).toBeVisible();
+  const most = await boxes(roomy);
+  const spare = most.calendar.bottom - most.said.bottom - (most.glance.bottom - most.glance.top) - 22;
+  expect(spare).toBeGreaterThan(8);
+  expect(most.glance.top - most.said.bottom - 22, `${spare} spare`).toBeCloseTo(spare / 2, 0);
+  await roomy.close();
 
   // While the next day loads, the chart and lists keep their room: the sections under them go to their new place, never up and back.
   const who = "#study section[aria-label='Who started it']";

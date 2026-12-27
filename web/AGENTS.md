@@ -8,7 +8,7 @@ Strict React/TypeScript, Tailwind v4, shadcn/ui components (`src/components/ui`,
 
 ## Edges
 
-What sets things apart, in this order, and no further than it takes: **space** between siblings; **one step of fill** for a region or a block to read (code, a link: `bg-block`; a chip: `bg-foreground/[0.07]`), with no edge; **a shadow** only on what floats over the page and goes away (a menu, a dialog), with no edge; **a 1px line** only between the rows of one list or table, and round a field to type in. Never two of them on one thing. The bar at the side is markdown's block quote alone. Corners: 6px small parts, 10px controls, 12px blocks, 16–18px bubbles and panels. Older surfaces (activity cards) are not there yet. A Study page is built from `src/study-ui.tsx` (its header says how): rows on the paper, never a card.
+What sets things apart, in this order, and no further than it takes: **space** between siblings; **one step of fill** for a region or a block to read (code, a link: `bg-block`; a chip: `bg-foreground/[0.07]`), with no edge; **a shadow** only on what floats over the page and goes away (a menu, a dialog), with no edge; **a 1px line** only between the rows of one list or table, and round a field to type in. Never two of them on one thing. The bar at the side is markdown's block quote alone. Corners: 6px small parts, 10px controls, 12px blocks, 16–18px bubbles and panels. Older surfaces (activity cards) are not there yet. A Study page is built from `src/study-ui.tsx` (its header says how): rows on the paper, never a card. At a row's end: the row's own control (done, pause, on / off), then one `RowMenu` ("…") for the rest; what removes the row is in that menu, never a button of its own.
 
 ## Motion
 

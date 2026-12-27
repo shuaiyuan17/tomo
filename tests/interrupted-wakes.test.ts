@@ -47,7 +47,7 @@ function setup(marks: Record<string, WakeMark>, over: Partial<Deps> = {}) {
   const deps: Deps = {
     inbox: () => inbox as never,
     router: { isAllowed: () => true, ownerSessionKey: () => OWNER },
-    pauses: { isPaused: () => false },
+    pauses: { state: () => "clear" },
     pendingNotesQueue: { peekNotes: (key) => notes.get(key) ?? [] },
     getChannel: (name) => (["imessage", "telegram"].includes(name) ? channel(name) : undefined),
     summonedDmKeyForGroupSession: () => undefined,
@@ -178,13 +178,22 @@ describe("InterruptedWakes", () => {
     expect(s.tasks).toEqual([]);
   });
 
+  it("no wake this run for a group whose pause is unknown (pauses.json unreadable): the mark stays, unspent, for a start that can read the file", () => {
+    const s = setup({ [GROUP]: groupMark() }, { pauses: { state: (k: string) => (k === GROUP ? "unknown" : "clear") } });
+    s.wakes.wakeAfterStart(none, { countAttempts: true });
+    expect(s.tasks).toEqual([]);
+    expect(s.inbox.clearWake).not.toHaveBeenCalled();
+    expect(s.inbox.countWake).not.toHaveBeenCalled();
+    expect(s.stored.get(GROUP)?.attempts).toBe(0);
+  });
+
   for (const [what, marks, over, replay] of [
     ["a sub-session", { "task:t1": mark() }, {}, none],
     ["a space", { "space:s1": mark() }, {}, none],
     ["a session a replayed message of its own reads first", { [OWNER]: mark() }, {}, { ...none, replayedOn: new Set([OWNER]) }],
     ["a message too old to answer", { [OWNER]: mark({ receivedAt: Date.now() - 7 * 60 * 60_000 }) }, {}, none],
     ["a passive group's message that did not address Tomo", { [GROUP]: groupMark({ mentioned: false }) }, {}, none],
-    ["a paused group", { [GROUP]: groupMark() }, { pauses: { isPaused: (k: string) => k === GROUP } }, none],
+    ["a paused group", { [GROUP]: groupMark() }, { pauses: { state: (k: string) => (k === GROUP ? "paused" : "clear") } }, none],
     ["a group no longer allowlisted", { [GROUP]: groupMark() }, { router: { isAllowed: () => false, ownerSessionKey: () => OWNER } }, none],
     ["a group summoned into the owner's session", { [GROUP]: groupMark() }, { summonedDmKeyForGroupSession: () => OWNER }, none],
     ["a stop under way", { [OWNER]: mark() }, { isStopping: () => true }, none],

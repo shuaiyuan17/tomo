@@ -25,7 +25,7 @@
 // backlog then every later row, in ROWID order, Tomo's own `is_from_me` rows
 // included, as imsg emits them), and, without `since_rowid`, from the newest
 // row on, as imsg starts from "now" (an assumption the channel's own code
-// shares; docs/channel-journeys.md CJ2 rests on it); sends that put an `is_from_me` row in the
+// shares, and the one it falls back to while chat.db cannot be read); sends that put an `is_from_me` row in the
 // database and answer with its GUID; RPC error responses (definite refusals),
 // a child that dies with a request in flight (ambiguous), one that never
 // answers; process death (`kill`): a dead process's children never answer

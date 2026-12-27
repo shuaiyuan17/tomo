@@ -20,7 +20,7 @@ import { errorMessage } from "../error-text.js";
 import { ATTACHMENT_SEND, OwnAddressWatch, SelfEchoGuard, destinationOfMessage, recentReceivingAddresses } from "./imsg-self-echo.js";
 import { loadNodeSqlite } from "../db/sqlite.js";
 import { startTypingLoop } from "./typing-loop.js";
-import { DEFAULT_INBOUND_WATCHDOG_INTERVAL_MS, ImsgInboundWatchdog, newestInboundRowAfter } from "./imsg-inbound-watchdog.js";
+import { DEFAULT_INBOUND_WATCHDOG_INTERVAL_MS, ImsgInboundWatchdog, newestInboundRowAfter, newestRowId } from "./imsg-inbound-watchdog.js";
 import { composeInboundText, isImessageService, parseWatchRowCommand, readWatchRowFields, withoutAttachmentPlaceholders, type ImsgWatchRowFields, type WatchRowCommand } from "./imsg-watch-row.js";
 import { realPathOf, replyFiles, shelfLinksFor, type ReplyFiles, type ShelfAttachment, type ShelfLinkOptions, type ShelfLinkPlan } from "./shelf-links.js";
 
@@ -116,6 +116,7 @@ export class ImsgChannel implements Channel {
     this.rpc = new ImsgRpcClient(config, {
       onWatchMessage: (data, generation) => this.handleWatchMessage(data, generation),
       onLaneRestartsExhausted: ({ restarts, windowMs }) => this.reportLaneRestartsExhausted(restarts, windowMs),
+      newestRowId: () => this.withChatDb((db) => newestRowId(db)),
     });
     this.inboundWatchdog = new ImsgInboundWatchdog({
       isStopping: () => this.rpc.isStopping,

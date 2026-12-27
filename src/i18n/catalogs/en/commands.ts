@@ -3,6 +3,8 @@ export const commands = {
   restoring: "♻️ Restore is already in progress. Restarting Tomo...",
   dmOnly: "⚠️ /{{command}} is only available in an owner's private DM.",
   groupOnly: "⚠️ /{{command}} only works in group chats.",
+  notSaved: "⚠️ This could not be saved to disk, so it holds only until Tomo restarts. Tomo tries to save it again with the next messages here.",
+  notSavedUnreadable: "⚠️ This holds only until Tomo restarts: the file it is kept in could not be read when Tomo started, so Tomo saves nothing to it until it is fixed and Tomo restarts.",
   noOwner: "⚠️ No owner is configured, so /{{command}} is locked. On the machine running Tomo, run `tomo config` and set yourself as the owner (bind your handle on this channel), then try again.",
   noOwnerRetry: "⚠️ No owner is configured, so /{{command}} is locked. On the machine running Tomo, run `tomo config` and set yourself as the owner (bind your handle on this channel), then try /{{command}} again.",
   sentToDm: "Sent to your DM.",

@@ -42,7 +42,7 @@ interface World {
   outcomes: Array<boolean | "cut" | UsageLimitHit>;
   /** Runs while a wake waits on its session's queue. */
   whileQueued: { run?: () => void };
-  state: { stopping: boolean; paused: Set<string>; allowed: boolean; summoned: Set<string>; reachable: boolean; saveFails: boolean; contextFull: Set<string> };
+  state: { stopping: boolean; paused: Set<string>; unknownPause: Set<string>; allowed: boolean; summoned: Set<string>; reachable: boolean; saveFails: boolean; contextFull: Set<string> };
 }
 
 const ended = (end: TurnOutcome["end"], facts: Partial<TurnOutcome> = {}): TurnOutcome => ({ end, empty: false, stopped: false, cutShort: false, ...facts });
@@ -52,7 +52,7 @@ let dbPath: string;
 
 function world(): World {
   const store = new UsageLimitWakeStore(dbPath);
-  const state: World["state"] = { stopping: false, paused: new Set(), allowed: true, summoned: new Set(), reachable: true, saveFails: false, contextFull: new Set() };
+  const state: World["state"] = { stopping: false, paused: new Set(), unknownPause: new Set(), allowed: true, summoned: new Set(), reachable: true, saveFails: false, contextFull: new Set() };
   const runs: WakeRun[] = [];
   const outcomes: World["outcomes"] = [];
   const whileQueued: World["whileQueued"] = {};
@@ -64,7 +64,7 @@ function world(): World {
       delete: (key) => store.delete(key),
     },
     router: { isAllowed: () => state.allowed },
-    pauses: { isPaused: (key) => state.paused.has(key) },
+    pauses: { state: (key) => (state.paused.has(key) ? "paused" : state.unknownPause.has(key) ? "unknown" : "clear") },
     getChannel: (name) => (name === "imessage" || name === "telegram" ? channel(name) : undefined),
     summonedDmKeyForGroupSession: (key) => (state.summoned.has(key) ? "dm:owner" : undefined),
     enqueueForSession: async (_key, task) => { whileQueued.run?.(); await task(); },
@@ -440,6 +440,27 @@ describe("UsageLimitWakes: across a restart", () => {
     await advance(1);
     expect(after.runs).toHaveLength(1);
     expect(before.runs).toEqual([]);
+  });
+
+  it("a group whose pause is unknown (pauses.json unreadable) is not woken this run, and its mark is kept for a start that can read the file", async () => {
+    const before = world();
+    before.wakes.missed(GROUP_A, { detail: LIMIT_1 }, from(GROUP_A, true));
+    before.wakes.stop();
+    await advance(6 * 60 * MINUTE);
+
+    const unreadable = world();
+    unreadable.state.unknownPause.add(GROUP_A);
+    unreadable.wakes.start();
+    await advance(60 * MINUTE);
+    expect(unreadable.runs).toEqual([]);
+    // Not retried this run: the mark left the schedule, and stays on disk unspent.
+    expect(unreadable.store.load().get(GROUP_A)?.dueAt).toBeDefined();
+    unreadable.wakes.stop();
+
+    const readable = world();
+    readable.wakes.start();
+    await advance(MINUTE);
+    expect(readable.runs).toHaveLength(1);
   });
 
   it("a wake whose time passed while Tomo was down runs shortly after the start, once", async () => {

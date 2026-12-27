@@ -19,12 +19,10 @@ vi.setConfig({ testTimeout: 60_000 });
 beforeAll(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
 
 /**
- * K1: a failed rewrite is logged and the change lives in memory only: the
- * command answers as if it held, and a restart undoes it (K1p for /pause and
- * /resume, K1d for /dismiss, K1s for /summon; each command's own finding id).
+ * A failed rewrite keeps the change in memory, and the command says it holds
+ * only until a restart (the scenario's op throws then, as the command's
+ * answer is not an ok): no `false-ok` at any write fault.
  */
-const K1: Record<string, Allowed> = { "false-ok": { id: "K1", at: ["chmod:keyed.tmp", "mkdir:other", "rename:pauses", "writeFile:keyed.tmp"] } };
-
 const forFile = (allowed: Record<string, Allowed>, file: "pauses" | "summons", id: string): Record<string, Allowed> =>
   Object.fromEntries(Object.entries(allowed).map(([code, a]) => [code, { id, at: a.at.map((l) => l.replace(":pauses", `:${file}`)) }]));
 
@@ -32,9 +30,9 @@ const INJECTIONS: Array<[string, Injection, PointFilter | undefined, Record<stri
   // A killed rewrite's temp file is swept at the next start (orphan-tmp never shows).
   ["killed before each write point", KILL_BEFORE, undefined, {}],
   ["killed after each write point", KILL_AFTER, undefined, {}],
-  ["ENOSPC at each write point", ENOSPC, undefined, K1],
-  ["ENOSPC, torn, at each write point", ENOSPC_TORN, undefined, K1],
-  ["EACCES at each write point", EACCES, undefined, K1],
+  ["ENOSPC at each write point", ENOSPC, undefined, {}],
+  ["ENOSPC, torn, at each write point", ENOSPC_TORN, undefined, {}],
+  ["EACCES at each write point", EACCES, undefined, {}],
   // An unreadable file is not written: the store refuses every save until the next start.
   ["EIO at each read point", EIO, fsReadPoints, {}],
 ];

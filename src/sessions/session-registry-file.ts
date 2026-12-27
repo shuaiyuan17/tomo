@@ -215,21 +215,16 @@ export class SessionRegistryFile {
     } catch (err) {
       // Anything thrown inside the lock propagates as is.
       if (entered) throw err;
-      if (err instanceof FileLockTimeoutError) {
-        if (strict) throw err;
-        this.noteRegistryLockFailure(
-          op, err,
-          "Skipping session-registry bookkeeping write: another process is holding the registry lock",
-        );
-        return undefined;
-      }
-      // The lock could not be created: run unlocked, and the save fails with
-      // the real reason; bookkeeping keeps its change for the next attempt.
+      // A held lock, or one that could not be created: never written without
+      // it, which could publish over another process's change.
+      if (strict) throw err;
       this.noteRegistryLockFailure(
         op, err,
-        "Session-registry write proceeding without exclusion: the lock could not be created",
+        err instanceof FileLockTimeoutError
+          ? "Skipping session-registry bookkeeping write: another process is holding the registry lock"
+          : "Skipping session-registry bookkeeping write: the registry lock could not be created",
       );
-      return body();
+      return undefined;
     }
   }
 
@@ -521,25 +516,14 @@ export class SessionRegistryFile {
     // never saw leaves a 0-byte file after power loss.
     if (this.loadError !== null) throw this.loadError;
     const data: SessionRegistry = { version: 1, sessions: this.entries };
-    // Usually a re-entry; here so no path publishes unlocked (`migrateOldFormat` saves from `load`).
-    let written = false;
-    // Taken inside the lock: after release a later stat could vouch for another process's file.
-    let ownStat: RegistryFileIdentity | null = null;
-    try {
-      withFileLockSync(this.lockPath, () => {
-        written = true;
-        writeJsonAtomicSync(this.path, data, { fsync: true });
-        ownStat = this.statRegistry();
-      }, this.lockOptions);
-    } catch (err) {
-      // The write itself failed: the caller's to handle.
-      if (written) throw err;
-      // A live holder is a refusal, not a reason to publish anyway.
-      if (err instanceof FileLockTimeoutError) throw err;
-      // Unlocked: the file may not be ours by the time we stat it, so cache no
-      // identity and let the next load re-read.
+    // Usually a re-entry; here so no path publishes unlocked (`migrateOldFormat`
+    // saves from `load`). A lock held or one that cannot be created throws, as
+    // a failed write does: never published without it.
+    // The stat is taken inside the lock: after release it could vouch for another process's file.
+    const ownStat: RegistryFileIdentity | null = withFileLockSync(this.lockPath, () => {
       writeJsonAtomicSync(this.path, data, { fsync: true });
-    }
+      return this.statRegistry();
+    }, this.lockOptions);
     this.dirty = false;
     this.registrySaveCount++;
     if (this.registryWriteErrorLogged) {

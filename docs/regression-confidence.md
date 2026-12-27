@@ -19,6 +19,22 @@ The meta tests behind the journey table and the matrix make the first two points
 
 A fix says where its defect came from, in the `Origin:` line the PR template asks for, so escapes can be counted and not reconstructed by blame.
 
+## What a PR weakens, and why
+
+CI's `static` job compares the PR with its target branch (`npm run tests:weakened -- --base origin/main` does the same locally) and lists, in the job summary, each of these kinds:
+
+- **deleted test files**, and **removed tests**: a test title in no test file any more. A test moved to another file is not removed; a reworded one is paired with its new title.
+- **skips**: `.skip`, `.todo`, `skipIf`/`runIf`, `x`-prefixed, a test with no body, a test's own `skip()`, a new entry in `tests/e2e/quarantine.json`, a vitest `exclude` added or `include` taken away.
+- **assertions**: a test that kept its title (or was reworded) with fewer `expect`/`assert` calls written in it.
+- **fixtures**: a file under `tests/fixtures/` or a snapshot that lost or changed lines.
+- **baselines**: a one-way number moved the wrong way: `eslint-suppressions.json` (except a new rule's starting list), the coverage floor, a lint rule's limit (complexity, file and function length), the audience matrix's declared-only count, the quarantine's limits, the root AGENTS.md size, a `PINNED`/`KNOWN`/`MISSES`/`KNOWN_OPEN` list in the probe and gate suites, a harness finding newly pinned.
+- **lint**: a rule turned off or down to `warn`, a new `eslint-disable`, `@ts-ignore` or coverage-ignore comment.
+- **guard**: the guard's own files or the CI workflows changed.
+
+A PR states a reason for each kind it shows, in its description, under the heading `## Tests weakened`, one line per kind: `- removed tests: <why>`. The step fails for a kind with none; with one, the finding is listed with the reason beside it. A push to `main`, and a Dependabot PR, are reported and never fail. The description is read when the run starts, so edit it and push again.
+
+The rules a PR is judged by are the target branch's: CI runs that branch's copy of the guard. The paths in `scripts/weakened-tests/hard-to-undo.json` (privacy and the sandbox, migrations, what deletes or rewrites data, admission, credentials, the guard) put "Needs a person's review" at the top of the summary and the label `needs-human-review` on the PR (`.github/workflows/needs-review.yml`, which runs no code from the PR). That never fails a check.
+
 ## What to keep
 
 - The crash, fault and interleaving harnesses, their invariant documents and their pinned findings.

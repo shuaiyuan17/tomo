@@ -270,6 +270,67 @@ describe("a file an instruction file imports with @: the CLI reads it into the o
     expect(denial(join(fx.root, "home", "disk", "tomo", "shared", "other.md"))).toBeNull();
   });
 
+  it("an import the owner adds to a CLAUDE.md already found is refused at the very next write, transitively, with no walk; one removed is writable again after the next walk", () => {
+    const may = (path: string) => gate("Write", { file_path: join(fx.ws, path), content: "x" }).allow;
+    const own = readFileSync(join(fx.ws, "CLAUDE.md"), "utf8");
+    expect(may("notes/new.md")).toBe(true);
+    // No walk can fall due from here on: the clock stands still.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      put(join(fx.ws, "CLAUDE.md"), `${own}@notes/new.md\n`);
+      // A new instruction file, by contrast, waits for the walk.
+      put(join(fx.ws, "fresh", "CLAUDE.md"), "@f.md\n");
+      const d = gate("Write", { file_path: join(fx.ws, "notes", "new.md"), content: "x" });
+      expect(d.allow).toBe(false);
+      if (!d.allow) expect(d.reason).toContain("never writable");
+      expect(may("notes/unrelated.md")).toBe(true);
+      expect(may("fresh/f.md")).toBe(true);
+      put(join(fx.ws, "notes", "new.md"), "own\n@newer.md\n");
+      expect(may("notes/newer.md")).toBe(false);
+      put(join(fx.ws, "CLAUDE.md"), own);
+      expect(may("notes/new.md")).toBe(false);
+      vi.setSystemTime(Date.now() + MEMO_MS);
+      for (const path of ["notes/new.md", "notes/newer.md"]) expect(may(path), path).toBe(true);
+      expect(may("fresh/f.md")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.skipIf(!runs)("a shell started after the owner adds an import cannot write it or make what it imports, with no walk", () => {
+    sh("true");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      put(join(fx.ws, "notes", "new.md"), "own\n@newer.md\n");
+      put(join(fx.ws, "CLAUDE.md"), `${readFileSync(join(fx.ws, "CLAUDE.md"), "utf8")}@notes/new.md\n`);
+      sh("echo x > notes/new.md; echo x >> notes/new.md; echo x > a; mv a notes/new.md; echo x > notes/newer.md; echo ok > notes/other.md");
+      expect(readFileSync(join(fx.ws, "notes", "new.md"), "utf8")).toBe("own\n@newer.md\n");
+      expect(existsSync(join(fx.ws, "notes", "newer.md"))).toBe(false);
+      expect(readFileSync(join(fx.ws, "notes", "other.md"), "utf8")).toBe("ok\n");
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 60_000);
+
+  it("an instruction file made unreadable keeps what it imported, a new import included, until the next walk reads it as the CLI does", () => {
+    const may = (path: string) => gate("Write", { file_path: join(fx.ws, path), content: "x" }).allow;
+    expect(may("notes/new.md")).toBe(true);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      put(join(fx.ws, "CLAUDE.md"), `${readFileSync(join(fx.ws, "CLAUDE.md"), "utf8")}@notes/new.md\n`);
+      expect(may("notes/new.md")).toBe(false);
+      chmodSync(join(fx.ws, "CLAUDE.md"), 0o000);
+      for (const path of ["notes/new.md", "notes/plan.md", "notes/deep.md"]) expect(may(path), path).toBe(false);
+      expect(may("notes/other.md")).toBe(true);
+      // The walk reads nothing there, as the CLI does not: it loads none of them.
+      vi.setSystemTime(Date.now() + MEMO_MS);
+      for (const path of ["notes/new.md", "notes/plan.md"]) expect(may(path), path).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      chmodSync(join(fx.ws, "CLAUDE.md"), 0o644);
+    }
+  });
+
   it.skipIf(!runs)("a token too long to be a path withholds no shell: it is dropped", () => {
     put(join(fx.ws, "CLAUDE.md"), `@${"b/".repeat(700)}x.md\n@notes/plan.md\n`);
     expect(gate("Bash", { command: "true" }).allow).toBe(true);

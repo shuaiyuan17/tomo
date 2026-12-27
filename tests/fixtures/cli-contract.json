@@ -27,9 +27,6 @@
   "tools": {
     "owner": [
       "Bash",
-      "CronCreate",
-      "CronDelete",
-      "CronList",
       "Edit",
       "EnterPlanMode",
       "EnterWorktree",
@@ -57,9 +54,6 @@
     ],
     "group": [
       "Bash",
-      "CronCreate",
-      "CronDelete",
-      "CronList",
       "Edit",
       "EnterPlanMode",
       "EnterWorktree",

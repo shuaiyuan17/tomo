@@ -39,12 +39,12 @@ The session-kind behaviour table (what each kind of session does for Stop, `/new
 - `n/a: <why>`.
 - `declared-only: <allowed|denied>: <why>`: the decision is written down, but no test here checks it. The count of these cells is a measure to drive down.
 
-Today the matrix has 173 rows × 13 columns, 2,249 cells: 1,487 checked (none of them pinned), 265 declared-only, 497 n/a. The meta test holds the declared-only count to an exact number, so a check that lands forces it down.
+Today the matrix has 176 rows × 13 columns, 2,288 cells: 1,523 checked (none of them pinned), 265 declared-only, 500 n/a. The meta test holds the declared-only count to an exact number, so a check that lands forces it down.
 
 | Section | Rows | Checked | Declared-only | n/a |
 |---|---|---|---|---|
 | tool | 53 | 636 | 0 | 53 |
-| builtin | 16 | 192 | 0 | 16 |
+| builtin | 19 | 228 | 0 | 19 |
 | source | 42 | 478 | 17 | 51 |
 | outlet | 15 | 93 | 44 | 58 |
 | event | 47 | 88 | 204 | 319 |

@@ -17,7 +17,7 @@ import {
   activeId, BOB, CLI_CLEAR_GROUP, entries, N1, N2, newStore, OLD_DM, OWNER, REGISTRY_SCENARIOS, registryFixture, registryPath, S1, sdkIds, STUB, X1,
 } from "./helpers/store-registry.js";
 import { cronFixture, jobsByName } from "./helpers/store-cron.js";
-import { pausedAfterRestart } from "./helpers/store-keyed.js";
+import { KEYED_SCENARIOS, pausedAfterRestart } from "./helpers/store-keyed.js";
 import { PauseStore } from "../src/sessions/pause-store.js";
 import { SummonStore } from "../src/sessions/summon-store.js";
 import { FileLockTimeoutError } from "../src/file-lock.js";
@@ -480,5 +480,17 @@ describe("invariants a scenario does not show on its own", () => {
     const parked = new CronStore(w.dbPath).get(reminder.id)!;
     expect(parked.enabled).toBe(false);
     expect(parked.lastStatus).toBe("interrupted");
+  });
+});
+
+describe("Q3 (fixed): pauses.json and summons.json are written durably", () => {
+  it.each([["pauses", KEYED_SCENARIOS.PAUSE], ["summons", KEYED_SCENARIOS.DISMISS]] as const)("%s: the temp file is fsynced before the rename, and the directory after it", async (_file, scenario) => {
+    const dry = await runScenario(scenario);
+    const labels = dry.points.map((p) => p.label);
+    const synced = labels.indexOf("fsync:keyed.tmp");
+    const renamed = labels.findIndex((l) => l.startsWith("rename:"));
+    expect(synced).toBeGreaterThanOrEqual(0);
+    expect(synced).toBeLessThan(renamed);
+    expect(labels.slice(renamed + 1)).toContain("fsync:other");
   });
 });

@@ -84,7 +84,8 @@ export class KeyedJsonFile<T> {
     for (const key of rows.keys()) delete this.unparsed[key];
     try {
       mkdirSync(dirname(this.path), { recursive: true });
-      writeJsonAtomicSync(this.path, { version: 1, [this.field]: { ...this.unparsed, ...Object.fromEntries(rows) } });
+      // fsync: a power loss after an unsynced rename can leave 0 bytes, which reads as unreadable at the next start.
+      writeJsonAtomicSync(this.path, { version: 1, [this.field]: { ...this.unparsed, ...Object.fromEntries(rows) } }, { fsync: true });
       this.unsaved = false;
     } catch (err) {
       this.unsaved = true;

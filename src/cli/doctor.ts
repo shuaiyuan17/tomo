@@ -6,7 +6,7 @@
 import { observeServe, serveFinding, type ServeObservation } from "./tailscale-serve.js";
 import { Command } from "commander";
 import { uncleanExit, type ChannelHealth, type StartupReport, type UncleanExit } from "../startup-report.js";
-import type { StartupProblem } from "../startup-errors.js";
+import { webStartProblem, type StartupProblem } from "../startup-errors.js";
 import type { ImessageChecks } from "../channels/imsg-self-echo.js";
 import { IMESSAGE_SETUP_URL } from "../docs-links.js";
 import { describeIgnoredTelegramDms, ignoredDmsPath, readIgnoredDms, recentIgnoredTelegramDms, type IgnoredDms } from "../ignored-dms.js";
@@ -21,6 +21,7 @@ import type { PluginResolution } from "../agent/plugins.js";
 import type { CustomSkillsCheck } from "../workspace/skill-check.js";
 import { opencodeEnabledInRawConfig, opencodeRuntimeStatus, type OpencodeRuntimeStatus } from "../runtime/opencode/install.js";
 import { errorMessage } from "../error-text.js";
+import { packageFileProblems, WEB_INDEX_HTML, type PackageFileProblem } from "../package-files.js";
 
 /** `info`: something doctor cannot check by itself; not counted as a problem. */
 type CheckStatus = "ok" | "info" | "warn" | "fail";
@@ -99,6 +100,8 @@ export interface DoctorEnv {
   plugins?: () => PluginResolution[];
   /** The owner's own skills in <workspace>/.claude/skills/. */
   customSkills?: () => CustomSkillsCheck;
+  /** What this install lacks of the package, or cannot read (package-files.ts); absent: not checked. */
+  packageFileProblems?: () => PackageFileProblem[];
   /** The installed OpenCode runtime. Set only when config.json has `runtimes.opencode.enabled: true`. */
   opencodeRuntime?: () => OpencodeRuntimeStatus;
 }
@@ -112,7 +115,7 @@ export async function runDoctorChecks(env: DoctorEnv): Promise<CheckResult[]> {
   const results: CheckResult[] = [nodeCheck(env), configCheck(env), await claudeCheck(env), ownerCheck(env)];
   results.push(...await telegramChecks(env), ...await imessageChecks(env));
   addDaemonChecks(env, results);
-  const rest = [autostartCheck(env), await tailscaleServeCheck(env), mcpCheck(env), pluginsCheck(env), skillsCheck(env), opencodeRuntimeCheck(env), channelsCheck(env)];
+  const rest = [packageCheck(env), autostartCheck(env), await tailscaleServeCheck(env), mcpCheck(env), pluginsCheck(env), skillsCheck(env), opencodeRuntimeCheck(env), channelsCheck(env)];
   results.push(...rest.filter((r) => r !== null));
   return results;
 }
@@ -235,9 +238,8 @@ function addDaemonChecks(env: DoctorEnv, results: CheckResult[]): void {
       if (same >= 0) results[same] = fromProblem(label(name), health.problem);
       else results.push(fromProblem(`${label(name)} (running Tomo)`, health.problem));
     }
-    if (env.webEnabled && env.webState && (env.webState.state === "failed" || env.webState.state === "backoff")) {
-      results.push({ name: "Web UI", status: "fail", detail: `not serving${env.webState.lastError ? ` (${env.webState.lastError})` : ""}`, fix: "See `tomo status`; if another program holds the port, change web.port in config.json and `tomo restart`" });
-    }
+    const web = runningWebCheck(env);
+    if (web) results.push(web);
     return;
   }
   const ended = uncleanExit(report);
@@ -248,6 +250,32 @@ function addDaemonChecks(env: DoctorEnv, results: CheckResult[]): void {
     return;
   }
   results.push({ name: "Tomo", status: "warn", detail: "not running", fix: "Start it: `tomo start`" });
+}
+
+/** The running Tomo's web process, when it is not serving. */
+function runningWebCheck(env: DoctorEnv): CheckResult | null {
+  const web = env.webState;
+  if (!env.webEnabled || !web) return null;
+  // Starting again after a failure (lastError kept until a ready) is not serving either.
+  if (web.state !== "failed" && web.state !== "backoff" && !(web.state === "starting" && web.lastError !== null)) return null;
+  const problem = webStartProblem(web.lastError, env.web?.port ?? null);
+  return { name: "Web UI", status: "fail", detail: problem.reason, fix: problem.fix ?? "See `tomo status`; Tomo keeps trying it in the background" };
+}
+
+/** A broken install starts anyway: the web UI's files missing or unreadable fail it when the web UI is on, the defaults only warn. */
+function packageCheck(env: DoctorEnv): CheckResult | null {
+  const problems = env.packageFileProblems?.().filter((p) => env.webEnabled || p.path !== WEB_INDEX_HTML) ?? [];
+  if (problems.length === 0) return null;
+  const listed = (problem: PackageFileProblem["problem"]) => problems.filter((p) => p.problem === problem).map((p) => p.path);
+  const missing = listed("missing");
+  const unreadable = listed("unreadable");
+  return {
+    name: "Install", status: problems.some((p) => p.path === WEB_INDEX_HTML) ? "fail" : "warn",
+    detail: [missing.length ? `missing from this install: ${missing.join(", ")}` : "", unreadable.length ? `cannot be read: ${unreadable.join(", ")}` : ""].filter(Boolean).join("; "),
+    fix: unreadable.length && !missing.length
+      ? "Give the account Tomo runs as read access to the installed package's files, or reinstall Tomo: `npm install -g tomo-ai`"
+      : "Reinstall Tomo: `npm install -g tomo-ai` (from a source checkout: `npm run build`), then `tomo restart`",
+  };
 }
 
 function autostartCheck(env: DoctorEnv): CheckResult | null {
@@ -605,6 +633,7 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
     // The same arguments as the session start (sdk-options.ts), so doctor shows what a session would load.
     plugins: () => inspectPlugins(config.plugins ?? [], undefined, config.tomoHome || undefined),
     customSkills: () => inspectCustomSkills(join(config.workspaceDir, ".claude", "skills")),
+    packageFileProblems: () => packageFileProblems(),
     ...(opencodeRuntime ? { opencodeRuntime } : {}),
   };
 }

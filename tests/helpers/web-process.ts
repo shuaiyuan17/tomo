@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import type { WebChannel } from "../../src/channels/web.js";
@@ -26,10 +26,21 @@ export interface WebProcess {
 
 export type WebProcessOptions = ConstructorParameters<typeof WebSupervisor>[1];
 
+/**
+ * A stand-in for the built UI (`<dir>/web-assets-fixture/index.html`), so the
+ * real child starts without `npm run build`: it refuses to without an index.html.
+ */
+export function webAssetsFixture(dir: string): string {
+  const assets = join(dir, "web-assets-fixture");
+  mkdirSync(assets, { recursive: true });
+  writeFileSync(join(assets, "index.html"), "<!doctype html><title>Tomo</title>");
+  return assets;
+}
+
 /** Start the web process for `channel`, attached and running (port 0: any free one). */
 export async function startWebProcess(channel: WebChannel, options: Omit<WebProcessOptions, "port"> & { port?: number },
   supervisorOptions?: ConstructorParameters<typeof WebSupervisor>[2]): Promise<WebProcess> {
-  const supervisor = new WebSupervisor(channel, { port: 0, ...options }, supervisorOptions);
+  const supervisor = new WebSupervisor(channel, { port: 0, assetsDir: webAssetsFixture(options.tomoHome), ...options }, supervisorOptions);
   channel.attach(supervisor);
   await channel.start();
   const base = `http://127.0.0.1:${supervisor.status().port}`;

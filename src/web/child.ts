@@ -1,3 +1,4 @@
+import { missingWebIndex } from "../package-files.js";
 import { WebData, type WebDataOptions } from "./data.js";
 import { clearPartialUploads, sweepUploads, uploadsDir } from "./uploads.js";
 import { keepAssets, keptAssetsDir } from "./kept-assets.js";
@@ -37,6 +38,11 @@ function send(value: unknown) {
 // process has no log): enumerated fields only, never a path or file text.
 setUnreadableReporter((report) => { try { send({ type: "transcript_unreadable", ...report }); } catch { /* daemon gone */ } });
 
+/** A package without its built UI would serve 404s while reporting itself up. */
+class AssetsMissing extends Error {}
+/** The access token could not be read or written (web-token), so no browser could log in. */
+class TokenUnusable extends Error {}
+
 /** A rebuild may still be writing its files when its index.html is first served. */
 const NEW_BUNDLE_SETTLE_MS = 2_000;
 let keeping = Promise.resolve();
@@ -66,7 +72,9 @@ process.on("message", (value: Message) => {
   initialized = true;
   let accessToken: string;
   void Promise.resolve().then(() => {
-    accessToken = loadWebToken(value.options.tomoHome, () => send({ type: "token_created" }));
+    if (missingWebIndex(value.options.assetsDir)) throw new AssetsMissing();
+    try { accessToken = loadWebToken(value.options.tomoHome, () => send({ type: "token_created" })); }
+    catch { throw new TokenUnusable(); }
     // Uploads never sent expire; sweep at start and every few minutes (also on each upload).
     clearPartialUploads(uploadsDir(value.options.tomoHome));
     sweepUploads(uploadsDir(value.options.tomoHome));
@@ -138,7 +146,9 @@ process.on("message", (value: Message) => {
     .catch((err: unknown) => {
       // Only an enumerated error crosses the process boundary, never a path,
       // request body, transcript, config value, or arbitrary exception text.
-      send({ type: "failed", reason: (err as NodeJS.ErrnoException).code === "EADDRINUSE" ? "port_in_use" : "startup_failed" });
+      const reason = err instanceof AssetsMissing ? "assets_missing" : err instanceof TokenUnusable ? "token_unusable"
+        : (err as NodeJS.ErrnoException).code === "EADDRINUSE" ? "port_in_use" : "startup_failed";
+      send({ type: "failed", reason });
       process.exit(1);
     });
 });

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { WebSupervisor } from "../src/web/supervisor.js";
 import { WebChannel } from "../src/channels/web.js";
+import { webAssetsFixture } from "./helpers/web-process.js";
 
 /**
  * Pairing through the real web process, as the daemon forks it: with its
@@ -64,7 +65,7 @@ it.skipIf(process.platform === "win32")("pairs the owner when the only CLI is th
   process.env.PATH = `${fakeMacTailscale()}${delimiter}${path}`;
   const diagnostic: Array<[string, string | undefined]> = [];
   supervisor = new WebSupervisor(channel, {
-    tomoHome: root, owner, sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk"), port: 0,
+    tomoHome: root, owner, sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk"), port: 0, assetsDir: webAssetsFixture(root),
     externalOrigin, diagnostic: (text, level) => diagnostic.push([text, level]),
   });
   await supervisor.start();

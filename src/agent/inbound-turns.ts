@@ -115,9 +115,9 @@ export interface InboundTurnsDeps {
   /** The inbound queue (InboundQueue), read when called: it is built after this. */
   queue: () => {
     deferInbound(key: string, items: readonly InboundItem[], refused: boolean): void;
-    /** Keep a batch that may not start a turn yet, its inbox rows still owed, for the group's next turn. */
-    carryInbound(key: string, items: readonly InboundItem[]): void;
-    flushCarried(key: string): void;
+    holdBackInbound(key: string, items: readonly InboundItem[]): void;
+    holdsBack(key: string): boolean;
+    releaseHeldBack(key: string): void;
   };
   voiceReplier: () => VoiceReplier | undefined;
   ownerNotices: Pick<OwnerNotices, "ownerNoticeTarget" | "notifyOwner">;
@@ -245,7 +245,7 @@ export class InboundTurns {
     });
   }
 
-  /** Run 2+ messages that piled up behind a turn as one follow-up (DMs and passive groups only). */
+  /** Run 2+ messages as one follow-up: piled up behind a turn (DMs and passive groups), or held back for a group's window and released together. */
   async handleBatchedMessages(
     items: InboundItem[],
     steer = false,
@@ -347,15 +347,7 @@ export class InboundTurns {
     // A tapback is not something the owner said.
     // `inboundIsOwners`: the web channel (the browser, the iOS app). Each request passes the owner's login, as does the web's answer to a permission request (src/web/api/routes.ts).
     const fromOwner = items.some((it) => it.message.isReaction !== true && (it.channel.inboundIsOwners === true || this.deps.router.isOwnerSender(it.channel.name, it.message.senderId)));
-    // Where every group text counts as addressed, the rule above spares only
-    // tapbacks: there a blocked group gets one turn per window. A batch inside
-    // it is not done: it waits, owed in the inbox, and runs with the next turn
-    // the group gets (ContextBlock.groupTurnMayStart). The owner's own message
-    // is not made to wait.
-    if (!isDm && isGroupSessionKey(key) && last.channel.everyGroupTextAddressed === true && !fromOwner
-      && this.deps.contextBlock.wouldHold(key) && !this.deps.contextBlock.groupTurnMayStart(key, () => this.deps.queue().flushCarried(key))) {
-      log.info({ sessionKey: key, count: items.length }, "Group turn not started: the session's context is too full, and the group had one within the window");
-      this.deps.queue().carryInbound(key, items);
+    if (!isDm && isGroupSessionKey(key) && this.heldBackForWindow(key, items, last.channel, fromOwner)) {
       inboxHooks?.requeued();
       return;
     }
@@ -438,6 +430,30 @@ export class InboundTurns {
       if (err instanceof SteerDeclinedError) this.deps.scope.forgetAudienceSwitch(key, audiences, audienceBefore);
       throw err;
     }
+  }
+
+  /**
+   * Where every group text counts as addressed, the chatter rule spares only
+   * tapbacks: there a group whose context is too full gets one turn per
+   * window (ContextBlock.groupTurnMayStart). A batch inside it is held back,
+   * owed in the inbox, for the group's next turn. A batch that comes while
+   * older ones are held back goes behind them, never ahead: when it would run
+   * on its own (the owner's message, a session no longer held) it starts
+   * their turn now, else it waits with them. True: held back.
+   */
+  private heldBackForWindow(key: string, items: readonly InboundItem[], channel: Channel, fromOwner: boolean): boolean {
+    const queue = this.deps.queue();
+    const limited = channel.everyGroupTextAddressed === true && !fromOwner && this.deps.contextBlock.wouldHold(key);
+    if (queue.holdsBack(key)) {
+      queue.holdBackInbound(key, items);
+      if (!limited) queue.releaseHeldBack(key);
+    } else if (!limited || this.deps.contextBlock.groupTurnMayStart(key, () => this.deps.queue().releaseHeldBack(key))) {
+      return false;
+    } else {
+      queue.holdBackInbound(key, items);
+    }
+    log.info({ sessionKey: key, count: items.length }, "Group turn not started: the session's context is too full, and the group had one within the window or has messages waiting for it");
+    return true;
   }
 
   private async runUserTurn(req: UserTurnRequest): Promise<void> {

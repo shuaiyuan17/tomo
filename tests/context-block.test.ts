@@ -863,6 +863,18 @@ describe("ContextBlock: one group turn per window where every group text is addr
     expect(end).not.toHaveBeenCalled();
   });
 
+  it("a clock set back counts as the window over", async () => {
+    const { gate, now, advance } = world();
+    gate.block(GROUP, "gave-up", now() + 3_600_000);
+    const end = vi.fn();
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(true);
+    await advance(60_000);
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(false);
+    await advance(-120_000);
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(true);
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(false);
+  });
+
   it("a new block starts with no window, and shutdown clears the timer", async () => {
     const { gate, now, advance } = world();
     gate.block(GROUP, "gave-up", now() + 3_600_000);

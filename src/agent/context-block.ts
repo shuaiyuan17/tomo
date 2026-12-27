@@ -44,10 +44,12 @@ import type { BackoffTimers } from "./keyed-backoff.js";
  * channel that marks every group text addressed (iMessage), each one would
  * still be a doomed call: there a group turn starts at most once per
  * CONTEXT_BLOCK_GROUP_TURN_GAP_MS while turns would be held
- * (`groupTurnMayStart`). What comes inside the window waits in the inbound
- * queue, still owed in the inbox, and runs as one turn when the window ends,
- * or at once when one turn may try the session or the block ends (`onMayRun`),
- * so the limit never keeps a try from happening.
+ * (`groupTurnMayStart`). What comes inside the window is held back in the
+ * inbound queue (about one window of traffic), still owed in the inbox, and
+ * runs as one turn when the window ends, or at once when one turn may try the
+ * session or the block ends (`onMayRun`), so the limit never keeps a try from
+ * happening. Nothing on the key runs ahead of what is held back: a later
+ * message joins it, in order (InboundTurns, InboundQueue.holdBackInbound).
  *
  * In memory, like the compactor's own give-up state: after a restart the
  * session is open, and the first refused turn starts the compactor over.
@@ -241,7 +243,8 @@ export class ContextBlock {
     const block = this.blocks.get(key);
     if (!block) return true;
     const now = this.now();
-    if (block.groupTurnAt === undefined || now - block.groupTurnAt >= CONTEXT_BLOCK_GROUP_TURN_GAP_MS) {
+    // A clock set back counts as the window over: else it could last for as long as the clock went back.
+    if (block.groupTurnAt === undefined || now < block.groupTurnAt || now - block.groupTurnAt >= CONTEXT_BLOCK_GROUP_TURN_GAP_MS) {
       block.groupTurnAt = now;
       return true;
     }

@@ -625,7 +625,7 @@ export function buildAgentParts(state: AgentState) {
   } satisfies AllDeps<UsageLimitWakesDeps, "now">);
   ports.usageLimitWakes.set(usageLimitWakes);
   // What skipped or held its turn for a full context asks again once the session takes turns (a group's messages kept back by its window included).
-  contextBlock.onMayRun((key) => { wakes.reopened(key); usageLimitWakes.reopened(key); ports.inboundQueue.get().flushCarried(key); });
+  contextBlock.onMayRun((key) => { ports.inboundQueue.get().releaseHeldBack(key); wakes.reopened(key); usageLimitWakes.reopened(key); });
   const interruptedNotices = new InterruptedAgentNotices({
     runningAgents: () => runningAgents,
     sessions: () => sessions,

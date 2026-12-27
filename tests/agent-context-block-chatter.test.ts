@@ -206,7 +206,8 @@ function gateClock(agent: Agent) {
     clear: (h) => { (h as FakeTimer).done = true; },
   };
   return {
-    advance: async (ms: number) => {
+    /** `drain: false` when something on a key is meant to stay busy. */
+    advance: async (ms: number, drain = true) => {
       now += ms;
       for (;;) {
         const due = timers.filter((t) => !t.done && t.at <= now).sort((a, b) => a.at - b.at)[0];
@@ -214,7 +215,7 @@ function gateClock(agent: Agent) {
         due.done = true;
         due.fn();
       }
-      await drainQueue(agent);
+      if (drain) await drainQueue(agent);
     },
   };
 }
@@ -226,6 +227,16 @@ function refuseEveryTurnForSize(): void {
     return [];
   };
 }
+
+
+/** `texts` appear in `prompt` in this order. */
+const order = (prompt: string | undefined, texts: string[]): boolean => {
+  const at = texts.map((t) => prompt?.indexOf(t) ?? -1);
+  return at.every((i, n) => i >= 0 && (n === 0 || i > (at[n - 1] ?? -1)));
+};
+const count = (haystack: string | undefined, needle: string): number => (haystack ?? "").split(needle).length - 1;
+const latestInbound = (agent: Agent, key: string): string | undefined =>
+  (agentInternals(agent).proactive as unknown as { latestInboundMessages: Map<string, { messageId: string }> }).latestInboundMessages.get(key)?.messageId;
 
 const imFromOwner = (text: string) => groupMsg(IM_GROUP, text, true, { senderName: "Owner", senderId: OWNER_IM });
 
@@ -330,7 +341,27 @@ describe("a group too full for automated turns, on a channel where every group t
     }
   });
 
-  it("the owner's own message inside the window runs, and the owner's /new ends the block and runs what waited", async () => {
+  it("the owner's own message inside the window runs at once, with what waited in front of it, each once", async () => {
+    const { agent, im } = await start();
+    try {
+      gateClock(agent);
+      fullContext(agent, IM_KEY);
+      refuseEveryTurnForSize();
+      await imSays(agent, im, imText("is it still at 7?"));
+      await imSays(agent, im, imText("should we cancel?"));
+      await imSays(agent, im, imFromOwner("Tomo, book it"));
+      await waitFor(() => expect(prompts("Tomo, book it")).toHaveLength(1));
+      const [prompt] = prompts("Tomo, book it");
+      expect(order(prompt, ["should we cancel?", "Tomo, book it"])).toBe(true);
+      expect(prompts("should we cancel?")).toHaveLength(1);
+      expect(count(prompt, "should we cancel?")).toBe(1);
+      await waitFor(() => expect(inbox().pending()).toEqual([]));
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  it("the owner's /new ends the block and runs what waited", async () => {
     const { agent, im } = await start();
     try {
       gateClock(agent);
@@ -338,8 +369,6 @@ describe("a group too full for automated turns, on a channel where every group t
       refuseEveryTurnForSize();
       await imSays(agent, im, imText("is it still at 7?"));
       await imSays(agent, im, imText("or should we say 8?"));
-      await imSays(agent, im, imFromOwner("Tomo, are you there?"));
-      await waitFor(() => expect(prompts("Tomo, are you there?")).toHaveLength(1));
       expect(prompts("or should we say 8?")).toEqual([]);
 
       mockSdk.responseFn = () => "NO_REPLY";
@@ -348,6 +377,83 @@ describe("a group too full for automated turns, on a channel where every group t
       await drainQueue(agent);
       await waitFor(() => expect(prompts("or should we say 8?")).toHaveLength(1));
       expect(agentInternals(agent).contextBlock.isBlocked(IM_KEY)).toBe(false);
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  it("a message queued behind a busy key when the window ends joins what waited, behind it, in one turn", async () => {
+    const { agent, im } = await start();
+    try {
+      const clock = gateClock(agent);
+      fullContext(agent, IM_KEY);
+      refuseEveryTurnForSize();
+      await imSays(agent, im, imText("is it still at 7?"));
+      await clock.advance(60_000);
+      await imSays(agent, im, imText("or should we say 8?"));
+      // The key is busy (a turn running) as the window ends, with a newer message queued behind it.
+      let free!: () => void;
+      const busy = agentInternals(agent).sessionQueue.enqueue(IM_KEY, () => new Promise<void>((resolve) => { free = resolve; }));
+      const newer = imText("8 works for me");
+      await im.simulateMessage(newer);
+      await clock.advance(CONTEXT_BLOCK_GROUP_TURN_GAP_MS, false);
+      free();
+      await busy;
+      await drainQueue(agent);
+      await waitFor(() => expect(prompts("8 works for me")).toHaveLength(1));
+      const [prompt] = prompts("8 works for me");
+      expect(order(prompt, ["or should we say 8?", "8 works for me"])).toBe(true);
+      expect(prompts("or should we say 8?")).toHaveLength(1);
+      expect(count(prompt, "or should we say 8?")).toBe(1);
+      // What react_to_message takes as the latest message is the newest one.
+      expect(latestInbound(agent, IM_KEY)).toBe(newer.id);
+      await waitFor(() => expect(inbox().pending()).toEqual([]));
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  it("summoned inside the window: what the group held back reaches the owner's session ahead of its next message, in one turn", async () => {
+    const { agent, im } = await start();
+    try {
+      gateClock(agent);
+      fullContext(agent, IM_KEY);
+      refuseEveryTurnForSize();
+      await imSays(agent, im, imText("is it still at 7?"));
+      await imSays(agent, im, imText("or should we say 8?"));
+      expect(prompts("or should we say 8?")).toEqual([]);
+
+      mockSdk.responseFn = () => "NO_REPLY";
+      await im.simulateCommand("summon", IM_GROUP, "Owner", undefined, OWNER_IM);
+      await imSays(agent, im, imText("8 works for me"));
+      await waitFor(() => expect(prompts("8 works for me")).toHaveLength(1));
+      const [prompt] = prompts("8 works for me");
+      expect(order(prompt, ["or should we say 8?", "8 works for me"])).toBe(true);
+      expect(prompts("or should we say 8?")).toHaveLength(1);
+      expect(count(prompt, "or should we say 8?")).toBe(1);
+      expect(mockSdk.promptsBySession.find((p) => p.text.includes("8 works for me"))?.sessionKey).toBe("dm:owner");
+      await waitFor(() => expect(inbox().pending()).toEqual([]));
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  it("not doubled: across two windows, what waited reaches the model once and is in the transcript once", async () => {
+    const { agent, im } = await start();
+    try {
+      const clock = gateClock(agent);
+      fullContext(agent, IM_KEY);
+      refuseEveryTurnForSize();
+      await imSays(agent, im, imText("is it still at 7?"));
+      await imSays(agent, im, imText("or should we say 8?"));
+      await clock.advance(CONTEXT_BLOCK_GROUP_TURN_GAP_MS);
+      await waitFor(() => expect(prompts("or should we say 8?")).toHaveLength(1));
+      await imSays(agent, im, imText("I can bring wine"));
+      await clock.advance(CONTEXT_BLOCK_GROUP_TURN_GAP_MS);
+      await waitFor(() => expect(prompts("I can bring wine")).toHaveLength(1));
+      expect(prompts("or should we say 8?")).toHaveLength(1);
+      expect(count(transcript(IM_KEY), "or should we say 8?")).toBe(1);
+      expect(count(transcript(IM_KEY), "I can bring wine")).toBe(1);
     } finally {
       await agent.stop();
     }

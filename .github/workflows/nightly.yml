@@ -90,18 +90,23 @@ jobs:
         include:
           - name: Asia/Kolkata, +5:30
             tz: Asia/Kolkata
+            minutes-behind-utc: -330
             node-version: 24
           - name: Pacific/Kiritimati, +14
             tz: Pacific/Kiritimati
+            minutes-behind-utc: -840
             node-version: 24
           - name: Pacific/Pago_Pago, -11
             tz: Pacific/Pago_Pago
+            minutes-behind-utc: 660
             node-version: 26
           - name: UTC, again
             tz: UTC
+            minutes-behind-utc: 0
             node-version: 24
           - name: UTC, again, Node 26
             tz: UTC
+            minutes-behind-utc: 0
             node-version: 26
 
     steps:
@@ -117,11 +122,13 @@ jobs:
 
       - run: npm ci
       - run: npm run build
-      # Node falls back to UTC on a zone it does not know: fail instead.
+      # Node falls back to UTC on a zone it does not know: fail instead. By the
+      # offset, since Node names a zone by its canonical id (Asia/Calcutta).
       - name: The zone took
-        run: node -e 'const z = Intl.DateTimeFormat().resolvedOptions().timeZone; console.log(z, new Date().toString()); if (z !== process.env.TZ) process.exit(1)'
+        run: node -e 'const m = new Date().getTimezoneOffset(); console.log(Intl.DateTimeFormat().resolvedOptions().timeZone, new Date().toString()); if (m !== Number(process.env.MINUTES_BEHIND_UTC)) process.exit(1)'
         env:
           TZ: ${{ matrix.tz }}
+          MINUTES_BEHIND_UTC: ${{ matrix.minutes-behind-utc }}
       - run: npm test
         env:
           TZ: ${{ matrix.tz }}

@@ -1,8 +1,5 @@
 import { canonicalTimeZone } from "../timezone.js";
 import { systemTimeZone } from "../usage/local-time.js";
-import { log } from "../logger.js";
-import { classifyTurnError } from "./api-errors.js";
-import { SdkResultError, apiErrorKindOf } from "./sdk-result.js";
 import type { SdkSignal } from "./sdk-signals.js";
 
 /**
@@ -21,23 +18,16 @@ export interface UsageLimitHit {
   resetsAt?: number;
   /** The window that event named (`five_hour`, `seven_day`, `seven_day_opus`, …); absent with no event. */
   window?: string;
+  /**
+   * Not a limit: a short rate limit, an overload or a server error, which the
+   * CLI had already retried (api-errors.ts "transient"). One wake after
+   * `TRANSIENT_WAKE_DELAY_MS`, and none for that wake's own failure.
+   */
+  transient?: true;
 }
 
-/**
- * A turn's failure, told to its usage-limit hook when it was a usage limit
- * (by the typed API error, else the text), with the reset time the SDK gave
- * when it gave one. Never throws: it runs in a turn's error handling.
- */
-export function tellUsageLimit(hook: ((hit: UsageLimitHit) => void) | undefined, detail: string, err?: unknown): void {
-  if (!hook || classifyTurnError(detail, apiErrorKindOf(err)) !== "usage-limit") return;
-  const resetsAt = err instanceof SdkResultError ? err.limitResetsAt : undefined;
-  const window = err instanceof SdkResultError ? err.limitWindow : undefined;
-  try {
-    hook({ detail, ...(resetsAt !== undefined ? { resetsAt } : {}), ...(resetsAt !== undefined && window !== undefined ? { window } : {}) });
-  } catch (hookErr) {
-    log.warn({ err: hookErr }, "Usage-limit hook failed");
-  }
-}
+/** After transient trouble: when the one wake runs. The CLI's own retries took a few minutes already. */
+export const TRANSIENT_WAKE_DELAY_MS = 10 * 60_000;
 
 /** Past the reset time the account's window has opened, give or take a clock. */
 export const RESET_MARGIN_MS = 60_000;

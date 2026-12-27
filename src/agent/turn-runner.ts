@@ -12,8 +12,8 @@ import type { UsageAttribution } from "../usage/ledger.js";
 import { usageAttributionFor } from "./turn-usage.js";
 import { isTaskSessionKey } from "../sessions/keys.js";
 import type { MessageOrigin } from "../runtime/session.js";
-import { EMPTY_REPLY, STEER_MERGED, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, TurnInterruptedError, apiErrorKindOf } from "./sdk-result.js";
-import type { SdkErrorKind } from "./sdk-signals.js";
+import { EMPTY_REPLY, STEER_MERGED, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, TurnInterruptedError, typedApiErrorOf } from "./sdk-result.js";
+import type { SuppressedErrorFacts } from "./owner-error-notice.js";
 import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, judgeResponse, type JoinedResponse } from "./text-utils.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
 import { isNothingSent } from "../channels/types.js";
@@ -25,7 +25,8 @@ import { suppressedAttachmentsNote, undeliveredBlockNote, unansweredNote, withhe
 import { Doorbell } from "./doorbell.js";
 import type { OwnerText } from "../i18n/index.js";
 import { formatVisibleError, isSafeguardError, type VisibleErrorKind } from "./api-errors.js";
-import { tellUsageLimit, type UsageLimitHit } from "./usage-limit-reset.js";
+import type { UsageLimitHit } from "./usage-limit-reset.js";
+import { tellUsageLimit } from "./usage-limit-wakes.js";
 import { sleep } from "../sleep.js";
 import { turnRan, type TurnEndKind, type TurnOutcome } from "./turn-outcome.js";
 import { DELIVERY_TIMEOUT_MS, withDeliveryTimeout } from "./turn-timeouts.js";
@@ -233,10 +234,10 @@ interface TurnErrorPolicy {
    */
   onSuppressedError?: (detail: string) => void;
   /**
-   * Told when the turn failed on a usage limit, whatever this policy then
-   * does with the error (agent/usage-limit-wakes.ts). Must not throw.
+   * Told when the turn failed on a usage limit or transient trouble, whatever the policy then does
+   * with the error (agent/usage-limit-wakes.ts). True: a wake is armed for it. Must not throw.
    */
-  onUsageLimit?: (hit: UsageLimitHit) => void;
+  onUsageLimit?: (hit: UsageLimitHit) => boolean | void;
 }
 
 /** The parts of an owner notice the spec builder knows (see SuppressedErrorReport). */
@@ -399,7 +400,7 @@ export interface TurnRunnerDeps {
    * An error this turn's policy kept out of the chat, for an owner DM notice
    * (spec.errors.ownerNotice). Fire-and-forget; must not throw.
    */
-  reportSuppressedError?(sessionKey: string, target: OwnerNoticeTarget, detail: string, errorKind?: SdkErrorKind): void;
+  reportSuppressedError?(sessionKey: string, target: OwnerNoticeTarget, detail: string, facts?: SuppressedErrorFacts): void;
   /** The reply to a message from Tomo for iOS is in the conversation (`text` without its attachment tags): tell the phone. */
   pushReply?(sessionKey: string, text: string): void;
   /** Every turn's outcome, after it ends (as returned by runTurn). */
@@ -802,11 +803,13 @@ export class TurnRunner {
   /** An error-shaped response: noted for the next turn, then shown or kept out of the chat by the spec's error policy. */
   private async endOnErrorResponse(spec: TurnSpec, response: string, stopTyping: StopTyping): Promise<TurnEndKind> {
     const visibleError = formatVisibleError(spec.errors.visibleError, response);
-    tellUsageLimit(spec.errors.onUsageLimit, response);
+    const wakeArmed = tellUsageLimit(spec.errors.onUsageLimit, response);
     if (!isSafeguardError(response)) this.deps.queuePendingErrorNote(spec.key, formatVisibleError(spec.errors.visibleError, response, "en"));
     if (spec.errors.response === "note-only") {
-      if (spec.errors.responseSuppressedLog) log.warn({ sessionKey: spec.key }, spec.errors.responseSuppressedLog);
-      this.reportSuppressed(spec, response);
+      if (spec.errors.responseSuppressedLog) {
+        log.warn({ sessionKey: spec.key }, spec.errors.responseSuppressedLog);
+      }
+      this.reportSuppressed(spec, response, { wakeArmed });
       await stopTyping({ clear: true });
       return "failed";
     }
@@ -1162,9 +1165,9 @@ export class TurnRunner {
     // notice), so it is the short message only: never stderr or RPC payloads
     // (those are in the log line above), never "[object Object]".
     const detail = shortErrorMessage(err);
-    tellUsageLimit(spec.errors.onUsageLimit, detail, err);
+    const facts = { apiError: typedApiErrorOf(err), wakeArmed: tellUsageLimit(spec.errors.onUsageLimit, detail, err) };
     if (spec.errors.thrown === "ignore") {
-      this.reportSuppressed(spec, detail, apiErrorKindOf(err));
+      this.reportSuppressed(spec, detail, facts);
       await stopTyping({ clear: true });
       return "failed";
     }
@@ -1176,7 +1179,7 @@ export class TurnRunner {
       if (spec.errors.thrownSuppressedLog) {
         log.warn({ sessionKey: spec.key }, spec.errors.thrownSuppressedLog);
       }
-      this.reportSuppressed(spec, detail, apiErrorKindOf(err));
+      this.reportSuppressed(spec, detail, facts);
       await stopTyping({ clear: true });
       return "failed";
     }
@@ -1260,7 +1263,7 @@ export class TurnRunner {
   }
 
   /** Hand an error the policy kept out of the chat to the owner notifier. */
-  private reportSuppressed(spec: TurnSpec, detail: string, errorKind?: SdkErrorKind): void {
+  private reportSuppressed(spec: TurnSpec, detail: string, facts: SuppressedErrorFacts = {}): void {
     try {
       spec.errors.onSuppressedError?.(detail);
     } catch (err) {
@@ -1269,8 +1272,8 @@ export class TurnRunner {
     const target = spec.errors.ownerNotice;
     if (!target || !this.deps.reportSuppressedError) return;
     try {
-      if (errorKind) this.deps.reportSuppressedError(spec.key, target, detail, errorKind);
-      else this.deps.reportSuppressedError(spec.key, target, detail);
+      const known: SuppressedErrorFacts = { ...(facts.apiError ? { apiError: facts.apiError } : {}), ...(facts.wakeArmed ? { wakeArmed: true } : {}) };
+      this.deps.reportSuppressedError(spec.key, target, detail, ...(Object.keys(known).length ? [known] as const : [] as const));
     } catch (err) {
       log.warn({ err, sessionKey: spec.key }, "Owner error notice failed");
     }

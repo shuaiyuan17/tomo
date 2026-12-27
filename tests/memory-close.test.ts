@@ -401,6 +401,7 @@ function runnerFor(key = "dm:alex", opts: { summoned?: () => boolean } = {}) {
   const agent = {
     listActiveSessions: () => [[key, "sdk-1"]] as Array<[string, string]>,
     hasBackgroundWork: () => false,
+    isContextBlocked: () => false,
     hasActiveSummonInto: () => opts.summoned?.() ?? false,
     handleCronMessage: async (text: string, _key: string, options: { dropIf?: () => boolean }) => {
       nudges.push({ text, options });

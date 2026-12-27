@@ -21,7 +21,7 @@ export const cron = {
     deleteTitle: "Delete “{{name}}”?", delete: "Delete job",
     deleteBody: "The job is removed from the schedule. This cannot be undone from here. A run already in progress is not stopped.",
   },
-  pause: "Pause", resume: "Resume", delete: "Delete", pauseLabel: "Pause {{name}}", resumeLabel: "Resume {{name}}", deleteLabel: "Delete {{name}}",
+  pause: "Pause", resume: "Resume", delete: "Delete", pauseLabel: "Pause {{name}}", resumeLabel: "Resume {{name}}", moreLabel: "More for {{name}}",
   schedule: "Schedule", session: "Session",
   // How a schedule is said (cron-schedule.ts); the expression itself stays on hover.
   scheduleWords: {
@@ -30,7 +30,7 @@ export const cron = {
     everyDays_one: "Every day", everyDays_other: "Every {{count}} days", everyHours_one: "Every hour", everyHours_other: "Every {{count}} hours",
     everyMinutes_one: "Every minute", everyMinutes_other: "Every {{count}} minutes", everySeconds_one: "Every second", everySeconds_other: "Every {{count}} seconds",
   }, working: "Working…", offline: "Changes are available while connected.",
-  edit: "Edit", editLabel: "Edit {{name}}", add: "New job",
+  edit: "Edit", add: "New job",
   form: {
     addTitle: "New job", editTitle: "Edit {{name}}", name: "Name", when: "When", message: "Message",
     messagePlaceholder: "What Tomo is asked when it runs",

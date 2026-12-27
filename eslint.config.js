@@ -57,6 +57,29 @@ const restrictImports = ({ claude, opencodeInternals }) => ["error", {
 const DYNAMIC_OPENCODE_PACKAGE = { selector: "ImportExpression[source.value=/^@opencode\\//]", message: OPENCODE_MESSAGE };
 const DYNAMIC_OPENCODE_INTERNALS = { selector: "ImportExpression[source.value=/(^|\\/)opencode\\/(?!index\\.js$|install\\.js$)[^\\/]+$/]", message: OPENCODE_DOOR_MESSAGE };
 
+// A browser test waits for what it is waiting for (a locator, `expect.poll`,
+// tests/helpers/e2e-box.ts, the held clock in tests/helpers/held-clock.ts),
+// not for a time: a fixed sleep as a synchroniser passes on a laptop and fails
+// on a loaded CI runner. A wait that must be a time (a window in which nothing
+// may happen, a press held past a threshold) says why on its line or the line
+// above: `// wait-ok: <reason>`. docs/flaky-tests.md.
+const e2eWaits = {
+  rules: {
+    "no-bare-wait": {
+      meta: { type: "problem", schema: [], messages: { bare: "Wait on the condition, not a time; a wait that must be a time says why: `// wait-ok: <reason>` (docs/flaky-tests.md)." } },
+      create(context) {
+        const comments = context.sourceCode.getAllComments().filter((c) => /\bwait-ok:\s*\S/.test(c.value));
+        return {
+          "CallExpression[callee.property.name='waitForTimeout']"(node) {
+            const { start, end } = node.loc;
+            if (!comments.some((c) => c.loc.start.line <= end.line && c.loc.end.line >= start.line - 1)) context.report({ node, messageId: "bare" });
+          },
+        };
+      },
+    },
+  },
+};
+
 const NO_UNSAFE_ANY = {
   "@typescript-eslint/no-unsafe-assignment": "error",
   "@typescript-eslint/no-unsafe-member-access": "error",
@@ -80,6 +103,12 @@ export default tseslint.config(
   {
     files: ["tests/**/*.{ts,tsx}"],
     rules: { "@typescript-eslint/no-explicit-any": "off" },
+  },
+  // Violations that predate the rule are listed in eslint-suppressions.json, which may only shrink.
+  {
+    files: ["tests/e2e/**/*.ts", "tests/helpers/**/*.ts"],
+    plugins: { "e2e-waits": e2eWaits },
+    rules: { "e2e-waits/no-bare-wait": "error" },
   },
   // Shipped code only (tests are not type-linted: the cost is not worth it
   // there). Violations that predate a rule are listed in eslint-suppressions.json,

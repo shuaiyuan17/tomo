@@ -13,6 +13,8 @@ Tomo works for one person, the **owner**. Every owner DM — Telegram, iMessage 
 
 Sessions resume across daemon restarts (Claude Agent SDK session resume). `/new` starts fresh; unlinked sessions are kept for 30 days before cleanup.
 
+What each channel is tested to do end to end, and what is not covered: [channel-journeys.md](channel-journeys.md).
+
 ## Group chats
 
 - Each group chat gets its own isolated session, and groups are off until activated: send the secret passphrase (`tomo config` → Group chats) in the group, which adds it to the channel's `allowlist`. The allowlist only lists groups; DM entries in it are ignored. `tomo config` → Channels → **Groups** lists activated groups.

@@ -334,7 +334,7 @@ describe("a usage limit through the Agent", () => {
   it.each<[string, string?, string?]>([
     ["no word from the CLI"],
     ["another model's window alone rejected", "seven_day_opus"],
-    ["a limit known by its type, in words not seen before", undefined, "Out of usage"],
+    ["a limit known by the CLI's plan-limit mark, in words not seen before", undefined, "Out of usage"],
   ])("%s: the wake waits for the time the error's words name", async (_name, window, words) => {
     const { agent, internals, timers } = await limitedAgent();
     mockConfig.model = "claude-sonnet-5-6";
@@ -343,7 +343,8 @@ describe("a usage limit through the Agent", () => {
     mockSdk.responseFn = () => {
       if (window) mockSdk.queryControllers.at(-1)!.pushEvent({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: window, resetsAt: Math.floor((reset + 90 * HOUR) / 1000) } });
       const text = `${words ?? "You've hit your weekly limit"} · resets ${clock} (Asia/Tokyo)`;
-      if (window ?? words) mockSdk.queryControllers.at(-1)!.pushEvent({ type: "assistant", error: "rate_limit", message: { model: "<synthetic>", content: [{ type: "text", text }] } });
+      // A bare 429 is transient trouble, not the plan's limit: these words are known only by the CLI's mark.
+      if (window ?? words) mockSdk.queryControllers.at(-1)!.pushEvent({ type: "assistant", error: "rate_limit", ...(words ? { api_error: "usage_limit_reached" } : {}), message: { model: "<synthetic>", content: [{ type: "text", text }] } });
       mockSdk.nextResult = { is_error: true, result: text };
       return [];
     };

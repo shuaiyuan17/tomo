@@ -39,6 +39,8 @@ interface World {
   enabled: boolean;
   activeKeys: string[];
   models: Map<string, string>;
+  /** Sessions whose automated turns are held for a full context. */
+  contextBlocked: Set<string>;
   /** Runs queued work and fires due retry timers until nothing is left. */
   drain(): Promise<void>;
 }
@@ -59,6 +61,7 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
     enabled: true,
     activeKeys: [],
     models: new Map<string, string>(),
+    contextBlocked: new Set<string>(),
   } as unknown as World;
   const service = {
     hasWakeNote: (k: string) => (w.notes.get(k) ?? 0) > 0,
@@ -91,6 +94,7 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
     listActiveEntries: () => w.activeKeys.map((channelKey) => ({ channelKey })),
     modelOf: (key) => w.models.get(key),
     onClaude: (key) => !key.startsWith("dm:elsewhere"),
+    contextBlocked: (key) => w.contextBlocked.has(key),
     runRelayTurn: async (prompt, key, turnKind) => {
       const outcome = next();
       const kind = String(turnKind);
@@ -465,6 +469,68 @@ describe("SubsessionWakes: a usage limit", () => {
     expect(pendingTimers(w).map((t) => t.ms)).toEqual([MESSAGE_WAKE_RETRY_BASE_MS]);
   });
 
+  it("transient trouble is no limit: it keeps the short backoff", async () => {
+    const w = world({ outcomes: ["unread"] });
+    const run = w.wakes["deps"].runRelayTurn;
+    w.wakes["deps"].runRelayTurn = async (prompt, key, kind, opts) => {
+      await run(prompt, key, kind, opts);
+      opts?.onUsageLimit?.({ detail: "API Error: 529 Overloaded.", transient: true });
+    };
+    w.notes.set(KEY, 1);
+    w.wakes.message(KEY);
+    await tick();
+    expect(pendingTimers(w).map((t) => t.ms)).toEqual([MESSAGE_WAKE_RETRY_BASE_MS]);
+  });
+
+  describe("a session both waiting for a usage limit and blocked for a full context", () => {
+    it("blocked during the wait: the reset's try is skipped and arms nothing, and the wake comes when the session may take turns", async () => {
+      const state = limited(START + HOUR);
+      const { w } = state;
+      w.wakes.message(KEY);
+      await tick();
+      expect(w.turns).toHaveLength(1);
+      w.contextBlocked.add(KEY);
+      state.limit = null;
+      // Past the reset: the wait is over, the block holds the wake.
+      for (let guard = 0; pendingTimers(w).length > 0 && guard < 100; guard++) {
+        const [timer] = pendingTimers(w);
+        vi.setSystemTime(Date.now() + timer.ms);
+        timer.fired = true;
+        timer.fn();
+        await tick();
+      }
+      expect(Date.now()).toBeGreaterThan(START + HOUR);
+      expect(w.turns).toHaveLength(1);
+      expect(pendingTimers(w)).toEqual([]);
+      w.contextBlocked.delete(KEY);
+      w.wakes.reopened(KEY);
+      await tick();
+      expect(w.turns).toHaveLength(2);
+      expect(w.notes.has(KEY)).toBe(false);
+      expect(pendingTimers(w)).toEqual([]);
+    });
+
+    it("reopened during the wait: no turn before the reset, and the reset's try still comes", async () => {
+      const state = limited(START + HOUR);
+      const { w } = state;
+      w.wakes.message(KEY);
+      await tick();
+      w.contextBlocked.add(KEY);
+      w.wakes.reopened(KEY);
+      await tick();
+      w.contextBlocked.delete(KEY);
+      w.wakes.reopened(KEY);
+      await tick();
+      expect(w.turns).toHaveLength(1);
+      expect(pendingTimers(w)).toHaveLength(1);
+      state.limit = null;
+      const waited = await untilTurn(w);
+      expect(waited).toBeGreaterThan(HOUR);
+      expect(w.turns).toHaveLength(2);
+      expect(w.notes.has(KEY)).toBe(false);
+    });
+  });
+
   it("stop() drops the wait and stops listening", async () => {
     const { w } = limited(START + HOUR);
     w.wakes.message(KEY);
@@ -518,5 +584,57 @@ describe("SubsessionWakes: mirror", () => {
     expect(w.wakes.takeMirrorNote("dm:owner")).toBeUndefined();
     w.mirror.set("dm:owner", { text: "LATER", upTo: 9 });
     expect(w.wakes.takeMirrorNote("dm:owner")?.upTo).toBe(9);
+  });
+});
+
+describe("SubsessionWakes: a session whose context is full (ContextBlock)", () => {
+  it("runs no turn and arms no retry while it is blocked; the note stays unread", async () => {
+    const w = world();
+    w.notes.set("dm:owner", 1);
+    w.unseenOwnerWords.add("dm:owner");
+    w.contextBlocked.add("dm:owner");
+    w.wakes.message("dm:owner");
+    w.wakes.mirror("dm:owner");
+    w.wakes.message("dm:owner");
+    await w.drain();
+    expect(w.turns).toEqual([]);
+    expect(w.timers).toEqual([]);
+    expect(w.notes.get("dm:owner")).toBe(1);
+  });
+
+  it("wakes once for what it skipped when the session takes turns again", async () => {
+    const w = world();
+    w.notes.set("dm:owner", 1);
+    w.contextBlocked.add("dm:owner");
+    w.wakes.message("dm:owner");
+    await w.drain();
+    expect(w.turns).toEqual([]);
+
+    w.contextBlocked.delete("dm:owner");
+    w.wakes.reopened("dm:owner");
+    await w.drain();
+    expect(messageTurns(w, "dm:owner")).toHaveLength(1);
+    expect(w.notes.has("dm:owner")).toBe(false);
+    expect(pendingTimers(w)).toEqual([]);
+  });
+
+  it("a reopened session with nothing unread gets no turn", async () => {
+    const w = world();
+    w.wakes.reopened("dm:owner");
+    await w.drain();
+    expect(w.turns).toEqual([]);
+  });
+
+  it("drops a backoff already running when the session becomes blocked, instead of retrying into it", async () => {
+    const w = world({ outcomes: ["unread"] });
+    w.notes.set("dm:owner", 1);
+    w.wakes.message("dm:owner");
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(pendingTimers(w)).toHaveLength(1);
+    w.contextBlocked.add("dm:owner");
+    await w.drain();
+    expect(messageTurns(w, "dm:owner")).toHaveLength(1);
+    expect(pendingTimers(w)).toEqual([]);
   });
 });

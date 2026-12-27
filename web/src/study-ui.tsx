@@ -1,8 +1,9 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, type ComponentProps, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle } from "lucide-react";
+import { AlertCircle, Ellipsis } from "lucide-react";
 import type { WebBootstrap } from "./api.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Empty as EmptyCard, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -52,6 +53,63 @@ export function SectionHeading({ id, count, note, className, children }: { id?: 
     {count !== undefined && <span className="shrink-0 tabular-nums">{count}</span>}
     {note}
   </div>;
+}
+
+/** One line of a row's menu. */
+export const menuRow = "rounded-lg py-1.5 text-[13px]";
+/**
+ * A row's menu, behind one "…" at its end: what is done to the row less often than its own control (done,
+ * pause, on / off), and what removes it. The same on every list of the Study, so Delete is always in one place
+ * and never a button beside the one that is pressed every day. `open` / `onOpen`: for a row that opens it
+ * another way too (a right click).
+ */
+export function RowMenu({ label, disabled, open, onOpen, button, children, ...hooks }: { label: string; disabled?: boolean; open?: boolean; onOpen?: (open: boolean) => void;
+  /** The "…" itself: where the focus goes back to when what the menu opened closes. */ button?: Ref<HTMLButtonElement>; children: ReactNode } & { [hook: `data-${string}`]: string | undefined }) {
+  const control: Partial<ComponentProps<typeof DropdownMenu>> = open === undefined ? {} : { open, ...(onOpen ? { onOpenChange: onOpen } : {}) };
+  return <DropdownMenu modal={false} {...control}>
+    <DropdownMenuTrigger asChild>
+      <button ref={button} type="button" data-press="icon" aria-label={label} disabled={disabled} {...hooks} className={cn(iconButton, "disabled:pointer-events-none disabled:opacity-50")}>
+        <Ellipsis className="size-4" strokeWidth={1.75} aria-hidden="true" /></button>
+    </DropdownMenuTrigger>
+    {/* What an item opened (a form, a dialog) keeps the focus it took. */}
+    <DropdownMenuContent align="end" className="w-48 rounded-xl p-1" onCloseAutoFocus={(e) => { if (document.activeElement && document.activeElement !== document.body) e.preventDefault(); }}>{children}</DropdownMenuContent>
+  </DropdownMenu>;
+}
+
+/** Six tints from the page's own palette: a person or a group keeps the one its name falls on. */
+const AVATAR_TINTS = [
+  "bg-[color-mix(in_oklab,var(--tok-fn)_14%,transparent)] text-(--tok-fn)",
+  "bg-[color-mix(in_oklab,var(--tok-kw)_14%,transparent)] text-(--tok-kw)",
+  "bg-[color-mix(in_oklab,var(--tok-type)_14%,transparent)] text-(--tok-type)",
+  "bg-[color-mix(in_oklab,var(--tok-num)_14%,transparent)] text-(--tok-num)",
+  "bg-[color-mix(in_oklab,var(--tok-str)_14%,transparent)] text-(--tok-str)",
+  "bg-[color-mix(in_oklab,var(--tok-prop)_14%,transparent)] text-(--tok-prop)",
+] as const;
+const EMOJI = /^(?:\p{Regional_Indicator}{2}|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*)/u;
+const LETTER = /^\p{Script=Latin}/u;
+/**
+ * What stands in an avatar for a name: the emoji it starts with, else two Latin initials ("Haoqiang Lyu" → HL,
+ * so three people on one letter still differ), else its first character. A name of two or three words is a
+ * person's, first and last; a longer one is a title, read from its start.
+ */
+export function avatarMark(name: string): string {
+  const text = name.trim();
+  const emoji = EMOJI.exec(text)?.[0];
+  if (emoji) return emoji;
+  const words = text.split(/\s+/).filter(Boolean);
+  const first = Array.from(words[0] ?? "")[0] ?? "";
+  const other = words.length > 3 ? words[1]! : words.length > 1 ? words.at(-1)! : "";
+  const second = Array.from(other)[0] ?? "";
+  return (LETTER.test(first) && LETTER.test(second) ? first + second : first).toUpperCase();
+}
+/** A person or a group as a round mark: `size` in the list it stands in. `children` in place of the name's mark (an icon for a group with no name). */
+export function Avatar({ name, size = "row", className, children }: { name: string; size?: "row" | "list" | "side"; className?: string; children?: ReactNode }) {
+  const mark = children === undefined ? avatarMark(name) : "";
+  // The order of the letters counts: names of the same letters, or the same sum, do not share a tint for that.
+  const tint = AVATAR_TINTS[Array.from(name).reduce((hash, char) => (hash * 31 + char.codePointAt(0)!) >>> 0, 7) % AVATAR_TINTS.length];
+  return <span aria-hidden="true" className={cn("grid shrink-0 place-items-center rounded-full font-serif font-semibold", children === undefined && name ? tint : "bg-foreground/[0.07] text-muted-foreground",
+    size === "row" ? "mt-0.5 size-9" : size === "list" ? "size-7" : "size-6",
+    Array.from(mark).length > 1 && !EMOJI.test(mark) ? (size === "row" ? "text-[13px] tracking-[0.01em]" : "text-[10.5px]") : size === "row" ? "text-[15px]" : "text-[12px]", className)}>{children ?? mark}</span>;
 }
 
 /** Where a page's own actions go: the Study's header, beside Refresh. */

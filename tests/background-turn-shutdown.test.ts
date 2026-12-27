@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { BackgroundTurns, type BackgroundTurnsDeps } from "../src/agent/background-turns.js";
+import { SdkResultError } from "../src/agent/sdk-result.js";
 
 /** A background turn the agent's own shutdown closes ("Session is closed") is expected: no error log, no owner notice. */
 function harness(stopping: boolean) {
@@ -37,5 +38,13 @@ describe("background turn ended by shutdown", () => {
     const req = turns.createUnownedTurnRequest("dm:owner");
     await req!.reject(new Error("Session is closed"));
     expect(reportSuppressedError).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands the owner notice the typed error the turn ended on, and none for an untyped one", async () => {
+    const { turns, reportSuppressedError } = harness(false);
+    await turns.createUnownedTurnRequest("dm:owner")!.reject(new SdkResultError("Worded some new way", "success", [], 1, { kind: "overloaded", nothingRan: true }));
+    expect(reportSuppressedError).toHaveBeenLastCalledWith("dm:owner", { kind: "owner" }, "Worded some new way", { apiError: { kind: "overloaded" } });
+    await turns.createUnownedTurnRequest("dm:owner")!.reject(new Error("boom"));
+    expect(reportSuppressedError).toHaveBeenLastCalledWith("dm:owner", { kind: "owner" }, "boom", undefined);
   });
 });

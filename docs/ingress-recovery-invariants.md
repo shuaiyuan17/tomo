@@ -79,7 +79,7 @@ Ranked by how much each could hide.
    - The scripted channels deliver their backlog inside `start()`, in order, and the settle window is 0. Production's imsg delivers rows as async watch notifications with a 1500 ms settle window (`imessageInboundSettleMs`).
    - Telegram's first update needs a `getUpdates` round trip after its `start()` returned.
    - So the F1 interleavings the harness reaches are the deterministic subset.
-3. **Telegram custody.** Here Telegram confirms at once. Production confirms at the next `getUpdates`. It also confirms a detached (voice) or chat-chained update before that update reaches custody, a loss window the code states (`telegram.ts`, `ingest`).
+3. **Telegram custody.** Here Telegram confirms at once. Production confirms at the next `getUpdates`. It also confirms a detached (voice, audio, or video) or chat-chained update before that update reaches custody, a loss window the code states (`telegram.ts`, `ingest`).
 4. **imsg retries.** A failing hand-off is retried immediately here, where production resubscribes after a delay. For a failure other than storage, the harness gives up after three tries; production also requires a time window (`rowGivenUp`).
 5. **Orphan CLI children.** A real CLI the daemon spawned can outlive it and append to the SDK's JSONL after the daemon died. Frozen queries here write nothing.
 6. **Power loss.** Transcript appends are not fsynced, and SQLite runs `synchronous=FULL`. A kill here keeps every completed write, where a power cut can lose the transcript's tail while the database keeps its marks.
@@ -105,7 +105,7 @@ Ranked by how much each could hide.
 **IR1, "told to its session"**: the pending note reaches the model, and that guarantee ends there. It is delivery to the model, not an answer to the person. That the person hears back is IR12: the wake turn reads the note and answers, or decides nothing is owed (`NO_REPLY`).
 
 **IR2, exceptions** (the code states each):
-- **Telegram's detached and chat-chained updates.** A voice message's download and transcription, and work queued behind it in the same chat, are confirmed to Telegram before they reach custody. A crash then loses that update (`telegram.ts`, `ingest`).
+- **Telegram's detached and chat-chained updates.** A voice or audio message's download and transcription, a video's download (a video, a round video message, a GIF, or a document of a video type), and work queued behind any of them in the same chat, are confirmed to Telegram before they reach custody. A crash then loses that update (`telegram.ts`, `ingest`).
 - **Telegram's confirmation timing.** Production confirms at the next `getUpdates`, once the middleware of every update in the batch has returned. The harness confirms at once.
 - **imsg storage failures.** An `InboxPersistError` counts as a storage failure, so imsg never gives up on that row: it is retried until it is taken and holds every later row behind it (`imsg-rpc.ts`, `isStorageFailure`, `rowGivenUp`). The harness models the block. A row that keeps failing for another reason is given up on after its failures and a time window in production, and after three tries here.
 
@@ -140,7 +140,7 @@ Ranked by severity. Each one is pinned in a test (`pinnedIngress("F…")`); when
 | Rank | Finding | Severity | Likelihood | Fix size |
 |---|---|---|---|---|
 | 1 | F1: a message sent while Tomo is down can be answered before older ones still in the inbox | Medium | Low to moderate | M |
-| 2 | F10: a reply that reached the chat as Tomo died, before its transcript entry, is answered again by the wake | Low to medium | Low | M |
+| 2 | F10: a reply that reached the chat as Tomo died, before its transcript entry, is answered again by the wake (the window is the rest of the turn: CJ1) | Low to medium | Low | M |
 | 3 | F2: a message whose transcript entry cannot be written waits for the next start | Low | Low | S |
 
 Fixed findings keep their ids; each is a short record under "Fixed" below.
@@ -168,7 +168,7 @@ Fixed findings keep their ids; each is a short record under "Fixed" below.
 
 - **Sequence**: a turn's reply block is delivered; the process dies before the block's transcript entry is written (and so before the row's done mark). At the next start the interrupted note says, truthfully, that the record showed nothing sent after the message, adding that a reply going out as Tomo stopped may still have arrived; the wake turn cannot see the reply and answers again.
 - **Owner sees**: the same answer twice. Before the wake, the same note rode the session's next turn ("your reply may be missing"), with the same risk, but only once the person wrote again.
-- **Likelihood**: low: the window is the time between a send returning and its transcript append, in a process that dies right then.
+- **Likelihood**: low. The window is the rest of the turn after its first delivered block, not only the time between a send and its append: per-block entries are deferred, and the turn's one entry is written after the `result` event. So a process that dies while a turn works on after answering (tool calls, memory writes) is in it. A clean stop records first. Shown end to end by `kill-after-reply` (`docs/channel-journeys.md`, CJ1).
 - **Mitigation**: the wake prompt tells the model that if its own conversation (the SDK session, which keeps what it wrote whatever Tomo's record says) shows a reply it wrote to the message, it should take it that the reply arrived unless the note says it was not delivered. That narrows the window to a reply the session had not recorded either; the harness's scripted model does not follow prompts, so the pin stays.
 - **Fix** (M): record the block before the send as of unknown delivery (`DELIVERY_UNKNOWN_MARKER`) and settle it after, so a kill in between leaves "a reply was going out"; the note's wording for that case already tells the model the reply may have arrived.
 - **Tests**: `delivered-twice:` codes at the `transcript` (assistant) point in `ingress-ir1-crashes-*` (`"F10"`, and in their `deep` codes for a kill at that point in the recovery); the checker's own test in `ingress-harness-checkers`.

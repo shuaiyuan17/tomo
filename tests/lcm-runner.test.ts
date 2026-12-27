@@ -56,6 +56,8 @@ interface RunnerOptions {
   memory?: ConstructorParameters<typeof RollupRunner>[2];
   turnOk?: () => boolean;
   hasBackgroundWork?: () => boolean;
+  /** Are the session's automated turns held for a full context (default no)? */
+  contextBlocked?: () => boolean;
   /** Does the run record's finish write succeed (default yes)? */
   finishOk?: () => boolean;
   /** Does closing the last process's runs succeed (default yes)? */
@@ -64,7 +66,7 @@ interface RunnerOptions {
   lastRunId?: () => number | undefined;
 }
 
-function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk = () => true, hasBackgroundWork = () => false, finishOk = () => true, closeOk = () => true, lastRunId = () => 7 }: RunnerOptions = {}): {
+function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk = () => true, hasBackgroundWork = () => false, contextBlocked = () => false, finishOk = () => true, closeOk = () => true, lastRunId = () => 7 }: RunnerOptions = {}): {
   runner: InstanceType<typeof RollupRunner>;
   nudges: Nudge[];
   cooldowns: InstanceType<typeof NudgeCooldownStore>;
@@ -95,6 +97,7 @@ function runnerFor(sessionKey: string, { summoned = () => false, memory, turnOk 
   const agent = {
     listActiveSessions: () => [[sessionKey, "sdk-session-1"]] as Array<[string, string]>,
     hasBackgroundWork: (_key: string) => hasBackgroundWork(),
+    isContextBlocked: (_key: string) => contextBlocked(),
     hasActiveSummonInto: (key: string) => key === sessionKey && summoned(),
     handleCronMessage: async (text: string, key: string, options: Nudge["options"]) => {
       nudges.push({ text, sessionKey: key, options });
@@ -265,6 +268,21 @@ describe("the gates in front of a nudge", () => {
     await checkAll(runner);
     expect(nudges).toHaveLength(1);
     expect(nudges[0].text).toContain('name="daily 2026-08-27"');
+  });
+
+  // The turn would be refused for size before it read the nudge (agent/context-block.ts).
+  it("skips a session whose automated turns are held for a full context: no cooldown, and the nudge goes out once it reopens", async () => {
+    let blocked = true;
+    const { runner, nudges, cooldowns } = runnerFor("dm:owner", { contextBlocked: () => blocked });
+
+    await checkAll(runner);
+    expect(nudges).toEqual([]);
+    expect(fixture.dueCalls).toBe(0);
+    expect(cooldowns.get("dm:owner:daily:2026-08-27", Date.now())).toBeUndefined();
+
+    blocked = false;
+    await checkAll(runner);
+    expect(nudges).toHaveLength(1);
   });
 
   it("runs at 07:00, the first daytime hour", async () => {

@@ -44,8 +44,9 @@ export function appendCompactTrigger(sdkSessionId: string, sdkSessionsDir: strin
   }
 }
 
-/** A compact, not only a prune (same file, same reload). Read before checkAndClearCompactTrigger. */
-export function pendingTriggerIsCompact(sdkSessionId: string, sdkSessionsDir: string): boolean {
+/** A compact, not only a prune (same file, same reload). Read before checkAndClearCompactTrigger. A key with no SDK session has none pending. */
+export function pendingTriggerIsCompact(sdkSessionId: string | undefined, sdkSessionsDir: string): boolean {
+  if (sdkSessionId === undefined) return false;
   try {
     return readFileSync(getCompactTriggerPath(sdkSessionId, sdkSessionsDir), "utf8").split("\n").some((line) => line.startsWith(COMPACT_TRIGGER_MARK));
   } catch {

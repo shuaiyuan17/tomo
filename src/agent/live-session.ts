@@ -31,6 +31,7 @@ import {
   describeResultFailure,
   type QueryResult,
   type SdkResultLike,
+  type TurnApiError,
 } from "./sdk-result.js";
 import { DELIVERY_TIMEOUT_MS, formatTimeout, normalizeTimeoutMs, queryTimeoutError, withDeliveryTimeout } from "./turn-timeouts.js";
 import { McpAuthRefresher, type McpAuthRefreshOutcome } from "./mcp-auth-refresh.js";
@@ -40,7 +41,7 @@ import { summarizeToolInput, summarizeToolResult } from "./tool-summary.js";
 import { ownerToolTitle } from "../web/session-tools.js";
 import { buildContentBlocks, isTextBlock, isThinkingBlock, isToolUseBlock } from "./content-blocks.js";
 import { isTaskSystemMessage, TaskTracker, type TaskChange, type TaskSystemMessage } from "./task-tracker.js";
-import { sdkSignalOf, type SdkErrorKind, type SdkSignal } from "./sdk-signals.js";
+import { sdkSignalOf, type SdkSignal } from "./sdk-signals.js";
 import { logInformational } from "./sdk-informational.js";
 import { ReadReceiptTracker, consumedUuidsOf } from "./read-receipts.js";
 import { createClaimLock } from "../runtime/session.js";
@@ -109,7 +110,13 @@ export interface LiveSessionSettings {
   recordUsage?: UsageRecorder;
   /** The SDK reported MCP connection state itself (system/init `mcp_servers`, name and state). Must not throw. */
   onMcpStatus?: (connections: McpConnection[]) => void;
-  /** The SDK's `init` event arrived: a turn has started and the CLI has written the conversation's transcript. */
+  /**
+   * The SDK's `init` event arrived: a turn has started and the conversation's
+   * transcript file exists. The turn's message may not be in it: the CLI writes
+   * on a flush timer, and a SIGKILL before it fires loses what it held. A new
+   * conversation's file can then hold no conversation at all, so a resume of it
+   * finds none (tests/cli-probe-session.test.ts).
+   */
   onInit?: () => void;
   /**
    * The SDK sent a `system/informational` line (already logged by the
@@ -193,7 +200,8 @@ export class LiveSession implements RuntimeSession {
   /** Whether the turn now in flight has produced any top-level assistant frame. */
   private turnSawAssistant = false;
   /** The CLI's API error text while it is the turn's last top-level assistant frame; never a reply (handleEvent). */
-  private turnApiError: { kind: SdkErrorKind; text: string } | null = null;
+  private turnApiError: Omit<TurnApiError, "nothingRan"> | null = null;
+  /** The usage windows the SDK said reject calls: it says so once per window, not with each failure after it. */
   private readonly rejectedWindows = new RejectedWindows();
   private readonly model: string | undefined;
   /** Whether the turn in flight has a top-level frame of the model's own (text, thinking or a tool call). */
@@ -916,7 +924,7 @@ export class LiveSession implements RuntimeSession {
       if (apiError) {
         const lines: string[] = [];
         for (const block of event.message.content) if (isTextBlock(block)) lines.push(block.text);
-        this.turnApiError = { kind: apiError, text: lines.join("\n").trim() };
+        this.turnApiError = { kind: apiError, text: lines.join("\n").trim(), ...(signal?.kind === "error" && signal.planLimit ? { planLimit: true } : {}) };
       } else {
         this.turnApiError = null;
         this.turnHadModelFrame = true;
@@ -1191,7 +1199,9 @@ export class LiveSession implements RuntimeSession {
     this.turnApiError = null;
     this.turnHadModelFrame = false;
     const failure = stopped ? null : describeResultFailure(result, apiError ? { ...apiError, nothingRan } : undefined);
-    // With none in force, the error's own text is read for the time instead.
+    // Only a reset still ahead, on a rate_limit error, is attached: it is the
+    // evidence that marks the plan's own limit (typedApiErrorOf). With none in
+    // force, the error's own text is read for the time instead.
     const limit = failure && apiError?.kind === "rate_limit" ? this.rejectedWindows.longest(this.model, Date.now()) : undefined;
     if (failure && limit) {
       failure.limitResetsAt = limit.resetsAt;

@@ -159,6 +159,8 @@ export class ContextNudger {
     this.handleCronMessage(nudge, key, {
       showTyping: false,
       suppressDelivery: true,
+      // Its numbers are this turn's: on a session too full for a turn it is dropped, and the latch below given back.
+      whenContextFull: "skip",
     }).then((ok) => {
       if (ok) return;
       // handleCronMessage resolves false on failure (no deliverable target, an
@@ -206,7 +208,8 @@ export class ContextNudger {
     );
     log.info({ key }, "Compact requested from the web UI");
     // Same path and the same silence as the automatic nudge (see maybeNudgeCompact).
-    void this.handleCronMessage(text, key, { showTyping: false, suppressDelivery: true })
+    // The owner's own request: it runs even where automated turns are held for a full context.
+    void this.handleCronMessage(text, key, { showTyping: false, suppressDelivery: true, whenContextFull: "run" })
       .then((ok) => {
         this.manualCompacts.delete(key);
         // The turn finishing is not proof of a compact: Tomo may have skipped

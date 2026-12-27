@@ -42,10 +42,11 @@ function groupSkills(skills: WebSkill[]): Group[] {
   ];
 }
 
+/** The icon alone, in its kind's colour: every row of a section has the same one, and the section's heading says the kind. */
 const FACE = {
-  own: "bg-primary/[0.12] text-primary",
-  builtIn: "bg-foreground/[0.06] text-muted-foreground",
-  plugin: "bg-[color-mix(in_oklab,var(--tok-fn)_14%,transparent)] text-(--tok-fn)",
+  own: "text-primary",
+  builtIn: "text-muted-foreground",
+  plugin: "text-(--tok-fn)",
 } as const satisfies Record<Group["kind"], string>;
 
 /** A skill's own name: a plugin's without the plugin in front. */

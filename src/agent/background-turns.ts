@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Channel } from "../channels/types.js";
 import { config } from "../config.js";
 import { withUndeliveredReplyNote } from "../continuity-defaults.js";
@@ -10,12 +11,13 @@ import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { OwnerRouter } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
 import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
-import { formatTomoEvent } from "../tomo-event.js";
+import { formatTomoEvent, parseTomoEvent } from "../tomo-event.js";
 import { triggerSnippet, type UsageSource } from "../usage/ledger.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
 import { formatVisibleError } from "./api-errors.js";
 import type { UsageLimitHit } from "./usage-limit-reset.js";
 import { createOrderedBlockTranscript } from "./block-transcript.js";
+import type { ContextBlock, HeldTurnCategory } from "./context-block.js";
 import type {
   BackgroundTurn,
   DeferredBackground,
@@ -28,8 +30,8 @@ import type { DeliveryRouting } from "./delivery-routing.js";
 import { Doorbell } from "./doorbell.js";
 import type { GroupBudget } from "./group-budget.js";
 import { buildSummonReminder } from "./inbound-turns.js";
-import { StopOutlivedError, TurnInterruptedError, apiErrorKindOf } from "./sdk-result.js";
-import type { SdkErrorKind } from "./sdk-signals.js";
+import { StopOutlivedError, TurnInterruptedError, typedApiErrorOf } from "./sdk-result.js";
+import type { SuppressedErrorFacts } from "./owner-error-notice.js";
 import { type TurnRequest } from "./turn-request.js";
 import { UNDELIVERED_REPLY_TURN_END_NOTICE } from "./sdk-options.js";
 import type { SessionAccess } from "./session-access.js";
@@ -37,7 +39,7 @@ import type { SubsessionService } from "./subsessions/service.js";
 import { watchSendAttempts } from "./send-attempts.js";
 import { isSilentReply } from "./text-utils.js";
 import { turnRan, type TurnOutcome } from "./turn-outcome.js";
-import type { OwnerNoticeTarget, ShutdownTurnEnd, TurnRunner, TurnSpec } from "./turn-runner.js";
+import type { OwnerNoticeTarget, ShutdownTurnEnd, TurnRunner, TurnRunnerDeps, TurnSpec } from "./turn-runner.js";
 import type { TurnScope } from "./turn-scope.js";
 
 /** A summoned group's restart notice, as it is stored while it waits for the owner's session. */
@@ -56,9 +58,13 @@ export interface BackgroundTurnsDeps {
   routing: DeliveryRouting;
   turnRunner: Pick<TurnRunner, "runTurn">;
   delivery: DeliveryPipeline;
+  /** File an attachment delivered on a non-web channel for the web view, under `ref` (Channel.mirrorMedia). */
+  mirrorMedia?: TurnRunnerDeps["mirrorMedia"];
   router: Pick<OwnerRouter, "ownerSessionKey" | "sessionReplyTarget">;
   sessions: Pick<SessionStore, "hasEverHadEntry" | "listActiveEntries">;
   deferredTurns: Pick<DeferredGroupTurns, "reserve" | "add" | "place" | "mustWait" | "ran" | "drop">;
+  /** Holds the turns of a session whose context is full and could not be compacted (context-block.ts). */
+  contextBlock: Pick<ContextBlock, "through" | "refusals">;
   groupBudget: GroupBudget;
   sandboxReload: Pick<GroupSandboxReload, "refresh">;
   subsessions: () => Pick<SubsessionService, "onCronFire" | "onBackgroundReport" | "onBackgroundTurnFailed"> | undefined;
@@ -68,17 +74,78 @@ export interface BackgroundTurnsDeps {
   getChannel: (name: string) => Channel | undefined;
   maybeNudgeCompact: (key: string) => void;
   ownerNoticeTarget: (sessionKey: string, turnKind: OwnerText, groupKey?: string) => OwnerNoticeTarget | undefined;
-  reportSuppressedError: (sessionKey: string, target: OwnerNoticeTarget, detail: string, errorKind?: SdkErrorKind) => void;
+  reportSuppressedError: (sessionKey: string, target: OwnerNoticeTarget, detail: string, facts?: SuppressedErrorFacts) => void;
   /** True once the agent is shutting down: a turn it closes is expected, not a failure. */
   isStopping: () => boolean;
+}
+
+/** The envelope type a harness prompt leads with, for the log line of a turn held for a full context. */
+function eventTypeOf(prompt: string): string | undefined {
+  return parseTomoEvent(prompt)?.type;
+}
+
+/** What kind of turn a `handleCronMessage` call is, as the held-turn log names it. */
+function cronTurnKind(message: string, options: CronTurnOptions): string {
+  if (options.jobName) return `scheduled job "${options.jobName}"`;
+  if (options.usageSource === "delegate") return "delegated request";
+  if (options.restate) return "reply restatement";
+  return `system notice: ${eventTypeOf(message) ?? "untyped"}`;
+}
+
+/** The same for a silent continuity turn: its ledger source, and the event it carries when that says more. */
+function continuityTurnKind(prompt: string, usageSource: UsageSource): string {
+  const type = eventTypeOf(prompt);
+  return type && type !== usageSource ? `${usageSource}: ${type}` : usageSource;
+}
+
+/**
+ * What a heartbeat says once (a continuity script's output), and how its
+ * prompt reads with the older heartbeats' texts that merged into it while
+ * the session was held (ContinuityRunner composes it).
+ */
+export interface HeartbeatCarry {
+  text: string;
+  /** `older`: the texts carried, oldest first; `leftOut`: how many older ones did not fit. */
+  compose(older: readonly string[], leftOut: number): string;
+}
+
+/**
+ * How much held heartbeats' one-time texts may add to the turn that runs for
+ * them, in characters, newest first. That turn often goes into a session that
+ * has just stopped fitting and decides whether its block ends, so what it
+ * carries stays small; the older texts past it are counted, not sent.
+ */
+export const HEARTBEAT_CARRY_MAX_CHARS = 4_000;
+
+/** A heartbeat in the queue: its place in order, and what it carries. */
+interface HeldHeartbeat {
+  id: number;
+  carry?: HeartbeatCarry;
+}
+
+function continuityCategory(usageSource: UsageSource): HeldTurnCategory {
+  if (usageSource === "heartbeat") return "heartbeat";
+  if (usageSource === "task-relay") return "subsessionReport";
+  if (usageSource === "restart") return "restartNotice";
+  return "other";
 }
 
 /**
  * Orchestrates non-user-initiated turns: cron / scheduled jobs, delegates,
  * continuity heartbeats, restart notices, undelivered-reply restatements,
  * unowned SDK background task reports, and deferred group background turns.
+ *
+ * Every turn it starts on a session of its own asks `ContextBlock.through`
+ * first (`processCronMessage` once the key is final, `processContinuity`,
+ * `runInterruptedWake`): on a session too full to take a turn it waits there
+ * with no model call. Not asked: a turn the SDK starts itself
+ * (`createUnownedTurnRequest`), and `task:` keys (the sub-session service).
  */
 export class BackgroundTurns {
+  private heartbeatSeq = 0;
+  /** Per key, the one-time texts of heartbeats not run yet, in order (handleContinuity). */
+  private readonly heartbeatCarry = new Map<string, Array<{ id: number; text: string }>>();
+
   constructor(private readonly deps: BackgroundTurnsDeps) {}
 
   /** Handle a cron-triggered message (queued per session key). Never rejects. */
@@ -96,8 +163,13 @@ export class BackgroundTurns {
       });
   }
 
-  /** A continuity heartbeat: runs on the owner's session, else the first channel's last chat (queued). */
-  async handleContinuity(prompt: string): Promise<void> {
+  /**
+   * A continuity heartbeat: runs on the owner's session, else the first
+   * channel's last chat (queued). Held heartbeats are one turn, on the newest
+   * clock; `carry` is what this one says once (a continuity script's output),
+   * handed to the newest when it runs in its place.
+   */
+  async handleContinuity(prompt: string, opts: { carry?: HeartbeatCarry } = {}): Promise<void> {
     const dmKey = this.deps.router.ownerSessionKey();
     let key: string;
 
@@ -111,7 +183,9 @@ export class BackgroundTurns {
       key = rawSessionKey(channel.name, chatId);
     }
 
-    return this.deps.enqueueForSession(key, () => this.processContinuity(prompt, key, undefined, ownerT("notices")("suppressed.turn.heartbeat"), "heartbeat"))
+    const heartbeat: HeldHeartbeat = { id: ++this.heartbeatSeq, ...(opts.carry ? { carry: opts.carry } : {}) };
+    if (opts.carry) this.carriedFor(key).push({ id: heartbeat.id, text: opts.carry.text });
+    return this.deps.enqueueForSession(key, () => this.processContinuity(prompt, key, undefined, ownerT("notices")("suppressed.turn.heartbeat"), "heartbeat", undefined, undefined, heartbeat))
       .then(() => {})
       .catch((err) => {
         log.error({ err, sessionKey: key }, "Continuity failed in queue");
@@ -167,22 +241,84 @@ export class BackgroundTurns {
     taskId?: string,
     /** A summoned group's restart notice that already waited for the owner's session. */
     waiting?: WaitingTurn,
+    /** A continuity heartbeat (BackgroundTurns.handleContinuity). */
+    heartbeat?: HeldHeartbeat,
+    /** Told when the turn failed on a usage limit or transient trouble (TurnErrorPolicy.onUsageLimit). */
+    onUsageLimit?: (hit: UsageLimitHit) => void,
   ): Promise<TurnEnd> {
-    if (audiences?.some((a) => isGroupSessionKey(a))) {
-      return this.runGroupBackgroundTurn(
-        key,
-        restartBackgroundTurn(prompt, audiences),
-        { run: (again) => this.processContinuity(prompt, key, audiences, turnKind, usageSource, taskId, again) },
-        waiting,
-        (hooks) => this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId, hooks),
-      );
+    // Merging runs only the newest prompt, so only true copies merge: the
+    // same everything, down to the deferred row. Heartbeats differ by their
+    // clock: one waits, on the newest, carrying what the older ones said once.
+    const coalesce = heartbeat
+      ? "heartbeat"
+      : JSON.stringify([usageSource, turnKind, taskId ?? null, audiences ?? null, waiting?.rowId ?? null, prompt]);
+    return this.deps.contextBlock.through(key, {
+      kind: continuityTurnKind(prompt, usageSource),
+      category: continuityCategory(usageSource),
+      kept: waiting?.rowId !== undefined,
+      coalesce,
+    }, async () => {
+      if (heartbeat) {
+        const carried = this.withCarried(key, prompt, heartbeat);
+        const refusals = this.deps.contextBlock.refusals(key);
+        try {
+          return await this.runContinuity(carried.prompt, key, audiences, turnKind, usageSource, taskId);
+        } finally {
+          // Refused for size, the texts stay for the heartbeat that tries next.
+          if (this.deps.contextBlock.refusals(key) === refusals) carried.take();
+        }
+      }
+      if (audiences?.some((a) => isGroupSessionKey(a))) {
+        return this.runGroupBackgroundTurn(
+          key,
+          restartBackgroundTurn(prompt, audiences),
+          { run: (again) => this.processContinuity(prompt, key, audiences, turnKind, usageSource, taskId, again) },
+          waiting,
+          (hooks) => this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId, hooks),
+        );
+      }
+      return this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId, undefined, onUsageLimit);
+    });
+  }
+
+  private carriedFor(key: string): Array<{ id: number; text: string }> {
+    let list = this.heartbeatCarry.get(key);
+    if (!list) this.heartbeatCarry.set(key, list = []);
+    return list;
+  }
+
+  /**
+   * The prompt this heartbeat runs on: its own, or, when older heartbeats
+   * merged into it while held, one composed with what the newest of them said
+   * once, within HEARTBEAT_CARRY_MAX_CHARS. `take` drops this one's text and
+   * every older one, so none is told twice; until then they stay.
+   */
+  private withCarried(key: string, prompt: string, heartbeat: HeldHeartbeat): { prompt: string; take: () => void } {
+    const take = () => {
+      const rest = (this.heartbeatCarry.get(key) ?? []).filter((c) => c.id > heartbeat.id);
+      if (rest.length > 0) this.heartbeatCarry.set(key, rest);
+      else this.heartbeatCarry.delete(key);
+    };
+    const older = (this.heartbeatCarry.get(key) ?? []).filter((c) => c.id < heartbeat.id).map((c) => c.text);
+    if (older.length === 0 || !heartbeat.carry) return { prompt, take };
+    const kept: string[] = [];
+    let room = HEARTBEAT_CARRY_MAX_CHARS;
+    for (const text of [...older].reverse()) {
+      if (text.length <= room) {
+        kept.unshift(text);
+        room -= text.length;
+        continue;
+      }
+      // The newest alone is too long: its start, rather than nothing.
+      if (kept.length === 0) kept.unshift(`${text.slice(0, room)}…`);
+      break;
     }
-    return this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId);
+    return { prompt: heartbeat.carry.compose(kept, older.length - kept.length), take };
   }
 
   /** The silent turn a sub-session's note or conversation wakes its owning session for (subsessions/wakes.ts). */
-  runTaskRelay(prompt: string, key: string, turnKind: OwnerText, onUsageLimit?: (hit: UsageLimitHit) => void): Promise<boolean> {
-    return this.runContinuityTurn(prompt, key, turnKind, "task-relay", undefined, undefined, undefined, onUsageLimit);
+  runTaskRelay(prompt: string, key: string, turnKind: OwnerText, onUsageLimit?: (hit: UsageLimitHit) => void): Promise<TurnEnd> {
+    return this.processContinuity(prompt, key, undefined, turnKind, "task-relay", undefined, undefined, undefined, onUsageLimit);
   }
 
   /**
@@ -219,6 +355,24 @@ export class BackgroundTurns {
       log.info({ sessionKey: key }, `${what} skipped: the group's daily budget is used up`);
       return undefined;
     }
+    // Skipped while held, never kept: what the wake would read (an interrupted
+    // note, a group's unanswered messages) stays where it is, for the session's
+    // next turn. While the gate lets one turn try the session, it may be that one.
+    let outcome: TurnOutcome | undefined;
+    await this.deps.contextBlock.through(key, { kind: what, whenBlocked: "skip" }, async () => {
+      outcome = await this.runWakeTurn(key, prompt, target, wake);
+      return turnRan(outcome);
+    });
+    return outcome;
+  }
+
+  private runWakeTurn(
+    key: string,
+    prompt: string,
+    target: { channel: Channel; chatId: string },
+    wake: { what: string; usageSource: UsageSource; turnKind: OwnerText; onUsageLimit?: (hit: UsageLimitHit) => void },
+  ): Promise<TurnOutcome> {
+    const { what } = wake;
     const suppressDelivery = groupStrictDelivery(key, config);
     return this.deps.turnRunner.runTurn({
       key,
@@ -283,12 +437,16 @@ export class BackgroundTurns {
     const { channel, chatId } = target;
     const stopTyping = this.deps.routing.startTurnTyping(channel, chatId, this.deps.routing.isPassiveReplyTarget(channel.name, chatId));
     let settled = false;
+    // It answers no message, so it has no turn id to file its attachments under: a ref of its own, which its records carry.
+    const mediaRef = randomUUID();
+    const mirror = channel.name !== "web" ? this.deps.mirrorMedia : undefined;
     const sender = this.deps.delivery.createBlockSender(channel, chatId, {
       blockPrivateMedia: () => this.deps.access.isPrivateMemoryBarred(key),
       attachmentBarred: (path) => this.deps.access.isAttachmentBarred(key, path),
+      ...(mirror ? { onMediaShipped: (path: string) => mirror(key, mediaRef, path) } : {}),
     });
     const transcript = createOrderedBlockTranscript((entry, at) => {
-      this.deps.routing.appendAssistantRecord(key, entry, channel.name, { said: [{ start: 0, at }] });
+      this.deps.routing.appendAssistantRecord(key, entry, channel.name, { ...(mirror && /MEDIA:|STICKER:/i.test(entry) ? { mediaRef } : {}), said: [{ start: 0, at }] });
     });
 
     const stop = async () => {
@@ -352,7 +510,8 @@ export class BackgroundTurns {
           log.error({ err, key }, "Background task turn failed");
           if (!(err instanceof TurnInterruptedError)) {
             const noticeTarget = this.deps.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.backgroundTask"));
-            if (noticeTarget) this.deps.reportSuppressedError(key, noticeTarget, shortErrorMessage(err), apiErrorKindOf(err));
+            const apiError = typedApiErrorOf(err);
+            if (noticeTarget) this.deps.reportSuppressedError(key, noticeTarget, shortErrorMessage(err), apiError ? { apiError } : undefined);
           }
         } finally {
           await stop();
@@ -447,18 +606,33 @@ export class BackgroundTurns {
     }
 
     const key = sessionKey;
-    const groups = (options.audiences ?? []).filter((a) => isGroupSessionKey(a));
-    if (groups.length > 0) {
-      return this.runGroupBackgroundTurn(key, this.cronBackgroundTurn(message, options), {
-        run: async (again) => (options.whileWaiting?.claim() === false ? false : this.processCronMessage(message, key, options, again)),
-        ...(options.jobId ? { scheduled: {
-          waiting: () => options.whileWaiting?.release(),
-          givenUp: () => { if (options.whileWaiting?.claim()) options.onStopped?.(); },
-        } } : {}),
-        ...(options.onShutdown ? { onShutdown: options.onShutdown } : {}),
-      }, waiting, (hooks) => this.runCronTurn(message, key, options, hooks));
-    }
-    return this.runCronTurn(message, key, options);
+    const run = async (): Promise<TurnEnd> => {
+      const groups = (options.audiences ?? []).filter((a) => isGroupSessionKey(a));
+      if (groups.length > 0) {
+        return this.runGroupBackgroundTurn(key, this.cronBackgroundTurn(message, options), {
+          run: async (again) => (options.whileWaiting?.claim() === false ? false : this.processCronMessage(message, key, options, again)),
+          ...(options.jobId ? { scheduled: {
+            waiting: () => options.whileWaiting?.release(),
+            givenUp: () => { if (options.whileWaiting?.claim()) options.onStopped?.(); },
+          } } : {}),
+          ...(options.onShutdown ? { onShutdown: options.onShutdown } : {}),
+        }, waiting, (hooks) => this.runCronTurn(message, key, options, hooks));
+      }
+      return this.runCronTurn(message, key, options);
+    };
+    // The owner asked for this turn (a compact from the web UI): never held.
+    if (options.whenContextFull === "run") return run();
+    let late = false;
+    return this.deps.contextBlock.through(key, {
+      late: () => late,
+      kind: cronTurnKind(message, options),
+      category: options.jobId || options.usageSource === "delegate" ? "other" : "systemNotice",
+      kept: options.jobId !== undefined || waiting?.rowId !== undefined,
+      ...(options.whenContextFull === "skip" ? { whenBlocked: "skip" as const } : {}),
+      // A scheduled job waits as one does for a busy session: due again on disk, claimed again when it runs.
+      onHeld: () => options.whileWaiting?.release(),
+      onShutdown: () => options.onShutdown?.("refused"),
+    }, async (held) => (held && options.whileWaiting?.claim({ skipIfStale: true, onLate: () => { late = true; } }) === false ? false : run()));
   }
 
   private cronBackgroundTurn(message: string, options: CronTurnOptions): BackgroundTurn {
@@ -627,11 +801,12 @@ export class BackgroundTurns {
     usageSource: UsageSource,
     taskId: string | undefined,
     groupHooks?: Pick<TurnSpec, "onSharedPromptUnavailable" | "onPromptHandedOff" | "onShutdown">,
+    onUsageLimit?: (hit: UsageLimitHit) => void,
   ): Promise<boolean> {
     const turnId = audiences ? this.deps.scope.turnAudiences.begin(key, audiences) : undefined;
     try {
       const groupKey = audiences?.find((a) => isGroupSessionKey(a));
-      return await this.runContinuityTurn(prompt, key, turnKind, usageSource, groupKey, taskId, groupHooks);
+      return await this.runContinuityTurn(prompt, key, turnKind, usageSource, groupKey, taskId, groupHooks, onUsageLimit);
     } finally {
       if (turnId !== undefined) this.deps.scope.turnAudiences.end(key, turnId);
     }

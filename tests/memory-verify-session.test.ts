@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { tmpdir } from "node:os";
+import { concreteLine, readCorpus } from "./helpers/cli-prose-corpus.js";
 
 // The nightly memory check's session (src/memory/verify-session.ts): a fresh,
 // isolated CLI child like the force summarizer, whose ONLY tools are the
@@ -134,6 +135,21 @@ describe("the check session", () => {
     fake.next = async function* () { yield await Promise.reject(new Error("fetch failed: ECONNRESET")); };
     const thrown = await sdkVerifySession({ model: "sonnet" })(input).catch((e: unknown) => e);
     expect((thrown as InstanceType<typeof VerifySessionError>).kind).toBe("provider");
+  });
+
+  it("every limit, overload and server-error line the real CLI writes is provider trouble, and so is a result typed as one whatever its words", async () => {
+    const kindOf = async (result: Record<string, unknown>) => {
+      fake.next = async function* () { yield { type: "result", subtype: "success", is_error: true, ...result }; };
+      return ((await sdkVerifySession({ model: "sonnet" })(input).catch((e: unknown) => e)) as InstanceType<typeof VerifySessionError>).kind;
+    };
+    for (const line of ["usage-limit", "api-error"].flatMap((name) => readCorpus(name).map(concreteLine))) {
+      expect(await kindOf({ result: line }), line).toBe("provider");
+    }
+    expect(await kindOf({ result: "Worded some new way", api_error: "usage_limit_reached", api_error_status: 429 })).toBe("provider");
+    expect(await kindOf({ result: "Worded some new way", api_error: "usage_limit_reached" })).toBe("provider");
+    expect(await kindOf({ result: "Worded some new way", api_error_status: 429 })).toBe("provider");
+    expect(await kindOf({ result: "Worded some new way", api_error_status: 529 })).toBe("provider");
+    expect(await kindOf({ result: "Worded some new way", api_error_status: 400 })).toBe("error");
   });
 
   it("a stream that ends without a result is a failure (ended early), not a success, and says once that no usage came back", async () => {

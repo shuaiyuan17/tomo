@@ -109,7 +109,7 @@ function incoming(m: Msg): IncomingMessage {
 }
 
 /** The process this belongs to is dead: what it does from here reaches nothing. */
-class ProcessDied extends Error {
+export class ProcessDied extends Error {
   constructor(what: string) {
     super(`process died: ${what}`);
     this.name = "ProcessDied";
@@ -301,9 +301,9 @@ export interface World {
 }
 
 /** Parts that write files or the database on their own, made to throw once their process is dead. Each is built per Agent (checked at boot). */
-const POISONED_PARTS = ["sessions", "inboxCustody", "inboundQueue", "inboundDispatcher", "inboxReplay", "interruptedWakes", "inboundTurns", "turnRunner", "liveSessionManager", "sessionQueue", "pendingNotesQueue", "deferredTurns", "backgroundTurns", "inboundTranscript"] as const;
+export const POISONED_PARTS = ["sessions", "inboxCustody", "inboundQueue", "inboundDispatcher", "inboxReplay", "interruptedWakes", "inboundTurns", "turnRunner", "liveSessionManager", "sessionQueue", "pendingNotesQueue", "deferredTurns", "backgroundTurns", "inboundTranscript"] as const;
 
-function poison(obj: object, label: string): void {
+export function poison(obj: object, label: string): void {
   const seen = new Set<string>();
   for (let p: object | null = obj; p && p !== Object.prototype; p = Object.getPrototypeOf(p) as object | null) {
     for (const name of Object.getOwnPropertyNames(p)) {
@@ -706,31 +706,7 @@ export class IngressHarness {
 
   /** What is on disk now (read with a connection of its own). */
   disk(): DiskState {
-    const dbPath = join(this.home, "data", "tomo.db");
-    const rows = readRows(dbPath);
-    const notes: Array<{ key: string; note: string }> = [];
-    if (existsSync(dbPath)) {
-      try {
-        const db = openTomoDb(dbPath, { readOnly: true });
-        try {
-          for (const r of db.all<{ session_key: string; note: string }>("SELECT session_key, note FROM pending_notes ORDER BY session_key, position")) notes.push({ key: r.session_key, note: r.note });
-        } finally { db.close(); }
-      } catch { /* unreadable: no notes to show */ }
-    }
-    const transcripts = new Map<string, Array<{ role: string; content: string }>>();
-    if (existsSync(mockConfig.sessionsDir)) {
-      for (const f of readdirSync(mockConfig.sessionsDir)) {
-        if (!f.endsWith(".jsonl") || f.startsWith("_")) continue;
-        const lines = readFileSync(join(mockConfig.sessionsDir, f), "utf8").split("\n").filter(Boolean);
-        transcripts.set(f.slice(0, -".jsonl".length), lines.flatMap((l) => {
-          try {
-            const r = JSON.parse(l) as { role?: string; content?: unknown };
-            return [{ role: String(r.role), content: typeof r.content === "string" ? r.content : JSON.stringify(r.content) }];
-          } catch { return []; }
-        }));
-      }
-    }
-    return { rows, notes, transcripts };
+    return diskStateOf(this.home, mockConfig.sessionsDir);
   }
 
   /** What the CLIs ran: every turn, the world whose CLI ran it, its session key, the prompt each message it took carried. */
@@ -773,12 +749,41 @@ export interface DiskState {
   transcripts: Map<string, Array<{ role: string; content: string }>>;
 }
 
+/** What is on disk under `home` now: inbox rows, pending notes, transcripts (read with a connection of its own). */
+export function diskStateOf(home: string, sessionsDir: string): DiskState {
+  const dbPath = join(home, "data", "tomo.db");
+  const rows = readRows(dbPath);
+  const notes: Array<{ key: string; note: string }> = [];
+  if (existsSync(dbPath)) {
+    try {
+      const db = openTomoDb(dbPath, { readOnly: true });
+      try {
+        for (const r of db.all<{ session_key: string; note: string }>("SELECT session_key, note FROM pending_notes ORDER BY session_key, position")) notes.push({ key: r.session_key, note: r.note });
+      } finally { db.close(); }
+    } catch { /* unreadable: no notes to show */ }
+  }
+  const transcripts = new Map<string, Array<{ role: string; content: string }>>();
+  if (existsSync(sessionsDir)) {
+    for (const f of readdirSync(sessionsDir)) {
+      if (!f.endsWith(".jsonl") || f.startsWith("_")) continue;
+      const lines = readFileSync(join(sessionsDir, f), "utf8").split("\n").filter(Boolean);
+      transcripts.set(f.slice(0, -".jsonl".length), lines.flatMap((l) => {
+        try {
+          const r = JSON.parse(l) as { role?: string; content?: unknown };
+          return [{ role: String(r.role), content: typeof r.content === "string" ? r.content : JSON.stringify(r.content) }];
+        } catch { return []; }
+      }));
+    }
+  }
+  return { rows, notes, transcripts };
+}
+
 /**
  * Close the process's connection and make it throw `ProcessDied` from then
  * on, so a dead process's late write is told apart from a live one's
  * "database is not open" (which `liveRejections` reports).
  */
-function closeDb(w: World): void {
+export function closeDb(w: Pick<World, "dbPath">): void {
   let db: ReturnType<typeof sharedTomoDb>;
   try { db = sharedTomoDb(w.dbPath); } catch { return; }
   db.close();
@@ -790,7 +795,7 @@ function closeDb(w: World): void {
   }
 }
 
-function countResources(): Map<string, number> {
+export function countResources(): Map<string, number> {
   const out = new Map<string, number>();
   for (const r of process.getActiveResourcesInfo()) out.set(r, (out.get(r) ?? 0) + 1);
   return out;

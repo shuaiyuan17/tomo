@@ -32,7 +32,7 @@ it("the Cron confirmation takes focus, holds it through the request, and hands i
   let fail: (error: Error) => void = () => {};
   vi.stubGlobal("fetch", () => new Promise((_resolve, reject) => { fail = reject; }));
   await act(async () => root.render(createElement(CronActions, { job, mutator, onDone: () => {} })));
-  const trigger = host.querySelectorAll("button")[1];
+  const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Pause Water"]')!;
   trigger.focus();
   await act(async () => trigger.click());
   const [cancel, confirm] = dialog()!.querySelectorAll("button");
@@ -52,4 +52,22 @@ it("the Cron confirmation takes focus, holds it through the request, and hands i
   await escape();
   expect(host.hasAttribute("inert")).toBe(false);
   expect(document.activeElement).toBe(trigger);
+});
+
+it("Delete is in the row's menu, asks first, and gives the focus back to the menu's button", async () => {
+  vi.stubGlobal("fetch", () => new Promise(() => {}));
+  await act(async () => root.render(createElement(CronActions, { job, mutator, onDone: () => {}, onEdit: () => {} })));
+  // On the row: the job's own control and the menu. Nothing that deletes.
+  expect([...host.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Pause Water", "More for Water"]);
+  const more = host.querySelector<HTMLButtonElement>('button[aria-label="More for Water"]')!;
+  more.focus();
+  await act(async () => { more.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+  const items = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")];
+  expect(items.map((item) => item.textContent)).toEqual(["Edit", "Delete"]);
+  await act(async () => items[1].click());
+  expect(dialog()!.textContent).toContain("Delete “Water”?");
+
+  await escape();
+  expect(dialog()).toBeNull();
+  expect(document.activeElement).toBe(more);
 });

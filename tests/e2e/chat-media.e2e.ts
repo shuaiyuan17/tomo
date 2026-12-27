@@ -312,7 +312,7 @@ it("a kept upload the server no longer has (sent elsewhere, expired) is dropped 
   for (const name of readdirSync(uploadsDir(mockConfig.tomoHome))) discardUpload(uploadsDir(mockConfig.tomoHome), name.split(".")[0]);
   await page.reload();
   await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: a window in which the discarded attachments must not come back
   await browserExpect(tray).toHaveCount(0);
 });
 
@@ -509,7 +509,7 @@ it.each(["its image cannot be read back", "Not a resend is pressed"])("a resend 
   if (what.startsWith("Not")) await page.getByRole("button", { name: "Not a resend" }).click(); else release();
   await browserExpect(page.locator(".feedback")).toContainText("Not sent: the message changed while it waited.");
   release();
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(500); // wait-ok: a window in which no second send may go
   expect(bodies).toHaveLength(1);
   await browserExpect(box).toHaveValue("look at this");
   for (const finish of finishes) finish("done");
@@ -559,7 +559,7 @@ it("Resend A, then Resend B before A's image is back: A's late result never land
   // A's image comes back late: B, already sent for, still waits for its own and gets nothing.
   await box.press("Enter");
   held.get(pathA)!();
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(500); // wait-ok: a window in which B must not send
   await browserExpect(page.getByText("Restoring attachments…")).toBeVisible();
   expect(bodies).toHaveLength(2);
   await browserExpect(tray.getByRole("listitem")).toHaveCount(0);
@@ -723,7 +723,7 @@ it("a video playing in the chat stops when the Study, the Shelf or Home takes it
     await places.getByRole("button", { name: "Conversation", exact: true }).click();
     await browserExpect(video).toBeVisible();
     // As long as it takes to play on a little, had it started again.
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(300); // wait-ok: a window in which the video must not play again
     expect(await state(), name).toEqual(left);
   }
 });

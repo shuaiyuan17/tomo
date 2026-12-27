@@ -56,6 +56,7 @@ function bootRunner(
   const agent = {
     listActiveSessions: () => [[SESSION, "sdk-session-1"]] as Array<[string, string]>,
     hasBackgroundWork: () => false,
+    isContextBlocked: () => false,
     hasActiveSummonInto: () => false,
     // `false` is how handleCronMessage reports a turn that never happened —
     // no deliverable target, an error result, a throw inside the queue. It
@@ -169,6 +170,7 @@ describe("rollup nudge cooldown persistence", () => {
     const agent = {
       listActiveSessions: () => [[SESSION, "sdk-session-1"]] as Array<[string, string]>,
       hasBackgroundWork: () => false,
+      isContextBlocked: () => false,
     hasActiveSummonInto: () => false,
       handleCronMessage: async (text: string) => {
         nudges.push(text);

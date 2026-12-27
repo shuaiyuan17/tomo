@@ -41,6 +41,12 @@ export interface SubsessionWakesDeps {
    * before the promise settles, when the turn failed on a usage limit.
    */
   runRelayTurn(prompt: string, key: string, turnKind: OwnerText, opts?: { waiting?: WaitingTask | undefined; onUsageLimit?: (hit: UsageLimitHit) => void }): Promise<void>;
+  /**
+   * The session's context is full and could not be compacted: its automated
+   * turns are held (agent/context-block.ts). A wake there runs no turn and
+   * arms no retry; the notes stay on disk, and `reopened` wakes for them.
+   */
+  contextBlocked?(key: string): boolean;
 }
 
 /** A session whose message wake waits for the usage limit to reset. */
@@ -104,6 +110,7 @@ export class SubsessionWakes {
     this.mirrorWakes.schedule(parentKey, async () => {
       // Only for words the owner wrote (another turn may have shown them meanwhile).
       if (this.deps.isStopping() || !this.subsessions?.hasUnseenOwnerWords(parentKey)) return;
+      if (this.heldForContext(parentKey, "sub-session mirror wake")) return;
       // Asked again here: the quota window can fill while the wake waits.
       if (!this.subsessions.mirrorTurnAllowed()) return;
       await this.deps.runRelayTurn(prompt, parentKey, ownerT("notices")("suppressed.turn.subsessionMirror"));
@@ -118,6 +125,12 @@ export class SubsessionWakes {
    * owner hears. One queued per session, skipped if another turn read them
    * all. Not held at the quota pause: these are for the owner. Held while a
    * usage limit is known to fail it (retryMessage).
+   *
+   * A full context (ContextBlock) and a usage limit hold it each on its own
+   * terms, and neither waits for the other: the reset's timer ends the limit
+   * wait whether or not the session is blocked, and a wake that then finds it
+   * blocked is skipped, to be asked again by `reopened`; a `reopened` during
+   * the limit wait is left to the reset's timer.
    */
   message(parentKey: string): void {
     if (this.messageWakes.isQueued(parentKey) || this.limitWaits.has(parentKey)) return;
@@ -133,10 +146,16 @@ export class SubsessionWakes {
         this.retry.reset(parentKey);
         return;
       }
+      // No turn and no backoff: every retry would be refused the same way.
+      if (this.heldForContext(parentKey, "sub-session message wake")) {
+        this.retry.reset(parentKey);
+        return;
+      }
       let hit: UsageLimitHit | undefined;
       try {
         await this.deps.runRelayTurn(prompt, parentKey, ownerT("notices")("suppressed.turn.subsessionMessage"),
-          { waiting: this.subsessions.waitingReport(parentKey), onUsageLimit: (h) => { hit = h; } });
+          // Transient trouble is no limit: it keeps the backoff.
+          { waiting: this.subsessions.waitingReport(parentKey), onUsageLimit: (h) => { if (!h.transient) hit = h; } });
       } finally {
         this.retryMessage(parentKey, hit);
       }
@@ -221,6 +240,23 @@ export class SubsessionWakes {
   private sameModel(a: string, b: string): boolean {
     const model = this.deps.modelOf(a);
     return model !== undefined && model === this.deps.modelOf(b);
+  }
+
+  /** The session may take an automated turn again (ContextBlock.onMayRun): the wakes skipped meanwhile are asked for once. */
+  reopened(parentKey: string): void {
+    if (!this.subsessions || this.deps.isStopping()) return;
+    try {
+      if (this.subsessions.hasWakeNote(parentKey)) this.message(parentKey);
+      if (this.subsessions.hasUnseenOwnerWords(parentKey)) this.mirror(parentKey);
+    } catch (err) {
+      log.warn({ err, sessionKey: parentKey }, "Could not wake a reopened session for its sub-session notes");
+    }
+  }
+
+  private heldForContext(parentKey: string, turn: string): boolean {
+    if (!this.deps.contextBlocked?.(parentKey)) return false;
+    log.info({ sessionKey: parentKey, turn }, "Automated turn skipped without a model call (the session's context is full; its notes stay unread and are woken for when it fits again)");
+    return true;
   }
 
   /** A turn that took a mirror note is over: the session may take the next one. */

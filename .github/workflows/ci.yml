@@ -104,6 +104,47 @@ jobs:
           name: coverage
           path: coverage/
 
+  # Mutants on the lines a pull request wrote in src/ (scripts/mutants.mjs,
+  # docs/regression-confidence.md): the breaks no test noticed, in the job
+  # summary and an artifact. Advisory: not among the jobs `ci passed` needs,
+  # and it fails nothing. It runs the pull request's own copy of the tool:
+  # there is no verdict for a PR to bend, the job runs the PR's code and tests
+  # whichever copy runs, and its token can only read. No comment on the pull
+  # request: a fork's run gets no write token, and a write token must not sit
+  # beside the PR's code. A comment would come from a separate workflow on
+  # `workflow_run` that downloads the artifact and posts it, running no code
+  # from the PR. The tool stops itself after 8 minutes, inside this limit with
+  # checkout, setup and `npm ci` before it.
+  mutants:
+    name: mutants on changed lines (advisory)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit and its first parent, the target branch.
+          fetch-depth: 2
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - name: Mutants on changed lines
+        run: node scripts/mutants.mjs --base HEAD^1 --out "$RUNNER_TEMP/mutants.md"
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants
+          path: ${{ runner.temp }}/mutants.md
+          if-no-files-found: ignore
+
   # The OpenCode runtime is not a dependency of tomo-ai: it is installed on
   # demand from the pin in contrib/opencode-runtime (tomo runtime install
   # opencode). This job installs that pin the same way and runs the contract

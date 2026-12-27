@@ -96,10 +96,13 @@ export interface CronTurnOptions {
    *  TurnSpec.onShutdown). Carried through every handoff. */
   onShutdown?: (kind: ShutdownTurnEnd) => void;
   /**
-   * A scheduled group job waiting for the owner's session: `release` when it
-   * starts waiting (due again on disk), `claim` before each attempt (false: do not run).
+   * A scheduled job waiting for a busy session or a full context: `release`
+   * when it starts waiting (due again on disk), `claim` before each attempt
+   * (false: do not run). `skipIfStale` after a hold for a full context, which
+   * can last hours: a run then past its window is skipped as the scheduler's
+   * scan skips it, not run late, and `onLate` is told.
    */
-  whileWaiting?: { release(): void; claim(): boolean };
+  whileWaiting?: { release(): void; claim(opts?: { skipIfStale?: boolean; onLate?: () => void }): boolean };
   /** The turn ended with no reply text and not by the model's choice (see
    *  TurnSpec.onEmpty). Carried through every handoff. */
   onEmpty?: () => void;
@@ -124,6 +127,14 @@ export interface CronTurnOptions {
   onTurnBegin?: (turnId: number) => void;
   /** The memory job this turn runs (`pass:<day>`, `upkeep:<week>`): the memory tools' writes are ledgered under it. */
   memoryOrigin?: string;
+  /**
+   * On a session whose context is full and could not be compacted
+   * (agent/context-block.ts). Default: the turn waits there, with no model
+   * call, and runs when the session takes turns again. `skip`: resolves false
+   * at once, for a producer that asks again by itself. `run`: runs anyway, for
+   * a turn the owner asked for.
+   */
+  whenContextFull?: "skip" | "run";
 }
 
 export interface QueuedInboundWork {

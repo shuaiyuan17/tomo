@@ -42,7 +42,7 @@ interface World {
   outcomes: Array<boolean | "cut" | UsageLimitHit>;
   /** Runs while a wake waits on its session's queue. */
   whileQueued: { run?: () => void };
-  state: { stopping: boolean; paused: Set<string>; allowed: boolean; summoned: Set<string>; reachable: boolean; saveFails: boolean };
+  state: { stopping: boolean; paused: Set<string>; allowed: boolean; summoned: Set<string>; reachable: boolean; saveFails: boolean; contextFull: Set<string> };
 }
 
 const ended = (end: TurnOutcome["end"], facts: Partial<TurnOutcome> = {}): TurnOutcome => ({ end, empty: false, stopped: false, cutShort: false, ...facts });
@@ -52,7 +52,7 @@ let dbPath: string;
 
 function world(): World {
   const store = new UsageLimitWakeStore(dbPath);
-  const state: World["state"] = { stopping: false, paused: new Set(), allowed: true, summoned: new Set(), reachable: true, saveFails: false };
+  const state: World["state"] = { stopping: false, paused: new Set(), allowed: true, summoned: new Set(), reachable: true, saveFails: false, contextFull: new Set() };
   const runs: WakeRun[] = [];
   const outcomes: World["outcomes"] = [];
   const whileQueued: World["whileQueued"] = {};
@@ -76,6 +76,7 @@ function world(): World {
       onUsageLimit(outcome);
       return ended("failed");
     },
+    contextBlocked: (key) => state.contextFull.has(key),
     isStopping: () => state.stopping,
   };
   return { wakes: new UsageLimitWakes(deps), store, runs, outcomes, whileQueued, state };
@@ -556,5 +557,65 @@ describe("usageLimitWakePrompt", () => {
     expect(prompt).toContain("NO_REPLY");
     // No message text rides in it: only the two times.
     expect(usageLimitWakePrompt({ firstMissedAt: T0, lastMissedAt: T0 }, T0 + 20 * MINUTE)).toContain("about 20 minutes ago");
+  });
+});
+
+describe("UsageLimitWakes: a session whose context is full (agent/context-block.ts)", () => {
+  it("the wake stays owed, unspent, with no turn and no timer, and runs once the session takes turns again", async () => {
+    const w = world();
+    let queued = 0;
+    w.whileQueued.run = () => { queued++; };
+    w.state.contextFull.add(GROUP_A);
+    w.wakes.missed(GROUP_A, { detail: LIMIT_1, resetsAt: RESET_1, window: "five_hour" }, from(GROUP_A, true));
+    await advance(RESET_1 + RESET_MARGIN_MS - T0);
+    expect(w.runs).toEqual([]);
+    // Not taken at all, so not spent on disk even for a moment: a crash now still leaves it owed.
+    expect(queued).toBe(0);
+    const owed = w.store.load().get(GROUP_A)!;
+    expect(owed).toMatchObject({ dueAt: RESET_1 + RESET_MARGIN_MS, resetsAt: RESET_1 });
+    expect(owed.triedResetsAt).toBeUndefined();
+    // Nothing looks at it again by itself: no retry loop while the session is full.
+    expect(vi.getTimerCount()).toBe(0);
+    await advance(24 * 60 * MINUTE);
+    expect(w.runs).toEqual([]);
+
+    w.state.contextFull.delete(GROUP_A);
+    w.wakes.reopened(GROUP_A);
+    await advance(0);
+    expect(w.runs).toHaveLength(1);
+    expect(w.store.load().size).toBe(0);
+  });
+
+  it("the context fills while the wake waits in the session's queue: it is given back unspent", async () => {
+    const w = world();
+    w.whileQueued.run = () => { w.state.contextFull.add(GROUP_A); };
+    w.wakes.missed(GROUP_A, { detail: LIMIT_1, resetsAt: RESET_1, window: "five_hour" }, from(GROUP_A, true));
+    await advance(RESET_1 + RESET_MARGIN_MS - T0);
+    expect(w.runs).toEqual([]);
+    const owed = w.store.load().get(GROUP_A)!;
+    expect(owed).toMatchObject({ dueAt: RESET_1 + RESET_MARGIN_MS, resetsAt: RESET_1 });
+    expect(owed.triedResetsAt).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+
+    w.whileQueued.run = undefined;
+    w.state.contextFull.delete(GROUP_A);
+    w.wakes.reopened(GROUP_A);
+    await advance(0);
+    expect(w.runs).toHaveLength(1);
+    expect(w.store.load().size).toBe(0);
+  });
+
+  it("another group's wake is not held by it, and a session that was never held is not woken early by a reopening", async () => {
+    const w = world();
+    w.state.contextFull.add(GROUP_A);
+    w.wakes.missed(GROUP_A, { detail: LIMIT_1, resetsAt: RESET_1, window: "five_hour" }, from(GROUP_A, true));
+    w.wakes.missed(GROUP_B, { detail: LIMIT_2, resetsAt: RESET_2, window: "seven_day_opus" }, from(GROUP_B, true));
+    await advance(RESET_1 + RESET_MARGIN_MS - T0);
+    expect(w.runs).toEqual([]);
+    w.wakes.reopened(GROUP_B);
+    await advance(0);
+    expect(w.runs).toEqual([]);
+    await advance(RESET_2 - RESET_1);
+    expect(w.runs.map((r) => r.key)).toEqual([GROUP_B]);
   });
 });

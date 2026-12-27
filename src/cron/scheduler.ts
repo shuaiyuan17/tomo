@@ -341,8 +341,17 @@ export class CronScheduler {
                 log.error({ err, jobId, runId }, "Could not give back the claim of a waiting cron run; after a crash it reads as interrupted");
               }
             },
-            claim: () => {
+            claim: (opts) => {
               try {
+                // Held for hours on a full context: past its window it is skipped as the scan skips a stale run.
+                const stale = opts?.skipIfStale ? this.store.skipStaleRun(jobId) : undefined;
+                if (stale) {
+                  logStaleSkip(stale);
+                  this.nextOwnerReportAt = 0;
+                  gone = true;
+                  opts?.onLate?.();
+                  return false;
+                }
                 const again = this.store.markStarted(jobId, Date.now());
                 gone = again === undefined;
                 if (again !== undefined) runId = again;
@@ -362,7 +371,7 @@ export class CronScheduler {
         ok = false;
       }
       if (gone) {
-        log.info({ jobId, name }, "Cron run dropped while it waited: the job is no longer due, or could not be claimed");
+        log.info({ jobId, name }, "Cron run dropped while it waited: the job is no longer due, past its window, or could not be claimed");
         return;
       }
       // Shutdown is not an outcome. Refused before the model: rolled back, it

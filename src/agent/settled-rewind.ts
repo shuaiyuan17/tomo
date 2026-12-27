@@ -106,6 +106,8 @@ export interface RewindCoordinatorDeps {
   isStopping: () => boolean;
   workspaceDir: () => string;
   sdkSessionsDir: () => string;
+  /** The key's conversation is the shorter fork now. */
+  rewound?: (key: string) => void;
 }
 
 /**
@@ -162,6 +164,11 @@ export class RewindCoordinator {
         prepared.assertUnchanged();
         this.deps.replaceSdkSessionId(key, sid, prepared.sessionId);
       }, { signal: this.abortController.signal });
+      try {
+        this.deps.rewound?.(key);
+      } catch (err) {
+        log.warn({ err, key }, "Could not tell the compactor about a rewound conversation");
+      }
       return { count: rewind.count, preview: rewind.preview, stoppedTurn: suspension.stoppedTurn, droppedMessages: suspension.droppedMessages };
     } finally {
       suspension.release();

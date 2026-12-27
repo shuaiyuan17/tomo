@@ -30,6 +30,12 @@ export interface SubsessionWakesDeps {
   listActiveEntries(): Array<{ channelKey: string }>;
   /** A silent `task-relay` continuity turn on `key` (BackgroundTurns.processContinuity). `waiting`: the task it is to tell the owner about. */
   runRelayTurn(prompt: string, key: string, turnKind: OwnerText, waiting?: WaitingTask): Promise<void>;
+  /**
+   * The session's context is full and could not be compacted: its automated
+   * turns are held (agent/context-block.ts). A wake there runs no turn and
+   * arms no retry; the notes stay on disk, and `reopened` wakes for them.
+   */
+  contextBlocked?(key: string): boolean;
 }
 
 /** The owning session's side of task notes: the mirror note and the silent wakes (with their retry backoff). */
@@ -71,6 +77,7 @@ export class SubsessionWakes {
     this.mirrorWakes.schedule(parentKey, async () => {
       // Only for words the owner wrote (another turn may have shown them meanwhile).
       if (this.deps.isStopping() || !this.subsessions?.hasUnseenOwnerWords(parentKey)) return;
+      if (this.heldForContext(parentKey, "sub-session mirror wake")) return;
       // Asked again here: the quota window can fill while the wake waits.
       if (!this.subsessions.mirrorTurnAllowed()) return;
       await this.deps.runRelayTurn(prompt, parentKey, ownerT("notices")("suppressed.turn.subsessionMirror"));
@@ -96,6 +103,11 @@ export class SubsessionWakes {
       if (this.deps.isStopping()) return;
       if (!this.subsessions?.hasWakeNote(parentKey)) {
         // Another turn read it: the next failure starts from the base again.
+        this.retry.reset(parentKey);
+        return;
+      }
+      // No turn and no backoff: every retry would be refused the same way.
+      if (this.heldForContext(parentKey, "sub-session message wake")) {
         this.retry.reset(parentKey);
         return;
       }
@@ -143,6 +155,23 @@ export class SubsessionWakes {
     if (next.attempt === 1) log.warn(fields, "Sub-session message turn left the note unread; retrying with backoff");
     else if (next.capped) log.warn(fields, "Sub-session message turns keep failing; retrying at the longest interval while the note stays unread");
     else log.debug(fields, "Sub-session message turn retry scheduled");
+  }
+
+  /** The session may take an automated turn again (ContextBlock.onMayRun): the wakes skipped meanwhile are asked for once. */
+  reopened(parentKey: string): void {
+    if (!this.subsessions || this.deps.isStopping()) return;
+    try {
+      if (this.subsessions.hasWakeNote(parentKey)) this.message(parentKey);
+      if (this.subsessions.hasUnseenOwnerWords(parentKey)) this.mirror(parentKey);
+    } catch (err) {
+      log.warn({ err, sessionKey: parentKey }, "Could not wake a reopened session for its sub-session notes");
+    }
+  }
+
+  private heldForContext(parentKey: string, turn: string): boolean {
+    if (!this.deps.contextBlocked?.(parentKey)) return false;
+    log.info({ sessionKey: parentKey, turn }, "Automated turn skipped without a model call (the session's context is full; its notes stay unread and are woken for when it fits again)");
+    return true;
   }
 
   /** A turn that took a mirror note is over: the session may take the next one. */

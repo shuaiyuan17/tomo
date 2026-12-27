@@ -462,43 +462,23 @@ export class CronStore {
     return this.mutate((jobs) => {
       const skipped: StaleSkip[] = [];
       for (const job of jobs) {
-        if (!job.enabled || job.nextRunAt === null || exclude.has(job.id)) continue;
-        // A legacy resume marker is not a missed slot; recoverInterrupted settles it.
-        if (job.interruptedAt != null) continue;
-        const singleFire = isSingleFire(job);
-        if (singleFire && (job.retryCount ?? 0) > 0) continue;
-        const dueAt = job.nextRunAt;
-        const windowMs = staleWindowMs(job, dueAt);
-        const lateByMs = now - (singleFire ? Math.max(dueAt, job.heldAt ?? dueAt) : dueAt);
-        if (windowMs === 0 || lateByMs <= windowMs) continue;
-        if (singleFire) {
-          job.enabled = false;
-          job.nextRunAt = null;
-          job.lastSkippedAt = now;
-          job.skipNotice = { seq: (job.skipNotice?.seq ?? 0) + 1, count: 1, lateByMs, windowMs, dueAt };
-          skipped.push({ job: { ...job }, lateByMs, windowMs });
-          continue;
-        }
-        // `every`: keep the phase, the next slot on the job's own grid, not
-        // `now + interval` (a 09:00 daily job skipped at 16:00 stays a 09:00 job).
-        const next = job.schedule.kind === "every" && everyIntervalReason(job.schedule.everyMs) === null
-          ? dueAt + (Math.floor(lateByMs / job.schedule.everyMs) + 1) * job.schedule.everyMs
-          : nextRunOrTurnOff(job, now, true);
-        // No future slot: leave it due rather than store the dead shape
-        // `enabled: true, nextRunAt: null` that nothing ever fires.
-        if (next === null) {
-          if (!job.enabled) job.nextRunAt = null;
-          continue;
-        }
-        job.nextRunAt = next;
-        job.lastSkippedAt = now;
-        // Durable, so the owner still hears about it after a restart or a
-        // failed DM; cleared by markSkipNoticesSent.
-        const prior = job.skipNotice ?? null;
-        job.skipNotice = { seq: (prior?.seq ?? 0) + 1, count: (prior?.count ?? 0) + 1, lateByMs, windowMs };
-        skipped.push({ job: { ...job }, lateByMs, windowMs });
+        if (exclude.has(job.id)) continue;
+        const skip = skipIfStale(job, now);
+        if (skip) skipped.push(skip);
       }
       return skipped;
+    });
+  }
+
+  /**
+   * The same rule for one run given back unrun that is about to be claimed
+   * again (it waited in memory, out of the scan): past its window it is
+   * skipped as the scan skips it, notice and all, and not run late.
+   */
+  skipStaleRun(id: string, now = Date.now()): StaleSkip | undefined {
+    return this.mutate((jobs) => {
+      const job = jobs.find((j) => j.id === id);
+      return job ? skipIfStale(job, now) ?? undefined : undefined;
     });
   }
 
@@ -937,4 +917,42 @@ export function isInterrupted(job: CronJob): boolean {
   const runId = job.lastRunId;
   if (runId == null) return false;
   return (job.lastCompletedRunId ?? null) !== runId;
+}
+
+/** Moves `job` past a due run missed by more than its window (`skipStaleRuns`), with its durable notice; null when it is not one. */
+function skipIfStale(job: CronJob, now: number): StaleSkip | null {
+  if (!job.enabled || job.nextRunAt === null) return null;
+  // A legacy resume marker is not a missed slot; recoverInterrupted settles it.
+  if (job.interruptedAt != null) return null;
+  const singleFire = isSingleFire(job);
+  if (singleFire && (job.retryCount ?? 0) > 0) return null;
+  const dueAt = job.nextRunAt;
+  const windowMs = staleWindowMs(job, dueAt);
+  const lateByMs = now - (singleFire ? Math.max(dueAt, job.heldAt ?? dueAt) : dueAt);
+  if (windowMs === 0 || lateByMs <= windowMs) return null;
+  if (singleFire) {
+    job.enabled = false;
+    job.nextRunAt = null;
+    job.lastSkippedAt = now;
+    job.skipNotice = { seq: (job.skipNotice?.seq ?? 0) + 1, count: 1, lateByMs, windowMs, dueAt };
+    return { job: { ...job }, lateByMs, windowMs };
+  }
+  // `every`: keep the phase, the next slot on the job's own grid, not
+  // `now + interval` (a 09:00 daily job skipped at 16:00 stays a 09:00 job).
+  const next = job.schedule.kind === "every" && everyIntervalReason(job.schedule.everyMs) === null
+    ? dueAt + (Math.floor(lateByMs / job.schedule.everyMs) + 1) * job.schedule.everyMs
+    : nextRunOrTurnOff(job, now, true);
+  // No future slot: leave it due rather than store the dead shape
+  // `enabled: true, nextRunAt: null` that nothing ever fires.
+  if (next === null) {
+    if (!job.enabled) job.nextRunAt = null;
+    return null;
+  }
+  job.nextRunAt = next;
+  job.lastSkippedAt = now;
+  // Durable, so the owner still hears about it after a restart or a
+  // failed DM; cleared by markSkipNoticesSent.
+  const prior = job.skipNotice ?? null;
+  job.skipNotice = { seq: (prior?.seq ?? 0) + 1, count: (prior?.count ?? 0) + 1, lateByMs, windowMs };
+  return { job: { ...job }, lateByMs, windowMs };
 }

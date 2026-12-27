@@ -20,6 +20,7 @@ const MISSES = {
   // (LiveSessionManager's fallbacks); the turn's typed `error` path handles the frame itself.
   agentErrorResponse: [
     "API Error: Request rejected (429) · This request would exceed the rate limit for your organization of 50,000 input tokens per minute.",
+    "API Error: Server is temporarily limiting requests (not your usage limit) · Number of concurrent connections has exceeded your rate limit.",
     "You've hit your 5-hour limit · resets 7:30pm (Asia/Tokyo)",
     "You've hit your usage limit",
     "You've hit your monthly spend limit",

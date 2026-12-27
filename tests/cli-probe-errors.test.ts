@@ -62,6 +62,19 @@ describe("API errors through the real CLI", { timeout: 60_000 }, () => {
     expect(readCorpus("api-error")).toContain(corpusLine(t.text));
   });
 
+  it("a plain rate limit on a subscription (no unified status): the CLI says it is not a usage limit; Tomo classes it a usage limit", async () => {
+    const t = await failedTurn(error(429, "rate_limit_error", "Number of concurrent connections has exceeded your rate limit.", { "retry-after": "0" }), { ANTHROPIC_API_KEY: undefined, CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-probe-not-a-token" });
+    expect(t.frame).toMatchObject({ error: "rate_limit", api_error_status: 429, api_error_type: "rate_limit_error", api_error_params: { own_words: "API Error: Server is temporarily limiting requests (not your usage limit)" } });
+    expect(t.frame.api_error).toBeUndefined();
+    expect(t.result.api_error).toBeUndefined();
+    // A rejected event, but with no window and no reset: not one Tomo fails over on (live-session.ts publishSignal).
+    const event = t.s.frames.find((f) => f.type === "rate_limit_event") as { rate_limit_info?: Record<string, unknown> } | undefined;
+    expect(event?.rate_limit_info).toEqual({ status: "rejected", isUsingOverage: false });
+    expect(t.text).toBe("API Error: Server is temporarily limiting requests (not your usage limit) · Number of concurrent connections has exceeded your rate limit.");
+    expect(classifyTurnError(t.failure!.message, t.kind)).toBe("usage-limit");
+    expect(readCorpus("api-error")).toContain(corpusLine(t.text));
+  });
+
   it("a subscription usage limit: a rejected rate_limit_event, `usage_limit_reached` on the frame and the result, and the plan's limit line", async () => {
     const now = Date.now();
     // Two hours ahead, on a whole minute. The line names the reset's clock

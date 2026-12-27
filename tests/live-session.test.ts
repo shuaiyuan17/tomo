@@ -119,8 +119,8 @@ type UsageLedgerRow = import("../src/usage/ledger.js").UsageLedgerRow;
 const TIMEOUT_MS = 10 * 60 * 1000;
 type AuthRefresh = (serverName: string) => Promise<McpAuthRefreshOutcome>;
 
-function makeSession(settings?: LiveSessionSettings) {
-  const session = new LiveSession({} as never, "test:session", undefined, settings);
+function makeSession(settings?: LiveSessionSettings, options: { model?: string } = {}) {
+  const session = new LiveSession(options as never, "test:session", undefined, settings);
   const harness = harnessRef.current!;
   return { session, harness };
 }
@@ -2264,6 +2264,35 @@ describe("LiveSession.stop (owner Stop) and SDK signals", () => {
     expect((await failOn([])).limitResetsAt).toBeUndefined();
     expect((await failOn([rejected(Math.floor(Date.now() / 1000) - 60)])).limitResetsAt).toBeUndefined();
     expect((await failOn([rejected(future), { type: "rate_limit_event", rate_limit_info: { status: "allowed", rateLimitType: "five_hour", resetsAt: future } }])).limitResetsAt).toBeUndefined();
+  });
+
+  it("a usage limit's window is ended by its own events and by a turn that works, not by another window's", async () => {
+    const LIMIT = "You've hit your limit";
+    const at = (hours: number) => Math.floor(Date.now() / 1000) + hours * 3600;
+    const { session, harness } = makeSession(undefined, { model: "claude-sonnet-5-6" });
+    const event = (rateLimitType: string, status: string, resetsAt: number) => { harness.pushEvent({ type: "rate_limit_event", rate_limit_info: { status, rateLimitType, resetsAt } }); };
+    const fail = async (events: () => void = () => {}) => {
+      const caught = session.send({ text: "hello" }).then(() => undefined, (err: unknown) => err as { limitWindow?: string });
+      await flushMicrotasks();
+      events();
+      harness.pushEvent({ ...assistantEvent(LIMIT), error: "rate_limit" });
+      harness.pushEvent({ ...resultEvent(), is_error: true, result: LIMIT });
+      return (await caught)?.limitWindow;
+    };
+    expect(await fail(() => {
+      event("five_hour", "rejected", at(3));
+      event("seven_day", "allowed_warning", at(90));
+      event("seven_day_opus", "rejected", at(90)); // A subagent's; this session is on Sonnet.
+    })).toBe("five_hour");
+    // Not said again with the next failure.
+    expect(await fail()).toBe("five_hour");
+    expect(await fail(() => { event("seven_day", "rejected", at(90)); })).toBe("seven_day");
+    const works = session.send({ text: "again" });
+    await flushMicrotasks();
+    harness.pushEvent(assistantEvent("fine"));
+    harness.pushEvent(resultEvent());
+    await works;
+    expect(await fail()).toBeUndefined();
   });
 
   it("a turn's error carries the CLI's plan-limit mark from its frame, and only when the frame has it", async () => {

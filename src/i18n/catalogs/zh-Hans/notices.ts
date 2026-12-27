@@ -106,6 +106,7 @@ export const notices = {
     recoveryAuth: "恢复方法：在运行 Tomo 的 Mac 上执行 `tomo login`，再执行 `tomo restart`。在 Telegram 或 iMessage 私聊里发送 /login 也可以（由 Tomo 直接处理，不需要模型回合）。",
     recoveryUsageLimit: "恢复方法：等用量窗口重置（/usage 可以看到时间）。",
     recoveryTransientWake: "恢复方法：不用处理。API 繁忙或在限流，Claude Code 已经重试过几次；Tomo 会在大约 {{minutes}} 分钟后再试一次，补上没回的消息。",
+    recoveryTransientTaskWake: "恢复方法：不用处理。API 繁忙或在限流，Claude Code 已经重试过几次。任务的汇报还没读到之前，Tomo 会一直再试：接下来十分钟内试几次，之后间隔拉长（15、30、60、120 分钟后，然后每小时一次）。",
     recoveryTransient: "恢复方法：不用修什么。API 繁忙或在限流，Claude Code 已经重试过几次。Tomo 不会自己重跑这个回合：消息留在对话里，等那里的下一个回合读到；定时任务只按它自己的计划和重试规则再跑。如果一直出现，查看 Tomo 日志（~/.tomo/logs/tomo.log）。",
     recoveryOther: "恢复方法：查看 Tomo 日志（~/.tomo/logs/tomo.log）了解详情。",
   },

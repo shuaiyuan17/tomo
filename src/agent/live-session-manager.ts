@@ -661,7 +661,16 @@ export class LiveSessionManager {
     // for this session left it. A turn dispatched later checks again
     // (sessionForTurn): what it needs may differ by then.
     const sharedPrompt = this.deps.promptVariant?.(key).shared === true;
-    const linkedId = this.deps.getSdkSessionId(key) ?? this.links.backToClaudeLink(key);
+    let linkedId = this.deps.getSdkSessionId(key) ?? this.links.backToClaudeLink(key);
+    // The R1 retry of a new conversation's first turn whose CLI died before it
+    // wrote the conversation down: nothing to resume, and the CLI will not start a new
+    // one under that id. The link is dropped, as for a conversation the CLI
+    // reports missing, and the retry starts a new one.
+    if (this.linkStore.nothingToResume(key, linkedId)) {
+      log.warn({ key, sessionId: linkedId }, "The CLI died before writing the new conversation down; the retry starts a new one");
+      this.links.clearLinkKeepingOpencode(key);
+      linkedId = undefined;
+    }
     const firstQuotaId = this.firstQuotaRetry.get(key);
     this.firstQuotaRetry.delete(key);
     // Only this exact, newly planned first turn may reuse an unwritten id.
@@ -1208,9 +1217,9 @@ export class LiveSessionManager {
     if (!tokens) this.dispatches.set(req.key, tokens = new Set());
     tokens.add(token);
     const endHandoffTurn = this.links.beginTurn(req);
-    const turn = new RequestDispatch(req, token, () => {
+    const turn = new RequestDispatch(req, token, (sent) => {
       if (req.transcriptSeqs) this.links.promptHandedOff(req.key, req.transcriptSeqs);
-      req.onPromptHandedOff?.();
+      req.onPromptHandedOff?.(sent);
     });
     try {
       // The request's attempts: the first, then at most one R1 retry (settleAttempt).
@@ -1533,7 +1542,10 @@ export class LiveSessionManager {
    * Readies the key for a turn's retry; true when the retry resumes the
    * conversation the first attempt ran in. Only a true resume failure
    * invalidates the persisted SDK session id: "Session is closed" means the
-   * child went away, the JSONL is intact and the retry resumes it.
+   * child went away, the JSONL is intact and the retry resumes it. Except a
+   * new conversation's first turn the CLI never wrote down: the build finds nothing to
+   * resume and starts a new one (`noteRetryOfNew`), whose file holds no steer
+   * folded into the dead attempt, so such a steer still runs on its own.
    */
   private resetForRetry(key: string, session: RuntimeSession | undefined, errMsg: string, quotaRetry: boolean): boolean {
     if (errMsg.includes("No conversation found") && !this.links.keepsLinkOnMissingConversation(key)) {
@@ -1545,7 +1557,10 @@ export class LiveSessionManager {
       }
       return false;
     }
-    if (session && !quotaRetry) this.closeToResume(key, session);
+    if (session && !quotaRetry) {
+      this.linkStore.noteRetryOfNew(key, session);
+      this.closeToResume(key, session);
+    }
     return !quotaRetry;
   }
 

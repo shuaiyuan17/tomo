@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
 
 // The audience matrix (tests/helpers/audience-matrix.ts), checked against the
 // real wiring: one agent with a session for every column, and for each
@@ -23,6 +24,7 @@ import { formatTomoEvent, markOwnerAudience, markOwnerPrivate } from "../src/tom
 import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
 import { MEMORY_DIR, PRIVATE_MEMORY_DIR } from "../src/workspace/index.js";
 import { sessionKind } from "../src/sessions/keys.js";
+import { getSdkSessionPath } from "../src/sessions/index.js";
 import { defaultRuntimePaths } from "../src/runtime-paths.js";
 import { raw } from "../src/i18n/index.js";
 import { FILE_WRITE_TOOLS } from "../src/agent/permission-paths.js";
@@ -636,8 +638,27 @@ type Parts = ReturnType<typeof agentInternals>;
  * its text: queued notes are drained through `drainPendingNotes`; `take`
  * (the memory-change note) is the producer's own hand-over to the turn.
  */
-interface Producer { queue(world: World, key: string, marker: string): boolean | Promise<boolean>; take?(world: World, key: string): string }
+interface Producer { queue(world: World, key: string, marker: string, column: ColumnTurn): boolean | Promise<boolean>; take?(world: World, key: string): string }
 const queueVia = (parts: Parts) => (parts.subsessions as unknown as { deps: { queuePendingNote(k: string, n: string): boolean } }).deps;
+
+const CARRIED_BODY = "CARRIED-NOTE-BODY";
+/**
+ * A failed turn of the column's own carried `note` in full, and its prompt is
+ * on record where the key's conversation resumes: the next drain names the
+ * note (by its name, `name`) in the `pending-notes` line instead.
+ */
+async function carriedByFailedTurn(world: World, column: ColumnTurn, note: string): Promise<void> {
+  const parts = agentInternals(world.agent);
+  if (!parts.pendingNotesQueue.queueNote(column.key, note)) throw new Error("note not queued");
+  const drained = await asTurn(world.agent, column, async () => parts.drainPendingNotes(column.key));
+  const id = randomUUID();
+  const uuid = randomUUID();
+  const file = getSdkSessionPath(id, mockConfig.sdkSessionsDir);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify({ type: "user", uuid, parentUuid: null, message: { role: "user", content: drained } })}\n`);
+  parts.sessions.setSdkSessionId(column.key, id);
+  parts.pendingNotesQueue.restoreInterrupted(column.key, drained, { uuid, sessionId: () => id });
+}
 
 const EVENT_PRODUCERS: Record<string, Producer> = {
   ...Object.fromEntries(["subsession-report", "subsession-unanswered", "subsession-message", "subsession-activity", "subsession-handback"].map((type) => [type,
@@ -649,6 +670,19 @@ const EVENT_PRODUCERS: Record<string, Producer> = {
   web: { queue: (world, key, marker) => key === DM && world.agent.noteInterruptedWebRequests([{ timestamp: 0, text: marker }], "owner") },
   "memory-check": { queue: (world, key, marker) => key === DM && world.agent.queueMemoryCheckNoteWith(marker, () => {}) },
   "summon-busy": { queue: async (world, key, marker) => key === DM && agentInternals(world.agent).groupWaitNotices.tellDeferredGivenUp(DM, [SUMMONED], 1, [marker]) },
+  "pending-notes": {
+    queue: async (world, key, marker, column) => {
+      await carriedByFailedTurn(world, column, formatTomoEvent("note", CARRIED_BODY, { name: marker }));
+      return true;
+    },
+    // The note in full names the marker too: only the line that names it without its words counts.
+    take: (world, key) => {
+      const parts = agentInternals(world.agent);
+      const drained = parts.drainPendingNotes(key);
+      parts.pendingNotesQueue.settle(key, drained);
+      return drained.includes('type="pending-notes"') && !drained.includes(CARRIED_BODY) ? drained : "";
+    },
+  },
   "errors/delivery": {
     queue: (world, key, marker) => {
       (agentInternals(world.agent).turnRunner as unknown as { deps: { queueDeliveryFailureNote(k: string, n: string, ownerOnly: boolean): void } }).deps.queueDeliveryFailureNote(key, marker, true);
@@ -691,7 +725,7 @@ describe("mechanism event: a harness event's note, from its producer, and the tu
     const { wrong } = await walk(rowsOf("event").filter((row) => EVENT_PRODUCERS[row.id.slice("event:".length)]), async (row, _audience, column) => {
       const producer = EVENT_PRODUCERS[row.id.slice("event:".length)]!;
       const marker = `EVENT-CANARY-${++n}`;
-      if (!(await producer.queue(world, column.key, marker))) return "not produced";
+      if (!(await producer.queue(world, column.key, marker, column))) return "not produced";
       const drained = await asTurn(world.agent, column, async () => producer.take ? producer.take(world, column.key) : parts.drainPendingNotes(column.key));
       if (!producer.take) parts.pendingNotesQueue.settle(column.key, drained);
       parts.pendingNotesQueue.withdrawNote(column.key, (note) => note.includes(marker));
@@ -699,6 +733,20 @@ describe("mechanism event: a harness event's note, from its producer, and the tu
     });
     expect(wrong).toEqual([]);
   }, 30_000);
+
+  it.each(["summoned", "mixed", "unknown"] as const)("an owner-only note the owner's failed turn carried is not named in a %s turn on the owner's session, and is in the owner's next turn", async (audience) => {
+    const world = await bootWorld();
+    const parts = agentInternals(world.agent);
+    await carriedByFailedTurn(world, COLUMN_TURNS.ownerDm!, markOwnerAudience(formatTomoEvent("note", CARRIED_BODY, { name: "OWNER-ONLY-MARKER" })));
+    const held = await asTurn(world.agent, COLUMN_TURNS[audience]!, async () => parts.drainPendingNotes(DM));
+    parts.pendingNotesQueue.settle(DM, held);
+    expect(held).not.toContain("OWNER-ONLY-MARKER");
+    expect(held).not.toContain(CARRIED_BODY);
+    const owner = await asTurn(world.agent, COLUMN_TURNS.ownerDm!, async () => parts.drainPendingNotes(DM));
+    expect(owner).toContain('type="pending-notes"');
+    expect(owner).toContain("OWNER-ONLY-MARKER");
+    expect(owner).not.toContain(CARRIED_BODY);
+  });
 });
 
 // --- attribution: the audience the production path registers ---

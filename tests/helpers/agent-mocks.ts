@@ -1,3 +1,5 @@
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { vi } from "vitest";
 import { resolveOwner, type OwnerConfig } from "../../src/owner.js";
 
@@ -85,6 +87,8 @@ export const mockSdk = {
   nextResult: null as Record<string, unknown> | null,
   /** Stamp each turn's assistant frames with the consumed message's client uuid (`user_message_uuids`), like current CLIs do. */
   stampUserUuids: false,
+  /** Where to write each turn's user and assistant records, as the CLI does (its name must be the session id a `result` gives); null: nowhere. */
+  transcriptPath: null as string | null,
   queryControllers: [] as MockQueryController[],
   mcpServerSets: [] as Array<Record<string, unknown>>,
   /** What `mcpServerStatus()` answers; undefined: the method is absent (an older SDK). */
@@ -122,6 +126,7 @@ export function resetMockSdk(): void {
   mockSdk.failNextQuery = null;
   mockSdk.nextResult = null;
   mockSdk.stampUserUuids = false;
+  mockSdk.transcriptPath = null;
   mockSdk.queryControllers = [];
   mockSdk.interrupts = 0;
   mockSdk.stoppedTasks = [];
@@ -209,6 +214,15 @@ async function* pullWhenAllowed(prompt: AsyncGenerator): AsyncGenerator<unknown>
   }
 }
 
+/** Append a record to `mockSdk.transcriptPath`, a child of the last one there. */
+function recordLine(line: Record<string, unknown>): void {
+  const path = mockSdk.transcriptPath;
+  if (!path) return;
+  mkdirSync(dirname(path), { recursive: true });
+  const last = existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").at(-1) : undefined;
+  appendFileSync(path, `${JSON.stringify({ parentUuid: last ? (JSON.parse(last) as { uuid: string }).uuid : null, ...line })}\n`);
+}
+
 function createMockQuery(prompt: AsyncGenerator, sessionKey = "", systemPrompt = "") {
   // One-shot failure injection: this query's event stream throws instead of
   // producing events.
@@ -261,12 +275,15 @@ function createMockQuery(prompt: AsyncGenerator, sessionKey = "", systemPrompt =
           mockSdk.promptsBySession.push({ sessionKey, text, systemPrompt });
         }
 
+        const sentUuid = (userMsg as { uuid?: string }).uuid;
+        recordLine({ type: "user", uuid: sentUuid, message: { role: "user", content } });
         turnRunning = true;
         const responseValue = await mockSdk.responseFn(text);
         turnRunning = false;
         // interrupt() already ended this turn with its own result.
         if (interruptedTurn) { interruptedTurn = false; continue; }
         let blocks = responseBlocks(responseValue);
+        recordLine({ type: "assistant", uuid: `answer-to-${sentUuid}`, message: { role: "assistant", content: blocks } });
 
         for (let echo = 0; mockSdk.steerEcho && echo < mockSdk.steerEchoCount; echo++) {
           const extra = await Promise.race([

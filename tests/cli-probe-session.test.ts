@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createSdkMcpServer, tool, type SDKMessage, type SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
@@ -8,6 +8,7 @@ import { sdkSessionsDirForWorkspace } from "../src/runtime-paths.js";
 import { transcriptHoldsMessage } from "../src/agent/folded-steer.js";
 import { SdkResultError } from "../src/agent/sdk-result.js";
 import { classifyAttemptError } from "../src/agent/turn-attempts.js";
+import { transcriptHoldsConversation } from "../src/agent/session-link-store.js";
 import { getSdkSessionPath } from "../src/sessions/store.js";
 import { closeProbes, fakeApi, openCli, probeDirs, probeEnv, waitFor, type ApiRequest, type ProbeSession } from "./helpers/cli-probe.js";
 import { CLI_CONTRACT, contractDiff } from "./helpers/cli-contract.js";
@@ -37,6 +38,7 @@ function heldTool() {
 
 const CALL = { calls: [{ name: "mcp__t__step", input: { tag: "a" } }] };
 const isResult = (frame: SDKMessage) => frame.type === "result";
+const isInit = (frame: SDKMessage) => frame.type === "system" && "subtype" in frame && frame.subtype === "init";
 /** What the model was sent, as text and tool blocks, without the CLI's reminders. */
 const conversation = (request: ApiRequest): string[] => request.body.messages.flatMap((message) => typeof message.content === "string"
   ? [message.content]
@@ -107,15 +109,60 @@ describe("the session file", { timeout: 60_000 }, () => {
 });
 
 describe("the window in which a killed CLI loses the turn", { timeout: 60_000 }, () => {
-  it("with CLAUDE_CODE_EAGER_FLUSH the turn's message is on disk before the model is asked; Tomo does not set it", async () => {
+  it("with CLAUDE_CODE_EAGER_FLUSH, which Tomo sets, the turn's message is in the file when init is read, and before the model is asked", async () => {
     const api = await fakeApi();
     const dirs = probeDirs();
-    const s = openCli(api, { dirs, env: probeEnv(dirs, api, { CLAUDE_CODE_EAGER_FLUSH: "1" }) });
+    const s = openCli(api, { dirs, sessionId: randomUUID(), env: probeEnv(dirs, api, { CLAUDE_CODE_EAGER_FLUSH: "1" }) });
     s.send("OPENING");
+    await s.frame("init", isInit);
+    // What linkAtInit finds: 25 runs out of 25 on an M-series Mac, read as init arrived.
+    expect(userTexts(s)).toEqual([JSON.stringify([{ type: "text", text: "OPENING" }])]);
     await api.request(1);
     // The request is held: nothing the CLI writes after it can be what is seen here.
     expect(userTexts(s)).toEqual([JSON.stringify([{ type: "text", text: "OPENING" }])]);
-    expect(PINNED.eagerFlushInTomoEnv).toBe(false);
+    expect(PINNED.eagerFlushInTomoEnv).toBe(true);
+  });
+
+  it("with eager flush, a new conversation killed at its init: the file holds it, and a resume of it runs", async () => {
+    const api = await fakeApi();
+    const dirs = probeDirs();
+    const env = probeEnv(dirs, api, { CLAUDE_CODE_EAGER_FLUSH: "1" });
+    const planned = randomUUID();
+    const s = openCli(api, { dirs, env, sessionId: planned });
+    s.send("FIRST");
+    await s.frame("init", isInit);
+    await s.kill("SIGKILL");
+    expect(transcriptHoldsConversation(getSdkSessionPath(planned, sdkSessionsDirForWorkspace(dirs.cwd, dirs.home)))).toBe("yes");
+    const r = openCli(api, { dirs, env, resume: planned });
+    r.send("FIRST");
+    const resumed = await api.request(api.requests.length + 1);
+    await api.answer({ text: "done" });
+    await r.frame("the result", isResult);
+    expect(r.sessionId()).toBe(planned);
+    // The dead attempt's message, the CLI's stand-in answer, and the retry's: what R1 accepts for a resumed retry.
+    expect(conversation(resumed)).toEqual(["FIRST", CLI_CONTRACT.prose.noResponseRequested, "FIRST"]);
+  });
+
+  it("with eager flush, a tool call and its result are still written on the timer: not in the file while the call runs", async () => {
+    const api = await fakeApi();
+    // A run whose flush timer won the race proves nothing and is run again.
+    for (let run = 1; ; run++) {
+      const dirs = probeDirs();
+      let atCall: string[] = [];
+      const held = heldTool();
+      held.release();
+      const s = openCli(api, { dirs, sessionId: randomUUID(), env: probeEnv(dirs, api, { CLAUDE_CODE_EAGER_FLUSH: "1" }), mcpServers: held.server(), allowedTools: ["mcp__t__step"] });
+      held.onCall.push(() => { atCall = s.records().map((record) => String(record.type)); });
+      s.send("FIRST");
+      await api.answer(CALL);
+      await api.answer({ text: "done" });
+      await s.frame("the result", isResult);
+      const flushed = atCall.includes("assistant");
+      if (flushed && run < 5) continue;
+      expect(atCall).toContain("user");
+      expect(flushed, "the tool call was in the file while it ran in five runs").toBe(false);
+      return;
+    }
   });
 
   it("stopped with SIGTERM while its first tool call runs (no eager flush): the CLI writes the turn before it exits", async () => {
@@ -165,7 +212,7 @@ describe("the window in which a killed CLI loses the turn", { timeout: 60_000 },
     ]);
   });
 
-  it("a new conversation killed before its first flush: the file Tomo links at init holds no conversation, and the retry's resume of it ends on an error result", async () => {
+  it("a new conversation killed before its first flush (no eager flush): the file Tomo links at init holds no conversation; the CLI refuses to resume it and to start a new one under its id; a new conversation runs", async () => {
     const api = await fakeApi();
     // The kill races the CLI's flush timer (about 90 ms after the request): a
     // run the flush won proves nothing and is run again, never asserted.
@@ -175,7 +222,7 @@ describe("the window in which a killed CLI loses the turn", { timeout: 60_000 },
       const planned = randomUUID();
       const s = openCli(api, { dirs, env, sessionId: planned });
       s.send("FIRST");
-      await s.frame("init", (frame) => frame.type === "system" && "subtype" in frame && frame.subtype === "init");
+      await s.frame("init", isInit);
       // What linkAtInit (session-link-store.ts) checks before it stores the link.
       const linkedAtInit = existsSync(getSdkSessionPath(planned, sdkSessionsDirForWorkspace(dirs.cwd, dirs.home)));
       await api.request(api.requests.length + 1);
@@ -185,21 +232,86 @@ describe("the window in which a killed CLI loses the turn", { timeout: 60_000 },
       expect(flushed, "the CLI flushed before the kill in five runs: the window is shorter than this probe can reach").toBe(false);
       expect(linkedAtInit).toBe(true);
       expect(s.records().filter((record) => record.type === "user" || record.type === "assistant")).toEqual([]);
+      // What the retry's build reads (SessionLinkStore.nothingToResume).
+      const file = getSdkSessionPath(planned, sdkSessionsDirForWorkspace(dirs.cwd, dirs.home));
+      expect(transcriptHoldsConversation(file)).toBe("no");
 
       const r = openCli(api, { dirs, env, resume: planned });
       r.send("FIRST");
       const result = await r.frame("the result", isResult) as Extract<SDKResultMessage, { errors: string[] }> & { startup_failure_reason?: string };
       expect(result).toMatchObject({ subtype: "error_during_execution", num_turns: 0, errors: [`No conversation found with session ID: ${planned}`] });
       expect(result.startup_failure_reason).toBe("resume_target_not_found");
-      // Tomo's reading of that result. A first attempt resets and retries on a
-      // new conversation; the retry after a CLI death resumes the link stored at
-      // init, and there it is an error result: the turn fails.
+      // Tomo's reading of that result: a first attempt resets and retries on a
+      // new conversation; on the retry it is an error result, so the retry of a
+      // turn whose CLI died must not resume such a conversation.
       const failure = new SdkResultError("x", result.subtype, result.errors, result.num_turns);
       const facts = { interrupted: false, stopping: false, quotaRetry: false };
       expect(classifyAttemptError(failure, { ...facts, retry: false }).kind).toBe("session-error");
-      expect(classifyAttemptError(failure, { ...facts, retry: true }).kind).toBe(PINNED.retryOfUnflushedConversation);
+      expect(classifyAttemptError(failure, { ...facts, retry: true }).kind).toBe("error-result");
+
+      // Nor can it start a new one under the dead id: the CLI exits before init.
+      const same = openCli(api, { dirs, env, sessionId: planned });
+      same.send("FIRST");
+      await waitFor("the CLI to end", () => same.ended() !== undefined, same.trace);
+      expect(String(same.ended()?.error)).toContain("exited with code 1");
+      expect(same.frames).toEqual([]);
+
+      // What it does instead (live-session-manager.ts createLiveSession): a new conversation, the message once.
+      // The killed CLIs' requests are still held: answered first, so the next answer is the new CLI's.
+      while (api.waiting > 0) await api.answer({ text: "late" });
+      const fresh = openCli(api, { dirs, env, sessionId: randomUUID() });
+      fresh.send("FIRST");
+      const request = await api.request(api.requests.length + 1);
+      await api.answer({ text: "done" });
+      await fresh.frame("the result", isResult);
+      expect(conversation(request)).toEqual(["FIRST"]);
+      expect(fresh.results()[0]).toMatchObject({ subtype: "success" });
       return;
     }
+  });
+
+  it("a file with no user or assistant record: resumed when it holds an attachment, refused when it holds only the CLI's bookkeeping; Tomo's predicate agrees on each", async () => {
+    const api = await fakeApi();
+    const dirs = probeDirs();
+    const env = probeEnv(dirs, api, { CLAUDE_CODE_EAGER_FLUSH: "1" });
+    const s = openCli(api, { dirs, env, sessionId: randomUUID() });
+    s.send("FIRST");
+    await api.answer({ text: "done" });
+    await s.frame("the result", isResult);
+    const id = s.sessionId()!;
+    await s.kill();
+    const lines = readFileSync(s.sessionFile(), "utf8").split("\n").filter(Boolean);
+    const kind = (line: string) => { const record = JSON.parse(line) as { type?: string; attachment?: { type?: string } }; return record.type === "attachment" ? `attachment/${record.attachment?.type}` : String(record.type); };
+    const bookkeeping = (k: string) => !k.startsWith("attachment/") && k !== "user" && k !== "assistant";
+    const variants: Array<[string, (k: string) => boolean]> = [
+      ["the turn's bookkeeping records", bookkeeping],
+      ["the turn's attachments", (k) => k.startsWith("attachment/")],
+      ["one date attachment", (k) => k === "attachment/date"],
+    ];
+    const seen: Record<string, { resumed: boolean; predicate: string }> = {};
+    for (const [label, keep] of variants) {
+      const other = randomUUID();
+      const file = join(dirname(s.sessionFile()), `${other}.jsonl`);
+      const kept = lines.filter((line) => keep(kind(line)));
+      expect(kept.length, label).toBeGreaterThan(0);
+      writeFileSync(file, `${kept.map((line) => line.split(id).join(other)).join("\n")}\n`);
+      // Read before the resume, which writes its own turn into the file.
+      const predicate = transcriptHoldsConversation(file);
+      const r = openCli(api, { dirs, env, resume: other });
+      r.send("SECOND");
+      const resumed = await Promise.race([r.frame("the result", isResult).then(() => false), api.request(api.requests.length + 1).then(() => true)]);
+      seen[label] = { resumed, predicate };
+      while (api.waiting > 0) await api.answer({ text: "done" });
+      await r.kill();
+    }
+    expect(seen).toEqual({
+      "the turn's bookkeeping records": { resumed: false, predicate: "no" },
+      "the turn's attachments": { resumed: true, predicate: "yes" },
+      "one date attachment": { resumed: true, predicate: "yes" },
+    });
+    // Each bookkeeping kind of a real turn is one the predicate knows: an unknown kind would count as a conversation.
+    const unknown = [...new Set(lines.map(kind).filter(bookkeeping))].filter((k) => transcriptHoldsConversation(writeOne(dirs.cwd, `{"type":"${k}"}`)) !== "no");
+    expect(unknown).toEqual([]);
   });
 
   it("a resume of a conversation the CLI never wrote ends at once: 'No conversation found', zero turns, a typed startup_failure_reason", async () => {
@@ -249,10 +361,7 @@ describe("the system prompt on a resume", { timeout: 60_000 }, () => {
 
 /** Findings this file pins (docs/cli-contract.md, Findings): a fix flips one, and its test then says so. */
 const PINNED = {
-  // The retry's resume of a new conversation the CLI never flushed: the turn
-  // fails (docs/turn-dispatch-invariants.md, open items). A fix makes it "session-error" or starts afresh.
-  retryOfUnflushedConversation: "error-result",
-  // Read from the env Tomo builds for an owner's, a group's and a task's session (sdk-options.ts buildSdkEnv); true when any sets it.
+  // Read from the env Tomo builds for an owner's, a group's and a task's session (sdk-options.ts buildSdkEnv); true when every one sets it (finding 4: without it a SIGKILL right after init loses the turn's message).
   eagerFlushInTomoEnv: await (async () => {
     const { buildSdkEnv } = await import("../src/agent/sdk-options.js");
     const model = "claude-sonnet-4-6";
@@ -260,9 +369,16 @@ const PINNED = {
       buildSdkEnv({ disableAutoCompact: true, model, sessionKey: "dm:owner" }),
       buildSdkEnv({ disableAutoCompact: true, model, sessionKey: "telegram:-100271", groupSteered: true, cliTempDir: "/probe-temp" }),
       buildSdkEnv({ disableAutoCompact: true, model, sessionKey: "task:probe1", unattended: true }),
-    ].some((env) => env.CLAUDE_CODE_EAGER_FLUSH !== undefined);
+    ].every((env) => env.CLAUDE_CODE_EAGER_FLUSH === "1");
   })(),
 };
+
+/** A file of one line, in a new folder under `root`. */
+function writeOne(root: string, line: string): string {
+  const file = join(mkdtempSync(join(root, "one-")), "s.jsonl");
+  writeFileSync(file, `${line}\n`);
+  return file;
+}
 
 /** The CLI writes the session file on a timer: wait for the record, bounded, never for a clock. */
 async function waitForRecord(s: ProbeSession, met: (record: Record<string, unknown>) => boolean): Promise<void> {

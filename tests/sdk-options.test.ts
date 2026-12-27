@@ -116,6 +116,7 @@ describe("sdkOptions disables @file mentions", () => {
       try {
         expect(opts.env?.CLAUDE_CODE_DISABLE_FILE_MENTIONS).toBe("1");
         expect(opts.env?.CLAUDE_CODE_DISABLE_CRON, "the CLI runs the jobs in an old .claude/scheduled_tasks.json without it").toBe("1");
+        expect(opts.env?.CLAUDE_CODE_EAGER_FLUSH, "without it a CLI killed within ~90 ms of a turn's start loses the turn's message").toBe("1");
       } finally {
         resetConfig();
       }

@@ -278,6 +278,8 @@ describe("lint", () => {
       "lint | eslint.config.js | new ignores entry: src/b.ts",
       "lint | eslint.config.js | rules off or at warn for a new files entry: src/big.ts",
     ]);
+    // A new rule's block ignores what it was never applied to.
+    expect(findings(before, { "eslint.config.js": config(`"src/a.ts"`, `"x/"`, `"src/parts.ts"`).replace("export default [", `export default [{ files: ["src/**"], ignores: ["src/agent/**"], rules: NEW }, `).replace("const ALLOW", `const NEW = { "no-unsafe": "error" };\nconst ALLOW`) })).toEqual([]);
     // Any other change to the file is not read: a new files entry of a block at error, a reordering.
     expect(findings(before, { "eslint.config.js": `// the same blocks\n${config(`"src/a.ts"`, `"x/"`, `"src/parts.ts"`).replace(`files: ["src/**"]`, `files: ["src/**", "web/**"]`)}` })).toEqual([]);
   });

@@ -575,7 +575,9 @@ function eslintConfigFindings(path, before, after, ts) {
       return true;
     });
   };
-  for (const entry of new Set(fresh(scopeBefore.ignores, scopeAfter.ignores))) findings.push({ kind: "lint", path, detail: `new ignores entry: ${entry}` });
+  // An ignores entry of a block whose every rule is new is that rule's scope, not a weakening.
+  const ofOldRules = (list) => list.filter((e) => e.rules.length === 0 || e.rules.some((rule) => was.has(rule))).map((e) => e.entry);
+  for (const entry of new Set(fresh(ofOldRules(scopeBefore.ignores), ofOldRules(scopeAfter.ignores)))) findings.push({ kind: "lint", path, detail: `new ignores entry: ${entry}` });
   for (const entry of new Set(fresh(scopeBefore.loosened, scopeAfter.loosened))) findings.push({ kind: "lint", path, detail: `rules off or at warn for a new files entry: ${entry}` });
   return findings;
 }
@@ -585,9 +587,10 @@ function eslintConfigFindings(path, before, after, ts) {
  * of blocks that set a rule to off or warn, with consts written in the file
  * (`ignores: [...ALLOWLIST]`) resolved. A change elsewhere in the file is not
  * read: the file changes often, for reasons that weaken nothing.
- * @returns {{ ignores: string[], loosened: string[] }}
+ * @returns {{ ignores: { entry: string, rules: string[] }[], loosened: string[] }}
  */
 function eslintScopes(text, ts) {
+  /** @type {{ ignores: { entry: string, rules: string[] }[], loosened: string[] }} */
   const out = { ignores: [], loosened: [] };
   if (text === undefined) return out;
   const source = ts.createSourceFile("eslint.config.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
@@ -610,11 +613,13 @@ function eslintScopes(text, ts) {
   const prop = (object, name) => object.properties.find((p) => ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === name);
   const visit = (node) => {
     if (ts.isObjectLiteralExpression(node)) {
-      const ignores = prop(node, "ignores");
-      if (ignores && ts.isPropertyAssignment(ignores)) out.ignores.push(...strings(ignores.initializer));
       const files = prop(node, "files");
       const rules = prop(node, "rules");
-      const rulesObject = rules && ts.isPropertyAssignment(rules) ? unwrap(rules.initializer, ts) : undefined;
+      let rulesObject = rules && ts.isPropertyAssignment(rules) ? unwrap(rules.initializer, ts) : undefined;
+      if (rulesObject && ts.isIdentifier(rulesObject) && consts.has(rulesObject.text)) rulesObject = unwrap(consts.get(rulesObject.text), ts);
+      const ruleNames = rulesObject && ts.isObjectLiteralExpression(rulesObject) ? rulesObject.properties.flatMap((p) => (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? [p.name.text] : [])) : [];
+      const ignores = prop(node, "ignores");
+      if (ignores && ts.isPropertyAssignment(ignores)) out.ignores.push(...strings(ignores.initializer).map((entry) => ({ entry, rules: ruleNames })));
       const loosens = rulesObject && ts.isObjectLiteralExpression(rulesObject) && rulesObject.properties.some((p) => {
         if (!ts.isPropertyAssignment(p)) return false;
         const value = unwrap(p.initializer, ts);

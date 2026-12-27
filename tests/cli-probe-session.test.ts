@@ -7,6 +7,8 @@ import { z } from "zod";
 import { sdkSessionsDirForWorkspace } from "../src/runtime-paths.js";
 import { transcriptHoldsMessage } from "../src/agent/folded-steer.js";
 import { SdkResultError } from "../src/agent/sdk-result.js";
+import { classifyAttemptError } from "../src/agent/turn-attempts.js";
+import { getSdkSessionPath } from "../src/sessions/store.js";
 import { closeProbes, fakeApi, openCli, probeDirs, probeEnv, waitFor, type ApiRequest, type ProbeSession } from "./helpers/cli-probe.js";
 import { CLI_CONTRACT, contractDiff } from "./helpers/cli-contract.js";
 
@@ -163,6 +165,43 @@ describe("the window in which a killed CLI loses the turn", { timeout: 60_000 },
     ]);
   });
 
+  it("a new conversation killed before its first flush: the file Tomo links at init holds no conversation, and the retry's resume of it ends on an error result", async () => {
+    const api = await fakeApi();
+    // The kill races the CLI's flush timer (about 90 ms after the request): a
+    // run the flush won proves nothing and is run again, never asserted.
+    for (let run = 1; ; run++) {
+      const dirs = probeDirs();
+      const env = probeEnv(dirs, api);
+      const planned = randomUUID();
+      const s = openCli(api, { dirs, env, sessionId: planned });
+      s.send("FIRST");
+      await s.frame("init", (frame) => frame.type === "system" && "subtype" in frame && frame.subtype === "init");
+      // What linkAtInit (session-link-store.ts) checks before it stores the link.
+      const linkedAtInit = existsSync(getSdkSessionPath(planned, sdkSessionsDirForWorkspace(dirs.cwd, dirs.home)));
+      await api.request(api.requests.length + 1);
+      const flushed = userTexts(s).length > 0;
+      await s.kill("SIGKILL");
+      if (flushed && run < 5) continue;
+      expect(flushed, "the CLI flushed before the kill in five runs: the window is shorter than this probe can reach").toBe(false);
+      expect(linkedAtInit).toBe(true);
+      expect(s.records().filter((record) => record.type === "user" || record.type === "assistant")).toEqual([]);
+
+      const r = openCli(api, { dirs, env, resume: planned });
+      r.send("FIRST");
+      const result = await r.frame("the result", isResult) as Extract<SDKResultMessage, { errors: string[] }> & { startup_failure_reason?: string };
+      expect(result).toMatchObject({ subtype: "error_during_execution", num_turns: 0, errors: [`No conversation found with session ID: ${planned}`] });
+      expect(result.startup_failure_reason).toBe("resume_target_not_found");
+      // Tomo's reading of that result. A first attempt resets and retries on a
+      // new conversation; the retry after a CLI death resumes the link stored at
+      // init, and there it is an error result: the turn fails.
+      const failure = new SdkResultError("x", result.subtype, result.errors, result.num_turns);
+      const facts = { interrupted: false, stopping: false, quotaRetry: false };
+      expect(classifyAttemptError(failure, { ...facts, retry: false }).kind).toBe("session-error");
+      expect(classifyAttemptError(failure, { ...facts, retry: true }).kind).toBe(PINNED.retryOfUnflushedConversation);
+      return;
+    }
+  });
+
   it("a resume of a conversation the CLI never wrote ends at once: 'No conversation found', zero turns, a typed startup_failure_reason", async () => {
     const api = await fakeApi();
     const missing = randomUUID();
@@ -210,6 +249,9 @@ describe("the system prompt on a resume", { timeout: 60_000 }, () => {
 
 /** Findings this file pins (docs/cli-contract.md, Findings): a fix flips one, and its test then says so. */
 const PINNED = {
+  // The retry's resume of a new conversation the CLI never flushed: the turn
+  // fails (docs/turn-dispatch-invariants.md, open items). A fix makes it "session-error" or starts afresh.
+  retryOfUnflushedConversation: "error-result",
   // Read from the env Tomo builds for a session (sdk-options.ts buildSdkEnv).
   eagerFlushInTomoEnv: await (async () => {
     const { buildSdkEnv } = await import("../src/agent/sdk-options.js");

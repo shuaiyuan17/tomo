@@ -1,5 +1,6 @@
-import { existsSync, unlinkSync, watch, type FSWatcher } from "node:fs";
+import { existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
+import { pathStamp, pollForChanges } from "./fs-poll.js";
 import { log } from "./logger.js";
 import { defaultRuntimePaths } from "./runtime-paths.js";
 import type { Agent } from "./agent.js";
@@ -9,6 +10,9 @@ import { watchBus } from "./watch/bus.js";
 import { DEFAULT_CONTINUITY_INTERVAL_MS } from "./continuity-defaults.js";
 
 const DEFAULT_TRIGGER_DIR = defaultRuntimePaths.tomoHome;
+const TRIGGER_FILE = "continuity.trigger";
+/** `tomo continuity` is answered within about this long. */
+const TRIGGER_POLL_MS = 1_000;
 
 interface ContinuityRunnerOptions {
   triggerDir?: string;
@@ -47,7 +51,7 @@ export class ContinuityRunner {
   private triggerDir: string;
   private intervalMs: number;
   private timer: ReturnType<typeof setInterval> | null = null;
-  private watcher: FSWatcher | null = null;
+  private stopTriggerPoll: (() => void) | null = null;
   /** Last scheduled-tick time; interval fires are lastTickAt + intervalMs. */
   private lastTickAt: number | null = null;
 
@@ -85,27 +89,27 @@ export class ContinuityRunner {
       clearInterval(this.timer);
       this.timer = null;
     }
-    this.watcher?.close();
-    this.watcher = null;
+    this.stopTriggerPoll?.();
+    this.stopTriggerPoll = null;
     log.info("Continuity runner stopped");
   }
 
+  /** A trigger already there at start is not one: only a file written or touched after it fires. */
   private watchTrigger(): void {
-    const triggerFile = join(this.triggerDir, "continuity.trigger");
-    try {
-      this.watcher = watch(this.triggerDir, (_event, filename) => {
-        if (filename === "continuity.trigger" && existsSync(triggerFile)) {
-          try { unlinkSync(triggerFile); } catch { /* ignore */ }
-          log.info("Continuity manually triggered");
-          this.fireAndLog();
-        }
-      });
-    } catch {
-      // Watch not available — manual trigger won't work
-    }
+    const triggerFile = join(this.triggerDir, TRIGGER_FILE);
+    this.stopTriggerPoll = pollForChanges({
+      intervalMs: TRIGGER_POLL_MS,
+      signature: () => pathStamp(triggerFile),
+      onChange: () => {
+        if (!existsSync(triggerFile)) return;
+        try { unlinkSync(triggerFile); } catch { /* ignore */ }
+        log.info("Continuity manually triggered");
+        this.fireAndLog();
+      },
+    });
   }
 
-  /** For the timer and the trigger watcher, which cannot await: a heartbeat that throws is logged, not left unhandled. */
+  /** For the timer and the trigger poll, which cannot await: a heartbeat that throws is logged, not left unhandled. */
   private fireAndLog(): void {
     this.fire().catch((err: unknown) => log.error({ err }, "Continuity heartbeat failed"));
   }

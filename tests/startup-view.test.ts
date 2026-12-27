@@ -61,6 +61,16 @@ describe("awaitStartupSettled", () => {
     expect(renderStartOutcome({ kind: "settled", report: readStartupReport(path)! }, 9).lines).toEqual(["Tomo is running (PID 9).", "  ✓ telegram"]);
   });
 
+  it("says the web UI, the only channel, is not reachable yet while Tomo keeps trying it", () => {
+    const path = startupReportPath(home());
+    const reporter = new StartupReporter(path, 9);
+    reporter.channel("web", { state: "down", since: 1, problem: { reason: "Another program is using the web UI's port (9465), so the web UI is not reachable." } });
+    reporter.running();
+    const view = renderStartOutcome({ kind: "settled", report: readStartupReport(path)! }, 9);
+    expect(view.lines[0]).toBe("Tomo is running (PID 9), but the web UI is not reachable yet; Tomo keeps trying:");
+    expect(view.lines[1]).toContain("✗ web — Another program is using the web UI's port (9465)");
+  });
+
   it("does not call a start whose only channel, the web UI, is down plainly running", () => {
     const path = startupReportPath(home());
     const reporter = new StartupReporter(path, 9);

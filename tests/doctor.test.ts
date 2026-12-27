@@ -188,13 +188,21 @@ describe("tomo doctor", () => {
   });
 
   it("says what this install lacks of the package: the web UI's files fail it when the web UI is on, the defaults warn", async () => {
-    const both = healthy({ missingPackageFiles: () => ["defaults/", "dist/web-assets/index.html"] });
+    const missing = (path: string) => ({ path, problem: "missing" as const });
+    const both = healthy({ packageFileProblems: () => [missing("defaults/"), missing("dist/web-assets/index.html")] });
     expect((await failures(both)).find((r) => r.name === "Install")).toMatchObject({ status: "fail", detail: "missing from this install: defaults/, dist/web-assets/index.html" });
-    const defaultsOnly = healthy({ missingPackageFiles: () => ["defaults/"] });
+    const defaultsOnly = healthy({ packageFileProblems: () => [missing("defaults/")] });
     expect((await failures(defaultsOnly)).find((r) => r.name === "Install")).toMatchObject({ status: "warn", fix: expect.stringContaining("npm install -g tomo-ai") as unknown });
-    const webOff = healthy({ webEnabled: false, missingPackageFiles: () => ["dist/web-assets/index.html"] });
+    const webOff = healthy({ webEnabled: false, packageFileProblems: () => [missing("dist/web-assets/index.html")] });
     expect((await failures(webOff)).find((r) => r.name === "Install")).toBeUndefined();
-    expect((await failures(healthy({ missingPackageFiles: () => [] }))).find((r) => r.name === "Install")).toBeUndefined();
+    expect((await failures(healthy({ packageFileProblems: () => [] }))).find((r) => r.name === "Install")).toBeUndefined();
+  });
+
+  it("does not call a package file it cannot read missing", async () => {
+    const unreadable = healthy({ packageFileProblems: () => [{ path: "dist/web-assets/index.html", problem: "unreadable" }] });
+    expect((await failures(unreadable)).find((r) => r.name === "Install")).toMatchObject({
+      status: "fail", detail: "cannot be read: dist/web-assets/index.html", fix: expect.stringContaining("read access") as unknown,
+    });
   });
 
   it("warns about autostart that is off or out of date", async () => {

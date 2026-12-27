@@ -15,7 +15,7 @@ import { errorMessage } from "../error-text.js";
 import { describeUnreadable } from "./sdk-transcript.js";
 import { describePairRefusal } from "./tailnet-pairing.js";
 import { writeWebStatus, type WebState, type WebStatusRecord } from "./status-file.js";
-import { WEB_ASSETS_MISSING, WEB_PORT_IN_USE } from "../startup-errors.js";
+import { WEB_ASSETS_MISSING, WEB_PORT_IN_USE, WEB_TOKEN_UNUSABLE } from "../startup-errors.js";
 import { answerRpc } from "./supervisor-rpc.js";
 import { WEB_ASSETS_DIR } from "../package-files.js";
 
@@ -434,14 +434,15 @@ export class WebSupervisor implements WebLifecycle {
 
   /** The child's enumerated startup failure; the exit that follows schedules the retry. */
   private onFailed(run: Run, reason: unknown): void {
-    const failure = reason === "port_in_use" ? WEB_PORT_IN_USE : reason === "assets_missing" ? WEB_ASSETS_MISSING : null;
+    const failure = OWNER_FIX_FAILURES[typeof reason === "string" ? reason : ""] ?? null;
     this.fail(failure ?? "child reported a startup failure");
     // Retried too (whatever holds the port may go away, a reinstall in place
     // brings the files back), but reported at error level once per outage:
-    // either usually needs the owner.
+    // each usually needs the owner.
     const message = failure === WEB_PORT_IN_USE ? "Web UI port is in use; choose another web.port and restart."
       : failure === WEB_ASSETS_MISSING ? "Web UI files are missing from this install (dist/web-assets/index.html); reinstall Tomo, or run `npm run build` in a source checkout."
-        : "Web UI could not start.";
+        : failure === WEB_TOKEN_UNUSABLE ? "Web UI access token (web-token) cannot be read or written; fix the file and restart."
+          : "Web UI could not start.";
     this.report(message, failure && !this.ownerFixReported ? "error" : "warn");
     if (failure) this.ownerFixReported = true;
     run.settle();
@@ -508,6 +509,11 @@ interface Run {
   pongs: number;
   lastAnswer: number;
 }
+
+/** The child's enumerated failures that need the owner, as `lastError` names them. */
+const OWNER_FIX_FAILURES: Record<string, string | undefined> = {
+  port_in_use: WEB_PORT_IN_USE, assets_missing: WEB_ASSETS_MISSING, token_unusable: WEB_TOKEN_UNUSABLE,
+};
 
 const seconds = (ms: number) => `${Math.round(ms / 1000)}s`;
 

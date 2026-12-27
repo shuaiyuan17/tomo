@@ -128,6 +128,7 @@ function explainWeb(err: unknown): StartupProblem {
 /** The web supervisor's `lastError` (web-status.json) for the failures that need the owner: worded below and in the owner's notice. */
 export const WEB_PORT_IN_USE = "port in use";
 export const WEB_ASSETS_MISSING = "web UI files missing";
+export const WEB_TOKEN_UNUSABLE = "web token unusable";
 
 /** Why the web process is not serving, from its supervisor's `lastError` (web-status.json). The supervisor keeps retrying in every case. */
 export function webStartProblem(lastError: string | null, port: number | null): StartupProblem {
@@ -144,7 +145,15 @@ export function webStartProblem(lastError: string | null, port: number | null): 
       fix: "Reinstall Tomo (`npm install -g tomo-ai`), or run `npm run build` in a source checkout, then `tomo restart`.",
     };
   }
-  return { reason: `The web UI could not start${lastError ? ` (${lastError})` : ""}.` };
+  if (lastError === WEB_TOKEN_UNUSABLE) {
+    return {
+      setup: true,
+      reason: "Tomo cannot read or write the web UI's access token (~/.tomo/web-token), so the web UI is not reachable.",
+      fix: "Make ~/.tomo/web-token a file Tomo can read and write (if it is a folder, remove it; a new token is made), then `tomo restart`.",
+    };
+  }
+  // Fits a first start that failed and a process that crashed after serving.
+  return { reason: `The web UI is not serving${lastError ? ` (${lastError})` : ""}.` };
 }
 
 function explainTelegram(err: unknown): StartupProblem {

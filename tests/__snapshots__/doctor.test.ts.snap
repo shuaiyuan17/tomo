@@ -637,7 +637,7 @@ exports[`tomo doctor > reports every line for a running Tomo with channels down 
     "status": "fail",
   },
   {
-    "detail": "The web UI could not start.",
+    "detail": "The web UI is not serving.",
     "fix": "See \`tomo status\`; Tomo keeps trying it in the background",
     "name": "Web UI",
     "status": "fail",

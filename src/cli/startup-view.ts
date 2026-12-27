@@ -69,6 +69,12 @@ function anyMessagingChannelUp(channels: Record<string, ChannelHealth>): boolean
   return Object.entries(channels).some(([name, h]) => name !== WEB_CHANNEL && h.state === "up");
 }
 
+/** The web UI is the only channel, and down for something its supervisor keeps retrying (not a setup problem). */
+function onlyWebRetrying(channels: Record<string, ChannelHealth>): boolean {
+  const entries = Object.entries(channels);
+  return entries.length > 0 && entries.every(([name, h]) => name === WEB_CHANNEL && h.state === "down" && h.problem.setup !== true);
+}
+
 /** What `tomo start` prints once it knows how the start went. */
 export function renderStartOutcome(outcome: StartupWaitOutcome, pid: number): { lines: string[]; ok: boolean } {
   const lines: string[] = [];
@@ -94,6 +100,7 @@ export function renderStartOutcome(outcome: StartupWaitOutcome, pid: number): { 
   const what = toFix === down ? `off until you fix ${down === 1 ? "it" : "them"}` : toFix === 0 ? "not connected yet; Tomo keeps trying" : "down";
   if (down === 0) lines.push(`Tomo is running (PID ${pid}).`);
   else if (anyMessagingChannelUp(channels)) lines.push(`Tomo is running (PID ${pid}), but ${down === 1 ? "one channel is" : `${down} channels are`} ${what}:`);
+  else if (onlyWebRetrying(channels)) lines.push(`Tomo is running (PID ${pid}), but the web UI is not reachable yet; Tomo keeps trying:`);
   else lines.push(`Tomo is running (PID ${pid}), but no chat channel could start:`);
   lines.push(...renderChannelHealth(channels));
   lines.push(...renderMcpMissingEnv(outcome.report.mcpMissingEnv));

@@ -78,7 +78,6 @@ export const notices = {
   telegramTokenRefused: "⚠️ Telegram no longer accepts Tomo's bot token (it was revoked or changed). Telegram stays offline until you set the new token with `tomo config` and run `tomo restart`.",
   webPortInUse: "⚠️ The web UI didn't start: another program is using its port ({{port}}), so the web link answers nothing. I'm running here and keep trying the port. To fix it, stop that program, or set another `web.port` in ~/.tomo/config.json and run `tomo restart`.",
   webAssetsMissing: "⚠️ The web UI didn't start: this Tomo install has no web UI files, so the web link answers nothing. I'm running here. Reinstall Tomo (`npm install -g tomo-ai`), then run `tomo restart`.",
-  webNotServing: "⚠️ The web UI didn't start, so the web link answers nothing. I'm running here and keep trying it in the background; `tomo status` says why.",
   mcpDown: "⚠️ MCP server \"{{server}}\" is down: {{failures}} reconnects in a row failed. Its tools fail until it reconnects. Try /mcp reconnect {{server}} (or Reconnect on the web MCP page), or /new for a fresh session.",
   mcpOAuth: {
     authorize: "MCP login required for {{server}}.\n",

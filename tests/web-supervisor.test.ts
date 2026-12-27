@@ -5,11 +5,11 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { WebSupervisor } from "../src/web/supervisor.js";
-import { WebChannel } from "../src/channels/web.js";
+import { WebChannel, WebNotServing } from "../src/channels/web.js";
 import { ChannelStartRetrying } from "../src/channels/types.js";
 import type { WebBootstrap } from "../src/web/protocol.js";
-import { startWebProcess } from "./helpers/web-process.js";
-import { WEB_ASSETS_MISSING, WEB_PORT_IN_USE } from "../src/startup-errors.js";
+import { startWebProcess, webAssetsFixture } from "./helpers/web-process.js";
+import { WEB_ASSETS_MISSING, WEB_PORT_IN_USE, WEB_TOKEN_UNUSABLE } from "../src/startup-errors.js";
 
 let root: string;
 let channel: WebChannel;
@@ -21,14 +21,17 @@ beforeEach(() => {
   channel = new WebChannel(owner); channel.onMessage(async () => true);
 });
 afterEach(async () => { await supervisor?.stop(); await channel.stop(); rmSync(root, { recursive: true, force: true }); });
-function options() { return { tomoHome: root, owner, sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk"), port: 0 }; }
+function options() { return { tomoHome: root, owner, sessionsDir: join(root, "sessions"), sdkSessionsDir: join(root, "sdk"), port: 0, assetsDir: webAssetsFixture(root) }; }
 
 it("fails closed without blocking its channel when the token cannot be persisted", async () => {
   mkdirSync(join(root, "web-token"));
   supervisor = new WebSupervisor(channel, options(), { maxRestarts: 0 });
   channel.attach(supervisor);
   // Settles at once, as a retrying start (never fatal to the daemon's start), not as up.
-  await expect(channel.start()).rejects.toBeInstanceOf(ChannelStartRetrying);
+  const err = await channel.start().then(() => null, (e: unknown) => e);
+  expect(err).toBeInstanceOf(WebNotServing);
+  expect(err).toBeInstanceOf(ChannelStartRetrying);
+  expect(err).toMatchObject({ lastError: WEB_TOKEN_UNUSABLE });
   expect(supervisor.status().port).toBeNull();
 });
 

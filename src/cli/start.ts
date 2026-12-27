@@ -14,9 +14,9 @@ import { sleep } from "../sleep.js";
 import { ownerSessionKey } from "../owner.js";
 import type { HomeSubsession } from "../home/status-reducer.js";
 import type { WebChannelOptions } from "../channels/web.js";
-import type { WebSupervisorOptions } from "../web/supervisor.js";
+import type { WebSupervisor, WebSupervisorOptions } from "../web/supervisor.js";
 import { readStartupReport, setupProblemKey, StartupReporter, startupReportPath, uncleanExit, uncleanExitToTell, type StartupReport, type UncleanExit } from "../startup-report.js";
-import { explainStartupFailure, RELAUNCH_EXIT_CODE, RELAUNCH_ON_EXIT_ENV, runningUnderLaunchAgent, startupFailureExit, type StartupProblem } from "../startup-errors.js";
+import { explainStartupFailure, WEB_PORT_IN_USE, RELAUNCH_EXIT_CODE, RELAUNCH_ON_EXIT_ENV, runningUnderLaunchAgent, startupFailureExit, type StartupProblem } from "../startup-errors.js";
 import { shutdownOnSignal } from "./shutdown-signal.js";
 
 /** `signInOpen`: a ChatGPT sign-in holds the OpenCode lock and may wait ten minutes, so it is named. */
@@ -153,7 +153,10 @@ async function startForeground(): Promise<void> {
   const observers = await startObservers(agent, config, cron.jobsForReporting, background.continuity);
 
   removeStartupSignalExit();
+  // Set once the agent has started; a stop during its wait drops the notice.
+  const webNotice = { cancel: (): void => {} };
   stopOnSignal(log, agent, () => {
+    webNotice.cancel();
     quota.profiles?.stop();
     observers.activityLog?.stop();
     observers.metricsExporter?.stop();
@@ -178,7 +181,7 @@ async function startForeground(): Promise<void> {
   observers.watchServer.start();
   startupReporter?.running();
   await tellUncleanExit(agent, log);
-  await tellWebNotServing(agent, log, web);
+  webNotice.cancel = await tellWebNotServing(agent, log, web);
 }
 
 /** Synchronous: two daemons would fight over every resource, and any await before the claim lets a second in. */
@@ -304,9 +307,11 @@ async function prepareWorkspace(config: TomoConfig, log: Log): Promise<void> {
   mkdirSync(join(TOMO_HOME, "logs"), { recursive: true });
 
   const { copyFileSync, existsSync: fileExists } = await import("node:fs");
-  const { BUNDLED_DEFAULTS_DIR: defaultsDir } = await import("../package-files.js");
+  const { BUNDLED_DEFAULTS_DIR: defaultsDir, pathState } = await import("../package-files.js");
   // A warning, not a refusal: Tomo runs without them, only less well (no persona files, no bundled skills). Doctor says it too.
-  if (!fileExists(defaultsDir)) log.warn({ defaultsDir }, "This Tomo install has no defaults folder: no default workspace files or bundled skills are installed. Reinstall Tomo (`npm install -g tomo-ai`).");
+  const defaults = pathState(defaultsDir, "dir");
+  if (defaults === "missing") log.warn({ defaultsDir }, "This Tomo install has no defaults folder: no default workspace files or bundled skills are installed. Reinstall Tomo (`npm install -g tomo-ai`).");
+  else if (defaults === "unreadable") log.warn({ defaultsDir }, "This Tomo install's defaults folder cannot be read: no default workspace files or bundled skills are installed.");
 
   // Default workspace files, copied only when missing.
   for (const file of ["CONTINUITY.md"]) {
@@ -500,7 +505,7 @@ export async function webOutgoingMedia(agent: Pick<Agent, "isPrivateMemoryBarred
 }
 
 /** What the start reads back from the web supervisor once the channels have started. */
-type WebSupervisorView = Pick<InstanceType<(typeof import("../web/supervisor.js"))["WebSupervisor"]>, "isServing" | "status">;
+type WebSupervisorView = Pick<WebSupervisor, "isServing" | "status" | "whenServing">;
 
 async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; inbound: Inbound; home: Home; quota: Quota }): Promise<WebSupervisorView> {
   const { agent, cfg: { config, mcpConfigFingerprints, mcpMissingEnvVars }, log, inbound, home, quota: { profiles, limitsLog } } = deps;
@@ -732,23 +737,22 @@ async function startObservers(
   return { watchServer, metricsExporter, activityLog };
 }
 
-/**
- * Once per start, when the web UI did not come up: the owner may only find out
- * by opening a link that answers nothing. Only with another chat up, where the
- * notice can go (notifyOwner never sends one to the web UI).
- */
-async function tellWebNotServing(agent: Agent, log: Log, web: WebSupervisorView | undefined): Promise<void> {
-  if (!web || web.isServing()) return;
-  const channels = startupReporter?.current().channels ?? {};
-  if (!Object.entries(channels).some(([name, health]) => name !== "web" && health.state === "up")) return;
-  const { WEB_ASSETS_MISSING, WEB_PORT_IN_USE } = await import("../startup-errors.js");
+/** The web UI did not come up: the owner's notice, after a bounded wait the start does not take part in (cli/web-notice.ts). Returns its cancel. */
+async function tellWebNotServing(agent: Agent, log: Log, web: WebSupervisorView | undefined): Promise<() => void> {
+  if (!web) return () => {};
+  const { scheduleWebNotice, WEB_NOTICE_WAIT_MS } = await import("./web-notice.js");
   const { ownerT } = await import("../i18n/index.js");
   const t = ownerT("notices");
-  const { lastError, targetPort } = web.status();
-  const text = lastError === WEB_PORT_IN_USE ? t("webPortInUse", { port: targetPort })
-    : lastError === WEB_ASSETS_MISSING ? t("webAssetsMissing")
-      : t("webNotServing");
-  void agent.notifyOwner(text).catch((err: unknown) => log.warn({ err }, "Could not tell the owner the web UI is not reachable"));
+  return scheduleWebNotice({
+    web, before: previousStartupReport?.channels.web, channels: () => startupReporter?.current().channels ?? {},
+    text: (failure, port) => (failure === WEB_PORT_IN_USE ? t("webPortInUse", { port }) : t("webAssetsMissing")),
+    notify: (text) => agent.notifyOwner(text).catch((err: unknown) => {
+      log.warn({ err }, "Could not tell the owner the web UI is not reachable");
+      return false;
+    }),
+    skipped: (why) => log.info({ why }, "The owner is not told the web UI is not reachable"),
+    waitMs: WEB_NOTICE_WAIT_MS,
+  });
 }
 
 /** Once per streak (uncleanExitToTell), since nothing else would. */

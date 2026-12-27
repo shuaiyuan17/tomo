@@ -1,5 +1,4 @@
-import { statSync } from "node:fs";
-import { join } from "node:path";
+import { missingWebIndex } from "../package-files.js";
 import { WebData, type WebDataOptions } from "./data.js";
 import { clearPartialUploads, sweepUploads, uploadsDir } from "./uploads.js";
 import { keepAssets, keptAssetsDir } from "./kept-assets.js";
@@ -41,14 +40,8 @@ setUnreadableReporter((report) => { try { send({ type: "transcript_unreadable", 
 
 /** A package without its built UI would serve 404s while reporting itself up. */
 class AssetsMissing extends Error {}
-/** Only a page that is not there is missing; one that cannot be read fails the start as anything else does. */
-function hasIndexHtml(assetsDir: string): boolean {
-  try { return statSync(join(assetsDir, "index.html")).isFile(); } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return false;
-    throw err;
-  }
-}
+/** The access token could not be read or written (web-token), so no browser could log in. */
+class TokenUnusable extends Error {}
 
 /** A rebuild may still be writing its files when its index.html is first served. */
 const NEW_BUNDLE_SETTLE_MS = 2_000;
@@ -79,8 +72,9 @@ process.on("message", (value: Message) => {
   initialized = true;
   let accessToken: string;
   void Promise.resolve().then(() => {
-    if (!hasIndexHtml(value.options.assetsDir)) throw new AssetsMissing();
-    accessToken = loadWebToken(value.options.tomoHome, () => send({ type: "token_created" }));
+    if (missingWebIndex(value.options.assetsDir)) throw new AssetsMissing();
+    try { accessToken = loadWebToken(value.options.tomoHome, () => send({ type: "token_created" })); }
+    catch { throw new TokenUnusable(); }
     // Uploads never sent expire; sweep at start and every few minutes (also on each upload).
     clearPartialUploads(uploadsDir(value.options.tomoHome));
     sweepUploads(uploadsDir(value.options.tomoHome));
@@ -152,7 +146,8 @@ process.on("message", (value: Message) => {
     .catch((err: unknown) => {
       // Only an enumerated error crosses the process boundary, never a path,
       // request body, transcript, config value, or arbitrary exception text.
-      const reason = err instanceof AssetsMissing ? "assets_missing" : (err as NodeJS.ErrnoException).code === "EADDRINUSE" ? "port_in_use" : "startup_failed";
+      const reason = err instanceof AssetsMissing ? "assets_missing" : err instanceof TokenUnusable ? "token_unusable"
+        : (err as NodeJS.ErrnoException).code === "EADDRINUSE" ? "port_in_use" : "startup_failed";
       send({ type: "failed", reason });
       process.exit(1);
     });

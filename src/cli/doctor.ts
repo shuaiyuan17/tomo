@@ -21,7 +21,7 @@ import type { PluginResolution } from "../agent/plugins.js";
 import type { CustomSkillsCheck } from "../workspace/skill-check.js";
 import { opencodeEnabledInRawConfig, opencodeRuntimeStatus, type OpencodeRuntimeStatus } from "../runtime/opencode/install.js";
 import { errorMessage } from "../error-text.js";
-import { missingPackageFiles, WEB_INDEX_HTML } from "../package-files.js";
+import { packageFileProblems, WEB_INDEX_HTML, type PackageFileProblem } from "../package-files.js";
 
 /** `info`: something doctor cannot check by itself; not counted as a problem. */
 type CheckStatus = "ok" | "info" | "warn" | "fail";
@@ -100,8 +100,8 @@ export interface DoctorEnv {
   plugins?: () => PluginResolution[];
   /** The owner's own skills in <workspace>/.claude/skills/. */
   customSkills?: () => CustomSkillsCheck;
-  /** What this install lacks of the package (package-files.ts); absent: not checked. */
-  missingPackageFiles?: () => string[];
+  /** What this install lacks of the package, or cannot read (package-files.ts); absent: not checked. */
+  packageFileProblems?: () => PackageFileProblem[];
   /** The installed OpenCode runtime. Set only when config.json has `runtimes.opencode.enabled: true`. */
   opencodeRuntime?: () => OpencodeRuntimeStatus;
 }
@@ -262,14 +262,19 @@ function runningWebCheck(env: DoctorEnv): CheckResult | null {
   return { name: "Web UI", status: "fail", detail: problem.reason, fix: problem.fix ?? "See `tomo status`; Tomo keeps trying it in the background" };
 }
 
-/** A broken install starts anyway, without a word: the web UI's files missing fail it when the web UI is on, the defaults only warn. */
+/** A broken install starts anyway: the web UI's files missing or unreadable fail it when the web UI is on, the defaults only warn. */
 function packageCheck(env: DoctorEnv): CheckResult | null {
-  const missing = env.missingPackageFiles?.().filter((path) => env.webEnabled || path !== WEB_INDEX_HTML) ?? [];
-  if (missing.length === 0) return null;
+  const problems = env.packageFileProblems?.().filter((p) => env.webEnabled || p.path !== WEB_INDEX_HTML) ?? [];
+  if (problems.length === 0) return null;
+  const listed = (problem: PackageFileProblem["problem"]) => problems.filter((p) => p.problem === problem).map((p) => p.path);
+  const missing = listed("missing");
+  const unreadable = listed("unreadable");
   return {
-    name: "Install", status: missing.includes(WEB_INDEX_HTML) ? "fail" : "warn",
-    detail: `missing from this install: ${missing.join(", ")}`,
-    fix: "Reinstall Tomo: `npm install -g tomo-ai` (from a source checkout: `npm run build`), then `tomo restart`",
+    name: "Install", status: problems.some((p) => p.path === WEB_INDEX_HTML) ? "fail" : "warn",
+    detail: [missing.length ? `missing from this install: ${missing.join(", ")}` : "", unreadable.length ? `cannot be read: ${unreadable.join(", ")}` : ""].filter(Boolean).join("; "),
+    fix: unreadable.length && !missing.length
+      ? "Give the account Tomo runs as read access to the installed package's files, or reinstall Tomo: `npm install -g tomo-ai`"
+      : "Reinstall Tomo: `npm install -g tomo-ai` (from a source checkout: `npm run build`), then `tomo restart`",
   };
 }
 
@@ -628,7 +633,7 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
     // The same arguments as the session start (sdk-options.ts), so doctor shows what a session would load.
     plugins: () => inspectPlugins(config.plugins ?? [], undefined, config.tomoHome || undefined),
     customSkills: () => inspectCustomSkills(join(config.workspaceDir, ".claude", "skills")),
-    missingPackageFiles,
+    packageFileProblems: () => packageFileProblems(),
     ...(opencodeRuntime ? { opencodeRuntime } : {}),
   };
 }

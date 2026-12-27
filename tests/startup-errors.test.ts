@@ -106,6 +106,12 @@ describe("explainChannelStartError: the web UI", () => {
   });
 
   it("passes any other failure on as the supervisor named it", () => {
-    expect(explainChannelStartError("web", new WebNotServing("startup timed out", 9465, never))).toEqual({ reason: "The web UI could not start (startup timed out)." });
+    expect(explainChannelStartError("web", new WebNotServing("startup timed out", 9465, never))).toEqual({ reason: "The web UI is not serving (startup timed out)." });
+  });
+
+  it("says what to do when the access token cannot be kept", () => {
+    expect(explainChannelStartError("web", new WebNotServing("web token unusable", 9465, never))).toMatchObject({
+      setup: true, reason: expect.stringContaining("~/.tomo/web-token") as unknown, fix: expect.stringContaining("if it is a folder, remove it") as unknown,
+    });
   });
 });

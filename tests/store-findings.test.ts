@@ -81,22 +81,24 @@ describe("R2: an expired SDK file the cleanup could not delete is forgotten with
   });
 });
 
-describe("R3: a re-key whose existsSync of the transcript fails moves nothing", () => {
-  it("the registry and the notes move; the history stays under the old name, out of the new key's reach", async () => {
+describe("R3 (fixed): a re-key that cannot tell whether a transcript is there refuses, and its retry moves the history", () => {
+  it("an I/O error on any look at a transcript leaves no violation; the history reaches the new key", async () => {
     const dry = await runScenario(S.REKEY);
-    // Of the re-key's `existsSync` calls on a transcript, the family listing's (`transcriptFamilyMoves`) is the one.
-    const hits: number[] = [];
-    for (const p of dry.points.filter((q) => q.label === "exists:transcript")) {
+    const looks = dry.points.filter((q) => q.label === "exists:transcript" || q.label === "stat:transcript");
+    expect(looks.some((q) => q.label === "stat:transcript")).toBe(true);
+    for (const p of looks) {
       const r = await runScenario(S.REKEY, { plan: { kind: "fault", actor: "daemon", index: p.index, code: "EIO" } });
-      if (r.violations.length > 0) hits.push(p.index);
+      expect(r.violations, `${p.label} #${p.index}`).toEqual([]);
     }
-    expect(hits, pinnedStore("R3")).toHaveLength(1);
-    const res = await runScenario(S.REKEY, { plan: { kind: "fault", actor: "daemon", index: hits[0]!, code: "EIO" } });
-    expect(res.violations, pinnedStore("R3")).toEqual(["unreadable-transcript"]);
+    // The re-key's own family listing (the last stat; the one before is the legacy migration's, which defers on a throw): the
+    // re-key throws before it changes anything, and the retry (the scenario's recovery) completes it.
+    const family = looks.filter((q) => q.label === "stat:transcript").at(-1)!;
+    const res = await runScenario(S.REKEY, { plan: { kind: "fault", actor: "daemon", index: family.index, code: "EIO" } });
+    expect(res.out.error).toBeDefined();
     const w = res.world;
     expect(activeId(entries(w), BOB)).toBeDefined();
-    expect(existsSync(join(w.sessionsDir, `${transcriptFileStem(OLD_DM)}.jsonl`)), pinnedStore("R3")).toBe(true);
-    expect(newStore(w, { cleanup: false }).get(BOB).messages, pinnedStore("R3")).toEqual([]);
+    expect(existsSync(join(w.sessionsDir, `${transcriptFileStem(OLD_DM)}.jsonl`))).toBe(false);
+    expect(newStore(w, { cleanup: false }).get(BOB).messages).not.toEqual([]);
   });
 });
 

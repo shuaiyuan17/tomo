@@ -40,8 +40,6 @@ const R2_READ: Record<string, Allowed> = {
   [`forgot:${X1}`]: { id: "R2", at: ["exists:session"] },
   [`expired-kept:${X1}`]: { id: "R2", at: ["exists:session"] },
 };
-/** R3: an `existsSync` that fails reads as "no transcript": the re-key moves nothing and the history stays under the old name. */
-const R3: Record<string, Allowed> = { "unreadable-transcript": { id: "R3", at: ["exists:transcript"] } };
 
 const S = REGISTRY_SCENARIOS;
 
@@ -71,7 +69,7 @@ describe.each([
 describe("re-key (transcripts, ledger, notes database, registry), then the retry", () => {
   it("killed before each write point", () => expectRun(S.REKEY, KILL_BEFORE, {}, 30));
   it("killed after each write point", () => expectRun(S.REKEY, KILL_AFTER, {}, 30));
-  it("EIO at each read point", () => expectRun(S.REKEY, EIO, R3, 20, fsReadPoints));
+  it("EIO at each read point", () => expectRun(S.REKEY, EIO, {}, 20, fsReadPoints));
 });
 
 describe("expiry cleanup at start", () => {

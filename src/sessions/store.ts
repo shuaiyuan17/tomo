@@ -1097,8 +1097,12 @@ export class SessionStore {
     }
 
     // Before anything moves: a notes database that cannot be opened refuses the
-    // re-key while it can still be retried.
+    // re-key while it can still be retried, and so does a transcript family
+    // that cannot be listed whole.
     this.pendingNotes.assertReady();
+    const oldStem = this.safeKey(oldKey);
+    const newStem = this.safeKey(newKey);
+    const moves = this.files.transcriptFamilyMoves(oldStem, newStem);
 
     // The registry forgets `oldKey`, so record its legacy stem first and refuse
     // on failure: a missing row lets another key adopt this one's messages.
@@ -1128,10 +1132,8 @@ export class SessionStore {
     // A taken destination makes the old file a read-only sidecar (`carryOntoBase`).
     if (existing) this.registry.splice(this.registry.indexOf(existing), 1);
 
-    const oldStem = this.safeKey(oldKey);
-    const newStem = this.safeKey(newKey);
     const sidecars: string[] = [];
-    for (const { from, base, sidecarOnly } of this.files.transcriptFamilyMoves(oldStem, newStem)) {
+    for (const { from, base, sidecarOnly } of moves) {
       const landed = this.files.carryOntoBase(from, base, sidecarOnly);
       if (landed !== null && LEGACY_SIDECAR_NAME_RE.test(landed)) sidecars.push(landed);
     }

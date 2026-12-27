@@ -91,13 +91,14 @@ Ranked by severity × likelihood. Each is pinned by a helper (`PINNED` or `KNOWN
    - Probed in `tests/cli-probe-loads.test.ts`: the real CLI's load list for the owner, each file put to the real policy (`groupPathDenial` with the group's own `groupPolicy`), and a file that is not loaded as the control. Not probed: a group's real `Write` landing.
    - Reach: only an owner who writes a `CLAUDE.md` that imports a file; Tomo's defaults have none. A group then edits that file and its words reach the owner's prompt on the next start. Severity medium, likelihood low.
    - Pin: `PINNED.groupWritesImportedFile` in `tests/cli-probe-loads.test.ts`.
-3. **What the CLI last wrote is lost if it is SIGKILLed within a fraction of a second.** The session file is written on a flush timer. At `init` the file exists, but the turn's message is not in it yet. A SIGTERM writes everything out before exit (probed). A SIGKILL inside the window loses the whole of it: the prompt, a `tool_use`, its result.
+3. **What the CLI last wrote is lost if it is SIGKILLed within a fraction of a second.** The session file is written on a flush timer. At `init` the file exists, but the turn's message may not be in it: on a new conversation it held one `api-request-route` line and nothing else. A SIGTERM writes everything out before exit (probed). A SIGKILL inside the window loses the whole of it: the prompt, a `tool_use`, its result.
    - In the probes, the stand-in answers at once: a first turn killed at its tool call left nothing, so the resume failed `resume_target_not_found`. A second turn vanished whole.
    - `CLAUDE_CODE_EAGER_FLUSH=1` makes the message durable before the model is asked, and Tomo does not set it.
-   - Reach: the CLI killed by SIGKILL (the SDK's close past its grace, the OOM killer, a crash of the machine) within about 300 ms of a write.
+   - Measured: six runs, on an M-series Mac, against a stand-in that holds the request. The first request reached the stand-in 5–13 ms after `init`; the turn's message reached the file 87–91 ms after that. The probes never assert that number: it is a timer in the CLI, which a release, a busy machine or a slow disk can move, and no code may wait for it.
+   - Reach: the CLI killed by SIGKILL (the SDK's close past its grace, the OOM killer, a crash of the machine) within that window of a write.
    - Tomo copes: the retry resends the prompt, the retry note comes from stream frames and not from the file, and a missing conversation is reset. But a tool call that ran can be missing from the resumed conversation, and a steer folded in that window is run again.
    - Severity low to medium, likelihood low.
-   - Pin: `PINNED.eagerFlushInTomoEnv`, and the parity flag `scriptedWritesMessageBeforeInit`. The `onInit` comment in `live-session.ts` said the CLI "has written the conversation's transcript" at init, which is wrong; it is corrected.
+   - Pin: `PINNED.eagerFlushInTomoEnv`, and the parity flag `scriptedWritesMessageBeforeInit`. The `onInit` comment in `live-session.ts` says the message "may not be" in the file at init.
 4. **An organisation's 429 under an API key is classed as a usage limit.** `classifyTurnError` takes the typed `rate_limit` kind as a usage limit, so the owner notice and the usage-limit wake treat a per-minute rate limit as a plan limit, with guessed delays.
    - The CLI marks a plan limit itself: `api_error: "usage_limit_reached"` on the frame, plus a `rate_limit_event` with `status: "rejected"`.
    - Reach: API-key setups only. Severity low, likelihood low.

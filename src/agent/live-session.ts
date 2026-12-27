@@ -109,9 +109,10 @@ export interface LiveSessionSettings {
   onMcpStatus?: (connections: McpConnection[]) => void;
   /**
    * The SDK's `init` event arrived: a turn has started and the conversation's
-   * transcript file exists. The turn's message is not in it yet: the CLI writes
-   * on a flush timer, and a SIGKILL before it fires loses what it held
-   * (tests/cli-probe-session.test.ts).
+   * transcript file exists. The turn's message may not be in it: the CLI writes
+   * on a flush timer, and a SIGKILL before it fires loses what it held. A new
+   * conversation's file can then hold no conversation at all, so a resume of it
+   * finds none (tests/cli-probe-session.test.ts).
    */
   onInit?: () => void;
   /**

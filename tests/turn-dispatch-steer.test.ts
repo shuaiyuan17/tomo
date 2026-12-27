@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -741,6 +743,30 @@ describe("a steer when the CLI dies under the turn", () => {
     await expectHealthy(h);
   });
 
+  it("the same without eager flush: the CLI died before writing the batch down, so the retry's conversation holds neither and each runs once on its own [ST1, R3]", async () => {
+    const h = createTurnHarness({ eagerFlush: false });
+    const t = await heldTurn(h, [{ gate: "hold" }, { text: "t1" }, { result: "success" }]);
+    scriptedSdk.script([{ gate: "hold2" }, { exit: 1 }]);
+    const a = h.steer("a");
+    await h.settle();
+    const b = h.steer("b");
+    const c = h.steer("c");
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(value(t)).toBe("t1");
+    expect([a.folded, b.folded, c.folded]).toEqual([false, true, true]);
+    scriptedSdk.gates.release("hold2");
+    await h.settle();
+    expect(value(a)).toBe(replyTo("a"));
+    expect(value(b)).toBe(replyTo("b"));
+    expect(value(c)).toBe(replyTo("c"));
+    expect(turnsTaking("b")).toBe(2);
+    expect(turnsTaking("c")).toBe(2);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
   it("two chat steers batched into a promoted steer's turn that shipped before it died: no retry to merge into, each runs once on its own [ST1, R3]", async () => {
     const h = createTurnHarness();
     const t = await heldTurn(h, [{ gate: "hold" }, { text: "t1" }, { result: "success" }]);
@@ -803,6 +829,8 @@ describe("a steer when the CLI dies under the turn", () => {
   it("a steer folded into a turn that died finding no conversation: the retry starts a new one without it, the steer runs on its own, and neither drops the other's session [ST1, R1, R3]", async () => {
     const h = createTurnHarness();
     h.links.set(OWNER, "gone-id");
+    // A file holding a conversation, so the fake resumes it and the turn gets as far as the fold.
+    writeFileSync(join(scriptedSdk.sessionsDir!, "gone-id.jsonl"), `${JSON.stringify({ type: "user", uuid: "earlier" })}\n`);
     scriptedSdk.script(
       [{ gate: "hold" }, { echo: true }, { tool: "Read" }, { throws: "No conversation found with session ID: gone-id" }],
       [{ text: "h1" }, { result: "success" }],
@@ -821,6 +849,29 @@ describe("a steer when the CLI dies under the turn", () => {
     expect(turnsTaking("s")).toBe(2);
     expect(h.links.get(OWNER)).toBe(scriptedSdk.sessionIdFor(OWNER));
     expect(checkTrace(h)).toEqual([]);
+  });
+
+  it("a steer folded into a new conversation's first turn whose CLI died before writing either down (no eager flush): the retry starts a new conversation, and the steer runs once on its own [ST1, R1, R3, F18]", async () => {
+    const h = createTurnHarness({ eagerFlush: false });
+    scriptedSdk.script(
+      [{ gate: "hold" }, { echo: true }, { signal: "SIGKILL" }],
+      [{ text: "h1" }, { result: "success" }],
+      [{ text: "h2" }, { result: "success" }],
+    );
+    const t = h.send("p");
+    await h.settle();
+    const s = h.steer("s");
+    await h.settle();
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(value(t)).toBe("h1");
+    expect(value(s)).toBe("h2");
+    expect(turnsTaking("s")).toBe(2);
+    // The retry's CLI started a new conversation: nothing to resume.
+    expect(h.opens[1]!.resumeId).toBeUndefined();
+    expect(h.links.get(OWNER)).toBe(h.opens[1]!.plannedId);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
   });
 
   it.each([false, true])("a steer merged into its turn's retry, which then dies too, is told its turn failed (web %s) [ST1, R3]", async (web) => {

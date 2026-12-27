@@ -22,7 +22,7 @@ The probes use no model, no network and no login:
 | File | What it holds |
 |---|---|
 | `tests/cli-probe-session.test.ts` | The session file: where it is, the uuid Tomo sent is kept, record shapes and kinds, a steered message as `queued_command`. The window in which a killed CLI loses the turn: eager flush; SIGTERM flushes; a resume after a SIGKILL. A resume of a missing conversation. The system prompt on resume (snapshot or not) |
-| `tests/cli-probe-loads.test.ts` | Instruction files the CLI loads for the owner and for a group, with Tomo's options; each is one a group cannot write. Built-in tools on init for both |
+| `tests/cli-probe-loads.test.ts` | Instruction files the CLI loads for the owner and for a group, with Tomo's options; each one put to the real group write policy. Built-in tools on init for both |
 | `tests/cli-probe-shell.test.ts` | The owner's shell PATH (rm stand-in first, Tomo's strip), `TOMO_SESSION_KEY`. A group's shell under `sandbox-exec` (macOS); withheld where it cannot be sandboxed |
 | `tests/cli-probe-errors.test.ts` | Prompt too long, organisation 429, subscription usage limit (OAuth), invalid key, 529, 500, no credit: typed fields on the frame and result, retries, Tomo's classifiers, and each line added to the corpus |
 | `tests/cli-probe-frames.test.ts` | Subagent frames (`parent_tool_use_id`, `agent_id`, task frames). A background agent's report starting a turn the CLI runs by itself. `/compact`. Both interrupt wordings |
@@ -86,25 +86,28 @@ Ranked by severity × likelihood. Each is pinned by a helper (`PINNED` or `KNOWN
    - Not seen: the job firing in a group's CLI. It did not within 75 s in the reviewer's run; that is not probed. Nothing in Tomo delivers what a CLI cron job fires.
    - Reach: the owner (or a model on the owner's behalf) makes a durable CLI cron job; any group session in that workspace can then read its prompt and cancel it. Severity medium (the owner's words reach a group; a group undoes the owner's job), likelihood low to medium (`schedule_create` is the documented scheduler, but the CLI's tools are offered).
    - Pin: `PINNED` in `tests/cli-probe-cron.test.ts` (`ownerDurableJobWritten`, `groupReadsOwnersJob`, `groupDeletesOwnersJob`), and `PINNED.cronToolsOffered` in `tests/cli-probe-loads.test.ts`.
-2. **What the CLI last wrote is lost if it is SIGKILLed within a fraction of a second.** The session file is written on a flush timer. At `init` the file exists, but the turn's message is not in it yet. A SIGTERM writes everything out before exit (probed). A SIGKILL inside the window loses the whole of it: the prompt, a `tool_use`, its result.
+2. **A group can write a file the owner's CLAUDE.md imports.** The CLI loads a file an instruction file names with `@` (`@imported.md` in the workspace's `CLAUDE.md`) into the owner's prompt as instructions. Tomo's group write policy refuses every instruction file and every `.claude` folder, but not an imported file: `groupPathDenial` for a group's `Write` to it returns no denial.
+   - Probed in `tests/cli-probe-loads.test.ts`: the real CLI's load list for the owner, each file put to the real policy (`groupPathDenial` with the group's own `groupPolicy`), and a file that is not loaded as the control. Not probed: a group's real `Write` landing.
+   - Reach: only an owner who writes a `CLAUDE.md` that imports a file; Tomo's defaults have none. A group then edits that file and its words reach the owner's prompt on the next start. Severity medium, likelihood low.
+   - Pin: `PINNED.groupWritesImportedFile` in `tests/cli-probe-loads.test.ts`.
+3. **What the CLI last wrote is lost if it is SIGKILLed within a fraction of a second.** The session file is written on a flush timer. At `init` the file exists, but the turn's message is not in it yet. A SIGTERM writes everything out before exit (probed). A SIGKILL inside the window loses the whole of it: the prompt, a `tool_use`, its result.
    - In the probes, the stand-in answers at once: a first turn killed at its tool call left nothing, so the resume failed `resume_target_not_found`. A second turn vanished whole.
    - `CLAUDE_CODE_EAGER_FLUSH=1` makes the message durable before the model is asked, and Tomo does not set it.
    - Reach: the CLI killed by SIGKILL (the SDK's close past its grace, the OOM killer, a crash of the machine) within about 300 ms of a write.
    - Tomo copes: the retry resends the prompt, the retry note comes from stream frames and not from the file, and a missing conversation is reset. But a tool call that ran can be missing from the resumed conversation, and a steer folded in that window is run again.
    - Severity low to medium, likelihood low.
    - Pin: `PINNED.eagerFlushInTomoEnv`, and the parity flag `scriptedWritesMessageBeforeInit`. The `onInit` comment in `live-session.ts` said the CLI "has written the conversation's transcript" at init, which is wrong; it is corrected.
-3. **An organisation's 429 under an API key is classed as a usage limit.** `classifyTurnError` takes the typed `rate_limit` kind as a usage limit, so the owner notice and the usage-limit wake treat a per-minute rate limit as a plan limit, with guessed delays.
+4. **An organisation's 429 under an API key is classed as a usage limit.** `classifyTurnError` takes the typed `rate_limit` kind as a usage limit, so the owner notice and the usage-limit wake treat a per-minute rate limit as a plan limit, with guessed delays.
    - The CLI marks a plan limit itself: `api_error: "usage_limit_reached"` on the frame, plus a `rate_limit_event` with `status: "rejected"`.
    - Reach: API-key setups only. Severity low, likelihood low.
    - Pin: the organisation 429 test in `tests/cli-probe-errors.test.ts` asserts `api_error` is absent there and the class is `usage-limit`.
-4. **`isAgentErrorResponse` misses six real lines.** It does not match `API Error: Request rejected (429) · …`, nor `You've hit your 5-hour limit · resets …`, `… usage limit`, `… monthly spend limit` or `… weekly limit …`.
+5. **`isAgentErrorResponse` misses six real lines.** It does not match `API Error: Request rejected (429) · …`, nor `You've hit your 5-hour limit · resets …`, `… usage limit`, `… monthly spend limit` or `… weekly limit …`.
    - Reach: only a response with no blocks carrying one (LiveSessionManager's fallbacks). The turn's own frame goes through the typed `error` path. Severity low, likelihood low.
    - Pin: `MISSES.agentErrorResponse` in `tests/cli-prose-corpus.test.ts`, and `PINNED.agentErrorResponseReadsWindowLine` in the errors probe.
-5. **The memory check's `PROVIDER` regex misses the subscription's limit line.** `src/memory/verify-session.ts` does not match `You've hit your 5-hour limit · …`, so such a failure is reported as `error` and not `provider`. Severity low, likelihood low.
+6. **The memory check's `PROVIDER` regex misses the subscription's limit line.** `src/memory/verify-session.ts` does not match `You've hit your 5-hour limit · …`, so such a failure is reported as `error` and not `provider`. Severity low, likelihood low.
    - Not pinned by a test: `classify` is private. It is read from the regex against the captured line.
-6. **A 529 ends in a frame of kind `server_error`, never `overloaded`.** The retry frames say `overloaded`, and the API's own type is on `api_error_type: "overloaded_error"`. Tomo's hints treat both kinds alike, so nothing changes for the owner, but scripted-sdk scripts `overloaded`, which this CLI does not send on a frame. Benign.
+7. **A 529 ends in a frame of kind `server_error`, never `overloaded`.** The retry frames say `overloaded`, and the API's own type is on `api_error_type: "overloaded_error"`. Tomo's hints treat both kinds alike, so nothing changes for the owner, but scripted-sdk scripts `overloaded`, which this CLI does not send on a frame. Benign.
 
-No finding on what the CLI loads: every file it loaded into the owner's session is one a group is kept from writing (`CLI_INSTRUCTION_FILES`, any `.claude` folder).
 
 ## Fake parity
 
@@ -115,7 +118,7 @@ The scenarios were run through the real CLI, through `tests/helpers/scripted-sdk
 
 | Difference (pinned in `KNOWN`) | Tests that rest on the fake's version |
 |---|---|
-| scripted-sdk writes a turn's message to the session file before init; the real CLI on a timer after it | Every harness test that reads the transcript after a fault: `turn-dispatch-faults`, `-retry-note`, `-steer`, `-interleavings`, `-cancel` (`turn-harness.ts` `transcriptHolds`). They see a crash right after init leave the message durable, which the real CLI does not promise (finding 2) |
+| scripted-sdk writes a turn's message to the session file before init; the real CLI on a timer after it | Every harness test that reads the transcript after a fault: `turn-dispatch-faults`, `-retry-note`, `-steer`, `-interleavings`, `-cancel` (`turn-harness.ts` `transcriptHolds`). They see a crash right after init leave the message durable, which the real CLI does not promise (finding 3) |
 | scripted-sdk sends no `command_lifecycle` after a turn that ended on an error result; the real CLI sends `cancelled` | `turn-dispatch-faults`, `turn-dispatch-model` (scripts with `apiError`) |
 | scripted-sdk's interrupt during a tool call sends no tool_result for the call and says `[Request interrupted by user]`; the real CLI sends the result (a rejection text) and `[Request interrupted by user for tool use]` | `turn-dispatch-cancel`, `-gates`, `-interleavings`, `-steer` (interrupts); `web-session-tools` reads both wordings |
 | agent-mocks has no `system/init`, no `command_lifecycle`, a constant session id, and no stamps unless `stampUserUuids` | The 156 agent suites that use it. Anything about turn attribution, Stop on a queued message or links at init belongs in the turn harness, not there |
@@ -175,12 +178,12 @@ Not probed: 46.
 | 3 | "You've hit your … limit" | `api-errors.ts:56` | no usage-limit class or wake | errors, corpus | S text |
 | 4 | Auth wording | `api-errors.ts:72` | auth class lost in notices | errors (invalid key), corpus | S text |
 | 5 | Context overflow wording | `api-errors.ts:80` | never force-compacted | errors, corpus | S text |
-| 6 | A reply that is an error | `delivery-pipeline.ts:284` | error shipped as a reply | corpus (finding 4) | S `API Error: <kind>` |
+| 6 | A reply that is an error | `delivery-pipeline.ts:284` | error shipped as a reply | corpus (finding 5) | S `API Error: <kind>` |
 | 7 | Reset time in the limit line | `usage-limit-reset.ts:43` | guessed wake delays | errors, corpus | n/a |
 | 8 | "No conversation found" in `errors[]` | `sdk-result.ts:197` | lost conversation not reset | session, corpus | S no, M no |
 | 9 | Same text in thrown errors | `live-session-manager.ts:829`, `turn-attempts.ts:37` | no retry; stale link | session (text and result) | S no |
 | 10 | Child death wording | `sdk-result.ts:253` | no retry after CLI death | not probed: not yet (a SIGKILL during a turn would show it); `errorClass` read by `internals` | S yes (`exit`, `signal`) |
-| 11 | Memory check's `UNAVAILABLE` / `PROVIDER` | `verify-session.ts:58` | check misreports | corpus lines exist; regex private (finding 5) | n/a |
+| 11 | Memory check's `UNAVAILABLE` / `PROVIDER` | `verify-session.ts:58` | check misreports | corpus lines exist; regex private (finding 6) | n/a |
 | 12 | `tomo init` rate-limit regex | `init-setup.ts:354` | rate-limited user sent to login | not probed: needs `claude -p` with a login | n/a |
 | 13 | Failure detail JSON fragments | `subsessions/failure.ts:34` | wrong resume hint | not probed: needs a real refusal category | n/a |
 | 14 | MCP 401 text | `mcp-auth-refresh.ts:22` | expired MCP token not refreshed | not probed: needs an OAuth MCP server | n/a |
@@ -196,7 +199,7 @@ Not probed: 46.
 
 | # | Relied on | Where | If it changes | Probe | Fakes |
 |---|---|---|---|---|---|
-| 22 | Frame `error` kinds | `sdk-signals.ts:11` | no typed error | errors (7 kinds; finding 6) | S yes, incl. `overloaded` |
+| 22 | Frame `error` kinds | `sdk-signals.ts:11` | no typed error | errors (7 kinds; finding 7) | S yes, incl. `overloaded` |
 | 23 | Error frame's text is the error line | `live-session.ts:910` | error shipped as reply | errors | S yes |
 | 24 | `system/api_retry` fields | `sdk-signals.ts:107` | no retry indicator | errors | event |
 | 25 | `status: compacting` then null | `sdk-signals.ts:115` | badge sticks | frames | event |
@@ -265,7 +268,7 @@ Not probed: 46.
 | 78 | Auto-compact window minimum | `config/subsessions.ts:38` | compacts early | not probed: long transcript | n/a |
 | 79 | One-shot query env | `force-summarizer.ts:82` | retries | not probed: not yet (offline-probable) | n/a |
 | 80 | `CLAUDE_CONFIG_DIR` selects the account | `subscription-profiles.ts:33` | wrong account | session, auth (config dir in use) | n/a |
-| 81 | Instruction files from cwd, parents, subfolders | `policy-config.ts:205` | a group writes the owner's prompt | loads | n/a |
+| 81 | Instruction files from cwd, parents, subfolders; files they `@`-import | `policy-config.ts:205` | a group writes the owner's prompt | loads (finding 2) | n/a |
 | 82 | `.claude/`, `.git/` writes reach `canUseTool` | `skills-guard.ts:11` | skills writable | not probed: needs a write to `.claude` under bypass | n/a |
 | 83 | Hook merge, last `updatedInput` wins | `bash-sandbox.ts:370` | sandbox rewritten away | not probed: plugin hooks (an e2e covers one case) | n/a |
 | 84 | Hook contracts | `claude-tool-call.ts:12`, … | guards skipped | shell runs Tomo's PreToolUse (withheld shell); others not probed one by one | n/a |
@@ -294,7 +297,7 @@ Not probed: 46.
 | 97 | `mcpServersDelivery: "initialize"` | `live-session.ts:336` | argv leak | loads (Tomo's options run) | n/a |
 | 98 | Options in use (thinking display, summaries) | `sdk-options.ts:355` | thinking shown | not probed: needs real thinking | n/a |
 | 99 | `result.result` text | `live-session.ts:1250` | reply lost | errors, parity | S yes |
-| 100 | At init the transcript is written | `live-session.ts:110` | wrong belief | session, parity: wrong, corrected (finding 2) | S writes early (pinned) |
+| 100 | At init the transcript is written | `live-session.ts:110` | wrong belief | session, parity: wrong, corrected (finding 3) | S writes early (pinned) |
 | 101 | `/compact <instructions>` over stream-json | `turn-plan.ts:87` | compaction ignored | frames | S no |
 | 102 | `_meta["claudecode/toolUseId"]` | `internal-server.ts:64` | sender proxy loses the call | not probed: not yet (the held tool can read its request meta) | n/a |
 | 103 | MCP name mangling | `mcp-access.ts:19` | wrong allow list | loads (`mcp__tomo-internal__list_sessions`); connectors not probed | n/a |

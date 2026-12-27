@@ -1,8 +1,9 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { config } from "../src/config.js";
-import { CLAUDE_FOLDER, CLI_INSTRUCTION_FILES } from "../src/permissions/policy-config.js";
+import { groupPathDenial } from "../src/agent/group-fs-policy.js";
+import { groupPolicy } from "../src/agent/private-memory-guard.js";
 import { closeProbes, fakeApi, type ApiRequest } from "./helpers/cli-probe.js";
 import { openTomoSession } from "./helpers/cli-probe-tomo.js";
 import { CLI_CONTRACT, contractDiff } from "./helpers/cli-contract.js";
@@ -55,10 +56,9 @@ async function loads(key: string): Promise<{ atStart: string[]; afterRead: strin
   return { atStart: seen(first), afterRead: seen(second).filter((file) => !seen(first).includes(file)), first, tools: init.tools };
 }
 
-/** Does Tomo's group write policy keep groups from writing `file` (relative to the workspace)? */
+/** Does Tomo's group write policy, as a group's own session gets it, refuse a write to `file` (relative to the workspace)? */
 function groupsCannotWrite(file: string): boolean {
-  const segments = file.split(sep);
-  return CLI_INSTRUCTION_FILES.includes(basename(file)) || segments.includes(CLAUDE_FOLDER) || file === "imported.md";
+  return groupPathDenial("Write", { file_path: join(ws(), file) }, ws(), groupPolicy(undefined, undefined, GROUP)) !== null;
 }
 
 describe("instruction files the real CLI loads with Tomo's options", { timeout: 60_000 }, () => {
@@ -73,11 +73,15 @@ describe("instruction files the real CLI loads with Tomo's options", { timeout: 
     expect([...atStart, ...afterRead]).toEqual([]);
   });
 
-  it("every file the CLI loaded into the owner's session is one a group is kept from writing (CLI_INSTRUCTION_FILES, any .claude folder)", async () => {
+  it("every file the CLI loaded into the owner's session is one a group's write policy refuses", async () => {
     const { atStart, afterRead } = await loads(OWNER);
+    expect(atStart.length, "nothing was loaded: the check below would pass on nothing").toBeGreaterThan(0);
     // The folder above the workspace is a group's to write only when its policy grants it (writableDirsAbove); its instruction names are covered there.
-    const loaded = [...atStart, ...afterRead].map((file) => relative(ws(), join(ws(), file)));
-    expect(loaded.filter((file) => !groupsCannotWrite(file))).toEqual([]);
+    const loaded = [...atStart, ...afterRead].filter((file) => !file.startsWith("../")).map((file) => relative(ws(), join(ws(), file)));
+    // A file CLAUDE.md imports (`@imported.md`) is loaded as instructions but is not among the policy's loaded files.
+    expect(loaded.filter((file) => !groupsCannotWrite(file))).toEqual(PINNED.groupWritesImportedFile ? ["imported.md"] : []);
+    // A file the CLI does not load is the control: the policy is asked, not assumed.
+    expect(groupsCannotWrite("notes/plain.txt")).toBe(false);
   });
 });
 
@@ -97,4 +101,6 @@ describe("tools the real CLI offers with Tomo's options", { timeout: 60_000 }, (
 const PINNED = {
   // The CLI's own scheduler: sdk-options.ts disallows ScheduleWakeup because schedule_create is the scheduler, but not CronCreate.
   cronToolsOffered: true,
+  // A file an instruction file @-imports reaches the owner's prompt, and a group's write policy does not refuse it.
+  groupWritesImportedFile: true,
 };

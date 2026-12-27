@@ -61,6 +61,8 @@ export class ImsgChannel implements Channel {
   readonly name = "imessage";
   /** A thrown hand-off replays the row from the committed cursor (recoverFromGap). */
   readonly redeliversUnacknowledged = true;
+  /** Every group text is `isMentioned` (`watchRowMessage`): iMessage has no mentions. */
+  readonly everyGroupTextAddressed = true;
   private handlers: MessageHandler[] = [];
   private commandHandlers: CommandHandler[] = [];
   private messageGuidDedupe: MessageGuidDedupeStore;

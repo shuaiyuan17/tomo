@@ -117,6 +117,14 @@ export const KIND_ROWS: KindRow[] = [
     space: p("usage-limit-wakes.test.ts", "the owner's session, a task and a space are never armed"),
     legacyDm: u("UsageLimitWakes arms only group keys, so a raw DM key is never woken (as for dm:); untested"),
   } },
+  { id: "full-context", behaviour: "A context forced compaction cannot shrink (automated turns held)", cells: {
+    ownerDm: p("agent-context-block.test.ts", "holds each automated source without a model call, tells the owner once, lets the owner through, and runs what waited once a turn gets through"),
+    summoned: p("agent-context-block-chatter.test.ts", "a summoned group's chatter on the owner's session runs, even while the owner's session is too full"),
+    group: p("agent-context-block-chatter.test.ts", "the first runs; what comes inside the window starts no turn, stays owed, and runs as one turn when the window ends"),
+    task: p("context-block.test.ts", "never blocks a sub-session or a space: their turns are not held here"),
+    space: p("context-block.test.ts", "never blocks a sub-session or a space: their turns are not held here"),
+    legacyDm: NO_RAW_SESSION,
+  } },
   { id: "notices", behaviour: "Owner notices about the session (held-back failures)", cells: {
     ownerDm: p("agent-owner-error-notice.test.ts", "DM housekeeping cron whose error is held back (note-only): one visible notice in that DM"),
     summoned: p("agent-owner-error-notice.test.ts", "a summoned group's failure is labelled as the group's and delivered to the owner's DM, with /rewind"),

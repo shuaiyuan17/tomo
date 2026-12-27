@@ -8,15 +8,18 @@ import { openCli, probeDirs, probeEnv, tomoEnvDelta, type FakeMessagesApi, type 
  * A real CLI session with the options Tomo builds for `sessionKey`
  * (`sdkOptions`), in Tomo's workspace (`config.workspaceDir`, under the test's
  * own HOME), with only the probe's directories and model stand-in swapped in.
- * Tomo's own additions to the env (`tomoEnvDelta`) are kept.
+ * Tomo's own additions to the env (`tomoEnvDelta`) are kept; `extra.env`
+ * and `extra.adjust` change them for a control run.
  */
-export function openTomoSession(api: FakeMessagesApi, sessionKey: string, context: Partial<SessionContext> = {}, extra: { resume?: string; env?: Record<string, string | undefined> } = {}): ProbeSession & { options: Options } {
+export function openTomoSession(api: FakeMessagesApi, sessionKey: string, context: Partial<SessionContext> = {}, extra: { resume?: string; env?: Record<string, string | undefined>; adjust?: (options: Options) => Options } = {}): ProbeSession & { options: Options } {
   const internal = createSdkMcpServer({ name: "tomo-internal", version: "0.0.1", tools: [tool("list_sessions", "probe", {}, async () => ({ content: [{ type: "text" as const, text: "sessions" }] }))] });
-  const options = sdkOptions(internal, extra.resume, "claude-sonnet-4-6", {
+  const built = sdkOptions(internal, extra.resume, "claude-sonnet-4-6", {
     sessionKey,
     groupAccess: (groupKey) => resolveGroupPolicy(groupKey, config).barred,
     ...context,
   }) as Options;
+  // A control run changes one of Tomo's choices, to show the probe sees its effect.
+  const options = extra.adjust ? extra.adjust(built) : built;
   const dirs = probeDirs(config.workspaceDir);
   const env = probeEnv(dirs, api, { ...tomoEnvDelta(options.env), ...extra.env });
   const session = openCli(api, { ...options, dirs, env });

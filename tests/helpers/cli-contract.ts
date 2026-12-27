@@ -12,6 +12,8 @@ export interface CliContract {
   sessionRecordKinds: string[];
   /** Built-in tools (no `mcp__`) on the init frame of a session built by sdkOptions. */
   tools: { owner: string[]; group: string[] };
+  /** Credential and provider env names the CLI's binary holds (tests/helpers/cli-binary.ts). */
+  credentialEnv: string[];
   prose: { interruptedToolResult: string; noResponseRequested: string; interruptedByUser: string; interruptedForToolUse: string };
 }
 

@@ -15,7 +15,6 @@ vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks
 
 import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig, mockSdk } from "../helpers/agent-harness.js";
 import { webPort } from "../helpers/e2e-web.js";
-import { settledScroll } from "../helpers/e2e-box.js";
 import { IPHONE_14 } from "../helpers/e2e-devices.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
@@ -416,11 +415,9 @@ it.skipIf(safari)("a real touch: held, it opens the menu and selects nothing, an
   const cdp = await page.context().newCDPSession(page);
   const touch = (type: "touchStart" | "touchMove" | "touchEnd", y = 0) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: 120, y }] });
   const list = page.locator('[data-slot="message-scroller-viewport"]'), top = () => list.evaluate((el) => el.scrollTop);
-  // The conversation shown at its end, and at rest, before the finger goes down: on a slow page it is still
-  // empty when the page connects, and its jump to the end comes later, under the held finger, which then
-  // opens no menu.
-  await browserExpect(page.locator("article.message").last()).toBeInViewport();
-  await settledScroll(list);
+  // The list is still filling and scrolling to its end when the page connects: a finger down then is on a row that moves away.
+  await browserExpect(page.getByText("Line 39")).toBeVisible();
+  await browserExpect.poll(() => list.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
   await touch("touchStart", 300); await page.waitForTimeout(900);
   await browserExpect(menu(page)).toBeVisible();
   await touch("touchEnd"); await page.waitForTimeout(300);

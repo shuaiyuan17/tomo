@@ -28,6 +28,7 @@
     "prepublishOnly": "npm run build",
     "test:e2e": "npm run build && npm run test:e2e:ci",
     "test:e2e:ci": "vitest run --config vitest.e2e.config.ts",
+    "smoke:install": "node scripts/install-smoke.mjs",
     "web:gallery": "npm run build && node scripts/ui-gallery.mjs",
     "deadcode": "knip",
     "deps:check": "depcruise src --config .dependency-cruiser.mjs",

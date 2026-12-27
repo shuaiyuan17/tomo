@@ -70,14 +70,19 @@ describe("R1: a link over a linked session is two saves", () => {
   });
 });
 
-describe("R2: an expired SDK file the cleanup could not delete is forgotten with its entry", () => {
-  it("unlink fails: the entry goes, the file stays, and no later start knows to delete it", async () => {
+describe("R2 (fixed): an expired SDK file the cleanup could not delete keeps its entry", () => {
+  it("unlink fails: the entry and the file stay, and the next start deletes the file and forgets the entry", async () => {
     const dry = await runScenario(S.CLEANUP);
-    const res = await runScenario(S.CLEANUP, { plan: { kind: "fault", actor: "daemon", index: nth(dry.points, "unlink:session"), code: "EACCES" } });
-    expect(res.violations, pinnedStore("R2")).toEqual([`forgot:${X1}`, `expired-kept:${X1}`]);
-    const w = res.world;
-    expect(sdkIds(w), pinnedStore("R2")).toContain(X1);
-    expect(entries(w).some((e) => e.sdkSessionId === X1)).toBe(false);
+    const unlink = nth(dry.points, "unlink:session");
+    let afterFault: { files: string[]; named: boolean } | undefined;
+    const res = await runScenario(S.CLEANUP, {
+      plan: { kind: "fault", actor: "daemon", index: unlink, code: "EACCES" },
+      afterOp: (w) => { afterFault = { files: sdkIds(w), named: entries(w).some((e) => e.sdkSessionId === X1) }; },
+    });
+    expect(afterFault).toEqual({ files: expect.arrayContaining([X1]), named: true });
+    expect(res.violations).toEqual([]);
+    expect(sdkIds(res.world)).not.toContain(X1);
+    expect(entries(res.world).some((e) => e.sdkSessionId === X1)).toBe(false);
   });
 });
 

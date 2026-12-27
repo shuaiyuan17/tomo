@@ -1,6 +1,6 @@
-import { mkdirSync, existsSync, unlinkSync } from "node:fs";
+import { mkdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { appendLinesSync, sweepStaleTempFiles } from "../fs-utils.js";
+import { appendLinesSync, isEnoent, sweepStaleTempFiles } from "../fs-utils.js";
 import type { OwedHandoff, ParkedLink, Session, SessionMessage, SessionEntry, SessionLink, LastSource, ReplyTarget, UsageBaseline, UsageDelta } from "./types.js";
 import { isDmSessionKey } from "./keys.js";
 import { log } from "../logger.js";
@@ -890,6 +890,8 @@ export class SessionStore {
     // stillReferenced: one parked id can sit on several entries.
     const expired = this.registry.filter((e) => e.expiresAt !== null && e.expiresAt <= now && entryRuntime(e) !== undefined && !holdsUnrunnableLink(e));
     const deletedFiles = new Set<string>();
+    // A file that is still there (a delete that failed with anything but ENOENT) keeps every entry naming it, so the next start tries again.
+    const undeleted = new Set<string>();
 
     // Stubs have none: an empty id would alias every other stub below.
     const leftBehind = expired.flatMap((entry) => claudeSessionIdsOf(entry).map((sessionId) => ({ entry, sessionId })));
@@ -910,26 +912,27 @@ export class SessionStore {
       if (deletedFiles.has(sessionId)) continue;
       deletedFiles.add(sessionId);
 
-      const sdkFile = join(sdkDir, `${sessionId}.jsonl`);
-      if (existsSync(sdkFile)) {
-        try {
-          unlinkSync(sdkFile);
-          log.info({ sessionId }, "Deleted expired SDK session file");
-        } catch (err) {
-          log.warn({ err, sessionId }, "Failed to delete expired SDK session file");
+      try {
+        unlinkSync(join(sdkDir, `${sessionId}.jsonl`));
+        log.info({ sessionId }, "Deleted expired SDK session file");
+      } catch (err) {
+        if (!isEnoent(err)) {
+          undeleted.add(sessionId);
+          log.warn({ err, sessionId }, "Could not delete an expired SDK session file; its entry is kept and the next start tries again");
         }
       }
     }
 
-    if (expired.length > 0) {
+    const forget = expired.filter((e) => !claudeSessionIdsOf(e).some((id) => undeleted.has(id)));
+    if (forget.length > 0) {
       // Ledger before forgetting; if it fails the entries stay and the next start redoes this.
-      const forgotten = expired.flatMap((e) => [e.channelKey, ...(e.migratedFrom ? [e.migratedFrom] : [])]);
+      const forgotten = forget.flatMap((e) => [e.channelKey, ...(e.migratedFrom ? [e.migratedFrom] : [])]);
       if (!this.ledger.remember(forgotten)) return;
 
-      this.registry = this.registry.filter((e) => !expired.includes(e));
+      this.registry = this.registry.filter((e) => !forget.includes(e));
       // Best effort: housekeeping must not fail the constructor. Entries naming deleted files are swept next start.
       this.saveRegistryBestEffort("cleanupExpired");
-      log.info({ count: expired.length }, "Cleaned up expired sessions");
+      log.info({ count: forget.length }, "Cleaned up expired sessions");
     }
   }
 

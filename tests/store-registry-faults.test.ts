@@ -5,7 +5,7 @@ vi.mock("../src/sleep.js", async (importOriginal) => (await import("./helpers/re
 vi.mock("../src/db/sqlite.js", async (importOriginal) => (await import("./helpers/store-db-seam.js")).seamSqlite(await importOriginal()));
 
 import { beginPoints, EACCES, EIO, ENOSPC, ENOSPC_TORN, enumerate, expectStoreCodes, SQLITE_BUSY, SQLITE_FULL, SQLITE_IOERR, sqlReadPoints, type Allowed, type Injection, type Scenario } from "./helpers/store-harness.js";
-import { REGISTRY_SCENARIOS, X1, type RegCtx } from "./helpers/store-registry.js";
+import { REGISTRY_SCENARIOS, type RegCtx } from "./helpers/store-registry.js";
 
 /**
  * The session registry's write points failed with ENOSPC (also torn: half
@@ -33,18 +33,14 @@ const R1_FAULT: Record<string, Allowed> = {
 const N2: Record<string, Allowed> = {
   "false-ok": { id: "N2", at: ["mkdir:dir", "mkdir:ledger.lock", "rename:ledger", "rename:ledger.lock", "writeFile:ledger.lock", "writeFile:ledger.tmp"] },
 };
-/** R2: the expired file's delete failed; the entry is forgotten anyway and the file stays. */
-const R2: Record<string, Allowed> = {
-  [`forgot:${X1}`]: { id: "R2", at: ["unlink:session"] },
-  [`expired-kept:${X1}`]: { id: "R2", at: ["unlink:session"] },
-};
 
 const S = REGISTRY_SCENARIOS;
 
 describe.each(WRITE_FAULTS)("%s at each write point", (_name, inj) => {
   it("link over a linked session", () => expectRun(S.LINK_NEW, inj, R1_FAULT, 20));
   it("clear a stub", () => expectRun(S.CLEAR_STUB, inj, N2, 20));
-  it("expiry cleanup at start", () => expectRun(S.CLEANUP, inj, R2, 30));
+  // A delete that failed keeps the entry; the next start deletes the file and forgets it.
+  it("expiry cleanup at start", () => expectRun(S.CLEANUP, inj, {}, 30));
   it.each([
     ["link a stub", S.LINK_STUB], ["retire", S.RETIRE], ["rewind", S.REWIND], ["switch runtime", S.SWITCH],
     ["bookkeeping", S.BOOKKEEPING], ["re-key", S.REKEY], ["recovery from .bak", S.RECOVER_BAK], ["seed .bak", S.SEED_BAK], ["expiry cleanup of a shared id", S.CLEANUP_SHARED], ["expiry cleanup of a parked id", S.CLEANUP_PARKED], ["retire with a parked link", S.RETIRE_PARKED],

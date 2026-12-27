@@ -81,7 +81,7 @@ Ranked by how much each could hide.
 1. **Power loss.** A kill keeps every completed write; `fsync` is a point but flushes nothing, and SQLite runs with `synchronous=OFF` in tests (`relaxDurabilityForTests`). The registry's `fsync: true` and SQLite's WAL durability are not tested here. `pauses.json` and `summons.json` are fsynced (`KeyedJsonFile.save`, Q3), which, as for the registry, is a point here that flushes nothing.
 2. **Atomic insertion and exclusion.** Another process runs whole between two calls, and is deferred out of every lock and write transaction: the lock's and `BEGIN IMMEDIATE`'s exclusion is assumed, not tested. The `cli` actor shares the daemon's SQLite connection (one shared connection per path per process), so two connections never meet here. Real exclusion is held elsewhere: `tests/store-cross-process-lock.test.ts` and `file-lock.test.ts` for the lock with real processes, `db.test.ts` ("writing at once all land … while another holds the write lock") and `cron-db.test.ts` ("a CLI change waits for the daemon's write …") for `BEGIN IMMEDIATE` across two connections.
 3. **One process.** All actors share a pid; a killed actor's lock records are rewritten to a dead pid, as a real crash leaves them. Lock re-entry (`heldLocks`) is per pid, which is why the other actor never runs inside a lock.
-4. **`existsSync` and `statSync` faults.** The seam makes a failed `existsSync` return false, as Node does for any error; R2 comes from that. Code that must tell an error from absence uses `statSync`.
+4. **`existsSync` and `statSync` faults.** The seam makes a failed `existsSync` return false, as Node does for any error. Code that must tell an error from absence uses `statSync` or acts and reads the error (`unlinkSync`).
 5. **The daemon around the stores.** The link store's retry of a refused link (`SessionLinkStore`, `unpersistedLinks`), the reply of `/pause`, the owner report's text: the findings tests drive these by hand where a finding depends on them.
 
 ## Invariants
@@ -91,7 +91,7 @@ Ranked by how much each could hide.
 | ST1 | The registry is never torn, never missing, never rewritten from what was not read. | Temp + fsync + rename (`writeJsonAtomicSync`); only ENOENT is empty; a failed load refuses every save (`assertLoaded`, `canWrite`); recovery only for 0 bytes or unparseable, in a process holding no entries, never on an I/O error | registry crash, faults (no `torn-`, `missing-`, `rewrote-unreadable`) |
 | ST2 | Every link change lands whole or not at all, and says which. | One save per link mutator, re-read on a throw (except R1, two saves; R4) | registry crash and faults (`mixed`, `false-ok`, `false-fail`: only R1 and N2) |
 | ST3 | No key has two active entries; a removed entry's stem is in the ledger first. | `setSdkSessionId` clears before it pushes; `ledger.remember` before forgetting (`clearSdkSessionId`, `cleanupExpired`, `migrateSessionKey`) | every registry run (`two-active:`, `unrecorded-stem:`) |
-| ST4 | No session is forgotten while its file exists, and no live session's file is deleted. | `stillReferenced`; ledger before forgetting | registry runs, the cleanup of a shared id among them (`forgot:`, `deleted-live:`; R2 is the exception) |
+| ST4 | No session is forgotten while its file exists, and no live session's file is deleted. | `stillReferenced`; ledger before forgetting | registry runs, the cleanup of a shared id among them (`forgot:`, `deleted-live:`) |
 | ST5 | Two processes never lose each other's registry change. | The lock from a forced fresh read to the save (`mutate`) | registry interleave (Q1 is the exception: no lock at all) |
 | ST6 | `.bak` holds every link the registry holds once a start has run. | Backup after each link save; `seedBackup` at start; a backup without a `sessions` array is never used | registry runs (`bak-stale`, `bak-missing`); recovery from `.bak` |
 | ST7 | A start leaves no lock and no temp, and at most one `.corrupt-` name. | `release`; `sweepStaleTempFiles` at store start and in `data/` at daemon start; the aside link removed if the recovery write fails | every run (`lock-left`, `orphan-tmp`; N1 is the exception) |
@@ -128,9 +128,8 @@ Ranked by severity times likelihood for one owner on one Mac. An open finding is
 | Rank | Finding | Severity | Likelihood | Fix size | Pinned |
 |---|---|---|---|---|---|
 | 1 | R1: a link over a linked session is two saves; a kill between leaves the key with no active link | Low | Very low | S | registry crash and faults, findings |
-| 2 | R2: an expired SDK file whose delete fails is forgotten with its entry and kept forever | Low | Very low | S | registry crash and faults, findings |
-| 3 | R4: with a bookkeeping change unsaved, a failed in-place link change stays in memory | Low | Very low | S (doc) or M | findings |
-| 4 | C1: a recurring job disabled while it runs keeps a next run it never fires | Cosmetic | Low | S | cron interleave, findings |
+| 2 | R4: with a bookkeeping change unsaved, a failed in-place link change stays in memory | Low | Very low | S (doc) or M | findings |
+| 3 | C1: a recurring job disabled while it runs keeps a next run it never fires | Cosmetic | Low | S | cron interleave, findings |
 
 Fixed findings keep their ids; each is a short record under "Fixed" below.
 
@@ -141,14 +140,6 @@ Fixed findings keep their ids; each is a short record under "Fixed" below.
 - **Exact conditions**: the SDK reports an id other than the linked one for an existing conversation without the planned-id correction applying (the `"differs"` and `"owed"` paths of `SessionLinkStore.storeLink`); and the daemon dies (crash, `kill -9`, power loss) in the microseconds between two consecutive atomic writes of a few KB.
 - **Fix**: retire and relink in one `saveRegistryAs` for every entry, as the parked-links branch of `setSdkSessionId` already does.
 - **Tests**: registry crash and faults (`mixed` at the second save's points); findings `R1`.
-
-### R2: an expired SDK file whose delete fails is forgotten with its entry
-
-- **Sequence**: `cleanupExpiredLocked` deletes each expired entry's SDK file, logs a warning if `unlinkSync` throws, then records the stems and forgets every expired entry anyway. `existsSync` returning false on an error skips the delete the same way. No later start knows the file exists.
-- **Owner sees**: nothing. A conversation the log said "will be deleted in 30 days" stays on disk indefinitely, in the SDK's directory.
-- **Exact conditions**: a retired entry past its 30 days at a start, and its `<id>.jsonl` cannot be deleted: an immutable flag (`chflags uchg`), an ACL that denies delete, or an SDK directory the daemon cannot write. A root-owned file in a writable directory is deleted normally.
-- **Fix**: keep the entry (and its ledger stem) when the delete failed with anything but ENOENT; the next start tries again.
-- **Tests**: registry crash and faults (`forgot:`, `expired-kept:` at `unlink:session` and `exists:session`); findings `R2`.
 
 ### R4: with a bookkeeping change unsaved, a failed in-place link change stays in memory
 
@@ -172,6 +163,8 @@ Fixed findings keep their ids; each is a short record under "Fixed" below.
 - **P1: an unreadable `pauses.json`.** Which groups were paused is unknown, so every group counts as paused (`PauseStore.isPaused` true for every group key, never for a private chat), the file is kept and never written over, and the owner is told at start in their own chat (`notices:pausesUnreadable`, `Agent.tellPausesUnreadable`): what it means, that `/resume` in a group brings Tomo back there until a restart, and how to repair it. A `/resume` there lifts that group in memory only, and says so (`commands:notSaved`). Tests: findings `P1 (fixed)`; `pause-store` (a file it could not parse, could not read); `agent-commands` ("an unreadable pauses.json pauses every group …").
 
 - **R3: a re-key that cannot tell whether a transcript is there.** `transcriptFamilyMoves` asks with `statSync` (`throwIfNoEntry: false`), not `existsSync`: only ENOENT is absent, and any other error throws. The re-key takes its family before it changes anything in memory, so it refuses whole and the owner adoption's retry moves the history; the legacy migration's own family look defers the same way, so it is never called settled (and its ledger rows pruned) on a stat it could not make. ST8. Tests: findings `R3 (fixed)` (an I/O error on every look at a transcript, no violation; the history reaches the new key); registry crash (re-key, EIO at each read point: no code).
+
+- **R2: an expired SDK file whose delete fails.** `cleanupExpiredLocked` deletes with `unlinkSync` alone (no `existsSync` first): ENOENT counts as gone, any other error keeps the file's id, and every expired entry naming a kept id stays in the registry, its ledger stem unrecorded, so the next start tries again. ST4. Tests: findings `R2 (fixed)` (the entry and the file kept, then both gone at the next start); registry crash and faults (expiry cleanup: no code at `unlink:session` or any read).
 
 ### Notes
 

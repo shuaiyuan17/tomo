@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Old conversations that could not be deleted**: when a conversation's 30 days after `/new` were up but its Claude Code file could not be deleted (a locked file, a folder Tomo may not write), Tomo forgot it anyway and the file stayed on disk for good. Tomo now keeps track of it and tries again at the next start.
 - **History when your chats were first unified**: on an install from before 0.10.0, when your per-app private chats were folded into your one conversation and the disk could not answer for the old chat's history file at that moment, the conversation went on under the new name without that history, which stayed under its old name. Tomo now leaves the old chat as it is and tries again later, so the history comes along.
 - **Paused and summoned groups after a power cut**: `data/pauses.json` and `data/summons.json` are now flushed to disk when written, so a power cut just after `/pause`, `/resume`, `/summon` or `/dismiss` no longer leaves an empty file.
 - **A damaged list of paused groups**: when `data/pauses.json` could not be read (a power cut just after a `/pause`, an edit by hand), every group you had paused was read and remembered again, and only the log said so. Tomo now counts every group as paused until the file is fixed, leaves the file as it is, and tells you at start what happened and how to fix it; `/resume` in a group brings Tomo back there until it restarts. **Behaviour change**: with a damaged file, groups you never paused are not answered either until you `/resume` them or fix the file.

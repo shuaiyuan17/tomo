@@ -5,7 +5,7 @@ vi.mock("../src/sleep.js", async (importOriginal) => (await import("./helpers/re
 vi.mock("../src/db/sqlite.js", async (importOriginal) => (await import("./helpers/store-db-seam.js")).seamSqlite(await importOriginal()));
 
 import { EIO, enumerate, expectStoreCodes, fsReadPoints, KILL_AFTER, KILL_BEFORE, type Allowed, type Injection, type Scenario } from "./helpers/store-harness.js";
-import { REGISTRY_SCENARIOS, X1, type RegCtx } from "./helpers/store-registry.js";
+import { REGISTRY_SCENARIOS, type RegCtx } from "./helpers/store-registry.js";
 
 /**
  * The session registry and what a start does to it, killed just before and
@@ -34,11 +34,6 @@ const N1_BEFORE: Record<string, Allowed> = {
 };
 const N1_AFTER: Record<string, Allowed> = {
   "corrupt-pileup": { id: "N1", at: ["chmod:registry.tmp", "fsync:registry.tmp", "link:registry.corrupt", "open-w:registry.tmp", "write:registry.tmp"] },
-};
-/** R2: an expired file the cleanup could not see or delete is forgotten with its entry, and stays on disk. */
-const R2_READ: Record<string, Allowed> = {
-  [`forgot:${X1}`]: { id: "R2", at: ["exists:session"] },
-  [`expired-kept:${X1}`]: { id: "R2", at: ["exists:session"] },
 };
 
 const S = REGISTRY_SCENARIOS;
@@ -75,8 +70,8 @@ describe("re-key (transcripts, ledger, notes database, registry), then the retry
 describe("expiry cleanup at start", () => {
   it("killed before each write point", () => expectRun(S.CLEANUP, KILL_BEFORE, {}, 30));
   it("killed after each write point", () => expectRun(S.CLEANUP, KILL_AFTER, {}, 30));
-  // A failed read of the registry deletes nothing (`cleaned-unreadable` never shows); a failed `existsSync` of the expired file is R2.
-  it("EIO at each read point", () => expectRun(S.CLEANUP, EIO, R2_READ, 12, fsReadPoints));
+  // A failed read of the registry deletes nothing (`cleaned-unreadable` never shows).
+  it("EIO at each read point", () => expectRun(S.CLEANUP, EIO, {}, 12, fsReadPoints));
 });
 
 describe("recovery from .bak at start", () => {

@@ -144,6 +144,18 @@ it("sorts memory into sections, opens a file beside its section, and Back return
   await browserExpect(page.locator('[data-memory-section="journals"]')).toContainText("12 篇");
   // The loop: its strip, and marks on the rows (a tint and a badge, never a side bar).
   await browserExpect(page.locator("[data-memory-loop]")).toContainText("不含私密文件");
+  // What the numbers leave out is a caption under them, not one more fact at the end of their line.
+  const loopLines = await page.locator("[data-memory-loop]").evaluate((loop) => {
+    const note = loop.querySelector("[data-memory-loop-note]")!, facts = note.previousElementSibling!;
+    return { under: note.getBoundingClientRect().top >= facts.getBoundingClientRect().bottom, facts: facts.textContent, note: note.textContent };
+  });
+  expect(loopLines).toMatchObject({ under: true, note: "不含私密文件" });
+  expect(loopLines.facts).not.toContain("不含私密文件");
+  // Core self: what a file is leads its row, its name is the caption under.
+  expect(await page.locator('[data-memory-self-file="SOUL.md"]').evaluate((row) => {
+    const [role, name] = [...row.querySelectorAll("span span")].filter((el) => el.textContent && !el.children.length);
+    return { role: role!.textContent, name: name!.textContent, bigger: parseFloat(getComputedStyle(role!).fontSize) > parseFloat(getComputedStyle(name!).fontSize), mono: /mono/i.test(getComputedStyle(name!).fontFamily) };
+  })).toEqual({ role: "Tomo 的性格与价值观", name: "SOUL.md", bigger: true, mono: true });
   await browserExpect(page.locator("[data-memory-loop]")).toContainText("2 条待处理");
   const coffeeRow = page.locator('[data-memory-section="topics"]').getByRole("button", { name: /coffee\.md/ });
   await browserExpect(coffeeRow.locator('[data-memory-mark="check"]')).toHaveText("核对 1");
@@ -221,6 +233,34 @@ it("sorts memory into sections, opens a file beside its section, and Back return
   await page.goto(page.url().replace(/#.*$/, "#study/memory/~people"));
   await browserExpect(page.locator('[data-memory-view="section"] [data-memory-person]')).toHaveCount(5);
   await shoot(page, "memory-people-wide", 1440);
+});
+
+it("with no people record of your own, what Tomo remembers about you takes the row; previews are words, without markdown marks", async () => {
+  mockConfig.owner = { name: "owner", displayName: "Alex Chen", telegram: ["test-owner"], imessage: [] };
+  put("MEMORY.md", "# Memory\n\n- 住在**西雅图**，早上喝 `手冲`。\n", 1);
+  put("people/mika.md", person("name: Mika Tanaka\naliases: Mi-chan\ntelegram: 1000002", "aka Mi-chan。\n**徒步**搭子，不吃香菜。"), 2);
+  put("people/hao.md", person("name: Haoqiang Lyu\ntelegram: 1000003", "同事。"), 2);
+  put("people/hang.md", person("name: Hang Zhou\ntelegram: 1000004", "邻居。"), 2);
+  const { page } = await open({ width: 1440, height: 900 }, "#study/memory");
+  await page.locator("[data-memory-home]").waitFor();
+  const core = page.locator("[data-memory-core]");
+  await browserExpect(core).toContainText("住在西雅图，早上喝 手冲。");
+  await browserExpect(core).not.toContainText("*");
+  // Alone in its section, it is as wide as the two columns of people under it.
+  const widths = await page.evaluate(() => {
+    const width = (selector: string) => document.querySelector(selector)!.closest("li")!.getBoundingClientRect().width;
+    return { core: width("[data-memory-core]"), person: width('[data-memory-person="people/mika.md"]') };
+  });
+  expect(widths.core).toBeGreaterThan(widths.person * 1.9);
+  // A card says what is known of someone: not the names its header already shows, and not the marks round a word.
+  const mika = page.locator('[data-memory-person="people/mika.md"]');
+  await browserExpect(mika).toContainText("徒步搭子，不吃香菜。");
+  await browserExpect(mika).not.toContainText("aka Mi-chan");
+  await browserExpect(mika).not.toContainText("*");
+  // Two people on one letter still differ: two initials, and a tint by name.
+  const marks = await page.locator('[data-memory-section="people"] li').evaluateAll((rows) => rows.map((row) => { const avatar = row.querySelector('[aria-hidden="true"].rounded-full')!; return [avatar.textContent, getComputedStyle(avatar).color]; }));
+  expect(marks.map(([mark]) => mark).sort()).toEqual(["HL", "HZ", "MT"]);
+  expect(new Set(marks.map(([, color]) => color)).size).toBeGreaterThan(1);
 });
 
 it("on a phone: one column, the reader without its section beside it", async () => {

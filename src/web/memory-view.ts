@@ -54,6 +54,23 @@ const topOf = (path: string) => {
 };
 const clip = (text: string) => Array.from(text).length > CLIP ? Array.from(text).slice(0, CLIP - 1).join("") + "…" : text;
 
+/** Emphasis marks round words (`**so**`, `_so_`, `~~so~~`), never the `*` or `_` inside a word or a sum. */
+const EMPHASIS = /(\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1|(?<![\p{L}\p{N}*_])([*_])(?=\S)((?:(?!\3).)+?)(?<=\S)\3(?![\p{L}\p{N}*_])/gu;
+/**
+ * One markdown line as the plain words a card shows: no list marker, task box or quote mark, a link or a
+ * picture by its text, emphasis without its marks, code without its backticks (and left as written).
+ */
+function plainWords(line: string): string {
+  const words = line.replace(/^\s*(?:>\s*)*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?/, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
+  return words.split(/(`[^`]+`)/).map((part) => {
+    if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) return part.slice(1, -1);
+    let out = part;
+    // Twice: `***both***` is one mark inside another.
+    for (let i = 0; i < 2; i++) out = out.replace(EMPHASIS, (_all: string, _pair?: string, strong?: string, _one?: string, soft?: string) => strong ?? soft ?? "");
+    return out;
+  }).join("").trim();
+}
+
 /** A top-level folder that is a section of its own (or not memory notes), never a "folder". */
 function isReservedTop(name: string): boolean {
   const folded = lower(name);
@@ -76,16 +93,23 @@ export function categoryOf(path: string, opts: { person?: boolean; ownerPath?: s
 
 /** A people record as the page shows it: which channels it is bound on, never the handles. */
 function personCard(record: PersonRecord, path: string, modifiedAt: number): WebMemoryPerson {
-  // The first line of prose: headings skipped, a list marker dropped, and
-  // never a line that repeats one of the record's handles (the card says only
-  // which channels it is bound on).
+  // The first line of prose, as plain words: headings skipped, and never a
+  // line that repeats one of the record's handles (the card says only which
+  // channels it is bound on).
   const handles = Object.values(record.handles).flatMap((value) => [lower(value.trim()), digits(value)]).filter(Boolean);
   // A short handle (`telegram: 99`) only as a word of its own, or every line with a "9" would go.
   const holdsHandle = (line: string) => handles.some((h) => h.length < 3
     ? new RegExp(`(?:^|[^\\p{L}\\p{N}])${h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^\\p{L}\\p{N}])`, "u").test(lower(line))
     : lower(line).includes(h) || (/^\d+$/.test(h) && digits(line).includes(h)));
+  // A line that only lists the names the card already shows beside the name says nothing new.
+  const known = new Set([record.name, ...record.aliases].map((name) => lower(name.trim())));
+  const onlyNames = (line: string) => {
+    const names = line.replace(/^(?:a\.?k\.?a\.?|also known as|又名|别名|也叫)\s*[:：]?\s*/i, "").split(/[/／,，、;；|·]|\s+(?:and|or)\s+/i)
+      .map((name) => lower(name.replace(/^[\s"'“”‘’(（]+|[\s"'“”‘’)）.。!！]+$/g, ""))).filter(Boolean);
+    return names.length > 0 && names.every((name) => known.has(name));
+  };
   const excerpt = record.notes.split("\n").filter((line) => !/^\s*#/.test(line) && !holdsHandle(line))
-    .map((line) => line.replace(/^\s*(?:[-*+]|\d+\.)\s+/, "").trim()).find(Boolean);
+    .map(plainWords).find((line) => line && !onlyNames(line));
   return {
     path, name: record.name, aliases: record.aliases,
     ...(record.timezone ? { timezone: record.timezone } : {}),
@@ -112,7 +136,7 @@ function previewOf(content: string): string[] {
     if (close > 0) lines = lines.slice(close + 1);
   }
   return lines.map((line) => line.trim()).filter((line) => line && !line.startsWith("#") && !/^[-*_]{3,}$/.test(line))
-    .slice(0, PREVIEW_LINES).map(clip);
+    .map(plainWords).filter(Boolean).slice(0, PREVIEW_LINES).map(clip);
 }
 
 function isDated(names: string[]): boolean {

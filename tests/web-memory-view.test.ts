@@ -165,6 +165,26 @@ describe("the overview", () => {
     expect((await view.overview()).people[0].excerpt).toBe("Born in 1999, likes tea.");
   });
 
+  it("shows a card's words without their markdown marks, and leaves a name or a sum as written", async () => {
+    put("MEMORY.md", "# Index\n\n**Never reveal** memory in `group_chats` — see [the rule](rules.md).\n> - [ ] ~~old~~ *new* __plan__ for snake_case_name, 2 * 3 * 4\n***both***\n");
+    put("people/kevin.md", person("name: Kevin Zhang\naliases: [Kevin, zhc]", "- Lives in McLean. **Not Qiang** (Qiang = _someone else_)."));
+    const o = await view.overview();
+    expect(o.you.core!.preview).toEqual(["Never reveal memory in group_chats — see the rule.", "old new plan for snake_case_name, 2 * 3 * 4", "both"]);
+    expect(o.people[0].excerpt).toBe("Lives in McLean. Not Qiang (Qiang = someone else).");
+  });
+
+  it("skips a line that only repeats the names the card already shows", async () => {
+    put("people/hq.md", person("name: Haoqiang Lyu\naliases: [强哥, Haoqiang, ares]", "aka 强哥 / Haoqiang / ares。\nShanghai, climbs."));
+    put("people/solo.md", person("name: Solo\naliases: [S]", "aka S"));
+    put("people/more.md", person("name: More\naliases: [M]", "aka M, and Captain to the crew"));
+    const o = await view.overview();
+    const by = new Map(o.people.map((p) => [p.name, p.excerpt]));
+    expect(by.get("Haoqiang Lyu")).toBe("Shanghai, climbs.");
+    expect(by.get("Solo")).toBeUndefined();
+    // A name the card does not show is news.
+    expect(by.get("More")).toBe("aka M, and Captain to the crew");
+  });
+
   it("files a top-level incoming-* note as other, and the owner's record in another case as theirs", async () => {
     put("incoming-notes.md", "x");
     put("people/alex.md", person("name: Alex Chen"));

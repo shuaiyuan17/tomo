@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { WebTodos } from "../src/web/protocol.js";
 import { Section } from "../web/src/cost-charts.js";
 import { Todos } from "../web/src/study-todos.js";
+import { avatarMark } from "../web/src/study-ui.js";
 
 // The Study's pages take their gutter and caption styles from study-ui.tsx: a change there reaches every page.
 vi.mock("../web/src/study-ui.js", async (original) => ({
@@ -33,6 +34,13 @@ it("the Todos page takes its gutter from the kit, and says so when nothing is op
   await act(async () => { root.render(createElement(Todos, { reload: 0, mutator: { refresh: () => Promise.reject(new Error("unused")), live: true } })); });
   await vi.waitFor(() => expect(host.textContent).toContain("No open todos."));
   expect(host.querySelector("section")?.className).toContain("shared-gutter");
+});
+
+it("an avatar's mark tells people on one letter apart, and leads with a name's own emoji", () => {
+  // A person: first and last word. A title of more words: its first two.
+  expect(["Haoqiang Lyu", "Hang Zhou", "mary jane smith", "Weekend climbing crew — Yosemite trip"].map(avatarMark)).toEqual(["HL", "HZ", "MS", "WC"]);
+  expect(["Mika", "强哥", "王 小明", "Book 俱乐部", "", "  "].map(avatarMark)).toEqual(["M", "强", "王", "B", "", ""]);
+  expect(["🪅 Fiesta", "👨‍👩‍👧 Family", "🇯🇵 trip", "Family 👪"].map(avatarMark)).toEqual(["🪅", "👨‍👩‍👧", "🇯🇵", "F"]);
 });
 
 it("no Study page draws a card: nothing there has the card's edge and shadow", () => {

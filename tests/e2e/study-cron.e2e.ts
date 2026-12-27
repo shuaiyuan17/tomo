@@ -42,16 +42,23 @@ it("the Study's Cron page edits a job under its row and adds one, by keyboard, t
   const row = study.locator(`#cron-job-${job.id}`);
   await browserExpect(row.getByRole("heading", { name: "Morning briefing" })).toBeVisible();
 
-  // Edit opens the form under the row, focus in its name; Esc closes it and gives the focus back.
-  const edit = row.getByRole("button", { name: "Edit Morning briefing" });
-  await edit.click();
+  // On the row: the job's own control and its menu. Edit and Delete are in the menu, as on every Study list.
+  await browserExpect(row.getByRole("button")).toHaveText(["", ""]);
+  await browserExpect(row.getByRole("button", { name: "Pause Morning briefing" })).toBeVisible();
+  const more = row.getByRole("button", { name: "More for Morning briefing" });
+  await more.click();
+  await browserExpect(page.getByRole("menuitem")).toHaveText(["Edit", "Delete"]);
+  // Edit opens the form under the row, focus in its name; Esc closes it and gives the focus back to the menu's button.
+  await page.getByRole("menuitem", { name: "Edit" }).click();
   const form = row.getByTestId("cron-editor");
   await browserExpect(form.getByLabel("Name")).toBeFocused();
   await page.keyboard.press("Escape");
   await browserExpect(form).toHaveCount(0);
-  await browserExpect(edit).toBeFocused();
+  await browserExpect(more).toBeFocused();
 
-  // A new name, then every weekday at 7:30, saved with Enter: the row shows it at once.
+  // From the keyboard: Enter opens the menu on Edit, Enter again opens the form. A new name, then every weekday at 7:30, saved with Enter: the row shows it at once.
+  await page.keyboard.press("Enter");
+  await browserExpect(page.getByRole("menuitem", { name: "Edit" })).toBeFocused();
   await page.keyboard.press("Enter");
   await browserExpect(form.getByLabel("Name")).toBeFocused();
   await page.keyboard.press("ControlOrMeta+A");
@@ -70,7 +77,8 @@ it("the Study's Cron page edits a job under its row and adds one, by keyboard, t
   expect([next.getHours(), next.getMinutes(), next.getDay() % 6 !== 0]).toEqual([7, 30, true]);
 
   // A schedule with no future run is refused by the server, and the form keeps what was typed.
-  await row.getByRole("button", { name: "Edit Weekday briefing" }).click();
+  await row.getByRole("button", { name: "More for Weekday briefing" }).click();
+  await page.getByRole("menuitem", { name: "Edit" }).click();
   await form.getByRole("radio", { name: "Cron" }).click();
   await form.getByLabel("Cron expression").fill("0 0 30 2 *");
   await form.getByRole("button", { name: "Save" }).click();
@@ -104,7 +112,15 @@ it("the Study's Cron page edits a job under its row and adds one, by keyboard, t
   expect(added.nextRunAt! - Date.now()).toBeGreaterThan(44 * 60_000);
 
   // Deleting still asks first.
-  await study.getByRole("button", { name: "Delete Stretch" }).click();
+  const moreStretch = study.getByRole("button", { name: "More for Stretch" });
+  await moreStretch.click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  // Cancelled, the question gives the focus back to the menu's button.
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+  await browserExpect(page.getByRole("alertdialog")).toHaveCount(0);
+  await browserExpect(moreStretch).toBeFocused();
+  await moreStretch.click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete job" }).click();
   await browserExpect(study.getByRole("heading", { name: "Stretch" })).toHaveCount(0);
   expect(new CronStore(dbPath).list().map((j) => j.name)).toEqual(["Weekday briefing"]);

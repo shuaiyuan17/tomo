@@ -16,11 +16,12 @@ import { holdReload } from "../safe-reload.js";
 import { useResource, useRestartPolling } from "../study-data.js";
 import { McpRestartNotice } from "../study-mcp.js";
 import { Chip, selectField, type ChipTone } from "../study-form.js";
-import { Empty, gutter, Status, type Mutator } from "../study-ui.js";
+import { Avatar, Empty, gutter, Status, type Mutator } from "../study-ui.js";
 import { foldersOf, nothingToSave } from "./draft.js";
 import { GroupEditor, serverLabel, type Draft, type Refused, type Typed } from "./editor.js";
 
 // i18n-dynamic: groups:level.*
+// i18n-dynamic: groups:channel.*
 // i18n-dynamic: groups:tag.*
 // i18n-dynamic: groups:restart.*
 // i18n-dynamic: groups:save.*
@@ -85,13 +86,16 @@ export function Groups({ reload, mutator, focus }: { reload: number; mutator: Mu
     const title = group.title ?? t("unnamed");
     return group.title === null || groups.some((other) => other.id !== group.id && other.title === group.title) ? `${title} · ${group.tail}` : title;
   };
+  /** Under a group's name: the chat it is in (which tells two groups without a name apart), then what the first level adds. */
   const summary = (group: WebGroupPolicy): string => {
-    const level = t(`level.${policyLevel(group.entry)}`);
+    const channel = group.channel === "telegram" || group.channel === "imessage" ? t(`channel.${group.channel}`) : group.channel;
     const servers = policySettings(group.entry).mcpServers;
     const names = policyLevel(group.entry) !== "basic" || servers === "all" ? [] : [...foldersOf(group.entry).map((f) => f.path.split("/").at(-1)!), ...servers.map(serverLabel)];
-    return [level, ...names.slice(0, 2), ...(names.length > 2 ? [t("more_count", { count: names.length - 2 })] : [])].join(" · ");
+    return [...(channel ? [channel] : []), ...names.slice(0, 2), ...(names.length > 2 ? [t("more_count", { count: names.length - 2 })] : [])].join(" · ");
   };
+  // The first level is what a group has anyway and is not said; a wider one is the thing to see when the list is read down.
   const tags = (group: WebGroupPolicy): Array<{ text: string; tone: ChipTone }> => [
+    ...(policyLevel(group.entry) !== "basic" ? [{ text: t(`level.${policyLevel(group.entry)}`), tone: "wide" as const }] : []),
     ...((draftOf(group) && !draftOf(group)!.saved) || typedIn(typed, group.id) ? [{ text: t("tag.unsaved"), tone: "warn" as const }] : []),
     ...(group.source === "older" ? [{ text: t("tag.older"), tone: "quiet" as const }] : []),
     ...(group.problems.length ? [{ text: t("tag.problem"), tone: "bad" as const }] : group.restart ? [{ text: t("tag.restart"), tone: "warn" as const }] : [])];
@@ -140,11 +144,13 @@ export function Groups({ reload, mutator, focus }: { reload: number; mutator: Mu
     {!value.inForce && <Alert variant="destructive" className="mx-3 mb-5 w-auto"><AlertCircle aria-hidden="true" /><AlertDescription className="text-[13px]">{t("problem.notInForce")}
       <span className="mt-0.5 block font-mono text-[11px] leading-[17px] [overflow-wrap:anywhere]">{value.problems[0]}</span></AlertDescription></Alert>}
     {/* Side by side only where the column holds both; else the list is the menu above the settings. */}
-    <div className="grid grid-cols-1 gap-3 @min-[760px]/study:grid-cols-[208px_minmax(0,1fr)] @min-[760px]/study:gap-7">
+    <div className="grid grid-cols-1 gap-3 @min-[760px]/study:grid-cols-[236px_minmax(0,1fr)] @min-[760px]/study:gap-7">
       <nav aria-label={t("list")} className="sticky top-0 hidden max-h-[calc(100dvh-10rem)] self-start overflow-y-auto @min-[760px]/study:block"><ul className="isolate m-0 list-none space-y-px p-0">{groups.map((g) => <li key={g.id}>
         <button type="button" data-press="row" aria-current={g.id === picked?.id ? "true" : undefined} onClick={() => goTo(g.id)}
-          className="relative flex w-full cursor-pointer items-center gap-2 rounded-[10px] border-0 bg-transparent px-3 py-2 text-left text-foreground outline-none transition-colors hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset aria-[current=true]:hover:bg-transparent">
-          {g.id === picked?.id && <SelectionPill layoutId={pill} selected={g.id} radius={10} className="bg-foreground/[0.08]" />}
+          className="relative flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-3 py-2 text-left text-foreground outline-none transition-colors hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset aria-[current=true]:hover:bg-transparent">
+          {/* A step lighter than the Study's index beside it: this list is inside the page that one picked. */}
+          {g.id === picked?.id && <SelectionPill layoutId={pill} selected={g.id} radius={10} className="bg-foreground/[0.055]" />}
+          <Avatar name={g.title ?? ""} size="list" className={selectionContent}>{g.title === null ? <Users className="size-3.5" strokeWidth={1.75} /> : undefined}</Avatar>
           <span className={cn(selectionContent, "min-w-0 flex-1")}><span className="block truncate text-[13.5px] leading-5 font-medium">{named(g)}</span><span className="block truncate text-[12px] leading-[17px] text-muted-foreground">{summary(g)}</span></span>
           {tags(g).length > 0 && <span className={cn(selectionContent, "flex shrink-0 flex-col items-end gap-0.5")}>{chips(g)}</span>}</button></li>)}</ul></nav>
       <div className={cn(gutter, "min-w-0 @min-[760px]/study:hidden")}>
@@ -156,7 +162,7 @@ export function Groups({ reload, mutator, focus }: { reload: number; mutator: Mu
               <span className="block truncate text-[12px] text-muted-foreground">{[summary(g), ...tags(g).map((tag) => tag.text)].join(" · ")}</span></span></DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>
       </div>
       {picked ? <section ref={section} aria-label={named(picked)} className="min-w-0">
-        <h2 className={cn(gutter, "m-0 mb-3 hidden truncate text-[16px] leading-6 font-semibold @min-[760px]/study:block")}>{named(picked)}</h2>
+        <h2 className={cn(gutter, "m-0 mb-3 hidden truncate text-[15px] leading-6 font-medium @min-[760px]/study:block")}>{named(picked)}</h2>
         {(picked.restart || restarting) && <McpRestartNotice className="mb-3" mutator={mutator} started={restarting} onRestarted={onRestarted} notice={picked.restart ? t(`restart.${picked.restart === "access" && picked.entry.preset !== "owner" ? "stillOwner" : picked.restart}`) : undefined} />}
         {picked.unreadable ? <p role="alert" className={cn(gutter, "m-0 text-[13px] leading-5 text-destructive")}>{t("problem.unreadable")}<span className="mt-1 block font-mono text-[11px] leading-[17px] [overflow-wrap:anywhere]">{picked.problems[0]?.message}</span></p>
           : <GroupEditor key={picked.id} group={picked} title={named(picked)} servers={value.servers} draft={draftOf(picked)} onDraft={(draft) => onDraft(picked.id, draft)} typed={typed.get(picked.id)} onTyped={(next) => onTyped(picked.id, next)}

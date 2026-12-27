@@ -127,17 +127,20 @@ it("a disclosure (a cron job's form, under its row) toggled mid-way turns back f
   const row = page.locator("li[id^=cron-job-]").first();
   await browserExpect(row).toBeVisible();
   const before = (await row.boundingBox())!.height;
-  // Its full height, open.
-  const trigger = row.locator("button[aria-label^=Edit]");
-  await trigger.click();
+  // Its full height, open: Edit is in the row's menu, and the form's own Cancel closes it.
+  const more = row.locator("button[data-cron-more]");
+  await more.click();
+  await page.getByRole("menuitem", { name: "Edit" }).click();
   await browserExpect.poll(() => boxValue(row, "height")).toBeGreaterThan(before + 10);
   await page.waitForTimeout(400);
   const full = (await row.boundingBox())!.height;
-  await trigger.click();
+  await row.getByTestId("cron-editor").getByRole("button", { name: "Cancel" }).click();
   await browserExpect.poll(() => boxValue(row, "height")).toBeCloseTo(before, 0);
+  await more.click();
+  await browserExpect(page.getByRole("menuitem", { name: "Edit" })).toBeVisible();
   const turned = await sample(page, height("li[id^=cron-job-]"), () => page.evaluate(() => {
-    const trigger = document.querySelector<HTMLButtonElement>("li[id^=cron-job-] button[aria-label^=Edit]")!;
-    trigger.click(); setTimeout(() => trigger.click(), 80);
+    document.querySelector<HTMLElement>("[role=menuitem][data-cron-edit]")!.click();
+    setTimeout(() => [...document.querySelectorAll<HTMLButtonElement>("li[id^=cron-job-] [data-testid=cron-editor] button")].find((b) => b.textContent === "Cancel")!.click(), 80);
   }));
   const values = turned.filter((v): v is number => v !== null);
   const peak = Math.max(...values), top = values.indexOf(peak);
@@ -253,7 +256,8 @@ it("a deleted cron job fades and collapses, and the one under it moves up throug
   const rows = page.locator("li[id^=cron-job-]");
   await browserExpect(rows).toHaveCount(2);
   const name = (await rows.first().locator("h2, h3").first().textContent())!.trim();
-  await page.getByRole("button", { name: `Delete ${name}` }).click();
+  await page.getByRole("button", { name: `More for ${name}` }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   await browserExpect(page.getByRole("alertdialog")).toBeVisible();
   const other = name === "Morning brief" ? "Evening wrap" : "Morning brief";
   const top = await page.locator(`li[id^=cron-job-]:has-text("${other}")`).boundingBox();
@@ -278,7 +282,8 @@ it("with reduced motion each is instant: the done log opens at once, the reply s
   await page.goto(`${url}/#study/cron`);
   const rows = page.locator("li[id^=cron-job-]");
   await browserExpect(rows).toHaveCount(2);
-  await page.getByRole("button", { name: "Delete Morning brief" }).click();
+  await page.getByRole("button", { name: "More for Morning brief" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   const count = await sample(page, `() => document.querySelectorAll("li[id^=cron-job-]").length`,
     () => page.getByRole("alertdialog").getByRole("button", { name: "Delete job" }).click(), 1_500);
   // From two rows to one in a single step: no frame of a row on its way out.

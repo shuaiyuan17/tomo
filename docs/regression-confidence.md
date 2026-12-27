@@ -54,6 +54,17 @@ The paths in `scripts/weakened-tests/hard-to-undo.json` (privacy and the sandbox
 - **"Up to date" is kept on.** A PR that was green on a stale base can turn `main` red, and every PR after it. The cost is that each merge makes the other open PRs stale: update the branch, wait for a run, merge.
 - **When `main` is red, the next merge is its fix** and nothing else merges first.
 
+## The nightly deep run
+
+A pull request's CI runs a sample of the expensive checks. `.github/workflows/nightly.yml` runs the deep versions once a night on `main`, and by hand (`workflow_dispatch`). It never runs on a pull request and is never a required check.
+
+- **Harnesses at depth**: every turn ordering (`TURN_LIMIT=8000`), ingress crashes with a second kill in each recovery (`INGRESS_CRASH_DEPTH=2`), three overlapping Stops (`TRACKER_MODEL_STOPS=3`), and the model tests at 3000 runs on a new seed each night (`FC_SEED` is the run number).
+- **The unit suite five times**: in `Asia/Kolkata` (+5:30), `Pacific/Kiritimati` (+14) and `Pacific/Pago_Pago` (−11), and twice in UTC, on Node 24 and 26. The schedule puts both date-line zones on another date than UTC. A test passes in any zone: a time it shows in local time is built in local time (`new Date(y, m, d, h)`), or the job or the call is given its zone.
+- **The browser tests slowed down**: all of them at `TOMO_E2E_CPU_SLOWDOWN=4`, the quarantine skipped as in the blocking jobs.
+- **The chat's browser tests on WebKit**: the files written for both engines, whose header says `CHAT_MOTION_BROWSER=webkit` or `MESSAGE_MENU_BROWSER=webkit` runs them. A file joins the job's list when it is written to pass on both.
+
+When a night is red, the workflow opens the issue "Nightly deep run failed", or comments on the one still open, with the run and its failed jobs. A red night is a defect or a flake on `main`, and is handled as one: reproduce it with the step's own variables (a failure prints its seed), then fix the code or the test, or quarantine a browser test with its reason (`docs/flaky-tests.md`). Nothing is taken out of the nightly to turn it green. Close the issue when a night is green again.
+
 ## Differential testing
 
 Not a standing system: there is no second implementation and no traffic to shadow. It stays available for a high-risk refactor, in this form:

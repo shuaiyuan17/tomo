@@ -135,7 +135,8 @@ beforeEach(() => { useTurnClock(); dropSessionsDir = freshSessionsDir(); });
 afterEach(() => { vi.useRealTimers(); dropSessionsDir(); });
 
 describe("turn path model", () => {
-  it("keeps every invariant over random sequences of turns, steers, stops, rewinds, crashes and time", { timeout: 120_000 }, async () => {
+  // A run takes tens of milliseconds; the timeout grows with FC_RUNS so a deep run (the nightly) is not cut off.
+  it("keeps every invariant over random sequences of turns, steers, stops, rewinds, crashes and time", { timeout: Math.max(120_000, RUNS * 100) }, async () => {
     let checked = 0;
     await fc.assert(
       fc.asyncProperty(fc.array(opArb, { minLength: 4, maxLength: 24 }), async (ops) => {

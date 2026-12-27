@@ -165,6 +165,24 @@ describe("the owner's conversation on a listed OpenCode model", () => {
     expect(rows[0]).toMatchObject({ sessionKey: OWNER, runtime: "opencode", sdkSessionId: sessionID, costUsd: 0, models: { [GPT]: { input: 10, output: 5 } } });
   });
 
+  it("a session held for a full Claude context runs its held turns once its turns run on OpenCode: that conversation is not the one found too full", async () => {
+    const { agent, tg } = setup({ sessionModelOverrides: { [OWNER]: GPT }, runtimes: ON });
+    const gate = internals(agent).contextBlock;
+    gate.block(OWNER, "gave-up", Date.now() + 60 * 60_000);
+    const cron = agent.handleCronMessage(formatTomoEvent("cron", "Say good morning.", { name: "morning" }), OWNER, { jobId: "job-1", jobName: "morning" });
+    await drainQueue(agent);
+    expect(gate.state(OWNER)?.held).toEqual(['scheduled job "morning"']);
+    expect(prompts()).toHaveLength(0);
+
+    await tg.simulateMessage(ownerMsg("Hi"));
+    await answer(1, "Hello.");
+    await answer(2, "Good morning.");
+    await expect(cron).resolves.toBe(true);
+    expect(gate.isBlocked(OWNER)).toBe(false);
+    expect(prompts()[1]!.text).toContain("Say good morning");
+    await agent.stop();
+  });
+
   it("is reached with /model, keeps the Claude conversation set aside, and goes back to it with /model", async () => {
     const { agent, tg } = setup({ runtimes: ON });
     mockSdk.responseFn = () => "from claude";

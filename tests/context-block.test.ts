@@ -402,22 +402,48 @@ describe("ContextBlock: the compaction retry and the probe", () => {
     });
   });
 
-  it("waits longer after each compaction that changed nothing, up to the cap", async () => {
+  it("waits longer after each compaction that changed nothing, up to the cap, with one turn let check the session between two", async () => {
     const { gate, now, advance, retryCompaction } = world();
+    const told: number[] = [];
+    gate.onMayRun(() => told.push(now()));
     gate.block(KEY, "failed", now() + 1_000);
     const waits: number[] = [];
+    const checks: number[] = [];
     for (let i = 0; i < 6; i++) {
       const before = retryCompaction.mock.calls.length;
       const from = now();
-      // Each retry ends without a change.
-      while (retryCompaction.mock.calls.length === before) await advance(60_000);
+      const toldBefore = told.length;
+      // Each retry ends without a change. Bounded: a schedule that stopped fails here, not by hanging.
+      while (retryCompaction.mock.calls.length === before && now() - from <= 3 * CONTEXT_BLOCK_RETRY_CAP_MS) await advance(60_000);
+      expect(retryCompaction.mock.calls.length, `retry ${i} never came`).toBe(before + 1);
       waits.push(now() - from);
+      // Between two compactions, one check: the producers that skip are told one turn may try (nobody came).
+      if (i > 0) checks.push(told.length - toldBefore);
       gate.compacted(KEY, false);
     }
-    expect(waits.slice(1)).toEqual([
-      CONTEXT_BLOCK_RETRY_BASE_MS, 2 * CONTEXT_BLOCK_RETRY_BASE_MS, 4 * CONTEXT_BLOCK_RETRY_BASE_MS, CONTEXT_BLOCK_RETRY_CAP_MS, CONTEXT_BLOCK_RETRY_CAP_MS,
-    ]);
+    const B = CONTEXT_BLOCK_RETRY_BASE_MS;
+    const CAP = CONTEXT_BLOCK_RETRY_CAP_MS;
+    // The check comes one delay after the compaction, the next compaction one delay after the check.
+    expect(waits.slice(1)).toEqual([B + B, 4 * B + 4 * B, CAP + CAP, CAP + CAP, CAP + CAP]);
+    expect(checks).toEqual([1, 1, 1, 1, 1]);
     expect(gate.state(KEY)?.phase).toBe("blocked");
+  });
+
+  it("after a compaction that changed nothing, the turn let check the session opens the gate when it gets an answer", async () => {
+    const { gate, now, advance, retryCompaction } = world();
+    gate.block(KEY, "failed", now() + 1_000);
+    const ran: string[] = [];
+    const held = await gate.through(KEY, { kind: "job" }, async () => { ran.push("job"); gate.open(KEY, "a turn reached the model"); return true; });
+    await advance(1_000);
+    expect(retryCompaction).toHaveBeenCalledTimes(1);
+    gate.compacted(KEY, false);
+    await advance(CONTEXT_BLOCK_RETRY_BASE_MS - 1_000);
+    expect(ran).toEqual([]);
+    await advance(1_000);
+    expect(ran).toEqual(["job"]);
+    expect(await deferredOf(held)).toBe(true);
+    expect(gate.isBlocked(KEY)).toBe(false);
+    expect(retryCompaction).toHaveBeenCalledTimes(1);
   });
 
   it("after a compaction that changed something lets ONE held turn try; the rest wait for its result", async () => {

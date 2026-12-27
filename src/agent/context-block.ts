@@ -34,7 +34,10 @@ import type { BackoffTimers } from "./keyed-backoff.js";
  * nothing held they are told (`onMayRun`) that one turn may try, and the
  * first to come is the probe; the timer tells them again on the schedule,
  * with no compaction while the last one is untested. A compaction started
- * here that never reports back (its run threw) is asked for again.
+ * here that never reports back (its run threw) is asked for again. After a
+ * compaction that changed nothing, the next step lets one turn try before
+ * compacting again: the session may take turns anyway, and with no person
+ * writing nothing else would ever find out.
  *
  * In memory, like the compactor's own give-up state: after a restart the
  * session is open, and the first refused turn starts the compactor over.
@@ -122,6 +125,10 @@ interface Block {
   failures: number;
   /** When the compaction may be tried again. */
   retryAt: number;
+  /** The last compaction changed nothing: the schedule's next step lets one turn try instead of compacting again. */
+  tryNext: boolean;
+  /** Probing on that check, not after a compaction that changed something: if no turn comes, the schedule compacts again. */
+  checking: boolean;
   retryTimer?: unknown;
   probeTimer?: unknown;
   held: HeldTurn[];
@@ -202,7 +209,7 @@ export class ContextBlock {
       return false;
     }
     const now = this.now();
-    const block: Block = { reason, since: now, phase: "blocked", probeInFlight: false, nextProbeAt: 0, failures: 0, retryAt: 0, held: [], logged: new Set() };
+    const block: Block = { reason, since: now, phase: "blocked", probeInFlight: false, nextProbeAt: 0, failures: 0, retryAt: 0, tryNext: false, checking: false, held: [], logged: new Set() };
     this.blocks.set(key, block);
     this.armRetry(key, block, Math.max(retryAt, now));
     log.warn({ sessionKey: key, reason, retryAt: new Date(block.retryAt).toISOString() },
@@ -222,6 +229,7 @@ export class ContextBlock {
       // schedule's timer (armed by letOneTry) is still running.
       if (block.phase === "probing") return;
       block.failures++;
+      block.tryNext = true;
       this.armRetry(key, block, this.now() + this.retryDelay(block));
       return;
     }
@@ -233,7 +241,8 @@ export class ContextBlock {
    * the gate or closes it again. The retry stays armed for a probe that never
    * comes.
    */
-  private letOneTry(key: string, block: Block, why: string): void {
+  private letOneTry(key: string, block: Block, why: string, checking = false): void {
+    block.checking = checking;
     if (block.phase !== "probing") {
       block.phase = "probing";
       block.nextProbeAt = this.now();
@@ -492,7 +501,13 @@ export class ContextBlock {
       this.armRetry(key, block, this.now() + CONTEXT_BLOCK_PROBE_GAP_MS);
       return;
     }
-    if (block.phase === "probing") {
+    if (block.phase === "probing" && block.checking) {
+      // Nobody came to check a session no compaction changed: back to compacting.
+      block.checking = false;
+      block.phase = "blocked";
+      block.failures++;
+      this.clearProbeTimer(block);
+    } else if (block.phase === "probing") {
       // Nothing came to try the last compaction. Compacting again would be
       // blind: the producers that skipped are told again, a step later.
       block.failures++;
@@ -503,6 +518,15 @@ export class ContextBlock {
     }
     if (this.compactPending(key)) {
       this.compacted(key, true);
+      return;
+    }
+    // A compaction that changed nothing may still leave a session that takes
+    // turns (a larger window after a model switch, a CLI that measures
+    // differently): one turn checks before the next compaction. At most one
+    // per step, so a refused one costs one turn per 30 minutes to 4 hours.
+    if (block.tryNext) {
+      block.tryNext = false;
+      this.letOneTry(key, block, "the last compaction changed nothing; one turn checks the session", true);
       return;
     }
     this.retryNow(key, block);

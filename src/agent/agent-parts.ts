@@ -457,6 +457,7 @@ export function buildAgentParts(state: AgentState) {
     },
     maybeNudgeCompact: (key, ctx = liveSessionManager.lastResult(key)) => contextNudger.maybeNudgeCompact(key, ctx),
     onContextOverflow: (key, reading, reason) => ports.forceCompactor.get().maybeStart(key, reading, reason),
+    turnsOnOpencode: (key) => ports.forceCompactor.get().turnsOnOpencode(key),
     refreshExternalMcpToken: (serverName) => mcpOAuthManager
       .refreshServerToken(serverName, config.mcpServers ?? {})
       .catch((err) => {

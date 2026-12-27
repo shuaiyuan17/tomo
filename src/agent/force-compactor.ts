@@ -177,13 +177,32 @@ export class ForceCompactor {
    * nothing of the new one: kept, it would close the gate again on the next
    * automated turn and tell the owner a second time. The gate opens.
    */
-  startedOver(key: string): void {
+  startedOver(key: string, why = "the session started over"): void {
     this.conversations.set(key, this.conversationOf(key) + 1);
     this.runs.delete(key);
     this.refusedForSize.delete(key);
     this.failedInARow.delete(key);
     this.pendingVerify.delete(key);
-    this.gateFor(key)?.open(key, "the session started over");
+    this.gateFor(key)?.open(key, why);
+  }
+
+  /**
+   * The key's turns run on OpenCode (a session built there, or a turn that
+   * ended there). Each runtime keeps its own conversation, and a hand-off
+   * carries only a bounded text of what the other missed
+   * (runtime-handoff.ts), so the Claude conversation found too full is the
+   * one left behind: what this knew of it is dropped, as on /new, and the
+   * held turns run there. A switch back resumes the parked Claude
+   * conversation, which its next refused turn judges afresh.
+   */
+  turnsOnOpencode(key: string): void {
+    if (!this.knowsOf(key)) return;
+    this.startedOver(key, "the session runs on OpenCode now");
+  }
+
+  private knowsOf(key: string): boolean {
+    return this.refusedForSize.has(key) || this.runs.has(key) || this.failedInARow.has(key)
+      || this.pendingVerify.has(key) || this.gateFor(key)?.isBlocked(key) === true;
   }
 
   /**

@@ -607,6 +607,25 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
     expect(gate.isBlocked("dm:owner")).toBe(true);
   });
 
+  describe("the key's turns run on OpenCode (turnsOnOpencode)", () => {
+    it("a held session that hands off to OpenCode opens, and what the compactor knew of the Claude conversation left behind is dropped", async () => {
+      const { fc, gate, refusedTurn } = gated();
+      for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
+      expect(gate.isBlocked("dm:owner")).toBe(true);
+      fc.turnsOnOpencode("dm:owner");
+      expect(gate.isBlocked("dm:owner")).toBe(false);
+      expect(fc.blocked("dm:owner")).toBeUndefined();
+    });
+
+    it("a key the compactor knows nothing of is left as it is: a run in progress keeps its result", async () => {
+      const { fc, deps } = gated();
+      const conversations = (fc as unknown as { conversations: Map<string, number> }).conversations;
+      fc.turnsOnOpencode("dm:owner");
+      expect(conversations.get("dm:owner")).toBeUndefined();
+      expect(deps.compact).not.toHaveBeenCalled();
+    });
+  });
+
   describe("the owner is told once", () => {
     it("a session that opens and is refused again within the hour is not told again; a block an hour later is", async () => {
       const { fc, gate, paused, refusedTurn, skip } = gated();

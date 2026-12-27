@@ -48,6 +48,10 @@ function testTitles(text: string): string[] {
   return out;
 }
 
+// Built while the file loads, not inside a test: the program over src/ takes
+// seconds on a loaded or instrumented runner, more than one test's timeout.
+const index = new SourceIndex();
+
 describe("the session-kind behaviour table", () => {
   it("every cell is pinned by a test, undecided with what the code does today, or n/a with a reason", () => {
     expect(emptyKindCells(KIND_ROWS)).toEqual([]);
@@ -83,7 +87,7 @@ describe("the session-kind behaviour table", () => {
   });
 
   it("every session kind is a column", () => {
-    const kinds = new SourceIndex().stringUnion("sessions/keys.ts", "SessionKind");
+    const kinds = index.stringUnion("sessions/keys.ts", "SessionKind");
     const columns = new Set<string>(Object.values(KIND_COLUMNS).map((c) => c.kind));
     expect(kinds.filter((kind) => !columns.has(kind))).toEqual([]);
   });

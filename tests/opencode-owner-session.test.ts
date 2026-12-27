@@ -764,6 +764,8 @@ describe("the shell environment of a session on OpenCode", () => {
     resetConfig({ auth } as never);
     vi.stubEnv("ANTHROPIC_BASE_URL", "https://proxy.example");
     vi.stubEnv("ANTHROPIC_API_KEY", "sk-inherited");
+    vi.stubEnv("CLAUDE_API_KEY", "sk-inherited-claude");
+    vi.stubEnv("CLAUDE_CODE_SESSION_ACCESS_TOKEN", "inherited-session-token");
     vi.stubEnv("TOMO_LOG_FILE", "/tmp/prod.log");
     vi.stubEnv("TOMO_TEST_PASSTHROUGH", "yes");
     try {
@@ -771,6 +773,8 @@ describe("the shell environment of a session on OpenCode", () => {
       const claude = buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: OWNER });
       for (const [name, value] of Object.entries(shell)) expect(claude[name], name).toBe(value);
       expect(shell).not.toHaveProperty("ANTHROPIC_BASE_URL");
+      expect(shell).not.toHaveProperty("CLAUDE_API_KEY");
+      expect(shell).not.toHaveProperty("CLAUDE_CODE_SESSION_ACCESS_TOKEN");
       expect(shell).not.toHaveProperty("TOMO_LOG_FILE");
       expect(shell.ANTHROPIC_API_KEY).toBe(auth.method === "api-key" ? "sk-config" : undefined);
       expect(shell.TOMO_SESSION_KEY).toBe(OWNER);

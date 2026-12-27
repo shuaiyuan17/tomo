@@ -15,6 +15,7 @@ import {
   runClaudeRefresh,
   type RefreshOutcome,
 } from "../src/agent/usage.js";
+import { held, PASSED_PROBE, stubCredentialEnv } from "./helpers/credential-env.js";
 
 // The real spawn, observable: one test below swaps in a fake child so the
 // default refresh never starts a real Claude Code binary.
@@ -493,6 +494,20 @@ describe("buildUsageReport", () => {
         // stdin must not be an open pipe, or `claude -p` would wait on it.
         expect(seen.stdinIsPipe).toBe(false);
       } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("runs the binary on the default login's environment: without what no Claude CLI child gets, with the rest", async () => {
+      const { dir, bin } = stub(`require("node:fs").writeFileSync(process.argv[1] + ".env", JSON.stringify(process.env));`);
+      try {
+        const { every, profile } = stubCredentialEnv();
+        expect(await runClaudeRefresh(bin, { cwd: dir, timeoutMs: 10_000 })).toBe("completed");
+        const seen = JSON.parse(readFileSync(`${bin}.env`, "utf-8")) as Record<string, string>;
+        expect(held(seen, every)).toEqual([]);
+        expect(held(seen, [...profile, PASSED_PROBE])).toEqual([...profile, PASSED_PROBE]);
+      } finally {
+        vi.unstubAllEnvs();
         rmSync(dir, { recursive: true, force: true });
       }
     });

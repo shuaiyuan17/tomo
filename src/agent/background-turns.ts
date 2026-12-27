@@ -64,7 +64,7 @@ export interface BackgroundTurnsDeps {
   sessions: Pick<SessionStore, "hasEverHadEntry" | "listActiveEntries">;
   deferredTurns: Pick<DeferredGroupTurns, "reserve" | "add" | "place" | "mustWait" | "ran" | "drop">;
   /** Holds the turns of a session whose context is full and could not be compacted (context-block.ts). */
-  contextBlock: Pick<ContextBlock, "through">;
+  contextBlock: Pick<ContextBlock, "through" | "refusals">;
   groupBudget: GroupBudget;
   sandboxReload: Pick<GroupSandboxReload, "refresh">;
   subsessions: () => Pick<SubsessionService, "onCronFire" | "onBackgroundReport" | "onBackgroundTurnFailed"> | undefined;
@@ -105,8 +105,17 @@ function continuityTurnKind(prompt: string, usageSource: UsageSource): string {
  */
 export interface HeartbeatCarry {
   text: string;
-  compose(older: readonly string[]): string;
+  /** `older`: the texts carried, oldest first; `leftOut`: how many older ones did not fit. */
+  compose(older: readonly string[], leftOut: number): string;
 }
+
+/**
+ * How much held heartbeats' one-time texts may add to the turn that runs for
+ * them, in characters, newest first. That turn often goes into a session that
+ * has just stopped fitting and decides whether its block ends, so what it
+ * carries stays small; the older texts past it are counted, not sent.
+ */
+export const HEARTBEAT_CARRY_MAX_CHARS = 4_000;
 
 /** A heartbeat in the queue: its place in order, and what it carries. */
 interface HeldHeartbeat {
@@ -247,7 +256,16 @@ export class BackgroundTurns {
       kept: waiting?.rowId !== undefined,
       coalesce,
     }, async () => {
-      if (heartbeat) prompt = this.withCarried(key, prompt, heartbeat);
+      if (heartbeat) {
+        const carried = this.withCarried(key, prompt, heartbeat);
+        const refusals = this.deps.contextBlock.refusals(key);
+        try {
+          return await this.runContinuity(carried.prompt, key, audiences, turnKind, usageSource, taskId);
+        } finally {
+          // Refused for size, the texts stay for the heartbeat that tries next.
+          if (this.deps.contextBlock.refusals(key) === refusals) carried.take();
+        }
+      }
       if (audiences?.some((a) => isGroupSessionKey(a))) {
         return this.runGroupBackgroundTurn(
           key,
@@ -269,17 +287,31 @@ export class BackgroundTurns {
 
   /**
    * The prompt this heartbeat runs on: its own, or, when older heartbeats
-   * merged into it while held, one composed with what each of them said
-   * once. Their texts are taken, so none is told twice.
+   * merged into it while held, one composed with what the newest of them said
+   * once, within HEARTBEAT_CARRY_MAX_CHARS. `take` drops this one's text and
+   * every older one, so none is told twice; until then they stay.
    */
-  private withCarried(key: string, prompt: string, heartbeat: HeldHeartbeat): string {
-    const list = this.heartbeatCarry.get(key);
-    if (!list) return prompt;
-    const older = list.filter((c) => c.id < heartbeat.id).map((c) => c.text);
-    const rest = list.filter((c) => c.id > heartbeat.id);
-    if (rest.length > 0) this.heartbeatCarry.set(key, rest);
-    else this.heartbeatCarry.delete(key);
-    return older.length > 0 && heartbeat.carry ? heartbeat.carry.compose(older) : prompt;
+  private withCarried(key: string, prompt: string, heartbeat: HeldHeartbeat): { prompt: string; take: () => void } {
+    const take = () => {
+      const rest = (this.heartbeatCarry.get(key) ?? []).filter((c) => c.id > heartbeat.id);
+      if (rest.length > 0) this.heartbeatCarry.set(key, rest);
+      else this.heartbeatCarry.delete(key);
+    };
+    const older = (this.heartbeatCarry.get(key) ?? []).filter((c) => c.id < heartbeat.id).map((c) => c.text);
+    if (older.length === 0 || !heartbeat.carry) return { prompt, take };
+    const kept: string[] = [];
+    let room = HEARTBEAT_CARRY_MAX_CHARS;
+    for (const text of [...older].reverse()) {
+      if (text.length <= room) {
+        kept.unshift(text);
+        room -= text.length;
+        continue;
+      }
+      // The newest alone is too long: its start, rather than nothing.
+      if (kept.length === 0) kept.unshift(`${text.slice(0, room)}…`);
+      break;
+    }
+    return { prompt: heartbeat.carry.compose(kept, older.length - kept.length), take };
   }
 
   /**

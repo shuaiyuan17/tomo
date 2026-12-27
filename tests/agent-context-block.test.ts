@@ -16,6 +16,7 @@ vi.mock("../src/agent/session-rewind.js", async (original) => ({
   prepareSessionRewind: prepareRewind,
 }));
 
+import { HEARTBEAT_CARRY_MAX_CHARS } from "../src/agent/background-turns.js";
 import { FORCE_COMPACT_MAX_PER_HOUR } from "../src/agent/force-compactor.js";
 import type { SubsessionWakesDeps } from "../src/agent/subsessions/wakes.js";
 import { CronScheduler } from "../src/cron/scheduler.js";
@@ -283,6 +284,74 @@ describe("a session too full for a turn, after forced compaction gave up", () =>
       expect(markCleanStop).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("held heartbeats carry the newest script output within the budget, say how many older ones were left out, and keep it all when the turn is refused for size", async () => {
+    const { agent, tg } = await ownerSession();
+    try {
+      await untilCompactionGivesUp(agent, tg);
+      const before = modelCalls().length;
+      const beat = (i: number, output: string) => {
+        const compose = (older: readonly string[], leftOut = 0) =>
+          formatTomoEvent("heartbeat", [`Beat ${i}.`, output, ...(older.length ? [`Earlier (${leftOut} left out):`, ...older] : [])].join("\n"));
+        return agent.handleContinuity(compose([]), { carry: { text: `[${i}] ${output}`, compose } });
+      };
+      const big = (i: number) => `out${i}:${"x".repeat(1_500)}`;
+      for (let i = 1; i <= 5; i++) await beat(i, big(i));
+      await drainQueue(agent);
+
+      // A compaction loaded by hand lets the held heartbeat try; it is refused for size.
+      agentInternals(agent).forceCompactor.fileChanged(KEY);
+      await drainQueue(agent);
+      await waitFor(() => expect(modelCalls().slice(before).filter((p) => p.includes('type="heartbeat"'))).toHaveLength(1));
+      const refused = modelCalls().slice(before).find((p) => p.includes('type="heartbeat"'))!;
+      expect(refused).toContain("Beat 5.");
+      // Each text is about 1,500 characters: the newest two older ones fit, two are left out.
+      expect(refused).toContain("Earlier (2 left out):");
+      expect(refused).toContain("[4] out4:");
+      expect(refused).toContain("[3] out3:");
+      expect(refused).not.toContain("[2] out2:");
+      // Its own output and the framing besides; all five uncapped would be over 9,000.
+      expect(refused.length).toBeLessThan(HEARTBEAT_CARRY_MAX_CHARS + 3_500);
+      expect(agent.isContextBlocked(KEY)).toBe(true);
+
+      // A later heartbeat, once a turn gets through, still carries what the refused one did.
+      await beat(6, "out6");
+      await drainQueue(agent);
+      mockSdk.responseFn = (text) => (text.includes("better now?") ? "Yes." : "NO_REPLY");
+      await ownerWrites(agent, tg, "better now?");
+      await waitFor(() => expect(modelCalls().slice(before).filter((p) => p.includes("Beat 6."))).toHaveLength(1));
+      const ran = modelCalls().slice(before).find((p) => p.includes("Beat 6."))!;
+      expect(ran).toContain("[5] out5:");
+      expect(ran).toContain("Earlier (3 left out):");
+    } finally {
+      await agent.stop();
+    }
+  });
+
+  it("a held heartbeat whose older output alone is past the budget carries its start, not nothing", async () => {
+    const { agent, tg } = await ownerSession();
+    try {
+      await untilCompactionGivesUp(agent, tg);
+      const before = modelCalls().length;
+      const beat = (i: number, output: string) => {
+        const compose = (older: readonly string[], leftOut = 0) =>
+          formatTomoEvent("heartbeat", [`Beat ${i}.`, output, ...(older.length ? [`Earlier (${leftOut} left out):`, ...older] : [])].join("\n"));
+        return agent.handleContinuity(compose([]), { carry: { text: `[${i}] ${output}`, compose } });
+      };
+      await beat(1, `head-${"y".repeat(HEARTBEAT_CARRY_MAX_CHARS + 2_000)}-tail`);
+      await beat(2, "out2");
+      await drainQueue(agent);
+      mockSdk.responseFn = (text) => (text.includes("better now?") ? "Yes." : "NO_REPLY");
+      await ownerWrites(agent, tg, "better now?");
+      await waitFor(() => expect(modelCalls().slice(before).filter((p) => p.includes("Beat 2."))).toHaveLength(1));
+      const ran = modelCalls().slice(before).find((p) => p.includes("Beat 2."))!;
+      expect(ran).toContain("Earlier (0 left out):\n[1] head-yyy");
+      expect(ran).not.toContain("-tail");
+      expect(ran).toContain("y…");
+    } finally {
+      await agent.stop();
     }
   });
 

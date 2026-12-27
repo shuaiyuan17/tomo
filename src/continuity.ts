@@ -133,10 +133,10 @@ export class ContinuityRunner {
     const scriptOutput = this.script ? await runContinuityScript(this.script) : undefined;
     const body = `It is ${timestamp}.${weatherLine} Read CONTINUITY.md. This is free time — reflect, research, or prepare something useful.`;
     // The weather service's answer and the script's output come from outside.
-    const compose = (older: readonly string[]): string => formatTomoEvent(
+    const compose = (older: readonly string[], leftOut = 0): string => formatTomoEvent(
       "heartbeat",
       neutralizeTomoEventTags(`${body}${scriptOutput !== undefined ? `\n\n${scriptOutput}` : ""}${older.length > 0
-        ? `\n\nWhile this session could not take automated turns, earlier heartbeats' script printed (oldest first):\n\n${older.join("\n\n")}`
+        ? `\n\nWhile this session could not take automated turns, earlier heartbeats' script printed (oldest first${leftOut > 0 ? `; ${leftOut} older ${leftOut === 1 ? "one" : "ones"} left out for length` : ""}):\n\n${older.join("\n\n")}`
         : ""}`),
       { ts: now },
     );

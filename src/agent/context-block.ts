@@ -164,6 +164,7 @@ const realTimers: BackoffTimers = {
 
 export class ContextBlock {
   private readonly blocks = new Map<string, Block>();
+  private readonly refusalCount = new Map<string, number>();
   private readonly mayRunListeners: Array<(key: string) => void> = [];
   private readonly endedListeners: Array<(key: string, end: BlockEnd) => void> = [];
   private readonly now: () => number;
@@ -280,6 +281,7 @@ export class ContextBlock {
    * its next compaction is not due, so the caller starts none.
    */
   refused(key: string): "go" | "wait" {
+    this.refusalCount.set(key, this.refusals(key) + 1);
     const block = this.blocks.get(key);
     if (!block) return "go";
     const now = this.now();
@@ -296,6 +298,11 @@ export class ContextBlock {
     // Due: the caller tries now. Armed again first, so a try that cannot start is asked again.
     this.armRetry(key, block, now + CONTEXT_BLOCK_PROBE_GAP_MS);
     return "go";
+  }
+
+  /** How many turns on the key were refused for size in this process: a turn compares it before and after itself. */
+  refusals(key: string): number {
+    return this.refusalCount.get(key) ?? 0;
   }
 
   /** The block is over: a turn reached the model, or the session started over. The waiting turns run, in order. */

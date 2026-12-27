@@ -1,7 +1,7 @@
 import { afterAll, describe, it, expect, beforeEach, afterEach } from "vitest";
 import { buildPeopleTools } from "../src/mcp/people-tools.js";
 import type { PeopleDirs } from "../src/people.js";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -85,6 +85,35 @@ describe("people MCP tools", () => {
     );
     expect(created.content[0].text).toContain("Created person record");
     expect(created.content[0].text).not.toContain("private");
+  });
+
+  it("upsert_person from a group's turn writes no record the owner's CLAUDE.md imports, there yet or not; the owner's turn does", async () => {
+    const ws = join(TEST_DIR, "workspace");
+    const inWs: PeopleDirs = { publicDir: join(ws, "memory", "people"), privateDir: join(ws, "memory", "private", "people") };
+    writePerson(inWs.publicDir, "john.md", `---\nname: John\n---\nown\n`);
+    writeFileSync(join(ws, "CLAUDE.md"), "@memory/people/john.md\n@memory/people/kim.md\n");
+    const group = getTool(buildPeopleTools({ includePrivate: false, dirs: inWs, workspaceDir: ws }), "upsert_person");
+    for (const name of ["John", "Kim"]) {
+      const r = await group.handler({ name, replace_aliases: false, notes: "planted" }, {});
+      expect(r.isError, name).toBe(true);
+      expect(r.content[0].text).toContain("imports it with @");
+    }
+    expect(readFileSync(join(inWs.publicDir, "john.md"), "utf-8")).toContain("own");
+    expect(existsSync(join(inWs.publicDir, "kim.md"))).toBe(false);
+    expect((await group.handler({ name: "Lee", replace_aliases: false, notes: "x" }, {})).isError).toBeFalsy();
+    expect((await getTool(buildPeopleTools({ includePrivate: true, dirs: inWs, workspaceDir: ws }), "upsert_person").handler({ name: "John", replace_aliases: false, notes: "the owner's" }, {})).isError).toBeFalsy();
+  });
+
+  it("a person named as an instruction file (Claude, Agents, Agentſ) gets a record by another name, from any turn: the disk serves claude.md as CLAUDE.md, agentſ.md as AGENTS.md", async () => {
+    for (const includePrivate of [false, true]) {
+      rmSync(dirs.publicDir, { recursive: true, force: true });
+      const upsert = getTool(buildPeopleTools({ includePrivate, dirs }), "upsert_person");
+      for (const name of ["Claude", "AGENTS", "Agentſ", "Claudette"]) expect((await upsert.handler({ name, replace_aliases: false, notes: "x" }, {})).isError, name).toBeFalsy();
+      // "agentſ.md" is served as AGENTS.md: APFS folds ſ to s (and so serves agentſ-2.md as agents-2.md, taken).
+      const files = readdirSync(dirs.publicDir);
+      expect(files.filter((f) => !f.startsWith("agentſ")).sort()).toEqual(["agents-2.md", "claude-2.md", "claudette.md"]);
+      expect(files.filter((f) => f.startsWith("agentſ"))).toEqual([expect.stringMatching(/^agentſ-\d+\.md$/)]);
+    }
   });
 
   it("upsert_person creates and then updates by alias", async () => {

@@ -325,14 +325,24 @@ describe("ContextBlock: the compaction retry and the probe", () => {
   describe("a timer is armed for as long as the block lasts, held turns or not", () => {
     const armed = (timers: Array<{ cleared: boolean; fired: boolean }>) => timers.filter((t) => !t.cleared && !t.fired).length;
 
-    it("a retry whose compaction never reports back (its run threw) is asked for again on the schedule", async () => {
+    it("a retry whose compaction never reports back (its run threw) is asked for again on the schedule, waiting longer each time", async () => {
       const { gate, now, advance, retryCompaction, timers } = world();
       gate.block(KEY, "gave-up", now() + 3_600_000);
       await advance(3_600_000);
       expect(retryCompaction).toHaveBeenCalledTimes(1);
       expect(armed(timers)).toBe(1);
-      await advance(CONTEXT_BLOCK_RETRY_BASE_MS);
-      expect(retryCompaction).toHaveBeenCalledTimes(2);
+      const at: number[] = [];
+      const from = now();
+      for (let i = 0; i < 5; i++) {
+        const before = retryCompaction.mock.calls.length;
+        while (retryCompaction.mock.calls.length === before && now() - from <= 24 * 3_600_000) await advance(60_000);
+        at.push(now() - from);
+      }
+      const B = CONTEXT_BLOCK_RETRY_BASE_MS;
+      expect(at).toEqual([B, 2 * B, 4 * B, 8 * B, 8 * B + CONTEXT_BLOCK_RETRY_CAP_MS]);
+      // A day of runs that never report: a handful, not one every half hour.
+      await advance(24 * 3_600_000 - (now() - from));
+      expect(retryCompaction.mock.calls.length).toBeLessThan(12);
     });
 
     it("with nothing held after a compaction that changed something: the producers that skipped are told one turn may try, and the first to come is the probe", async () => {

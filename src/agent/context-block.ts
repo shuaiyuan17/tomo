@@ -129,6 +129,8 @@ interface Block {
   tryNext: boolean;
   /** Probing on that check, not after a compaction that changed something: if no turn comes, the schedule compacts again. */
   checking: boolean;
+  /** A compaction this started has not reported its end (`compacted`). */
+  retryRunning: boolean;
   retryTimer?: unknown;
   probeTimer?: unknown;
   held: HeldTurn[];
@@ -211,7 +213,7 @@ export class ContextBlock {
       return false;
     }
     const now = this.now();
-    const block: Block = { reason, since: now, phase: "blocked", probeInFlight: false, nextProbeAt: 0, failures: 0, retryAt: 0, tryNext: false, checking: false, held: [], logged: new Set() };
+    const block: Block = { reason, since: now, phase: "blocked", probeInFlight: false, nextProbeAt: 0, failures: 0, retryAt: 0, tryNext: false, checking: false, retryRunning: false, held: [], logged: new Set() };
     this.blocks.set(key, block);
     this.armRetry(key, block, Math.max(retryAt, now));
     log.warn({ sessionKey: key, reason, retryAt: new Date(block.retryAt).toISOString() },
@@ -226,6 +228,7 @@ export class ContextBlock {
   compacted(key: string, changed: boolean): void {
     const block = this.blocks.get(key);
     if (!block) return;
+    block.retryRunning = false;
     if (!changed) {
       // Probing: a probe's result re-arms the retry, and without one the
       // schedule's timer (armed by letOneTry) is still running.
@@ -518,6 +521,13 @@ export class ContextBlock {
       this.pump(key, block);
       return;
     }
+    if (block.retryRunning) {
+      // Started and never reported back (its run threw): counted as an
+      // attempt that did not help, so the next waits longer.
+      block.retryRunning = false;
+      block.failures++;
+      log.warn({ sessionKey: key }, "Context block: the last compaction retry never reported its end");
+    }
     if (this.compactPending(key)) {
       this.compacted(key, true);
       return;
@@ -545,7 +555,10 @@ export class ContextBlock {
     log.info({ sessionKey: key, outcome, waiting: block.held.length }, "Context block: trying the forced compaction again");
     // Started: its end comes back through `compacted`. A run that throws
     // never does, so the schedule's next step is armed meanwhile.
-    if (outcome === "started") this.armRetry(key, block, this.now() + this.retryDelay(block));
+    if (outcome === "started") {
+      block.retryRunning = true;
+      this.armRetry(key, block, this.now() + this.retryDelay(block));
+    }
     // Off: no compaction can be started from here, and only a turn's end asks
     // the compactor again. With every automated turn held that would never
     // come: one is let through, and its result decides as after a compaction.

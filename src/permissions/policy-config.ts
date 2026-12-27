@@ -211,6 +211,8 @@ export const CLI_LOADED_FILES: readonly string[] = [...CLI_INSTRUCTION_FILES, ".
 export const PROMPT_FILES: readonly string[] = ["SOUL.md", "AGENT.md", "IDENTITY.md", "CONTINUITY.md"];
 /** Nor a folder of this name, anywhere (agent/group-fs-policy.ts says why). */
 export const CLAUDE_FOLDER = ".claude";
+/** The CLI's durable cron jobs, in the `.claude` folder of the directory a session runs in. No group reads it. */
+export const CLI_SCHEDULED_TASKS_FILE = "scheduled_tasks.json";
 
 /** In a `.claude` folder, but not in a worktree kept in one (`.claude/worktrees/<name>`), which is a checkout like any other. */
 function inClaudeFolder(path: string): boolean {

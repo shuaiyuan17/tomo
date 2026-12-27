@@ -325,8 +325,16 @@ describe("sdkOptions allowedTools", () => {
   it("removes the CLI tools that have no use here, and keeps Workflow", () => {
     resetConfig();
     const { disallowedTools } = sdkOptions(internalServer);
-    expect(disallowedTools).toEqual(["AskUserQuestion", "ScheduleWakeup", "ListAgents"]);
+    expect(disallowedTools).toEqual(["AskUserQuestion", "ScheduleWakeup", "CronCreate", "CronList", "CronDelete", "ListAgents"]);
     expect(disallowedTools).not.toContain("Workflow");
+  });
+
+  it("turns the CLI's own scheduler off in every session: the owner's, a group's, a sub-session's and a space's", () => {
+    resetConfig();
+    for (const sessionKey of ["dm:shuai", "telegram:-100123", "task:s1", "space:s1"]) {
+      const { disallowedTools } = sdkOptions(internalServer, undefined, undefined, { sessionKey });
+      expect(disallowedTools, sessionKey).toEqual(expect.arrayContaining(["ScheduleWakeup", "CronCreate", "CronList", "CronDelete"]));
+    }
   });
 });
 

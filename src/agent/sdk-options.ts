@@ -45,6 +45,14 @@ import { takeoverHoldDenial } from "../browser-takeover/hold.js";
 import { browserTakeoverGuardHooks } from "./browser-takeover-guard.js";
 import { waitForRedaction, scrubDeep, WITHHELD_OUTPUT, withheldFallbackOutput, withholdDeep } from "../credentials/redactor.js";
 
+/**
+ * The CLI's own scheduler, off in every session: schedule_create is Tomo's.
+ * The CLI keeps a durable job, prompt included, in one file per workspace
+ * (`.claude/scheduled_tasks.json`) that every session there could list and
+ * cancel, a group's too, and nothing in Tomo delivers what a job fires.
+ */
+const CLI_SCHEDULER_TOOLS = ["ScheduleWakeup", "CronCreate", "CronList", "CronDelete"] as const;
+
 /** A `groupFullAccess` group's own session (permissions/group-policy.ts): set at session start, from config. */
 function fullAccessSession(sessionKey: string | undefined): boolean {
   return sessionKey !== undefined && resolveGroupPolicy(sessionKey, config).own.ownerEquivalent;
@@ -301,9 +309,9 @@ export function sdkOptions(
       ...externalMcpAllowedTools,
     ],
     // Nobody can answer AskUserQuestion here, and schedule_create is the
-    // scheduler. `fileWrite: false` groups get no writing file tools (the gate
-    // refuses them too). ListAgents: cross-session-guard.ts.
-    disallowedTools: ["AskUserQuestion", "ScheduleWakeup", ...CROSS_SESSION_DISALLOWED_TOOLS, ...(writesOffFor(sessionContext, isGroup && !unattended) ? [...FILE_WRITE_TOOLS] : [])],
+    // scheduler (CLI_SCHEDULER_TOOLS). `fileWrite: false` groups get no writing
+    // file tools (the gate refuses them too). ListAgents: cross-session-guard.ts.
+    disallowedTools: ["AskUserQuestion", ...CLI_SCHEDULER_TOOLS, ...CROSS_SESSION_DISALLOWED_TOOLS, ...(writesOffFor(sessionContext, isGroup && !unattended) ? [...FILE_WRITE_TOOLS] : [])],
     // "Skill" in allowedTools is deprecated in favour of `skills`. The SDK
     // appends `"Skill"` (or `"Skill(name)"` per entry) to the CLI's
     // --allowedTools only when `skills` is defined; "all" keeps every

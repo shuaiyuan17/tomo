@@ -25,7 +25,7 @@ import { detectFabricatedMarkers, markFabricatedText, recordFabricatedMarkers } 
 import { normalizeSendTarget } from "./send-target.js";
 import { noteDirectSend } from "./send-attempts.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
-import { ownerSessionKey } from "../owner.js";
+import { isOwnerHandle, ownerSessionKey } from "../owner.js";
 
 export type SendResult = { ok: true; note?: string; reacted?: ReactedMessage } | { ok: false; error: string };
 
@@ -755,18 +755,22 @@ export class ProactiveSendService {
   }
 
   /**
-   * May a turn a group has a part in send here? Only to the owner's session,
-   * or to a group chat admission lets in now (`OwnerRouter.isAllowed`): a
-   * session entry or a summon does not make a group one of the owner's.
-   * Anything else would be Tomo writing as the owner to whoever a group
-   * member names: a stranger, a channel, a phone number or email over the
-   * owner's iMessage account. Other allowlisted groups stay open: relaying
-   * between the owner's groups is what a group may ask for.
+   * May a turn a group has a part in send here? Both judged by the chat the
+   * text would land in, not the key it was named by (a stored reply target
+   * can point anywhere): the owner's session only on one of the owner's
+   * handles or their web chat, a group only where admission lets it in now
+   * (`OwnerRouter.isAllowed`; a session entry or a summon does not make a
+   * group one of the owner's). Anything else would be Tomo writing, from its
+   * Telegram bot or the owner's own iMessage account, to whoever a group
+   * member names. Other allowlisted groups stay open: relaying between the
+   * owner's groups is what a group may ask for.
    */
   private groupMayMessage({ sessionKey, replyTarget }: { sessionKey: string; replyTarget: ReplyTarget }): boolean {
-    if (config.owner && sessionKey === ownerSessionKey(config.owner)) return true;
-    // Asked of where it lands, not the key: a stored reply target could point elsewhere.
-    return isGroupSessionKey(sessionKey) && this.deps.isAllowedChat(replyTarget.channelName, replyTarget.chatId);
+    const { channelName, chatId } = replyTarget;
+    if (config.owner && sessionKey === ownerSessionKey(config.owner)) {
+      return channelName === "web" ? chatId === "owner" : isOwnerHandle(config.owner, channelName, chatId);
+    }
+    return isGroupSessionKey(sessionKey) && this.deps.isAllowedChat(channelName, chatId);
   }
 
   /** Resolve a send_message `target` (identity name or session key) to (sessionKey, replyTarget). */

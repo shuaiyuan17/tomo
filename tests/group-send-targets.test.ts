@@ -200,6 +200,19 @@ describe("send_message in direct mode, by caller and target", () => {
     expect(tg.delivered).toEqual([]);
   });
 
+  it("sends to the owner only where the owner is: a stored target that is not one of their handles is refused", async () => {
+    const { agent, tg } = await boot();
+    agentInternals(agent).sessions.setReplyTarget(DM, { channelName: "telegram", chatId: "999" });
+    for (const target of ["owner", "alex", DM]) {
+      expect(text(await send(agent, GROUP, [[GROUP]], { target, message: "hi", mode: "direct" })), target).toContain(REFUSAL);
+    }
+    expect(tg.delivered).toEqual([]);
+    // Named on one of the owner's handles, it lands there.
+    const named = await send(agent, GROUP, [[GROUP]], { target: `telegram:${OWNER_TG}`, message: "hi", mode: "direct" });
+    expect(named.isError, text(named)).toBeFalsy();
+    expect(tg.delivered.map((d) => d.chatId)).toEqual([OWNER_TG]);
+  });
+
   it("refuses before reply_to or an attachment is looked at, and nothing is recorded", async () => {
     const { agent, tg } = await boot();
     const before = agentInternals(agent).sessions.get(UNKNOWN).messages.length;

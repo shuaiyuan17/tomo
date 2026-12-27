@@ -624,8 +624,8 @@ export function buildAgentParts(state: AgentState) {
     isStopping: () => state.stopping,
   } satisfies AllDeps<UsageLimitWakesDeps, "now">);
   ports.usageLimitWakes.set(usageLimitWakes);
-  // What skipped or held its turn for a full context asks again once the session takes turns.
-  contextBlock.onMayRun((key) => { wakes.reopened(key); usageLimitWakes.reopened(key); });
+  // What skipped or held its turn for a full context asks again once the session takes turns (a group's messages kept back by its window included).
+  contextBlock.onMayRun((key) => { ports.inboundQueue.get().releaseHeldBack(key); wakes.reopened(key); usageLimitWakes.reopened(key); });
   const interruptedNotices = new InterruptedAgentNotices({
     runningAgents: () => runningAgents,
     sessions: () => sessions,
@@ -813,13 +813,13 @@ export function buildAgentParts(state: AgentState) {
     isRestoring: () => commands.isRestoring,
     // `text`: the message's words as its transcript line has them (formatGroupText), for react_to_message's Target.
     recordLatestInboundMessage: (key, channel, message, text) => proactive.recordLatestInboundMessage(key, channel, message, text),
-    deferInbound: (key, items, refused) => ports.inboundQueue.get().deferInbound(key, items, refused),
+    queue: () => ports.inboundQueue.get(),
     voiceReplier: () => state.voiceReplier,
     ownerNotices,
     transcript: inboundTranscript,
     strictNudge,
     usageLimitWakes,
-    contextBlocked: (key) => contextBlock.wouldHold(key),
+    contextBlock,
   } satisfies AllDeps<InboundTurnsDeps>);
   /** Whether inbound may steer into a running turn (agent/inbound-queue.ts). */
   const steering = new SteeringGate({

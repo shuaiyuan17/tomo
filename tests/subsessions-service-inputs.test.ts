@@ -668,6 +668,20 @@ describe("SubsessionService: append-only inputs and one recovery phase", () => {
     }
   });
 
+  it("a pause marks nothing seen that no turn carried", async () => {
+    const h = harness({}, working((turn, hh) => {
+      // Arrives during the turn, which does not carry it; the next turn is gated.
+      hh.service.relay("s1", "a later note");
+      hh.quota = 95;
+    }));
+    h.service.start();
+    spawn(h);
+    await flush();
+    expect(h.turns).toHaveLength(1);
+    expect(h.store.get("s1")).toMatchObject({ status: "waiting", pausedBy: { kind: "quota" }, heldThrough: 1, seenThrough: 0 });
+    h.service.stop();
+  });
+
   it("consumes only the inputs a turn carried, not ones that arrived during it", async () => {
     let n = 0;
     const h = harness({}, working((turn, hh) => {

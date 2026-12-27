@@ -363,6 +363,11 @@ describe("the verdict", () => {
     expect(result.markdown.split("\n")[2]).toBe("**Needs a person's review:** credentials.");
     expect(report({ findings: [], review: [], reasons: new Map(), enforce: true }).fail).toBe(false);
   });
+
+  it("a reason cannot break out of its table cell", () => {
+    const { markdown } = report({ findings: [found[1]], review: [], reasons: new Map([["fixtures", String.raw`a \| b` + "\nc"]]), enforce: true });
+    expect(markdown).toContain(String.raw`| a \\\| b c |`);
+  });
 });
 
 describe("on a git repository", () => {

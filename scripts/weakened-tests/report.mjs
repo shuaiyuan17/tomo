@@ -49,7 +49,8 @@ export function report({ findings, review, reasons, enforce, note }) {
   const kinds = KINDS.filter((k) => findings.some((f) => f.kind === k));
   const missing = kinds.filter((k) => !reasons.has(k));
   const fail = enforce && missing.length > 0;
-  const cell = (text) => text.replace(/\|/g, "\\|").replace(/\n/g, " ");
+  // A table cell: a backslash is escaped first, or one before a pipe would undo the pipe's escape.
+  const cell = (text) => text.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\n/g, " ");
   const out = [`## ${HEADING}`, ""];
   if (review.length > 0) {
     out.push(`**Needs a person's review:** ${review.map((r) => r.reason).join("; ")}.`, "");

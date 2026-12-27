@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { credentialEnvNamesIn, readsEnvIn } from "./helpers/cli-binary.js";
+import { credentialEnvNamesIn, credentialInventory, occursIn, readsEnvIn } from "./helpers/cli-binary.js";
 
 // Where a name ends in the CLI's binary, on the shapes it takes there: names
 // glued to the next one, to a camelCase word, to a message, to lower case.
@@ -53,5 +53,18 @@ describe("cutting env names out of the CLI's binary", () => {
     expect(readsEnvIn("X_TOKENNODE_OPTIONS", "X_TOKEN")).toBe(true);
     expect(readsEnvIn("CLAUDE_CODE_X_TURNSCLAUDE_CODE_Y", "CLAUDE_CODE_X")).toBe(false);
     expect(readsEnvIn("A_CLAUDE_CODE_X ", "CLAUDE_CODE_X")).toBe(false);
+  });
+
+  it("judges the recorded list the same in every platform's build: a name the scan misses here is gone only when it is not there at all", () => {
+    // Where the name sits decides whether the scan cuts it out: here it is glued to a word it does not know.
+    const linux = "x CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_MEMORY_API_TOKENSQLITE_OPEN_SHAREDCACHE";
+    expect(credentialEnvNamesIn(linux)).toEqual(["CLAUDE_CODE_OAUTH_TOKEN"]);
+    expect(credentialInventory(linux, ["CLAUDE_CODE_MEMORY_API_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"])).toEqual({ seen: ["CLAUDE_CODE_OAUTH_TOKEN"], added: [], gone: [] });
+    // A new name the scan finds is added, whatever is recorded; a recorded name with no trace left is gone.
+    expect(credentialInventory(linux, ["CLAUDE_CODE_MEMORY_API_TOKEN", "CLAUDE_CODE_SLACK_TAG_TOKEN"])).toEqual({
+      seen: ["CLAUDE_CODE_OAUTH_TOKEN"], added: ["CLAUDE_CODE_OAUTH_TOKEN"], gone: ["CLAUDE_CODE_SLACK_TAG_TOKEN"],
+    });
+    expect(occursIn("A_CLAUDE_CODE_X ", "CLAUDE_CODE_X")).toBe(false);
+    expect(occursIn("TF_BUILDCLAUDE_CODE_XSQLITE_Y", "CLAUDE_CODE_X")).toBe(true);
   });
 });

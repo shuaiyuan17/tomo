@@ -83,7 +83,34 @@ export function credentialEnvNamesIn(text: string): string[] {
   return [...seen].sort();
 }
 
-/** `credentialEnvNamesIn` over the bundled CLI's binary. */
-export function cliCredentialEnvNames(): string[] {
-  return credentialEnvNamesIn(cliBinary());
+/**
+ * Whether `name` is in `text` other than as the tail of a longer name. What
+ * follows it is not looked at, so the answer is the same in every platform's
+ * build of the CLI; a name that is only ever the head of a longer one counts.
+ */
+export function occursIn(text: string, name: string): boolean {
+  for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) if (at === 0 || text[at - 1] !== "_") return true;
+  return false;
+}
+
+/**
+ * The credential names `text` shows, against the recorded list. `added`: what
+ * the scan finds that is not recorded. `gone`: a recorded name that is not in
+ * `text` at all. Each platform's build orders its strings its own way, so the
+ * scan can miss a name in one that it cuts out in another (one glued to an
+ * unknown word); the list holds them all, and a name the scan misses here is
+ * gone only when `occursIn` finds no trace of it either.
+ */
+export function credentialInventory(text: string, recorded: readonly string[]): { seen: string[]; added: string[]; gone: string[] } {
+  const seen = credentialEnvNamesIn(text);
+  return {
+    seen,
+    added: seen.filter((name) => !recorded.includes(name)),
+    gone: recorded.filter((name) => !seen.includes(name) && !occursIn(text, name)),
+  };
+}
+
+/** `credentialInventory` of the bundled CLI's binary. */
+export function cliCredentialInventory(recorded: readonly string[]): ReturnType<typeof credentialInventory> {
+  return credentialInventory(cliBinary(), recorded);
 }

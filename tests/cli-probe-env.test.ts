@@ -10,8 +10,8 @@ import { subscriptionProfileEnv } from "../src/agent/subscription-profiles.js";
 import { CLI_CREDENTIAL_ENV } from "../src/agent/cli-credential-env.js";
 import { closeProbes, fakeApi, toolResults, waitFor, type FakeMessagesApi } from "./helpers/cli-probe.js";
 import { openTomoSession } from "./helpers/cli-probe-tomo.js";
-import { cliCredentialEnvNames, cliReadsEnv } from "./helpers/cli-binary.js";
-import { CLI_CONTRACT, contractDiff } from "./helpers/cli-contract.js";
+import { cliCredentialInventory, cliReadsEnv } from "./helpers/cli-binary.js";
+import { CLI_CONTRACT } from "./helpers/cli-contract.js";
 
 // The env and inline settings Tomo hands the REAL CLI, one by one: that the
 // CLI reads each name, and, where an offline turn can show it, that each does
@@ -65,12 +65,14 @@ describe("the env names Tomo hands the CLI", () => {
   });
 
   it("the credential and provider names this CLI reads are the ones last reviewed, each decided, and a profile's CLI keeps only those passed", () => {
-    const seen = cliCredentialEnvNames();
-    expect(contractDiff(seen, CLI_CONTRACT.credentialEnv), "The CLI reads other credential or provider names. For each added one: what does it do (probe it)? Decide it in CLI_CREDENTIAL_ENV (src/agent/cli-credential-env.ts), then update credentialEnv in tests/fixtures/cli-contract.json").toEqual({ added: [], gone: [] });
-    expect(seen.filter((name) => !(name in CLI_CREDENTIAL_ENV)), "A credential name the CLI reads is not decided: add it to CLI_CREDENTIAL_ENV with its scope and why (stripped when in doubt)").toEqual([]);
-    const base = Object.fromEntries(seen.map((name) => [name, "probe"]));
-    const kept = Object.keys(subscriptionProfileEnv({ name: "probe", configDir: "/probe-profile" } as never, base)).filter((name) => seen.includes(name)).sort();
-    expect(kept).toEqual(seen.filter((name) => CLI_CREDENTIAL_ENV[name]![0] === "pass").sort());
+    const { seen, added, gone } = cliCredentialInventory(CLI_CONTRACT.credentialEnv);
+    expect({ added, gone }, "The CLI reads other credential or provider names. For each added one: what does it do (probe it)? Decide it in CLI_CREDENTIAL_ENV (src/agent/cli-credential-env.ts), then update credentialEnv in tests/fixtures/cli-contract.json").toEqual({ added: [], gone: [] });
+    // The recorded list is every platform's build at once: what this build shows is in it, and each name in it is decided.
+    const names = [...new Set([...seen, ...CLI_CONTRACT.credentialEnv])].sort();
+    expect(names.filter((name) => !(name in CLI_CREDENTIAL_ENV)), "A credential name the CLI reads is not decided: add it to CLI_CREDENTIAL_ENV with its scope and why (stripped when in doubt)").toEqual([]);
+    const base = Object.fromEntries(names.map((name) => [name, "probe"]));
+    const kept = Object.keys(subscriptionProfileEnv({ name: "probe", configDir: "/probe-profile" } as never, base)).filter((name) => names.includes(name)).sort();
+    expect(kept).toEqual(names.filter((name) => CLI_CREDENTIAL_ENV[name]![0] === "pass"));
   });
 });
 

@@ -6,7 +6,7 @@ import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
 import { isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, sessionKind, spaceIdFromSessionKey } from "../sessions/keys.js";
 import { localDateTag } from "../lcm/blocks.js";
 import type { ForceCompactReport } from "../lcm/force-compact.js";
-import { CONTEXT_BLOCK_RETRY_BASE_MS, ContextBlock, type CompactorBlock, type ContextBlockReason, type DroppedHeldTurn } from "./context-block.js";
+import { CONTEXT_BLOCK_RETRY_BASE_MS, ContextBlock, type BlockEnd, type CompactorBlock, type ContextBlockReason, type DroppedHeldTurn } from "./context-block.js";
 import type { ForceCompactHold } from "./live-session-manager-deps.js";
 import type { QueryResult } from "./sdk-result.js";
 import type { RunningTaskRecord } from "./running-agents-ledger.js";
@@ -60,7 +60,7 @@ export interface ForceCompactorDeps {
   /** Record that these local days (YYYY-MM-DD, all before today) lost their daily memory pass to the compaction (`memory_runs`, one row per day however often). Owner's DM only. */
   memoryPassSkipped?(days: string[]): void;
   /** Holds the automated turns of a session this could not shrink (context-block.ts). Absent: none is held. */
-  gate?: Pick<ContextBlock, "block" | "compacted" | "refused" | "open" | "isBlocked">;
+  gate?: Pick<ContextBlock, "block" | "compacted" | "refused" | "open" | "isBlocked"> & Partial<Pick<ContextBlock, "onEnded">>;
   now?: () => number;
 }
 
@@ -83,11 +83,18 @@ export class ForceCompactor {
   private refusedForSize = new Set<string>();
   /** Bumped when a key's conversation starts over: a run that began on the old one settles nothing. */
   private conversations = new Map<string, number>();
+  /** Keys whose current block the owner was told of ("paused"): its end is told too. */
+  private pausedTold = new Set<string>();
+  /** Keys whose block the owner is ending themselves (/new, /rewind, a move to OpenCode): its end is not told. */
+  private ownerEnding = new Set<string>();
+  /** A held key's own retry that worked: its notice goes out with the block's end, as one. */
+  private compactedWhileHeld = new Map<string, OwnerText>();
   private readonly now: () => number;
   private readonly shutdown = new AbortController();
 
   constructor(private readonly deps: ForceCompactorDeps) {
     this.now = deps.now ?? (() => Date.now());
+    deps.gate?.onEnded?.((key, end) => this.tellResumed(key, end));
   }
 
   /** Off at 0 and at 100, for both triggers. */
@@ -178,6 +185,7 @@ export class ForceCompactor {
    * automated turn and tell the owner a second time. The gate opens.
    */
   startedOver(key: string, why = "the session started over"): void {
+    if (this.gateFor(key)?.isBlocked(key)) this.ownerEnding.add(key);
     this.conversations.set(key, this.conversationOf(key) + 1);
     this.runs.delete(key);
     this.refusedForSize.delete(key);
@@ -208,9 +216,11 @@ export class ForceCompactor {
   /**
    * The key's file changed outside a forced compaction (a /rewind, a compact
    * the session loaded): the refusal was of the file as it was, and one held
-   * turn may try the new one. The runs this hour still count.
+   * turn may try the new one. The runs this hour still count. `byOwner`: the
+   * owner did it (/rewind), so the block's end is not told.
    */
-  fileChanged(key: string): void {
+  fileChanged(key: string, byOwner = false): void {
+    if (byOwner && this.gateFor(key)?.isBlocked(key)) this.ownerEnding.add(key);
     this.refusedForSize.delete(key);
     this.failedInARow.delete(key);
     this.gateFor(key)?.compacted(key, true);
@@ -231,8 +241,39 @@ export class ForceCompactor {
       return;
     }
     this.pausedNoticeAt.set(key, now);
+    this.pausedTold.add(key);
     void this.deps.notifyOwner(ownerT("notices")("forceCompact.paused", { session: this.sessionName(key) }))
       .catch((err) => log.warn({ err, key }, "Could not tell the owner about a session whose automated turns are paused"));
+  }
+
+  /**
+   * A block ended and what it held has settled (ContextBlock.onEnded). The
+   * owner told it began hears one line: it fits again, how many paused turns
+   * ran, how many scheduled jobs were too late; with the compaction's own
+   * notice when Tomo's retry is what made it fit. Not when nothing was held,
+   * nor when the owner ended it (/new, /rewind, a move to OpenCode). It counts
+   * toward the paused notice's hour, so a block that comes and goes says so
+   * at most once an hour.
+   */
+  private tellResumed(key: string, end: BlockEnd): void {
+    const compacted = this.compactedWhileHeld.get(key);
+    this.compactedWhileHeld.delete(key);
+    const told = this.pausedTold.delete(key);
+    const byOwner = this.ownerEnding.delete(key);
+    const t = ownerT("notices");
+    const resumed = told && !byOwner && end.ran + end.late > 0;
+    if (!resumed) {
+      if (compacted) void this.deps.notifyOwner(compacted).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
+      return;
+    }
+    this.pausedNoticeAt.set(key, this.now());
+    const parts = [
+      compacted ? joinText([compacted, t("forceCompact.resumedAfterCompact")], " ") : t("forceCompact.resumed", { session: this.sessionName(key) }),
+      ...(end.ran > 0 ? [t("forceCompact.resumedRan", { count: end.ran })] : []),
+      ...(end.late > 0 ? [t("forceCompact.resumedLate", { count: end.late })] : []),
+    ];
+    void this.deps.notifyOwner(joinText(parts, " "))
+      .catch((err) => log.warn({ err, key }, "Could not tell the owner that a session's automated turns are back on"));
   }
 
   /**
@@ -250,7 +291,11 @@ export class ForceCompactor {
       this.refusedForSize.delete(key);
       this.deps.gate?.open(key, "a turn reached the model");
     }
-    if (reason === "prompt-too-long") this.refusedForSize.add(key);
+    if (reason === "prompt-too-long") {
+      this.refusedForSize.add(key);
+      // What the owner did did not end it: an end later is Tomo's to tell.
+      this.ownerEnding.delete(key);
+    }
     return reason === "prompt-too-long" && this.deps.gate?.refused(key) === "wait";
   }
 
@@ -430,8 +475,13 @@ export class ForceCompactor {
     const recovered = reason === "threshold";
     const t = ownerT("notices");
     log[recovered ? "info" : "error"]({ key, result: recovered ? "recovered" : "still-over", before: pending.before, after: pending.after }, "Forced compaction result");
-    // A retry of a held session that did not help is not told again.
+    // A retry of a held session that did not help is not told again; one
+    // that did is told with the block's end, which this turn brings.
     if (!recovered && pending.quiet) return;
+    if (recovered && pending.quiet && this.gateFor(key)?.isBlocked(key)) {
+      this.compactedWhileHeld.set(key, pending.notice);
+      return;
+    }
     const text = recovered ? pending.notice : t("forceCompact.stillOver", { session: pending.session, before: pending.before, after: pending.after });
     void this.deps.notifyOwner(text).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
   }

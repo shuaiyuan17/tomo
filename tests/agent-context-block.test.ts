@@ -298,6 +298,8 @@ describe("a session too full for a turn, after forced compaction gave up", () =>
         await waitFor(() => expect(modelCalls()).toHaveLength(before + 1));
         expect(modelCalls().at(-1)).toContain("Say good morning");
         await expect(cron).resolves.toBe(true);
+        // The owner ended it: no "back on" notice.
+        await expectNoChangeFor(() => expect(tg.sent.filter((m) => /back on/.test(m.text))).toEqual([]));
       } finally {
         await agent.stop();
       }
@@ -345,6 +347,7 @@ describe("a session too full for a turn, after forced compaction gave up", () =>
         await expect(cron).resolves.toBe(true);
         await expect(notice).resolves.toBe(true);
         expect(agent.isContextBlocked(KEY)).toBe(false);
+        await expectNoChangeFor(() => expect(tg.sent.filter((m) => /back on/.test(m.text))).toEqual([]));
       } finally {
         await agent.stop();
       }
@@ -489,6 +492,11 @@ describe("a scheduled job held for a full context, with the real scheduler", () 
       expect(after.nextRunAt).toBe(dueAt + 3 * HOUR);
       expect(after.skipNotice).toMatchObject({ count: 1, windowMs: 30 * 60_000 });
       expect(after.lastRunId).toBe(after.lastCompletedRunId);
+      // The owner, told the session was paused, hears it is back, with the job too late to run counted.
+      await waitFor(() => expect(tg.sent.map((m) => m.text)).toContain(
+        "✅ The context of your conversation fits again, and its automated turns are back on. 1 scheduled job was skipped as too late.",
+      ));
+      expect(tg.sent.filter((m) => /back on/.test(m.text))[0]!.chatId).toBe("12345");
 
       // The next poll tells the owner, in the scheduler's own words.
       tg.clearDelivered();
@@ -517,6 +525,9 @@ describe("a scheduled job held for a full context, with the real scheduler", () 
       expect(after.lastStatus).toBe("ok");
       expect(after.skipNotice ?? null).toBeNull();
       expect(after.nextRunAt).toBe(dueAt + HOUR);
+      await waitFor(() => expect(tg.sent.map((m) => m.text)).toContain(
+        "✅ The context of your conversation fits again, and its automated turns are back on. 1 paused turn ran.",
+      ));
     } finally {
       vi.useRealTimers();
       await agent.stop();

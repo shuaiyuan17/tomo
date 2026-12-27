@@ -85,6 +85,16 @@ export interface HeldTurnInfo {
   onHeld?: () => void;
   /** Shutdown found it still waiting; it resolves false right after. */
   onShutdown?: () => void;
+  /** Asked once it has settled: it was not run, being too late (a scheduled job past its window). */
+  late?: () => boolean;
+}
+
+/** What became of the turns held in a block that ended, once they have all settled. */
+export interface BlockEnd {
+  /** Held turns that ran (the probe that ended the block among them). */
+  ran: number;
+  /** Held turns not run as too late. */
+  late: number;
 }
 
 export interface ContextBlockDeps {
@@ -131,6 +141,8 @@ interface Block {
   checking: boolean;
   /** A compaction this started has not reported its end (`compacted`). */
   retryRunning: boolean;
+  /** The held turn running as the probe, while it runs. */
+  probeTurn?: HeldTurn;
   retryTimer?: unknown;
   probeTimer?: unknown;
   held: HeldTurn[];
@@ -153,6 +165,7 @@ const realTimers: BackoffTimers = {
 export class ContextBlock {
   private readonly blocks = new Map<string, Block>();
   private readonly mayRunListeners: Array<(key: string) => void> = [];
+  private readonly endedListeners: Array<(key: string, end: BlockEnd) => void> = [];
   private readonly now: () => number;
   private readonly timers: BackoffTimers;
   private stopped = false;
@@ -197,6 +210,11 @@ export class ContextBlock {
    */
   onMayRun(listener: (key: string) => void): void {
     this.mayRunListeners.push(listener);
+  }
+
+  /** Told when a block has ended and every turn it held has settled: how many ran, how many were too late. */
+  onEnded(listener: (key: string, end: BlockEnd) => void): void {
+    this.endedListeners.push(listener);
   }
 
   /**
@@ -289,8 +307,32 @@ export class ContextBlock {
     this.clearProbeTimer(block);
     log.info({ sessionKey: key, why, waiting: block.held.length, heldForMs: this.now() - block.since },
       "Automated turns resumed: the session's context fits again");
+    const turns = [...(block.probeInFlight && block.probeTurn ? [block.probeTurn] : []), ...block.held];
     for (const turn of block.held.splice(0)) this.resume(key, turn, false);
     this.tellMayRun(key);
+    void Promise.allSettled(turns.map((t) => t.done)).then(() => {
+      if (this.stopped) return;
+      const late = turns.filter((t) => this.wasLate(t)).length;
+      this.tellEnded(key, { ran: turns.length - late, late });
+    });
+  }
+
+  private wasLate(turn: HeldTurn): boolean {
+    try {
+      return turn.info.late?.() === true;
+    } catch {
+      return false;
+    }
+  }
+
+  private tellEnded(key: string, end: BlockEnd): void {
+    for (const listener of this.endedListeners) {
+      try {
+        listener(key, end);
+      } catch (err) {
+        log.warn({ err, sessionKey: key }, "A context-block listener failed");
+      }
+    }
   }
 
   private tellMayRun(key: string): void {
@@ -426,7 +468,9 @@ export class ContextBlock {
       return;
     }
     block.probeInFlight = true;
-    this.resume(key, block.held.shift()!, true);
+    const turn = block.held.shift()!;
+    block.probeTurn = turn;
+    this.resume(key, turn, true);
   }
 
   /** Back through the session's queue. Asked again when its turn comes: the key may be blocked again by then. */
@@ -444,9 +488,13 @@ export class ContextBlock {
         return;
       }
       const probe = asProbe && block.probeInFlight && block.phase === "probing";
-      if (!probe && asProbe) block.probeInFlight = false;
+      if (!probe && asProbe) {
+        block.probeInFlight = false;
+        block.probeTurn = undefined;
+      }
       if (probe || (block.held.length === 0 && this.probeFree(block))) {
         block.probeInFlight = true;
+        block.probeTurn = turn;
         end = await this.runProbe(key, block, () => turn.run(true));
         return;
       }
@@ -476,6 +524,7 @@ export class ContextBlock {
   private probeEnded(key: string, block: Block): void {
     if (this.blocks.get(key) !== block) return;
     block.probeInFlight = false;
+    block.probeTurn = undefined;
     if (block.phase !== "probing") return;
     block.nextProbeAt = this.now() + CONTEXT_BLOCK_PROBE_GAP_MS;
     this.clearProbeTimer(block);

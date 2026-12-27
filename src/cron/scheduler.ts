@@ -349,6 +349,7 @@ export class CronScheduler {
                   logStaleSkip(stale);
                   this.nextOwnerReportAt = 0;
                   gone = true;
+                  opts?.onLate?.();
                   return false;
                 }
                 const again = this.store.markStarted(jobId, Date.now());

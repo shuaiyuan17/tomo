@@ -566,7 +566,7 @@ export function buildAgentParts(state: AgentState) {
     workspaceDir: () => config.workspaceDir,
     sdkSessionsDir: () => config.sdkSessionsDir,
     // A shorter conversation may fit: one held turn tries it.
-    rewound: (key) => ports.forceCompactor.get().fileChanged(key),
+    rewound: (key) => ports.forceCompactor.get().fileChanged(key, true),
   } satisfies AllDeps<RewindCoordinatorDeps>);
   /** Group turns waiting until the owner's session can be reloaded without their private context. */
   const deferredTurns = new DeferredGroupTurns({

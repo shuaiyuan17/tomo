@@ -575,7 +575,9 @@ export class BackgroundTurns {
     };
     // The owner asked for this turn (a compact from the web UI): never held.
     if (options.whenContextFull === "run") return run();
+    let late = false;
     return this.deps.contextBlock.through(key, {
+      late: () => late,
       kind: cronTurnKind(message, options),
       category: options.jobId || options.usageSource === "delegate" ? "other" : "systemNotice",
       kept: options.jobId !== undefined || waiting?.rowId !== undefined,
@@ -583,7 +585,7 @@ export class BackgroundTurns {
       // A scheduled job waits as one does for a busy session: due again on disk, claimed again when it runs.
       onHeld: () => options.whileWaiting?.release(),
       onShutdown: () => options.onShutdown?.("refused"),
-    }, async (held) => (held && options.whileWaiting?.claim({ skipIfStale: true }) === false ? false : run()));
+    }, async (held) => (held && options.whileWaiting?.claim({ skipIfStale: true, onLate: () => { late = true; } }) === false ? false : run()));
   }
 
   private cronBackgroundTurn(message: string, options: CronTurnOptions): BackgroundTurn {

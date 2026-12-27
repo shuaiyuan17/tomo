@@ -100,9 +100,9 @@ export interface CronTurnOptions {
    * when it starts waiting (due again on disk), `claim` before each attempt
    * (false: do not run). `skipIfStale` after a hold for a full context, which
    * can last hours: a run then past its window is skipped as the scheduler's
-   * scan skips it, not run late.
+   * scan skips it, not run late, and `onLate` is told.
    */
-  whileWaiting?: { release(): void; claim(opts?: { skipIfStale?: boolean }): boolean };
+  whileWaiting?: { release(): void; claim(opts?: { skipIfStale?: boolean; onLate?: () => void }): boolean };
   /** The turn ended with no reply text and not by the model's choice (see
    *  TurnSpec.onEmpty). Carried through every handoff. */
   onEmpty?: () => void;

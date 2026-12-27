@@ -12,6 +12,10 @@ export const notices = {
     failed: "⚠️ {{session}}的上下文满了（{{before}}%），Tomo 没能自己压缩它（卡在 prune/总结/归档改写）。什么都没改，详情见日志（\"Forced compaction result\"）。手动办法：对该会话跑 `tomo lcm prune-tools` 和 `tomo lcm daily`，或 /new。",
     gaveUp: "⚠️ {{session}}的上下文一直在涨满：过去一小时 Tomo 已经强制压缩了 {{count}} 次，暂时不再尝试。请看一下。",
     paused: "⚠️ {{session}}的上下文满了，Tomo 自己压缩也没能压下来。在恢复之前，这里的自动轮次（定时任务、heartbeat、子会话汇报、系统通知）先暂停、不再运行：跑了也只会失败。你自己发的消息照常处理。解决办法：对该会话跑 `tomo lcm prune-tools` 和 `tomo lcm daily`，或用 /new 重开。Tomo 之后也会自己再试压缩。恢复后暂停的轮次会补跑，但已经错过太久的定时任务会跳过，等下一次再跑。如果 Tomo 在那之前停止，只有定时任务会保留，其余丢掉的 Tomo 会告诉你。",
+    resumed: "✅ {{session}}的上下文又放得下了，自动轮次已恢复。",
+    resumedAfterCompact: "自动轮次已恢复。",
+    resumedRan_other: "暂停的轮次中有 {{count}} 个已运行。",
+    resumedLate_other: "有 {{count}} 个定时任务因为太晚而跳过。",
     heldDropped_other: "⚠️ Tomo 停止时，有 {{count}} 个自动轮次（{{kinds}}）因为会话上下文已满而在暂停中。它们没有运行，重启后也不会再运行。定时任务会保留，到时间照常运行。",
     heldKind: {
       heartbeat: "heartbeat",

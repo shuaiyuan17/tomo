@@ -534,8 +534,11 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
     await vi.waitFor(() => expect(ran).toEqual(["job"]));
     expect(typeof held === "boolean" ? held : await held.deferred).toBe(true);
     expect(gate.isBlocked("dm:owner")).toBe(false);
-    // The owner hears that it worked.
-    expect(deps.notifyOwner.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(/compacted it itself — now about 40%/)]);
+    // The owner hears that it worked, in one notice with what the block's end let run.
+    await vi.waitFor(() => expect(deps.notifyOwner).toHaveBeenCalled());
+    expect(deps.notifyOwner.mock.calls.map((c) => String(c[0]))).toEqual([
+      expect.stringMatching(/^🗜️ The context of your conversation was full \(100%\), so Tomo compacted it itself — now about 40%\..* Its automated turns are back on\. 1 paused turn ran\.$/),
+    ]);
   });
 
   it("a retry that does not help says nothing more to the owner, and the turn that tried is the only one spent", async () => {
@@ -605,6 +608,109 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
     await advance(5 * 60 * 60_000);
     expect(hold.mock.calls.length).toBeGreaterThan(holds);
     expect(gate.isBlocked("dm:owner")).toBe(true);
+  });
+
+  describe("the owner hears that a block ended (resumed)", () => {
+    const resumed = (deps: { notifyOwner: { mock: { calls: unknown[][] } } }) =>
+      deps.notifyOwner.mock.calls.map((c) => String(c[0])).filter((t) => /back on|自动轮次已恢复/.test(t));
+    const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+    /** Gives up, holds `n` turns (each a scheduled job, `late` the ones too late), and returns them. */
+    async function heldSession(n: number, late: number[] = [], over: Parameters<typeof gated>[0] = {}) {
+      const w = gated(over);
+      for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await w.refusedTurn();
+      const ends = [];
+      for (let i = 0; i < n; i++) ends.push(await w.gate.through("dm:owner", { kind: `job${i}`, late: () => late.includes(i) }, async () => true));
+      w.deps.notifyOwner.mockClear();
+      return { ...w, ends };
+    }
+    const answered = (w: Awaited<ReturnType<typeof heldSession>>) => { w.fc.maybeStart("dm:owner", reading(400), "threshold"); };
+
+    it("one line once what it held has run: it fits again, and how many ran", async () => {
+      const w = await heldSession(2);
+      answered(w);
+      await settle();
+      expect(resumed(w.deps)).toEqual(["✅ The context of your conversation fits again, and its automated turns are back on. 2 paused turns ran."]);
+    });
+
+    it("counts the scheduled jobs skipped as too late, leaving out a part that is zero", async () => {
+      const w = await heldSession(2, [0, 1]);
+      answered(w);
+      await settle();
+      expect(resumed(w.deps)).toEqual(["✅ The context of your conversation fits again, and its automated turns are back on. 2 scheduled jobs were skipped as too late."]);
+    });
+
+    it("in Chinese too", async () => {
+      cfg.locale = "zh-Hans";
+      try {
+        const w = await heldSession(3, [2]);
+        answered(w);
+        await settle();
+        expect(resumed(w.deps)).toEqual(["✅ 你的对话的上下文又放得下了，自动轮次已恢复。 暂停的轮次中有 2 个已运行。 有 1 个定时任务因为太晚而跳过。"]);
+      } finally {
+        cfg.locale = undefined;
+      }
+    });
+
+    it("not when nothing was held", async () => {
+      const w = await heldSession(0);
+      answered(w);
+      await settle();
+      expect(w.gate.isBlocked("dm:owner")).toBe(false);
+      expect(resumed(w.deps)).toEqual([]);
+    });
+
+    it("not when the owner ended it: /new, /rewind", async () => {
+      const a = await heldSession(1);
+      a.fc.startedOver("dm:owner");
+      await settle();
+      expect(resumed(a.deps)).toEqual([]);
+
+      const b = await heldSession(1);
+      b.fc.fileChanged("dm:owner", true);
+      // The held turn tried the rewound session and got an answer.
+      answered(b);
+      await settle();
+      expect(b.gate.isBlocked("dm:owner")).toBe(false);
+      expect(resumed(b.deps)).toEqual([]);
+    });
+
+    it("a /rewind that did not help: a later end is told", async () => {
+      const w = await heldSession(2);
+      // The rewound file is tried by the first held turn, which is refused again.
+      w.fc.fileChanged("dm:owner", true);
+      // That probe ran and was refused: the first held turn's run reported nothing, so refuse by hand.
+      w.fc.maybeStart("dm:owner", refusedReading(), "prompt-too-long");
+      expect(w.gate.isBlocked("dm:owner")).toBe(true);
+      answered(w);
+      await settle();
+      expect(resumed(w.deps)).toHaveLength(1);
+    });
+
+    it("not when the paused notice was not sent for this block, and a block that comes and goes says so once an hour", async () => {
+      const w = await heldSession(1);
+      answered(w);
+      await settle();
+      expect(resumed(w.deps)).toHaveLength(1);
+      // Full again within the hour: neither paused nor resumed is told.
+      await w.refusedTurn();
+      expect(w.gate.isBlocked("dm:owner")).toBe(true);
+      await w.gate.through("dm:owner", { kind: "job" }, async () => true);
+      answered(w);
+      await settle();
+      expect(w.gate.isBlocked("dm:owner")).toBe(false);
+      expect(w.paused()).toHaveLength(0);
+      expect(resumed(w.deps)).toHaveLength(1);
+    });
+
+    it("for a group, the group's name, to the owner", async () => {
+      const w = gated({ groupTitle: () => "Book club" });
+      for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await w.refusedTurn("telegram:-1");
+      await w.gate.through("telegram:-1", { kind: "job" }, async () => true);
+      w.deps.notifyOwner.mockClear();
+      w.fc.maybeStart("telegram:-1", reading(400), "threshold");
+      await settle();
+      expect(resumed(w.deps)).toEqual(["✅ The context of the group “Book club” fits again, and its automated turns are back on. 1 paused turn ran."]);
+    });
   });
 
   describe("the key's turns run on OpenCode (turnsOnOpencode)", () => {

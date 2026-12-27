@@ -302,6 +302,18 @@ describe("ContextBlock: the compaction retry and the probe", () => {
       void held;
     });
 
+    it("a producer that asks before sending is told to wait when the compactor reports a block the gate has not begun: the block begins there", async () => {
+      const onBlocked = vi.fn();
+      const { gate, now, timers } = world({ blockedBy: () => ({ reason: "failed" }), onBlocked });
+      expect(gate.wouldHold(KEY)).toBe(true);
+      expect(gate.isBlocked(KEY)).toBe(true);
+      expect(onBlocked).toHaveBeenCalledExactlyOnceWith(KEY, "failed");
+      expect(timers.some((t) => !t.cleared && !t.fired && t.at === now() + CONTEXT_BLOCK_RETRY_BASE_MS)).toBe(true);
+      // Asked again: the same block, told once.
+      expect(gate.wouldHold(KEY)).toBe(true);
+      expect(onBlocked).toHaveBeenCalledOnce();
+    });
+
     it("never asks about a sub-session or a space", async () => {
       const blockedBy = vi.fn(() => ({ reason: "gave-up" as const }));
       const { gate } = world({ blockedBy });

@@ -340,6 +340,29 @@ describe("a group whose turns failed on a usage limit", () => {
     expect(new UsageLimitWakeStore(mockConfig.dbPath).load().size).toBe(0);
     await agent.stop();
   });
+  it("a wake due when the compactor has given up on the group but no automated turn has asked yet: the block begins and the wake stays owed", async () => {
+    const { agent, im } = await setup();
+    await groupMessageThatHitsTheLimit(agent, im, "is the steak a filet?");
+    // The compactor's own state: refused for size, and its hourly runs spent. The gate has not heard yet.
+    const fc = agentInternals(agent).forceCompactor as unknown as { refusedForSize: Set<string>; runs: Map<string, number[]> };
+    fc.refusedForSize.add(GROUP_KEY);
+    fc.runs.set(GROUP_KEY, [RESET_1, RESET_1, RESET_1]);
+    const gate = agentInternals(agent).contextBlock;
+    expect(gate.isBlocked(GROUP_KEY)).toBe(false);
+    mockSdk.responseFn = () => "Late, but yes: a filet.";
+    await advanceTo(RESET_1 + 2 * MINUTE, agent);
+    expect(wakePrompts()).toEqual([]);
+    expect(gate.isBlocked(GROUP_KEY)).toBe(true);
+    expect(new UsageLimitWakeStore(mockConfig.dbPath).load().get(GROUP_KEY)).toMatchObject({ resetsAt: RESET_1 });
+
+    // A compact the session loaded: the wake owed is the turn that tries it.
+    agentInternals(agent).forceCompactor.fileChanged(GROUP_KEY);
+    await vi.advanceTimersByTimeAsync(0);
+    await waitFor(() => expect(wakePrompts()).toHaveLength(1));
+    await waitFor(() => expect(im.delivered.map((d) => d.text)).toEqual(["Late, but yes: a filet."]));
+    await agent.stop();
+  });
+
   it("a group whose context is full, with nothing held: after a compaction the wake owed there is the turn that tries the session", async () => {
     const { agent, im } = await setup();
     await groupMessageThatHitsTheLimit(agent, im, "is the steak a filet?");

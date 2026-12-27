@@ -174,9 +174,11 @@ export class ContextBlock {
    * An automated turn sent now would wait or be skipped: blocked, or probing
    * with the probe taken or not due. False when it would run (open, or it
    * would be the probe). What a producer that skips rather than waits asks.
+   * Asks the compactor as `through` does, so a block it reports begins here
+   * (the owner told, the schedule armed) rather than on the skipped turn.
    */
   wouldHold(key: string): boolean {
-    const block = this.blocks.get(key);
+    const block = this.blocks.get(key) ?? this.blockFromCompactor(key);
     return !!block && !(block.held.length === 0 && this.probeFree(block));
   }
 

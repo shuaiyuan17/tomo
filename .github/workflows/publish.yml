@@ -9,8 +9,8 @@ permissions:
 
 jobs:
   # Everything a pull request must pass, on the commit the release names: the
-  # static checks, the unit tests on both Node versions, the OpenCode contract
-  # and the browser tests. A release is cut from main, which ran them when it
+  # static checks, the unit tests on both Node versions, the OpenCode contract,
+  # the install smoke test and the browser tests. A release is cut from main, which ran them when it
   # merged, but the tag can name any commit.
   ci:
     uses: ./.github/workflows/ci.yml

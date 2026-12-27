@@ -143,6 +143,38 @@ jobs:
         env:
           TOMO_OPENCODE_CONTRACT: required
 
+  # The release path (scripts/install-smoke.mjs): the tarball `npm pack`
+  # makes, installed with the lockfile's production dependencies, then started
+  # from that install on a fresh home and on the data directories 0.15 and
+  # 0.16 left. The lockfile keeps the result to what the pull request changed;
+  # --fresh, which resolves from the registry as a user does, is not run here.
+  # Both Node versions: `engines` allows either, and node:sqlite, which opens
+  # the database, is Node's own. The script stops itself after 6 minutes,
+  # inside this limit with checkout, setup and `npm ci` before it.
+  install-smoke:
+    name: install smoke (node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    strategy:
+      matrix:
+        node-version: [24, 26]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - run: npm ci
+      # Builds, packs, installs and starts; nothing is published.
+      - run: npm run smoke:install
+
   # The browser tests run beside the unit tests, split over runners. Each
   # runner runs its files one at a time (vitest.e2e.config.ts), and the Home
   # files' software WebGL gets a runner of its own instead of starving the
@@ -255,7 +287,7 @@ jobs:
   required:
     name: ci passed
     if: always()
-    needs: [static, test, opencode-contract, e2e]
+    needs: [static, test, opencode-contract, install-smoke, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 2
 

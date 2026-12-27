@@ -42,6 +42,7 @@ const TOMO_INTERNAL_MCP_VERSION = "0.1.0";
 function memoryStore(): MemoryStore {
   return new MemoryStore({
     memoryDir: join(config.workspaceDir, "memory"),
+    workspaceDir: config.workspaceDir,
     historyDir: memoryHistoryDir(config.tomoHome),
     contentFileRules: () => contentFileRules({ workspaceDir: config.workspaceDir, tomoHome: config.tomoHome, extraRoots: config.memory?.contentFileRoots ?? [] }),
     ledger: new MemoryLedger({ dbPath: config.dbPath, missedPath: memoryLedgerMissedPath(config.tomoHome) }),
@@ -210,6 +211,7 @@ function taskOwnerTools(scope: CallerScope): RuntimeTool[] {
 /** Groups never see private people records; `isOwnAudience` fails closed on a mixed batch. */
 function sessionPeopleTools({ access, key: callerSessionKey, isOwnAudience, fullAccessTurn, barFor, groupOf }: CallerScope): RuntimeTool[] {
   return buildPeopleTools({
+    workspaceDir: config.workspaceDir,
     includePrivate: () => (isOwnAudience() && !isGroupSessionKey(callerSessionKey)) || fullAccessTurn(),
     // A group whose `memory.visible` does not name people/ sees no record at all (as its prompt's roster).
     hidden: () => {
@@ -313,6 +315,7 @@ function buildSubsessionTools({ access, subsessions, takeover }: TomoToolPorts, 
     // output never reaches a chat), so there is nothing to search; its
     // record (task_status) and the SDK's own context are what it has.
     ...buildPeopleTools({
+      workspaceDir: config.workspaceDir,
       includePrivate: () => !groupScope(),
       hidden: () => groupScope() && !isMemoryPathVisible("people", access.barredGroupAccess(taskKey, taskKey, { once: false }).memory),
     }).filter((t) => t.name === "list_people"),

@@ -61,14 +61,23 @@ import { log } from "../logger.js";
  * {@link MAX_FOLDERS_IN_BACKGROUND} folders or {@link MAX_BACKGROUND_MS} (a
  * walk kept from ending would keep a stale set standing).
  *
+ * Between walks, every call reads the imports of the instruction files the
+ * last walk found again, transitively ({@link withImportsNow}): a group can
+ * read a `CLAUDE.md` and would see an import the moment it is added, before
+ * any walk. That pass lists no folder; it stats each file it reads and reads
+ * again only one that changed (about 0.13 ms for 5 instruction files and 60
+ * imports, against about 6 ms to read them all).
+ *
  * The synchronous walk and every call stay synchronous: the shell profile, the
  * file tools' guard, the memory store and the attachment checks all build the
  * policy where they stand, and could not wait for a walk.
  *
- * The stated trade: an edit of the owner's counts after up to {@link MEMO_MS},
- * or in a large workspace after one background walk more (about 2 s for 50,000
- * folders). A shell a group started earlier keeps the profile it began with
- * until it exits, the memo or not.
+ * The stated trade: an import the owner adds to an instruction file already
+ * found counts at the next call. A new instruction file (a `CLAUDE.md` in
+ * another folder) counts after up to {@link MEMO_MS}, or in a large workspace
+ * after one background walk more (about 2 s for 50,000 folders), and so does an
+ * import the owner removed, which only refuses more meanwhile. A shell a group
+ * started earlier keeps the profile it began with until it exits.
  */
 export interface OwnerInstructions {
   /** The instruction files there, as spelled. */
@@ -377,42 +386,85 @@ function workspaceAndAbove(workspaceDir: string): string[] {
   return [...out];
 }
 
-/** {@link OwnerInstructions} from the instruction files found, `~` being `home`: what they import, read now. */
-function withImports(found: string[], workspaceDir: string, home: string): OwnerInstructions {
+/** What one file imports, as read when it had signature `sig`. */
+interface FileImports {
+  sig: string;
+  real: string | null;
+  /** Files, followed in turn. */
+  targets: string[];
+  dirs: string[];
+}
+/** By path as spelled: `was` read from, `now` filled with what this pass read, so a file read no more is forgotten. */
+interface ImportCache { was: Map<string, FileImports>; now: Map<string, FileImports> }
+
+/**
+ * Which file is at `path`, and as written when: any write changes the ctime,
+ * which no call can set back; a save by rename changes the inode. Taken before
+ * the file is read, so a write after it shows at the next look.
+ */
+function signature(path: string): string {
+  try {
+    const s = statSync(path, { bigint: true });
+    return `${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
+  } catch (err) {
+    if (nothingThere(err)) return `none:${(err as NodeJS.ErrnoException).code}`;
+    throw err;
+  }
+}
+
+/** What `file` (really at `real`) imports, read now. */
+function importsIn(file: string, real: string | null, home: string, tooWide: () => Set<string>): Pick<FileImports, "targets" | "dirs"> {
+  const targets: string[] = [];
+  const dirs: string[] = [];
+  const text = readText(file);
+  if (text === null) return { targets, dirs };
+  // The CLI resolves from where the file really lies; from the link's folder too, which only refuses more.
+  const bases = [...new Set([dirname(file), ...(real === null ? [] : [dirname(real)])])];
+  for (const token of importTokens(text)) {
+    for (const base of bases) {
+      const target = token.startsWith("~/") ? abs(token.slice(2), home) : abs(token, base);
+      // `/.vol/…` is an instruction to the kernel, and an unnameable path opens nothing: no place a deny can name.
+      if (tooWide().has(foldPath(target)) || hasLookupPrefix(target) || !nameable(target)) continue;
+      (isDirectory(target) ? dirs : targets).push(target);
+    }
+  }
+  return { targets, dirs };
+}
+
+/**
+ * {@link OwnerInstructions} from the instruction files found, `~` being `home`:
+ * what they import, read now. With `cache`, a file whose {@link signature} is
+ * the one it was read at is not read again, nor its imports resolved again.
+ */
+function withImports(found: string[], workspaceDir: string, home: string, cache?: ImportCache): OwnerInstructions {
   const files = new Set(found);
   const imports = new Set<string>();
   const importedDirs = new Set<string>();
   const result = (cause?: UntellableCause): OwnerInstructions => ({ files: [...files], imports: [...imports], importedDirs: [...importedDirs], ...(cause ? untellable(cause) : {}) });
   try {
-    // An import naming the workspace or a folder above it would close all of it.
-    const tooWide = new Set(workspaceAndAbove(workspaceDir).map(foldPath));
+    // An import naming the workspace or a folder above it would close all of it. Found when a file is read: a pass that reads none costs no realpath.
+    let wide: Set<string> | undefined;
+    const tooWide = () => wide ??= new Set(workspaceAndAbove(workspaceDir).map(foldPath));
     // By where each really lies: one file under two spellings of a linked workspace is read once.
     const read = new Set<string>();
     let frontier = [...files];
     for (let hop = 0; hop <= MAX_HOPS && frontier.length > 0; hop++) {
       const next: string[] = [];
       for (const file of frontier) {
-        const real = realResolve(file, "/", true);
+        const sig = cache ? signature(file) : "";
+        const kept = cache?.was.get(file);
+        const same = kept?.sig === sig ? kept : undefined;
+        const real = same ? same.real : realResolve(file, "/", true);
         const key = real ?? file;
         if (read.has(key)) continue;
         read.add(key);
         if (read.size > MAX_READ_FILES) return result({ kind: "imports", limit: MAX_READ_FILES });
-        const text = readText(file);
-        if (text === null) continue;
-        // The CLI resolves from where the file really lies; from the link's folder too, which only refuses more.
-        const bases = [...new Set([dirname(file), ...(real === null ? [] : [dirname(real)])])];
-        for (const token of importTokens(text)) {
-          for (const base of bases) {
-            const target = token.startsWith("~/") ? abs(token.slice(2), home) : abs(token, base);
-            // `/.vol/…` is an instruction to the kernel, and an unnameable path opens nothing: no place a deny can name.
-            if (tooWide.has(foldPath(target)) || hasLookupPrefix(target) || !nameable(target)) continue;
-            if (isDirectory(target)) {
-              importedDirs.add(target);
-              continue;
-            }
-            if (!imports.has(target)) next.push(target);
-            imports.add(target);
-          }
+        const got = same ?? { sig, real, ...importsIn(file, real, home, tooWide) };
+        cache?.now.set(file, got);
+        for (const dir of got.dirs) importedDirs.add(dir);
+        for (const target of got.targets) {
+          if (!imports.has(target)) next.push(target);
+          imports.add(target);
         }
       }
       frontier = next;
@@ -478,15 +530,16 @@ const memo = new Map<string, Kept>();
  * {@link ownerInstructions}, kept for {@link MEMO_MS} per workspace and home
  * (the header says why that is safe). A workspace past {@link MAX_FOLDERS}
  * is walked in the background instead, one walk at a time, and the last set
- * found stands while the next is walked.
+ * found stands while the next is walked. Either way, what its instruction
+ * files import is read again at each call.
  */
 export function ownerInstructionsNow(workspaceDir: string, home: string, now = Date.now()): OwnerInstructions {
   const key = `${workspaceDir}\0${home}`;
   const kept = memo.get(key);
-  if (kept && now >= kept.at && now - kept.at < MEMO_MS) return kept.found;
+  if (kept && now >= kept.at && now - kept.at < MEMO_MS) return withImportsNow(key, kept, workspaceDir, home);
   if (kept?.large) {
     walkInBackground(key, kept, workspaceDir, home);
-    return kept.found;
+    return withImportsNow(key, kept, workspaceDir, home);
   }
   const found = ownerInstructions(workspaceDir, home);
   if (found.cause?.kind !== "walking") return keep(key, { at: now, found, large: false }, workspaceDir);
@@ -494,7 +547,41 @@ export function ownerInstructionsNow(workspaceDir: string, home: string, now = D
   const large: Kept = { at: kept?.at ?? now, found: kept && !kept.found.cause ? kept.found : found, large: true };
   memo.set(key, large);
   walkInBackground(key, large, workspaceDir, home);
-  return large.found;
+  return withImportsNow(key, large, workspaceDir, home);
+}
+
+/** Per workspace and home: what each file read for imports gave, for {@link withImportsNow}. */
+const importCaches = new Map<string, Map<string, FileImports>>();
+
+/**
+ * A kept set with what its instruction files import read again now: an import
+ * the owner adds to a file already found counts at once, and only a new
+ * instruction file waits for a walk. Never fewer than was found since the last
+ * walk, which it keeps: an import removed, or a file that cannot be read now,
+ * is dropped by the next walk, as the CLI's own reading decides then. A read
+ * that fails otherwise is untellable, and the set kept stays as it was.
+ *
+ * On every call that asks what a group may not write, so it is one stat per
+ * file a pass reads (those files and what they import, at most
+ * {@link MAX_READ_FILES}), and a read only of a file that changed. Never a walk:
+ * a new instruction file waits for one.
+ */
+function withImportsNow(key: string, kept: Kept, workspaceDir: string, home: string): OwnerInstructions {
+  const found = kept.found;
+  if (found.unresolvable) return found;
+  const cache: ImportCache = { was: importCaches.get(key) ?? new Map(), now: new Map() };
+  const now = withImports(found.files, workspaceDir, home, cache);
+  importCaches.set(key, cache.now);
+  if (now.cause) {
+    tellOnce(now.cause as LastingCause, now.unresolvable!, workspaceDir);
+    return now;
+  }
+  const imports = new Set([...found.imports, ...now.imports]);
+  const importedDirs = new Set([...found.importedDirs, ...now.importedDirs]);
+  if (imports.size > found.imports.length || importedDirs.size > found.importedDirs.length) {
+    kept.found = { files: found.files, imports: [...imports], importedDirs: [...importedDirs] };
+  }
+  return kept.found;
 }
 
 function walkInBackground(key: string, kept: Kept, workspaceDir: string, home: string): void {
@@ -525,6 +612,7 @@ export async function ownerInstructionsWalked(): Promise<void> {
 /** Forget every kept walk, and which causes were told: for a test that changes instruction files between calls. */
 export function forgetOwnerInstructions(): void {
   memo.clear();
+  importCaches.clear();
   told.clear();
 }
 

@@ -313,8 +313,8 @@ describe.skipIf(!installed)("a group's session on the pinned @opencode/sdk", () 
     // `~/.claude/CLAUDE.md`, the instruction files in a folder above the
     // workspace. A Claude session of the owner's loads them, and loads what
     // they import from the workspace, whatever runtime the group's turn is on;
-    // building the group's policy reads them (owner-instructions.ts, kept 10 s)
-    // to deny the group those imports. OpenCode loads no `CLAUDE.md`
+    // building the group's policy reads them (owner-instructions.ts: at each
+    // walk, and at a call when one changed) to deny the group those imports. OpenCode loads no `CLAUDE.md`
     // (`instructions.claude: false`, host.ts). Their content is changed by no
     // one and reaches neither the group's model nor its tools: the markers
     // below.

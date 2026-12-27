@@ -15,6 +15,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -40,7 +41,7 @@ beforeEach(async () => {
   const supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0, cronDbPath: mockConfig.dbPath });
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
   await channel.start();
-  url = `http://127.0.0.1:${supervisor.status().port}`;
+  url = `http://127.0.0.1:${(await webPort(supervisor))}`;
   token = readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim();
 });
 afterEach(async () => { await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); });

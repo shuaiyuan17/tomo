@@ -62,12 +62,12 @@ Status: `open`, `started`, `done`, or `owner` (only the repository's admin can d
 | # | Change | Why | Status |
 |---|---|---|---|
 | 1 | Require the `ci passed` check on `main` | Nothing is required to merge | `owner`, see below |
-| 2 | Browser tests whose red means a defect: root causes fixed, a rule against new bare waits, a short quarantine list | 7 of 11 failures on `main` in ten days were flakes; a required check must be trustworthy | `started` |
+| 2 | Browser tests whose red means a defect: root causes fixed, a rule against new bare waits, a short quarantine list | 7 of 11 failures on `main` in ten days were flakes; a required check must be trustworthy | `done`: `docs/flaky-tests.md` |
 | 3 | A real-CLI probe suite that runs when the SDK version changes | 15 defects and 3 of the 7 regressions came from the CLI or SDK | `started`: probes, fake parity, prose corpus and bump check in `npm test` (`docs/cli-contract.md`); left: the inventory's unprobed rows, the manual probes it lists, and moving prose parsing to the typed fields |
 | 3a | The SDK's exact pin held by a test (`tests/agent-sdk-pin.test.ts`) | The rule was a comment, and an install wrote a caret range the next day | `done` |
 | 4 | A CI report of deleted tests, new skips, rewritten fixtures, a lowered floor or grown suppressions, each needing a stated reason; and a label, set from the paths a PR touches (privacy, migrations, deleting data), that marks it as needing a person's review | Nothing compares a PR's tests with its base; "review what is hard to undo" has no mechanism | `open` |
-| 5 | Channel journeys: a fake Bot API and a fake `chat.db` wired to the real agent, with a journey table | Telegram and iMessage are never tested end to end | `started` |
-| 6 | An audience matrix over every tool, outlet and private source, and a behaviour table per session kind, each with a meta test that fails on a missing row | 9 privacy defects fixed one path at a time; 8 behaviours never decided | `started` |
+| 5 | Channel journeys: a fake Bot API and a fake `chat.db` wired to the real agent, with a journey table | Telegram and iMessage are never tested end to end | `done`: `docs/channel-journeys.md` |
+| 6 | An audience matrix over every tool, outlet and private source, and a behaviour table per session kind, each with a meta test that fails on a missing row | 9 privacy defects fixed one path at a time; 8 behaviours never decided | `done`: `docs/audience-matrix.md`, `docs/session-kind-behaviours.md` |
 | 7 | Nightly deep runs: every turn ordering, crash depth 2, a shifted clock and zone, the chat browser tests on WebKit, and a macOS run that takes every platform-gated test file (today it takes only files that use `sandboxRunsHere`) and that someone is told about when it is red | CI runs 240 of 8,000 orderings and Chromium only; some macOS-only tests run in no job, and the macOS runs are red so often that red is not read | `open` |
 | 8 | An install smoke test: pack, install, start, upgrade an old data directory | The release path is not exercised | `open` |
 | 9 | Mutation testing on changed lines only, capped, as a comment on the PR | Hand-run mutants are not repeatable | `open` |
@@ -96,7 +96,7 @@ Read on 2026-12-26: `main` is protected; a change needs a PR, administrators inc
 In two steps, because a required check that flakes blocks honest merges:
 
 1. **Now: require `static`, `test (24)`, `test (26)` and `opencode contract (ubuntu-latest)`.** These do not flake.
-2. **When item 2 has landed: require `ci passed` instead.** It is the last job of `ci.yml` and passes only when those four and every browser shard passed. Naming one check keeps the gate valid when a shard is added or renamed.
+2. **Item 2 has landed: once the browser shards have stayed green on `main` for a few days, require `ci passed` instead.** It is the last job of `ci.yml` and passes only when those four and every browser shard passed. Naming one check keeps the gate valid when a shard is added or renamed.
 
 - **The macOS workflow is never required.** It starts only for some paths, and a required check that never starts leaves a PR waiting for good.
 - **"Up to date" starts to bite once a check is named.** Every merge then makes every other open PR stale: update the branch, wait for a full run (16 jobs; a free account runs 20 at once, so about one PR is in CI at a time), merge. For one orchestrator merging in turn this is what it does already. For several agents merging side by side it is queueing. It is kept on, because the failure it prevents is the one this plan exists for: #1201 was green on a stale base, merged, turned `main` red, and three PRs went red after it. If the wait hurts, the measure "green PR, red `main`" and the merge wait say whether to turn it off; an organization-owned repository would get a merge queue.
@@ -126,8 +126,8 @@ Updated when a batch of work lands, with the date.
 | Review recall on the historical set | The review run on each introducing PR as it was at merge time; share of known defects it reports | not measured |
 | Green PR, red `main` | Runs on `main` that fail for a reason other than a flake | 1 in about 400 merges |
 | Flake rate | Failures on `main` that pass on rerun, per 100 runs | 3.5 (7 in 200) |
-| Declared-only cells in the audience matrix | Cells stated and not checked against the real wiring | not built |
-| Journeys covered end to end | Cells of the journey table that name a test | not built |
+| Declared-only cells in the audience matrix | Cells stated and not checked against the real wiring | 265 of 1,752 that apply (1,487 checked); held exactly by a test |
+| Journeys covered end to end | Cells of the journey table that name a test | 41 journeys: Telegram 36, iMessage 34, web 10 with 8 not covered |
 
 Coverage percentage and test count are not measures here.
 

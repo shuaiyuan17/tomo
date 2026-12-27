@@ -18,6 +18,8 @@ Only your own handles reach your conversation; everyone else gets no reply ([Cha
 
 ## Private memory and group turns
 
+Each path (prompt, tools, shell, attachments, delivery) and each audience a turn can have is written down and checked in the [audience matrix](audience-matrix.md); what each kind of session does for Stop, `/new`, recovery and the rest is in [session-kind behaviours](session-kind-behaviours.md).
+
 A turn "a group is steering" means a group session for its whole life, and your own DM session while a group is `/summon`ed into it (or a group's request was handed to it).
 
 **What is private.** Memory lives in `~/.tomo/workspace/memory/`.

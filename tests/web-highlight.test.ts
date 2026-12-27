@@ -50,7 +50,9 @@ describe("highlightCode", () => {
   });
 
   // A block is tokenized again on every update of a streaming reply. Reading the rest of the code
-  // once per opener takes 40 ms to 2 s for each of these; read once, a few ms.
+  // once per opener takes 40 ms to 2 s for each of these; read once, a few ms. Judged by how the time
+  // grows, not by a budget in ms that a loaded runner overshoots: four times the code takes about four
+  // times as long when linear, sixteen when quadratic.
   it.each([
     ["ts", "", "/*a"], ["json", "", "/*a"], ["css", "", "/*a"], ["sql", "", "/*a"], ["html", "", "<!--a"],
     ["ts", '"', '\\"'], ["ts", "'", "\\'"], ["ts", "`", "\\`"], ["json", '"', '\\"'], ["yaml", '"', '\\"'], ["css", '"', '\\"'],
@@ -62,7 +64,8 @@ describe("highlightCode", () => {
       expect(highlightCode(code, lang)!.map((t) => t.text).join("") === code).toBe(true);
       return performance.now() - start;
     }));
-    expect(best(sample(39_999))).toBeLessThan(25);
+    const long = best(sample(40_000)), short = best(sample(10_000));
+    expect(long / Math.max(short, 0.05), `${short.toFixed(2)} ms, then ${long.toFixed(2)} ms`).toBeLessThan(9);
   });
 
   it("returns null for unknown languages, empty input, or oversized code blocks", () => {

@@ -10,6 +10,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { agentEnv } from "../helpers/agent-mocks.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
@@ -47,7 +48,7 @@ it("a group's permissions, from its chat to config.json: a folder, a conflict, a
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const refusedStyles: string[] = [];
   page.on("console", (message) => { if (/Content Security Policy/i.test(message.text())) refusedStyles.push(message.text()); });
-  await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
 
   // From the group's chat: the shield opens this group's page.
   await page.locator('button[aria-labelledby="session-label session-value"]').click();

@@ -6,6 +6,7 @@ vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error:
 
 const { ForceCompactor, FORCE_COMPACT_MAX_PER_HOUR, FORCE_COMPACT_FAILED_BLOCKS, sessionNote, memoryPassNote, heldDroppedNotice } = await import("../src/agent/force-compactor.js");
 const { ContextBlock } = await import("../src/agent/context-block.js");
+import type { ContextBlockDeps } from "../src/agent/context-block.js";
 import type { ForceCompactorDeps } from "../src/agent/force-compactor.js";
 import type { ForceCompactReport } from "../src/lcm/force-compact.js";
 import type { RunningTaskRecord } from "../src/agent/running-agents-ledger.js";
@@ -324,14 +325,14 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
   const nothingChanged = () => okReport({ ok: false, pruned: null, summarized: [], usageCapped: 0, errors: ["nothing could be compacted"] });
 
   /** The compactor with a real gate between them, one clock for both, and the gate's timers fired by moving it. */
-  function gated(over: Parameters<typeof makeDeps>[0] = {}) {
+  function gated(over: Parameters<typeof makeDeps>[0] = {}, enqueue: ContextBlockDeps["enqueue"] = async (_key, task) => task()) {
     let now = 10_000_000;
     const timers: Timer[] = [];
     const compact = vi.fn<ForceCompactorDeps["compact"]>(async () => okReport());
     const made = makeDeps({ now: () => now, persistedWindow: () => 1000, compact, ...over });
     const compactor: { fc?: InstanceType<typeof ForceCompactor> } = {};
     const gate: InstanceType<typeof ContextBlock> = new ContextBlock({
-      enqueue: async (_key, task) => task(),
+      enqueue,
       retryCompaction: (key): "started" | "busy" | "off" => compactor.fc?.retryBlocked(key) ?? "off",
       blockedBy: (key) => compactor.fc?.blocked(key),
       onBlocked: (key, reason) => compactor.fc?.tellPaused(key, reason),
@@ -719,6 +720,26 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
       for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await w.refusedTurn();
       expect(w.gate.isBlocked("dm:owner")).toBe(true);
       expect(w.paused()).toHaveLength(0);
+    });
+
+    it("a block that comes back before what it held has run is one block: its one end is the owner's when the owner ended it", async () => {
+      let release!: () => void;
+      const slot = new Promise<void>((r) => { release = r; });
+      const w = gated({}, (_key, task) => slot.then(task));
+      for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await w.refusedTurn();
+      let ran = 0;
+      void w.gate.through("dm:owner", { kind: "job" }, async () => { ran++; return true; });
+      // A turn gets through; the held job waits for its slot, and the session is refused again first.
+      w.fc.maybeStart("dm:owner", reading(400), "threshold");
+      await w.refusedTurn();
+      expect(w.gate.isBlocked("dm:owner")).toBe(true);
+      // The owner starts over: this block's end is theirs.
+      w.fc.startedOver("dm:owner", "/new");
+      w.deps.notifyOwner.mockClear();
+      release();
+      await settle();
+      expect(ran).toBe(1);
+      expect(resumed(w.deps)).toEqual([]);
     });
 
     it("for a group, the group's name, to the owner", async () => {

@@ -732,6 +732,22 @@ describe("ContextBlock: what a block's end reports (onEnded)", () => {
     expect(onEnded.mock.calls).toEqual([[KEY, { ran: 1, late: 1 }]]);
   });
 
+  it("blocked again before what it held got its slot: one block, one end, told when the second ends", async () => {
+    const { gate, now, settle, release, ended } = busyWorld();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    await gate.through(KEY, { kind: "a" }, async () => true);
+    gate.open(KEY, "first end");
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    release();
+    await settle();
+    expect(gate.state(KEY)?.held).toEqual(["a"]);
+    expect(ended).not.toHaveBeenCalled();
+    await gate.through(KEY, { kind: "b" }, async () => true);
+    gate.open(KEY, "second end");
+    await settle();
+    expect(ended.mock.calls).toEqual([[KEY, { ran: 2, late: 0 }]]);
+  });
+
   it("tells no end once shutdown has begun", async () => {
     const { gate, now, settle, release, ended } = busyWorld();
     gate.block(KEY, "gave-up", now() + 3_600_000);

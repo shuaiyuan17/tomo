@@ -155,6 +155,8 @@ interface Block {
   retryRunning: boolean;
   /** Probes in this probing phase whose result said nothing about size. */
   silentProbes: number;
+  /** Turns of an earlier block on the key whose end was not told yet: this block's end tells them. */
+  carried: HeldTurn[];
   /** The held turn running as the probe, while it runs. */
   probeTurn?: HeldTurn;
   retryTimer?: unknown;
@@ -184,6 +186,8 @@ export class ContextBlock {
   private readonly now: () => number;
   private readonly timers: BackoffTimers;
   private stopped = false;
+  /** Per key, the turns of the block that ended last, until they have settled and its end is told. */
+  private readonly ending = new Map<string, HeldTurn[]>();
 
   constructor(private readonly deps: ContextBlockDeps) {
     this.now = deps.now ?? (() => Date.now());
@@ -227,7 +231,11 @@ export class ContextBlock {
     this.mayRunListeners.push(listener);
   }
 
-  /** Told when a block has ended and every turn it held has settled: how many ran, how many were too late. */
+  /**
+   * Told when a block has ended and every turn it held has settled: how many
+   * ran, how many were too late. Once per block: a block that begins before
+   * the last one's turns settled carries them, and its end tells both.
+   */
   onEnded(listener: (key: string, end: BlockEnd) => void): void {
     this.endedListeners.push(listener);
   }
@@ -246,7 +254,14 @@ export class ContextBlock {
       return false;
     }
     const now = this.now();
-    const block: Block = { reason, since: now, phase: "blocked", probeInFlight: false, nextProbeAt: 0, failures: 0, retryAt: 0, tryNext: false, checking: false, retryRunning: false, silentProbes: 0, held: [], logged: new Set() };
+    const block: Block = { reason, since: now, phase: "blocked", probeInFlight: false, nextProbeAt: 0, failures: 0, retryAt: 0, tryNext: false, checking: false, retryRunning: false, silentProbes: 0, carried: [], held: [], logged: new Set() };
+    // Blocked again before the last block's turns settled: one block to the
+    // owner, whose end is told once, when this one ends.
+    const ending = this.ending.get(key);
+    if (ending) {
+      this.ending.delete(key);
+      block.carried = ending;
+    }
     this.blocks.set(key, block);
     this.armRetry(key, block, Math.max(retryAt, now));
     log.warn({ sessionKey: key, reason, retryAt: new Date(block.retryAt).toISOString() },
@@ -329,11 +344,14 @@ export class ContextBlock {
     this.clearProbeTimer(block);
     log.info({ sessionKey: key, why, waiting: block.held.length, heldForMs: this.now() - block.since },
       "Automated turns resumed: the session's context fits again");
-    const turns = [...(block.probeInFlight && block.probeTurn ? [block.probeTurn] : []), ...block.held];
+    const turns = [...new Set([...block.carried, ...(block.probeInFlight && block.probeTurn ? [block.probeTurn] : []), ...block.held])];
     for (const turn of block.held.splice(0)) this.resume(key, turn, false);
+    this.ending.set(key, turns);
     this.tellMayRun(key);
     void Promise.all(turns.map((t) => t.done)).then((ok) => {
-      if (this.stopped) return;
+      // Superseded by a block that carries these turns, or shutdown began.
+      if (this.ending.get(key) !== turns || this.stopped) return;
+      this.ending.delete(key);
       const late = turns.map((t) => this.wasLate(t));
       this.tellEnded(key, { ran: ok.filter((ran, i) => ran && !late[i]).length, late: late.filter(Boolean).length });
     });

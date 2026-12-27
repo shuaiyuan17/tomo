@@ -36,7 +36,8 @@ const cell = (text) => {
 };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const where = (o) => code(`${o.path}:${o.line}`);
-const label = (o) => OPERATOR_LABEL[o.operator].replace(/\|/g, "\\|");
+// A backslash first, or one before a pipe would undo the pipe's escape.
+const label = (o) => OPERATOR_LABEL[o.operator].replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 const tests = (o) => {
   const shown = o.tests.length === 0 ? "none" : `${o.tests.slice(0, TESTS_SHOWN).map((t) => code(t)).join(", ")}${o.tests.length > TESTS_SHOWN ? ` +${o.tests.length - TESTS_SHOWN}` : ""}`;
   return o.farther ? `${shown}; ${plural(o.farther, "farther file")} not run` : shown;

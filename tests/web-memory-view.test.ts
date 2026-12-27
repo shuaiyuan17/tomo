@@ -173,6 +173,26 @@ describe("the overview", () => {
     expect(o.people[0].excerpt).toBe("Lives in McLean. Not Qiang (Qiang = someone else).");
   });
 
+  it("leaves the marks that are part of a sum, a path or a file name, and takes those round code", async () => {
+    put("MEMORY.md", "2**10 and 3**10, 2**3**4, *.png、*.jpg\n__init__.py and __main__.py in src/__tests__/x.ts\n**`npm test`** and **a `b_c_d` e**, 这是**重点**内容\n");
+    expect((await view.overview()).you.core!.preview).toEqual([
+      "2**10 and 3**10, 2**3**4, *.png、*.jpg", "__init__.py and __main__.py in src/__tests__/x.ts", "npm test and a b_c_d e, 这是重点内容"]);
+  });
+
+  it("never shows a handle that the marks were hiding, or a phone number without its country code", async () => {
+    const hidden = ["alice@**example.com**", "`alice`@example.com", "+1 [555](tel:1)0100123", "Phone: (555) 010-0123"];
+    hidden.forEach((line, i) => put(`people/p${i}.md`, person(`name: P${i}\nimessage: ${line.includes("alice") ? "alice@example.com" : "\"+15550100123\""}`, `${line}\nClimbs.`)));
+    const o = await view.overview();
+    expect(o.people.map((p) => p.excerpt)).toEqual(hidden.map(() => "Climbs."));
+  });
+
+  it("reads a long line of unmatched marks at once", async () => {
+    put("MEMORY.md", `${"**a ".repeat(16_000)}\n${"[".repeat(64_000)}\nEnd.\n`);
+    const started = performance.now();
+    expect((await view.overview()).you.core!.preview.at(-1)).toBe("End.");
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   it("skips a line that only repeats the names the card already shows", async () => {
     put("people/hq.md", person("name: Haoqiang Lyu\naliases: [强哥, Haoqiang, ares]", "aka 强哥 / Haoqiang / ares。\nShanghai, climbs."));
     put("people/solo.md", person("name: Solo\naliases: [S]", "aka S"));

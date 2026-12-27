@@ -54,21 +54,37 @@ const topOf = (path: string) => {
 };
 const clip = (text: string) => Array.from(text).length > CLIP ? Array.from(text).slice(0, CLIP - 1).join("") + "…" : text;
 
-/** Emphasis marks round words (`**so**`, `_so_`, `~~so~~`), never the `*` or `_` inside a word or a sum. */
-const EMPHASIS = /(\*\*|__|~~)(?=\S)(.+?)(?<=\S)\1|(?<![\p{L}\p{N}*_])([*_])(?=\S)((?:(?!\3).)+?)(?<=\S)\3(?![\p{L}\p{N}*_])/gu;
+/** What of one line is read for its words: far more than a card shows, and little enough that unmatched marks cost nothing. */
+const LINE_READ = 2_000;
+/**
+ * Emphasis marks round words, never the `*` or `_` of a sum, a name or a path: `2**10`, `*.png`,
+ * `snake_case`, `__init__.py` and `src/__tests__/x` stay as written.
+ */
+const STRONG = /(?:(?<![A-Za-z0-9*])\*\*|(?<=[A-Za-z0-9])\*\*(?![A-Za-z0-9]))(?=\S)(.+?)(?<=\S)\*\*|~~(?=\S)(.+?)(?<=\S)~~|(?<![\p{L}\p{N}_/])__(?=\S)(.+?)(?<=\S)__(?!\.?[\p{L}\p{N}_]|\/)/gu;
+const SOFT = /(?<![\p{L}\p{N}*])\*(?![\s./*])([^*]+?)(?<=\S)\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}_/])_(?=[^\s_])([^_]+?)(?<=\S)_(?!\.?[\p{L}\p{N}_]|\/)/gu;
 /**
  * One markdown line as the plain words a card shows: no list marker, task box or quote mark, a link or a
  * picture by its text, emphasis without its marks, code without its backticks (and left as written).
  */
 function plainWords(line: string): string {
-  const words = line.replace(/^\s*(?:>\s*)*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?/, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
-  return words.split(/(`[^`]+`)/).map((part) => {
-    if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) return part.slice(1, -1);
-    let out = part;
-    // Twice: `***both***` is one mark inside another.
-    for (let i = 0; i < 2; i++) out = out.replace(EMPHASIS, (_all: string, _pair?: string, strong?: string, _one?: string, soft?: string) => strong ?? soft ?? "");
-    return out;
-  }).join("").trim();
+  const code: string[] = [];
+  // Code is set aside first, so a mark round it goes and a mark in it stays.
+  let words = line.slice(0, LINE_READ).replace(/[\uE000\uE001]/g, "").replace(/`([^`]+)`/g, (_all, held: string) => `\uE000${code.push(held) - 1}\uE001`)
+    .replace(/^\s*(?:>\s*)*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?/, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
+  const inner = (_all: string, ...held: unknown[]) => held.slice(0, 3).find((part): part is string => typeof part === "string") ?? "";
+  // Twice: `***both***` is one mark inside another.
+  for (let i = 0; i < 2; i++) words = words.replace(STRONG, inner).replace(SOFT, inner);
+  return words.replace(/\uE000(\d+)\uE001/g, (_all, i: string) => code[Number(i)] ?? "").trim();
+}
+/** The first `count` lines that still say something as plain words; the rest of a long file is not read for them. */
+function firstWords(lines: string[], count: number, keep: (words: string) => boolean = () => true): string[] {
+  const out: string[] = [];
+  for (const line of lines) {
+    if (out.length === count) break;
+    const words = plainWords(line);
+    if (words && keep(words)) out.push(words);
+  }
+  return out;
 }
 
 /** A top-level folder that is a section of its own (or not memory notes), never a "folder". */
@@ -94,9 +110,10 @@ export function categoryOf(path: string, opts: { person?: boolean; ownerPath?: s
 /** A people record as the page shows it: which channels it is bound on, never the handles. */
 function personCard(record: PersonRecord, path: string, modifiedAt: number): WebMemoryPerson {
   // The first line of prose, as plain words: headings skipped, and never a
-  // line that repeats one of the record's handles (the card says only which
-  // channels it is bound on).
-  const handles = Object.values(record.handles).flatMap((value) => [lower(value.trim()), digits(value)]).filter(Boolean);
+  // line that repeats one of the record's handles, as written or once its marks
+  // are gone (the card says only which channels it is bound on). A phone number
+  // is known by its last ten digits, with or without the country code.
+  const handles = Object.values(record.handles).flatMap((value) => [lower(value.trim()), digits(value).slice(-10)]).filter(Boolean);
   // A short handle (`telegram: 99`) only as a word of its own, or every line with a "9" would go.
   const holdsHandle = (line: string) => handles.some((h) => h.length < 3
     ? new RegExp(`(?:^|[^\\p{L}\\p{N}])${h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^\\p{L}\\p{N}])`, "u").test(lower(line))
@@ -108,8 +125,8 @@ function personCard(record: PersonRecord, path: string, modifiedAt: number): Web
       .map((name) => lower(name.replace(/^[\s"'“”‘’(（]+|[\s"'“”‘’)）.。!！]+$/g, ""))).filter(Boolean);
     return names.length > 0 && names.every((name) => known.has(name));
   };
-  const excerpt = record.notes.split("\n").filter((line) => !/^\s*#/.test(line) && !holdsHandle(line))
-    .map(plainWords).find((line) => line && !onlyNames(line));
+  const [excerpt] = firstWords(record.notes.split("\n").filter((line) => !/^\s*#/.test(line) && !holdsHandle(line)), 1,
+    (words) => !holdsHandle(words) && !onlyNames(words));
   return {
     path, name: record.name, aliases: record.aliases,
     ...(record.timezone ? { timezone: record.timezone } : {}),
@@ -135,8 +152,7 @@ function previewOf(content: string): string[] {
     const close = lines.findIndex((line, i) => i > 0 && line.trim() === "---");
     if (close > 0) lines = lines.slice(close + 1);
   }
-  return lines.map((line) => line.trim()).filter((line) => line && !line.startsWith("#") && !/^[-*_]{3,}$/.test(line))
-    .map(plainWords).filter(Boolean).slice(0, PREVIEW_LINES).map(clip);
+  return firstWords(lines.map((line) => line.trim()).filter((line) => line && !line.startsWith("#") && !/^[-*_]{3,}$/.test(line)), PREVIEW_LINES).map(clip);
 }
 
 function isDated(names: string[]): boolean {

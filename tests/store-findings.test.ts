@@ -338,8 +338,8 @@ describe("P1 (fixed): an unreadable pauses.json pauses every group", () => {
   });
 });
 
-describe("C1: a recurring job disabled while it runs", () => {
-  it("is disabled after its outcome, with a next run that never fires", () => {
+describe("C1 (fixed): a recurring job disabled while it runs", () => {
+  it("is disabled after its outcome, with no next run until it is enabled again", () => {
     const w = makeStoreWorld();
     const store = cronFixture(w);
     const hourly = jobsByName(w).get("hourly")!;
@@ -348,8 +348,11 @@ describe("C1: a recurring job disabled while it runs", () => {
     store.markRun(hourly.id, "ok");
     const after = jobsByName(w).get("hourly")!;
     expect(after.enabled).toBe(false);
-    expect(after.nextRunAt, pinnedStore("C1")).not.toBeNull();
+    expect(after.lastStatus).toBe("ok");
+    expect(after.nextRunAt).toBeNull();
     expect(store.getDueJobs().map((j) => j.name)).not.toContain("hourly");
+    store.setEnabled(hourly.id, true);
+    expect(jobsByName(w).get("hourly")!.nextRunAt).toBeGreaterThan(Date.now());
   });
 });
 

@@ -24,12 +24,10 @@ describe("the scheduler's tick, against another process", () => {
     expect(runs).toBeGreaterThanOrEqual(60);
   });
 
-  it("a recurring job disabled while it runs keeps a next run it will never fire (C1)", async () => {
+  it("a recurring job disabled while it runs is left with no next run (C1, fixed)", async () => {
     const { tally } = await interleave(SCHEDULER, CLI_DISABLE_HOURLY, () => []);
     expectStoreCodes(tally, {
       "ran-disabled:hourly": { id: "Q2", at: ["turn:agent"] },
-      // From its claim (markStarted) to its outcome (markRun): the outcome advances nextRunAt without looking at `enabled`.
-      "ghost-next:hourly": { id: "C1", at: ["readFile:cron.legacy", "sql.begin:db", "sql.select:cron_jobs", "sql.select:meta", "stat:db", "turn:agent", "turn:agent-done"] },
     });
   });
 

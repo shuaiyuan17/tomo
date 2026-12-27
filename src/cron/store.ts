@@ -432,6 +432,12 @@ export class CronStore {
         return;
       }
 
+      // Disabled while it ran: no next run (enabling it again computes one).
+      if (!job.enabled) {
+        job.nextRunAt = null;
+        return;
+      }
+
       if (job.schedule.kind === "every") {
         // From the scheduled time, not completion, or durations drift; a slot
         // already past restarts the cadence from now, no burst.

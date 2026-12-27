@@ -128,7 +128,6 @@ Ranked by severity times likelihood for one owner on one Mac. An open finding is
 | Rank | Finding | Severity | Likelihood | Fix size | Pinned |
 |---|---|---|---|---|---|
 | 1 | R4: with a bookkeeping change unsaved, a failed in-place link change stays in memory | Low | Very low | S (doc) or M | findings |
-| 2 | C1: a recurring job disabled while it runs keeps a next run it never fires | Cosmetic | Low | S | cron interleave, findings |
 
 Fixed findings keep their ids; each is a short record under "Fixed" below.
 
@@ -139,13 +138,6 @@ Fixed findings keep their ids; each is a short record under "Fixed" below.
 - **Exact conditions**: two consecutive registry write failures, the first on the message path.
 - **Fix**: state the exception in `src/sessions/AGENTS.md` (S), or give the in-place mutators the copy-and-restore of `saveRegistryAs` (M).
 - **Tests**: findings `R4` (both cases).
-
-### C1: a recurring job disabled while it runs keeps a next run
-
-- **Sequence**: `setEnabled(false)` clears `nextRunAt`; `markRun` at the run's end sets it again without looking at `enabled`.
-- **Owner sees**: list and detail views (`tomo cron list`, the web) show a next run for a disabled job. Enabling it recomputes the slot, and the scan skips disabled jobs, so nothing fires.
-- **Fix**: `markRun` leaves `nextRunAt` null on a disabled job.
-- **Tests**: cron interleave (`ghost-next:hourly` for a disable from the claim to the outcome); findings `C1`.
 
 ### Fixed
 
@@ -158,6 +150,8 @@ Fixed findings keep their ids; each is a short record under "Fixed" below.
 - **R2: an expired SDK file whose delete fails.** `cleanupExpiredLocked` deletes with `unlinkSync` alone (no `existsSync` first): ENOENT counts as gone, any other error keeps the file's id, and every expired entry naming a kept id stays in the registry, its ledger stem unrecorded, so the next start tries again. ST4. Tests: findings `R2 (fixed)` (the entry and the file kept, then both gone at the next start); registry crash and faults (expiry cleanup: no code at `unlink:session` or any read).
 
 - **R1: a link over a linked session.** `setSdkSessionId` with an id other than the linked one retires the key's active entries and links the new id in one `saveRegistryAs`, as its parked-links branch does, so a kill leaves the old link or the new one, and a failed save changes nothing in memory. ST2. Tests: findings `R1 (fixed)` (a kill before and after every write point; a failed save, then the caller's retry); registry crash, faults and interleave (link over a linked session: no code).
+
+- **C1: a recurring job disabled while it runs.** `markRun` leaves `nextRunAt` null on a job that is disabled by the time its outcome is written; enabling it again computes the slot. Tests: findings `C1 (fixed)`; cron interleave (a disable from the claim to the outcome: no `ghost-next`).
 
 ### Notes
 
@@ -187,7 +181,7 @@ Fixed findings keep their ids; each is a short record under "Fixed" below.
 | the import records no digest (M39); recovery marked done although it failed (M41) | killed | killed |
 | failed bookkeeping save not marked dirty (M12); 0-byte registry with history starts empty (M11); corrupt keyed file reads as empty (M22) | killed (findings) | killed |
 | outcome retried in a loop within a tick (M28); a summon's activity never saved (M42) | killed (findings) | survived |
-| disabling keeps the next run (M30); `markStarted` claims a job no longer due (M35) | killed (pin: `ghost-next`, `ran-disabled` at new labels) | killed |
+| disabling keeps the next run (M30); `markStarted` claims a job no longer due (M35) | killed (`ghost-next`; the pin `ran-disabled` at new labels) | killed |
 | a lock that cannot be created refuses, Q1 fixed (M15); no forced re-read under the lock (M06) | killed (pin) | survived |
 | atomic write without `fsync` (M17) | shape | killed |
 | `save` publishes unlocked when the lock is held (M13); a link change goes ahead unlocked on a lock timeout (M40) | survived | survived |

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isAccountWideLimit, usageLimitResetAt, usageLimitResetOf } from "../src/agent/usage-limit-reset.js";
+import { GUESS_DELAYS_MS, RESET_MARGIN_MS, RejectedWindows, isAccountWideLimit, usageLimitResetAt, usageLimitResetOf, usageLimitRetryAt } from "../src/agent/usage-limit-reset.js";
 
 const LA = "America/Los_Angeles";
 /** 2026-12-25 19:02:46 PST. */
@@ -61,5 +61,79 @@ describe("usageLimitResetAt", () => {
   it("only the windows every model shares are account-wide", () => {
     for (const w of ["five_hour", "seven_day"]) expect(isAccountWideLimit(w), w).toBe(true);
     for (const w of ["seven_day_opus", "seven_day_sonnet", "overage", "some_new_window", "", undefined]) expect(isAccountWideLimit(w), String(w)).toBe(false);
+  });
+});
+
+describe("RejectedWindows", () => {
+  const HOUR = 3_600_000;
+  const OPUS = "claude-opus-5-6";
+  function windows() {
+    const w = new RejectedWindows();
+    return {
+      event: (limit: string | undefined, status: "allowed" | "allowed_warning" | "rejected", resetsAt?: number) => {
+        w.observe({ kind: "rate_limit", status, ...(limit ? { limit } : {}), ...(resetsAt !== undefined ? { resetsAt } : {}) });
+      },
+      worked: () => { w.turnWorked(); },
+      longest: (model: string | undefined = OPUS) => w.longest(model, NOW),
+    };
+  }
+
+  it.each(["allowed", "allowed_warning"] as const)("another window's %s leaves a rejection in force; its own ends it", (status) => {
+    const w = windows();
+    w.event("five_hour", "rejected", NOW + HOUR);
+    w.event("seven_day", status, NOW + 90 * HOUR);
+    w.event(undefined, status);
+    expect(w.longest()).toEqual({ resetsAt: NOW + HOUR, window: "five_hour" });
+    w.event("five_hour", status, NOW + HOUR);
+    expect(w.longest()).toBeUndefined();
+  });
+
+  it("with several rejected, the latest reset counts, in whatever order they came; one gone by does not", () => {
+    for (const order of [["five_hour", "seven_day"], ["seven_day", "five_hour"]]) {
+      const w = windows();
+      for (const window of order) w.event(window, "rejected", window === "seven_day" ? NOW + 90 * HOUR : NOW + HOUR);
+      expect(w.longest()).toEqual({ resetsAt: NOW + 90 * HOUR, window: "seven_day" });
+    }
+    const past = windows();
+    past.event("five_hour", "rejected", NOW - 1);
+    expect(past.longest()).toBeUndefined();
+  });
+
+  it("one that names no window is kept as its own, and ended by its like", () => {
+    const w = windows();
+    w.event(undefined, "rejected", NOW + HOUR);
+    w.event("seven_day", "allowed");
+    expect(w.longest()).toEqual({ resetsAt: NOW + HOUR });
+    w.event(undefined, "allowed");
+    expect(w.longest()).toBeUndefined();
+  });
+
+  it("one model's own week holds that model back, and one not known", () => {
+    const w = windows();
+    w.event("seven_day_opus", "rejected", NOW + 90 * HOUR);
+    w.event("five_hour", "rejected", NOW + HOUR);
+    expect(w.longest(OPUS)?.window).toBe("seven_day_opus");
+    expect(w.longest("claude-sonnet-5-6")).toEqual({ resetsAt: NOW + HOUR, window: "five_hour" });
+    const alone = new RejectedWindows();
+    alone.observe({ kind: "rate_limit", status: "rejected", limit: "seven_day_opus", resetsAt: NOW + HOUR });
+    expect(alone.longest(undefined, NOW)?.window).toBe("seven_day_opus");
+  });
+
+  it("a turn that worked ends every rejection", () => {
+    const w = windows();
+    w.event("seven_day", "rejected", NOW + HOUR);
+    w.worked();
+    expect(w.longest()).toBeUndefined();
+  });
+});
+
+describe("usageLimitRetryAt", () => {
+  it("a minute past the reset; a minute from now when it has gone by, once for that reset; else the first guess", () => {
+    expect(usageLimitRetryAt(NOW + 1, NOW)).toBe(NOW + 1 + RESET_MARGIN_MS);
+    expect(usageLimitRetryAt(undefined, NOW)).toBe(NOW + GUESS_DELAYS_MS[0]!);
+    const past = NOW - 10 * 60_000;
+    expect(usageLimitRetryAt(past, NOW)).toBe(NOW + RESET_MARGIN_MS);
+    expect(usageLimitRetryAt(past, NOW, past - 60 * 60_000)).toBe(NOW + RESET_MARGIN_MS);
+    expect(usageLimitRetryAt(past, NOW, past + 30_000)).toBe(NOW + GUESS_DELAYS_MS[0]!);
   });
 });

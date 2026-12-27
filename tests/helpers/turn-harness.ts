@@ -178,9 +178,11 @@ async function settle(rounds = 12): Promise<void> {
 /**
  * A ClaudeSessionRuntime that opens the real LiveSession with the settings
  * ClaudeRuntime passes, and of sdkOptions' only what the fake reads: the
- * resume or planned id, and replays when steering is on.
+ * resume or planned id, replays when steering is on, and
+ * CLAUDE_CODE_EAGER_FLUSH, which sdkOptions sets on every CLI (the session
+ * probe pins it), unless `eagerFlush` is off.
  */
-function scriptedRuntime(timeoutMs: number, steering: boolean, opens: OpenRecord[], prepared: string[]): ClaudeSessionRuntime {
+function scriptedRuntime(timeoutMs: number, steering: boolean, eagerFlush: boolean, opens: OpenRecord[], prepared: string[]): ClaudeSessionRuntime {
   return {
     name: "claude",
     prepareResume: ({ resumeId }) => { prepared.push(resumeId); scriptedSdk.event(`prepare:${resumeId}`); },
@@ -189,7 +191,7 @@ function scriptedRuntime(timeoutMs: number, steering: boolean, opens: OpenRecord
       scriptedSdk.event(`open:${request.key}:${request.resumeId ?? "-"}:${request.plannedId ?? "-"}`);
       opens.push({ key: request.key, ...(request.resumeId ? { resumeId: request.resumeId } : {}), ...(request.plannedId ? { plannedId: request.plannedId } : {}) });
       const options = {
-        env: { TOMO_SESSION_KEY: request.key },
+        env: { TOMO_SESSION_KEY: request.key, ...(eagerFlush ? { CLAUDE_CODE_EAGER_FLUSH: "1" } : {}) },
         ...(request.resumeId ? { resume: request.resumeId } : request.plannedId ? { sessionId: request.plannedId } : {}),
         ...(steering ? { extraArgs: { "replay-user-messages": null } } : {}),
       };
@@ -210,8 +212,10 @@ function scriptedRuntime(timeoutMs: number, steering: boolean, opens: OpenRecord
  * `unowned`: a turn no request started (one the CLI started itself) goes to a
  * recorded unowned-turn target (`h.unowned`), as the owner's DM does in
  * production; without it such a turn has none, as a key with no delivery target.
+ * `eagerFlush: false`: the CLIs run without CLAUDE_CODE_EAGER_FLUSH, and write
+ * a turn's message only at its next model frame.
  */
-export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: number; steering?: boolean; unowned?: boolean } = {}): TurnHarness {
+export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: number; steering?: boolean; unowned?: boolean; eagerFlush?: boolean } = {}): TurnHarness {
   const sdk = scriptedSdk;
   sdk.sessionsDir = config.sdkSessionsDir;
   const links = new Map<string, string>();
@@ -252,7 +256,7 @@ export function createTurnHarness(options: { deps?: Partial<Deps>; timeoutMs?: n
     refreshExternalMcpToken: async () => "refreshed" as const,
     ...options.deps,
   };
-  const manager = new LiveSessionManager(deps, scriptedRuntime(options.timeoutMs ?? 10 * 60_000, options.steering ?? true, opens, prepared));
+  const manager = new LiveSessionManager(deps, scriptedRuntime(options.timeoutMs ?? 10 * 60_000, options.steering ?? true, options.eagerFlush ?? true, opens, prepared));
   const stoppedForGood = new Set<string>();
   const stopForGood = manager.stopTurnsForGood.bind(manager);
   manager.stopTurnsForGood = (key, ...rest) => { stoppedForGood.add(key); return stopForGood(key, ...rest); };

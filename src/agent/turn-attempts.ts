@@ -3,6 +3,7 @@ import {
 } from "./sdk-result.js";
 import { createTurnAttempt, type SettledTurnAttempt } from "./folded-steer.js";
 import { AttemptToolCalls, retryNote } from "./retry-note.js";
+import type { SentPrompt } from "./context-view.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
 import type { TurnRequest } from "./turn-request.js";
 import type { RuntimeSession } from "../runtime/session.js";
@@ -185,7 +186,7 @@ export class RequestDispatch {
   readonly onBlock: RunWithRetryRequest["onBlock"];
   private readonly attempts: Attempt[] = [];
 
-  constructor(readonly req: RunWithRetryRequest, readonly token: DispatchToken, private readonly promptHandedOff: () => void) {
+  constructor(readonly req: RunWithRetryRequest, readonly token: DispatchToken, private readonly promptHandedOff: (sent?: SentPrompt) => void) {
     this.ownerShowsFailure = req.replyContext?.interactive === true && !req.silentDelivery;
     this.onBlock = req.onBlock && (async (block: string, outgoing?: string, at?: number): Promise<void> => {
       this.blockCalls++;
@@ -197,9 +198,9 @@ export class RequestDispatch {
   abandoned = (): boolean => this.token.interrupted !== false;
 
   /** The SDK took this attempt's prompt. */
-  onPromptHandedOff = (): void => {
+  onPromptHandedOff = (sent?: SentPrompt): void => {
     this.handOffs++;
-    this.promptHandedOff();
+    this.promptHandedOff(sent);
   };
 
   onFolded: TurnRequest["onFolded"] = (fold) => {

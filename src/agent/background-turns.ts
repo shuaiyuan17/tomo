@@ -15,7 +15,7 @@ import { formatTomoEvent, parseTomoEvent } from "../tomo-event.js";
 import { triggerSnippet, type UsageSource } from "../usage/ledger.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
 import { formatVisibleError } from "./api-errors.js";
-import type { UsageLimitHit } from "./usage-limit-reset.js";
+import type { UsageLimitHook } from "./usage-limit-reset.js";
 import { createOrderedBlockTranscript } from "./block-transcript.js";
 import type { ContextBlock, HeldTurnCategory } from "./context-block.js";
 import type {
@@ -243,6 +243,8 @@ export class BackgroundTurns {
     waiting?: WaitingTurn,
     /** A continuity heartbeat (BackgroundTurns.handleContinuity). */
     heartbeat?: HeldHeartbeat,
+    /** Told when the turn failed on a usage limit or transient trouble (TurnErrorPolicy.onUsageLimit). */
+    onUsageLimit?: UsageLimitHook,
   ): Promise<TurnEnd> {
     // Merging runs only the newest prompt, so only true copies merge: the
     // same everything, down to the deferred row. Heartbeats differ by their
@@ -275,7 +277,7 @@ export class BackgroundTurns {
           (hooks) => this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId, hooks),
         );
       }
-      return this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId);
+      return this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId, undefined, onUsageLimit);
     });
   }
 
@@ -314,6 +316,11 @@ export class BackgroundTurns {
     return { prompt: heartbeat.carry.compose(kept, older.length - kept.length), take };
   }
 
+  /** The silent turn a sub-session's note or conversation wakes its owning session for (subsessions/wakes.ts). */
+  runTaskRelay(prompt: string, key: string, turnKind: OwnerText, onUsageLimit?: UsageLimitHook): Promise<TurnEnd> {
+    return this.processContinuity(prompt, key, undefined, turnKind, "task-relay", undefined, undefined, undefined, onUsageLimit);
+  }
+
   /**
    * A turn that answers what a restart cut short on `key`
    * (agent/interrupted-wakes.ts), on the interrupted note it drains. Its reply
@@ -332,7 +339,7 @@ export class BackgroundTurns {
    * has reset (agent/usage-limit-wakes.ts), delivered and kept out of the
    * chat as the wake after a restart is. `onUsageLimit`: it hit the limit too.
    */
-  async runUsageLimitWake(key: string, prompt: string, target: { channel: Channel; chatId: string }, onUsageLimit: (hit: UsageLimitHit) => void): Promise<TurnOutcome | undefined> {
+  async runUsageLimitWake(key: string, prompt: string, target: { channel: Channel; chatId: string }, onUsageLimit: UsageLimitHook): Promise<TurnOutcome | undefined> {
     return this.runWake(key, prompt, target, { what: "Usage-limit wake", usageSource: "group", turnKind: ownerT("notices")("suppressed.turn.usageLimitWake"), onUsageLimit });
   }
 
@@ -341,7 +348,7 @@ export class BackgroundTurns {
     key: string,
     prompt: string,
     target: { channel: Channel; chatId: string },
-    wake: { what: string; usageSource: UsageSource; turnKind: OwnerText; onUsageLimit?: (hit: UsageLimitHit) => void },
+    wake: { what: string; usageSource: UsageSource; turnKind: OwnerText; onUsageLimit?: UsageLimitHook },
   ): Promise<TurnOutcome | undefined> {
     const { what } = wake;
     if (isGroupSessionKey(key) && this.overBudget(key)) {
@@ -363,7 +370,7 @@ export class BackgroundTurns {
     key: string,
     prompt: string,
     target: { channel: Channel; chatId: string },
-    wake: { what: string; usageSource: UsageSource; turnKind: OwnerText; onUsageLimit?: (hit: UsageLimitHit) => void },
+    wake: { what: string; usageSource: UsageSource; turnKind: OwnerText; onUsageLimit?: UsageLimitHook },
   ): Promise<TurnOutcome> {
     const { what } = wake;
     const suppressDelivery = groupStrictDelivery(key, config);
@@ -794,11 +801,12 @@ export class BackgroundTurns {
     usageSource: UsageSource,
     taskId: string | undefined,
     groupHooks?: Pick<TurnSpec, "onSharedPromptUnavailable" | "onPromptHandedOff" | "onShutdown">,
+    onUsageLimit?: UsageLimitHook,
   ): Promise<boolean> {
     const turnId = audiences ? this.deps.scope.turnAudiences.begin(key, audiences) : undefined;
     try {
       const groupKey = audiences?.find((a) => isGroupSessionKey(a));
-      return await this.runContinuityTurn(prompt, key, turnKind, usageSource, groupKey, taskId, groupHooks);
+      return await this.runContinuityTurn(prompt, key, turnKind, usageSource, groupKey, taskId, groupHooks, onUsageLimit);
     } finally {
       if (turnId !== undefined) this.deps.scope.turnAudiences.end(key, turnId);
     }
@@ -812,6 +820,7 @@ export class BackgroundTurns {
     noticeGroupKey?: string,
     taskId?: string,
     groupHooks?: Pick<TurnSpec, "onSharedPromptUnavailable" | "onPromptHandedOff" | "onShutdown">,
+    onUsageLimit?: UsageLimitHook,
   ): Promise<boolean> {
     const sends = watchSendAttempts(key);
     let unsent: string | undefined;
@@ -845,6 +854,7 @@ export class BackgroundTurns {
           visibleError: "continuity",
           response: "note-only",
           responseSuppressedLog: "Continuity returned an agent error response",
+          ...(onUsageLimit ? { onUsageLimit } : {}),
           thrown: "ignore",
           thrownLogMessage: "Continuity heartbeat failed",
           ownerNotice: this.deps.ownerNoticeTarget(key, turnKind, noticeGroupKey),

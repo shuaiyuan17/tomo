@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/a
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockSdk, resetConfig } from "./helpers/agent-harness.js";
+import { transcriptHoldsConversation } from "../src/agent/session-link-store.js";
 
 installAgentTestHooks();
 
@@ -40,6 +41,43 @@ describe("a new conversation's SDK session link", () => {
       release();
       await drainQueue(agent);
       await agent.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// What the R1 retry of a new conversation reads to decide there is nothing to
+// resume (docs/turn-dispatch-invariants.md, F18): "no" only on evidence.
+describe("whether a CLI transcript holds a conversation", () => {
+  const line = (record: object) => `${JSON.stringify(record)}\n`;
+  it.each([
+    ["only the bookkeeping a CLI killed before its first flush leaves", line({ type: "api-request-route" }), "no"],
+    ["an empty file", "", "no"],
+    ["a user record", line({ type: "api-request-route" }) + line({ type: "user", uuid: "u1" }), "yes"],
+    ["an assistant record", line({ type: "assistant", uuid: "a1" }), "yes"],
+    ["a conversation record, then a torn line", line({ type: "user", uuid: "u1" }) + "{\"type\":\"assi", "yes"],
+    ["a line that does not parse and none that holds a conversation", line({ type: "api-request-route" }) + "{\"type\":\"us", "unknown"],
+    ["every bookkeeping kind the CLI refuses to resume, and nothing else", ["api-request-route", "api-request", "api-request-shape", "api-request-blob", "queue-operation", "atis-latch", "last-prompt"].map((type) => line({ type })).join(""), "no"],
+    ["an attachment alone, which the CLI resumes", line({ type: "api-request-route" }) + line({ type: "attachment", attachment: { type: "date" } }), "yes"],
+    ["a kind Tomo does not know", line({ type: "api-request-route" }) + line({ type: "some-new-kind" }), "yes"],
+    ["a record with no type", line({ type: "api-request-route" }) + line({ uuid: "u1" }), "yes"],
+  ])("%s", (_label, text, expected) => {
+    const dir = mkdtempSync(join(tmpdir(), "tomo-holds-"));
+    try {
+      writeFileSync(join(dir, "s.jsonl"), text);
+      expect(transcriptHoldsConversation(join(dir, "s.jsonl"))).toBe(expected);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a missing file holds none; one that cannot be read is unknown, never none", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tomo-holds-"));
+    try {
+      expect(transcriptHoldsConversation(join(dir, "missing.jsonl"))).toBe("no");
+      mkdirSync(join(dir, "dir.jsonl"));
+      expect(transcriptHoldsConversation(join(dir, "dir.jsonl"))).toBe("unknown");
+    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });

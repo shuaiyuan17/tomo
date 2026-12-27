@@ -132,6 +132,8 @@ export class InboundQueue {
   readonly queuedInbound = new Map<symbol, QueuedInboundWork>();
   /** Set once `recordUnprocessedInbound` has swept `queuedInbound`. */
   private inboundDrained = false;
+  /** Per session, group batches a full context's rate limit kept from starting a turn (`carryInbound`), oldest first. */
+  private readonly carried = new Map<string, InboundItem[]>();
   readonly batcher: InboundBatcher;
 
   constructor(private readonly deps: InboundQueueDeps) {
@@ -320,6 +322,28 @@ export class InboundQueue {
     });
   }
 
+  /**
+   * A group batch that may not start a turn yet (InboundTurns, while the
+   * session's context is too full). Its inbox rows stay owed: a restart before
+   * `flushCarried` replays them.
+   */
+  carryInbound(key: string, items: readonly InboundItem[]): void {
+    const recorded = items.map((item) => ({ ...item, userRecorded: true }));
+    if (this.inboundDrained) {
+      this.deps.transcript.recordInboundItems(new Map([[key, recorded]]));
+      return;
+    }
+    this.carried.set(key, [...(this.carried.get(key) ?? []), ...recorded]);
+  }
+
+  /** What `carryInbound` kept on the key goes back through the queue as one turn. */
+  flushCarried(key: string): void {
+    const items = this.carried.get(key);
+    if (!items) return;
+    this.carried.delete(key);
+    this.enqueueInboundForSession(key, items, false, "running group messages held back while the session's context was full");
+  }
+
   /** A group's message replayed at start that was waiting for the owner's session goes back to its place in that line. No drained check: replay runs at start. */
   keepWaiting(channel: Channel, message: IncomingMessage, resolution: SessionResolution, inboxId: string, since: number): void {
     this.deps.deferredTurns.add(resolution.sessionKey, {
@@ -360,9 +384,10 @@ export class InboundQueue {
       pending.set(work.sessionKey, [...(pending.get(work.sessionKey) ?? []), ...work.items]);
       this.queuedInbound.delete(token);
     }
-    for (const [key, items] of batched) {
+    for (const [key, items] of [...this.carried, ...batched]) {
       pending.set(key, [...(pending.get(key) ?? []), ...items]);
     }
+    this.carried.clear();
     this.deps.transcript.recordInboundItems(pending);
   }
 

@@ -4,7 +4,7 @@ vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error:
 
 const { log } = await import("../src/logger.js");
 const {
-  ContextBlock, CONTEXT_BLOCK_MAX_HELD, CONTEXT_BLOCK_MAX_SILENT_PROBES, CONTEXT_BLOCK_PROBE_GAP_MS, CONTEXT_BLOCK_RETRY_BASE_MS, CONTEXT_BLOCK_RETRY_CAP_MS,
+  ContextBlock, CONTEXT_BLOCK_GROUP_TURN_GAP_MS, CONTEXT_BLOCK_MAX_HELD, CONTEXT_BLOCK_MAX_SILENT_PROBES, CONTEXT_BLOCK_PROBE_GAP_MS, CONTEXT_BLOCK_RETRY_BASE_MS, CONTEXT_BLOCK_RETRY_CAP_MS,
 } = await import("../src/agent/context-block.js");
 import type { ContextBlockDeps } from "../src/agent/context-block.js";
 import type { TurnEnd } from "../src/agent/deferred-group-turns.js";
@@ -807,3 +807,73 @@ describe("ContextBlock: what a block's end reports (onEnded)", () => {
   });
 });
 
+
+describe("ContextBlock: one group turn per window where every group text is addressed (groupTurnMayStart)", () => {
+  const GROUP = "imessage:chat-book-club";
+
+  it("open: every turn may start, and no timer is armed", () => {
+    const { gate, timers } = world();
+    const end = vi.fn();
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(true);
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(true);
+    expect(timers).toEqual([]);
+  });
+
+  it("blocked: the first starts the window, the next inside it waits, and the window's end is told once", async () => {
+    const { gate, now, advance } = world();
+    gate.block(GROUP, "gave-up", now() + 3_600_000);
+    const end = vi.fn();
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(true);
+    await advance(60_000);
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(false);
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(false);
+    await advance(CONTEXT_BLOCK_GROUP_TURN_GAP_MS - 60_000 - 1);
+    expect(end).not.toHaveBeenCalled();
+    await advance(1);
+    expect(end).toHaveBeenCalledOnce();
+    // The turn the window's end starts may run, and starts the next window.
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(true);
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(false);
+  });
+
+  it("blocked: with nothing inside the window, the next after it may start, and nothing is told", async () => {
+    const { gate, now, advance } = world();
+    gate.block(GROUP, "gave-up", now() + 3_600_000);
+    const end = vi.fn();
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(true);
+    await advance(CONTEXT_BLOCK_GROUP_TURN_GAP_MS);
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(true);
+    await advance(CONTEXT_BLOCK_GROUP_TURN_GAP_MS);
+    expect(end).not.toHaveBeenCalled();
+  });
+
+  it("the block ends inside the window: its timer goes, onMayRun tells instead, and turns may start again", async () => {
+    const { gate, now, advance } = world();
+    gate.block(GROUP, "gave-up", now() + 3_600_000);
+    const end = vi.fn();
+    const mayRun = vi.fn();
+    gate.onMayRun(mayRun);
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(true);
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(false);
+    gate.open(GROUP, "a turn reached the model");
+    expect(mayRun).toHaveBeenCalledWith(GROUP);
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(true);
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(true);
+    await advance(CONTEXT_BLOCK_GROUP_TURN_GAP_MS);
+    expect(end).not.toHaveBeenCalled();
+  });
+
+  it("a new block starts with no window, and shutdown clears the timer", async () => {
+    const { gate, now, advance } = world();
+    gate.block(GROUP, "gave-up", now() + 3_600_000);
+    const end = vi.fn();
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(true);
+    gate.open(GROUP, "a turn reached the model");
+    gate.block(GROUP, "gave-up", now() + 3_600_000);
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(true);
+    expect(gate.groupTurnMayStart(GROUP, end)).toBe(false);
+    gate.stop();
+    await advance(CONTEXT_BLOCK_GROUP_TURN_GAP_MS);
+    expect(end).not.toHaveBeenCalled();
+  });
+});

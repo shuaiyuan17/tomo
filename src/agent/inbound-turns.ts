@@ -24,6 +24,7 @@ import { groupMemoryDir } from "../workspace/memory-index.js";
 import type { InboxTurnHooks, UserTurnRequest } from "./agent-turn-types.js";
 import { audienceOf, type TurnSender } from "./audience.js";
 import { redactChatIdForLog } from "./blocked-inbound-log.js";
+import type { ContextBlock } from "./context-block.js";
 import type { DeferredGroupTurns } from "./deferred-group-turns.js";
 import type { DeliveryRouting } from "./delivery-routing.js";
 import type { GroupBudget } from "./group-budget.js";
@@ -111,14 +112,20 @@ export interface InboundTurnsDeps {
   sandboxReload: Pick<GroupSandboxReload, "refresh">;
   isRestoring: () => boolean;
   recordLatestInboundMessage: (key: string, channel: Channel, message: IncomingMessage, text: string) => void;
-  deferInbound: (key: string, items: readonly InboundItem[], refused: boolean) => void;
+  /** The inbound queue (InboundQueue), read when called: it is built after this. */
+  queue: () => {
+    deferInbound(key: string, items: readonly InboundItem[], refused: boolean): void;
+    /** Keep a batch that may not start a turn yet, its inbox rows still owed, for the group's next turn. */
+    carryInbound(key: string, items: readonly InboundItem[]): void;
+    flushCarried(key: string): void;
+  };
   voiceReplier: () => VoiceReplier | undefined;
   ownerNotices: Pick<OwnerNotices, "ownerNoticeTarget" | "notifyOwner">;
   transcript: Pick<InboundTranscript, "appendInboundUser" | "formatGroupText" | "summonedGroupOrigin" | "groupLabels">;
   strictNudge: Pick<StrictDeliveryNudge, "unsent">;
   usageLimitWakes: Pick<UsageLimitWakes, "missed">;
-  /** An automated turn on the key would be held now (ContextBlock.wouldHold). */
-  contextBlocked: (key: string) => boolean;
+  /** `wouldHold`: an automated turn on the key would be held now. */
+  contextBlock: Pick<ContextBlock, "wouldHold" | "groupTurnMayStart">;
 }
 
 /**
@@ -325,7 +332,7 @@ export class InboundTurns {
       : [];
     // Other group turns wait on this session: this one goes behind them.
     if (summonTargets.length > 0 && this.deps.deferredTurns.mustWait(key, items.find(isGroupItem)?.deferredSince)) {
-      this.deps.deferInbound(key, items, false);
+      this.deps.queue().deferInbound(key, items, false);
       inboxHooks?.requeued();
       return;
     }
@@ -333,8 +340,23 @@ export class InboundTurns {
     // A group whose context is too full for an automated turn spends no model
     // call on chatter nobody addressed: recorded above, and done, as a silent
     // turn would leave it. Addressed, it runs, and is the try the gate waits for.
-    if (!isDm && isGroupSessionKey(key) && !addressed && this.deps.contextBlocked(key)) {
+    if (!isDm && isGroupSessionKey(key) && !addressed && this.deps.contextBlock.wouldHold(key)) {
       log.info({ sessionKey: key, count: items.length }, "Group chatter not run: the session's context is too full for automated turns");
+      return;
+    }
+    // A tapback is not something the owner said.
+    // `inboundIsOwners`: the web channel (the browser, the iOS app). Each request passes the owner's login, as does the web's answer to a permission request (src/web/api/routes.ts).
+    const fromOwner = items.some((it) => it.message.isReaction !== true && (it.channel.inboundIsOwners === true || this.deps.router.isOwnerSender(it.channel.name, it.message.senderId)));
+    // Where every group text counts as addressed, the rule above spares only
+    // tapbacks: there a blocked group gets one turn per window. A batch inside
+    // it is not done: it waits, owed in the inbox, and runs with the next turn
+    // the group gets (ContextBlock.groupTurnMayStart). The owner's own message
+    // is not made to wait.
+    if (!isDm && isGroupSessionKey(key) && last.channel.everyGroupTextAddressed === true && !fromOwner
+      && this.deps.contextBlock.wouldHold(key) && !this.deps.contextBlock.groupTurnMayStart(key, () => this.deps.queue().flushCarried(key))) {
+      log.info({ sessionKey: key, count: items.length }, "Group turn not started: the session's context is too full, and the group had one within the window");
+      this.deps.queue().carryInbound(key, items);
+      inboxHooks?.requeued();
       return;
     }
     // A group over its daily cap starts no turn; its messages stay in the transcript.
@@ -384,13 +406,11 @@ export class InboundTurns {
         audiences,
         origins: items.map((it) => ({ channelName: it.channel.name, chatId: it.message.chatId })),
         ...this.turnSenders(items, people),
-        // A tapback is not something the owner said.
-        // `inboundIsOwners`: the web channel (the browser, the iOS app). Each request passes the owner's login, as does the web's answer to a permission request (src/web/api/routes.ts).
-        fromOwner: items.some((it) => it.message.isReaction !== true && (it.channel.inboundIsOwners === true || this.deps.router.isOwnerSender(it.channel.name, it.message.senderId))),
+        fromOwner,
         onSharedPromptUnavailable: () => {
           // It runs later, and is told of the audience switch then.
           this.deps.scope.forgetAudienceSwitch(key, audiences, audienceBefore);
-          this.deps.deferInbound(key, items, true);
+          this.deps.queue().deferInbound(key, items, true);
           inboxHooks?.requeued();
         },
         suppressErrors: isPassiveGroup,

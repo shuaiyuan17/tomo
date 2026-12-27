@@ -41,7 +41,13 @@ export class MockChannel implements Channel {
   renamed: Array<{ chatId: string; title: string }> = [];
   reacted: Array<{ chatId: string; messageId: string; reaction: MessageReaction; remove?: boolean }> = [];
 
-  constructor(name: string) { this.name = name; }
+  readonly everyGroupTextAddressed?: true;
+
+  /** `declares`: what a real channel of that kind declares (never read off `name`). */
+  constructor(name: string, declares: Pick<Channel, "everyGroupTextAddressed"> = {}) {
+    this.name = name;
+    if (declares.everyGroupTextAddressed) this.everyGroupTextAddressed = true;
+  }
 
   onMessage(handler: MessageHandler) { this.messageHandler = handler; }
   onCommand(handler: CommandHandler) { this.commandHandler = handler; }

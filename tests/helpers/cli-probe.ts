@@ -70,6 +70,8 @@ export class FakeMessagesApi {
   readonly side: ApiRequest[] = [];
   /** Connections the CLI tried to anything but this server, through the proxy. */
   readonly escaped: string[] = [];
+  /** Requests to this server for anything but the Messages API, answered `{}`: method and path. */
+  readonly other: string[] = [];
   private readonly queue: ModelReply[] = [];
   private readonly pending: Array<{ request: ApiRequest; res: ServerResponse }> = [];
   private server: Server | undefined;
@@ -166,7 +168,10 @@ export class FakeMessagesApi {
           res.end();
           return;
         }
-        if (!url.startsWith("/v1/messages")) return json({});
+        if (!url.startsWith("/v1/messages")) {
+          this.other.push(`${req.method ?? ""} ${url}`);
+          return json({});
+        }
         if (url.includes("count_tokens")) return json({ input_tokens: 10 });
         const body = JSON.parse(Buffer.concat(chunks).toString("utf-8")) as ApiRequest["body"];
         const system = typeof body.system === "string" ? body.system : (body.system ?? []).map((block) => block.text).join("\n");

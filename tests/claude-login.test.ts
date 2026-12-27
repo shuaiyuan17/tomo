@@ -1,11 +1,12 @@
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
-import { bundledPackageNames, claudeLoginEnv, resolveClaudeExecutable, ClaudeLoginManager, type ClaudeLoginFailure } from "../src/agent/claude-login.js";
+import { bundledPackageNames, claudeLoginEnv, resolveClaudeExecutable, verifyClaudeLogin, ClaudeLoginManager, type ClaudeLoginFailure } from "../src/agent/claude-login.js";
+import { held, PASSED_PROBE, stubCredentialEnv } from "./helpers/credential-env.js";
 
 const LOGIN_URL = "https://claude.com/cai/oauth/authorize?code=true&state=test-state";
 
@@ -127,6 +128,26 @@ describe("ClaudeLoginManager and the CLI's sign-in link (2026-12-10)", () => {
   it("asks the CLI for the full link, keeping the rest of the environment", () => {
     const env = claudeLoginEnv({ PATH: "/usr/bin", HOME: "/h" });
     expect(env).toEqual({ PATH: "/usr/bin", HOME: "/h", CLAUDE_CODE_FULL_SIGN_IN_LINK: "1", BROWSER: "true" });
+  });
+
+  it("signs in, and checks the login with a real call, on the default login's environment: without what no Claude CLI child gets, with the rest", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tomo-login-env-"));
+    const seen = join(dir, "env.json");
+    writeFileSync(join(dir, "claude"), `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(seen)}, JSON.stringify(process.env));\n`, { mode: 0o755 });
+    try {
+      const { every, profile } = stubCredentialEnv();
+      vi.stubEnv("TOMO_CLAUDE_PATH", join(dir, "claude"));
+      const login = claudeLoginEnv();
+      expect(held(login, every)).toEqual([]);
+      expect(held(login, [...profile, PASSED_PROBE])).toEqual([...profile, PASSED_PROBE]);
+      await verifyClaudeLogin();
+      const checked = JSON.parse(readFileSync(seen, "utf8")) as Record<string, string>;
+      expect(held(checked, every)).toEqual([]);
+      expect(held(checked, [...profile, PASSED_PROBE])).toEqual([...profile, PASSED_PROBE]);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it.skipIf(process.platform === "win32")("opens no browser on this machine, and still gets the link", async () => {

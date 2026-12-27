@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
-const claudeLogin = vi.hoisted(() => ({ calls: 0 }));
+const claudeLogin = vi.hoisted(() => ({ calls: 0, envs: [] as (NodeJS.ProcessEnv | undefined)[] }));
 vi.mock("../src/config.js", () => ({ config: { auth: { method: "oauth" } } }));
-vi.mock("../src/cli/init-setup.js", () => ({ runInteractiveClaudeLogin: () => { claudeLogin.calls++; return true; } }));
+vi.mock("../src/cli/init-setup.js", () => ({ runInteractiveClaudeLogin: (env?: NodeJS.ProcessEnv) => { claudeLogin.calls++; claudeLogin.envs.push(env); return true; } }));
 vi.mock("../src/cli/status-info.js", () => ({ getRunningPid: () => null }));
 import { loginCommand, runLogin, type LoginDeps } from "../src/cli/login.js";
 import { formatVisibleError } from "../src/agent/api-errors.js";
+import { config } from "../src/config.js";
+import { held, PASSED_PROBE, stubCredentialEnv } from "./helpers/credential-env.js";
 
 function deps(o: Partial<LoginDeps> = {}) {
   const out: string[] = [];
@@ -60,6 +62,8 @@ describe("tomo login, as the command line reaches it", () => {
     try {
       await expect(loginCommand.parseAsync([], { from: "user" })).rejects.toThrow("exit 0");
       expect(claudeLogin.calls).toBe(1);
+      // The default login runs in this terminal's own environment.
+      expect(claudeLogin.envs).toEqual([undefined]);
       expect(log.mock.calls).toEqual([["Logged in to Claude. Start Tomo with `tomo start`."]]);
     } finally {
       log.mockRestore();
@@ -67,6 +71,28 @@ describe("tomo login, as the command line reaches it", () => {
     }
     expect(loginCommand.commands.map((c) => c.name())).toEqual(["openai"]);
     expect(loginCommand.description()).toBe("Sign Tomo in to Claude (opens a browser)");
+  });
+});
+
+describe("tomo login --profile, as the command line reaches it", () => {
+  it("hands the CLI the profile's folder, and none of the inherited names that choose another account or no CLI gets", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => { throw new Error(`exit ${code}`); }) as never);
+    const auth = config.auth as { profiles?: unknown };
+    auth.profiles = [{ name: "work", configDir: "/profiles/work" }];
+    try {
+      const { every, profile } = stubCredentialEnv();
+      await expect(loginCommand.parseAsync(["--profile", "work"], { from: "user" })).rejects.toThrow("exit 0");
+      const env = claudeLogin.envs.at(-1)!;
+      expect(env.CLAUDE_CONFIG_DIR).toBe("/profiles/work");
+      expect(held(env, [...every, ...profile])).toEqual([]);
+      expect(env[PASSED_PROBE]).toBe(`probe-fake-${PASSED_PROBE}`);
+    } finally {
+      delete auth.profiles;
+      vi.unstubAllEnvs();
+      log.mockRestore();
+      exit.mockRestore();
+    }
   });
 });
 

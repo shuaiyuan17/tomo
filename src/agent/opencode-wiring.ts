@@ -30,6 +30,7 @@ import { prepareReplyBlock } from "./block-render.js";
 import type { OpencodeSessionHooks, OpencodeSessionRequest } from "./live-session-manager-deps.js";
 import { sessionHookArgs, type SessionContext } from "./sdk-options.js";
 import { sessionShellEnv } from "./session-env.js";
+import { withoutCredentialEnv } from "./cli-credential-env.js";
 import { buildSessionPrompt, type SessionPrompt } from "./session-prompt.js";
 import { sessionToolGates } from "./tool-gates.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
@@ -65,17 +66,16 @@ function opencodeNotLoadedMessage(failure: string | undefined): string {
 
 /**
  * The environment of an OpenCode session's shell commands: the session's
- * neutral environment (`sessionShellEnv`) with the two Anthropic variables
- * treated as `buildSdkEnv` treats them for the Claude child, whose Bash tool
- * inherits them. So every variable here has the value the owner's Claude
- * shell has for it; the Claude CLI's own switches (`CLAUDE_CODE_*`, the cache
- * TTL flag) are left out, they configure a process this session does not run.
+ * neutral environment (`sessionShellEnv`) with the credential names treated
+ * as `buildSdkEnv` treats them for the Claude child, whose Bash tool inherits
+ * them (cli-credential-env.ts, and the API key `auth` resolves). So every
+ * variable here has the value the owner's Claude shell has for it; the Claude
+ * CLI's own switches (`CLAUDE_CODE_*`, the cache TTL flag) are left out, they
+ * configure a process this session does not run.
  */
 export function opencodeShellEnv(sessionKey: string): NodeJS.ProcessEnv {
-  const env = sessionShellEnv(sessionKey);
-  delete env.ANTHROPIC_BASE_URL;
+  const env = withoutCredentialEnv(sessionShellEnv(sessionKey), "any");
   if (config.auth.method === "api-key" && config.auth.apiKey) env.ANTHROPIC_API_KEY = config.auth.apiKey;
-  else delete env.ANTHROPIC_API_KEY;
   return env;
 }
 

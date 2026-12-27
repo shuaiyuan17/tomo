@@ -1141,10 +1141,10 @@ describe("TurnRunner: an error the policy kept out of the chat", () => {
   it("a result error that ended on a typed API error is reported with its kind", async () => {
     const reports: unknown[][] = [];
     const limit = "You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)";
-    const h = makeHarness(async () => { throw new SdkResultError(limit, "success", [], 1, { kind: "rate_limit", nothingRan: true }); },
+    const h = makeHarness(async () => { throw new SdkResultError(limit, "success", [], 1, { kind: "rate_limit", nothingRan: true, planLimit: true }); },
       { reportSuppressedError: (...args) => { reports.push(args); } });
     await h.runner.runTurn(sendSpec(h, { errors: noteOnly() }));
-    expect(reports).toEqual([["telegram:123", ownerNotice, limit, "rate_limit"]]);
+    expect(reports).toEqual([["telegram:123", ownerNotice, limit, { kind: "rate_limit", planLimit: true }]]);
   });
 
   it("a usage-limit failure is told to the policy's hook, with the SDK's reset time when the error carries one; other failures are not", async () => {
@@ -1162,7 +1162,15 @@ describe("TurnRunner: an error the policy kept out of the chat", () => {
     // Whatever the policy does with the error itself.
     expect(await run(async () => { throw new SdkResultError(limit, "success"); }, { thrown: "deliver" })).toEqual([{ detail: limit }]);
     expect(await run(async () => { throw new SdkResultError(limit, "success"); }, { thrown: "ignore" })).toEqual([{ detail: limit }]);
-    expect(await run(async () => { throw new SdkResultError("worded some new way", "success", [], 1, { kind: "rate_limit", nothingRan: true }); })).toEqual([{ detail: "worded some new way" }]);
+    // The plan's limit by type, whatever its words: the CLI's mark, or a rejected event's reset still ahead.
+    expect(await run(async () => { throw new SdkResultError("worded some new way", "success", [], 1, { kind: "rate_limit", nothingRan: true, planLimit: true }); })).toEqual([{ detail: "worded some new way" }]);
+    const resetAhead = new SdkResultError("worded some new way", "success", [], 1, { kind: "rate_limit", nothingRan: true });
+    resetAhead.limitResetsAt = 1_800_000_000_000;
+    expect(await run(async () => { throw resetAhead; })).toEqual([{ detail: "worded some new way", resetsAt: 1_800_000_000_000 }]);
+    // A 429 with neither is a short rate limit the CLI already retried: no wake at a guessed time.
+    expect(await run(async () => { throw new SdkResultError("worded some new way", "success", [], 1, { kind: "rate_limit", nothingRan: true }); })).toEqual([]);
+    expect(await run(async () => { throw new SdkResultError("API Error: Server is temporarily limiting requests (not your usage limit) · Too many requests", "success", [], 1, { kind: "rate_limit", nothingRan: true }); })).toEqual([]);
+    expect(await run(async () => "API Error: Request rejected (429) · This request would exceed the rate limit for your organization")).toEqual([]);
     expect(await run(async () => { throw new Error("boom"); })).toEqual([]);
     expect(await run(async () => "API Error: 529 overloaded")).toEqual([]);
     expect(await run(async () => "all good")).toEqual([]);

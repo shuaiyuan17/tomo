@@ -18,6 +18,9 @@ describe("sdkSignalOf", () => {
   it("names a typed API error, and an unrecognised one as unknown", () => {
     expect(sdkSignalOf({ type: "assistant", error: "billing_error", parent_tool_use_id: null })).toEqual({ kind: "error", error: "billing_error" });
     expect(sdkSignalOf({ type: "assistant", error: "something_new" })).toEqual({ kind: "error", error: "unknown" });
+    // The CLI's mark for the plan's usage limit; any other `api_error` is no mark.
+    expect(sdkSignalOf({ type: "assistant", error: "rate_limit", api_error: "usage_limit_reached" })).toEqual({ kind: "error", error: "rate_limit", planLimit: true });
+    expect(sdkSignalOf({ type: "assistant", error: "rate_limit", api_error: "something_else" })).toEqual({ kind: "error", error: "rate_limit" });
     expect(sdkSignalOf({ type: "system", subtype: "api_retry", attempt: 1, max_retries: 3, retry_delay_ms: -5, error_status: null, error: "odd" }))
       .toEqual({ kind: "retry", attempt: 1, maxRetries: 3, delayMs: 0, error: "unknown" });
   });

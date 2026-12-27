@@ -11,8 +11,8 @@ import type { UsageAttribution } from "../usage/ledger.js";
 import { usageAttributionFor } from "./turn-usage.js";
 import { isTaskSessionKey } from "../sessions/keys.js";
 import type { MessageOrigin } from "../runtime/session.js";
-import { EMPTY_REPLY, STEER_MERGED, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, TurnInterruptedError, apiErrorKindOf } from "./sdk-result.js";
-import type { SdkErrorKind } from "./sdk-signals.js";
+import { EMPTY_REPLY, STEER_MERGED, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, TurnInterruptedError, typedApiErrorOf } from "./sdk-result.js";
+import type { TypedApiError } from "./api-errors.js";
 import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, judgeResponse, type JoinedResponse } from "./text-utils.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
 import { isNothingSent } from "../channels/types.js";
@@ -398,7 +398,7 @@ export interface TurnRunnerDeps {
    * An error this turn's policy kept out of the chat, for an owner DM notice
    * (spec.errors.ownerNotice). Fire-and-forget; must not throw.
    */
-  reportSuppressedError?(sessionKey: string, target: OwnerNoticeTarget, detail: string, errorKind?: SdkErrorKind): void;
+  reportSuppressedError?(sessionKey: string, target: OwnerNoticeTarget, detail: string, apiError?: TypedApiError): void;
   /** The reply to a message from Tomo for iOS is in the conversation (`text` without its attachment tags): tell the phone. */
   pushReply?(sessionKey: string, text: string): void;
   /** Every turn's outcome, after it ends (as returned by runTurn). */
@@ -1165,7 +1165,7 @@ export class TurnRunner {
     const detail = shortErrorMessage(err);
     tellUsageLimit(spec.errors.onUsageLimit, detail, err);
     if (spec.errors.thrown === "ignore") {
-      this.reportSuppressed(spec, detail, apiErrorKindOf(err));
+      this.reportSuppressed(spec, detail, typedApiErrorOf(err));
       await stopTyping({ clear: true });
       return "failed";
     }
@@ -1177,7 +1177,7 @@ export class TurnRunner {
       if (spec.errors.thrownSuppressedLog) {
         log.warn({ sessionKey: spec.key }, spec.errors.thrownSuppressedLog);
       }
-      this.reportSuppressed(spec, detail, apiErrorKindOf(err));
+      this.reportSuppressed(spec, detail, typedApiErrorOf(err));
       await stopTyping({ clear: true });
       return "failed";
     }
@@ -1261,7 +1261,7 @@ export class TurnRunner {
   }
 
   /** Hand an error the policy kept out of the chat to the owner notifier. */
-  private reportSuppressed(spec: TurnSpec, detail: string, errorKind?: SdkErrorKind): void {
+  private reportSuppressed(spec: TurnSpec, detail: string, apiError?: TypedApiError): void {
     try {
       spec.errors.onSuppressedError?.(detail);
     } catch (err) {
@@ -1270,7 +1270,7 @@ export class TurnRunner {
     const target = spec.errors.ownerNotice;
     if (!target || !this.deps.reportSuppressedError) return;
     try {
-      if (errorKind) this.deps.reportSuppressedError(spec.key, target, detail, errorKind);
+      if (apiError) this.deps.reportSuppressedError(spec.key, target, detail, apiError);
       else this.deps.reportSuppressedError(spec.key, target, detail);
     } catch (err) {
       log.warn({ err, sessionKey: spec.key }, "Owner error notice failed");

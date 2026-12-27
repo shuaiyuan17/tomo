@@ -7,7 +7,7 @@ import { isGroupSessionKey, parseRawSessionKey } from "../sessions/keys.js";
 import type { PauseStore } from "../sessions/pause-store.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import { classifyTurnError } from "./api-errors.js";
-import { SdkResultError, apiErrorKindOf } from "./sdk-result.js";
+import { SdkResultError, typedApiErrorOf } from "./sdk-result.js";
 import { turnRan, type TurnOutcome } from "./turn-outcome.js";
 import { GUESS_DELAYS_MS, RESET_MARGIN_MS, isAccountWideLimit, usageLimitResetOf, type UsageLimitHit } from "./usage-limit-reset.js";
 
@@ -31,7 +31,7 @@ import { GUESS_DELAYS_MS, RESET_MARGIN_MS, isAccountWideLimit, usageLimitResetOf
  * when it gave one. Never throws: it runs in a turn's error handling.
  */
 export function tellUsageLimit(hook: ((hit: UsageLimitHit) => void) | undefined, detail: string, err?: unknown): void {
-  if (!hook || classifyTurnError(detail, apiErrorKindOf(err)) !== "usage-limit") return;
+  if (!hook || classifyTurnError(detail, typedApiErrorOf(err)) !== "usage-limit") return;
   const resetsAt = err instanceof SdkResultError ? err.limitResetsAt : undefined;
   const window = err instanceof SdkResultError ? err.limitWindow : undefined;
   try {

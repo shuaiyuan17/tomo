@@ -2266,6 +2266,22 @@ describe("LiveSession.stop (owner Stop) and SDK signals", () => {
     expect((await failOn([rejected(future), { type: "rate_limit_event", rate_limit_info: { status: "allowed", rateLimitType: "five_hour", resetsAt: future } }])).limitResetsAt).toBeUndefined();
   });
 
+  it("a turn's error carries the CLI's plan-limit mark from its frame, and only when the frame has it", async () => {
+    const failWith = async (frame: Record<string, unknown>): Promise<InstanceType<typeof SdkResultError>> => {
+      const { session, harness } = makeSession();
+      const turn = session.send({ text: "hello" });
+      const caught = turn.then(() => undefined, (err: unknown) => err);
+      await flushMicrotasks();
+      harness.pushEvent({ ...assistantEvent("API Error: some words"), ...frame });
+      harness.pushEvent({ ...resultEvent(), is_error: true, result: "API Error: some words" });
+      const err = await caught;
+      expect(err).toBeInstanceOf(SdkResultError);
+      return err as InstanceType<typeof SdkResultError>;
+    };
+    expect((await failWith({ error: "rate_limit", api_error: "usage_limit_reached" })).apiError).toEqual({ kind: "rate_limit", nothingRan: true, planLimit: true });
+    expect((await failWith({ error: "rate_limit" })).apiError).toEqual({ kind: "rate_limit", nothingRan: true });
+  });
+
   it("publishes retries, rate limits, tool progress and suggestions without touching the turn", async () => {
     const { session, harness } = makeSession();
     const { seen, off } = await signals();

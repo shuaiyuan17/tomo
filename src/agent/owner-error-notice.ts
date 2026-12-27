@@ -1,7 +1,6 @@
 import { joinText, ownerT, type OwnerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
-import { classifyTurnError, isNotLoggedIn, withoutLoginInstruction, type TurnErrorClass } from "./api-errors.js";
-import type { SdkErrorKind } from "./sdk-signals.js";
+import { classifyTurnError, isNotLoggedIn, withoutLoginInstruction, type TurnErrorClass, type TypedApiError } from "./api-errors.js";
 import { truncate } from "../truncate.js";
 
 /**
@@ -27,7 +26,7 @@ export interface SuppressedErrorReport {
   /** The error text (thrown message or agent-error response). */
   detail: string;
   /** The typed API error the turn ended on, when it ended on one: classifies the failure ahead of its text. */
-  errorKind?: SdkErrorKind;
+  apiError?: TypedApiError;
   /** SDK session id of the session the turn ran on, for the compact hint. */
   sdkSessionId?: string;
   /** End time (epoch ms) of the session's last successful turn, when this
@@ -61,6 +60,7 @@ function classLabel(t: OwnerT<"notices">, cls: TurnErrorClass): OwnerText {
     case "safeguard": return t("suppressed.class.safeguard");
     case "auth": return t("suppressed.class.auth");
     case "usage-limit": return t("suppressed.class.usageLimit");
+    case "transient": return t("suppressed.class.transient");
     case "other": return t("suppressed.class.other");
   }
 }
@@ -101,6 +101,8 @@ function recoveryHint(t: OwnerT<"notices">, cls: TurnErrorClass, report: Suppres
       return t("suppressed.recoveryAuth");
     case "usage-limit":
       return t("suppressed.recoveryUsageLimit");
+    case "transient":
+      return t("suppressed.recoveryTransient");
     default:
       return t("suppressed.recoveryOther");
   }
@@ -136,7 +138,7 @@ export class OwnerErrorNotifier {
    */
   async report(report: SuppressedErrorReport): Promise<boolean> {
     if (!this.deps.enabled()) return false;
-    const cls = classifyTurnError(report.detail, report.errorKind);
+    const cls = classifyTurnError(report.detail, report.apiError);
     const windowKey = `${report.noticeKey}\u0000${cls}`;
     const now = this.now();
     const prev = this.windows.get(windowKey);

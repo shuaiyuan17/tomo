@@ -35,7 +35,21 @@ describe("classifyTurnError", () => {
     expect(classifyTurnError("Failed to authenticate. API Error: 401 {\"type\":\"error\"}")).toBe("auth");
     expect(classifyTurnError("API Error: 401 OAuth token has expired")).toBe("auth");
     expect(classifyTurnError("You've hit your limit · resets 5pm")).toBe("usage-limit");
-    expect(classifyTurnError("API Error: 529 overloaded")).toBe("other");
+    expect(classifyTurnError("API Error: 529 overloaded")).toBe("transient");
+    expect(classifyTurnError("Something went wrong")).toBe("other");
+  });
+
+  it("takes a 429 that is not the plan's limit, and a 5xx, for transient trouble", () => {
+    for (const t of [
+      "API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment.",
+      "API Error: 500 Internal server error. This is a server-side issue, usually temporary — try again in a moment.",
+      "API Error: Request rejected (429) · This request would exceed the rate limit for your organization of 50,000 input tokens per minute.",
+      "API Error: Server is temporarily limiting requests (not your usage limit) · Number of concurrent connections has exceeded your rate limit.",
+      "API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}",
+    ]) {
+      expect(isUsageLimitError(t), t).toBe(false);
+      expect(classifyTurnError(t), t).toBe("transient");
+    }
   });
 
   it("recognises a usage limit whatever window the CLI names", () => {
@@ -60,8 +74,6 @@ describe("classifyTurnError", () => {
       "You've hit your limitless potential",
       "You've hit a wall · resets 5pm",
       "The model said: You've hit your 5-hour limit",
-      "API Error: 529 overloaded",
-      "API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}",
       "Something went wrong while I was working on that and the turn stopped early.",
       "",
     ]) {
@@ -71,12 +83,18 @@ describe("classifyTurnError", () => {
   });
 
   it("takes the typed API error ahead of the text, and the text when there is none", () => {
-    expect(classifyTurnError("A limit worded some new way", "rate_limit")).toBe("usage-limit");
-    expect(classifyTurnError("You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)", "unknown")).toBe("usage-limit");
-    expect(classifyTurnError("API Error: 529 overloaded", "overloaded")).toBe("other");
+    // The plan's limit by the CLI's mark, whatever the words; a 429 without it is a short rate limit.
+    expect(classifyTurnError("A limit worded some new way", { kind: "rate_limit", planLimit: true })).toBe("usage-limit");
+    expect(classifyTurnError("A limit worded some new way", { kind: "rate_limit" })).toBe("transient");
+    // With no mark, the plan's own line still names it (a CLI that does not send the mark).
+    expect(classifyTurnError("You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)", { kind: "rate_limit" })).toBe("usage-limit");
+    expect(classifyTurnError("You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)", { kind: "unknown" })).toBe("usage-limit");
+    expect(classifyTurnError("Worded some new way", { kind: "overloaded" })).toBe("transient");
+    expect(classifyTurnError("Worded some new way", { kind: "server_error" })).toBe("transient");
+    expect(classifyTurnError("Worded some new way", { kind: "invalid_request" })).toBe("other");
     // A safeguard refusal or a refused login keeps its own class and recovery line.
-    expect(classifyTurnError(SAFEGUARD, "rate_limit")).toBe("safeguard");
-    expect(classifyTurnError("API Error: 401 OAuth token has expired", "rate_limit")).toBe("auth");
+    expect(classifyTurnError(SAFEGUARD, { kind: "rate_limit", planLimit: true })).toBe("safeguard");
+    expect(classifyTurnError("API Error: 401 OAuth token has expired", { kind: "rate_limit", planLimit: true })).toBe("auth");
   });
 
   it("excerpts the first non-empty line, truncated", () => {
@@ -140,14 +158,25 @@ describe("OwnerErrorNotifier", () => {
   it("names a usage limit and its reset time once, and folds the failures that follow into the next notice", async () => {
     const h = make();
     const limit = "You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)";
-    expect(await h.notifier.report(report({ detail: limit, errorKind: "rate_limit" }))).toBe(true);
-    for (let i = 0; i < 11; i++) expect(await h.notifier.report(report({ detail: limit, errorKind: "rate_limit" }))).toBe(false);
+    expect(await h.notifier.report(report({ detail: limit, apiError: { kind: "rate_limit", planLimit: true } }))).toBe(true);
+    for (let i = 0; i < 11; i++) expect(await h.notifier.report(report({ detail: limit, apiError: { kind: "rate_limit", planLimit: true } }))).toBe(false);
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0]).toContain("Kind: usage limit reached");
     expect(h.sent[0]).toContain(limit);
     expect(h.sent[0]).toContain("wait for the usage window to reset");
     // The same text without the typed error (an error-shaped reply) lands in the same window.
     expect(await h.notifier.report(report({ detail: limit }))).toBe(false);
+  });
+
+  it("words a short rate limit or an overload as passing, not as a usage limit", async () => {
+    const h = make();
+    const busy = "API Error: Server is temporarily limiting requests (not your usage limit) · Number of concurrent connections has exceeded your rate limit.";
+    expect(await h.notifier.report(report({ detail: busy, apiError: { kind: "rate_limit" } }))).toBe(true);
+    expect(h.sent[0]).toContain("Kind: temporary API trouble (rate limit or overload)");
+    expect(h.sent[0]).toContain("Recovery: none needed");
+    expect(h.sent[0]).not.toContain("usage window");
+    // A 529 shares that class's window.
+    expect(await h.notifier.report(report({ detail: "API Error: 529 Overloaded.", apiError: { kind: "server_error" } }))).toBe(false);
   });
 
   it("does nothing when disabled", async () => {

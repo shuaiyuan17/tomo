@@ -26,7 +26,7 @@ The probes use no model, no network and no login:
 | `tests/cli-probe-cron.test.ts` | The CLI's own cron tools offered to no session; a job file left from before closed to a group's tools and shell, and never fired (finding 1, fixed) |
 | `tests/cli-probe-loads.test.ts` | Instruction files the CLI loads for the owner and for a group, with Tomo's options; each one put to the real group write policy. Built-in tools on init for both |
 | `tests/cli-probe-shell.test.ts` | The owner's shell PATH (rm stand-in first, Tomo's strip), `TOMO_SESSION_KEY`. A group's shell under `sandbox-exec` (macOS); withheld where it cannot be sandboxed |
-| `tests/cli-probe-errors.test.ts` | Prompt too long, organisation 429, a subscription's plain 429 and its usage limit (OAuth), invalid key, 529, 500, no credit: typed fields on the frame and result, retries, Tomo's classifiers, and each line added to the corpus |
+| `tests/cli-probe-errors.test.ts` | Prompt too long, organisation 429, a subscription's plain 429 and its usage limit (OAuth), invalid key, 529, 500, no credit: typed fields on the frame and result, retries, Tomo's classifiers (by type, and by the line), and each line added to the corpus |
 | `tests/cli-probe-frames.test.ts` | Subagent frames (`parent_tool_use_id`, `agent_id`, task frames). A background agent's report starting a turn the CLI runs by itself. `/compact`. Both interrupt wordings |
 | `tests/cli-probe-auth.test.ts` | The binary Tomo resolves is the one the SDK spawns. `claude auth` help. The sign-in link the real `claude auth login` prints, read by the real `ClaudeLoginManager`, full and short |
 | `tests/cli-fake-parity.test.ts` | One scenario through the real CLI and through each fake, with the known differences pinned |
@@ -37,7 +37,7 @@ Recorded values are kept in `tests/fixtures/cli-contract.json`: the versions, th
 
 ### Where they run
 
-All of them run in `npm test`, so CI's `test` job will run them on Linux, on Node 24 and Node 26. They add about 11 s at 2 workers: 61 tests in 11 files, measured on an M-series Mac. Each file takes 1–4 s, the cron file about 8 s (its firing probe waits at least 5 s for nothing). That is well under the 60–90 s budget, so they need no job of their own.
+All of them run in `npm test`, so CI's `test` job will run them on Linux, on Node 24 and Node 26. They add about 11 s at 2 workers: 63 tests in 11 files, measured on an M-series Mac. Each file takes 1–4 s, the cron file about 8 s (its firing probe waits at least 5 s for nothing). That is well under the 60–90 s budget, so they need no job of their own.
 
 Each platform's answer is asserted:
 
@@ -85,6 +85,8 @@ Each probe was made to fail once:
 - **Withheld shell:** without the pretence, it printed `SHELL-RAN`.
 - **Usage-limit reset:** with an `Etc/GMT±n` zone, which Tomo does not read.
 - **529:** expecting `overloaded`.
+- **Retry count:** expecting 9 retries in Tomo's session.
+- **Error class:** each production change undone (the plan mark, the transient branch, the wider `isAgentErrorResponse`, the memory check's typed read and regex): the probe, corpus and unit tests on it failed.
 - **Compaction signal:** the wrong shape.
 - **Interrupt:** the wrong wording.
 - **Steer:** reading the request before the message was taken.
@@ -119,12 +121,11 @@ Ranked by severity × likelihood. Each is pinned by a helper (`PINNED` or `KNOWN
    - Tomo copes, mostly: the retry resends the prompt, the retry note comes from stream frames and not from the file, and a first attempt's missing conversation is reset. But a tool call that ran can be missing from the resumed conversation, a steer folded in that window is run again, and on a new conversation the retry fails (finding 3).
    - Severity low to medium, likelihood low.
    - Pin: `PINNED.eagerFlushInTomoEnv`, and the parity flag `scriptedWritesMessageBeforeInit`. The `onInit` comment in `live-session.ts` says the message "may not be" in the file at init.
-5. **Every 429 is classed as a usage limit, on an API key and on a subscription alike.** `classifyTurnError` takes the typed `rate_limit` kind as a usage limit, so the owner notice and the usage-limit wake treat a per-minute or concurrency limit as a plan limit, with guessed delays. Probed both ways in `tests/cli-probe-errors.test.ts`:
-   - An organisation's 429 under an API key: `error: "rate_limit"`, no `api_error`.
-   - A plain 429 on a subscription (OAuth, no `anthropic-ratelimit-unified-*` headers): `error: "rate_limit"`, no `api_error`, and the CLI's own words "API Error: Server is temporarily limiting requests (not your usage limit)" on `api_error_params.own_words` and in the line. It also sends a `rate_limit_event` with `status: "rejected"` and no window or reset; Tomo's failover reads only a rejected `five_hour` or `seven_day` event, so that does not move the account.
-   - The CLI marks a plan limit itself: `api_error: "usage_limit_reached"` on the frame and the result, with a rejected `rate_limit_event` naming its window.
-   - Reach: any rate limit that is not the plan's. Severity low, likelihood low to medium.
-   - Pin: both tests assert `api_error` is absent and the class is `usage-limit`.
+5. **Fixed: every 429 was classed as a usage limit, on an API key and on a subscription alike.** `classifyTurnError` took the typed `rate_limit` kind as a usage limit, so the owner notice and the usage-limit wake treated a per-minute or concurrency limit as a plan limit, with guessed delays. The rule that holds now: a usage limit is the plan's by evidence, the CLI's own mark (`api_error: "usage_limit_reached"`, read into `planLimit` on the error signal and the turn's `SdkResultError`) or a rejected `rate_limit_event` naming a reset still ahead (`limitResetsAt`), with the plan's limit line as the fallback (`isUsageLimitError`). A `rate_limit` kind with none of them is `transient`, as an overload or a server error is: the CLI has already retried it (10 tries by default, honouring `retry-after`, `system/api_retry` frames), no usage-limit wake is armed, and the owner notice says it passes on its own. Tomo adds no retry of its own. Probed in `tests/cli-probe-errors.test.ts`:
+   - An organisation's 429 under an API key: `error: "rate_limit"`, no `api_error`, classed `transient`.
+   - A plain 429 on a subscription (OAuth, no `anthropic-ratelimit-unified-*` headers): `error: "rate_limit"`, no `api_error`, and the CLI's own words "API Error: Server is temporarily limiting requests (not your usage limit)" on `api_error_params.own_words` and in the line, classed `transient`. It also sends a `rate_limit_event` with `status: "rejected"` and no window or reset; Tomo's failover reads only a rejected `five_hour` or `seven_day` event, so that does not move the account, and with no reset it marks no plan limit.
+   - The CLI marks a plan limit itself: `api_error: "usage_limit_reached"` on the frame and the result, with a rejected `rate_limit_event` naming its window. Classed `usage-limit` by the mark alone, with the line emptied.
+   - The CLI exposes no retry-after or reset on a short 429's frame or result: `retry_delay_ms` on the retry frames is all there is, and the CLI spends it itself.
 6. **A task's `CLAUDE_CODE_SILENT_TURN_REMINDER=0` does nothing.** This CLI has no such name: its binary holds only `CLAUDE_CODE_SILENT_TURN_REMINDER_TURNS`, `_SECONDS` and `_TEXT`. A task's turn that ends with no text is answered by the CLI with "Your previous response had no visible output. Please continue and produce a user-visible response.", presumably the push to `task_reply` the comment in `sdk-options.ts` means to stop. Setting any of the three names it does read (`_TURNS=0`, `_SECONDS=0`, `_TEXT=""`) did not stop that re-prompt either; what turns it off on this CLI is not known.
    - Reach: every task turn that ends silently gets one more model call, and may send the owner an unprompted `task_reply` that wakes the main session. `tests/sdk-options.test.ts` and `session-options-pin` check only that the name is set. Severity low, likelihood medium.
    - Pin: `PINNED.unreadNames` and `PINNED.taskGetsSilentTurnReminder` in `tests/cli-probe-env.test.ts`.
@@ -132,13 +133,12 @@ Ranked by severity × likelihood. Each is pinned by a helper (`PINNED` or `KNOWN
    - Answer to "can a probe list the env names the bundled CLI reads for credentials": yes, as a heuristic over the binary's strings, which hold most env names in one table. It finds the names Tomo removes today, and it would have flagged `CLAUDE_CODE_USE_MANTLE` and `ANTHROPIC_FEDERATION_RULE_ID`. It cannot tell what a name does, so a new name fails the test until someone places it, in `AUTH_OVERRIDES` or in the reviewed list with why.
    - Reach: only when the daemon's own environment carries one of these names. Severity low to medium (another account or endpoint), likelihood low.
    - Pin: `credentialEnv` in `tests/fixtures/cli-contract.json` and `KEPT_BY_PROFILES` (the `UNREVIEWED` entries) in `tests/cli-probe-env.test.ts`.
-8. **`isAgentErrorResponse` misses seven real lines.** It does not match `API Error: Request rejected (429) · …` or `API Error: Server is temporarily limiting requests (not your usage limit) · …`, nor `You've hit your 5-hour limit · resets …`, `… usage limit`, `… monthly spend limit` or `… weekly limit …`.
-   - Reach: only a response with no blocks carrying one (LiveSessionManager's fallbacks). The turn's own frame goes through the typed `error` path. Severity low, likelihood low.
-   - Pin: `MISSES.agentErrorResponse` in `tests/cli-prose-corpus.test.ts`, and `PINNED.agentErrorResponseReadsWindowLine` in the errors probe.
-9. **The memory check's `PROVIDER` regex misses the subscription's limit line.** `src/memory/verify-session.ts` does not match `You've hit your 5-hour limit · …`, so such a failure is reported as `error` and not `provider`. Severity low, likelihood low.
-   - Not pinned by a test: `classify` is private. It is read from the regex against the captured line.
-10. **A 529 ends in a frame of kind `server_error`, never `overloaded`.** The retry frames say `overloaded`, and the API's own type is on `api_error_type: "overloaded_error"`. Tomo's hints treat both kinds alike, so nothing changes for the owner, but scripted-sdk scripts `overloaded`, which this CLI does not send on a frame. Benign.
-
+8. **Fixed: `isAgentErrorResponse` missed seven real lines.** It did not match `API Error: Request rejected (429) · …` or `API Error: Server is temporarily limiting requests (not your usage limit) · …`, nor `You've hit your 5-hour limit · resets …`, `… usage limit`, `… monthly spend limit` or `… weekly limit …`. It now reads both 429 forms and every plan-limit line `isUsageLimitError` reads.
+   - Reach: only a response with no blocks carrying one (LiveSessionManager's fallbacks), where no typed frame exists. The turn's own frame goes through the typed `error` path.
+   - `MISSES.agentErrorResponse` in `tests/cli-prose-corpus.test.ts` is empty; the errors probe asserts each captured line is read.
+9. **Fixed: the memory check's `PROVIDER` regex missed the subscription's limit line.** `src/memory/verify-session.ts` did not match `You've hit your 5-hour limit · …`, so such a failure was reported as `error` and not `provider`. A result is now provider trouble first by its typed fields (`api_error: "usage_limit_reached"`, `api_error_status` 429 or 5xx), then by the regex, which reads the plan-limit line, the subscription's plain 429 line and an `API Error: 5xx` line.
+   - Tested in `tests/memory-verify-session.test.ts`: every `usage-limit` and `api-error` corpus line, and a result typed as one whatever its words.
+10. **A 529 ends in a frame of kind `server_error`, never `overloaded`.** The retry frames say `overloaded`, and the API's own type is on `api_error_type: "overloaded_error"`. Tomo classes `server_error`, `overloaded` and a 5xx line alike as `transient` (the owner notice says it passes on its own, a task's failure hint that resuming later should work), so the kind on the frame changes nothing. scripted-sdk scripts `overloaded`, which this CLI does not send on a frame. Benign.
 
 ## Fake parity
 
@@ -157,17 +157,18 @@ The scenarios were run through the real CLI, through `tests/helpers/scripted-sdk
 
 ## Text Tomo parses
 
-The regexes on CLI prose, each with its corpus file in `tests/fixtures/cli-prose/` and the typed field to move to. Production parsing is unchanged.
+The regexes on CLI prose, each with its corpus file in `tests/fixtures/cli-prose/` and the typed field to move to. The error class (`classifyTurnError`) and the memory check read the typed fields first; the regexes are their fallback.
 
 | Regex (where) | Corpus | Typed alternative on this CLI |
 |---|---|---|
-| `isUsageLimitError`, `classifyTurnError` usage branch (`api-errors.ts`) | `usage-limit.txt` | `api_error: "usage_limit_reached"` on the frame and result, with `api_error_params.limit_kind`; a `rate_limit_event` with `status: "rejected"`, `rateLimitType`, `resetsAt` |
+| `isUsageLimitError`, `classifyTurnError` usage branch (`api-errors.ts`) | `usage-limit.txt` | `api_error: "usage_limit_reached"` on the frame and result, with `api_error_params.limit_kind`; a `rate_limit_event` with `status: "rejected"`, `rateLimitType`, `resetsAt`. Read first (`planLimit`, `limitResetsAt`) |
+| `classifyTurnError` transient branch (`api-errors.ts`) | `api-error.txt` | `error: "rate_limit"` without the plan mark, `"overloaded"`, `"server_error"` on the frame. Read first |
 | `RESET_RE` (`usage-limit-reset.ts`) | `usage-limit.txt` | `rate_limit_event.rate_limit_info.resetsAt`, also in `api_error_params.rate_limit_info` (Tomo already prefers it) |
 | auth branch of `classifyTurnError`, `needsClaudeLogin`, `isNotLoggedIn` | `auth.txt` | `error: "authentication_failed"`, `api_error_status: 401`, `api_error_type: "authentication_error"` |
 | `isContextOverflowError` | `prompt-too-long.txt` | `terminal_reason: "prompt_too_long"` on the result |
 | `isAgentErrorResponse` (`delivery-pipeline.ts`) | `api-error.txt`, `usage-limit.txt` | `is_api_error_message` and `error` on the frame |
 | `"No conversation found"` (`sdk-result.ts`, `turn-attempts.ts`, `live-session-manager.ts`) | `no-conversation.txt` | `startup_failure_reason: "resume_target_not_found"` on the result |
-| `verify-session.ts` `UNAVAILABLE` / `PROVIDER` | `billing.txt`, `auth.txt`, `api-error.txt` | `error` kind on the frame (`billing_error`, `authentication_failed`, `rate_limit`, `server_error`) |
+| `verify-session.ts` `UNAVAILABLE` / `PROVIDER` | `billing.txt`, `auth.txt`, `api-error.txt`, `usage-limit.txt` | `error` kind on the frame (`billing_error`, `authentication_failed`, `rate_limit`, `server_error`); `api_error_status` and `api_error` on the result, read first for `PROVIDER` |
 | `/^\[Request interrupted by user(?: for tool use)?\]$/` (`web/sdk-transcript.ts`) | `cli-contract.json` `prose` | none on the record; the result's `subtype: "error_during_execution"` |
 | `/process (?:exited|terminated by signal)/` (`sdk-result.ts`) | not captured | `errorClass` on the SDK's error (Tomo already reads it) |
 | safeguard prefix (`api-errors.ts`) | not captured: needs a real refusal | `api_refusal_category` / `stop_reason: "refusal"` |
@@ -210,12 +211,12 @@ Not probed: 45.
 | 3 | "You've hit your … limit" | `api-errors.ts:56` | no usage-limit class or wake | errors, corpus | S text |
 | 4 | Auth wording | `api-errors.ts:72` | auth class lost in notices | errors (invalid key), corpus | S text |
 | 5 | Context overflow wording | `api-errors.ts:80` | never force-compacted | errors, corpus | S text |
-| 6 | A reply that is an error | `delivery-pipeline.ts:284` | error shipped as a reply | corpus (finding 8) | S `API Error: <kind>` |
+| 6 | A reply that is an error | `delivery-pipeline.ts:284` | error shipped as a reply | errors, corpus (finding 8, fixed) | S `API Error: <kind>` |
 | 7 | Reset time in the limit line | `usage-limit-reset.ts:43` | guessed wake delays | errors, corpus | n/a |
 | 8 | "No conversation found" in `errors[]` | `sdk-result.ts:197` | lost conversation not reset | session, corpus | S no, M no |
 | 9 | Same text in thrown errors | `live-session-manager.ts:829`, `turn-attempts.ts:37` | no retry; stale link | session (text and result) | S no |
 | 10 | Child death wording | `sdk-result.ts:253` | no retry after CLI death | not probed: not yet (a SIGKILL during a turn would show it); `errorClass` read by `internals` | S yes (`exit`, `signal`) |
-| 11 | Memory check's `UNAVAILABLE` / `PROVIDER` | `verify-session.ts:58` | check misreports | corpus lines exist; regex private (finding 9) | n/a |
+| 11 | Memory check's `UNAVAILABLE` / `PROVIDER` | `verify-session.ts:58` | check misreports | corpus lines through `sdkVerifySession` (finding 9, fixed) | n/a |
 | 12 | `tomo init` rate-limit regex | `init-setup.ts:354` | rate-limited user sent to login | not probed: needs `claude -p` with a login | n/a |
 | 13 | Failure detail JSON fragments | `subsessions/failure.ts:34` | wrong resume hint | not probed: needs a real refusal category | n/a |
 | 14 | MCP 401 text | `mcp-auth-refresh.ts:22` | expired MCP token not refreshed | not probed: needs an OAuth MCP server | n/a |
@@ -231,7 +232,7 @@ Not probed: 45.
 
 | # | Relied on | Where | If it changes | Probe | Fakes |
 |---|---|---|---|---|---|
-| 22 | Frame `error` kinds | `sdk-signals.ts:11` | no typed error | errors (7 kinds; finding 10) | S yes, incl. `overloaded` |
+| 22 | Frame `error` kinds; `api_error: "usage_limit_reached"` | `sdk-signals.ts:11` | no typed error; a plan limit read as a short one (the line still names it) | errors (7 kinds, the mark; findings 5, 10) | S yes, incl. `overloaded`; no mark |
 | 23 | Error frame's text is the error line | `live-session.ts:910` | error shipped as reply | errors | S yes |
 | 24 | `system/api_retry` fields | `sdk-signals.ts:107` | no retry indicator | errors | event |
 | 25 | `status: compacting` then null | `sdk-signals.ts:115` | badge sticks | frames | event |

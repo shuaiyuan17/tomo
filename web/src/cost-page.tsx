@@ -42,7 +42,8 @@ const TOP = cn("grid grid-cols-1 gap-x-4 [grid-template-areas:'hero'_'cal'_'glan
   "@min-[640px]/study:grid-cols-[minmax(0,1fr)_276px] @min-[640px]/study:[grid-template-areas:'hero_cal'_'glance_cal'_'body_body']");
 /** The calendar and the glance figures in it. */
 const CAL = cn(GAP, "[grid-area:cal] @min-[640px]/study:mt-0");
-const GLANCE = cn(GAP, "[grid-area:glance] @min-[640px]/study:self-end");
+// Wide, at the top of its row: what a taller calendar leaves over is shared between the two rows beside it, half over the figures and half under, not one hole between them and the day's total.
+const GLANCE = cn(GAP, "[grid-area:glance] @min-[640px]/study:self-start");
 
 function Failed({ resource, className }: { resource: Resource<unknown>; className?: string }) {
   const { t } = useTranslation("cost");

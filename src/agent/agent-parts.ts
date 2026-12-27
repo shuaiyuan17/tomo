@@ -574,6 +574,7 @@ export function buildAgentParts(state: AgentState) {
     routing: deliveryRouting,
     turnRunner,
     delivery,
+    mirrorMedia: (sessionKey, ref, path, opts) => mirrorMediaToWeb(getChannel("web"), sessionKey, ref, path, opts),
     router,
     sessions,
     deferredTurns,
@@ -662,6 +663,7 @@ export function buildAgentParts(state: AgentState) {
     isPrivateMemoryBarred: (sessionKey) => sessionAccess.isPrivateMemoryBarred(sessionKey),
     isAttachmentBarred: (sessionKey, path) => sessionAccess.isAttachmentBarred(sessionKey, path),
     getSummonedIdentity: (channelName, chatId) => router.getSummonedIdentity(channelName, chatId),
+    isAllowedChat: (channelName, chatId) => router.isAllowed(channelName, chatId),
     dmReplyTarget: (sessionKey) => router.dmReplyTarget(sessionKey),
     sessionReplyTarget: (sessionKey) => router.sessionReplyTarget(sessionKey),
     appendAssistantTranscript: (sessionKey, content, channelName, correlation) => {

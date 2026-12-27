@@ -11,7 +11,7 @@ import { MemoryText, type MemoryLineMark } from "./markdown.js";
 import { formatWhen, memoryFileHash, memoryPathFromFocus, useResource } from "./study-data.js";
 import { formatDate, formatList, formatNumber } from "./i18n/format.js";
 import { useTranslation } from "./i18n/index.js";
-import { Empty, gutter, iconButton, meta, MetaLine, row, rowHover, SectionHeading, Status, type Mutator } from "./study-ui.js";
+import { Avatar, Empty, gutter, iconButton, meta, MetaLine, row, rowHover, SectionHeading, Status, type Mutator } from "./study-ui.js";
 import { besideGrid, besideList, chip, chipTint, CoreSelf, CoreSelfSide, Face, isPersonaFile, PersonaFileView, reader, readerText, rowButton, rowList, sideRow, textLink } from "./study-persona.js";
 
 // i18n-dynamic: study:memory.section.*
@@ -301,7 +301,7 @@ function Home({ overview, onOpen, onGo }: { overview: WebMemoryOverview; onOpen:
     {(o.you.core || o.you.person) && <section data-memory-section="you" className={sectionGap}>
       <Heading title={t("memory.section.you")} note={t("memory.sectionNote.you")} />
       <ul className={rowList}>
-        {o.you.core && <CoreLead core={o.you.core} onOpen={onOpen} />}
+        {o.you.core && <CoreLead core={o.you.core} alone={!o.you.person} onOpen={onOpen} />}
         {o.you.person && <PersonRow person={o.you.person} own onOpen={onOpen} />}
       </ul>
     </section>}
@@ -363,11 +363,6 @@ function dayLabel(path: string): string {
   return `${date[2]}-${date[3]} ${formatDate(day, { weekday: "short" })}`;
 }
 
-/** A markdown line as plain words: no list marker, a link by its text. */
-function plainLine(line: string): string {
-  return line.replace(/^\s*(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?/, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
-}
-
 /**
  * One item of a list: its face, then its name with the loop's marks and when it changed at the line's
  * end, then whatever stands under the name. The whole row opens it.
@@ -397,20 +392,20 @@ function Description({ text }: { text?: string }) {
   return <span className="mt-0.5 block text-[12.5px] leading-[19px] text-warn" data-memory-no-description="">{t("memory.noDescription", { agent })}</span>;
 }
 
-/** The core memory, the section's lead: its first lines, and how much of its budget it uses. */
-function CoreLead({ core, onOpen }: { core: NonNullable<WebMemoryOverview["you"]["core"]>; onOpen: (path: string) => void }) {
+/** The core memory, the section's lead: its first lines, and how much of its budget it uses. `alone`: nothing stands beside it, so it takes both columns. */
+function CoreLead({ core, alone, onOpen }: { core: NonNullable<WebMemoryOverview["you"]["core"]>; alone?: boolean; onOpen: (path: string) => void }) {
   const { t } = useTranslation("study");
   const agent = useAgentName();
   // Lines or size, whichever is nearer its budget (the prompt holds the core to both).
   const share = Math.min(1, Math.max(core.lines / Math.max(1, core.softLines), core.bytes / Math.max(1, core.softBytes)));
   const kb = (bytes: number) => formatNumber(bytes / 1024, { maximumFractionDigits: 1 });
-  return <li className="flex min-w-0">
+  return <li className={cn("flex min-w-0", alone && "@min-[640px]/study:col-span-2")}>
     <button type="button" data-press="row" onClick={() => onOpen(core.path)} data-memory-core className={rowButton}>
       <Face icon={NotebookText} className="bg-primary/[0.12] text-primary" />
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5"><span className="min-w-[min(100%,14rem)] flex-1 truncate text-[14px] leading-5 font-medium">{t("memory.you.title", { agent })}</span>
           <span className="flex shrink-0 items-center gap-2 empty:hidden"><LoopMarks marks={core.marks} /></span></span>
-        {core.preview.length > 0 && <span className="mt-1 line-clamp-3 font-serif text-[15px] leading-[23px] text-foreground/85 [overflow-wrap:anywhere] [&:lang(zh)]:font-sans [&:lang(zh)]:text-[14px]">{core.preview.map(plainLine).join(" ")}</span>}
+        {core.preview.length > 0 && <span className="mt-1 line-clamp-3 max-w-[68ch] font-serif text-[15px] leading-[23px] text-foreground/85 [overflow-wrap:anywhere] [&:lang(zh)]:font-sans [&:lang(zh)]:text-[14px]">{core.preview.join(" ")}</span>}
         <span className={cn(meta, "mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1")}>
           <span className="font-mono">{core.path}</span>
           <span className="tabular-nums">{t("memory.you.lines", { lines: core.lines, soft: core.softLines, size: kb(core.bytes), softSize: kb(core.softBytes) })}</span>
@@ -450,11 +445,6 @@ function Channels({ person }: { person: WebMemoryPerson }) {
   const names = useChannelNames()(person);
   if (!names.length) return <span className={meta}>{t("memory.person.noChannels")}</span>;
   return <>{names.map((name) => <span key={name} className={cn(chip, chipTint.plain)}>{name}</span>)}</>;
-}
-
-function Avatar({ name, small }: { name: string; small?: boolean }) {
-  return <span aria-hidden="true" className={cn("grid shrink-0 place-items-center rounded-full bg-foreground/[0.07] font-serif font-semibold text-foreground/80",
-    small ? "size-6 text-[12px]" : "mt-0.5 size-9 text-[15px]")}>{Array.from(name)[0]?.toUpperCase()}</span>;
 }
 
 /** A person: who, what the record starts with, then where their clock stands and the chats they are bound on. */
@@ -501,15 +491,16 @@ function LoopLine({ loop, onFindings }: { loop: WebMemoryLoop; onFindings: () =>
     loop.noDescription > 0 && t("memory.loop.noDescription", { count: loop.noDescription }),
     loop.outside > 0 && t("memory.loop.outside", { count: loop.outside }),
     loop.lastRunAt ? t("memory.loop.lastRun", { when: formatWhen(loop.lastRunAt) }) : t("memory.loop.noRun"),
-    t("memory.loop.publicOnly"),
   ].filter(Boolean);
   return <div className={cn(gutter, sectionGap, "flex items-baseline gap-x-5 gap-y-1 text-[13px] leading-5 text-muted-foreground @max-[520px]/study:flex-col")} data-memory-loop>
-    <p className="m-0 min-w-0 flex-1 text-pretty">
+    <div className="min-w-0 flex-1"><p className="m-0 text-pretty">
       <ShieldCheck className="mr-1.5 inline-block size-3.5 align-[-2.5px] text-primary" strokeWidth={1.75} aria-hidden="true" />
       <span className="mr-1.5 font-medium whitespace-nowrap text-foreground">{t("memory.loop.title")}</span>{" "}
       {/* A dot stays with the fact before it: no line starts with one. */}
       {facts.map((fact, i) => <span key={i}>{fact}{i < facts.length - 1 && <span aria-hidden="true">{"\u00a0· "}</span>}</span>)}
     </p>
+    {/* What the numbers leave out, apart from them: a caption, not one more fact at the line's end. */}
+    <p data-memory-loop-note className={cn(meta, "m-0 mt-0.5 pl-5")}>{t("memory.loop.publicOnly")}</p></div>
     <button type="button" onClick={onFindings} className={cn(textLink, "text-[12.5px] leading-5")}>{t("memory.loop.allFindings")}<ChevronRight className="size-3" aria-hidden="true" /></button>
   </div>;
 }
@@ -553,7 +544,7 @@ const monoName = "font-mono text-[13px] font-medium";
 
 function FileList({ files, onOpen, when, current }: { files: WebMemoryFileCard[]; onOpen: (path: string) => void; when: (ms: number) => string; current?: string }) {
   return <ul className={rowList} data-memory-files>
-    {files.map((file) => <Item key={file.path} face={<Face icon={FileText} />} name={<span className={monoName}>{basename(file.path)}</span>} marks={file.marks} when={when(file.modifiedAt)}
+    {files.map((file) => <Item key={file.path} face={<Face icon={FileText} plain />} name={<span className={monoName}>{basename(file.path)}</span>} marks={file.marks} when={when(file.modifiedAt)}
       current={current === file.path} onClick={() => onOpen(file.path)}><Description text={file.description} /></Item>)}
   </ul>;
 }
@@ -561,7 +552,7 @@ function FileList({ files, onOpen, when, current }: { files: WebMemoryFileCard[]
 function FolderList({ folders, onGo, when }: { folders: WebMemoryOverview["folders"]; onGo: (view: View) => void; when: (ms: number) => string }) {
   const { t } = useTranslation("study");
   return <ul className={rowList}>
-    {folders.map((folder) => <Item key={folder.path} face={<Face icon={Folder} />} marks={folder.marks} when={when(folder.modifiedAt)} onClick={() => onGo({ kind: "folder", path: folder.path, section: "folders" })}
+    {folders.map((folder) => <Item key={folder.path} face={<Face icon={Folder} plain />} marks={folder.marks} when={when(folder.modifiedAt)} onClick={() => onGo({ kind: "folder", path: folder.path, section: "folders" })}
       name={<><span className={monoName}>{folder.path}/</span> <span className="ml-1 text-[12px] text-muted-foreground">{t("memory.files", { count: folder.files })}</span></>}>
       <Description text={folder.description} /></Item>)}
   </ul>;
@@ -570,7 +561,7 @@ function FolderList({ folders, onGo, when }: { folders: WebMemoryOverview["folde
 function GroupList({ groups, onGo, when }: { groups: WebMemoryGroup[]; onGo: (view: View) => void; when: (ms: number) => string }) {
   const { t } = useTranslation("study");
   return <ul className={rowList}>
-    {groups.map((group) => <Item key={group.dir} face={<Face icon={MessageCircle} />} marks={group.marks} when={when(group.modifiedAt)} onClick={() => onGo({ kind: "folder", path: `groups/${group.dir}`, section: "groups" })}
+    {groups.map((group) => <Item key={group.dir} face={<Face icon={MessageCircle} plain />} marks={group.marks} when={when(group.modifiedAt)} onClick={() => onGo({ kind: "folder", path: `groups/${group.dir}`, section: "groups" })}
       name={<span className={group.title ? "font-medium" : "text-muted-foreground"}>{group.title ?? t("memory.group.noConversation")}</span>}>
       <span className={cn(caption, "truncate")}>{group.channel ? t("memory.group.meta", { channel: group.channel === "telegram" || group.channel === "imessage" ? t(`memory.channel.${group.channel}`) : group.channel, files: t("memory.files", { count: group.files }) }) : t("memory.files", { count: group.files })}</span>
       <span className="mt-0.5 block truncate font-mono text-[11.5px] leading-[17px] text-muted-foreground" title={`groups/${group.dir}`}>groups/{shortDir(group.dir)}</span>
@@ -659,7 +650,7 @@ function FolderView({ path, reload, overview, onOpen, onFolder }: { path: string
         {(first.truncated) && <p className={cn(meta, "mt-1 mb-0")}>{t("memory.partial")}</p>}
       </header>
       {first.folders.length > 0 && <ul className={cn(rowList, sectionGap)} aria-label={t("memory.subfolders")}>
-        {first.folders.map((folder) => <Item key={folder.path} face={<Face icon={Folder} />} when={folder.modifiedAt > 0 ? when(folder.modifiedAt) : undefined} onClick={() => onFolder(folder.path)}
+        {first.folders.map((folder) => <Item key={folder.path} face={<Face icon={Folder} plain />} when={folder.modifiedAt > 0 ? when(folder.modifiedAt) : undefined} onClick={() => onFolder(folder.path)}
           name={<span className={monoName}>{basename(folder.path)}/</span>}><span className={caption}>{t("memory.files", { count: folder.files })}</span></Item>)}
       </ul>}
       {months.map((m) => <div key={m.month || "all"} className={sectionGap}>
@@ -741,7 +732,7 @@ function SidePeople({ people, onOpen, current }: { people: WebMemoryPerson[]; on
   return <ul className="m-0 list-none space-y-px p-0">
     {people.map((person) => <li key={person.path}><button type="button" data-press="row" data-memory-person={person.path} onClick={() => onOpen(person.path)} aria-current={current === person.path ? "true" : undefined}
       className={cn(sideRow, "flex items-center gap-2.5")}>
-      <Avatar name={person.name} small />
+      <Avatar name={person.name} size="side" />
       <span className="min-w-0 flex-1"><span className="block truncate text-[13px] leading-5 font-medium">{person.name}</span>
         {person.aliases.length > 0 && <span className="block truncate text-[12px] leading-[17px] text-muted-foreground">{person.aliases.join(" · ")}</span>}</span>
     </button></li>)}

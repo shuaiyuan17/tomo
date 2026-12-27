@@ -19,7 +19,7 @@ export const textField = "h-8 rounded-lg bg-card px-2.5 text-[13px] shadow-none 
 /** A small filled button beside a field or in a strip. */
 export const smallButton = "h-8 rounded-lg px-3 text-[13px] max-phone:h-10 pointer-coarse:h-9";
 
-const CHIP = { quiet: "bg-foreground/[0.07] text-muted-foreground", warn: "bg-warn/[0.13] text-warn", bad: "bg-destructive/[0.1] text-destructive" } as const;
+const CHIP = { quiet: "bg-foreground/[0.07] text-muted-foreground", wide: "bg-foreground/[0.07] text-foreground", warn: "bg-warn/[0.13] text-warn", bad: "bg-destructive/[0.1] text-destructive" } as const;
 export type ChipTone = keyof typeof CHIP;
 /** A state in a word or two. */
 export function Chip({ tone = "quiet", className, ...props }: { tone?: ChipTone } & ComponentProps<"span">) {

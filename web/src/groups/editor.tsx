@@ -160,11 +160,12 @@ function Budget({ value, label, describedBy, onAmount }: { value: number | undef
   const [text, setText] = useState(value === undefined ? "" : String(value));
   // Changed from outside (Cancel, another group's save): show that.
   useEffect(() => { setText((typed) => (Number(typed) === value || (typed === "" && value === undefined) ? typed : value === undefined ? "" : String(value))); }, [value]);
-  return <label className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
-    <span aria-hidden="true">$</span>
+  // No stepper: beside "No limit" the browser's own reads as the mark of a list to pick from. The unit shows once there is an amount.
+  return <label className="relative flex items-center text-[13px] text-muted-foreground">
     <Input type="number" inputMode="decimal" min={0} step="any" value={text} placeholder={t("budget.none")} aria-label={label} aria-describedby={describedBy}
       onChange={(e) => { const typed = e.target.value; setText(typed); if (typed.trim() === "") onAmount(null); else if (Number.isFinite(Number(typed))) onAmount(Number(typed)); }}
-      className={cn(textField, "w-24 text-right tabular-nums")} />
+      className={cn(textField, "peer w-24 pl-6 tabular-nums placeholder-shown:pl-2.5 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none")} />
+    <span aria-hidden="true" className="pointer-events-none absolute left-2.5 peer-placeholder-shown:hidden">$</span>
   </label>;
 }
 
@@ -189,7 +190,7 @@ function Levels({ level, onLevel, notes, edit }: { level: PolicyLevel | null; on
         className="relative h-8 flex-1 rounded-[10px]! px-2 text-[13px] font-normal text-muted-foreground focus:z-auto focus-visible:z-auto hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:font-medium data-[state=on]:text-foreground max-phone:h-10">
         {value === level && <SelectionPill layoutId={pill} selected={level} radius={10} className={thumb} />}<span className={selectionContent}>{t(`level.${value}`)}</span></ToggleGroupItem>)}
     </ToggleGroup>
-    {level && <p data-testid="level-about" className={cn(meta, "m-0 mt-2")} aria-live="polite">{t(`about.${level}`)}</p>}
+    {level && <p data-testid="level-about" className="m-0 mt-2.5 text-[13px] leading-5 text-foreground" aria-live="polite">{t(`about.${level}`)}</p>}
     {notes.length > 0 && <div className="pt-2">{[...new Map(notes.map((note) => [note.kind, note])).values()].map((note) => <NoteLine key={note.kind} note={note} edit={edit} />)}</div>}
   </div>;
 }
@@ -316,7 +317,9 @@ export function GroupEditor({ group, title, servers, draft, onDraft, typed, onTy
   // The fold is a row of the list itself: a hairline above it, and above what it opens.
   const folded = <Collapsible open={more || moreNotes} onOpenChange={setMore} className="mx-3 border-t">
     <CollapsibleTrigger data-press="control" className={cn(foldTrigger, "w-fit py-3 text-[13px] leading-5")}>
-      <ChevronRight aria-hidden="true" className={foldChevron} />{t("more")}</CollapsibleTrigger>
+      <ChevronRight aria-hidden="true" className={foldChevron} />{t("more")}
+      {/* Closed, it says what it holds; open, the rows do. */}
+      <span className={cn(meta, "group-data-[state=open]:hidden")}>{t("moreHolds")}</span></CollapsibleTrigger>
     <CollapsibleContent><div className="divide-y border-t">
       <Setting id={id("commands")} title={t("row.commands")} hint={t("hint.commands")} notes={at("commands")} edit={edit}
         control={toggle("commands", settings.shell !== "off", (on) => without("shell", on ? undefined : "off"))} />

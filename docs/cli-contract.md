@@ -168,7 +168,8 @@ The regexes on CLI prose, each with its corpus file in `tests/fixtures/cli-prose
 | `isContextOverflowError` | `prompt-too-long.txt` | `terminal_reason: "prompt_too_long"` on the result |
 | `isAgentErrorResponse` (`delivery-pipeline.ts`) | `api-error.txt`, `usage-limit.txt` | `is_api_error_message` and `error` on the frame |
 | `"No conversation found"` (`sdk-result.ts`, `turn-attempts.ts`, `live-session-manager.ts`) | `no-conversation.txt` | `startup_failure_reason: "resume_target_not_found"` on the result |
-| `verify-session.ts` `UNAVAILABLE` / `PROVIDER` | `billing.txt`, `auth.txt`, `api-error.txt`, `usage-limit.txt` | `error` kind on the frame (`billing_error`, `authentication_failed`, `rate_limit`, `server_error`); `api_error_status` and `api_error` on the result, read first for `PROVIDER` |
+| `UNAVAILABLE` / `PROVIDER` (`provider-trouble.ts`: the memory check, a forced compaction's summary call) | `billing.txt`, `auth.txt`, `api-error.txt`, `usage-limit.txt` | `error` kind on the frame (`billing_error`, `authentication_failed`, `rate_limit`, `server_error`); `api_error_status` and `api_error` on the result, read first for `PROVIDER` |
+| `isErrorLine`, `summaryRetryOf` (`lcm/summary-failure.ts`) | all but `no-conversation.txt` | as `classifyTurnError`, read first; also `api_error_status`, a rejected `rate_limit_event` and `system/api_retry`. `isErrorLine` judges only a successful answer's text; the lines it misses come as an error result |
 | `/^\[Request interrupted by user(?: for tool use)?\]$/` (`web/sdk-transcript.ts`) | `cli-contract.json` `prose` | none on the record; the result's `subtype: "error_during_execution"` |
 | `/process (?:exited|terminated by signal)/` (`sdk-result.ts`) | not captured | `errorClass` on the SDK's error (Tomo already reads it) |
 | safeguard prefix (`api-errors.ts`) | not captured: needs a real refusal | `api_refusal_category` / `stop_reason: "refusal"` |

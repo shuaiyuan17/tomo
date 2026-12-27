@@ -9,7 +9,7 @@ import { formatTomoEvent, markOwnerAudience } from "../src/tomo-event.js";
 // A note a failed turn carried is not carried in full again while the
 // conversation shows it, and is whenever that is not sure. The conversation is
 // a table here; that the real CLI's transcript says what the next turn is
-// shown is tests/claude-cli-context-contract.test.ts.
+// shown is tests/cli-probe-context.test.ts.
 
 const KEY = "dm:owner";
 const note = (n: number) => formatTomoEvent("subsession-message", `BODY-${n}.`, { name: `s${n}:notify:x` });

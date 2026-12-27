@@ -30,10 +30,10 @@ function isToolResults(line: Line): boolean {
  * The view of the transcript at `path`; undefined when it cannot be read.
  *
  * Only the record counts, never how a turn failed. With the real CLI
- * (tests/claude-cli-context-contract.test.ts) a prompt on this chain is in the
+ * (tests/cli-probe-context.test.ts) a prompt on this chain is in the
  * next model request, in the same process and in one that resumes, and one
- * that is not there is in neither: a CLI killed just after it sent a request
- * had not written the prompt down.
+ * that is not there is in neither: a CLI killed just after it sent a request,
+ * without eager flush, had not written the prompt down.
  *
  * With a branch the conversation left in the file, which end the CLI resumes
  * is its own choice, not simply the last record: then no prompt is said to be

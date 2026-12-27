@@ -27,6 +27,7 @@ The probes use no model, no network and no login:
 | `tests/cli-probe-loads.test.ts` | Instruction files the CLI loads for the owner and for a group, with Tomo's options; each one put to the real group write policy. Built-in tools on init for both |
 | `tests/cli-probe-shell.test.ts` | The owner's shell PATH (rm stand-in first, Tomo's strip), `TOMO_SESSION_KEY`. A group's shell under `sandbox-exec` (macOS); withheld where it cannot be sandboxed |
 | `tests/cli-probe-errors.test.ts` | Prompt too long, organisation 429, a subscription's plain 429 and its usage limit (OAuth), invalid key, 529, 500, no credit: typed fields on the frame and result, retries, Tomo's classifiers (by type, and by the line), and each line added to the corpus |
+| `tests/cli-probe-context.test.ts` | After a turn that failed (the usage limit, also after a tool ran; 400, 500, a dropped connection, a stream cut mid-reply; prompt too long from the API and from the CLI itself; an interrupt; a kill at the request, with and without eager flush, and during a tool call), its prompt is in the next request exactly when the transcript has it on its active chain, in the same process and after a resume; not after `/compact`, a resume that finds nothing, or a resume further up (the left branch moved last in the file too); two calls side by side are no branch. The limit's rejection comes once, with the first failure, and `RejectedWindows` keeps its reset for each failure after. Notes carried by twenty failed turns are in the conversation once (`readContextView`, `PendingNotesQueue`) |
 | `tests/cli-probe-frames.test.ts` | Subagent frames (`parent_tool_use_id`, `agent_id`, task frames). A background agent's report starting a turn the CLI runs by itself. `/compact`. Both interrupt wordings |
 | `tests/cli-probe-auth.test.ts` | The binary Tomo resolves is the one the SDK spawns. `claude auth` help. The sign-in link the real `claude auth login` prints, read by the real `ClaudeLoginManager`, full and short |
 | `tests/cli-fake-parity.test.ts` | One scenario through the real CLI and through each fake, with the known differences pinned |
@@ -37,7 +38,7 @@ Recorded values are kept in `tests/fixtures/cli-contract.json`: the versions, th
 
 ### Where they run
 
-All of them run in `npm test`, so CI's `test` job will run them on Linux, on Node 24 and Node 26. They add about 11 s at 2 workers: 63 tests in 11 files, measured on an M-series Mac. Each file takes 1–4 s, the cron file about 8 s (its firing probe waits at least 5 s for nothing). That is well under the 60–90 s budget, so they need no job of their own.
+All of them run in `npm test`, so CI's `test` job will run them on Linux, on Node 24 and Node 26. They add about 16 s at 2 workers: 81 tests in 12 files, measured on an M-series Mac. Each file takes 1–5 s, the cron file about 8 s (its firing probe waits at least 5 s for nothing). That is well under the 60–90 s budget, so they need no job of their own.
 
 Each platform's answer is asserted:
 
@@ -93,6 +94,7 @@ Each probe was made to fail once:
 - **Login link:** asserting the code prompt before it was printed.
 - **Fake parity:** each `KNOWN` flag flipped: all four tests failed, plus the agent-mocks test. Then three changes to what is compared: scripted-sdk sending `cancelled` after an error result, the real CLI run with eager flush, and Tomo setting eager flush in a group's env only (the session probe's pin). Each failed its test.
 - **Corpus:** one pinned miss removed.
+- **Failed turns and the next request:** `readContextView` with its branch check undone, and with calls side by side taken for a branch: the branch probe and the side-by-side probe failed.
 - **Bump check:** the fixture at `0.3.357`.
 
 ## Findings
@@ -175,7 +177,7 @@ The regexes on CLI prose, each with its corpus file in `tests/fixtures/cli-prose
 
 ## Inventory
 
-**Probe** names the file (`session`, `loads`, `shell`, `errors`, `frames`, `auth`, `cron`, `env`, `parity`, `corpus`), or an existing contract test:
+**Probe** names the file (`session`, `context`, `loads`, `shell`, `errors`, `frames`, `auth`, `cron`, `env`, `parity`, `corpus`), or an existing contract test:
 
 - `echo`: `claude-cli-echo-contract`
 - `internals`: `agent-sdk-internals-contract`
@@ -191,7 +193,7 @@ A row not probed says why.
 - `event`: a test hand-builds the frame, so its shape is that test's belief;
 - `n/a`: the fakes do not reach it.
 
-128 rows. Probed: 83, by the new probes (71) or only by an existing contract test (12). Some are probed in part; the row says which part.
+129 rows. Probed: 84, by the new probes (72) or only by an existing contract test (12). Some are probed in part; the row says which part.
 
 Not probed: 45.
 
@@ -237,7 +239,7 @@ Not probed: 45.
 | 24 | `system/api_retry` fields | `sdk-signals.ts:109` | no retry indicator | errors | event |
 | 25 | `status: compacting` then null | `sdk-signals.ts:117` | badge sticks | frames | event |
 | 26 | Refusal subtypes | `sdk-signals.ts:123` | no refusal signal | not probed: needs a real refusal | event |
-| 27 | `rate_limit_event` fields | `sdk-signals.ts:137` | no failover; wrong wake | errors (subscription) | event |
+| 27 | `rate_limit_event` fields; a rejection said once, with the first failure, not with each after | `sdk-signals.ts:137`, `usage-limit-reset.ts` `RejectedWindows` | no failover; wrong wake; a reset forgotten after the first failure | errors (subscription), context | event |
 | 28 | `tool_progress` on a timer | `sdk-signals.ts:148` | inactivity timer wrong | not probed: timing over a long tool | event |
 | 29 | `prompt_suggestion` | `sdk-signals.ts:101` | no suggestion | not probed: needs a real model | event |
 | 30 | Result fields and subtypes | `sdk-result.ts:26` | success misread | errors, session, frames | S yes, M partial |
@@ -285,6 +287,7 @@ Not probed: 45.
 | 67 | Credentials location | `usage-credentials.ts:9` | "logged out" | not probed: the owner's Keychain | n/a |
 | 68 | `installed_plugins.json` | `plugins.ts:38` | plugins unseen | not probed: needs plugins installed | n/a |
 | 69 | `CLAUDE_CONFIG_DIR` moves `projects/` | `profile-history.ts:12` | profiles split history | session (file under the config dir) | n/a |
+| 130 | A failed turn's prompt is in the next request exactly when the session file has it on its active chain after the newest compact boundary; the CLI does not resume the last record of a file with a branch left in it | `context-view.ts` | a note named that the model does not see, or repeated after every failed turn | context | S no, M `transcriptPath` (written by the test) |
 | 122 | `<workspace>/.claude/scheduled_tasks.json`: the CLI's durable cron jobs, one file per workspace; no session has the tools now, and an old file is denied to groups | `sdk-options.ts:315`, `group-fs-policy.ts` `fixedDenyDirs`, row 129 | a group reads or cancels the owner's job | cron (finding 1, fixed) | n/a |
 
 ### 4. What the CLI loads

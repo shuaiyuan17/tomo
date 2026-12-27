@@ -211,14 +211,19 @@ function unwrap(node, ts) {
   return at;
 }
 
-/** Entries of a PINNED/KNOWN/MISSES/KNOWN_OPEN list: an object's keys, and the strings listed in its arrays. */
+/**
+ * Entries of a PINNED/KNOWN/MISSES/KNOWN_OPEN list: the strings listed in its
+ * arrays, and each key of an object whose value is not a list (a pinned
+ * finding). A key holding a list is a category: a new, empty one adds nothing.
+ */
 function pinnedEntries(node, ts) {
   const strings = (n) => {
     if (ts.isArrayLiteralExpression(n)) return n.elements.reduce((sum, e) => sum + (ts.isStringLiteralLike(e) ? 1 : strings(e)), 0);
     if (ts.isObjectLiteralExpression(n)) return n.properties.reduce((sum, p) => sum + (ts.isPropertyAssignment(p) ? strings(unwrap(p.initializer, ts)) : 0), 0);
     return 0;
   };
-  return (ts.isObjectLiteralExpression(node) ? node.properties.length : 0) + strings(node);
+  const keys = ts.isObjectLiteralExpression(node) ? node.properties.filter((p) => !(ts.isPropertyAssignment(p) && ts.isArrayLiteralExpression(unwrap(p.initializer, ts)))).length : 0;
+  return keys + strings(node);
 }
 
 /** @param {Map<string, number>} counts @param {string} key */

@@ -242,6 +242,9 @@ describe("baselines", () => {
     const pinned = (body: string) => `const PINNED = { ${body} };\n`;
     expect(findings({ [P]: pinned("a: false") }, { [P]: pinned("a: true") })).toEqual([]);
     expect(findings({ [P]: pinned("a: false") }, { [P]: pinned("a: false, b: true") })).toEqual([`baselines | ${P} | PINNED (known holes and pinned findings) grew from 1 to 2 entries`]);
+    const misses = (body: string) => `const MISSES = { ${body} };\n`;
+    expect(findings({ [P]: misses(`a: []`) }, { [P]: misses(`a: [], b: []`) })).toEqual([]);
+    expect(findings({ [P]: misses(`a: []`) }, { [P]: misses(`a: ["a line"]`) })).toEqual([`baselines | ${P} | MISSES (known holes and pinned findings) grew from 0 to 1 entries`]);
   });
 
   it("reports a harness finding newly pinned, not one pinned before in another file", () => {

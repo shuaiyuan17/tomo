@@ -36,14 +36,28 @@ Recorded values are kept in `tests/fixtures/cli-contract.json`: the versions, th
 
 ### Where they run
 
-All of them run in `npm test`, so they run in CI's `test` job on Node 24 and on Node 26. They add about 6 s at 2 workers: 45 tests in 9 files, measured on an M-series Mac. Each file takes 1–4 s. That is well under the 60–90 s budget, so they need no job of their own.
+All of them run in `npm test`, so CI's `test` job will run them on Linux, on Node 24 and Node 26. They add about 8 s at 2 workers: 56 tests in 11 files, measured on an M-series Mac. Each file takes 1–4 s. That is well under the 60–90 s budget, so they need no job of their own.
 
-They pass on Linux and on macOS, and assert each platform's answer:
+Each platform's answer is asserted:
 
 - **Platform-gated.** `tests/cli-probe-shell.test.ts` runs the group shell under `sandbox-exec` only where `sandboxRunsHere`. That call makes the macOS lane (`opencode-macos.yml`, which takes files that call `sandboxRunsHere`, with `TOMO_SANDBOX_TESTS=required`) run the file. An SDK bump changes `package.json` and `package-lock.json`, which triggers that lane.
-- **Pretended on every host.** The withheld-shell case pretends `sandbox-exec` is missing, so Linux's answer is asserted on macOS too.
+- **Pretended on every host.** The withheld-shell case pretends `sandbox-exec` is missing, so Linux's answer is asserted on macOS too. The env, cron and loads probes were also run once with `sandbox-exec` pretended missing, and passed unchanged.
 
 Nothing else is platform-gated.
+
+**Run only on macOS (arm64), Node 24.24.** Nothing here has run on Linux or on Node 26 yet. They are not run in CI until the branch is pushed. Read for Linux, these could differ, and the first Linux CI run is their check:
+
+- **The `rm` stand-in.** The owner-shell probe asserts that the CLI's `rm-guard` folder comes first on PATH. Whether the CLI puts it there on Linux too, the binary does not show.
+- **A different binary.** `tests/helpers/cli-binary.ts` reads the binary `resolveClaudeExecutable` finds, which on Linux is `claude-agent-sdk-linux-*`. Its env-name table is expected to be the same build's, but only the darwin-arm64 one was read: the platform packages are optional dependencies, and only this host's is installed.
+- **Sign-in.** The sign-in probe gives the CLI a `BROWSER` script under `/bin/sh`. A CLI on Linux may open the link another way.
+- **Timing.** On a slower runner the two flush races (findings 3, 4) are rerun up to five times. Every other wait is bounded by a condition.
+
+No probe depends on the rest of the reviewed list:
+
+- **Paths.** Probe dirs live under the test home inside the checkout, resolved with `realpathSync.native`, and the session dir is computed from the real path. No `/private` symlink and no case-insensitive match is relied on.
+- **Node.** No experimental API: `node:sqlite` is loaded only by `src/db/sqlite.ts`, which no probe reaches. The reset-time check uses `Intl` with full ICU, present in Node 24 and 26.
+
+**A run from inside a Claude Code session's scratchpad differs.** A CLI whose cwd or config dir is under that session's scratchpad (`/private/tmp/claude-<uid>/s/<id>/scratchpad/…`) loads no `CLAUDE.md` and puts no `rm-guard` on PATH. The loads and shell probes then fail. Other `/tmp` paths load normally, and the cause is not known. A copy of the tree at another path, with another `TMPDIR`, passes every probe.
 
 ### The bump check
 
@@ -63,7 +77,9 @@ Its message says what to do:
 Each probe was made to fail once:
 
 - **Record kinds and built-in tools:** with the fixture empty.
-- **Owner loads:** a missing `sub/.claude/CLAUDE.md` in the expectation.
+- **Owner loads:** a missing `sub/.claude/CLAUDE.md` in the expectation. The write-policy check, asked of the real policy, found the imported file (finding 2).
+- **Cron:** `CronDelete` added to `BARRED_TURN_TOOLS`. The pinned deletion failed.
+- **Env and settings:** a name dropped from `AUTH_OVERRIDES`; `CLAUDE_CODE_DISABLE_FILE_MENTIONS` renamed; `disableSkillShellExecution` dropped; the spawn depth dropped. Each failed its test.
 - **SIGTERM flush:** with SIGKILL instead. It lost the turn three runs out of three.
 - **Withheld shell:** without the pretence, it printed `SHELL-RAN`.
 - **Usage-limit reset:** with an `Etc/GMT±n` zone, which Tomo does not read.
@@ -159,7 +175,7 @@ The regexes on CLI prose, each with its corpus file in `tests/fixtures/cli-prose
 
 ## Inventory
 
-**Probe** names the file (`session`, `loads`, `shell`, `errors`, `frames`, `auth`, `parity`, `corpus`), or an existing contract test:
+**Probe** names the file (`session`, `loads`, `shell`, `errors`, `frames`, `auth`, `cron`, `env`, `parity`, `corpus`), or an existing contract test:
 
 - `echo`: `claude-cli-echo-contract`
 - `internals`: `agent-sdk-internals-contract`
@@ -175,16 +191,16 @@ A row not probed says why.
 - `event`: a test hand-builds the frame, so its shape is that test's belief;
 - `n/a`: the fakes do not reach it.
 
-121 rows. Probed: 75, by the new probes (63) or only by an existing contract test (12). Some are probed in part; the row says which part.
+128 rows. Probed: 83, by the new probes (71) or only by an existing contract test (12). Some are probed in part; the row says which part.
 
-Not probed: 46.
+Not probed: 45.
 
 - A real model or a real refusal: 8.
 - The owner's login, Keychain or a subscription: 8.
 - A plugin, an MCP server, a hook, a worktree or a second CLI set up: 8.
 - A long session or a timing condition: 5.
 - Not the CLI, or only logged: 2.
-- Not yet, though an offline probe could reach them: 15. These are marked "not yet" or "next step".
+- Not yet, though an offline probe could reach them: 14. These are marked "not yet" or "next step".
 
 ### 1. CLI prose
 
@@ -372,7 +388,8 @@ These need a real model, the owner's login, or an account state:
 - **An expired OAuth token mid-session:** its wording and `error` kind. Also the one-off "Not logged in" of a fresh CLI.
 - **The full login code exchange:** exit 0, the credentials written for the binary sessions use.
 - **`claude -p /usage` refreshing a token,** and `get_usage` over stream-json on a subscription.
-- **`CronCreate` in a group** (finding 1): whether a job outlives a reaped CLI or a restart, and what it runs as.
+- **A durable CLI cron job firing** (finding 1): whether it fires in a group's CLI, whether it outlives a reaped CLI or a restart, and what it runs as.
+- **`claudeAiConnectors` off** in a group's session (row 71): needs a login with connectors.
 - **The prompt predictor's suggestions,** and thinking under `display: "omitted"`.
 - **A weekly limit line with a date,** to replace the quoted one in `usage-limit.txt`.
 - **A long session reaching auto-compaction and the local "Prompt is too long" pre-check.**

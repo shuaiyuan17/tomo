@@ -1,4 +1,5 @@
 import { childEnv } from "../child-env.js";
+import { withoutCredentialEnv } from "./cli-credential-env.js";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import type { SubscriptionProfiles } from "../auth.js";
@@ -27,25 +28,9 @@ export interface SubscriptionProfileRow extends ProfileUsage {
 
 const POLL_MS = 5 * 60_000;
 
-// These select a different account, authentication flow, or inference endpoint.
-// Keep ordinary transport settings (such as HTTP_PROXY), model options, and the
-// rest of the SDK child's environment intact.
-const AUTH_OVERRIDES = [
-  "ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY_FD", "ANTHROPIC_API_KEY_FILE_DESCRIPTOR",
-  "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_PROFILE",
-  "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_WORKSPACE_ID",
-  "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR", "CLAUDE_CODE_API_KEY_FD",
-  "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", "CLAUDE_CODE_OAUTH_TOKEN_FD",
-  "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_OAUTH_SCOPES", "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
-  "CLAUDE_CODE_REMOTE_SESSION_ID", "CLAUDE_AI_BASE_URL", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
-  "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE",
-  "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
-];
-
+/** A profile's CLI: its own config dir, and none of the inherited names that choose another account, login or endpoint (cli-credential-env.ts). */
 export function subscriptionProfileEnv(profile: SubscriptionProfile, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...base, CLAUDE_CONFIG_DIR: profile.configDir };
-  for (const key of AUTH_OVERRIDES) delete env[key];
-  return env;
+  return withoutCredentialEnv({ ...base, CLAUDE_CONFIG_DIR: profile.configDir }, "profile");
 }
 
 function windowReading(raw: unknown, field: "utilization" | "percent"): WindowReading | undefined {

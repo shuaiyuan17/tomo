@@ -393,7 +393,8 @@ export class PendingNotesQueue {
     const batch = this.takeInFlight(sessionKey, prefix);
     if (!batch) return;
     batch.live?.settle();
-    const notes = batch.notes.filter((n) => n.carried), errors = batch.errors.filter((n) => n.carried);
+    const notes = batch.notes.filter((n) => n.carried);
+    const errors = batch.errors.filter((n) => n.carried);
     const pointed = [...notes, ...errors];
     const answeredBy = sent?.sessionId();
     for (const note of pointed) if (note.carried?.sdkSessionId !== answeredBy) delete note.carried;

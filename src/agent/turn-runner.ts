@@ -25,7 +25,7 @@ import { suppressedAttachmentsNote, undeliveredBlockNote, unansweredNote, withhe
 import { Doorbell } from "./doorbell.js";
 import type { OwnerText } from "../i18n/index.js";
 import { formatVisibleError, isSafeguardError, type VisibleErrorKind } from "./api-errors.js";
-import type { UsageLimitHit } from "./usage-limit-reset.js";
+import type { UsageLimitHook } from "./usage-limit-reset.js";
 import { tellUsageLimit } from "./usage-limit-wakes.js";
 import { sleep } from "../sleep.js";
 import { turnRan, type TurnEndKind, type TurnOutcome } from "./turn-outcome.js";
@@ -237,7 +237,7 @@ interface TurnErrorPolicy {
    * Told when the turn failed on a usage limit or transient trouble, whatever the policy then does
    * with the error (agent/usage-limit-wakes.ts). True: a wake is armed for it. Must not throw.
    */
-  onUsageLimit?: (hit: UsageLimitHit) => boolean | void;
+  onUsageLimit?: UsageLimitHook;
 }
 
 /** The parts of an owner notice the spec builder knows (see SuppressedErrorReport). */
@@ -1270,7 +1270,7 @@ export class TurnRunner {
     const target = spec.errors.ownerNotice;
     if (!target || !this.deps.reportSuppressedError) return;
     try {
-      const known: SuppressedErrorFacts = { ...(facts.apiError ? { apiError: facts.apiError } : {}), ...(facts.wakeArmed ? { wakeArmed: true } : {}) };
+      const known: SuppressedErrorFacts = { ...(facts.apiError ? { apiError: facts.apiError } : {}), ...(facts.wakeArmed ? { wakeArmed: facts.wakeArmed } : {}) };
       this.deps.reportSuppressedError(spec.key, target, detail, ...(Object.keys(known).length ? [known] as const : [] as const));
     } catch (err) {
       log.warn({ err, sessionKey: spec.key }, "Owner error notice failed");

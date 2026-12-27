@@ -5,7 +5,7 @@ import { formatTomoEvent } from "../../tomo-event.js";
 import { CoalescedWake } from "../coalesced-wake.js";
 import { KeyedBackoff } from "../keyed-backoff.js";
 import { currentSessionModel } from "../model-switch.js";
-import { isAccountWideLimit, usageLimitResetOf, usageLimitRetryAt, type UsageLimitHit } from "../usage-limit-reset.js";
+import { GUESS_DELAYS_MS, isAccountWideLimit, usageLimitResetOf, usageLimitRetryAt, type UsageLimitHit, type UsageLimitHook } from "../usage-limit-reset.js";
 import { watchBus } from "../../watch/bus.js";
 import type { WatchEvent } from "../../watch/protocol.js";
 import type { MirrorTicket } from "../turn-runner.js";
@@ -19,6 +19,15 @@ import type { SubsessionService } from "./service.js";
  */
 export const MESSAGE_WAKE_RETRY_BASE_MS = 10_000;
 export const MESSAGE_WAKE_RETRY_CAP_MS = 5 * 60_000;
+/**
+ * The short tries (10 s doubling to the cap: about ten minutes of them)
+ * before the wake slows down. Every try that fails leaves its prompt in the
+ * conversation, so trouble that lasts must not get a try every few minutes:
+ * at the cap, a day of it would add some 280 prompts.
+ */
+const MESSAGE_WAKE_SHORT_TRIES = 6;
+/** Then: the usage limit's guesses (15, 30, 60, 120 minutes), then hourly while the note stays unread. */
+const MESSAGE_WAKE_SLOW_DELAYS_MS: readonly number[] = [...GUESS_DELAYS_MS, 60 * 60_000];
 
 /** What the wakes need from the Agent; every call is made when a wake needs it, never cached. */
 export interface SubsessionWakesDeps {
@@ -39,9 +48,10 @@ export interface SubsessionWakesDeps {
   /**
    * A silent `task-relay` turn on `key` (BackgroundTurns.runTaskRelay).
    * `waiting`: the task it is to tell the owner about. `onUsageLimit`: told,
-   * before the promise settles, when the turn failed on a usage limit.
+   * before the promise settles, when the turn failed on a usage limit or
+   * transient trouble.
    */
-  runRelayTurn(prompt: string, key: string, turnKind: OwnerText, opts?: { waiting?: WaitingTask | undefined; onUsageLimit?: (hit: UsageLimitHit) => void }): Promise<void>;
+  runRelayTurn(prompt: string, key: string, turnKind: OwnerText, opts?: { waiting?: WaitingTask | undefined; onUsageLimit?: UsageLimitHook }): Promise<void>;
   /**
    * The session's context is full and could not be compacted: its automated
    * turns are held (agent/context-block.ts). A wake there runs no turn and
@@ -83,7 +93,7 @@ export class SubsessionWakes {
     this.retry = new KeyedBackoff(MESSAGE_WAKE_RETRY_BASE_MS, MESSAGE_WAKE_RETRY_CAP_MS, (key) => {
       this.limitWaits.delete(key);
       this.message(key);
-    });
+    }, undefined, { attempts: MESSAGE_WAKE_SHORT_TRIES, delaysMs: MESSAGE_WAKE_SLOW_DELAYS_MS });
     this.unsubscribe = watchBus.subscribe((event) => {
       if (event.type === "turn.end" && event.ok) this.accountWorked(event);
     });
@@ -154,9 +164,14 @@ export class SubsessionWakes {
       }
       let hit: UsageLimitHit | undefined;
       try {
+        // Transient trouble is no limit: it keeps the backoff. Either way the
+        // note is still unread, so retryMessage arms a try: the owner notice says so.
+        const onUsageLimit: UsageLimitHook = (h) => {
+          if (!h.transient) hit = h;
+          return "task";
+        };
         await this.deps.runRelayTurn(prompt, parentKey, ownerT("notices")("suppressed.turn.subsessionMessage"),
-          // Transient trouble is no limit: it keeps the backoff.
-          { waiting: this.subsessions.waitingReport(parentKey), onUsageLimit: (h) => { if (!h.transient) hit = h; } });
+          { waiting: this.subsessions.waitingReport(parentKey), onUsageLimit });
       } finally {
         this.retryMessage(parentKey, hit);
       }
@@ -181,7 +196,8 @@ export class SubsessionWakes {
 
   /**
    * After a message wake whose note went back unread, wake again with backoff,
-   * then at the cap while it stays unread. One timer per session, and a firing
+   * then at the cap, then slower (MESSAGE_WAKE_SLOW_DELAYS_MS) while it stays
+   * unread. One timer per session, and a firing
    * timer only asks for a merged wake; a new failure while a retry is pending
    * waits for it rather than resetting (a wake cannot tell new from repeated,
    * and resets would defeat the backoff). A quiet session resets it. In memory:
@@ -198,7 +214,8 @@ export class SubsessionWakes {
     }
     if (this.deps.isStopping() || this.messageWakes.isQueued(parentKey)) return;
     if (hit) {
-      const now = Date.now(), resetsAt = usageLimitResetOf(hit, now);
+      const now = Date.now();
+      const resetsAt = usageLimitResetOf(hit, now);
       const at = usageLimitRetryAt(resetsAt, now, this.triedPast.get(parentKey));
       if (resetsAt !== undefined && resetsAt <= now) this.triedPast.set(parentKey, resetsAt);
       this.limitWaits.set(parentKey, { since: now, resetsAt, window: hit.window });
@@ -211,7 +228,8 @@ export class SubsessionWakes {
     if (!next) return;
     const fields = { sessionKey: parentKey, attempt: next.attempt, delayMs: next.delayMs };
     if (next.attempt === 1) log.warn(fields, "Sub-session message turn left the note unread; retrying with backoff");
-    else if (next.capped) log.warn(fields, "Sub-session message turns keep failing; retrying at the longest interval while the note stays unread");
+    else if (next.capped) log.warn(fields, "Sub-session message turns keep failing; retrying at the longest short interval");
+    else if (next.slowed) log.warn(fields, "Sub-session message turns keep failing; retrying less often (15 minutes, up to 2 hours, then hourly) while the note stays unread");
     else log.debug(fields, "Sub-session message turn retry scheduled");
   }
 

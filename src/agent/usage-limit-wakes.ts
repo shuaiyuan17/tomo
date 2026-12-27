@@ -9,7 +9,7 @@ import { formatTomoEvent } from "../tomo-event.js";
 import { classifyTurnError } from "./api-errors.js";
 import { SdkResultError, typedApiErrorOf } from "./sdk-result.js";
 import { turnRan, type TurnOutcome } from "./turn-outcome.js";
-import { GUESS_DELAYS_MS, RESET_MARGIN_MS, SAME_RESET_MS, TRANSIENT_WAKE_DELAY_MS, isAccountWideLimit, usageLimitResetOf, type UsageLimitHit } from "./usage-limit-reset.js";
+import { GUESS_DELAYS_MS, RESET_MARGIN_MS, SAME_RESET_MS, TRANSIENT_WAKE_DELAY_MS, isAccountWideLimit, usageLimitResetOf, type ArmedWake, type UsageLimitHit, type UsageLimitHook } from "./usage-limit-reset.js";
 
 /**
  * A group where Tomo was addressed and whose turn failed on a usage limit
@@ -28,21 +28,21 @@ import { GUESS_DELAYS_MS, RESET_MARGIN_MS, SAME_RESET_MS, TRANSIENT_WAKE_DELAY_M
 /**
  * A turn's failure, told to its usage-limit hook when it was a usage limit
  * (by the typed API error, else the text), with the reset time the SDK gave
- * when it gave one, or transient trouble (`transient`). True when the hook
- * says a wake is armed for it. Never throws: it runs in a turn's error handling.
+ * when it gave one, or transient trouble (`transient`). Returns what the hook
+ * says it armed for it, if anything. Never throws: it runs in a turn's error handling.
  */
-export function tellUsageLimit(hook: ((hit: UsageLimitHit) => boolean | void) | undefined, detail: string, err?: unknown): boolean {
-  if (!hook) return false;
+export function tellUsageLimit(hook: UsageLimitHook | undefined, detail: string, err?: unknown): ArmedWake | undefined {
+  if (!hook) return undefined;
   const cls = classifyTurnError(detail, typedApiErrorOf(err));
-  if (cls !== "usage-limit" && cls !== "transient") return false;
+  if (cls !== "usage-limit" && cls !== "transient") return undefined;
   const resetsAt = err instanceof SdkResultError ? err.limitResetsAt : undefined;
   const window = err instanceof SdkResultError ? err.limitWindow : undefined;
   try {
     return hook(cls === "transient" ? { detail, transient: true }
-      : { detail, ...(resetsAt !== undefined ? { resetsAt } : {}), ...(resetsAt !== undefined && window !== undefined ? { window } : {}) }) === true;
+      : { detail, ...(resetsAt !== undefined ? { resetsAt } : {}), ...(resetsAt !== undefined && window !== undefined ? { window } : {}) }) ?? undefined;
   } catch (hookErr) {
     log.warn({ err: hookErr }, "Usage-limit hook failed");
-    return false;
+    return undefined;
   }
 }
 
@@ -135,7 +135,7 @@ export interface UsageLimitWakesDeps {
   summonedDmKeyForGroupSession(key: string): string | undefined;
   enqueueForSession(key: string, task: () => Promise<void>): Promise<void>;
   /** The wake turn itself (BackgroundTurns.runUsageLimitWake); `onUsageLimit` when it fails on the limit too. Undefined when none was run. */
-  runWakeTurn(key: string, prompt: string, target: { channel: Channel; chatId: string }, onUsageLimit: (hit: UsageLimitHit) => void): Promise<TurnOutcome | undefined>;
+  runWakeTurn(key: string, prompt: string, target: { channel: Channel; chatId: string }, onUsageLimit: UsageLimitHook): Promise<TurnOutcome | undefined>;
   /**
    * The session's automated turns are held for a full context
    * (agent/context-block.ts), and a turn sent now would wait (ContextBlock.wouldHold):
@@ -438,7 +438,7 @@ export class UsageLimitWakes {
         }
         log.info({ sessionKey: key, channel: channel.name, addressed: mark.addressed }, "Waking the group now its usage limit has reset");
         const outcome = await this.deps.runWakeTurn(key, usageLimitWakePrompt(mark, this.now()), { channel, chatId: mark.target.chatId },
-          (hit) => this.missed(key, hit, { target: mark.target, addressed: mark.addressed, wake: true }));
+          (hit) => (this.missed(key, hit, { target: mark.target, addressed: mark.addressed, wake: true }) ? "group" : undefined));
         const ran = outcome !== undefined && turnRan(outcome);
         // A turn a stop cut short ends as a silent one. It can be told so before `isStopping` is true.
         cutOnce = outcome?.cutShort === true;

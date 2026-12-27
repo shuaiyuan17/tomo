@@ -22,19 +22,28 @@ describe("KeyedBackoff", () => {
     const timers = fakeTimers();
     const fired: string[] = [];
     const b = new KeyedBackoff(10, 40, (k) => fired.push(k), timers);
-    expect(b.schedule("a")).toEqual({ attempt: 1, delayMs: 10, capped: false });
+    expect(b.schedule("a")).toEqual({ attempt: 1, delayMs: 10, capped: false, slowed: false });
     expect(b.schedule("a")).toBeUndefined();
     expect(b.isPending("a")).toBe(true);
     timers.live[0].fn();
     expect(fired).toEqual(["a"]);
     expect(b.isPending("a")).toBe(false);
-    expect(b.schedule("a")).toEqual({ attempt: 2, delayMs: 20, capped: false });
+    expect(b.schedule("a")).toEqual({ attempt: 2, delayMs: 20, capped: false, slowed: false });
     timers.live[1].fn();
-    expect(b.schedule("a")).toEqual({ attempt: 3, delayMs: 40, capped: true });
+    expect(b.schedule("a")).toEqual({ attempt: 3, delayMs: 40, capped: true, slowed: false });
     timers.live[2].fn();
-    expect(b.schedule("a")).toEqual({ attempt: 4, delayMs: 40, capped: false });
+    expect(b.schedule("a")).toEqual({ attempt: 4, delayMs: 40, capped: false, slowed: false });
     // Another key is independent.
-    expect(b.schedule("b")).toEqual({ attempt: 1, delayMs: 10, capped: false });
+    expect(b.schedule("b")).toEqual({ attempt: 1, delayMs: 10, capped: false, slowed: false });
+  });
+
+  it("after SlowerAfter.attempts, waits its delays instead, keeps the last, and a reset starts from the base", () => {
+    const timers = fakeTimers();
+    const b = new KeyedBackoff(10, 40, () => {}, timers, { attempts: 3, delaysMs: [100, 200] });
+    const delays = () => { const next = b.schedule("a")!; timers.live.at(-1)!.fn(); return [next.delayMs, next.capped, next.slowed]; };
+    expect(Array.from({ length: 6 }, delays)).toEqual([[10, false, false], [20, false, false], [40, true, false], [100, false, true], [200, false, false], [200, false, false]]);
+    b.reset("a");
+    expect(b.schedule("a")).toEqual({ attempt: 1, delayMs: 10, capped: false, slowed: false });
   });
 
   it("scheduleAt replaces a pending timer, checks the clock in steps, and is no attempt", () => {

@@ -39,6 +39,11 @@ describe("readContextView", () => {
     expect(after.promptText("e")).toBe("text of e");
   });
 
+  it("a branch of one prompt alone, never answered, is a branch too", () => {
+    const v = view(user("a", null), answer("b", "a"), user("left", "b"), user("n", "b"));
+    for (const uuid of ["a", "left", "n"]) expect(v.promptText(uuid)).toBeUndefined();
+  });
+
   it("calls made side by side are no branch", () => {
     const call = (uuid: string, parentUuid: string) => ({ type: "assistant", uuid, parentUuid, message: { id: "msg", role: "assistant", content: [{ type: "tool_use" }] } });
     const result = (uuid: string, parentUuid: string) => user(uuid, parentUuid, { message: { role: "user", content: [{ type: "tool_result" }] } });

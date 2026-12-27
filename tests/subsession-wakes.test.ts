@@ -250,15 +250,18 @@ describe("SubsessionWakes: message wakes", () => {
     }), { numRuns: 200 });
   });
 
-  it("retries at the cap with no attempt limit", async () => {
-    const failures = 9;
+  it("retries with no attempt limit: the short backoff to its cap, then slower, then hourly", async () => {
+    const failures = 13;
     const w = world({ outcomes: Array<Outcome>(failures).fill("throw") });
     w.notes.set("dm:owner", 1);
     w.wakes.message("dm:owner");
     await w.drain();
     expect(w.notes.has("dm:owner")).toBe(false);
-    expect(w.timers).toHaveLength(failures);
-    expect(w.timers.at(-1)!.ms).toBe(MESSAGE_WAKE_RETRY_CAP_MS);
+    const MIN = 60_000;
+    expect(w.timers.map((t) => t.ms)).toEqual([
+      ...[1, 2, 4, 8, 16].map((n) => n * MESSAGE_WAKE_RETRY_BASE_MS), MESSAGE_WAKE_RETRY_CAP_MS,
+      15 * MIN, 30 * MIN, 60 * MIN, 120 * MIN, 60 * MIN, 60 * MIN, 60 * MIN,
+    ]);
   });
 });
 
@@ -469,6 +472,19 @@ describe("SubsessionWakes: a usage limit", () => {
     w.wakes.message(KEY);
     await tick();
     expect(pendingTimers(w).map((t) => t.ms)).toEqual([MESSAGE_WAKE_RETRY_BASE_MS]);
+  });
+
+  it("stop() lets go of the watch bus", () => {
+    const unsubscribed = vi.fn();
+    const subscribe = vi.spyOn(watchBus, "subscribe").mockImplementation(() => unsubscribed);
+    try {
+      const w = world();
+      expect(subscribe).toHaveBeenCalledTimes(1);
+      w.wakes.stop();
+      expect(unsubscribed).toHaveBeenCalledTimes(1);
+    } finally {
+      subscribe.mockRestore();
+    }
   });
 
   it("transient trouble is no limit: it keeps the short backoff", async () => {

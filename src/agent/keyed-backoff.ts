@@ -1,7 +1,8 @@
 /**
  * One retry timer per key, with a delay that doubles per attempt up to a
- * cap and no attempt limit. In memory only: a restart starts every key from
- * the base again.
+ * cap and no attempt limit; optionally slower after a number of attempts
+ * (`SlowerAfter`). In memory only: a restart starts every key from the base
+ * again.
  */
 export interface BackoffTimers {
   set(fn: () => void, ms: number): unknown;
@@ -25,6 +26,12 @@ export function backoffDelay(attempt: number, baseMs: number, capMs: number): nu
   return Math.min(capMs, baseMs * 2 ** Math.min(Math.max(attempt - 1, 0), 30));
 }
 
+/** After `attempts` attempts, the delays to wait instead, one per attempt; the last is kept for every attempt after them. */
+export interface SlowerAfter {
+  attempts: number;
+  delaysMs: readonly number[];
+}
+
 export class KeyedBackoff {
   private readonly attempts = new Map<string, number>();
   private readonly timers = new Map<string, unknown>();
@@ -34,6 +41,7 @@ export class KeyedBackoff {
     private readonly capMs: number,
     private readonly fire: (key: string) => void,
     private readonly timerApi: BackoffTimers = realTimers,
+    private readonly slower?: SlowerAfter,
   ) {}
 
   /** A retry timer is pending for this key. */
@@ -43,16 +51,20 @@ export class KeyedBackoff {
 
   /**
    * Arm the next retry for the key; undefined (nothing armed) while one is
-   * already pending. `capped` is true for the first attempt that waits the cap.
+   * already pending. `capped` is true for the first attempt that waits the
+   * cap, `slowed` for the first past `SlowerAfter.attempts`.
    */
-  schedule(key: string): { attempt: number; delayMs: number; capped: boolean } | undefined {
+  schedule(key: string): { attempt: number; delayMs: number; capped: boolean; slowed: boolean } | undefined {
     if (this.timers.has(key)) return undefined;
     const attempt = (this.attempts.get(key) ?? 0) + 1;
     this.attempts.set(key, attempt);
-    const delayMs = backoffDelay(attempt, this.baseMs, this.capMs);
-    const capped = delayMs >= this.capMs && backoffDelay(attempt - 1, this.baseMs, this.capMs) < this.capMs;
+    const slowAt = this.slower ? attempt - this.slower.attempts : 0;
+    const delayMs = this.slower && slowAt > 0
+      ? this.slower.delaysMs[Math.min(slowAt, this.slower.delaysMs.length) - 1]!
+      : backoffDelay(attempt, this.baseMs, this.capMs);
+    const capped = slowAt <= 0 && delayMs >= this.capMs && backoffDelay(attempt - 1, this.baseMs, this.capMs) < this.capMs;
     this.arm(key, delayMs, () => { this.fire(key); });
-    return { attempt, delayMs, capped };
+    return { attempt, delayMs, capped, slowed: slowAt === 1 };
   }
 
   /** Arm the key's timer for the time `at` (ms epoch), in place of a pending one. Not an attempt: the backoff stays where it was. */

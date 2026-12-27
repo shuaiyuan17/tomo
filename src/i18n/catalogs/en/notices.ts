@@ -116,6 +116,7 @@ export const notices = {
     recoveryAuth: "Recovery: run `tomo login` on the Mac running Tomo, then `tomo restart`. In a Telegram or iMessage DM, sending /login also works (Tomo handles it directly, no model turn needed).",
     recoveryUsageLimit: "Recovery: wait for the usage window to reset (/usage shows when).",
     recoveryTransientWake: "Recovery: none needed. The API was busy or limiting requests, and Claude Code had already retried it several times; Tomo tries once more in about {{minutes}} minutes and answers what was missed.",
+    recoveryTransientTaskWake: "Recovery: none needed. The API was busy or limiting requests, and Claude Code had already retried it several times. Tomo keeps trying while the task's report is unread: a few times in the next ten minutes, then less often (after 15, 30, 60 and 120 minutes, then once an hour).",
     recoveryTransient: "Recovery: nothing to fix. The API was busy or limiting requests, and Claude Code had already retried it several times. Tomo does not run this turn again: a message stays in the conversation for the next turn there, and a scheduled job runs again only as its schedule and retry rule say. If it keeps happening, check the Tomo log (~/.tomo/logs/tomo.log).",
     recoveryOther: "Recovery: check the Tomo log (~/.tomo/logs/tomo.log) for details.",
   },

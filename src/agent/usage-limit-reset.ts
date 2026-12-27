@@ -10,6 +10,16 @@ import type { SdkSignal } from "./sdk-signals.js";
  * The event is exact; the line is to the minute and its day is worked out.
  */
 
+/**
+ * What a usage-limit hook armed for the failed turn, for the owner notice:
+ * the group's one wake (usage-limit-wakes.ts), or the task wake's retries
+ * (subsessions/wakes.ts).
+ */
+export type ArmedWake = "group" | "task";
+
+/** Told when a turn failed on a usage limit or transient trouble (TurnErrorPolicy.onUsageLimit). */
+export type UsageLimitHook = (hit: UsageLimitHit) => ArmedWake | void;
+
 /** What a turn that failed on a usage limit knows about it. */
 export interface UsageLimitHit {
   /** The error line, as the CLI wrote it. */

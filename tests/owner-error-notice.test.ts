@@ -184,9 +184,13 @@ describe("OwnerErrorNotifier", () => {
     // A 529 shares that class's window.
     expect(await h.notifier.report(report({ detail: "API Error: 529 Overloaded.", apiError: { kind: "server_error" } }))).toBe(false);
     // With a wake armed for its message, it says when that comes.
-    expect(await h.notifier.report(report({ noticeKey: "imessage:group-b", detail: busy, apiError: { kind: "rate_limit" }, wakeArmed: true }))).toBe(true);
+    expect(await h.notifier.report(report({ noticeKey: "imessage:group-b", detail: busy, apiError: { kind: "rate_limit" }, wakeArmed: "group" }))).toBe(true);
     expect(h.sent[1]).toContain("Recovery: none needed");
     expect(h.sent[1]).toContain("Tomo tries once more in about 10 minutes");
+    // A task wake's retries: it keeps trying, less often, while the report is unread.
+    expect(await h.notifier.report(report({ noticeKey: "dm:owner", detail: busy, apiError: { kind: "rate_limit" }, wakeArmed: "task" }))).toBe(true);
+    expect(h.sent[2]).toContain("Tomo keeps trying while the task's report is unread");
+    expect(h.sent[2]).not.toContain("does not run this turn again");
   });
 
   it("classes by the typed error when the text names nothing", async () => {

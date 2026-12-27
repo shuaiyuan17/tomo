@@ -17,9 +17,8 @@ import { MemoryRuns, SKIP_FORCED_COMPACTION } from "../memory/runs.js";
 import { ownerSessionKey } from "../owner.js";
 import { OwnerActionLog } from "../owner-actions/log.js";
 import { groupPolicyChanged } from "../owner-actions/recorders.js";
-import { loadPeople, renderParticipantLabels } from "../people.js";
 import type { PermissionBroker } from "../permissions/broker.js";
-import { groupStrictDelivery, resolveGroupPolicy } from "../permissions/group-policy.js";
+import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import { PushService } from "../push/service.js";
 import { KeychainBackend } from "../credentials/store.js";
@@ -72,6 +71,7 @@ import { OpencodeHostService, opencodeContextNotice } from "./opencode-wiring.js
 import { OwnerAdoption } from "./owner-adoption.js";
 import { OwnerNotices } from "./owner-notices.js";
 import { claudeNotesContext } from "./context-view.js";
+import { groupPromptContext, type GroupPromptContextDeps } from "./group-prompt-context.js";
 import { PendingNotesQueue } from "./pending-notes-queue.js";
 import { ProactiveSendService, type ProactiveSendDeps } from "./proactive-send.js";
 import { RestartCoordinator, type RestartCoordinatorDeps } from "./restart-coordinator.js";
@@ -371,7 +371,10 @@ export function buildAgentParts(state: AgentState) {
     listActiveEntries: () => sessions.listActiveEntries(),
     onClaude: (key) => sessions.getSessionLink(key)?.runtime === "claude",
     modelOverrides,
-    runRelayTurn: (prompt, key, turnKind, { waiting, onUsageLimit } = {}) => pushBell.during(waiting, () => ports.harnessTurns.get().runTaskRelay(prompt, key, turnKind, onUsageLimit).then(() => {})),
+    runRelayTurn: (prompt, key, turnKind, { waiting, onUsageLimit } = {}) => pushBell.during(
+      waiting,
+      () => ports.harnessTurns.get().runTaskRelay(prompt, key, turnKind, onUsageLimit).then(() => {}),
+    ),
     contextBlocked: (key) => contextBlock.wouldHold(key),
   });
   /** Restart handshake on a Bash result (see RestartCoordinator). */
@@ -389,20 +392,9 @@ export function buildAgentParts(state: AgentState) {
   const fileToolImages = (sessionKey: string, toolUseId: string, content: unknown, record: readonly unknown[]): void => {
     if (config.web?.enabled && (isDmSessionKey(sessionKey) || isGroupSessionKey(sessionKey))) toolImages.file(sessionKey, toolUseId, content, record);
   };
-  /** Group metadata for the system prompt; undefined for a non-group session. */
-  const groupContext = (sessionKey: string): { chatTitle?: string; participants?: string[]; isPassive: boolean; strictDelivery?: boolean } | undefined => {
-    if (!isGroupSessionKey(sessionKey)) return undefined;
-    const parsed = parseRawSessionKey(sessionKey);
-    const entry = sessions.getEntry(sessionKey);
-    const participants = parsed && entry?.participants && entry.participants.length > 0
-      ? renderParticipantLabels({ channelName: parsed.channelName, participants: entry.participants, participantIds: entry.participantIds, people: loadPeople({ includePrivate: false }) })
-      : undefined;
-    return {
-      ...(entry?.chatTitle ? { chatTitle: entry.chatTitle } : {}),
-      ...(participants && participants.length > 0 ? { participants } : {}),
-      isPassive: parsed ? deliveryRouting.isPassiveListenGroup(parsed.channelName, parsed.chatId) : false,
-      ...(groupStrictDelivery(sessionKey, config) ? { strictDelivery: true } : {}),
-    };
+  const groupContextDeps: GroupPromptContextDeps = {
+    entry: (key) => sessions.getEntry(key),
+    isPassiveListenGroup: (channelName, chatId) => deliveryRouting.isPassiveListenGroup(channelName, chatId),
   };
   const liveSessionManager: LiveSessionManager = new LiveSessionManager({
     buildIdentityPrompt: () => buildIdentityPrompt({ subsessions: config.subsessions.enabled }),
@@ -430,7 +422,7 @@ export function buildAgentParts(state: AgentState) {
     groupTasksOn: (key) => sessionAccess.groupTasksOn(key),
     groupSessionLimits: (key) => sessionAccess.groupSessionLimits(key),
     groupSessionModel: (key) => sessionAccess.groupSessionModel(key),
-    buildGroupContext: (key) => groupContext(key),
+    buildGroupContext: (key) => groupPromptContext(key, groupContextDeps),
     isOwnAudienceTurn: (key, agentId) => turnScope.isOwnAudienceTurn(key, agentId),
     // Checked again at injection: the batcher's check came before several awaits.
     refusesSteer: (key) => deliveryRouting.hasRoutedTurn(key),

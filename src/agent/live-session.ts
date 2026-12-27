@@ -362,7 +362,11 @@ export class LiveSession implements RuntimeSession {
       // a crash there never reached the model. Only now is it handed off.
       const taken = this.onInputTaken.get(msg);
       this.onInputTaken.delete(msg);
-      try { taken?.(msg.uuid ? { uuid: msg.uuid, sessionId: () => this.sessionId } : undefined); } catch (err) { log.warn({ err, session: this.sessionKey }, "input hand-off callback threw"); }
+      try {
+        taken?.(msg.uuid ? { uuid: msg.uuid, sessionId: () => this.sessionId } : undefined);
+      } catch (err) {
+        log.warn({ err, session: this.sessionKey }, "input hand-off callback threw");
+      }
       yield msg;
     }
   }

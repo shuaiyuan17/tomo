@@ -197,7 +197,7 @@ describe("via-main through the Agent", () => {
     await waitFor(() => expect(retries).toHaveLength(failures));
     const base = MESSAGE_WAKE_RETRY_BASE_MS;
     const cap = MESSAGE_WAKE_RETRY_CAP_MS;
-    expect(retries.map((r) => r.ms)).toEqual([base, 2 * base, 4 * base, 8 * base, 16 * base, cap, cap, cap]);
+    expect(retries.map((r) => r.ms)).toEqual([base, 2 * base, 4 * base, 8 * base, 16 * base, cap, 15 * 60_000, 30 * 60_000]);
     // The ninth turn reads it; nothing more is scheduled.
     retries[failures - 1].fn();
     await waitFor(() => expect(messageNotes(agent, "dm:alex")).toEqual([]));
@@ -328,6 +328,46 @@ describe("a usage limit through the Agent", () => {
     const last = prompts(KEY).at(-1)!;
     for (let n = 0; n < 4; n++) expect(last).toContain(`s1:notify:${n}`);
     expect(times(conversation(), "NEWS-")).toBe(4);
+    await agent.stop();
+  });
+
+  it("API trouble that lasts a day (a 529 on every try): 31 tries, not one every 5 minutes; each note once in the conversation; a turn that works starts the short backoff again", async () => {
+    const { agent, channel, internals, timers } = await limitedAgent();
+    const busy = "API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment.";
+    let down = true;
+    mockSdk.responseFn = () => {
+      if (!down) return "NO_REPLY";
+      mockSdk.nextResult = { is_error: true, result: busy };
+      return [];
+    };
+    for (let n = 0; n < 43; n++) internals.subsessions.deps.queuePendingNote(KEY, news(n));
+    internals.subsessions.deps.messageWake(KEY);
+    // The owner is told the wake keeps trying, not that the turn is not run again.
+    await waitFor(() => expect(channel.delivered.map((d) => d.text).join("\n")).toContain("Tomo keeps trying while the task's report is unread"));
+    expect(channel.delivered.map((d) => d.text).join("\n")).not.toContain("does not run this turn again");
+    let elapsed = 0;
+    for (let tries = 1; ; tries++) {
+      await waitFor(() => expect(timers).toHaveLength(tries));
+      const next = timers.at(-1)!;
+      if (elapsed + next.ms > 24 * HOUR) break;
+      elapsed += next.ms;
+      next.fn();
+      await waitFor(() => expect(prompts(KEY)).toHaveLength(tries + 1));
+    }
+    const day = prompts(KEY);
+    expect(day).toHaveLength(31);
+    // Every note once; each later try names them in one line, so a day of trouble adds about 115 KB (some 3.6 KB a try), where a try every 5 minutes made ten times that.
+    for (let n = 0; n < 43; n++) expect(times(day.join("\n"), `NEWS-${n}.`)).toBe(1);
+    expect(day.slice(1).every((p) => p.length < 5000)).toBe(true);
+    expect(day.join("").length).toBeLessThan(31 * 5000);
+
+    down = false;
+    timers.at(-1)!.fn();
+    await waitFor(() => expect(messageNotes(agent, KEY)).toEqual([]));
+    down = true;
+    internals.subsessions.deps.queuePendingNote(KEY, news(99));
+    internals.subsessions.deps.messageWake(KEY);
+    await waitFor(() => expect(timers.at(-1)!.ms).toBe(MESSAGE_WAKE_RETRY_BASE_MS));
     await agent.stop();
   });
 

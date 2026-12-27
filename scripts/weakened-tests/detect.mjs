@@ -279,7 +279,7 @@ export function pairRenames(gone, fresh) {
  * one run; moved anywhere else, it is removed.
  * @param {string} path @returns {"unit" | "e2e" | undefined}
  */
-export function ciRun(path) {
+function ciRun(path) {
   if (/^tests\/e2e\/[^/]+\.e2e\.ts$/.test(path)) return "e2e";
   const excluded = /(^|\/)(node_modules|dist|cypress|\.idea|\.git|\.cache|\.output|\.temp)\//.test(path) || path.startsWith(".claude/worktrees/");
   return !excluded && /\.(test|spec)\.[cm]?[jt]sx?$/.test(path) ? "unit" : undefined;

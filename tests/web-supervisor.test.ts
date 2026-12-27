@@ -6,8 +6,10 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { WebSupervisor } from "../src/web/supervisor.js";
 import { WebChannel } from "../src/channels/web.js";
+import { ChannelStartRetrying } from "../src/channels/types.js";
 import type { WebBootstrap } from "../src/web/protocol.js";
 import { startWebProcess } from "./helpers/web-process.js";
+import { WEB_ASSETS_MISSING, WEB_PORT_IN_USE } from "../src/startup-errors.js";
 
 let root: string;
 let channel: WebChannel;
@@ -25,7 +27,8 @@ it("fails closed without blocking its channel when the token cannot be persisted
   mkdirSync(join(root, "web-token"));
   supervisor = new WebSupervisor(channel, options(), { maxRestarts: 0 });
   channel.attach(supervisor);
-  await expect(channel.start()).resolves.toBeUndefined();
+  // Settles at once, as a retrying start (never fatal to the daemon's start), not as up.
+  await expect(channel.start()).rejects.toBeInstanceOf(ChannelStartRetrying);
   expect(supervisor.status().port).toBeNull();
 });
 
@@ -87,6 +90,39 @@ it("reports an occupied port at error level and comes up once the port is free",
     // One error line for the whole outage, however many retries it took.
     expect(diagnostic.filter(([text, level]) => level === "error" && text.includes("port is in use"))).toHaveLength(1);
   } finally { if (open) await new Promise<void>((resolve) => occupied.close(() => resolve())); }
+}, 10_000);
+
+it("does not come up without the built UI: the real web process says so, and the channel is not reported up", async () => {
+  const assetsDir = join(root, "no-assets");
+  mkdirSync(assetsDir);
+  const diagnostic: Array<[string, string | undefined]> = [];
+  supervisor = new WebSupervisor(channel, { ...options(), assetsDir, diagnostic: (text, level) => diagnostic.push([text, level]) }, { maxRestarts: 0 });
+  channel.attach(supervisor);
+  await expect(channel.start()).rejects.toMatchObject({ name: "WebNotServing", lastError: WEB_ASSETS_MISSING });
+  expect(supervisor.isServing()).toBe(false);
+  expect(supervisor.status()).toMatchObject({ port: null, lastError: WEB_ASSETS_MISSING });
+  expect(diagnostic.filter(([text, level]) => level === "error" && text.includes("files are missing"))).toHaveLength(1);
+}, 10_000);
+
+it("whenServing waits through a failed start for the next ready", async () => {
+  // Fails its first start, as a busy port does, and is ready on the next: no real port involved.
+  const childPath = join(root, "second-time.cjs");
+  const marker = join(root, "tried-once");
+  writeFileSync(childPath, `
+    const fs = require("node:fs");
+    process.on("message", (m) => {
+      if (m.type === "ping") process.send({ type: "pong" });
+      if (m.type !== "init") return;
+      if (!fs.existsSync(${JSON.stringify(marker)})) { fs.writeFileSync(${JSON.stringify(marker)}, ""); process.send({ type: "failed", reason: "port_in_use" }); process.exit(1); }
+      process.send({ type: "ready", port: 9465, accessToken: "tomo_web_" + "a".repeat(64) });
+    });`);
+  supervisor = new WebSupervisor(channel, options(), { childPath, startupMs: 5_000, heartbeatMs: 1_000, baseBackoffMs: 50, maxBackoffMs: 100 });
+  await supervisor.start();
+  expect(supervisor.isServing()).toBe(false);
+  expect(supervisor.status().lastError).toBe(WEB_PORT_IN_USE);
+  await supervisor.whenServing();
+  expect(supervisor.isServing()).toBe(true);
+  await expect(supervisor.whenServing()).resolves.toBeUndefined();
 }, 10_000);
 
 it("hands the child the daemon's HOME, so its homedir() is not the account's", async () => {

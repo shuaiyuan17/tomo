@@ -138,8 +138,9 @@ async function startForeground(): Promise<void> {
   const home = await createHome(config);
   const quota = await recordQuota(agent, config);
   // Optional UI failures must not become a messaging startup prerequisite.
+  let web: WebSupervisorView | undefined;
   if (config.web?.enabled) {
-    try { await addWebChannel({ agent, cfg, log, inbound, home, quota }); }
+    try { web = await addWebChannel({ agent, cfg, log, inbound, home, quota }); }
     catch (err) { log.warn({ err }, "Web UI unavailable; messaging channels remain active."); }
   }
 
@@ -177,6 +178,7 @@ async function startForeground(): Promise<void> {
   observers.watchServer.start();
   startupReporter?.running();
   await tellUncleanExit(agent, log);
+  await tellWebNotServing(agent, log, web);
 }
 
 /** Synchronous: two daemons would fight over every resource, and any await before the claim lets a second in. */
@@ -302,11 +304,9 @@ async function prepareWorkspace(config: TomoConfig, log: Log): Promise<void> {
   mkdirSync(join(TOMO_HOME, "logs"), { recursive: true });
 
   const { copyFileSync, existsSync: fileExists } = await import("node:fs");
-  const { resolve } = await import("node:path");
-  const { dirname: dirnameFn } = await import("node:path");
-  const { fileURLToPath: fileUrlFn } = await import("node:url");
-  const __dirname = dirnameFn(fileUrlFn(import.meta.url));
-  const defaultsDir = resolve(__dirname, "../../defaults");
+  const { BUNDLED_DEFAULTS_DIR: defaultsDir } = await import("../package-files.js");
+  // A warning, not a refusal: Tomo runs without them, only less well (no persona files, no bundled skills). Doctor says it too.
+  if (!fileExists(defaultsDir)) log.warn({ defaultsDir }, "This Tomo install has no defaults folder: no default workspace files or bundled skills are installed. Reinstall Tomo (`npm install -g tomo-ai`).");
 
   // Default workspace files, copied only when missing.
   for (const file of ["CONTINUITY.md"]) {
@@ -499,7 +499,10 @@ export async function webOutgoingMedia(agent: Pick<Agent, "isPrivateMemoryBarred
   return new OutgoingMediaStore(outgoingImagesDir(workspaceDir), { isPrivate: (key, path) => guard.webAttachmentRefused(path, agent.isPrivateMemoryBarred(key)) });
 }
 
-async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; inbound: Inbound; home: Home; quota: Quota }): Promise<void> {
+/** What the start reads back from the web supervisor once the channels have started. */
+type WebSupervisorView = Pick<InstanceType<(typeof import("../web/supervisor.js"))["WebSupervisor"]>, "isServing" | "status">;
+
+async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; inbound: Inbound; home: Home; quota: Quota }): Promise<WebSupervisorView> {
   const { agent, cfg: { config, mcpConfigFingerprints, mcpMissingEnvVars }, log, inbound, home, quota: { profiles, limitsLog } } = deps;
   const { imageStoreBaseDir, fileStoreBaseDir, transcribeVoice, speechEngine, createVoiceSettings, createWebSettings } = inbound;
   const { WebChannel } = await import("../channels/web.js");
@@ -579,6 +582,7 @@ async function addWebChannel(deps: { agent: Agent; cfg: ConfigModule; log: Log; 
   web.markRecorded(agent.recordedWebRequests(awaiting.get(WEB_CHAT_ID) ?? [], WEB_CHAT_ID));
   for (const [chat, ids] of awaiting) if (chat !== WEB_CHAT_ID) web.markRecorded(agent.recordedWebRequests(ids, chat));
   web.announceInterrupted((items, chat) => agent.noteInterruptedWebRequests(items, chat));
+  return supervisor;
 }
 
 /** The cron store (the same database the web process is given), how it is reported, and the home started on it. */
@@ -726,6 +730,25 @@ async function startObservers(
     }
   }
   return { watchServer, metricsExporter, activityLog };
+}
+
+/**
+ * Once per start, when the web UI did not come up: the owner may only find out
+ * by opening a link that answers nothing. Only with another chat up, where the
+ * notice can go (notifyOwner never sends one to the web UI).
+ */
+async function tellWebNotServing(agent: Agent, log: Log, web: WebSupervisorView | undefined): Promise<void> {
+  if (!web || web.isServing()) return;
+  const channels = startupReporter?.current().channels ?? {};
+  if (!Object.entries(channels).some(([name, health]) => name !== "web" && health.state === "up")) return;
+  const { WEB_ASSETS_MISSING, WEB_PORT_IN_USE } = await import("../startup-errors.js");
+  const { ownerT } = await import("../i18n/index.js");
+  const t = ownerT("notices");
+  const { lastError, targetPort } = web.status();
+  const text = lastError === WEB_PORT_IN_USE ? t("webPortInUse", { port: targetPort })
+    : lastError === WEB_ASSETS_MISSING ? t("webAssetsMissing")
+      : t("webNotServing");
+  void agent.notifyOwner(text).catch((err: unknown) => log.warn({ err }, "Could not tell the owner the web UI is not reachable"));
 }
 
 /** Once per streak (uncleanExitToTell), since nothing else would. */
@@ -891,11 +914,13 @@ async function startDaemon(): Promise<void> {
   process.exit(1);
 }
 
-/** After a good start: the web link (when the web UI is on) and the no-owner warning. */
+/** After a good start: the web link (when the web UI is on and came up; down, the start's lines said why) and the no-owner warning. */
 async function printWebLinkAndOwnerNotice(daemonPid?: number): Promise<void> {
   const { config, ownerMissingWarning } = await import("../config.js");
   const pid = daemonPid ?? getRunningPid() ?? undefined;
-  if (config.web?.enabled && pid !== undefined) {
+  const report = readStartupReport(startupReportPath(TOMO_HOME));
+  const webDown = report?.pid === pid && report?.channels.web?.state === "down";
+  if (config.web?.enabled && pid !== undefined && !webDown) {
     const { awaitWebAccessLink, renderWebLink } = await import("./web-link.js");
     for (const line of renderWebLink(await awaitWebAccessLink({ tomoHome: TOMO_HOME, daemonPid: pid }))) console.log(line);
   }

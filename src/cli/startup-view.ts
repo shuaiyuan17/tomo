@@ -2,8 +2,13 @@
 import { readStartupReport, type ChannelHealth, type StartupReport } from "../startup-report.js";
 import { sleep } from "../sleep.js";
 
-/** Shown under their own heading elsewhere (the web line in `tomo status`). */
-const HIDDEN_CHANNELS = new Set(["web"]);
+/** Not a chat a person messages; up, it is shown under its own heading (the link `tomo start` prints, the web line in `tomo status`). */
+const WEB_CHANNEL = "web";
+
+/** Every channel that is down, the web UI included; the others whatever their state. */
+function shown(name: string, health: ChannelHealth): boolean {
+  return name !== WEB_CHANNEL || health.state === "down";
+}
 
 export type StartupWaitOutcome =
   | { kind: "settled"; report: StartupReport }
@@ -48,7 +53,7 @@ export async function awaitStartupSettled(opts: {
 export function renderChannelHealth(channels: Record<string, ChannelHealth>, indent = "  "): string[] {
   const lines: string[] = [];
   for (const [name, health] of Object.entries(channels)) {
-    if (HIDDEN_CHANNELS.has(name)) continue;
+    if (!shown(name, health)) continue;
     if (health.state === "up") lines.push(`${indent}✓ ${name}`);
     else if (health.state === "starting") lines.push(`${indent}… ${name} — still starting`);
     else {
@@ -61,7 +66,7 @@ export function renderChannelHealth(channels: Record<string, ChannelHealth>, ind
 
 /** Whether any channel a person can message (not the web UI) is up. */
 function anyMessagingChannelUp(channels: Record<string, ChannelHealth>): boolean {
-  return Object.entries(channels).some(([name, h]) => !HIDDEN_CHANNELS.has(name) && h.state === "up");
+  return Object.entries(channels).some(([name, h]) => name !== WEB_CHANNEL && h.state === "up");
 }
 
 /** What `tomo start` prints once it knows how the start went. */
@@ -82,7 +87,7 @@ export function renderStartOutcome(outcome: StartupWaitOutcome, pid: number): { 
     return { lines, ok: true };
   }
   const channels = outcome.report.channels;
-  const downs = Object.entries(channels).flatMap(([name, h]) => (!HIDDEN_CHANNELS.has(name) && h.state === "down" ? [h] : []));
+  const downs = Object.values(channels).flatMap((h) => (h.state === "down" ? [h] : []));
   const down = downs.length;
   // A channel down for anything but a setup problem is one that keeps trying by itself (the start fails otherwise).
   const toFix = downs.filter((h) => h.problem.setup === true).length;

@@ -45,6 +45,32 @@ describe("awaitStartupSettled", () => {
     expect(text).toMatch(/one channel is not connected yet; Tomo keeps trying:/);
   });
 
+  it("shows the web UI when it is down, beside the chats, and not when it is up", () => {
+    const portTaken = { reason: "Another program is using the web UI's port (9465), so the web UI is not reachable.", fix: "Set another `web.port`." };
+    const path = startupReportPath(home());
+    const reporter = new StartupReporter(path, 9);
+    reporter.channel("telegram", { state: "up", since: 1 });
+    reporter.channel("web", { state: "down", since: 1, problem: portTaken });
+    reporter.running();
+    const text = renderStartOutcome({ kind: "settled", report: readStartupReport(path)! }, 9).lines.join("\n");
+    expect(text).toMatch(/^Tomo is running \(PID 9\), but one channel is not connected yet; Tomo keeps trying:/);
+    expect(text).toContain(`✗ web — ${portTaken.reason}`);
+    expect(text).toContain("Fix: Set another `web.port`.");
+
+    reporter.channel("web", { state: "up", since: 2 });
+    expect(renderStartOutcome({ kind: "settled", report: readStartupReport(path)! }, 9).lines).toEqual(["Tomo is running (PID 9).", "  ✓ telegram"]);
+  });
+
+  it("does not call a start whose only channel, the web UI, is down plainly running", () => {
+    const path = startupReportPath(home());
+    const reporter = new StartupReporter(path, 9);
+    reporter.channel("web", { state: "down", since: 1, problem: { setup: true, reason: "This Tomo install has no web UI files (dist/web-assets), so the web UI is not reachable." } });
+    reporter.running();
+    const view = renderStartOutcome({ kind: "settled", report: readStartupReport(path)! }, 9);
+    expect(view.lines[0]).toBe("Tomo is running (PID 9), but no chat channel could start:");
+    expect(view.lines[1]).toBe("  ✗ web — This Tomo install has no web UI files (dist/web-assets), so the web UI is not reachable.");
+  });
+
   it("reports a process that died during startup, with its reason", async () => {
     const path = startupReportPath(home());
     const reporter = new StartupReporter(path, 7);

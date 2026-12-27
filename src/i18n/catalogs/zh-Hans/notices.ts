@@ -65,6 +65,9 @@ export const notices = {
   imsgChatDbUnreadable: "⚠️ 我读不到收到的 iMessage：“信息”的数据库（chat.db）打不开。通常是运行 Tomo 的那个 App 没有“完全磁盘访问权限”（系统设置 → 隐私与安全性 → 完全磁盘访问权限）。我每分钟会重试一次，修好之后不用重启。在那之前发给我的 iMessage 都不会有回复，几分钟后还读不到的会被跳过（我会告诉你是谁发的）。",
   telegramUnreachable: "⚠️ Tomo 连不上 Telegram（网络或 Telegram 出了问题）。其他渠道照常工作，我会在后台继续重试 Telegram；在那边发的消息会等连上之后再处理。",
   telegramTokenRefused: "⚠️ Telegram 不再接受 Tomo 的 bot token（已被撤销或更换）。在你用 `tomo config` 设置新 token 并运行 `tomo restart` 之前，Telegram 都无法使用。",
+  webPortInUse: "⚠️ 网页版没能启动：它的端口（{{port}}）被别的程序占用了，网页链接打不开。我在这边照常工作，并会继续重试这个端口。修复：关掉那个程序，或在 ~/.tomo/config.json 里换一个 `web.port`，再运行 `tomo restart`。",
+  webAssetsMissing: "⚠️ 网页版没能启动：这次安装的 Tomo 缺少网页文件，网页链接打不开。我在这边照常工作。请重新安装 Tomo（`npm install -g tomo-ai`），再运行 `tomo restart`。",
+  webNotServing: "⚠️ 网页版没能启动，网页链接打不开。我在这边照常工作，并会在后台继续重试；原因见 `tomo status`。",
   mcpDown: "⚠️ MCP 服务器“{{server}}”挂了：连续 {{failures}} 次重连失败。重新连上之前，它的工具都用不了。可以试试 /mcp reconnect {{server}}（或在 web 的 MCP 页面点“重新连接”），或用 /new 开一个新的 session。",
   mcpOAuth: {
     authorize: "{{server}} 需要 MCP 登录。\n",

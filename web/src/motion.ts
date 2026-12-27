@@ -211,7 +211,7 @@ export const ENTER_MS = MOTION_MS.rise;
 /** How long an id stays "appeared": longer than any entrance (see the `--motion-*` durations in styles.css). */
 export const APPEARED_HOLD_MS = 400;
 
-/** The ids that appeared less than `hold` ms before `now`. */
+/** The ids that appeared less than `hold` ms before `now`. One whose first frame has not come yet (`Infinity`) is held. */
 export function heldIds(appearedAt: ReadonlyMap<string, number>, now: number, hold = APPEARED_HOLD_MS): string[] {
   return [...appearedAt].filter(([, at]) => now - at < hold).map(([id]) => id);
 }
@@ -229,17 +229,22 @@ export function heldIds(appearedAt: ReadonlyMap<string, number>, now: number, ho
  * entrance class must outlive the renders that follow at once (a streamed
  * block, a status tick), or the animation is cut off as it starts. Then it
  * leaves (one re-render), so an element shown again later (a hidden page
- * coming back) does not play it a second time.
+ * coming back) does not play it a second time. The hold counts from the frame
+ * that first paints the id, where its entrance starts, not from the commit: a
+ * long task in between (a busy page, a slow phone) would end it mid-entrance.
  */
 export function useAppeared(ids: readonly string[], scope: string, ready = true, { anywhere = false }: {
   /** Any id not there before counts, wherever it is in the list (a set of tapbacks), not only those appended at its end. */ anywhere?: boolean } = {}): Set<string> {
   const known = useRef<{ scope: string; ids: Set<string>; appearedAt: Map<string, number> } | null>(null);
   const [, rerender] = useState(0);
   const sameScope = ready && known.current?.scope === scope ? known.current : null;
-  const added = (seen: ReadonlySet<string>) => document.hidden ? new Set<string>() : anywhere ? new Set(ids.filter((id) => !seen.has(id))) : appendedIds(seen, ids);
+  // Read once, as this render: its effect must record what it put on screen, even when the page is shown or hidden in between.
+  const hidden = typeof document !== "undefined" && document.hidden;
+  const added = (seen: ReadonlySet<string>) => hidden ? new Set<string>() : anywhere ? new Set(ids.filter((id) => !seen.has(id))) : appendedIds(seen, ids);
   const fresh = sameScope ? added(sameScope.ids) : new Set<string>();
   if (sameScope) for (const id of heldIds(sameScope.appearedAt, performance.now())) fresh.add(id);
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  const frames = useRef(new Set<number>());
   useEffect(() => {
     if (!ready) return;
     if (!known.current || known.current.scope !== scope) { known.current = { scope, ids: new Set(ids), appearedAt: new Map() }; return; }
@@ -251,11 +256,20 @@ export function useAppeared(ids: readonly string[], scope: string, ready = true,
     if (anywhere) seen.clear();
     for (const id of ids) seen.add(id);
     if (!appeared.size) return;
-    for (const id of appeared) appearedAt.set(id, now);
-    const timer = setTimeout(() => { timers.current.delete(timer); rerender((n) => n + 1); }, APPEARED_HOLD_MS + 20);
-    timers.current.add(timer);
+    for (const id of appeared) appearedAt.set(id, Infinity);
+    const frame = requestAnimationFrame(() => {
+      frames.current.delete(frame);
+      const at = performance.now();
+      for (const id of appeared) if (appearedAt.get(id) === Infinity) appearedAt.set(id, at);
+      const timer = setTimeout(() => { timers.current.delete(timer); rerender((n) => n + 1); }, APPEARED_HOLD_MS + 20);
+      timers.current.add(timer);
+    });
+    frames.current.add(frame);
   });
-  useEffect(() => { const all = timers.current; return () => { for (const timer of all) clearTimeout(timer); all.clear(); }; }, []);
+  useEffect(() => {
+    const all = timers.current, pending = frames.current;
+    return () => { for (const timer of all) clearTimeout(timer); all.clear(); for (const frame of pending) cancelAnimationFrame(frame); pending.clear(); };
+  }, []);
   return fresh;
 }
 

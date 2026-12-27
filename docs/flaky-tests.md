@@ -196,3 +196,10 @@ Not changed:
 flagged, 15 changed form and 8 kept a budget with a reason. A rule like `no-bare-wait` for the 166 sleeps did not
 land: most are fair (a fake clock's flush, a window in which nothing may happen, a stand-in's own
 delay), and the ones that synchronise are found by a loaded run, not by their shape.
+
+## What was found (2026-12-28, the nightly deep run)
+
+| Test | Failures | Cause | Now |
+|---|---|---|---|
+| `chat-glide` › back from another tab, what came meanwhile is simply there | 1 (WebKit, Linux) | **product**: `useAppeared` read `document.hidden` in the render and again in its effect; shown again in between (a slow engine took the test's return there), the effect counted as new a message the render had put on screen without its entrance, and the next render faded it in | the render's reading is the effect's; a test shows the page again between the two, which failed on both engines before |
+| `chat-glide` › every message comes in the same way, once | 1 (WebKit, Linux): the live reply's fade in `cut$` | **product**: the entrance hold (400 ms) counted from the commit, the 260 ms fade from the first frame that painted it; a long task between the two ended the hold mid-fade. A recorded reply's wait for its last block's fade counted the same way | both count from that frame; a test with a 300 ms task there failed on both engines before (4 runs in 5: when the browser paints before the effect runs there is nothing to catch), and passes after |

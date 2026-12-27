@@ -42,6 +42,8 @@ describe("motion: an entrance plays once, to the end", () => {
     expect(heldIds(at, 1_350)).toEqual(["a", "b"]);
     expect(heldIds(at, 1_000 + APPEARED_HOLD_MS)).toEqual(["b"]);
     expect(heldIds(at, 1_300 + APPEARED_HOLD_MS)).toEqual([]);
+    // Not painted yet (its hold counts from that frame): held however late the frame comes.
+    expect(heldIds(new Map([["c", Infinity]]), 1_000_000)).toEqual(["c"]);
     const longest = Math.max(...[...css.matchAll(/--motion-(?:quick|enter|move|grow):\s*(\d+)ms;/g)].map(([, ms]) => Number(ms)));
     expect(APPEARED_HOLD_MS).toBeGreaterThan(longest);
   });

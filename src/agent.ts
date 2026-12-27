@@ -34,7 +34,8 @@ import {
   OPENCODE_SHUTDOWN_TIMEOUT_MS, REWIND_SHUTDOWN_TIMEOUT_MS, USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS, boundedShutdownStep,
 } from "./agent/shutdown-step.js";
 import { isSilentReply } from "./agent/text-utils.js";
-import { onOwnerInstructionsUntellable, ownerInstructionsNotice } from "./agent/owner-instructions.js";
+import { onOwnerInstructionsUntellable } from "./agent/owner-instructions.js";
+import { groupToolsNotice } from "./agent/group-tools-notice.js";
 
 export class Agent {
   private readonly state: AgentState = { channels: [], stopping: false, voiceReplier: undefined, taskSource: undefined };
@@ -402,7 +403,7 @@ export class Agent {
     log.info({ channels: this.state.channels.length }, "Starting Tomo");
     // Groups lose their shell and file tools while the owner's instruction files cannot be told: the owner hears why, in their own chat only.
     onOwnerInstructionsUntellable((cause, workspaceDir) => {
-      this.notifyOwner(ownerInstructionsNotice(cause, workspaceDir))
+      this.notifyOwner(groupToolsNotice(cause, workspaceDir))
         .catch((err: unknown) => log.warn({ err }, "Could not tell the owner that groups have no shell or file tools"));
     });
     // Before any turn: from here on the ledger owns every turn (backfilled history stops here).

@@ -3,7 +3,6 @@ import { readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { abs, foldPath, hasLookupPrefix, realResolve } from "./permission-paths.js";
 import { CLAUDE_FOLDER, CLI_INSTRUCTION_FILES } from "../permissions/policy-config.js";
-import { formatNumber, ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 
 /**
@@ -77,7 +76,7 @@ export interface OwnerInstructions {
 }
 
 /** Why the set cannot be told. `walking`: the walk outgrew one synchronous pass and goes on in the background, none finished yet. */
-export type UntellableCause =
+type UntellableCause =
   | { kind: "walking" }
   | { kind: "folders"; limit: number }
   | { kind: "imports"; limit: number }
@@ -96,7 +95,7 @@ const NOT_WALKED = [
 /** Folders listed in one synchronous walk; past it the workspace is walked in the background. See the header for its cost. */
 export const MAX_FOLDERS = 4000;
 /** Folders listed in one background walk, past which the set is untellable. */
-export const MAX_FOLDERS_IN_BACKGROUND = 1_000_000;
+const MAX_FOLDERS_IN_BACKGROUND = 1_000_000;
 /** The CLI follows four; more only refuses more. */
 const MAX_HOPS = 10;
 /** Past this many files read for imports, the set is not told. Only an owner's instruction files can reach it. */
@@ -433,7 +432,7 @@ export function forgetOwnerInstructions(): void {
   told.clear();
 }
 
-/** Who is told that the set cannot be told, once per cause per process: the daemon tells the owner ({@link ownerInstructionsNotice}). */
+/** Who is told that the set cannot be told, once per cause per process: the daemon tells the owner (group-tools-notice.ts). */
 let listener: ((cause: LastingCause, workspaceDir: string) => void) | null = null;
 const told = new Set<string>();
 
@@ -447,16 +446,6 @@ function tellOnce(cause: LastingCause, words: string, workspaceDir: string): voi
   told.add(id);
   log.warn({ cause, workspaceDir }, `Groups have no shell and no file tools: ${words}`);
   listener?.(cause, workspaceDir);
-}
-
-/** What the owner is told for `cause`: which limit, and what brings the groups' tools back. */
-export function ownerInstructionsNotice(cause: LastingCause, workspaceDir: string): OwnerText {
-  const t = ownerT("notices");
-  switch (cause.kind) {
-    case "folders": return t("groupTools.tooManyFolders", { workspace: workspaceDir, limit: formatNumber(cause.limit) });
-    case "imports": return t("groupTools.tooManyImports", { limit: formatNumber(cause.limit) });
-    case "unreadable": return t("groupTools.unreadable", { workspace: workspaceDir, code: cause.code });
-  }
 }
 
 /** Is `path` (absolute) one of `found`'s files or imports? Compared as spelled and where each really lies, folded. */

@@ -3,8 +3,9 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { forgetOwnerInstructions, importTokens, isOwnerInstructionPath, MAX_FOLDERS, MEMO_MS, onOwnerInstructionsUntellable, ownerInstructions, ownerInstructionsNotice, ownerInstructionsNow, ownerInstructionsWalked, ownerInstructionWriteRefusal } from "../src/agent/owner-instructions.js";
+import { forgetOwnerInstructions, importTokens, isOwnerInstructionPath, MAX_FOLDERS, MEMO_MS, onOwnerInstructionsUntellable, ownerInstructions, ownerInstructionsNow, ownerInstructionsWalked, ownerInstructionWriteRefusal } from "../src/agent/owner-instructions.js";
 import { IMPORT_WRAPPERS } from "./helpers/markdown-imports.js";
+import { groupToolsNotice } from "../src/agent/group-tools-notice.js";
 
 // What the CLI reads into an owner's session as instructions: the instruction
 // files and what they import with `@`, found on disk (docs/cli-contract.md,
@@ -167,11 +168,11 @@ describe("ownerInstructions", () => {
     put(join(ws, "CLAUDE.md"), Array.from({ length: 2001 }, (_, i) => `@m/${i}.md`).join("\n"));
     for (let i = 0; i < 3; i++) expect(ownerInstructionsNow(ws, home, 1_000 + i * MEMO_MS).cause).toEqual({ kind: "imports", limit: 2000 });
     expect(heard).toEqual([[{ kind: "imports", limit: 2000 }, ws]]);
-    const notice = ownerInstructionsNotice({ kind: "imports", limit: 2000 }, ws);
+    const notice = groupToolsNotice({ kind: "imports", limit: 2000 }, ws);
     expect(notice).toContain("2,000");
     expect(notice).toContain("no shell and no file tools");
-    expect(ownerInstructionsNotice({ kind: "folders", limit: 1_000_000 }, ws)).toContain(ws);
-    expect(ownerInstructionsNotice({ kind: "unreadable", code: "EIO" }, ws)).toContain("EIO");
+    expect(groupToolsNotice({ kind: "folders", limit: 1_000_000 }, ws)).toContain(ws);
+    expect(groupToolsNotice({ kind: "unreadable", code: "EIO" }, ws)).toContain("EIO");
   });
 
   it("a file under two spellings of a linked workspace is read once toward the bound", () => {

@@ -10,7 +10,7 @@ export const notices = {
     partial: "⚠️ {{session}}的上下文满了（{{before}}%）。Tomo 自己压缩了一部分（现在约 {{after}}%），但没能做完，详情见日志。",
     stillOver: "⚠️ Tomo 强制压缩了{{session}}（{{before}}% → 约 {{after}}%），但下一轮仍被判太长。卡在：压缩后 CLI 的长度检查。手动办法：对该会话跑 `tomo lcm prune-tools` 和 `tomo lcm daily`，或用 /new 重开。",
     failed: "⚠️ {{session}}的上下文满了（{{before}}%），Tomo 没能自己压缩它（卡在 prune/总结/归档改写）。什么都没改，详情见日志（\"Forced compaction result\"）。手动办法：对该会话跑 `tomo lcm prune-tools` 和 `tomo lcm daily`，或 /new。",
-    waiting: "⚠️ {{session}}的上下文满了（{{before}}%），Tomo 没能压缩完（现在约 {{after}}%）：总结用的模型暂时不可用（额度用完，或连不上服务）。剩下的历史原样保留，Tomo 会在 {{time}} 之后再试。这之前可能无法回复，也可以用 /new 重开。",
+    waiting: "⚠️ {{session}}的上下文满了（{{before}}%），Tomo 没能压缩完（现在约 {{after}}%）：总结用的模型暂时不可用（额度用完，或连不上服务）。剩下的历史原样保留；Tomo 会在 {{time}} 之后再试，并一直重试到模型恢复。这之前可能无法回复，也可以用 /new 重开。",
     waitingHeld: "在恢复之前，这里的自动轮次（定时任务、心跳、子会话汇报、系统通知）先等着；你自己发的消息照常处理。",
     gaveUp: "⚠️ {{session}}的上下文一直在涨满：过去一小时 Tomo 已经强制压缩了 {{count}} 次，暂时不再尝试。请看一下。",
     paused: "⚠️ {{session}}的上下文满了，Tomo 自己压缩也没能压下来。在恢复之前，这里的自动轮次（定时任务、心跳、子会话汇报、系统通知）先暂停；你自己发的消息照常处理。解决办法：对该会话跑 `tomo lcm prune-tools` 和 `tomo lcm daily`，或用 /new 重开。Tomo 也会自己再试。",

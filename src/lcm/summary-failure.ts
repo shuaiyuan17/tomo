@@ -33,6 +33,9 @@ export interface SummaryCallEvidence {
   resetsAt?: number;
 }
 
+/** Typed kinds that say this request is what was refused: no word in their message makes them pass. */
+const REQUEST_KINDS: ReadonlySet<SdkErrorKind> = new Set<SdkErrorKind>(["invalid_request", "model_not_found", "unknown"]);
+
 /** Typed kinds of the account itself, which `classifyTurnError` reads from the text only: signing in or paying passes them. */
 const ACCOUNT_KINDS: ReadonlySet<SdkErrorKind> = new Set<SdkErrorKind>([
   "billing_error", "authentication_failed", "oauth_org_not_allowed", "account_on_hold", "verification_required", "cloud_credential_error",
@@ -51,6 +54,8 @@ export function summaryRetryOf(detail: string, { kind, planLimit, status, limite
   if (cls === "safeguard") return "never";
   if (cls !== "other" || limited || (kind && ACCOUNT_KINDS.has(kind))) return "later";
   if (status !== undefined && (status === 408 || status === 429 || status >= 500)) return "later";
+  // The typed kind wins over the text: "network" or "429" in a refused request's message is not trouble on the way.
+  if (kind && REQUEST_KINDS.has(kind)) return "unclear";
   return providerTrouble(detail) ? "later" : "unclear";
 }
 
@@ -66,7 +71,7 @@ export function isErrorLine(text: string): boolean {
   const s = text.trim();
   if (/^API Error: \d{3} \{/i.test(s)) return true;
   return s.length <= MAX_ERROR_LINE_CHARS
-    && (/^(API Error|Prompt is too long|Error:|Failed to authenticate|Not logged in)/i.test(s) || isUsageLimitError(s));
+    && (/^(API Error|Prompt is too long|Error:|Failed to authenticate|Not logged in|Invalid API key|Credit balance is too low)/i.test(s) || isUsageLimitError(s));
 }
 
 /** A summary that is an error line in place of an answer, as the failure it is; null for a real one. */

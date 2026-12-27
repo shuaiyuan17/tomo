@@ -136,6 +136,18 @@ describe("what a failed summary call says about trying again", () => {
     expect(await failed([result("API Error: Claude Code's safeguards flagged this message as harmful")])).toEqual({ retry: "never" });
   });
 
+  it("the typed kind wins over the words: a refused request that mentions the network or a 429 does not wait for good", async () => {
+    expect(await failed([apiError("invalid_request"), result("API Error: 400 network_config: field rate_limit_429 is not allowed")])).toEqual({ retry: "unclear" });
+    expect(await failed([apiError("model_not_found"), result("odd: connection reset")])).toEqual({ retry: "unclear" });
+  });
+
+  it("a retry's status is not carried onto the error frame that ends the call", async () => {
+    const retried = { ...retry("server_error"), error_status: 503 };
+    expect(await failed([retried, apiError("invalid_request"), result("API Error: 400 odd")])).toEqual({ retry: "unclear" });
+    // The status the result itself names still counts.
+    expect(await failed([retried, apiError("invalid_request"), result("API Error: 400 odd", { api_error_status: 503 })])).toEqual({ retry: "later" });
+  });
+
   it("later, by the typed error alone, when the result does not say it failed", async () => {
     expect(await failed([apiError("overloaded"), result("a long text that names no error ".repeat(20), { is_error: false })])).toEqual({ retry: "later" });
   });

@@ -475,7 +475,8 @@ export class ForceCompactor {
   /** The key's wait for the summary model, while it lasts and is of the key's current SDK session. */
   private activeWait(key: string): { until: number } | undefined {
     const wait = this.summaryWaits.get(key);
-    if (!wait || this.now() >= wait.until || wait.session !== this.deps.sdkSessionId(key)) return undefined;
+    // An SDK session the registry has not stored yet is the one the run compacted.
+    if (!wait || this.now() >= wait.until || wait.session !== (this.deps.sdkSessionId(key) ?? wait.session)) return undefined;
     return wait;
   }
 
@@ -509,7 +510,8 @@ export class ForceCompactor {
     const now = this.now();
     const { resetsAt } = missing;
     const known = resetsAt !== undefined && resetsAt > now && resetsAt - now <= MAX_RESET_WAIT_MS;
-    const earlier = report.summarized.length > 0 ? 0 : before?.unclear ?? 0;
+    // A stretch summarized or archived: the one that fails now is another, and its count starts over.
+    const earlier = report.summarized.length > 0 || report.archived.length > 0 ? 0 : before?.unclear ?? 0;
     const until = known ? resetsAt + RESET_SLACK_MS : now + SUMMARY_WAIT_MS;
     this.summaryWaits.set(key, { session, until, unclear: earlier + (missing.unclear ? 1 : 0) });
     // It says nothing about the session refilling.
@@ -534,7 +536,13 @@ export class ForceCompactor {
     const holds = this.refusedForSize.has(key);
     const tell = report.archived.length > 0 || (firstWait && !this.pausedTold.has(key));
     if (tell) {
-      await this.deps.notifyOwner(waitNotice(this.sessionName(key), args.beforePct, report, until, this.now(), !!gate && holds))
+      const held = !!gate && holds;
+      // Told that its automated turns wait: the block's end is told too (tellResumed), and it counts as the hour's paused notice.
+      if (held) {
+        this.pausedTold.add(key);
+        this.pausedNoticeAt.set(key, this.now());
+      }
+      await this.deps.notifyOwner(waitNotice(this.sessionName(key), args.beforePct, report, until, this.now(), held))
         .catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
     }
     if (!gate) return undefined;

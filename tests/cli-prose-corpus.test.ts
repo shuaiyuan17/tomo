@@ -20,10 +20,8 @@ const MISSES: { agentErrorResponse: string[]; summaryErrorLine: string[] } = {
   // delivery-pipeline.ts isAgentErrorResponse: reached only by a response with no blocks
   // (LiveSessionManager's fallbacks); the turn's typed `error` path handles the frame itself.
   agentErrorResponse: [],
-  // summary-failure.ts isErrorLine: asked only of a summary call's successful answer. These
-  // come as an error result or a typed error frame, which the summarizer judges by
-  // summaryRetryOf; as a plain answer they would be turned down as too short (`never`).
-  summaryErrorLine: ["Invalid API key · Fix external API key", "Invalid API key · Please run /login", "Credit balance is too low"],
+  // summary-failure.ts isErrorLine: asked only of a summary call's successful answer.
+  summaryErrorLine: [],
 };
 
 describe("CLI prose Tomo parses, against a corpus of real lines", () => {

@@ -414,6 +414,18 @@ describe("no summary to be had for now", () => {
     expect(t.compact.mock.calls.map(([a]) => a.provenOver)).toEqual([false, true, true, true]);
   });
 
+  it("waits on the SDK session the run compacted while the registry has none stored for the key", async () => {
+    const clock = { now: START };
+    const compact = vi.fn<ForceCompactorDeps["compact"]>(async () => unavailable());
+    const { deps } = makeDeps({ compact, now: () => clock.now, sdkSessionId: () => undefined });
+    const fc = new ForceCompactor(deps);
+    const refuse = async () => { const started = fc.maybeStart("dm:owner", reading(1060, 1000, false, 0), "prompt-too-long"); await fc.running("dm:owner"); return started; };
+    expect(await refuse()).toBe(true);
+    for (let i = 0; i < 5; i++) expect(await refuse()).toBe(false);
+    expect(compact).toHaveBeenCalledTimes(1);
+    expect(fc.blocked("dm:owner")).toEqual({ reason: "waiting-for-summary", until: START + SUMMARY_WAIT_MS });
+  });
+
   it("lets a stretch be archived only after tries in a row failed on it for no known reason", async () => {
     const after = async (reports: ForceCompactReport[]) => {
       const t = start(() => reports.shift()!);
@@ -427,6 +439,9 @@ describe("no summary to be had for now", () => {
     // A stretch summarized in between: the one that fails now is another.
     const moved = unavailable({ unclear: true }, { summarized: okReport().summarized });
     expect(await after([unclear(), unclear(), moved, unclear(), okReport()])).toEqual(Array(5).fill(false));
+    // One stretch archived: the next is let three tries of its own, not archived on every run after.
+    const archivedOne = unavailable({ unclear: true }, { archived: [{ from: "a", to: "b", events: 5 }] });
+    expect(await after([...tries, archivedOne, unclear(), unclear(), unclear()])).toEqual([false, false, false, true, false, false, true]);
   });
 
   it("tells the owner of an archived stretch even while it waits", async () => {
@@ -610,7 +625,16 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
     };
     /** The clock moves; no timer fires. */
     const skip = (ms: number) => { now += ms; };
-    return { ...made, compact: made.deps.compact as typeof compact, fc, gate, advance, skip, paused, refusedTurn, now: () => now };
+    /** The gate's timers still to fire. */
+    const armed = () => timers.filter((t) => !t.cleared && !t.fired);
+    /** Fire a timer before its time, as Node may by a millisecond. */
+    const fireEarly = async (t: Timer, ms: number) => {
+      now = t.at - ms;
+      t.fired = true;
+      t.fn();
+      await fc.running("dm:owner");
+    };
+    return { ...made, compact: made.deps.compact as typeof compact, fc, gate, advance, skip, paused, refusedTurn, armed, fireEarly, now: () => now };
   }
 
   it(`after ${FORCE_COMPACT_MAX_PER_HOUR} runs in an hour on a session still refused for size, holds its automated turns and tells the owner once`, async () => {
@@ -1238,12 +1262,12 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
       expect(typeof held === "boolean" ? held : await held.deferred).toBe(true);
       expect(w.gate.isBlocked("dm:owner")).toBe(false);
       expect(w.fc.blocked("dm:owner")).toBeUndefined();
-      // The first run's verdict, the wait, then the compaction's own notice; no paused or resumed beside them.
+      // The first run's verdict, the wait, then the compaction's own notice with the block's end (the owner was told turns wait); no paused notice.
       await vi.waitFor(() => expect(w.deps.notifyOwner).toHaveBeenCalledTimes(3));
       expect(w.deps.notifyOwner.mock.calls.map((c) => String(c[0]))).toEqual([
         expect.stringMatching(/next turn was still refused/),
-        expect.stringMatching(/summary model is unavailable/),
-        expect.stringMatching(/compacted it itself — now about 40%/),
+        expect.stringMatching(/summary model is unavailable.*keeps trying until the model is back/),
+        expect.stringMatching(/compacted it itself — now about 40%\..* Its automated turns are back on\. 1 paused turn ran\.$/),
       ]);
       expect(w.paused()).toHaveLength(0);
       // Nothing else is armed: time passing starts nothing.
@@ -1277,6 +1301,35 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
       expect(w.compact).toHaveBeenCalledTimes(2);
       await w.advance(1);
       expect(w.compact).toHaveBeenCalledTimes(3);
+    });
+
+    it("a retry timer that fires before the wait's end leaves one armed, and the compaction runs at the wait's end", async () => {
+      const w = await waitingAndHeld();
+      const until = w.fc.blocked("dm:owner")!.until!;
+      const timer = w.armed().find((t) => t.at === until);
+      expect(timer).toBeDefined();
+      await w.fireEarly(timer!, 1);
+      expect(w.compact).toHaveBeenCalledTimes(2);
+      expect(w.armed().map((t) => t.at)).toContain(until);
+      await w.advance(1);
+      expect(w.compact).toHaveBeenCalledTimes(3);
+    });
+
+    it("the owner told that turns wait hears that they are back when a turn gets through; in Chinese the wait's notice says it keeps trying", async () => {
+      const w = await waitingAndHeld();
+      await w.gate.through("dm:owner", { kind: "heartbeat" }, async () => true);
+      w.fc.maybeStart("dm:owner", reading(300), "threshold");
+      await vi.waitFor(() => expect(w.deps.notifyOwner.mock.calls.map((c) => String(c[0]))).toContainEqual(
+        "✅ The context of your conversation fits again, and its automated turns are back on. 1 paused turn ran.",
+      ));
+      cfg.locale = "zh-Hans";
+      try {
+        const zh = await waitingAndHeld();
+        expect(waitingNotices(zh.deps)).toHaveLength(0);
+        expect(zh.deps.notifyOwner.mock.calls.map((c) => String(c[0]))).toContainEqual(expect.stringMatching(/并一直重试到模型恢复/));
+      } finally {
+        cfg.locale = undefined;
+      }
     });
 
     it("the limit resets later than the schedule's own step: the step waits for the reset, and the retry then makes it fit", async () => {

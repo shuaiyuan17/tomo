@@ -133,7 +133,8 @@ function noteEvidence(before: SummaryCallEvidence, msg: unknown): SummaryCallEvi
   if (signal?.kind === "rate_limit") {
     return signal.status === "rejected" ? { ...before, limited: true, ...(signal.resetsAt !== undefined ? { resetsAt: signal.resetsAt } : {}) } : before;
   }
-  if (signal?.kind === "error") return { ...before, kind: signal.error, ...(signal.planLimit ? { planLimit: true } : {}) };
+  // A final error frame says why on its own: a status an earlier retry named is not its.
+  if (signal?.kind === "error") return { ...before, kind: signal.error, planLimit: signal.planLimit ? true : undefined, status: undefined };
   if (signal?.kind === "retry") return { ...before, kind: signal.error, planLimit: undefined, status: signal.status };
   return type === "assistant" ? { ...before, kind: undefined, planLimit: undefined, status: undefined } : before;
 }

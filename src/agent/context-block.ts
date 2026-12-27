@@ -299,7 +299,8 @@ export class ContextBlock {
     if (existing) {
       existing.phase = "blocked";
       existing.retryRunning = false;
-      if (retryAt > existing.retryAt) this.armRetry(key, existing, retryAt);
+      // A timer that just fired (early, or on a clock set back) leaves none armed: one is armed again.
+      if (retryAt > existing.retryAt || existing.retryTimer === undefined) this.armRetry(key, existing, Math.max(retryAt, this.now()));
       return false;
     }
     const now = this.now();

@@ -35,6 +35,7 @@
 type Scope = "every" | "profile" | "pass";
 
 const API_KEY = "an API key: Tomo's sessions get only the one `auth` resolves";
+const BEARER = "replaces the login on every request (a bearer token, or headers that can carry one): Tomo's sessions sign in with the CLI's login or the key `auth` resolves";
 const DESCRIPTOR = "a file descriptor number, which no child Tomo spawns has open (the SDK passes none): the CLI ends at start";
 const ENDPOINT = "moves the API or sign-in host the CLI sends the login to; Tomo's sessions talk to Anthropic directly";
 const MODEL_SOCKET = "sends the CLI's model calls, with the login as the bearer, to a local socket instead of the API";
@@ -54,6 +55,8 @@ export const CLI_CREDENTIAL_ENV: Readonly<Record<string, readonly [Scope, string
   ANTHROPIC_API_KEY_FD: ["every", API_KEY],
   ANTHROPIC_API_KEY_FILE_DESCRIPTOR: ["every", API_KEY],
   CLAUDE_API_KEY: ["every", API_KEY],
+  ANTHROPIC_AUTH_TOKEN: ["every", BEARER],
+  ANTHROPIC_CUSTOM_HEADERS: ["every", BEARER],
   CLAUDE_CODE_API_KEY_FD: ["every", API_KEY],
   CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR: ["every", API_KEY],
   CLAUDE_CODE_OAUTH_TOKEN_FD: ["every", DESCRIPTOR],
@@ -198,8 +201,6 @@ export const CLI_CREDENTIAL_ENV: Readonly<Record<string, readonly [Scope, string
   SELF_HOSTED_RUNNER_PROXY_AUTHORIZATION_FILE: ["every", RUNNER],
   SELF_HOSTED_RUNNER_SESSION_IDENTITY_TOKEN: ["every", RUNNER],
 
-  ANTHROPIC_AUTH_TOKEN: ["profile", ACCOUNT],
-  ANTHROPIC_CUSTOM_HEADERS: ["profile", ACCOUNT],
   ANTHROPIC_FEDERATION_RULE_ID: ["profile", ACCOUNT],
   ANTHROPIC_IDENTITY_TOKEN: ["profile", `${ACCOUNT}: with ANTHROPIC_FEDERATION_RULE_ID it signs the CLI in by OIDC federation`],
   ANTHROPIC_IDENTITY_TOKEN_FILE: ["profile", `${ACCOUNT}: with ANTHROPIC_FEDERATION_RULE_ID it signs the CLI in by OIDC federation`],

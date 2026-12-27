@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { classifyTurnError, isContextOverflowError, isNotLoggedIn, isUsageLimitError } from "../src/agent/api-errors.js";
 import { isAgentErrorResponse } from "../src/agent/delivery-pipeline.js";
 import { usageLimitResetAt } from "../src/agent/usage-limit-reset.js";
+import { isErrorLine, summaryRetryOf } from "../src/lcm/summary-failure.js";
 import { concreteLine, readCorpus } from "./helpers/cli-prose-corpus.js";
 
 // Every line in tests/fixtures/cli-prose/ (real CLI text: captured by the
@@ -15,13 +16,24 @@ const NOW = Date.UTC(2026, 11, 26, 12, 0);
 const lines = (name: string) => readCorpus(name).map(concreteLine);
 
 /** Lines a regex Tomo uses does not match today (docs/cli-contract.md, Findings). */
-const MISSES: { agentErrorResponse: string[] } = {
+const MISSES: { agentErrorResponse: string[]; summaryErrorLine: string[] } = {
   // delivery-pipeline.ts isAgentErrorResponse: reached only by a response with no blocks
   // (LiveSessionManager's fallbacks); the turn's typed `error` path handles the frame itself.
   agentErrorResponse: [],
+  // summary-failure.ts isErrorLine: asked only of a summary call's successful answer.
+  summaryErrorLine: [],
 };
 
 describe("CLI prose Tomo parses, against a corpus of real lines", () => {
+  it("a forced compaction's failed summary call: a limit, an overload, a login or billing waits; a refusal for size archives", () => {
+    for (const name of ["usage-limit", "api-error", "auth", "billing"]) {
+      for (const line of lines(name)) expect(summaryRetryOf(line), line).toBe("later");
+    }
+    for (const line of lines("prompt-too-long")) expect(summaryRetryOf(line), line).toBe("never");
+    const all = ["usage-limit", "api-error", "auth", "billing", "prompt-too-long"].flatMap(lines);
+    expect(all.filter((line) => !isErrorLine(line))).toEqual(MISSES.summaryErrorLine);
+  });
+
   it("usage limits: every line is a usage limit, an owner notice's 'usage-limit', and a reset time when it names one", () => {
     for (const line of lines("usage-limit")) {
       expect(isUsageLimitError(line), line).toBe(true);

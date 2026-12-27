@@ -58,7 +58,7 @@
     "@clack/prompts": "^1.4.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "commander": "^15.0.0",
-    "croner": "^10.0.1",
+    "croner": "^11.2.0",
     "grammy": "^1.35.0",
     "i18next": "^27.2.2",
     "ink": "^8.0.0",

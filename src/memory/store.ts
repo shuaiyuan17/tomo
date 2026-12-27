@@ -1,11 +1,13 @@
 // The memory tools' operations: synchronous read → check → keep → write → record.
 import { linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 import { ContentFileError, readContentFile, type ContentFileRules } from "./content-file.js";
 import { localDateTag } from "../lcm/blocks.js";
 import { landsInPrivate } from "../agent/private-memory-reach.js";
 import { isInside, isInsideExact } from "../agent/permission-paths.js";
+import { ownerInstructionWriteRefusal } from "../agent/owner-instructions.js";
 import {
   collectMemoryFiles,
   coreSize,
@@ -456,6 +458,11 @@ export class MemoryStore {
     // An allowed write outside the group's folder still never lands in another group's.
     if (access.privateBarred && access.outsideGroupAllowed && isOtherGroupMemoryPath(relative(root, real).split(sep).join("/"), access.groupDir)) {
       throw new MemoryToolError(OTHER_GROUP_REFUSAL);
+    }
+    // Nor in a file the owner's CLAUDE.md imports: it would be read into the owner's session as instructions.
+    if (access.privateBarred) {
+      const refusal = ownerInstructionWriteRefusal(real, dirname(root), homedir());
+      if (refusal) throw new MemoryToolError(refusal);
     }
   }
 

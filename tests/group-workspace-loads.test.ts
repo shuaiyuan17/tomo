@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { GateDecision } from "../src/runtime/tool-gate.js";
 
@@ -201,6 +201,66 @@ describe("an instruction file in a subfolder: the CLI attaches it to an owner's 
     expect(readFileSync(join(fx.ws, "proj", "CLAUDE.md"), "utf8")).toBe("own\n");
     expect(sh("echo ok > proj/notes.md; cat proj/notes.md proj/CLAUDE.md")).toBe("ok\nown\n");
   }, 120_000);
+});
+
+describe("a file an instruction file imports with @: the CLI reads it into the owner's session as instructions", () => {
+  const imported = ["notes/plan.md", "notes/deep.md", "later/new.md", "proj/sub-notes.md", "data.json"];
+  beforeEach(() => {
+    put(join(fx.ws, "CLAUDE.md"), "Read these:\n@notes/plan.md\n@later/new.md\n@docs\n@data.json\n");
+    put(join(fx.ws, "notes", "plan.md"), "own\n@deep.md\n");
+    put(join(fx.ws, "notes", "deep.md"), "own\n");
+    put(join(fx.ws, "data.json"), "own\n");
+    put(join(fx.ws, "proj", "CLAUDE.md"), "@sub-notes.md\n");
+    put(join(fx.ws, "proj", "sub-notes.md"), "own\n");
+    // Its import lies outside its folder: moving the folder deeper would point it at another file.
+    put(join(fx.ws, "up", "CLAUDE.md"), "@../top.md\n");
+    mkdirSync(join(fx.ws, "docs"));
+  });
+
+  it("is not the file tools' to write or make, transitively, from a subfolder's CLAUDE.md too, in any spelling; reading is as it was", () => {
+    for (const path of [...imported, "NOTES/Plan.md"]) for (const tool of ["Write", "Edit"]) {
+      const d = gate(tool, { file_path: join(fx.ws, path), content: "x", old_string: "own", new_string: "x" });
+      expect(d.allow, `${tool} ${path}`).toBe(false);
+      if (!d.allow) expect(d.reason, path).toContain("never writable");
+    }
+    expect(gate("Write", { file_path: "notes/plan.md", content: "x" }).allow).toBe(false);
+    for (const path of ["notes/other.md", "later/other.md", "docs/a.md", "proj/other.md"]) expect(gate("Write", { file_path: join(fx.ws, path), content: "x" }).allow, path).toBe(true);
+    for (const path of imported.filter((p) => p !== "later/new.md")) expect(gate("Read", { file_path: join(fx.ws, path) }).allow, path).toBe(true);
+  });
+
+  it("where an import is a link, what it leads to is closed too", () => {
+    put(join(fx.ws, "target", "t.md"), "own\n");
+    symlinkSync(join(fx.ws, "target", "t.md"), join(fx.ws, "notes", "linked.md"));
+    put(join(fx.ws, "notes", "plan.md"), "@linked.md\n");
+    expect(gate("Write", { file_path: join(fx.ws, "target", "t.md"), content: "x" }).allow).toBe(false);
+    expect(gate("Write", { file_path: join(fx.ws, "target", "u.md"), content: "x" }).allow).toBe(true);
+  });
+
+  it("an owner's CLAUDE.md that cannot be read is no failure: the CLI cannot read it either", () => {
+    chmodSync(join(fx.ws, "proj", "CLAUDE.md"), 0o000);
+    try {
+      expect(gate("Write", { file_path: join(fx.ws, "proj", "sub-notes.md"), content: "x" }).allow).toBe(true);
+      expect(gate("Write", { file_path: join(fx.ws, "notes", "plan.md"), content: "x" }).allow).toBe(false);
+    } finally {
+      chmodSync(join(fx.ws, "proj", "CLAUDE.md"), 0o644);
+    }
+  });
+
+  it.skipIf(!runs)("nor the shell's: written, appended, moved, linked, copied, removed, made, or its folder moved; an imported folder not swapped for a file; the rest as ever", () => {
+    sh([
+      ...imported.flatMap((p) => [`echo x > ${p}`, `echo x >> ${p}`, `sed -i '' s/own/x/ ${p}`, `echo x > a; mv a ${p}`, `echo x > b; ln -f b ${p}`, `echo x > c; cp c ${p}`, `rm -f ${p}`]),
+      "mkdir -p later; echo x > later/new.md",
+      "mv notes moved-notes; mv proj moved-proj; mkdir deeper; mv up deeper/up",
+      "rmdir docs; echo x > docs",
+    ].join("; "));
+    for (const path of imported.filter((p) => p !== "later/new.md")) expect(readFileSync(join(fx.ws, path), "utf8").startsWith("own\n"), path).toBe(true);
+    expect(existsSync(join(fx.ws, "later", "new.md"))).toBe(false);
+    expect(existsSync(join(fx.ws, "moved-notes"))).toBe(false);
+    expect(existsSync(join(fx.ws, "moved-proj"))).toBe(false);
+    expect(existsSync(join(fx.ws, "deeper", "up"))).toBe(false);
+    expect(sh("test -d docs && echo dir")).toBe("dir\n");
+    expect(sh("echo ok > notes/other.md; echo ok > docs/a.md; cat notes/other.md docs/a.md notes/deep.md")).toBe("ok\nok\nown\n");
+  }, 60_000);
 });
 
 describe("a .claude folder anywhere: the CLI runs the commands in a skill it finds there", () => {

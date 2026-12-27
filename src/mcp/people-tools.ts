@@ -1,7 +1,10 @@
 import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
+import { homedir } from "node:os";
+import { dirname } from "node:path";
 import { loadPeople, personTimeZone, upsertPerson, type PeopleDirs, type PersonRecord } from "../people.js";
+import { ownerInstructionWriteRefusal } from "../agent/owner-instructions.js";
 import { shortErrorMessage } from "../error-text.js";
 
 export interface PeopleToolDeps {
@@ -21,6 +24,11 @@ function timezoneFields(person: PersonRecord): Record<string, string> {
   if (!person.timezone) return {};
   const valid = personTimeZone(person);
   return valid ? { timezone: valid } : { timezone_invalid: person.timezone };
+}
+
+/** A turn without private records is a group's: no record the owner's CLAUDE.md imports (memory/people/ lies in the workspace's memory/). */
+function groupWriteRefusal(filePath: string): string | null {
+  return ownerInstructionWriteRefusal(filePath, dirname(dirname(dirname(filePath))), homedir());
 }
 
 /** Keeps routine updates well-formed and matched against existing records, not near-duplicates. */
@@ -116,7 +124,7 @@ export function buildPeopleTools(deps: PeopleToolDeps): RuntimeTool[] {
               notes,
               isPrivate,
             },
-            { includePrivate: includePrivate(), dirs: deps.dirs },
+            { includePrivate: includePrivate(), dirs: deps.dirs, ...(includePrivate() ? {} : { refuseWrite: groupWriteRefusal }) },
           );
           const summary = {
             name: record.name,

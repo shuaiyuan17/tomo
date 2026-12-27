@@ -28,6 +28,7 @@ const { MemoryStore, MIXED_WRITE_REFUSAL, OTHER_GROUP_REFUSAL, groupWriteRefusal
 const { buildMemoryTools } = await import("../src/mcp/memory-tools.js");
 const { groupMemoryDir, isOtherGroupMemoryPath, collectMemoryFiles, readMemoryFile } = await import("../src/workspace/memory-index.js");
 const { privateMemoryGuardHooks, OTHER_GROUP_MEMORY_DENIAL, SEND_MESSAGE_TOOL } = await import("../src/agent/private-memory-guard.js");
+const { OWNER_INSTRUCTION_WRITE_REFUSAL } = await import("../src/agent/owner-instructions.js");
 
 afterAll(() => rmSync(tree.root, { recursive: true, force: true }));
 
@@ -112,6 +113,29 @@ describe("memory tools on a group's turn", () => {
     expect((await call("memory_move", { from: "shared.md", to: `${OWN}/shared.md` })).error).toBe(true);
     expect(existsSync(join(tree.mem, "note.md"))).toBe(false);
     expect(existsSync(join(tree.mem, "plans.md"))).toBe(false);
+  });
+
+  it("write no file in its folder that the owner's CLAUDE.md imports, there yet or not, even with the owner's leave to write outside it; the owner does", async () => {
+    writeFileSync(join(tree.ws, "CLAUDE.md"), `@memory/${OWN}/plans.md\n@memory/${OWN}/later.md\n@memory/shared.md\n`);
+    try {
+      for (const [i, access] of [GROUP, { ...GROUP, outsideGroupAllowed: true }].entries()) {
+        const call = tools(access);
+        const results = [
+          await call("memory_append", { path: `${OWN}/plans.md`, content: "- planted" }),
+          await call("memory_write", { path: `${OWN}/later.md`, content: topic("L."), if_version: "new" }),
+          await call("memory_move", { from: `${OWN}/plans.md`, to: `${OWN}/later.md` }),
+        ];
+        // Outside its folder only with leave; without it the folder rule refuses first.
+        if ("outsideGroupAllowed" in access) results.push(await call("memory_str_replace", { path: "shared.md", old: "needle shared", new: "planted" }));
+        for (const r of results) {
+          expect(r.error, r.text).toBe(true);
+          expect(r.text).toContain(OWNER_INSTRUCTION_WRITE_REFUSAL);
+        }
+        expect((await call("memory_write", { path: `${OWN}/trip-${i}.md`, content: topic("Trip."), if_version: "new" })).error).toBe(false);
+      }
+      expect(existsSync(join(tree.mem, OWN, "later.md"))).toBe(false);
+      expect((await tools(OWNER)("memory_append", { path: `${OWN}/plans.md`, content: "- the owner's" })).error).toBe(false);
+    } finally { unlinkSync(join(tree.ws, "CLAUDE.md")); }
   });
 
   it("does not write through a link out of its folder", async () => {

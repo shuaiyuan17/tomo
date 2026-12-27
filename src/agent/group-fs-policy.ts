@@ -12,6 +12,7 @@ import { CLAUDE_FOLDER, CLI_INSTRUCTION_FILES, CLI_LOADED_FILES, CLI_SCHEDULED_T
 import { signInPaths } from "../permissions/policy-places.js";
 import { groupTempPrefix, sharedCliTempDirs } from "./group-temp.js";
 import { SHELF_DIR } from "../shelf/files.js";
+import { ownerInstructions } from "./owner-instructions.js";
 
 /**
  * The one path policy for a group turn, shared by the Bash sandbox profile and
@@ -481,10 +482,14 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     ...[input.workspaceDir, ...above].flatMap((dir) => CLI_LOADED_FILES.map((name) => join(dir, name))),
     ...PROMPT_FILES.map((name) => join(input.workspaceDir, name)),
   ];
-  const loadedEnds = endsOf(loadedFiles);
+  // What the owner's instruction files import is loaded with them, there yet or not; the files found are
+  // listed too, so the folders above one cannot be moved to change where a relative import leads.
+  const owner = ownerInstructions(input.workspaceDir, home);
+  const instructionFiles = [...owner.files, ...owner.imports];
+  const loadedEnds = endsOf([...loadedFiles, ...instructionFiles]);
   const underClaude = (dir: string) => foldPath(dir).split("/").includes(CLAUDE_FOLDER);
   const signIns = input.checked ? signInPaths(home) : { paths: [] };
-  const unresolvable = links.unresolvable ?? fromClaude.unresolvable ?? signIns.unresolvable;
+  const unresolvable = links.unresolvable ?? fromClaude.unresolvable ?? signIns.unresolvable ?? owner.unresolvable;
   return {
     readDirs: [...SYSTEM_READ_DIRS, ...(runningNodeDirs ??= nodeInstallDirs()), ...extraRead, ...(input.readOnly ? [input.workspaceDir, ...extraWrite] : [])],
     // Nothing from the owner's home: the shell starts with `zsh -f` and git
@@ -500,9 +505,10 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     writeDenyDirs: [dirname(input.privateDir), input.homeSceneDir, join(input.workspaceDir, ".claude"), join(input.workspaceDir, ".git"),
       ...fromClaude.ends,
       ...(input.checked ? runsLaterInWorkspace(input.checked) : [])],
-    writeDenyLinks: [...fromClaude.links, ...loadedEnds.links.filter((link) => !loadedFiles.includes(link))],
+    // An imported folder too: removed and replaced by a file, that file would be loaded.
+    writeDenyLinks: [...fromClaude.links, ...loadedEnds.links.filter((link) => !loadedFiles.includes(link) && !instructionFiles.includes(link)), ...owner.importedDirs.flatMap((dir) => [...new Set([dir, realOrSpelled(dir)])])],
     // Read into the owner's sessions with no tool call; `.mcp.json`'s servers run unsandboxed.
-    writeDenyFiles: [...loadedFiles, ...loadedEnds.ends],
+    writeDenyFiles: [...loadedFiles, ...instructionFiles, ...loadedEnds.ends],
     // The CLI loads and runs a skill in `<any folder>/.claude/skills/` outside
     // the sandbox and every gate. Anywhere: a folder made elsewhere can be moved in.
     writeDenyFolder: { name: CLAUDE_FOLDER, within: writeDirs.map(realOrSpelled).filter(underClaude) },

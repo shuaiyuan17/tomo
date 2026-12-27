@@ -436,7 +436,7 @@ function updatedAliases(old: readonly string[], input: UpsertPersonInput, rename
 /** Throws on ambiguity, so it never edits the wrong friend. */
 export function upsertPerson(
   given: UpsertPersonInput,
-  opts: { includePrivate: boolean; dirs?: PeopleDirs },
+  opts: { includePrivate: boolean; dirs?: PeopleDirs; refuseWrite?: (filePath: string) => string | null },
 ): UpsertPersonResult {
   const dirs = opts.dirs ?? defaultPeopleDirs();
   const name = cleanPersonName(given.name);
@@ -499,6 +499,8 @@ export function upsertPerson(
   }
   if (input.notes !== undefined) record.notes = input.notes.trim();
 
+  const refusal = opts.refuseWrite?.(record.filePath);
+  if (refusal) throw new Error(refusal);
   // A move writes the new content at the new place, then removes the old file:
   // old content never shows up in the other subtree, and a failed write leaves
   // the record where it was.

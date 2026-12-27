@@ -51,7 +51,8 @@ async function boot(): Promise<{ agent: AgentInstance; tg: MockChannel; im: Mock
   useRealAdmission();
   resetConfig({
     identities: [ownerIdentity("alex", { telegram: OWNER_TG, imessage: "alex@example.com" })],
-    channelAllowlists: { telegram: [GROUP, OTHER, LOOSE, FULL].map((k) => k.slice("telegram:".length)), imessage: ["chat5150"] },
+    // With old DM entries, which admission ignores: never a group's.
+    channelAllowlists: { telegram: [...[GROUP, OTHER, LOOSE, FULL].map((k) => k.slice("telegram:".length)), "777"], imessage: ["chat5150", "+15550001111", "someone@example.com"] },
     groupPolicies: { [LOOSE]: { preset: "unsandboxed" } },
     groupFullAccess: [FULL],
   });
@@ -105,6 +106,8 @@ const TARGETS: Target[] = [
   { name: "a group with a session entry, not allowlisted", target: LAPSED, lands: { channel: "telegram", chatId: "-100999" }, groupMay: false },
   { name: "an unknown group", target: UNKNOWN, lands: { channel: "telegram", chatId: "-100555" }, groupMay: false },
   { name: "an unknown iMessage group", target: "imessage:any;+;chat777", lands: { channel: "imessage", chatId: "any;+;chat777" }, groupMay: false },
+  { name: "a group-shaped GUID around a DM entry of the allowlist", target: "imessage:any;+;+15550001111", lands: { channel: "imessage", chatId: "any;+;+15550001111" }, groupMay: false },
+  { name: "a group-shaped GUID around an email of the allowlist", target: "imessage:iMessage;+;someone@example.com", lands: { channel: "imessage", chatId: "iMessage;+;someone@example.com" }, groupMay: false },
   { name: "a private chat with someone else", target: "telegram:777", lands: { channel: "telegram", chatId: "777" }, groupMay: false },
   { name: "a Telegram channel", target: "telegram:@somechannel", lands: { channel: "telegram", chatId: "@somechannel" }, groupMay: false },
   { name: "a bare iMessage phone number", target: "imessage:+15550001111", lands: { channel: "imessage", chatId: "+15550001111" }, groupMay: false },

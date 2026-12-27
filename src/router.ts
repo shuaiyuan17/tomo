@@ -12,7 +12,7 @@ import {
 } from "./sessions/keys.js";
 import { SummonStore } from "./sessions/summon-store.js";
 import { log } from "./logger.js";
-import { isOwnerHandle, ownerBindings, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "./owner.js";
+import { isDmAllowlistEntry, isOwnerHandle, ownerBindings, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "./owner.js";
 
 const NON_IMESSAGE_DM_GUID_RE = /^(?:SMS|RCS);-;/i;
 
@@ -84,12 +84,16 @@ export class OwnerRouter {
     if (isGroupSessionKey(rawSessionKey(channelName, chatId))) {
       const allowlist = this.allowlists[channelName];
       if (!allowlist) return false;
-      if (allowlist.has(chatId)) return true;
+      // A DM entry (a handle, a positive Telegram id) never admits a group,
+      // nor a group-shaped GUID built around a handle ("any;+;+1555…"), or
+      // an old DM entry would let a send or a message through as a group's.
+      const groupEntry = (id: string): boolean => allowlist.has(id) && !isDmAllowlistEntry(channelName, id);
+      if (groupEntry(chatId)) return true;
       // iMessage: a bare group identifier ("chat123…") matches the group under
       // any service prefix.
       if (channelName === "imessage") {
         const identifier = extractImessageIdentifier(chatId);
-        if (identifier && allowlist.has(identifier)) return true;
+        if (identifier && groupEntry(identifier)) return true;
       }
       return false;
     }

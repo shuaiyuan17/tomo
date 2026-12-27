@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { sdkSignalOf } from "../src/agent/sdk-signals.js";
-import { describeResultFailure, type SdkResultLike } from "../src/agent/sdk-result.js";
+import { describeResultFailure, typedApiErrorOf, type SdkResultLike } from "../src/agent/sdk-result.js";
 import { classifyTurnError, isContextOverflowError, isUsageLimitError } from "../src/agent/api-errors.js";
 import { isAgentErrorResponse } from "../src/agent/delivery-pipeline.js";
 import { usageLimitResetAt } from "../src/agent/usage-limit-reset.js";
 import { closeProbes, fakeApi, openCli, probeDirs, probeEnv, type ModelReply } from "./helpers/cli-probe.js";
+import { openTomoSession } from "./helpers/cli-probe-tomo.js";
 import { corpusLine, readCorpus } from "./helpers/cli-prose-corpus.js";
 
 // How the Messages API's errors reach Tomo through the REAL CLI: the typed
@@ -35,9 +36,12 @@ async function failedTurn(reply: ModelReply, env: Record<string, string | undefi
   const text = (frame.message.content as Array<{ type: string; text?: string }>).filter((block) => block.type === "text").map((block) => block.text).join("\n");
   const signal = sdkSignalOf(frame);
   const kind = signal?.kind === "error" ? signal.error : undefined;
+  const planLimit = signal?.kind === "error" && signal.planLimit === true;
   // What LiveSession hands the error policy (live-session.ts, sdk-result.ts).
-  const failure = describeResultFailure(result as unknown as SdkResultLike, kind ? { kind, text, nothingRan: true } : undefined);
-  return { s, api, result, frame, text, kind, failure, retries: s.frames.filter((f) => f.type === "system" && f.subtype === "api_retry") as Array<Record<string, unknown>> };
+  const failure = describeResultFailure(result as unknown as SdkResultLike, kind ? { kind, text, nothingRan: true, ...(planLimit ? { planLimit } : {}) } : undefined);
+  // What the owner notice and the usage-limit wake classify by (turn-runner.ts).
+  const typed = typedApiErrorOf(failure);
+  return { s, api, result, frame, text, kind, failure, typed, retries: s.frames.filter((f) => f.type === "system" && f.subtype === "api_retry") as Array<Record<string, unknown>> };
 }
 
 describe("API errors through the real CLI", { timeout: 60_000 }, () => {
@@ -52,17 +56,19 @@ describe("API errors through the real CLI", { timeout: 60_000 }, () => {
     expect(readCorpus("prompt-too-long")).toContain(corpusLine(t.text));
   });
 
-  it("an organisation rate limit (API key): retried, then a `rate_limit` frame; Tomo classes it a usage limit", async () => {
+  it("an organisation rate limit (API key): retried, then a `rate_limit` frame with no plan mark; Tomo classes it transient", async () => {
     const t = await failedTurn(error(429, "rate_limit_error", "This request would exceed the rate limit for your organization of 50,000 input tokens per minute.", { "retry-after": "0" }));
     expect(t.retries).toMatchObject([{ attempt: 1, max_retries: 1, error_status: 429, error: "rate_limit" }]);
     expect(t.frame).toMatchObject({ error: "rate_limit", api_error_status: 429, api_error_type: "rate_limit_error" });
     expect(t.frame.api_error).toBeUndefined();
     expect(t.result).toMatchObject({ subtype: "success", is_error: true, terminal_reason: "api_error" });
-    expect(classifyTurnError(t.failure!.message, t.kind)).toBe("usage-limit");
+    expect(t.typed).toEqual({ kind: "rate_limit" });
+    expect(classifyTurnError(t.failure!.message, t.typed)).toBe("transient");
+    expect(isAgentErrorResponse(t.text)).toBe(true);
     expect(readCorpus("api-error")).toContain(corpusLine(t.text));
   });
 
-  it("a plain rate limit on a subscription (no unified status): the CLI says it is not a usage limit; Tomo classes it a usage limit", async () => {
+  it("a plain rate limit on a subscription (no unified status): the CLI says it is not a usage limit; Tomo classes it transient", async () => {
     const t = await failedTurn(error(429, "rate_limit_error", "Number of concurrent connections has exceeded your rate limit.", { "retry-after": "0" }), { ANTHROPIC_API_KEY: undefined, CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-probe-not-a-token" });
     expect(t.frame).toMatchObject({ error: "rate_limit", api_error_status: 429, api_error_type: "rate_limit_error", api_error_params: { own_words: "API Error: Server is temporarily limiting requests (not your usage limit)" } });
     expect(t.frame.api_error).toBeUndefined();
@@ -71,7 +77,9 @@ describe("API errors through the real CLI", { timeout: 60_000 }, () => {
     const event = t.s.frames.find((f) => f.type === "rate_limit_event") as { rate_limit_info?: Record<string, unknown> } | undefined;
     expect(event?.rate_limit_info).toEqual({ status: "rejected", isUsingOverage: false });
     expect(t.text).toBe("API Error: Server is temporarily limiting requests (not your usage limit) · Number of concurrent connections has exceeded your rate limit.");
-    expect(classifyTurnError(t.failure!.message, t.kind)).toBe("usage-limit");
+    expect(t.typed).toEqual({ kind: "rate_limit" });
+    expect(classifyTurnError(t.failure!.message, t.typed)).toBe("transient");
+    expect(isAgentErrorResponse(t.text)).toBe(true);
     expect(readCorpus("api-error")).toContain(corpusLine(t.text));
   });
 
@@ -92,32 +100,51 @@ describe("API errors through the real CLI", { timeout: 60_000 }, () => {
     expect((t.frame.api_error_params as { plan_limit_line?: string }).plan_limit_line).toBe(t.text);
     expect(t.text).toBe(`You've hit your 5-hour limit · resets ${clock(resetsAt, zone)} (${zone})`);
     expect(isUsageLimitError(t.text)).toBe(true);
-    expect(classifyTurnError(t.failure!.message, t.kind)).toBe("usage-limit");
+    expect(t.typed).toEqual({ kind: "rate_limit", planLimit: true });
+    expect(classifyTurnError(t.failure!.message, t.typed)).toBe("usage-limit");
+    // The type alone decides it: the line is only the fallback.
+    expect(classifyTurnError("", t.typed)).toBe("usage-limit");
     expect(usageLimitResetAt(t.text, now, "UTC")).toBe(resetsAt * 1000);
     expect(readCorpus("usage-limit")).toContain(corpusLine(t.text));
-    expect(PINNED.agentErrorResponseReadsWindowLine).toBe(isAgentErrorResponse(t.text));
+    expect(isAgentErrorResponse(t.text)).toBe(true);
+  });
+
+  it("a short rate limit and an overload are retried by the CLI itself under Tomo's options: its default count, waiting at least what retry-after asks", async () => {
+    // The backoff a transient class relies on (api-errors.ts): Tomo adds no retry of its own after it.
+    for (const [status, type] of [[429, "rate_limit_error"], [529, "overloaded_error"]] as const) {
+      const api = await fakeApi();
+      for (let i = 0; i < 3; i++) api.reply(error(status, type, "busy", { "retry-after": "1" }));
+      const s = openTomoSession(api, "dm:owner");
+      s.send("go");
+      const retry = await s.frame("the first retry", (f) => f.type === "system" && f.subtype === "api_retry") as Record<string, unknown>;
+      expect(retry).toMatchObject({ attempt: 1, max_retries: 10, error_status: status });
+      expect(retry.retry_delay_ms as number).toBeGreaterThanOrEqual(1000);
+      await closeProbes();
+    }
   });
 
   it("an invalid key: retried, then an `authentication_failed` frame; Tomo classes it auth", async () => {
     const t = await failedTurn(error(401, "authentication_error", "invalid x-api-key"));
     expect(t.retries).toMatchObject([{ error_status: 401, error: "authentication_failed" }]);
     expect(t.frame).toMatchObject({ error: "authentication_failed", api_error_status: 401, api_error_type: "authentication_error" });
-    expect(classifyTurnError(t.failure!.message, t.kind)).toBe("auth");
+    expect(classifyTurnError(t.failure!.message, t.typed)).toBe("auth");
     expect(readCorpus("auth")).toContain(corpusLine(t.text));
   });
 
-  it("overloaded (529): retried, then a frame whose kind is `server_error`, not `overloaded`; the API's type is on api_error_type", async () => {
+  it("overloaded (529): retried, then a frame whose kind is `server_error`, not `overloaded`; the API's type is on api_error_type; Tomo classes it transient", async () => {
     const t = await failedTurn(error(529, "overloaded_error", "Overloaded", { "retry-after": "0" }));
     expect(t.retries).toMatchObject([{ error_status: 529, error: "overloaded" }]);
     expect(t.frame).toMatchObject({ error: "server_error", api_error_status: 529, api_error_type: "overloaded_error" });
     expect(t.kind).toBe("server_error");
+    expect(classifyTurnError(t.failure!.message, t.typed)).toBe("transient");
+    expect(classifyTurnError("", t.typed)).toBe("transient");
     expect(readCorpus("api-error")).toContain(corpusLine(t.text));
   });
 
-  it("a server error (500): retried, then a `server_error` frame", async () => {
+  it("a server error (500): retried, then a `server_error` frame; Tomo classes it transient", async () => {
     const t = await failedTurn(error(500, "api_error", "Internal server error", { "retry-after": "0" }));
     expect(t.frame).toMatchObject({ error: "server_error", api_error_status: 500, api_error_type: "api_error" });
-    expect(classifyTurnError(t.failure!.message, t.kind)).toBe("other");
+    expect(classifyTurnError(t.failure!.message, t.typed)).toBe("transient");
     expect(readCorpus("api-error")).toContain(corpusLine(t.text));
   });
 
@@ -149,9 +176,3 @@ function clock(at: number, zone: string): string {
   const part = (type: string) => parts.find((p) => p.type === type)!.value;
   return `${part("hour")}${part("minute") === "00" ? "" : `:${part("minute")}`}${part("dayPeriod").toLowerCase()}`;
 }
-
-/** Findings this file pins (docs/cli-contract.md, Findings): a fix flips one, and its test then says so. */
-const PINNED = {
-  // delivery-pipeline.ts knows "your limit" and "your session limit", not a window the CLI names ("5-hour").
-  agentErrorResponseReadsWindowLine: false,
-};

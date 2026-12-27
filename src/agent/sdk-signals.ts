@@ -33,8 +33,8 @@ export type SdkSignal =
   | { kind: "refusal"; model: string; fallbackModel?: string; category?: string }
   /** A tool call is still running. */
   | { kind: "tool_progress"; toolUseId: string; tool: string; elapsedSeconds: number }
-  /** An assistant message ended on a typed API error. */
-  | { kind: "error"; error: SdkErrorKind }
+  /** An assistant message ended on a typed API error; `planLimit`: the CLI marked it the plan's usage limit (`api_error: "usage_limit_reached"`). */
+  | { kind: "error"; error: SdkErrorKind; planLimit?: true }
   /** The SDK's predicted next owner message (promptSuggestions). */
   | { kind: "suggestion"; text: string }
   /** The owner stopped the running turn. */
@@ -95,7 +95,9 @@ export function sdkSignalOf(event: unknown): SdkSignal | undefined {
   if (e.type === "system") return systemSignal(e);
   if (e.type === "rate_limit_event") return rateLimitSignal(e.rate_limit_info as Record<string, unknown> | undefined);
   if (e.type === "tool_progress") return toolProgressSignal(e);
-  if (e.type === "assistant" && typeof e.error === "string") return { kind: "error", error: errorKind(e.error) };
+  if (e.type === "assistant" && typeof e.error === "string") {
+    return { kind: "error", error: errorKind(e.error), ...(e.api_error === "usage_limit_reached" ? { planLimit: true as const } : {}) };
+  }
   if (e.type === "prompt_suggestion") {
     const suggestion = cleanSuggestion(e.suggestion);
     return suggestion ? { kind: "suggestion", text: suggestion } : undefined;

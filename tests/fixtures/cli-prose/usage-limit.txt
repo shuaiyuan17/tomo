@@ -6,6 +6,7 @@ You've hit your limit
 You've hit your usage limit
 You've hit your session limit
 You've hit your monthly spend limit
+You've hit your monthly spend limit · /usage-credits to raise it
 # Quoted where Tomo met them (api-errors.ts, usage-limit-reset.ts):
 You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)
 You've hit your weekly limit · resets Dec 28, 6am

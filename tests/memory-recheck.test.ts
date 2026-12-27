@@ -194,7 +194,8 @@ describe("the nightly run", () => {
     expect(prompts).toHaveLength(1);
     expect(prompts[0].systemPrompt).toBe(RECHECK_SYSTEM_PROMPT);
     expect(prompts[0].prompt).toContain(`4| ${STALE}`);
-    expect(prompts[0].prompt).toContain("Current time: 2026-12-15T");
+    // `now` is 03:10 local: its UTC date depends on the zone the suite runs in.
+    expect(prompts[0].prompt).toContain(`Current time: ${new Date(now).toISOString().slice(0, 16)}Z`);
     expect(prompts[0].tools.map((t) => t.name)).toEqual([...RECHECK_TOOL_NAMES]);
     expect(findings()).toMatchObject([{ kind: "recheck", write_ids: "[]", first_write_at: now, created_at: now, path: "travel.md", lens: "temporal", verdict: "fail", status: "open" }]);
     expect(rechecks().map((x) => [x.path, x.checked_at])).toEqual([["private/health.md", now], ["travel.md", now]]);

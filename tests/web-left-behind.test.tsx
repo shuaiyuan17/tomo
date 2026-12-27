@@ -217,7 +217,8 @@ describe("opened: what the row does not say, and nothing it does", () => {
     expect(body).toBe("Drink To Club Open in Cron");
     expect(html).toContain('href="#study/cron/c7"');
     expect(read(show([job({ id: "c7", cron: "0 9 * * *", tz: "Europe/Paris" })]))[0]).toContain("0 9 * * * (Europe/Paris)");
-    expect(read(show([job({ id: "c7", firesOnce: true, nextRunAt: Date.UTC(2026, 10, 15, 20) })]))[0]).toMatch(/· once: Water Nov 15, .* · once$/);
+    // 20:00 local, so it is Nov 15 on the row in any zone the suite runs in.
+    expect(read(show([job({ id: "c7", firesOnce: true, nextRunAt: new Date(2026, 10, 15, 20).getTime() })]))[0]).toMatch(/· once: Water Nov 15, .* · once$/);
   });
   it("a to-do adds its date, or how often it was put off", () => {
     expect(opened(add("a", { outcome: { review: "Nov 17" } })).body).toBe("next: ask · waiting on you · review Nov 17");

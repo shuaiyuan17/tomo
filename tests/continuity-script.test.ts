@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,23 +7,15 @@ import { DEFAULT_CONTINUITY_SCRIPT_TIMEOUT_MS, runContinuityScript, type Continu
 import { log } from "../src/logger.js";
 import { watchBus } from "../src/watch/bus.js";
 
-/**
- * The runner's trigger watcher, with the event handed over by the test. On
- * macOS fs.watch goes through FSEvents, whose delivery has no bound: a new
- * watcher's first event took a median 0.25 s on a quiet machine and over 10 s
- * on a loaded one, and closing a watcher blocks the thread until FSEvents
- * answers. What the runner does with an event is what is tested here.
- */
-const watched = vi.hoisted(() => [] as Array<{ dir: string; listener: (event: string, filename: string | null) => void }>);
+/** Paths whose lstat fails with EACCES, as a folder that cannot be looked into does for any user but root. */
+const denied = vi.hoisted(() => new Set<string>());
 vi.mock("node:fs", async (original) => {
   const real = await original<typeof import("node:fs")>();
-  return {
-    ...real,
-    watch: (dir: string, listener: (event: string, filename: string | null) => void) => {
-      watched.push({ dir, listener });
-      return { close: () => {} };
-    },
-  };
+  const lstatSync = ((path: string, ...rest: unknown[]) => {
+    if ([...denied].some((dir) => String(path).startsWith(`${dir}/`))) throw Object.assign(new Error(`EACCES: permission denied, lstat '${String(path)}'`), { code: "EACCES" });
+    return (real.lstatSync as (...args: unknown[]) => unknown)(path, ...rest);
+  }) as typeof real.lstatSync;
+  return { ...real, lstatSync };
 });
 
 let tmpDir: string;
@@ -254,44 +246,128 @@ describe("ContinuityRunner", () => {
     }
   });
 
-  it("runs the script when the manual continuity trigger file is written", async () => {
-    const triggerDir = join(tmpDir, "trigger");
-    mkdirSync(triggerDir);
-    const path = writeScript("manual.sh", "#!/bin/sh\necho manual-output\n");
-    const handleContinuity = vi.fn().mockResolvedValue(undefined);
-    const runner = new ContinuityRunner(
-      agentStub(handleContinuity),
-      null,
-      scriptConfig(path),
-      { triggerDir },
-    );
-    watched.length = 0;
+  describe("the manual trigger file", () => {
+    /** The runner polls for the trigger once a second (TRIGGER_POLL_MS). */
+    const poll = () => vi.advanceTimersByTime(1_000);
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
 
-    try {
-      runner.start();
-      expect(watched.map((w) => w.dir)).toEqual([triggerDir]);
-      const [{ listener }] = watched;
-      const triggerFile = join(triggerDir, "continuity.trigger");
-
-      // Another file, or an event for a trigger already taken: nothing runs.
-      writeFileSync(join(triggerDir, "other"), "x");
-      listener("rename", "other");
-      listener("rename", "continuity.trigger");
-
-      writeFileSync(triggerFile, String(Date.now()));
-      listener("rename", "continuity.trigger");
-      expect(existsSync(triggerFile)).toBe(false);
-
-      // The heartbeat runs the script, a real process: allowed more than
-      // waitFor's default 1 s for a machine busy enough to start it slowly.
-      await vi.waitFor(() => expect(handleContinuity).toHaveBeenCalledTimes(1), { timeout: 5_000 });
-      const prompt = handleContinuity.mock.calls[0][0] as string;
-      expect(prompt).toContain("Continuity script result:");
-      expect(prompt).toContain("manual-output");
-    } finally {
-      runner.stop();
+    function runner(triggerDir: string, handleContinuity = vi.fn().mockResolvedValue(undefined), script: ContinuityScriptConfig | null = null) {
+      return { runner: new ContinuityRunner(agentStub(handleContinuity), null, script, { triggerDir }), handleContinuity };
     }
-  }, 10_000);
+
+    it("runs the script when the manual continuity trigger file is written", async () => {
+      const triggerDir = join(tmpDir, "trigger");
+      mkdirSync(triggerDir);
+      const path = writeScript("manual.sh", "#!/bin/sh\necho manual-output\n");
+      const { runner: r, handleContinuity } = runner(triggerDir, vi.fn().mockResolvedValue(undefined), scriptConfig(path));
+
+      try {
+        r.start();
+        const triggerFile = join(triggerDir, "continuity.trigger");
+
+        // Another file, a trigger in another folder, or no trigger: nothing runs.
+        writeFileSync(join(triggerDir, "other"), "x");
+        writeFileSync(join(tmpDir, "continuity.trigger"), "x");
+        poll();
+        poll();
+        expect(existsSync(join(tmpDir, "continuity.trigger"))).toBe(true);
+
+        writeFileSync(triggerFile, String(Date.now()));
+        poll();
+        expect(existsSync(triggerFile)).toBe(false);
+
+        // The heartbeat runs the script, a real process: allowed more than
+        // waitFor's default 1 s for a machine busy enough to start it slowly.
+        await vi.waitFor(() => expect(handleContinuity).toHaveBeenCalledTimes(1), { timeout: 5_000 });
+        const prompt = handleContinuity.mock.calls[0][0] as string;
+        expect(prompt).toContain("Continuity script result:");
+        expect(prompt).toContain("manual-output");
+        // Taken once: the trigger gone is not another one.
+        poll();
+        poll();
+        await Promise.resolve();
+        expect(handleContinuity).toHaveBeenCalledTimes(1);
+      } finally {
+        r.stop();
+      }
+    }, 10_000);
+
+    it("a trigger already there at the start is not one; writing it again is", () => {
+      const triggerFile = join(tmpDir, "continuity.trigger");
+      writeFileSync(triggerFile, "1");
+      const { runner: r, handleContinuity } = runner(tmpDir);
+      try {
+        r.start();
+        poll();
+        poll();
+        expect(handleContinuity).not.toHaveBeenCalled();
+        expect(existsSync(triggerFile)).toBe(true);
+        writeFileSync(triggerFile, "12");
+        poll();
+        expect(existsSync(triggerFile)).toBe(false);
+        expect(handleContinuity).toHaveBeenCalledTimes(1);
+        // The trigger gone is a change too, and not another trigger.
+        poll();
+        poll();
+        expect(handleContinuity).toHaveBeenCalledTimes(1);
+      } finally { r.stop(); }
+    });
+
+    it("a trigger replaced by rename is one", () => {
+      const triggerFile = join(tmpDir, "continuity.trigger");
+      writeFileSync(triggerFile, "1");
+      const { runner: r, handleContinuity } = runner(tmpDir);
+      try {
+        r.start();
+        writeFileSync(join(tmpDir, "t.tmp"), "1");
+        renameSync(join(tmpDir, "t.tmp"), triggerFile);
+        poll();
+        expect(handleContinuity).toHaveBeenCalledTimes(1);
+      } finally { r.stop(); }
+    });
+
+    it("waits for a trigger folder that does not exist yet", () => {
+      const triggerDir = join(tmpDir, "later");
+      const { runner: r, handleContinuity } = runner(triggerDir);
+      try {
+        r.start();
+        poll();
+        mkdirSync(triggerDir);
+        poll();
+        expect(handleContinuity).not.toHaveBeenCalled();
+        writeFileSync(join(triggerDir, "continuity.trigger"), "1");
+        poll();
+        expect(handleContinuity).toHaveBeenCalledTimes(1);
+      } finally { r.stop(); }
+    });
+
+    it("a trigger folder it cannot look into fires nothing, then or when it can again", () => {
+      const triggerFile = join(tmpDir, "continuity.trigger");
+      writeFileSync(triggerFile, "1");
+      const { runner: r, handleContinuity } = runner(tmpDir);
+      try {
+        r.start();
+        denied.add(tmpDir);
+        try { poll(); poll(); } finally { denied.clear(); }
+        poll();
+        expect(handleContinuity).not.toHaveBeenCalled();
+        expect(existsSync(triggerFile)).toBe(true);
+      } finally { r.stop(); }
+    });
+
+    it("leaves a trigger written after stop alone", () => {
+      const { runner: r, handleContinuity } = runner(tmpDir);
+      r.start();
+      r.stop();
+      writeFileSync(join(tmpDir, "continuity.trigger"), "1");
+      poll();
+      poll();
+      expect(existsSync(join(tmpDir, "continuity.trigger"))).toBe(true);
+      expect(handleContinuity).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
 
   it("adds the weather line when a city is configured, and leaves it out when the lookup fails", async () => {
     const fetchMock = vi.fn()

@@ -130,7 +130,8 @@ it("a sent message: the draft leaves as its bubble comes, the list is at its end
     const w = window as typeof window & { states$: Set<string> }; w.states$ = new Set();
     const field = document.querySelector<HTMLTextAreaElement>("#message")!;
     const look = () => { w.states$.add(`${field.value ? "draft" : "-"}/${document.querySelector("[data-message-id^='sent:']") ? "bubble" : "-"}`); requestAnimationFrame(look); };
-    requestAnimationFrame(look);
+    // The first look is at once: an engine may draw no frame between this and the key press.
+    look();
   });
   await input(page).press("Enter");
   await browserExpect(page.locator("article.message.user").filter({ hasText: "Five" })).toBeAttached();

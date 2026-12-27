@@ -1,10 +1,31 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureStarterScene, HomeSceneStore } from "../src/home/store.js";
 import { STARTER_SCENE } from "../src/home/starter.js";
 import { MAX_SCENE_BYTES, type HomeScene } from "../src/home/scene.js";
+
+/**
+ * `denied`: folders whose entries' lstat fails with EACCES, as a folder that
+ * cannot be looked into does for any user but root (the scene's open checks
+ * with lstat too, so it reads as unreadable). `unlistable`: folders whose
+ * listing fails with EACCES.
+ */
+const { denied, unlistable } = vi.hoisted(() => ({ denied: new Set<string>(), unlistable: new Set<string>() }));
+vi.mock("node:fs", async (original) => {
+  const real = await original<typeof import("node:fs")>();
+  const eacces = (call: string, path: unknown) => Object.assign(new Error(`EACCES: permission denied, ${call} '${String(path)}'`), { code: "EACCES" });
+  const lstatSync = ((path: string, ...rest: unknown[]) => {
+    if ([...denied].some((dir) => String(path).startsWith(`${dir}/`))) throw eacces("lstat", path);
+    return (real.lstatSync as (...args: unknown[]) => unknown)(path, ...rest);
+  }) as typeof real.lstatSync;
+  const readdirSync = ((path: string, ...rest: unknown[]) => {
+    if (unlistable.has(String(path))) throw eacces("scandir", path);
+    return (real.readdirSync as (...args: unknown[]) => unknown)(path, ...rest);
+  }) as typeof real.readdirSync;
+  return { ...real, lstatSync, readdirSync };
+});
 
 let root: string, workspace: string, home: string, lastGood: string;
 const stores: HomeSceneStore[] = [];
@@ -21,13 +42,14 @@ function store(): HomeSceneStore {
 const write = (scene: unknown) => writeFileSync(join(home, "scene.json"), typeof scene === "string" ? scene : JSON.stringify(scene));
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "tomo-home-store-"));
+  // Real path: the home reads through realpath, and the stubs above match by prefix.
+  root = realpathSync(mkdtempSync(join(tmpdir(), "tomo-home-store-")));
   workspace = join(root, "workspace");
   home = join(workspace, "home");
   lastGood = join(root, "data", "home", "last-good.json");
   mkdirSync(join(workspace, "memory", "private"), { recursive: true });
 });
-afterEach(() => { for (const s of stores.splice(0)) s.stop(); rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { for (const s of stores.splice(0)) s.stop(); denied.clear(); unlistable.clear(); vi.useRealTimers(); rmSync(root, { recursive: true, force: true }); });
 
 describe("home scene store", () => {
   it("creates the starter file on first use, and never overwrites one", () => {
@@ -129,23 +151,181 @@ describe("home scene store", () => {
     expect(s.view().problems?.[0]).toContain("does not exist");
   });
 
-  it("survives the folder being deleted and replaced, and notices without being asked", async () => {
+  /** One poll (100 ms in these tests) and the debounce after it (20 ms). */
+  const settle = () => vi.advanceTimersByTime(100 + 20);
+
+  it("survives the folder being deleted and replaced, and notices without being asked", () => {
+    vi.useFakeTimers();
     const s = store();
     const heard = vi.fn();
     s.onChange(heard);
     s.start();
     write(mine());
-    await vi.waitFor(() => expect(s.view().scene.name).toBe("Mine"), { timeout: 3000 });
+    settle();
+    expect(s.view().scene.name).toBe("Mine");
     rmSync(home, { recursive: true });
-    await vi.waitFor(() => expect(s.view().problems?.[0]).toContain("does not exist"), { timeout: 3000 });
+    settle();
+    expect(s.view().problems?.[0]).toContain("does not exist");
     expect(s.view().scene.name).toBe("Mine");
     const fresh = join(workspace, "home-new");
     mkdirSync(fresh);
     writeFileSync(join(fresh, "scene.json"), JSON.stringify(mine("Replaced")));
     renameSync(fresh, home);
-    await vi.waitFor(() => expect(s.view().scene.name).toBe("Replaced"), { timeout: 3000 });
+    settle();
+    expect(s.view().scene.name).toBe("Replaced");
     expect(s.view().problems).toBeUndefined();
     expect(heard).toHaveBeenCalled();
+  });
+
+  it("notices a scene replaced by rename, and pictures added, changed and removed", () => {
+    vi.useFakeTimers();
+    const s = store();
+    s.start();
+    const tmp = join(home, "scene.json.tmp");
+    writeFileSync(tmp, JSON.stringify({ ...mine("Atomic"), objects: [{ picture: "art.png", at: [0, 1, -2.4], size: [1, 1, 0.02] }] }));
+    renameSync(tmp, join(home, "scene.json"));
+    settle();
+    expect(s.view().scene.name).toBe("Starter room");
+    expect(s.view().problems?.[0]).toContain('picture "art.png" is not in home/assets/');
+    writeFileSync(join(home, "assets", "art.png"), PNG);
+    settle();
+    expect(s.view()).toMatchObject({ scene: { name: "Atomic" } });
+    expect(s.view().problems).toBeUndefined();
+    const before = s.view().revision;
+    writeFileSync(join(home, "assets", "art.png"), Buffer.concat([PNG, Buffer.from([0])]));
+    settle();
+    expect(s.view().revision).not.toBe(before);
+    rmSync(join(home, "assets", "art.png"));
+    settle();
+    expect(s.view().problems?.[0]).toContain('picture "art.png" is not in home/assets/');
+    expect(s.view().scene.name).toBe("Atomic");
+  });
+
+  it("changes arriving together are read once, after the debounce", () => {
+    vi.useFakeTimers();
+    const s = store();
+    const heard = vi.fn();
+    s.start();
+    s.onChange(heard);
+    write(mine("One"));
+    vi.advanceTimersByTime(100);
+    write(mine("Two"));
+    vi.advanceTimersByTime(19);
+    expect(heard).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(s.view().scene.name).toBe("Two");
+  });
+
+  it("hears nothing after stop", () => {
+    vi.useFakeTimers();
+    const s = store();
+    const heard = vi.fn();
+    s.start();
+    s.onChange(heard);
+    write(mine());
+    vi.advanceTimersByTime(100);
+    s.stop();
+    settle();
+    vi.advanceTimersByTime(10_000);
+    expect(heard).not.toHaveBeenCalled();
+    expect(s.view().starter).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  /** What is on disk: the scene file and the last good copy, which an unreadable folder must not change. */
+  const onDisk = () => [readFileSync(join(home, "scene.json"), "utf8"), readFileSync(lastGood, "utf8")];
+
+  it("a home folder it cannot look into is not a deleted one: one problem, cleared when it can again", () => {
+    vi.useFakeTimers();
+    const s = store();
+    s.start();
+    write(mine());
+    settle();
+    const shown = s.view();
+    const files = onDisk();
+    const heard = vi.fn();
+    s.onChange(heard);
+    denied.add(home);
+    try {
+      settle();
+      expect(s.view().scene).toEqual(mine());
+      expect(s.view().problems).toEqual([expect.stringContaining("could not be read")]);
+      // Staying unreadable is no change: nothing more is read or heard.
+      vi.advanceTimersByTime(5_000);
+      expect(heard).toHaveBeenCalledTimes(1);
+    } finally { denied.clear(); }
+    settle();
+    expect(s.view().scene).toEqual(mine());
+    expect(s.view().problems).toBeUndefined();
+    expect(s.view().revision).toBe(shown.revision);
+    expect(heard).toHaveBeenCalledTimes(2);
+    expect(onDisk()).toEqual(files);
+    write(mine("Later"));
+    settle();
+    expect(s.view().scene.name).toBe("Later");
+  });
+
+  it("a read asked for while the folder cannot be looked into does not leave its problem behind", () => {
+    vi.useFakeTimers();
+    const s = store();
+    s.start();
+    write(mine());
+    settle();
+    const files = onDisk();
+    denied.add(home);
+    // A home_check reads at once, before any poll; the poll then sees the outage too.
+    expect(s.refresh().problems).toEqual([expect.stringContaining("could not be read")]);
+    settle();
+    expect(s.view().scene).toEqual(mine());
+    // Back, with every stamp as it was (an I/O error that passed, a network filesystem returning).
+    denied.clear();
+    settle();
+    expect(s.view().problems).toBeUndefined();
+    expect(s.view().scene).toEqual(mine());
+    expect(onDisk()).toEqual(files);
+  });
+
+  it("an assets folder that cannot be listed is one change in, one out, and the last good scene stays", () => {
+    vi.useFakeTimers();
+    const s = store();
+    s.start();
+    writeFileSync(join(home, "assets", "art.png"), PNG);
+    write({ ...mine("Pictured"), objects: [{ picture: "art.png", at: [0, 1, -2.4], size: [1, 1, 0.02] }] });
+    settle();
+    expect(s.view().problems).toBeUndefined();
+    const shown = s.view();
+    const files = onDisk();
+    const heard = vi.fn();
+    s.onChange(heard);
+    unlistable.add(join(home, "assets"));
+    try {
+      settle();
+      expect(s.view().scene).toEqual(shown.scene);
+      expect(s.view().problems?.length).toBe(1);
+      vi.advanceTimersByTime(5_000);
+      expect(heard).toHaveBeenCalledTimes(1);
+    } finally { unlistable.clear(); }
+    settle();
+    expect(s.view().problems).toBeUndefined();
+    expect(s.view().revision).toBe(shown.revision);
+    expect(heard).toHaveBeenCalledTimes(2);
+    expect(onDisk()).toEqual(files);
+  });
+
+  it("a write landing during the first read is seen", () => {
+    vi.useFakeTimers();
+    mkdirSync(join(home, "assets"), { recursive: true });
+    write(mine("First"));
+    const s = store();
+    // The first read changes the view (nothing good was kept before), so this runs right after it.
+    let once = false;
+    s.onChange(() => { if (!once) { once = true; write(mine("Second")); } });
+    s.start();
+    expect(once).toBe(true);
+    expect(s.view().scene.name).toBe("First");
+    settle();
+    expect(s.view().scene.name).toBe("Second");
   });
 
   it("does not crash or spin without a workspace at all", () => {

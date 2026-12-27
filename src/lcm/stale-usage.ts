@@ -102,6 +102,12 @@ export function capStaleUsage(entries: SdkEntry[], ceiling: number | ((index: nu
   return changed;
 }
 
+interface UsageCeiling {
+  overhead: number;
+  scale?: number;
+  max?: number;
+}
+
 export interface CapUsageResult {
   success: boolean;
   capped: number;
@@ -109,12 +115,13 @@ export interface CapUsageResult {
 }
 
 /**
- * Per record: `overhead` plus its own and its ancestors' content, what the
- * context really held then; never a file-order sum (abandoned branches belong
- * to no one else's context). An unresolved ancestry gets Infinity: left
+ * Per record: `overhead` plus `scale` times its own and its ancestors' content
+ * (the size model of force-compact.ts), at most `max`: what the context really
+ * held then; never a file-order sum (abandoned branches belong to no one
+ * else's context). An unresolved ancestry gets Infinity: left
  * uncapped, never capped at a partial sum.
  */
-function ceilingsThrough(entries: SdkEntry[], overhead: number): (index: number) => number {
+function ceilingsThrough(entries: SdkEntry[], { overhead, scale = 1, max = Infinity }: UsageCeiling): (index: number) => number {
   type Rec = { uuid?: string; parentUuid?: string | null; type?: string; subtype?: string };
   const byUuid = new Map<string, Rec>();
   for (const e of entries) if (!isRawJsonlLine(e) && e.uuid) byUuid.set(e.uuid, e as Rec);
@@ -154,12 +161,13 @@ function ceilingsThrough(entries: SdkEntry[], overhead: number): (index: number)
   return (i) => {
     const e = entries[i];
     if (!e || isRawJsonlLine(e)) return overhead;
-    return overhead + through(e as Rec);
+    const content = through(e as Rec);
+    return content === Infinity ? Infinity : Math.min(max, overhead + scale * content);
   };
 }
 
 /** As prune-tools (pinned snapshot, late appends spliced and capped, rename, drain). No trigger; nothing written when nothing to cap. */
-export function capStaleUsageInFile(args: { sdkSessionId: string; sdkSessionsDir: string; overhead: number }): CapUsageResult {
+export function capStaleUsageInFile(args: { sdkSessionId: string; sdkSessionsDir: string } & UsageCeiling): CapUsageResult {
   const path = getSdkSessionPath(args.sdkSessionId, args.sdkSessionsDir);
   if (!existsSync(path)) return { success: false, capped: 0, error: "Session file not found" };
   const fd = openSync(path, "r");
@@ -170,12 +178,12 @@ export function capStaleUsageInFile(args: { sdkSessionId: string; sdkSessionsDir
     const { late, seenLateUuids, cursor, partial } = readLateAppends(fd, snapshot.size);
     if (partial) return { success: false, capped: 0, error: "Partial SDK write in flight; retry" };
     const all = [...events, ...late];
-    const capped = capStaleUsage(all, ceilingsThrough(all, args.overhead));
+    const capped = capStaleUsage(all, ceilingsThrough(all, args));
     if (capped === 0) return { success: true, capped: 0 };
     // Refused when another rewrite published meanwhile: renaming would undo it.
     writeFileAtomicSync(path, all.map(serializeJsonlRecord).join("\n") + "\n", { fsync: true, beforeRename: refuseIfReplaced(path, fd) });
     drainOldInodeAfterRename({ sourceFd: fd, startOffset: cursor, path, removedUuids: new Set(), summaryUuid: "", seenLateUuids });
-    log.info({ sessionId: args.sdkSessionId, capped, overhead: args.overhead }, "Capped stale usage readings after a forced compaction");
+    log.info({ sessionId: args.sdkSessionId, capped, overhead: args.overhead, scale: args.scale }, "Capped stale usage readings after a forced compaction");
     return { success: true, capped };
   } catch (err) {
     return { success: false, capped: 0, error: errorMessage(err) };

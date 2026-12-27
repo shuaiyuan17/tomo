@@ -289,14 +289,18 @@ export class ContextBlock {
   /**
    * Forced compaction gave up on the key. True when this starts a block (the
    * caller tells the owner once); false when one is already on, or the key is
-   * not held. `retryAt`: when the compactor will take another run.
+   * not held. `retryAt`: when the compactor will take another run; on a block
+   * already on it only pushes the schedule's next step later. The compactor
+   * saying so is the end of any retry this started.
    */
   block(key: string, reason: ContextBlockReason, retryAt: number): boolean {
     if (this.stopped || !ContextBlock.gates(key)) return false;
     const existing = this.blocks.get(key);
     if (existing) {
       existing.phase = "blocked";
-      if (retryAt > existing.retryAt) this.armRetry(key, existing, retryAt);
+      existing.retryRunning = false;
+      // A timer that just fired (early, or on a clock set back) leaves none armed: one is armed again.
+      if (retryAt > existing.retryAt || existing.retryTimer === undefined) this.armRetry(key, existing, Math.max(retryAt, this.now()));
       return false;
     }
     const now = this.now();

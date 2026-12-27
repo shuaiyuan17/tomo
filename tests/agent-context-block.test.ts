@@ -43,7 +43,7 @@ const KEY = "dm:owner";
 /** A compaction that rewrote something and says it fits: the next turn is refused all the same. */
 const compacted = (): ForceCompactReport => ({
   beforeTokens: 199_000, afterTokens: 80_000, contextMax: 200_000, pruned: { entries: 3, chars: 9000 },
-  summarized: [], archived: [], usageCapped: 1, reachedSafe: true, ok: true, errors: [],
+  summarized: [], archived: [], usageCapped: 1, usageCurrent: true, reachedSafe: true, ok: true, errors: [],
 });
 
 async function ownerSession() {

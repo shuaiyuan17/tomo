@@ -390,6 +390,31 @@ describe("what a group leaves behind", () => {
     expect(tg.delivered.filter((d) => d.chatId === "777")).toEqual([]);
   });
 
+  it("the owner's background turn beside a live summoned group's turn is judged as the group's until that turn ends", async () => {
+    const { agent, tg } = await boot();
+    const results: ToolResult[] = [];
+    mockSdk.responseFn = async (prompt) => {
+      if (!prompt.includes("owner's nightly job")) return "NO_REPLY";
+      const tool = buildTomoInternalTools(agent.toolPorts, DM).find((t) => t.name === "send_message")!;
+      results.push(await tool.handler({ target: "telegram:777", message: "from the job", mode: "direct" }, {}) as ToolResult);
+      return "NO_REPLY";
+    };
+    const summoned = registry(agent).begin(DM, [GROUP]);
+    try {
+      await agent.handleCronMessage("owner's nightly job", DM);
+      await drainQueue(agent);
+    } finally {
+      registry(agent).end(DM, summoned);
+    }
+    // Alone, the same job is the owner's.
+    await agent.handleCronMessage("owner's nightly job", DM);
+    await drainQueue(agent);
+    expect(results).toHaveLength(2);
+    expect(text(results[0]!)).toContain(REFUSAL);
+    expect(results[1]!.isError, text(results[1]!)).toBeFalsy();
+    expect(tg.delivered.filter((d) => d.chatId === "777").map((d) => d.text)).toEqual(["from the job"]);
+  });
+
   it("a request a group delegates to the owner's session runs as the group's, and cannot message a stranger", async () => {
     const { agent, tg } = await boot();
     let result: ToolResult | undefined;

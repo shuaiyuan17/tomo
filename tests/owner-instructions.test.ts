@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { importTokens, isOwnerInstructionPath, ownerInstructions, ownerInstructionWriteRefusal } from "../src/agent/owner-instructions.js";
+import { importTokens, isOwnerInstructionPath, MAX_FOLDERS, MEMO_MS, ownerInstructions, ownerInstructionsNow, ownerInstructionWriteRefusal } from "../src/agent/owner-instructions.js";
+import { IMPORT_WRAPPERS } from "./helpers/markdown-imports.js";
 
 // What the CLI reads into an owner's session as instructions: the instruction
 // files and what they import with `@`, found on disk (docs/cli-contract.md,
@@ -30,11 +31,13 @@ const found = () => ownerInstructions(ws, home);
 const imports = () => found().imports.map((p) => p.startsWith(`${ws}/`) ? p.slice(ws.length + 1) : p).sort();
 
 describe("importTokens", () => {
-  it("takes `@` at a line's start or after a space, up to the next space, without a #fragment; with trailing punctuation and without", () => {
-    expect(importTokens("@a.md\nsee @b/c.txt and @d.md#part, then @e\\ f.md.\nmail x@y.z")).toEqual(["a.md", "b/c.txt", "d.md", "e f.md.", "e f.md"]);
-    // In code too (the CLI skips code): over-matching only refuses more. Not after a backtick, as the CLI.
-    expect(importTokens("`@tick.md` and ` @code.md` and\n```\n@fence.md\n```")).toEqual(["code.md`", "code.md", "fence.md"]);
-    expect(importTokens("@ alone, @~ and @# and (@paren.md)")).toEqual([]);
+  it.each(IMPORT_WRAPPERS)("finds x.md in %s", (text) => {
+    expect(importTokens(text)).toContain("x.md");
+  });
+
+  it("keeps a token whole too, an escaped space in it, and drops what names nothing", () => {
+    expect(importTokens("@b/c.txt and @e\\ f.md")).toEqual(expect.arrayContaining(["b/c.txt", "e f.md"]));
+    expect(importTokens("@ alone, @~ and @# and @@")).toEqual([]);
   });
 });
 
@@ -121,5 +124,50 @@ describe("ownerInstructions", () => {
     expect(ownerInstructionWriteRefusal(join(ws, "memory", "groups", "g", "NOTES.md"), ws, home)).toContain("imports it with @");
     expect(ownerInstructionWriteRefusal(join(ws, "claude.md"), ws, home)).toContain("imports it with @");
     expect(ownerInstructionWriteRefusal(join(ws, "memory", "groups", "g", "other.md"), ws, home)).toBeNull();
+  });
+  it("a linked instruction or imported file imports from where it really lies, and from the link's folder too", () => {
+    put(join(ws, "shared", "real.md"), "@rel.md\n@n/next.md\n");
+    symlinkSync(join(ws, "shared", "real.md"), join(ws, "CLAUDE.md"));
+    put(join(ws, "other", "next-real.md"), "@deeper.md\n");
+    mkdirSync(join(ws, "shared", "n"));
+    symlinkSync(join(ws, "other", "next-real.md"), join(ws, "shared", "n", "next.md"));
+    expect(imports()).toEqual(["n/next.md", "other/deeper.md", "rel.md", "shared/n/deeper.md", "shared/n/next.md", "shared/rel.md"]);
+  });
+
+  it("a token no path can be is dropped: the CLI cannot open it, and the shell's deny could not name it", () => {
+    put(join(ws, "CLAUDE.md"), `@${"a".repeat(300)}.md\n@${"b/".repeat(600)}x.md\n@ok.md\n`);
+    expect(imports()).toEqual(["ok.md"]);
+  });
+
+  it("not the folders tools fill in bulk", () => {
+    for (const dir of [".venv", "venv", "__pycache__", ".tox", ".mypy_cache", "lib/site-packages"]) put(join(ws, dir, "pkg", "CLAUDE.md"), "@x.md\n");
+    put(join(ws, "proj", "CLAUDE.md"), "@kept.md\n");
+    expect(imports()).toEqual(["proj/kept.md"]);
+  });
+
+  it("more folders than it may read: untellable, past the bound only", () => {
+    put(join(ws, "CLAUDE.md"), "@a.md\n");
+    for (let i = 0; i < MAX_FOLDERS - 50; i++) mkdirSync(join(ws, "flood", String(i)), { recursive: true });
+    expect(found().unresolvable).toBeUndefined();
+    for (let i = MAX_FOLDERS - 50; i < MAX_FOLDERS + 10; i++) mkdirSync(join(ws, "flood", String(i)));
+    expect(found().unresolvable).toContain(`more than ${MAX_FOLDERS} folders`);
+  });
+
+  it("a file under two spellings of a linked workspace is read once toward the bound", () => {
+    rmSync(ws, { recursive: true });
+    const real = join(root, "disk", "ws");
+    mkdirSync(join(real, "m"), { recursive: true });
+    symlinkSync(real, ws);
+    put(join(real, "CLAUDE.md"), Array.from({ length: 1500 }, (_, i) => `@m/${i}.md`).join("\n"));
+    for (let i = 0; i < 1500; i++) writeFileSync(join(real, "m", `${i}.md`), "x\n");
+    expect(found().unresolvable).toBeUndefined();
+  });
+
+  it("ownerInstructionsNow keeps a walk for MEMO_MS per workspace, then walks again", () => {
+    put(join(ws, "CLAUDE.md"), "@a.md\n");
+    const first = ownerInstructionsNow(ws, home, 1_000);
+    put(join(ws, "CLAUDE.md"), "@b.md\n");
+    expect(ownerInstructionsNow(ws, home, 1_000 + MEMO_MS - 1)).toBe(first);
+    expect(ownerInstructionsNow(ws, home, Date.now() + MEMO_MS).imports).toEqual([join(ws, "b.md")]);
   });
 });

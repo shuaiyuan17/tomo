@@ -92,7 +92,7 @@ describe("people MCP tools", () => {
     const inWs: PeopleDirs = { publicDir: join(ws, "memory", "people"), privateDir: join(ws, "memory", "private", "people") };
     writePerson(inWs.publicDir, "john.md", `---\nname: John\n---\nown\n`);
     writeFileSync(join(ws, "CLAUDE.md"), "@memory/people/john.md\n@memory/people/kim.md\n");
-    const group = getTool(buildPeopleTools({ includePrivate: false, dirs: inWs }), "upsert_person");
+    const group = getTool(buildPeopleTools({ includePrivate: false, dirs: inWs, workspaceDir: ws }), "upsert_person");
     for (const name of ["John", "Kim"]) {
       const r = await group.handler({ name, replace_aliases: false, notes: "planted" }, {});
       expect(r.isError, name).toBe(true);
@@ -101,7 +101,7 @@ describe("people MCP tools", () => {
     expect(readFileSync(join(inWs.publicDir, "john.md"), "utf-8")).toContain("own");
     expect(existsSync(join(inWs.publicDir, "kim.md"))).toBe(false);
     expect((await group.handler({ name: "Lee", replace_aliases: false, notes: "x" }, {})).isError).toBeFalsy();
-    expect((await getTool(buildPeopleTools({ includePrivate: true, dirs: inWs }), "upsert_person").handler({ name: "John", replace_aliases: false, notes: "the owner's" }, {})).isError).toBeFalsy();
+    expect((await getTool(buildPeopleTools({ includePrivate: true, dirs: inWs, workspaceDir: ws }), "upsert_person").handler({ name: "John", replace_aliases: false, notes: "the owner's" }, {})).isError).toBeFalsy();
   });
 
   it("upsert_person creates and then updates by alias", async () => {

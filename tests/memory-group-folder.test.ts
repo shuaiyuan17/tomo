@@ -138,6 +138,22 @@ describe("memory tools on a group's turn", () => {
     } finally { unlinkSync(join(tree.ws, "CLAUDE.md")); }
   });
 
+  it("finds the owner's CLAUDE.md in the configured workspace when memory/ is a link that lies elsewhere", async () => {
+    const ws = join(tree.root, "linked-ws");
+    const realMem = join(tree.root, "disk", "memory-real");
+    mkdirSync(join(realMem, OWN), { recursive: true });
+    mkdirSync(ws, { recursive: true });
+    symlinkSync(realMem, join(ws, "memory"));
+    writeFileSync(join(realMem, OWN, "plans.md"), topic("Our plans."));
+    writeFileSync(join(ws, "CLAUDE.md"), `@memory/${OWN}/plans.md\n`);
+    // As the daemon builds it: memoryDir named in the workspace, the workspace not given.
+    const store = new MemoryStore({ memoryDir: join(ws, "memory"), historyDir: join(tree.data, "memory-history") });
+    const list = buildMemoryTools({ store: () => store, access: () => GROUP as never });
+    const r = await list.find((t) => t.name === "memory_append")!.handler({ path: `${OWN}/plans.md`, content: "- planted" }, {});
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain(OWNER_INSTRUCTION_WRITE_REFUSAL);
+  });
+
   it("does not write through a link out of its folder", async () => {
     mkdirSync(join(tree.mem, "elsewhere"), { recursive: true });
     symlinkSync(join(tree.mem, "elsewhere"), join(tree.mem, OWN, "link"));

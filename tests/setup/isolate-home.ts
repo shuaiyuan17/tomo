@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join, sep } from "node:path";
 import { fileURLToPath, URL as NodeURL } from "node:url";
-import { afterAll } from "vitest";
+import { afterAll, beforeEach } from "vitest";
+import { forgetOwnerInstructions } from "../../src/agent/owner-instructions.js";
 
 // A HOME of its own for every test file, set before the file's imports run.
 //
@@ -74,6 +75,10 @@ process.env.TOMO_RESTART_HELPER = "off";
 afterAll(() => {
   rmSync(testHome, { recursive: true, force: true });
 });
+
+// The group path policy keeps the owner's instruction files for a few seconds
+// (src/agent/owner-instructions.ts); tests write and remove them far faster.
+beforeEach(forgetOwnerInstructions);
 
 /** Playwright's default browser cache for `home` (its registry's own rule). */
 function playwrightCacheDir(home: string): string {

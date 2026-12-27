@@ -2,7 +2,7 @@ import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { defaultRuntimePaths } from "../runtime-paths.js";
 import { loadPeople, personTimeZone, upsertPerson, type PeopleDirs, type PersonRecord } from "../people.js";
 import { ownerInstructionWriteRefusal } from "../agent/owner-instructions.js";
 import { shortErrorMessage } from "../error-text.js";
@@ -14,6 +14,8 @@ export interface PeopleToolDeps {
   hidden?: () => boolean;
   /** Test override for the registry location. */
   dirs?: PeopleDirs;
+  /** The workspace the owner's sessions run in, where their instruction files are found. Default: the runtime's. */
+  workspaceDir?: string;
 }
 
 const NOTES_EXCERPT_CHARS = 500;
@@ -26,14 +28,10 @@ function timezoneFields(person: PersonRecord): Record<string, string> {
   return valid ? { timezone: valid } : { timezone_invalid: person.timezone };
 }
 
-/** A turn without private records is a group's: no record the owner's CLAUDE.md imports (memory/people/ lies in the workspace's memory/). */
-function groupWriteRefusal(filePath: string): string | null {
-  return ownerInstructionWriteRefusal(filePath, dirname(dirname(dirname(filePath))), homedir());
-}
-
 /** Keeps routine updates well-formed and matched against existing records, not near-duplicates. */
 export function buildPeopleTools(deps: PeopleToolDeps): RuntimeTool[] {
   /** Resolved per call: a summoned-group turn changes the answer mid-session. */
+  const workspaceDir = deps.workspaceDir ?? defaultRuntimePaths.workspaceDir;
   const includePrivate = (): boolean =>
     typeof deps.includePrivate === "function" ? deps.includePrivate() : deps.includePrivate;
   return [
@@ -124,7 +122,8 @@ export function buildPeopleTools(deps: PeopleToolDeps): RuntimeTool[] {
               notes,
               isPrivate,
             },
-            { includePrivate: includePrivate(), dirs: deps.dirs, ...(includePrivate() ? {} : { refuseWrite: groupWriteRefusal }) },
+            // A turn without private records is a group's: no record the owner's CLAUDE.md imports.
+            { includePrivate: includePrivate(), dirs: deps.dirs, ...(includePrivate() ? {} : { refuseWrite: (filePath: string) => ownerInstructionWriteRefusal(filePath, workspaceDir, homedir()) }) },
           );
           const summary = {
             name: record.name,

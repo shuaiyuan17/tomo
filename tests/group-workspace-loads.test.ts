@@ -28,6 +28,7 @@ const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
 const { groupPathDenial, groupPathPolicy } = await import("../src/agent/group-fs-policy.js");
 const { sandboxedBashCommand, SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
 const { sandboxRunsHere } = await import("./helpers/sandbox-exec.js");
+const { MAX_FOLDERS } = await import("../src/agent/owner-instructions.js");
 const runs = sandboxRunsHere(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
 
 const put = (path: string, body: string) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, body); };
@@ -244,6 +245,50 @@ describe("a file an instruction file imports with @: the CLI reads it into the o
     } finally {
       chmodSync(join(fx.ws, "proj", "CLAUDE.md"), 0o644);
     }
+  });
+
+  it.skipIf(!runs)("where an import is a link, the shell cannot write what it leads to, by either name", () => {
+    put(join(fx.ws, "target", "t.md"), "own\n");
+    symlinkSync(join(fx.ws, "target", "t.md"), join(fx.ws, "notes", "linked.md"));
+    put(join(fx.ws, "notes", "plan.md"), "@linked.md\n");
+    sh("echo x > target/t.md; echo x >> notes/linked.md; echo x > target/a; mv target/a target/t.md; echo ok > target/u.md");
+    expect(readFileSync(join(fx.ws, "target", "t.md"), "utf8")).toBe("own\n");
+    expect(readFileSync(join(fx.ws, "target", "u.md"), "utf8")).toBe("ok\n");
+  });
+
+  it("above where a linked workspace really lies too", () => {
+    const real = join(fx.root, "home", "disk", "tomo", "ws");
+    mkdirSync(real, { recursive: true });
+    rmSync(fx.ws, { recursive: true });
+    symlinkSync(real, fx.ws);
+    put(join(fx.root, "home", "disk", "tomo", "CLAUDE.md"), "@shared/style.md\n");
+    const policy = groupPathPolicy({ privateDir: join(fx.ws, "memory", "private"), homeSceneDir: join(fx.ws, "home"), dataDirs: [], userHome: "/nowhere", workspaceDir: fx.ws, tempDirs: [], entry: { extraRead: [], extraWrite: [join(fx.root, "home", "disk")] } });
+    const denial = (path: string) => groupPathDenial("Write", { file_path: path, content: "x" }, fx.ws, policy);
+    expect(denial(join(fx.root, "home", "disk", "tomo", "shared", "style.md"))).toContain("never writable");
+    expect(denial(join(fx.root, "home", "disk", "tomo", "shared", "other.md"))).toBeNull();
+  });
+
+  it.skipIf(!runs)("a token too long to be a path withholds no shell: it is dropped", () => {
+    put(join(fx.ws, "CLAUDE.md"), `@${"b/".repeat(700)}x.md\n@notes/plan.md\n`);
+    expect(gate("Bash", { command: "true" }).allow).toBe(true);
+    expect(gate("Write", { file_path: join(fx.ws, "notes", "plan.md"), content: "x" }).allow).toBe(false);
+  });
+
+  it("when the set cannot be told, the shell and the file tools say why, and the shell's withholding is logged once", async () => {
+    const { log } = await import("../src/logger.js");
+    const warn = vi.mocked(log.warn);
+    for (let i = 0; i <= MAX_FOLDERS; i++) mkdirSync(join(fx.ws, "flood", String(i)), { recursive: true });
+    const why = `more than ${MAX_FOLDERS} folders`;
+    warn.mockClear();
+    for (let i = 0; i < 2; i++) {
+      const bash = gate("Bash", { command: "true" });
+      expect(bash.allow).toBe(false);
+      if (!bash.allow) expect(bash.reason).toContain(why);
+    }
+    const write = gate("Write", { file_path: join(fx.ws, "notes", "other.md"), content: "x" });
+    if (!write.allow) expect(write.reason).toContain(why);
+    expect(write.allow).toBe(false);
+    if (runs) expect(warn.mock.calls.filter(([fields]) => JSON.stringify(fields).includes(why)).length).toBe(1);
   });
 
   it.skipIf(!runs)("nor the shell's: written, appended, moved, linked, copied, removed, made, or its folder moved; an imported folder not swapped for a file; the rest as ever", () => {

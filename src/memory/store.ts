@@ -86,6 +86,8 @@ export const SUBSESSION_WRITE_FOLDER = "projects";
 
 export interface MemoryStoreOptions {
   memoryDir: string;
+  /** The workspace the owner's sessions run in, as configured: where their instruction files are found (agent/owner-instructions.ts). Default: the folder `memoryDir` is named in. */
+  workspaceDir?: string;
   historyDir: string;
   now?: () => number;
   /** Where `content_file` may read from; absent: content files are refused. */
@@ -461,7 +463,8 @@ export class MemoryStore {
     }
     // Nor in a file the owner's CLAUDE.md imports: it would be read into the owner's session as instructions.
     if (access.privateBarred) {
-      const refusal = ownerInstructionWriteRefusal(real, dirname(root), homedir());
+      // The configured workspace, never one derived from `root`, which is memory/'s real path and may lie elsewhere.
+      const refusal = ownerInstructionWriteRefusal(real, this.opts.workspaceDir ?? dirname(this.opts.memoryDir), homedir());
       if (refusal) throw new MemoryToolError(refusal);
     }
   }

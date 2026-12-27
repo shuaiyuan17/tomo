@@ -12,7 +12,7 @@ import { CLAUDE_FOLDER, CLI_INSTRUCTION_FILES, CLI_LOADED_FILES, CLI_SCHEDULED_T
 import { signInPaths } from "../permissions/policy-places.js";
 import { groupTempPrefix, sharedCliTempDirs } from "./group-temp.js";
 import { SHELF_DIR } from "../shelf/files.js";
-import { ownerInstructions } from "./owner-instructions.js";
+import { ownerInstructionsNow } from "./owner-instructions.js";
 
 /**
  * The one path policy for a group turn, shared by the Bash sandbox profile and
@@ -484,7 +484,7 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
   ];
   // What the owner's instruction files import is loaded with them, there yet or not; the files found are
   // listed too, so the folders above one cannot be moved to change where a relative import leads.
-  const owner = ownerInstructions(input.workspaceDir, home);
+  const owner = ownerInstructionsNow(input.workspaceDir, home);
   const instructionFiles = [...owner.files, ...owner.imports];
   const loadedEnds = endsOf([...loadedFiles, ...instructionFiles]);
   const underClaude = (dir: string) => foldPath(dir).split("/").includes(CLAUDE_FOLDER);

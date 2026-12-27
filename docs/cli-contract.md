@@ -79,12 +79,13 @@ Each probe was made to fail once:
 
 Ranked by severity × likelihood. Each is pinned by a helper (`PINNED` or `KNOWN` or `MISSES` in its file), so a fix flips the pin and its test then says so.
 
-1. **The CLI's own scheduler is on in every session, groups included.** On init, `CronCreate`, `CronList` and `CronDelete` are offered to the owner's session and to a group's own session. `sdk-options.ts` disallows `ScheduleWakeup` because `schedule_create` is Tomo's scheduler, but not these.
-   - Reach: any session whose model picks the CLI's cron over `schedule_create`; in a group, a member asking for a reminder or a recurring check. A job made there bypasses what Tomo's scheduler decides for groups (who may schedule, the budget, the owner's view of jobs).
-   - What the job does when its CLI is reaped or restarted is not known offline (a manual probe).
-   - Severity medium, likelihood medium.
-   - Pin: `PINNED.cronToolsOffered` in `tests/cli-probe-loads.test.ts`. The built-in list in the fixture also fails on any new tool, so each one gets a decision.
-   - Other tools on for groups that nothing in Tomo names: `Workflow`, `Monitor`, `EnterWorktree`/`ExitWorktree`, `ReportFindings`, `EnterPlanMode`/`ExitPlanMode`. They are listed in the fixture for the owner to decide.
+1. **The owner's durable CLI cron job is readable and deletable by a group.** `CronCreate`, `CronList` and `CronDelete` are offered to every session; they are deferred, so the model loads them with `ToolSearch` first. On a barred group turn `CronCreate` is refused (`BARRED_TURN_TOOLS` in `private-memory-guard.ts`, with `Workflow`, `Monitor`, `ScheduleWakeup`, `RemoteTrigger` and the worktree tools), but `CronList` and `CronDelete` are not. All probed in `tests/cli-probe-cron.test.ts`:
+   - The owner's `CronCreate` with `durable: true` writes the job, prompt included, to `<workspace>/.claude/scheduled_tasks.json`, one file for every session in the workspace.
+   - A group's own session lists the owner's job with `CronList` and reads the file with `Read` (the workspace and its `.claude` folder are readable to groups). The reviewer also read it with `cat` in the shell.
+   - A group's `CronDelete` removes the owner's job: the CLI rewrites the file itself, inside a `.claude` folder that groups may not write (`writeDenyFolder`), because the write is the tool's and not the sandbox's.
+   - Not seen: the job firing in a group's CLI. It did not within 75 s in the reviewer's run; that is not probed. Nothing in Tomo delivers what a CLI cron job fires.
+   - Reach: the owner (or a model on the owner's behalf) makes a durable CLI cron job; any group session in that workspace can then read its prompt and cancel it. Severity medium (the owner's words reach a group; a group undoes the owner's job), likelihood low to medium (`schedule_create` is the documented scheduler, but the CLI's tools are offered).
+   - Pin: `PINNED` in `tests/cli-probe-cron.test.ts` (`ownerDurableJobWritten`, `groupReadsOwnersJob`, `groupDeletesOwnersJob`), and `PINNED.cronToolsOffered` in `tests/cli-probe-loads.test.ts`.
 2. **What the CLI last wrote is lost if it is SIGKILLed within a fraction of a second.** The session file is written on a flush timer. At `init` the file exists, but the turn's message is not in it yet. A SIGTERM writes everything out before exit (probed). A SIGKILL inside the window loses the whole of it: the prompt, a `tool_use`, its result.
    - In the probes, the stand-in answers at once: a first turn killed at its tool call left nothing, so the resume failed `resume_target_not_found`. A second turn vanished whole.
    - `CLAUDE_CODE_EAGER_FLUSH=1` makes the message durable before the model is asked, and Tomo does not set it.

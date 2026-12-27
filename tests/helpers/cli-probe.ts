@@ -228,6 +228,17 @@ export async function closeProbes(): Promise<void> {
   if (failed.length > 0) throw new AggregateError(failed, `probe cleanup failed: ${failed.map(String).join("; ")}`);
 }
 
+/** The tool results the request's last message carries, as text, reminders dropped. */
+export function toolResults(request: ApiRequest): Array<{ id: string; text: string; isError: boolean }> {
+  const content = request.body.messages.at(-1)?.content;
+  if (!Array.isArray(content)) return [];
+  return content.filter((block) => block.type === "tool_result").map((block) => {
+    const raw = block.content;
+    const text = typeof raw === "string" ? raw : Array.isArray(raw) ? (raw as Array<{ text?: string }>).map((part) => part.text ?? "").join("\n") : "";
+    return { id: String(block.tool_use_id), text: text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim(), isError: block.is_error === true };
+  });
+}
+
 /** A CLI process the test started itself: killed by `closeProbes`, and by its watcher if this process dies first. */
 export function trackChild<T extends ChildProcess>(child: T): T {
   children.push(child);

@@ -272,7 +272,8 @@ export function probeDirs(cwd?: string): ProbeDirs {
 /** The env a probe's CLI runs with: nothing of this machine's, only what is named here, plus `extra`. */
 export function probeEnv(dirs: ProbeDirs, api: FakeMessagesApi, extra: Record<string, string | undefined> = {}): Record<string, string> {
   const env: Record<string, string | undefined> = {
-    HOME: dirs.home, CLAUDE_CONFIG_DIR: dirs.config, TMPDIR: dirs.tmp,
+    // CLAUDE_CODE_TMPDIR: without it the CLI keeps task output under /tmp/claude-<uid>, outside the probe's dirs, where nothing removes it.
+    HOME: dirs.home, CLAUDE_CONFIG_DIR: dirs.config, TMPDIR: dirs.tmp, CLAUDE_CODE_TMPDIR: dirs.tmp,
     PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8", TZ: "UTC",
     ANTHROPIC_API_KEY: "sk-ant-probe-not-a-key", ANTHROPIC_BASE_URL: api.url,
     HTTPS_PROXY: api.url, HTTP_PROXY: api.url, https_proxy: api.url, http_proxy: api.url, NO_PROXY: "127.0.0.1,localhost", no_proxy: "127.0.0.1,localhost",

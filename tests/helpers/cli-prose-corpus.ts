@@ -14,10 +14,12 @@ export function readCorpus(name: string): string[] {
 export function corpusLine(text: string): string {
   return text.trim()
     .replace(/127\.0\.0\.1:\d+/g, "127.0.0.1:<port>")
+    // The conversation's size counts the system prompt, which names the checkout's paths.
+    .replace(/only ~\d+ tokens/g, "only ~<n> tokens")
     .replace(/resets \d{1,2}(?::\d{2})?[ap]m \([A-Za-z_]+\/[A-Za-z_]+\)/g, "resets <time> (<zone>)");
 }
 
 /** A corpus line made concrete for a parser: placeholders filled with plausible values. */
 export function concreteLine(line: string): string {
-  return line.replace("127.0.0.1:<port>", "127.0.0.1:61234").replace("resets <time> (<zone>)", "resets 7:30pm (Asia/Tokyo)");
+  return line.replace("127.0.0.1:<port>", "127.0.0.1:61234").replace("only ~<n> tokens", "only ~2837 tokens").replace("resets <time> (<zone>)", "resets 7:30pm (Asia/Tokyo)");
 }

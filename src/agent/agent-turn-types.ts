@@ -52,7 +52,7 @@ export interface UserTurnRequest {
   /** Owner DM notice for an error `suppressErrors` keeps out of the chat. */
   ownerNotice?: OwnerNoticeTarget;
   /** Told when the turn fails on a usage limit (a group's own session: agent/usage-limit-wakes.ts). */
-  onUsageLimit?: (hit: UsageLimitHit) => void;
+  onUsageLimit?: (hit: UsageLimitHit) => boolean | void;
   /** This turn's inbound audiences, in order ("dm" or a summoned group's key); session-scoped tools resolve against these. */
   audiences?: string[];
   /**

@@ -213,6 +213,22 @@ describe("send_message in direct mode, by caller and target", () => {
     expect(tg.delivered.map((d) => d.chatId)).toEqual([OWNER_TG]);
   });
 
+  it("with reply_to, gives the same answer for one of the owner's chats as for any other, so it cannot test a guess", async () => {
+    const { agent, tg, im } = await boot();
+    const answers = new Set<string>();
+    for (const target of [OTHER, IM_GROUP, "owner", UNKNOWN, LAPSED, "telegram:777", "imessage:+15550001111", "nobody", "signal:1", "telegram"]) {
+      answers.add(text(await send(agent, GROUP, [[GROUP]], { target, message: "x", mode: "direct", reply_to: "zz" })));
+      answers.add(text(await send(agent, GROUP, [[GROUP]], { target, message: "x\nMEDIA:\"/etc/hosts\"", mode: "direct", reply_to: "zz", effect: "confetti" })));
+    }
+    // A turn several chats share has no chat of its own: reply_to works nowhere, the owner's chat included.
+    answers.add(text(await send(agent, DM, [["dm"], [GROUP]], { target: "owner", message: "x", mode: "direct", reply_to: "zz" })));
+    expect([...answers]).toHaveLength(1);
+    expect([...answers][0]).toContain(REFUSAL);
+    expect([...tg.delivered, ...im.delivered]).toEqual([]);
+    // In its own chat it is looked for.
+    expect(text(await send(agent, GROUP, [[GROUP]], { target: GROUP, message: "x", mode: "direct", reply_to: "zz" }))).not.toContain(REFUSAL);
+  });
+
   it("refuses before reply_to or an attachment is looked at, and nothing is recorded", async () => {
     const { agent, tg } = await boot();
     const before = agentInternals(agent).sessions.get(UNKNOWN).messages.length;

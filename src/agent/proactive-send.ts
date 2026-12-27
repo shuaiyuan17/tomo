@@ -64,12 +64,13 @@ function outOfReach(reach: ChatReach, channelName: string, chatId: string): { ok
 
 /**
  * Where a turn a group has a part in may send, in either mode: the owner, or
- * one of the owner's allowlisted groups. The same words whatever the target
- * was, so the refusal does not tell the group which chats Tomo knows.
+ * one of the owner's allowlisted groups, and `reply_to` only in its own chat.
+ * The same words whatever was named and whichever part failed, so the refusal
+ * does not tell the group which chats exist or are allowlisted.
  */
 const GROUP_SEND_REFUSAL = {
   ok: false,
-  error: "A group has a part in this turn, and a group's turn may message only the owner or one of the owner's group chats. Nothing was sent. To reach anyone else, the owner can ask from their own chat.",
+  error: "A group has a part in this turn, and a group's turn may message only the owner or one of the owner's group chats, with reply_to only in its own chat. Nothing was sent. To reach anyone else, the owner can ask from their own chat.",
 } as const;
 
 /**
@@ -159,8 +160,8 @@ export class ProactiveSendService {
    * No Claude query is invoked for the recipient; the message arrives as-is.
    * A pending note is queued so the recipient's next Claude turn has context.
    * A turn a group has a part in, or one with no caller, may send only to the
-   * owner or an allowlisted group (`groupMayMessage`); `reach` further limits
-   * `replyTo` to the group's own chat.
+   * owner or an allowlisted group (`groupMayMessage`), and `replyTo` only
+   * within `reach` (its own chat), with one refusal for either.
    */
   async sendToSession(target: string, rawText: string, callerSessionKey?: string, options?: { replyTo?: string; effect?: string; reach?: ChatReach }): Promise<SendResult> {
     const text = rawText;
@@ -175,8 +176,16 @@ export class ProactiveSendService {
     // anything else is said about the target, so unknown and refused read alike.
     const groupCaller = callerSessionKey === undefined || this.deps.isPrivateMemoryBarred(callerSessionKey);
     const resolved = this.resolveSendTarget(target);
-    if (groupCaller && !(resolved && this.groupMayMessage(resolved))) {
-      log.warn({ target, callerSessionKey }, "Direct send refused: a group's turn named a chat that is neither the owner nor one of the owner's groups");
+    // A group's turn given no reach has none: reply_to in no chat.
+    const reach = options?.reach ?? (groupCaller ? "none" : "any");
+    const replyOutside = options?.replyTo !== undefined && resolved
+      ? outOfReach(reach, resolved.replyTarget.channelName, resolved.replyTarget.chatId)
+      : undefined;
+    // One answer to a group's turn for a chat it may not message and for a
+    // reply_to outside its own chat: two would let it test which chats are
+    // allowlisted without sending anything.
+    if (groupCaller && (!resolved || !this.groupMayMessage(resolved) || replyOutside)) {
+      log.warn({ target, callerSessionKey, replyTo: options?.replyTo !== undefined || undefined }, "Direct send refused: a group's turn named a chat it may not message, or a reply_to outside its own chat");
       return GROUP_SEND_REFUSAL;
     }
     if (!resolved) {
@@ -184,9 +193,8 @@ export class ProactiveSendService {
     }
     const { sessionKey, replyTarget } = resolved;
 
-    if (options?.replyTo !== undefined) {
-      const outside = outOfReach(options.reach ?? "any", replyTarget.channelName, replyTarget.chatId);
-      if (outside) return { ok: false, error: `${outside.error} Nothing was sent: reply_to works in that chat only. To send there, leave reply_to out.` };
+    if (replyOutside) {
+      return { ok: false, error: `${replyOutside.error} Nothing was sent: reply_to works in that chat only. To send there, leave reply_to out.` };
     }
 
     const chatChannel = this.deps.getChannel(replyTarget.channelName);

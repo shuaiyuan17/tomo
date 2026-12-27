@@ -679,6 +679,33 @@ describe("ContextBlock: turns whose result says nothing about size", () => {
     expect(ran).toHaveLength(3);
   });
 
+  it("closing again after silent results counts as a try that did not help: the next compaction waits longer, from then", async () => {
+    const { gate, now, advance, settle, retryCompaction } = world();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    // One refused probe first: one failure on the schedule.
+    let refuse = true;
+    const ran: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      void gate.through(KEY, { kind: `t${i}` }, async () => { ran.push(now()); if (refuse) { refuse = false; gate.refused(KEY); } return true; });
+    }
+    await settle();
+    gate.compacted(KEY, true);
+    await settle();
+    expect(gate.state(KEY)?.phase).toBe("blocked");
+    for (let t = 0; t < 60 && retryCompaction.mock.calls.length === 0; t++) await advance(60_000);
+    expect(retryCompaction).toHaveBeenCalledOnce();
+    gate.compacted(KEY, true);
+    const from = now();
+    for (let t = 0; t < 15; t++) await advance(60_000);
+    expect(ran).toHaveLength(4);
+    const closedAt = ran.at(-1)!;
+    expect(gate.state(KEY)?.phase).toBe("blocked");
+    for (let t = 0; t < 5 * 60 && retryCompaction.mock.calls.length === 1; t++) await advance(60_000);
+    // Two failures now: twice the base, counted from when it closed, not from the compaction.
+    expect(now() - closedAt).toBe(2 * CONTEXT_BLOCK_RETRY_BASE_MS);
+    expect(closedAt - from).toBeLessThan(CONTEXT_BLOCK_RETRY_BASE_MS);
+  });
+
   it("a new compaction that changed something starts the count again", async () => {
     const { gate, now, advance, settle } = world();
     gate.block(KEY, "gave-up", now() + 3_600_000);
@@ -726,10 +753,30 @@ describe("ContextBlock: what a block's end reports (onEnded)", () => {
     await gate.through(KEY, { kind: "ok" }, async () => true);
     await gate.through(KEY, { kind: "threw" }, async () => { throw new Error("boom"); });
     await gate.through(KEY, { kind: "failed" }, async () => false);
-    await gate.through(KEY, { kind: "late", late: () => true }, async () => false);
+    // Even one that reports success is not counted as ran when it says it was too late.
+    await gate.through(KEY, { kind: "late", late: () => true }, async () => true);
     gate.open(KEY, "a turn reached the model");
     await settle();
     expect(onEnded.mock.calls).toEqual([[KEY, { ran: 1, late: 1 }]]);
+  });
+
+  it("blocked again while one of the last block's turns is still running: the one end counts it", async () => {
+    const { gate, now, settle } = world();
+    const onEnded = vi.fn();
+    gate.onEnded(onEnded);
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    let finish!: () => void;
+    await gate.through(KEY, { kind: "a" }, () => new Promise<boolean>((r) => { finish = () => r(true); }));
+    gate.open(KEY, "first end");
+    await settle();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    await gate.through(KEY, { kind: "b" }, async () => true);
+    finish();
+    await settle();
+    expect(onEnded).not.toHaveBeenCalled();
+    gate.open(KEY, "second end");
+    await settle();
+    expect(onEnded.mock.calls).toEqual([[KEY, { ran: 2, late: 0 }]]);
   });
 
   it("blocked again before what it held got its slot: one block, one end, told when the second ends", async () => {

@@ -1,0 +1,61 @@
+name: Needs review
+
+# Labels a pull request `needs-human-review` when it touches what is hard to
+# undo (scripts/weakened-tests/hard-to-undo.json). The `static` job in ci.yml
+# says the same at the top of its summary. Never a required check. The label
+# must exist in the repository; applying it is only a warning when it fails.
+#
+# This is the only job with a token that can write (labels, on pull requests
+# only), so it runs no code from the pull request: it reads the PR's files as
+# data, with the target branch's copy of the guard, and does nothing while the
+# target branch has none. It is a workflow of its own, not a job in ci.yml,
+# because publish.yml calls ci.yml with read-only permissions. A fork's or
+# Dependabot's pull request gets a read-only token, so it is skipped.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  label:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit and its first parent, the target branch.
+          fetch-depth: 2
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Paths that need a person's review
+        id: marker
+        run: |
+          set -o pipefail
+          guard="$RUNNER_TEMP/weakened-tests"
+          mkdir -p "$guard"
+          if git cat-file -e "HEAD^1:scripts/weakened-tests.mjs" 2>/dev/null; then
+            git archive HEAD^1 scripts/weakened-tests.mjs scripts/weakened-tests | tar -x -C "$guard"
+            node "$guard/scripts/weakened-tests.mjs" --base HEAD^1 --marker-only
+          else
+            echo "The target branch has no copy of the guard yet."
+          fi
+
+      - name: Label
+        if: steps.marker.outputs.needs-review == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: gh api --method POST "repos/$REPO/issues/$PR/labels" -f "labels[]=needs-human-review" || echo "::warning::Could not add the needs-human-review label."

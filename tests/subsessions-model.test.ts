@@ -805,5 +805,6 @@ describe("sub-session service, model-based", () => {
     );
     if (skipped > 0) console.warn(`sub-session model test: ${skipped} of ${RUNS} runs skipped after ${TIME_LIMIT_MS}ms`);
     if (process.env.FC_STATS) writeFileSync(process.env.FC_STATS, [...STATS].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${v}\t${k}`).join("\n"));
-  }, 120_000);
+    // Past TIME_LIMIT_MS the runs left return at once: the rest is for the run in flight and the shrinking.
+  }, Math.max(120_000, TIME_LIMIT_MS + 100_000));
 });

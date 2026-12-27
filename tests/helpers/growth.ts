@@ -10,6 +10,9 @@ import { performance } from "node:perf_hooks";
  * measurement short enough to finish inside one slice of the scheduler escapes preemption that a longer
  * one cannot: 5 ms against 60 ms of the same per-unit work read as quadratic on a machine with two busy
  * loops per core. When the work does grow, the large side is the longer one, and load only adds to it.
+ * It does not hold where the large input outgrows the caches and the small one does not: under memory
+ * load, linear work read 2 to 3 (`tests/memory-files-list.test.ts`, `tests/redact.test.ts` take a budget
+ * with a reason instead, at a size where linear and quadratic are far apart).
  *
  * The inputs are built before any timing. The two sides take turns, after one run of each that is not
  * counted: measured one after the other, the first pays for the compiler warming up and the ratio is of

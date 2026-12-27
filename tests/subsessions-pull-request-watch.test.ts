@@ -1,4 +1,5 @@
 /** Asking gh / glab about a task's pull requests (pull-request-client.ts), and when (pull-request-watch.ts). */
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -114,16 +115,19 @@ describe("the client", () => {
     });
 
     it("a tool whose own child holds the output open is given up on in time", async () => {
-      // The child holds the output for 10 s and then leaves a mark: given up on in time, the call
-      // returned without it. An order, not a budget: it holds however slow the machine.
-      const pidFile = join(dir, "holder.pid"), finished = join(dir, "holder-finished");
-      writeFileSync(join(dir, "gh"), `#!/bin/sh\nsh -c 'echo $$ > "$1"; sleep 10; touch "$2"' holder ${pidFile} ${finished} &\nwait\necho late\n`);
+      // The child holds the output for 3 s, fifteen times the deadline, and then leaves a mark: given up on
+      // in time, the call returned without it. An order, not a budget: it holds however slow the machine.
+      // The child is one process with this test's folder in its arguments, so it can be found and killed
+      // whether or not it got as far as anything else.
+      const finished = join(dir, "holder-finished");
+      const holder = `setTimeout(() => require("node:fs").writeFileSync(process.argv[1], ""), 3_000)`;
+      writeFileSync(join(dir, "gh"), `#!/bin/sh\n"${process.execPath}" -e '${holder}' "${finished}" &\nwait\necho late\n`);
       chmodSync(join(dir, "gh"), 0o755);
       try {
         expect(await runTool(200)("gh", ["x"], { output: true })).toEqual({ code: null, stdout: "" });
         expect(existsSync(finished)).toBe(false);
       } finally {
-        if (existsSync(pidFile)) try { process.kill(Number(readFileSync(pidFile, "utf8")), "SIGKILL"); } catch { /* already gone */ }
+        spawnSync("pkill", ["-KILL", "-f", dir]);
       }
     });
 

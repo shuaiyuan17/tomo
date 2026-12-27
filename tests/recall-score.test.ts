@@ -142,6 +142,19 @@ describe("recall scoring", () => {
     expect(ratio, message).toBeLessThan(BOUNDED);
   });
 
+  it("scores a message right up to the cap in linear time", () => {
+    // Every position of a run of one letter is an occurrence of "aa" glued into a word: a scan that steps
+    // through them one by one, or looks back for each word's start, is quadratic inside the cap, where the
+    // bound above does not reach. 3 ms, up to 180 ms with every core busy and ten processes thrashing
+    // memory; quadratic over 100k characters takes seconds.
+    const full = "a".repeat(RECALL_MAX_SCORED_CHARS);
+    const started = performance.now();
+    const result = search([...FILLER, full], ["aa"]);
+    // wait-ok: 1 s is five times the slowest linear run seen loaded, and under any quadratic at this length.
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(result.texts).not.toContain(full);
+  });
+
   it("counts the messages it scored only in part", () => {
     const scorer = new RecallScorer<number>(["ramen"]);
     scorer.observe(0, "ramen");

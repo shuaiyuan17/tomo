@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { growth, LINEAR } from "./helpers/growth.js";
 import {
   isSecretFieldName,
   redactLogRecord,
@@ -355,14 +354,17 @@ describe("scrubSecretValues", () => {
       .toBe("sent Bearer ***.");
   });
 
-  // A bot-token rule of `\d{6,}:` backtracks quadratically: 32k digits take
-  // ~910ms, and tool output is attacker-influenced. Judged by how the time
-  // grows from 8k to 32k digits, which load does not change.
-  it("does not backtrack quadratically on a long digit run", async () => {
-    const digits = "9".repeat(32_000);
+  // A bot-token rule of `\d{6,}:` backtracks quadratically, and tool output is attacker-influenced.
+  // Timed at a size where linear and quadratic are far apart: 256k digits take 19 ms, and up to 174 ms
+  // with every core busy and ten processes thrashing memory; quadratic rules take 4 s to a minute. A
+  // ratio of two sizes does not hold here: under memory load the large input falls out of cache and the
+  // small ones do not.
+  it("does not backtrack quadratically on a long digit run", () => {
+    const digits = "9".repeat(256_000);
+    const started = performance.now();
     expect(scrubSecretValues(digits)).toBe(digits);
-    const { ratio, message } = await growth((n) => "9".repeat(n), scrubSecretValues, { small: 8_000, large: 32_000 });
-    expect(ratio, message).toBeLessThan(LINEAR);
+    // wait-ok: 1 s is six times the slowest linear run seen loaded and a quarter of the fastest quadratic.
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 
   it("takes out a whole quoted value, with the other quote or escaped ones in it", () => {
@@ -377,13 +379,14 @@ describe("scrubSecretValues", () => {
     expect(scrubSecretValues('{"token": "null", "n": 1}')).toBe('{"token": "null", "n": 1}');
   });
 
-  it("stays linear on quoted values that never close", async () => {
-    const shapes: Array<[(n: number) => string, number]> = [
-      [(n) => "password='\\".repeat(n), 8_000], [(n) => 'password="\\" '.repeat(n), 8_000], [(n) => "password=\"" + "\\a'".repeat(n), 20_000],
-    ];
-    for (const [shape, large] of shapes) {
-      const { ratio, message } = await growth(shape, scrubSecretValues, { small: large / 4, large });
-      expect(ratio, `${shape(1)}: ${message}`).toBeLessThan(LINEAR);
+  // At eight times the sizes on which quadratic matching took 167 ms: 6 to 14 ms linear, up to 164 ms
+  // loaded as above, and about 10 s quadratic.
+  it("stays linear on quoted values that never close", () => {
+    for (const text of ["password='\\".repeat(64_000), 'password="\\" '.repeat(64_000), "password=\"" + "\\a'".repeat(160_000)]) {
+      const started = performance.now();
+      scrubSecretValues(text);
+      // wait-ok: 1 s is six times the slowest linear run seen loaded and a tenth of quadratic.
+      expect(performance.now() - started, text.slice(0, 12)).toBeLessThan(1_000);
     }
   });
 

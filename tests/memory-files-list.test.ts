@@ -13,7 +13,6 @@ import {
   type MemoryFileEntry,
 } from "../src/workspace/memory-index.js";
 import { classifyPromptContextChange } from "../src/workspace/prompt-context-diff.js";
-import { growth, LINEAR } from "./helpers/growth.js";
 
 // The memory files list the prompt carries (§5.1 of the memory design):
 // which files, how folders fold, where it is cut, and that it stays stable.
@@ -198,8 +197,11 @@ describe("the size cut", () => {
     expect(Buffer.byteLength([...lines, `(${shortPath(wide)} could not be read just now)`].join("\n"))).toBeLessThanOrEqual(LIST_BUDGET_KB * 1024);
   });
 
-  it("an install with 600 files stays inside the budget", async () => {
-    // At 1, an install of 600 files; the time is judged by how it grows at four times that.
+  it("an install with 600 files stays inside the budget", () => {
+    // At 1, an install of 600 files. The time is taken at 64 times that, where linear and quadratic are far
+    // apart: 107 ms, and up to 1 s with every core busy and ten processes thrashing memory; a quadratic pass
+    // as cheap as one path comparison per pair takes 4 s, a costlier one minutes. A ratio of two sizes does
+    // not hold here: under memory load the large list falls out of cache and the small ones do not.
     const install = (scale: number) => [
       ...Array.from({ length: 40 * scale }, (_, i) => entry(`loose-${String(i).padStart(3, "0")}.md`, i % 2 ? undefined : "A loose topic file with a description of ordinary length.")),
       ...["projects", "research", "notes", "health", "work"].flatMap((d) => files(d, 60 * scale)),
@@ -209,10 +211,13 @@ describe("the size cut", () => {
     const entries = install(1);
     expect(entries.length).toBe(600);
     const lines = renderMemoryFilesList(entries, { audience: "full" });
-    const { ratio, message } = await growth(install, (list) => renderMemoryFilesList(list, { audience: "full" }), { small: 1, large: 4 });
-    expect(ratio, message).toBeLessThan(LINEAR);
     expect(Buffer.byteLength(lines.join("\n"))).toBeLessThanOrEqual(LIST_BUDGET_KB * 1024);
     expect(lines.at(-1)).toMatch(/^\(\d+ more files under private\/ not listed: memory_list shows them\)$/);
+    const large = install(64);
+    const started = performance.now();
+    renderMemoryFilesList(large, { audience: "full" });
+    // wait-ok: 3 s is three times the slowest linear run seen loaded, and under the cheapest quadratic.
+    expect(performance.now() - started).toBeLessThan(3_000);
   });
 });
 

@@ -207,19 +207,30 @@ describe("runTailscaleQuietly", () => {
     const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import("node:fs");
     const { join } = await import("node:path");
     const { tmpdir } = await import("node:os");
+    const { spawnSync } = await import("node:child_process");
     const { runTailscaleQuietly } = await import("../src/cli/tailscale-serve.js");
     const dir = mkdtempSync(join(tmpdir(), "tomo-ts-hang-"));
     const fake = join(dir, "tailscale");
     writeFileSync(fake, "#!/bin/bash\ntrap '' TERM\nwhile true; do sleep 1; done\n");
     chmodSync(fake, 0o755);
-    const error = await runTailscaleQuietly(fake, ["status", "--json"]).then(() => undefined, (err: unknown) => err);
-    expect(error).toBeInstanceOf(Error);
-    // Ended by its own deadline, not by execFile's timeout: that one only sends the SIGTERM this CLI
-    // ignores, and then waits for an exit that never comes. Which one ended it, not how long it took:
-    // the time is the deadline's 6 s and whatever a loaded runner adds.
-    expect((error as Error).message).toBe(`${fake} status --json did not answer`);
-    rmSync(dir, { recursive: true, force: true });
-  }, 15_000);
+    // Its own deadline on a fake clock: the CLI is real, and ignores the SIGTERM execFile's timeout sends.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let error: unknown;
+      const settled = runTailscaleQuietly(fake, ["status", "--json"]).then(() => { error = "answered"; }, (err: unknown) => { error = err; });
+      await vi.advanceTimersByTimeAsync(6_000);
+      // Ended by its own deadline, not by execFile's timeout: that one only sends the SIGTERM this CLI
+      // ignores, and then waits for an exit that never comes.
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe(`${fake} status --json did not answer`);
+      await settled;
+    } finally {
+      vi.useRealTimers();
+      // A deadline that did not fire leaves the CLI running: nothing else would ever stop it.
+      spawnSync("pkill", ["-KILL", "-f", dir]);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("tomo web --tailscale: every way it ends", () => {

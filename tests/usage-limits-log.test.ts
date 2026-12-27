@@ -296,9 +296,15 @@ describe("QuotaGateReader (a fresh usage read before the gate decides, when the 
       const gate = new QuotaGateReader({ path: log.path, now: () => clock, refresh: () => { calls++; return new Promise(() => {}); } });
       let waited = 0;
       const first = gate.ensureFresh(30).then(() => { waited++; });
-      await vi.advanceTimersByTimeAsync(30);
+      await vi.advanceTimersByTimeAsync(29);
+      expect(waited).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(waited).toBe(1);
+      // The second joins the read still hanging: it waits its own bound for it, and starts no other.
       const second = gate.ensureFresh(30).then(() => { waited++; });
-      await vi.advanceTimersByTimeAsync(30);
+      await vi.advanceTimersByTimeAsync(29);
+      expect(waited).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
       expect(calls).toBe(1);
       expect(waited).toBe(2);
       await Promise.all([first, second]);

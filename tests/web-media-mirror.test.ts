@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Channel, OutgoingMessage } from "../src/channels/types.js";
+import { BackgroundTurns, type BackgroundTurnsDeps } from "../src/agent/background-turns.js";
 import { DeliveryPipeline } from "../src/agent/delivery-pipeline.js";
 import { isSilentReply } from "../src/agent/text-utils.js";
 import { TurnRunner, type RunWithRetryRequest, type TurnRunnerDeps, type TurnSpec } from "../src/agent/turn-runner.js";
@@ -146,6 +147,40 @@ describe("a reply delivered on another channel is filed for the web view", () =>
     const task = runner(channel);
     await task.runner.runTurn(spec(channel, { key: "task:s1", source: "continuity", delivery: { kind: "deferred-send", suppressDelivery: true, resolveTarget: () => undefined } }));
     expect(task.notes).toEqual([]);
+  });
+});
+
+describe("a turn nobody's message started (a background subagent reported)", () => {
+  function report(name: string) {
+    const channel = new FakeChannel(name);
+    const mirrored: Array<{ sessionKey: string; ref: string; path: string }> = [];
+    const records: Array<{ content: string; correlation?: Record<string, unknown> }> = [];
+    const target = { channel, chatId: "c1" };
+    const turns = new BackgroundTurns({
+      routing: {
+        resolveDeliveryTargetForSession: () => target, routeProactive: () => target, startTurnTyping: () => async () => {}, isPassiveReplyTarget: () => false,
+        appendAssistantRecord: (_key: string, content: string, _channel: string, correlation?: Record<string, unknown>) => { records.push({ content, correlation }); },
+      },
+      scope: { turnAudiences: { beginUnsent: () => 1, endUnsent: () => {} } },
+      access: { isPrivateMemoryBarred: () => false, isAttachmentBarred: () => false },
+      delivery: new DeliveryPipeline({ queuePendingErrorNote: () => {} }),
+      mirrorMedia: (sessionKey: string, ref: string, path: string) => { mirrored.push({ sessionKey, ref, path }); },
+    } as unknown as BackgroundTurnsDeps);
+    return { channel, mirrored, records, turn: turns.createUnownedTurnRequest("dm:owner")! };
+  }
+  it("its picture is mirrored under a ref of the turn's own, which only the record that names it carries", async () => {
+    const h = report("imessage");
+    await h.turn.onBlock!("Checked.");
+    await h.turn.onBlock!(`Before and after:\nMEDIA:${picture}`);
+    expect(h.channel.sent.some((m) => m.photo === picture)).toBe(true);
+    expect(h.mirrored).toEqual([{ sessionKey: "dm:owner", ref: expect.any(String), path: picture }]);
+    expect(h.records.map((r) => r.correlation?.mediaRef)).toEqual([undefined, h.mirrored[0].ref]);
+  });
+  it("on the web the outlet files its own", async () => {
+    const h = report("web");
+    await h.turn.onBlock!(`Before and after:\nMEDIA:${picture}`);
+    expect(h.mirrored).toEqual([]);
+    expect(h.records[0].correlation).not.toHaveProperty("mediaRef");
   });
 });
 

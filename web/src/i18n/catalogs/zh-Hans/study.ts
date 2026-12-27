@@ -169,9 +169,9 @@ export const study = {
         hint: "需要 API key 或环境变量？改用贴 JSON。",
         badName: "起个名字：字母、数字、点、横线和下划线。", noTarget: "填一个要运行的命令或网址。",
       },
-      toggle: { on: "启用 {{name}}", off: "停用 {{name}}" },
+      toggle: { on: "启用 {{name}}", off: "停用 {{name}}" }, more: "{{name}}的更多操作",
       remove: {
-        label: "删除 {{name}}", confirmTitle: "删除 {{name}}？",
+        confirmTitle: "删除 {{name}}？",
         confirmBody: "从 config.json 删掉这一条；旧文件留在 config.json.bak。Tomo 重启前它仍在运行。",
         action: "删除", running: "正在删除…",
       },

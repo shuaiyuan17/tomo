@@ -165,6 +165,46 @@ describe("the overview", () => {
     expect((await view.overview()).people[0].excerpt).toBe("Born in 1999, likes tea.");
   });
 
+  it("shows a card's words without their markdown marks, and leaves a name or a sum as written", async () => {
+    put("MEMORY.md", "# Index\n\n**Never reveal** memory in `group_chats` — see [the rule](rules.md).\n> - [ ] ~~old~~ *new* __plan__ for snake_case_name, 2 * 3 * 4\n***both***\n");
+    put("people/kevin.md", person("name: Kevin Zhang\naliases: [Kevin, zhc]", "- Lives in McLean. **Not Qiang** (Qiang = _someone else_)."));
+    const o = await view.overview();
+    expect(o.you.core!.preview).toEqual(["Never reveal memory in group_chats — see the rule.", "old new plan for snake_case_name, 2 * 3 * 4", "both"]);
+    expect(o.people[0].excerpt).toBe("Lives in McLean. Not Qiang (Qiang = someone else).");
+  });
+
+  it("leaves the marks that are part of a sum, a path or a file name, and takes those round code", async () => {
+    put("MEMORY.md", "2**10 and 3**10, 2**3**4, *.png、*.jpg\n__init__.py and __main__.py in src/__tests__/x.ts\n**`npm test`** and **a `b_c_d` e**, 这是**重点**内容\n");
+    expect((await view.overview()).you.core!.preview).toEqual([
+      "2**10 and 3**10, 2**3**4, *.png、*.jpg", "__init__.py and __main__.py in src/__tests__/x.ts", "npm test and a b_c_d e, 这是重点内容"]);
+  });
+
+  it("never shows a handle that the marks were hiding, or a phone number without its country code", async () => {
+    const hidden = ["alice@**example.com**", "`alice`@example.com", "+1 [555](tel:1)0100123", "Phone: (555) 010-0123"];
+    hidden.forEach((line, i) => put(`people/p${i}.md`, person(`name: P${i}\nimessage: ${line.includes("alice") ? "alice@example.com" : "\"+15550100123\""}`, `${line}\nClimbs.`)));
+    const o = await view.overview();
+    expect(o.people.map((p) => p.excerpt)).toEqual(hidden.map(() => "Climbs."));
+  });
+
+  it("reads a long line of unmatched marks at once", async () => {
+    put("MEMORY.md", `${"**a ".repeat(16_000)}\n${"[".repeat(64_000)}\nEnd.\n`);
+    const started = performance.now();
+    expect((await view.overview()).you.core!.preview.at(-1)).toBe("End.");
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it("skips a line that only repeats the names the card already shows", async () => {
+    put("people/hq.md", person("name: Haoqiang Lyu\naliases: [强哥, Haoqiang, ares]", "aka 强哥 / Haoqiang / ares。\nShanghai, climbs."));
+    put("people/solo.md", person("name: Solo\naliases: [S]", "aka S"));
+    put("people/more.md", person("name: More\naliases: [M]", "aka M, and Captain to the crew"));
+    const o = await view.overview();
+    const by = new Map(o.people.map((p) => [p.name, p.excerpt]));
+    expect(by.get("Haoqiang Lyu")).toBe("Shanghai, climbs.");
+    expect(by.get("Solo")).toBeUndefined();
+    // A name the card does not show is news.
+    expect(by.get("More")).toBe("aka M, and Captain to the crew");
+  });
+
   it("files a top-level incoming-* note as other, and the owner's record in another case as theirs", async () => {
     put("incoming-notes.md", "x");
     put("people/alex.md", person("name: Alex Chen"));

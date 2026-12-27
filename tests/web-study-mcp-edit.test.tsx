@@ -146,7 +146,10 @@ describe("a configured server's card", () => {
 
   it("removes a server only after it is confirmed, and says when it changed meanwhile", async () => {
     await show({ ...empty, servers: [server("docs")] });
-    await act(async () => { button(card("docs"), "Remove docs").click(); });
+    // Remove is in the row's menu, not a button beside the switch.
+    expect(card("docs").querySelector('button[aria-label="Remove docs"]')).toBeNull();
+    await act(async () => { button(card("docs"), "More for docs").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+    await act(async () => { [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((item) => item.textContent === "Remove")!.click(); });
     expect(mutated).toEqual([]);
     expect(document.body.textContent).toContain("Remove docs?");
     replies.push({ ok: false, error: "mcp_changed", name: "docs" });

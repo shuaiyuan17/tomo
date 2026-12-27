@@ -7,15 +7,15 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from "@/components/ui/button";
 import { Reveal } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Tip } from "@/components/ui/tooltip";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { useFocusBack } from "./focus-back.js";
 import { useTranslation } from "./i18n/index.js";
 import { deferred, say, type Message, type MessageKey } from "./i18n/message.js";
-import { gutter, HeaderActions, iconButton, meta, panel, type Mutator } from "./study-ui.js";
+import { gutter, HeaderActions, menuRow, meta, panel, RowMenu, type Mutator } from "./study-ui.js";
 
 // i18n-dynamic: study:mcp.edit.*
 
@@ -209,13 +209,16 @@ export function McpEntryControls({ server, mutator, onDone, onRefused }: { serve
       setConfirm(false); onDone();
     } finally { setBusy(false); }
   };
+  // The question Remove asks gives the focus back to the row's "…".
+  const moreButton = useRef<HTMLButtonElement>(null);
+  useFocusBack(moreButton, confirm, "[role=alertdialog]");
   return <>
+    {/* On / off is the server's own control and stays on the row; Remove is in its menu, as on every Study list. */}
     <Switch checked={server.enabled} disabled={busy || !writable} onCheckedChange={(next) => void toggle(next)} className="relative mx-1.5 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:-inset-y-2.5"
       aria-label={server.enabled ? t("mcp.edit.toggle.off", { name: server.name }) : t("mcp.edit.toggle.on", { name: server.name })} />
-    <Tip label={t("mcp.edit.remove.action")}>
-      <button type="button" data-press="icon" className={cn(iconButton, "hover:text-destructive disabled:pointer-events-none disabled:opacity-50")} disabled={busy || !writable}
-        aria-label={t("mcp.edit.remove.label", { name: server.name })} onClick={() => { setError(null); setConfirm(true); }}><Trash2 className="size-4" strokeWidth={1.75} aria-hidden="true" /></button>
-    </Tip>
+    <RowMenu button={moreButton} label={t("mcp.edit.more", { name: server.name })} disabled={busy || !writable} data-mcp-more={server.name}>
+      <DropdownMenuItem className={menuRow} variant="destructive" data-mcp-remove="" onSelect={() => { setError(null); setConfirm(true); }}><Trash2 strokeWidth={1.75} />{t("mcp.edit.remove.action")}</DropdownMenuItem>
+    </RowMenu>
     <AlertDialog open={confirm} busy={busy} onOpenChange={(next) => { if (!next && !busy) { setConfirm(false); setError(null); } }}>
       <AlertDialogContent>
         <AlertDialogHeader>

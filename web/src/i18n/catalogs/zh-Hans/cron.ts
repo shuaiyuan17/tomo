@@ -23,7 +23,7 @@ export const cron = {
     deleteTitle: "删除“{{name}}”？", delete: "删除任务",
     deleteBody: "任务会从计划中移除，这里无法撤销。已经在运行的不会被停止。",
   },
-  pause: "暂停", resume: "恢复", delete: "删除", pauseLabel: "暂停 {{name}}", resumeLabel: "恢复 {{name}}", deleteLabel: "删除 {{name}}",
+  pause: "暂停", resume: "恢复", delete: "删除", pauseLabel: "暂停 {{name}}", resumeLabel: "恢复 {{name}}", moreLabel: "{{name}}的更多操作",
   schedule: "计划", session: "session",
   scheduleWords: {
     once: "一次", daily: "每天 {{time}}", weekdays: "工作日 {{time}}", weekly: "每{{day}} {{time}}", days: "{{days}} {{time}}",
@@ -31,7 +31,7 @@ export const cron = {
     everyDays_other: "每 {{count}} 天", everyHours_other: "每 {{count}} 小时",
     everyMinutes_other: "每 {{count}} 分钟", everySeconds_other: "每 {{count}} 秒",
   }, working: "处理中…", offline: "连接后才能修改。",
-  edit: "编辑", editLabel: "编辑 {{name}}", add: "新建任务",
+  edit: "编辑", add: "新建任务",
   form: {
     addTitle: "新建任务", editTitle: "编辑 {{name}}", name: "名称", when: "时间", message: "消息",
     messagePlaceholder: "运行时发给 Tomo 的话",

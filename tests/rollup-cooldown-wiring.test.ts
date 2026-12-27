@@ -47,6 +47,7 @@ async function bootAndCheck(): Promise<string[]> {
   const agent = {
     listActiveSessions: () => [[SESSION, "sdk-session-1"]] as Array<[string, string]>,
     hasBackgroundWork: () => false,
+    isContextBlocked: () => false,
     hasActiveSummonInto: () => false,
     handleCronMessage: async (text: string) => { nudges.push(text); return true; },
   };

@@ -36,6 +36,8 @@ interface World {
   stopping: boolean;
   enabled: boolean;
   activeKeys: string[];
+  /** Sessions whose automated turns are held for a full context. */
+  contextBlocked: Set<string>;
   /** Runs queued work and fires due retry timers until nothing is left. */
   drain(): Promise<void>;
 }
@@ -55,6 +57,7 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
     stopping: false,
     enabled: true,
     activeKeys: [],
+    contextBlocked: new Set<string>(),
   } as unknown as World;
   const service = {
     hasWakeNote: (k: string) => (w.notes.get(k) ?? 0) > 0,
@@ -85,6 +88,7 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
     isStopping: () => w.stopping,
     isOwnAudienceTurn: (key) => w.audienceOk(key),
     listActiveEntries: () => w.activeKeys.map((channelKey) => ({ channelKey })),
+    contextBlocked: (key) => w.contextBlocked.has(key),
     runRelayTurn: async (prompt, key, turnKind) => {
       const outcome = next();
       const kind = String(turnKind);
@@ -292,5 +296,57 @@ describe("SubsessionWakes: mirror", () => {
     expect(w.wakes.takeMirrorNote("dm:owner")).toBeUndefined();
     w.mirror.set("dm:owner", { text: "LATER", upTo: 9 });
     expect(w.wakes.takeMirrorNote("dm:owner")?.upTo).toBe(9);
+  });
+});
+
+describe("SubsessionWakes: a session whose context is full (ContextBlock)", () => {
+  it("runs no turn and arms no retry while it is blocked; the note stays unread", async () => {
+    const w = world();
+    w.notes.set("dm:owner", 1);
+    w.unseenOwnerWords.add("dm:owner");
+    w.contextBlocked.add("dm:owner");
+    w.wakes.message("dm:owner");
+    w.wakes.mirror("dm:owner");
+    w.wakes.message("dm:owner");
+    await w.drain();
+    expect(w.turns).toEqual([]);
+    expect(w.timers).toEqual([]);
+    expect(w.notes.get("dm:owner")).toBe(1);
+  });
+
+  it("wakes once for what it skipped when the session takes turns again", async () => {
+    const w = world();
+    w.notes.set("dm:owner", 1);
+    w.contextBlocked.add("dm:owner");
+    w.wakes.message("dm:owner");
+    await w.drain();
+    expect(w.turns).toEqual([]);
+
+    w.contextBlocked.delete("dm:owner");
+    w.wakes.reopened("dm:owner");
+    await w.drain();
+    expect(messageTurns(w, "dm:owner")).toHaveLength(1);
+    expect(w.notes.has("dm:owner")).toBe(false);
+    expect(pendingTimers(w)).toEqual([]);
+  });
+
+  it("a reopened session with nothing unread gets no turn", async () => {
+    const w = world();
+    w.wakes.reopened("dm:owner");
+    await w.drain();
+    expect(w.turns).toEqual([]);
+  });
+
+  it("drops a backoff already running when the session becomes blocked, instead of retrying into it", async () => {
+    const w = world({ outcomes: ["unread"] });
+    w.notes.set("dm:owner", 1);
+    w.wakes.message("dm:owner");
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(pendingTimers(w)).toHaveLength(1);
+    w.contextBlocked.add("dm:owner");
+    await w.drain();
+    expect(messageTurns(w, "dm:owner")).toHaveLength(1);
+    expect(pendingTimers(w)).toEqual([]);
   });
 });

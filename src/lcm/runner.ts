@@ -453,6 +453,11 @@ export class RollupRunner {
         log.info({ sessionKey }, "Rollup nudge deferred (session has background tasks running)");
         continue;
       }
+      // No cooldown and no memory run either: the turn would be refused for size before it read the nudge.
+      if (this.agent.isContextBlocked(sessionKey)) {
+        log.info({ sessionKey, turn: "rollup nudge" }, "Automated turn skipped without a model call (the session's context is full; the rollup stays due for the next check)");
+        continue;
+      }
       // Outside the try so the catch can give the cooldown back: it is armed
       // before the nudge turn is awaited.
       let cooldownKey: string | null = null;

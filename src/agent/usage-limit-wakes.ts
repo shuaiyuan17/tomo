@@ -129,6 +129,13 @@ export interface UsageLimitWakesDeps {
   enqueueForSession(key: string, task: () => Promise<void>): Promise<void>;
   /** The wake turn itself (BackgroundTurns.runUsageLimitWake); `onUsageLimit` when it fails on the limit too. Undefined when none was run. */
   runWakeTurn(key: string, prompt: string, target: { channel: Channel; chatId: string }, onUsageLimit: (hit: UsageLimitHit) => void): Promise<TurnOutcome | undefined>;
+  /**
+   * The session's automated turns are held for a full context
+   * (agent/context-block.ts), and a turn sent now would wait (ContextBlock.wouldHold):
+   * its wake would be refused for size. The wake stays owed, unspent and without
+   * a timer, until `reopened`.
+   */
+  contextBlocked?(key: string): boolean;
   isStopping(): boolean;
   now?: () => number;
 }
@@ -172,6 +179,8 @@ export function usageLimitWakePrompt(mark: Pick<UsageLimitWakeMark, "firstMissed
 
 export class UsageLimitWakes {
   private marks = new Map<string, UsageLimitWakeMark>();
+  /** Due, and held while the session's context is full: no timer looks at them until `reopened`. */
+  private heldForContext = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running = false;
   private loaded = false;
@@ -200,6 +209,11 @@ export class UsageLimitWakes {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
+  }
+
+  /** The session may take an automated turn again (ContextBlock.onMayRun): a wake held for its full context runs now. */
+  reopened(key: string): void {
+    if (this.heldForContext.delete(key)) this.schedule();
   }
 
   /** Nothing is owed on `key` any more: a message's turn there read what was missed, or /new began another conversation. */
@@ -270,7 +284,8 @@ export class UsageLimitWakes {
     // Nothing is armed during a stop: a wake it cut short is due at once, and would be looked at in a loop.
     if (this.stopped || this.running || this.deps.isStopping()) return;
     let earliest: number | undefined;
-    for (const mark of this.marks.values()) {
+    for (const [key, mark] of this.marks) {
+      if (this.heldForContext.has(key)) continue;
       if (mark.dueAt !== undefined && (earliest === undefined || mark.dueAt < earliest)) earliest = mark.dueAt;
     }
     if (earliest === undefined) return;
@@ -326,6 +341,7 @@ export class UsageLimitWakes {
 
   private forget(key: string): void {
     this.marks.delete(key);
+    this.heldForContext.delete(key);
     this.deps.store.delete(key);
   }
 
@@ -357,6 +373,8 @@ export class UsageLimitWakes {
       this.hold(key, mark);
       return;
     }
+    // Before it is spent: a turn there now would be refused for size, and the wake is still owed.
+    if (this.holdForContext(key)) return;
     // Spent before it runs, and on disk: a wake that takes Tomo down, or
     // fails on the limit with the same reset named, is not run a second time.
     const spent: UsageLimitWakeMark = { ...mark, ...(mark.resetsAt !== undefined ? { triedResetsAt: mark.resetsAt } : { guesses: mark.guesses + 1 }) };
@@ -388,6 +406,12 @@ export class UsageLimitWakes {
           this.forget(key);
           return;
         }
+        // The context filled while it waited: given back unspent, as it was before it was taken.
+        if (this.holdForContext(key)) {
+          this.marks.set(key, mark);
+          this.deps.store.save(key, mark);
+          return;
+        }
         log.info({ sessionKey: key, channel: channel.name, addressed: mark.addressed }, "Waking the group now its usage limit has reset");
         const outcome = await this.deps.runWakeTurn(key, usageLimitWakePrompt(mark, this.now()), { channel, chatId: mark.target.chatId },
           (hit) => this.missed(key, hit, { target: mark.target, addressed: mark.addressed, wake: true }));
@@ -408,6 +432,14 @@ export class UsageLimitWakes {
     const kept = cutOnce ? { ...mark, cutOnce } : mark;
     this.marks.set(key, kept);
     this.deps.store.save(key, kept);
+  }
+
+  /** True when the session's context is full: the wake is held, due, until the session takes turns again. */
+  private holdForContext(key: string): boolean {
+    if (!this.deps.contextBlocked?.(key)) return false;
+    this.heldForContext.add(key);
+    log.info({ sessionKey: key, turn: "usage-limit wake" }, "Automated turn held without a model call (the session's context is full; the wake runs once it takes turns again)");
+    return true;
   }
 
   private hold(key: string, mark: UsageLimitWakeMark): void {

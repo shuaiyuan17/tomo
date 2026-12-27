@@ -24,6 +24,18 @@ export interface InboundItem {
 }
 
 /**
+ * Someone in these messages spoke to Tomo: a mention of the bot or a reply to
+ * it on Telegram; on iMessage, which has no mentions, any group message but a
+ * tapback. Chatter nobody addressed is the one rule for what a group is not
+ * owed: no wake after a restart or a usage limit, no second ask for an unsent
+ * reply, no turn while its context is too full to take one.
+ */
+export function addressesTomo(items: Iterable<{ message: { isMentioned?: boolean } }>): boolean {
+  for (const item of items) if (item.message.isMentioned === true) return true;
+  return false;
+}
+
+/**
  * The narrow surface the batcher needs from the Agent. Kept minimal so the
  * settle/coalesce state machine can be unit-tested without a full Agent.
  */

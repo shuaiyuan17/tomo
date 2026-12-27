@@ -97,6 +97,7 @@ async function runnerNudges(): Promise<string[]> {
   const agent = {
     listActiveSessions: () => [["dm:alex", "sdk-1"]] as Array<[string, string]>,
     hasBackgroundWork: () => false,
+    isContextBlocked: () => false,
     hasActiveSummonInto: () => false,
     handleCronMessage: async (text: string) => { texts.push(text); return true; },
   };

@@ -701,6 +701,37 @@ describe("CronStore interrupted-run recovery", () => {
     expect(new CronStore(TEST_PATH).list()[0].nextRunAt).toBe(slot + 86_400_000);
   });
 
+  it("one run given back unrun is held to the same window when it is claimed again (skipStaleRun)", () => {
+    const store = new CronStore(TEST_PATH);
+    const daily = addEvery(store, { name: "daily", message: "x", everyMs: 86_400_000 });
+    const once = addAt(store, 60_000, { name: "once" });
+    const now = Date.now();
+    const slot = now - 14 * 3_600_000;
+    editJobs(TEST_PATH, (jobs) => {
+      for (const j of jobs) j.nextRunAt = j.id === daily.id ? slot : now - 3 * 3_600_000 - 1_000;
+      // The one-shot was given back unrun just after its slot, three hours ago: late from then.
+      jobs.find((j) => j.id === once.id)!.heldAt = now - 3 * 3_600_000;
+    });
+
+    // Only the job asked about moves, as the scan would move it.
+    const skip = new CronStore(TEST_PATH).skipStaleRun(daily.id, now)!;
+    expect(skip).toMatchObject({ job: { id: daily.id }, windowMs: 12 * 3_600_000 });
+    const after = new CronStore(TEST_PATH).get(daily.id)!;
+    expect(after.nextRunAt).toBe(slot + 86_400_000);
+    expect(after.skipNotice).toMatchObject({ seq: 1, count: 1, windowMs: 12 * 3_600_000 });
+    expect(new CronStore(TEST_PATH).get(once.id)!.enabled).toBe(true);
+
+    const parked = new CronStore(TEST_PATH).skipStaleRun(once.id, now)!;
+    expect(parked.job).toMatchObject({ id: once.id, enabled: false, nextRunAt: null });
+
+    // Within its window: nothing changes.
+    const fresh = addEvery(store, { name: "fresh", message: "y", everyMs: 86_400_000 });
+    editJobs(TEST_PATH, (jobs) => { jobs.find((j) => j.id === fresh.id)!.nextRunAt = now - 60_000; });
+    expect(new CronStore(TEST_PATH).skipStaleRun(fresh.id, now)).toBeUndefined();
+    expect(new CronStore(TEST_PATH).get(fresh.id)!.nextRunAt).toBe(now - 60_000);
+    expect(new CronStore(TEST_PATH).skipStaleRun("missing", now)).toBeUndefined();
+  });
+
   it("leaves completed and never-run jobs untouched", () => {
     const store = new CronStore(TEST_PATH);
     const done = addRecurring(store);

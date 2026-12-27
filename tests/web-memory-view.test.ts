@@ -200,7 +200,8 @@ describe("the overview", () => {
     };
     const { ratio, message } = await growth(viewOf, (scaled) => scaled.overview(), { small: 0.25, large: 1 });
     expect(ratio, message).toBeLessThan(LINEAR);
-  });
+    // Sixteen timed readings of these lines: seconds on a busy runner. Without the cap on a line it is minutes.
+  }, 20_000);
 
   it("skips a line that only repeats the names the card already shows", async () => {
     put("people/hq.md", person("name: Haoqiang Lyu\naliases: [强哥, Haoqiang, ares]", "aka 强哥 / Haoqiang / ares。\nShanghai, climbs."));

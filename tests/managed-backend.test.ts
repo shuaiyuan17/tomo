@@ -883,10 +883,18 @@ describe("ManagedBackend: review round 4", () => {
       api.emit(sess.id, { type: "session.status_idle", stop_reason: { type: "end_turn" } });
       api.emit(sess.id, { type: "user.message", id: sent.id, content: [], processed_at: "9999-01-01T00:00:00.000Z" });
     };
-    const started = Date.now();
-    const outcome = await h.backend.runTurn(record(), { prompt: "q", bare: false });
-    expect(outcome).toEqual({ ok: true, response: "done" });
-    expect(Date.now() - started).toBeLessThan(10_000);
+    // "Promptly" is before the quiet period has passed, on a held clock: however slow the machine.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let outcome: Awaited<ReturnType<typeof h.backend.runTurn>> | undefined;
+      const turn = h.backend.runTurn(record(), { prompt: "q", bare: false }).then((o) => { outcome = o; });
+      await vi.advanceTimersByTimeAsync(60_000 - 1);
+      expect(outcome, "ended before the quiet period was up").toBeDefined();
+      expect(outcome).toEqual({ ok: true, response: "done" });
+      await turn;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a pending send found delivered when the turn starts is not sent again: the turn is planned afresh", async () => {

@@ -13,6 +13,7 @@ import {
   type MemoryFileEntry,
 } from "../src/workspace/memory-index.js";
 import { classifyPromptContextChange } from "../src/workspace/prompt-context-diff.js";
+import { growth, LINEAR } from "./helpers/growth.js";
 
 // The memory files list the prompt carries (§5.1 of the memory design):
 // which files, how folders fold, where it is cut, and that it stays stable.
@@ -197,17 +198,19 @@ describe("the size cut", () => {
     expect(Buffer.byteLength([...lines, `(${shortPath(wide)} could not be read just now)`].join("\n"))).toBeLessThanOrEqual(LIST_BUDGET_KB * 1024);
   });
 
-  it("an install with 600 files stays inside the budget", () => {
-    const entries = [
-      ...Array.from({ length: 40 }, (_, i) => entry(`loose-${String(i).padStart(3, "0")}.md`, i % 2 ? undefined : "A loose topic file with a description of ordinary length.")),
-      ...["projects", "research", "notes", "health", "work"].flatMap((d) => files(d, 60)),
-      ...files("private/journal-like", 120),
-      ...Array.from({ length: 140 }, (_, i) => entry(`private/p-${String(i).padStart(3, "0")}.md`)),
+  it("an install with 600 files stays inside the budget", async () => {
+    // At 1, an install of 600 files; the time is judged by how it grows at four times that.
+    const install = (scale: number) => [
+      ...Array.from({ length: 40 * scale }, (_, i) => entry(`loose-${String(i).padStart(3, "0")}.md`, i % 2 ? undefined : "A loose topic file with a description of ordinary length.")),
+      ...["projects", "research", "notes", "health", "work"].flatMap((d) => files(d, 60 * scale)),
+      ...files("private/journal-like", 120 * scale),
+      ...Array.from({ length: 140 * scale }, (_, i) => entry(`private/p-${String(i).padStart(3, "0")}.md`)),
     ];
+    const entries = install(1);
     expect(entries.length).toBe(600);
-    const t0 = performance.now();
     const lines = renderMemoryFilesList(entries, { audience: "full" });
-    expect(performance.now() - t0).toBeLessThan(200);
+    const { ratio, message } = await growth(install, (list) => renderMemoryFilesList(list, { audience: "full" }), { small: 1, large: 4 });
+    expect(ratio, message).toBeLessThan(LINEAR);
     expect(Buffer.byteLength(lines.join("\n"))).toBeLessThanOrEqual(LIST_BUDGET_KB * 1024);
     expect(lines.at(-1)).toMatch(/^\(\d+ more files under private\/ not listed: memory_list shows them\)$/);
   });

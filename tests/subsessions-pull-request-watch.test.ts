@@ -1,5 +1,5 @@
 /** Asking gh / glab about a task's pull requests (pull-request-client.ts), and when (pull-request-watch.ts). */
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -114,11 +114,17 @@ describe("the client", () => {
     });
 
     it("a tool whose own child holds the output open is given up on in time", async () => {
-      writeFileSync(join(dir, "gh"), "#!/bin/sh\nsleep 5\necho late\n");
+      // The child holds the output for 10 s and then leaves a mark: given up on in time, the call
+      // returned without it. An order, not a budget: it holds however slow the machine.
+      const pidFile = join(dir, "holder.pid"), finished = join(dir, "holder-finished");
+      writeFileSync(join(dir, "gh"), `#!/bin/sh\nsh -c 'echo $$ > "$1"; sleep 10; touch "$2"' holder ${pidFile} ${finished} &\nwait\necho late\n`);
       chmodSync(join(dir, "gh"), 0o755);
-      const started = Date.now();
-      expect(await runTool(200)("gh", ["x"], { output: true })).toEqual({ code: null, stdout: "" });
-      expect(Date.now() - started).toBeLessThan(3_000);
+      try {
+        expect(await runTool(200)("gh", ["x"], { output: true })).toEqual({ code: null, stdout: "" });
+        expect(existsSync(finished)).toBe(false);
+      } finally {
+        if (existsSync(pidFile)) try { process.kill(Number(readFileSync(pidFile, "utf8")), "SIGKILL"); } catch { /* already gone */ }
+      }
     });
 
     it("hands the tool no token or host from the environment that it would send to the link's host", async () => {

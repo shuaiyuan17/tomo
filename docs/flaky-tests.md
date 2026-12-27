@@ -34,12 +34,37 @@ To see a test fail the way it does on CI, slow the browser down:
 
 ## The rules for a unit test
 
-The same, without a lint rule to hold them (below):
+The same, with a lint rule for the budgets in ms only (below):
 
 - **Wait on the condition**, with `vi.waitFor` / `expect.poll`. Their default timeout is 1 s: a wait
   around a spawned process gets a longer one, said why on its line.
-- **No budget in ms around a wait.** "Returned before X" is an order (a flag X sets, read when the
-  call returns: timers fire in order however loaded the machine), not `Date.now() - started`.
+- **No budget in ms around a wait.** "Returned before X" is an order, not `Date.now() - started`:
+  - a flag X sets, read when the call returns. Timers fire in order however loaded the machine, so
+    an answer on a timer longer than the deadline's, set after it, has not come
+    (`voice-inbound` › gives up on a message's transcripts);
+  - the same call twice at once, with the deadline under test and with twice that, the longer
+    started first: the shorter ends first (`web-link-preview-fetch`, `nearAndFar`);
+  - a child that would outlast the test: when the call returns, it is gone (killed), or a mark it
+    leaves when done is not there yet (given up on without waiting for it);
+  - a count of what was done, where the time was a proxy for it: no lock taken, a late file looked
+    at once (`store-cross-process-lock`, `imsg-inbound-files`).
+- **A wait in the code under test runs on a fake clock.** `vi.useFakeTimers({ toFake: ["setTimeout",
+  "clearTimeout"] })`, then `advanceTimersByTimeAsync` to just short of the deadline (not over yet)
+  and to it (over). "At once" is over with no time moved at all. Read the flag before awaiting the
+  call, so a wait that never ends fails the assertion and not the test's limit.
+- **"Linear" compares two sizes**: `growth` (`tests/helpers/growth.ts`) times the work once on an
+  input four times the size against four times on the small one, best of fifteen rounds taken in
+  turns, and the ratio stays under `LINEAR` (2: linear is about 1, quadratic 4). The two sides of a
+  passing ratio take as long as each other: a 5 ms measurement fits in one slice of the scheduler and
+  a 60 ms one does not, so one of each read as quadratic under load. It does not hold where the large
+  input's allocations cost more than the small ones': `forged-tomo-event` read 2.3 for linear work
+  under load, and keeps a budget with a reason (below).
+- **A bound that must be a time says why**: `// wait-ok: <reason>`, on the line or the one above. The
+  fair reasons here: the bound only tells a finite wait from one that never ends, or from one that
+  runs its full length, many times over the work. `unit-clock/no-elapsed-budget` (`eslint.config.js`)
+  flags `expect(Date.now() - t)` or `expect(performance.now() - t)`, or a const holding one, under
+  `toBeLessThan` / `toBeLessThanOrEqual`, without one. A lower bound is left alone: load only
+  lengthens a wait.
 - **`fs.watch` is not a test's clock on macOS.** It goes through FSEvents: a new watcher's first
   event took a median 0.25 s on a quiet machine and over 10 s on a loaded one, and `close()` blocks
   the whole thread until FSEvents answers (median 6 ms, but 1.3 s at p90 and 3.9 s at worst on a
@@ -102,11 +127,31 @@ room's walks and fades; it needs an idle signal from the room), `chat-order.e2e.
 Two unit test files that failed on a loaded machine and passed alone. Reproduced by running the
 file 20 to 30 times with two workers while busy loops held every core.
 
+Then the rest of the unit tests, from a scan and a timed run of the whole suite: every assertion on
+an elapsed time (23 upper bounds, 6 lower), 166 real sleeps in test bodies and 234 `vi.waitFor` /
+`expect.poll`, and the 88 tests over 1.5 s. The 136 files with any of them ran three times with two
+workers while two busy loops per core held the machine, before the changes and after. Before, one
+failure (below); after, none, then the files changed here ran again the same way (and `growth` came
+out of those runs as it is, above). Most of the rows below were not seen failing: they depended on
+the clock all the same, and hold however slow the machine.
+
 | Test | Before | Cause | Now |
 |---|---|---|---|
 | `continuity-script` › the manual trigger file | 6 of 25 runs | test: waited 1 s (`vi.waitFor`'s default) for an FSEvents event; with 10 s it still failed when the machine was busy enough | the runner polls for the trigger, and the test moves a fake clock; 0 of 30 |
 | `web-startup`, a different test each time | 2 of 17 runs (5 s timeouts, then the next test failing on the one left running) | test: every `tomo start` here ran the real home, whose watchers' `close()` blocked the thread (2 to 3.5 s a test in the CPU profiles; single tests took up to 22 s), from its own stop and from earlier tests' homes polling folders `afterEach` had deleted | the home is a stand-in like the other parts; 0 of 30 |
 | `voice-reply` › gives up without waiting out the cap; the Ogg copy in the cap | not seen failing | test: `Date.now() - started` under 650 ms against a 700 ms synthesis, and 400 against 500 | asserts the synthesis or copy had not finished when the call returned |
+| `group-workspace-loads` › nor the shell's, after the 50,000 folders | 1 of 3 loaded runs of the 136 files below (`HookTimeoutError`, 10 s) | test: the 50,000-folder test left its tree, and the next test's `beforeEach` removed it inside a hook's 10 s | the test removes its own tree, inside its 120 s |
+| `opencode-session` › the timeout, a lost stream or a Stop while a finished turn's context is being read | not seen failing; 3 s of a 5 s limit, all of it a real wait | test: waited out the context read's real 3 s deadline | held clock; 28 ms |
+| `web-startup`, every test that starts the web process | not seen failing; up to 1.6 s alone and 3 s loaded, on the default 5 s | test: each start spawns the real web process, which compiles its TypeScript through tsx | a limit for the file that fits the spawn, said why |
+| `redact` › no quadratic backtracking; linear on quoted values; `memory-files-list` › 600 files; `web-memory-view` › unmatched marks; `recall-score` › bounded time | not seen failing; CPU work took up to 4.8 times as long loaded | test: budgets in ms on CPU work, 200 ms to 10 s | `growth`: once on four times the input in under twice the time of four times on the input (bounded: under half) |
+| `memory-verify` › stop() waits, bounded; `usage-limits-log` › waits at most the bound; `startup-view` › at once on a fresh failure; `home-tool` › no wait; `managed-backend` › processed_at after the final idle | not seen failing | test: `Date.now() - started` under 1 to 10 s, around a timer in the code | held clock: not over just before the deadline, over at it; "at once" over with no time moved. A wait for the quiet period fails in 30 ms, where it timed the test out |
+| `voice-inbound` › the budget is spent | not seen failing | test: 1 s for a 30 ms budget | an answer on a 1 s timer, set after the budget's, has not come |
+| `web-link-preview-fetch` › gives up at its deadline (2) | not seen failing | test: 1.5 s for a 300 or 400 ms deadline | the same fetch with twice the deadline, started first, ends second (`nearAndFar`); a deadline floored at 1 s fails it, and passed the budget |
+| `subsessions-pull-request-watch` › a child holds the output; `web-screen` › killed when it hangs | not seen failing | test: 3 s for a 200 ms kill | the holder's mark of being done is not there yet / the helper is gone when the call returns. A helper left running, which the budget let through, fails it |
+| `store-cross-process-lock` › the hot path takes no lock | not seen failing | test: 500 ms a call, standing for "took no lock" | counts the calls that went for a lock: none |
+| `imsg-inbound-files` › waits once per message | not seen failing | test: 1.5 s for one 400 ms wait, where two also fit | the second late file is looked at once (with a wait of its own, three times) |
+| `tailscale-serve` › gives up on its own clock | not seen failing | test: 9 s for a 6 s deadline | the error is its own deadline's; execFile's timeout never returns here |
+| `shelf` › a file's and a folder's time | not seen failing | test: within 2 s of the clock read at the assertion | equal to the file's own mtime |
 
 `home-store`, `home-status`, `home-web` and `home-tool` started a real home each test and closed
 its three watchers in `afterEach`: on a loaded machine a test of a few ms took 4 to 5 s, all of it
@@ -124,12 +169,22 @@ Not changed:
 - `web-file-uploads` › slow uploads (line 404): 300 ms for eight slow uploads to reach the server
   before the ninth must be refused, inside the 800 ms they last. Two-sided; needs a count from the
   server to wait on.
-- Budgets in ms on CPU-bound work, which the rule above already covers: `redact` (200 and 500 ms),
-  `voice-inbound` (1 s for a 30 ms budget), `home-tool` › no read of /home (1 s), `startup-view`,
-  `usage-limits-log`, `imsg-inbound-files`, `web-screen`, `tailscale-serve`, `db-lock`,
-  `managed-backend`, `opencode-plugin-contract`, `subsessions-pull-request-watch`.
+- `web-file-uploads` › the same test: a refused upload cut off within 1 s, against the 300 ms limit
+  it is given (`cut.ms`, out of the lint rule's reach). Not seen failing loaded (2.4 s for the test,
+  alone and loaded).
+- `web-cost` › the year's cost: 200 ms for the best of five warm requests over 36,000 rows, 2 s for
+  the cold one. A performance budget, not a wait; out of the lint rule's reach.
+- With a `wait-ok:` reason: `forged-tomo-event` › linear in its length (10 s, where quadratic work
+  takes minutes and linear 0.1 s, 0.5 s loaded), `db-lock` › waits for a holder about to finish (9 s for a 400 ms hold,
+  against a 10 s wait it must not sleep out), `sleep` › a zero wait (a finite bound tells it from
+  "no limit"), `opencode-plugin-contract` › the permission hook (5 s for three answers from a local
+  host; the sessions are opened outside the timing) and the pump's stop (2 s, against a stream that
+  never ends).
+- Tests near the default 5 s whose time is real waits, which load does not stretch: `web-file-uploads`
+  › slow uploads (2.4 s), `browser-takeover-bridge` (2.1 to 3.3 s loaded: a 1.2 s window after a 1 s
+  poll), `agent-push` (1.7 s: the relay's retries).
 
-A lint rule like `no-bare-wait` for unit tests would flag about 170 sleeps outside `tests/e2e/`,
-most of them fair (a fake clock's flush, a window in which nothing may happen): not without a long
-suppression list. One on `expect(Date.now() - …).toBeLessThan(…)` alone would flag 17 sites, the
-ones above among them: each fixed or given a `wait-ok:` reason, it could hold without suppressions.
+`unit-clock/no-elapsed-budget` holds the budgets in ms, with no suppressions: on `main` it flagged
+23 sites, 18 now fixed and 5 with a reason. A rule like `no-bare-wait` for the 166 sleeps did not
+land: most are fair (a fake clock's flush, a window in which nothing may happen, a stand-in's own
+delay), and the ones that synchronise are found by a loaded run, not by their shape.

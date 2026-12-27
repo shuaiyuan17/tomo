@@ -80,6 +80,45 @@ const e2eWaits = {
   },
 };
 
+// A unit test does not hold a duration under a budget in ms: a loaded runner
+// overshoots it. "Returned before X" is an order (a flag X sets, read when the
+// call returns), a wait is on a fake clock, and "linear" compares two sizes
+// (tests/helpers/growth.ts). A bound that must be a time says why, as above.
+// Flags `expect(Date.now() - t)` and `expect(performance.now() - t)`, or a
+// const holding one, under `toBeLessThan` / `toBeLessThanOrEqual`; a lower
+// bound is left alone, since load only lengthens a wait. docs/flaky-tests.md.
+const isClockRead = (node) => node?.type === "CallExpression" && node.callee.type === "MemberExpression"
+  && node.callee.property.name === "now" && ["Date", "performance"].includes(node.callee.object.name);
+const isElapsed = (node) => node?.type === "BinaryExpression" && node.operator === "-" && isClockRead(node.left);
+const unitClock = {
+  rules: {
+    "no-elapsed-budget": {
+      meta: { type: "problem", schema: [], messages: { budget: "A duration under a budget in ms is what a loaded runner overshoots: assert an order, use a fake clock or compare two sizes; a bound that must be a time says why: `// wait-ok: <reason>` (docs/flaky-tests.md)." } },
+      create(context) {
+        const comments = context.sourceCode.getAllComments().filter((c) => /\bwait-ok:\s*\S/.test(c.value));
+        const elapsedConst = (node) => {
+          if (node?.type !== "Identifier") return false;
+          for (let scope = context.sourceCode.getScope(node); scope; scope = scope.upper) {
+            const variable = scope.set.get(node.name);
+            if (variable) return variable.defs.some((d) => d.type === "Variable" && d.parent.kind === "const" && isElapsed(d.node.init));
+          }
+          return false;
+        };
+        return {
+          "CallExpression[callee.property.name=/^toBeLessThan(OrEqual)?$/]"(node) {
+            const subject = node.callee.object;
+            if (subject.type !== "CallExpression" || subject.callee.type !== "Identifier" || subject.callee.name !== "expect") return;
+            const [measured] = subject.arguments;
+            if (!isElapsed(measured) && !elapsedConst(measured)) return;
+            const { start, end } = node.loc;
+            if (!comments.some((c) => c.loc.start.line <= end.line && c.loc.end.line >= start.line - 1)) context.report({ node, messageId: "budget" });
+          },
+        };
+      },
+    },
+  },
+};
+
 const NO_UNSAFE_ANY = {
   "@typescript-eslint/no-unsafe-assignment": "error",
   "@typescript-eslint/no-unsafe-member-access": "error",
@@ -109,6 +148,11 @@ export default tseslint.config(
     files: ["tests/e2e/**/*.ts", "tests/helpers/**/*.ts"],
     plugins: { "e2e-waits": e2eWaits },
     rules: { "e2e-waits/no-bare-wait": "error" },
+  },
+  {
+    files: ["tests/**/*.test.{ts,tsx}"],
+    plugins: { "unit-clock": unitClock },
+    rules: { "unit-clock/no-elapsed-budget": "error" },
   },
   // Shipped code only (tests are not type-linted: the cost is not worth it
   // there). Violations that predate a rule are listed in eslint-suppressions.json,

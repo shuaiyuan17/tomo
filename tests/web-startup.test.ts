@@ -122,6 +122,9 @@ import { openTomoDb } from "../src/db/index.js";
 import { readStartupReport, startupReportPath } from "../src/startup-report.js";
 import { watchBus } from "../src/watch/bus.js";
 const WEB_UNAVAILABLE = "Web UI unavailable; messaging channels remain active.";
+// A start here spawns the real web process, which compiles its TypeScript through tsx on the way up:
+// up to 1.6 s alone and 3 s on a loaded machine, past the default five on a runner four times slower.
+vi.setConfig({ testTimeout: 30_000 });
 const initialSigint = process.listeners("SIGINT");
 const initialSigterm = process.listeners("SIGTERM");
 const initialSighup = process.listeners("SIGHUP");

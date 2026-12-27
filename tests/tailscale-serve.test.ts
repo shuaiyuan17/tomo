@@ -212,9 +212,12 @@ describe("runTailscaleQuietly", () => {
     const fake = join(dir, "tailscale");
     writeFileSync(fake, "#!/bin/bash\ntrap '' TERM\nwhile true; do sleep 1; done\n");
     chmodSync(fake, 0o755);
-    const started = Date.now();
-    await expect(runTailscaleQuietly(fake, ["status", "--json"])).rejects.toThrow();
-    expect(Date.now() - started).toBeLessThan(9_000);
+    const error = await runTailscaleQuietly(fake, ["status", "--json"]).then(() => undefined, (err: unknown) => err);
+    expect(error).toBeInstanceOf(Error);
+    // Ended by its own deadline, not by execFile's timeout: that one only sends the SIGTERM this CLI
+    // ignores, and then waits for an exit that never comes. Which one ended it, not how long it took:
+    // the time is the deadline's 6 s and whatever a loaded runner adds.
+    expect((error as Error).message).toBe(`${fake} status --json did not answer`);
     rmSync(dir, { recursive: true, force: true });
   }, 15_000);
 });

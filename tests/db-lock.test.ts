@@ -88,6 +88,7 @@ describe("the maintenance lock", () => {
     expect(got).toBe(true);
     const started = Date.now();
     expect(take(10_000)).not.toBeNull();
+    // wait-ok: a take that slept its 10 s out before trying lands past this; the holder lets go at 400 ms.
     expect(Date.now() - started).toBeLessThan(9_000);
   });
 });

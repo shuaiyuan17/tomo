@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { growth, LINEAR } from "./helpers/growth.js";
 import {
   isSecretFieldName,
   redactLogRecord,
@@ -355,14 +356,13 @@ describe("scrubSecretValues", () => {
   });
 
   // A bot-token rule of `\d{6,}:` backtracks quadratically: 32k digits take
-  // ~910ms, and tool output is attacker-influenced.
-  it("does not backtrack quadratically on a long digit run", () => {
+  // ~910ms, and tool output is attacker-influenced. Judged by how the time
+  // grows from 8k to 32k digits, which load does not change.
+  it("does not backtrack quadratically on a long digit run", async () => {
     const digits = "9".repeat(32_000);
-    const started = Date.now();
     expect(scrubSecretValues(digits)).toBe(digits);
-    // ~6ms when linear, ~910ms when quadratic: 200ms catches the regression
-    // with room for a loaded CI runner.
-    expect(Date.now() - started).toBeLessThan(200);
+    const { ratio, message } = await growth((n) => "9".repeat(n), scrubSecretValues, { small: 8_000, large: 32_000 });
+    expect(ratio, message).toBeLessThan(LINEAR);
   });
 
   it("takes out a whole quoted value, with the other quote or escaped ones in it", () => {
@@ -377,11 +377,13 @@ describe("scrubSecretValues", () => {
     expect(scrubSecretValues('{"token": "null", "n": 1}')).toBe('{"token": "null", "n": 1}');
   });
 
-  it("stays linear on quoted values that never close", () => {
-    for (const text of ["password='\\".repeat(8_000), 'password="\\" '.repeat(8_000), "password=\"" + "\\a'".repeat(20_000)]) {
-      const started = Date.now();
-      scrubSecretValues(text);
-      expect(Date.now() - started).toBeLessThan(500);
+  it("stays linear on quoted values that never close", async () => {
+    const shapes: Array<[(n: number) => string, number]> = [
+      [(n) => "password='\\".repeat(n), 8_000], [(n) => 'password="\\" '.repeat(n), 8_000], [(n) => "password=\"" + "\\a'".repeat(n), 20_000],
+    ];
+    for (const [shape, large] of shapes) {
+      const { ratio, message } = await growth(shape, scrubSecretValues, { small: large / 4, large });
+      expect(ratio, `${shape(1)}: ${message}`).toBeLessThan(LINEAR);
     }
   });
 

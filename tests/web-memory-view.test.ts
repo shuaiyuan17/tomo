@@ -7,6 +7,7 @@ import { categoryOf, MemoryView, type MemoryViewContext } from "../src/web/memor
 import { WebData } from "../src/web/data.js";
 import { SessionStore } from "../src/sessions/store.js";
 import { groupMemoryDir } from "../src/workspace/memory-index.js";
+import { growth, LINEAR } from "./helpers/growth.js";
 
 /** The Memory page's sections (src/web/memory-view.ts), over the MemoryReader that keeps private memory out. */
 let root: string;
@@ -187,10 +188,18 @@ describe("the overview", () => {
   });
 
   it("reads a long line of unmatched marks at once", async () => {
-    put("MEMORY.md", `${"**a ".repeat(16_000)}\n${"[".repeat(64_000)}\nEnd.\n`);
-    const started = performance.now();
+    const marks = (scale: number) => `${"**a ".repeat(16_000 * scale)}\n${"[".repeat(64_000 * scale)}\nEnd.\n`;
+    put("MEMORY.md", marks(1));
     expect((await view.overview()).you.core!.preview.at(-1)).toBe("End.");
-    expect(performance.now() - started).toBeLessThan(1_000);
+    // Linear, judged by how the time grows at a quarter of these lines; each size in a memory of its own.
+    const viewOf = (scale: number) => {
+      const own = realpathSync(mkdtempSync(join(root, "scale-")));
+      mkdirSync(join(own, "memory"));
+      writeFileSync(join(own, "memory", "MEMORY.md"), marks(scale));
+      return new MemoryView(new MemoryReader(own), () => context);
+    };
+    const { ratio, message } = await growth(viewOf, (scaled) => scaled.overview(), { small: 0.25, large: 1 });
+    expect(ratio, message).toBeLessThan(LINEAR);
   });
 
   it("skips a line that only repeats the names the card already shows", async () => {

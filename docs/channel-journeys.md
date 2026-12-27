@@ -64,13 +64,14 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
   - Contacts
 - **Shape from**: the RPC methods and parameters the channel sends (`imessage-imsg.ts`, `imsg-rpc.ts`) and the watch-row fields it reads (`imsg-watch-row.ts`).
 - **Assumed about imsg, which the repository cannot confirm.** Each assumption names the journeys that rest on it.
-  - **No `since_rowid` starts from the newest row; `since_rowid: 0` is accepted** (the binary's text `since_rowid must be a non-negative integer`). Rests on: the subscribe over an unreadable chat.db, which no journey runs.
+  - **No `since_rowid` starts from the newest row.** The channel subscribes without one only while chat.db cannot be read, which no journey runs.
   - **`since_rowid` is exclusive.** Rests on: `restart-before-ack`, `restart-after-ack`, `inbound-breaks`, `sms-dm-dropped` (the cursor checks).
   - **Tomo's own rows are streamed after the send's answer, with no debounce.** The fake streams them at once. Rests on: every iMessage journey that sends, which must skip its own rows.
   - **The GUID shapes are `any;-;`, `SMS;-;`, `RCS;-;`, `iMessage;-;` for DMs and `any;+;` for groups.** Rests on: `sms-dm-dropped`, `owner-handle-spelling`, `unlisted-group-dropped`.
   - **An RPC error means nothing was sent, and -32004 refuses before queueing.** Rests on: `send-fails-once`, `send-fails-for-good`, `provider-busy`. (`send-ambiguous` is a child dying after the send landed.)
   - **No edit of a message reaches the watch.** This is why `edit-ignored` is n/a on iMessage.
-- **What the installed binary (imsg 0.22.3, read with `strings`, not run) is consistent with**:
+- **Confirmed against imsg 0.22.3**, run once against a throwaway database: `watch.subscribe` with `since_rowid: 0` is accepted, answers with a subscription and streams a row inserted afterwards. The channel sends 0 for a chat.db with no rows at its first subscribe; an imsg that refused it would fail the subscribe as any other refusal does: at start the iMessage channel does not start and the error is reported; on a later restart the child is tried again with back-off.
+- **What the installed binary (imsg 0.22.3, read with `strings`) is consistent with**:
   - The SQL fragments `WHERE m.ROWID > ?` (an exclusive `since_rowid`) and `SELECT MAX(ROWID) FROM message` (a start at the newest row).
   - The parameter names `since_rowid` and `debounce_ms`, and the text `Mutation lane blocked`. The debounce exists, so streaming own rows without it is a simplification.
   - Its examples show only `iMessage;-;` and `iMessage;+;` GUIDs.
@@ -150,6 +151,8 @@ What each journey asserts is its title in `JOURNEYS` and the comments in its bod
 - **Stop** has no affordance in Telegram or iMessage: `agent.stopTurn` is reached only from the web. `/new` is the only way to end a running turn from a chat app (`new-mid-turn`).
 - **Attachments**: "cleaned up" means the bytes live only in the saved copy under the workspace. They are not in the inbox, a transcript, a half-written `.partial` file in the workspace, or any other file of Tomo's (`attachment-*-in`; only the saved copy and the message's source are set aside). Nothing deletes saved copies (`docs/channels.md`, Files). The temporary copy a Telegram voice message gets for transcription is not covered: transcription is off in the harness.
 - **A stated cost, end to end**: `queued-behind-media-crash` shows the loss window that `TelegramChannel.ingest` and `docs/ingress-recovery-invariants.md` describe. A slow video and a text queued behind it in the same chat are both confirmed to Telegram before either reaches the inbox, so a crash then loses both. It is not counted as a finding here because it is already documented.
+- **A Telegram 5xx is ambiguous** (`send-gateway-5xx`): Telegram can answer a send it carried out with a gateway or backend error, so only a 4xx `GrammyError` (429 included) is a refusal, marked nothing sent and definite (`isRefusal` in `telegram.ts`); a 5xx is handled as a timeout is. What that costs: the block is not sent again, so one that really failed on a 5xx stays undelivered; it is recorded `[delivery failed]`, and the session's next turn is told it may or may not have arrived; a photo whose send failed on a 5xx does not have its caption sent again as text (`provablyUndelivered`). An owner notice is the exception: any failed send, a 5xx or a timeout included, is handed to the owner's next chat (`sendOwnerNotice`), since a notice twice costs little and a missing one leaves the owner unaware.
+- **An imsg watch with no cursor** (`watch-dies-before-first-row`): with no row handled yet, or a cursor file that would not read, the first subscribe reads `SELECT MAX(ROWID) FROM message` (Tomo's own rows included) and passes it as `since_rowid`, and every later subscribe with no cursor reuses that value (`firstSubscribeFloor` in `imsg-rpc.ts`). A value above 0 is persisted as the cursor, so a daemon restart starts from it too; over an unreadable cursor file it is kept in memory only. While chat.db cannot be read the subscribe has no `since_rowid` (imsg's "now"), and a row that arrives during a restart before the first row is then not replayed.
 - **Ack points**: for Telegram, the next `getUpdates` offset past the update. For iMessage, the watch cursor file past the row. `restart-before-ack` kills between the agent's custody and that point (`JourneyHarness.killAfterCustody`).
 
 ## Findings
@@ -177,12 +180,6 @@ Pinned with `pinnedJourney("<id>")`, so a fix fails the pin and says to update t
 - **Reach**: two definite refusals about a second apart, for example a Telegram bot blocked and unblocked, or Messages signed out.
 - **Fix** (S): send the owner a short notice on another of their channels, if one is up. The owner's other app could carry it.
 - **Tests**: `send-fails-for-good` (both channels).
-
-### Fixed
-
-- **CJ4: a Telegram 5xx.** Only a 4xx `GrammyError` (429 included) is a refusal, marked nothing sent and definite (`isRefusal` in `telegram.ts`); a 5xx is ambiguous, as an `HttpError` is, so the turn runner does not send the block again (it records it as a timeout's is). The cost: a send that really failed on a 5xx is not retried. Tests: `send-gateway-5xx` (landed once); `telegram.test.ts` ("never marks a 5xx answer as nothing sent …").
-
-- **CJ2: a watch restart with no cursor.** With no cursor (no row handled yet, or a cursor file that would not read), the first subscribe reads `SELECT MAX(ROWID) FROM message` (Tomo's own rows included) and passes it as `since_rowid`; every later subscribe with no cursor reuses that value (`firstSubscribeFloor` in `imsg-rpc.ts`). A value above 0 is persisted as the cursor, so a daemon restart starts from it too; over an unreadable cursor file it is kept in memory only. While chat.db cannot be read the subscribe has no `since_rowid` (imsg's "now"), and the gap stays. Tests: `watch-dies-before-first-row` (answered once); `imsg-rpc-transport.test.ts` ("with no cursor, subscribes from chat.db's newest row …", an empty table and one with rows).
 
 ### Observed, not counted as defects
 

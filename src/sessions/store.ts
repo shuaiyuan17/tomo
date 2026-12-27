@@ -515,10 +515,9 @@ export class SessionStore {
         return;
       }
 
-      // Unlink any existing session. Nested in our (re-entrant) lock before we
-      // mutate anything, so its own save publishes a consistent state.
-      this.clearSdkSessionId(key);
-
+      // Retire the key's active entries (there is no stub left: it was
+      // upgraded above) and link the new id in one write, so no kill between
+      // two saves leaves the key with no active link.
       const now = Date.now();
       const linked: SessionEntry = {
         sdkSessionId: sessionId,
@@ -533,8 +532,18 @@ export class SessionStore {
       setEntryRuntime(linked, runtime);
       // A replaced link is not a new conversation (only /new marks one).
       this.carryStartSeq(linked, key);
-      this.registry.push(linked);
-      this.saveRegistry();
+      const retiredIds: string[] = [];
+      const next = this.registry.map((e) => {
+        if (e.channelKey !== key || e.unlinkedAt !== null) return e;
+        const retired: SessionEntry = { ...e, unlinkedAt: now, expiresAt: now + UNLINKED_TTL_MS };
+        delete retired.usageBaseline;
+        retiredIds.push(retired.sdkSessionId);
+        return retired;
+      });
+      this.saveRegistryAs([...next, linked]);
+      for (const retiredId of retiredIds) {
+        log.info({ key, sessionId: retiredId, expiresAt: new Date(now + UNLINKED_TTL_MS).toISOString() }, "Session unlinked, will be deleted in 30 days");
+      }
     });
   }
 

@@ -24,10 +24,6 @@ async function expectRun(s: Scenario<RegCtx>, inj: Injection, allowed: Record<st
   expect(runs).toBeGreaterThanOrEqual(minRuns);
 }
 
-/** R1: the old link retired by the first save, the new one never linked: every point from the first rename to the second. */
-const R1_KILL: Record<string, Allowed> = {
-  mixed: { id: "R1", at: ["chmod:registry.tmp", "fsync:dir", "fsync:registry.tmp", "open-w:registry.tmp", "rename:registry", "write:registry.tmp"] },
-};
 /** N1: each start killed inside a recovery from `.bak` leaves one more hard link to the bad file. */
 const N1_BEFORE: Record<string, Allowed> = {
   "corrupt-pileup": { id: "N1", at: ["chmod:registry.tmp", "fsync:registry.tmp", "open-w:registry.tmp", "rename:registry", "write:registry.tmp"] },
@@ -38,10 +34,10 @@ const N1_AFTER: Record<string, Allowed> = {
 
 const S = REGISTRY_SCENARIOS;
 
-describe("link over a linked session (two saves)", () => {
-  it("killed before each write point", () => expectRun(S.LINK_NEW, KILL_BEFORE, R1_KILL, 20));
-  it("killed after each write point", () => expectRun(S.LINK_NEW, KILL_AFTER, R1_KILL, 20));
-  it("EIO at each read point", () => expectRun(S.LINK_NEW, EIO, {}, 8, fsReadPoints));
+describe("link over a linked session (one save)", () => {
+  it("killed before each write point", () => expectRun(S.LINK_NEW, KILL_BEFORE, {}, 16));
+  it("killed after each write point", () => expectRun(S.LINK_NEW, KILL_AFTER, {}, 16));
+  it("EIO at each read point", () => expectRun(S.LINK_NEW, EIO, {}, 6, fsReadPoints));
 });
 
 describe.each([

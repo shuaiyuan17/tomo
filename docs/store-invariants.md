@@ -89,7 +89,7 @@ Ranked by how much each could hide.
 | Id | Invariant | Where the code holds it | Test |
 |---|---|---|---|
 | ST1 | The registry is never torn, never missing, never rewritten from what was not read. | Temp + fsync + rename (`writeJsonAtomicSync`); only ENOENT is empty; a failed load refuses every save (`assertLoaded`, `canWrite`); recovery only for 0 bytes or unparseable, in a process holding no entries, never on an I/O error | registry crash, faults (no `torn-`, `missing-`, `rewrote-unreadable`) |
-| ST2 | Every link change lands whole or not at all, and says which. | One save per link mutator, re-read on a throw (except R1, two saves; R4) | registry crash and faults (`mixed`, `false-ok`, `false-fail`: only R1 and N2) |
+| ST2 | Every link change lands whole or not at all, and says which. | One save per link mutator, re-read on a throw (except R4) | registry crash and faults (`mixed`, `false-ok`, `false-fail`: only N2) |
 | ST3 | No key has two active entries; a removed entry's stem is in the ledger first. | `setSdkSessionId` clears before it pushes; `ledger.remember` before forgetting (`clearSdkSessionId`, `cleanupExpired`, `migrateSessionKey`) | every registry run (`two-active:`, `unrecorded-stem:`) |
 | ST4 | No session is forgotten while its file exists, and no live session's file is deleted. | `stillReferenced`; ledger before forgetting | registry runs, the cleanup of a shared id among them (`forgot:`, `deleted-live:`) |
 | ST5 | Two processes never lose each other's registry change. | The lock from a forced fresh read to the save (`mutate`) | registry interleave (Q1 is the exception: no lock at all) |
@@ -110,7 +110,7 @@ Every row was run: a kill before and after each, and each fault.
 | Operation | Points / writes | A kill there leaves |
 |---|---|---|
 | Link a stub, retire, rewind, switch runtime | 25 / 18 | Before the rename: as before, the temp swept at the next start. After: the change; the `.bak` written after it, or seeded at the next start |
-| Link over a linked session | 35 / 24 | Two saves: between the first rename and the second, the old link retired and no new one (R1) |
+| Link over a linked session | one save, as the row above | Before the rename: the old link. After: the old one retired and the new one linked |
 | Clear a stub | 35 / 26 | The ledger's lock, temp and rename first: killed there, the stub stays; after the ledger, the registry save as above |
 | Bookkeeping (stats, title, participant, last source) | 74 / 48 | Four saves; each lands or not, none is a link |
 | Re-key | 61 / 34 (6 SQLite) | Transcripts linked then unlinked (killed between: both names, one inode; the retry finishes), ledger, notes (one transaction), registry: the retry completes from any point |
@@ -127,23 +127,14 @@ Ranked by severity times likelihood for one owner on one Mac. An open finding is
 
 | Rank | Finding | Severity | Likelihood | Fix size | Pinned |
 |---|---|---|---|---|---|
-| 1 | R1: a link over a linked session is two saves; a kill between leaves the key with no active link | Low | Very low | S | registry crash and faults, findings |
-| 2 | R4: with a bookkeeping change unsaved, a failed in-place link change stays in memory | Low | Very low | S (doc) or M | findings |
-| 3 | C1: a recurring job disabled while it runs keeps a next run it never fires | Cosmetic | Low | S | cron interleave, findings |
+| 1 | R4: with a bookkeeping change unsaved, a failed in-place link change stays in memory | Low | Very low | S (doc) or M | findings |
+| 2 | C1: a recurring job disabled while it runs keeps a next run it never fires | Cosmetic | Low | S | cron interleave, findings |
 
 Fixed findings keep their ids; each is a short record under "Fixed" below.
 
-### R1: a link over a linked session is two saves
-
-- **Sequence**: `setSdkSessionId(key, id)` without a matching `replaces`, on a key whose active entry holds another id and no parked links, calls `clearSdkSessionId(key)` (its own save: the old entry retired) and then pushes and saves the new entry. A kill between the two renames leaves the old link retired and no active link; the new session's file is named by no entry. A failure of the second save throws after the first published.
-- **Owner sees**: after a kill, the next turn in that conversation starts a fresh SDK conversation (Tomo's own transcript is untouched; the model loses the live context). With a fault instead, nothing: the link store keeps the key `unpersisted` and stores the id again at the next turn's completion, now a single save (findings: "a failed second save throws, and the caller's retry … links it").
-- **Exact conditions**: the SDK reports an id other than the linked one for an existing conversation without the planned-id correction applying (the `"differs"` and `"owed"` paths of `SessionLinkStore.storeLink`); and the daemon dies (crash, `kill -9`, power loss) in the microseconds between two consecutive atomic writes of a few KB.
-- **Fix**: retire and relink in one `saveRegistryAs` for every entry, as the parked-links branch of `setSdkSessionId` already does.
-- **Tests**: registry crash and faults (`mixed` at the second save's points); findings `R1`.
-
 ### R4: with a bookkeeping change unsaved, a failed in-place link change stays in memory
 
-- **Sequence**: a failed bookkeeping save sets `dirty` and keeps its change in memory. A link change that then throws does not re-read the file (`mutate` skips it while `dirty`, to keep the bookkeeping). The mutators that change entries in place keep their change: `setSdkSessionId`, `clearSdkSessionId`, `retireSdkSessionId`, `migrateSessionKey`. `replaceSdkSessionId` and `switchRuntimeLink` (and the parked-links branch of `setSdkSessionId`) swap a copy in and restore the previous array on a throw, so they are not affected. The next successful save publishes what stayed.
+- **Sequence**: a failed bookkeeping save sets `dirty` and keeps its change in memory. A link change that then throws does not re-read the file (`mutate` skips it while `dirty`, to keep the bookkeeping). The mutators that change entries in place keep their change: `setSdkSessionId` when it corrects a planned id or upgrades a stub, `clearSdkSessionId`, `retireSdkSessionId`, `migrateSessionKey`. `replaceSdkSessionId`, `switchRuntimeLink` and `setSdkSessionId`'s relink over a linked session swap a copy in and restore the previous array on a throw, so they are not affected. The next successful save publishes what stayed.
 - **Owner sees**: for a link set after a turn, nothing: the id answered is the SDK's real one, and the link store retries it. For `/new` (`clearSdkSessionId`), the command fails before its confirmation, yet the next turn starts a new conversation, and the next successful save makes that permanent; without the earlier bookkeeping failure the same throw leaves the old conversation linked. `src/sessions/AGENTS.md` says this path "never answers from an unsaved change"; that holds only while nothing is `dirty`.
 - **Exact conditions**: two consecutive registry write failures, the first on the message path.
 - **Fix**: state the exception in `src/sessions/AGENTS.md` (S), or give the in-place mutators the copy-and-restore of `saveRegistryAs` (M).
@@ -165,6 +156,8 @@ Fixed findings keep their ids; each is a short record under "Fixed" below.
 - **R3: a re-key that cannot tell whether a transcript is there.** `transcriptFamilyMoves` asks with `statSync` (`throwIfNoEntry: false`), not `existsSync`: only ENOENT is absent, and any other error throws. The re-key takes its family before it changes anything in memory, so it refuses whole and the owner adoption's retry moves the history; the legacy migration's own family look defers the same way, so it is never called settled (and its ledger rows pruned) on a stat it could not make. ST8. Tests: findings `R3 (fixed)` (an I/O error on every look at a transcript, no violation; the history reaches the new key); registry crash (re-key, EIO at each read point: no code).
 
 - **R2: an expired SDK file whose delete fails.** `cleanupExpiredLocked` deletes with `unlinkSync` alone (no `existsSync` first): ENOENT counts as gone, any other error keeps the file's id, and every expired entry naming a kept id stays in the registry, its ledger stem unrecorded, so the next start tries again. ST4. Tests: findings `R2 (fixed)` (the entry and the file kept, then both gone at the next start); registry crash and faults (expiry cleanup: no code at `unlink:session` or any read).
+
+- **R1: a link over a linked session.** `setSdkSessionId` with an id other than the linked one retires the key's active entries and links the new id in one `saveRegistryAs`, as its parked-links branch does, so a kill leaves the old link or the new one, and a failed save changes nothing in memory. ST2. Tests: findings `R1 (fixed)` (a kill before and after every write point; a failed save, then the caller's retry); registry crash, faults and interleave (link over a linked session: no code).
 
 ### Notes
 

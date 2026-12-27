@@ -43,30 +43,30 @@ function nth(points: { label: string; index: number }[], label: string, n = 0): 
   return hit.index;
 }
 
-describe("R1: a link over a linked session is two saves", () => {
-  it("killed between them, the key has no active link after the restart; the new session's file is named by nothing", async () => {
+describe("R1 (fixed): a link over a linked session is one save", () => {
+  it("a kill before or after any write point leaves the old link or the new one, never neither", async () => {
     const dry = await runScenario(S.LINK_NEW);
-    const second = nth(dry.points, "rename:registry", 1);
-    const res = await runScenario(S.LINK_NEW, { plan: { kind: "kill", actor: "daemon", index: second, when: "before" } });
-    expect(res.violations, pinnedStore("R1")).toEqual(["mixed"]);
-    const w = res.world;
-    const list = entries(w);
-    expect(activeId(list, OWNER), pinnedStore("R1")).toBeUndefined();
-    expect(list.some((e) => e.channelKey === OWNER && e.sdkSessionId === S1 && e.unlinkedAt !== null)).toBe(true);
-    expect(list.some((e) => e.sdkSessionId === N1), pinnedStore("R1")).toBe(false);
-    expect(sdkIds(w)).toContain(N1);
+    expect(dry.points.filter((p) => p.label === "rename:registry")).toHaveLength(1);
+    for (const p of dry.points.filter((q) => q.write)) {
+      for (const when of ["before", "after"] as const) {
+        const res = await runScenario(S.LINK_NEW, { plan: { kind: "kill", actor: "daemon", index: p.index, when } });
+        expect(res.violations, `${when} ${p.label} #${p.index}`).toEqual([]);
+        expect([S1, N1], `${when} ${p.label} #${p.index}`).toContain(activeId(entries(res.world), OWNER));
+      }
+    }
   });
 
-  it("a failed second save throws, and the caller's retry after the next turn links it (the daemon lives)", async () => {
+  it("a failed save throws and changes nothing; the caller's retry after the next turn links it (the daemon lives)", async () => {
     const dry = await runScenario(S.LINK_NEW);
-    const second = nth(dry.points, "open-w:registry.tmp", 1);
-    const res = await runScenario(S.LINK_NEW, { plan: { kind: "fault", actor: "daemon", index: second, code: "ENOSPC" } });
+    const res = await runScenario(S.LINK_NEW, { plan: { kind: "fault", actor: "daemon", index: nth(dry.points, "open-w:registry.tmp"), code: "ENOSPC" } });
     expect(res.out.error).toBeDefined();
     const w = res.world;
+    expect(activeId(entries(w), OWNER)).toBe(S1);
     // What SessionLinkStore does with a refused write: retried at the next turn's completion.
     const store = newStore(w);
     store.setSdkSessionId(OWNER, N1);
     expect(activeId(entries(w), OWNER)).toBe(N1);
+    expect(entries(w).some((e) => e.channelKey === OWNER && e.sdkSessionId === S1 && e.unlinkedAt !== null)).toBe(true);
   });
 });
 

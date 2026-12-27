@@ -354,15 +354,17 @@ describe("scrubSecretValues", () => {
       .toBe("sent Bearer ***.");
   });
 
-  // A bot-token rule of `\d{6,}:` backtracks quadratically: 32k digits take
-  // ~910ms, and tool output is attacker-influenced.
+  // A bot-token rule of `\d{6,}:` backtracks quadratically, and tool output is attacker-influenced.
+  // Timed at a size where linear and quadratic are far apart: 256k digits take 19 ms, and up to 174 ms
+  // with every core busy and ten processes thrashing memory; quadratic rules take 4 s to a minute. A
+  // ratio of two sizes does not hold here: under memory load the large input falls out of cache and the
+  // small ones do not.
   it("does not backtrack quadratically on a long digit run", () => {
-    const digits = "9".repeat(32_000);
-    const started = Date.now();
+    const digits = "9".repeat(256_000);
+    const started = performance.now();
     expect(scrubSecretValues(digits)).toBe(digits);
-    // ~6ms when linear, ~910ms when quadratic: 200ms catches the regression
-    // with room for a loaded CI runner.
-    expect(Date.now() - started).toBeLessThan(200);
+    // wait-ok: 1 s is six times the slowest linear run seen loaded and a quarter of the fastest quadratic.
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 
   it("takes out a whole quoted value, with the other quote or escaped ones in it", () => {
@@ -377,11 +379,14 @@ describe("scrubSecretValues", () => {
     expect(scrubSecretValues('{"token": "null", "n": 1}')).toBe('{"token": "null", "n": 1}');
   });
 
+  // At eight times the sizes on which quadratic matching took 167 ms: 6 to 14 ms linear, up to 164 ms
+  // loaded as above, and about 10 s quadratic.
   it("stays linear on quoted values that never close", () => {
-    for (const text of ["password='\\".repeat(8_000), 'password="\\" '.repeat(8_000), "password=\"" + "\\a'".repeat(20_000)]) {
-      const started = Date.now();
+    for (const text of ["password='\\".repeat(64_000), 'password="\\" '.repeat(64_000), "password=\"" + "\\a'".repeat(160_000)]) {
+      const started = performance.now();
       scrubSecretValues(text);
-      expect(Date.now() - started).toBeLessThan(500);
+      // wait-ok: 1 s is six times the slowest linear run seen loaded and a tenth of quadratic.
+      expect(performance.now() - started, text.slice(0, 12)).toBeLessThan(1_000);
     }
   });
 

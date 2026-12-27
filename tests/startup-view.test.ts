@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -110,10 +110,18 @@ describe("awaitStartupSettled", () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(290); // waited: may be the old failure
     expect(before.outcome.kind).toBe("exited");
     new StartupReporter(path, 96, () => askedAt + 10).ended("failed", { reason: "fresh" });
-    const t0 = Date.now();
-    const fresh = await awaitLaunchedDaemon({ reportPath: path, readPid: () => null, isAlive: () => false, since: askedAt, appearTimeoutMs: 10_000, pollMs: 5 });
-    expect(Date.now() - t0).toBeLessThan(1_000);
-    expect(fresh.outcome).toMatchObject({ kind: "exited", report: { problem: { reason: "fresh" } } });
+    // "At once" is before the first poll: with the clock held, any wait would never end.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let fresh: Awaited<ReturnType<typeof awaitLaunchedDaemon>> | undefined;
+      const waiting = awaitLaunchedDaemon({ reportPath: path, readPid: () => null, isAlive: () => false, since: askedAt, appearTimeoutMs: 10_000, pollMs: 5 }).then((r) => { fresh = r; });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fresh).toBeDefined();
+      await waiting;
+      expect(fresh!.outcome).toMatchObject({ kind: "exited", report: { problem: { reason: "fresh" } } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says when the report could not be written", () => {

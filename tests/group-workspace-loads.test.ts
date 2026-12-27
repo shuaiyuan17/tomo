@@ -372,6 +372,9 @@ describe("a file an instruction file imports with @: the CLI reads it into the o
       expect(gate("Bash", { command: "true" }).allow || !runs).toBe(true);
     } finally {
       vi.useRealTimers();
+      // Removed inside this test's own limit: left to the next test's beforeEach, the removal of
+      // 50,000 folders outlasted the 10 s a hook has on a loaded machine.
+      rmSync(join(fx.ws, "junk"), { recursive: true, force: true });
     }
   }, 120_000);
 

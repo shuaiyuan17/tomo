@@ -14,6 +14,8 @@ const hook = {
   /** One-shot: fires right after the outermost registry lock is released —
    *  the first instant another process could take it and publish. */
   afterRegistryUnlock: null as null | (() => void),
+  /** Every call that went for a lock, taken or not. */
+  lockCalls: 0,
 };
 
 vi.mock("../src/file-lock.js", async (importOriginal) => {
@@ -21,6 +23,7 @@ vi.mock("../src/file-lock.js", async (importOriginal) => {
   return {
     ...actual,
     withFileLockSync: <T>(lockPath: string, fn: () => T, opts?: Parameters<typeof actual.withFileLockSync>[2]): T => {
+      hook.lockCalls++;
       const outermost = !actual.isFileLockHeldSync(lockPath);
       try {
         return actual.withFileLockSync(lockPath, fn, opts);
@@ -192,10 +195,9 @@ describe("registry writes under the advisory lock", () => {
 
 describe("registry hot path: no lock when nothing changes", () => {
   it("answers an unchanged reply target, title and participant without waiting for the lock", () => {
-    // A lock wait longer than the per-call budget below, so even ONE call that
-    // slips onto the lock path fails, and fails at that call (not after
-    // sixty waits).
-    const store = newSessionStore(1_000);
+    // Counted, not timed: a call that goes for any lock fails, at that call,
+    // however fast or slow its wait for the held one.
+    const store = newSessionStore();
     store.setSdkSessionId("telegram:-1", "sess-aaaa");
     store.setReplyTarget("telegram:-1", { channelName: "telegram", chatId: "-1" });
     store.setChatTitle("telegram:-1", "Ops");
@@ -210,9 +212,9 @@ describe("registry hot path: no lock when nothing changes", () => {
       ];
       for (let i = 0; i < 20; i++) {
         for (const [name, call] of calls) {
-          const started = Date.now();
+          const before = hook.lockCalls;
           call();
-          expect(Date.now() - started, `${name} #${i}`).toBeLessThan(500);
+          expect(hook.lockCalls - before, `${name} #${i}`).toBe(0);
         }
       }
     } finally {

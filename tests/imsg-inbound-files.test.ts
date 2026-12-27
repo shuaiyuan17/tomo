@@ -1,6 +1,18 @@
 import { existsSync, readdirSync, readFileSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, vi } from "vitest";
+
+// Every path the channel stats, to count how often a late file is looked at: a count where a duration
+// would be what a loaded machine stretches.
+const statted = vi.hoisted(() => [] as string[]);
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const stat = ((path: Parameters<typeof actual.stat>[0], ...rest: unknown[]) => {
+    statted.push(String(path));
+    return (actual.stat as (...args: unknown[]) => ReturnType<typeof actual.stat>)(path, ...rest);
+  }) as typeof actual.stat;
+  return { ...actual, stat, default: { ...actual, stat } };
+});
 import {
   startChannel,
   DM_GUID,
@@ -143,7 +155,7 @@ describe("imsg arbitrary file attachments", () => {
       const transcribeVoice = vi.fn(async (_path: string) => ({ text: "x", locale: "en-US" }));
       const { channel, children, handler } = await startChannel({ config: { fileStoreBaseDir: dir, transcribeVoice, audioArrivalWaitMs: 400 } });
 
-      const started = Date.now();
+      statted.length = 0;
       children[0].notifyMessage(inboundMessage({
         guid: "voice-guid-5",
         text: "",
@@ -154,7 +166,9 @@ describe("imsg arbitrary file attachments", () => {
       }));
       await waitFor(() => expect(handler).toHaveBeenCalledTimes(1), { timeout: 5_000 });
 
-      expect(Date.now() - started).toBeLessThan(1_500);
+      // One wait, a's: by its end the message's deadline has passed, so b is looked at once and not
+      // waited for (a wait of its own would look again each poll).
+      expect(statted.filter((path) => path === b)).toHaveLength(1);
       const msg = handler.mock.calls[0][0];
       expect(msg.text).toContain("a.caf (audio/x-caf, 100 B) NOT here yet — still downloading");
       expect(msg.text).toContain("b.caf (audio/x-caf, 100 B) NOT here yet");

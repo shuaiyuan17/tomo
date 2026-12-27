@@ -34,7 +34,9 @@ import { vi } from "vitest";
  *   else a new id per CLI process) and the uuids of the messages that started
  *   it (`user_message_uuids`; none for a turn the CLI started itself, `cliTurn`),
  *   after writing the turn's message to the transcript
- *   (`<sessionsDir>/<id>.jsonl`), as the CLI does before init;
+ *   (`<sessionsDir>/<id>.jsonl`). Earlier than the real CLI: at its init the
+ *   file exists, but the message reaches it on a flush timer, and a kill in
+ *   that window loses the whole turn (tests/cli-fake-parity.test.ts);
  * - sends `command_lifecycle` for each message: `queued` at the pull,
  *   `started` before the init of the turn it starts or after the echo that
  *   folds it into a running one, `completed` after a successful result (one
@@ -387,6 +389,9 @@ export class FakeQuery {
 
   /** The turn running now, if any. */
   get runningTurn(): FakeTurn | null { return this.running?.turn ?? null; }
+
+  /** Frames sent and not yet read: what a step sends, it sends at once, so a reader can see that nothing else follows. */
+  get unreadFrames(): number { return this.events.length; }
 
   private push(event: Record<string, unknown> | Sentinel): void {
     if (this.frozen || (this.dead && !("__throw" in event))) return;

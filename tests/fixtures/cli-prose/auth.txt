@@ -1,0 +1,6 @@
+# Auth lines (src/agent/api-errors.ts classifyTurnError, needsClaudeLogin; memory/verify-session.ts).
+# Captured from the CLI of SDK 0.3.358 by tests/cli-probe-errors.test.ts:
+Invalid API key · Fix external API key
+# Quoted where Tomo met them (api-errors.ts, live-session.ts resendAfterAuthFailure):
+Not logged in · Please run /login
+Invalid API key · Please run /login

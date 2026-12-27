@@ -7,12 +7,28 @@ import { getSdkSessionPath } from "../sessions/store.js";
 import type { LiveSessionManagerDeps } from "./live-session-manager-deps.js";
 
 /**
+ * The record kinds the CLI writes for its own bookkeeping. A file holding only
+ * these is one the CLI refuses to resume ("No conversation found"); one record
+ * of any other kind, an `attachment` alone included, and it resumes the file
+ * (tests/cli-probe-session.test.ts, each kind tried on its own).
+ */
+const BOOKKEEPING_RECORDS = new Set(["api-request-route", "api-request", "api-request-shape", "api-request-blob", "queue-operation", "atis-latch", "last-prompt"]);
+
+/**
  * Whether the CLI's transcript at `path` holds a conversation it can resume: a
- * `user` or `assistant` record. "no" only on evidence: the file is missing
- * (ENOENT), or it was read whole and every line parsed with neither kind among
- * them (a CLI killed before its first flush leaves its bookkeeping lines, an
- * `api-request-route`). An unreadable file or a line that does not parse is
- * "unknown", never "no".
+ * record of any kind but its bookkeeping (`BOOKKEEPING_RECORDS`), so a kind
+ * Tomo does not know counts as one. "no" only on evidence: the file is missing
+ * (ENOENT), or it was read whole and every line parsed as bookkeeping (a CLI
+ * killed before its first flush leaves an `api-request-route`). An unreadable
+ * file or a line that does not parse is "unknown", never "no". The whole file
+ * is read because a "no" needs every line, a torn last one included; a "yes"
+ * stops parsing at its first record, and the file this is asked of has at
+ * most one turn in it (`SessionLinkStore.noteRetryOfNew`).
+ *
+ * It and `transcriptHoldsMessage` (folded-steer.ts) read the same file and
+ * cannot disagree on a folded steer: the CLI writes the steer's `queued_command`
+ * attachment after the turn's own records, in order, so a file holding it
+ * holds a conversation here too.
  */
 export function transcriptHoldsConversation(path: string): "yes" | "no" | "unknown" {
   let text: string;
@@ -28,7 +44,7 @@ export function transcriptHoldsConversation(path: string): "yes" | "no" | "unkno
     if (!line.trim()) continue;
     let record: { type?: unknown };
     try { record = JSON.parse(line) as typeof record; } catch { unparsed = true; continue; }
-    if (record.type === "user" || record.type === "assistant") return "yes";
+    if (typeof record.type !== "string" || !BOOKKEEPING_RECORDS.has(record.type)) return "yes";
   }
   return unparsed ? "unknown" : "no";
 }
@@ -55,7 +71,7 @@ export class SessionLinkStore {
   private unpersistedLinks = new Set<string>();
   /** The id each session started as a NEW conversation was given (sdkOptions newSdkSessionId). */
   private readonly plannedIds = new WeakMap<RuntimeSession, string>();
-  /** Keys whose next build is the R1 retry of a new conversation's turn, with the id it was planned with (`noteRetryOfNew`). */
+  /** Keys whose next build is the R1 retry of a new conversation's first turn, with the id it was planned with (`noteRetryOfNew`). */
   private readonly retriesOfNew = new Map<string, string>();
 
   constructor(private readonly deps: Pick<LiveSessionManagerDeps, "getSdkSessionId" | "setSdkSessionId" | "opencode">, private readonly host: SessionLinkStoreHost) {}
@@ -72,13 +88,16 @@ export class SessionLinkStore {
 
   /**
    * The R1 retry of `session`'s turn is about to resume the key's link: when
-   * that link is the id `session` started a new conversation under (stored at
-   * `init`), the next build asks `nothingToResume` whether the CLI ever wrote
-   * that conversation down.
+   * that turn is the first of a new conversation (`session` was planned with
+   * the linked id, stored at `init`, and has no result yet), the next build
+   * asks `nothingToResume` whether the CLI ever wrote that conversation down.
+   * Only the first turn: it has no history a fresh start could lose, and its
+   * link proves Tomo saw the file where it looks (`linkAtInit`). A session with
+   * a result always resumes, as the CLI finds its own file by id wherever it is.
    */
   noteRetryOfNew(key: string, session: RuntimeSession): void {
     const planned = this.plannedIds.get(session);
-    if (planned !== undefined && this.deps.getSdkSessionId(key) === planned) this.retriesOfNew.set(key, planned);
+    if (planned !== undefined && session.lastResult === null && this.deps.getSdkSessionId(key) === planned) this.retriesOfNew.set(key, planned);
     else this.retriesOfNew.delete(key);
   }
 
@@ -87,8 +106,12 @@ export class SessionLinkStore {
    * `linkedId`, names a conversation the CLI never wrote down: a CLI killed
    * before its first flush leaves a file with no conversation in it, and the
    * CLI refuses to resume it ("No conversation found") or to start a new one
-   * under its id. Read once the dead CLI has exited (the build waits for it),
-   * so a SIGTERM's last flush is in. Consumes the note.
+   * under its id. Read when the build has waited for the dead CLI to exit, so a
+   * SIGTERM's last flush is in; that wait is bounded (IDLE_REAP_CLOSE_WAIT_MS)
+   * and the build goes on after it. A CLI still writing then can only add the
+   * turn's records to a file the retry no longer uses: a stray file under the
+   * old id, no history lost (the turn is the conversation's first). Consumes
+   * the note.
    */
   nothingToResume(key: string, linkedId: string | undefined): boolean {
     const noted = this.retriesOfNew.get(key);

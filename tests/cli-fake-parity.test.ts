@@ -154,10 +154,11 @@ describe("the turn harness's fake (scripted-sdk) against the real CLI", { timeou
       cleanups.push(() => rmSync(sessionsDir, { recursive: true, force: true }));
       const env: Record<string, string> = eager ? { CLAUDE_CODE_EAGER_FLUSH: "1" } : {};
       let realAtInit = { exists: false, holdsMessage: !eager };
-      // Read as init arrives. Without eager flush that is about 100 ms before
-      // the CLI's flush timer fires (docs/cli-contract.md, Findings): a run the
-      // timer won is run again.
-      for (let run = 1; run <= 5 && realAtInit.holdsMessage !== eager; run++) {
+      // Read as init arrives. With eager flush the message is there by then:
+      // one read. Without it that is about 100 ms before the CLI's flush timer
+      // fires (docs/cli-contract.md, Findings): a run the timer won is run
+      // again, up to five times.
+      for (let run = 1; run <= (eager ? 1 : 5) && realAtInit.holdsMessage !== eager; run++) {
         const dirs = probeDirs();
         const s = openCli(api, { dirs, sessionId: randomUUID(), env: probeEnv(dirs, api, env) });
         s.send("hello");

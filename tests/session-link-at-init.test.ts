@@ -57,6 +57,10 @@ describe("whether a CLI transcript holds a conversation", () => {
     ["an assistant record", line({ type: "assistant", uuid: "a1" }), "yes"],
     ["a conversation record, then a torn line", line({ type: "user", uuid: "u1" }) + "{\"type\":\"assi", "yes"],
     ["a line that does not parse and none that holds a conversation", line({ type: "api-request-route" }) + "{\"type\":\"us", "unknown"],
+    ["every bookkeeping kind the CLI refuses to resume, and nothing else", ["api-request-route", "api-request", "api-request-shape", "api-request-blob", "queue-operation", "atis-latch", "last-prompt"].map((type) => line({ type })).join(""), "no"],
+    ["an attachment alone, which the CLI resumes", line({ type: "api-request-route" }) + line({ type: "attachment", attachment: { type: "date" } }), "yes"],
+    ["a kind Tomo does not know", line({ type: "api-request-route" }) + line({ type: "some-new-kind" }), "yes"],
+    ["a record with no type", line({ type: "api-request-route" }) + line({ uuid: "u1" }), "yes"],
   ])("%s", (_label, text, expected) => {
     const dir = mkdtempSync(join(tmpdir(), "tomo-holds-"));
     try {

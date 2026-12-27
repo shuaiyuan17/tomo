@@ -40,8 +40,9 @@ import { vi } from "vitest";
  *   real CLI writes it on a flush timer after the request: a CLI killed before
  *   that leaves a file with no conversation in it (both observed on the CLI
  *   of SDK 0.3.358, tests/cli-fake-parity.test.ts);
- * - refuses to resume a conversation whose file is missing or holds no
- *   `user` or `assistant` line: its first message gets no init and no
+ * - refuses to resume a conversation whose file is missing or holds only
+ *   the CLI's bookkeeping (`api-request-route` and its like; an `attachment`
+ *   alone is resumed): its first message gets no init and no
  *   lifecycle frame, only an unstamped `error_during_execution` result with
  *   zero turns, "No conversation found with session ID: <id>" and
  *   `startup_failure_reason: "resume_target_not_found"`, under a new session
@@ -169,6 +170,8 @@ const TERMINAL = (s: ScriptStep): boolean =>
   "result" in s || "throws" in s || "end" in s || "exit" in s || "signal" in s || "hang" in s;
 
 /** The SDK transport's error for a child that died (`getProcessExitError` in the bundled sdk.mjs), with the `errorClass` it carries. */
+/** The record kinds the real CLI refuses to resume a file of (tests/cli-probe-session.test.ts): kept apart from Tomo's own list on purpose. */
+const REFUSED_KINDS = new Set(["api-request-route", "api-request", "api-request-shape", "api-request-blob", "queue-operation", "atis-latch", "last-prompt"]);
 const exitMessage = (code: number): string => `Claude Code process exited with code ${code}`;
 export const signalMessage = (signal: string): string => `Claude Code process terminated by signal ${signal}`;
 const childDied = (code: number | null, signal?: string): Error => signal
@@ -522,14 +525,14 @@ export class FakeQuery {
     if (this.sdk.sessionsDir && !this.frozen) appendFileSync(join(this.sdk.sessionsDir, `${this.sessionId}.jsonl`), `${JSON.stringify(line)}\n`);
   }
 
-  /** Resuming a conversation whose file holds none (or cannot be read): the CLI refuses it at its first message. */
+  /** Resuming a conversation whose file holds only bookkeeping (or cannot be read): the CLI refuses it at its first message. */
   private refusesResume(): boolean {
     const id = this.options.resume;
     if (id === undefined || this.sdk.sessionsDir === undefined) return false;
     let text: string;
     try { text = readFileSync(join(this.sdk.sessionsDir, `${id}.jsonl`), "utf8"); } catch { return true; }
     return !text.split("\n").some((line) => {
-      try { return ["user", "assistant"].includes(String((JSON.parse(line) as { type?: unknown }).type)); } catch { return false; }
+      try { return !REFUSED_KINDS.has(String((JSON.parse(line) as { type?: unknown }).type)); } catch { return false; }
     });
   }
 

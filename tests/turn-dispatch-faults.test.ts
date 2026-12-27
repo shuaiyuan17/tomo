@@ -1080,6 +1080,26 @@ describe("a CLI killed by a signal", () => {
     await expectHealthy(h);
   });
 
+  it("a later turn's CLI killed, its transcript not where Tomo looks: the retry resumes the conversation, whose history it would otherwise lose [R1, F18]", async () => {
+    const h = createTurnHarness({ eagerFlush: false });
+    // The CLI writes elsewhere than Tomo derives (an inherited config dir, a renamed volume).
+    const elsewhere = join(config.sdkSessionsDir, "elsewhere");
+    mkdirSync(elsewhere);
+    scriptedSdk.sessionsDir = elsewhere;
+    scriptedSdk.script([{ text: "a1" }, { result: "success" }], [{ signal: "SIGKILL" }], [{ text: "b1" }, { result: "success" }]);
+    const first = h.send("one");
+    await h.settle();
+    expect(resolvedWith(first)).toBe("a1");
+    const t = h.send("two");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("b1");
+    const id = h.opens[0]!.plannedId!;
+    expect(h.opens[1]).toEqual({ key: OWNER, resumeId: id });
+    expect(h.links.get(OWNER)).toBe(id);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
   it("the same with eager flush: the message was written by init, and the retry resumes the conversation [R1]", async () => {
     const h = createTurnHarness();
     scriptedSdk.script([{ signal: "SIGKILL" }], [{ text: "f1" }, { result: "success" }]);

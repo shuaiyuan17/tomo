@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createSdkMcpServer, tool, type SDKMessage, type SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
@@ -270,6 +270,50 @@ describe("the window in which a killed CLI loses the turn", { timeout: 60_000 },
     }
   });
 
+  it("a file with no user or assistant record: resumed when it holds an attachment, refused when it holds only the CLI's bookkeeping; Tomo's predicate agrees on each", async () => {
+    const api = await fakeApi();
+    const dirs = probeDirs();
+    const env = probeEnv(dirs, api, { CLAUDE_CODE_EAGER_FLUSH: "1" });
+    const s = openCli(api, { dirs, env, sessionId: randomUUID() });
+    s.send("FIRST");
+    await api.answer({ text: "done" });
+    await s.frame("the result", isResult);
+    const id = s.sessionId()!;
+    await s.kill();
+    const lines = readFileSync(s.sessionFile(), "utf8").split("\n").filter(Boolean);
+    const kind = (line: string) => { const record = JSON.parse(line) as { type?: string; attachment?: { type?: string } }; return record.type === "attachment" ? `attachment/${record.attachment?.type}` : String(record.type); };
+    const bookkeeping = (k: string) => !k.startsWith("attachment/") && k !== "user" && k !== "assistant";
+    const variants: Array<[string, (k: string) => boolean]> = [
+      ["the turn's bookkeeping records", bookkeeping],
+      ["the turn's attachments", (k) => k.startsWith("attachment/")],
+      ["one date attachment", (k) => k === "attachment/date"],
+    ];
+    const seen: Record<string, { resumed: boolean; predicate: string }> = {};
+    for (const [label, keep] of variants) {
+      const other = randomUUID();
+      const file = join(dirname(s.sessionFile()), `${other}.jsonl`);
+      const kept = lines.filter((line) => keep(kind(line)));
+      expect(kept.length, label).toBeGreaterThan(0);
+      writeFileSync(file, `${kept.map((line) => line.split(id).join(other)).join("\n")}\n`);
+      // Read before the resume, which writes its own turn into the file.
+      const predicate = transcriptHoldsConversation(file);
+      const r = openCli(api, { dirs, env, resume: other });
+      r.send("SECOND");
+      const resumed = await Promise.race([r.frame("the result", isResult).then(() => false), api.request(api.requests.length + 1).then(() => true)]);
+      seen[label] = { resumed, predicate };
+      while (api.waiting > 0) await api.answer({ text: "done" });
+      await r.kill();
+    }
+    expect(seen).toEqual({
+      "the turn's bookkeeping records": { resumed: false, predicate: "no" },
+      "the turn's attachments": { resumed: true, predicate: "yes" },
+      "one date attachment": { resumed: true, predicate: "yes" },
+    });
+    // Each bookkeeping kind of a real turn is one the predicate knows: an unknown kind would count as a conversation.
+    const unknown = [...new Set(lines.map(kind).filter(bookkeeping))].filter((k) => transcriptHoldsConversation(writeOne(dirs.cwd, `{"type":"${k}"}`)) !== "no");
+    expect(unknown).toEqual([]);
+  });
+
   it("a resume of a conversation the CLI never wrote ends at once: 'No conversation found', zero turns, a typed startup_failure_reason", async () => {
     const api = await fakeApi();
     const missing = randomUUID();
@@ -317,7 +361,7 @@ describe("the system prompt on a resume", { timeout: 60_000 }, () => {
 
 /** Findings this file pins (docs/cli-contract.md, Findings): a fix flips one, and its test then says so. */
 const PINNED = {
-  // Read from the env Tomo builds for an owner's, a group's and a task's session (sdk-options.ts buildSdkEnv); true when every one sets it, false while finding 4 was open.
+  // Read from the env Tomo builds for an owner's, a group's and a task's session (sdk-options.ts buildSdkEnv); true when every one sets it (finding 4: without it a SIGKILL right after init loses the turn's message).
   eagerFlushInTomoEnv: await (async () => {
     const { buildSdkEnv } = await import("../src/agent/sdk-options.js");
     const model = "claude-sonnet-4-6";
@@ -328,6 +372,13 @@ const PINNED = {
     ].every((env) => env.CLAUDE_CODE_EAGER_FLUSH === "1");
   })(),
 };
+
+/** A file of one line, in a new folder under `root`. */
+function writeOne(root: string, line: string): string {
+  const file = join(mkdtempSync(join(root, "one-")), "s.jsonl");
+  writeFileSync(file, `${line}\n`);
+  return file;
+}
 
 /** The CLI writes the session file on a timer: wait for the record, bounded, never for a clock. */
 async function waitForRecord(s: ProbeSession, met: (record: Record<string, unknown>) => boolean): Promise<void> {

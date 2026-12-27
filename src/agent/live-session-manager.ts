@@ -662,8 +662,8 @@ export class LiveSessionManager {
     // (sessionForTurn): what it needs may differ by then.
     const sharedPrompt = this.deps.promptVariant?.(key).shared === true;
     let linkedId = this.deps.getSdkSessionId(key) ?? this.links.backToClaudeLink(key);
-    // The R1 retry of a new conversation whose CLI died before it wrote the
-    // conversation down: nothing to resume, and the CLI will not start a new
+    // The R1 retry of a new conversation's first turn whose CLI died before it
+    // wrote the conversation down: nothing to resume, and the CLI will not start a new
     // one under that id. The link is dropped, as for a conversation the CLI
     // reports missing, and the retry starts a new one.
     if (this.linkStore.nothingToResume(key, linkedId)) {
@@ -1543,7 +1543,7 @@ export class LiveSessionManager {
    * conversation the first attempt ran in. Only a true resume failure
    * invalidates the persisted SDK session id: "Session is closed" means the
    * child went away, the JSONL is intact and the retry resumes it. Except a
-   * new conversation the CLI never wrote down: the build finds nothing to
+   * new conversation's first turn the CLI never wrote down: the build finds nothing to
    * resume and starts a new one (`noteRetryOfNew`), whose file holds no steer
    * folded into the dead attempt, so such a steer still runs on its own.
    */

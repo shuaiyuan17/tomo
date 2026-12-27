@@ -21,6 +21,7 @@ describe("sleepSync", () => {
   it("returns at once for a zero wait", () => {
     const started = performance.now();
     sleepSync(0);
+    // wait-ok: a zero taken as "no limit" would block for good; any finite bound tells them apart.
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 

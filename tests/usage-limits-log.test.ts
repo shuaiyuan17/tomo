@@ -288,14 +288,29 @@ describe("QuotaGateReader (a fresh usage read before the gate decides, when the 
   });
 
   it("waits at most the bound for a read that hangs, joins it rather than starting another, and throttles after", async () => {
-    const log = new LimitsLog(home, () => clock);
-    let calls = 0;
-    const gate = new QuotaGateReader({ path: log.path, now: () => clock, refresh: () => { calls++; return new Promise(() => {}); } });
-    const started = Date.now();
-    await gate.ensureFresh(30);
-    await gate.ensureFresh(30);
-    expect(calls).toBe(1);
-    expect(Date.now() - started).toBeLessThan(2_000);
+    // On a fake clock: each wait is over once its 30 ms have passed, however busy the machine.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const log = new LimitsLog(home, () => clock);
+      let calls = 0;
+      const gate = new QuotaGateReader({ path: log.path, now: () => clock, refresh: () => { calls++; return new Promise(() => {}); } });
+      let waited = 0;
+      const first = gate.ensureFresh(30).then(() => { waited++; });
+      await vi.advanceTimersByTimeAsync(29);
+      expect(waited).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(waited).toBe(1);
+      // The second joins the read still hanging: it waits its own bound for it, and starts no other.
+      const second = gate.ensureFresh(30).then(() => { waited++; });
+      await vi.advanceTimersByTimeAsync(29);
+      expect(waited).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(calls).toBe(1);
+      expect(waited).toBe(2);
+      await Promise.all([first, second]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a failing read is logged, never thrown, costs the wait once, and the gate still answers from the file", async () => {

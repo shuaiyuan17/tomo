@@ -81,6 +81,17 @@ async function refusal(work: Promise<unknown>): Promise<string> {
   throw new Error("fetched");
 }
 
+/**
+ * The same fetch twice at once, with the deadline under test and with twice that, the longer started
+ * first: "gave up at its deadline" is the near one ending first. Their timers fire in order however slow
+ * the machine, where a budget in ms around one fetch is what a loaded runner overshoots.
+ */
+function nearAndFar(timeoutMs: number): { near: Promise<string>; first: Promise<"near" | "far"> } {
+  const far = refusal(safeFetch(at("public.test"), options({ timeoutMs: 2 * timeoutMs })));
+  const near = refusal(safeFetch(at("public.test"), options({ timeoutMs })));
+  return { near, first: Promise.race([near.then(() => "near" as const), far.then(() => "far" as const, () => "far" as const)]) };
+}
+
 describe("safeFetch", () => {
   it("fetches a public page", async () => {
     const got = await safeFetch(at("public.test"), options());
@@ -158,9 +169,9 @@ describe("safeFetch", () => {
 
   it("gives up at its deadline, a server that never answers included", async () => {
     handler = () => { /* never answers */ };
-    const started = Date.now();
-    expect(await refusal(safeFetch(at("public.test"), options({ timeoutMs: 300 })))).toBe("timeout");
-    expect(Date.now() - started).toBeLessThan(1_500);
+    const { near, first } = nearAndFar(300);
+    expect(await near).toBe("timeout");
+    expect(await first).toBe("near");
   });
 
   it("gives up at its deadline while a body trickles in", async () => {
@@ -173,9 +184,9 @@ describe("safeFetch", () => {
       res.writeHead(200, { "content-encoding": "gzip" });
       res.write(gzipSync(Buffer.alloc(4096)).subarray(0, 100)); /* and then nothing */
     };
-    const started = Date.now();
-    expect(await refusal(safeFetch(at("public.test"), options({ timeoutMs: 400 })))).toBe("timeout");
-    expect(Date.now() - started).toBeLessThan(1_500);
+    const { near, first } = nearAndFar(400);
+    expect(await near).toBe("timeout");
+    expect(await first).toBe("near");
   });
 
   it("stops reading once the head is in, however long the page", async () => {

@@ -107,7 +107,9 @@ describe("neutralizeTomoEventTags", () => {
     ];
     const started = performance.now();
     for (const text of hostile) neutralizeTomoEventTags(text);
-    // Quadratic work on these would take minutes.
+    // A ratio of two sizes does not hold here: the large input's allocations cost more than four small ones'
+    // under load (a ratio of 2.3 for linear work).
+    // wait-ok: quadratic work on these takes minutes, linear 0.1 s (0.5 s loaded); 10 s tells them apart anywhere.
     expect(performance.now() - started).toBeLessThan(10_000);
   });
 

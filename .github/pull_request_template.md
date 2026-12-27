@@ -50,6 +50,19 @@ pure refactor but not for a behavior change.
 
 - Tested on: <!-- macOS 15.x / Ubuntu 24.04 / ... ; iMessage paths need a Mac -->
 
+<!--
+When CI's "Tests weakened" step lists findings (a test or test file removed, a skip,
+fewer assertions, a fixture or snapshot rewritten, a baseline moved the wrong way, a
+lint rule loosened, the guard itself changed), say why, one line per kind, under this
+heading (uncommented). CI reads it from the event that started the run: after
+editing, push again or close and reopen the PR (a re-run reads the old text).
+See docs/regression-confidence.md.
+
+## Tests weakened
+
+- removed tests: <why>
+-->
+
 ## Checklist
 
 - [ ] `npm run lint && npm run build && npm test` pass locally

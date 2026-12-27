@@ -24,6 +24,7 @@
     "test:coverage": "vitest run --coverage",
     "lint": "eslint src/ tests/ web/",
     "typecheck:tests": "node scripts/typecheck-tests.mjs",
+    "tests:weakened": "node scripts/weakened-tests.mjs",
     "prepublishOnly": "npm run build",
     "test:e2e": "npm run build && npm run test:e2e:ci",
     "test:e2e:ci": "vitest run --config vitest.e2e.config.ts",

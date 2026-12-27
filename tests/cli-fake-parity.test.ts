@@ -66,7 +66,7 @@ async function realTurn(replies: ModelReply[], opts: { hold?: boolean; interrupt
 }
 
 /** The same turn on the turn harness's fake. */
-async function scriptedTurn(steps: ScriptStep[], opts: { interrupt?: boolean; sessionsDir?: string; onInit?: (fake: FakeQuery) => void } = {}): Promise<Frame[]> {
+async function scriptedTurn(steps: ScriptStep[], opts: { interrupt?: boolean; sessionsDir?: string; onInit?: (fake: FakeQuery) => void; releaseAtInit?: string; query?: ConstructorParameters<typeof FakeQuery>[3] } = {}): Promise<Frame[]> {
   const sdk = new ScriptedSdk();
   if (opts.sessionsDir) sdk.sessionsDir = opts.sessionsDir;
   sdk.script(steps);
@@ -74,16 +74,22 @@ async function scriptedTurn(steps: ScriptStep[], opts: { interrupt?: boolean; se
     yield { type: "user", uuid: randomUUID(), message: { role: "user", content: [{ type: "text", text: "hello" }] } };
     await new Promise(() => {});
   }
-  const fake = new FakeQuery(sdk, prompt() as never, "dm:owner", {});
+  const fake = new FakeQuery(sdk, prompt() as never, "dm:owner", opts.query ?? {});
   sdk.queries.push(fake);
   cleanups.push(() => fake.close());
   const frames: Frame[] = [];
   const reader = fake[Symbol.asyncIterator]();
   for (;;) {
-    const { value: frame, done } = await reader.next();
+    let next: IteratorResult<Record<string, unknown>>;
+    // A stream that fails (a refused resume) ends the turn as the SDK's error would.
+    try { next = await reader.next(); } catch { break; }
+    const { value: frame, done } = next;
     if (done) break;
     frames.push(frame as Frame);
-    if (frame.type === "system" && frame.subtype === "init") opts.onInit?.(fake);
+    if (frame.type === "system" && frame.subtype === "init") {
+      opts.onInit?.(fake);
+      if (opts.releaseAtInit) sdk.gates.release(opts.releaseAtInit);
+    }
     if (opts.interrupt && frame.type === "assistant") void fake.interrupt();
     if (frame.type === "command_lifecycle" && (frame.state === "completed" || frame.state === "cancelled")) break;
     // After an error result the fake may send nothing more: read what it sent with it, then stop.
@@ -101,8 +107,6 @@ const KNOWN = {
   scriptedNoLifecycleAfterErrorResult: true,
   /** scripted-sdk: an interrupt during a tool call is "[Request interrupted by user for tool use]" after a tool_result for the call on the real CLI; the fake sends neither the result nor that wording. */
   scriptedInterruptWording: true,
-  /** scripted-sdk: writes a turn's message to the session file before init; the real CLI writes it on a timer, so at init the file holds no conversation (it exists: other records). */
-  scriptedWritesMessageBeforeInit: true,
   /** agent-mocks: no init, no command_lifecycle, no stamps on frames or results by default (stampUserUuids). */
   agentMocksNoInitLifecycleStamps: true,
 };
@@ -143,33 +147,58 @@ describe("the turn harness's fake (scripted-sdk) against the real CLI", { timeou
     expect(fake).toEqual(["lifecycle:queued", "lifecycle:started", "init+named", "assistant:tool_use+named", "user:text", "result:error_during_execution!+named", "lifecycle:cancelled"]);
   });
 
-  it("the session file at init: the real CLI's exists without the turn's message; the fake's holds it", async () => {
+  it("the session file at init, with eager flush (Tomo's env) and without: the real CLI's and the fake's hold the turn's message alike", async () => {
     const api = await fakeApi();
-    let realAtInit = { exists: false, holdsMessage: true };
-    // Read as init arrives, about 100 ms before the CLI's flush timer fires
-    // (docs/cli-contract.md, Findings). A run the timer won is run again.
-    for (let run = 1; run <= 5 && realAtInit.holdsMessage; run++) {
-      const dirs = probeDirs();
-      const s = openCli(api, { dirs, sessionId: randomUUID() });
-      s.send("hello");
-      await s.frame("init", (frame) => frame.type === "system" && frame.subtype === "init");
-      realAtInit = { exists: existsSync(s.sessionFile()), holdsMessage: s.records().some((record) => record.type === "user") };
-      await api.answer({ text: "hi" });
-      await s.frame("the result", (frame: SDKMessage) => frame.type === "result");
+    for (const eager of [true, false]) {
+      const sessionsDir = mkdtempSync(join(homedir(), "fake-sessions-"));
+      cleanups.push(() => rmSync(sessionsDir, { recursive: true, force: true }));
+      const env: Record<string, string> = eager ? { CLAUDE_CODE_EAGER_FLUSH: "1" } : {};
+      let realAtInit = { exists: false, holdsMessage: !eager };
+      // Read as init arrives. Without eager flush that is about 100 ms before
+      // the CLI's flush timer fires (docs/cli-contract.md, Findings): a run the
+      // timer won is run again.
+      for (let run = 1; run <= 5 && realAtInit.holdsMessage !== eager; run++) {
+        const dirs = probeDirs();
+        const s = openCli(api, { dirs, sessionId: randomUUID(), env: probeEnv(dirs, api, env) });
+        s.send("hello");
+        await s.frame("init", (frame) => frame.type === "system" && frame.subtype === "init");
+        realAtInit = { exists: existsSync(s.sessionFile()), holdsMessage: s.records().some((record) => record.type === "user") };
+        await api.answer({ text: "hi" });
+        await s.frame("the result", (frame: SDKMessage) => frame.type === "result");
+      }
+      expect(realAtInit, `eager flush ${eager}`).toEqual({ exists: true, holdsMessage: eager });
+
+      let fakeAtInit = { exists: false, holdsMessage: !eager };
+      // Held after init: the fake plays its steps in one burst, so its next model frame would come before init is read.
+      await scriptedTurn([{ gate: "read" }, { text: "hi" }, { result: "success" }], {
+        sessionsDir,
+        query: { env },
+        releaseAtInit: "read",
+        onInit: (fake) => {
+          const file = join(sessionsDir, `${fake.sessionId}.jsonl`);
+          fakeAtInit = { exists: existsSync(file), holdsMessage: existsSync(file) && readFileSync(file, "utf-8").includes("\"type\":\"user\"") };
+        },
+      });
+      expect(fakeAtInit, `eager flush ${eager}`).toEqual(realAtInit);
     }
-    expect(realAtInit).toEqual({ exists: true, holdsMessage: false });
+  });
+
+  it("a resume of a conversation never written down: one unstamped error result, no init, no lifecycle, alike", async () => {
+    const api = await fakeApi();
+    const missing = randomUUID();
+    const s = openCli(api, { resume: missing });
+    s.send("hello");
+    await s.frame("the result", (frame: SDKMessage) => frame.type === "result");
+    await waitFor("the stream to end", () => s.ended() !== undefined, s.trace);
+    const real = sketches(s.frames as Frame[]);
+    expect(real).toEqual(["result:error_during_execution!"]);
 
     const sessionsDir = mkdtempSync(join(homedir(), "fake-sessions-"));
     cleanups.push(() => rmSync(sessionsDir, { recursive: true, force: true }));
-    let fakeAtInit = { exists: false, holdsMessage: false };
-    await scriptedTurn([{ text: "hi" }, { result: "success" }], {
-      sessionsDir,
-      onInit: (fake) => {
-        const file = join(sessionsDir, `${fake.sessionId}.jsonl`);
-        fakeAtInit = { exists: existsSync(file), holdsMessage: existsSync(file) && readFileSync(file, "utf-8").includes("\"type\":\"user\"") };
-      },
-    });
-    expect(fakeAtInit).toEqual({ exists: true, holdsMessage: KNOWN.scriptedWritesMessageBeforeInit });
+    const fakeFrames = await scriptedTurn([{ text: "never" }, { result: "success" }], { sessionsDir, query: { resume: missing } });
+    expect(sketches(fakeFrames)).toEqual(real);
+    const pick = (frame: Frame | undefined) => ({ subtype: frame?.subtype, num_turns: frame?.num_turns, errors: frame?.errors, startup_failure_reason: frame?.startup_failure_reason });
+    expect(pick(fakeFrames[0])).toEqual(pick(s.frames[0] as Frame));
   });
 });
 

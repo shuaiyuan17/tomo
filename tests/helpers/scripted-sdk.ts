@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { vi } from "vitest";
 
@@ -33,10 +33,21 @@ import { vi } from "vitest";
  *   resumed id, `options.resume`, else the planned one, `options.sessionId`,
  *   else a new id per CLI process) and the uuids of the messages that started
  *   it (`user_message_uuids`; none for a turn the CLI started itself, `cliTurn`),
- *   after writing the turn's message to the transcript
- *   (`<sessionsDir>/<id>.jsonl`). Earlier than the real CLI: at its init the
- *   file exists, but the message reaches it on a flush timer, and a kill in
- *   that window loses the whole turn (tests/cli-fake-parity.test.ts);
+ *   after creating the transcript (`<sessionsDir>/<id>.jsonl`) with a
+ *   bookkeeping line (`api-request-route`). With `CLAUDE_CODE_EAGER_FLUSH` in
+ *   its env, as Tomo sets it (sdk-options.ts), the turn's message is written
+ *   there before init; without it, at the turn's next model frame, as the
+ *   real CLI writes it on a flush timer after the request: a CLI killed before
+ *   that leaves a file with no conversation in it (both observed on the CLI
+ *   of SDK 0.3.358, tests/cli-fake-parity.test.ts);
+ * - refuses to resume a conversation whose file is missing or holds no
+ *   `user` or `assistant` line: its first message gets no init and no
+ *   lifecycle frame, only an unstamped `error_during_execution` result with
+ *   zero turns, "No conversation found with session ID: <id>" and
+ *   `startup_failure_reason: "resume_target_not_found"`, under a new session
+ *   id; then the child exits with code 1 and the stream fails "Claude Code
+ *   returned an error result" (observed, tests/cli-probe-session.test.ts). A
+ *   file it cannot read is refused too (not observed);
  * - sends `command_lifecycle` for each message: `queued` at the pull,
  *   `started` before the init of the turn it starts or after the echo that
  *   folds it into a running one, `completed` after a successful result (one
@@ -339,7 +350,9 @@ export class FakeQuery {
   private dead = false;
   /** The process that owns this CLI died (`freeze()`): nothing more is pulled, run, emitted or written, and nothing waiting on it resumes. */
   private frozen = false;
-  /** Transcript lines the CLI holds until the turn's next model frame (folded messages). */
+  /** `CLAUDE_CODE_EAGER_FLUSH` in its env: a turn's message is written before its init, not at its next model frame. */
+  private readonly eagerFlush: boolean;
+  /** Transcript lines the CLI holds until the turn's next model frame (folded messages; without eager flush, a turn's messages too). */
   private unflushed: string[] = [];
   /** An interrupt came before the first turn: that turn starts aborted. */
   private latched = false;
@@ -358,6 +371,7 @@ export class FakeQuery {
       replays: options.extraArgs !== undefined && "replay-user-messages" in options.extraArgs,
     };
     this.sessionId = options.resume ?? options.sessionId ?? `sdk-${key}-${sdk.nextId()}`;
+    this.eagerFlush = options.env?.CLAUDE_CODE_EAGER_FLUSH === "1";
     this.transport = {
       process: {
         exitCode: null,
@@ -419,6 +433,11 @@ export class FakeQuery {
         this.sdk.event(`sdk${this.n}:pull:${messageText(msg)}${note !== undefined ? ":noted" : ""}`);
         // Pulled after the child died: the SDK's write fails, no turn takes it.
         if (this.dead) return;
+        // Refused at its first message, before any frame of a turn.
+        if (this.turns.length === 0 && !this.running && this.queued.length === 0 && this.refusesResume()) {
+          this.refuseResume();
+          return;
+        }
         this.lifecycle(uuid, "queued");
         if (this.running || this.queued.length > 0) { this.queued.push(msg); continue; }
         void this.runTurn([msg], false);
@@ -446,7 +465,12 @@ export class FakeQuery {
     this.running = running;
     this.sdk.turnStarted(this.key);
     try {
-      for (const m of messages) this.writeTranscript({ type: "user", uuid: m.uuid, sessionId: this.sessionId });
+      if (messages.length > 0) this.writeTranscript({ type: "api-request-route", sessionId: this.sessionId });
+      for (const m of messages) {
+        const line = { type: "user", uuid: m.uuid, sessionId: this.sessionId };
+        if (this.eagerFlush) this.writeTranscript(line);
+        else this.unflushed.push(`${JSON.stringify(line)}\n`);
+      }
       for (const m of messages) this.lifecycle(m.uuid!, "started");
       // Every turn opens with init, naming the messages it was started with (none for one the CLI started).
       this.push({
@@ -496,6 +520,31 @@ export class FakeQuery {
 
   private writeTranscript(line: Record<string, unknown>): void {
     if (this.sdk.sessionsDir && !this.frozen) appendFileSync(join(this.sdk.sessionsDir, `${this.sessionId}.jsonl`), `${JSON.stringify(line)}\n`);
+  }
+
+  /** Resuming a conversation whose file holds none (or cannot be read): the CLI refuses it at its first message. */
+  private refusesResume(): boolean {
+    const id = this.options.resume;
+    if (id === undefined || this.sdk.sessionsDir === undefined) return false;
+    let text: string;
+    try { text = readFileSync(join(this.sdk.sessionsDir, `${id}.jsonl`), "utf8"); } catch { return true; }
+    return !text.split("\n").some((line) => {
+      try { return ["user", "assistant"].includes(String((JSON.parse(line) as { type?: unknown }).type)); } catch { return false; }
+    });
+  }
+
+  /** The refusal as observed: one unstamped result, under a new id, then the child's exit and the SDK's error. */
+  private refuseResume(): void {
+    this.sdk.event(`sdk${this.n}:refused:${this.options.resume}`);
+    this.push({
+      type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0,
+      errors: [`No conversation found with session ID: ${this.options.resume}`],
+      startup_failure_reason: "resume_target_not_found",
+      session_id: `sdk-${this.key}-${this.sdk.nextId()}`, total_cost_usd: 0, duration_ms: 0,
+      usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    });
+    this.exitChild(1);
+    this.push({ __throw: Object.assign(new Error("Claude Code returned an error result"), { errorClass: "error_result", startupFailureReason: "resume_target_not_found" }) });
   }
 
   private flushTranscript(): void {
@@ -735,6 +784,8 @@ export class FakeQuery {
       this.running.abort.resolve();
     }
     const signal = this.sdk.closeSignal;
+    // The SDK ends a closed child with SIGTERM, on which the CLI writes out what it held (observed); a SIGKILL writes nothing.
+    if (!this.dead && signal !== "SIGKILL") this.flushTranscript();
     if (signal && !this.dead) this.closeError = childDied(null, signal);
     const w = this.wake;
     this.wake = null;

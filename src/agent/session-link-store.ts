@@ -1,10 +1,37 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { config } from "../config.js";
 import { log } from "../logger.js";
 import type { RuntimeId } from "../runtime/ids.js";
 import type { RuntimeSession } from "../runtime/session.js";
 import { getSdkSessionPath } from "../sessions/store.js";
 import type { LiveSessionManagerDeps } from "./live-session-manager-deps.js";
+
+/**
+ * Whether the CLI's transcript at `path` holds a conversation it can resume: a
+ * `user` or `assistant` record. "no" only on evidence: the file is missing
+ * (ENOENT), or it was read whole and every line parsed with neither kind among
+ * them (a CLI killed before its first flush leaves its bookkeeping lines, an
+ * `api-request-route`). An unreadable file or a line that does not parse is
+ * "unknown", never "no".
+ */
+export function transcriptHoldsConversation(path: string): "yes" | "no" | "unknown" {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return "no";
+    log.warn({ err, path }, "Could not read the CLI's transcript");
+    return "unknown";
+  }
+  let unparsed = false;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    let record: { type?: unknown };
+    try { record = JSON.parse(line) as typeof record; } catch { unparsed = true; continue; }
+    if (record.type === "user" || record.type === "assistant") return "yes";
+  }
+  return unparsed ? "unknown" : "no";
+}
 
 /** What the link store reads of the manager's sessions, and the OpenCode write it shares with SessionLinks. */
 export interface SessionLinkStoreHost {
@@ -28,6 +55,8 @@ export class SessionLinkStore {
   private unpersistedLinks = new Set<string>();
   /** The id each session started as a NEW conversation was given (sdkOptions newSdkSessionId). */
   private readonly plannedIds = new WeakMap<RuntimeSession, string>();
+  /** Keys whose next build is the R1 retry of a new conversation's turn, with the id it was planned with (`noteRetryOfNew`). */
+  private readonly retriesOfNew = new Map<string, string>();
 
   constructor(private readonly deps: Pick<LiveSessionManagerDeps, "getSdkSessionId" | "setSdkSessionId" | "opencode">, private readonly host: SessionLinkStoreHost) {}
 
@@ -39,6 +68,36 @@ export class SessionLinkStore {
   /** The id `session` was planned with, when it started a new conversation. */
   plannedId(session: RuntimeSession): string | undefined {
     return this.plannedIds.get(session);
+  }
+
+  /**
+   * The R1 retry of `session`'s turn is about to resume the key's link: when
+   * that link is the id `session` started a new conversation under (stored at
+   * `init`), the next build asks `nothingToResume` whether the CLI ever wrote
+   * that conversation down.
+   */
+  noteRetryOfNew(key: string, session: RuntimeSession): void {
+    const planned = this.plannedIds.get(session);
+    if (planned !== undefined && this.deps.getSdkSessionId(key) === planned) this.retriesOfNew.set(key, planned);
+    else this.retriesOfNew.delete(key);
+  }
+
+  /**
+   * Whether the key's build is a retry noted by `noteRetryOfNew` whose link,
+   * `linkedId`, names a conversation the CLI never wrote down: a CLI killed
+   * before its first flush leaves a file with no conversation in it, and the
+   * CLI refuses to resume it ("No conversation found") or to start a new one
+   * under its id. Read once the dead CLI has exited (the build waits for it),
+   * so a SIGTERM's last flush is in. Consumes the note.
+   */
+  nothingToResume(key: string, linkedId: string | undefined): boolean {
+    const noted = this.retriesOfNew.get(key);
+    this.retriesOfNew.delete(key);
+    if (linkedId === undefined || noted !== linkedId) return false;
+    const path = getSdkSessionPath(linkedId, config.sdkSessionsDir);
+    const holds = transcriptHoldsConversation(path);
+    if (holds === "unknown") log.warn({ key, sessionId: linkedId }, "Could not tell whether the CLI wrote the new conversation down; the retry resumes it");
+    return holds === "no";
   }
 
   /** Does the registry still lack the key's current id after a refused write? */

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 /**
  * The turn path's failure, retry, stop, rewind, replace and shutdown branches
@@ -279,14 +280,15 @@ describe("the retry policy (one reset-and-retry, only for session errors, never 
   it("a resume that finds no conversation drops the link and retries on a new conversation [R1]", async () => {
     const h = createTurnHarness();
     h.links.set(OWNER, "gone-id");
-    scriptedSdk.script(
-      [{ result: "error_during_execution", numTurns: 0, errors: ["No conversation found with session ID: gone-id"] }],
-      [{ text: "h1" }, { result: "success" }],
-    );
+    // The fake refuses the resume as the CLI does: no file holds the conversation.
+    scriptedSdk.script([{ text: "h1" }, { result: "success" }]);
     const t = h.send("p");
     await h.settle();
     expect(resolvedWith(t)).toBe("h1");
     expect(scriptedSdk.queries).toHaveLength(2);
+    expect(scriptedSdk.queries[0].options.resume).toBe("gone-id");
+    expect(scriptedSdk.queries[0].turns, "refused before any turn").toEqual([]);
+    expect(scriptedSdk.queries[1].options.resume).toBeUndefined();
     expect(h.links.get(OWNER)).toBe(scriptedSdk.sessionIdFor(OWNER));
     await expectHealthy(h);
   });
@@ -1047,6 +1049,69 @@ describe("a CLI killed by a signal", () => {
     expect(rejectedWith(t).message).toBe(signalMessage("SIGKILL"));
     expect(scriptedSdk.queries).toHaveLength(2);
     await expectHealthy(h);
+  });
+
+  /** The user lines of a CLI's transcript, by uuid. */
+  const userLines = (id: string): string[] => readFileSync(join(config.sdkSessionsDir, `${id}.jsonl`), "utf8").split("\n").filter(Boolean)
+    .map((line) => JSON.parse(line) as { type: string; uuid: string }).filter((record) => record.type === "user").map((record) => record.uuid);
+
+  it("a new conversation's CLI killed before it wrote the message down (no eager flush): the retry starts a new conversation with the message, once [R1, F18]", async () => {
+    const h = createTurnHarness({ eagerFlush: false });
+    scriptedSdk.script([{ signal: "SIGKILL" }], [{ text: "f1" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("f1");
+    expect(scriptedSdk.queries).toHaveLength(2);
+    const first = h.opens[0]!.plannedId!;
+    // Linked at init: the file existed, holding no conversation.
+    expect(userLines(first)).toEqual([]);
+    // Not resumed (the CLI would refuse it), nor started again under the dead id (the CLI refuses that too).
+    const second = h.opens[1]!;
+    expect(second.resumeId).toBeUndefined();
+    expect(second.plannedId).toBeDefined();
+    expect(second.plannedId).not.toBe(first);
+    expect(h.prepared).toEqual([]);
+    expect(h.links.get(OWNER)).toBe(second.plannedId);
+    // The message reached one conversation, once.
+    const [, retried] = scriptedSdk.inputsOn(OWNER);
+    expect(userLines(second.plannedId!)).toEqual([retried!.uuid]);
+    expect(t.promptHandedOff).toBe(2);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("the same with eager flush: the message was written by init, and the retry resumes the conversation [R1]", async () => {
+    const h = createTurnHarness();
+    scriptedSdk.script([{ signal: "SIGKILL" }], [{ text: "f1" }, { result: "success" }]);
+    const t = h.send("p");
+    await h.settle();
+    expect(resolvedWith(t)).toBe("f1");
+    const first = h.opens[0]!.plannedId!;
+    expect(h.opens[1]).toEqual({ key: OWNER, resumeId: first });
+    expect(h.links.get(OWNER)).toBe(first);
+    expect(checkTrace(h)).toEqual([]);
+    await expectHealthy(h);
+  });
+
+  it("a new conversation's transcript that cannot be read is not taken for empty: the retry resumes it, and fails when the CLI refuses [R1, F18]", async () => {
+    const h = createTurnHarness({ eagerFlush: false });
+    scriptedSdk.script([{ gate: "hold" }, { signal: "SIGKILL" }]);
+    const t = h.send("p");
+    await h.settle();
+    const first = h.opens[0]!.plannedId!;
+    const file = join(config.sdkSessionsDir, `${first}.jsonl`);
+    // A directory where the file was: reading it fails, and not with ENOENT.
+    rmSync(file);
+    mkdirSync(file);
+    scriptedSdk.gates.release("hold");
+    await h.settle();
+    expect(h.opens[1]).toEqual({ key: OWNER, resumeId: first });
+    // The CLI's refusal on the retry is an error result there (R1: exactly one retry).
+    const failure = rejectedWith(t);
+    expect(failure).toBeInstanceOf(SdkResultError);
+    expect((failure as InstanceType<typeof SdkResultError>).isResumeMissing).toBe(true);
+    expect(h.links.get(OWNER)).toBe(first);
+    expect(checkTrace(h)).toEqual([]);
   });
 
   it("after a block shipped: no retry, the block is not sent again, the turn fails with the signal [R3]", async () => {

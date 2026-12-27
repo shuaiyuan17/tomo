@@ -11,7 +11,7 @@ import type { Channel } from "../src/channels/types.js";
 import { closeSharedTomoDbs, relaxDurabilityForTests, sharedTomoDb } from "../src/db/index.js";
 import { setMeta } from "../src/db/legacy.js";
 import type { TurnOutcome } from "../src/agent/turn-outcome.js";
-import { GUESS_DELAYS_MS, RESET_MARGIN_MS, type UsageLimitHit } from "../src/agent/usage-limit-reset.js";
+import { GUESS_DELAYS_MS, RESET_MARGIN_MS, TRANSIENT_WAKE_DELAY_MS, type UsageLimitHit } from "../src/agent/usage-limit-reset.js";
 import {
   UsageLimitWakeStore,
   UsageLimitWakes,
@@ -219,6 +219,52 @@ describe("UsageLimitWakes: the wake hits the limit again", () => {
     w.outcomes.push(false);
     await advance(48 * 60 * MINUTE);
     expect(w.runs).toHaveLength(1);
+  });
+});
+
+describe("UsageLimitWakes: after transient API trouble (a short rate limit, an overload, a server error)", () => {
+  const BUSY: UsageLimitHit = { detail: "API Error: 529 Overloaded.", transient: true };
+
+  it("arms one wake at a short fixed delay, says so to the caller, and its prompt names API trouble, not a limit", async () => {
+    const w = world();
+    expect(w.wakes.missed(GROUP_A, BUSY, from(GROUP_A))).toBe(true);
+    expect(w.store.load().get(GROUP_A)).toMatchObject({ dueAt: T0 + TRANSIENT_WAKE_DELAY_MS, transient: true, guesses: 0 });
+    // Chatter nobody addressed to Tomo owes nothing.
+    expect(w.wakes.missed(GROUP_B, BUSY, from(GROUP_B, false))).toBe(false);
+
+    await advance(TRANSIENT_WAKE_DELAY_MS - 1);
+    expect(w.runs).toEqual([]);
+    await advance(1);
+    expect(w.runs).toHaveLength(1);
+    expect(w.runs[0]!.prompt).toContain("busy or limiting requests");
+    expect(w.runs[0]!.prompt).not.toContain("usage limit");
+    expect(w.store.load().size).toBe(0);
+  });
+
+  it("a wake that fails on transient trouble again arms nothing: no loop", async () => {
+    const w = world();
+    w.wakes.missed(GROUP_A, BUSY, from(GROUP_A));
+    w.outcomes.push(BUSY);
+    await advance(TRANSIENT_WAKE_DELAY_MS);
+    expect(w.runs).toHaveLength(1);
+    await advance(48 * 60 * MINUTE);
+    expect(w.runs).toHaveLength(1);
+    // Spent without using a guess, which a usage limit with no reset time still has whole.
+    expect(w.store.load().get(GROUP_A)).toMatchObject({ guesses: 0 });
+    expect(w.store.load().get(GROUP_A)?.dueAt).toBeUndefined();
+  });
+
+  it("a limit's wake already armed is kept; a limit after transient trouble takes the wake over", async () => {
+    const w = world();
+    w.wakes.missed(GROUP_A, { detail: LIMIT_1, resetsAt: RESET_1 }, from(GROUP_A));
+    expect(w.wakes.missed(GROUP_A, BUSY, from(GROUP_A))).toBe(true);
+    expect(w.store.load().get(GROUP_A)).toMatchObject({ dueAt: RESET_1 + RESET_MARGIN_MS, resetsAt: RESET_1 });
+    expect(w.store.load().get(GROUP_A)?.transient).toBeUndefined();
+
+    w.wakes.missed(GROUP_B, BUSY, from(GROUP_B));
+    w.wakes.missed(GROUP_B, { detail: LIMIT_1, resetsAt: RESET_1 }, from(GROUP_B));
+    expect(w.store.load().get(GROUP_B)).toMatchObject({ dueAt: RESET_1 + RESET_MARGIN_MS });
+    expect(w.store.load().get(GROUP_B)?.transient).toBeUndefined();
   });
 });
 

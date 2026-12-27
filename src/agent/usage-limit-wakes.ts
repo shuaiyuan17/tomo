@@ -9,7 +9,7 @@ import { formatTomoEvent } from "../tomo-event.js";
 import { classifyTurnError } from "./api-errors.js";
 import { SdkResultError, typedApiErrorOf } from "./sdk-result.js";
 import { turnRan, type TurnOutcome } from "./turn-outcome.js";
-import { GUESS_DELAYS_MS, RESET_MARGIN_MS, isAccountWideLimit, usageLimitResetOf, type UsageLimitHit } from "./usage-limit-reset.js";
+import { GUESS_DELAYS_MS, RESET_MARGIN_MS, TRANSIENT_WAKE_DELAY_MS, isAccountWideLimit, usageLimitResetOf, type UsageLimitHit } from "./usage-limit-reset.js";
 
 /**
  * A group where Tomo was addressed and whose turn failed on a usage limit
@@ -28,16 +28,21 @@ import { GUESS_DELAYS_MS, RESET_MARGIN_MS, isAccountWideLimit, usageLimitResetOf
 /**
  * A turn's failure, told to its usage-limit hook when it was a usage limit
  * (by the typed API error, else the text), with the reset time the SDK gave
- * when it gave one. Never throws: it runs in a turn's error handling.
+ * when it gave one, or transient trouble (`transient`). True when the hook
+ * says a wake is armed for it. Never throws: it runs in a turn's error handling.
  */
-export function tellUsageLimit(hook: ((hit: UsageLimitHit) => void) | undefined, detail: string, err?: unknown): void {
-  if (!hook || classifyTurnError(detail, typedApiErrorOf(err)) !== "usage-limit") return;
+export function tellUsageLimit(hook: ((hit: UsageLimitHit) => boolean | void) | undefined, detail: string, err?: unknown): boolean {
+  if (!hook) return false;
+  const cls = classifyTurnError(detail, typedApiErrorOf(err));
+  if (cls !== "usage-limit" && cls !== "transient") return false;
   const resetsAt = err instanceof SdkResultError ? err.limitResetsAt : undefined;
   const window = err instanceof SdkResultError ? err.limitWindow : undefined;
   try {
-    hook({ detail, ...(resetsAt !== undefined ? { resetsAt } : {}), ...(resetsAt !== undefined && window !== undefined ? { window } : {}) });
+    return hook(cls === "transient" ? { detail, transient: true }
+      : { detail, ...(resetsAt !== undefined ? { resetsAt } : {}), ...(resetsAt !== undefined && window !== undefined ? { window } : {}) }) === true;
   } catch (hookErr) {
     log.warn({ err: hookErr }, "Usage-limit hook failed");
+    return false;
   }
 }
 
@@ -62,6 +67,8 @@ export interface UsageLimitWakeMark {
   guesses: number;
   /** A stop cut a wake short after the model had it: it is run once more, never again (it may have answered, or have asked for the restart). */
   cutOnce?: boolean;
+  /** The armed wake is for transient trouble, not a limit (`UsageLimitHit.transient`): its prompt says so, and it spends no guess. */
+  transient?: boolean;
 }
 
 const WAKE_PREFIX = "limit_wake:";
@@ -164,13 +171,16 @@ function ago(ms: number): string {
 }
 
 /** The wake turn's prompt. It carries no message: each is in the conversation already, and a second copy would read as said twice. */
-export function usageLimitWakePrompt(mark: Pick<UsageLimitWakeMark, "firstMissedAt" | "lastMissedAt" | "cutOnce">, now: number): string {
+export function usageLimitWakePrompt(mark: Pick<UsageLimitWakeMark, "firstMissedAt" | "lastMissedAt" | "cutOnce" | "transient">, now: number): string {
   const first = ago(now - mark.firstMissedAt);
   const last = ago(now - mark.lastMissedAt);
   const when = first === last ? `about ${first} ago` : `between about ${first} and ${last} ago`;
   return formatTomoEvent("inbox",
-    `The usage limit that stopped your turns in this chat has reset. Messages arrived here ${when} that you could not answer: `
-    + "each is already in your conversation above, followed by the limit error where a reply would be, so read them there (they are not repeated here). "
+    (mark.transient
+      ? "The API was busy or limiting requests when your turn in this chat ran, and it failed after Claude Code's retries; this is one more try. "
+      : "The usage limit that stopped your turns in this chat has reset. ")
+    + `Messages arrived here ${when} that you could not answer: `
+    + `each is already in your conversation above, followed by the ${mark.transient ? "API" : "limit"} error where a reply would be, so read them there (they are not repeated here). `
     + "Nobody in the chat was told why you were silent. If a reply is still useful, give one now, for all of them together, "
     + "and say in a few words that it is late. "
     + (mark.cutOnce ? "You were already woken for this once, and a restart cut that turn short: do not repeat anything it did or said. " : "")
@@ -228,21 +238,33 @@ export class UsageLimitWakes {
    * reset, or leaves the one armed. Never throws: it runs in a turn's error
    * handling.
    */
-  missed(key: string, hit: UsageLimitHit, from: { target: { channelName: string; chatId: string }; addressed: boolean; wake?: boolean }): void {
+  missed(key: string, hit: UsageLimitHit, from: { target: { channelName: string; chatId: string }; addressed: boolean; wake?: boolean }): boolean {
     try {
-      if (!isGroupSessionKey(key) || this.stopped) return;
+      if (!isGroupSessionKey(key) || this.stopped) return false;
+      // One try after transient trouble, never a loop: the wake's own failure arms nothing.
+      if (hit.transient && from.wake) {
+        log.info({ sessionKey: key }, "The wake after transient API trouble failed on it too; none armed again");
+        return false;
+      }
       const now = this.now();
       const old = this.marks.get(key);
       const mark = this.episodeMark(key, old, from, now);
       // Chatter nobody addressed to Tomo: its turn was most likely to stay silent, so nothing is owed.
-      if (!mark.addressed) return;
-      const resetsAt = usageLimitResetOf(hit, now);
-      if (resetsAt !== undefined) {
+      if (!mark.addressed) return false;
+      const resetsAt = hit.transient ? undefined : usageLimitResetOf(hit, now);
+      if (hit.transient) {
+        // A wake already armed (a limit's, or this trouble's) is kept.
+        if (mark.dueAt === undefined) {
+          mark.dueAt = now + TRANSIENT_WAKE_DELAY_MS;
+          mark.transient = true;
+        }
+      } else if (resetsAt !== undefined) {
         if (mark.triedResetsAt !== undefined && resetsAt <= mark.triedResetsAt + SAME_RESET_MS) {
           log.info({ sessionKey: key, resetsAt: new Date(resetsAt).toISOString() }, "Usage limit hit again before a later reset was named; the wake for this reset already ran, none armed");
         } else {
           mark.resetsAt = resetsAt;
           mark.dueAt = Math.max(resetsAt, now) + RESET_MARGIN_MS;
+          delete mark.transient;
           if (hit.window !== undefined && hit.resetsAt === resetsAt) mark.window = hit.window;
           else delete mark.window;
         }
@@ -252,16 +274,19 @@ export class UsageLimitWakes {
           log.info({ sessionKey: key, guesses: mark.guesses }, "Usage limit with no reset time, and every wake at a guess used; left for the session's next turn");
         } else {
           mark.dueAt = now + delay;
+          delete mark.transient;
         }
       }
       this.marks.set(key, mark);
       if (!this.deps.store.save(key, mark)) log.warn({ sessionKey: key }, "A usage-limit wake is armed in memory only; a restart before it runs loses it");
       if (mark.dueAt !== undefined && (old?.dueAt !== mark.dueAt)) {
-        log.info({ sessionKey: key, dueAt: new Date(mark.dueAt).toISOString(), reset: mark.resetsAt !== undefined ? "known" : "guessed" }, "Usage limit: the group is woken once it has reset");
+        log.info({ sessionKey: key, dueAt: new Date(mark.dueAt).toISOString(), reset: mark.transient ? "transient" : mark.resetsAt !== undefined ? "known" : "guessed" }, "Usage limit or API trouble: the group is woken later");
       }
       this.schedule();
+      return mark.dueAt !== undefined;
     } catch (err) {
       log.warn({ err, sessionKey: key }, "Could not arm a usage-limit wake");
+      return false;
     }
   }
 
@@ -377,10 +402,11 @@ export class UsageLimitWakes {
     if (this.holdForContext(key)) return;
     // Spent before it runs, and on disk: a wake that takes Tomo down, or
     // fails on the limit with the same reset named, is not run a second time.
-    const spent: UsageLimitWakeMark = { ...mark, ...(mark.resetsAt !== undefined ? { triedResetsAt: mark.resetsAt } : { guesses: mark.guesses + 1 }) };
+    const spent: UsageLimitWakeMark = { ...mark, ...(mark.resetsAt !== undefined ? { triedResetsAt: mark.resetsAt } : mark.transient ? {} : { guesses: mark.guesses + 1 }) };
     delete spent.dueAt;
     delete spent.resetsAt;
     delete spent.window;
+    delete spent.transient;
     if (!this.deps.store.save(key, spent)) {
       this.hold(key, mark);
       return;

@@ -146,6 +146,7 @@ describe("the check session", () => {
       expect(await kindOf({ result: line }), line).toBe("provider");
     }
     expect(await kindOf({ result: "Worded some new way", api_error: "usage_limit_reached", api_error_status: 429 })).toBe("provider");
+    expect(await kindOf({ result: "Worded some new way", api_error: "usage_limit_reached" })).toBe("provider");
     expect(await kindOf({ result: "Worded some new way", api_error_status: 429 })).toBe("provider");
     expect(await kindOf({ result: "Worded some new way", api_error_status: 529 })).toBe("provider");
     expect(await kindOf({ result: "Worded some new way", api_error_status: 400 })).toBe("error");

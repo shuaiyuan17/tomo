@@ -58,6 +58,17 @@ describe("CLI prose Tomo parses, against a corpus of real lines", () => {
     const all = ["api-error", "usage-limit", "auth", "prompt-too-long", "billing"].flatMap(lines);
     const errorLike = ["api-error", "usage-limit"].flatMap(lines);
     expect(errorLike.filter((line) => !isAgentErrorResponse(line))).toEqual(MISSES.agentErrorResponse);
+    // A model's reply that begins like a limit line is a reply: only the CLI's whole line is its error.
+    for (const reply of [
+      "You've hit your daily limit on Twitter; it resets at midnight UTC, so try again tomorrow.",
+      "You've hit the limit of what the free plan allows.",
+      "You've hit your credit card limit for this month.",
+      "You’ve hit the rate limit on GitHub's API.",
+      "You've hit your weekly limit. Try again on Monday.",
+    ]) {
+      expect(isAgentErrorResponse(reply), reply).toBe(false);
+      expect(isUsageLimitError(reply), reply).toBe(false);
+    }
     // Auth, overflow and billing lines are handled before delivery, never as a reply's text.
     expect(all.filter((line) => !errorLike.includes(line) && isAgentErrorResponse(line))).toEqual([]);
   });

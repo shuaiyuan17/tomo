@@ -69,6 +69,11 @@ describe("classifyTurnError", () => {
 
   it("does not take other text for a usage limit", () => {
     for (const t of [
+      "You've hit your daily limit on Twitter; it resets at midnight UTC, so try again tomorrow.",
+      "You've hit the limit of what the free plan allows.",
+      "You've hit your credit card limit for this month.",
+      "You’ve hit the rate limit on GitHub's API.",
+      "You've hit your weekly limit. Try again on Monday.",
       "You've hit your stride",
       "You've hit your head on the upper limit",
       "You've hit your limitless potential",
@@ -173,10 +178,25 @@ describe("OwnerErrorNotifier", () => {
     const busy = "API Error: Server is temporarily limiting requests (not your usage limit) · Number of concurrent connections has exceeded your rate limit.";
     expect(await h.notifier.report(report({ detail: busy, apiError: { kind: "rate_limit" } }))).toBe(true);
     expect(h.sent[0]).toContain("Kind: temporary API trouble (rate limit or overload)");
-    expect(h.sent[0]).toContain("Recovery: none needed");
+    // With no wake armed, it says the turn is not run again, and where its message stays.
+    expect(h.sent[0]).toContain("Tomo does not run this turn again: a message stays in the conversation for the next turn there");
     expect(h.sent[0]).not.toContain("usage window");
     // A 529 shares that class's window.
     expect(await h.notifier.report(report({ detail: "API Error: 529 Overloaded.", apiError: { kind: "server_error" } }))).toBe(false);
+    // With a wake armed for its message, it says when that comes.
+    expect(await h.notifier.report(report({ noticeKey: "imessage:group-b", detail: busy, apiError: { kind: "rate_limit" }, wakeArmed: true }))).toBe(true);
+    expect(h.sent[1]).toContain("Recovery: none needed");
+    expect(h.sent[1]).toContain("Tomo tries once more in about 10 minutes");
+  });
+
+  it("classes by the typed error when the text names nothing", async () => {
+    const h = make();
+    expect(await h.notifier.report(report({ detail: "Worded some new way", apiError: { kind: "rate_limit", planLimit: true } }))).toBe(true);
+    expect(h.sent[0]).toContain("Kind: usage limit reached");
+    expect(await h.notifier.report(report({ noticeKey: "k2", detail: "Worded some new way", apiError: { kind: "overloaded" } }))).toBe(true);
+    expect(h.sent[1]).toContain("Kind: temporary API trouble");
+    expect(await h.notifier.report(report({ noticeKey: "k3", detail: "Worded some new way" }))).toBe(true);
+    expect(h.sent[2]).toContain("Kind: error");
   });
 
   it("does nothing when disabled", async () => {

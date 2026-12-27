@@ -48,13 +48,16 @@ export function isNotLoggedIn(text: string): boolean {
 }
 
 /**
- * The CLI's line for an exhausted usage window: "You've hit your limit",
- * "… your session limit", "… your 5-hour limit", "… your weekly limit". The
- * window's name is one or two words between "your" and "limit", so a window
- * the CLI names later is recognised without a change here.
+ * The CLI's whole line for an exhausted usage window: "You've hit your limit",
+ * "… your session limit", "… your 5-hour limit · resets 10:30pm (…)", "… your
+ * monthly spend limit · /usage-credits to raise it". The window's name is one
+ * or two words between "your" and "limit", so a window the CLI names later is
+ * recognised without a change here. The whole line, ending at "limit" or
+ * going on only after the CLI's " · ": a model's reply that begins "You've hit
+ * your daily limit on …" is a reply, not this error.
  */
 export function isUsageLimitError(text: string): boolean {
-  return /^You['’]ve hit (?:your )?(?:[\w-]+ ){0,2}limit\b/i.test(text.trim());
+  return /^You['’]ve hit your (?:[\w-]+ ){0,2}limit(?: · [^\n]*)?$/i.test(text.trim());
 }
 
 /** What the CLI's error frame says by type: its `error` kind, and whether it marked the plan's usage limit. */

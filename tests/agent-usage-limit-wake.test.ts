@@ -136,6 +136,27 @@ describe("a group whose turns failed on a usage limit", () => {
     await agent.stop();
   });
 
+  it("after transient API trouble (a 529) it is woken once, about ten minutes later, and the owner is told so; a wake that meets it again is the last", async () => {
+    const { agent, tg, im } = await setup();
+    const busy = "API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment.";
+    await groupMessageThatHitsTheLimit(agent, im, "is the steak a filet?", busy);
+    expect(im.delivered).toEqual([]);
+    await waitFor(() => expect(tg.delivered.map((d) => d.text).join("\n")).toContain("Tomo tries once more in about 10 minutes"));
+
+    failNextTurnWith(busy);
+    await advanceTo(T0 + 11 * MINUTE, agent);
+    await waitFor(() => expect(wakePrompts()).toHaveLength(1));
+    expect(wakePrompts()[0]).toContain("busy or limiting requests");
+    expect(wakePrompts()[0]).not.toContain("usage limit");
+    await drainQueue(agent);
+
+    mockSdk.responseFn = () => "late answer";
+    await advanceTo(T0 + 26 * 60 * MINUTE, agent);
+    expect(wakePrompts()).toHaveLength(1);
+    expect(im.delivered).toEqual([]);
+    await agent.stop();
+  });
+
   it("a wake that answers NO_REPLY sends nothing", async () => {
     const { agent, im } = await setup();
     await groupMessageThatHitsTheLimit(agent, im, "nice photo");

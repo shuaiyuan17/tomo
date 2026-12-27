@@ -541,7 +541,7 @@ export function buildAgentParts(state: AgentState) {
     delivery,
     undeliveredReplyAtTurnEnd: (sessionKey) => liveSessionManager.takeUndeliveredReply(sessionKey),
     requestRestate: (sessionKey, target) => ports.harnessTurns.get().restateUndeliveredReply(sessionKey, target),
-    reportSuppressedError: (sessionKey, target, detail, apiError) => ownerNotices.reportSuppressedError(sessionKey, target, detail, apiError),
+    reportSuppressedError: (sessionKey, target, detail, facts) => ownerNotices.reportSuppressedError(sessionKey, target, detail, facts),
     pushReply: (sessionKey, text) => {
       const target = router.dmReplyTarget(sessionKey);
       const channel = target && getChannel(target.channelName);
@@ -605,7 +605,7 @@ export function buildAgentParts(state: AgentState) {
     getChannel,
     maybeNudgeCompact: (key) => contextNudger.maybeNudgeCompact(key, liveSessionManager.lastResult(key)),
     ownerNoticeTarget: (sessionKey, turnKind, groupKey) => ownerNotices.ownerNoticeTarget(sessionKey, turnKind, groupKey),
-    reportSuppressedError: (sessionKey, target, detail, apiError) => ownerNotices.reportSuppressedError(sessionKey, target, detail, apiError),
+    reportSuppressedError: (sessionKey, target, detail, facts) => ownerNotices.reportSuppressedError(sessionKey, target, detail, facts),
     isStopping: () => state.stopping,
   } satisfies AllDeps<BackgroundTurnsDeps>);
   ports.harnessTurns.set(backgroundTurns);

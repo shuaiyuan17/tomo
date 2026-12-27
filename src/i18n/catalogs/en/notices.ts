@@ -100,7 +100,7 @@ export const notices = {
       cronJob: "Cron job \"{{name}}\"", heartbeat: "A heartbeat turn", restart: "A restart notice turn",
       interruptedAgents: "An interrupted-subagents notice turn",
       interruptedMessage: "A turn answering a message a restart cut short",
-      usageLimitWake: "A turn catching a group up after a usage limit reset",
+      usageLimitWake: "A turn catching a group up after a usage limit or API trouble",
       subsessionReport: "A sub-session report turn",
       subsessionMirror: "A turn that watched a sub-session conversation",
       subsessionMessage: "A turn that passed on what a sub-session handed over",
@@ -115,7 +115,8 @@ export const notices = {
     notLoggedIn: "Tomo isn't signed in to Claude",
     recoveryAuth: "Recovery: run `tomo login` on the Mac running Tomo, then `tomo restart`. In a Telegram or iMessage DM, sending /login also works (Tomo handles it directly, no model turn needed).",
     recoveryUsageLimit: "Recovery: wait for the usage window to reset (/usage shows when).",
-    recoveryTransient: "Recovery: none needed. The API was busy or limiting requests, which passes on its own; Claude Code had already retried it several times. If it keeps happening, check the Tomo log (~/.tomo/logs/tomo.log).",
+    recoveryTransientWake: "Recovery: none needed. The API was busy or limiting requests, and Claude Code had already retried it several times; Tomo tries once more in about {{minutes}} minutes and answers what was missed.",
+    recoveryTransient: "Recovery: nothing to fix. The API was busy or limiting requests, and Claude Code had already retried it several times. Tomo does not run this turn again: a message stays in the conversation for the next turn there, and a scheduled job runs again only as its schedule and retry rule say. If it keeps happening, check the Tomo log (~/.tomo/logs/tomo.log).",
     recoveryOther: "Recovery: check the Tomo log (~/.tomo/logs/tomo.log) for details.",
   },
   /** Under a reply the model was cut off in (an interrupt or a broken connection). */

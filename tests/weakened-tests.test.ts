@@ -308,6 +308,9 @@ describe("the guard itself and the paths that need a person's review", () => {
       { reason: "a group's sandbox and what it may reach", paths: ["src/permissions/group-policy.ts"] },
       { reason: "a schema migration, which a released daemon cannot take back", paths: ["src/db/schema.ts"] },
     ]);
+    expect(needsReview(["tests/fixtures/web-api-shapes.json"], AREAS)).toEqual([
+      { reason: "what clients outside this repository decode from the web API (docs/regression-confidence.md)", paths: ["tests/fixtures/web-api-shapes.json"] },
+    ]);
     expect(globToRegExp("src/lcm/**").test("src/lcm/deep/a.ts")).toBe(true);
     expect(globToRegExp("src/agent/*audience*").test("src/agent/x/audience.ts")).toBe(false);
     expect(globToRegExp("**/a.ts").test("a.ts")).toBe(true);

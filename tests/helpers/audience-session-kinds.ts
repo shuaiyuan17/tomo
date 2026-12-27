@@ -37,6 +37,14 @@ const NO_RAW_SESSION = na("a raw DM key is history: the owner's messages run on 
 const MATRIX_TOOLS = p("audience-matrix.test.ts", "each tool is listed, let through by the gate and not refused by its own check exactly where the matrix allows it");
 
 export const KIND_ROWS: KindRow[] = [
+  { id: "init-provider", behaviour: "Private chat provider chosen in tomo init", cells: {
+    ownerDm: p("init-opencode.test.ts", "the saved private chat selects Gemini across restarts and can switch back without losing other settings"),
+    summoned: na("setup has no summoned turn and does not change the group switch"),
+    group: na("setup writes only the owner's model override"),
+    task: na("task model defaults are independent of the owner's override"),
+    space: na("a space has its own model choice"),
+    legacyDm: NO_RAW_SESSION,
+  } },
   { id: "reply-target", behaviour: "Where the turn's reply goes", cells: {
     ownerDm: p("agent-inbound-entry.test.ts", "private DM from the owner"),
     summoned: p("agent-inbound-entry.test.ts", "summoned group's message from someone else, into the owner's DM"),

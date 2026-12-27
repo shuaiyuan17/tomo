@@ -5,7 +5,7 @@ Two surfaces: the `tomo` CLI on the machine running the daemon, and slash comman
 ## CLI
 
 ```bash
-tomo init              # First-time setup
+tomo init              # Set up private chat with Claude, Gemini or ChatGPT. Offers to install OpenCode for Gemini and ChatGPT. Stop Tomo before changing provider.
 tomo login --profile primary   # Sign in to one of the configured Claude Code accounts (experimental)
 tomo login             # Sign Tomo in to Claude (the same login /login makes in a DM)
 tomo login openai      # Sign the optional OpenCode runtime in to ChatGPT (opens a browser; --device: a link and a code; --logout: sign out). Signing in or out needs Tomo stopped; --status only reads the stored sign-in and works while Tomo runs.
@@ -38,7 +38,7 @@ tomo db check          # integrity_check of ~/.tomo/data/tomo.db, schema version
 tomo db dump [table]   # Print a table's rows (--json); no table lists them
 tomo db export <store> # Write a store back to its pre-SQLite file for a rollback (pending-notes, inbox, cron; Tomo stopped)
 tomo db repair         # Copy a damaged tomo.db aside and start a fresh one (Tomo stopped)
-tomo runtime install opencode  # Download the optional OpenCode runtime (pinned versions, about 360 MB) into ~/.tomo/data/opencode/runtime, only when you run this; does nothing when it is already there (--force: install again, with Tomo stopped: a running Tomo may have it loaded). The pinned tree includes a prebuilt library with LGPL-licensed FFmpeg code (from @opentui/core), and `npm audit` reports advisories in it.
+tomo runtime install opencode  # Download the optional OpenCode runtime (pinned versions, about 360 MB) into ~/.tomo/data/opencode/runtime, also offered by tomo init; does nothing when it is already there (--force: install again, with Tomo stopped: a running Tomo may have it loaded). The pinned tree includes a prebuilt library with LGPL-licensed FFmpeg code (from @opentui/core), and `npm audit` reports advisories in it.
 tomo runtime status    # Say whether it is installed, and which version
 tomo runtime remove opencode   # Delete the installed packages (with Tomo stopped)
 tomo update            # Update Tomo to the latest version and restart

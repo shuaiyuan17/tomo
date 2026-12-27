@@ -125,8 +125,7 @@ describe("loadOpencode", () => {
 // with the switch off the runtime's module is never loaded). What is held here
 // is how the daemon reaches it at all: by type, or through the one dynamic
 // import of agent/opencode-wiring.ts, so starting Tomo never loads the
-// runtime's modules (`tomo login openai`, run by hand, is the one other
-// dynamic importer).
+// runtime's modules. The CLI loads them only for explicit provider setup.
 describe("the OpenCode runtime is loaded on demand only", () => {
   const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
   const files = (readdirSync(SRC, { recursive: true }) as string[]).filter((file) => file.endsWith(".ts")).map((file) => join(SRC, file));
@@ -165,10 +164,8 @@ describe("the OpenCode runtime is loaded on demand only", () => {
     expect(source).toMatch(/await import\("\.\.\/runtime\/opencode\/index\.js"\)/);
   });
 
-  // And `tomo login openai`, which the owner runs by hand, in its own process.
-  // Both are listed by name, so that a third importer still fails here.
-  it("is imported dynamically by agent/opencode-wiring.ts and the sign-in command alone", () => {
-    expect(outside.filter((file) => dynamic.test(readFileSync(file, "utf-8"))).map((file) => relative(SRC, file)).sort()).toEqual([join("agent", "opencode-wiring.ts"), join("cli", "login-openai.ts")]);
+  it("is imported dynamically only by daemon wiring and explicit CLI provider setup", () => {
+    expect(outside.filter((file) => dynamic.test(readFileSync(file, "utf-8"))).map((file) => relative(SRC, file)).sort()).toEqual([join("agent", "opencode-wiring.ts"), join("cli", "init-opencode.ts"), join("cli", "login-openai.ts")]);
   });
 
   it("has no dynamic import of a path worked out at run time under src/ outside its own folder: such a one could name the runtime", () => {

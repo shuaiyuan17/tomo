@@ -30,6 +30,10 @@ function healthy(o: Partial<DoctorEnv> = {}): DoctorEnv {
 const failures = async (env: DoctorEnv) => (await runDoctorChecks(env)).filter((r) => r.status === "warn" || r.status === "fail");
 
 describe("tomo doctor", () => {
+  it("a private chat on OpenCode does not need a Claude login", async () => {
+    const checks = await runDoctorChecks(healthy({ privateOpencode: true, claudeAuth: async () => ({ kind: "logged-out" }) }));
+    expect(checks.find((c) => c.name === "Claude")).toMatchObject({ status: "warn", detail: expect.stringContaining("OpenCode") });
+  });
   // Every line, in order, for the setups each check branches on: what the checks say must not move when they are rearranged.
   it.each<[string, Partial<DoctorEnv>]>([
     ["a healthy setup", {}],

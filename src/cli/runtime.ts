@@ -1,3 +1,4 @@
+import type { RunResult } from "../runtime/opencode/install.js";
 import { Command } from "commander";
 
 /**
@@ -23,7 +24,7 @@ async function load() {
 }
 
 /** Said before the download: what is about to land on disk. */
-const OPENCODE_INSTALL_NOTE = "About 360 MB, installed only because you asked. The pinned tree includes a prebuilt library with LGPL-licensed FFmpeg code (from @opentui/core), and `npm audit` reports advisories in it.";
+export const OPENCODE_INSTALL_NOTE = "About 360 MB, installed only because you asked. The pinned tree includes a prebuilt library with LGPL-licensed FFmpeg code (from @opentui/core), and `npm audit` reports advisories in it.";
 
 /** One line for a status, shared with `tomo doctor`'s wording. */
 function describeRuntimeStatus(status: import("../runtime/opencode/install.js").OpencodeRuntimeStatus): string {
@@ -41,7 +42,6 @@ runtimeCommand
   .option("--force", "Install again even when the pinned version is already installed (with Tomo stopped)", false)
   .action(async (name: string, opts: { force?: boolean }) => {
     requireKnown(name);
-    const { spawn } = await import("node:child_process");
     const { tomoHome, installOpencodeRuntime, opencodeRuntimeDir, OPENCODE_SDK_VERSION } = await load();
     try {
       const { status, changed } = await installOpencodeRuntime(tomoHome, {
@@ -49,11 +49,7 @@ runtimeCommand
         run: (command, args, cwd) => {
           console.log(`Installing @opencode/sdk ${OPENCODE_SDK_VERSION} into ${opencodeRuntimeDir(tomoHome)} ...`);
           console.log(OPENCODE_INSTALL_NOTE);
-          return new Promise((resolve) => {
-            const child = spawn(command, args, { cwd, stdio: "inherit" });
-            child.once("error", (err) => resolve({ code: null, error: err.message }));
-            child.once("exit", (code, signal) => resolve({ code, signal }));
-          });
+          return runInstall(command, args, cwd);
         },
       });
       console.log(`OpenCode runtime: ${describeRuntimeStatus(status)}`);
@@ -89,3 +85,12 @@ runtimeCommand
       process.exit(1);
     }
   });
+
+export async function runInstall(command: string, args: string[], cwd: string): Promise<RunResult> {
+  const { spawn } = await import("node:child_process");
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { cwd, stdio: "inherit" });
+    child.once("error", (err) => resolve({ code: null, error: err.message }));
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+}

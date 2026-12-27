@@ -64,11 +64,15 @@ describe("createVoiceTranscriber", () => {
 
 describe("transcription bounds", () => {
   it("gives up on a message's transcripts once its budget is spent", async () => {
-    const never = vi.fn(() => new Promise<null>(() => {}));
-    const started = Date.now();
-    expect(await voiceTranscriptMarkers([{ savedPath: "/a.caf", mimeType: "audio/x-caf" }, { savedPath: "/b.caf", mimeType: "audio/x-caf" }], never, { budgetMs: 30 })).toBe("");
-    expect(Date.now() - started).toBeLessThan(1_000);
-    expect(never).toHaveBeenCalledTimes(1);
+    // An answer that would come after the budget: the budget's timer is set first and is the shorter, so
+    // it fires first however busy the machine, and the call must have returned without the answer.
+    let answered = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = vi.fn(() => new Promise<null>((resolve) => { timer = setTimeout(() => { answered = true; resolve(null); }, 1_000); }));
+    expect(await voiceTranscriptMarkers([{ savedPath: "/a.caf", mimeType: "audio/x-caf" }, { savedPath: "/b.caf", mimeType: "audio/x-caf" }], late, { budgetMs: 30 })).toBe("");
+    expect(answered).toBe(false);
+    expect(late).toHaveBeenCalledTimes(1);
+    clearTimeout(timer);
   });
 
   it("transcribes from a readable copy that was not kept", async () => {

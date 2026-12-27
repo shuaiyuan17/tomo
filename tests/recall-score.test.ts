@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { BOUNDED, growth } from "./helpers/growth.js";
 import { RECALL_MAX_SCORED_CHARS, RecallScorer, tokenizeRecallQuery } from "../src/sessions/recall-score.js";
 
 // The scoring behind `recall_conversation` (src/sessions/recall-score.ts).
@@ -128,15 +129,30 @@ describe("recall scoring", () => {
     expect(search(messages, "aa").texts).toEqual(["aaaaaaaa aa"]);
   });
 
-  it("scores only the start of a very long message, in bounded time", () => {
+  it("scores only the start of a very long message, in bounded time", async () => {
     // A megabyte of one letter: every position is an occurrence of "aa"
     // glued into the run. The word after the scored part is not looked for.
-    const giant = `${"a".repeat(1_000_000)} zeppelin`;
-    const started = performance.now();
-    const result = search([...FILLER, giant, "a zeppelin flew by"], ["aa", "zeppelin"]);
+    const giant = (length: number) => `${"a".repeat(length)} zeppelin`;
+    const result = search([...FILLER, giant(1_000_000), "a zeppelin flew by"], ["aa", "zeppelin"]);
 
     expect(result.texts).toEqual(["a zeppelin flew by"]);
-    expect(performance.now() - started).toBeLessThan(1000);
+    // Bounded: one search of four times the message takes as long as one of the message, a quarter of four
+    // searches of it, where reading all of it would take as long as the four.
+    const { ratio, message } = await growth(giant, (text) => search([...FILLER, text, "a zeppelin flew by"], ["aa", "zeppelin"]), { small: 1_000_000, large: 4_000_000 });
+    expect(ratio, message).toBeLessThan(BOUNDED);
+  });
+
+  it("scores a message right up to the cap in linear time", () => {
+    // Every position of a run of one letter is an occurrence of "aa" glued into a word: a scan that steps
+    // through them one by one, or looks back for each word's start, is quadratic inside the cap, where the
+    // bound above does not reach. 3 ms, up to 180 ms with every core busy and ten processes thrashing
+    // memory; quadratic over 100k characters takes seconds.
+    const full = "a".repeat(RECALL_MAX_SCORED_CHARS);
+    const started = performance.now();
+    const result = search([...FILLER, full], ["aa"]);
+    // wait-ok: 1 s is five times the slowest linear run seen loaded, and under any quadratic at this length.
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(result.texts).not.toContain(full);
   });
 
   it("counts the messages it scored only in part", () => {

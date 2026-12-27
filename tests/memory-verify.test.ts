@@ -715,11 +715,21 @@ describe("when it runs", () => {
     scheduler.tick();
     await scheduler.stop();
     expect(saved).toBe(true);
-    const hung = new MemoryVerifyScheduler({ enabled: () => true, due: () => true, run: () => new Promise<void>(() => undefined), settleMs: 30, initialDelayMs: 1e9, intervalMs: 1e9 });
-    hung.tick();
-    const t = Date.now();
-    await hung.stop();
-    expect(Date.now() - t).toBeLessThan(1000);
+    // The bound on a fake clock: stop() returns once settleMs has passed, however busy the machine.
+    vi.useFakeTimers();
+    try {
+      const hung = new MemoryVerifyScheduler({ enabled: () => true, due: () => true, run: () => new Promise<void>(() => undefined), settleMs: 30, initialDelayMs: 1e9, intervalMs: 1e9 });
+      hung.tick();
+      let stopped = false;
+      const stopping = hung.stop().then(() => { stopped = true; });
+      await vi.advanceTimersByTimeAsync(29);
+      expect(stopped).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(stopped).toBe(true);
+      await stopping;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("the hourly tick runs it when on and due, never twice at once, and not when off", async () => {

@@ -37,6 +37,17 @@ What it holds, and what it does not: CI runs the target branch's copy of the scr
 
 The paths in `scripts/weakened-tests/hard-to-undo.json` (privacy and the sandbox, migrations, what deletes or rewrites data, admission, credentials, CI and the guard) put "Needs a person's review" at the top of the summary and the label `needs-human-review` on the PR (`.github/workflows/needs-review.yml`, which runs no code from the PR). The label must exist in the repository; when it cannot be applied the step warns. Neither ever fails a check.
 
+## The web API's contract with clients outside this repository
+
+Tomo for iOS decodes the web API's responses with models of its own, released on its own schedule. `tests/fixtures/web-api-shapes.json` is the contract with it: the shape of each response and event it reads (field names, JSON types, whether a field can be absent, the closed sets of values the code declares), taken by `tests/web-api-shapes.test.ts` from real responses of the web process's handlers over a seeded home, never from the types. Only routes and events such a client uses are in it; a route only the browser UI here uses is not.
+
+- **An additive change** (a new route, event type or field, a new value of a closed set) regenerates the file: `npm run api:shapes -- --update`. The client ignores what it does not know. The file only gains lines.
+- **A breaking change** (a field removed or renamed, a type changed, a field that could be absent and now cannot or the reverse, a value of a closed set removed) waits for a client release that no longer needs the old shape. Then the change adds `{ "path": "<endpoint> <path>", "reason": "<the client release that no longer needs it>" }` to the file's `breaking` list (the path covers everything under it) and regenerates; the update records the lines it allowed under that entry. Until then the test fails, and the update refuses to write it.
+- A change to the file that removes or changes lines is a `fixtures` finding of the weakened-tests guard, and labels the pull request `needs-human-review`.
+- `npm run api:shapes -- --out <dir>` writes every recorded response and the shapes, for a client's own tests to decode.
+
+A field the test's seeded home never produces is not in the file and not protected: a new response field that only some state produces needs that state in the seed.
+
 ## Mutants on changed lines
 
 CI's `mutants` job breaks the lines a pull request wrote in `src/**/*.ts`, one small break at a time (a condition negated, a boundary moved, a guard or a call removed, an `await` dropped, a literal changed), and runs the tests that reach each line, from the nearest test files. `npm run mutants -- --base origin/main` does the same locally; `scripts/mutants.mjs` says how. The same change always gets the same mutants: at most 40, spread over the changed files, conditions and boundaries first.

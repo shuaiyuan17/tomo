@@ -791,24 +791,32 @@ describe("a turn", () => {
   });
 
   it("the timeout, a lost stream or a Stop while a finished turn's context is being read change nothing: one row, the turn as it ended", async () => {
-    for (const disturb of ["lost", "stop", "interrupt"] as const) {
-      const w = await opened();
-      w.host.experimental.session.contextUsage = () => new Promise(() => {});
-      const t = await turn(w);
-      w.emit("session.text.ended", { text: "done" });
-      w.emit("session.step.ended", step(3, 1));
-      w.emit("session.execution.failed", { error: { message: "the provider said no" } });
-      const outcome = t.done.catch((err: unknown) => err);
-      await tick();
-      if (disturb === "lost") w.host.failStream(new Error("stream reset"));
-      else if (disturb === "stop") expect(await w.session.stop()).toBe("nothing-running");
-      else w.session.interrupt(new Error("Query timed out after 5 seconds"));
-      if (disturb === "stop") w.session.close();
-      const failed = await outcome;
-      expect(failed).toBeInstanceOf(SdkResultError);
-      expect((failed as SdkResultError).errors).toEqual(["the provider said no"]);
-      expect(w.rows).toHaveLength(1);
-      await w.runtime.shutdown();
+    // The context read that never answers is given up on after its 3 s, on a held clock: real seconds
+    // here would be most of the test's limit on a loaded machine.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      for (const disturb of ["lost", "stop", "interrupt"] as const) {
+        const w = await opened();
+        w.host.experimental.session.contextUsage = () => new Promise(() => {});
+        const t = await turn(w);
+        w.emit("session.text.ended", { text: "done" });
+        w.emit("session.step.ended", step(3, 1));
+        w.emit("session.execution.failed", { error: { message: "the provider said no" } });
+        const outcome = t.done.catch((err: unknown) => err);
+        await tick();
+        if (disturb === "lost") w.host.failStream(new Error("stream reset"));
+        else if (disturb === "stop") expect(await w.session.stop()).toBe("nothing-running");
+        else w.session.interrupt(new Error("Query timed out after 5 seconds"));
+        if (disturb === "stop") w.session.close();
+        await vi.advanceTimersByTimeAsync(3_000);
+        const failed = await outcome;
+        expect(failed).toBeInstanceOf(SdkResultError);
+        expect((failed as SdkResultError).errors).toEqual(["the provider said no"]);
+        expect(w.rows).toHaveLength(1);
+        await w.runtime.shutdown();
+      }
+    } finally {
+      vi.useRealTimers();
     }
   });
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isPdfBytes, listShelf, MAX_SHELF_FILE_BYTES, parseShelfPath, readShelf, shelfKind, shelfPath, ShelfUnreadableError, titleOf } from "../src/shelf/files.js";
@@ -51,7 +51,8 @@ describe("listShelf", () => {
     expect(items[1]).toMatchObject({ kind: "text", title: "plain.txt", size: 5 });
     expect(items[3]).toMatchObject({ kind: "slides", title: "deck.pptx" });
     expect(items[4]).toMatchObject({ kind: "file" });
-    expect(Math.abs(items[0].updatedAt - (Date.now() - 10_000))).toBeLessThan(2_000);
+    // The file's own time, in ms: read back from it, not from the clock the test runs on.
+    expect(items[0].updatedAt).toBe(Math.round(statSync(join(shelf, "tool.html")).mtimeMs));
   });
 
   it("falls back to the file name without a title", async () => {
@@ -519,7 +520,7 @@ describe("shelf folders", () => {
       expect(items[0]).not.toHaveProperty("folder");
       expect(folders.map((f) => f.name)).toEqual(["New", "Old", "Empty"]);
       expect(folders[0]).toMatchObject({ count: 2, items: [{ name: "c.html", folder: "New", title: "C" }, { name: "b.txt", folder: "New" }] });
-      expect(Math.abs(folders[0].updatedAt! - (Date.now() - 10_000))).toBeLessThan(2_000);
+      expect(folders[0].updatedAt).toBe(Math.round(statSync(join(shelf, "New", "c.html")).mtimeMs));
       expect(folders[2]).toEqual({ name: "Empty", count: 0, items: [] });
       expect(await listShelf(workspace)).toEqual(items);
     } finally { if (!asRoot) chmodSync(join(shelf, "Locked"), 0o755); }

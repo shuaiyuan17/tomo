@@ -84,7 +84,7 @@
     "@types/node": "24.19.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@types/three": "^0.187.0",
+    "@types/three": "^0.188.0",
     "@vitest/coverage-v8": "^5.0.4",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -106,11 +106,11 @@
     "remark-breaks": "^4.0.0",
     "tailwind-merge": "^3.7.0",
     "tailwindcss": "^4.3.5",
-    "three": "^0.187.0",
+    "three": "^0.188.0",
     "tsx": "^4.19.0",
     "typescript": "^6.0.2",
     "typescript-eslint": "^8.71.2",
-    "vite": "8.4.4",
+    "vite": "8.4.5",
     "vitest": "^5.0.4"
   }
 }

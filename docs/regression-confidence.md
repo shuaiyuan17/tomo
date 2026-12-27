@@ -37,11 +37,28 @@ What it holds, and what it does not: CI runs the target branch's copy of the scr
 
 The paths in `scripts/weakened-tests/hard-to-undo.json` (privacy and the sandbox, migrations, what deletes or rewrites data, admission, credentials, CI and the guard) put "Needs a person's review" at the top of the summary and the label `needs-human-review` on the PR (`.github/workflows/needs-review.yml`, which runs no code from the PR). The label must exist in the repository; when it cannot be applied the step warns. Neither ever fails a check.
 
+## The release path
+
+`npm run smoke:install` (CI's `install-smoke` job, `scripts/install-smoke.mjs`) packs the package, extracts the tarball into a fresh prefix and installs the production dependencies the lockfile pins. It then checks, against the installed package:
+
+- every file git tracks under `defaults/`, `contrib/` and `native/`, and every file of the built web UI, is there;
+- every import in `dist/` with a literal specifier, static or dynamic, resolves inside the installed tree (a runtime dependency left in devDependencies fails here, even in a module loaded only later; a computed `import(name)` is not seen);
+- `bin` names a file in the package that starts with a node shebang.
+
+It runs the installed `tomo` with a throwaway home: `--version`, `--help`, `status`, `doctor` and `db check`, then `tomo start` with the web UI as the only channel until the daemon reports itself running, with the owner's session made, the database at the latest schema, the web page, every file it links to and the bootstrap API served (which names the room page only when the web process could read it), and the workspace defaults and bundled skills copied; then `tomo stop`, after which nothing it started is still running. It does the same start on the data directory 0.15 left (cron jobs, pending notes and the inbox in their files, the owner in the `identities` form, a retired key) and the one 0.16 left (the database at schema version 3, the inbox in its file): each must migrate, import, keep its rows and start. It cannot reach a turn: there is no login and no model. Run with `--fresh`, it installs with `npm install -g`, resolving dependencies from the registry as a user does; that mode is not part of the pull request checks, since an upstream release can turn it red.
+
+Extend it when a change:
+
+- makes the installed Tomo read a new file or folder from the package outside `dist/`, `defaults/`, `contrib/` and `native/`: add it to the files checked;
+- moves a store out of a file, or adds a migration that converts rows rather than only adding tables: put the old shape in the old data directory of the release that wrote it, and assert it arrives;
+- retires a config key or changes how an old form is read: put the old form in an old config.
+
 ## What to keep
 
 - The crash, fault and interleaving harnesses, their invariant documents and their pinned findings.
 - Assertions on outcomes, not on calls.
 - The real-CLI and OpenCode contract tests on every PR.
+- The install smoke test on every PR: the packed tarball installed and started.
 - Word-for-word pins of what Tomo sends: session options, the tool list, reply blocks.
 - Architecture rules held by lint, dependency-cruiser and meta tests.
 - A CI run of about ten minutes.

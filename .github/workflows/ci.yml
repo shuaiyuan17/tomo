@@ -143,6 +143,30 @@ jobs:
         env:
           TOMO_OPENCODE_CONTRACT: required
 
+  # The release path: the tarball `npm pack` makes, installed as
+  # `npm install -g tomo-ai` would (dependencies resolved from the registry,
+  # as a user gets them, not from the lockfile), then started from that
+  # install on a fresh home and on an old data directory
+  # (scripts/install-smoke.mjs). Measured at about 25 s, build included, on a
+  # developer machine with a warm npm cache.
+  install-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      # Builds, packs, installs and starts; nothing is published.
+      - run: npm run smoke:install
+
   # The browser tests run beside the unit tests, split over runners. Each
   # runner runs its files one at a time (vitest.e2e.config.ts), and the Home
   # files' software WebGL gets a runner of its own instead of starving the
@@ -255,7 +279,7 @@ jobs:
   required:
     name: ci passed
     if: always()
-    needs: [static, test, opencode-contract, e2e]
+    needs: [static, test, opencode-contract, install-smoke, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 2
 

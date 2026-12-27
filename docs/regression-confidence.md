@@ -37,11 +37,22 @@ What it holds, and what it does not: CI runs the target branch's copy of the scr
 
 The paths in `scripts/weakened-tests/hard-to-undo.json` (privacy and the sandbox, migrations, what deletes or rewrites data, admission, credentials, CI and the guard) put "Needs a person's review" at the top of the summary and the label `needs-human-review` on the PR (`.github/workflows/needs-review.yml`, which runs no code from the PR). The label must exist in the repository; when it cannot be applied the step warns. Neither ever fails a check.
 
+## The release path
+
+`npm run smoke:install` (CI's `install-smoke` job, `scripts/install-smoke.mjs`) packs the package, installs the tarball into a fresh prefix as `npm install -g tomo-ai` would, and runs the installed `tomo` with a throwaway home: the commands that need no model, then `tomo start` with the web UI as the only channel until the daemon reports itself running, then `tomo stop`. It does the same start on a data directory an older Tomo left: a database at schema version 1, the cron jobs file of that time, a config in the `identities` form with a retired key. It proves that the tarball holds every file and runtime dependency the installed Tomo loads, that the daemon starts from it in a clean home, and that an old data directory migrates and keeps its rows. It cannot reach a turn: there is no login and no model.
+
+Extend it when a change:
+
+- makes the installed Tomo read a new file or folder from the package (a `files` entry, an asset the daemon or the web process loads): assert that the start used it;
+- moves a store out of a file, or adds a migration that converts rows rather than only adding tables: put the old shape in the old data directory and assert it arrives;
+- retires a config key or changes how an old form is read: put the old form in the old config.
+
 ## What to keep
 
 - The crash, fault and interleaving harnesses, their invariant documents and their pinned findings.
 - Assertions on outcomes, not on calls.
 - The real-CLI and OpenCode contract tests on every PR.
+- The install smoke test on every PR: the packed tarball installed and started.
 - Word-for-word pins of what Tomo sends: session options, the tool list, reply blocks.
 - Architecture rules held by lint, dependency-cruiser and meta tests.
 - A CI run of about ten minutes.

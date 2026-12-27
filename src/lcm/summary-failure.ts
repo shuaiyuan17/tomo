@@ -1,4 +1,4 @@
-import { classifyTurnError, isContextOverflowError, isUsageLimitError } from "../agent/api-errors.js";
+import { classifyTurnError, isContextOverflowError, isUsageLimitError, type TypedApiError } from "../agent/api-errors.js";
 import { providerTrouble } from "../agent/provider-trouble.js";
 import type { SdkErrorKind } from "../agent/sdk-signals.js";
 
@@ -23,24 +23,33 @@ export class SummaryCallError extends Error {
 export interface SummaryCallEvidence {
   /** The typed error of the last answer or retry. */
   kind?: SdkErrorKind;
+  /** The CLI marked that error as the plan's usage limit. */
+  planLimit?: boolean;
   /** HTTP status of the failure. */
   status?: number;
-  /** The account's limit refused it. */
+  /** The account's limit refused it (a rejected rate_limit event). */
   limited?: boolean;
   /** When that limit resets (ms epoch). */
   resetsAt?: number;
 }
 
-const LATER_KINDS: ReadonlySet<SdkErrorKind> = new Set<SdkErrorKind>([
-  "overloaded", "server_error", "billing_error", "authentication_failed",
-  "oauth_org_not_allowed", "account_on_hold", "verification_required", "cloud_credential_error",
+/** Typed kinds of the account itself, which `classifyTurnError` reads from the text only: signing in or paying passes them. */
+const ACCOUNT_KINDS: ReadonlySet<SdkErrorKind> = new Set<SdkErrorKind>([
+  "billing_error", "authentication_failed", "oauth_org_not_allowed", "account_on_hold", "verification_required", "cloud_credential_error",
 ]);
 
-export function summaryRetryOf(detail: string, { kind, status, limited }: SummaryCallEvidence = {}): SummaryRetry {
+/**
+ * Typed first, as a failed turn is (`classifyTurnError`): a usage limit, a
+ * transient error and a refused login all pass, so the stretch waits.
+ */
+export function summaryRetryOf(detail: string, { kind, planLimit, status, limited, resetsAt }: SummaryCallEvidence = {}): SummaryRetry {
   if (isContextOverflowError(detail) || status === 413 || kind === "max_output_tokens") return "never";
-  const cls = classifyTurnError(detail, kind);
+  const typed: TypedApiError | undefined = kind
+    ? { kind, ...(planLimit || (limited && resetsAt !== undefined) ? { planLimit: true } : {}) }
+    : undefined;
+  const cls = classifyTurnError(detail, typed);
   if (cls === "safeguard") return "never";
-  if (limited || cls !== "other" || (kind && LATER_KINDS.has(kind))) return "later";
+  if (cls !== "other" || limited || (kind && ACCOUNT_KINDS.has(kind))) return "later";
   if (status !== undefined && (status === 408 || status === 429 || status >= 500)) return "later";
   return providerTrouble(detail) ? "later" : "unclear";
 }

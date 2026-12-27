@@ -12,7 +12,7 @@
  * the same flaw: use {@link boxValue}, which reads a missing box as NaN, a
  * value every numeric matcher rejects, so the poll goes on.
  */
-import { expect as browserExpect, type Locator } from "@playwright/test";
+import { expect as browserExpect, type Locator, type Page } from "@playwright/test";
 
 export interface Box { x: number; y: number; width: number; height: number }
 
@@ -34,4 +34,26 @@ export async function settledBox(locator: Locator, timeout = 10_000): Promise<Bo
 /** One side of the element's box for `expect.poll`; NaN while there is no box. */
 export async function boxValue(locator: Locator, key: keyof Box): Promise<number> {
   return (await locator.boundingBox())?.[key] ?? Number.NaN;
+}
+
+/** The element's scroll position once it has stopped moving (a wheel, a smooth scroll): two readings in a row the same. */
+export async function settledScroll(locator: Locator, timeout = 10_000): Promise<number> {
+  let last = Number.NaN;
+  let settled: number | null = null;
+  await browserExpect.poll(async () => {
+    const top = await locator.evaluate((el) => el.scrollTop);
+    if (top === last) settled = top;
+    last = top;
+    return settled !== null;
+  }, { timeout, intervals: [50] }).toBe(true);
+  return settled!;
+}
+
+/**
+ * Every finite animation on the page (CSS, transitions, Web Animations, a view transition) has ended: what a
+ * fixed sleep "for the animation" hoped for. Endless ones (a spinner, a shimmer) are not waited for.
+ */
+export async function animationsDone(page: Page, timeout = 10_000): Promise<void> {
+  await browserExpect.poll(() => page.evaluate(() => document.getAnimations()
+    .filter((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime !== Infinity).length), { timeout }).toBe(0);
 }

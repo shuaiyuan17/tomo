@@ -9,6 +9,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { IPHONE_14 } from "../helpers/e2e-devices.js";
 import { seedCostLedger, type CostFixtureOptions } from "../helpers/cost-fixture.js";
 import { WebChannel } from "../../src/channels/web.js";
@@ -39,7 +40,7 @@ async function boot(ledger: CostFixtureOptions | null): Promise<void> {
   supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0 });
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
   await channel.start();
-  url = `http://127.0.0.1:${supervisor.status().port}`;
+  url = `http://127.0.0.1:${(await webPort(supervisor))}`;
 }
 async function open(options: Parameters<Browser["newPage"]>[0], hash = "study/cost"): Promise<Page> {
   const page = await browser.newPage(options);
@@ -117,6 +118,7 @@ it("the picked day leads, with the calendar beside its total where there is room
   const boxes = (target: Page) => target.evaluate(() => {
     const box = (el: Element | null) => { const r = el!.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
     return { total: box(document.querySelector('[data-testid="day-cost"]')), calendar: box(document.querySelector('#study section[aria-label="Ten weeks"]')),
+      said: box(document.querySelector('[data-testid="day-cost"] + p')), glance: box(document.querySelector('#study section[aria-label="At a glance"]')),
       chart: box(document.querySelector('#study [role="group"][aria-label="Cost by hour"]')) };
   });
   const page = await open({ viewport: { width: 1280, height: 900 } });
@@ -127,6 +129,14 @@ it("the picked day leads, with the calendar beside its total where there is room
   // The day's chart runs under both, across the column.
   expect(wide.chart.top).toBeGreaterThan(Math.max(wide.total.bottom, wide.calendar.bottom));
   expect(wide.chart.right).toBeGreaterThan(wide.calendar.left);
+  // Wider still, the figures are one row and the calendar is taller than the column beside it: what is left over is shared over and under the figures, not one hole between them and the day's total.
+  const roomy = await open({ viewport: { width: 1700, height: 900 } });
+  await browserExpect(roomy.getByRole("region", { name: longDay(day(0)) }).getByTestId("day-cost")).toBeVisible();
+  const most = await boxes(roomy);
+  const spare = most.calendar.bottom - most.said.bottom - (most.glance.bottom - most.glance.top) - 22;
+  expect(spare).toBeGreaterThan(8);
+  expect(most.glance.top - most.said.bottom - 22, `${spare} spare`).toBeCloseTo(spare / 2, 0);
+  await roomy.close();
 
   // While the next day loads, the chart and lists keep their room: the sections under them go to their new place, never up and back.
   const who = "#study section[aria-label='Who started it']";
@@ -138,7 +148,7 @@ it("the picked day leads, with the calendar beside its total where there is room
   }, who);
   await page.locator(`[data-day="${day(1)}"]`).click();
   await browserExpect(page.getByRole("region", { name: longDay(day(1)) }).getByTestId("day-cost")).toBeVisible();
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: the sampling window of the day switch
   const tops = await page.evaluate(() => { const state = (window as typeof window & { tops$: { tops: number[]; stop: boolean } }).tops$; state.stop = true; return state.tops; });
   expect(new Set(tops).size).toBeLessThanOrEqual(2);
   expect(tops.filter((top, i) => i > 0 && top !== tops[i - 1])).toHaveLength(tops[0] === tops.at(-1) ? 0 : 1);
@@ -223,7 +233,7 @@ it("Refresh turns its icon a whole turn (never snapping back from halfway); a pa
   const page = await open({ viewport: { width: 1280, height: 600 } });
   await browserExpect(page.getByRole("heading", { level: 1, name: "Cost" })).toBeAttached();
   const angle = "(el) => { const m = getComputedStyle(el).transform; if (!m || m === 'none') return 0; const [a, b] = m.slice(7, -1).split(',').map(Number); return Math.round(((Math.atan2(b, a) * 180 / Math.PI) + 360) % 360); }";
-  const turns = await frames(page, "#study [aria-label='Refresh'] svg", angle, async () => { await page.getByRole("button", { name: "Refresh", exact: true }).click(); await page.waitForTimeout(1_300); }, 0);
+  const turns = await frames(page, "#study [aria-label='Refresh'] svg", angle, async () => { await page.getByRole("button", { name: "Refresh", exact: true }).click(); await page.waitForTimeout(1_300); }, 0); // wait-ok: the spin is sampled while the refresh runs, for this long
   // From one frame to the next the icon moves on a little (or wraps from 359 to 0): it never jumps back from halfway round.
   const steps = turns.slice(1).map((v, i) => { const d = Math.abs((v ?? 0) - (turns[i] ?? 0)); return Math.min(d, 360 - d); });
   expect(Math.max(...turns.map((v) => v ?? 0))).toBeGreaterThan(200);
@@ -257,7 +267,7 @@ it("the index's highlight comes to rest on the picked page's row, and on a phone
   // Settled and still so 300 ms later: a match read before the glide began is not taken for the end of it.
   await browserExpect.poll(async () => {
     const first = await drawn();
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(300); // wait-ok: the gap between two readings that must be equal
     return [first, await drawn()];
   }, { timeout: 8_000 }).toEqual([settled, settled]);
   // One highlight, on one row.

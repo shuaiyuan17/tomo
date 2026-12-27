@@ -51,13 +51,24 @@ const tick = async (times = 8): Promise<void> => { for (let i = 0; i < times; i+
 /** The next send to a Claude session fails before its prompt reaches the model (a refusal, a turn stopped before it started). */
 let refuseNextClaudeSend = false;
 
+/** The next send to a Claude session starts a tool call, then its CLI dies (the R1 retry follows). */
+let dieAfterToolNextClaudeSend = false;
+
 /** A Claude session as the manager holds it: enough of RuntimeSession to run a turn. */
 class FakeClaudeSession {
   closed = false;
   lastResult = null;
   compactedSinceLastResult = false;
   constructor(readonly request: ClaudeOpenRequest, private readonly id: string, private readonly sent: string[] = []) {}
-  async send(req: { text: string; onPromptHandedOff?: () => void }): Promise<string> {
+  async send(req: { text: string; onPromptHandedOff?: () => void; toolCalls?: { started(call: { id: string; name: string; input: unknown }): void } }): Promise<string> {
+    if (dieAfterToolNextClaudeSend) {
+      dieAfterToolNextClaudeSend = false;
+      req.onPromptHandedOff?.();
+      this.sent.push(req.text);
+      req.toolCalls?.started({ id: "t1", name: "Bash", input: { command: "touch x" } });
+      this.closed = true;
+      throw new Error("Claude Code process exited with code 1");
+    }
     if (refuseNextClaudeSend) {
       refuseNextClaudeSend = false;
       throw new Error("refused before it reached the model");
@@ -323,6 +334,28 @@ describe("which runtime a session is built on", () => {
     await expect(ownerTurn(w)).rejects.toThrow("The model openai/gpt-test is not available");
     expect(w.claudeOpens).toHaveLength(0);
     expect(w.host.calls.some(([name]) => name === "sessions.create" || name === "sessions.prompt")).toBe(false);
+  });
+});
+
+describe("what the forced compactor is told of a key on OpenCode", () => {
+  it("a session built there and each turn that ends there say so; a turn on Claude does not", async () => {
+    const turnsOnOpencode = vi.fn();
+    const w = world({ deps: { turnsOnOpencode } });
+    await ownerTurn(w);
+    // Once when the session was built, once when its turn ended.
+    expect(turnsOnOpencode.mock.calls).toEqual([[OWNER], [OWNER]]);
+    await ownerTurn(w);
+    expect(turnsOnOpencode).toHaveBeenCalledTimes(3);
+
+    const onClaude = vi.fn();
+    const c = world({ model: undefined, deps: { turnsOnOpencode: onClaude } });
+    await expect(ownerTurn(c)).resolves.toBe("claude says hi");
+    expect(onClaude).not.toHaveBeenCalled();
+  });
+
+  it("a hook that throws does not fail the turn", async () => {
+    const w = world({ deps: { turnsOnOpencode: () => { throw new Error("boom"); } } });
+    await expect(ownerTurn(w)).resolves.toBe("from opencode");
   });
 });
 
@@ -1441,6 +1474,27 @@ describe("the hand-off when the conversation changes runtime", () => {
     expect(again).toContain("Owner: thanks");
     expect(again).not.toContain("my bike is blue");
     expect(again).not.toContain("Lisbon");
+  });
+
+  it("a turn carrying a hand-off whose Claude CLI dies after a tool call: the retry's note leads, then the hand-off again, then the prompt [R1]", async () => {
+    const model = { value: "claude-sonnet-5-5" as string | undefined };
+    const w = world({ deps: { getModelOverride: () => model.value } });
+    await chatTurn(w, "I live in Lisbon");
+    switchTo(w, model, GPT);
+    await chatTurn(w, "what did I tell you?");
+    switchTo(w, model, "claude-sonnet-5-5");
+    dieAfterToolNextClaudeSend = true;
+    const before = w.claudeSent.length;
+    const back = await chatTurn(w, "and the bike?");
+    const [dead, retry] = w.claudeSent.slice(before);
+    expect(handoffOf(dead!)).toContain("Owner: what did I tell you?");
+    expect(dead!.endsWith("\n\n[stamp] and the bike?")).toBe(true);
+    // The retry: the note first, then the dead attempt's prompt as it went (hand-off and all).
+    expect(back.sent).toBe(retry);
+    const RETRY = /^<tomo-event type="retry" [^>]*>\n[\s\S]*?\n<\/tomo-event>\n\n/;
+    const note = RETRY.exec(retry!)?.[0];
+    expect(note).toContain(`1. Tool "Bash"`);
+    expect(retry!.slice(note!.length)).toBe(dead);
   });
 
   it("stays owed when the turn that carried it did not complete, and the next turn hands over the stretch anew", async () => {

@@ -12,6 +12,8 @@ import { DOORBELL_SHUTDOWN_TIMEOUT_MS } from "./agent/doorbell.js";
 import { mcpConnectionStatusPath, seenMcpServerNames } from "./mcp/connection-status-file.js";
 import { log } from "./logger.js";
 import { startChannels } from "./agent/channel-starter.js";
+import { heldDroppedNotice } from "./agent/force-compactor.js";
+import type { HeartbeatCarry } from "./agent/background-turns.js";
 import type { ChannelHealth } from "./startup-report.js";
 import type { InboxRecord } from "./agent/durable-inbox.js";
 import type { ReplayOutcome } from "./agent/inbound-replay.js";
@@ -64,6 +66,11 @@ export class Agent {
   /** Does the key's live session have background work a compact reload would cut? */
   hasBackgroundWork(sessionKey: string): boolean {
     return this.parts.liveSessionManager.hasBackgroundWork(sessionKey);
+  }
+
+  /** Would an automated turn sent to the key now be held, its context full and not compacted (agent/context-block.ts)? */
+  isContextBlocked(sessionKey: string): boolean {
+    return this.parts.contextBlock.wouldHold(sessionKey);
   }
 
   /** Give /tasks the web Tasks panel's board, so the chat list and the panel share one state. */
@@ -223,8 +230,9 @@ export class Agent {
     return this.parts.backgroundTurns.handleCronMessage(message, sessionKey, options);
   }
 
-  async handleContinuity(prompt: string): Promise<void> {
-    return this.parts.backgroundTurns.handleContinuity(prompt);
+  /** `carry`: what this heartbeat says once, kept if a newer one runs in its place (BackgroundTurns.handleContinuity). */
+  async handleContinuity(prompt: string, opts?: { carry?: HeartbeatCarry }): Promise<void> {
+    return this.parts.backgroundTurns.handleContinuity(prompt, opts);
   }
 
   /** Recall over a session's transcript and the group chats, from the daemon's session store (the memory check). */
@@ -496,6 +504,7 @@ export class Agent {
     } catch (err) {
       log.error({ err }, "Could not wake the sessions owed an interrupted note");
     }
+    this.parts.usageLimitWakes.start();
   }
 
   /** Replay is recovery, never a startup prerequisite. */
@@ -551,6 +560,15 @@ export class Agent {
     }
     this.parts.subsessionWiring.stopService();
     this.parts.wakes.stop();
+    // A turn held for a full context is not run by a stopping agent: a scheduled job is given back as refused.
+    // The owner hears what else was dropped. Its own bound, awaited beside the
+    // channel quiesce (so it adds no time), and never part of whether the stop
+    // was clean: a hung send must not cost the inbox its clean-stop mark.
+    const droppedNotice = heldDroppedNotice(this.parts.contextBlock.stop());
+    const toldDropped = droppedNotice
+      ? boundedShutdownStep("held turns notice", CHANNEL_QUIESCE_TIMEOUT_MS, () => this.notifyOwner(droppedNotice))
+      : undefined;
+    this.parts.usageLimitWakes.stop();
     // Before any session is closed: closing empties its task set, and what is
     // still running now was interrupted, not finished.
     this.parts.runningAgents?.freeze();
@@ -583,6 +601,7 @@ export class Agent {
         CHANNEL_QUIESCE_TIMEOUT_MS,
         () => Promise.all(this.state.channels.map((ch) => ch.quiesce())),
       );
+      await toldDropped;
     } finally {
       try {
         // The batcher cannot grow any more. These messages were sent and will

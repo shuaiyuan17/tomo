@@ -34,7 +34,9 @@ import { vi } from "vitest";
  *   else a new id per CLI process) and the uuids of the messages that started
  *   it (`user_message_uuids`; none for a turn the CLI started itself, `cliTurn`),
  *   after writing the turn's message to the transcript
- *   (`<sessionsDir>/<id>.jsonl`), as the CLI does before init;
+ *   (`<sessionsDir>/<id>.jsonl`). Earlier than the real CLI: at its init the
+ *   file exists, but the message reaches it on a flush timer, and a kill in
+ *   that window loses the whole turn (tests/cli-fake-parity.test.ts);
  * - sends `command_lifecycle` for each message: `queued` at the pull,
  *   `started` before the init of the turn it starts or after the echo that
  *   folds it into a running one, `completed` after a successful result (one
@@ -118,7 +120,13 @@ export type ScriptStep =
   | { text: string; aborted?: boolean; uuid?: string; supersedes?: string[] }
   | { thinking: string }
   | { tool: string; id?: string; input?: Record<string, unknown> }
-  | { toolResult: string; id?: string; isError?: boolean }
+  /**
+   * A tool's result frame, for `id` (default: the turn's latest call still
+   * unanswered). `unrecorded`: with `recordsTools`, the CLI died before
+   * writing it down, though the frame went out (observed on the CLI of SDK
+   * 0.3.358: the line is written a few ms after the frame).
+   */
+  | { toolResult: string | Array<Record<string, unknown>>; id?: string; isError?: boolean; unrecorded?: true }
   | { apiError: ApiErrorKind; text?: string }
   /**
    * A tool boundary: every message waiting in the CLI's queue is taken into
@@ -234,16 +242,44 @@ interface QueryOptions {
   extraArgs?: Record<string, string | null>;
 }
 
-/** The text of a user message as the CLI would echo it. */
+/** The text of a user message as the test sees it: a retry note left out (`splitRetryNote`). */
 function messageText(msg: UserMessage): string {
+  return splitRetryNote(rawText(msg)).text;
+}
+
+/** The text of a user message as the CLI received it. */
+function rawText(msg: UserMessage): string {
   const content = msg.message?.content;
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   return content.map((b: { type?: string; text?: string }) => (b?.type === "text" ? b.text ?? "" : "")).join("");
 }
 
-/** One input the fake took from a session, and what became of it. `behindCliTurn`: pulled while a turn the CLI started itself ran. */
-export interface TakenInput { uuid: string; text: string; steered: boolean; turn?: number; cancelled?: true; behindCliTurn?: true }
+/**
+ * One input the fake took from a session, and what became of it. `behindCliTurn`: pulled while a turn the CLI started itself ran.
+ * `text` is the message without a leading retry note (`<tomo-event type="retry" …>`, retry-note.ts), which is kept apart
+ * as `note`: the fake scripts, answers and matches a retried message as the message it repeats.
+ */
+export interface TakenInput {
+  uuid: string; text: string; steered: boolean; turn?: number; cancelled?: true; behindCliTurn?: true; note?: string;
+  /** The content blocks' types, in order, when the message came as blocks (attachments ahead of the text). */
+  blocks?: string[];
+}
+
+/** A leading retry note, as the manager puts it ahead of a retried prompt: the envelope, then a blank line. */
+const RETRY_NOTE_RE = /^(<tomo-event type="retry"[^>]*>\n[\s\S]*?\n<\/tomo-event>)\n\n/;
+
+/** The message's text without a leading retry note, and the note. */
+function splitRetryNote(text: string): { text: string; note?: string } {
+  const m = RETRY_NOTE_RE.exec(text);
+  return m ? { text: text.slice(m[0].length), note: m[1]! } : { text };
+}
+
+/**
+ * A tool call a fake turn started: its id and name, whether its result frame went out, and the message whose turn it was
+ * then (the turn's first message; none in a turn the CLI started itself before a message of ours was folded in).
+ */
+interface FakeToolCall { id: string; name: string; answered: boolean; owner?: string }
 
 /** One turn the fake ran on a session. */
 export interface FakeTurn {
@@ -260,6 +296,8 @@ export interface FakeTurn {
   errors: string[];
   /** Results it sent: at most one, as a real CLI turn sends (F16). */
   results?: number;
+  /** Tool calls it started (`tool` steps), in order. */
+  tools?: FakeToolCall[];
 }
 
 /**
@@ -352,6 +390,9 @@ export class FakeQuery {
   /** The turn running now, if any. */
   get runningTurn(): FakeTurn | null { return this.running?.turn ?? null; }
 
+  /** Frames sent and not yet read: what a step sends, it sends at once, so a reader can see that nothing else follows. */
+  get unreadFrames(): number { return this.events.length; }
+
   private push(event: Record<string, unknown> | Sentinel): void {
     if (this.frozen || (this.dead && !("__throw" in event))) return;
     this.events.push(event);
@@ -371,8 +412,11 @@ export class FakeQuery {
         const uuid = msg.uuid ?? `u${this.sdk.nextId()}`;
         msg.uuid = uuid;
         const steered = this.running !== null || this.queued.length > 0;
-        this.inputs.push({ uuid, text: messageText(msg), steered, ...(this.running?.turn.selfStarted ? { behindCliTurn: true as const } : {}) });
-        this.sdk.event(`sdk${this.n}:pull:${messageText(msg)}`);
+        const { note } = splitRetryNote(rawText(msg));
+        const content = msg.message?.content;
+        const blocks = Array.isArray(content) ? content.map((b: { type?: string }) => String(b?.type)) : undefined;
+        this.inputs.push({ uuid, text: messageText(msg), steered, ...(this.running?.turn.selfStarted ? { behindCliTurn: true as const } : {}), ...(note !== undefined ? { note } : {}), ...(blocks ? { blocks } : {}) });
+        this.sdk.event(`sdk${this.n}:pull:${messageText(msg)}${note !== undefined ? ":noted" : ""}`);
         // Pulled after the child died: the SDK's write fails, no turn takes it.
         if (this.dead) return;
         this.lifecycle(uuid, "queued");
@@ -546,11 +590,18 @@ export class FakeQuery {
       return false;
     }
     if ("tool" in step) {
-      this.push({ type: "assistant", uuid: `a${id()}`, ...this.frameStamp(turn), message: { id: `m${id()}`, role: "assistant", content: [{ type: "tool_use", id: step.id ?? `t${id()}`, name: step.tool, input: step.input ?? {} }] } });
+      const toolId = step.id ?? `t${id()}`;
+      (turn.tools ??= []).push({ id: toolId, name: step.tool, answered: false, ...(turn.inputs[0] !== undefined ? { owner: turn.inputs[0] } : {}) });
+      this.push({ type: "assistant", uuid: `a${id()}`, ...this.frameStamp(turn), message: { id: `m${id()}`, role: "assistant", content: [{ type: "tool_use", id: toolId, name: step.tool, input: step.input ?? {} }] } });
+      if (this.sdk.recordsTools) this.writeTranscript({ type: "assistant", uuid: `ta${id()}`, sessionId: this.sessionId, message: { content: [{ type: "tool_use", id: toolId, name: step.tool }] } });
       return false;
     }
     if ("toolResult" in step) {
-      this.push({ type: "user", uuid: `r${id()}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: step.id ?? "t", content: step.toolResult, is_error: step.isError === true }] } });
+      const call = step.id !== undefined ? turn.tools?.find((t) => t.id === step.id) : turn.tools?.filter((t) => !t.answered).at(-1);
+      const toolUseId = step.id ?? call?.id ?? "t";
+      if (call) call.answered = true;
+      this.push({ type: "user", uuid: `r${id()}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: toolUseId, content: step.toolResult, is_error: step.isError === true }] } });
+      if (this.sdk.recordsTools && !step.unrecorded) this.writeTranscript({ type: "user", uuid: `tr${id()}`, sessionId: this.sessionId, message: { content: [{ type: "tool_result", tool_use_id: toolUseId }] } });
       return false;
     }
     if ("event" in step) {
@@ -833,6 +884,8 @@ export class ScriptedSdk {
   noFrameStamps = false;
   /** No `command_lifecycle` but `cancelled` (not observed: replays off sends them, F9). */
   noLifecycle = false;
+  /** Write each tool call and result to the transcript after its frame, as the CLI does (observed, SDK 0.3.358); off, they are left out. */
+  recordsTools = false;
   /**
    * A CLI Tomo closes dies by this signal, and its stream rejects with the
    * SDK's "terminated by signal" (the SDK ends a closed child with SIGTERM,
@@ -877,6 +930,7 @@ export class ScriptedSdk {
     this.initOmits = new Set();
     this.noFrameStamps = false;
     this.noLifecycle = false;
+    this.recordsTools = false;
     this.closeSignal = undefined;
     this.blocks.length = 0;
   }

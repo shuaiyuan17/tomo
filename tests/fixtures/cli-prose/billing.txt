@@ -1,0 +1,3 @@
+# Billing lines (src/memory/verify-session.ts UNAVAILABLE).
+# Captured from the CLI of SDK 0.3.358 by tests/cli-probe-errors.test.ts:
+Credit balance is too low

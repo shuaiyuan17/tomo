@@ -10,6 +10,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { installAgentTestHooks, mockConfig, SessionStore } from "../helpers/agent-harness.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -65,7 +66,7 @@ beforeEach(async () => {
   channel.attach(supervisor);
   await channel.start();
   page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
-  await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
   await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
 });
 afterEach(async () => {

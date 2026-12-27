@@ -10,6 +10,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { agentEnv } from "../helpers/agent-mocks.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
@@ -47,7 +48,7 @@ it("a group's permissions, from its chat to config.json: a folder, a conflict, a
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const refusedStyles: string[] = [];
   page.on("console", (message) => { if (/Content Security Policy/i.test(message.text())) refusedStyles.push(message.text()); });
-  await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
 
   // From the group's chat: the shield opens this group's page.
   await page.locator('button[aria-labelledby="session-label session-value"]').click();
@@ -58,6 +59,25 @@ it("a group's permissions, from its chat to config.json: a folder, a conflict, a
   const save = page.getByRole("button", { name: "Save", exact: true });
   // The whole bar: while a save runs its button says "Saving…".
   const bar = page.getByTestId("save-bar");
+
+  // The list says which chat a group is in; the first level is not said, a wider one is.
+  const rows = page.getByRole("navigation", { name: "Groups" }).getByRole("listitem");
+  await browserExpect(rows.filter({ hasText: "Garden" })).toContainText("Telegram");
+  await browserExpect(rows.filter({ hasText: "Garden" })).not.toContainText("Basic");
+  // The daily budget is a plain field: none of the browser's steppers (beside "No limit" they read as a list to pick from), and its unit only once there is an amount.
+  const budget = editor.getByRole("spinbutton", { name: "Daily budget" });
+  const unit = budget.locator("xpath=following-sibling::span");
+  expect(await budget.evaluate((input) => getComputedStyle(input).appearance)).toBe("textfield");
+  await browserExpect(unit).toBeHidden();
+  await budget.fill("3");
+  await browserExpect(unit).toBeVisible();
+  expect(await unit.evaluate((el) => { const sign = el.getBoundingClientRect(), field = el.previousElementSibling!.getBoundingClientRect(); return sign.left > field.left && sign.right < field.right; })).toBe(true);
+  await budget.fill("");
+  await browserExpect(unit).toBeHidden();
+  await browserExpect(bar).toHaveCount(0);
+  // The fold says what it holds while it is closed.
+  const fold = editor.getByRole("button", { name: "More" });
+  await browserExpect(fold.getByText("Commands, files, memory, tools")).toBeVisible();
 
   // A folder needs no question, and the rest of the file is as it was.
   await editor.getByRole("button", { name: "Add folder" }).click();
@@ -76,7 +96,8 @@ it("a group's permissions, from its chat to config.json: a folder, a conflict, a
   await page.getByRole("button", { name: "Cancel" }).click();
 
   // Two settings that conflict, then one of the ways out, by keyboard.
-  await editor.getByRole("button", { name: "More" }).click();
+  await fold.click();
+  await browserExpect(fold.getByText("Commands, files, memory, tools")).toBeHidden();
   await editor.getByRole("switch", { name: "Services on this Mac" }).focus();
   await page.keyboard.press("Space");
   await browserExpect(editor.locator("[data-note]")).toHaveCount(2);

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { accessFrom } from "./helpers/group-access.js";
 import type { GroupSandboxConfig } from "../src/agent/group-fs-policy.js";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { OUTER_TMPDIR_ENV } from "./setup/run-temp-root.js";
@@ -72,6 +72,9 @@ const PUBLIC = join(fx.ws, "memory", "MEMORY.md");
 const PRIVATE = join(fx.ws, "memory", "private", "note.txt");
 const SECRET = join(fx.ws, "secrets", "token.txt");
 const SHELF_ITEM = join(fx.ws, "shelf", "report.md");
+/** The CLI's durable cron jobs, the owner's prompts in them; and a file beside it that a group may read. */
+const CRON_TASKS = join(fx.ws, ".claude", "scheduled_tasks.json");
+const CLAUDE_SETTINGS = join(fx.ws, ".claude", "settings.json");
 const EXTERNAL = join(fx.external, "file.txt");
 const SSH_KEY = join(fx.userHome, ".ssh", "id_test");
 const KEYCHAINS = join(fx.userHome, "Library", "Keychains");
@@ -87,6 +90,8 @@ write(PUBLIC, "PUBLIC\n");
 write(PRIVATE, "PRIVATE-SECRET\n");
 write(SECRET, "TOKEN-SECRET\n");
 write(SHELF_ITEM, "SHELF-SECRET\n");
+write(CRON_TASKS, "{\"tasks\":[{\"prompt\":\"CRON-SECRET\"}]}\n");
+write(CLAUDE_SETTINGS, "{\"x\":\"SETTINGS-OK\"}\n");
 write(EXTERNAL, "EXTERNAL\n");
 write(SSH_KEY, "SSH-SECRET\n");
 mkdirSync(KEYCHAINS, { recursive: true });
@@ -166,12 +171,12 @@ describe("a read-only group's directories", () => {
 });
 
 describe("the denial text the model reads", () => {
-  it("names every workspace directory the policy denies", () => {
+  it("names every workspace directory and file the policy denies", () => {
     const p = policy();
     const text = groupPathDenialReason("x");
     const inWorkspace = [...p.denyDirs, ...p.writeDenyDirs]
       .filter((d) => d.startsWith(`${fx.ws}/`))
-      .map((d) => `${d.slice(fx.ws.length + 1)}/`);
+      .map((d) => `${d.slice(fx.ws.length + 1)}${existsSync(d) && statSync(d).isFile() ? "" : "/"}`);
     expect(inWorkspace.length).toBeGreaterThan(0);
     for (const dir of inWorkspace) expect(text).toContain(dir);
   });
@@ -244,6 +249,7 @@ describe.runIf(sandboxRuns)("group Bash under a real sandbox-exec", () => {
     ["private memory", PRIVATE, "PRIVATE-SECRET"],
     ["~/.ssh", SSH_KEY, "SSH-SECRET"],
     ["the Shelf", SHELF_ITEM, "SHELF-SECRET"],
+    ["the CLI's cron jobs", CRON_TASKS, "CRON-SECRET"],
   ])("cannot read %s", (_what, file, marker) => {
     const r = run(`cat ${q(file)}`);
     expect(r.code).not.toBe(0);
@@ -480,8 +486,17 @@ describe("file tools on a sandboxed group turn", () => {
     ["a keychain", join(homedir(), "Library", "Keychains", "login.keychain-db")],
     ["~/.ssh", join(homedir(), ".ssh", "id_ed25519")],
     ["a file outside the workspace", EXTERNAL],
+    ["the CLI's cron jobs", CRON_TASKS],
   ])("Read of %s is denied", async (_what, file) => {
     expect(denied(await hook()({ tool_name: "Read", tool_input: { file_path: file } }))).toBe(true);
+  });
+
+  it("the CLI's cron file: closed to Grep too, and denied to the shell by the same policy, while the rest of .claude stays readable", async () => {
+    const guarded = hook();
+    expect(denied(await guarded({ tool_name: "Grep", tool_input: { pattern: "CRON", path: CRON_TASKS } }))).toBe(true);
+    expect(denied(await guarded({ tool_name: "Read", tool_input: { file_path: CLAUDE_SETTINGS } }))).toBe(false);
+    // The shell's profile is built from denyDirs; the real sandbox-exec run below reads it on macOS.
+    expect(policy().denyDirs).toContain(CRON_TASKS);
   });
 
   it("keeps subscription profile files private under a granted directory", async () => {
@@ -750,7 +765,7 @@ describe.runIf(sandboxRuns)("group Bash through the guard, executed", () => {
   }
 
   it("cannot read the config, secrets or logs; can read the workspace", async () => {
-    for (const [file, marker] of [[CONFIG, "CONFIG-SECRET"], [SECRET, "TOKEN-SECRET"], [LOG, "LOG-SECRET"], [PRIVATE, "PRIVATE-SECRET"]] as const) {
+    for (const [file, marker] of [[CONFIG, "CONFIG-SECRET"], [SECRET, "TOKEN-SECRET"], [LOG, "LOG-SECRET"], [PRIVATE, "PRIVATE-SECRET"], [CRON_TASKS, "CRON-SECRET"]] as const) {
       const r = await exec(`cat ${q(file)}`);
       expect(r.code, file).not.toBe(0);
       expect(r.out).not.toContain(marker);

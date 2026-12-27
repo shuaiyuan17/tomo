@@ -25,7 +25,8 @@ describe("owner-requested compact", () => {
     expect(calls).toHaveLength(1);
     const [text, key, options] = calls[0];
     expect(key).toBe("dm:owner");
-    expect(options).toEqual({ showTyping: false, suppressDelivery: true });
+    // The owner asked: it runs even where automated turns are held for a full context.
+    expect(options).toEqual({ showTyping: false, suppressDelivery: true, whenContextFull: "run" });
     expect(text).toContain('type="context-nudge"');
     expect(text).toContain('name="compact"');
     expect(text).toContain("The owner requested a compact from the web UI.");

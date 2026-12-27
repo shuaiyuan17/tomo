@@ -115,6 +115,9 @@ describe("what a failed summary call says about trying again", () => {
     ["the status", [result("odd", { api_error_status: 503 })]],
     ["the limit's own line", [result("You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)")]],
     ["the typed error of a limit", [apiError("rate_limit"), result("odd")]],
+    ["the plan's limit mark", [{ ...apiError("rate_limit"), api_error: "usage_limit_reached" }, result("odd")]],
+    ["a short rate limit's line", [result("API Error: Request rejected (429) · slow down")]],
+    ["a server error's line", [result("API Error: 529 Overloaded. Try again later")]],
     ["a network error's text", [{ type: "result", subtype: "error_during_execution", is_error: true, errors: ["getaddrinfo ENOTFOUND api.example.com"] }]],
   ])("later, by %s", async (_what, events) => {
     expect(await failed(events)).toEqual({ retry: "later" });
@@ -130,6 +133,7 @@ describe("what a failed summary call says about trying again", () => {
     expect(await failed([apiError("invalid_request"), result("Prompt is too long")])).toEqual({ retry: "never" });
     expect(await failed([apiError("max_output_tokens"), result("odd")])).toEqual({ retry: "never" });
     expect(await failed([apiError("invalid_request"), result("API Error: 400 odd")])).toEqual({ retry: "unclear" });
+    expect(await failed([result("API Error: Claude Code's safeguards flagged this message as harmful")])).toEqual({ retry: "never" });
   });
 
   it("later, by the typed error alone, when the result does not say it failed", async () => {

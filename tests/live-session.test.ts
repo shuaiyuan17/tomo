@@ -113,7 +113,7 @@ vi.mock("../src/logger.js", () => ({
 
 const { LiveSession } = await import("../src/agent/live-session.js");
 const { MAX_MCP_AUTH_REFRESHES_PER_WINDOW, MCP_AUTH_REFRESH_WINDOW_MS } = await import("../src/agent/mcp-auth-refresh.js");
-const { EMPTY_REPLY, STEER_MERGED, SdkResultError, TurnInterruptedError } = await import("../src/agent/sdk-result.js");
+const { EMPTY_REPLY, STEER_MERGED, SdkResultError, TurnInterruptedError, typedApiErrorOf } = await import("../src/agent/sdk-result.js");
 const { log } = await import("../src/logger.js");
 type UsageLedgerRow = import("../src/usage/ledger.js").UsageLedgerRow;
 const TIMEOUT_MS = 10 * 60 * 1000;
@@ -2237,6 +2237,68 @@ describe("LiveSession.stop (owner Stop) and SDK signals", () => {
     harness.pushEvent(resultEvent());
     await expect(turn).resolves.toBe("Hi.");
     expect(onSubscriptionLimit.mock.calls).toEqual([["five_hour", 1_800_000_000_000], ["seven_day", 1_800_000_000_000]]);
+  });
+
+  it("a turn that fails on a usage limit carries the reset time the SDK's last rejected rate-limit event named", async () => {
+    const LIMIT = "You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)";
+    const future = Math.floor(Date.now() / 1000) + 3 * 3600;
+    const failOn = async (events: Array<Record<string, unknown>>): Promise<{ limitResetsAt?: number; limitWindow?: string }> => {
+      const { session, harness } = makeSession();
+      const turn = session.send({ text: "hello" });
+      const caught = turn.then(() => undefined, (err: unknown) => err);
+      await flushMicrotasks();
+      for (const event of events) harness.pushEvent(event);
+      harness.pushEvent({ ...assistantEvent(LIMIT), error: "rate_limit" });
+      harness.pushEvent({ ...resultEvent(), is_error: true, result: LIMIT });
+      const err = await caught;
+      expect(err).toBeInstanceOf(SdkResultError);
+      return err as { limitResetsAt?: number; limitWindow?: string };
+    };
+    const rejected = (resetsAt: number, rateLimitType = "five_hour") => ({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType, resetsAt } });
+
+    expect(await failOn([rejected(future)])).toMatchObject({ limitResetsAt: future * 1000, limitWindow: "five_hour" });
+    expect(await failOn([rejected(future, "seven_day_opus")])).toMatchObject({ limitResetsAt: future * 1000, limitWindow: "seven_day_opus" });
+    // A window is named only with the reset time it belongs to.
+    expect((await failOn([rejected(Math.floor(Date.now() / 1000) - 60)])).limitWindow).toBeUndefined();
+    // No event before the failure, an event for a reset already past, or one the account has since been allowed past: the text is all there is.
+    expect((await failOn([])).limitResetsAt).toBeUndefined();
+    expect((await failOn([rejected(Math.floor(Date.now() / 1000) - 60)])).limitResetsAt).toBeUndefined();
+    expect((await failOn([rejected(future), { type: "rate_limit_event", rate_limit_info: { status: "allowed", rateLimitType: "five_hour", resetsAt: future } }])).limitResetsAt).toBeUndefined();
+  });
+
+  it("a turn's error carries the CLI's plan-limit mark from its frame, and only when the frame has it", async () => {
+    const failWith = async (frame: Record<string, unknown>): Promise<InstanceType<typeof SdkResultError>> => {
+      const { session, harness } = makeSession();
+      const turn = session.send({ text: "hello" });
+      const caught = turn.then(() => undefined, (err: unknown) => err);
+      await flushMicrotasks();
+      harness.pushEvent({ ...assistantEvent("API Error: some words"), ...frame });
+      harness.pushEvent({ ...resultEvent(), is_error: true, result: "API Error: some words" });
+      const err = await caught;
+      expect(err).toBeInstanceOf(SdkResultError);
+      return err as InstanceType<typeof SdkResultError>;
+    };
+    expect((await failWith({ error: "rate_limit", api_error: "usage_limit_reached" })).apiError).toEqual({ kind: "rate_limit", nothingRan: true, planLimit: true });
+    expect((await failWith({ error: "rate_limit" })).apiError).toEqual({ kind: "rate_limit", nothingRan: true });
+  });
+
+  it("an overload while an earlier rejected rate-limit event's reset is still ahead carries no reset: it is not the plan's limit", async () => {
+    const future = Math.floor(Date.now() / 1000) + 3 * 3600;
+    const failAfterRejected = async (kind: string) => {
+      const { session, harness } = makeSession();
+      const turn = session.send({ text: "hello" });
+      const caught = turn.then(() => undefined, (err: unknown) => err);
+      await flushMicrotasks();
+      harness.pushEvent({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: future } });
+      harness.pushEvent({ ...assistantEvent("API Error: 529 Overloaded."), error: kind });
+      harness.pushEvent({ ...resultEvent(), is_error: true, result: "API Error: 529 Overloaded." });
+      return await caught as InstanceType<typeof SdkResultError>;
+    };
+    const overload = await failAfterRejected("server_error");
+    expect(overload.limitResetsAt).toBeUndefined();
+    expect(typedApiErrorOf(overload)).toEqual({ kind: "server_error" });
+    // The control: the same event before a rate_limit frame is the plan's limit.
+    expect(typedApiErrorOf(await failAfterRejected("rate_limit"))).toEqual({ kind: "rate_limit", planLimit: true });
   });
 
   it("publishes retries, rate limits, tool progress and suggestions without touching the turn", async () => {

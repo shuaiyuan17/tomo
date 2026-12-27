@@ -1,7 +1,7 @@
 /** SDK result classification for one LiveSession turn: fabricated replies, result errors, token totals. */
 
 import type { ModelCounters, UsageBaseline } from "../sessions/types.js";
-import type { SdkErrorKind } from "./sdk-signals.js";
+import type { TypedApiError } from "./api-errors.js";
 
 /**
  * A steered message merged into the in-flight turn, whose owner request
@@ -144,8 +144,7 @@ export function mainLoopUsage(result: SdkResultLike): TokenTotals {
 }
 
 /** The CLI's own API error, when it was the turn's last assistant message (`error` names the kind). */
-export interface TurnApiError {
-  kind: SdkErrorKind;
+export interface TurnApiError extends TypedApiError {
   /** The error line, as the CLI wrote it. */
   text: string;
   /** Before it, the turn made no tool call, produced no block of the model's own, and took in no steered message. */
@@ -165,7 +164,7 @@ export class SdkResultError extends Error {
     /** `num_turns` from the result, when the SDK reported it. 0 = nothing ran. */
     readonly numTurns?: number,
     /** The typed API error the turn's last assistant message carried, if it ended on one. */
-    readonly apiError?: Pick<TurnApiError, "kind" | "nothingRan">,
+    readonly apiError?: Pick<TurnApiError, "kind" | "nothingRan" | "planLimit">,
   ) {
     super(message);
     this.name = "SdkResultError";
@@ -176,6 +175,14 @@ export class SdkResultError extends Error {
    * sends it with the error to each request in `turnIds` (owner and mirrored).
    */
   partialReply?: { text: string; outgoing: string; turnIds: string[] };
+
+  /**
+   * When the usage limit the turn failed on resets (ms epoch), from the SDK's
+   * rate_limit event; absent when the turn ended before one arrived.
+   */
+  limitResetsAt?: number;
+  /** The window that event named (`five_hour`, `seven_day_opus`, …), with `limitResetsAt`. */
+  limitWindow?: string;
 
   /**
    * The login was refused before any work (a passing state on a fresh CLI's
@@ -195,9 +202,16 @@ export class SdkResultError extends Error {
   }
 }
 
-/** The typed API error a thrown turn error carries, if it is a result error that ended on one. */
-export function apiErrorKindOf(err: unknown): SdkErrorKind | undefined {
-  return err instanceof SdkResultError ? err.apiError?.kind : undefined;
+/**
+ * The typed API error a thrown turn error carries, if it is a result error
+ * that ended on one. A reset time the SDK's rejected rate_limit event named,
+ * still ahead (`limitResetsAt`), marks the plan's limit too: a short rate
+ * limit comes with none.
+ */
+export function typedApiErrorOf(err: unknown): TypedApiError | undefined {
+  if (!(err instanceof SdkResultError) || !err.apiError) return undefined;
+  const planLimit = err.apiError.planLimit === true || err.limitResetsAt !== undefined;
+  return { kind: err.apiError.kind, ...(planLimit ? { planLimit } : {}) };
 }
 
 /**
@@ -275,7 +289,7 @@ export class StopOutlivedError extends Error {
 /** Classify a turn-ending result: null for success, else the error to reject with (an unknown `error_*` subtype included). */
 export function describeResultFailure(result: SdkResultLike, apiError?: TurnApiError): SdkResultError | null {
   const errors = result.errors ?? [];
-  const typed = apiError ? { kind: apiError.kind, nothingRan: apiError.nothingRan } : undefined;
+  const typed = apiError ? { kind: apiError.kind, nothingRan: apiError.nothingRan, ...(apiError.planLimit ? { planLimit: true } : {}) } : undefined;
   switch (result.subtype) {
     case "success":
       // A turn whose last assistant message was the CLI's API error message

@@ -133,9 +133,9 @@ function noteEvidence(before: SummaryCallEvidence, msg: unknown): SummaryCallEvi
   if (signal?.kind === "rate_limit") {
     return signal.status === "rejected" ? { ...before, limited: true, ...(signal.resetsAt !== undefined ? { resetsAt: signal.resetsAt } : {}) } : before;
   }
-  if (signal?.kind === "error") return { ...before, kind: signal.error };
-  if (signal?.kind === "retry") return { ...before, kind: signal.error, status: signal.status };
-  return type === "assistant" ? { ...before, kind: undefined, status: undefined } : before;
+  if (signal?.kind === "error") return { ...before, kind: signal.error, ...(signal.planLimit ? { planLimit: true } : {}) };
+  if (signal?.kind === "retry") return { ...before, kind: signal.error, planLimit: undefined, status: signal.status };
+  return type === "assistant" ? { ...before, kind: undefined, planLimit: undefined, status: undefined } : before;
 }
 
 /** For the usage ledger. */

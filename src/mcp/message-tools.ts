@@ -89,12 +89,13 @@ function sendMessageTool(scope: CallerScope): RuntimeTool {
       "",
       identityHint,
       "Groups are addressed by their full session key (e.g. \"telegram:-1001234567\"). Call `list_sessions` first if you don't know the right key — it returns chat titles and participants to help you pick.",
+      "On a turn a group has a part in (its own chat, or summoned into the owner's session), only the owner and the owner's group chats can be reached: any other target is refused.",
       "",
       "Self-targeting works in both modes. In `direct` mode it just posts a discrete progress bubble. In `delegate` mode it would queue an extra Claude turn on your own session — almost never what you want; use `direct` for self-progress updates.",
     ].join("\n"),
     {
       target: z.string().describe(
-        "Recipient. The owner's name or \"owner\", or a session key (e.g. \"dm:alice\", \"telegram:-1001234567\").",
+        "Recipient. The owner's name or \"owner\", or a session key (e.g. \"dm:alice\", \"telegram:-1001234567\"). On a group's turn, only the owner or one of the owner's group chats.",
       ),
       message: z.string().min(1).max(4000).describe(
         "For `delegate`: the intent or request (the recipient's Claude composes the actual text). For `direct`: the verbatim message text.",

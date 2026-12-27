@@ -2,6 +2,7 @@ import {
   QUERY_TIMEOUT_ERROR_PREFIX, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, StopOutlivedError, TurnInterruptedError, saysCliGone,
 } from "./sdk-result.js";
 import { createTurnAttempt, type SettledTurnAttempt } from "./folded-steer.js";
+import { AttemptToolCalls, retryNote } from "./retry-note.js";
 import type { RunWithRetryRequest } from "./turn-runner.js";
 import type { TurnRequest } from "./turn-request.js";
 import type { RuntimeSession } from "../runtime/session.js";
@@ -24,7 +25,9 @@ export type DispatchToken = { interrupted: false | "rewound" | "stopped" };
 
 /**
  * Lifecycle failures a reset-and-retry can fix ("No conversation found", the
- * child gone). Narrow: a retry re-runs the whole turn and its side effects.
+ * child gone). Narrow: a retry sends the whole turn again, and its tools may
+ * run twice; the retry's note (retry-note.ts) tells the model which calls the
+ * dead attempt started and which finished, and cannot do more.
  * The child is gone however it died (`saysCliGone`). A
  * close Tomo makes itself fails the turn first, with its own error
  * (`LiveSession.close`, `interrupt`, `timeoutTurn`), so the child's death that
@@ -232,6 +235,8 @@ export class Attempt {
   sent = false;
   /** Stop ended this attempt with nothing of it run (TurnRequest.onNotRun). */
   ranNothing = false;
+  /** The tool calls its session's stream showed this attempt start, and the results seen for them (TurnRequest.toolCalls). */
+  readonly toolCalls = new AttemptToolCalls();
   /** The first attempt's account routing: re-checks made, the account's rejections when sent, its unwritten planned id. */
   profileRechecks = 0;
   rejectionsAtSend = 0;
@@ -244,6 +249,18 @@ export class Attempt {
   }
 
   get retry(): boolean { return this.earlier !== undefined; }
+
+  /**
+   * The note ahead of this attempt's prompt (retry-note.ts): every earlier
+   * attempt of the request died before it, so the tool calls they started
+   * are listed, oldest first; none for a first attempt, or when no earlier
+   * attempt started one.
+   */
+  retryNote(): string | undefined {
+    const dead: AttemptToolCalls[] = [];
+    for (let a = this.earlier; a; a = a.earlier) dead.unshift(a.toolCalls);
+    return retryNote(dead);
+  }
 
   /** The attempt's sink retraction, its `seq` shifted past the attempts before it. */
   onBlockRetract(): RunWithRetryRequest["onBlockRetract"] {

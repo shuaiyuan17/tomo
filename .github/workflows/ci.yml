@@ -173,9 +173,75 @@ jobs:
 
       - name: Browser tests (${{ matrix.group }})
         run: npm run test:e2e:ci -- ${{ matrix.files }}
+        # Quarantined tests (tests/e2e/quarantine.json) run in e2e (quarantine), which blocks nothing.
+        env:
+          TOMO_E2E_QUARANTINE: skip
       - name: Upload browser evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-evidence-${{ matrix.group }}
           path: test-results/
+
+  # The tests known to flake (tests/e2e/quarantine.json, docs/flaky-tests.md): run, and seen, but
+  # never blocking a merge. Not a required check. tests/e2e-quarantine.test.ts caps the list.
+  e2e-quarantine:
+    name: e2e (quarantine)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        run: echo "files=$(node -e 'console.log([...new Set(require("./tests/e2e/quarantine.json").map((e) => e.file))].join(" "))')" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.list.outputs.files != ''
+        with:
+          node-version: 24
+          cache: npm
+      - if: steps.list.outputs.files != ''
+        run: npm ci
+      - if: steps.list.outputs.files != ''
+        run: npm run build
+      - name: Cache browser
+        if: steps.list.outputs.files != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Install browser
+        if: steps.list.outputs.files != ''
+        run: npx playwright install --with-deps chromium
+      - name: Quarantined browser tests
+        if: steps.list.outputs.files != ''
+        run: npm run test:e2e:ci -- ${{ steps.list.outputs.files }}
+        env:
+          TOMO_E2E_QUARANTINE: only
+
+  # One check to require on main: it passes only when every job it needs
+  # passed. The quarantine job is not among them: a known flake never blocks.
+  # Branch protection names this job alone, so a renamed or added shard never
+  # leaves the gate pointing at a check that no longer reports. `always()`
+  # keeps it from being skipped when a job it needs fails: a skipped required
+  # check counts as passed.
+  required:
+    name: ci passed
+    if: always()
+    needs: [static, test, opencode-contract, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+
+    steps:
+      - name: Every CI job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              echo "::error::a CI job ended as: $r"
+              exit 1
+            fi
+          done

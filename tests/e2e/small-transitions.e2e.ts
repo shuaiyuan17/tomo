@@ -5,6 +5,10 @@
  * icon swap cross-fades in place; the top bar's Tasks count rolls; the reply
  * strip leaves with the composer's height following; a deleted cron job
  * collapses out of its list. With reduced motion, each is instant.
+ *
+ * Every page here runs on a held clock (tests/helpers/held-clock.ts), its CSS
+ * animations too, moved a frame at a time: the frames seen are the same
+ * however slow the machine.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
@@ -17,13 +21,14 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
 import { CronStore } from "../../src/cron/store.js";
 import { TodoStore } from "../../src/todos/store.js";
 import { DEFAULT_TODOS } from "../../src/todos/limits.js";
-import { boxValue } from "../helpers/e2e-box.js";
+import { framesUntil, holdClock, installHeldClock, trackChunks, FRAME, frame } from "../helpers/held-clock.js";
 
 installAgentTestHooks();
 let agent: Agent;
@@ -54,38 +59,28 @@ beforeEach(async () => {
     skills: async () => ({ truncated: false, skills: [{ name: "trip-planner", description: LONG, plugin: null }] }) });
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
   await channel.start();
-  url = `http://127.0.0.1:${supervisor.status().port}`;
+  url = `http://127.0.0.1:${(await webPort(supervisor))}`;
   token = readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim();
 });
 afterEach(async () => { await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); });
 
+/** The page, up, on a held clock. */
 async function open(hash = "", options: BrowserContextOptions = {}): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 }, ...options });
+  trackChunks(page);
+  await installHeldClock(page, { css: true });
   await page.goto(`${url}/?t=${token}${hash ? `#${hash}` : ""}`);
   await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
+  await holdClock(page);
   return page;
 }
 
-/**
- * Every frame from just before `act` until `ms` after it: `read` run in the page (a string of a
- * function of nothing, returning a number or null).
- */
-async function sample(page: Page, read: string, act: () => Promise<unknown>, ms = 700): Promise<Array<number | null>> {
-  await page.evaluate((read) => {
-    const pick = new Function(`return (${read})()`) as () => number | null;
-    const state = { out: [] as Array<number | null>, stop: false };
-    (window as typeof window & { s$: typeof state }).s$ = state;
-    const tick = () => { state.out.push(pick()); if (!state.stop) requestAnimationFrame(tick); };
-    requestAnimationFrame(tick);
-  }, read);
-  await act();
-  await page.waitForTimeout(ms);
-  return page.evaluate(() => { const s = (window as typeof window & { s$: { out: Array<number | null>; stop: boolean } }).s$; s.stop = true; return s.out; });
-}
 const height = (selector: string) => `() => { const el = document.querySelector(${JSON.stringify(selector)}); return el ? Math.round(el.getBoundingClientRect().height * 10) / 10 : null; }`;
 const strictlyBetween = (values: Array<number | null>, low: number, high: number) => values.filter((v): v is number => v !== null && v > low + 1 && v < high - 1);
 /** The largest change from one frame to the next. */
 const biggestStep = (values: Array<number | null>) => Math.max(...values.slice(1).map((v, i) => Math.abs((v ?? 0) - (values[i] ?? 0))));
+/** It has moved, and has been where it is now for the last three frames. */
+const stillAfterMoving = <T>(seen: readonly T[]) => seen.some((v) => v !== seen[0]) && seen.length > 3 && seen.slice(-3).every((v) => v === seen.at(-1));
 
 const doneLog = "#study section:has(> [data-slot=collapsible-trigger])";
 
@@ -95,21 +90,21 @@ it("the done log's fold: it opens and closes through the heights between, and to
   await browserExpect(fold).toBeVisible();
   const closed = (await page.locator(doneLog).boundingBox())!.height;
 
-  const opening = await sample(page, height(doneLog), () => fold.click());
+  const opening = await framesUntil<number | null>(page, height(doneLog), () => fold.click(), stillAfterMoving);
   const full = opening.at(-1)!;
   expect(full, opening.join(",")).toBeGreaterThan(closed + 20);
   expect(strictlyBetween(opening, closed, full).length, opening.join(",")).toBeGreaterThanOrEqual(3);
   await browserExpect(fold).toHaveAttribute("aria-expanded", "true");
 
-  const closing = await sample(page, height(doneLog), () => fold.click());
+  const closing = await framesUntil<number | null>(page, height(doneLog), () => fold.click(), stillAfterMoving);
   expect(strictlyBetween(closing, closed, full).length, closing.join(",")).toBeGreaterThanOrEqual(2);
   expect(closing.at(-1)).toBeCloseTo(closed, 0);
 
-  // Opened and closed again 70 ms in: it rises part way, then comes back down from there, never jumping.
-  const turned = await sample(page, height(doneLog), () => page.evaluate((selector) => {
+  // Opened and closed again 70 ms in (on the page's clock): it rises part way, then comes back down from there, never jumping.
+  const turned = await framesUntil<number | null>(page, height(doneLog), () => page.evaluate((selector) => {
     const button = document.querySelector<HTMLButtonElement>(`${selector} > [data-slot=collapsible-trigger]`)!;
     button.click(); setTimeout(() => button.click(), 70);
-  }, doneLog));
+  }, doneLog), stillAfterMoving);
   const values = turned.filter((v): v is number => v !== null);
   const peak = Math.max(...values), top = values.indexOf(peak);
   expect(peak, turned.join(",")).toBeGreaterThan(closed + 2);
@@ -127,18 +122,22 @@ it("a disclosure (a cron job's form, under its row) toggled mid-way turns back f
   const row = page.locator("li[id^=cron-job-]").first();
   await browserExpect(row).toBeVisible();
   const before = (await row.boundingBox())!.height;
-  // Its full height, open.
-  const trigger = row.locator("button[aria-label^=Edit]");
-  await trigger.click();
-  await browserExpect.poll(() => boxValue(row, "height")).toBeGreaterThan(before + 10);
-  await page.waitForTimeout(400);
-  const full = (await row.boundingBox())!.height;
-  await trigger.click();
-  await browserExpect.poll(() => boxValue(row, "height")).toBeCloseTo(before, 0);
-  const turned = await sample(page, height("li[id^=cron-job-]"), () => page.evaluate(() => {
-    const trigger = document.querySelector<HTMLButtonElement>("li[id^=cron-job-] button[aria-label^=Edit]")!;
-    trigger.click(); setTimeout(() => trigger.click(), 80);
-  }));
+  const rowHeight = height("li[id^=cron-job-]");
+  // Its full height, open, once it has stopped growing: Edit is in the row's menu, and the form's own Cancel closes it.
+  const more = row.locator("button[data-cron-more]");
+  const edit = page.getByRole("menuitem", { name: "Edit" });
+  await more.click();
+  const opened = await framesUntil<number | null>(page, rowHeight, () => edit.click(), stillAfterMoving);
+  const full = opened.at(-1)!;
+  expect(full, opened.join(",")).toBeGreaterThan(before + 10);
+  const shut = await framesUntil<number | null>(page, rowHeight, () => row.getByTestId("cron-editor").getByRole("button", { name: "Cancel" }).click(), stillAfterMoving);
+  expect(shut.at(-1)).toBeCloseTo(before, 0);
+  await more.click();
+  await browserExpect(edit).toBeVisible();
+  const turned = await framesUntil<number | null>(page, rowHeight, () => page.evaluate(() => {
+    document.querySelector<HTMLElement>("[role=menuitem][data-cron-edit]")!.click();
+    setTimeout(() => [...document.querySelectorAll<HTMLButtonElement>("li[id^=cron-job-] [data-testid=cron-editor] button")].find((b) => b.textContent === "Cancel")!.click(), 80);
+  }), stillAfterMoving);
   const values = turned.filter((v): v is number => v !== null);
   const peak = Math.max(...values), top = values.indexOf(peak);
   expect(peak, turned.join(",")).toBeGreaterThan(before + 2);
@@ -151,6 +150,15 @@ it("a disclosure (a cron job's form, under its row) toggled mid-way turns back f
   expect(values.at(-1)).toBeCloseTo(before, 0);
 });
 
+interface SwapFrame { n: number; opacities: number[]; scales: number[]; w: number; h: number }
+const swapFrame = `() => {
+  const button = document.querySelector("li[id^=cron-job-] button[aria-label$='Morning brief']:not([aria-label^=Delete]):not([aria-label^=Edit])");
+  const items = button ? [...button.querySelectorAll("[data-slot=icon-swap-item]")] : [];
+  const r = button?.getBoundingClientRect();
+  return { n: items.length, opacities: items.map((el) => Number(getComputedStyle(el).opacity)),
+    scales: items.map((el) => { const t = getComputedStyle(el).transform; return t === "none" ? 1 : new DOMMatrix(t).a; }), w: r?.width ?? 0, h: r?.height ?? 0 };
+}`;
+
 it("an icon swap cross-fades in place: pause → play, both icons there at once, partly faded, and the button keeps its size", async () => {
   const page = await open("study/cron");
   const pause = page.getByRole("button", { name: "Pause Morning brief" });
@@ -158,20 +166,10 @@ it("an icon swap cross-fades in place: pause → play, both icons there at once,
   const dialog = page.getByRole("alertdialog");
   await browserExpect(dialog).toBeVisible();
   const box = (await pause.boundingBox())!;
-  const frames = await page.evaluate(() => new Promise<Array<{ n: number; opacities: number[]; scales: number[]; w: number; h: number }>>((done) => {
-    const out: Array<{ n: number; opacities: number[]; scales: number[]; w: number; h: number }> = [];
-    const confirm = [...document.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")].at(-1)!;
-    const tick = () => {
-      const button = document.querySelector<HTMLElement>("li[id^=cron-job-] button[aria-label$='Morning brief']:not([aria-label^=Delete]):not([aria-label^=Edit])");
-      const items = button ? [...button.querySelectorAll<HTMLElement>("[data-slot=icon-swap-item]")] : [];
-      const r = button?.getBoundingClientRect();
-      out.push({ n: items.length, opacities: items.map((el) => Number(getComputedStyle(el).opacity)),
-        scales: items.map((el) => { const t = getComputedStyle(el).transform; return t === "none" ? 1 : new DOMMatrix(t).a; }), w: r?.width ?? 0, h: r?.height ?? 0 });
-      if (out.length < 90) requestAnimationFrame(tick); else done(out);
-    };
-    requestAnimationFrame(tick);
-    confirm.click();
-  }));
+  // The swap waits for the server to say the job is paused; then both icons are there until the old one has gone.
+  const frames = await framesUntil<SwapFrame>(page, swapFrame,
+    () => page.evaluate(() => { [...document.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")].at(-1)!.click(); }),
+    (seen) => seen.some((f) => f.n === 2) && seen.at(-1)!.n === 1);
   const fmt = frames.map((f) => `${f.n}:${f.opacities.map((o) => o.toFixed(2)).join("/")}`).join(" ");
   const crossing = frames.filter((f) => f.n === 2 && f.opacities.every((o) => o > 0.05 && o < 0.95));
   expect(crossing.length, fmt).toBeGreaterThanOrEqual(1);
@@ -185,29 +183,21 @@ const task = (taskId: string) => ({ taskId, taskType: "local_agent", description
 
 it("the top bar's Tasks count: the badge pops in, and a new count rolls (old figure up and out, new one in from below) while the label says the number", async () => {
   const page = await open();
-  // Past the page's first moment, when what arrives is the page loading (it just shows).
-  await page.waitForTimeout(1_300);
+  // Past the page's first moment (1.2 s on its clock), when what arrives is the page loading (it just shows).
+  await frame(page, Math.ceil(1_300 / FRAME));
   const tasksButton = page.getByRole("button", { name: /^Tasks/ });
-  const badgeScale = await sample(page, `() => { const el = document.querySelector("[data-testid=tasks-badge]"); return el ? new DOMMatrix(getComputedStyle(el).transform === "none" ? undefined : getComputedStyle(el).transform).a : null; }`,
-    async () => { watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("a")] }); }, 900);
+  const badgeScale = await framesUntil<number | null>(page, `() => { const el = document.querySelector("[data-testid=tasks-badge]"); return el ? new DOMMatrix(getComputedStyle(el).transform === "none" ? undefined : getComputedStyle(el).transform).a : null; }`,
+    async () => { watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("a")] }); },
+    (seen) => seen.at(-1) === 1 && seen.some((v) => v !== null && v < 0.99));
   expect(strictlyBetween(badgeScale.map((v) => v === null ? null : v * 100), 50, 100).length, badgeScale.join(",")).toBeGreaterThanOrEqual(2);
   await browserExpect(tasksButton).toHaveAccessibleName("Tasks, 1 running");
 
-  // Sampled in the page while the count changes from here.
-  const sampling = page.evaluate(() => new Promise<Array<Array<{ text: string; y: number; opacity: number }>>>((done) => {
-    const out: Array<Array<{ text: string; y: number; opacity: number }>> = [];
-    const tick = () => {
-      out.push([...document.querySelectorAll<HTMLElement>("[data-slot=rolling-count] > span")].map((el) => {
-        const t = getComputedStyle(el).transform;
-        return { text: el.textContent ?? "", y: t === "none" ? 0 : new DOMMatrix(t).f, opacity: Number(getComputedStyle(el).opacity) };
-      }));
-      if (out.length < 90) requestAnimationFrame(tick); else done(out);
-    };
-    requestAnimationFrame(tick);
-  }));
-  await page.waitForTimeout(100);
-  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("a"), task("b")] });
-  const frames = await sampling;
+  const frames = await framesUntil<Array<{ text: string; y: number; opacity: number }>>(page, `() => [...document.querySelectorAll("[data-slot=rolling-count] > span")].map((el) => {
+      const t = getComputedStyle(el).transform;
+      return { text: el.textContent ?? "", y: t === "none" ? 0 : new DOMMatrix(t).f, opacity: Number(getComputedStyle(el).opacity) };
+    })`,
+    async () => { watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("a"), task("b")] }); },
+    (seen) => seen.some((f) => f.length === 2) && seen.at(-1)!.length === 1);
   const fmt = frames.map((f) => f.map((d) => `${d.text}@${d.y.toFixed(1)}/${d.opacity.toFixed(2)}`).join("+")).join(" ");
   const both = frames.filter((f) => f.length === 2);
   expect(both.length, fmt).toBeGreaterThanOrEqual(2);
@@ -218,34 +208,29 @@ it("the top bar's Tasks count: the badge pops in, and a new count rolls (old fig
   expect(await page.locator("[data-slot=rolling-count]").getAttribute("aria-hidden")).toBe("true");
 });
 
+const composer = "div[data-intro=shell]:has(> form.composer)";
+
 it("the reply strip leaves the way it came: its height closes and the composer's follows (no jump)", async () => {
   const page = await open();
   const message = page.locator("#conversation article").filter({ hasText: "Flights are booked" });
   await message.hover();
-  await message.getByRole("button", { name: "Reply" }).click();
-  const strip = page.getByTestId("reply-strip");
-  await browserExpect(strip).toBeVisible();
-  await page.waitForTimeout(400);
-  const full = (await strip.boundingBox())!.height;
-  const composer = "div[data-intro=shell]:has(> form.composer)";
+  const opened = await framesUntil<number | null>(page, height("[data-testid=reply-strip]"), () => message.getByRole("button", { name: "Reply" }).click(), stillAfterMoving);
+  const full = opened.at(-1)!;
+  expect(full, opened.join(",")).toBeGreaterThan(0);
   const composerBefore = (await page.locator(composer).boundingBox())!.height;
-  const frames = await page.evaluate((composer) => new Promise<Array<{ strip: number | null; composer: number }>>((done) => {
-    const out: Array<{ strip: number | null; composer: number }> = [];
-    const tick = () => {
+  const frames = await framesUntil<{ strip: number | null; composer: number }>(page, `() => {
       const s = document.querySelector("[data-testid=reply-strip]");
-      out.push({ strip: s ? Math.round(s.getBoundingClientRect().height * 10) / 10 : null, composer: Math.round(document.querySelector(composer)!.getBoundingClientRect().height * 10) / 10 });
-      if (out.length < 45) requestAnimationFrame(tick); else done(out);
-    };
-    requestAnimationFrame(tick);
-    document.querySelector<HTMLButtonElement>("[data-testid=reply-strip] button[aria-label='Cancel reply']")!.click();
-  }), composer);
+      return { strip: s ? Math.round(s.getBoundingClientRect().height * 10) / 10 : null, composer: Math.round(document.querySelector(${JSON.stringify(composer)}).getBoundingClientRect().height * 10) / 10 };
+    }`,
+    () => page.evaluate(() => { document.querySelector<HTMLButtonElement>("[data-testid=reply-strip] button[aria-label='Cancel reply']")!.click(); }),
+    (seen) => seen.at(-1)!.strip === null && stillAfterMoving(seen.map((f) => f.composer)));
   const fmt = frames.map((f) => `${f.strip ?? "-"}/${f.composer}`).join(" ");
   expect(strictlyBetween(frames.map((f) => f.strip), 0, full).length, fmt).toBeGreaterThanOrEqual(2);
   const heights = frames.map((f) => f.composer);
   expect(strictlyBetween(heights, composerBefore - full, composerBefore).length, fmt).toBeGreaterThanOrEqual(2);
   expect(biggestStep(heights), fmt).toBeLessThan(full * 0.7);
   expect(heights.at(-1)).toBeCloseTo(composerBefore - full, 0);
-  await browserExpect(strip).toHaveCount(0);
+  await browserExpect(page.getByTestId("reply-strip")).toHaveCount(0);
 });
 
 it("a deleted cron job fades and collapses, and the one under it moves up through the heights between", async () => {
@@ -253,45 +238,52 @@ it("a deleted cron job fades and collapses, and the one under it moves up throug
   const rows = page.locator("li[id^=cron-job-]");
   await browserExpect(rows).toHaveCount(2);
   const name = (await rows.first().locator("h2, h3").first().textContent())!.trim();
-  await page.getByRole("button", { name: `Delete ${name}` }).click();
+  await page.getByRole("button", { name: `More for ${name}` }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   await browserExpect(page.getByRole("alertdialog")).toBeVisible();
   const other = name === "Morning brief" ? "Evening wrap" : "Morning brief";
   const top = await page.locator(`li[id^=cron-job-]:has-text("${other}")`).boundingBox();
   const leaving = await page.locator(`li[id^=cron-job-]:has-text("${name}")`).boundingBox();
-  const tops = await sample(page, `() => { const el = [...document.querySelectorAll("li[id^=cron-job-]")].find((li) => li.textContent.includes(${JSON.stringify(other)})); return el ? Math.round(el.getBoundingClientRect().top * 10) / 10 : null; }`,
-    () => page.getByRole("alertdialog").getByRole("button", { name: "Delete job" }).click(), 1_000);
+  // The collapse waits for the server to say the job is gone.
+  const tops = await framesUntil<number | null>(page, `() => { const el = [...document.querySelectorAll("li[id^=cron-job-]")].find((li) => li.textContent.includes(${JSON.stringify(other)})); return el ? Math.round(el.getBoundingClientRect().top * 10) / 10 : null; }`,
+    () => page.getByRole("alertdialog").getByRole("button", { name: "Delete job" }).click(), stillAfterMoving);
   expect(strictlyBetween(tops, leaving!.y, top!.y).length, tops.join(",")).toBeGreaterThanOrEqual(2);
   expect(tops.at(-1)).toBeCloseTo(leaving!.y, 0);
   await browserExpect(rows).toHaveCount(1);
 });
 
 it("with reduced motion each is instant: the done log opens at once, the reply strip and a deleted job go at once", async () => {
-  const page = await open("study/todos", { reducedMotion: "reduce" });
+  const reduced = { reducedMotion: "reduce" } as const;
+  let page = await open("study/todos", reduced);
   const fold = page.locator(`${doneLog} > [data-slot=collapsible-trigger]`);
   await browserExpect(fold).toBeVisible();
   const closed = (await page.locator(doneLog).boundingBox())!.height;
-  const opening = await sample(page, height(doneLog), () => fold.click(), 400);
+  const opening = await framesUntil<number | null>(page, height(doneLog), () => fold.click(), stillAfterMoving);
   const full = opening.at(-1)!;
   expect(full).toBeGreaterThan(closed + 20);
   expect(strictlyBetween(opening, closed, full), opening.join(",")).toEqual([]);
+  await page.close();
 
-  await page.goto(`${url}/#study/cron`);
+  page = await open("study/cron", reduced);
   const rows = page.locator("li[id^=cron-job-]");
   await browserExpect(rows).toHaveCount(2);
-  await page.getByRole("button", { name: "Delete Morning brief" }).click();
-  const count = await sample(page, `() => document.querySelectorAll("li[id^=cron-job-]").length`,
-    () => page.getByRole("alertdialog").getByRole("button", { name: "Delete job" }).click(), 1_500);
+  await page.getByRole("button", { name: "More for Morning brief" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  // Until the server has said the job is gone and the list has one row, however long that takes.
+  const count = await framesUntil<number>(page, `() => document.querySelectorAll("li[id^=cron-job-]").length`,
+    () => page.getByRole("alertdialog").getByRole("button", { name: "Delete job" }).click(), (seen) => seen.at(-1) === 1);
   // From two rows to one in a single step: no frame of a row on its way out.
   const steps = count.filter((v, i) => i > 0 && v !== count[i - 1]);
   expect(steps, count.join(",")).toEqual([1]);
+  await page.close();
 
-  await page.goto(`${url}/`);
+  page = await open("", reduced);
   const message = page.locator("#conversation article").filter({ hasText: "Flights are booked" });
   await message.hover();
   await message.getByRole("button", { name: "Reply" }).click();
   const strip = page.getByTestId("reply-strip");
   await browserExpect(strip).toBeVisible();
-  const leaving = await sample(page, height("[data-testid=reply-strip]"), () => page.getByRole("button", { name: "Cancel reply" }).click(), 400);
+  const leaving = await framesUntil<number | null>(page, height("[data-testid=reply-strip]"), () => page.getByRole("button", { name: "Cancel reply" }).click(), (seen) => seen.at(-1) === null);
   const shown = leaving.filter((v): v is number => v !== null);
   expect(new Set(shown).size, leaving.join(",")).toBe(1);
 });

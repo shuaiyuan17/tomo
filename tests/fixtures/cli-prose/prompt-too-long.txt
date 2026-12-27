@@ -1,0 +1,5 @@
+# Context overflow lines (src/agent/api-errors.ts isContextOverflowError, subsessions/failure.ts).
+# Captured from the CLI of SDK 0.3.358 by tests/cli-probe-errors.test.ts:
+Prompt is too long · the request is ~215000 tokens (limit 200000) but this conversation is only ~<n> tokens — the rest is system prompt, tool definitions, and attachment content. A single-exchange conversation cannot be compacted; reduce attached files/tools or start with less context.
+# Quoted where Tomo met them (src/lcm/stale-usage.ts, the CLI's local refusal):
+Prompt is too long

@@ -19,6 +19,8 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { webPort } from "../helpers/e2e-web.js";
+import { animationsDone } from "../helpers/e2e-box.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -47,7 +49,7 @@ beforeEach(async () => {
   const supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0 });
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
   await channel.start();
-  url = `http://127.0.0.1:${supervisor.status().port}`;
+  url = `http://127.0.0.1:${(await webPort(supervisor))}`;
   token = readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim();
 });
 afterEach(async () => { await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); rmSync(shelf, { recursive: true, force: true }); });
@@ -60,8 +62,12 @@ async function open(hash = "", options: BrowserContextOptions = {}, before?: (pa
   await page.goto(`${url}/?t=${token}${hash ? `#${hash}` : ""}`);
   await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
   // In, and run: the pill is a Motion element now (a pick before that just moves it, as the last test shows).
-  await features;
-  await page.waitForTimeout(300);
+  const chunk = await features;
+  // Run (the page's own import resolves once the module has), and the page drawn since.
+  if (chunk) await page.evaluate(`import(${JSON.stringify(new URL(chunk.url()).pathname)}).then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))`);
+  // The page's entrance (intro.ts) over: nothing measured below is still rising into place.
+  await browserExpect.poll(() => page.evaluate(() => document.documentElement.hasAttribute("data-intro"))).toBe(false);
+  await animationsDone(page);
   return page;
 }
 
@@ -90,7 +96,7 @@ async function track(page: Page, selector: string, act: () => Promise<void>, ms 
     requestAnimationFrame(tick);
   }, { selector, extra });
   await act();
-  await page.waitForTimeout(ms);
+  await page.waitForTimeout(ms); // wait-ok: the sampling window; each caller checks the glide ended inside it
   return page.evaluate(() => { const state = (window as typeof window & { glide$: { out: Frame[]; stop: boolean } }).glide$; state.stop = true; return state.out; });
 }
 const box = (page: Page, selector: string): Promise<Box> => page.locator(selector).first().evaluate((el) => { const r = el.getBoundingClientRect(); return { top: r.top, left: r.left, width: r.width, height: r.height }; });
@@ -147,7 +153,8 @@ it("a pick mid-way turns the highlight from where it is, without a jump", async 
 it("the theme toggle's thumb glides sideways to the theme picked", async () => {
   const page = await open();
   await page.getByRole("radio", { name: "Light theme" }).click();
-  await page.waitForTimeout(600);
+  await browserExpect.poll(() => page.evaluate(() => document.documentElement.hasAttribute("data-theme-switch"))).toBe(false);
+  await animationsDone(page);
   const from = await box(page, '[role="radio"][aria-label="Light theme"]');
   const to = await box(page, '[role="radio"][aria-label="Dark theme"]');
   const frames = await track(page, THEME_PILL, () => page.getByRole("radio", { name: "Dark theme" }).click(), 700,
@@ -237,7 +244,7 @@ it("nothing glides on a reload, on a resize across the breakpoints, or while Mot
     requestAnimationFrame(tick);
   }, NAV_PILL);
   await page.reload();
-  await page.waitForTimeout(1200);
+  await page.waitForTimeout(1200); // wait-ok: the sampling window across a reload
   const frames = await page.evaluate(() => (window as typeof window & { reload$: Frame[] }).reload$);
   // With its row on every frame (the page's entrance lifts the row and its pill together).
   const shown = frames.filter((f) => f.pills.length);
@@ -273,7 +280,7 @@ it("in the phone drawer the highlight sits on the current place, also when it ch
   // Somewhere else while the drawer is shut (a link, the address): no glide waits for the drawer.
   await page.evaluate(() => { window.location.hash = "shelf"; });
   await browserExpect(page.getByTestId("shelf")).toBeVisible();
-  await page.waitForTimeout(500);
+  await animationsDone(page);
   const frames = await track(page, NAV_PILL, () => menu.click(), 600, rowBox("Shelf"));
   // The drawer slides in with the pill on its row in every frame (the row's taller phone height included).
   expect(frames.every((f) => f.pills.length === 1), show(frames)).toBe(true);
@@ -281,9 +288,11 @@ it("in the phone drawer the highlight sits on the current place, also when it ch
   expect((frames.at(-1)!.extra as Box).height).toBe(40);
   // A pick in the drawer: it closes, and the highlight is on the new row.
   await page.locator(navRow("The Study")).click();
-  await page.waitForTimeout(600);
+  await browserExpect(menu).toHaveAttribute("aria-expanded", "false");
+  await animationsDone(page);
   await menu.click();
-  await page.waitForTimeout(600);
+  await browserExpect(menu).toHaveAttribute("aria-expanded", "true");
+  await animationsDone(page);
   expectOnBox((await track(page, NAV_PILL, async () => {}, 50)).at(-1), await box(page, navRow("The Study")), "reopened");
 });
 

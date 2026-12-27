@@ -9,6 +9,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk } from "../helpers/agent-harness.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -46,7 +47,7 @@ it("the Study's Todos page shows the todo store: sections by who moves next, due
   await channel.start();
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
-  await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}#study/todos`);
+  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}#study/todos`);
   const study = page.locator("#study");
   await browserExpect(study.getByRole("heading", { level: 1, name: "Todos" })).toBeVisible();
 
@@ -107,7 +108,7 @@ async function openTodos(options: BrowserContextOptions): Promise<{ page: Page; 
   await channel.start();
   browser = await chromium.launch();
   const page = await (await browser.newContext(options)).newPage();
-  await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}#study/todos`);
+  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}#study/todos`);
   await browserExpect(page.locator('[data-connection="live"]')).toBeAttached();
   await browserExpect(page.getByRole("region", { name: "Waiting on you" }).getByRole("listitem")).toHaveCount(3);
   return { page, store, row: (id) => page.locator(`#study [data-todo="${id}"]`) };

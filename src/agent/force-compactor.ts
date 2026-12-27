@@ -6,6 +6,7 @@ import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
 import { isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, sessionKind, spaceIdFromSessionKey } from "../sessions/keys.js";
 import { localDateTag } from "../lcm/blocks.js";
 import type { ForceCompactReport } from "../lcm/force-compact.js";
+import { CONTEXT_BLOCK_RETRY_BASE_MS, ContextBlock, type BlockEnd, type CompactorBlock, type ContextBlockDeps, type ContextBlockReason, type DroppedHeldTurn } from "./context-block.js";
 import type { ForceCompactHold } from "./live-session-manager-deps.js";
 import type { QueryResult } from "./sdk-result.js";
 import { formatReset } from "./usage-format.js";
@@ -26,20 +27,31 @@ import { FORCE_COMPACT_SHUTDOWN_TIMEOUT_MS } from "./shutdown-step.js";
  *      the daily memory passes of the days it took (recorded as skipped in
  *      `memory_runs`); the interrupted-agents note and resume turn; one owner
  *      notice (for a group, only its name).
+ * At most FORCE_COMPACT_MAX_PER_HOUR runs per key an hour, then the owner is
+ * told once and the session left alone.
+ *
  * Refused for size again before any turn got through: the estimate it stopped
  * on was too low, and the next run is told so (`provenOver`). Never the first
  * run: its refusal may be the CLI's own, on a stale reading.
  * No summary to be had for now (usage limit, outage): the run ends without
- * archiving, does not count toward the hourly limit, and no other starts until
- * the limit resets, or for SUMMARY_WAIT_MS. The owner is told once.
- * At most FORCE_COMPACT_MAX_PER_HOUR runs per key an hour, then the owner is
- * told once and the session left alone.
+ * archiving, does not count toward the hourly limit, and none starts until the
+ * limit resets, or for SUMMARY_WAIT_MS. On a session refused for size that
+ * wait is a block (`waiting-for-summary`), so the gate's schedule is the one
+ * that tries again. The owner is told once.
+ *
+ * A session still refused for size after that, or after
+ * FORCE_COMPACT_FAILED_BLOCKS runs in a row that changed nothing, has its
+ * automated turns held (context-block.ts) and the owner told once. While it
+ * is held, a compaction starts only on the block's schedule (`retryBlocked`,
+ * or a refused turn once it is due), and tells the owner only when it worked.
  */
 
 export const FORCE_COMPACT_MAX_PER_HOUR = 3;
+/** Runs in a row, on a session refused for size, that failed without changing anything: its automated turns are held from then. */
+export const FORCE_COMPACT_FAILED_BLOCKS = 2;
 const HOUR_MS = 60 * 60_000;
-/** Between tries when the summary model is unavailable and nothing says until when. */
-export const SUMMARY_WAIT_MS = 30 * 60_000;
+/** Between tries when the summary model is unavailable and nothing says until when: the gate's own first step. */
+export const SUMMARY_WAIT_MS = CONTEXT_BLOCK_RETRY_BASE_MS;
 /** A reset time is to the second, and the account may lag behind it. */
 const RESET_SLACK_MS = 60_000;
 /** The longest usage window: a reset further off is not believed. */
@@ -67,14 +79,9 @@ export interface ForceCompactorDeps {
   reportInterrupted(key: string, records: RunningTaskRecord[]): void;
   /** Record that these local days (YYYY-MM-DD, all before today) lost their daily memory pass to the compaction (`memory_runs`, one row per day however often). Owner's DM only. */
   memoryPassSkipped?(days: string[]): void;
+  /** Holds the automated turns of a session this could not shrink (context-block.ts). Absent: none is held. */
+  gate?: Pick<ContextBlock, "block" | "compacted" | "refused" | "open" | "isBlocked"> & Partial<Pick<ContextBlock, "onEnded">>;
   now?: () => number;
-}
-
-/** Why a session that is refused for size is not being compacted, and when (ms epoch) the next refused turn starts a run again. */
-export interface CompactorBlock {
-  /** waiting-for-summary: no summary can be had for now; gave-up: the hour's runs are used up. */
-  reason: "waiting-for-summary" | "gave-up";
-  until?: number;
 }
 
 /** threshold: a turn that reached its result; prompt-too-long: refused for size; turn-failed: any other error result (judges nothing). */
@@ -84,21 +91,34 @@ export class ForceCompactor {
   private inFlight = new Map<string, Promise<void>>();
   private runs = new Map<string, number[]>();
   private gaveUpNoticeAt = new Map<string, number>();
+  /** When the owner was last told a key's automated turns are paused: at most once an hour, however often it opens and closes. */
+  private pausedNoticeAt = new Map<string, number>();
   /** Last real window seen per key: a "Prompt is too long" result may carry none. */
   private windows = new Map<string, number>();
   /** A finished run whose result is told only once the session's next turn shows it: reached the API, or still refused. */
-  private pendingVerify = new Map<string, { notice: OwnerText; session: string; before: number; after: number }>();
+  private pendingVerify = new Map<string, { notice: OwnerText; session: string; before: number; after: number; quiet: boolean }>();
+  /** Runs in a row, per key, that failed without changing a session refused for size. */
+  private failedInARow = new Map<string, number>();
+  /** Keys whose last word on size is a refusal: no turn has reached the model since, and no run has changed the file. */
+  private refusedForSize = new Set<string>();
+  /** Bumped when a key's conversation starts over: a run that began on the old one settles nothing. */
+  private conversations = new Map<string, number>();
+  /** Keys whose current block the owner was told of ("paused"): its end is told too. */
+  private pausedTold = new Set<string>();
+  /** Keys whose block the owner is ending themselves (/new, /rewind, a move to OpenCode): its end is not told. */
+  private ownerEnding = new Set<string>();
+  /** A held key's own retry that worked: its notice goes out with the block's end, as one. */
+  private compactedWhileHeld = new Map<string, OwnerText>();
   /** Per key, the SDK session whose usage readings a forced compaction brought up to date, until a turn gets through: a size refusal meanwhile is no stale reading. */
   private unprovenFit = new Map<string, string>();
-  /** Per key: no summary could be had. `until`: when to try again; `unclear`: tries in a row that failed on one stretch for no known reason. */
+  /** Per key: no summary could be had. `until`: none starts before; `unclear`: tries in a row that failed on one stretch for no known reason. */
   private summaryWaits = new Map<string, { session: string; until: number; unclear: number }>();
-  /** Per key, what `blocked` answers: set where a refused session is left uncompacted. */
-  private blocks = new Map<string, Required<CompactorBlock> & { session: string | undefined }>();
   private readonly now: () => number;
   private readonly shutdown = new AbortController();
 
   constructor(private readonly deps: ForceCompactorDeps) {
-    this.now = deps.now ?? Date.now;
+    this.now = deps.now ?? (() => Date.now());
+    deps.gate?.onEnded?.((key, end) => this.tellResumed(key, end));
   }
 
   /** Off at 0 and at 100, for both triggers. */
@@ -130,131 +150,250 @@ export class ForceCompactor {
     return this.inFlight.get(key);
   }
 
-  /** Someone else compacted the session (`tomo lcm`, `lcm_rollup`): the size a refusal would be judged against is gone. */
-  noteCompacted(key: string): void {
-    this.unprovenFit.delete(key);
-    this.summaryWaits.delete(key);
-    this.blocks.delete(key);
-  }
-
-  /**
-   * Whether a turn on the key would only be refused for size again: its last
-   * one was, and no compaction starts before `until`. Undefined otherwise, so
-   * also for a session over the threshold whose turns still get through, and
-   * from `until` on: the next refused turn then starts a run. A query only:
-   * it changes nothing and starts nothing.
-   */
-  blocked(key: string): CompactorBlock | undefined {
-    const block = this.blocks.get(key);
-    if (!block || !ForceCompactor.enabled() || this.now() >= block.until || block.session !== this.deps.sdkSessionId(key)) return undefined;
-    return { reason: block.reason, until: block.until };
-  }
-
   /**
    * Called after every turn. True when a forced compaction is running for
    * the key (started now or already); the caller then skips the nudge.
    * Synchronous up to the hold, so no other turn can slip in between.
    */
   maybeStart(key: string, reading: QueryResult | null, reason: ForceCompactReason): boolean {
-    if (!ForceCompactor.enabled() || this.shutdown.signal.aborted) return false;
+    if (this.shutdown.signal.aborted) return false;
+    if (!ForceCompactor.enabled()) {
+      // Turned off while a session was held: its turns still open the gate.
+      this.tellGate(key, reason, reading);
+      return false;
+    }
     this.verify(key, reading, reason);
     if (reason === "turn-failed") return false;
     const real = reading && !reading.contextEstimated && reading.contextMax > 0 ? reading : null;
     if (real) this.windows.set(key, real.contextMax);
-    if (this.inFlight.has(key)) return true;
-    const pct = real ? (real.contextUsed / real.contextMax) * 100 : undefined;
-    const waitUntil = this.summaryWaitUntil(key, reading, reason, pct);
-    if (waitUntil !== undefined) return this.leave(key, reason, { reason: "waiting-for-summary", until: waitUntil });
-    if (reason === "threshold" && (pct === undefined || pct < config.lcm.forceCompactAtPct)) return false;
-    const contextMax = real?.contextMax ?? this.lastWindow(key);
-    if (!contextMax) {
-      log.warn({ key, reason }, "Forced compaction skipped: no context window known for this session yet");
-      return false;
-    }
-    const now = this.now();
-    const recent = (this.runs.get(key) ?? []).filter((t) => now - t < HOUR_MS);
-    this.runs.set(key, recent);
-    if (recent.length >= FORCE_COMPACT_MAX_PER_HOUR) {
-      this.giveUp(key, recent.length, now);
-      return this.leave(key, reason, { reason: "gave-up", until: Math.min(...recent) + HOUR_MS });
-    }
-    const hold = this.deps.hold(key);
-    if (!hold) {
-      log.info({ key, reason }, "Forced compaction deferred: another rewrite or a rewind holds the session");
-      return false;
-    }
-    recent.push(now);
-    this.blocks.delete(key);
-    const beforePct = Math.round(pct ?? 100);
     // The reading calibrates the compaction's estimate only when the turn
     // reached the API: a turn the CLI refused locally (no tokens in or out)
     // reports the CLI's own estimate, built on the very stale usage this run
     // is about to cap. Taking it as the truth would compact far too much.
-    const reachedApi = !!real && tokensIn(real);
-    const run = this.run(hold, { reason, contextUsed: reachedApi ? real.contextUsed : undefined, contextMax, beforePct })
-      .catch((err) => log.error({ err, key }, "Forced compaction failed"))
-      .finally(() => { if (this.inFlight.get(key) === run) this.inFlight.delete(key); });
-    this.inFlight.set(key, run);
-    return true;
-  }
-
-  private lastWindow(key: string): number | undefined {
-    return this.windows.get(key) ?? (this.deps.persistedWindow?.(key) || undefined);
-  }
-
-  private unclearTries(key: string, session: string): number {
-    const wait = this.summaryWaits.get(key);
-    return wait?.session === session ? wait.unclear : 0;
-  }
-
-  /** No run for now. The session is blocked only when its turns are refused, not when one got through over the threshold. */
-  private leave(key: string, reason: ForceCompactReason, block: Required<CompactorBlock>): false {
-    if (reason === "prompt-too-long") this.blocks.set(key, { ...block, session: this.deps.sdkSessionId(key) });
-    return false;
-  }
-
-  /** Until when a run would only fail again on the summary model; undefined when one may start. A turn that got through under the threshold ends the wait. */
-  private summaryWaitUntil(key: string, reading: QueryResult | null, reason: ForceCompactReason, pct: number | undefined): number | undefined {
-    const wait = this.summaryWaits.get(key);
-    if (!wait || wait.session !== this.deps.sdkSessionId(key)) return undefined;
-    if (reason === "threshold" && reading && tokensIn(reading) && pct !== undefined && pct < config.lcm.forceCompactAtPct) {
-      this.summaryWaits.delete(key);
-      return undefined;
-    }
-    return this.now() < wait.until ? wait.until : undefined;
-  }
-
-  /** After a run: when the next may start, or that nothing is in its way. True when it is the first to end without a summary. */
-  private noteSummaries(key: string, session: string, report: ForceCompactReport, reason: ForceCompactReason, provenOver: boolean): boolean {
-    const last = this.summaryWaits.get(key);
-    const before = last?.session === session ? last : undefined;
-    const missing = report.summaryUnavailable;
-    if (!missing) {
-      if (report.ok) this.summaryWaits.delete(key);
+    const reachedApi = !!real && tokensIn(real) > 0;
+    const held = this.tellGate(key, reason, reading);
+    if (this.inFlight.has(key)) return true;
+    const pct = real ? (real.contextUsed / real.contextMax) * 100 : undefined;
+    const waitUntil = this.summaryWaitUntil(key, reading, reason, pct);
+    if (reason === "threshold" && (pct === undefined || pct < config.lcm.forceCompactAtPct)) return false;
+    if (waitUntil !== undefined) {
+      // Refused while waiting: the wait is a block, so the gate's schedule tries again.
+      if (reason === "prompt-too-long") this.holdForSummary(key, waitUntil);
       return false;
     }
-    const now = this.now();
-    const { resetsAt } = missing;
-    const known = resetsAt !== undefined && resetsAt > now && resetsAt - now <= MAX_RESET_WAIT_MS;
-    const earlier = report.summarized.length > 0 ? 0 : before?.unclear ?? 0;
-    const until = known ? resetsAt + RESET_SLACK_MS : now + SUMMARY_WAIT_MS;
-    this.summaryWaits.set(key, { session, until, unclear: earlier + (missing.unclear ? 1 : 0) });
-    // An unproven estimate leaves it open whether the next turn is refused: that turn tells.
-    if (provenOver || !report.usageCurrent) this.leave(key, reason, { reason: "waiting-for-summary", until });
-    // It says nothing about the session refilling.
-    this.runs.get(key)?.pop();
-    return !before;
+    // Held for size already: the next compaction waits for the block's schedule.
+    if (held) return false;
+    const contextMax = real?.contextMax ?? this.windows.get(key) ?? (this.deps.persistedWindow?.(key) || undefined);
+    if (!contextMax) {
+      log.warn({ key, reason }, "Forced compaction skipped: no context window known for this session yet");
+      return false;
+    }
+    // A held key's compaction (its retry was due) is the block's own: told only if it worked.
+    return this.start(key, { reason, contextUsed: reachedApi ? real.contextUsed : undefined, contextMax, beforePct: Math.round(pct ?? 100), quiet: this.isHeld(key) }) === "started";
   }
 
-  private async run(
-    hold: ForceCompactHold,
-    args: { reason: ForceCompactReason; contextUsed?: number; contextMax: number; beforePct: number },
-  ): Promise<void> {
+  /**
+   * Why this cannot make the key fit for now, and when it next tries; undefined
+   * when nothing stands in the way of a turn. The one place the gate
+   * (ContextBlock) reads this class's states: a state added here closes the
+   * gate too. Only for a session refused for size: at the threshold turns
+   * still run.
+   */
+  blocked(key: string): CompactorBlock | undefined {
+    if (!this.refusedForSize.has(key) || !ContextBlock.gates(key)) return undefined;
+    const now = this.now();
+    const wait = this.activeWait(key);
+    if (wait) return { reason: "waiting-for-summary", until: wait.until };
+    const recent = (this.runs.get(key) ?? []).filter((t) => now - t < HOUR_MS);
+    if (recent.length >= FORCE_COMPACT_MAX_PER_HOUR) return { reason: "gave-up", until: (recent[0] ?? now) + HOUR_MS };
+    if ((this.failedInARow.get(key) ?? 0) >= FORCE_COMPACT_FAILED_BLOCKS) return { reason: "failed" };
+    return undefined;
+  }
+
+  /**
+   * The key's conversation started over (/new). What this knew of the old one
+   * (its refusal, its runs this hour, a result waiting for the next turn) says
+   * nothing of the new one: kept, it would close the gate again on the next
+   * automated turn and tell the owner a second time. The gate opens.
+   */
+  startedOver(key: string, why = "the session started over"): void {
+    if (this.gateFor(key)?.isBlocked(key)) this.ownerEnding.add(key);
+    this.conversations.set(key, this.conversationOf(key) + 1);
+    this.runs.delete(key);
+    this.refusedForSize.delete(key);
+    this.failedInARow.delete(key);
+    this.pendingVerify.delete(key);
+    this.unprovenFit.delete(key);
+    this.summaryWaits.delete(key);
+    this.gateFor(key)?.open(key, why);
+  }
+
+  /**
+   * The key's turns run on OpenCode (a session built there, or a turn that
+   * ended there). Each runtime keeps its own conversation, and a hand-off
+   * carries only a bounded text of what the other missed
+   * (runtime-handoff.ts), so the Claude conversation found too full is the
+   * one left behind: what this knew of it is dropped, as on /new, and the
+   * held turns run there. A switch back resumes the parked Claude
+   * conversation, which its next refused turn judges afresh.
+   */
+  turnsOnOpencode(key: string): void {
+    if (!this.knowsOf(key)) return;
+    this.startedOver(key, "the session runs on OpenCode now");
+  }
+
+  private knowsOf(key: string): boolean {
+    return this.refusedForSize.has(key) || this.runs.has(key) || this.failedInARow.has(key)
+      || this.pendingVerify.has(key) || this.unprovenFit.has(key) || this.summaryWaits.has(key)
+      || this.gateFor(key)?.isBlocked(key) === true;
+  }
+
+  /**
+   * The key's file changed outside a forced compaction (a /rewind, a compact
+   * the session loaded): the refusal was of the file as it was, and one held
+   * turn may try the new one. The runs this hour still count. `byOwner`: the
+   * owner did it (/rewind), so the block's end is not told. The size a
+   * refusal proved and a wait for the summary model were of that file too.
+   */
+  fileChanged(key: string, byOwner = false): void {
+    if (byOwner && this.gateFor(key)?.isBlocked(key)) this.ownerEnding.add(key);
+    this.refusedForSize.delete(key);
+    this.failedInARow.delete(key);
+    this.unprovenFit.delete(key);
+    this.summaryWaits.delete(key);
+    this.gateFor(key)?.compacted(key, true);
+  }
+
+  private conversationOf(key: string): number {
+    return this.conversations.get(key) ?? 0;
+  }
+
+  /** A block began (here, or on the gate's own question): the owner is told, once an hour at most. */
+  tellPaused(key: string, reason: ContextBlockReason): void {
+    // A wait for the summary model has its own notice, sent as the wait begins.
+    if (reason === "waiting-for-summary") return;
+    const now = this.now();
+    const last = this.pausedNoticeAt.get(key);
+    if (last !== undefined && now - last < HOUR_MS) {
+      log.info({ key, reason }, "Automated turns paused again within the hour; the owner was told already");
+      return;
+    }
+    this.pausedNoticeAt.set(key, now);
+    this.pausedTold.add(key);
+    void this.deps.notifyOwner(ownerT("notices")("forceCompact.paused", { session: this.sessionName(key) }))
+      .catch((err) => log.warn({ err, key }, "Could not tell the owner about a session whose automated turns are paused"));
+  }
+
+  /**
+   * A block ended and what it held has settled (ContextBlock.onEnded). The
+   * owner told it began hears one line: it fits again, how many paused turns
+   * ran, how many scheduled jobs were too late; with the compaction's own
+   * notice when Tomo's retry is what made it fit. Not when nothing was held,
+   * nor when the owner ended it (/new, /rewind, a move to OpenCode). It counts
+   * toward the paused notice's hour, so a block that comes and goes says so
+   * at most once an hour.
+   */
+  private tellResumed(key: string, end: BlockEnd): void {
+    const compacted = this.compactedWhileHeld.get(key);
+    this.compactedWhileHeld.delete(key);
+    const told = this.pausedTold.delete(key);
+    const byOwner = this.ownerEnding.delete(key);
+    const t = ownerT("notices");
+    const resumed = told && !byOwner && end.ran + end.late > 0;
+    if (!resumed) {
+      if (compacted) void this.deps.notifyOwner(compacted).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
+      return;
+    }
+    this.pausedNoticeAt.set(key, this.now());
+    const parts = [
+      compacted ? joinText([compacted, t("forceCompact.resumedAfterCompact")], " ") : t("forceCompact.resumed", { session: this.sessionName(key) }),
+      ...(end.ran > 0 ? [t("forceCompact.resumedRan", { count: end.ran })] : []),
+      ...(end.late > 0 ? [t("forceCompact.resumedLate", { count: end.late })] : []),
+    ];
+    void this.deps.notifyOwner(joinText(parts, " "))
+      .catch((err) => log.warn({ err, key }, "Could not tell the owner that a session's automated turns are back on"));
+  }
+
+  /**
+   * What a turn's end means for the held automated turns: one the model
+   * answered opens the gate; one refused for size closes it again after a
+   * probe. True when the key is held and its next compaction is not due.
+   */
+  private tellGate(key: string, reason: ForceCompactReason, reading: QueryResult | null): boolean {
+    // Answered: the turn reached its result and the API took tokens in. The
+    // usage reading is not asked: when getContextUsage() fails the turn still
+    // proves the session takes turns, and waiting for a real reading would
+    // leave the gate shut while the owner's own turns work.
+    if (reason === "threshold" && reading && tokensIn(reading) > 0) {
+      this.failedInARow.delete(key);
+      this.refusedForSize.delete(key);
+      this.unprovenFit.delete(key);
+      this.deps.gate?.open(key, "a turn reached the model");
+    }
+    if (reason === "prompt-too-long") {
+      this.refusedForSize.add(key);
+      // What the owner did did not end it: an end later is Tomo's to tell.
+      this.ownerEnding.delete(key);
+    }
+    return reason === "prompt-too-long" && this.deps.gate?.refused(key) === "wait";
+  }
+
+  /**
+   * The compaction a blocked session's schedule asks for (ContextBlock): no
+   * turn ran, so there is no reading. `busy`: not now (one is running, the
+   * hourly limit, another rewrite holds the session). `off`: not in this process.
+   */
+  retryBlocked(key: string): "started" | "busy" | "off" {
+    if (!ForceCompactor.enabled() || this.shutdown.signal.aborted) return "off";
+    if (this.inFlight.has(key)) return "busy";
+    const wait = this.activeWait(key);
+    if (wait) {
+      // Through `block`, so the schedule's next step is the wait's end.
+      this.holdForSummary(key, wait.until);
+      return "busy";
+    }
+    const contextMax = this.windows.get(key) ?? (this.deps.persistedWindow?.(key) || undefined);
+    if (!contextMax) {
+      log.warn({ key }, "Forced compaction retry skipped: no context window known for this session");
+      return "off";
+    }
+    return this.start(key, { reason: "prompt-too-long", contextMax, beforePct: 100, quiet: true }) === "started" ? "started" : "busy";
+  }
+
+  /** The hourly limit, the hold, and the run. Synchronous up to the hold. */
+  private start(key: string, args: RunArgs): "started" | "gave-up" | "deferred" {
+    const now = this.now();
+    const recent = (this.runs.get(key) ?? []).filter((t) => now - t < HOUR_MS);
+    this.runs.set(key, recent);
+    if (recent.length >= FORCE_COMPACT_MAX_PER_HOUR) {
+      this.giveUp(key, recent.length, now, args.reason, (recent[0] ?? now) + HOUR_MS);
+      return "gave-up";
+    }
+    const hold = this.deps.hold(key);
+    if (!hold) {
+      log.info({ key, reason: args.reason }, "Forced compaction deferred: another rewrite or a rewind holds the session");
+      return "deferred";
+    }
+    recent.push(now);
+    const run: Promise<void> = this.run(hold, { ...args, conversation: this.conversationOf(key) })
+      .catch((err) => { log.error({ err, key }, "Forced compaction failed"); return undefined; })
+      .then((after) => {
+        if (this.inFlight.get(key) === run) this.inFlight.delete(key);
+        // Only now: the turn the gate lets through is judged by `maybeStart`, which a run in flight would answer for.
+        after?.();
+      });
+    this.inFlight.set(key, run);
+    return "started";
+  }
+
+  /** Resolves with what is left to do once the run is no longer in flight (the gate's part). */
+  private async run(hold: ForceCompactHold, args: RunArgs & { conversation: number }): Promise<(() => void) | undefined> {
     const { key } = hold;
     log.warn({ key, reason: args.reason, pct: args.beforePct }, "Context full: the harness is compacting the session itself");
     let interrupted: RunningTaskRecord[] = [];
     let report: ForceCompactReport | null = null;
     let failure: string | null = null;
+    let provenOver = false;
     let firstWait = false;
     try {
       const sdkSessionId = await this.deps.quiesce(hold, () => {
@@ -266,10 +405,7 @@ export class ForceCompactor {
       if (!sdkSessionId) {
         failure = "no session to compact, or its background work could not be recorded";
       } else {
-        const provenOver = args.reason === "prompt-too-long" && this.unprovenFit.get(key) === sdkSessionId;
-        report = await this.deps.compact({ key, sdkSessionId, contextUsed: args.contextUsed, contextMax: args.contextMax, provenOver, archiveUnclear: this.unclearTries(key, sdkSessionId) >= MAX_UNCLEAR_TRIES, signal: this.shutdown.signal });
-        firstWait = this.noteSummaries(key, sdkSessionId, report, args.reason, provenOver);
-        if (report.usageCurrent) this.unprovenFit.set(key, sdkSessionId);
+        ({ report, provenOver, firstWait } = await this.compactOnce(key, sdkSessionId, args));
         if (!report.ok) failure = report.errors.join("; ") || "the compaction did not complete";
       }
     } catch (err) {
@@ -311,35 +447,148 @@ export class ForceCompactor {
       }
       hold.release();
     }
-    await this.conclude(key, args.beforePct, { report, failure, firstWait, interrupted: interrupted.length });
+    if (args.conversation !== this.conversationOf(key)) {
+      // /new while it ran: what it found is about a conversation that is gone.
+      log.info({ key, failure }, "Forced compaction ended after the conversation started over; its result is not kept");
+      return undefined;
+    }
+    if (report?.summaryUnavailable) return this.settleWaiting(key, args, report, { provenOver, firstWait });
+    if (failure || !report) return this.settleFailed(key, args, report, failure);
+    return this.settleDone(key, args, report, interrupted.length);
   }
 
-  /** Log a run's result and tell the owner, now or (`pendingVerify`) once the next turn shows it. */
-  private async conclude(
-    key: string, beforePct: number,
-    { report, failure, firstWait, interrupted }: { report: ForceCompactReport | null; failure: string | null; firstWait: boolean; interrupted: number },
-  ): Promise<void> {
-    const session = this.sessionName(key);
-    if (report?.summaryUnavailable) {
-      const until = this.summaryWaits.get(key)?.until;
-      log.warn({ key, result: "summary-unavailable", before: beforePct, until, ...report.summaryUnavailable }, "Forced compaction result");
-      // An archived stretch is news of its own.
-      if (!firstWait && report.archived.length === 0) return;
-      await this.deps.notifyOwner(waitNotice(session, beforePct, report, until ?? this.now(), this.now()))
+  /** The disk half, told what earlier runs on this SDK session showed: a refusal they did not cure, failures of unclear cause. */
+  private async compactOnce(key: string, sdkSessionId: string, args: RunArgs): Promise<{ report: ForceCompactReport; provenOver: boolean; firstWait: boolean }> {
+    const provenOver = args.reason === "prompt-too-long" && this.unprovenFit.get(key) === sdkSessionId;
+    const archiveUnclear = this.unclearTries(key, sdkSessionId) >= MAX_UNCLEAR_TRIES;
+    const report = await this.deps.compact({ key, sdkSessionId, contextUsed: args.contextUsed, contextMax: args.contextMax, provenOver, archiveUnclear, signal: this.shutdown.signal });
+    const firstWait = this.noteSummaries(key, sdkSessionId, report);
+    if (report.usageCurrent) this.unprovenFit.set(key, sdkSessionId);
+    return { report, provenOver, firstWait };
+  }
+
+  private unclearTries(key: string, session: string): number {
+    const wait = this.summaryWaits.get(key);
+    return wait?.session === session ? wait.unclear : 0;
+  }
+
+  /** The key's wait for the summary model, while it lasts and is of the key's current SDK session. */
+  private activeWait(key: string): { until: number } | undefined {
+    const wait = this.summaryWaits.get(key);
+    if (!wait || this.now() >= wait.until || wait.session !== this.deps.sdkSessionId(key)) return undefined;
+    return wait;
+  }
+
+  /** Until when a run would only fail again on the summary model; undefined when one may start. A turn that got through under the threshold ends the wait. */
+  private summaryWaitUntil(key: string, reading: QueryResult | null, reason: ForceCompactReason, pct: number | undefined): number | undefined {
+    if (reason === "threshold" && reading && tokensIn(reading) > 0 && pct !== undefined && pct < config.lcm.forceCompactAtPct) {
+      this.summaryWaits.delete(key);
+      return undefined;
+    }
+    return this.activeWait(key)?.until;
+  }
+
+  /**
+   * A session refused for size that waits for the summary model: its automated
+   * turns are held until `until` (a block's existing schedule is only pushed
+   * later, never sooner). The wait's own notice stands for the paused one.
+   */
+  private holdForSummary(key: string, until: number): void {
+    this.gateFor(key)?.block(key, "waiting-for-summary", until);
+  }
+
+  /** After a run: when the next may start, or that nothing is in its way. True when it is the first to end without a summary. */
+  private noteSummaries(key: string, session: string, report: ForceCompactReport): boolean {
+    const last = this.summaryWaits.get(key);
+    const before = last?.session === session ? last : undefined;
+    const missing = report.summaryUnavailable;
+    if (!missing) {
+      if (report.ok) this.summaryWaits.delete(key);
+      return false;
+    }
+    const now = this.now();
+    const { resetsAt } = missing;
+    const known = resetsAt !== undefined && resetsAt > now && resetsAt - now <= MAX_RESET_WAIT_MS;
+    const earlier = report.summarized.length > 0 ? 0 : before?.unclear ?? 0;
+    const until = known ? resetsAt + RESET_SLACK_MS : now + SUMMARY_WAIT_MS;
+    this.summaryWaits.set(key, { session, until, unclear: earlier + (missing.unclear ? 1 : 0) });
+    // It says nothing about the session refilling.
+    this.runs.get(key)?.pop();
+    return !before;
+  }
+
+  /**
+   * A run that stopped for want of a summary. Its readings current and its
+   * estimate not proven low, the next turn tells whether the session fits, as
+   * after any run that changed it; else a session refused for size stays
+   * refused, and its automated turns wait for the summary model. The owner
+   * hears of the first wait (not when told of this block already), and of a
+   * stretch archived on the way.
+   */
+  private async settleWaiting(key: string, args: RunArgs, report: ForceCompactReport, { provenOver, firstWait }: { provenOver: boolean; firstWait: boolean }): Promise<(() => void) | undefined> {
+    const until = this.summaryWaits.get(key)?.until ?? this.now() + SUMMARY_WAIT_MS;
+    const gate = this.gateFor(key);
+    const changed = changedAnything(report);
+    log.warn({ key, result: "summary-unavailable", before: args.beforePct, until, provenOver, ...report.summaryUnavailable }, "Forced compaction result");
+    if (changed && report.usageCurrent && !provenOver) this.refusedForSize.delete(key);
+    const holds = this.refusedForSize.has(key);
+    const tell = report.archived.length > 0 || (firstWait && !this.pausedTold.has(key));
+    if (tell) {
+      await this.deps.notifyOwner(waitNotice(this.sessionName(key), args.beforePct, report, until, this.now(), !!gate && holds))
         .catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
-      return;
     }
-    if (failure || !report) {
-      log.error({ key, failure }, "Forced compaction did not complete");
-      const notice = failedNotice(session, beforePct, report);
-      log.error({ key, result: "failed", before: beforePct, failure }, "Forced compaction result");
-      await this.deps.notifyOwner(notice).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
-      return;
-    }
+    if (!gate) return undefined;
+    if (holds) return () => this.holdForSummary(key, until);
+    return gate.isBlocked(key) ? () => gate.compacted(key, changed) : undefined;
+  }
+
+  /** A run that did not complete: counted, told (unless it was a held session's own retry), and the gate's part handed back. */
+  private async settleFailed(key: string, args: RunArgs, report: ForceCompactReport | null, failure: string | null): Promise<(() => void) | undefined> {
+    const session = this.sessionName(key);
+    const gate = this.gateFor(key);
+    const changed = !!report && changedAnything(report);
+    log.error({ key, failure }, "Forced compaction did not complete");
+    log.error({ key, result: "failed", before: args.beforePct, failure }, "Forced compaction result");
+    // Refused for size and nothing to take out: another run would end the same way.
+    const inARow = args.reason === "prompt-too-long" && !changed ? (this.failedInARow.get(key) ?? 0) + 1 : 0;
+    if (inARow > 0) this.failedInARow.set(key, inARow);
+    else this.failedInARow.delete(key);
+    // The file changed: the refusal was of the file as it was.
+    if (changed) this.refusedForSize.delete(key);
+    let paused = false;
+    let after: (() => void) | undefined;
+    if (gate?.isBlocked(key)) after = () => gate.compacted(key, changed);
+    else if (gate && inARow >= FORCE_COMPACT_FAILED_BLOCKS) paused = gate.block(key, "failed", this.now() + CONTEXT_BLOCK_RETRY_BASE_MS);
+    // The pause is told in place of the failure, once; the block's own retries say nothing.
+    if (paused) this.tellPaused(key, "failed");
+    if (args.quiet || paused) return after;
+    await this.deps.notifyOwner(failedNotice(session, args.beforePct, report)).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
+    return after;
+  }
+
+  /** A run that completed: its verdict waits for the session's next turn, which a held session is let one of. */
+  private settleDone(key: string, args: RunArgs, report: ForceCompactReport, interrupted: number): (() => void) | undefined {
+    const session = this.sessionName(key);
+    const gate = this.gateFor(key);
+    const changed = changedAnything(report);
+    this.failedInARow.delete(key);
+    // The file changed: the refusal was of the file as it was, and the next turn judges the new one.
+    if (changed) this.refusedForSize.delete(key);
     const after = Math.round((report.afterTokens / report.contextMax) * 100);
     // "ok" from the rewrite is not recovery (the CLI can still refuse
     // locally). The verdict waits for the session's next turn.
-    this.pendingVerify.set(key, { notice: doneNotice(session, beforePct, after, report, interrupted), session, before: beforePct, after });
+    this.pendingVerify.set(key, { notice: doneNotice(session, args.beforePct, after, report, interrupted), session, before: args.beforePct, after, quiet: args.quiet });
+    return gate ? () => gate.compacted(key, changed) : undefined;
+  }
+
+  /** The key's automated turns are held for its full context. */
+  private isHeld(key: string): boolean {
+    return this.gateFor(key)?.isBlocked(key) ?? false;
+  }
+
+  /** The gate, for a session whose automated turns it holds. */
+  private gateFor(key: string): ForceCompactorDeps["gate"] {
+    return ContextBlock.gates(key) ? this.deps.gate : undefined;
   }
 
   /**
@@ -348,14 +597,9 @@ export class ForceCompactor {
    * API call at all → still-over. One owner notice and one log line either way.
    */
   private verify(key: string, reading: QueryResult | null, reason: ForceCompactReason): void {
-    if (this.inFlight.has(key)) return;
-    const reachedApi = !!reading && tokensIn(reading);
-    if (reason === "threshold" && reachedApi) {
-      this.unprovenFit.delete(key);
-      this.blocks.delete(key);
-    }
     const pending = this.pendingVerify.get(key);
-    if (!pending) return;
+    if (!pending || this.inFlight.has(key)) return;
+    const reachedApi = !!reading && tokensIn(reading) > 0;
     // Judged once, on the turn's real outcome: a turn that ended normally
     // after reaching the API recovered; one refused for size is still over.
     // Any other failure says nothing about size: wait for the next turn.
@@ -364,11 +608,27 @@ export class ForceCompactor {
     const recovered = reason === "threshold";
     const t = ownerT("notices");
     log[recovered ? "info" : "error"]({ key, result: recovered ? "recovered" : "still-over", before: pending.before, after: pending.after }, "Forced compaction result");
+    // A retry of a held session that did not help is not told again; one
+    // that did is told with the block's end, which this turn brings.
+    if (!recovered && pending.quiet) return;
+    if (recovered && pending.quiet && this.gateFor(key)?.isBlocked(key)) {
+      this.compactedWhileHeld.set(key, pending.notice);
+      return;
+    }
     const text = recovered ? pending.notice : t("forceCompact.stillOver", { session: pending.session, before: pending.before, after: pending.after });
     void this.deps.notifyOwner(text).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
   }
 
-  private giveUp(key: string, count: number, now: number): void {
+  private giveUp(key: string, count: number, now: number, reason: ForceCompactReason, retryAt: number): void {
+    // Refused for size: nothing automated can run there. Its turns are held and the owner told once, as the block begins.
+    const gate = reason === "prompt-too-long" ? this.gateFor(key) : undefined;
+    if (gate) {
+      if (!gate.block(key, "gave-up", retryAt)) return;
+      this.gaveUpNoticeAt.set(key, now);
+      log.error({ key, count }, "Forced compaction keeps refilling; not trying again for now");
+      this.tellPaused(key, "gave-up");
+      return;
+    }
     const last = this.gaveUpNoticeAt.get(key);
     if (last !== undefined && now - last < HOUR_MS) return;
     this.gaveUpNoticeAt.set(key, now);
@@ -387,9 +647,36 @@ export class ForceCompactor {
   }
 }
 
-/** The turn reached the API: it was billed for input. */
-function tokensIn(r: QueryResult): boolean {
-  return r.inputTokens + r.cacheReadTokens + r.cacheCreationTokens > 0;
+interface RunArgs {
+  reason: ForceCompactReason;
+  contextUsed?: number;
+  contextMax: number;
+  beforePct: number;
+  /** A held session's scheduled retry: the owner hears of it only if it worked. */
+  quiet: boolean;
+}
+
+/** What the gate asks of the compactor, built later than the gate (agent-parts.ts). */
+export function compactorAsks(compactor: () => ForceCompactor): Required<Pick<ContextBlockDeps, "retryCompaction" | "blockedBy" | "onBlocked">> {
+  return {
+    retryCompaction: (key) => compactor().retryBlocked(key),
+    blockedBy: (key) => compactor().blocked(key),
+    onBlocked: (key, reason) => compactor().tellPaused(key, reason),
+  };
+}
+
+// i18n-dynamic: notices:forceCompact.heldKind.*
+/**
+ * What the owner is told when a shutdown dropped held turns (ContextBlock.stop):
+ * how many, and what kinds, in the order first seen. Null when none.
+ */
+export function heldDroppedNotice(dropped: readonly DroppedHeldTurn[]): OwnerText | null {
+  if (dropped.length === 0) return null;
+  const locale = ownerLocale();
+  const t = ownerT("notices", locale);
+  const kinds = [...new Set(dropped.map((d) => d.category))].map((c) => t(`forceCompact.heldKind.${c}`));
+  const list = new Intl.ListFormat(locale, { type: "conjunction" }).format(kinds);
+  return t("forceCompact.heldDropped", { count: dropped.length, kinds: list });
 }
 
 /** The owner's notice of a forced compaction that did not complete: what it changed, if anything. */
@@ -400,12 +687,13 @@ function failedNotice(session: string, before: number, report: ForceCompactRepor
     : t("forceCompact.failed", { session, before });
 }
 
-/** The owner's notice of a forced compaction that waits for the summary model. */
-function waitNotice(session: string, before: number, report: ForceCompactReport, until: number, now: number): OwnerText {
+/** The owner's notice of a forced compaction that waits for the summary model. `held`: the session's automated turns wait with it. */
+function waitNotice(session: string, before: number, report: ForceCompactReport, until: number, now: number, held: boolean): OwnerText {
   const t = ownerT("notices");
   const after = Math.round((report.afterTokens / report.contextMax) * 100);
   return joinText([
     t("forceCompact.waiting", { session, before, after, time: formatReset(new Date(until).toISOString(), now, ownerLocale()).clock }),
+    ...(held ? [t("forceCompact.waitingHeld")] : []),
     ...(report.archived.length > 0 ? [t("forceCompact.archived")] : []),
   ], " ");
 }
@@ -420,6 +708,11 @@ function doneNotice(session: string, before: number, after: number, report: Forc
     ...(report.archived.length > 0 ? [t("forceCompact.archived")] : []),
     ...(interrupted > 0 ? [t("forceCompact.agents", { count: interrupted })] : []),
   ], " ");
+}
+
+/** What the API took in for the turn, from the result's own usage (not the context reading). */
+function tokensIn(r: QueryResult): number {
+  return r.inputTokens + r.cacheReadTokens + r.cacheCreationTokens;
 }
 
 function changedAnything(r: ForceCompactReport): boolean {

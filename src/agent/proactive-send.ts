@@ -25,6 +25,7 @@ import { detectFabricatedMarkers, markFabricatedText, recordFabricatedMarkers } 
 import { normalizeSendTarget } from "./send-target.js";
 import { noteDirectSend } from "./send-attempts.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
+import { isOwnerHandle, ownerSessionKey } from "../owner.js";
 
 export type SendResult = { ok: true; note?: string; reacted?: ReactedMessage } | { ok: false; error: string };
 
@@ -62,6 +63,17 @@ function outOfReach(reach: ChatReach, channelName: string, chatId: string): { ok
 }
 
 /**
+ * Where a turn a group has a part in may send, in either mode: the owner, or
+ * one of the owner's allowlisted groups, and `reply_to` only in its own chat.
+ * The same words whatever was named and whichever part failed, so the refusal
+ * does not tell the group which chats exist or are allowlisted.
+ */
+const GROUP_SEND_REFUSAL = {
+  ok: false,
+  error: "A group has a part in this turn, and a group's turn may message only the owner or one of the owner's group chats, with reply_to only in its own chat. Nothing was sent. To reach anyone else, the owner can ask from their own chat.",
+} as const;
+
+/**
  * A target that names no session. To a turn of limited reach, the same answer
  * as one out of reach: anything else would tell it which session keys exist.
  */
@@ -92,6 +104,8 @@ export interface ProactiveSendDeps {
   /** On a barred turn, must this attachment be dropped? (SessionAccess.isAttachmentBarred.) */
   isAttachmentBarred(sessionKey: string, path: string): boolean;
   getSummonedIdentity(channelName: string, chatId: string): string | undefined;
+  /** Does admission let this chat in (OwnerRouter.isAllowed)? */
+  isAllowedChat(channelName: string, chatId: string): boolean;
   /** Router.dmReplyTarget: persisted target, else the owner's configured handle. */
   dmReplyTarget(sessionKey: string): ReplyTarget | undefined;
   /** Router.sessionReplyTarget: dm keys as above; raw keys (groups included) persisted, else parsed. */
@@ -145,7 +159,9 @@ export class ProactiveSendService {
    * Direct mode: post a verbatim message to a target session via Channel.send().
    * No Claude query is invoked for the recipient; the message arrives as-is.
    * A pending note is queued so the recipient's next Claude turn has context.
-   * `reach` limits `replyTo` alone: a plain send may go to any chat.
+   * A turn a group has a part in, or one with no caller, may send only to the
+   * owner or an allowlisted group (`groupMayMessage`), and `replyTo` only
+   * within `reach` (its own chat), with one refusal for either.
    */
   async sendToSession(target: string, rawText: string, callerSessionKey?: string, options?: { replyTo?: string; effect?: string; reach?: ChatReach }): Promise<SendResult> {
     const text = rawText;
@@ -155,15 +171,30 @@ export class ProactiveSendService {
       log.info({ target, callerSessionKey }, "Direct send skipped: the text is NO_REPLY");
       return { ok: true, note: "Note: the message was NO_REPLY, so nothing was sent and nothing was recorded." };
     }
+    // Judged by the caller session's live turns, as the attachment bar below
+    // (a sub-session by its owning scope); no caller is a group's. Before
+    // anything else is said about the target, so unknown and refused read alike.
+    const groupCaller = callerSessionKey === undefined || this.deps.isPrivateMemoryBarred(callerSessionKey);
     const resolved = this.resolveSendTarget(target);
+    // A group's turn given no reach has none: reply_to in no chat.
+    const reach = options?.reach ?? (groupCaller ? "none" : "any");
+    const replyOutside = options?.replyTo !== undefined && resolved
+      ? outOfReach(reach, resolved.replyTarget.channelName, resolved.replyTarget.chatId)
+      : undefined;
+    // One answer to a group's turn for a chat it may not message and for a
+    // reply_to outside its own chat: two would let it test which chats are
+    // allowlisted without sending anything.
+    if (groupCaller && (!resolved || !this.groupMayMessage(resolved) || replyOutside)) {
+      log.warn({ target, callerSessionKey, replyTo: options?.replyTo !== undefined || undefined }, "Direct send refused: a group's turn named a chat it may not message, or a reply_to outside its own chat");
+      return GROUP_SEND_REFUSAL;
+    }
     if (!resolved) {
       return { ok: false, error: `Unknown target "${target}". Call list_sessions to see the owner and valid groups.` };
     }
     const { sessionKey, replyTarget } = resolved;
 
-    if (options?.replyTo !== undefined) {
-      const outside = outOfReach(options.reach ?? "any", replyTarget.channelName, replyTarget.chatId);
-      if (outside) return { ok: false, error: `${outside.error} Nothing was sent: reply_to works in that chat only. To send there, leave reply_to out.` };
+    if (replyOutside) {
+      return { ok: false, error: `${replyOutside.error} Nothing was sent: reply_to works in that chat only. To send there, leave reply_to out.` };
     }
 
     const chatChannel = this.deps.getChannel(replyTarget.channelName);
@@ -432,10 +463,11 @@ export class ProactiveSendService {
    * Delegate mode: queue a request for the target session to compose and send
    * a message in its own voice; returns once dispatched. The caller's audience
    * is resolved now, while its turn is still registered, and the delegated
-   * turn runs under it, so a summoned group's delegate stays group-scoped; no
-   * caller (CLI, tests), no audience. Refused for a caller whose turn spans
-   * several audiences, which would launder into full scope. Delegate-to-self is
-   * allowed: it queues one extra turn and cannot loop.
+   * turn runs under it, so a summoned group's delegate stays group-scoped. No
+   * caller is judged as a group's for where it may go, and its turn carries no
+   * audience. Refused for a caller whose turn spans several audiences, which
+   * would launder into full scope. Delegate-to-self is allowed: it queues one
+   * extra turn and cannot loop.
    */
   async delegateToSession(target: string, request: string, callerSessionKey?: string): Promise<SendResult> {
     const callerAudiences = callerSessionKey === undefined ? undefined : this.deps.originAudience(callerSessionKey);
@@ -445,7 +477,16 @@ export class ProactiveSendService {
         error: "delegate mode is unavailable on this turn: its messages span more than one audience (a private DM and a summoned group, or two groups), so the delegated turn cannot be attributed to one of them. Reply in this conversation instead, or use mode \"direct\" to send verbatim text.",
       };
     }
+    // The rule of direct mode, judged by the audience the delegated turn will
+    // carry; no caller is a group's, as there. Under any other key (a handle
+    // nobody owns, a group's key with a typo) the turn would also be nobody's
+    // and held by nothing.
     const resolved = this.resolveSendTarget(target);
+    const groupCaller = callerSessionKey === undefined || (callerAudiences ?? []).some((a) => a !== "dm");
+    if (groupCaller && !(resolved && this.groupMayMessage(resolved))) {
+      log.warn({ target, callerSessionKey }, "Delegate refused: a group's turn named a chat that is neither the owner nor one of the owner's groups");
+      return GROUP_SEND_REFUSAL;
+    }
     if (!resolved) {
       return { ok: false, error: `Unknown target "${target}". Call list_sessions to see the owner and valid groups.` };
     }
@@ -453,14 +494,6 @@ export class ProactiveSendService {
 
     if (!this.deps.getChannel(replyTarget.channelName)) {
       return { ok: false, error: `Channel "${replyTarget.channelName}" is not connected` };
-    }
-
-    // Only the owner's session and a group's are judged by who is steering
-    // them. Under any other key (a handle nobody owns, a group's key with a
-    // typo) the turn would be nobody's and held by nothing, so a group may
-    // not start one there.
-    if (!isDmSessionKey(sessionKey) && !isGroupSessionKey(sessionKey) && (callerAudiences ?? []).some((a) => a !== "dm")) {
-      return { ok: false, error: `"${target}" is neither the owner nor a group chat, so no turn can be started there from here. Call list_sessions to see the valid targets.` };
     }
 
     // A group in `groupFullAccess` has the owner's reach on its own session
@@ -730,6 +763,25 @@ export class ProactiveSendService {
       return { ok: false, error: `No ${scope} in this chat matches "${query}"` };
     }
     return { ok: true, message: found };
+  }
+
+  /**
+   * May a turn a group has a part in send here? Both judged by the chat the
+   * text would land in, not the key it was named by (a stored reply target
+   * can point anywhere): the owner's session only on one of the owner's
+   * handles or their web chat, a group only where admission lets it in now
+   * (`OwnerRouter.isAllowed`; a session entry or a summon does not make a
+   * group one of the owner's). Anything else would be Tomo writing, from its
+   * Telegram bot or the owner's own iMessage account, to whoever a group
+   * member names. Other allowlisted groups stay open: relaying between the
+   * owner's groups is what a group may ask for.
+   */
+  private groupMayMessage({ sessionKey, replyTarget }: { sessionKey: string; replyTarget: ReplyTarget }): boolean {
+    const { channelName, chatId } = replyTarget;
+    if (config.owner && sessionKey === ownerSessionKey(config.owner)) {
+      return channelName === "web" ? chatId === "owner" : isOwnerHandle(config.owner, channelName, chatId);
+    }
+    return isGroupSessionKey(sessionKey) && this.deps.isAllowedChat(channelName, chatId);
   }
 
   /** Resolve a send_message `target` (identity name or session key) to (sessionKey, replyTarget). */

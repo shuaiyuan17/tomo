@@ -68,10 +68,20 @@ export function verifyAllowedToolNames(tools: readonly RuntimeTool[]): string[] 
   return tools.map((t) => `mcp__${VERIFY_MCP_NAME}__${t.name}`);
 }
 
+/**
+ * Provider trouble by the result's typed fields, read by shape: a 429 or a 5xx
+ * the CLI gave up on (`api_error_status`), or the plan's limit (`api_error`).
+ */
+function typedProviderFailure(msg: SDKResultMessage): boolean {
+  const typed = msg as { api_error_status?: unknown; api_error?: unknown };
+  const status = typed.api_error_status;
+  return typed.api_error === "usage_limit_reached" || status === 429 || (typeof status === "number" && status >= 500 && status < 600);
+}
+
 /** What a result that is not a success fails the session with. The SDK's words are only matched, never kept: the reason is fixed text. */
 function resultFailure(msg: SDKResultMessage): VerifySessionError | VerifyUnavailableError {
   const detail = msg.subtype === "success" ? msg.result : (msg as { errors?: string[] }).errors?.join("; ");
-  const kind = providerTrouble(detail ?? "");
+  const kind = typedProviderFailure(msg) ? "provider" : providerTrouble(detail ?? "");
   if (kind === "unavailable") return new VerifyUnavailableError();
   if (kind) return new VerifySessionError(kind);
   return new VerifySessionError(msg.subtype === "error_max_turns" ? "max-turns" : "error");

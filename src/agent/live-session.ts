@@ -29,6 +29,7 @@ import {
   describeResultFailure,
   type QueryResult,
   type SdkResultLike,
+  type TurnApiError,
 } from "./sdk-result.js";
 import { DELIVERY_TIMEOUT_MS, formatTimeout, normalizeTimeoutMs, queryTimeoutError, withDeliveryTimeout } from "./turn-timeouts.js";
 import { McpAuthRefresher, type McpAuthRefreshOutcome } from "./mcp-auth-refresh.js";
@@ -38,7 +39,7 @@ import { summarizeToolInput, summarizeToolResult } from "./tool-summary.js";
 import { ownerToolTitle } from "../web/session-tools.js";
 import { buildContentBlocks, isTextBlock, isThinkingBlock, isToolUseBlock } from "./content-blocks.js";
 import { isTaskSystemMessage, TaskTracker, type TaskChange, type TaskSystemMessage } from "./task-tracker.js";
-import { sdkSignalOf, type SdkErrorKind, type SdkSignal } from "./sdk-signals.js";
+import { sdkSignalOf, type SdkSignal } from "./sdk-signals.js";
 import { logInformational } from "./sdk-informational.js";
 import { ReadReceiptTracker, consumedUuidsOf } from "./read-receipts.js";
 import { createClaimLock } from "../runtime/session.js";
@@ -107,7 +108,13 @@ export interface LiveSessionSettings {
   recordUsage?: UsageRecorder;
   /** The SDK reported MCP connection state itself (system/init `mcp_servers`, name and state). Must not throw. */
   onMcpStatus?: (connections: McpConnection[]) => void;
-  /** The SDK's `init` event arrived: a turn has started and the CLI has written the conversation's transcript. */
+  /**
+   * The SDK's `init` event arrived: a turn has started and the conversation's
+   * transcript file exists. The turn's message may not be in it: the CLI writes
+   * on a flush timer, and a SIGKILL before it fires loses what it held. A new
+   * conversation's file can then hold no conversation at all, so a resume of it
+   * finds none (tests/cli-probe-session.test.ts).
+   */
   onInit?: () => void;
   /**
    * The SDK sent a `system/informational` line (already logged by the
@@ -191,7 +198,9 @@ export class LiveSession implements RuntimeSession {
   /** Whether the turn now in flight has produced any top-level assistant frame. */
   private turnSawAssistant = false;
   /** The CLI's API error text while it is the turn's last top-level assistant frame; never a reply (handleEvent). */
-  private turnApiError: { kind: SdkErrorKind; text: string } | null = null;
+  private turnApiError: Omit<TurnApiError, "nothingRan"> | null = null;
+  /** The SDK's last rate_limit event, while it said the account is rejected: the CLI says so once, not with each failure after it. */
+  private limitRejected: { resetsAt?: number; window?: string } | undefined;
   /** Whether the turn in flight has a top-level frame of the model's own (text, thinking or a tool call). */
   private turnHadModelFrame = false;
   // Steered requests confirmed merged into the in-flight turn (we saw the CLI
@@ -911,7 +920,7 @@ export class LiveSession implements RuntimeSession {
       if (apiError) {
         const lines: string[] = [];
         for (const block of event.message.content) if (isTextBlock(block)) lines.push(block.text);
-        this.turnApiError = { kind: apiError, text: lines.join("\n").trim() };
+        this.turnApiError = { kind: apiError, text: lines.join("\n").trim(), ...(signal?.kind === "error" && signal.planLimit ? { planLimit: true } : {}) };
       } else {
         this.turnApiError = null;
         this.turnHadModelFrame = true;
@@ -966,6 +975,7 @@ export class LiveSession implements RuntimeSession {
           }
           log.info({ tool: block.name }, summarizeToolInput(block.name, block.input));
           this.publishToolStart(block);
+          this.currentRequest?.toolCalls?.started({ id: block.id, name: block.name, input: block.input });
         }
       }
     }
@@ -1185,6 +1195,11 @@ export class LiveSession implements RuntimeSession {
     this.turnApiError = null;
     this.turnHadModelFrame = false;
     const failure = stopped ? null : describeResultFailure(result, apiError ? { ...apiError, nothingRan } : undefined);
+    // A reset time already past is an earlier limit's: the error's own text is read instead.
+    if (failure && apiError?.kind === "rate_limit" && this.limitRejected?.resetsAt !== undefined && this.limitRejected.resetsAt > Date.now()) {
+      failure.limitResetsAt = this.limitRejected.resetsAt;
+      if (this.limitRejected.window !== undefined) failure.limitWindow = this.limitRejected.window;
+    }
     if (failure) {
       log.warn(
         { session: this.sessionKey, subtype: result.subtype, errors: result.errors, turns: result.num_turns },
@@ -1365,6 +1380,11 @@ export class LiveSession implements RuntimeSession {
   }
 
   private publishSignal(signal: SdkSignal): void {
+    if (signal.kind === "rate_limit") {
+      this.limitRejected = signal.status === "rejected"
+        ? { ...(signal.resetsAt !== undefined ? { resetsAt: signal.resetsAt } : {}), ...(signal.limit !== undefined ? { window: signal.limit } : {}) }
+        : undefined;
+    }
     if (signal.kind === "rate_limit" && signal.status === "rejected"
       && (signal.limit === "five_hour" || signal.limit === "seven_day")) {
       this.onSubscriptionLimit?.(signal.limit, signal.resetsAt);
@@ -1709,6 +1729,7 @@ export class LiveSession implements RuntimeSession {
           this.subagentTypeById.delete(tr.tool_use_id);
           try { this.onToolAnswered?.(tr.tool_use_id, tr.is_error === true); } catch (err) { log.warn({ err, session: this.sessionKey }, "Tool-answered callback threw"); }
           if (!agent) this.onToolContent?.(tr.tool_use_id, tr.content, [content, structured]);
+          if (!agent) this.currentRequest?.toolCalls?.answered({ id: tr.tool_use_id, isError: tr.is_error === true, content: tr.content });
         }
         const summary = summarizeToolResult(tr.content, name);
         log.info(
@@ -1856,7 +1877,7 @@ export class LiveSession implements RuntimeSession {
   }
 
   async send(options: SendOptions): Promise<string> {
-    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext, onPromptHandedOff, onModelHolds, attempt, onNotRun, abandoned } = options;
+    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery, replyContext, onPromptHandedOff, onModelHolds, attempt, toolCalls, onNotRun, abandoned } = options;
     if (!this.alive) throw new Error("Session is closed");
 
     const content = buildContentBlocks(text, images, documents);
@@ -1880,6 +1901,7 @@ export class LiveSession implements RuntimeSession {
         ...(onPromptHandedOff ? { onPromptHandedOff } : {}),
         ...(onModelHolds ? { onModelHolds } : {}),
         ...(attempt ? { attempt } : {}),
+        ...(toolCalls ? { toolCalls } : {}),
         ...(onNotRun ? { onNotRun } : {}),
         replyContext,
       };
@@ -1895,7 +1917,7 @@ export class LiveSession implements RuntimeSession {
    * when merged, else with that turn's response. A plain send() when idle.
    */
   async steer(options: SteerOptions): Promise<string> {
-    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience, attempt, join = {} } = options;
+    const { text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, onModelHolds, audience, attempt, toolCalls, join = {} } = options;
     const { replyContext, onJoined, canJoin, onHandedOff, onPromptHandedOff, onFolded, onNotRun } = join;
     if (!this.alive) throw new Error("Session is closed");
     // Re-checked at injection with no await: missing audience evidence fails
@@ -1903,7 +1925,7 @@ export class LiveSession implements RuntimeSession {
     if (replyContext?.channel === "web" && (!this.isBusy() || !this.isInteractiveTurn() || canJoin?.() !== true)) {
       throw new SteerDeclinedError();
     }
-    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff, ...(onModelHolds ? { onModelHolds } : {}), ...(attempt ? { attempt } : {}), ...(onNotRun ? { onNotRun } : {}) });
+    if (!this.isBusy()) return this.send({ text, images, documents, onBlock, onBlockAbandoned, onBlockRetract, origin, silentDelivery: false, replyContext, onPromptHandedOff, ...(onModelHolds ? { onModelHolds } : {}), ...(attempt ? { attempt } : {}), ...(toolCalls ? { toolCalls } : {}), ...(onNotRun ? { onNotRun } : {}) });
 
     // A suppressed turn never delivers its reply text, so the note travels with
     // the message saying where to answer: the asker's chat (a summoned group's
@@ -1939,6 +1961,7 @@ export class LiveSession implements RuntimeSession {
         ...(onBlockRetract ? { onBlockRetract } : {}),
         ...(onFolded ? { onFolded } : {}),
         ...(attempt ? { attempt } : {}),
+        ...(toolCalls ? { toolCalls } : {}),
         ...(onNotRun ? { onNotRun } : {}),
       };
       // Keyed on the text the CLI received (note included): that is what it

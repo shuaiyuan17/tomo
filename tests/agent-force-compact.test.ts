@@ -46,7 +46,7 @@ it("a turn that ends past lcm.forceCompactAtPct starts the forced compaction of 
 });
 
 it("a compact from elsewhere (`tomo lcm`) is told to the forced compactor", async () => {
-  const noted = vi.spyOn(ForceCompactor.prototype, "noteCompacted");
+  const noted = vi.spyOn(ForceCompactor.prototype, "fileChanged");
   const agent = new Agent();
   const channel = new MockChannel("telegram");
   agent.addChannel(channel);

@@ -76,6 +76,17 @@ export interface TurnAttempt {
    */
   claimFailureShown(): boolean;
 }
+/**
+ * Where a session reports the tool calls of the turn a request owns, as its
+ * own stream shows them: each top-level `tool_use` as it arrives, each
+ * top-level `tool_result` by its `tool_use_id`. A report only: the session
+ * never reads it back. Calls a subagent makes (frames with a
+ * `parent_tool_use_id`) are never reported.
+ */
+export interface ToolCallReport {
+  started(call: { id: string | undefined; name: string; input: unknown }): void;
+  answered(result: { id: string; isError: boolean; content: unknown }): void;
+}
 /** The input fields send() and steer() share. */
 interface TurnInputOptions {
   text: string;
@@ -95,6 +106,8 @@ interface TurnInputOptions {
   onModelHolds?: OnModelHolds;
   /** This attempt, handed to steers folded into its turn (TurnRequest.onFolded). */
   attempt?: TurnAttempt;
+  /** See TurnRequest.toolCalls. */
+  toolCalls?: ToolCallReport;
 }
 /** Arguments to LiveSession.send(). */
 export interface SendOptions extends TurnInputOptions {
@@ -132,6 +145,12 @@ export interface TurnRequest {
   onFolded?: (fold: { into: TurnAttempt | undefined; uuid: string | undefined }) => void;
   /** See TurnInputOptions.attempt. */
   attempt?: TurnAttempt;
+  /**
+   * This attempt's tool calls, reported while this request owns the CLI turn
+   * (a steer merged into another request's turn reports none: that turn's
+   * calls are its owner's).
+   */
+  toolCalls?: ToolCallReport;
   /**
    * This attempt ended stopped with nothing run (taken back before the hand-off,
    * or dropped in the CLI's queue), as it ends. Whether the request ran at all

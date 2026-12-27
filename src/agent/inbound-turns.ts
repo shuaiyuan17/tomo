@@ -27,7 +27,7 @@ import { redactChatIdForLog } from "./blocked-inbound-log.js";
 import type { DeferredGroupTurns } from "./deferred-group-turns.js";
 import type { DeliveryRouting } from "./delivery-routing.js";
 import type { GroupBudget } from "./group-budget.js";
-import type { InboundItem } from "./inbound-batcher.js";
+import { addressesTomo, type InboundItem } from "./inbound-batcher.js";
 import { stampSource } from "./inbound-markers.js";
 import type { InboundTranscript } from "./inbound-transcript.js";
 import type { OwnerNotices } from "./owner-notices.js";
@@ -37,6 +37,8 @@ import { strictDeliveryReminder, watchStrictTurn, type StrictDeliveryNudge } fro
 import { isSilentReply } from "./text-utils.js";
 import type { ShutdownTurnEnd, TurnRunner } from "./turn-runner.js";
 import type { TurnScope } from "./turn-scope.js";
+import type { UsageLimitHit } from "./usage-limit-reset.js";
+import type { UsageLimitWakes } from "./usage-limit-wakes.js";
 
 /** Per-turn reminder on summoned-group prompts: the inverted reply routing must not go wrong, and notes fire only once. */
 export function buildSummonReminder(targets: string[], opts: { withOwnerDm?: boolean } = {}): string {
@@ -114,6 +116,9 @@ export interface InboundTurnsDeps {
   ownerNotices: Pick<OwnerNotices, "ownerNoticeTarget" | "notifyOwner">;
   transcript: Pick<InboundTranscript, "appendInboundUser" | "formatGroupText" | "summonedGroupOrigin" | "groupLabels">;
   strictNudge: Pick<StrictDeliveryNudge, "unsent">;
+  usageLimitWakes: Pick<UsageLimitWakes, "missed">;
+  /** An automated turn on the key would be held now (ContextBlock.wouldHold). */
+  contextBlocked: (key: string) => boolean;
 }
 
 /**
@@ -324,6 +329,14 @@ export class InboundTurns {
       inboxHooks?.requeued();
       return;
     }
+    const addressed = addressesTomo(items);
+    // A group whose context is too full for an automated turn spends no model
+    // call on chatter nobody addressed: recorded above, and done, as a silent
+    // turn would leave it. Addressed, it runs, and is the try the gate waits for.
+    if (!isDm && isGroupSessionKey(key) && !addressed && this.deps.contextBlocked(key)) {
+      log.info({ sessionKey: key, count: items.length }, "Group chatter not run: the session's context is too full for automated turns");
+      return;
+    }
     // A group over its daily cap starts no turn; its messages stay in the transcript.
     if (!isDm && isGroupSessionKey(key)) {
       this.deps.sandboxReload.refresh();
@@ -382,11 +395,18 @@ export class InboundTurns {
         },
         suppressErrors: isPassiveGroup,
         ...(isPassiveGroup ? { ownerNotice: this.deps.ownerNotices.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.message"), rawSessionKey(last.channel.name, last.message.chatId)) } : {}),
+        // The group's own session only: the owner's has a heartbeat that reads what a limit kept it from.
+        ...(!isDm && isGroupSessionKey(key) ? {
+          onUsageLimit: (hit: UsageLimitHit) => this.deps.usageLimitWakes.missed(key, hit, {
+            target: { channelName: replyChannel.name, chatId: replyChatId },
+            addressed,
+          }),
+        } : {}),
         errorLogMessage: turn.errorLogMessage,
         steer: turn.steer,
         steerAudience: items.map((it) => (isDm && isGroupItem(it) ? rawSessionKey(it.channel.name, it.message.chatId) : key)),
         passiveListen: isPassiveGroup,
-        ...(strict ? { strictDelivery: { addressed: items.some((it) => it.message.isMentioned === true) } } : {}),
+        ...(strict ? { strictDelivery: { addressed } } : {}),
         ...(ownItem ? { voiceReply: { group: isGroup && !isDm, spoken: spokenTurn } } : {}),
         ...(isDm && last.message.client === "ios" ? { fromApp: true } : {}),
         ...(inboxHooks ? { inboxHooks } : {}),
@@ -477,6 +497,7 @@ export class InboundTurns {
         thrown: req.suppressErrors ? "ignore" : "deliver",
         thrownLogMessage: req.errorLogMessage,
         ...(req.suppressErrors && req.ownerNotice ? { ownerNotice: req.ownerNotice } : {}),
+        ...(req.onUsageLimit ? { onUsageLimit: req.onUsageLimit } : {}),
       },
     });
   }

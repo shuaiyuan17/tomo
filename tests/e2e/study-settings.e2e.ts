@@ -9,6 +9,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { agentEnv } from "../helpers/agent-mocks.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
@@ -40,7 +41,7 @@ it("the Config page's Settings: a live key saved at once, a restart key confirme
   const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
   const refused: string[] = [];
   page.on("console", (message) => { if (/Content Security Policy/i.test(message.text())) refused.push(message.text()); });
-  await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}#study/config`);
+  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}#study/config`);
   const settings = page.getByRole("region", { name: "Settings" });
   await browserExpect(settings).toBeVisible();
 

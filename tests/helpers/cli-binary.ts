@@ -31,7 +31,7 @@ export function cliReadsEnv(name: string): boolean {
   return false;
 }
 
-const CREDENTIAL_NAME = /^(?:ANTHROPIC|CLAUDE)_(?:[A-Z0-9]+_)*?(?:API_KEY(?:_FD|_FILE_DESCRIPTOR)?|AUTH_TOKEN|OAUTH_TOKEN(?:_FD|_FILE_DESCRIPTOR)?|OAUTH_REFRESH_TOKEN|ACCESS_TOKEN|IDENTITY_TOKEN(?:_FILE)?|BASE_URL|PROJECT_ID|ORGANIZATION_ID|WORKSPACE_ID|FEDERATION_RULE_ID|ENVIRONMENT_KEY|PROFILE|CUSTOM_HEADERS)$|^CLAUDE_CODE_USE_[A-Z0-9_]+$/;
+const CREDENTIAL_NAME = /^(?:ANTHROPIC|CLAUDE)_(?:[A-Z0-9]+_)*?(?:[A-Z0-9]*TOKEN(?:_FILE|_FD|_FILE_DESCRIPTOR|_PATH)?|API_KEY(?:_FD|_FILE_DESCRIPTOR)?|KEY_HELPER|CLIENT_KEY|CLIENT_CERT|SECRET|CREDENTIAL|OAUTH_URL|OAUTH_[A-Z]+_BASE|BASE_URL|PROXY_URL|HTTPS?_PROXY|PROJECT_ID|ORGANIZATION_(?:ID|UUID)|ACCOUNT_(?:ID|UUID|TAGGED_ID)|WORKSPACE_ID|SERVICE_ACCOUNT_ID|FEDERATION_RULE_ID|ENVIRONMENT_KEY|PROFILE|CUSTOM_HEADERS|AUTH_ENV_VAR|FILE_DESCRIPTOR)$|^CLAUDE_CODE_USE_[A-Z0-9_]+$/;
 
 /** Where a name in the table starts after a letter or digit of the one before. */
 const NAME_START = /(?<=[A-Z0-9])(?=(?:ANTHROPIC|CLAUDE|AWS|OTEL|SELF|MCP|CCR|DPKG|CLOUD|LOCAL|SDK|SLASH|SYSTEM|VOICE|DEBUG|ALLOW|DISABLE|ENABLE)_)/;
@@ -39,7 +39,9 @@ const NAME_START = /(?<=[A-Z0-9])(?=(?:ANTHROPIC|CLAUDE|AWS|OTEL|SELF|MCP|CCR|DP
 /**
  * The names in the binary that look like a credential, an account or an
  * inference provider: `ANTHROPIC_…` or `CLAUDE_…` ending in a key, a token,
- * a base URL, a workspace or project id or a profile, and `CLAUDE_CODE_USE_…`.
+ * a secret, a key helper, a client certificate, a base URL, a sign-in URL, a
+ * proxy, an account, organization, workspace or project id, a file descriptor
+ * or a profile, and `CLAUDE_CODE_USE_…`.
  * A heuristic: each run of upper-case text is split where a known prefix
  * follows a letter or digit (the table has no separators; after `_` the
  * prefix is part of the name, as in `CLAUDE_CODE_USE_ANTHROPIC_AWS`).

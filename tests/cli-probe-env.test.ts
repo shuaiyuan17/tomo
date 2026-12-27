@@ -1,10 +1,11 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { config } from "../src/config.js";
 import { buildSdkEnv } from "../src/agent/sdk-options.js";
 import { subscriptionProfileEnv } from "../src/agent/subscription-profiles.js";
-import { closeProbes, fakeApi, waitFor, type FakeMessagesApi } from "./helpers/cli-probe.js";
+import { CLI_CREDENTIAL_ENV } from "../src/agent/cli-credential-env.js";
+import { closeProbes, fakeApi, toolResults, waitFor, type FakeMessagesApi } from "./helpers/cli-probe.js";
 import { openTomoSession } from "./helpers/cli-probe-tomo.js";
 import { cliCredentialEnvNames, cliReadsEnv } from "./helpers/cli-binary.js";
 import { CLI_CONTRACT, contractDiff } from "./helpers/cli-contract.js";
@@ -39,54 +40,6 @@ function namesTomoSets(): string[] {
 
 const REMOVED = ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_PLUGIN_DIRS"];
 
-/**
- * Credential and provider names the CLI reads that `subscriptionProfileEnv`
- * passes through to another account's CLI, each with why. A name here that is
- * not provider-scoped or unrelated is a finding (docs/cli-contract.md).
- */
-const KEPT_BY_PROFILES: Record<string, string> = {
-  ANTHROPIC_AWS_API_KEY: "provider-scoped: read with CLAUDE_CODE_USE_ANTHROPIC_AWS, which is removed",
-  ANTHROPIC_AWS_BASE_URL: "provider-scoped (USE_ANTHROPIC_AWS)",
-  ANTHROPIC_AWS_WORKSPACE_ID: "provider-scoped (USE_ANTHROPIC_AWS)",
-  ANTHROPIC_BEDROCK_BASE_URL: "provider-scoped (USE_BEDROCK)",
-  ANTHROPIC_BEDROCK_MANTLE_BASE_URL: "provider-scoped (USE_MANTLE)",
-  ANTHROPIC_FOUNDRY_API_KEY: "provider-scoped (USE_FOUNDRY)",
-  ANTHROPIC_FOUNDRY_AUTH_TOKEN: "provider-scoped (USE_FOUNDRY)",
-  ANTHROPIC_FOUNDRY_BASE_URL: "provider-scoped (USE_FOUNDRY)",
-  ANTHROPIC_GOOGLE_CLOUD_BASE_URL: "provider-scoped (USE_ANTHROPIC_GOOGLE_CLOUD)",
-  ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID: "provider-scoped (USE_ANTHROPIC_GOOGLE_CLOUD)",
-  ANTHROPIC_VERTEX_BASE_URL: "provider-scoped (USE_VERTEX)",
-  ANTHROPIC_VERTEX_PROJECT_ID: "provider-scoped (USE_VERTEX)",
-  CLAUDE_BRIDGE_BASE_URL: "remote-control bridge, not inference",
-  CLAUDE_BRIDGE_OAUTH_TOKEN: "remote-control bridge, not inference",
-  CLAUDE_CODE_ARTIFACTS_API_BASE_URL: "artifact service, not inference",
-  CLAUDE_CODE_ARTIFACT_ASSET_BASE_URL: "artifact service, not inference",
-  CLAUDE_CODE_ARTIFACT_LIVE_BASE_URL: "artifact service, not inference",
-  CLAUDE_CODE_ARTIFACT_SYNC_BASE_URL: "artifact service, not inference",
-  CLAUDE_CODE_ARTIFACT_VIEWER_BASE_URL: "artifact service, not inference",
-  CLAUDE_CODE_GB_BASE_URL: "feature flags, not inference",
-  CLAUDE_CODE_MEMORY_API_BASE_URL: "memory service, not inference",
-  CLAUDE_CODE_SKIP_PROFILE: "not a credential",
-  CLAUDE_CODE_STOP_ON_UNUSABLE_PROFILE: "not a credential",
-  CLAUDE_CODE_USE_COWORK_PLUGINS: "not a provider",
-  CLAUDE_CODE_USE_POWERSHELL_TOOL: "not a provider",
-  CLAUDE_RUNNER_API_BASE_URL: "self-hosted runner, not this CLI's inference",
-  CLAUDE_CODE_USE_NATIVE_FILE_SEARCH: "not a provider",
-  // Unreviewed: each may select an account, an auth flow or an endpoint (Findings).
-  ANTHROPIC_ENVIRONMENT_KEY: "UNREVIEWED",
-  ANTHROPIC_IDENTITY_TOKEN: "UNREVIEWED",
-  ANTHROPIC_IDENTITY_TOKEN_FILE: "UNREVIEWED",
-  CLAUDE_API_KEY: "UNREVIEWED",
-  CLAUDE_CODE_API_BASE_URL: "UNREVIEWED",
-  CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL: "UNREVIEWED",
-  CLAUDE_CODE_SESSIONS_OAUTH_TOKEN: "UNREVIEWED",
-  CLAUDE_CODE_SESSION_IDENTITY_TOKEN: "UNREVIEWED",
-  CLAUDE_CODE_USE_CCR_V2: "UNREVIEWED",
-  CLAUDE_SESSION_IDENTITY_TOKEN_FILE: "UNREVIEWED",
-  CLAUDE_CODE_USE_GATEWAY: "UNREVIEWED",
-  CLAUDE_CODE_USE_GATEWAY_AUTH: "UNREVIEWED",
-};
-
 /** Today's behaviour, pinned: a fix flips one and its test says so. */
 const PINNED = {
   /** Names Tomo sets that this CLI does not read. */
@@ -108,12 +61,13 @@ describe("the env names Tomo hands the CLI", () => {
     expect(cliReadsEnv("CLAUDE_CODE_PROBE_NOT_A_NAME")).toBe(false);
   });
 
-  it("the credential and provider names this CLI reads are the ones last reviewed, and a profile's CLI gets none that selects an account", () => {
+  it("the credential and provider names this CLI reads are the ones last reviewed, each decided, and a profile's CLI keeps only those passed", () => {
     const seen = cliCredentialEnvNames();
-    expect(contractDiff(seen, CLI_CONTRACT.credentialEnv), "The CLI reads other credential or provider names. For each added one: does it select an account, an auth flow or an endpoint? If so, add it to AUTH_OVERRIDES (subscription-profiles.ts); else to KEPT_BY_PROFILES here with why. Then update credentialEnv in tests/fixtures/cli-contract.json").toEqual({ added: [], gone: [] });
+    expect(contractDiff(seen, CLI_CONTRACT.credentialEnv), "The CLI reads other credential or provider names. For each added one: what does it do (probe it)? Decide it in CLI_CREDENTIAL_ENV (src/agent/cli-credential-env.ts), then update credentialEnv in tests/fixtures/cli-contract.json").toEqual({ added: [], gone: [] });
+    expect(seen.filter((name) => !(name in CLI_CREDENTIAL_ENV)), "A credential name the CLI reads is not decided: add it to CLI_CREDENTIAL_ENV with its scope and why (stripped when in doubt)").toEqual([]);
     const base = Object.fromEntries(seen.map((name) => [name, "probe"]));
     const kept = Object.keys(subscriptionProfileEnv({ name: "probe", configDir: "/probe-profile" } as never, base)).filter((name) => seen.includes(name)).sort();
-    expect(kept).toEqual(Object.keys(KEPT_BY_PROFILES).sort());
+    expect(kept).toEqual(seen.filter((name) => CLI_CREDENTIAL_ENV[name]![0] === "pass").sort());
   });
 });
 
@@ -199,3 +153,84 @@ describe("what each setting does, against a control with Tomo's choice undone", 
   });
 });
 
+
+/** The profile login's stand-in: an OAuth token, sent as the CLI sends a subscription's. */
+const LOGIN = "sk-ant-oat01-probe-login";
+const PROFILE = { name: "probe", configDir: "/probe-profile" };
+
+/**
+ * A fake value per name Tomo strips from `scopes`, shaped for the CLI to act
+ * on: a URL to `elsewhere`, a descriptor number, a switch, or a marked token.
+ * Not ANTHROPIC_BASE_URL or ANTHROPIC_API_KEY: the probe's CLI needs the one
+ * to reach the stand-in, and the other is what the session's own auth sets
+ * (the session-options pin holds both).
+ */
+function fakeCredentialEnv(elsewhere: string, scopes: readonly string[]): Record<string, string> {
+  return Object.fromEntries(Object.entries(CLI_CREDENTIAL_ENV)
+    .filter(([name, [scope]]) => scopes.includes(scope) && name !== "ANTHROPIC_BASE_URL" && name !== "ANTHROPIC_API_KEY")
+    .map(([name]) => [name,
+      /^CLAUDE_CODE_USE_|^CLAUDE_CODE_(?:ASSUME_FIRST_PARTY_BASE_URL|PROVIDER_MANAGED_BY_HOST|LAUNCHER_RUNS_API_KEY_HELPER)$/.test(name) ? "1"
+        : /(?:BASE_URL|_BASE|OAUTH_URL)$/.test(name) ? elsewhere
+          : /(?:_FD|FILE_DESCRIPTOR)$/.test(name) ? "9"
+            : `probe-fake-${name}`]));
+}
+
+describe("credentials in the daemon's environment, against the CLI a session gets", { timeout: 60_000 }, () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  /** Each request's auth, and any header that carries a fake value. */
+  const auth = (api: FakeMessagesApi) => api.requests.map((request) => ({
+    authorization: request.headers.authorization,
+    apiKey: request.headers["x-api-key"],
+    fake: Object.entries(request.headers).filter(([, value]) => String(value).includes("probe-fake")).map(([name]) => name),
+  }));
+
+  it("a subscription profile's CLI inherits none it must not: it signs in with its own login, calls the stand-in, and its shell sees none", async () => {
+    const api = await fakeApi();
+    const elsewhere = await fakeApi();
+    const fakes = fakeCredentialEnv(elsewhere.url, ["every", "profile"]);
+    for (const [name, value] of Object.entries(fakes)) vi.stubEnv(name, value);
+    const s = openTomoSession(api, OWNER, { subscriptionProfile: PROFILE }, { inherit: Object.keys(fakes), env: { ANTHROPIC_API_KEY: undefined, CLAUDE_CODE_OAUTH_TOKEN: LOGIN } });
+    expect(Object.keys(fakes).filter((name) => s.options.env?.[name] !== undefined), "Tomo hands these to a profile's CLI").toEqual([]);
+    s.send("go");
+    const [, second] = await turn(api, s, [{ calls: [{ name: "Bash", input: { command: "env" } }] }, { text: "done" }]);
+    const shell = toolResults(second!)[0]!;
+    expect(shell.isError).toBe(false);
+    expect(shell.text).toContain("PATH=");
+    expect(shell.text).not.toContain("probe-fake");
+    expect(shell.text).not.toContain(elsewhere.url);
+    expect(auth(api)).toEqual(api.requests.map(() => ({ authorization: `Bearer ${LOGIN}`, apiKey: undefined, fake: [] })));
+    expect([...elsewhere.requests, ...elsewhere.side, ...elsewhere.other]).toEqual([]);
+  });
+
+  it("a group's session on the default login inherits none of those no CLI gets, and signs in with that login", async () => {
+    const api = await fakeApi();
+    const elsewhere = await fakeApi();
+    const fakes = fakeCredentialEnv(elsewhere.url, ["every"]);
+    for (const [name, value] of Object.entries(fakes)) vi.stubEnv(name, value);
+    const s = openTomoSession(api, GROUP, {}, { inherit: Object.keys(fakes), env: { ANTHROPIC_API_KEY: undefined, CLAUDE_CODE_OAUTH_TOKEN: LOGIN } });
+    expect(Object.keys(fakes).filter((name) => s.options.env?.[name] !== undefined), "Tomo hands these to a group's CLI").toEqual([]);
+    s.send("[telegram] hi");
+    await turn(api, s, [{ text: "hello" }]);
+    expect(auth(api)).toEqual([{ authorization: `Bearer ${LOGIN}`, apiKey: undefined, fake: [] }]);
+    expect([...elsewhere.requests, ...elsewhere.side, ...elsewhere.other]).toEqual([]);
+  });
+
+  it("the owner's API key (auth in config.json) still authenticates the owner's session, past an inherited CLAUDE_API_KEY and the rest", async () => {
+    const api = await fakeApi();
+    const elsewhere = await fakeApi();
+    const fakes = fakeCredentialEnv(elsewhere.url, ["every"]);
+    for (const [name, value] of Object.entries(fakes)) vi.stubEnv(name, value);
+    const before = config.auth;
+    config.auth = { method: "api-key", apiKey: "sk-ant-probe-owner-key", apiKeySource: "config", error: null };
+    try {
+      const s = openTomoSession(api, OWNER, {}, { inherit: [...Object.keys(fakes), "ANTHROPIC_API_KEY"] });
+      s.send("hi");
+      await turn(api, s, [{ text: "hello" }]);
+    } finally {
+      config.auth = before;
+    }
+    expect(auth(api)).toEqual([{ authorization: undefined, apiKey: "sk-ant-probe-owner-key", fake: [] }]);
+    expect([...elsewhere.requests, ...elsewhere.side, ...elsewhere.other]).toEqual([]);
+  });
+});

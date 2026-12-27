@@ -1,0 +1,109 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { config } from "../src/config.js";
+import { buildSdkEnv } from "../src/agent/sdk-options.js";
+import { subscriptionProfileEnv } from "../src/agent/subscription-profiles.js";
+import { CLI_CREDENTIAL_ENV } from "../src/agent/cli-credential-env.js";
+
+// What a Claude CLI child inherits of the credential names in the daemon's
+// environment, per child (docs/cli-contract.md, finding 7). The names are
+// written out here, not read from the table, so a change to the table shows.
+
+/** No CLI child gets these: the twelve the finding left unreviewed but the federation pair, and the rest of their kind. */
+const STRIPPED_FROM_EVERY_CLI = [
+  // The finding's.
+  "ANTHROPIC_ENVIRONMENT_KEY", "CLAUDE_API_KEY", "CLAUDE_CODE_API_BASE_URL", "CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL",
+  "CLAUDE_CODE_SESSIONS_OAUTH_TOKEN", "CLAUDE_CODE_SESSION_IDENTITY_TOKEN", "CLAUDE_CODE_USE_CCR_V2",
+  "CLAUDE_SESSION_IDENTITY_TOKEN_FILE", "CLAUDE_CODE_USE_GATEWAY", "CLAUDE_CODE_USE_GATEWAY_AUTH",
+  // Found with them.
+  "ANTHROPIC_WORK_SECRET", "CLAUDE_BG_SESSION_CREDENTIAL", "CLAUDE_CODE_ACCOUNT_TAGGED_ID", "CLAUDE_CODE_ACCOUNT_UUID",
+  "CLAUDE_CODE_ARTIFACTS_API_TOKEN", "CLAUDE_CODE_BRIDGE_OWNER_ACCOUNT_UUID", "CLAUDE_CODE_CUSTOM_OAUTH_URL",
+  "CLAUDE_CODE_GATEWAY_TOKEN_FILE_DESCRIPTOR", "CLAUDE_CODE_HFI_BEARER_TOKEN", "CLAUDE_CODE_HOST_AUTH_ENV_VAR",
+  "CLAUDE_CODE_HOST_GATEWAY_KEY_HELPER", "CLAUDE_CODE_LAUNCHER_RUNS_API_KEY_HELPER", "CLAUDE_CODE_MESSAGING_TOKEN",
+  "CLAUDE_CODE_ORGANIZATION_UUID", "CLAUDE_CODE_WEBSOCKET_AUTH_FILE_DESCRIPTOR", "CLAUDE_LOCAL_OAUTH_API_BASE",
+  "CLAUDE_LOCAL_OAUTH_APPS_BASE", "CLAUDE_LOCAL_OAUTH_CONSOLE_BASE", "CLAUDE_RUNNER_ACCOUNT_ID",
+  "CLAUDE_SESSION_INGRESS_TOKEN_FILE", "CLAUDE_TRUSTED_DEVICE_TOKEN",
+  // Stripped from profiles only before: another session's hand-off, or an endpoint or API key.
+  "CLAUDE_CODE_REMOTE_SESSION_ID", "CLAUDE_CODE_SESSION_ACCESS_TOKEN", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
+  "CLAUDE_AI_BASE_URL", "ANTHROPIC_API_KEY_FD", "ANTHROPIC_API_KEY_FILE_DESCRIPTOR", "CLAUDE_CODE_API_KEY_FD",
+  "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+  // Before too, from every session with a key.
+  "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY",
+];
+
+/** A profile's CLI does not get these; a session on the default login does. */
+const STRIPPED_FROM_PROFILES_ONLY = [
+  "ANTHROPIC_IDENTITY_TOKEN", "ANTHROPIC_IDENTITY_TOKEN_FILE", "ANTHROPIC_SERVICE_ACCOUNT_ID",
+  "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID",
+  "ANTHROPIC_PROFILE", "ANTHROPIC_WORKSPACE_ID", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_OAUTH_SCOPES",
+  "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FD", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+  "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_VERTEX",
+];
+
+/** Every child gets these: transport, provider-scoped, side services. */
+const PASSED = ["HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "CLAUDE_CODE_CLIENT_CERT", "CLAUDE_CODE_PROXY_URL", "ANTHROPIC_VERTEX_PROJECT_ID", "ANTHROPIC_FOUNDRY_API_KEY"];
+
+const PROFILE = { name: "probe", configDir: "/probe-profile" };
+const ALL = [...STRIPPED_FROM_EVERY_CLI, ...STRIPPED_FROM_PROFILES_ONLY, ...PASSED];
+
+/** Every CLI child Tomo builds an env for, by what it is. */
+const CHILDREN: Array<[string, () => NodeJS.ProcessEnv, "default" | "profile"]> = [
+  ["the owner's session", () => buildSdkEnv({ disableAutoCompact: true, model: "claude-sonnet-5", sessionKey: "dm:owner" }), "default"],
+  ["a group's session", () => buildSdkEnv({ disableAutoCompact: true, model: "claude-sonnet-5", sessionKey: "telegram:-100123", groupSteered: true, cliTempDir: "/probe-temp" }), "default"],
+  ["a task", () => buildSdkEnv({ disableAutoCompact: false, model: "claude-sonnet-5", sessionKey: "task:t1", unattended: true }), "default"],
+  ["a space", () => buildSdkEnv({ disableAutoCompact: false, model: "claude-sonnet-5", sessionKey: "space:s1", groupSteered: true }), "default"],
+  ["a session with nothing of its own to wire", () => buildSdkEnv({ disableAutoCompact: false, model: "claude-sonnet-5" }), "default"],
+  ["the memory check and the force summarizer", () => buildSdkEnv({ disableAutoCompact: true, model: "claude-sonnet-5" }), "default"],
+  ["the owner's session on a profile", () => buildSdkEnv({ disableAutoCompact: true, model: "claude-sonnet-5", sessionKey: "dm:owner", subscriptionProfile: PROFILE }), "profile"],
+  ["a group's session on a profile", () => buildSdkEnv({ disableAutoCompact: true, model: "claude-sonnet-5", sessionKey: "telegram:-100123", groupSteered: true, subscriptionProfile: PROFILE }), "profile"],
+  ["the force summarizer on a profile", () => buildSdkEnv({ disableAutoCompact: true, model: "claude-sonnet-5", subscriptionProfile: PROFILE }), "profile"],
+  ["a profile's usage read and login", () => subscriptionProfileEnv(PROFILE), "profile"],
+];
+
+let auth: typeof config.auth;
+beforeEach(() => {
+  auth = config.auth;
+  config.auth = { method: "subscription", apiKey: null, apiKeySource: null, error: null };
+  for (const name of ALL) vi.stubEnv(name, `inherited-${name}`);
+});
+afterEach(() => {
+  config.auth = auth;
+  vi.unstubAllEnvs();
+});
+
+describe("credential names in the daemon's environment, per CLI child", () => {
+  it.each(CHILDREN)("%s", (_what, build, login) => {
+    const env = build();
+    const kept = ALL.filter((name) => env[name] === `inherited-${name}`);
+    expect(kept).toEqual(login === "profile" ? PASSED : [...STRIPPED_FROM_PROFILES_ONLY, ...PASSED]);
+    expect(STRIPPED_FROM_EVERY_CLI.filter((name) => env[name] !== undefined)).toEqual([]);
+  });
+
+  it("an API key the owner chose is the one the session gets, whatever key or token the daemon inherited", () => {
+    config.auth = { method: "api-key", apiKey: "sk-ant-owner-key", apiKeySource: "config", error: null };
+    for (const build of [
+      () => buildSdkEnv({ disableAutoCompact: true, model: "claude-sonnet-5", sessionKey: "dm:owner" }),
+      () => buildSdkEnv({ disableAutoCompact: true, model: "claude-sonnet-5", sessionKey: "dm:owner", subscriptionProfile: PROFILE }),
+      () => buildSdkEnv({ disableAutoCompact: false, model: "claude-sonnet-5" }),
+    ]) {
+      const env = build();
+      expect(env.ANTHROPIC_API_KEY).toBe("sk-ant-owner-key");
+      expect(STRIPPED_FROM_EVERY_CLI.filter((name) => name !== "ANTHROPIC_API_KEY" && env[name] !== undefined)).toEqual([]);
+    }
+  });
+
+  it("the daemon's own environment is never written to", () => {
+    const before = JSON.stringify(process.env);
+    for (const [, build] of CHILDREN) build();
+    expect(JSON.stringify(process.env)).toBe(before);
+  });
+
+  it("the table says the same as these lists, and decides each name once", () => {
+    const scope = (name: string) => CLI_CREDENTIAL_ENV[name]?.[0];
+    expect(STRIPPED_FROM_EVERY_CLI.filter((name) => scope(name) !== "every")).toEqual([]);
+    expect(STRIPPED_FROM_PROFILES_ONLY.filter((name) => scope(name) !== "profile")).toEqual([]);
+    expect(PASSED.filter((name) => scope(name) !== "pass")).toEqual([]);
+    expect(Object.keys(CLI_CREDENTIAL_ENV).filter((name) => scope(name) !== "pass" && !ALL.includes(name))).toEqual([]);
+    expect(Object.values(CLI_CREDENTIAL_ENV).filter(([, why]) => why.trim() === "")).toEqual([]);
+  });
+});

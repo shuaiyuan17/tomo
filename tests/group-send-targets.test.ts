@@ -298,12 +298,31 @@ describe("what a group leaves behind", () => {
     expect(owner.ok).toBe(true);
   });
 
-  it("with no caller named, a send is judged as a group's", async () => {
+  it("with no caller named, a send is judged as a group's, in either mode", async () => {
     const { agent, tg } = await boot();
     const r = await agent.toolPorts.send.sendToSession("telegram:777", "hi");
     expect(r.ok).toBe(false);
     expect((await agent.toolPorts.send.sendToSession(OTHER, "hi")).ok).toBe(true);
     expect(tg.delivered.map((d) => d.chatId)).toEqual(["-100272"]);
+    const turns = agentInternals(agent).backgroundTurns;
+    const started = vi.spyOn(turns, "handleCronMessage");
+    for (const target of ["telegram:777", UNKNOWN, "imessage:+15550001111", "nobody", "dm:bob"]) {
+      const d = await agent.toolPorts.send.delegateToSession(target, "tell them hi");
+      expect(d.ok, target).toBe(false);
+      if (!d.ok) expect(d.error, target).toContain(REFUSAL);
+    }
+    expect(started).not.toHaveBeenCalled();
+    expect((await agent.toolPorts.send.delegateToSession(OTHER, "tell them hi")).ok).toBe(true);
+    await drainQueue(agent);
+  });
+
+  it("a group's delegate to a target that names nobody gets the group refusal, not \"unknown\"", async () => {
+    const { agent } = await boot();
+    for (const target of ["nobody", "dm:bob", "task:x"]) {
+      const r = await send(agent, GROUP, [[GROUP]], { target, message: "tell them hi", mode: "delegate" });
+      expect(text(r), target).toContain(REFUSAL);
+      expect(text(r), target).not.toContain("Unknown");
+    }
   });
 
   it("a job a summoned group schedules fires in the group's chat, and there it cannot message a stranger", async () => {

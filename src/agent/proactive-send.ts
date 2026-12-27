@@ -463,10 +463,11 @@ export class ProactiveSendService {
    * Delegate mode: queue a request for the target session to compose and send
    * a message in its own voice; returns once dispatched. The caller's audience
    * is resolved now, while its turn is still registered, and the delegated
-   * turn runs under it, so a summoned group's delegate stays group-scoped; no
-   * caller (CLI, tests), no audience. Refused for a caller whose turn spans
-   * several audiences, which would launder into full scope. Delegate-to-self is
-   * allowed: it queues one extra turn and cannot loop.
+   * turn runs under it, so a summoned group's delegate stays group-scoped. No
+   * caller is judged as a group's for where it may go, and its turn carries no
+   * audience. Refused for a caller whose turn spans several audiences, which
+   * would launder into full scope. Delegate-to-self is allowed: it queues one
+   * extra turn and cannot loop.
    */
   async delegateToSession(target: string, request: string, callerSessionKey?: string): Promise<SendResult> {
     const callerAudiences = callerSessionKey === undefined ? undefined : this.deps.originAudience(callerSessionKey);
@@ -477,10 +478,12 @@ export class ProactiveSendService {
       };
     }
     // The rule of direct mode, judged by the audience the delegated turn will
-    // carry. Under any other key (a handle nobody owns, a group's key with a
-    // typo) the turn would also be nobody's and held by nothing.
+    // carry; no caller is a group's, as there. Under any other key (a handle
+    // nobody owns, a group's key with a typo) the turn would also be nobody's
+    // and held by nothing.
     const resolved = this.resolveSendTarget(target);
-    if ((callerAudiences ?? []).some((a) => a !== "dm") && !(resolved && this.groupMayMessage(resolved))) {
+    const groupCaller = callerSessionKey === undefined || (callerAudiences ?? []).some((a) => a !== "dm");
+    if (groupCaller && !(resolved && this.groupMayMessage(resolved))) {
       log.warn({ target, callerSessionKey }, "Delegate refused: a group's turn named a chat that is neither the owner nor one of the owner's groups");
       return GROUP_SEND_REFUSAL;
     }

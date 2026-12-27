@@ -190,4 +190,9 @@ export const notices = {
     strictUnsent: "{{group}}: Tomo wrote reply text here and did not send it. Strict delivery is on for this group (strictDelivery in its policy), so reply text is never posted, and it did not send that text with send_message even after one reminder. That text was not posted in the group (anything it did send with send_message arrived); what it first wrote is in the group's transcript, marked [not delivered].",
     budgetOwnerUnknown: "{{group}} has a daily budget of ${{limit}}, but Tomo could not read today's spend, so it counts as used up: the group got one short reply and no answers until tomorrow. Check the usage ledger under ~/.tomo/data/usage.",
   },
+  groupTools: {
+    tooManyFolders: "⚠️ Groups have no shell and no file tools for now. So that no group can write a file your CLAUDE.md files import, Tomo looks through your workspace ({{workspace}}) for them, and it holds more than {{limit}} folders, too many to look through. Move or delete folders until there are fewer (node_modules, .venv and similar folders do not count). Groups get their tools back on their own once it is under the limit. Your own conversation is not affected.",
+    tooManyImports: "⚠️ Groups have no shell and no file tools for now. Your CLAUDE.md files import more than {{limit}} files (counting what those import in turn), and Tomo stops counting there, so it cannot tell which files no group may write. Import fewer files; groups get their tools back on their own once it is under the limit. Your own conversation is not affected.",
+    unreadable: "⚠️ Groups have no shell and no file tools for now: Tomo could not read your workspace ({{workspace}}) to find the files your CLAUDE.md files import ({{code}}), so it cannot tell which files no group may write. Check that folder and its permissions; groups get their tools back on their own once it can be read. Your own conversation is not affected.",
+  },
 } as const;

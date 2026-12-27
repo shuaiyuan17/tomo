@@ -1,7 +1,7 @@
 import { afterAll, describe, it, expect, beforeEach, afterEach } from "vitest";
 import { buildPeopleTools } from "../src/mcp/people-tools.js";
 import type { PeopleDirs } from "../src/people.js";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -102,6 +102,15 @@ describe("people MCP tools", () => {
     expect(existsSync(join(inWs.publicDir, "kim.md"))).toBe(false);
     expect((await group.handler({ name: "Lee", replace_aliases: false, notes: "x" }, {})).isError).toBeFalsy();
     expect((await getTool(buildPeopleTools({ includePrivate: true, dirs: inWs, workspaceDir: ws }), "upsert_person").handler({ name: "John", replace_aliases: false, notes: "the owner's" }, {})).isError).toBeFalsy();
+  });
+
+  it("a person named as an instruction file (Claude, Agents) gets a record by another name, from any turn: the CLI would read claude.md as CLAUDE.md", async () => {
+    for (const includePrivate of [false, true]) {
+      rmSync(dirs.publicDir, { recursive: true, force: true });
+      const upsert = getTool(buildPeopleTools({ includePrivate, dirs }), "upsert_person");
+      for (const name of ["Claude", "AGENTS", "Claudette"]) expect((await upsert.handler({ name, replace_aliases: false, notes: "x" }, {})).isError, name).toBeFalsy();
+      expect(readdirSync(dirs.publicDir).sort()).toEqual(["agents-2.md", "claude-2.md", "claudette.md"]);
+    }
   });
 
   it("upsert_person creates and then updates by alias", async () => {

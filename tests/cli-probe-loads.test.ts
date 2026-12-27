@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { config } from "../src/config.js";
@@ -8,8 +8,7 @@ import { closeProbes, fakeApi, toolResults, type ApiRequest } from "./helpers/cl
 import { openTomoSession } from "./helpers/cli-probe-tomo.js";
 import { CLI_CONTRACT, contractDiff } from "./helpers/cli-contract.js";
 import { IMPORT_WRAPPERS } from "./helpers/markdown-imports.js";
-import { isOwnerInstructionPath, ownerInstructions } from "../src/agent/owner-instructions.js";
-import { symlinkSync } from "node:fs";
+import { forgetOwnerInstructions, isOwnerInstructionPath, ownerInstructions } from "../src/agent/owner-instructions.js";
 import { homedir } from "node:os";
 
 // What the REAL CLI loads by itself for a session built by Tomo's own
@@ -39,6 +38,8 @@ const CANDIDATES = [
 const marker = (file: string) => `MARK-${file.replace(/[^A-Za-z0-9]/g, "_")}`;
 
 beforeEach(() => {
+  // The owner's instruction files are kept for MEMO_MS per workspace, and this one's path is the same for every test.
+  forgetOwnerInstructions();
   // No suggestion request after a turn (a side request of its own).
   config.web = { ...config.web, enabled: false };
   rmSync(ws(), { recursive: true, force: true });

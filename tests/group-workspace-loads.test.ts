@@ -28,11 +28,13 @@ const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
 const { groupPathDenial, groupPathPolicy } = await import("../src/agent/group-fs-policy.js");
 const { sandboxedBashCommand, SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
 const { sandboxRunsHere } = await import("./helpers/sandbox-exec.js");
-const { MAX_FOLDERS } = await import("../src/agent/owner-instructions.js");
+const { forgetOwnerInstructions, MEMO_MS, ownerInstructionsWalked } = await import("../src/agent/owner-instructions.js");
 const runs = sandboxRunsHere(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
 
 const put = (path: string, body: string) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, body); };
 beforeEach(() => {
+  // The owner's instruction files are kept for MEMO_MS per workspace, and this one's path is the same for every test.
+  forgetOwnerInstructions();
   rmSync(join(fx.root, "home"), { recursive: true, force: true });
   mkdirSync(fx.ws, { recursive: true });
 });
@@ -277,8 +279,8 @@ describe("a file an instruction file imports with @: the CLI reads it into the o
   it("when the set cannot be told, the shell and the file tools say why, and the shell's withholding is logged once", async () => {
     const { log } = await import("../src/logger.js");
     const warn = vi.mocked(log.warn);
-    for (let i = 0; i <= MAX_FOLDERS; i++) mkdirSync(join(fx.ws, "flood", String(i)), { recursive: true });
-    const why = `more than ${MAX_FOLDERS} folders`;
+    put(join(fx.ws, "CLAUDE.md"), Array.from({ length: 2001 }, (_, i) => `@i/${i}.md`).join("\n"));
+    const why = "import more than 2000 files";
     warn.mockClear();
     for (let i = 0; i < 2; i++) {
       const bash = gate("Bash", { command: "true" });
@@ -290,6 +292,27 @@ describe("a file an instruction file imports with @: the CLI reads it into the o
     expect(write.allow).toBe(false);
     if (runs) expect(warn.mock.calls.filter(([fields]) => JSON.stringify(fields).includes(why)).length).toBe(1);
   });
+
+  it("a workspace a group fills with 50,000 folders keeps every group's tools: past one walk's bound the look goes on in the background, and the set last found stands meanwhile", async () => {
+    expect(gate("Bash", { command: "true" }).allow || !runs).toBe(true);
+    expect(gate("Write", { file_path: join(fx.ws, "notes", "plan.md"), content: "x" }).allow).toBe(false);
+    // As a group's shell could, in a folder of the workspace any group writes.
+    for (let i = 0; i < 250; i++) for (let j = 0; j < 200; j++) mkdirSync(join(fx.ws, "junk", String(i), String(j)), { recursive: true });
+    put(join(fx.ws, "notes", "CLAUDE.md"), "@later.md\n");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + MEMO_MS + 1);
+      expect(gate("Bash", { command: "true" }).allow || !runs).toBe(true);
+      expect(gate("Write", { file_path: join(fx.ws, "notes", "plan.md"), content: "x" }).allow).toBe(false);
+      expect(gate("Write", { file_path: join(fx.ws, "notes", "other.md"), content: "x" }).allow).toBe(true);
+      await ownerInstructionsWalked();
+      // The background walk found what the owner added meanwhile, flood and all.
+      expect(gate("Write", { file_path: join(fx.ws, "notes", "later.md"), content: "x" }).allow).toBe(false);
+      expect(gate("Bash", { command: "true" }).allow || !runs).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 120_000);
 
   it.skipIf(!runs)("nor the shell's: written, appended, moved, linked, copied, removed, made, or its folder moved; an imported folder not swapped for a file; the rest as ever", () => {
     sh([

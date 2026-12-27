@@ -1,7 +1,10 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, statSync, type Dirent } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { abs, foldPath, hasLookupPrefix, realResolve } from "./permission-paths.js";
-import { CLAUDE_FOLDER } from "../permissions/policy-config.js";
+import { CLAUDE_FOLDER, CLI_INSTRUCTION_FILES } from "../permissions/policy-config.js";
+import { formatNumber, ownerT, type OwnerText } from "../i18n/index.js";
+import { log } from "../logger.js";
 
 /**
  * What the CLI reads into an owner's session as instructions, found on disk:
@@ -37,14 +40,27 @@ import { CLAUDE_FOLDER } from "../permissions/policy-config.js";
  * owner's install brought, since no group writes one anywhere; what it imports
  * is given up, for the cost of reading tens of thousands of folders.
  *
- * The cost is held two ways. At most {@link MAX_FOLDERS} folders are read, past
- * which the set is untellable (a group can make folders in bulk; failing closed
- * costs groups their tools, never the owner). And the policy's callers take
- * {@link ownerInstructionsNow}, kept for {@link MEMO_MS} per workspace and walked
- * once at a time (it is synchronous): a group
- * cannot change the set (it writes no instruction file and no import), so what
- * the memo can miss is the owner's own edit of the last few seconds, the
- * stated trade. A shell a group started earlier keeps the profile it began with
+ * No group can add to the set: none writes an instruction file anywhere (the
+ * shell and the file tools by name, writeDenyAnywhere and the `.claude` folder
+ * deny; the memory store by name; a people record is never so named), nor a
+ * file already imported. A folder a group made can hold one only by the owner's
+ * hand, so every folder is still walked; there is no tree of a group's own to
+ * set apart (a sandboxed group writes the shared workspace).
+ *
+ * The cost, which a group can raise by making folders in bulk, is held so that
+ * it costs freshness, not tools. The policy's callers take
+ * {@link ownerInstructionsNow}, kept for {@link MEMO_MS} per workspace. A walk
+ * runs synchronously up to {@link MAX_FOLDERS} folders (about 60 ms warm on an
+ * M-series Mac; the first after the disk cache was emptied, several times
+ * that). Past it the workspace is walked in the background, one folder listing
+ * at a time off the event loop, one walk at a time, the next starting
+ * {@link MEMO_MS} after the last ended; the set last found stands meanwhile.
+ * Only before the first background walk of a run ends is the set untellable,
+ * and only past {@link MAX_FOLDERS_IN_BACKGROUND} folders does it stay so.
+ *
+ * The stated trade: an edit of the owner's counts after up to {@link MEMO_MS},
+ * or in a large workspace after one background walk more (about 2 s for 50,000
+ * folders). A shell a group started earlier keeps the profile it began with
  * until it exits, the memo or not.
  */
 export interface OwnerInstructions {
@@ -56,7 +72,18 @@ export interface OwnerInstructions {
   importedDirs: string[];
   /** The set cannot be told: fail closed. */
   unresolvable?: string;
+  /** Why, for the owner's notice. */
+  cause?: UntellableCause;
 }
+
+/** Why the set cannot be told. `walking`: the walk outgrew one synchronous pass and goes on in the background, none finished yet. */
+export type UntellableCause =
+  | { kind: "walking" }
+  | { kind: "folders"; limit: number }
+  | { kind: "imports"; limit: number }
+  | { kind: "unreadable"; code: string };
+/** A cause that lasts until the owner acts: told to the owner. */
+export type LastingCause = Exclude<UntellableCause, { kind: "walking" }>;
 
 const INSTRUCTION_NAMES = ["CLAUDE.md", "CLAUDE.local.md"];
 const FOLDED_INSTRUCTION_NAMES = INSTRUCTION_NAMES.map(foldPath);
@@ -66,14 +93,16 @@ const NOT_WALKED = [
   ".git", "node_modules", "bower_components", ".venv", "venv", "site-packages", "__pycache__",
   ".tox", ".nox", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".gradle", ".next", ".turbo", ".parcel-cache", ".terraform",
 ].map(foldPath);
-/** Folders read (listed) in one walk, past which the set is untellable. That walk takes about 70 ms on an M-series Mac, disk cache warm. */
-export const MAX_FOLDERS = 5000;
+/** Folders listed in one synchronous walk; past it the workspace is walked in the background. See the header for its cost. */
+export const MAX_FOLDERS = 4000;
+/** Folders listed in one background walk, past which the set is untellable. */
+export const MAX_FOLDERS_IN_BACKGROUND = 1_000_000;
 /** The CLI follows four; more only refuses more. */
 const MAX_HOPS = 10;
 /** Past this many files read for imports, the set is not told. Only an owner's instruction files can reach it. */
 const MAX_READ_FILES = 2000;
 /** How long {@link ownerInstructionsNow} keeps a walk. */
-export const MEMO_MS = 3000;
+export const MEMO_MS = 10_000;
 
 /** Characters that end a token in rendered Markdown, or may: each cut is a token too. */
 const MARKDOWN_CUTS = /[*_~[\]()<>`'",;:!?{}|]/;
@@ -146,70 +175,103 @@ function isDirectory(path: string): boolean {
 
 class TooManyFolders extends Error {}
 
-/** One walk's folder budget. */
-class Walk {
-  private read = 0;
-  /** `dir`'s entries; null when it cannot be listed (nothing there, or not ours to list). */
-  list(dir: string): Dirent[] | null {
-    if (++this.read > MAX_FOLDERS) throw new TooManyFolders();
+/** A folder's entries; null when it cannot be listed (nothing there, or not ours to list). */
+type Listing = Dirent[] | null;
+/**
+ * A walk yields each folder it needs listed and is handed the listing back, so
+ * one walk runs synchronously ({@link driveSync}) or in the background
+ * ({@link driveAsync}).
+ */
+type Steps<T> = Generator<string, T, Listing>;
+
+/** Every `.md` file in `dir` and below it; links to folders not followed. */
+function* markdownBelow(dir: string): Steps<string[]> {
+  const out: string[] = [];
+  const stack = [dir];
+  while (stack.length > 0) {
+    const at = stack.pop()!;
+    for (const e of (yield at) ?? []) {
+      const path = join(at, e.name);
+      if (e.isDirectory()) stack.push(path);
+      else if (foldPath(e.name).endsWith(".md")) out.push(path);
+    }
+  }
+  return out;
+}
+
+/** The instruction files in a `.claude` folder: by name, and its rules. */
+function* inClaudeFolder(claude: string): Steps<string[]> {
+  return [...INSTRUCTION_NAMES.map((name) => join(claude, name)).filter(present), ...(yield* markdownBelow(join(claude, RULES_FOLDER)))];
+}
+
+/**
+ * The instruction files the CLI would look up in `dir`, by name as it does
+ * (on a case-insensitive disk that finds any case): for the folders above the
+ * workspace, and one below it that cannot be listed but can be searched.
+ */
+function* lookedUpAt(dir: string): Steps<string[]> {
+  return [...INSTRUCTION_NAMES.map((name) => join(dir, name)).filter(present), ...(yield* inClaudeFolder(join(dir, CLAUDE_FOLDER)))];
+}
+
+/** The instruction files in the workspace's folders, read off each folder's listing; links to folders not followed. */
+function* below(workspaceDir: string): Steps<string[]> {
+  const out: string[] = [];
+  const stack = [workspaceDir];
+  while (stack.length > 0) {
+    const at = stack.pop()!;
+    const list = yield at;
+    if (list === null) {
+      if (at !== workspaceDir) out.push(...yield* lookedUpAt(at));
+      continue;
+    }
+    for (const e of list) {
+      const name = foldPath(e.name);
+      const path = join(at, e.name);
+      if (at !== workspaceDir && FOLDED_INSTRUCTION_NAMES.includes(name) && !e.isDirectory()) out.push(path);
+      // The workspace's own `.claude` is looked up with the folders above.
+      if (name === CLAUDE_FOLDER && at !== workspaceDir && (e.isDirectory() || e.isSymbolicLink())) out.push(...yield* inClaudeFolder(path));
+      if (e.isDirectory() && !NOT_WALKED.includes(name)) stack.push(path);
+    }
+  }
+  return out;
+}
+
+/** Every instruction file: looked up in the workspace and the folders above it, and read off the listings below it. */
+function* instructionFiles(workspaceDir: string): Steps<string[]> {
+  const files: string[] = [];
+  for (const dir of workspaceAndAbove(workspaceDir)) files.push(...yield* lookedUpAt(dir));
+  files.push(...yield* below(workspaceDir));
+  return files;
+}
+
+const listed = (err: unknown): Listing => {
+  if (nothingThere(err)) return null;
+  throw err;
+};
+
+function driveSync<T>(steps: Steps<T>, maxFolders: number): T {
+  let read = 0;
+  for (let step = steps.next(); ; ) {
+    if (step.done) return step.value;
+    if (++read > maxFolders) throw new TooManyFolders();
+    let list: Listing;
     try {
-      return readdirSync(dir, { withFileTypes: true });
+      list = readdirSync(step.value, { withFileTypes: true });
     } catch (err) {
-      if (nothingThere(err)) return null;
-      throw err;
+      list = listed(err);
     }
+    step = steps.next(list);
   }
+}
 
-  /** Every `.md` file in `dir` and below it; links to folders not followed. */
-  markdownBelow(dir: string): string[] {
-    const out: string[] = [];
-    const stack = [dir];
-    while (stack.length > 0) {
-      const at = stack.pop()!;
-      for (const e of this.list(at) ?? []) {
-        const path = join(at, e.name);
-        if (e.isDirectory()) stack.push(path);
-        else if (foldPath(e.name).endsWith(".md")) out.push(path);
-      }
-    }
-    return out;
-  }
-
-  /** The instruction files in a `.claude` folder: by name, and its rules. */
-  inClaudeFolder(claude: string): string[] {
-    return [...INSTRUCTION_NAMES.map((name) => join(claude, name)).filter(present), ...this.markdownBelow(join(claude, RULES_FOLDER))];
-  }
-
-  /**
-   * The instruction files the CLI would look up in `dir`, by name as it does
-   * (on a case-insensitive disk that finds any case): for the folders above the
-   * workspace, and one below it that cannot be listed but can be searched.
-   */
-  lookedUpAt(dir: string): string[] {
-    return [...INSTRUCTION_NAMES.map((name) => join(dir, name)).filter(present), ...this.inClaudeFolder(join(dir, CLAUDE_FOLDER))];
-  }
-
-  /** The instruction files in the workspace's folders, read off each folder's listing; links to folders not followed. */
-  below(workspaceDir: string): string[] {
-    const out: string[] = [];
-    const stack = [workspaceDir];
-    while (stack.length > 0) {
-      const at = stack.pop()!;
-      const list = this.list(at);
-      if (list === null) {
-        if (at !== workspaceDir) out.push(...this.lookedUpAt(at));
-        continue;
-      }
-      for (const e of list) {
-        const name = foldPath(e.name);
-        const path = join(at, e.name);
-        if (at !== workspaceDir && FOLDED_INSTRUCTION_NAMES.includes(name) && !e.isDirectory()) out.push(path);
-        // The workspace's own `.claude` is looked up with the folders above.
-        if (name === CLAUDE_FOLDER && at !== workspaceDir && (e.isDirectory() || e.isSymbolicLink())) out.push(...this.inClaudeFolder(path));
-        if (e.isDirectory() && !NOT_WALKED.includes(name)) stack.push(path);
-      }
-    }
-    return out;
+/** One listing at a time, each off the event loop: the loop only ever runs one folder's worth of the walk. With the folders listed. */
+async function driveAsync<T>(steps: Steps<T>, maxFolders: number): Promise<{ value: T; folders: number }> {
+  let read = 0;
+  for (let step = steps.next(); ; ) {
+    if (step.done) return { value: step.value, folders: read };
+    if (++read > maxFolders) throw new TooManyFolders();
+    const list = await readdir(step.value, { withFileTypes: true }).catch(listed);
+    step = steps.next(list);
   }
 }
 
@@ -226,19 +288,15 @@ function workspaceAndAbove(workspaceDir: string): string[] {
   return [...out];
 }
 
-/** {@link OwnerInstructions} for an owner's session run in `workspaceDir`, `~` being `home`, walked now. */
-export function ownerInstructions(workspaceDir: string, home: string): OwnerInstructions {
-  const files = new Set<string>();
+/** {@link OwnerInstructions} from the instruction files found, `~` being `home`: what they import, read now. */
+function withImports(found: string[], workspaceDir: string, home: string): OwnerInstructions {
+  const files = new Set(found);
   const imports = new Set<string>();
   const importedDirs = new Set<string>();
-  const result = (unresolvable?: string): OwnerInstructions => ({ files: [...files], imports: [...imports], importedDirs: [...importedDirs], ...(unresolvable ? { unresolvable } : {}) });
+  const result = (cause?: UntellableCause): OwnerInstructions => ({ files: [...files], imports: [...imports], importedDirs: [...importedDirs], ...(cause ? untellable(cause) : {}) });
   try {
-    const walk = new Walk();
-    const above = workspaceAndAbove(workspaceDir);
     // An import naming the workspace or a folder above it would close all of it.
-    const tooWide = new Set(above.map(foldPath));
-    for (const dir of above) for (const file of walk.lookedUpAt(dir)) files.add(file);
-    for (const file of walk.below(workspaceDir)) files.add(file);
+    const tooWide = new Set(workspaceAndAbove(workspaceDir).map(foldPath));
     // By where each really lies: one file under two spellings of a linked workspace is read once.
     const read = new Set<string>();
     let frontier = [...files];
@@ -249,7 +307,7 @@ export function ownerInstructions(workspaceDir: string, home: string): OwnerInst
         const key = real ?? file;
         if (read.has(key)) continue;
         read.add(key);
-        if (read.size > MAX_READ_FILES) return result(`the owner's instruction files import more than ${MAX_READ_FILES} files`);
+        if (read.size > MAX_READ_FILES) return result({ kind: "imports", limit: MAX_READ_FILES });
         const text = readText(file);
         if (text === null) continue;
         // The CLI resolves from where the file really lies; from the link's folder too, which only refuses more.
@@ -271,27 +329,134 @@ export function ownerInstructions(workspaceDir: string, home: string): OwnerInst
       frontier = next;
     }
   } catch (err) {
-    if (err instanceof TooManyFolders) return result(`the workspace has more than ${MAX_FOLDERS} folders to look through for the owner's instruction files`);
-    return result(`the owner's instruction files cannot be read (${(err as NodeJS.ErrnoException).code ?? String(err)})`);
+    return result(unreadable(err));
   }
   return result();
 }
 
-const memo = new Map<string, { at: number; found: OwnerInstructions }>();
+const unreadable = (err: unknown): UntellableCause => ({ kind: "unreadable", code: (err as NodeJS.ErrnoException).code ?? String(err) });
 
-/** {@link ownerInstructions}, kept for {@link MEMO_MS} per workspace and home (the header says why that is safe). */
+/** The words the model and the log get for a cause. Not translated. */
+function untellable(cause: UntellableCause): Pick<OwnerInstructions, "unresolvable" | "cause"> {
+  const words = {
+    walking: () => `the workspace has more than ${MAX_FOLDERS} folders, and the look through them for the owner's instruction files has not finished yet`,
+    folders: () => `the workspace has more than ${MAX_FOLDERS_IN_BACKGROUND} folders to look through for the owner's instruction files`,
+    imports: () => `the owner's instruction files import more than ${MAX_READ_FILES} files`,
+    unreadable: () => `the owner's instruction files cannot be read (${(cause as { code: string }).code})`,
+  }[cause.kind];
+  return { unresolvable: words(), cause };
+}
+
+const nothingFound = (cause: UntellableCause): OwnerInstructions => ({ files: [], imports: [], importedDirs: [], ...untellable(cause) });
+
+/** {@link OwnerInstructions} for an owner's session run in `workspaceDir`, `~` being `home`, walked now, in at most {@link MAX_FOLDERS} folders. */
+export function ownerInstructions(workspaceDir: string, home: string): OwnerInstructions {
+  try {
+    return withImports(driveSync(instructionFiles(workspaceDir), MAX_FOLDERS), workspaceDir, home);
+  } catch (err) {
+    return nothingFound(err instanceof TooManyFolders ? { kind: "walking" } : unreadable(err));
+  }
+}
+
+/** The same, walked in the background, in at most {@link MAX_FOLDERS_IN_BACKGROUND} folders; `large` when past {@link MAX_FOLDERS}. */
+async function ownerInstructionsInBackground(workspaceDir: string, home: string): Promise<{ found: OwnerInstructions; large: boolean }> {
+  try {
+    const { value, folders } = await driveAsync(instructionFiles(workspaceDir), MAX_FOLDERS_IN_BACKGROUND);
+    return { found: withImports(value, workspaceDir, home), large: folders > MAX_FOLDERS };
+  } catch (err) {
+    if (err instanceof TooManyFolders) return { found: nothingFound({ kind: "folders", limit: MAX_FOLDERS_IN_BACKGROUND }), large: true };
+    return { found: nothingFound(unreadable(err)), large: true };
+  }
+}
+
+interface Kept {
+  /** When the walk that found it started; for a background walk, when it ended. */
+  at: number;
+  found: OwnerInstructions;
+  /** The workspace outgrew a synchronous walk: refreshed in the background. */
+  large: boolean;
+  walking?: Promise<void>;
+}
+const memo = new Map<string, Kept>();
+
+/**
+ * {@link ownerInstructions}, kept for {@link MEMO_MS} per workspace and home
+ * (the header says why that is safe). A workspace past {@link MAX_FOLDERS}
+ * is walked in the background instead, one walk at a time, and the last set
+ * found stands while the next is walked.
+ */
 export function ownerInstructionsNow(workspaceDir: string, home: string, now = Date.now()): OwnerInstructions {
   const key = `${workspaceDir}\0${home}`;
   const kept = memo.get(key);
-  if (kept && now - kept.at < MEMO_MS && now >= kept.at) return kept.found;
+  if (kept && now >= kept.at && now - kept.at < MEMO_MS) return kept.found;
+  if (kept?.large) {
+    walkInBackground(key, kept, workspaceDir, home);
+    return kept.found;
+  }
   const found = ownerInstructions(workspaceDir, home);
-  memo.set(key, { at: now, found });
-  return found;
+  if (found.cause?.kind !== "walking") return keep(key, { at: now, found, large: false }, workspaceDir);
+  // Too large to walk here: the set last found stands while the background walk runs.
+  const large: Kept = { at: kept?.at ?? now, found: kept && !kept.found.cause ? kept.found : found, large: true };
+  memo.set(key, large);
+  walkInBackground(key, large, workspaceDir, home);
+  return large.found;
 }
 
-/** Forget every kept walk: for a test that changes instruction files between calls. */
+function walkInBackground(key: string, kept: Kept, workspaceDir: string, home: string): void {
+  if (kept.walking) return;
+  kept.walking = ownerInstructionsInBackground(workspaceDir, home).then(({ found, large }) => {
+    // Forgotten meanwhile (a test): not brought back.
+    if (memo.get(key) !== kept) return;
+    // Dated when it ended, so that the next one starts MEMO_MS later: walks of a huge workspace do not run back to back.
+    keep(key, { at: Date.now(), found, large }, workspaceDir);
+  }).catch((err: unknown) => {
+    log.warn({ err }, "The background look for the owner's instruction files failed");
+    if (memo.get(key) === kept) delete kept.walking;
+  });
+}
+
+function keep(key: string, kept: Kept, workspaceDir: string): OwnerInstructions {
+  memo.set(key, kept);
+  const cause = kept.found.cause;
+  if (cause && cause.kind !== "walking") tellOnce(cause, kept.found.unresolvable!, workspaceDir);
+  return kept.found;
+}
+
+/** Every background walk in flight has ended: for a test. */
+export async function ownerInstructionsWalked(): Promise<void> {
+  await Promise.all([...memo.values()].flatMap((kept) => kept.walking ? [kept.walking] : []));
+}
+
+/** Forget every kept walk, and which causes were told: for a test that changes instruction files between calls. */
 export function forgetOwnerInstructions(): void {
   memo.clear();
+  told.clear();
+}
+
+/** Who is told that the set cannot be told, once per cause per process: the daemon tells the owner ({@link ownerInstructionsNotice}). */
+let listener: ((cause: LastingCause, workspaceDir: string) => void) | null = null;
+const told = new Set<string>();
+
+export function onOwnerInstructionsUntellable(hear: (cause: LastingCause, workspaceDir: string) => void): void {
+  listener = hear;
+}
+
+function tellOnce(cause: LastingCause, words: string, workspaceDir: string): void {
+  const id = cause.kind === "unreadable" ? `${cause.kind}:${cause.code}` : cause.kind;
+  if (told.has(id)) return;
+  told.add(id);
+  log.warn({ cause, workspaceDir }, `Groups have no shell and no file tools: ${words}`);
+  listener?.(cause, workspaceDir);
+}
+
+/** What the owner is told for `cause`: which limit, and what brings the groups' tools back. */
+export function ownerInstructionsNotice(cause: LastingCause, workspaceDir: string): OwnerText {
+  const t = ownerT("notices");
+  switch (cause.kind) {
+    case "folders": return t("groupTools.tooManyFolders", { workspace: workspaceDir, limit: formatNumber(cause.limit) });
+    case "imports": return t("groupTools.tooManyImports", { limit: formatNumber(cause.limit) });
+    case "unreadable": return t("groupTools.unreadable", { workspace: workspaceDir, code: cause.code });
+  }
 }
 
 /** Is `path` (absolute) one of `found`'s files or imports? Compared as spelled and where each really lies, folded. */
@@ -304,6 +469,12 @@ export function isOwnerInstructionPath(path: string, found: OwnerInstructions): 
   return [...found.files, ...found.imports].some((file) => both(file).some((p) => target.has(p)));
 }
 
+const FOLDED_CLI_INSTRUCTION_FILES = CLI_INSTRUCTION_FILES.map(foldPath);
+/** Is `name` one the CLI loads as an instruction file from a folder, in any case? No group writes one anywhere. */
+export const isInstructionFileName = (name: string): boolean => FOLDED_CLI_INSTRUCTION_FILES.includes(foldPath(name));
+
+/** Words for a group's write of a file so named. Read by the model. */
+export const INSTRUCTION_NAME_REFUSAL = `A group cannot write a file named ${CLI_INSTRUCTION_FILES.join(", ")} (in any case), anywhere: the CLI reads one into the owner's own conversation as instructions. Pick another name.`;
 
 /** Words for a write a group may not make because the file is read into the owner's session as instructions. Read by the model. */
 export const OWNER_INSTRUCTION_WRITE_REFUSAL = "That file is read into the owner's own conversation as instructions (a CLAUDE.md imports it with @), so a group cannot write it.";

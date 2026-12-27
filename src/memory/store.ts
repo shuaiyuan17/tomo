@@ -7,7 +7,7 @@ import { ContentFileError, readContentFile, type ContentFileRules } from "./cont
 import { localDateTag } from "../lcm/blocks.js";
 import { landsInPrivate } from "../agent/private-memory-reach.js";
 import { isInside, isInsideExact } from "../agent/permission-paths.js";
-import { ownerInstructionWriteRefusal } from "../agent/owner-instructions.js";
+import { INSTRUCTION_NAME_REFUSAL, isInstructionFileName, ownerInstructionWriteRefusal } from "../agent/owner-instructions.js";
 import {
   collectMemoryFiles,
   coreSize,
@@ -461,12 +461,19 @@ export class MemoryStore {
     if (access.privateBarred && access.outsideGroupAllowed && isOtherGroupMemoryPath(relative(root, real).split(sep).join("/"), access.groupDir)) {
       throw new MemoryToolError(OTHER_GROUP_REFUSAL);
     }
-    // Nor in a file the owner's CLAUDE.md imports: it would be read into the owner's session as instructions.
-    if (access.privateBarred) {
-      // The configured workspace, never one derived from `root`, which is memory/'s real path and may lie elsewhere.
-      const refusal = ownerInstructionWriteRefusal(real, this.opts.workspaceDir ?? dirname(this.opts.memoryDir), homedir());
-      if (refusal) throw new MemoryToolError(refusal);
-    }
+    if (access.privateBarred) this.refuseInstructions(real);
+  }
+
+  /**
+   * A group's write of a file named as an instruction file, as the shell may not
+   * (group-fs-policy.ts, writeDenyAnywhere), or of one the owner's CLAUDE.md
+   * imports: either would be read into the owner's session as instructions.
+   */
+  private refuseInstructions(real: string): void {
+    if (isInstructionFileName(basename(real))) throw new MemoryToolError(INSTRUCTION_NAME_REFUSAL);
+    // The configured workspace, never one derived from `root`, which is memory/'s real path and may lie elsewhere.
+    const refusal = ownerInstructionWriteRefusal(real, this.opts.workspaceDir ?? dirname(this.opts.memoryDir), homedir());
+    if (refusal) throw new MemoryToolError(refusal);
   }
 
   /** Never throws: bookkeeping does not fail the owner's write. */

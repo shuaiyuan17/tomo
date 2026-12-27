@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { importTokens, isOwnerInstructionPath, MAX_FOLDERS, MEMO_MS, ownerInstructions, ownerInstructionsNow, ownerInstructionWriteRefusal } from "../src/agent/owner-instructions.js";
+import { forgetOwnerInstructions, importTokens, isOwnerInstructionPath, MAX_FOLDERS, MEMO_MS, onOwnerInstructionsUntellable, ownerInstructions, ownerInstructionsNotice, ownerInstructionsNow, ownerInstructionsWalked, ownerInstructionWriteRefusal } from "../src/agent/owner-instructions.js";
 import { IMPORT_WRAPPERS } from "./helpers/markdown-imports.js";
 
 // What the CLI reads into an owner's session as instructions: the instruction
@@ -16,6 +16,7 @@ let home: string;
 const put = (path: string, body: string) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, body); };
 
 beforeEach(() => {
+  forgetOwnerInstructions();
   root = realpathSync(mkdtempSync(join(tmpdir(), "tomo-owner-instructions-")));
   ws = join(root, "tomo", "workspace");
   home = join(root, "home");
@@ -117,7 +118,7 @@ describe("ownerInstructions", () => {
     for (let i = 0; i < 2001; i++) writeFileSync(join(ws, "m", `${i}.md`), "x\n");
     expect(found().unresolvable).toContain("more than 2000");
     expect(ownerInstructionWriteRefusal(join(ws, "unrelated.md"), ws, home)).toContain("cannot be told");
-  });
+  }, 60_000);
 
   it("ownerInstructionWriteRefusal: an instruction file or an import, in any case; not another file", () => {
     put(join(ws, "CLAUDE.md"), "@memory/groups/g/notes.md\n");
@@ -145,12 +146,32 @@ describe("ownerInstructions", () => {
     expect(imports()).toEqual(["proj/kept.md"]);
   });
 
-  it("more folders than it may read: untellable, past the bound only", () => {
+  it("more folders than one walk may read: walked in the background, untellable only until the first such walk ends, and the owner is not told", async () => {
+    const heard: unknown[] = [];
+    onOwnerInstructionsUntellable((cause) => heard.push(cause));
     put(join(ws, "CLAUDE.md"), "@a.md\n");
     for (let i = 0; i < MAX_FOLDERS - 50; i++) mkdirSync(join(ws, "flood", String(i)), { recursive: true });
     expect(found().unresolvable).toBeUndefined();
     for (let i = MAX_FOLDERS - 50; i < MAX_FOLDERS + 10; i++) mkdirSync(join(ws, "flood", String(i)));
-    expect(found().unresolvable).toContain(`more than ${MAX_FOLDERS} folders`);
+    expect(found().cause).toEqual({ kind: "walking" });
+    expect(ownerInstructionsNow(ws, home).unresolvable).toContain(`more than ${MAX_FOLDERS} folders`);
+    await ownerInstructionsWalked();
+    expect(ownerInstructionsNow(ws, home)).toMatchObject({ imports: [join(ws, "a.md")] });
+    expect(ownerInstructionsNow(ws, home).unresolvable).toBeUndefined();
+    expect(heard).toEqual([]);
+  }, 60_000);
+
+  it("an untellable set is told once per cause, in words naming the limit and the way back", () => {
+    const heard: unknown[] = [];
+    onOwnerInstructionsUntellable((cause, at) => heard.push([cause, at]));
+    put(join(ws, "CLAUDE.md"), Array.from({ length: 2001 }, (_, i) => `@m/${i}.md`).join("\n"));
+    for (let i = 0; i < 3; i++) expect(ownerInstructionsNow(ws, home, 1_000 + i * MEMO_MS).cause).toEqual({ kind: "imports", limit: 2000 });
+    expect(heard).toEqual([[{ kind: "imports", limit: 2000 }, ws]]);
+    const notice = ownerInstructionsNotice({ kind: "imports", limit: 2000 }, ws);
+    expect(notice).toContain("2,000");
+    expect(notice).toContain("no shell and no file tools");
+    expect(ownerInstructionsNotice({ kind: "folders", limit: 1_000_000 }, ws)).toContain(ws);
+    expect(ownerInstructionsNotice({ kind: "unreadable", code: "EIO" }, ws)).toContain("EIO");
   });
 
   it("a file under two spellings of a linked workspace is read once toward the bound", () => {
@@ -161,7 +182,7 @@ describe("ownerInstructions", () => {
     put(join(real, "CLAUDE.md"), Array.from({ length: 1500 }, (_, i) => `@m/${i}.md`).join("\n"));
     for (let i = 0; i < 1500; i++) writeFileSync(join(real, "m", `${i}.md`), "x\n");
     expect(found().unresolvable).toBeUndefined();
-  });
+  }, 60_000);
 
   it("ownerInstructionsNow keeps a walk for MEMO_MS per workspace, then walks again", () => {
     put(join(ws, "CLAUDE.md"), "@a.md\n");

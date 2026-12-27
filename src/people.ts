@@ -5,6 +5,7 @@ import { defaultRuntimePaths } from "./runtime-paths.js";
 import { log } from "./logger.js";
 import { canonicalTimeZone, validTimeZone } from "./timezone.js";
 import { normalizeImessageHandle } from "./sessions/keys.js";
+import { CLI_INSTRUCTION_FILES } from "./permissions/policy-config.js";
 
 /**
  * People registry: one markdown file per person, `key: value` frontmatter and
@@ -464,13 +465,15 @@ export function upsertPerson(
     const dir = input.isPrivate ? dirs.privateDir : dirs.publicDir;
     mkdirSync(dir, { recursive: true });
     const slug = slugForName(input.name);
+    // Never named as an instruction file (a person called Claude): the CLI would read it into the owner's session as instructions.
+    const first = CLI_INSTRUCTION_FILES.some((name) => name.toLowerCase() === `${slug}.md`) ? `${slug}-2.md` : `${slug}.md`;
     record = {
       name: input.name,
       aliases: [],
       handles: {},
       extra: {},
       notes: "",
-      filePath: freeRecordPath(dir, `${slug}.md`, slug),
+      filePath: freeRecordPath(dir, first, slug),
       isPrivate: !!input.isPrivate,
     };
     created = true;

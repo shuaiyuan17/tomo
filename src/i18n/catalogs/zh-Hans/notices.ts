@@ -171,4 +171,9 @@ export const notices = {
     strictUnsent: "{{group}}：Tomo 写了一段回复，但没有发出去。这个群开了严格模式（policy 里的 strictDelivery），正文不会发到群里；提醒过一次后，它还是没有用 send_message 把这段话发出去。这段话没有发到群里（它用 send_message 发过的消息都已送达）；它第一次写的内容在这个群的记录里，标着 [not delivered]。",
     budgetOwnerUnknown: "{{group}} 设了每日预算 ${{limit}}，但 Tomo 读不到今天的花费，只能按已用完处理：群里收到一条简短提示，明天之前不再回复。请检查 ~/.tomo/data/usage 下的用量记录。",
   },
+  groupTools: {
+    tooManyFolders: "⚠️ 群组暂时用不了 shell 和文件工具。为了不让群组改写你的 CLAUDE.md 引用的文件，Tomo 会在工作区（{{workspace}}）里查找它们，但那里的文件夹超过 {{limit}} 个，多到查不完。请移走或删掉一些文件夹（node_modules、.venv 这类文件夹不计入）。数量降到上限以下后，群组会自动恢复这些工具。你自己的对话不受影响。",
+    tooManyImports: "⚠️ 群组暂时用不了 shell 和文件工具。你的 CLAUDE.md 引用的文件（连同它们再引用的）超过 {{limit}} 个，Tomo 数到这里就停了，无法判断哪些文件不能让群组改写。请减少引用；降到上限以下后，群组会自动恢复这些工具。你自己的对话不受影响。",
+    unreadable: "⚠️ 群组暂时用不了 shell 和文件工具：Tomo 读不了你的工作区（{{workspace}}），找不到你的 CLAUDE.md 引用的文件（{{code}}），因此无法判断哪些文件不能让群组改写。请检查这个文件夹及其权限；能读取后，群组会自动恢复这些工具。你自己的对话不受影响。",
+  },
 } satisfies Translation<typeof en>;

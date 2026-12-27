@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, copyFileSync, writeFileSync, readFile
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as p from "@clack/prompts";
+import { setupOpencode, withPrivateModel } from "./init-opencode.js";
 import { printBanner } from "./banner.js";
 import { writeMemoryCores } from "./memory-skeleton.js";
 import { enableAutostart, isAutostartEnabled, isMacOS } from "./service.js";
@@ -15,7 +16,7 @@ import { getRunningPid, isPidAlive } from "./status-info.js";
 import { readJsonObjectForRewriteSync, rewriteTargetSync, writeJsonAtomicSync } from "../fs-utils.js";
 import { threeWayMerge, withConfigLockSync } from "../config-file.js";
 import { errorMessage } from "../error-text.js";
-import { backupConfigIfParseableSync, loadConfig, saveConfig } from "./config/shared.js";
+import { backupConfigIfParseableSync } from "./config/shared.js";
 import { currentOwner, deriveOwnerName } from "./config/owner-setup.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import { DEFAULT_MODEL, PICKER_MODELS } from "../models.js";
@@ -85,12 +86,11 @@ export const initCommand = new Command("init")
   .description("Initialize Tomo — set up config and workspace")
   .option("--force", "Overwrite existing config", false)
   .action(async (opts: { force: boolean }) => {
-    printBanner("your personal assistant, powered by Claude");
+    printBanner("your personal assistant");
     p.intro("Welcome to Tomo");
 
     const configPath = CONFIG_PATH;
-    // Prerequisites first (see checkClaudeRuntime). The current config, for
-    // --force: merged onto, never rebuilt from scratch.
+    // Even --force merges onto a readable config to preserve unrelated settings.
     let existing: ReturnType<typeof readExistingConfig>;
     try {
       existing = readExistingConfig(configPath);
@@ -105,78 +105,12 @@ export const initCommand = new Command("init")
       p.log.warn("The existing config.json does not parse; --force will replace it (it is kept as a backup only if it parses).");
     }
 
-    // An API key to save to config.json: pasted below, or ANTHROPIC_API_KEY from this shell.
-    let apiKeyToSave: string | undefined;
-    const s0 = p.spinner();
-    s0.start("Checking the Claude Code runtime");
-    // A key saved in config.json counts, as it does for the daemon.
-    const runtime = await checkClaudeRuntime({ savedAuth: existingConfig?.auth });
-    if (runtime.kind === "missing") {
-      s0.stop("Claude Code runtime not found");
-      p.log.error("Tomo's bundled Claude Code binary did not run. Reinstall with `npm install -g tomo-ai`, or point TOMO_CLAUDE_PATH at a Claude Code binary.");
-      p.outro("Setup incomplete");
-      process.exit(1);
-    }
-    if (runtime.kind === "unverified") {
-      s0.stop(`Claude Code found (${runtime.version}); login could not be checked`);
-      const why = runtime.reason === "rate-limited" ? "the Claude service is rate-limiting or overloaded"
-        : runtime.reason === "network" ? "the network or the Claude service is unreachable"
-        : "the check timed out";
-      p.log.warn(`Couldn't verify your Claude login because ${why}. That says nothing about the login itself — continuing. If Tomo doesn't answer later, run \`tomo login\`.`);
-    } else if (runtime.kind === "ok") {
-      const using = runtime.auth === "logged-in" ? "logged in"
-        : runtime.keySource === "environment" ? "using ANTHROPIC_API_KEY" : "using the API key saved in config.json";
-      s0.stop(`Claude Code ready (${runtime.version}; ${using})`);
-    } else {
-      s0.stop(`Claude Code found (${runtime.version}) but not logged in`);
-      const choice = await askClaudeAuth(initPrompts);
-      if (choice === null) cancelSetup();
-      if (choice.kind === "api-key") {
-        apiKeyToSave = choice.apiKey;
-        p.log.success("Got it: Tomo saves the API key to ~/.tomo/config.json (owner-only, 0600).");
-      } else if (choice.kind === "browser" && runInteractiveClaudeLogin()) {
-        p.log.success("Logged in to Claude");
-      } else {
-        p.log.warn([
-          "Continuing without a Claude login. Tomo will not answer until you either:",
-          "  • run `tomo login` (or send /login from your Telegram or iMessage DM once Tomo is running), or",
-          "  • set an API key with `tomo config` → Anthropic authentication.",
-        ].join("\n"));
-      }
-    }
-
-    // An API key only in the shell environment is invisible to the launchd
-    // autostart job: offer to save it, or say plainly that autostart lacks it.
-    const envApiKey = envApiKeyNeedingSave(runtime, process.env, existingConfig);
-    if (envApiKey) {
-      const save = await p.confirm({
-        message: "ANTHROPIC_API_KEY is set only in this shell. Save it to ~/.tomo/config.json (owner-only, 0600) so Tomo has it when it starts at login?",
-        initialValue: true,
-      });
-      if (p.isCancel(save)) cancelSetup();
-      if (save) {
-        apiKeyToSave = envApiKey;
-      } else {
-        p.log.warn("Not saved. Tomo started at login (launchd) will NOT see ANTHROPIC_API_KEY and will fall back to your Claude login. Save it later with `tomo config` → Anthropic authentication.");
-      }
-    }
-
-    if (isReinit) {
-      p.log.info("Existing config found. Use --force to re-run setup (your other settings are kept).");
-      if (apiKeyToSave) {
-        const cfg = loadConfig();
-        cfg.auth = { method: "api-key", apiKey: apiKeyToSave };
-        saveConfig(cfg);
-        p.log.success("API key saved to config.json");
-      }
-    }
-
     // Safety disclaimer, first-time users only.
     const isFirstTime = existing === undefined;
     if (isFirstTime) {
       p.note(
         [
-          "Tomo connects Claude to your messaging channels and gives it tools",
+          "Tomo connects an AI model to your messaging channels and gives it tools",
           "that take real actions. Before you start, a few things to know:",
           "",
           "  • AI makes mistakes. It can misunderstand, hallucinate, or act on",
@@ -201,6 +135,53 @@ export const initCommand = new Command("init")
       if (p.isCancel(ack) || !ack) {
         p.cancel("Setup cancelled.");
         process.exit(0);
+      }
+    }
+
+    const provider = await p.select({
+      message: "What should power your private chat?",
+      options: [
+        ...(isReinit ? [{ value: "keep", label: "Keep my current provider" }] : []),
+        { value: "claude", label: "Claude", hint: "Claude login or Anthropic API key" },
+        { value: "google", label: "Google Gemini", hint: "Gemini API key via OpenCode" },
+        { value: "openai", label: "ChatGPT", hint: "ChatGPT login via OpenCode" },
+      ],
+    });
+    if (p.isCancel(provider)) cancelSetup();
+    let opencodeModel: string | undefined;
+    let apiKeyToSave: string | undefined;
+    if (provider === "google" || provider === "openai") {
+      if (isReinit && (!existingConfig || !currentOwner(existingConfig).owner)) {
+        p.log.error("Set up your owner with `tomo config` before choosing a provider.");
+        process.exit(1);
+      }
+      if (existingConfig && getRunningPid() !== null) {
+        p.log.error("Stop Tomo with `tomo stop`, then run `tomo init` again to set up OpenCode.");
+        process.exit(1);
+      }
+      try {
+        const selected = await setupOpencode(initPrompts, provider, TOMO_HOME);
+        if (!selected) cancelSetup();
+        opencodeModel = selected;
+      } catch (err) {
+        p.log.error(errorMessage(err));
+        p.outro("Setup incomplete. Run `tomo init` to retry.");
+        process.exit(1);
+      }
+    } else if (provider === "claude") {
+      apiKeyToSave = await setupClaude(existingConfig);
+    }
+
+    if (isReinit) {
+      p.log.info("Existing config found. Use --force to re-run setup (your other settings are kept).");
+      if (existingConfig && provider !== "keep") {
+        const owner = currentOwner(existingConfig).owner;
+        const next = owner ? withPrivateModel(existingConfig, owner, opencodeModel) : existingConfig;
+        if (apiKeyToSave || next !== existingConfig) {
+          writeInitConfig(configPath, CONFIG_BACKUP_PATH, existingConfig, apiKeyToSave
+            ? { ...next, auth: { method: "api-key", apiKey: apiKeyToSave } } : next);
+          p.log.success("Provider settings saved");
+        }
       }
     }
 
@@ -306,7 +287,7 @@ export const initCommand = new Command("init")
       channelsPicked = setup.channels;
       webOnly = setup.channels.length === 0;
 
-      const model = await p.select({
+      const model = opencodeModel ? (typeof existingConfig?.model === "string" ? existingConfig.model : DEFAULT_MODEL) : await p.select({
         message: "Default model",
         options: PICKER_MODELS.map((m) => ({ value: m.id, label: m.label, hint: m.hint })),
         initialValue: DEFAULT_MODEL,
@@ -329,7 +310,7 @@ export const initCommand = new Command("init")
 
       // Group chats are off until a group is activated with this secret.
       // The web UI has no groups: with no chat app, don't ask.
-      const enableGroups = webOnly ? false : await p.confirm({
+      const enableGroups = webOnly || opencodeModel ? false : await p.confirm({
         message: "Enable group chats? (each group is activated by sending a secret in it)",
         initialValue: false,
       });
@@ -382,7 +363,14 @@ export const initCommand = new Command("init")
       });
 
       const { config, kept, replaced } = mergeInitConfig(existingConfig, freshConfig, setup.channels);
-      const written = writeInitConfig(configPath, CONFIG_BACKUP_PATH, existingConfig, config);
+      const next = withPrivateModel(config, owner, opencodeModel);
+      for (const field of ["sessionModelOverrides", "runtimes"]) {
+        if (kept.includes(field) && next[field] !== config[field]) {
+          kept.splice(kept.indexOf(field), 1);
+          replaced.push(field);
+        }
+      }
+      const written = writeInitConfig(configPath, CONFIG_BACKUP_PATH, existingConfig, next);
       p.log.success(kept.length > 0
         ? `Config saved. Replaced: ${replaced.join(", ")}. Kept as they were: ${kept.join(", ")}.`
         : "Config saved");
@@ -398,6 +386,8 @@ export const initCommand = new Command("init")
       }
       p.note(ownerSummary(finalOwner) + sessionNote, "Owner");
     }
+
+    if (opencodeModel) p.log.success(`Private chat uses ${opencodeModel} via OpenCode.`);
 
     // Autostart: first time only, macOS only.
     let autostartedNow = false;
@@ -608,4 +598,63 @@ function cancelSetup(): never {
 function existingImsgCliPath(config: Record<string, unknown> | undefined): boolean {
   const channels = config?.channels as Record<string, { cliPath?: unknown } | undefined> | undefined;
   return typeof channels?.imessage?.cliPath === "string" && channels.imessage.cliPath.trim() !== "";
+}
+
+async function setupClaude(existingConfig: Record<string, unknown> | undefined): Promise<string | undefined> {
+  // An API key to save to config.json: pasted below, or ANTHROPIC_API_KEY from this shell.
+  let apiKeyToSave: string | undefined;
+  const s0 = p.spinner();
+  s0.start("Checking the Claude Code runtime");
+  // A key saved in config.json counts, as it does for the daemon.
+  const runtime = await checkClaudeRuntime({ savedAuth: existingConfig?.auth });
+  if (runtime.kind === "missing") {
+    s0.stop("Claude Code runtime not found");
+    p.log.error("Tomo's bundled Claude Code binary did not run. Reinstall with `npm install -g tomo-ai`, or point TOMO_CLAUDE_PATH at a Claude Code binary.");
+    p.outro("Setup incomplete");
+    process.exit(1);
+  }
+  if (runtime.kind === "unverified") {
+    s0.stop(`Claude Code found (${runtime.version}); login could not be checked`);
+    const why = runtime.reason === "rate-limited" ? "the Claude service is rate-limiting or overloaded"
+      : runtime.reason === "network" ? "the network or the Claude service is unreachable"
+      : "the check timed out";
+    p.log.warn(`Couldn't verify your Claude login because ${why}. That says nothing about the login itself — continuing. If Tomo doesn't answer later, run \`tomo login\`.`);
+  } else if (runtime.kind === "ok") {
+    const using = runtime.auth === "logged-in" ? "logged in"
+      : runtime.keySource === "environment" ? "using ANTHROPIC_API_KEY" : "using the API key saved in config.json";
+    s0.stop(`Claude Code ready (${runtime.version}; ${using})`);
+  } else {
+    s0.stop(`Claude Code found (${runtime.version}) but not logged in`);
+    const choice = await askClaudeAuth(initPrompts);
+    if (choice === null) cancelSetup();
+    if (choice.kind === "api-key") {
+      apiKeyToSave = choice.apiKey;
+      p.log.success("Got it: Tomo saves the API key to ~/.tomo/config.json (owner-only, 0600).");
+    } else if (choice.kind === "browser" && runInteractiveClaudeLogin()) {
+      p.log.success("Logged in to Claude");
+    } else {
+      p.log.warn([
+        "Continuing without a Claude login. Tomo will not answer until you either:",
+        "  • run `tomo login` (or send /login from your Telegram or iMessage DM once Tomo is running), or",
+        "  • set an API key with `tomo config` → Anthropic authentication.",
+      ].join("\n"));
+    }
+  }
+
+  // An API key only in the shell environment is invisible to the launchd
+  // autostart job: offer to save it, or say plainly that autostart lacks it.
+  const envApiKey = envApiKeyNeedingSave(runtime, process.env, existingConfig);
+  if (envApiKey) {
+    const save = await p.confirm({
+      message: "ANTHROPIC_API_KEY is set only in this shell. Save it to ~/.tomo/config.json (owner-only, 0600) so Tomo has it when it starts at login?",
+      initialValue: true,
+    });
+    if (p.isCancel(save)) cancelSetup();
+    if (save) {
+      apiKeyToSave = envApiKey;
+    } else {
+      p.log.warn("Not saved. Tomo started at login (launchd) will NOT see ANTHROPIC_API_KEY and will fall back to your Claude login. Save it later with `tomo config` → Anthropic authentication.");
+    }
+  }
+  return apiKeyToSave;
 }

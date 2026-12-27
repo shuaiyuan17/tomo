@@ -99,6 +99,20 @@ describe("OwnerRouter", () => {
       expect(router.isAllowed("imessage", "any;+;chat9999")).toBe(false);
     });
 
+    it("never takes a DM entry for a group: a group-shaped GUID around a handle is not allowlisted", () => {
+      const router = routerOf([], sessions, {
+        imessage: ["+15551234567", "kim@example.com", "chat0123456789"],
+        telegram: ["777", "-100456"],
+      });
+      for (const chatId of ["any;+;+15551234567", "iMessage;+;+15551234567", "SMS;+;kim@example.com", "any;+;kim@example.com"]) {
+        expect(router.isAllowed("imessage", chatId), chatId).toBe(false);
+      }
+      // A positive Telegram id is a private chat: only the owner's is admitted, the allowlist never.
+      expect(router.isAllowed("telegram", "777")).toBe(false);
+      expect(router.isAllowed("telegram", "-777")).toBe(false);
+      expect(router.isAllowed("imessage", "any;+;chat0123456789")).toBe(true);
+    });
+
     it("refuses DMs on a channel it knows nothing about (no allowlist is not open)", () => {
       const router = routerOf([], sessions, { telegram: ["123"] });
       expect(router.isAllowed("discord", "anyone")).toBe(false);

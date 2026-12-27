@@ -1,0 +1,284 @@
+name: Nightly
+
+# The deep versions of what ci.yml samples, once a night on main: every turn
+# ordering, ingress crashes at depth 2, more model-test runs on a new seed each
+# night, the unit suite in time zones far from UTC and run again, the browser
+# tests slowed down and on WebKit, and the package installed with today's
+# dependencies. It never runs on a pull request and
+# is never a required check. When it is red on main it opens an issue, or
+# comments on the one still open (docs/regression-confidence.md).
+
+on:
+  schedule:
+    # 10:07 UTC: in Pacific/Kiritimati (+14) it is already tomorrow and in
+    # Pacific/Pago_Pago (-11) still yesterday, so both zones in `unit` run on a
+    # different date than UTC, until 11:00 UTC (GitHub can start a scheduled
+    # run late).
+    - cron: "7 10 * * *"
+  workflow_dispatch:
+
+# A night still running finishes; at most one more waits behind it.
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # The harnesses' own knobs (docs/*-invariants.md). A step runs when an
+  # earlier one failed, so one red harness does not hide another.
+  harness:
+    if: github.repository == 'shuaiyuan17/tomo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+        id: install
+
+      - name: Every turn ordering (TURN_LIMIT=8000)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npx vitest run tests/turn-dispatch-interleavings.test.ts
+        env:
+          TURN_LIMIT: 8000
+
+      - name: Ingress crashes, and a crash in each recovery (INGRESS_CRASH_DEPTH=2)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npx vitest run tests/ingress-ir1-crashes-one-message.test.ts tests/ingress-ir1-crashes-two-messages.test.ts tests/ingress-ir1-crashes-restart.test.ts
+        env:
+          INGRESS_CRASH_DEPTH: 2
+
+      - name: Three overlapping Stops, every ordering (TRACKER_MODEL_STOPS=3)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npx vitest run tests/cli-turn-tracker-model.test.ts
+        env:
+          TRACKER_MODEL_STOPS: 3
+
+      # A new seed each night (the run number), printed with any failure:
+      # FC_SEED=<it> FC_RUNS=3000 reproduces it.
+      - name: Model tests, 3000 runs on the night's seed
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npx vitest run tests/turn-dispatch-model.test.ts tests/subsessions-model.test.ts tests/force-compact-stretch-model.test.ts
+        env:
+          FC_SEED: ${{ github.run_number }}
+          FC_RUNS: 3000
+          FC_TIME_LIMIT_MS: 900000
+
+  # The whole unit suite five times: in three zones far from UTC (a half-hour
+  # offset, and both sides of the date line), and twice more in UTC, on both
+  # Node versions CI uses. A test that passes in one and fails in another is a
+  # time-zone defect or a flake.
+  unit:
+    name: unit (${{ matrix.name }})
+    if: github.repository == 'shuaiyuan17/tomo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Asia/Kolkata, +5:30
+            tz: Asia/Kolkata
+            node-version: 24
+          - name: Pacific/Kiritimati, +14
+            tz: Pacific/Kiritimati
+            node-version: 24
+          - name: Pacific/Pago_Pago, -11
+            tz: Pacific/Pago_Pago
+            node-version: 26
+          - name: UTC, again
+            tz: UTC
+            node-version: 24
+          - name: UTC, again, Node 26
+            tz: UTC
+            node-version: 26
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build
+      # Node falls back to UTC on a zone it does not know: fail instead.
+      - name: The zone took
+        run: node -e 'const z = Intl.DateTimeFormat().resolvedOptions().timeZone; console.log(z, new Date().toString()); if (z !== process.env.TZ) process.exit(1)'
+        env:
+          TZ: ${{ matrix.tz }}
+      - run: npm test
+        env:
+          TZ: ${{ matrix.tz }}
+
+  # Every browser test with each page's scripts four times slower (Chrome's CPU
+  # throttling, tests/setup/e2e-cpu-slowdown.ts): a test that waits on a time
+  # and not on what the page shows fails here first (docs/flaky-tests.md).
+  e2e-slow:
+    name: e2e slowed down (${{ matrix.shard }}/5)
+    if: github.repository == 'shuaiyuan17/tomo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build
+
+      - name: Cache browser
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Install browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser tests, slowed down
+        run: npm run test:e2e:ci -- --shard=${{ matrix.shard }}/5
+        # The quarantined tests run in ci.yml's e2e (quarantine).
+        env:
+          TOMO_E2E_CPU_SLOWDOWN: 4
+          TOMO_E2E_QUARANTINE: skip
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-evidence-slow-${{ matrix.shard }}
+          path: test-results/
+
+  # The chat's browser tests written for both engines, in the one Safari uses
+  # (each file's header says so). The other chat files launch WebKit under the
+  # same variable through chat-harness.ts but assume Chromium in places
+  # (Brotli over plain HTTP, Tab reaching buttons, the clipboard permission):
+  # they stay on Chromium.
+  e2e-webkit:
+    name: e2e on WebKit
+    if: github.repository == 'shuaiyuan17/tomo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build
+
+      - name: Cache browser
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Install browser
+        run: npx playwright install --with-deps webkit
+
+      - name: Browser tests on WebKit
+        run: npm run test:e2e:ci -- tests/e2e/chat-glide.e2e.ts tests/e2e/chat-long.e2e.ts tests/e2e/chat-left-behind.e2e.ts tests/e2e/user-bubble.e2e.ts tests/e2e/message-menu.e2e.ts
+        env:
+          CHAT_MOTION_BROWSER: webkit
+          MESSAGE_MENU_BROWSER: webkit
+          TOMO_E2E_QUARANTINE: skip
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-evidence-webkit
+          path: test-results/
+
+  # The package installed as a user installs it: dependencies resolved from the
+  # registry today, not from the lockfile (scripts/install-smoke.mjs --fresh).
+  # A release of a dependency that breaks the install shows here, and on no
+  # pull request.
+  install-fresh:
+    name: install smoke, fresh dependencies
+    if: github.repository == 'shuaiyuan17/tomo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      # Builds, packs, installs and starts; nothing is published.
+      - run: npm run smoke:install -- --fresh
+
+  # One open issue at a time: a red night on main opens it, or comments on the
+  # one still open. Runs started by hand on another branch report nothing.
+  report:
+    name: report a red night
+    needs: [harness, unit, e2e-slow, e2e-webkit, install-fresh]
+    if: ${{ !cancelled() && github.repository == 'shuaiyuan17/tomo' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+
+    steps:
+      - name: Open or comment on the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          TITLE: Nightly deep run failed
+        run: |
+          set -euo pipefail
+          failed=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | "- [\(.name)](\(.html_url)): \(.conclusion)"')
+          body="Run: $RUN_URL
+          Commit: $SHA
+
+          ${failed:-No job listed as failed: see the run.}
+
+          What to do: docs/regression-confidence.md, \"The nightly deep run\"."
+          open=$(gh api --paginate "repos/$REPO/issues?state=open&per_page=100" \
+            --jq '.[] | select(.pull_request == null and .user.login == "github-actions[bot]" and .title == env.TITLE) | .number')
+          issue=${open%%$'\n'*}
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --repo "$REPO" --body "$body"
+          else
+            gh issue create --repo "$REPO" --title "$TITLE" --body "$body"
+          fi

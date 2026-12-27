@@ -78,12 +78,16 @@ async function scriptedTurn(steps: ScriptStep[], opts: { interrupt?: boolean; se
   sdk.queries.push(fake);
   cleanups.push(() => fake.close());
   const frames: Frame[] = [];
-  for await (const frame of fake) {
+  const reader = fake[Symbol.asyncIterator]();
+  for (;;) {
+    const { value: frame, done } = await reader.next();
+    if (done) break;
     frames.push(frame as Frame);
     if (frame.type === "system" && frame.subtype === "init") opts.onInit?.(fake);
     if (opts.interrupt && frame.type === "assistant") void fake.interrupt();
     if (frame.type === "command_lifecycle" && (frame.state === "completed" || frame.state === "cancelled")) break;
-    if (frame.type === "result" && frame.is_error && !opts.interrupt) break;
+    // After an error result the fake may send nothing more: read what it sent with it, then stop.
+    if (frame.type === "result" && frame.is_error && !opts.interrupt && fake.unreadFrames === 0) break;
   }
   return frames;
 }
@@ -141,18 +145,19 @@ describe("the turn harness's fake (scripted-sdk) against the real CLI", { timeou
 
   it("the session file at init: the real CLI's exists without the turn's message; the fake's holds it", async () => {
     const api = await fakeApi();
-    const dirs = probeDirs();
-    const planned = randomUUID();
-    const s = openCli(api, { dirs, sessionId: planned });
-    s.send("hello");
-    await s.frame("init", (frame) => frame.type === "system" && frame.subtype === "init");
-    // The model request is held: no turn's frame has come, so nothing of a later flush is seen here...
-    await api.request(1);
-    const realAtInit = { exists: existsSync(s.sessionFile()), holdsMessage: s.records().some((record) => record.type === "user") };
-    expect(realAtInit.exists).toBe(true);
-    // ...except that the flush timer may have run while the request waited; the message being there is the timer's, not init's.
-    await api.answer({ text: "hi" });
-    await s.frame("the result", (frame: SDKMessage) => frame.type === "result");
+    let realAtInit = { exists: false, holdsMessage: true };
+    // Read as init arrives, about 100 ms before the CLI's flush timer fires
+    // (docs/cli-contract.md, Findings). A run the timer won is run again.
+    for (let run = 1; run <= 5 && realAtInit.holdsMessage; run++) {
+      const dirs = probeDirs();
+      const s = openCli(api, { dirs, sessionId: randomUUID() });
+      s.send("hello");
+      await s.frame("init", (frame) => frame.type === "system" && frame.subtype === "init");
+      realAtInit = { exists: existsSync(s.sessionFile()), holdsMessage: s.records().some((record) => record.type === "user") };
+      await api.answer({ text: "hi" });
+      await s.frame("the result", (frame: SDKMessage) => frame.type === "result");
+    }
+    expect(realAtInit).toEqual({ exists: true, holdsMessage: false });
 
     const sessionsDir = mkdtempSync(join(homedir(), "fake-sessions-"));
     cleanups.push(() => rmSync(sessionsDir, { recursive: true, force: true }));

@@ -390,6 +390,9 @@ export class FakeQuery {
   /** The turn running now, if any. */
   get runningTurn(): FakeTurn | null { return this.running?.turn ?? null; }
 
+  /** Frames sent and not yet read: what a step sends, it sends at once, so a reader can see that nothing else follows. */
+  get unreadFrames(): number { return this.events.length; }
+
   private push(event: Record<string, unknown> | Sentinel): void {
     if (this.frozen || (this.dead && !("__throw" in event))) return;
     this.events.push(event);

@@ -252,10 +252,15 @@ const PINNED = {
   // The retry's resume of a new conversation the CLI never flushed: the turn
   // fails (docs/turn-dispatch-invariants.md, open items). A fix makes it "session-error" or starts afresh.
   retryOfUnflushedConversation: "error-result",
-  // Read from the env Tomo builds for a session (sdk-options.ts buildSdkEnv).
+  // Read from the env Tomo builds for an owner's, a group's and a task's session (sdk-options.ts buildSdkEnv); true when any sets it.
   eagerFlushInTomoEnv: await (async () => {
     const { buildSdkEnv } = await import("../src/agent/sdk-options.js");
-    return buildSdkEnv({ disableAutoCompact: true, model: "claude-sonnet-4-6", sessionKey: "dm:owner" }).CLAUDE_CODE_EAGER_FLUSH !== undefined;
+    const model = "claude-sonnet-4-6";
+    return [
+      buildSdkEnv({ disableAutoCompact: true, model, sessionKey: "dm:owner" }),
+      buildSdkEnv({ disableAutoCompact: true, model, sessionKey: "telegram:-100271", groupSteered: true, cliTempDir: "/probe-temp" }),
+      buildSdkEnv({ disableAutoCompact: true, model, sessionKey: "task:probe1", unattended: true }),
+    ].some((env) => env.CLAUDE_CODE_EAGER_FLUSH !== undefined);
   })(),
 };
 

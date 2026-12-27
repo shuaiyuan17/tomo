@@ -72,7 +72,7 @@ Each probe was made to fail once:
 - **Interrupt:** the wrong wording.
 - **Steer:** reading the request before the message was taken.
 - **Login link:** asserting the code prompt before it was printed.
-- **Fake parity:** each `KNOWN` flag flipped. All four tests failed, plus the agent-mocks test.
+- **Fake parity:** each `KNOWN` flag flipped: all four tests failed, plus the agent-mocks test. Then three changes to what is compared: scripted-sdk sending `cancelled` after an error result, the real CLI run with eager flush, and Tomo setting eager flush in a group's env only (the session probe's pin). Each failed its test.
 - **Corpus:** one pinned miss removed.
 - **Bump check:** the fixture at `0.3.357`.
 
@@ -130,6 +130,7 @@ Ranked by severity × likelihood. Each is pinned by a helper (`PINNED` or `KNOWN
 The scenarios were run through the real CLI, through `tests/helpers/scripted-sdk.ts` (the turn harness) and through `tests/helpers/agent-mocks.ts` (the agent suites) by `tests/cli-fake-parity.test.ts`:
 
 - **The same:** for a text turn and a tool turn, scripted-sdk's frames match the real CLI's, in kind, order and stamps (init and lifecycle included). Its API-error frame and `success`/`is_error` result match. Agent-mocks' assistant text and result match.
+- **What it catches:** a change in the kind, order or stamps of any frame either side sends in these scenarios, the frames after an error result included (the fake's are read until it has nothing more to send: what a step sends, it sends at once). At init both sides are asserted: the real CLI's file exists without the message (read as init arrives, rerun if the flush timer won), the fake's holds it. It does not catch a difference in a scenario it does not run: resumes (the fake resumes a conversation the real CLI refuses, finding 3), subagents, compaction and steering are compared only by the probes of their own.
 - **Fixed:** scripted-sdk's header claimed it writes the message "as the CLI does before init". The comment now says what the CLI does. The behaviour is pinned, not changed, because the harness tests below rest on it.
 
 | Difference (pinned in `KNOWN`) | Tests that rest on the fake's version |

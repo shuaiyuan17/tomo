@@ -100,7 +100,7 @@ Ranked by how much each could hide.
 | ST10 | A cron mutation lands whole or not at all. | One `BEGIN IMMEDIATE` transaction per mutation, rolled back on a throw | cron table runs (`mixed`, `false-ok`, `false-fail`) |
 | ST11 | A due job runs once per slot: never twice, never lost without telling the owner. | `markStarted` before the turn; `recoverInterrupted` before any scan; never re-run automatically; `skipStaleRuns` with a durable notice; outcome retried, then parked (`markUnacked`) | scheduler runs, both downtimes (`ran-twice`, `lost-run`, `false-ok`, `untold`, `told-twice`, `false-interrupted`); findings (a kill between claim and turn) |
 | ST12 | A job removed or disabled by another process does not run again and does not come back. | `markStarted(id, dueBy)` refuses a job that is not due any more; `markRun` on a missing job is a no-op | cron interleave (Q2: a run already claimed still runs once) |
-| ST13 | A failed write is not retried in a loop. | `pendingAcks`: one attempt per tick, three, then parked; keyed files and registry bookkeeping wait for the next save | findings ("an outcome write that keeps failing") |
+| ST13 | A failed write is not retried in a loop. | `pendingAcks`: one attempt per tick, three, then parked; keyed files wait for the next change or a group message a minute on (`retryUnsaved`); registry bookkeeping waits for the next save | findings ("an outcome write that keeps failing", K1d's "one write a minute at most") |
 | ST14 | The import of `jobs.json` is once: a crash at any point leaves either the file or the table with every job, and the store answering. | Import and digest in one transaction (`id` is the primary key, so a job cannot be in the table twice); the file kept aside before the placeholder is renamed over | cron crash, import (`lost-job`, `refused-after-import`, `undigested-import`) |
 
 ## Write points
@@ -127,37 +127,19 @@ Ranked by severity times likelihood for one owner on one Mac. An open finding is
 
 | Rank | Finding | Severity | Likelihood | Fix size | Pinned |
 |---|---|---|---|---|---|
-| 1 | K1d: a `/dismiss` whose write failed is undone by a restart: the group's messages go to the owner's private session again | Medium | Very low | S | keyed files, findings |
-| 2 | K1p: a `/pause` or `/resume` whose write failed is undone by a restart | Low–medium | Very low | S | keyed files, findings |
-| 3 | P1: an unreadable `pauses.json` lifts every pause, with only a log line | Low–medium | Very low | S | findings |
-| 4 | R1: a link over a linked session is two saves; a kill between leaves the key with no active link | Low | Very low | S | registry crash and faults, findings |
-| 5 | R2: an expired SDK file whose delete fails is forgotten with its entry and kept forever | Low | Very low | S | registry crash and faults, findings |
-| 6 | R3: a re-key whose `existsSync` of the transcript fails moves nothing and re-keys the rest | Medium | Negligible | S | registry crash, findings |
-| 7 | R4: with a bookkeeping change unsaved, a failed in-place link change stays in memory | Low | Very low | S (doc) or M | findings |
-| 8 | C1: a recurring job disabled while it runs keeps a next run it never fires | Cosmetic | Low | S | cron interleave, findings |
+| 1 | P1: an unreadable `pauses.json` lifts every pause, with only a log line | Low–medium | Very low | S | findings |
+| 2 | R1: a link over a linked session is two saves; a kill between leaves the key with no active link | Low | Very low | S | registry crash and faults, findings |
+| 3 | R2: an expired SDK file whose delete fails is forgotten with its entry and kept forever | Low | Very low | S | registry crash and faults, findings |
+| 4 | R3: a re-key whose `existsSync` of the transcript fails moves nothing and re-keys the rest | Medium | Negligible | S | registry crash, findings |
+| 5 | R4: with a bookkeeping change unsaved, a failed in-place link change stays in memory | Low | Very low | S (doc) or M | findings |
+| 6 | C1: a recurring job disabled while it runs keeps a next run it never fires | Cosmetic | Low | S | cron interleave, findings |
 
-What the three keyed-file findings share: `KeyedJsonFile.save` logs a failed write as a warning and nothing else, the store keeps the change in memory, and the command (`commands.ts`, `router.ts`) replies as if it held. The write is an atomic rename into `data/`, so it fails when `data/` is not writable (made root-owned by a `sudo` run, a changed ACL) or the disk is full; permissions on the file itself do not matter. A later successful save of the same file writes every row the store holds, which heals it. Fix for all three: `save` returns whether it wrote, and the command says the change holds only until a restart when it did not.
-
-### K1d: a lost `/dismiss` brings the summon back after a restart
-
-- **Sequence**: `SummonStore.delete` drops the group from the map; the write fails. The dismissed group's own messages cannot retry it: `touch` does nothing for a group that is not summoned. Only a save for another reason retries it: another summoned group's message (`touch`, at most once a minute per group), a summon lapsing (`get`), another `/summon` or `/dismiss`.
-- **Owner sees**: nothing until a restart; then the group's messages run on the owner's DM session again (the reply goes to the owner's DM; the group is reached only through an explicit `send_message`). The owner believes they ended that. The group's messages land in the owner's private context, the direction the summon guards exist for.
-- **Exact conditions**: the write fails at `/dismiss`; no other summons write lands before the daemon restarts; and the restart comes less than `summonExpiryMinutes` (60 by default) after the group's last persisted activity (persisted at most once a minute). Then the summon holds for as long as the group keeps writing within each expiry window, until the owner dismisses again; with `summonExpiryMinutes: 0`, indefinitely.
-- **Tests**: keyed files (`/dismiss`: `false-ok` at each write point under every write fault); findings `K1d` (the group's own traffic does not heal it, a restart at 59 minutes resurrects it, at 61 it lapses; another group's traffic heals it).
-
-### K1p: a lost `/pause` or `/resume`
-
-- **Sequence**: `PauseStore.pause` or `resume` changes the map; the write fails. Nothing but the next change of `pauses.json` (another `/pause` or `/resume`) retries it.
-- **Owner and group see**: the reply promised the group "not read, not remembered"; after a restart the group's own sandboxed session reads and stores its messages again, with no word. No private memory reaches the group (it stays in its own session). A lost `/resume` keeps the group paused after a restart: the safe direction.
-- **Exact conditions**: the write fails at `/pause`, and the daemon restarts before any later change of `pauses.json` succeeds.
-- **Tests**: keyed files (`/pause`, `/resume`); findings `K1p`.
-
-A lost `/summon` is the safe direction and heals itself: the group's next message `touch`es the new summon and rewrites the whole file at once (findings `K1s`). It is a note, not a finding.
+Fixed findings keep their ids; each is a short record under "Fixed" below.
 
 ### P1: an unreadable `pauses.json` lifts every pause
 
 - **Sequence**: `KeyedJsonFile.load` marks the file unreadable (0 bytes, not JSON, no `pauses` object, a read error) and returns no rows; `PauseStore` has no `isUnreadable` handling, so every group reads as not paused. The file is kept and never written over (that part of "Unreadable is not empty" holds), but routing treats unknown as empty. `SummonStore` answers the same case by treating the owner's session as mixed (`noteInitialSummons(…, [MIXED_AUDIENCE_KEY])` in `store-wiring.ts`); the owner is told nothing in either case, only `log.error`.
-- **Owner and group see**: every paused group answered again from the next start, as in K1p, until the file is repaired by hand and the daemon restarted.
+- **Owner and group see**: every paused group answered again from the next start, until the file is repaired by hand and the daemon restarted.
 - **Exact conditions**: `pauses.json` damaged at start: by hand, or by a power loss shortly after a write, since it is written without `fsync` (Q3).
 - **Fix**: tell the owner at start, and treat an unreadable file as "every group paused" or refuse group turns until it is repaired.
 - **Tests**: findings `P1` (0 bytes and not JSON: no group paused, file kept).
@@ -201,11 +183,15 @@ A lost `/summon` is the safe direction and heals itself: the group's next messag
 - **Fix**: `markRun` leaves `nextRunAt` null on a disabled job.
 - **Tests**: cron interleave (`ghost-next:hourly` for a disable from the claim to the outcome); findings `C1`.
 
+### Fixed
+
+- **K1d, K1p: a `/dismiss`, `/pause` or `/resume` whose write failed.** The write is an atomic rename into `data/`, so it fails when `data/` is not writable or the disk is full. `KeyedJsonFile.save` keeps a change it could not write in memory and says so (`hasUnsaved`); the command then tells the group, after its usual answer, that the change could not be saved and holds only until Tomo restarts (`commands:notSaved`, for `/summon` too). The change is written again with the next change of the file, and by the store's message path: `SummonStore.get` and `PauseStore.isPaused`, which every group message passes, call `retryUnsaved`, at most once a minute after the failure (`UNSAVED_RETRY_MS`), never in a loop. So a dismissed group's own messages carry its dismissal to disk once `data/` is writable again; only a restart while the write still fails loses it, and the group was told. Tests: keyed files (no `false-ok` at any write fault: the scenario's command answers "not saved"); findings `K1d (fixed)`, `K1p (fixed)` (the retry a minute on, one write a minute while the disk refuses); `agent-commands` ("a /pause, /resume, /summon or /dismiss that cannot be saved …").
+
 ### Notes
 
 - **N1**: each start killed inside a recovery from `.bak`, between the `.corrupt-` hard link and the rename, leaves one more name for the bad file. Harmless (hard links, no space).
 - **N2**: `clearSdkSessionId` on a metadata-only stub keeps the stub when the ledger cannot record its stem (by design: forgetting first would make the stem adoptable), and returns normally; `tomo config sessions` prints that it cleared.
-- **K1s**: a lost `/summon` (above) heals at the group's next message.
+- **K1s**: a lost `/summon` is the safe direction and heals at the group's next message, which `touch`es the new summon and rewrites the whole file (findings `K1s`).
 - **N3**: an owner report that was delivered and whose acknowledgement write was then killed or failed is sent again later: at least once, by design (each acknowledgement on its own, `reportToOwnerIfDue`). The owner reads the same interrupted runs twice.
 
 ## Questions and trade-offs

@@ -179,21 +179,42 @@ const GROUP_A = "telegram:-100";
 const GROUP_B = "telegram:-200";
 const summonedAfterRestart = (path: string, key: string, now: number) => new SummonStore(path).get(key, now).entry !== undefined;
 
-describe("K1d: a lost /dismiss brings the summon back after a restart", () => {
-  it("the dismissed group's own messages do not retry the write; after a restart its messages route to the owner's session again", () => {
+describe("K1d (fixed): a /dismiss whose write failed is carried to disk by the group's own messages", () => {
+  it("held unsaved, it is said to hold only until a restart; the group's next message a minute on writes it, and a restart keeps it dismissed", () => {
     const w = makeStoreWorld();
     const path = join(w.dataDir, "summons.json");
     const t0 = Date.now();
     const store = new SummonStore(path);
     store.set(GROUP_A, "alex", t0);
-    withFailingKeyedWrites(() => store.delete(GROUP_A));
-    // The group writes on: it is not summoned in memory, so nothing rewrites the file.
+    withFailingKeyedWrites(() => store.delete(GROUP_A, t0));
+    expect(store.hasUnsaved()).toBe(true);
+    // Within the retry interval the group's message does not write again.
+    expect(store.get(GROUP_A, t0 + 30_000).entry).toBeUndefined();
+    expect(summonedAfterRestart(path, GROUP_A, t0 + 59 * MIN)).toBe(true);
+    // The group writes on: its message's routing read carries the dismissal to disk.
     store.touch(GROUP_A, t0 + 5 * MIN);
     expect(store.get(GROUP_A, t0 + 5 * MIN).entry).toBeUndefined();
-    // A restart within the expiry after the last persisted activity: summoned again.
-    expect(summonedAfterRestart(path, GROUP_A, t0 + 59 * MIN), pinnedStore("K1d")).toBe(true);
-    // Past it, the summon lapses at the group's first message.
-    expect(summonedAfterRestart(path, GROUP_A, t0 + 61 * MIN)).toBe(false);
+    expect(store.hasUnsaved()).toBe(false);
+    expect(summonedAfterRestart(path, GROUP_A, t0 + 59 * MIN)).toBe(false);
+    seam.reset();
+  });
+
+  it("while the disk still refuses, each retry is one write a minute at most, never a loop", () => {
+    const w = makeStoreWorld();
+    const path = join(w.dataDir, "summons.json");
+    const t0 = Date.now();
+    const store = new SummonStore(path);
+    store.set(GROUP_A, "alex", t0);
+    const [perWrite, failed] = withFailingKeyedWrites(() => {
+      store.delete(GROUP_A, t0);
+      const one = seam.failed;
+      for (let s = 1; s <= 150; s++) store.get(GROUP_A, t0 + s * 1000);
+      return [one, seam.failed];
+    });
+    // The dismissal's own write, then one retry at +60 s and one at +120 s.
+    expect(perWrite).toBeGreaterThan(0);
+    expect(failed).toBe(3 * perWrite);
+    expect(store.hasUnsaved()).toBe(true);
     seam.reset();
   });
 
@@ -239,21 +260,37 @@ describe("K1s: a failed /summon is retried by the group's next message", () => {
   });
 });
 
-describe("K1p: a lost /pause or /resume waits for the next change of pauses.json", () => {
-  it("/pause answered, then a restart unpauses the group", () => {
+describe("K1p (fixed): a /pause or /resume whose write failed is carried to disk by the next group message", () => {
+  it("/pause held unsaved is said to hold only until a restart; a group message a minute on writes it, and a restart keeps the pause", () => {
     const w = makeStoreWorld();
     const path = join(w.dataDir, "pauses.json");
+    const t0 = Date.now();
     const store = withFailingKeyedWrites(() => {
       const s = new PauseStore(path);
-      s.pause(GROUP_B, "Cy");
+      s.pause(GROUP_B, "Cy", t0);
       return s;
     });
-    expect(store.isPaused(GROUP_B)).toBe(true);
-    expect(pausedAfterRestart(w, GROUP_B), pinnedStore("K1p")).toBe(false);
-    // Any later save of the same process writes every row it holds.
-    store.pause("telegram:-300", "Bea");
+    expect(store.isPaused(GROUP_B, t0)).toBe(true);
+    expect(store.hasUnsaved()).toBe(true);
+    expect(pausedAfterRestart(w, GROUP_B)).toBe(false);
+    // Any group's message asks whether it is paused; a minute after the failure that writes the pause.
+    expect(store.isPaused("telegram:-300", t0 + MIN)).toBe(false);
+    expect(store.hasUnsaved()).toBe(false);
     expect(pausedAfterRestart(w, GROUP_B)).toBe(true);
     seam.reset();
+  });
+
+  it("/resume held unsaved is written the same way", () => {
+    const w = makeStoreWorld();
+    const path = join(w.dataDir, "pauses.json");
+    const t0 = Date.now();
+    const store = new PauseStore(path);
+    store.pause(GROUP_B, "Cy", t0);
+    withFailingKeyedWrites(() => store.resume(GROUP_B, t0));
+    expect(store.hasUnsaved()).toBe(true);
+    expect(pausedAfterRestart(w, GROUP_B)).toBe(true);
+    store.isPaused(GROUP_B, t0 + MIN);
+    expect(pausedAfterRestart(w, GROUP_B)).toBe(false);
   });
 });
 

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hostname } from "node:os";
 
@@ -1069,6 +1069,34 @@ describe("/pause and /resume", () => {
     await tg.simulateCommand("status", GROUP, "Shuai", undefined, "12345");
     expect(tg.sent[0].text).toContain("Paused: yes");
 
+    await agent.stop();
+  });
+
+  it.skipIf(process.getuid?.() === 0)("a /pause, /resume, /summon or /dismiss that cannot be saved says it holds only until a restart", async () => {
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    const dataDir = join(mockConfig.tomoHome, "data");
+    mkdirSync(dataDir, { recursive: true });
+    chmodSync(dataDir, 0o500);
+    try {
+      await tg.simulateCommand("pause", GROUP, "Shuai", undefined, "12345");
+      await tg.simulateCommand("resume", GROUP, "Shuai", undefined, "12345");
+      await tg.simulateCommand("summon", GROUP, "Shuai", undefined, "12345");
+      await tg.simulateCommand("dismiss", GROUP, "Shuai", undefined, "12345");
+    } finally {
+      chmodSync(dataDir, 0o700);
+    }
+    const notSaved = "⚠️ This could not be saved to disk, so it holds only until Tomo restarts. Tomo tries to save it again with the next messages here.";
+    expect(tg.sent.map((m) => m.text)).toEqual([
+      expect.stringContaining("is paused"), notSaved,
+      expect.stringContaining("Tomo is back"), notSaved,
+      expect.stringContaining("is now handling this group"), notSaved,
+      expect.stringContaining("Handed back"), notSaved,
+    ]);
+    // Saved, it says nothing more.
+    await tg.simulateCommand("pause", GROUP, "Shuai", undefined, "12345");
+    expect(tg.sent.map((m) => m.text).slice(8)).toEqual([expect.stringContaining("is paused")]);
     await agent.stop();
   });
 

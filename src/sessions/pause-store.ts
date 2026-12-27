@@ -25,8 +25,15 @@ export class PauseStore {
     this.pauses = this.file.load();
   }
 
-  isPaused(rawKey: string): boolean {
+  /** Asked for every group message, so it also writes again a change whose save failed (throttled). */
+  isPaused(rawKey: string, now = Date.now()): boolean {
+    this.file.retryUnsaved(this.pauses, now);
     return this.pauses.has(rawKey);
+  }
+
+  /** The last /pause or /resume is not on disk: it holds only until the daemon restarts. */
+  hasUnsaved(): boolean {
+    return this.file.hasUnsaved();
   }
 
   get(rawKey: string): PauseEntry | undefined {
@@ -35,13 +42,13 @@ export class PauseStore {
 
   pause(rawKey: string, pausedBy?: string, now = Date.now()): void {
     this.pauses.set(rawKey, { pausedAt: now, pausedBy });
-    this.file.save(this.pauses);
+    this.file.save(this.pauses, now);
   }
 
   /** Lift a pause. Returns false if the key wasn't paused. */
-  resume(rawKey: string): boolean {
+  resume(rawKey: string, now = Date.now()): boolean {
     const deleted = this.pauses.delete(rawKey);
-    if (deleted) this.file.save(this.pauses);
+    if (deleted) this.file.save(this.pauses, now);
     return deleted;
   }
 }

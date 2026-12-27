@@ -141,6 +141,11 @@ export class OwnerRouter {
     return dismissed;
   }
 
+  /** The last /summon or /dismiss is not on disk: it holds only until the daemon restarts. */
+  summonsUnsaved(): boolean {
+    return this.summons.hasUnsaved();
+  }
+
   /** The (lowercased) name whose main session currently owns this group, if summoned. */
   getSummonedIdentity(channelName: string, chatId: string): string | undefined {
     return this.resolveSummon(channelName, chatId, false);

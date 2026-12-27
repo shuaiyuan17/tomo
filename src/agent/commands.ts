@@ -550,6 +550,7 @@ export class ChatCommandHandler {
         ),
       );
       await this.reply(channel, chatId, t("summon.dismissed"));
+      if (this.deps.router.summonsUnsaved()) await this.reply(channel, chatId, t("notSaved"));
       return;
     }
 
@@ -597,6 +598,7 @@ export class ChatCommandHandler {
     await this.reply(channel, chatId, expiryNote
       ? t("summon.summonedExpiry", { owner: ownerDisplayName(identity), minutes: config.summonExpiryMinutes })
       : t("summon.summoned", { owner: ownerDisplayName(identity) }));
+    if (this.deps.router.summonsUnsaved()) await this.reply(channel, chatId, t("notSaved"));
   }
 
   /**
@@ -625,6 +627,7 @@ export class ChatCommandHandler {
       this.deps.pauses.pause(rawKey, senderName);
       log.info({ channel: channel.name, chatId, sender: senderName }, "Group paused via /pause");
       await this.reply(channel, chatId, t("pause.paused"));
+      if (this.deps.pauses.hasUnsaved()) await this.reply(channel, chatId, t("notSaved"));
       return;
     }
 
@@ -634,6 +637,7 @@ export class ChatCommandHandler {
     }
     log.info({ channel: channel.name, chatId, sender: senderName }, "Group resumed via /resume");
     await this.reply(channel, chatId, t("pause.resumed"));
+    if (this.deps.pauses.hasUnsaved()) await this.reply(channel, chatId, t("notSaved"));
   }
 
   /** Gate for config-mutating commands (/model, /restore): the sender must be

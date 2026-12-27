@@ -105,6 +105,13 @@ describe("R3 (fixed): a re-key that cannot tell whether a transcript is there re
     expect(existsSync(join(w.sessionsDir, `${transcriptFileStem(OLD_DM)}.jsonl`))).toBe(false);
     expect(newStore(w, { cleanup: false }).get(BOB).messages).not.toEqual([]);
   });
+
+  it("the family is listed before anything changes: no ledger or registry write comes before its last look", async () => {
+    const dry = await runScenario(S.REKEY);
+    const lastLook = dry.points.filter((q) => q.label === "stat:transcript").at(-1)!.index;
+    const firstChange = dry.points.find((q) => q.write && (q.label.endsWith(":ledger") || q.label.endsWith(":ledger.tmp") || q.label.endsWith(":registry") || q.label.endsWith(":registry.tmp")) && q.index > nth(dry.points, "readFile:registry"))!.index;
+    expect(lastLook).toBeLessThan(firstChange);
+  });
 });
 
 describe("R4: a link change that failed stays in memory while a bookkeeping change is unsaved", () => {
@@ -124,6 +131,25 @@ describe("R4: a link change that failed stays in memory while a bookkeeping chan
     expect(daemon.getSessionLink(STUB)?.id, pinnedStore("R4")).toBe(N2);
     seam.as("daemon", () => daemon.touchSession(OWNER));
     expect(activeId(entries(w), STUB), pinnedStore("R4")).toBe(N2);
+    seam.reset();
+  });
+
+  it("a relink over a linked session is not affected: with bookkeeping unsaved, its failed save is restored away", () => {
+    const w = makeStoreWorld();
+    registryFixture(w);
+    const daemon = newStore(w);
+    seam.reset();
+    seam.sleepHook = (ms) => advance(ms);
+    seam.failing = { actor: "daemon", role: "registry.tmp", code: "ENOSPC" };
+    seam.as("daemon", () => {
+      daemon.touchSession(STUB);
+      expect(() => daemon.setSdkSessionId(OWNER, N2)).toThrow(/ENOSPC/);
+    });
+    seam.failing = null;
+    expect(daemon.getSessionLink(OWNER)?.id).toBe(S1);
+    seam.as("daemon", () => daemon.touchSession(STUB));
+    expect(activeId(entries(w), OWNER)).toBe(S1);
+    expect(entries(w).some((e) => e.sdkSessionId === N2)).toBe(false);
     seam.reset();
   });
 
@@ -153,6 +179,23 @@ describe("Q1 (fixed): a registry lock that cannot be created refuses, as a held 
     const store = newStore(probe.world, { cleanup: false });
     store.setSdkSessionId(STUB, N1);
     expect(activeId(entries(probe.world), STUB)).toBe(N1);
+  });
+
+  it("a save outside a mutator refuses too: the old-format migration on a read writes nothing and keeps the old file for the next load", () => {
+    const w = makeStoreWorld();
+    const oldFile = join(w.sessionsDir, "_sdk_sessions.json");
+    writeFileSync(oldFile, JSON.stringify({ [OWNER]: S1 }));
+    seam.reset();
+    seam.failing = { actor: "daemon", role: "registry.lock", code: "EACCES" };
+    try {
+      seam.as("daemon", () => { newStore(w, { cleanup: false }).getSessionLink(OWNER); });
+    } finally { seam.failing = null; }
+    expect(existsSync(registryPath(w))).toBe(false);
+    expect(existsSync(oldFile)).toBe(true);
+    seam.as("daemon", () => { expect(newStore(w, { cleanup: false }).getSessionLink(OWNER)?.id).toBe(S1); });
+    expect(activeId(entries(w), OWNER)).toBe(S1);
+    expect(existsSync(oldFile)).toBe(false);
+    seam.reset();
   });
 
   it("bookkeeping skips: the file is left as it was", () => {

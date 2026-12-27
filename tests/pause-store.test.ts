@@ -72,7 +72,8 @@ describe("PauseStore", () => {
   it("never overwrites a file it could not parse", () => {
     writeFileSync(FILE, "{ not json\n");
     const store = new PauseStore(FILE);
-    expect(store.isPaused("telegram:-987")).toBe(false);
+    // Which groups were paused is unknown: every group counts as paused.
+    expect(store.isPaused("telegram:-987")).toBe(true);
 
     // The pause takes effect in this process, and the file is left for repair.
     store.pause("telegram:-111", "John", 1000);
@@ -88,7 +89,7 @@ describe("PauseStore", () => {
     failRead.path = FILE;
     const store = new PauseStore(FILE);
     failRead.path = null;
-    expect(store.isPaused("telegram:-987")).toBe(false);
+    expect(store.isPaused("telegram:-987")).toBe(true);
     store.pause("telegram:-111");
     expect(readFileSync(FILE, "utf-8")).toBe(before);
     expect(new PauseStore(FILE).isPaused("telegram:-987")).toBe(true);

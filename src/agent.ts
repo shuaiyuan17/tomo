@@ -387,6 +387,13 @@ export class Agent {
     void this.notifyOwner(text).catch((err) => log.warn({ err }, "Could not tell the owner the database is damaged"));
   }
 
+  private tellPausesUnreadable(): void {
+    const file = this.parts.pauses.filePath;
+    if (!file || !this.parts.pauses.isUnreadable()) return;
+    const text = ownerT("notices")("pausesUnreadable", { file });
+    void this.notifyOwner(text).catch((err) => log.warn({ err }, "Could not tell the owner pauses.json is unreadable"));
+  }
+
   /**
    * DM the configured owner (no model call); never falls back to another
    * private chat. Resolves false when nothing was sent.
@@ -448,6 +455,7 @@ export class Agent {
     this.parts.pendingNotesNotice.start();
     this.parts.toolImages.start();
     this.tellDatabaseDamaged();
+    this.tellPausesUnreadable();
     // The first look for the owner's instruction files, before any group turn (a large workspace's goes on in the background), and once a notice can reach the owner.
     ownerInstructionsNow(config.workspaceDir, homedir());
     // A message whose channel did not come up stays in the inbox for the

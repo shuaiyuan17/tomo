@@ -294,14 +294,33 @@ describe("K1p (fixed): a /pause or /resume whose write failed is carried to disk
   });
 });
 
-describe("P1: an unreadable pauses.json lifts every pause", () => {
-  it.each([["0 bytes", ""], ["not JSON", "{\"version\":1,\"pauses\":{"]])("%s: no group is paused, and the file is kept", (_what, text) => {
+describe("P1 (fixed): an unreadable pauses.json pauses every group", () => {
+  it.each([["0 bytes", ""], ["not JSON", "{\"version\":1,\"pauses\":{"]])("%s: every group is paused, no private chat is, and the file is kept", (_what, text) => {
     const w = makeStoreWorld();
     const path = join(w.dataDir, "pauses.json");
     writeFileSync(path, text);
     const store = new PauseStore(path);
-    expect(store.isPaused(GROUP_B), pinnedStore("P1")).toBe(false);
+    expect(store.isUnreadable()).toBe(true);
+    expect(store.isPaused(GROUP_B)).toBe(true);
+    expect(store.isPaused("imessage:iMessage;+;chat123456789")).toBe(true);
+    expect(store.isPaused("telegram:12345")).toBe(false);
     expect(readFileSync(path, "utf-8")).toBe(text);
+  });
+
+  it("a /resume lifts it in that group only, in memory: it is said to hold only until a restart, and the file is kept", () => {
+    const w = makeStoreWorld();
+    const path = join(w.dataDir, "pauses.json");
+    writeFileSync(path, "");
+    const store = new PauseStore(path);
+    expect(store.resume(GROUP_B)).toBe(true);
+    expect(store.hasUnsaved()).toBe(true);
+    expect(store.isPaused(GROUP_B)).toBe(false);
+    expect(store.isPaused(GROUP_A)).toBe(true);
+    expect(store.resume(GROUP_B)).toBe(false);
+    store.pause(GROUP_B, "Cy");
+    expect(store.isPaused(GROUP_B)).toBe(true);
+    expect(readFileSync(path, "utf-8")).toBe("");
+    expect(new PauseStore(path).isPaused(GROUP_B)).toBe(true);
   });
 
   it("an unreadable summons.json, by contrast, says so (the daemon treats the owner's session as mixed)", () => {

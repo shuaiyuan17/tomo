@@ -57,6 +57,7 @@ export const notices = {
   doorbellPing: "有新消息，去 App 里看。",
   diskCritical: "⚠️ 放 Tomo 数据的那块盘快满了：只剩 {{free}} GB（低于 {{critical}} GB 就会提醒）。写满之后 Tomo 会卡住不回，直到腾出空间。备份和归档整理已经先停了，等空间回来再继续。值得先看的大目录：~/.tomo/workspace/tmp、~/.tomo/workspace/memory/incoming-images、~/.claude/projects、~/Library/Caches。",
   databaseDamaged: "⚠️ Tomo 的数据库（{{file}}）没通过启动自检。Tomo 没有动它，待处理笔记暂时只存在内存里，修好之前重启就会丢，子会话也先关着。在停掉 Tomo 并运行 `tomo db repair` 之前，收到的消息也不防崩溃：崩溃时还没回复的消息会丢失。修复：`tomo stop`，然后 `tomo db repair`（把坏库原样拷到一边、新建一个，并告诉你怎么把旧笔记读出来），再 `tomo start`。",
+  pausesUnreadable: "⚠️ Tomo 读不了 {{file}}（用 /pause 暂停的群的列表），没有动它。修好之前，每个群都算作暂停：群里的消息会被忽略（不读取、不记住）。在群里发 /resume 可以让 Tomo 在那里恢复，直到 Tomo 重启。修复：修好这个文件，或者删掉它（所有群都会取消暂停），然后重启 Tomo。",
   databaseDamagedInboxOff: "⚠️ Tomo 的数据库（{{file}}）没通过启动自检。Tomo 没有动它，待处理笔记暂时只存在内存里，修好之前重启就会丢，子会话也先关着。修复：`tomo stop`，然后 `tomo db repair`（把坏库原样拷到一边、新建一个，并告诉你怎么把旧笔记读出来），再 `tomo start`。",
   previousRunCrashed: "⚠️ Tomo 上次运行时崩溃了（{{reason}}），刚刚重新启动。当时手上的事可能没做完；详情见 `tomo status` 和日志。",
   previousRunKilled: "⚠️ Tomo 上次没有正常退出（进程被强行结束，或者 Mac 断电了），刚刚重新启动。当时手上的事可能没做完；详情见 `tomo status`。",

@@ -1100,6 +1100,30 @@ describe("/pause and /resume", () => {
     await agent.stop();
   });
 
+  it("an unreadable pauses.json pauses every group, the owner is told at start, and /resume lifts it in one group until a restart", async () => {
+    const dataDir = join(mockConfig.tomoHome, "data");
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(join(dataDir, "pauses.json"), "");
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    await agent.start();
+    await vi.waitFor(() => expect(tg.sent.some((m) => m.chatId === "12345" && m.text.includes("could not read"))).toBe(true));
+    tg.clearDelivered();
+
+    await tg.simulateMessage(groupMsg("dropped while unknown"));
+    await drainQueue(agent);
+    expect(tg.delivered).toHaveLength(0);
+
+    await tg.simulateCommand("resume", GROUP, "Shuai", undefined, "12345");
+    expect(tg.sent.map((m) => m.text)).toEqual([expect.stringContaining("Tomo is back"), expect.stringContaining("holds only until Tomo restarts")]);
+    await tg.simulateMessage(groupMsg("answered after resume"));
+    await drainQueue(agent);
+    expect(tg.delivered.some((d) => d.text === "mock response")).toBe(true);
+    expect(readFileSync(join(dataDir, "pauses.json"), "utf-8")).toBe("");
+    await agent.stop();
+  });
+
   it("pause state survives a daemon restart", async () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");

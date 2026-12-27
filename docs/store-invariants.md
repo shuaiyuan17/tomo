@@ -78,7 +78,7 @@ In all 3,168 runs of a scenario, each checked: 1,997 kills and faults and 311 pl
 
 Ranked by how much each could hide.
 
-1. **Power loss.** A kill keeps every completed write; `fsync` is a point but flushes nothing, and SQLite runs with `synchronous=OFF` in tests (`relaxDurabilityForTests`). The registry's `fsync: true` and SQLite's WAL durability are not tested here. `pauses.json` and `summons.json` are written without `fsync` (`KeyedJsonFile.save`): after a power loss the rename can survive with no data, a 0-byte file the next start reads as unreadable (nothing in it applies until repaired). Not run; seen in the code (Q3, P1).
+1. **Power loss.** A kill keeps every completed write; `fsync` is a point but flushes nothing, and SQLite runs with `synchronous=OFF` in tests (`relaxDurabilityForTests`). The registry's `fsync: true` and SQLite's WAL durability are not tested here. `pauses.json` and `summons.json` are written without `fsync` (`KeyedJsonFile.save`): after a power loss the rename can survive with no data, a 0-byte file the next start reads as unreadable (every group paused, the owner's session mixed, until repaired). Not run; seen in the code (Q3).
 2. **Atomic insertion and exclusion.** Another process runs whole between two calls, and is deferred out of every lock and write transaction: the lock's and `BEGIN IMMEDIATE`'s exclusion is assumed, not tested. The `cli` actor shares the daemon's SQLite connection (one shared connection per path per process), so two connections never meet here. Real exclusion is held elsewhere: `tests/store-cross-process-lock.test.ts` and `file-lock.test.ts` for the lock with real processes, `db.test.ts` ("writing at once all land … while another holds the write lock") and `cron-db.test.ts` ("a CLI change waits for the daemon's write …") for `BEGIN IMMEDIATE` across two connections.
 3. **One process.** All actors share a pid; a killed actor's lock records are rewritten to a dead pid, as a real crash leaves them. Lock re-entry (`heldLocks`) is per pid, which is why the other actor never runs inside a lock.
 4. **`existsSync` and `statSync` faults.** The seam makes a failed `existsSync` return false, as Node does for any error; R2 and R3 come from that.
@@ -96,7 +96,7 @@ Ranked by how much each could hide.
 | ST6 | `.bak` holds every link the registry holds once a start has run. | Backup after each link save; `seedBackup` at start; a backup without a `sessions` array is never used | registry runs (`bak-stale`, `bak-missing`); recovery from `.bak` |
 | ST7 | A start leaves no lock and no temp, and at most one `.corrupt-` name. | `release`; `sweepStaleTempFiles` at store start and in `data/` at daemon start; the aside link removed if the recovery write fails | every run (`lock-left`, `orphan-tmp`; N1 is the exception) |
 | ST8 | A re-key moves the transcript family, the notes and the link together, or the retry finishes it. | `transcriptFamilyMoves` + `moveWithoutClobber` (link, unlink), notes re-keyed in one transaction, registry last; the owner adoption retries | re-key: every kill and fault (R3 is the exception) |
-| ST9 | A whole-file store keeps the rows it cannot parse and never writes over a file it could not read (what it answers meanwhile: P1). | `unparsed` carried; `unreadable` refuses saves | keyed files (`dropped-row`, `rewrote-unreadable`); findings (a corrupt file at start) |
+| ST9 | A whole-file store keeps the rows it cannot parse and never writes over a file it could not read; meanwhile an unreadable `pauses.json` pauses every group and an unreadable `summons.json` makes the owner's session mixed. | `unparsed` carried; `unreadable` refuses saves | keyed files (`dropped-row`, `rewrote-unreadable`); findings (a corrupt file at start) |
 | ST10 | A cron mutation lands whole or not at all. | One `BEGIN IMMEDIATE` transaction per mutation, rolled back on a throw | cron table runs (`mixed`, `false-ok`, `false-fail`) |
 | ST11 | A due job runs once per slot: never twice, never lost without telling the owner. | `markStarted` before the turn; `recoverInterrupted` before any scan; never re-run automatically; `skipStaleRuns` with a durable notice; outcome retried, then parked (`markUnacked`) | scheduler runs, both downtimes (`ran-twice`, `lost-run`, `false-ok`, `untold`, `told-twice`, `false-interrupted`); findings (a kill between claim and turn) |
 | ST12 | A job removed or disabled by another process does not run again and does not come back. | `markStarted(id, dueBy)` refuses a job that is not due any more; `markRun` on a missing job is a no-op | cron interleave (Q2: a run already claimed still runs once) |
@@ -127,22 +127,13 @@ Ranked by severity times likelihood for one owner on one Mac. An open finding is
 
 | Rank | Finding | Severity | Likelihood | Fix size | Pinned |
 |---|---|---|---|---|---|
-| 1 | P1: an unreadable `pauses.json` lifts every pause, with only a log line | Low–medium | Very low | S | findings |
-| 2 | R1: a link over a linked session is two saves; a kill between leaves the key with no active link | Low | Very low | S | registry crash and faults, findings |
-| 3 | R2: an expired SDK file whose delete fails is forgotten with its entry and kept forever | Low | Very low | S | registry crash and faults, findings |
-| 4 | R3: a re-key whose `existsSync` of the transcript fails moves nothing and re-keys the rest | Medium | Negligible | S | registry crash, findings |
-| 5 | R4: with a bookkeeping change unsaved, a failed in-place link change stays in memory | Low | Very low | S (doc) or M | findings |
-| 6 | C1: a recurring job disabled while it runs keeps a next run it never fires | Cosmetic | Low | S | cron interleave, findings |
+| 1 | R1: a link over a linked session is two saves; a kill between leaves the key with no active link | Low | Very low | S | registry crash and faults, findings |
+| 2 | R2: an expired SDK file whose delete fails is forgotten with its entry and kept forever | Low | Very low | S | registry crash and faults, findings |
+| 3 | R3: a re-key whose `existsSync` of the transcript fails moves nothing and re-keys the rest | Medium | Negligible | S | registry crash, findings |
+| 4 | R4: with a bookkeeping change unsaved, a failed in-place link change stays in memory | Low | Very low | S (doc) or M | findings |
+| 5 | C1: a recurring job disabled while it runs keeps a next run it never fires | Cosmetic | Low | S | cron interleave, findings |
 
 Fixed findings keep their ids; each is a short record under "Fixed" below.
-
-### P1: an unreadable `pauses.json` lifts every pause
-
-- **Sequence**: `KeyedJsonFile.load` marks the file unreadable (0 bytes, not JSON, no `pauses` object, a read error) and returns no rows; `PauseStore` has no `isUnreadable` handling, so every group reads as not paused. The file is kept and never written over (that part of "Unreadable is not empty" holds), but routing treats unknown as empty. `SummonStore` answers the same case by treating the owner's session as mixed (`noteInitialSummons(…, [MIXED_AUDIENCE_KEY])` in `store-wiring.ts`); the owner is told nothing in either case, only `log.error`.
-- **Owner and group see**: every paused group answered again from the next start, until the file is repaired by hand and the daemon restarted.
-- **Exact conditions**: `pauses.json` damaged at start: by hand, or by a power loss shortly after a write, since it is written without `fsync` (Q3).
-- **Fix**: tell the owner at start, and treat an unreadable file as "every group paused" or refuse group turns until it is repaired.
-- **Tests**: findings `P1` (0 bytes and not JSON: no group paused, file kept).
 
 ### R1: a link over a linked session is two saves
 
@@ -186,6 +177,8 @@ Fixed findings keep their ids; each is a short record under "Fixed" below.
 ### Fixed
 
 - **K1d, K1p: a `/dismiss`, `/pause` or `/resume` whose write failed.** The write is an atomic rename into `data/`, so it fails when `data/` is not writable or the disk is full. `KeyedJsonFile.save` keeps a change it could not write in memory and says so (`hasUnsaved`); the command then tells the group, after its usual answer, that the change could not be saved and holds only until Tomo restarts (`commands:notSaved`, for `/summon` too). The change is written again with the next change of the file, and by the store's message path: `SummonStore.get` and `PauseStore.isPaused`, which every group message passes, call `retryUnsaved`, at most once a minute after the failure (`UNSAVED_RETRY_MS`), never in a loop. So a dismissed group's own messages carry its dismissal to disk once `data/` is writable again; only a restart while the write still fails loses it, and the group was told. Tests: keyed files (no `false-ok` at any write fault: the scenario's command answers "not saved"); findings `K1d (fixed)`, `K1p (fixed)` (the retry a minute on, one write a minute while the disk refuses); `agent-commands` ("a /pause, /resume, /summon or /dismiss that cannot be saved …").
+
+- **P1: an unreadable `pauses.json`.** Which groups were paused is unknown, so every group counts as paused (`PauseStore.isPaused` true for every group key, never for a private chat), the file is kept and never written over, and the owner is told at start in their own chat (`notices:pausesUnreadable`, `Agent.tellPausesUnreadable`): what it means, that `/resume` in a group brings Tomo back there until a restart, and how to repair it. A `/resume` there lifts that group in memory only, and says so (`commands:notSaved`). Tests: findings `P1 (fixed)`; `pause-store` (a file it could not parse, could not read); `agent-commands` ("an unreadable pauses.json pauses every group …").
 
 ### Notes
 

@@ -5,6 +5,7 @@
   { "paths": ["src/lcm/**", "src/jsonl.ts", "src/sessions/repair.ts", "src/sessions/transcript-rotat*", "src/sessions/archive-image-strip*"], "reason": "rewrites or deletes transcripts" },
   { "paths": ["src/sessions/store*.ts", "src/sessions/session-registry-file.ts", "src/memory/store.ts", "src/memory/history.ts", "src/agent/durable-inbox.ts", "src/shelf/trash.ts", "src/db/backup.ts", "src/cli/backup-restore.ts"], "reason": "deletes or overwrites what a store holds" },
   { "paths": ["src/router.ts", "src/owner.ts", "src/people.ts"], "reason": "admission: who may talk to Tomo" },
+  { "paths": ["tests/fixtures/web-api-shapes.json"], "reason": "what clients outside this repository decode from the web API (docs/regression-confidence.md)" },
   { "paths": ["src/credentials/**", "src/agent/usage-credentials.ts", "src/mcp/credential-tools.ts"], "reason": "credentials" },
   { "paths": ["scripts/weakened-tests.mjs", "scripts/weakened-tests/**", "tests/weakened-tests.test.ts", ".github/workflows/**", "knip.jsonc", ".dependency-cruiser.mjs"], "reason": "CI and the weakened-tests guard: what checks a pull request", "guard": true }
 ]

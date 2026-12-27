@@ -2,8 +2,9 @@ name: Nightly
 
 # The deep versions of what ci.yml samples, once a night on main: every turn
 # ordering, ingress crashes at depth 2, more model-test runs on a new seed each
-# night, the unit suite in time zones far from UTC and run again, and the
-# browser tests slowed down and on WebKit. It never runs on a pull request and
+# night, the unit suite in time zones far from UTC and run again, the browser
+# tests slowed down and on WebKit, and the package installed with today's
+# dependencies. It never runs on a pull request and
 # is never a required check. When it is red on main it opens an issue, or
 # comments on the one still open (docs/regression-confidence.md).
 
@@ -218,11 +219,35 @@ jobs:
           name: browser-evidence-webkit
           path: test-results/
 
+  # The package installed as a user installs it: dependencies resolved from the
+  # registry today, not from the lockfile (scripts/install-smoke.mjs --fresh).
+  # A release of a dependency that breaks the install shows here, and on no
+  # pull request.
+  install-fresh:
+    name: install smoke, fresh dependencies
+    if: github.repository == 'shuaiyuan17/tomo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      # Builds, packs, installs and starts; nothing is published.
+      - run: npm run smoke:install -- --fresh
+
   # One open issue at a time: a red night on main opens it, or comments on the
   # one still open. Runs started by hand on another branch report nothing.
   report:
     name: report a red night
-    needs: [harness, unit, e2e-slow, e2e-webkit]
+    needs: [harness, unit, e2e-slow, e2e-webkit, install-fresh]
     if: ${{ !cancelled() && github.repository == 'shuaiyuan17/tomo' && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

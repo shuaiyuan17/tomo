@@ -9,6 +9,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk } from "../helpers/agent-harness.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { IPHONE_14 } from "../helpers/e2e-devices.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { expectSlide, slideFrames } from "../helpers/motion-frames.js";
@@ -18,7 +19,7 @@ import { STARTER_SCENE } from "../../src/home/starter.js";
 import { homeSnapshotSchema, HOME_SNAPSHOT_MAX_BYTES, type WebHome } from "../../src/web/protocol.js";
 import type { HomeScene } from "../../src/home/scene.js";
 import type { HomeStatus } from "../../src/home/status.js";
-import { boxValue } from "../helpers/e2e-box.js";
+import { animationsDone, boxValue } from "../helpers/e2e-box.js";
 
 /**
  * The Home page against the real web channel: `/api/v1/home`, its assets and
@@ -42,7 +43,7 @@ beforeEach(async () => {
   const supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0 });
   channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
   await channel.start();
-  url = `http://127.0.0.1:${supervisor.status().port}`;
+  url = `http://127.0.0.1:${(await webPort(supervisor))}`;
 });
 afterEach(async () => { await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); });
 
@@ -95,7 +96,7 @@ it("opens Home from the sidebar, loads three.js only then, and follows the statu
   const { page, served, violations } = await open({ viewport: { width: 1440, height: 900 } }, homeOf());
   const chunks: string[] = [];
   page.on("request", (request) => { if (/room-view-.*\.js$/.test(request.url())) chunks.push(request.url()); });
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: a window in which the room chunk must not be fetched
   expect(chunks).toHaveLength(0);
   await page.getByRole("button", { name: "Home" }).click();
   await browserExpect(page).toHaveURL(/#home$/);
@@ -117,7 +118,7 @@ it("opens Home from the sidebar, loads three.js only then, and follows the statu
 
   // An older status (by the daemon's clock) never replaces a newer one.
   publish({ type: "home-status", status: status({ at: Date.now() - 60_000 }) });
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: a window in which an older status must not show
   await browserExpect(caption(page)).toHaveText(/3 helpers/);
 
   publish({ type: "home-status", status: status({ cronAt: Date.now(), working: true, by: "cron", idleSince: undefined }) });
@@ -170,7 +171,7 @@ it("answers a home-look with a PNG inside the limit, re-reads on a home event, a
   await page.evaluate(() => { window.location.hash = ""; });
   await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toBeVisible();
   publish({ type: "home-look", requestId: crypto.randomUUID() });
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(500); // wait-ok: a window in which a hidden Home must not answer
   expect(served.snapshots).toHaveLength(1);
 }, ROOM_TEST_TIMEOUT_MS);
 
@@ -307,7 +308,7 @@ async function settled(page: Page): Promise<View> {
   for (let i = 0; i < 40; i++) {
     const now = (await page.getByTestId("home-view").getAttribute("data-view")) ?? "";
     if (now === last) break;
-    last = now; await page.waitForTimeout(150);
+    last = now; await page.waitForTimeout(150); // wait-ok: the interval of a poll that ends when the view stops changing
   }
   return viewOf(page);
 }
@@ -381,7 +382,7 @@ it("with reduced motion the view stops where the owner lets go (no glide)", asyn
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2 - 200, box.y + box.height / 2, { steps: 4 }); await page.mouse.up();
   const released = await viewOf(page);
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(600); // wait-ok: a window in which the view must not drift
   expect(await viewOf(page)).toEqual(released);
 }, ROOM_TEST_TIMEOUT_MS);
 
@@ -487,14 +488,13 @@ it("below 1440px the room is never squeezed between both side columns: the one o
     if (width === 1280) {
       // Narrowed into the overlay layout after the close transition's time, the rail (and what is typed in it) is the same one, never remounted.
       await page.locator("#tasks-rail").evaluate((el) => { (el as HTMLElement & { kept: boolean }).kept = true; });
-      await page.waitForTimeout(400);
+      await animationsDone(page);
       await page.setViewportSize({ width: 900, height: 760 });
-      await page.waitForTimeout(100);
+      await page.waitForTimeout(100); // wait-ok: a window in which the rail must not be remounted
       expect(await page.locator("#tasks-rail").evaluate((el) => (el as HTMLElement & { kept?: boolean }).kept)).toBe(true);
       // Now a dialog over the room, it takes focus in (once it is back on screen, a render after it was hidden).
       await browserExpect.poll(() => page.evaluate(() => !!document.activeElement?.closest("#tasks-rail"))).toBe(true);
       await page.setViewportSize({ width, height: 760 });
-      await page.waitForTimeout(100);
     }
     await chat.click();
     await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: false, rail: true, sideways: false });

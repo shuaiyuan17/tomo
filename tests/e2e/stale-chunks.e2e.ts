@@ -15,6 +15,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { solidPng } from "../helpers/png.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { uploadsDir } from "../../src/web/uploads.js";
@@ -54,7 +55,7 @@ beforeEach(async () => {
   await page.route(/\/assets\/study-/, async (route) => { await opened; await route.continue(); });
   preloads = false; loads = 0;
   page.on("domcontentloaded", () => { loads++; });
-  await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
   await browserExpect(page.getByText("Connected", { exact: true })).toBeAttached();
   await browserExpect.poll(() => readdirSync(kept, { withFileTypes: true }).some((entry) => entry.name === "current.json")).toBe(true);
 });

@@ -718,6 +718,20 @@ describe("ContextBlock: what a block's end reports (onEnded)", () => {
     expect(ended.mock.calls).toEqual([[KEY, { ran: 2, late: 0 }]]);
   });
 
+  it("counts as ran only what ran to a result: one that threw or failed is in neither count, one too late is counted as late", async () => {
+    const { gate, now, settle } = world();
+    const onEnded = vi.fn();
+    gate.onEnded(onEnded);
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    await gate.through(KEY, { kind: "ok" }, async () => true);
+    await gate.through(KEY, { kind: "threw" }, async () => { throw new Error("boom"); });
+    await gate.through(KEY, { kind: "failed" }, async () => false);
+    await gate.through(KEY, { kind: "late", late: () => true }, async () => false);
+    gate.open(KEY, "a turn reached the model");
+    await settle();
+    expect(onEnded.mock.calls).toEqual([[KEY, { ran: 1, late: 1 }]]);
+  });
+
   it("tells no end once shutdown has begun", async () => {
     const { gate, now, settle, release, ended } = busyWorld();
     gate.block(KEY, "gave-up", now() + 3_600_000);

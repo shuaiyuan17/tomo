@@ -99,7 +99,11 @@ export interface HeldTurnInfo {
 
 /** What became of the turns held in a block that ended, once they have all settled. */
 export interface BlockEnd {
-  /** Held turns that ran (the probe that ended the block among them). */
+  /**
+   * Held turns that ran to a result (the probe that ended the block among
+   * them). One that threw, failed, or was not run for another reason than
+   * lateness is in neither count: the owner's line stays short and true.
+   */
   ran: number;
   /** Held turns not run as too late. */
   late: number;
@@ -328,10 +332,10 @@ export class ContextBlock {
     const turns = [...(block.probeInFlight && block.probeTurn ? [block.probeTurn] : []), ...block.held];
     for (const turn of block.held.splice(0)) this.resume(key, turn, false);
     this.tellMayRun(key);
-    void Promise.allSettled(turns.map((t) => t.done)).then(() => {
+    void Promise.all(turns.map((t) => t.done)).then((ok) => {
       if (this.stopped) return;
-      const late = turns.filter((t) => this.wasLate(t)).length;
-      this.tellEnded(key, { ran: turns.length - late, late });
+      const late = turns.map((t) => this.wasLate(t));
+      this.tellEnded(key, { ran: ok.filter((ran, i) => ran && !late[i]).length, late: late.filter(Boolean).length });
     });
   }
 

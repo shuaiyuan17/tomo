@@ -16,6 +16,9 @@ import { CHANNEL_OUTBOUND, SourceIndex, definedTools } from "./helpers/audience-
 /** One type-checked program over src/, shared by every scan here. */
 const index = new SourceIndex();
 
+// A fixture tree is compiled inside its test, with the node types: seconds on a busy runner, where the default limit is five.
+const COMPILES = { timeout: 60_000 };
+
 /** A source tree in a temp dir, removed after the file's tests. */
 function fixtureTree(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), "tomo-audience-meta-"));
@@ -175,7 +178,7 @@ describe("every tool has a row", () => {
       ].join("\n"),
     });
 
-    it("finds a new tool in every string form, and reports a name with no literal type", () => {
+    it("finds a new tool in every string form, and reports a name with no literal type", COMPILES, () => {
       const { byFile, unresolved } = definedTools(new SourceIndex(root));
       const names = byFile.get("mcp/fake-tools.ts");
       expect(names).toEqual(["fake_constant_tool", "fake_literal_tool", "fake_quoted_tool", "fake_single_tool", "fake_template_tool"]);
@@ -291,7 +294,7 @@ describe("every outlet has a row", () => {
       ].join("\n"),
     });
 
-    it("finds a non-null call, an optional call, a call on getChannel(...)?. and a channel under any name; the channels themselves are not outlets of the agent", () => {
+    it("finds a non-null call, an optional call, a call on getChannel(...)?. and a channel under any name; the channels themselves are not outlets of the agent", COMPILES, () => {
       const found = new SourceIndex(root).channelOutletModules();
       expect([...found]).toEqual([["agent/new-outlet.ts", 4]]);
       expect([...found.keys()].filter((module) => !OUTLET_MODULES[module])).toEqual(["agent/new-outlet.ts"]);

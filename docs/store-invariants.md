@@ -92,7 +92,7 @@ Ranked by how much each could hide.
 | ST2 | Every link change lands whole or not at all, and says which. | One save per link mutator, re-read on a throw (except R4) | registry crash and faults (`mixed`, `false-ok`, `false-fail`: only N2) |
 | ST3 | No key has two active entries; a removed entry's stem is in the ledger first. | `setSdkSessionId` clears before it pushes; `ledger.remember` before forgetting (`clearSdkSessionId`, `cleanupExpired`, `migrateSessionKey`) | every registry run (`two-active:`, `unrecorded-stem:`) |
 | ST4 | No session is forgotten while its file exists, and no live session's file is deleted. | `stillReferenced`; ledger before forgetting | registry runs, the cleanup of a shared id among them (`forgot:`, `deleted-live:`) |
-| ST5 | Two processes never lose each other's registry change. | The lock from a forced fresh read to the save (`mutate`) | registry interleave (Q1 is the exception: no lock at all) |
+| ST5 | Two processes never lose each other's registry change. | The lock from a forced fresh read to the save (`mutate`) | registry interleave; findings `Q1 (fixed)` (a lock that cannot be created refuses) |
 | ST6 | `.bak` holds every link the registry holds once a start has run. | Backup after each link save; `seedBackup` at start; a backup without a `sessions` array is never used | registry runs (`bak-stale`, `bak-missing`); recovery from `.bak` |
 | ST7 | A start leaves no lock and no temp, and at most one `.corrupt-` name. | `release`; `sweepStaleTempFiles` at store start and in `data/` at daemon start; the aside link removed if the recovery write fails | every run (`lock-left`, `orphan-tmp`; N1 is the exception) |
 | ST8 | A re-key moves the transcript family, the notes and the link together, or the retry finishes it. | `transcriptFamilyMoves` + `moveWithoutClobber` (link, unlink), notes re-keyed in one transaction, registry last; the owner adoption retries | re-key: every kill and fault |
@@ -162,7 +162,7 @@ Fixed findings keep their ids; each is a short record under "Fixed" below.
 
 ## Questions and trade-offs
 
-- **Q1: a registry lock that cannot be created.** `mutate` and `save` run unlocked when the lock dir's `mkdir` fails with anything but a held lock, so the save reports the real error. If the mkdir fails and the save succeeds (a transient fault), another process's change in between is lost (findings `Q1`). A lasting fault makes the save fail anyway, so the fallback buys nothing there. Recommended: a link change refuses (throws) when the lock cannot be created, as it does on a timeout; bookkeeping skips.
+- **Q1 (fixed): a registry lock that cannot be created.** A lock dir whose `mkdir` fails with anything but a held lock is a refusal, as a held lock past the timeout is: a link change throws before it reads, bookkeeping logs and skips, and `save` throws. No path writes the registry without the lock. Tests: findings `Q1 (fixed)` (a link change, then its retry; bookkeeping).
 - **Q2: a run claimed before the owner removed or disabled the job still runs once.** Group turns and summoned turns already give the claim back while they wait in the queue and re-claim it with `dueBy` when they start (`enqueueCronTurn`, `runGroupBackgroundTurn` in `background-turns.ts`), so a removal or disable meanwhile wins. Only the plain DM path holds the claim through the wait, which can be minutes behind a long turn. Recommended: extend give-back-and-re-claim to the DM path.
 - **Q3 (fixed): durability of `pauses.json` and `summons.json`.** They are written with `fsync: true` (the temp file before the rename, the directory after it), as the registry is: a few hundred bytes, rare writes. Tests: findings `Q3 (fixed)`.
 
@@ -182,7 +182,7 @@ Fixed findings keep their ids; each is a short record under "Fixed" below.
 | failed bookkeeping save not marked dirty (M12); 0-byte registry with history starts empty (M11); corrupt keyed file reads as empty (M22) | killed (findings) | killed |
 | outcome retried in a loop within a tick (M28); a summon's activity never saved (M42) | killed (findings) | survived |
 | disabling keeps the next run (M30); `markStarted` claims a job no longer due (M35) | killed (`ghost-next`; the pin `ran-disabled` at new labels) | killed |
-| a lock that cannot be created refuses, Q1 fixed (M15); no forced re-read under the lock (M06) | killed (pin) | survived |
+| a lock that cannot be created is written without (M15); no forced re-read under the lock (M06) | killed (findings `Q1 (fixed)`) | survived |
 | atomic write without `fsync` (M17) | shape | killed |
 | `save` publishes unlocked when the lock is held (M13); a link change goes ahead unlocked on a lock timeout (M40) | survived | survived |
 | finished one-shot not deleted (M29); a stale run never skipped (M32); `jobs.json` imported again over the table (M33) | survived | killed |

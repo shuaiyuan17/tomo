@@ -14,7 +14,7 @@ import { transcriptFileStem } from "../src/sessions/transcript-names.js";
 import { fsSeam } from "./helpers/rewrite-fs-seam.js";
 import { advance, bury, makeStoreWorld, pinnedStore, runScenario } from "./helpers/store-harness.js";
 import {
-  activeId, BOB, CLI_CLEAR_GROUP, entries, N1, N2, newStore, OLD_DM, OWNER, REGISTRY_SCENARIOS, registryFixture, registryPath, S1, sdkIds, STUB, X1,
+  activeId, BOB, entries, N1, N2, newStore, OLD_DM, OWNER, REGISTRY_SCENARIOS, registryFixture, registryPath, S1, sdkIds, STUB, X1,
 } from "./helpers/store-registry.js";
 import { cronFixture, jobsByName } from "./helpers/store-cron.js";
 import { KEYED_SCENARIOS, pausedAfterRestart } from "./helpers/store-keyed.js";
@@ -140,19 +140,36 @@ describe("R4: a link change that failed stays in memory while a bookkeeping chan
   });
 });
 
-describe("Q1: a registry lock that cannot be created is written without it", () => {
-  it("another process's write between the unlocked read and the save is lost", async () => {
-    // The fault fires once: the read runs unlocked, the save takes the lock again and gets it.
+describe("Q1 (fixed): a registry lock that cannot be created refuses, as a held one does", () => {
+  it("the link change throws before it reads or writes anything, so no other process's change can be lost; the retry links it", async () => {
     await runScenario(S.LINK_STUB);
     const plan = { kind: "fault" as const, actor: "daemon", index: 1, code: "EACCES" as const };
     const probe = await runScenario(S.LINK_STUB, { plan });
     expect(probe.fired?.point.label).toBe("mkdir:registry.lock");
-    const afterRead = nth(probe.points, "readFile:registry") + 1;
-    const res = await runScenario(S.LINK_STUB, {
-      plan,
-      place: (w, c) => { seam.at("daemon", afterRead, () => seam.as("cli", () => CLI_CLEAR_GROUP.run(c, w))); },
-    });
-    expect(res.violations, pinnedStore("Q1")).toEqual(["lost-update:cli"]);
+    expect(String(probe.out.error)).toMatch(/EACCES/);
+    expect(probe.points.some((p) => p.label === "readFile:registry" && p.index > 1)).toBe(false);
+    expect(probe.violations).toEqual([]);
+    expect(activeId(entries(probe.world), STUB)).not.toBe(N1);
+    const store = newStore(probe.world, { cleanup: false });
+    store.setSdkSessionId(STUB, N1);
+    expect(activeId(entries(probe.world), STUB)).toBe(N1);
+  });
+
+  it("bookkeeping skips: the file is left as it was", () => {
+    const w = makeStoreWorld();
+    registryFixture(w);
+    const store = newStore(w, { cleanup: false });
+    const before = readFileSync(registryPath(w), "utf-8");
+    seam.reset();
+    seam.failing = { actor: "daemon", role: "registry.lock", code: "EACCES" };
+    try {
+      seam.as("daemon", () => {
+        expect(() => store.setChatTitle(STUB, "Renamed")).not.toThrow();
+        expect(() => store.setSdkSessionId(STUB, N1)).toThrow(/EACCES/);
+      });
+    } finally { seam.failing = null; }
+    expect(readFileSync(registryPath(w), "utf-8")).toBe(before);
+    seam.reset();
   });
 });
 

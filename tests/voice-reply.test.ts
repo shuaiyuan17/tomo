@@ -305,15 +305,16 @@ describe("voice alone", () => {
     const sendVoice = vi.fn(async () => {});
     let wanted = true;
     let made!: () => void;
+    let isMade = false;
     const madeNow = new Promise<void>((r) => { made = r; });
     const replier = createVoiceReplier({
-      synthesize: async () => { await new Promise((r) => setTimeout(r, 700)); writeFileSync(file, "x"); made(); return file; },
+      synthesize: async () => { await new Promise((r) => setTimeout(r, 700)); writeFileSync(file, "x"); isMade = true; made(); return file; },
       toOggOpus: async () => null,
     }, () => ({ language: "en-US", reply: true, replyInGroups: false }));
     setTimeout(() => { wanted = false; }, 50);
-    const started = Date.now();
     expect(await replier({ channel: { name: "telegram", sendVoice }, chatId: "c", isGroup: false }, "Hi.", { synthTimeoutMs: 20_000, shouldSend: () => wanted })).toBeNull();
-    expect(Date.now() - started).toBeLessThan(650);
+    // Before the voice was made, not by the clock: timers fire in order however loaded the machine.
+    expect(isMade).toBe(false);
     await madeNow;
     await new Promise((r) => setTimeout(r, 20));
     expect(sendVoice).not.toHaveBeenCalled();
@@ -333,14 +334,15 @@ describe("voice alone", () => {
 
   it("counts the Ogg/Opus copy in the cap: past it the channel gets null (and sends the M4A)", async () => {
     let ogg: string | null | undefined;
+    let oggMade = false;
     const replier = createVoiceReplier({
       synthesize: async () => { await new Promise((r) => setTimeout(r, 30)); return "/tmp/made.m4a"; },
-      toOggOpus: async () => { await new Promise((r) => setTimeout(r, 500)); return "/tmp/made.ogg"; },
+      toOggOpus: async () => { await new Promise((r) => setTimeout(r, 500)); oggMade = true; return "/tmp/made.ogg"; },
     }, () => ({ language: "en-US", reply: true, replyInGroups: false }));
-    const started = Date.now();
     await replier({ channel: { name: "telegram", sendVoice: async (_c, path, o) => { ogg = await o?.toOggOpus?.(path); } }, chatId: "c", isGroup: false }, "Hi.", { synthTimeoutMs: 100 });
     expect(ogg).toBeNull();
-    expect(Date.now() - started).toBeLessThan(400);
+    // Given up at the cap, before the copy was done.
+    expect(oggMade).toBe(false);
   });
 
   it("a voice given up on during the channel's conversion: the M4A and the Ogg copy deleted, no failure logged", async () => {

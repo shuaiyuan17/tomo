@@ -39,7 +39,7 @@ The session-kind behaviour table (what each kind of session does for Stop, `/new
 - `n/a: <why>`.
 - `declared-only: <allowed|denied>: <why>`: the decision is written down, but no test here checks it. The count of these cells is a measure to drive down.
 
-Today the matrix has 176 rows × 13 columns, 2,288 cells: 1,523 checked (none of them pinned), 265 declared-only, 500 n/a. The meta test holds the declared-only count to an exact number, so a check that lands forces it down.
+Today the matrix has 177 rows × 13 columns, 2,301 cells: 1,523 checked (none of them pinned), 276 declared-only, 502 n/a. The meta test holds the declared-only count to an exact number, so a check that lands forces it down.
 
 | Section | Rows | Checked | Declared-only | n/a |
 |---|---|---|---|---|
@@ -47,7 +47,7 @@ Today the matrix has 176 rows × 13 columns, 2,288 cells: 1,523 checked (none of
 | builtin | 19 | 228 | 0 | 19 |
 | source | 42 | 478 | 17 | 51 |
 | outlet | 15 | 93 | 44 | 58 |
-| event | 47 | 88 | 204 | 319 |
+| event | 48 | 88 | 215 | 321 |
 
 ## Mechanisms
 
@@ -117,7 +117,7 @@ The shared and group prompt variants drop the `MEMORY.md` lines that link into `
 
 Each says why it is not checked.
 
-- **Events: 204 cells.** Most `formatTomoEvent` producers put their note in the session they are about, with no audience mark of their own: their audience is the session's, which the `note-drain` rows check for the marks. Every producer that sets an owner mark is mapped by the meta test; ten are checked through the real producer. Three are declared, each because no world here reaches it: `skipped-message` (only when the owner cannot be reached at all), the forced compaction's memory pass (`force-compacted/memory-pass`, after a compaction run), and the restart replay's `inbox` notes (at start, from the durable inbox).
+- **Events: 215 cells.** Most `formatTomoEvent` producers put their note in the session they are about, with no audience mark of their own: their audience is the session's, which the `note-drain` rows check for the marks. Every producer that sets an owner mark is mapped by the meta test; ten are checked through the real producer. Three are declared, each because no world here reaches it: `skipped-message` (only when the owner cannot be reached at all), the forced compaction's memory pass (`force-compacted/memory-pass`, after a compaction run), and the restart replay's `inbox` notes (at start, from the durable inbox). The `pending-notes` line (11 cells), which stands for notes a failed turn carried, names them without their words, and is built in the drain from notes that already passed its holds: producing it needs a failed turn whose prompt the CLI's transcript shows, which no world here has. Its own checks are in `pending-notes-pointer` and the real CLI's in `cli-probe-context`.
 - **Outlets: 44 cells.**
   - The fixed harness notices (commands, activation, budget, summon expiry, permission prompts) are text from `src/i18n`, with no model text.
   - Reply text from a mixed or unattributable batch, a task, a space or a background turn is not driven end to end.

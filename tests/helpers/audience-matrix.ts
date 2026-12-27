@@ -478,6 +478,7 @@ const EVENT_ROWS: MatrixRow[] = [
   event("audience", { ...ownerOnlyEvent("audience switch/check, on the owner's DM"), summoned: ev(A, "it re-anchors a summoned turn's audience: group labels only"), mixed: ev(A, "the check names each audience in the batch: labels only") }),
   event("errors/delivery", { ...OWNER_MARKED, group: A, unsandboxed: A, fullAccess: A, bgGroup: A }),
   event("errors", chatSessionEvent("the session's own recent harness errors, drained into any turn on it (pending-notes-queue.ts); a failed delivery's note is its own row, errors/delivery")),
+  event("pending-notes", { ...chatSessionEvent("names, without their words, the notes and errors a failed turn on the same session carried and this turn drained (pending-notes-queue.ts pointerNote): a note held from this turn stays queued, so it names only what the turn may see"), taskOwner: ev(A, "a task's own notes, after its failed turn"), taskGroup: ev(A, "a task's own notes, after its failed turn") }),
   event("direct-send", chatSessionEvent("an echo of an earlier direct send into this conversation")),
   event("delegate", chatSessionEvent("a compose request from another session, carrying the caller's audience (originAudienceFor)")),
   event("undelivered-reply", chatSessionEvent("the session's own dropped reply, fixed text")),

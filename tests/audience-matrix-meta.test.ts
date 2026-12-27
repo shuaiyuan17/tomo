@@ -309,4 +309,4 @@ describe("the measure", () => {
   });
 });
 
-const DECLARED_ONLY_COUNT = 265;
+const DECLARED_ONLY_COUNT = 276;

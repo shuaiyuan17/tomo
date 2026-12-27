@@ -87,7 +87,7 @@ async function untilCompactionGivesUp(agent: Agent, tg: MockChannel): Promise<vo
   expect(forceCompactSession).toHaveBeenCalledTimes(FORCE_COMPACT_MAX_PER_HOUR);
 }
 
-const pausedNotices = (tg: MockChannel) => tg.sent.filter((m) => /automated turns there are paused/.test(m.text));
+const pausedNotices = (tg: MockChannel) => tg.sent.filter((m) => /are paused until it fits again/.test(m.text));
 
 describe("a session too full for a turn, after forced compaction gave up", () => {
   // The regression: every cron turn sent into such a session was refused for

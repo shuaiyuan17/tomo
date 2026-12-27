@@ -353,7 +353,7 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
         await fc.running("dm:owner");
       }
     };
-    const paused = () => made.deps.notifyOwner.mock.calls.filter((c) => /automated turns there are paused/.test(String(c[0])));
+    const paused = () => made.deps.notifyOwner.mock.calls.filter((c) => /are paused until it fits again/.test(String(c[0])));
     /** A refused turn, then the run it starts (if it starts one). */
     const refusedTurn = async (key = "dm:owner") => {
       const started = fc.maybeStart(key, refusedReading(), "prompt-too-long");
@@ -376,7 +376,7 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
     expect(paused()).toHaveLength(1);
     const text = String(paused()[0][0]);
     expect(text).toContain("your conversation");
-    expect(text).toMatch(/Your own messages still go through/);
+    expect(text).toMatch(/your own messages still go through/);
     expect(text).toMatch(/tomo lcm daily/);
     // More refused turns (the owner's own): no second notice, no "keeps filling up" beside it, no compaction.
     const runs = compact.mock.calls.length;
@@ -401,16 +401,23 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
   });
 
   it.each([
-    [undefined, /only the scheduled jobs are kept/, /skipped until its next time/],
-    ["zh-Hans", /只有定时任务会保留/, /错过太久的定时任务会跳过/],
-  ])("the paused notice (%s) says what a restart keeps and what is skipped", async (locale, kept, skipped) => {
+    [undefined, "⚠️ The context of your conversation is full, and Tomo could not compact it enough. Its automated turns (scheduled jobs, heartbeats, sub-session reports, system notices) are paused until it fits again; your own messages still go through. To fix it, run `tomo lcm prune-tools` and `tomo lcm daily` on that session, or start it fresh with /new. Tomo also tries again by itself."],
+    ["zh-Hans", "⚠️ 你的对话的上下文满了，Tomo 自己压缩也没能压下来。在恢复之前，这里的自动轮次（定时任务、心跳、子会话汇报、系统通知）先暂停；你自己发的消息照常处理。解决办法：对该会话跑 `tomo lcm prune-tools` 和 `tomo lcm daily`，或用 /new 重开。Tomo 也会自己再试。"],
+  ])("the paused notice (%s): what happened, that the owner's messages go through, what to do", async (locale, text) => {
     cfg.locale = locale;
     try {
       const { refusedTurn, deps } = gated();
       for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
-      const text = String(deps.notifyOwner.mock.calls.at(-1)?.[0]);
-      expect(text).toMatch(kept);
-      expect(text).toMatch(skipped);
+      expect(String(deps.notifyOwner.mock.calls.at(-1)?.[0])).toBe(text);
+    } finally {
+      cfg.locale = undefined;
+    }
+  });
+
+  it("names a dropped heartbeat in Chinese as the catalog does elsewhere", () => {
+    cfg.locale = "zh-Hans";
+    try {
+      expect(heldDroppedNotice([{ key: "dm:owner", category: "heartbeat" }])).toContain("（心跳）");
     } finally {
       cfg.locale = undefined;
     }
@@ -420,14 +427,14 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
     it("counts the dropped turns and names their kinds once each, in the order first seen", () => {
       expect(heldDroppedNotice([])).toBeNull();
       expect(heldDroppedNotice([{ key: "dm:owner", category: "heartbeat" }])).toBe(
-        "⚠️ Tomo stopped while 1 automated turn (heartbeat) was paused because a session's context was full. It was not run and will not be run after the restart. Scheduled jobs are kept and run at their time.",
+        "⚠️ Tomo stopped while 1 automated turn (heartbeat) was paused for a full context. It was dropped and will not run after the restart. Scheduled jobs stay due.",
       );
       expect(heldDroppedNotice([
         { key: "dm:owner", category: "subsessionReport" },
         { key: "dm:owner", category: "heartbeat" },
         { key: "imessage:g", category: "subsessionReport" },
       ])).toBe(
-        "⚠️ Tomo stopped while 3 automated turns (sub-session report and heartbeat) were paused because a session's context was full. They were not run and will not be run after the restart. Scheduled jobs are kept and run at their time.",
+        "⚠️ Tomo stopped while 3 automated turns (sub-session report and heartbeat) were paused for a full context. They were dropped and will not run after the restart. Scheduled jobs stay due.",
       );
     });
 
@@ -435,7 +442,7 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
       cfg.locale = "zh-Hans";
       try {
         expect(heldDroppedNotice([{ key: "dm:owner", category: "systemNotice" }, { key: "dm:owner", category: "restartNotice" }])).toBe(
-          "⚠️ Tomo 停止时，有 2 个自动轮次（系统通知和重启通知）因为会话上下文已满而在暂停中。它们没有运行，重启后也不会再运行。定时任务会保留，到时间照常运行。",
+          "⚠️ Tomo 停止时，有 2 个自动轮次（系统通知和重启通知）因为上下文已满而在暂停中。它们已被丢弃，重启后不会运行。定时任务仍按计划。",
         );
       } finally {
         cfg.locale = undefined;
@@ -761,7 +768,7 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
         refused: vi.fn((): "go" | "wait" => "go"),
       };
       const fc = new ForceCompactor({ ...deps, gate, now: () => now });
-      const paused = () => deps.notifyOwner.mock.calls.filter((c) => /automated turns there are paused/.test(String(c[0])));
+      const paused = () => deps.notifyOwner.mock.calls.filter((c) => /are paused until it fits again/.test(String(c[0])));
       const refused = async () => { fc.maybeStart("dm:owner", reading(990, 1000, false, 0), "prompt-too-long"); await fc.running("dm:owner"); now += 60_000; };
       for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refused();
       expect(gate.block).toHaveBeenCalledTimes(1);

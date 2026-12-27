@@ -523,7 +523,6 @@ interface RunArgs {
   quiet: boolean;
 }
 
-/** The owner's notice of a forced compaction that did not complete: what it changed, if anything. */
 // i18n-dynamic: notices:forceCompact.heldKind.*
 /**
  * What the owner is told when a shutdown dropped held turns (ContextBlock.stop):
@@ -538,6 +537,7 @@ export function heldDroppedNotice(dropped: readonly DroppedHeldTurn[]): OwnerTex
   return t("forceCompact.heldDropped", { count: dropped.length, kinds: list });
 }
 
+/** The owner's notice of a forced compaction that did not complete: what it changed, if anything. */
 function failedNotice(session: string, before: number, report: ForceCompactReport | null): OwnerText {
   const t = ownerT("notices");
   return report && changedAnything(report)

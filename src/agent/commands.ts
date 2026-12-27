@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Channel } from "../channels/types.js";
+import type { UnsavedReason } from "../sessions/keyed-json-file.js";
 import { config, CONFIG_BACKUP_PATH, CONFIG_PATH, RESTART_REASON_FILE } from "../config.js";
 import { rewriteTargetSync, writeFileAtomicSync } from "../fs-utils.js";
 import type { OwnerRouter } from "../router.js";
@@ -541,6 +542,8 @@ export class ChatCommandHandler {
         return;
       }
       this.deps.router.dismissGroup(channel.name, chatId);
+      // Read now: another write before the reply below must not change the answer.
+      const unsaved = this.deps.router.summonsUnsaved();
       this.deps.queuePendingNote(
         dmSessionKeyForIdentity(summoned),
         formatTomoEvent(
@@ -550,7 +553,7 @@ export class ChatCommandHandler {
         ),
       );
       await this.reply(channel, chatId, t("summon.dismissed"));
-      if (this.deps.router.summonsUnsaved()) await this.reply(channel, chatId, t("notSaved"));
+      await this.replyNotSaved(channel, chatId, unsaved);
       return;
     }
 
@@ -583,6 +586,7 @@ export class ChatCommandHandler {
     }
 
     this.deps.router.summonGroup(channel.name, chatId);
+    const unsaved = this.deps.router.summonsUnsaved();
     const expiryNote = config.summonExpiryMinutes > 0
       ? ` or after ${config.summonExpiryMinutes} minutes of group inactivity`
       : "";
@@ -598,7 +602,7 @@ export class ChatCommandHandler {
     await this.reply(channel, chatId, expiryNote
       ? t("summon.summonedExpiry", { owner: ownerDisplayName(identity), minutes: config.summonExpiryMinutes })
       : t("summon.summoned", { owner: ownerDisplayName(identity) }));
-    if (this.deps.router.summonsUnsaved()) await this.reply(channel, chatId, t("notSaved"));
+    await this.replyNotSaved(channel, chatId, unsaved);
   }
 
   /**
@@ -620,14 +624,16 @@ export class ChatCommandHandler {
     }
 
     if (command === "pause") {
-      if (this.deps.pauses.isPaused(rawKey)) {
+      // Not `isPaused`: a group whose pause is unknown is paused for real (in memory) by a /pause.
+      if (this.deps.pauses.state(rawKey) === "paused") {
         await this.reply(channel, chatId, t("pause.already"));
         return;
       }
       this.deps.pauses.pause(rawKey, senderName);
+      const unsaved = this.deps.pauses.unsavedReason();
       log.info({ channel: channel.name, chatId, sender: senderName }, "Group paused via /pause");
       await this.reply(channel, chatId, t("pause.paused"));
-      if (this.deps.pauses.hasUnsaved()) await this.reply(channel, chatId, t("notSaved"));
+      await this.replyNotSaved(channel, chatId, unsaved);
       return;
     }
 
@@ -635,9 +641,17 @@ export class ChatCommandHandler {
       await this.reply(channel, chatId, t("pause.notPaused"));
       return;
     }
+    const unsaved = this.deps.pauses.unsavedReason();
     log.info({ channel: channel.name, chatId, sender: senderName }, "Group resumed via /resume");
     await this.reply(channel, chatId, t("pause.resumed"));
-    if (this.deps.pauses.hasUnsaved()) await this.reply(channel, chatId, t("notSaved"));
+    await this.replyNotSaved(channel, chatId, unsaved);
+  }
+
+  /** After a /pause, /resume, /summon or /dismiss whose change is not on disk: until when it holds, and why. */
+  private async replyNotSaved(channel: Channel, chatId: string, unsaved: UnsavedReason | undefined): Promise<void> {
+    if (unsaved === undefined) return;
+    const t = ownerT("commands");
+    await this.reply(channel, chatId, unsaved === "unreadable" ? t("notSavedUnreadable") : t("notSaved"));
   }
 
   /** Gate for config-mutating commands (/model, /restore): the sender must be

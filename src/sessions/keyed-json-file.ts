@@ -16,6 +16,8 @@ import { log } from "../logger.js";
  */
 const UNSAVED_RETRY_MS = 60_000;
 
+export type UnsavedReason = "unreadable" | "failed";
+
 export class KeyedJsonFile<T> {
   private unreadable = false;
   private refusalLogged = false;
@@ -67,6 +69,12 @@ export class KeyedJsonFile<T> {
   /** A change this process holds is not in the file: it lasts only until the daemon restarts. */
   hasUnsaved(): boolean {
     return this.unsaved;
+  }
+
+  /** Why a change is not in the file: `unreadable` is for the whole run (nothing is written over a file that could not be read); `failed` is retried. */
+  unsavedReason(): UnsavedReason | undefined {
+    if (!this.unsaved) return undefined;
+    return this.unreadable ? "unreadable" : "failed";
   }
 
   /** Write `rows` (plus the rows that did not parse), or refuse while the file is unreadable. A failed write is logged and kept for `retryUnsaved` or the next change. */

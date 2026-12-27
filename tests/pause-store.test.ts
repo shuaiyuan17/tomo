@@ -82,6 +82,26 @@ describe("PauseStore", () => {
     expect(readFileSync(FILE, "utf-8")).toBe("{ not json\n");
   });
 
+  it("tells a known pause from an unknown one: unknown only for a group, while the file is unreadable, until a /pause or /resume there", () => {
+    writeFileSync(FILE, "{ not json\n");
+    const store = new PauseStore(FILE);
+    expect(store.state("telegram:-987")).toBe("unknown");
+    expect(store.state("dm:owner")).toBe("clear");
+    store.pause("telegram:-987", "John", 1000);
+    expect(store.state("telegram:-987")).toBe("paused");
+    expect(store.unsavedReason()).toBe("unreadable");
+    store.resume("telegram:-987");
+    expect(store.state("telegram:-987")).toBe("clear");
+    expect(store.state("telegram:-111")).toBe("unknown");
+    store.resume("telegram:-111");
+    expect(store.state("telegram:-111")).toBe("clear");
+
+    writeFileSync(FILE, JSON.stringify({ version: 1, pauses: { "telegram:-5": { pausedAt: 1 } } }));
+    const readable = new PauseStore(FILE);
+    expect(readable.state("telegram:-5")).toBe("paused");
+    expect(readable.state("telegram:-6")).toBe("clear");
+  });
+
   it("never overwrites a file it could not read", () => {
     new PauseStore(FILE).pause("telegram:-987", "John", 1000);
     const before = readFileSync(FILE, "utf-8");

@@ -1,5 +1,5 @@
 import { isRecord } from "../is-record.js";
-import { KeyedJsonFile } from "./keyed-json-file.js";
+import { KeyedJsonFile, type UnsavedReason } from "./keyed-json-file.js";
 
 export interface SummonEntry {
   /** Lowercased identity name whose dm: session owns the group. */
@@ -47,6 +47,10 @@ export class SummonStore {
   /** The last summons change is not on disk: it holds only until the daemon restarts. */
   hasUnsaved(): boolean {
     return this.file.hasUnsaved();
+  }
+
+  unsavedReason(): UnsavedReason | undefined {
+    return this.file.unsavedReason();
   }
 
   /**

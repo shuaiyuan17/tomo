@@ -1100,6 +1100,58 @@ describe("/pause and /resume", () => {
     await agent.stop();
   });
 
+  it("a /pause, /resume, /summon or /dismiss over a file that could not be read says nothing is saved this run", async () => {
+    const dataDir = join(mockConfig.tomoHome, "data");
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(join(dataDir, "pauses.json"), "");
+    writeFileSync(join(dataDir, "summons.json"), "");
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    await tg.simulateCommand("pause", GROUP, "Shuai", undefined, "12345");
+    await tg.simulateCommand("resume", GROUP, "Shuai", undefined, "12345");
+    await tg.simulateCommand("summon", GROUP, "Shuai", undefined, "12345");
+    await tg.simulateCommand("dismiss", GROUP, "Shuai", undefined, "12345");
+    const unreadable = "⚠️ This holds only until Tomo restarts: the file it is kept in could not be read when Tomo started, so Tomo saves nothing to it until it is fixed and Tomo restarts.";
+    expect(tg.sent.map((m) => m.text)).toEqual([
+      expect.stringContaining("is paused"), unreadable,
+      expect.stringContaining("Tomo is back"), unreadable,
+      expect.stringContaining("is now handling this group"), unreadable,
+      expect.stringContaining("Handed back"), unreadable,
+    ]);
+    expect(readFileSync(join(dataDir, "pauses.json"), "utf-8")).toBe("");
+    expect(readFileSync(join(dataDir, "summons.json"), "utf-8")).toBe("");
+    await agent.stop();
+  });
+
+  it.skipIf(process.getuid?.() === 0)("the not-saved answer is the command's own: a write that succeeds before the reply does not take it back", async () => {
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    const dataDir = join(mockConfig.tomoHome, "data");
+    mkdirSync(dataDir, { recursive: true });
+    const realSend = tg.send.bind(tg);
+    let healOnSend = false;
+    // The first reply's send runs with the directory writable again and saves another change: the second reply must still say "not saved".
+    tg.send = async (msg) => {
+      if (healOnSend) {
+        healOnSend = false;
+        chmodSync(dataDir, 0o700);
+        (agent as unknown as { parts: { pauses: { pause(key: string, by?: string): void } } }).parts.pauses.pause("telegram:-100999", "someone");
+      }
+      return realSend(msg);
+    };
+    chmodSync(dataDir, 0o500);
+    healOnSend = true;
+    try {
+      await tg.simulateCommand("pause", GROUP, "Shuai", undefined, "12345");
+    } finally {
+      chmodSync(dataDir, 0o700);
+    }
+    expect(tg.sent.map((m) => m.text)).toEqual([expect.stringContaining("is paused"), expect.stringContaining("could not be saved to disk")]);
+    await agent.stop();
+  });
+
   it("an unreadable pauses.json pauses every group, the owner is told at start, and /resume lifts it in one group until a restart", async () => {
     const dataDir = join(mockConfig.tomoHome, "data");
     mkdirSync(dataDir, { recursive: true });
@@ -1116,7 +1168,7 @@ describe("/pause and /resume", () => {
     expect(tg.delivered).toHaveLength(0);
 
     await tg.simulateCommand("resume", GROUP, "Shuai", undefined, "12345");
-    expect(tg.sent.map((m) => m.text)).toEqual([expect.stringContaining("Tomo is back"), expect.stringContaining("holds only until Tomo restarts")]);
+    expect(tg.sent.map((m) => m.text)).toEqual([expect.stringContaining("Tomo is back"), expect.stringContaining("could not be read when Tomo started")]);
     await tg.simulateMessage(groupMsg("answered after resume"));
     await drainQueue(agent);
     expect(tg.delivered.some((d) => d.text === "mock response")).toBe(true);

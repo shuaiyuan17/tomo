@@ -6,6 +6,7 @@ export const commands = {
   dmOnly: "⚠️ /{{command}} 只能在 owner 的私聊里使用。",
   groupOnly: "⚠️ /{{command}} 只能在群聊里使用。",
   notSaved: "⚠️ 这次更改没能存到磁盘上，只在 Tomo 重启前有效。之后这里有新消息时，Tomo 会再试着保存。",
+  notSavedUnreadable: "⚠️ 这次更改只在 Tomo 重启前有效：Tomo 启动时读不了保存它的文件，所以在文件修好、Tomo 重启之前，不会往里面存任何东西。",
   noOwner: "⚠️ 还没有设置 owner，/{{command}} 暂不可用。请在运行 Tomo 的电脑上执行 `tomo config`，把自己设为 owner（绑定你在这个渠道的账号），然后再试。",
   noOwnerRetry: "⚠️ 还没有设置 owner，/{{command}} 暂不可用。请在运行 Tomo 的电脑上执行 `tomo config`，把自己设为 owner（绑定你在这个渠道的账号），然后再发一次 /{{command}}。",
   sentToDm: "已发到你的私聊。",

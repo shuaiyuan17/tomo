@@ -11,6 +11,7 @@ import {
   spaceIdFromSessionKey,
 } from "./sessions/keys.js";
 import { SummonStore } from "./sessions/summon-store.js";
+import type { UnsavedReason } from "./sessions/keyed-json-file.js";
 import { log } from "./logger.js";
 import { isDmAllowlistEntry, isOwnerHandle, ownerBindings, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "./owner.js";
 
@@ -141,9 +142,9 @@ export class OwnerRouter {
     return dismissed;
   }
 
-  /** The last /summon or /dismiss is not on disk: it holds only until the daemon restarts. */
-  summonsUnsaved(): boolean {
-    return this.summons.hasUnsaved();
+  /** Set when the last /summon or /dismiss is not on disk: it holds only until the daemon restarts. */
+  summonsUnsaved(): UnsavedReason | undefined {
+    return this.summons.unsavedReason();
   }
 
   /** The (lowercased) name whose main session currently owns this group, if summoned. */

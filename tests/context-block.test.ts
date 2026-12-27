@@ -4,7 +4,7 @@ vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error:
 
 const { log } = await import("../src/logger.js");
 const {
-  ContextBlock, CONTEXT_BLOCK_MAX_HELD, CONTEXT_BLOCK_PROBE_GAP_MS, CONTEXT_BLOCK_RETRY_BASE_MS, CONTEXT_BLOCK_RETRY_CAP_MS,
+  ContextBlock, CONTEXT_BLOCK_MAX_HELD, CONTEXT_BLOCK_MAX_SILENT_PROBES, CONTEXT_BLOCK_PROBE_GAP_MS, CONTEXT_BLOCK_RETRY_BASE_MS, CONTEXT_BLOCK_RETRY_CAP_MS,
 } = await import("../src/agent/context-block.js");
 import type { ContextBlockDeps } from "../src/agent/context-block.js";
 import type { TurnEnd } from "../src/agent/deferred-group-turns.js";
@@ -641,6 +641,56 @@ describe("ContextBlock: the schedule's numbers", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("ContextBlock: turns whose result says nothing about size", () => {
+  it("a check step after a compaction that changed nothing costs one try: a silent result closes the gate as a refusal does", async () => {
+    const { gate, now, advance, settle, retryCompaction } = world();
+    retryCompaction.mockImplementation((key) => { queueMicrotask(() => gate.compacted(key, false)); return "started"; });
+    gate.block(KEY, "failed", now() + CONTEXT_BLOCK_RETRY_BASE_MS);
+    const at: number[] = [];
+    for (let i = 0; i < 200; i++) void gate.through(KEY, { kind: `relay-${i}` }, async () => { at.push(now()); return true; });
+    await settle();
+    for (let t = 0; t < 24 * 60; t++) await advance(60_000);
+    // One try per check step; the steps back off to four hours, with a compaction between two.
+    expect(at.length).toBeGreaterThan(0);
+    expect(at.length).toBeLessThanOrEqual(6);
+    for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!).toBeGreaterThanOrEqual(2 * CONTEXT_BLOCK_RETRY_BASE_MS);
+    expect(gate.state(KEY)?.phase).toBe("blocked");
+  });
+
+  it(`after a compaction that changed something, ${CONTEXT_BLOCK_MAX_SILENT_PROBES} silent results in a row close the gate, and the schedule compacts again`, async () => {
+    const { gate, now, advance, settle, retryCompaction } = world();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    const ran: string[] = [];
+    for (let i = 0; i < 10; i++) void gate.through(KEY, { kind: `t${i}` }, async () => { ran.push(`t${i}`); return true; });
+    await settle();
+    gate.compacted(KEY, true);
+    await settle();
+    for (let t = 0; t < 60; t++) await advance(60_000);
+    expect(ran).toEqual(["t0", "t1", "t2"]);
+    expect(gate.state(KEY)).toMatchObject({ phase: "blocked" });
+    expect(gate.state(KEY)?.held).toHaveLength(7);
+    // The next step is a compaction, not another try.
+    const calls = retryCompaction.mock.calls.length;
+    for (let t = 0; t < 4 * 60 && retryCompaction.mock.calls.length === calls; t++) await advance(60_000);
+    expect(retryCompaction.mock.calls.length).toBe(calls + 1);
+    expect(ran).toHaveLength(3);
+  });
+
+  it("a new compaction that changed something starts the count again", async () => {
+    const { gate, now, advance, settle } = world();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    const ran: string[] = [];
+    for (let i = 0; i < 10; i++) void gate.through(KEY, { kind: `t${i}` }, async () => { ran.push(`t${i}`); return true; });
+    await settle();
+    gate.compacted(KEY, true);
+    for (let t = 0; t < 20; t++) await advance(60_000);
+    expect(ran).toHaveLength(3);
+    gate.compacted(KEY, true);
+    for (let t = 0; t < 20; t++) await advance(60_000);
+    expect(ran).toHaveLength(6);
   });
 });
 

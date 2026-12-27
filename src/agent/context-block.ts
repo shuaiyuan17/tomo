@@ -14,7 +14,8 @@ import type { BackoffTimers } from "./keyed-backoff.js";
  *   probing  a compaction changed the file (the compactor's own retry, a
  *            `tomo lcm` run by hand, a /rewind): ONE automated turn runs, the
  *            oldest waiting first. Its result decides: reached the model, the
- *            block ends; refused for size, blocked again.
+ *            block ends; refused for size, blocked again. A result that says
+ *            neither lets another turn try after a gap, a few times at most.
  *
  * The block ends when a turn on the session reaches the model, or the
  * session starts over (/new). The waiting turns then go back through the
@@ -49,6 +50,13 @@ export const CONTEXT_BLOCK_RETRY_BASE_MS = 30 * 60_000;
 export const CONTEXT_BLOCK_RETRY_CAP_MS = 4 * 60 * 60_000;
 /** Between two probes whose result said nothing about size, and before asking again for a compaction that could not start. */
 export const CONTEXT_BLOCK_PROBE_GAP_MS = 5 * 60_000;
+/**
+ * Probes in a row whose result said nothing about size before the gate closes
+ * again. Such a result never reached the API with tokens in (the turn threw,
+ * was stopped, or ended in the CLI): it is no proof the session fits, so the
+ * gate does not open on it; past this many the schedule takes over again.
+ */
+export const CONTEXT_BLOCK_MAX_SILENT_PROBES = 3;
 /** Waiting turns per session; one more is refused (and logged) rather than kept. */
 export const CONTEXT_BLOCK_MAX_HELD = 200;
 
@@ -141,6 +149,8 @@ interface Block {
   checking: boolean;
   /** A compaction this started has not reported its end (`compacted`). */
   retryRunning: boolean;
+  /** Probes in this probing phase whose result said nothing about size. */
+  silentProbes: number;
   /** The held turn running as the probe, while it runs. */
   probeTurn?: HeldTurn;
   retryTimer?: unknown;
@@ -232,7 +242,7 @@ export class ContextBlock {
       return false;
     }
     const now = this.now();
-    const block: Block = { reason, since: now, phase: "blocked", probeInFlight: false, nextProbeAt: 0, failures: 0, retryAt: 0, tryNext: false, checking: false, retryRunning: false, held: [], logged: new Set() };
+    const block: Block = { reason, since: now, phase: "blocked", probeInFlight: false, nextProbeAt: 0, failures: 0, retryAt: 0, tryNext: false, checking: false, retryRunning: false, silentProbes: 0, held: [], logged: new Set() };
     this.blocks.set(key, block);
     this.armRetry(key, block, Math.max(retryAt, now));
     log.warn({ sessionKey: key, reason, retryAt: new Date(block.retryAt).toISOString() },
@@ -269,6 +279,7 @@ export class ContextBlock {
     block.checking = checking;
     if (block.phase !== "probing") {
       block.phase = "probing";
+      block.silentProbes = 0;
       block.nextProbeAt = this.now();
       log.info({ sessionKey: key, why, waiting: block.held.length }, "Context block: one automated turn will try the session");
     }
@@ -527,12 +538,28 @@ export class ContextBlock {
     }
   }
 
-  /** The probe is over. Its verdict came through `open` or `refused`; without one, another turn may try after a gap. */
+  /**
+   * The probe is over. Its verdict came through `open` or `refused`. Without
+   * one, another turn may try after a gap; but a check step gets one try,
+   * and a compaction CONTEXT_BLOCK_MAX_SILENT_PROBES, before the gate closes
+   * again as on a refusal.
+   */
   private probeEnded(key: string, block: Block): void {
     if (this.blocks.get(key) !== block) return;
     block.probeInFlight = false;
     block.probeTurn = undefined;
     if (block.phase !== "probing") return;
+    block.silentProbes++;
+    if (block.checking || block.silentProbes >= CONTEXT_BLOCK_MAX_SILENT_PROBES) {
+      block.phase = "blocked";
+      block.checking = false;
+      block.failures++;
+      this.clearProbeTimer(block);
+      this.armRetry(key, block, this.now() + this.retryDelay(block));
+      log.info({ sessionKey: key, probes: block.silentProbes, waiting: block.held.length, retryAt: new Date(block.retryAt).toISOString() },
+        "Context block: the turns that tried the session said nothing about its size; automated turns stay paused");
+      return;
+    }
     block.nextProbeAt = this.now() + CONTEXT_BLOCK_PROBE_GAP_MS;
     this.clearProbeTimer(block);
     block.probeTimer = this.timers.set(() => {

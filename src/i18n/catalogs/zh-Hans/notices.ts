@@ -10,6 +10,8 @@ export const notices = {
     partial: "⚠️ {{session}}的上下文满了（{{before}}%）。Tomo 自己压缩了一部分（现在约 {{after}}%），但没能做完，详情见日志。",
     stillOver: "⚠️ Tomo 强制压缩了{{session}}（{{before}}% → 约 {{after}}%），但下一轮仍被判太长。卡在：压缩后 CLI 的长度检查。手动办法：对该会话跑 `tomo lcm prune-tools` 和 `tomo lcm daily`，或用 /new 重开。",
     failed: "⚠️ {{session}}的上下文满了（{{before}}%），Tomo 没能自己压缩它（卡在 prune/总结/归档改写）。什么都没改，详情见日志（\"Forced compaction result\"）。手动办法：对该会话跑 `tomo lcm prune-tools` 和 `tomo lcm daily`，或 /new。",
+    waiting: "⚠️ {{session}}的上下文满了（{{before}}%），Tomo 没能压缩完（现在约 {{after}}%）：总结用的模型暂时不可用（额度用完，或连不上服务）。剩下的历史原样保留；Tomo 会在 {{time}} 之后再试，并一直重试到模型恢复。这之前可能无法回复，也可以用 /new 重开。",
+    waitingHeld: "在恢复之前，这里的自动轮次（定时任务、心跳、子会话汇报、系统通知）先等着；你自己发的消息照常处理。",
     gaveUp: "⚠️ {{session}}的上下文一直在涨满：过去一小时 Tomo 已经强制压缩了 {{count}} 次，暂时不再尝试。请看一下。",
     paused: "⚠️ {{session}}的上下文满了，Tomo 自己压缩也没能压下来。在恢复之前，这里的自动轮次（定时任务、心跳、子会话汇报、系统通知）先暂停；你自己发的消息照常处理。解决办法：对该会话跑 `tomo lcm prune-tools` 和 `tomo lcm daily`，或用 /new 重开。Tomo 也会自己再试。",
     resumed: "✅ {{session}}的上下文又放得下了，自动轮次已恢复。",
@@ -104,6 +106,7 @@ export const notices = {
     recoveryAuth: "恢复方法：在运行 Tomo 的 Mac 上执行 `tomo login`，再执行 `tomo restart`。在 Telegram 或 iMessage 私聊里发送 /login 也可以（由 Tomo 直接处理，不需要模型回合）。",
     recoveryUsageLimit: "恢复方法：等用量窗口重置（/usage 可以看到时间）。",
     recoveryTransientWake: "恢复方法：不用处理。API 繁忙或在限流，Claude Code 已经重试过几次；Tomo 会在大约 {{minutes}} 分钟后再试一次，补上没回的消息。",
+    recoveryTransientTaskWake: "恢复方法：不用处理。API 繁忙或在限流，Claude Code 已经重试过几次。任务的汇报还没读到之前，Tomo 会一直再试：接下来十分钟内试几次，之后间隔拉长（15、30、60、120 分钟后，然后每小时一次）。",
     recoveryTransient: "恢复方法：不用修什么。API 繁忙或在限流，Claude Code 已经重试过几次。Tomo 不会自己重跑这个回合：消息留在对话里，等那里的下一个回合读到；定时任务只按它自己的计划和重试规则再跑。如果一直出现，查看 Tomo 日志（~/.tomo/logs/tomo.log）。",
     recoveryOther: "恢复方法：查看 Tomo 日志（~/.tomo/logs/tomo.log）了解详情。",
   },
@@ -170,5 +173,11 @@ export const notices = {
     budgetOwner: "{{group}} 今天的预算用完了（按标价估算 ${{spent}} / ${{limit}}）。群里收到一条简短提示，明天之前不再回复。要调整：Study → Groups，或改它 policy 里的 budget.dailyUsd。",
     strictUnsent: "{{group}}：Tomo 写了一段回复，但没有发出去。这个群开了严格模式（policy 里的 strictDelivery），正文不会发到群里；提醒过一次后，它还是没有用 send_message 把这段话发出去。这段话没有发到群里（它用 send_message 发过的消息都已送达）；它第一次写的内容在这个群的记录里，标着 [not delivered]。",
     budgetOwnerUnknown: "{{group}} 设了每日预算 ${{limit}}，但 Tomo 读不到今天的花费，只能按已用完处理：群里收到一条简短提示，明天之前不再回复。请检查 ~/.tomo/data/usage 下的用量记录。",
+  },
+  groupTools: {
+    tooManyFolders: "⚠️ 群组暂时用不了 shell 和文件工具。为了不让群组改写你的 CLAUDE.md 引用的文件，Tomo 会在工作区（{{workspace}}）里查找它们，但那里的文件夹超过 {{limit}} 个，多到查不完。请移走或删掉一些文件夹（node_modules、.venv 这类文件夹不计入）。文件夹最多的地方（括号里是其中的文件夹和文件数）：\n{{largest}}\n数量降到上限以下后，群组会自动恢复这些工具。你自己的对话不受影响。",
+    tooSlow: "⚠️ 群组暂时用不了 shell 和文件工具。为了不让群组改写你的 CLAUDE.md 引用的文件，Tomo 会在工作区（{{workspace}}）里查找它们，但这次查找超过了 {{seconds}} 秒，只好停下。可能有程序在不停地增删那里的文件夹，也可能文件夹实在太多。找到最多的地方（括号里是其中的文件夹和文件数）：\n{{largest}}\n下次查找能按时完成后，群组会自动恢复这些工具。你自己的对话不受影响。",
+    tooManyImports: "⚠️ 群组暂时用不了 shell 和文件工具。你的 CLAUDE.md 引用的文件（连同它们再引用的）超过 {{limit}} 个，Tomo 数到这里就停了，无法判断哪些文件不能让群组改写。请减少引用；降到上限以下后，群组会自动恢复这些工具。你自己的对话不受影响。",
+    unreadable: "⚠️ 群组暂时用不了 shell 和文件工具：Tomo 读不了你的工作区（{{workspace}}），找不到你的 CLAUDE.md 引用的文件（{{code}}），因此无法判断哪些文件不能让群组改写。请检查这个文件夹及其权限；能读取后，群组会自动恢复这些工具。你自己的对话不受影响。",
   },
 } satisfies Translation<typeof en>;

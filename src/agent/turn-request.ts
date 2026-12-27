@@ -1,5 +1,6 @@
 import type { SDKMessageOrigin, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { UsageAttribution } from "../usage/ledger.js";
+import type { SentPrompt } from "./context-view.js";
 import type { OnModelHolds } from "./model-holds.js";
 
 /**
@@ -50,7 +51,7 @@ interface SteerJoin {
    *  then on it may run even with no echo, so it must never be re-sent. */
   onHandedOff?: () => void;
   /** See MessageRequest.onPromptHandedOff (any steered input, not only web). */
-  onPromptHandedOff?: () => void;
+  onPromptHandedOff?: (sent?: SentPrompt) => void;
   /** See TurnRequest.onFolded (any steered input, not only web). */
   onFolded?: TurnRequest["onFolded"];
   /** See TurnRequest.onNotRun. */
@@ -115,7 +116,7 @@ export interface SendOptions extends TurnInputOptions {
   silentDelivery?: boolean;
   replyContext?: ReplyContext;
   /** See MessageRequest.onPromptHandedOff. */
-  onPromptHandedOff?: () => void;
+  onPromptHandedOff?: (sent?: SentPrompt) => void;
   /** See TurnRequest.onNotRun. */
   onNotRun?: () => void;
   /**
@@ -189,8 +190,8 @@ export interface TurnRequest {
 
 export interface MessageRequest extends TurnRequest {
   message: SDKUserMessage;
-  /** The SDK took the prompt: the first moment the model can act on it. Not called if the session dies first. */
-  onPromptHandedOff?: () => void;
+  /** The SDK took the prompt: the first moment the model can act on it. Not called if the session dies first. `sent`: how its transcript names it (none: not a Claude session). */
+  onPromptHandedOff?: (sent?: SentPrompt) => void;
   /** See TurnInputOptions.onModelHolds. */
   onModelHolds?: OnModelHolds;
 }

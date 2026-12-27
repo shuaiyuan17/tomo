@@ -1,11 +1,13 @@
 // The memory tools' operations: synchronous read → check → keep → write → record.
 import { linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 import { ContentFileError, readContentFile, type ContentFileRules } from "./content-file.js";
 import { localDateTag } from "../lcm/blocks.js";
 import { landsInPrivate } from "../agent/private-memory-reach.js";
 import { isInside, isInsideExact } from "../agent/permission-paths.js";
+import { INSTRUCTION_NAME_REFUSAL, isInstructionFileName, ownerInstructionWriteRefusal } from "../agent/owner-instructions.js";
 import {
   collectMemoryFiles,
   coreSize,
@@ -84,6 +86,8 @@ export const SUBSESSION_WRITE_FOLDER = "projects";
 
 export interface MemoryStoreOptions {
   memoryDir: string;
+  /** The workspace the owner's sessions run in, as configured: where their instruction files are found (agent/owner-instructions.ts). Default: the folder `memoryDir` is named in. */
+  workspaceDir?: string;
   historyDir: string;
   now?: () => number;
   /** Where `content_file` may read from; absent: content files are refused. */
@@ -457,6 +461,19 @@ export class MemoryStore {
     if (access.privateBarred && access.outsideGroupAllowed && isOtherGroupMemoryPath(relative(root, real).split(sep).join("/"), access.groupDir)) {
       throw new MemoryToolError(OTHER_GROUP_REFUSAL);
     }
+    if (access.privateBarred) this.refuseInstructions(real);
+  }
+
+  /**
+   * A group's write of a file named as an instruction file, as the shell may not
+   * (group-fs-policy.ts, writeDenyAnywhere), or of one the owner's CLAUDE.md
+   * imports: either would be read into the owner's session as instructions.
+   */
+  private refuseInstructions(real: string): void {
+    if (isInstructionFileName(basename(real))) throw new MemoryToolError(INSTRUCTION_NAME_REFUSAL);
+    // The configured workspace, never one derived from `root`, which is memory/'s real path and may lie elsewhere.
+    const refusal = ownerInstructionWriteRefusal(real, this.opts.workspaceDir ?? dirname(this.opts.memoryDir), homedir());
+    if (refusal) throw new MemoryToolError(refusal);
   }
 
   /** Never throws: bookkeeping does not fail the owner's write. */

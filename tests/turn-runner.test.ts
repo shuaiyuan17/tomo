@@ -1170,12 +1170,13 @@ describe("TurnRunner: an error the policy kept out of the chat", () => {
     const reports: unknown[][] = [];
     const busy = "API Error: Server is temporarily limiting requests (not your usage limit) · Too many requests";
     const fail = async () => { throw new SdkResultError(busy, "success", [], 1, { kind: "rate_limit", nothingRan: true }); };
-    for (const armed of [true, false]) {
+    for (const armed of ["group", "task", undefined] as const) {
       const h = makeHarness(fail, { reportSuppressedError: (...args) => { reports.push(args); } });
       await h.runner.runTurn(sendSpec(h, { errors: { ...noteOnly(), onUsageLimit: () => armed } }));
     }
     expect(reports).toEqual([
-      ["telegram:123", ownerNotice, busy, { apiError: { kind: "rate_limit" }, wakeArmed: true }],
+      ["telegram:123", ownerNotice, busy, { apiError: { kind: "rate_limit" }, wakeArmed: "group" }],
+      ["telegram:123", ownerNotice, busy, { apiError: { kind: "rate_limit" }, wakeArmed: "task" }],
       ["telegram:123", ownerNotice, busy, { apiError: { kind: "rate_limit" } }],
     ]);
   });

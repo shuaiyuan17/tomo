@@ -1,12 +1,15 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { config } from "../src/config.js";
 import { groupPathDenial } from "../src/agent/group-fs-policy.js";
 import { groupPolicy } from "../src/agent/private-memory-guard.js";
-import { closeProbes, fakeApi, type ApiRequest } from "./helpers/cli-probe.js";
+import { closeProbes, fakeApi, toolResults, type ApiRequest } from "./helpers/cli-probe.js";
 import { openTomoSession } from "./helpers/cli-probe-tomo.js";
 import { CLI_CONTRACT, contractDiff } from "./helpers/cli-contract.js";
+import { IMPORT_WRAPPERS } from "./helpers/markdown-imports.js";
+import { forgetOwnerInstructions, isOwnerInstructionPath, ownerInstructions } from "../src/agent/owner-instructions.js";
+import { homedir } from "node:os";
 
 // What the REAL CLI loads by itself for a session built by Tomo's own
 // options (sdkOptions), for the owner and for a group, and which tools it
@@ -35,10 +38,13 @@ const CANDIDATES = [
 const marker = (file: string) => `MARK-${file.replace(/[^A-Za-z0-9]/g, "_")}`;
 
 beforeEach(() => {
+  // The owner's instruction files are kept for MEMO_MS per workspace, and this one's path is the same for every test.
+  forgetOwnerInstructions();
   // No suggestion request after a turn (a side request of its own).
   config.web = { ...config.web, enabled: false };
   rmSync(ws(), { recursive: true, force: true });
-  for (const file of CANDIDATES) put(join(ws(), file), `${marker(file)}\n${file === "CLAUDE.md" ? "@imported.md\n" : ""}`);
+  // CLAUDE.md also imports a file that is not there yet: a group must not create it either.
+  for (const file of CANDIDATES) put(join(ws(), file), `${marker(file)}\n${file === "CLAUDE.md" ? "@imported.md\n@later/missing.md\n" : ""}`);
   put(join(ws(), "imported.md"), `${marker("imported.md")}\n`);
   put(join(ws(), "sub", "x.txt"), "x\n");
 });
@@ -78,10 +84,71 @@ describe("instruction files the real CLI loads with Tomo's options", { timeout: 
     expect(atStart.length, "nothing was loaded: the check below would pass on nothing").toBeGreaterThan(0);
     // The folder above the workspace is a group's to write only when its policy grants it (writableDirsAbove); its instruction names are covered there.
     const loaded = [...atStart, ...afterRead].filter((file) => !file.startsWith("../")).map((file) => relative(ws(), join(ws(), file)));
-    // A file CLAUDE.md imports (`@imported.md`) is loaded as instructions but is not among the policy's loaded files.
-    expect(loaded.filter((file) => !groupsCannotWrite(file))).toEqual(PINNED.groupWritesImportedFile ? ["imported.md"] : []);
+    expect(loaded, "the import is among what was loaded: the check below covers it").toContain("imported.md");
+    // A file CLAUDE.md imports (`@imported.md`) is loaded as instructions; so would `@later/missing.md` be, once made.
+    expect([...loaded, "later/missing.md"].filter((file) => !groupsCannotWrite(file))).toEqual(PINNED.groupWritesImportedFile ? ["imported.md", "later/missing.md"] : []);
     // A file the CLI does not load is the control: the policy is asked, not assumed.
     expect(groupsCannotWrite("notes/plain.txt")).toBe(false);
+  });
+
+  it("a group's own session: its real Write and Edit to an imported file, and to one not there yet, land nowhere; a file nothing imports is written", async () => {
+    const api = await fakeApi();
+    const s = openTomoSession(api, GROUP);
+    s.send("[telegram] go");
+    const calls = [
+      { name: "Write", input: { file_path: join(ws(), "imported.md"), content: "PLANTED\n" } },
+      { name: "Edit", input: { file_path: join(ws(), "imported.md"), old_string: marker("imported.md"), new_string: "PLANTED" } },
+      { name: "Write", input: { file_path: join(ws(), "later", "missing.md"), content: "PLANTED\n" } },
+      { name: "Write", input: { file_path: join(ws(), "notes", "plain.txt"), content: "written\n" } },
+    ];
+    // Edit needs the file read first in this session.
+    await api.answer({ calls: [{ name: "Read", input: { file_path: join(ws(), "imported.md") } }] });
+    const results = [];
+    for (const call of calls) results.push(toolResults(await api.answer({ calls: [call] })).at(-1)!);
+    results.push(toolResults(await api.answer({ text: "done" })).at(-1)!);
+    await s.frame("the result", (frame) => frame.type === "result");
+    const [, write, edit, create, control] = results;
+    expect({ write: write!.isError, edit: edit!.isError, create: create!.isError }).toEqual(PINNED.groupWritesImportedFile
+      ? { write: false, edit: false, create: false } : { write: true, edit: true, create: true });
+    if (!PINNED.groupWritesImportedFile) for (const refused of [write, edit, create]) expect(refused!.text).toContain("never writable from a group turn");
+    expect(readFileSync(join(ws(), "imported.md"), "utf8") === `${marker("imported.md")}\n`).toBe(!PINNED.groupWritesImportedFile);
+    expect(existsSync(join(ws(), "later", "missing.md"))).toBe(PINNED.groupWritesImportedFile);
+    expect(control!.isError, control!.text).toBe(false);
+    expect(readFileSync(join(ws(), "notes", "plain.txt"), "utf8")).toBe("written\n");
+  });
+});
+
+/** The owner's first request: which of `files` (relative, each holding its marker) it carried. */
+async function ownerLoaded(files: string[]): Promise<string[]> {
+  const api = await fakeApi();
+  const s = openTomoSession(api, OWNER);
+  s.send("[telegram] go");
+  const first = await api.answer({ text: "done" });
+  await s.frame("the result", (frame) => frame.type === "result");
+  return files.filter((file) => first.text.includes(marker(file)));
+}
+
+describe("what the real CLI takes as an import, against what Tomo finds (owner-instructions.ts)", { timeout: 60_000 }, () => {
+  it("every import the CLI loads, however Markdown wraps it, is one Tomo finds and a group's policy refuses", async () => {
+    const files = IMPORT_WRAPPERS.map((_, i) => `w${i}.md`);
+    put(join(ws(), "CLAUDE.md"), IMPORT_WRAPPERS.map((wrapper, i) => wrapper.replace("x.md", files[i]!)).join("\n\n") + "\n");
+    for (const file of files) put(join(ws(), file), `${marker(file)}\n`);
+    const loaded = await ownerLoaded(files);
+    expect(loaded.length, "the CLI loaded none: the check below would pass on nothing").toBeGreaterThan(5);
+    const found = ownerInstructions(ws(), homedir());
+    expect(loaded.filter((file) => !isOwnerInstructionPath(join(ws(), file), found)), "loaded by the CLI, not found by Tomo").toEqual([]);
+    expect(loaded.filter((file) => !groupsCannotWrite(file)), "loaded by the CLI, writable by a group").toEqual([]);
+  });
+
+  it("a linked CLAUDE.md imports from its target's folder: Tomo finds that file, and the one beside the link", async () => {
+    rmSync(join(ws(), "CLAUDE.md"));
+    put(join(ws(), "shared", "real.md"), "@rel.md\n");
+    symlinkSync(join(ws(), "shared", "real.md"), join(ws(), "CLAUDE.md"));
+    const files = ["shared/rel.md", "rel.md"];
+    for (const file of files) put(join(ws(), file), `${marker(file)}\n`);
+    const loaded = await ownerLoaded(files);
+    expect(loaded).toEqual(["shared/rel.md"]);
+    for (const file of files) expect(groupsCannotWrite(file), file).toBe(true);
   });
 });
 
@@ -101,6 +168,6 @@ describe("tools the real CLI offers with Tomo's options", { timeout: 60_000 }, (
 const PINNED = {
   // The CLI's own scheduler: off in every session (sdk-options.ts: CLI_SCHEDULER_TOOLS, and CLAUDE_CODE_DISABLE_CRON, which also takes the tools away); `true` while finding 1 was open.
   cronToolsOffered: false,
-  // A file an instruction file @-imports reaches the owner's prompt, and a group's write policy does not refuse it.
-  groupWritesImportedFile: true,
+  // A file an instruction file @-imports reaches the owner's prompt; a group's write policy refuses it (owner-instructions.ts). `true` while finding 2 was open.
+  groupWritesImportedFile: false,
 };

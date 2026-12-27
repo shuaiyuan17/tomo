@@ -38,6 +38,7 @@ import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-
 import { agentEnv, installAgentTestHooks, mockConfig, mockWorkspace, resetConfig } from "./helpers/agent-harness.js";
 import { useMachineTempDir } from "./helpers/machine-temp-dir.js";
 import { buildSdkEnv, sdkOptions, type SessionContext } from "../src/agent/sdk-options.js";
+import { CLI_CREDENTIAL_ENV } from "../src/agent/cli-credential-env.js";
 import { todosDir } from "../src/todos/store.js";
 
 installAgentTestHooks();
@@ -53,6 +54,7 @@ const ENV_READ = [
   "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
   "CLAUDE_CODE_DISABLE_FILE_MENTIONS",
   "CLAUDE_CODE_DISABLE_CRON",
+  "CLAUDE_CODE_EAGER_FLUSH",
   "CLAUDE_CODE_TMPDIR",
   "CLAUDE_CODE_SILENT_TURN_REMINDER",
   "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
@@ -63,7 +65,9 @@ const ENV_READ = [
   "TOMO_SESSION_KEY",
   "TOMO_DAEMON_PID",
   "TOMO_LOG_FILE",
-] as const;
+  // The credential names it removes from some child (cli-credential-env.ts).
+  ...Object.keys(CLI_CREDENTIAL_ENV).filter((name) => CLI_CREDENTIAL_ENV[name]![0] !== "pass"),
+];
 
 /** A daemon env that already carries every one of them. */
 const INHERITED: Record<string, string> = {
@@ -72,6 +76,7 @@ const INHERITED: Record<string, string> = {
   DISABLE_AUTO_COMPACT: "0",
   CLAUDE_CODE_DISABLE_FILE_MENTIONS: "0",
   CLAUDE_CODE_DISABLE_CRON: "0",
+  CLAUDE_CODE_EAGER_FLUSH: "0",
   CLAUDE_CODE_SILENT_TURN_REMINDER: "1",
   CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200000",
   CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "9",
@@ -81,6 +86,11 @@ const INHERITED: Record<string, string> = {
   TOMO_SESSION_KEY: "dm:someone-else",
   TOMO_DAEMON_PID: "1",
   TOMO_LOG_FILE: "/tmp/prod-tomo.log",
+  CLAUDE_API_KEY: "sk-inherited-claude",
+  CLAUDE_CODE_USE_GATEWAY: "1",
+  CLAUDE_CODE_SESSION_IDENTITY_TOKEN: "inherited-session-identity",
+  CLAUDE_CODE_REMOTE_SESSION_ID: "cse_inherited",
+  ANTHROPIC_IDENTITY_TOKEN: "inherited-identity",
 };
 
 beforeEach(() => {

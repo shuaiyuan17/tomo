@@ -43,7 +43,7 @@ const KEY = "dm:owner";
 /** A compaction that rewrote something and says it fits: the next turn is refused all the same. */
 const compacted = (): ForceCompactReport => ({
   beforeTokens: 199_000, afterTokens: 80_000, contextMax: 200_000, pruned: { entries: 3, chars: 9000 },
-  summarized: [], archived: [], usageCapped: 1, reachedSafe: true, ok: true, errors: [],
+  summarized: [], archived: [], usageCapped: 1, usageCurrent: true, reachedSafe: true, ok: true, errors: [],
 });
 
 async function ownerSession() {
@@ -129,10 +129,11 @@ describe("a session too full for a turn, after forced compaction gave up", () =>
       // Two heartbeats.
       await agent.handleContinuity(formatTomoEvent("heartbeat", "It is 02:00. Free time."));
       await agent.handleContinuity(formatTomoEvent("heartbeat", "It is 02:30. Free time."));
-      // A sub-session's report wake (the report itself is a pending note).
+      // A sub-session's report wake (the report itself is a pending note), as the wakes run it.
       const relay = formatTomoEvent("subsession-report", "A sub-session's report is in a note above: act on it as the note says.", { name: "check" });
       const turns = agentInternals(agent).backgroundTurns;
-      await agentInternals(agent).sessionQueue.enqueue(KEY, () => turns.processContinuity(relay, KEY, undefined, ownerT("notices")("suppressed.turn.subsessionReport"), "task-relay", "s1"));
+      const wakeDeps = (agentInternals(agent).wakes as unknown as { deps: SubsessionWakesDeps }).deps;
+      await agentInternals(agent).sessionQueue.enqueue(KEY, () => wakeDeps.runRelayTurn(relay, KEY, ownerT("notices")("suppressed.turn.subsessionReport"), { onUsageLimit: () => {} }));
       // A system notice: how a credential request ended.
       const notice = agent.handleCronMessage(formatTomoEvent("credential", "The owner stored it.", { name: "result" }), KEY, { showTyping: false });
       // A context nudge is dropped, not kept: its producer asks again after the next turn.

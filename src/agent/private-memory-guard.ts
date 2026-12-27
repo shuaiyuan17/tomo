@@ -215,6 +215,11 @@ function searchWalksHiddenMemory(call: ToolCall, view: MemoryView): boolean {
   return [abs(root, config.workspaceDir), ...(real === null ? [] : [real])].some((dir) => memory.some((m) => isInside(m, dir)));
 }
 
+/** Why the shell is gone when the group path policy itself cannot be established, then why this turn is barred. */
+export function groupShellUnresolvableDenial(cause: string, bar: PrivateMemoryBar): string {
+  return `The Bash tool is not available on this turn: the sandbox for this turn cannot be established (${cause}). An unsandboxed shell is not offered instead.\n\n${privateMemoryDenialReason(bar)}`;
+}
+
 /** Why the shell is gone, then why this turn is barred (and the way round). */
 export function privateMemoryBashDenial(bar: PrivateMemoryBar): string {
   return `${PRIVATE_MEMORY_BASH_WITHHELD}\n\n${privateMemoryDenialReason(bar)}`;
@@ -349,10 +354,13 @@ export function privateMemoryGate(
       // The turn's own group (on a dm: session, the summoned one), whose
       // memory folder the profile leaves readable.
       const ownGroup = ownGroupFor(reason);
+      const shellPolicy = groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key, { ownGroupKey: ownGroup, localhost: group?.access.localhost === true, readOnly: group?.access.fileWrite === false, ...(group ? { memory: group.access.memory } : {}) }, ownTempDirFor(reason, ownGroup ?? sessionKey));
       const sandboxed = sandboxedShellInput(call, {
         settingsFiles,
         pluginDirs: pluginDirs(),
-      }, groupPolicy(group?.access.files, dataCtx.dataDirs, group?.key, { ownGroupKey: ownGroup, localhost: group?.access.localhost === true, readOnly: group?.access.fileWrite === false, ...(group ? { memory: group.access.memory } : {}) }, ownTempDirFor(reason, ownGroup ?? sessionKey)));
+      }, shellPolicy);
+      // The cause by name, as the file tools give it; sandboxedBashCommand logged it once.
+      if (!sandboxed && shellPolicy.unresolvable) return deny(groupShellUnresolvableDenial(shellPolicy.unresolvable, reason));
       if (sandboxed) {
         noteCall(sandboxed.original);
         log.info(

@@ -31,6 +31,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The commit and its parent: on a pull request the checkout is the
+          # merge commit, whose first parent is the target branch.
+          fetch-depth: 2
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -38,11 +41,34 @@ jobs:
           cache: npm
 
       - run: npm ci
+        id: install
       - run: npm run lint
       - run: npm run deps:check
       - run: npm run deadcode
       # vitest only strips types. New test files are picked up by themselves.
       - run: npm run typecheck:tests
+      # What the change weakens in the tests, in the job summary; fails when a
+      # kind of finding has no reason in the PR description
+      # (docs/regression-confidence.md). Runs when an earlier check failed too.
+      # The target branch's copy of the script judges the change, so editing
+      # the script does not change the verdict; the PR's own copy runs only
+      # while the target branch has none. That is all it holds: on a pull
+      # request this workflow file comes from the PR, which can skip or delete
+      # this step, and the steps above already run the PR's code. It makes a
+      # weakening visible and costs one line to explain; the control is the
+      # person who reads the summary and the reasons.
+      - name: Tests weakened
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          guard="$RUNNER_TEMP/weakened-tests"
+          mkdir -p "$guard"
+          if git cat-file -e "HEAD^1:scripts/weakened-tests.mjs" 2>/dev/null; then
+            git archive HEAD^1 scripts/weakened-tests.mjs scripts/weakened-tests | tar -x -C "$guard"
+            node "$guard/scripts/weakened-tests.mjs" --base HEAD^1
+          else
+            node scripts/weakened-tests.mjs --base HEAD^1
+          fi
 
   test:
     runs-on: ubuntu-latest

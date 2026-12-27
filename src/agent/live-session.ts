@@ -8,7 +8,9 @@ import {
 import { randomUUID } from "node:crypto";
 import { log } from "../logger.js";
 import { sanitizeMcpConnections, type McpConnection } from "../mcp/live-status.js";
+import type { SentPrompt } from "./context-view.js";
 import { ModelHolds, readAhead } from "./model-holds.js";
+import { RejectedWindows } from "./usage-limit-reset.js";
 import { QueryTooling } from "./query-tooling.js";
 import { shortErrorMessage } from "../error-text.js";
 import { watchBus } from "../watch/bus.js";
@@ -110,10 +112,12 @@ export interface LiveSessionSettings {
   onMcpStatus?: (connections: McpConnection[]) => void;
   /**
    * The SDK's `init` event arrived: a turn has started and the conversation's
-   * transcript file exists. The turn's message may not be in it: the CLI writes
-   * on a flush timer, and a SIGKILL before it fires loses what it held. A new
-   * conversation's file can then hold no conversation at all, so a resume of it
-   * finds none (tests/cli-probe-session.test.ts).
+   * transcript file exists. With CLAUDE_CODE_EAGER_FLUSH (sdk-options.ts) the
+   * turn's message is in it; without it the CLI writes on a flush timer, and a
+   * SIGKILL before it fires leaves a new conversation's file holding no
+   * conversation, which a resume finds none in. The retry of such a turn starts
+   * a new conversation instead (SessionLinkStore.nothingToResume;
+   * tests/cli-probe-session.test.ts).
    */
   onInit?: () => void;
   /**
@@ -174,7 +178,7 @@ export class LiveSession implements RuntimeSession {
   // is what lets steer() inject a message while a turn is in flight.
   private inputQueue: SDKUserMessage[] = [];
   /** Called as the SDK takes a message off inputQueue (see messageGenerator). */
-  private readonly onInputTaken = new WeakMap<SDKUserMessage, () => void>();
+  private readonly onInputTaken = new WeakMap<SDKUserMessage, (sent?: SentPrompt) => void>();
   /** Which messages the model run in flight holds (`onModelHolds`). */
   private readonly modelHolds = new ModelHolds();
   private inputWaiter: (() => void) | null = null;
@@ -199,8 +203,9 @@ export class LiveSession implements RuntimeSession {
   private turnSawAssistant = false;
   /** The CLI's API error text while it is the turn's last top-level assistant frame; never a reply (handleEvent). */
   private turnApiError: Omit<TurnApiError, "nothingRan"> | null = null;
-  /** The SDK's last rate_limit event, while it said the account is rejected: the CLI says so once, not with each failure after it. */
-  private limitRejected: { resetsAt?: number; window?: string } | undefined;
+  /** The usage windows the SDK said reject calls: it says so once per window, not with each failure after it. */
+  private readonly rejectedWindows = new RejectedWindows();
+  private readonly model: string | undefined;
   /** Whether the turn in flight has a top-level frame of the model's own (text, thinking or a tool call). */
   private turnHadModelFrame = false;
   // Steered requests confirmed merged into the in-flight turn (we saw the CLI
@@ -318,6 +323,7 @@ export class LiveSession implements RuntimeSession {
     settings: LiveSessionSettings = {},
   ) {
     this.sessionKey = sessionKey;
+    this.model = options.model;
     this.unownedTurnFactory = unownedTurnFactory;
     this.timeoutMs = normalizeTimeoutMs(settings.timeoutMs);
     this.showThinking = settings.showThinking ?? false;
@@ -358,12 +364,16 @@ export class LiveSession implements RuntimeSession {
       // a crash there never reached the model. Only now is it handed off.
       const taken = this.onInputTaken.get(msg);
       this.onInputTaken.delete(msg);
-      try { taken?.(); } catch (err) { log.warn({ err, session: this.sessionKey }, "input hand-off callback threw"); }
+      try {
+        taken?.(msg.uuid ? { uuid: msg.uuid, sessionId: () => this.sessionId } : undefined);
+      } catch (err) {
+        log.warn({ err, session: this.sessionKey }, "input hand-off callback threw");
+      }
       yield msg;
     }
   }
 
-  private pushInput(msg: SDKUserMessage, requestId?: string, onTaken?: () => void): void {
+  private pushInput(msg: SDKUserMessage, requestId?: string, onTaken?: (sent?: SentPrompt) => void): void {
     // A client uuid on every send: the CLI stamps it back on the turn's frames
     // and result (`user_message_uuids`), for attributeResult and read receipts.
     msg.uuid ??= randomUUID();
@@ -376,9 +386,9 @@ export class LiveSession implements RuntimeSession {
   /** Push the message of a turn of its own (not a steer). */
   private pushOwnTurn(req: MessageRequest): void {
     const { message, onModelHolds } = req;
-    this.pushInput(message, req.replyContext?.requestId, () => {
+    this.pushInput(message, req.replyContext?.requestId, (sent) => {
       if (onModelHolds && message.uuid) this.modelHolds.handedOff(message.uuid, onModelHolds);
-      req.onPromptHandedOff?.();
+      req.onPromptHandedOff?.(sent);
     });
   }
 
@@ -1195,11 +1205,15 @@ export class LiveSession implements RuntimeSession {
     this.turnApiError = null;
     this.turnHadModelFrame = false;
     const failure = stopped ? null : describeResultFailure(result, apiError ? { ...apiError, nothingRan } : undefined);
-    // A reset time already past is an earlier limit's: the error's own text is read instead.
-    if (failure && apiError?.kind === "rate_limit" && this.limitRejected?.resetsAt !== undefined && this.limitRejected.resetsAt > Date.now()) {
-      failure.limitResetsAt = this.limitRejected.resetsAt;
-      if (this.limitRejected.window !== undefined) failure.limitWindow = this.limitRejected.window;
+    // Only a reset still ahead, on a rate_limit error, is attached: it is the
+    // evidence that marks the plan's own limit (typedApiErrorOf). With none in
+    // force, the error's own text is read for the time instead.
+    const limit = failure && apiError?.kind === "rate_limit" ? this.rejectedWindows.longest(this.model, Date.now()) : undefined;
+    if (failure && limit) {
+      failure.limitResetsAt = limit.resetsAt;
+      if (limit.window !== undefined) failure.limitWindow = limit.window;
     }
+    if (!failure && !stopped) this.rejectedWindows.turnWorked();
     if (failure) {
       log.warn(
         { session: this.sessionKey, subtype: result.subtype, errors: result.errors, turns: result.num_turns },
@@ -1380,11 +1394,7 @@ export class LiveSession implements RuntimeSession {
   }
 
   private publishSignal(signal: SdkSignal): void {
-    if (signal.kind === "rate_limit") {
-      this.limitRejected = signal.status === "rejected"
-        ? { ...(signal.resetsAt !== undefined ? { resetsAt: signal.resetsAt } : {}), ...(signal.limit !== undefined ? { window: signal.limit } : {}) }
-        : undefined;
-    }
+    if (signal.kind === "rate_limit") this.rejectedWindows.observe(signal);
     if (signal.kind === "rate_limit" && signal.status === "rejected"
       && (signal.limit === "five_hour" || signal.limit === "seven_day")) {
       this.onSubscriptionLimit?.(signal.limit, signal.resetsAt);

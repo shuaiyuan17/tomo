@@ -1,6 +1,7 @@
 import { isUnknownArray } from "../is-record.js";
 import type { ElicitationRequest, ElicitationResult, McpSdkServerConfigWithInstance, McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import { subscriptionProfileEnv, type SubscriptionProfile } from "./subscription-profiles.js";
+import { withoutCredentialEnv } from "./cli-credential-env.js";
 import { backgroundLaunchGuardHooks } from "./compact-reservations.js";
 import { compactedHooks } from "./spawn-gate.js";
 import { resumeGateHooks } from "./running-agents-ledger.js";
@@ -426,10 +427,17 @@ function withoutTools<T extends { settings: Record<string, unknown>; plugins?: u
  *  CLAUDE_CODE_DISABLE_CRON: with its cron tools disallowed (CLI_SCHEDULER_TOOLS)
  *  the CLI still runs the jobs in the workspace's `.claude/scheduled_tasks.json`,
  *  in whichever session it is, a group's too; the owner's job prompt would
- *  start a turn there. */
+ *  start a turn there.
+ *  CLAUDE_CODE_EAGER_FLUSH: without it the CLI writes a turn's message to the
+ *  session file on a timer, about 90 ms after the model request, so a SIGKILL
+ *  in that window loses the message, and a new conversation linked at `init`
+ *  (linkAtInit) has nothing to resume. With it the message is in the file by
+ *  `init`. It does not cover tool calls and results, which stay on the timer
+ *  (docs/cli-contract.md, finding 4). */
 const ALWAYS_ON_SDK_ENV = {
   CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
   CLAUDE_CODE_DISABLE_CRON: "1",
+  CLAUDE_CODE_EAGER_FLUSH: "1",
 } as const;
 
 /**
@@ -487,10 +495,10 @@ export function buildSdkEnv(args: {
 }): NodeJS.ProcessEnv {
   const useDirectApiKey = config.auth.method === "api-key";
 
-  // Nothing session-specific to wire: the daemon's env (credentials included)
-  // plus the always-on flags.
+  // Nothing session-specific to wire: the daemon's env plus the always-on
+  // flags, less the credentials no CLI inherits (cli-credential-env.ts).
   if (!args.subscriptionProfile && !args.disableAutoCompact && !useDirectApiKey && !args.sessionKey && !args.unattended && !args.groupSteered) {
-    return withMcpToolTimeout(withoutDaemonOnlyEnv({ ...process.env, ...ALWAYS_ON_SDK_ENV }));
+    return withoutCredentialEnv(withMcpToolTimeout(withoutDaemonOnlyEnv({ ...process.env, ...ALWAYS_ON_SDK_ENV })), "any");
   }
 
   // SDK `env` fully replaces the child's env (not merged, despite the d.ts),
@@ -498,14 +506,10 @@ export function buildSdkEnv(args: {
   // locate its runtime.
   const env: NodeJS.ProcessEnv = withMcpToolTimeout(withoutDaemonOnlyEnv({ ...process.env }));
   Object.assign(env, ALWAYS_ON_SDK_ENV);
-  // A base URL the daemon inherited is not passed on here: model calls go to
-  // Anthropic directly.
-  delete env.ANTHROPIC_BASE_URL;
-  if (useDirectApiKey && config.auth.apiKey) {
-    env.ANTHROPIC_API_KEY = config.auth.apiKey;
-  } else {
-    delete env.ANTHROPIC_API_KEY;
-  }
+  // An inherited base URL, API key or another session's hand-off is not passed
+  // on: model calls go to Anthropic directly, on the login or `auth`'s key.
+  withoutCredentialEnv(env, "any");
+  if (useDirectApiKey && config.auth.apiKey) env.ANTHROPIC_API_KEY = config.auth.apiKey;
   if (args.disableAutoCompact) {
     env.DISABLE_AUTO_COMPACT = "1";
   }

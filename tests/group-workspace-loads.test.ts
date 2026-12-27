@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { GateDecision } from "../src/runtime/tool-gate.js";
 
@@ -28,10 +28,13 @@ const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
 const { groupPathDenial, groupPathPolicy } = await import("../src/agent/group-fs-policy.js");
 const { sandboxedBashCommand, SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
 const { sandboxRunsHere } = await import("./helpers/sandbox-exec.js");
+const { forgetOwnerInstructions, MEMO_MS, ownerInstructionsWalked } = await import("../src/agent/owner-instructions.js");
 const runs = sandboxRunsHere(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
 
 const put = (path: string, body: string) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, body); };
 beforeEach(() => {
+  // The owner's instruction files are kept for MEMO_MS per workspace, and this one's path is the same for every test.
+  forgetOwnerInstructions();
   rmSync(join(fx.root, "home"), { recursive: true, force: true });
   mkdirSync(fx.ws, { recursive: true });
 });
@@ -201,6 +204,192 @@ describe("an instruction file in a subfolder: the CLI attaches it to an owner's 
     expect(readFileSync(join(fx.ws, "proj", "CLAUDE.md"), "utf8")).toBe("own\n");
     expect(sh("echo ok > proj/notes.md; cat proj/notes.md proj/CLAUDE.md")).toBe("ok\nown\n");
   }, 120_000);
+});
+
+describe("a file an instruction file imports with @: the CLI reads it into the owner's session as instructions", () => {
+  const imported = ["notes/plan.md", "notes/deep.md", "later/new.md", "proj/sub-notes.md", "data.json"];
+  beforeEach(() => {
+    put(join(fx.ws, "CLAUDE.md"), "Read these:\n@notes/plan.md\n@later/new.md\n@docs\n@data.json\n");
+    put(join(fx.ws, "notes", "plan.md"), "own\n@deep.md\n");
+    put(join(fx.ws, "notes", "deep.md"), "own\n");
+    put(join(fx.ws, "data.json"), "own\n");
+    put(join(fx.ws, "proj", "CLAUDE.md"), "@sub-notes.md\n");
+    put(join(fx.ws, "proj", "sub-notes.md"), "own\n");
+    // Its import lies outside its folder: moving the folder deeper would point it at another file.
+    put(join(fx.ws, "up", "CLAUDE.md"), "@../top.md\n");
+    mkdirSync(join(fx.ws, "docs"));
+  });
+
+  it("is not the file tools' to write or make, transitively, from a subfolder's CLAUDE.md too, in any spelling; reading is as it was", () => {
+    for (const path of [...imported, "NOTES/Plan.md"]) for (const tool of ["Write", "Edit"]) {
+      const d = gate(tool, { file_path: join(fx.ws, path), content: "x", old_string: "own", new_string: "x" });
+      expect(d.allow, `${tool} ${path}`).toBe(false);
+      if (!d.allow) expect(d.reason, path).toContain("never writable");
+    }
+    expect(gate("Write", { file_path: "notes/plan.md", content: "x" }).allow).toBe(false);
+    for (const path of ["notes/other.md", "later/other.md", "docs/a.md", "proj/other.md"]) expect(gate("Write", { file_path: join(fx.ws, path), content: "x" }).allow, path).toBe(true);
+    for (const path of imported.filter((p) => p !== "later/new.md")) expect(gate("Read", { file_path: join(fx.ws, path) }).allow, path).toBe(true);
+  });
+
+  it("where an import is a link, what it leads to is closed too", () => {
+    put(join(fx.ws, "target", "t.md"), "own\n");
+    symlinkSync(join(fx.ws, "target", "t.md"), join(fx.ws, "notes", "linked.md"));
+    put(join(fx.ws, "notes", "plan.md"), "@linked.md\n");
+    expect(gate("Write", { file_path: join(fx.ws, "target", "t.md"), content: "x" }).allow).toBe(false);
+    expect(gate("Write", { file_path: join(fx.ws, "target", "u.md"), content: "x" }).allow).toBe(true);
+  });
+
+  it("an owner's CLAUDE.md that cannot be read is no failure: the CLI cannot read it either", () => {
+    chmodSync(join(fx.ws, "proj", "CLAUDE.md"), 0o000);
+    try {
+      expect(gate("Write", { file_path: join(fx.ws, "proj", "sub-notes.md"), content: "x" }).allow).toBe(true);
+      expect(gate("Write", { file_path: join(fx.ws, "notes", "plan.md"), content: "x" }).allow).toBe(false);
+    } finally {
+      chmodSync(join(fx.ws, "proj", "CLAUDE.md"), 0o644);
+    }
+  });
+
+  it.skipIf(!runs)("where an import is a link, the shell cannot write what it leads to, by either name", () => {
+    put(join(fx.ws, "target", "t.md"), "own\n");
+    symlinkSync(join(fx.ws, "target", "t.md"), join(fx.ws, "notes", "linked.md"));
+    put(join(fx.ws, "notes", "plan.md"), "@linked.md\n");
+    sh("echo x > target/t.md; echo x >> notes/linked.md; echo x > target/a; mv target/a target/t.md; echo ok > target/u.md");
+    expect(readFileSync(join(fx.ws, "target", "t.md"), "utf8")).toBe("own\n");
+    expect(readFileSync(join(fx.ws, "target", "u.md"), "utf8")).toBe("ok\n");
+  });
+
+  it("above where a linked workspace really lies too", () => {
+    const real = join(fx.root, "home", "disk", "tomo", "ws");
+    mkdirSync(real, { recursive: true });
+    rmSync(fx.ws, { recursive: true });
+    symlinkSync(real, fx.ws);
+    put(join(fx.root, "home", "disk", "tomo", "CLAUDE.md"), "@shared/style.md\n");
+    const policy = groupPathPolicy({ privateDir: join(fx.ws, "memory", "private"), homeSceneDir: join(fx.ws, "home"), dataDirs: [], userHome: "/nowhere", workspaceDir: fx.ws, tempDirs: [], entry: { extraRead: [], extraWrite: [join(fx.root, "home", "disk")] } });
+    const denial = (path: string) => groupPathDenial("Write", { file_path: path, content: "x" }, fx.ws, policy);
+    expect(denial(join(fx.root, "home", "disk", "tomo", "shared", "style.md"))).toContain("never writable");
+    expect(denial(join(fx.root, "home", "disk", "tomo", "shared", "other.md"))).toBeNull();
+  });
+
+  it("an import the owner adds to a CLAUDE.md already found is refused at the very next write, transitively, with no walk; one removed is writable again after the next walk", () => {
+    const may = (path: string) => gate("Write", { file_path: join(fx.ws, path), content: "x" }).allow;
+    const own = readFileSync(join(fx.ws, "CLAUDE.md"), "utf8");
+    expect(may("notes/new.md")).toBe(true);
+    // No walk can fall due from here on: the clock stands still.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      put(join(fx.ws, "CLAUDE.md"), `${own}@notes/new.md\n`);
+      // A new instruction file, by contrast, waits for the walk.
+      put(join(fx.ws, "fresh", "CLAUDE.md"), "@f.md\n");
+      const d = gate("Write", { file_path: join(fx.ws, "notes", "new.md"), content: "x" });
+      expect(d.allow).toBe(false);
+      if (!d.allow) expect(d.reason).toContain("never writable");
+      expect(may("notes/unrelated.md")).toBe(true);
+      expect(may("fresh/f.md")).toBe(true);
+      put(join(fx.ws, "notes", "new.md"), "own\n@newer.md\n");
+      expect(may("notes/newer.md")).toBe(false);
+      put(join(fx.ws, "CLAUDE.md"), own);
+      expect(may("notes/new.md")).toBe(false);
+      vi.setSystemTime(Date.now() + MEMO_MS);
+      for (const path of ["notes/new.md", "notes/newer.md"]) expect(may(path), path).toBe(true);
+      expect(may("fresh/f.md")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.skipIf(!runs)("a shell started after the owner adds an import cannot write it or make what it imports, with no walk", () => {
+    sh("true");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      put(join(fx.ws, "notes", "new.md"), "own\n@newer.md\n");
+      put(join(fx.ws, "CLAUDE.md"), `${readFileSync(join(fx.ws, "CLAUDE.md"), "utf8")}@notes/new.md\n`);
+      sh("echo x > notes/new.md; echo x >> notes/new.md; echo x > a; mv a notes/new.md; echo x > notes/newer.md; echo ok > notes/other.md");
+      expect(readFileSync(join(fx.ws, "notes", "new.md"), "utf8")).toBe("own\n@newer.md\n");
+      expect(existsSync(join(fx.ws, "notes", "newer.md"))).toBe(false);
+      expect(readFileSync(join(fx.ws, "notes", "other.md"), "utf8")).toBe("ok\n");
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 60_000);
+
+  it("an instruction file made unreadable keeps what it imported, a new import included, until the next walk reads it as the CLI does", () => {
+    const may = (path: string) => gate("Write", { file_path: join(fx.ws, path), content: "x" }).allow;
+    expect(may("notes/new.md")).toBe(true);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      put(join(fx.ws, "CLAUDE.md"), `${readFileSync(join(fx.ws, "CLAUDE.md"), "utf8")}@notes/new.md\n`);
+      expect(may("notes/new.md")).toBe(false);
+      chmodSync(join(fx.ws, "CLAUDE.md"), 0o000);
+      for (const path of ["notes/new.md", "notes/plan.md", "notes/deep.md"]) expect(may(path), path).toBe(false);
+      expect(may("notes/other.md")).toBe(true);
+      // The walk reads nothing there, as the CLI does not: it loads none of them.
+      vi.setSystemTime(Date.now() + MEMO_MS);
+      for (const path of ["notes/new.md", "notes/plan.md"]) expect(may(path), path).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      chmodSync(join(fx.ws, "CLAUDE.md"), 0o644);
+    }
+  });
+
+  it.skipIf(!runs)("a token too long to be a path withholds no shell: it is dropped", () => {
+    put(join(fx.ws, "CLAUDE.md"), `@${"b/".repeat(700)}x.md\n@notes/plan.md\n`);
+    expect(gate("Bash", { command: "true" }).allow).toBe(true);
+    expect(gate("Write", { file_path: join(fx.ws, "notes", "plan.md"), content: "x" }).allow).toBe(false);
+  });
+
+  it("when the set cannot be told, the shell and the file tools say why, and the shell's withholding is logged once", async () => {
+    const { log } = await import("../src/logger.js");
+    const warn = vi.mocked(log.warn);
+    put(join(fx.ws, "CLAUDE.md"), Array.from({ length: 2001 }, (_, i) => `@i/${i}.md`).join("\n"));
+    const why = "import more than 2000 files";
+    warn.mockClear();
+    for (let i = 0; i < 2; i++) {
+      const bash = gate("Bash", { command: "true" });
+      expect(bash.allow).toBe(false);
+      if (!bash.allow) expect(bash.reason).toContain(why);
+    }
+    const write = gate("Write", { file_path: join(fx.ws, "notes", "other.md"), content: "x" });
+    if (!write.allow) expect(write.reason).toContain(why);
+    expect(write.allow).toBe(false);
+    if (runs) expect(warn.mock.calls.filter(([fields]) => JSON.stringify(fields).includes(why)).length).toBe(1);
+  });
+
+  it("a workspace a group fills with 50,000 folders keeps every group's tools: past one walk's bound the look goes on in the background, and the set last found stands meanwhile", async () => {
+    expect(gate("Bash", { command: "true" }).allow || !runs).toBe(true);
+    expect(gate("Write", { file_path: join(fx.ws, "notes", "plan.md"), content: "x" }).allow).toBe(false);
+    // As a group's shell could, in a folder of the workspace any group writes.
+    for (let i = 0; i < 250; i++) for (let j = 0; j < 200; j++) mkdirSync(join(fx.ws, "junk", String(i), String(j)), { recursive: true });
+    put(join(fx.ws, "notes", "CLAUDE.md"), "@later.md\n");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + MEMO_MS + 1);
+      expect(gate("Bash", { command: "true" }).allow || !runs).toBe(true);
+      expect(gate("Write", { file_path: join(fx.ws, "notes", "plan.md"), content: "x" }).allow).toBe(false);
+      expect(gate("Write", { file_path: join(fx.ws, "notes", "other.md"), content: "x" }).allow).toBe(true);
+      await ownerInstructionsWalked();
+      // The background walk found what the owner added meanwhile, flood and all.
+      expect(gate("Write", { file_path: join(fx.ws, "notes", "later.md"), content: "x" }).allow).toBe(false);
+      expect(gate("Bash", { command: "true" }).allow || !runs).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 120_000);
+
+  it.skipIf(!runs)("nor the shell's: written, appended, moved, linked, copied, removed, made, or its folder moved; an imported folder not swapped for a file; the rest as ever", () => {
+    sh([
+      ...imported.flatMap((p) => [`echo x > ${p}`, `echo x >> ${p}`, `sed -i '' s/own/x/ ${p}`, `echo x > a; mv a ${p}`, `echo x > b; ln -f b ${p}`, `echo x > c; cp c ${p}`, `rm -f ${p}`]),
+      "mkdir -p later; echo x > later/new.md",
+      "mv notes moved-notes; mv proj moved-proj; mkdir deeper; mv up deeper/up",
+      "rmdir docs; echo x > docs",
+    ].join("; "));
+    for (const path of imported.filter((p) => p !== "later/new.md")) expect(readFileSync(join(fx.ws, path), "utf8").startsWith("own\n"), path).toBe(true);
+    expect(existsSync(join(fx.ws, "later", "new.md"))).toBe(false);
+    expect(existsSync(join(fx.ws, "moved-notes"))).toBe(false);
+    expect(existsSync(join(fx.ws, "moved-proj"))).toBe(false);
+    expect(existsSync(join(fx.ws, "deeper", "up"))).toBe(false);
+    expect(sh("test -d docs && echo dir")).toBe("dir\n");
+    expect(sh("echo ok > notes/other.md; echo ok > docs/a.md; cat notes/other.md docs/a.md notes/deep.md")).toBe("ok\nok\nown\n");
+  }, 60_000);
 });
 
 describe("a .claude folder anywhere: the CLI runs the commands in a skill it finds there", () => {

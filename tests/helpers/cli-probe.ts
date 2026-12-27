@@ -28,12 +28,20 @@ import { dieWithThisProcess } from "./die-with.js";
  * killed test worker is killed by its watcher (die-with.ts).
  */
 
+/** `inputTokens`: the usage the answer reports (default 10). `cut`: the stream is cut after the first block's text, mid-reply. */
+interface StreamedReply {
+  inputTokens?: number;
+  cut?: true;
+}
+
 export type ModelReply =
-  | { text: string }
+  | ({ text: string } & StreamedReply)
   /** Tool calls, in one answer. */
-  | { calls: Array<{ name: string; input?: Record<string, unknown>; id?: string }>; text?: string }
+  | ({ calls: Array<{ name: string; input?: Record<string, unknown>; id?: string }>; text?: string } & StreamedReply)
   /** An HTTP error, as the API sends one: status, JSON body, headers. */
-  | { status: number; body: unknown; headers?: Record<string, string> };
+  | { status: number; body: unknown; headers?: Record<string, string> }
+  /** The connection dropped before any answer. */
+  | { drop: true };
 
 export interface ApiRequest {
   n: number;
@@ -62,6 +70,8 @@ export class FakeMessagesApi {
   readonly side: ApiRequest[] = [];
   /** Connections the CLI tried to anything but this server, through the proxy. */
   readonly escaped: string[] = [];
+  /** Requests to this server for anything but the Messages API, answered `{}`: method and path. */
+  readonly other: string[] = [];
   private readonly queue: ModelReply[] = [];
   private readonly pending: Array<{ request: ApiRequest; res: ServerResponse }> = [];
   private server: Server | undefined;
@@ -106,6 +116,10 @@ export class FakeMessagesApi {
   }
 
   private respond(res: ServerResponse, request: ApiRequest, reply: ModelReply): void {
+    if ("drop" in reply) {
+      res.socket?.destroy();
+      return;
+    }
     if ("status" in reply) {
       res.writeHead(reply.status, { "content-type": "application/json", "request-id": `req_probe_${request.n}`, ...reply.headers });
       res.end(JSON.stringify(reply.body));
@@ -124,10 +138,15 @@ export class FakeMessagesApi {
       }
     }
     res.writeHead(200, { "content-type": "text/event-stream", "request-id": `req_probe_${request.n}` });
-    send("message_start", { message: { id: `msg_probe_${n}`, type: "message", role: "assistant", model: request.body.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } });
+    send("message_start", { message: { id: `msg_probe_${n}`, type: "message", role: "assistant", model: request.body.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: reply.inputTokens ?? 10, output_tokens: 1 } } });
     for (const [index, block] of blocks.entries()) {
       send("content_block_start", { index, content_block: block.start });
       send("content_block_delta", { index, delta: block.delta });
+      if (reply.cut) {
+        // Once what was written has gone out, so the CLI has read part of a reply.
+        setImmediate(() => res.socket?.destroy());
+        return;
+      }
       send("content_block_stop", { index });
     }
     send("message_delta", { delta: { stop_reason: "calls" in reply ? "tool_use" : "end_turn", stop_sequence: null }, usage: { output_tokens: 5 } });
@@ -149,7 +168,10 @@ export class FakeMessagesApi {
           res.end();
           return;
         }
-        if (!url.startsWith("/v1/messages")) return json({});
+        if (!url.startsWith("/v1/messages")) {
+          this.other.push(`${req.method ?? ""} ${url}`);
+          return json({});
+        }
         if (url.includes("count_tokens")) return json({ input_tokens: 10 });
         const body = JSON.parse(Buffer.concat(chunks).toString("utf-8")) as ApiRequest["body"];
         const system = typeof body.system === "string" ? body.system : (body.system ?? []).map((block) => block.text).join("\n");
@@ -162,6 +184,11 @@ export class FakeMessagesApi {
         }
         this.requests.push(request);
         this.pending.push({ request, res });
+        // A request the CLI gave up on (an interrupt, a kill) is answered by no one: a queued answer goes to the next.
+        res.once("close", () => {
+          const at = this.pending.findIndex((p) => p.res === res);
+          if (at >= 0) this.pending.splice(at, 1);
+        });
         this.drain();
       });
     });

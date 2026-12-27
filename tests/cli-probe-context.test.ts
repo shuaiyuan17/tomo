@@ -258,8 +258,11 @@ describe("the usage limit, failure after failure", { timeout: 60_000 }, () => {
       seen = s.frames.length;
     };
     feed();
+    // One reply for all three: the CLI reports a window's rejection again when
+    // its reset time changes, and `limit()` names the reset to the second.
+    const hit = limit();
     for (let i = 0; i < 3; i++) {
-      const { said } = await c.turn(s, NOTE, limit());
+      const { said } = await c.turn(s, NOTE, hit);
       // Each failure's words name it, to the minute.
       expect(isUsageLimitError(said)).toBe(true);
       expect(Math.abs(usageLimitResetAt(said, Date.now())! - (Date.now() + 3_600_000))).toBeLessThan(2 * 60_000);

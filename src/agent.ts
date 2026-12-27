@@ -34,7 +34,8 @@ import {
   OPENCODE_SHUTDOWN_TIMEOUT_MS, REWIND_SHUTDOWN_TIMEOUT_MS, USAGE_LEDGER_SHUTDOWN_TIMEOUT_MS, boundedShutdownStep,
 } from "./agent/shutdown-step.js";
 import { isSilentReply } from "./agent/text-utils.js";
-import { onOwnerInstructionsUntellable } from "./agent/owner-instructions.js";
+import { onOwnerInstructionsUntellable, ownerInstructionsNow } from "./agent/owner-instructions.js";
+import { homedir } from "node:os";
 import { groupToolsNotice } from "./agent/group-tools-notice.js";
 
 export class Agent {
@@ -402,10 +403,11 @@ export class Agent {
   async start(): Promise<void> {
     log.info({ channels: this.state.channels.length }, "Starting Tomo");
     // Groups lose their shell and file tools while the owner's instruction files cannot be told: the owner hears why, in their own chat only.
-    onOwnerInstructionsUntellable((cause, workspaceDir) => {
-      this.notifyOwner(groupToolsNotice(cause, workspaceDir))
-        .catch((err: unknown) => log.warn({ err }, "Could not tell the owner that groups have no shell or file tools"));
-    });
+    onOwnerInstructionsUntellable((cause, workspaceDir) => this.notifyOwner(groupToolsNotice(cause, workspaceDir))
+      .catch((err: unknown) => {
+        log.warn({ err }, "Could not tell the owner that groups have no shell or file tools");
+        return false;
+      }));
     // Before any turn: from here on the ledger owns every turn (backfilled history stops here).
     this.parts.usageLedger.markStarted();
     // Before a session of this run reports its own.
@@ -446,6 +448,8 @@ export class Agent {
     this.parts.pendingNotesNotice.start();
     this.parts.toolImages.start();
     this.tellDatabaseDamaged();
+    // The first look for the owner's instruction files, before any group turn (a large workspace's goes on in the background), and once a notice can reach the owner.
+    ownerInstructionsNow(config.workspaceDir, homedir());
     // A message whose channel did not come up stays in the inbox for the
     // next start, and one whose channel is still retrying waits for it to
     // come up: answering either now could not be delivered. Interrupted ones

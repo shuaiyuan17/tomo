@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { forgetOwnerInstructions, importTokens, isOwnerInstructionPath, MAX_FOLDERS, MEMO_MS, onOwnerInstructionsUntellable, ownerInstructions, ownerInstructionsNow, ownerInstructionsWalked, ownerInstructionWriteRefusal } from "../src/agent/owner-instructions.js";
+import { forgetOwnerInstructions, importTokens, isOwnerInstructionPath, MAX_ENTRIES, MAX_FOLDERS, MEMO_MS, onOwnerInstructionsUntellable, ownerInstructions, ownerInstructionsNow, ownerInstructionsWalked, ownerInstructionWriteRefusal } from "../src/agent/owner-instructions.js";
 import { IMPORT_WRAPPERS } from "./helpers/markdown-imports.js";
 import { groupToolsNotice } from "../src/agent/group-tools-notice.js";
 
@@ -149,7 +149,7 @@ describe("ownerInstructions", () => {
 
   it("more folders than one walk may read: walked in the background, untellable only until the first such walk ends, and the owner is not told", async () => {
     const heard: unknown[] = [];
-    onOwnerInstructionsUntellable((cause) => heard.push(cause));
+    onOwnerInstructionsUntellable(async (cause) => { heard.push(cause); return true; });
     put(join(ws, "CLAUDE.md"), "@a.md\n");
     for (let i = 0; i < MAX_FOLDERS - 50; i++) mkdirSync(join(ws, "flood", String(i)), { recursive: true });
     expect(found().unresolvable).toBeUndefined();
@@ -162,16 +162,41 @@ describe("ownerInstructions", () => {
     expect(heard).toEqual([]);
   }, 60_000);
 
+  it("a folder of more files than one walk may read: the synchronous walk stops there, and the background one finishes", async () => {
+    put(join(ws, "CLAUDE.md"), "@a.md\n");
+    mkdirSync(join(ws, "dump"));
+    for (let i = 0; i < MAX_ENTRIES - 100; i++) writeFileSync(join(ws, "dump", String(i)), "");
+    expect(found().cause).toBeUndefined();
+    for (let i = MAX_ENTRIES - 100; i <= MAX_ENTRIES; i++) writeFileSync(join(ws, "dump", String(i)), "");
+    expect(found().cause).toEqual({ kind: "walking" });
+    ownerInstructionsNow(ws, home);
+    await ownerInstructionsWalked();
+    expect(ownerInstructionsNow(ws, home)).toMatchObject({ imports: [join(ws, "a.md")] });
+  }, 120_000);
+
+  it("a notice that could not be sent is tried again at the next walk that finds the same cause", async () => {
+    const sent: boolean[] = [];
+    onOwnerInstructionsUntellable(async () => { sent.push(sent.length > 0); return sent.length > 1; });
+    put(join(ws, "CLAUDE.md"), Array.from({ length: 2001 }, (_, i) => `@m/${i}.md`).join("\n"));
+    ownerInstructionsNow(ws, home, 1_000);
+    await new Promise((r) => setTimeout(r, 0));
+    ownerInstructionsNow(ws, home, 1_000 + MEMO_MS);
+    await new Promise((r) => setTimeout(r, 0));
+    ownerInstructionsNow(ws, home, 1_000 + 2 * MEMO_MS);
+    expect(sent).toHaveLength(2);
+  });
+
   it("an untellable set is told once per cause, in words naming the limit and the way back", () => {
     const heard: unknown[] = [];
-    onOwnerInstructionsUntellable((cause, at) => heard.push([cause, at]));
+    onOwnerInstructionsUntellable(async (cause, at) => { heard.push([cause, at]); return true; });
     put(join(ws, "CLAUDE.md"), Array.from({ length: 2001 }, (_, i) => `@m/${i}.md`).join("\n"));
     for (let i = 0; i < 3; i++) expect(ownerInstructionsNow(ws, home, 1_000 + i * MEMO_MS).cause).toEqual({ kind: "imports", limit: 2000 });
     expect(heard).toEqual([[{ kind: "imports", limit: 2000 }, ws]]);
     const notice = groupToolsNotice({ kind: "imports", limit: 2000 }, ws);
     expect(notice).toContain("2,000");
     expect(notice).toContain("no shell and no file tools");
-    expect(groupToolsNotice({ kind: "folders", limit: 1_000_000 }, ws)).toContain(ws);
+    expect(groupToolsNotice({ kind: "folders", limit: 1_000_000, largest: [{ path: join(ws, "junk"), count: 812_000 }] }, ws)).toContain(`${join(ws, "junk")} (812,000)`);
+    expect(groupToolsNotice({ kind: "slow", seconds: 120, largest: [] }, ws)).toContain("120 seconds");
     expect(groupToolsNotice({ kind: "unreadable", code: "EIO" }, ws)).toContain("EIO");
   });
 

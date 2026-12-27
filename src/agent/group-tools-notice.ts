@@ -1,5 +1,5 @@
 import { formatNumber, ownerT, type OwnerText } from "../i18n/index.js";
-import type { LastingCause } from "./owner-instructions.js";
+import type { Largest, LastingCause } from "./owner-instructions.js";
 
 // Apart from owner-instructions.ts, which the web UI's build reaches through
 // the group path policy: the server's catalogs stay out of the browser's types.
@@ -8,8 +8,14 @@ import type { LastingCause } from "./owner-instructions.js";
 export function groupToolsNotice(cause: LastingCause, workspaceDir: string): OwnerText {
   const t = ownerT("notices");
   switch (cause.kind) {
-    case "folders": return t("groupTools.tooManyFolders", { workspace: workspaceDir, limit: formatNumber(cause.limit) });
+    case "folders": return t("groupTools.tooManyFolders", { workspace: workspaceDir, limit: formatNumber(cause.limit), largest: largestList(cause.largest) });
+    case "slow": return t("groupTools.tooSlow", { workspace: workspaceDir, seconds: formatNumber(cause.seconds), largest: largestList(cause.largest) });
     case "imports": return t("groupTools.tooManyImports", { limit: formatNumber(cause.limit) });
     case "unreadable": return t("groupTools.unreadable", { workspace: workspaceDir, code: cause.code });
   }
+}
+
+/** Folder paths and counts: data, one per line, no words of their own. */
+function largestList(largest: Largest[]): string {
+  return largest.map(({ path, count }) => `${path} (${formatNumber(count)})`).join("\n");
 }

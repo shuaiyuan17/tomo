@@ -38,4 +38,18 @@ describe("groups without tools because the owner's instruction files cannot be t
     expect(sendNotification).not.toHaveBeenCalled();
     await agent.stop();
   });
+
+  it("the daemon looks at start, before any group turn: a cause there already is told without one", async () => {
+    forgetOwnerInstructions();
+    const notifyOwner = vi.spyOn(OwnerNotices.prototype, "notifyOwner").mockResolvedValue(true);
+    resetConfig({ tomoHome: mockConfig.tomoHome, identities: [{ name: "alex", channels: { telegram: "12345" }, replyPolicy: "last-active" }] });
+    mkdirSync(mockConfig.workspaceDir, { recursive: true });
+    writeFileSync(join(mockConfig.workspaceDir, "CLAUDE.md"), Array.from({ length: 2001 }, (_, i) => `@m/${i}.md`).join("\n"));
+    const agent = new Agent();
+    agent.addChannel(new MockChannel("telegram"));
+    await agent.start();
+    await waitFor(() => expect(notifyOwner).toHaveBeenCalledTimes(1));
+    expect(String(notifyOwner.mock.calls[0]![0])).toContain("2,000");
+    await agent.stop();
+  });
 });

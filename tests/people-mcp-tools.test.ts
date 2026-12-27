@@ -104,12 +104,15 @@ describe("people MCP tools", () => {
     expect((await getTool(buildPeopleTools({ includePrivate: true, dirs: inWs, workspaceDir: ws }), "upsert_person").handler({ name: "John", replace_aliases: false, notes: "the owner's" }, {})).isError).toBeFalsy();
   });
 
-  it("a person named as an instruction file (Claude, Agents) gets a record by another name, from any turn: the CLI would read claude.md as CLAUDE.md", async () => {
+  it("a person named as an instruction file (Claude, Agents, Agentſ) gets a record by another name, from any turn: the disk serves claude.md as CLAUDE.md, agentſ.md as AGENTS.md", async () => {
     for (const includePrivate of [false, true]) {
       rmSync(dirs.publicDir, { recursive: true, force: true });
       const upsert = getTool(buildPeopleTools({ includePrivate, dirs }), "upsert_person");
-      for (const name of ["Claude", "AGENTS", "Claudette"]) expect((await upsert.handler({ name, replace_aliases: false, notes: "x" }, {})).isError, name).toBeFalsy();
-      expect(readdirSync(dirs.publicDir).sort()).toEqual(["agents-2.md", "claude-2.md", "claudette.md"]);
+      for (const name of ["Claude", "AGENTS", "Agentſ", "Claudette"]) expect((await upsert.handler({ name, replace_aliases: false, notes: "x" }, {})).isError, name).toBeFalsy();
+      // "agentſ.md" is served as AGENTS.md: APFS folds ſ to s (and so serves agentſ-2.md as agents-2.md, taken).
+      const files = readdirSync(dirs.publicDir);
+      expect(files.filter((f) => !f.startsWith("agentſ")).sort()).toEqual(["agents-2.md", "claude-2.md", "claudette.md"]);
+      expect(files.filter((f) => f.startsWith("agentſ"))).toEqual([expect.stringMatching(/^agentſ-\d+\.md$/)]);
     }
   });
 

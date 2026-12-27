@@ -1,5 +1,5 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, statSync, type Dirent } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readFileSync, statSync, type Dirent } from "node:fs";
+import { opendir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { abs, foldPath, hasLookupPrefix, realResolve } from "./permission-paths.js";
 import { CLAUDE_FOLDER, CLI_INSTRUCTION_FILES } from "../permissions/policy-config.js";
@@ -41,21 +41,29 @@ import { log } from "../logger.js";
  *
  * No group can add to the set: none writes an instruction file anywhere (the
  * shell and the file tools by name, writeDenyAnywhere and the `.claude` folder
- * deny; the memory store by name; a people record is never so named), nor a
- * file already imported. A folder a group made can hold one only by the owner's
- * hand, so every folder is still walked; there is no tree of a group's own to
- * set apart (a sandboxed group writes the shared workspace).
+ * deny; the memory store by name, folded as the disk folds it; a people record
+ * never takes a name the disk serves as one), nor a file already imported. A
+ * folder a group made can hold one only by the owner's hand, so every folder is
+ * still walked; there is no tree of a group's own to set apart (a sandboxed
+ * group writes the shared workspace).
  *
- * The cost, which a group can raise by making folders in bulk, is held so that
- * it costs freshness, not tools. The policy's callers take
- * {@link ownerInstructionsNow}, kept for {@link MEMO_MS} per workspace. A walk
- * runs synchronously up to {@link MAX_FOLDERS} folders (about 60 ms warm on an
- * M-series Mac; the first after the disk cache was emptied, several times
- * that). Past it the workspace is walked in the background, one folder listing
- * at a time off the event loop, one walk at a time, the next starting
- * {@link MEMO_MS} after the last ended; the set last found stands meanwhile.
- * Only before the first background walk of a run ends is the set untellable,
- * and only past {@link MAX_FOLDERS_IN_BACKGROUND} folders does it stay so.
+ * The cost, which a group can raise by making folders or files in bulk, is
+ * held so that it costs freshness, not tools. The policy's callers take
+ * {@link ownerInstructionsNow}, kept for {@link MEMO_MS} per workspace; the
+ * daemon takes the first at start, before any group turn. A walk runs
+ * synchronously up to {@link MAX_FOLDERS} folders and {@link MAX_ENTRIES}
+ * entries, read a batch at a time (about 60 ms warm on an M-series Mac; the
+ * first after the disk cache was emptied, several times that). Past either the
+ * workspace is walked in the background, one folder listing at a time off the
+ * event loop, one walk at a time, the next starting {@link MEMO_MS} after the
+ * last ended; the set last found stands meanwhile. Only before the first
+ * background walk of a run ends is the set untellable, and it stays so past
+ * {@link MAX_FOLDERS_IN_BACKGROUND} folders or {@link MAX_BACKGROUND_MS} (a
+ * walk kept from ending would keep a stale set standing).
+ *
+ * The synchronous walk and every call stay synchronous: the shell profile, the
+ * file tools' guard, the memory store and the attachment checks all build the
+ * policy where they stand, and could not wait for a walk.
  *
  * The stated trade: an edit of the owner's counts after up to {@link MEMO_MS},
  * or in a large workspace after one background walk more (about 2 s for 50,000
@@ -75,10 +83,14 @@ export interface OwnerInstructions {
   cause?: UntellableCause;
 }
 
+/** Where a walk listed most: the folders right under the workspace, with what was listed in each (folders and files). */
+export interface Largest { path: string; count: number }
+
 /** Why the set cannot be told. `walking`: the walk outgrew one synchronous pass and goes on in the background, none finished yet. */
 type UntellableCause =
   | { kind: "walking" }
-  | { kind: "folders"; limit: number }
+  | { kind: "folders"; limit: number; largest: Largest[] }
+  | { kind: "slow"; seconds: number; largest: Largest[] }
   | { kind: "imports"; limit: number }
   | { kind: "unreadable"; code: string };
 /** A cause that lasts until the owner acts: told to the owner. */
@@ -94,8 +106,12 @@ const NOT_WALKED = [
 ].map(foldPath);
 /** Folders listed in one synchronous walk; past it the workspace is walked in the background. See the header for its cost. */
 export const MAX_FOLDERS = 4000;
+/** Entries (files and folders) read in one synchronous walk, past which the same: one folder can hold a million files. */
+export const MAX_ENTRIES = 50_000;
 /** Folders listed in one background walk, past which the set is untellable. */
 const MAX_FOLDERS_IN_BACKGROUND = 1_000_000;
+/** How long one background walk may take, past which the same: a walk that never ends would keep a stale set standing. */
+export const MAX_BACKGROUND_MS = 120_000;
 /** The CLI follows four; more only refuses more. */
 const MAX_HOPS = 10;
 /** Past this many files read for imports, the set is not told. Only an owner's instruction files can reach it. */
@@ -104,7 +120,7 @@ const MAX_READ_FILES = 2000;
 export const MEMO_MS = 10_000;
 
 /** Characters that end a token in rendered Markdown, or may: each cut is a token too. */
-const MARKDOWN_CUTS = /[*_~[\]()<>`'",;:!?{}|]/;
+const MARKDOWN_CUTS = /[*_~[\]()<>`'",;:!?{}|\\]/;
 /** What `open(2)` can name: longer and the CLI cannot open it either. */
 const PATH_MAX_BYTES = 1023;
 const NAME_MAX_BYTES = 255;
@@ -112,7 +128,7 @@ const NAME_MAX_BYTES = 255;
 const NOTHING_THERE = ["ENOENT", "ENOTDIR", "ELOOP", "ENAMETOOLONG", "EACCES", "EPERM"];
 const nothingThere = (err: unknown) => NOTHING_THERE.includes((err as NodeJS.ErrnoException).code ?? "");
 
-const TRAILING_PUNCTUATION = /[.,;:!?)\]}>'"`*_~]+$/;
+const TRAILING_PUNCTUATION = /[.,;:!?)\]}>'"`*_~\\]+$/;
 const TOKEN = /(?:\\ |\S)+/y;
 
 /** The `@` targets written in `text`: after any character, up to the next space, whole and cut at each Markdown mark. */
@@ -123,9 +139,11 @@ export function importTokens(text: string): string[] {
     TOKEN.lastIndex = at + 1;
     const raw = TOKEN.exec(text)?.[0];
     if (raw === undefined) continue;
-    const token = raw.replace(/\\ /g, " ").split("#")[0]!;
-    const candidates = [token, token.replace(TRAILING_PUNCTUATION, "")];
-    for (let i = 0; i < token.length; i++) if (MARKDOWN_CUTS.test(token[i]!)) candidates.push(token.slice(0, i));
+    // The CLI cuts at the first backslash; an escaped space is kept whole too, which only refuses more.
+    const spelled = raw.split("#")[0]!;
+    const token = spelled.replace(/\\ /g, " ");
+    const candidates = [token, token.replace(TRAILING_PUNCTUATION, ""), spelled.replace(TRAILING_PUNCTUATION, "")];
+    for (const whole of [token, spelled]) for (let i = 0; i < whole.length; i++) if (MARKDOWN_CUTS.test(whole[i]!)) candidates.push(whole.slice(0, i));
     for (const t of candidates) if (t !== "" && t !== "~" && !t.startsWith("@")) out.add(t);
   }
   return [...out];
@@ -173,6 +191,7 @@ function isDirectory(path: string): boolean {
 }
 
 class TooManyFolders extends Error {}
+class TooSlow extends Error {}
 
 /** A folder's entries; null when it cannot be listed (nothing there, or not ours to list). */
 type Listing = Dirent[] | null;
@@ -182,6 +201,34 @@ type Listing = Dirent[] | null;
  * ({@link driveAsync}).
  */
 type Steps<T> = Generator<string, T, Listing>;
+
+/** What one walk may list before it stops, and where it listed most. */
+class Budget {
+  folders = 0;
+  entries = 0;
+  private readonly sizes = new Map<string, number>();
+  constructor(
+    private readonly workspaceDir: string,
+    private readonly limits: { folders: number; entries: number; until: number },
+  ) {}
+
+  folder(): void {
+    if (++this.folders > this.limits.folders) throw new TooManyFolders();
+    if (Date.now() > this.limits.until) throw new TooSlow();
+  }
+
+  /** `count` more entries read in `dir`. */
+  read(dir: string, count: number): void {
+    this.entries += count;
+    const rel = dir.startsWith(`${this.workspaceDir}/`) ? dir.slice(this.workspaceDir.length + 1).split("/")[0]! : null;
+    if (rel !== null) this.sizes.set(rel, (this.sizes.get(rel) ?? 0) + count);
+    if (this.entries > this.limits.entries) throw new TooManyFolders();
+  }
+
+  largest(): Largest[] {
+    return [...this.sizes].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, count]) => ({ path: join(this.workspaceDir, name), count }));
+  }
+}
 
 /** Every `.md` file in `dir` and below it; links to folders not followed. */
 function* markdownBelow(dir: string): Steps<string[]> {
@@ -224,6 +271,8 @@ function* below(workspaceDir: string): Steps<string[]> {
       continue;
     }
     for (const e of list) {
+      // Most entries are files no instruction name folds from, told so without folding: in a folder of a million files that is the cost.
+      if (e.isFile() && plainNonInstruction(e.name)) continue;
       const name = foldPath(e.name);
       const path = join(at, e.name);
       if (at !== workspaceDir && FOLDED_INSTRUCTION_NAMES.includes(name) && !e.isDirectory()) out.push(path);
@@ -234,6 +283,12 @@ function* below(workspaceDir: string): Steps<string[]> {
   }
   return out;
 }
+
+const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
+const SHORTEST_INSTRUCTION_NAME = Math.min(...INSTRUCTION_NAMES.map((name) => name.length));
+/** An ASCII name folds to itself lowercased, so one too short or not ending in `.md` is no instruction file's. */
+const plainNonInstruction = (name: string): boolean =>
+  PRINTABLE_ASCII.test(name) && (name.length < SHORTEST_INSTRUCTION_NAME || !name.toLowerCase().endsWith(".md"));
 
 /** Every instruction file: looked up in the workspace and the folders above it, and read off the listings below it. */
 function* instructionFiles(workspaceDir: string): Steps<string[]> {
@@ -248,29 +303,64 @@ const listed = (err: unknown): Listing => {
   throw err;
 };
 
-function driveSync<T>(steps: Steps<T>, maxFolders: number): T {
-  let read = 0;
-  for (let step = steps.next(); ; ) {
-    if (step.done) return step.value;
-    if (++read > maxFolders) throw new TooManyFolders();
-    let list: Listing;
-    try {
-      list = readdirSync(step.value, { withFileTypes: true });
-    } catch (err) {
-      list = listed(err);
+/** `dir`'s entries, read a batch at a time, so a folder of a million files stops at the budget rather than after it was read whole. */
+function listSync(dir: string, budget: Budget): Listing {
+  let handle;
+  try {
+    handle = opendirSync(dir, { bufferSize: 256 });
+  } catch (err) {
+    return listed(err);
+  }
+  try {
+    const out: Dirent[] = [];
+    for (let e = handle.readSync(); e !== null; e = handle.readSync()) {
+      out.push(e);
+      if (out.length % 256 === 0) budget.read(dir, 256);
     }
-    step = steps.next(list);
+    budget.read(dir, out.length % 256);
+    return out;
+  } catch (err) {
+    if (err instanceof TooManyFolders) throw err;
+    return listed(err);
+  } finally {
+    handle.closeSync();
   }
 }
 
-/** One listing at a time, each off the event loop: the loop only ever runs one folder's worth of the walk. With the folders listed. */
-async function driveAsync<T>(steps: Steps<T>, maxFolders: number): Promise<{ value: T; folders: number }> {
-  let read = 0;
+function driveSync<T>(steps: Steps<T>, budget: Budget): T {
   for (let step = steps.next(); ; ) {
-    if (step.done) return { value: step.value, folders: read };
-    if (++read > maxFolders) throw new TooManyFolders();
-    const list = await readdir(step.value, { withFileTypes: true }).catch(listed);
-    step = steps.next(list);
+    if (step.done) return step.value;
+    budget.folder();
+    step = steps.next(listSync(step.value, budget));
+  }
+}
+
+/** `dir`'s entries, a batch at a time off the event loop: a folder of a million files never holds the loop for long. */
+async function listAsync(dir: string, budget: Budget): Promise<Listing> {
+  let handle;
+  try {
+    handle = await opendir(dir, { bufferSize: 256 });
+  } catch (err) {
+    return listed(err);
+  }
+  try {
+    const out: Dirent[] = [];
+    for (let e = await handle.read(); e !== null; e = await handle.read()) out.push(e);
+    budget.read(dir, out.length);
+    return out;
+  } catch (err) {
+    return listed(err);
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
+/** One folder at a time, each listed off the event loop. */
+async function driveAsync<T>(steps: Steps<T>, budget: Budget): Promise<T> {
+  for (let step = steps.next(); ; ) {
+    if (step.done) return step.value;
+    budget.folder();
+    step = steps.next(await listAsync(step.value, budget));
   }
 }
 
@@ -338,8 +428,9 @@ const unreadable = (err: unknown): UntellableCause => ({ kind: "unreadable", cod
 /** The words the model and the log get for a cause. Not translated. */
 function untellable(cause: UntellableCause): Pick<OwnerInstructions, "unresolvable" | "cause"> {
   const words = {
-    walking: () => `the workspace has more than ${MAX_FOLDERS} folders, and the look through them for the owner's instruction files has not finished yet`,
+    walking: () => `the workspace has more than ${MAX_FOLDERS} folders or ${MAX_ENTRIES} entries, and the look through them for the owner's instruction files has not finished yet`,
     folders: () => `the workspace has more than ${MAX_FOLDERS_IN_BACKGROUND} folders to look through for the owner's instruction files`,
+    slow: () => `the look through the workspace for the owner's instruction files took longer than ${MAX_BACKGROUND_MS / 1000} s`,
     imports: () => `the owner's instruction files import more than ${MAX_READ_FILES} files`,
     unreadable: () => `the owner's instruction files cannot be read (${(cause as { code: string }).code})`,
   }[cause.kind];
@@ -348,22 +439,27 @@ function untellable(cause: UntellableCause): Pick<OwnerInstructions, "unresolvab
 
 const nothingFound = (cause: UntellableCause): OwnerInstructions => ({ files: [], imports: [], importedDirs: [], ...untellable(cause) });
 
-/** {@link OwnerInstructions} for an owner's session run in `workspaceDir`, `~` being `home`, walked now, in at most {@link MAX_FOLDERS} folders. */
+/** {@link OwnerInstructions} for an owner's session run in `workspaceDir`, `~` being `home`, walked now, in at most {@link MAX_FOLDERS} folders and {@link MAX_ENTRIES} entries. */
 export function ownerInstructions(workspaceDir: string, home: string): OwnerInstructions {
   try {
-    return withImports(driveSync(instructionFiles(workspaceDir), MAX_FOLDERS), workspaceDir, home);
+    const budget = new Budget(workspaceDir, { folders: MAX_FOLDERS, entries: MAX_ENTRIES, until: Infinity });
+    return withImports(driveSync(instructionFiles(workspaceDir), budget), workspaceDir, home);
   } catch (err) {
     return nothingFound(err instanceof TooManyFolders ? { kind: "walking" } : unreadable(err));
   }
 }
 
-/** The same, walked in the background, in at most {@link MAX_FOLDERS_IN_BACKGROUND} folders; `large` when past {@link MAX_FOLDERS}. */
+/** The same, walked in the background, in at most {@link MAX_FOLDERS_IN_BACKGROUND} folders and {@link MAX_BACKGROUND_MS}; `large` when past what a synchronous walk may read. */
 async function ownerInstructionsInBackground(workspaceDir: string, home: string): Promise<{ found: OwnerInstructions; large: boolean }> {
+  const budget = new Budget(workspaceDir, { folders: MAX_FOLDERS_IN_BACKGROUND, entries: Infinity, until: Date.now() + MAX_BACKGROUND_MS });
   try {
-    const { value, folders } = await driveAsync(instructionFiles(workspaceDir), MAX_FOLDERS_IN_BACKGROUND);
-    return { found: withImports(value, workspaceDir, home), large: folders > MAX_FOLDERS };
+    const files = await driveAsync(instructionFiles(workspaceDir), budget);
+    // Small again (folders or files removed): walked synchronously from the next call.
+    return { found: withImports(files, workspaceDir, home), large: budget.folders > MAX_FOLDERS || budget.entries > MAX_ENTRIES };
   } catch (err) {
-    if (err instanceof TooManyFolders) return { found: nothingFound({ kind: "folders", limit: MAX_FOLDERS_IN_BACKGROUND }), large: true };
+    if (err instanceof TooManyFolders) return { found: nothingFound({ kind: "folders", limit: MAX_FOLDERS_IN_BACKGROUND, largest: budget.largest() }), large: true };
+    if (err instanceof TooSlow) return { found: nothingFound({ kind: "slow", seconds: MAX_BACKGROUND_MS / 1000, largest: budget.largest() }), large: true };
+    // Never the files found so far as if they were all: an error midway is untellable.
     return { found: nothingFound(unreadable(err)), large: true };
   }
 }
@@ -433,10 +529,11 @@ export function forgetOwnerInstructions(): void {
 }
 
 /** Who is told that the set cannot be told, once per cause per process: the daemon tells the owner (group-tools-notice.ts). */
-let listener: ((cause: LastingCause, workspaceDir: string) => void) | null = null;
+let listener: ((cause: LastingCause, workspaceDir: string) => Promise<boolean>) | null = null;
 const told = new Set<string>();
 
-export function onOwnerInstructionsUntellable(hear: (cause: LastingCause, workspaceDir: string) => void): void {
+/** `hear` resolves false when the owner could not be told: told again at the next walk that finds the same cause. */
+export function onOwnerInstructionsUntellable(hear: (cause: LastingCause, workspaceDir: string) => Promise<boolean>): void {
   listener = hear;
 }
 
@@ -445,7 +542,9 @@ function tellOnce(cause: LastingCause, words: string, workspaceDir: string): voi
   if (told.has(id)) return;
   told.add(id);
   log.warn({ cause, workspaceDir }, `Groups have no shell and no file tools: ${words}`);
-  listener?.(cause, workspaceDir);
+  void listener?.(cause, workspaceDir).then((sent) => {
+    if (!sent) told.delete(id);
+  });
 }
 
 /** Is `path` (absolute) one of `found`'s files or imports? Compared as spelled and where each really lies, folded. */

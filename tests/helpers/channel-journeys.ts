@@ -490,8 +490,8 @@ const telegramGateway5xx: JourneyRun = async ({ h, side }) => {
   side.owner("ping");
   await h.idle();
   await h.advance(1_000);
-  // The channel reads every `ok: false` as nothing sent, so the turn runner sends it again: the owner gets it twice.
-  expect(textsIn(side, side.ownerChat), pinnedJourney("CJ4")).toEqual(["Sent once?", "Sent once?"]);
+  // A 5xx is ambiguous, as a timeout is: never re-sent, so never twice.
+  expect(textsIn(side, side.ownerChat)).toEqual(["Sent once?"]);
 };
 
 const sendAmbiguous: JourneyRun = async ({ h, side }) => {
@@ -985,7 +985,7 @@ export const JOURNEYS: Journey[] = [
   },
   {
     id: "send-gateway-5xx",
-    title: "a send carried out, then answered with a gateway 502: read as nothing sent, so re-sent and landed twice (CJ4)",
+    title: "a send carried out, then answered with a gateway 502: read as ambiguous, never re-sent, so landed once (CJ4, fixed)",
     telegram: telegramGateway5xx,
     imessage: { notApplicable: "imsg answers over a local pipe; an RPC error is read as nothing sent, an assumption listed in the doc" },
     web: { notApplicable: "the web channel publishes to its own process (no provider send to fail)" },

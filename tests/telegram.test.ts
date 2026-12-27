@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage } from "../src/channels/types.js";
-import { VoiceNotWantedError, isNothingSent, partsSent } from "../src/channels/types.js";
+import { VoiceNotWantedError, isDefiniteFailure, isNothingSent, partsSent } from "../src/channels/types.js";
 import {
   isMarkdownParseError,
   POLLING_HEALTHY_RUN_MS,
@@ -810,6 +810,17 @@ describe("TelegramChannel reports whether a failed send put anything on the wire
     expect(isNothingSent(err)).toBe(false);
     expect(partsSent(err)?.sent).toBe(1);
     expect(partsSent(err)!.total).toBeGreaterThan(1);
+  });
+
+  it("never marks a 5xx answer as nothing sent, nor as a definite failure: Telegram may have carried the send out", async () => {
+    for (const code of [500, 502, 504]) {
+      const { channel } = offlineTelegram({ api: {
+        sendMessage: async () => { throw new GrammyError("Call to 'sendMessage' failed!", { ok: false, error_code: code, description: "Bad Gateway" }, "sendMessage", {}); },
+      } });
+      const err = await channel.send({ chatId: "1", text: "x" }).catch((e: unknown) => e);
+      expect(isNothingSent(err), String(code)).toBe(false);
+      expect(isDefiniteFailure(err), String(code)).toBe(false);
+    }
   });
 
   it("never marks a transport failure as nothing sent", async () => {

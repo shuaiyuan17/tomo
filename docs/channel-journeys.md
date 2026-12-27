@@ -121,7 +121,7 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
 | `send-fails-once` | covered | covered | n/a: no provider send to fail |
 | `send-fails-for-good` | covered (pins CJ3) | covered (pins CJ3) | n/a: no provider send to fail |
 | `send-ambiguous` | covered | covered | n/a: no provider send to fail |
-| `send-gateway-5xx` | covered (pins CJ4) | n/a: an RPC error is assumed to mean nothing sent | n/a: no provider send to fail |
+| `send-gateway-5xx` | covered | n/a: an RPC error is assumed to mean nothing sent | n/a: no provider send to fail |
 | `provider-busy` | covered | covered | n/a: no provider to be busy |
 | `inbound-breaks` | covered | covered | n/a: receives over HTTP |
 | `watch-dies-before-first-row` | n/a: Telegram keeps unconfirmed updates | covered (pins CJ2) | n/a: receives over HTTP |
@@ -161,7 +161,6 @@ Pinned with `pinnedJourney("<id>")`, so a fix fails the pin and says to update t
 | CJ1 | A reply that went out is recorded only when its turn ends, so a crash anywhere in the rest of the turn makes the restart's wake read "nothing sent" | Low to medium | Low |
 | CJ2 | The imsg watch child dying before the first row was ever handled loses the rows that arrive while it restarts | Medium | Very low |
 | CJ3 | A reply the provider refused twice leaves the owner in silence until they write again | Low | Low |
-| CJ4 | A Telegram send answered with a 5xx is read as nothing sent and re-sent, so one carried out before the error lands twice | Low | Low |
 
 ### CJ1: a delivered block is unrecorded until the turn ends
 
@@ -189,13 +188,9 @@ Pinned with `pinnedJourney("<id>")`, so a fix fails the pin and says to update t
 - **Fix** (S): send the owner a short notice on another of their channels, if one is up. The owner's other app could carry it.
 - **Tests**: `send-fails-for-good` (both channels).
 
-### CJ4: a Telegram 5xx is read as "nothing sent"
+### Fixed
 
-- **Sequence**: `sendMessage` reaches Telegram and is carried out, but the answer is a `{ ok: false, error_code: 502 }` (a gateway error while Telegram's backend is degraded). `TelegramChannel.sendNow` marks every `GrammyError` nothing-sent. The turn runner therefore re-sends the block once after its back-off.
-- **Owner sees**: the same message twice.
-- **Reach**: a Telegram 5xx on a send that had in fact gone out. That happens in Telegram's own incidents, and its rate is not known here.
-- **Fix** (S): mark only 4xx (and 429) `GrammyError`s nothing-sent, and leave a 5xx ambiguous, as an `HttpError` is. That gives up one retry of a send that really did fail on a 5xx.
-- **Tests**: `send-gateway-5xx`.
+- **CJ4: a Telegram 5xx.** Only a 4xx `GrammyError` (429 included) is a refusal, marked nothing sent and definite (`isRefusal` in `telegram.ts`); a 5xx is ambiguous, as an `HttpError` is, so the turn runner does not send the block again (it records it as a timeout's is). The cost: a send that really failed on a 5xx is not retried. Tests: `send-gateway-5xx` (landed once); `telegram.test.ts` ("never marks a 5xx answer as nothing sent …").
 
 ### Observed, not counted as defects
 
@@ -211,7 +206,7 @@ Each mutant broke one production line in a scratch copy; the journeys then ran o
 | Telegram: text chunk limit 4096 → 8192 | `dm-long-reply` |
 | Telegram: no plain-text resend on a Markdown parse error | `dm-special-characters` (and two restart journeys whose replies happen to hold unpaired Markdown characters) |
 | Telegram: `reply_parameters` never sent | `group-addressed` |
-| Telegram: a `GrammyError` not marked nothing-sent | `send-fails-once`, `send-fails-for-good`, `provider-busy` |
+| Telegram: a 4xx `GrammyError` not marked nothing-sent | `send-fails-once`, `send-fails-for-good`, `provider-busy` |
 | Telegram: `ingest` hands grammY back before custody | `restart-during-photo-download` |
 | Telegram: a long caption kept on the photo | `dm-media-long-words` |
 | Telegram: reactions not in `allowed_updates` | `reaction-in` |

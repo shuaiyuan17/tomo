@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Telegram replies sent twice**: when Telegram answered a send with a server error (a 502 while it is having trouble) after carrying it out, Tomo took it as not sent and sent the reply again. A server error is now treated as "may have arrived", as a timeout is: Tomo does not send that part again.
 - **A scheduled job turned off while it runs**: `tomo cron list` and the web showed a next run for it once the run ended, though it would not run. It now shows none until you turn it on again.
 - **Reliability**: when Tomo was killed at the exact moment it recorded that a conversation's Claude Code session had changed, the conversation could lose its link and start fresh at the next message (Tomo's own transcript was kept). The change is now written in one step.
 - **Old conversations that could not be deleted**: when a conversation's 30 days after `/new` were up but its Claude Code file could not be deleted (a locked file, a folder Tomo may not write), Tomo forgot it anyway and the file stayed on disk for good. Tomo now keeps track of it and tries again at the next start.

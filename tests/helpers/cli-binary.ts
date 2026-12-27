@@ -29,7 +29,7 @@ const NEXT_NAME = /^(?:ANTHROPIC|CLAUDE|CCR|SELF|AWS|GOOGLE|AZURE|VERTEX|CLOUD|C
  * before an upper-case letter that starts a word in lower case (`…_TOKENArgument`),
  * or before the next name in the table (`…_TOKENNODE_TLS_…`).
  */
-export function nameEndsAt(text: string, end: number): boolean {
+function nameEndsAt(text: string, end: number): boolean {
   const next = text.slice(end, end + 16);
   return !/^[A-Z0-9_]/.test(next) || /^[A-Z][a-z]/.test(next) || NEXT_NAME.test(next);
 }

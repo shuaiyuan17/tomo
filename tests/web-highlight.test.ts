@@ -59,12 +59,17 @@ describe("highlightCode", () => {
     ["html", '"', '\\"'], ["sh", '"', '\\"'], ["py", '"', '\\"'], ["py", "", '"""a\\'], ["sh", "", "${"], ["css", "", "a"], ["html", "", "a-"],
   ])("is linear in unclosed openers: %s %s%s…", (lang, first, unit) => {
     const sample = (length: number) => (first + unit.repeat(length)).slice(0, length);
-    const best = (code: string) => Math.min(...Array.from({ length: 5 }, () => {
+    const timed = (code: string) => {
       const start = performance.now();
       expect(highlightCode(code, lang)!.map((t) => t.text).join("") === code).toBe(true);
       return performance.now() - start;
-    }));
-    const long = best(sample(40_000)), short = best(sample(10_000));
+    };
+    // The two sizes take turns, after a run of each that is not counted: measured one after the other, the
+    // first pays for the compiler warming up and the ratio is of that, not of the code.
+    const longCode = sample(40_000), shortCode = sample(10_000);
+    timed(longCode); timed(shortCode);
+    let long = Infinity, short = Infinity;
+    for (let round = 0; round < 15; round++) { long = Math.min(long, timed(longCode)); short = Math.min(short, timed(shortCode)); }
     expect(long / Math.max(short, 0.05), `${short.toFixed(2)} ms, then ${long.toFixed(2)} ms`).toBeLessThan(9);
   });
 

@@ -694,3 +694,39 @@ describe("ContextBlock: turns whose result says nothing about size", () => {
   });
 });
 
+describe("ContextBlock: what a block's end reports (onEnded)", () => {
+  /** A gate whose session queue is busy until `release`, so resumed turns wait for their slot. */
+  function busyWorld() {
+    let release!: () => void;
+    const busy = new Promise<void>((r) => { release = r; });
+    const w = world({ enqueue: (_key, task) => busy.then(task) });
+    const ended = vi.fn();
+    w.gate.onEnded(ended);
+    return { ...w, release, ended };
+  }
+
+  it("counts the probe still waiting in the queue when the block opens", async () => {
+    const { gate, now, settle, release, ended } = busyWorld();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    await gate.through(KEY, { kind: "a" }, async () => true);
+    await gate.through(KEY, { kind: "b" }, async () => true);
+    // The compaction lets "a" try; it waits behind the busy queue while a person's turn opens the block.
+    gate.compacted(KEY, true);
+    gate.open(KEY, "a turn reached the model");
+    release();
+    await settle();
+    expect(ended.mock.calls).toEqual([[KEY, { ran: 2, late: 0 }]]);
+  });
+
+  it("tells no end once shutdown has begun", async () => {
+    const { gate, now, settle, release, ended } = busyWorld();
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    await gate.through(KEY, { kind: "a" }, async () => true);
+    gate.open(KEY, "a turn reached the model");
+    gate.stop();
+    release();
+    await settle();
+    expect(ended).not.toHaveBeenCalled();
+  });
+});
+

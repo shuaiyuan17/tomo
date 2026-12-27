@@ -5,8 +5,8 @@
  *
  * What it cannot see, by design (it stays cheap and has no false certainty):
  * - an assertion made weaker in place (`toEqual` to `toBeDefined`), or one
- *   inside a helper: assertions are counted, `expect(`/`assert(` calls written
- *   in the test's own body, and a call in a loop counts once;
+ *   inside a helper: what is counted is calls written in the test's own body
+ *   of anything named for expect or assert, and a call in a loop counts once;
  * - a test that returns early, or a fixture or helper changed so a test
  *   checks less;
  * - lint and test configuration loosened other than by a rule's severity or

@@ -43,10 +43,11 @@ The same, without a lint rule to hold them (below):
 - **`fs.watch` is not a test's clock on macOS.** It goes through FSEvents: a new watcher's first
   event took a median 0.25 s on a quiet machine and over 10 s on a loaded one, and `close()` blocks
   the whole thread until FSEvents answers (median 6 ms, but 1.3 s at p90 and 3.9 s at worst on a
-  loaded one). inotify on Linux has neither, so CI does not show it. A test of what code does
-  with a watch event hands the event over itself (`tests/continuity-script.test.ts` stubs
-  `watch`); a test of something else stubs the part that watches (`tests/web-startup.test.ts`
-  stubs the home).
+  loaded one). inotify on Linux has neither, so CI does not show it. The daemon's own file
+  watching polls for this reason (`src/fs-poll.ts`), and its tests drive the poll with fake
+  timers (`tests/fs-poll.test.ts`, `tests/continuity-script.test.ts`, `tests/home-store.test.ts`).
+  A test of code that does use `fs.watch` hands the event over itself; a test of something else
+  stubs the part that watches (`tests/web-startup.test.ts` stubs the home).
 - **Stop what the test started.** A daemon part left running keeps its timers and watchers into
   the next test, on folders `afterEach` deleted.
 
@@ -102,9 +103,14 @@ file 20 to 30 times with two workers while busy loops held every core.
 
 | Test | Before | Cause | Now |
 |---|---|---|---|
-| `continuity-script` › the manual trigger file | 6 of 25 runs | test: waited 1 s (`vi.waitFor`'s default) for an FSEvents event; with 10 s it still failed when the machine was busy enough | the test hands the runner the watch event; 0 of 30 |
+| `continuity-script` › the manual trigger file | 6 of 25 runs | test: waited 1 s (`vi.waitFor`'s default) for an FSEvents event; with 10 s it still failed when the machine was busy enough | the runner polls for the trigger, and the test moves a fake clock |
 | `web-startup`, a different test each time | 2 of 17 runs (5 s timeouts, then the next test failing on the one left running) | test: every `tomo start` here ran the real home, whose watchers' `close()` blocked the thread (2 to 3.5 s a test in the CPU profiles; single tests took up to 22 s), from its own stop and from earlier tests' homes polling folders `afterEach` had deleted | the home is a stand-in like the other parts; 0 of 30 |
 | `voice-reply` › gives up without waiting out the cap; the Ogg copy in the cap | not seen failing | test: `Date.now() - started` under 650 ms against a 700 ms synthesis, and 400 against 500 | asserts the synthesis or copy had not finished when the call returned |
+
+`home-store`, `home-status`, `home-web` and `home-tool` started a real home each test and closed
+its three watchers in `afterEach`: on a loaded machine a test of a few ms took 4 to 5 s, all of it
+in the hooks. The daemon did the same at shutdown. The home and the continuity trigger poll
+(`src/fs-poll.ts`): their `stop()` clears a timer.
 
 In `continuity-script` the scripts' own timeout is the production 30 s (a short one only where
 timing out is the point), and the background-child test checks the child is still running when the
@@ -112,12 +118,6 @@ call returns, then kills it, instead of timing it and leaving a `sleep 30` behin
 
 Not changed:
 
-- `home-store`, `home-status`, `home-web`, `home-tool` start a real home each test and close its
-  three watchers in `afterEach`: on a loaded machine a test of a few ms took 4 to 5 s, all of it in
-  the hooks (10 s `hookTimeout`). None failed in 8 loaded runs. `home-store` is about the watching
-  and has a 100 ms poll behind it; the other three could stub `watch`.
-- The daemon does the same at shutdown: `HomeSceneStore.stop()` and `ContinuityRunner.stop()` close
-  watchers on the main thread, which on a loaded Mac can hold the shutdown for seconds.
 - `continuity-script` › kills the whole process group: a 500 ms script timeout that must come after
   the script has written its child's pid (a spawn measured at 14 ms at worst under load).
 - `web-file-uploads` › slow uploads (line 404): 300 ms for eight slow uploads to reach the server

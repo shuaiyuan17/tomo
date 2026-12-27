@@ -6,6 +6,17 @@ import { ensureStarterScene, HomeSceneStore } from "../src/home/store.js";
 import { STARTER_SCENE } from "../src/home/starter.js";
 import { MAX_SCENE_BYTES, type HomeScene } from "../src/home/scene.js";
 
+/** Paths whose lstat fails with EACCES, as a folder that cannot be looked into does for any user but root. */
+const denied = vi.hoisted(() => new Set<string>());
+vi.mock("node:fs", async (original) => {
+  const real = await original<typeof import("node:fs")>();
+  const lstatSync = ((path: string, ...rest: unknown[]) => {
+    if ([...denied].some((dir) => String(path).startsWith(`${dir}/`))) throw Object.assign(new Error(`EACCES: permission denied, lstat '${String(path)}'`), { code: "EACCES" });
+    return (real.lstatSync as (...args: unknown[]) => unknown)(path, ...rest);
+  }) as typeof real.lstatSync;
+  return { ...real, lstatSync };
+});
+
 let root: string, workspace: string, home: string, lastGood: string;
 const stores: HomeSceneStore[] = [];
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -27,7 +38,7 @@ beforeEach(() => {
   lastGood = join(root, "data", "home", "last-good.json");
   mkdirSync(join(workspace, "memory", "private"), { recursive: true });
 });
-afterEach(() => { for (const s of stores.splice(0)) s.stop(); rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { for (const s of stores.splice(0)) s.stop(); vi.useRealTimers(); rmSync(root, { recursive: true, force: true }); });
 
 describe("home scene store", () => {
   it("creates the starter file on first use, and never overwrites one", () => {
@@ -129,23 +140,110 @@ describe("home scene store", () => {
     expect(s.view().problems?.[0]).toContain("does not exist");
   });
 
-  it("survives the folder being deleted and replaced, and notices without being asked", async () => {
+  /** One poll (100 ms in these tests) and the debounce after it (20 ms). */
+  const settle = () => vi.advanceTimersByTime(100 + 20);
+
+  it("survives the folder being deleted and replaced, and notices without being asked", () => {
+    vi.useFakeTimers();
     const s = store();
     const heard = vi.fn();
     s.onChange(heard);
     s.start();
     write(mine());
-    await vi.waitFor(() => expect(s.view().scene.name).toBe("Mine"), { timeout: 3000 });
+    settle();
+    expect(s.view().scene.name).toBe("Mine");
     rmSync(home, { recursive: true });
-    await vi.waitFor(() => expect(s.view().problems?.[0]).toContain("does not exist"), { timeout: 3000 });
+    settle();
+    expect(s.view().problems?.[0]).toContain("does not exist");
     expect(s.view().scene.name).toBe("Mine");
     const fresh = join(workspace, "home-new");
     mkdirSync(fresh);
     writeFileSync(join(fresh, "scene.json"), JSON.stringify(mine("Replaced")));
     renameSync(fresh, home);
-    await vi.waitFor(() => expect(s.view().scene.name).toBe("Replaced"), { timeout: 3000 });
+    settle();
+    expect(s.view().scene.name).toBe("Replaced");
     expect(s.view().problems).toBeUndefined();
     expect(heard).toHaveBeenCalled();
+  });
+
+  it("notices a scene replaced by rename, and pictures added, changed and removed", () => {
+    vi.useFakeTimers();
+    const s = store();
+    s.start();
+    const tmp = join(home, "scene.json.tmp");
+    writeFileSync(tmp, JSON.stringify({ ...mine("Atomic"), objects: [{ picture: "art.png", at: [0, 1, -2.4], size: [1, 1, 0.02] }] }));
+    renameSync(tmp, join(home, "scene.json"));
+    settle();
+    expect(s.view().scene.name).toBe("Starter room");
+    expect(s.view().problems?.[0]).toContain('picture "art.png" is not in home/assets/');
+    writeFileSync(join(home, "assets", "art.png"), PNG);
+    settle();
+    expect(s.view()).toMatchObject({ scene: { name: "Atomic" } });
+    expect(s.view().problems).toBeUndefined();
+    const before = s.view().revision;
+    writeFileSync(join(home, "assets", "art.png"), Buffer.concat([PNG, Buffer.from([0])]));
+    settle();
+    expect(s.view().revision).not.toBe(before);
+    rmSync(join(home, "assets", "art.png"));
+    settle();
+    expect(s.view().problems?.[0]).toContain('picture "art.png" is not in home/assets/');
+    expect(s.view().scene.name).toBe("Atomic");
+  });
+
+  it("changes arriving together are read once, after the debounce", () => {
+    vi.useFakeTimers();
+    const s = store();
+    const heard = vi.fn();
+    s.start();
+    s.onChange(heard);
+    write(mine("One"));
+    vi.advanceTimersByTime(100);
+    write(mine("Two"));
+    vi.advanceTimersByTime(19);
+    expect(heard).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(s.view().scene.name).toBe("Two");
+  });
+
+  it("hears nothing after stop", () => {
+    vi.useFakeTimers();
+    const s = store();
+    const heard = vi.fn();
+    s.start();
+    s.onChange(heard);
+    write(mine());
+    vi.advanceTimersByTime(100);
+    s.stop();
+    settle();
+    vi.advanceTimersByTime(10_000);
+    expect(heard).not.toHaveBeenCalled();
+    expect(s.view().starter).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a home folder it cannot look into is not a deleted one: the scene and its state stay", () => {
+    vi.useFakeTimers();
+    const s = store();
+    s.start();
+    write(mine());
+    settle();
+    const shown = s.view();
+    const heard = vi.fn();
+    s.onChange(heard);
+    denied.add(home);
+    try {
+      settle();
+      vi.advanceTimersByTime(5_000);
+      expect(s.view()).toBe(shown);
+    } finally { denied.clear(); }
+    // Readable again and unchanged: nothing to read.
+    settle();
+    expect(s.view()).toBe(shown);
+    expect(heard).not.toHaveBeenCalled();
+    write(mine("Later"));
+    settle();
+    expect(s.view().scene.name).toBe("Later");
   });
 
   it("does not crash or spin without a workspace at all", () => {

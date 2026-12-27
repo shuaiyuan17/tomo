@@ -71,8 +71,7 @@ import { McpWebAdmin, type McpWebAdminDeps } from "./mcp-web-admin.js";
 import { OpencodeHostService, opencodeContextNotice } from "./opencode-wiring.js";
 import { OwnerAdoption } from "./owner-adoption.js";
 import { OwnerNotices } from "./owner-notices.js";
-import { getSdkSessionPath } from "../sessions/index.js";
-import { readContextView } from "./context-view.js";
+import { claudeNotesContext } from "./context-view.js";
 import { PendingNotesQueue } from "./pending-notes-queue.js";
 import { ProactiveSendService, type ProactiveSendDeps } from "./proactive-send.js";
 import { RestartCoordinator, type RestartCoordinatorDeps } from "./restart-coordinator.js";
@@ -88,7 +87,6 @@ import { TaskOwnerRouting, type TaskOwnerRoutingDeps } from "./subsessions/owner
 import { openedPullRequests } from "./subsessions/pull-request-refs.js";
 import type { SubsessionService } from "./subsessions/service.js";
 import { SubsessionWakes } from "./subsessions/wakes.js";
-import { currentSessionModel } from "./model-switch.js";
 import { SubsessionWiring, type SubsessionWiringDeps } from "./subsessions/wiring.js";
 import type { ReplyContext } from "./turn-request.js";
 import { turnRan } from "./turn-outcome.js";
@@ -178,13 +176,7 @@ export function buildAgentParts(state: AgentState) {
     groupTitle: (groupKey) => sessions.getEntry(groupKey)?.chatTitle,
   } satisfies AllDeps<TurnScopeDeps>);
   const ownerAdoption = new OwnerAdoption(sessions, modelOverrides);
-  const pendingNotesQueue = new PendingNotesQueue(sessions, {
-    sessionId: (key) => {
-      const link = sessions.getSessionLink(key);
-      return link?.runtime === "claude" ? link.id : undefined;
-    },
-    view: (sdkSessionId) => readContextView(getSdkSessionPath(sdkSessionId, config.sdkSessionsDir)),
-  });
+  const pendingNotesQueue = new PendingNotesQueue(sessions, claudeNotesContext(sessions, config.sdkSessionsDir));
   /** What the owner did by hand in the app (src/owner-actions/). */
   const ownerActions = new OwnerActionLog(config.dbPath);
   const delivery = new DeliveryPipeline({
@@ -378,9 +370,8 @@ export function buildAgentParts(state: AgentState) {
     isOwnAudienceTurn: (key) => turnScope.isOwnAudienceTurn(key),
     listActiveEntries: () => sessions.listActiveEntries(),
     onClaude: (key) => sessions.getSessionLink(key)?.runtime === "claude",
-    modelOf: (key) => (isTaskSessionKey(key) ? subsessionsNow()?.modelFor(key) : currentSessionModel(modelOverrides, key)),
-    runRelayTurn: (prompt, key, turnKind, { waiting, onUsageLimit } = {}) => pushBell.during(waiting,
-      () => ports.harnessTurns.get().runTaskRelay(prompt, key, turnKind, onUsageLimit).then(() => {})),
+    modelOverrides,
+    runRelayTurn: (prompt, key, turnKind, { waiting, onUsageLimit } = {}) => pushBell.during(waiting, () => ports.harnessTurns.get().runTaskRelay(prompt, key, turnKind, onUsageLimit).then(() => {})),
     contextBlocked: (key) => contextBlock.wouldHold(key),
   });
   /** Restart handshake on a Bash result (see RestartCoordinator). */
@@ -508,9 +499,7 @@ export function buildAgentParts(state: AgentState) {
     },
     voiceReplyAlone: (target) => state.voiceReplier?.aloneIn?.(target) ?? false,
     drainPendingNotes: (sessionKey) => drainPendingNotes(sessionKey),
-    restorePendingNotes: (sessionKey, drained) => pendingNotesQueue.restore(sessionKey, drained),
-    settlePendingNotes: (sessionKey, drained, sent) => pendingNotesQueue.settle(sessionKey, drained, sent),
-    restoreInterruptedPendingNotes: (sessionKey, drained, sent) => pendingNotesQueue.restoreInterrupted(sessionKey, drained, sent),
+    ...pendingNotesQueue.turnPorts(),
     // A live session keeps the MEMORY.md / roster it was built with; a small
     // change rides in ahead of the turn as a note. Not through the durable
     // queue: replayed after a restart it would describe a prompt the new

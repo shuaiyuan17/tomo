@@ -69,6 +69,7 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
     mirrorTurnAllowed: () => w.mirrorAllowed,
     mirrorNote: (k: string) => w.mirror.get(k),
     waitingReport: () => undefined,
+    modelFor: (k: string) => w.models.get(k),
   } as unknown as SubsessionService;
   const next = (): Outcome => w.outcomes.shift() ?? "read";
   w.wakes = new SubsessionWakes({
@@ -92,7 +93,7 @@ function world(opts: { outcomes?: Outcome[] } = {}): World {
     isStopping: () => w.stopping,
     isOwnAudienceTurn: (key) => w.audienceOk(key),
     listActiveEntries: () => w.activeKeys.map((channelKey) => ({ channelKey })),
-    modelOf: (key) => w.models.get(key),
+    modelOverrides: w.models,
     onClaude: (key) => !key.startsWith("dm:elsewhere"),
     contextBlocked: (key) => w.contextBlocked.has(key),
     runRelayTurn: async (prompt, key, turnKind) => {
@@ -371,7 +372,7 @@ describe("SubsessionWakes: a usage limit", () => {
     await tick();
     at(60_000);
     ended("telegram:-1", true, 1000);
-    ended("telegram:-9", true, 1000); // Model not known.
+    ended("task:t9", true, 1000); // Model not known: a task the service has no model for.
     await tick();
     expect(w.turns).toHaveLength(1);
     ended("telegram:-2", true, 1000);
@@ -382,15 +383,16 @@ describe("SubsessionWakes: a usage limit", () => {
   it.each([
     ["on the same model is tried on", "claude-opus-5-6", "claude-opus-5-6", 2],
     ["on another is not", "claude-opus-5-6", "claude-sonnet-5-6", 1],
-    ["is not when neither's model is known", undefined, undefined, 1],
+    ["is not when the other's model is not known (a task the service has no model for)", "claude-opus-5-6", undefined, 1],
   ])("a limit whose window is not named: a session working %s", async (_name, mine, other, turns) => {
     const { w } = limited(undefined);
+    const working = other ? "telegram:-1" : "task:t9";
     if (mine) w.models.set(KEY, mine);
-    if (other) w.models.set("telegram:-1", other);
+    if (other) w.models.set(working, other);
     w.wakes.message(KEY);
     await tick();
     at(60_000);
-    ended("telegram:-1", true, 1000);
+    ended(working, true, 1000);
     await tick();
     expect(w.turns).toHaveLength(turns);
   });

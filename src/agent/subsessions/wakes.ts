@@ -4,6 +4,7 @@ import { isTaskSessionKey } from "../../sessions/keys.js";
 import { formatTomoEvent } from "../../tomo-event.js";
 import { CoalescedWake } from "../coalesced-wake.js";
 import { KeyedBackoff } from "../keyed-backoff.js";
+import { currentSessionModel } from "../model-switch.js";
 import { isAccountWideLimit, usageLimitResetOf, usageLimitRetryAt, type UsageLimitHit } from "../usage-limit-reset.js";
 import { watchBus } from "../../watch/bus.js";
 import type { WatchEvent } from "../../watch/protocol.js";
@@ -33,8 +34,8 @@ export interface SubsessionWakesDeps {
   listActiveEntries(): Array<{ channelKey: string }>;
   /** The session's conversation is on Claude: a turn that worked there says the account takes calls. */
   onClaude(key: string): boolean;
-  /** The model the session runs on now; undefined when not known. */
-  modelOf(key: string): string | undefined;
+  /** The sessions' model choices (currentSessionModel), for the model a session runs on now. */
+  modelOverrides: ReadonlyMap<string, string>;
   /**
    * A silent `task-relay` turn on `key` (BackgroundTurns.runTaskRelay).
    * `waiting`: the task it is to tell the owner about. `onUsageLimit`: told,
@@ -238,8 +239,13 @@ export class SubsessionWakes {
   }
 
   private sameModel(a: string, b: string): boolean {
-    const model = this.deps.modelOf(a);
-    return model !== undefined && model === this.deps.modelOf(b);
+    const model = this.modelOf(a);
+    return model !== undefined && model === this.modelOf(b);
+  }
+
+  /** The model a session runs on now; undefined when not known (a task's, with no service). */
+  private modelOf(key: string): string | undefined {
+    return isTaskSessionKey(key) ? this.subsessions?.modelFor(key) : currentSessionModel(this.deps.modelOverrides, key);
   }
 
   /** The session may take an automated turn again (ContextBlock.onMayRun): the wakes skipped meanwhile are asked for once. */

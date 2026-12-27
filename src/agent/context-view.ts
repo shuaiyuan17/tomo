@@ -3,7 +3,9 @@ import { isEnoent } from "../fs-utils.js";
 import { parseJsonl } from "../jsonl.js";
 import { isRecord } from "../is-record.js";
 import { log } from "../logger.js";
+import { getSdkSessionPath } from "../sessions/store.js";
 import { textOfContent, type TranscriptEvent } from "../sessions/transcript-event.js";
+import type { SessionLink } from "../sessions/types.js";
 
 /** A prompt the SDK took: the uuid its transcript record carries, and the Claude session it went to (null until that session's first result). */
 export interface SentPrompt {
@@ -77,5 +79,20 @@ export function readContextView(path: string): ContextView | undefined {
       const line = branched ? undefined : chain.get(uuid);
       return line?.type === "user" ? textOfContent(line.message?.content, "\n") : undefined;
     },
+  };
+}
+
+/**
+ * What the notes queue asks of a key's conversation (pending-notes-queue.ts
+ * NotesContext): the Claude session its next turn resumes, none on another
+ * runtime, and that session's transcript under `sdkSessionsDir`.
+ */
+export function claudeNotesContext(links: { getSessionLink(key: string): SessionLink | undefined }, sdkSessionsDir: string) {
+  return {
+    sessionId: (key: string): string | undefined => {
+      const link = links.getSessionLink(key);
+      return link?.runtime === "claude" ? link.id : undefined;
+    },
+    view: (sdkSessionId: string): ContextView | undefined => readContextView(getSdkSessionPath(sdkSessionId, sdkSessionsDir)),
   };
 }

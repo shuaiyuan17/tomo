@@ -806,9 +806,7 @@ export class TurnRunner {
     const wakeArmed = tellUsageLimit(spec.errors.onUsageLimit, response);
     if (!isSafeguardError(response)) this.deps.queuePendingErrorNote(spec.key, formatVisibleError(spec.errors.visibleError, response, "en"));
     if (spec.errors.response === "note-only") {
-      if (spec.errors.responseSuppressedLog) {
-        log.warn({ sessionKey: spec.key }, spec.errors.responseSuppressedLog);
-      }
+      if (spec.errors.responseSuppressedLog) log.warn({ sessionKey: spec.key }, spec.errors.responseSuppressedLog);
       this.reportSuppressed(spec, response, { wakeArmed });
       await stopTyping({ clear: true });
       return "failed";

@@ -406,6 +406,15 @@ export class PendingNotesQueue {
     if (batch.notes.length > 0 && unread.notes.length === 0) this.persist(sessionKey);
   }
 
+  /** The turn runner's hands on the queue (TurnRunnerDeps): put back, settle, put back marked. */
+  turnPorts() {
+    return {
+      restorePendingNotes: (sessionKey: string, drained: string) => { this.restore(sessionKey, drained); },
+      settlePendingNotes: (sessionKey: string, drained: string, sent?: SentPrompt) => { this.settle(sessionKey, drained, sent); },
+      restoreInterruptedPendingNotes: (sessionKey: string, drained: string, sent?: SentPrompt) => { this.restoreInterrupted(sessionKey, drained, sent); },
+    };
+  }
+
   /** The turn never reached the model (a declined steer): the notes go back at the front, in order. */
   restore(sessionKey: string, drainedPrefix: string): void {
     this.putBack(sessionKey, drainedPrefix, false);

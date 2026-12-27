@@ -132,6 +132,13 @@ export class InboundQueue {
   readonly queuedInbound = new Map<symbol, QueuedInboundWork>();
   /** Set once `recordUnprocessedInbound` has swept `queuedInbound`. */
   private inboundDrained = false;
+  /**
+   * Per group session, batches a full context's rate limit kept from starting
+   * a turn (`holdBackInbound`), oldest first: about one window of traffic.
+   */
+  private readonly heldBack = new Map<string, InboundItem[]>();
+  /** Per group session, the queued work `releaseHeldBack` made of them, which takes later held-back batches until it starts. */
+  private readonly releases = new Map<string, { token: symbol; work: QueuedInboundWork }>();
   readonly batcher: InboundBatcher;
 
   constructor(private readonly deps: InboundQueueDeps) {
@@ -159,6 +166,16 @@ export class InboundQueue {
     const isGroup = message.isGroup ?? false;
     const sessionKey = resolution.sessionKey;
     const isPassiveGroup = isGroup && this.deps.routing.isPassiveListenGroup(channel.name, message.chatId);
+    const groupKey = isGroup ? rawSessionKey(channel.name, message.chatId) : undefined;
+    if (groupKey !== undefined && groupKey !== sessionKey && this.holdsBack(groupKey)) {
+      // Summoned since: what the group held back goes first, and this joins it while that turn has not started.
+      this.releaseAheadOfSummoned(groupKey, sessionKey);
+      const release = this.pendingRelease(groupKey);
+      if (release?.work.sessionKey === sessionKey) {
+        release.work.items.push({ channel, message, resolution, ...(inboxId ? { inboxId } : {}), ...recorded });
+        return true;
+      }
+    }
     if (this.deps.steering.webSteers(channel.name, sessionKey)) {
       void this.processInboundItems([{ channel, message, resolution }], true).catch((err) => {
         channel.settleMessage?.(message.id, "unknown");
@@ -271,7 +288,7 @@ export class InboundQueue {
     items: InboundItem[],
     steer = false,
     action = "in message queue",
-  ): void {
+  ): symbol | undefined {
     // After the shutdown drain nothing sweeps queuedInbound again: parked
     // here, an accepted message would be neither answered nor recorded.
     if (this.inboundDrained) {
@@ -280,7 +297,7 @@ export class InboundQueue {
         "Inbound arrived after the shutdown drain; recording without processing",
       );
       this.deps.transcript.recordInboundItems(new Map([[sessionKey, items]]));
-      return;
+      return undefined;
     }
     const token = Symbol(sessionKey);
     this.queuedInbound.set(token, { sessionKey, items, steer });
@@ -294,6 +311,7 @@ export class InboundQueue {
         throw err;
       }
     }).catch((err) => log.error({ err, sessionKey }, `Unhandled error ${action}`));
+    return token;
   }
 
   deferInbound(key: string, items: readonly InboundItem[], refused: boolean): void {
@@ -318,6 +336,65 @@ export class InboundQueue {
         passive: this.deps.routing.isPassiveListenGroup(item.channel.name, item.message.chatId),
       }, refused && i === group.length - 1);
     });
+  }
+
+  /**
+   * A group batch that may not start a turn yet (InboundTurns, while the
+   * session's context is too full), or that came while older ones wait. It
+   * goes behind them: into their release while that has not started, else
+   * kept. Its inbox rows stay owed: a restart before its turn replays them.
+   */
+  holdBackInbound(key: string, items: readonly InboundItem[]): void {
+    const recorded = items.map((item) => ({ ...item, userRecorded: true }));
+    if (this.inboundDrained) {
+      this.deps.transcript.recordInboundItems(new Map([[key, recorded]]));
+      return;
+    }
+    const release = this.pendingRelease(key);
+    if (release) release.work.items.push(...recorded);
+    else this.heldBack.set(key, [...(this.heldBack.get(key) ?? []), ...recorded]);
+  }
+
+  /** Something held back on the group's key has not started its turn yet: what comes now goes behind it. */
+  holdsBack(key: string): boolean {
+    return this.heldBack.has(key) || this.pendingRelease(key) !== undefined;
+  }
+
+  /**
+   * What is held back on the key goes back through the queue as one turn, on
+   * the session the group's messages go to now (the owner's, once summoned).
+   */
+  releaseHeldBack(key: string): void {
+    const items = this.heldBack.get(key);
+    if (!items || this.pendingRelease(key)) return;
+    this.heldBack.delete(key);
+    const routed = items.map((item) => this.rerouteQueuedItemToActiveSummon(item));
+    const target = routed[0]?.resolution.sessionKey ?? key;
+    const token = this.enqueueInboundForSession(target, routed, false, "running group messages held back while the session's context was full");
+    const work = token && this.queuedInbound.get(token);
+    if (token && work) this.releases.set(key, { token, work });
+  }
+
+  private pendingRelease(key: string): { token: symbol; work: QueuedInboundWork } | undefined {
+    const release = this.releases.get(key);
+    if (release && this.queuedInbound.has(release.token)) return release;
+    if (release) this.releases.delete(key);
+    return undefined;
+  }
+
+  /**
+   * A message from a group whose messages now go to the owner's session: what
+   * the group held back is released there. A release still queued on the
+   * group's own key is taken back and queued there instead.
+   */
+  private releaseAheadOfSummoned(groupKey: string, routedKey: string): void {
+    const release = this.pendingRelease(groupKey);
+    if (release && release.work.sessionKey !== routedKey) {
+      this.queuedInbound.delete(release.token);
+      this.releases.delete(groupKey);
+      this.heldBack.set(groupKey, [...release.work.items, ...(this.heldBack.get(groupKey) ?? [])]);
+    }
+    this.releaseHeldBack(groupKey);
   }
 
   /** A group's message replayed at start that was waiting for the owner's session goes back to its place in that line. No drained check: replay runs at start. */
@@ -360,9 +437,11 @@ export class InboundQueue {
       pending.set(work.sessionKey, [...(pending.get(work.sessionKey) ?? []), ...work.items]);
       this.queuedInbound.delete(token);
     }
-    for (const [key, items] of batched) {
+    for (const [key, items] of [...this.heldBack, ...batched]) {
       pending.set(key, [...(pending.get(key) ?? []), ...items]);
     }
+    this.heldBack.clear();
+    this.releases.clear();
     this.deps.transcript.recordInboundItems(pending);
   }
 

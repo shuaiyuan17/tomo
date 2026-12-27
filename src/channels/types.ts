@@ -299,6 +299,12 @@ export interface Channel {
    * `name`: another channel of that name must not become the owner.
    */
   readonly inboundIsOwners?: true;
+  /**
+   * It marks every group text `isMentioned` (only reactions are not), having
+   * no mention Tomo relies on, so `addressesTomo` tells nothing apart there
+   * but reactions. iMessage. Declared, never read off `name`.
+   */
+  readonly everyGroupTextAddressed?: true;
 
   onMessage(handler: MessageHandler): void;
   /** A provider observation, including edits. Null means an edited or removed message. */

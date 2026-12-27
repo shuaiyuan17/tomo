@@ -77,7 +77,7 @@ function prng(seed: number): () => number {
   };
 }
 
-// The temp dir, which the policy asked here does not grant (its temp dirs are named).
+// The temp dir, as for other tests' trees: the policy asked here does not grant it (its temp dirs are named).
 const top = realpathSync.native(mkdtempSync(join(tmpdir(), "tomo-paths-diff-")));
 /** Every folder searchable and listable again, a locked one moved since included, so that it can be removed. */
 const unlock = (dir: string) => execFileSync("/bin/chmod", ["-R", "u+rwx", dir]);
@@ -227,9 +227,14 @@ function step(w: World, random: () => number): string {
   }
 }
 
-/** `p` and other spellings of it: case, Unicode form, `.` and `..`, a trailing slash, through a link that leads to its folder, relative. */
+/**
+ * `p` and other spellings of it: case, Unicode form, `.`, `..` and `//` inside
+ * and as the last name, a trailing slash, the data volume's own name in either
+ * case, through a link that leads to its folder, relative.
+ */
 function spellings(w: World, p: string, links: readonly string[], random: () => number): string[] {
-  const out = [p, p.toUpperCase(), p.normalize("NFD"), `${p}/`, `${dirname(p)}/./${basename(p)}`, `${dirname(p)}/x/../${basename(p)}`, join(p, "child.md"), join(p, "new", "deeper.md")];
+  const out = [p, p.toUpperCase(), p.normalize("NFD"), `${p}/`, `${p}//`, `${p}/.`, `${p}/..`, `${dirname(p)}//${basename(p)}`, `${dirname(p)}/./${basename(p)}`, `${dirname(p)}/x/../${basename(p)}`,
+    join(p, "child.md"), join(p, "new", "deeper.md"), `/System/Volumes/Data${p}`, `/system/volumes/data${p}`];
   const swapped = p.replace(/\/([^/]+)$/, (_, name: string) => `/${name[0] === name[0]!.toUpperCase() ? name.toLowerCase() : name.toUpperCase()}`);
   out.push(swapped);
   if (p.startsWith(`${w.ws}/`)) out.push(relative(w.ws, p));
@@ -239,7 +244,7 @@ function spellings(w: World, p: string, links: readonly string[], random: () => 
   return out;
 }
 
-const FIXED = ["/", "/tmp", "/var", "/private/var", "/etc/hosts", "/private/etc/../var", "/System", "/System/Volumes/Data", "/.nofollow/etc", "/.resolve/1/etc", " /etc"];
+const FIXED = ["/", "/tmp", "/var", "/private/var", "/etc/hosts", "/private/etc/../var", "/System", "/System/Volumes/Data", "/system/volumes/data", "/System/Volumes/Data/private/var", "/.nofollow/etc", "/.resolve/1/etc", " /etc"];
 
 interface Answers { [question: string]: unknown }
 
@@ -253,7 +258,8 @@ function ask(w: World, probes: readonly string[], decide: readonly string[], hom
   for (const p of probes) {
     out[`realResolve canonical ${p}`] = paths.realResolve(p, w.ws, true);
     out[`realResolve ${p}`] = paths.realResolve(p, w.ws);
-    if (p.startsWith("/")) out[`placesOnTheWay ${p}`] = paths.placesOnTheWay(paths.abs(p, "/"));
+    // As spelled too: a program named in config.json reaches it unnormalized.
+    if (p.startsWith("/")) out[`placesOnTheWay ${p}`] = [paths.placesOnTheWay(p), paths.placesOnTheWay(paths.abs(p, "/"))];
     out[`isAmbiguousPath ${p}`] = paths.isAmbiguousPath(p, w.ws);
   }
   const found = ownerInstructions(w.ws, home);
@@ -283,30 +289,37 @@ it(`answers as the code before it did, over ${SEQUENCES} generated sequences of 
     const random = prng(seed);
     const w = world(i);
     const ops: string[] = [];
-    for (let s = 0; s <= STEPS; s++) {
-      if (s > 0) ops.push(step(w, random));
-      // Now and then past the kept walk, for both sides at once.
-      if (random() < 0.25) vi.setSystemTime(Date.now() + MEMO_MS + 1);
-      const all = entries(w.root);
-      const links = all.filter((p) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } });
-      const pool = [...new Set(all.flatMap((p) => spellings(w, p, links, random)))];
-      const sample = Array.from({ length: Math.min(PROBES, pool.length) }, () => pool.splice(Math.floor(random() * pool.length), 1)[0]!);
-      const probes = [...sample, ...FIXED, join(w.ws, "docs", "a.md"), `/System/Volumes/Data${w.ws}/docs/a.md`];
-      const decide = [join(w.ws, "docs", "a.md"), ...sample.slice(0, DECIDE)];
-      const why = (what: string) => `PATHS_SEED=${seed} PATHS_SEQUENCES=1, step ${s}: ${what}\nsteps: ${ops.join("; ")}`;
-      mode.before = true;
-      const before = ask(w, probes, decide, w.home);
+    // Each tree's modes are restored and the tree removed whether its steps pass or not.
+    try {
+      for (let s = 0; s <= STEPS; s++) {
+        if (s > 0) ops.push(step(w, random));
+        // Now and then past the kept walk, for both sides at once.
+        if (random() < 0.25) vi.setSystemTime(Date.now() + MEMO_MS + 1);
+        const all = entries(w.root);
+        const links = all.filter((p) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } });
+        const pool = [...new Set(all.flatMap((p) => spellings(w, p, links, random)))];
+        const sample = Array.from({ length: Math.min(PROBES, pool.length) }, () => pool.splice(Math.floor(random() * pool.length), 1)[0]!);
+        const probes = [...sample, ...FIXED, join(w.ws, "docs", "a.md"), `/System/Volumes/Data${w.ws}/docs/a.md`];
+        const decide = [join(w.ws, "docs", "a.md"), ...sample.slice(0, DECIDE)];
+        const why = (what: string) => `PATHS_SEED=${seed} PATHS_SEQUENCES=1, step ${s}: ${what}\nsteps: ${ops.join("; ")}`;
+        mode.before = true;
+        const before = ask(w, probes, decide, w.home);
+        mode.before = false;
+        const after = ask(w, probes, decide, `${w.home}/`);
+        for (const question of Object.keys(before)) expect(after[question], why(question)).toEqual(before[question]);
+        asked += Object.keys(before).length;
+        mode.shadow = true;
+        ask(w, [], sample.slice(DECIDE, DECIDE + SHADOW), `${w.home}/./`);
+        mode.shadow = false;
+        expect(mode.differences.splice(0), why("the shadow pass")).toEqual([]);
+      }
+    } finally {
       mode.before = false;
-      const after = ask(w, probes, decide, `${w.home}/`);
-      for (const question of Object.keys(before)) expect(after[question], why(question)).toEqual(before[question]);
-      asked += Object.keys(before).length;
-      mode.shadow = true;
-      ask(w, [], sample.slice(DECIDE, DECIDE + SHADOW), `${w.home}/./`);
       mode.shadow = false;
-      expect(mode.differences.splice(0), why("the shadow pass")).toEqual([]);
+      mode.differences.length = 0;
+      unlock(w.root);
+      rmSync(w.root, { recursive: true, force: true });
     }
-    unlock(w.root);
-    rmSync(w.root, { recursive: true, force: true });
   }
   expect(asked).toBeGreaterThan(SEQUENCES * STEPS * 50);
 }, 600_000);

@@ -184,6 +184,16 @@ describe.runIf(process.platform === "darwin" && realpathSync.native(tmpdir()).st
   });
 });
 
+describe("a path given as spelled", () => {
+  it("the places on the way to it are named tidily: no trailing slash, `.` or `//`, and `..` taken", () => {
+    const tree = join(ws, "tree");
+    put(join(tree, "f.md"));
+    for (const p of [`${tree}/`, `${tree}//`, `${tree}/.`, `${ws}//tree`, `${ws}/./tree`]) expect(placesOnTheWay(p), p).toEqual([tree]);
+    expect(placesOnTheWay(`${tree}/..`)).toEqual([ws]);
+    expect(placesOnTheWay(`${tree}/f.md/`)).toEqual([join(tree, "f.md")]);
+  });
+});
+
 describe("what one resolution costs", () => {
   it("a path with no link on the way, there or not yet: one realpath(3) for the path or its folder, whatever its depth", () => {
     const deep = join(ws, "a", "b", "c", "d", "e", "f", "g");

@@ -42,13 +42,22 @@ const tasks = (): Task[] => existsSync(tasksFile()) ? (JSON.parse(readFileSync(t
 
 /**
  * A durable job file as an older Tomo, whose sessions had the CLI's cron tools,
- * left it: a job every minute, made a minute ago. The CLI drops a recurring job
- * it finds too old, so an old `createdAt` would test an empty file.
+ * left it: a job every minute, made ten minutes ago.
+ *
+ * When the CLI fires a job it finds in the file, measured: at the first minute
+ * its cron matches after `createdAt`, plus an offset of its own taken from its
+ * id (about 19.7 s past the minute for this id, 30.9 s for another), and if
+ * that moment has passed, on the scheduler's first check once the session is
+ * idle, about 1 s after the turn's result (0.99–1.02 s in nine runs). A job
+ * made a minute ago therefore fired 1 s or up to 20 s after the result,
+ * depending on the second the test started; one made two minutes to eight
+ * days ago fired 1 s after it every time. Ten minutes ago makes the moment
+ * the same whatever the clock says.
  */
 function oldJobFile(): string {
   const id = "a1b2c3d4";
   mkdirSync(dirname(tasksFile()), { recursive: true });
-  writeFileSync(tasksFile(), `${JSON.stringify({ tasks: [{ id, cron: "* * * * *", prompt: SECRET, createdAt: Date.now() - 60_000, recurring: true }] })}\n`);
+  writeFileSync(tasksFile(), `${JSON.stringify({ tasks: [{ id, cron: "* * * * *", prompt: SECRET, createdAt: Date.now() - 10 * 60_000, recurring: true }] })}\n`);
   return id;
 }
 
@@ -105,7 +114,9 @@ describe("the CLI's own scheduler", { timeout: 60_000 }, () => {
     expect(ownerRead!.text).toContain(SECRET);
   });
 
-  it("a job file left from before does not fire in a group's session (CLAUDE_CODE_DISABLE_CRON), where without it the job's prompt starts a turn", async () => {
+  // Up to 10 s for the control and five times that for the real case, beside
+  // two CLI starts: about 8 s when the job fires as measured, 70 s at worst.
+  it("a job file left from before does not fire in a group's session (CLAUDE_CODE_DISABLE_CRON), where without it the job's prompt starts a turn", { timeout: 120_000 }, async () => {
     /** Ms from the first turn's result to a model request carrying the job's prompt, or undefined if none came within `wait`. */
     const fired = async (env: Record<string, string | undefined>, wait: number): Promise<number | undefined> => {
       oldJobFile();
@@ -125,7 +136,8 @@ describe("the CLI's own scheduler", { timeout: 60_000 }, () => {
       rmSync(join(dirname(tasksFile()), "scheduled_tasks.lock"), { force: true });
       return took;
     };
-    const control = await fired({ CLAUDE_CODE_DISABLE_CRON: undefined }, 20_000);
+    // The overdue job fires about 1 s after the result (oldJobFile).
+    const control = await fired({ CLAUDE_CODE_DISABLE_CRON: undefined }, 10_000);
     expect(control, "control: without the variable the CLI runs the job it finds in the file").toBeDefined();
     // Five times what the control took, and never under 5 s: the job had every chance to fire.
     expect(await fired({}, Math.max(5_000, 5 * control!))).toBeUndefined();

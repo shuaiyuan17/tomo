@@ -40,6 +40,17 @@ import type { BackoffTimers } from "./keyed-backoff.js";
  * compacting again: the session may take turns anyway, and with no person
  * writing nothing else would ever find out.
  *
+ * A person's message is not held, but in a group's own session, on a
+ * channel that marks every group text addressed (iMessage), each one would
+ * still be a doomed call: there a group turn starts at most once per
+ * CONTEXT_BLOCK_GROUP_TURN_GAP_MS while turns would be held
+ * (`groupTurnMayStart`). What comes inside the window is held back in the
+ * inbound queue (about one window of traffic), still owed in the inbox, and
+ * runs as one turn when the window ends, or at once when one turn may try the
+ * session or the block ends (`onMayRun`), so the limit never keeps a try from
+ * happening. Nothing on the key runs ahead of what is held back: a later
+ * message joins it, in order (InboundTurns, InboundQueue.holdBackInbound).
+ *
  * In memory, like the compactor's own give-up state: after a restart the
  * session is open, and the first refused turn starts the compactor over.
  * `task:` and `space:` sessions are not held: their turns have their own
@@ -59,6 +70,8 @@ export const CONTEXT_BLOCK_PROBE_GAP_MS = 5 * 60_000;
 export const CONTEXT_BLOCK_MAX_SILENT_PROBES = 3;
 /** Waiting turns per session; one more is refused (and logged) rather than kept. */
 export const CONTEXT_BLOCK_MAX_HELD = 200;
+/** While blocked, between two group turns on a channel where every group text counts as addressed (`groupTurnMayStart`). */
+export const CONTEXT_BLOCK_GROUP_TURN_GAP_MS = 5 * 60_000;
 
 /** gave-up: the compactor's hourly limit. failed: runs that changed nothing. waiting-for-summary: no summary to be had for now. */
 export type ContextBlockReason = "gave-up" | "failed" | "waiting-for-summary";
@@ -161,6 +174,9 @@ interface Block {
   probeTurn?: HeldTurn;
   retryTimer?: unknown;
   probeTimer?: unknown;
+  /** When the last group turn `groupTurnMayStart` let start, and the timer for the end of its window. */
+  groupTurnAt?: number;
+  groupTimer?: unknown;
   held: HeldTurn[];
   /** Kinds already logged at info in this block. */
   logged: Set<string>;
@@ -214,6 +230,36 @@ export class ContextBlock {
   wouldHold(key: string): boolean {
     const block = this.blocks.get(key) ?? this.blockFromCompactor(key);
     return !!block && !(block.held.length === 0 && this.probeFree(block));
+  }
+
+  /**
+   * A group turn on a channel where every group text counts as addressed,
+   * asked once `wouldHold` said true: may it start now? One per
+   * CONTEXT_BLOCK_GROUP_TURN_GAP_MS. True starts the window. False inside it;
+   * `onWindowEnd` is then called once, when the window ends, unless the block
+   * ends first (its end tells `onMayRun`).
+   */
+  groupTurnMayStart(key: string, onWindowEnd: () => void): boolean {
+    const block = this.blocks.get(key);
+    if (!block) return true;
+    const now = this.now();
+    // A clock set back counts as the window over: else it could last for as long as the clock went back.
+    if (block.groupTurnAt === undefined || now < block.groupTurnAt || now - block.groupTurnAt >= CONTEXT_BLOCK_GROUP_TURN_GAP_MS) {
+      block.groupTurnAt = now;
+      return true;
+    }
+    if (block.groupTimer === undefined) {
+      block.groupTimer = this.timers.set(() => {
+        block.groupTimer = undefined;
+        if (this.blocks.get(key) !== block || this.stopped) return;
+        try {
+          onWindowEnd();
+        } catch (err) {
+          log.warn({ err, sessionKey: key }, "A context-block listener failed");
+        }
+      }, block.groupTurnAt + CONTEXT_BLOCK_GROUP_TURN_GAP_MS - now);
+    }
+    return false;
   }
 
   /** What is waiting on the key, for the log and tests. */
@@ -342,6 +388,7 @@ export class ContextBlock {
     this.blocks.delete(key);
     this.clearRetry(block);
     this.clearProbeTimer(block);
+    this.clearGroupTimer(block);
     log.info({ sessionKey: key, why, waiting: block.held.length, heldForMs: this.now() - block.since },
       "Automated turns resumed: the session's context fits again");
     const turns = [...new Set([...block.carried, ...(block.probeInFlight && block.probeTurn ? [block.probeTurn] : []), ...block.held])];
@@ -433,6 +480,7 @@ export class ContextBlock {
     for (const [key, block] of this.blocks) {
       this.clearRetry(block);
       this.clearProbeTimer(block);
+      this.clearGroupTimer(block);
       if (block.held.length > 0) log.warn({ sessionKey: key, waiting: block.held.map((h) => h.info.kind) }, "Shutdown with automated turns still held for a full context");
       for (const turn of block.held.splice(0)) {
         if (!turn.info.kept) dropped.push({ key, category: turn.info.category ?? "other" });
@@ -680,5 +728,10 @@ export class ContextBlock {
   private clearProbeTimer(block: Block): void {
     if (block.probeTimer !== undefined) this.timers.clear(block.probeTimer);
     block.probeTimer = undefined;
+  }
+
+  private clearGroupTimer(block: Block): void {
+    if (block.groupTimer !== undefined) this.timers.clear(block.groupTimer);
+    block.groupTimer = undefined;
   }
 }

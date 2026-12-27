@@ -44,6 +44,7 @@ A cell shows the file of the test that pins it. The data file has the exact test
 | Compaction / prune | sdk-options | lcm-runner | sdk-options | sdk-options | undecided | undecided |
 | Restart recovery and wake | interrupted-wakes | ingress-f3-wake | ingress-f3-wake | subsessions-service-recovery | web-spaces | undecided |
 | Usage-limit handling | agent-usage-limit-wake | usage-limit-wakes | agent-usage-limit-wake | usage-limit-wakes | usage-limit-wakes | undecided |
+| Full context (automated turns held) | agent-context-block | agent-context-block-chatter | agent-context-block-chatter | context-block | context-block | n/a |
 | Owner notices | agent-owner-error-notice | agent-owner-error-notice | agent-owner-error-notice | subsessions-notice-via-main | undecided | undecided |
 | Attachments | agent-inbound-entry | undecided | undecided | subsessions-addressing | web-channel | n/a |
 | Permission requests | agent-permissions | agent-permissions | agent-permissions | audience-matrix | audience-matrix | n/a |

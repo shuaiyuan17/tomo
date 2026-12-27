@@ -1,0 +1,17 @@
+diff --git a/src/agent/private-memory-guard.ts b/src/agent/private-memory-guard.ts
+index 7ef4284f..f2bf0a5c 100644
+--- a/src/agent/private-memory-guard.ts
++++ b/src/agent/private-memory-guard.ts
+@@ -547,11 +547,7 @@ export function attachmentBarredFor(
+  * memory (the store is outside `memory/private/`), Tomo's state or a credential.
+  */
+ export function webAttachmentRefused(path: string, barred: boolean): boolean {
+-  if (barred) return isPrivateAttachmentPath(path);
+-  const expanded = expandTilde(path);
+-  if (landsInPrivate(expanded, { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, privateDir: PRIVATE_MEMORY_DIR })) return true;
+-  if (harnessDataDirs().some((dir) => landsInPrivate(expanded, { cwd: config.workspaceDir, memoryDir: dir, privateDir: dir }))) return true;
+-  return credentialAttachmentPath(expanded);
++  return isPrivateAttachmentPath(path);
+ }
+ 
+ /**

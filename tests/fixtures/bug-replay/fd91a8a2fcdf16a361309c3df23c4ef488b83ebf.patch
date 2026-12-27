@@ -1,0 +1,22 @@
+diff --git a/src/agent/subsessions/task-input.ts b/src/agent/subsessions/task-input.ts
+index a5be31c0..4d31dddd 100644
+--- a/src/agent/subsessions/task-input.ts
++++ b/src/agent/subsessions/task-input.ts
+@@ -13,7 +13,7 @@ import { type TaskBackend } from "./backend.js";
+ import { formatRelayEvent, formatReleaseEvent, formatOwnerMessageEvent } from "./prompt.js";
+ import { PENDING_INPUT_OWNER_RESERVE, TERMINAL_STATUSES, activeTotalMs, appendInput, type InputOrigin, type SubsessionRecord } from "./types.js";
+ import type { MainRelease, OwnerMessageResult } from "./service-types.js";
+-import { CONVERSATION_TEXT_MAX, NOT_RELEASABLE, grantQuotaPass, holdInput, inputQueueFull, mainMayRelease, ownerWords, pushConversation, takeAnsweredAsk, waitsForOwnerWord } from "./record-helpers.js";
++import { CONVERSATION_TEXT_MAX, NOT_RELEASABLE, grantQuotaPass, holdInput, inputQueueFull, mainMayRelease, ownerWords, pushConversation, waitsForOwnerWord } from "./record-helpers.js";
+ import { truncate } from "../../truncate.js";
+ import type { ServiceHost, TaskRef } from "./service-host.js";
+ import { type TurnInFlight } from "./turn-plan.js";
+@@ -202,7 +202,7 @@ export class TaskInput {
+       patch: (r) => {
+         // Their word to a finished task answers what its report asked of them:
+         // out of "Needs you", unless the task or the owning session asks again.
+-        const answeredAsk = origin.from === "owner" ? takeAnsweredAsk(r, origin.saidAt) : undefined;
++        const answeredAsk: string | undefined = undefined;
+         // The patch sees the status after the transition; the guard saw it before.
+         if (endsOwnerWait) answerSeq = r.nextInputSeq;
+         if (answeredAsk) (r.updates ??= []).push({ at: now, text: ownerT("subsessions")("askAnswered"), kind: "release" });

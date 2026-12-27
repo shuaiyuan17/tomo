@@ -1,0 +1,18 @@
+diff --git a/src/process-handlers.ts b/src/process-handlers.ts
+index 6d1bd4cd..08ec669f 100644
+--- a/src/process-handlers.ts
++++ b/src/process-handlers.ts
+@@ -209,12 +209,7 @@ export function installProcessErrorHandlers(options: ProcessErrorHandlerOptions
+       }
+     }
+ 
+-    try {
+-      exit(1);
+-    } catch (exitErr) {
+-      try { writeStderr(`${UNCAUGHT_EXCEPTION_MARKER} exit was interrupted (${describeReason(exitErr)}); forcing it\n`); } catch { /* stderr closed */ }
+-      forceExit(1);
+-    }
++    exit(1);
+   };
+ 
+   target.on("unhandledRejection", onRejection);

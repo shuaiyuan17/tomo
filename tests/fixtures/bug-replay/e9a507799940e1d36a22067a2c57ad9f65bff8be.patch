@@ -1,0 +1,13 @@
+diff --git a/src/agent/opencode-wiring.ts b/src/agent/opencode-wiring.ts
+index 7ceed761..fb5629ba 100644
+--- a/src/agent/opencode-wiring.ts
++++ b/src/agent/opencode-wiring.ts
+@@ -143,8 +143,6 @@ function opencodeSessionContext(key: string, hooks: OpencodeSessionHooks, parts:
+     ...(hooks.resumeGate ? { resumeGate: hooks.resumeGate } : {}),
+     ...(parts.subsession ? { subsession: parts.subsession } : {}),
+     ...(parts.space ? { space: parts.space } : {}),
+-    // A group's Group Chat Context block (title, participants, memory folder, listen mode).
+-    ...(hooks.group ? { group: hooks.group } : {}),
+   };
+ }
+ 

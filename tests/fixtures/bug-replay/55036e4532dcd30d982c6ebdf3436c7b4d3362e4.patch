@@ -1,0 +1,46 @@
+diff --git a/src/web/bundle-files.ts b/src/web/bundle-files.ts
+index 84aedb34..b2c07653 100644
+--- a/src/web/bundle-files.ts
++++ b/src/web/bundle-files.ts
+@@ -44,8 +44,7 @@ export class BundleFiles {
+     const relative = path === "/" ? "index.html" : isBundleFile(path) || ICON_FILES.has(path) ? path.slice(1) : null;
+     if (!relative) throw new WebError(404, "not_found");
+     // A page opened before an upgrade asks for chunks this package no longer has.
+-    const file = await openWithin(this.deps.assetsDir, relative)
+-      ?? (this.deps.keptAssetsDir && isBundleFile(path) ? await openWithin(this.deps.keptAssetsDir, path.slice("/assets/".length)) : undefined);
++    const file = await openWithin(this.deps.assetsDir, relative);
+     if (!file) throw new WebError(404, "not_found");
+     try {
+       const stat = await file.stat();
+diff --git a/web/src/chunk-boundary.tsx b/web/src/chunk-boundary.tsx
+index 2f9123f4..4d664dcc 100644
+--- a/web/src/chunk-boundary.tsx
++++ b/web/src/chunk-boundary.tsx
+@@ -2,9 +2,8 @@ import { Component, createRef, Suspense, useEffect, useState, type ReactNode } f
+ import { Button } from "@/components/ui/button";
+ import { cn } from "@/lib/utils";
+ import { Mark } from "./app-header.js";
+-import { ChunkLoadError } from "./chunk.js";
+ import { i18n } from "./i18n/index.js";
+-import { reloadNow, reloadWhenSafe } from "./safe-reload.js";
++import { reloadNow } from "./safe-reload.js";
+ 
+ /** A chunk this late is not merely loading (chunk.ts is trying again): until then the place stays empty, as a quick load should. */
+ const WAIT_SHOWN_MS = 1_000;
+@@ -37,14 +36,8 @@ export class ChunkBoundary extends Component<{ what: string; className?: string;
+   private left = new AbortController();
+   private place = createRef<HTMLDivElement>();
+ 
+-  static getDerivedStateFromError(error: unknown): { failed: "reloading" | "held" } {
+-    return { failed: error instanceof ChunkLoadError ? "reloading" : "held" };
+-  }
+-
+-  override componentDidCatch(error: unknown): void {
+-    if (!(error instanceof ChunkLoadError)) return;
+-    this.left = new AbortController();
+-    void reloadWhenSafe(this.left.signal, () => !!this.place.current?.getClientRects().length, () => { if (this.state.failed !== "held") this.setState({ failed: "held" }); });
++  static getDerivedStateFromError(): { failed: "reloading" | "held" } {
++    return { failed: "held" };
+   }
+ 
+   override componentWillUnmount(): void { this.left.abort(); }

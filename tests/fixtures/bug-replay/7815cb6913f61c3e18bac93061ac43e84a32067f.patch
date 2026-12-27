@@ -1,0 +1,20 @@
+diff --git a/src/agent/private-memory-guard.ts b/src/agent/private-memory-guard.ts
+index 7ef4284f..3a09ef55 100644
+--- a/src/agent/private-memory-guard.ts
++++ b/src/agent/private-memory-guard.ts
+@@ -611,15 +611,7 @@ function isMemoryFolderItself(path: string, rel: string): boolean {
+  * the next call succeeds. `onItsOwnSession` (not summoned) changes the temp dir.
+  */
+ export function assessGroupPermission(groupAccess: BarredGroupAccess | undefined, path: string, access: "read" | "write", groupKey?: string, onItsOwnSession = false): PermissionAssessment {
+-  // Another group's memory folder first: the file tools refuse it whatever the
+-  // group's settings, the profile denies it, and no grant changes either.
+   const ownGroupDir = groupKey ? groupMemoryDir(groupKey) : undefined;
+-  const groupCtx = { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, ownGroupDir, otherGroupDirs: otherGroupMemoryDirs(MEMORY_DIR, ownGroupDir) };
+-  // The own folder itself (not a link elsewhere) is not another group's.
+-  const isOwnDir = ownGroupDir !== undefined && isMemoryFolderItself(path, ownGroupDir);
+-  if (!isOwnDir && isOtherGroupMemoryAccess(access === "write" ? "Write" : "Read", { file_path: path }, groupCtx)) {
+-    return { verdict: "never", reason: `${path} is another group chat's memory folder, which no group may be granted` };
+-  }
+   // A grant would be written beside a setting that says otherwise.
+   if (groupAccess && access === "write" && !groupAccess.fileWrite) {
+     return { verdict: "never", reason: "this group chat's policy turns file changes off (fileWrite: false)" };

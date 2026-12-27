@@ -1,0 +1,13 @@
+diff --git a/src/web/bundle-files.ts b/src/web/bundle-files.ts
+index 84aedb34..ab930947 100644
+--- a/src/web/bundle-files.ts
++++ b/src/web/bundle-files.ts
+@@ -28,7 +28,7 @@ export class BundleFiles {
+ 
+   async serve(path: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+     // A slot given up is handed straight to the next in line, so `serving` stays as it is.
+-    if (this.serving >= MAX_ASSET_READS && this.waiting.length >= MAX_ASSET_WAITING) throw new WebError(429, "request_limit");
++    if (this.serving >= MAX_ASSET_READS) throw new WebError(429, "request_limit");
+     if (this.serving >= MAX_ASSET_READS) await new Promise<void>((resolve) => { this.waiting.push(resolve); });
+     else this.serving++;
+     try {

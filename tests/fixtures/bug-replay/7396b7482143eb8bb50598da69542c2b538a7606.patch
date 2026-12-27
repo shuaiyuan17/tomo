@@ -1,0 +1,13 @@
+diff --git a/src/agent/proactive-send.ts b/src/agent/proactive-send.ts
+index f482c33c..d38cd1ce 100644
+--- a/src/agent/proactive-send.ts
++++ b/src/agent/proactive-send.ts
+@@ -177,7 +177,7 @@ export class ProactiveSendService {
+     const groupCaller = callerSessionKey === undefined || this.deps.isPrivateMemoryBarred(callerSessionKey);
+     const resolved = this.resolveSendTarget(target);
+     // A group's turn given no reach has none: reply_to in no chat.
+-    const reach = options?.reach ?? (groupCaller ? "none" : "any");
++    const reach: ChatReach = "any";
+     const replyOutside = options?.replyTo !== undefined && resolved
+       ? outOfReach(reach, resolved.replyTarget.channelName, resolved.replyTarget.chatId)
+       : undefined;

@@ -1,0 +1,20 @@
+diff --git a/src/agent/permission-paths.ts b/src/agent/permission-paths.ts
+index 865f45d9..c1355766 100644
+--- a/src/agent/permission-paths.ts
++++ b/src/agent/permission-paths.ts
+@@ -203,13 +203,13 @@ export function realResolve(p: string, cwd: string, canonical = false): string |
+   // `canonical` (every deny caller) uses realpath(3), which returns names as
+   // stored; the JS one keeps the caller's spelling (`/Uſers/…`). Allow callers
+   // keep the JS form: there a failed comparison only denies.
+-  const rp = canonical ? (path: string) => kernelName(realpathSync.native(path)) : realpathSync;
++  const rp = canonical ? realpathSync.native : realpathSync;
+   // Not `abs()`: `path.resolve` folds `..` before following links, the kernel
+   // after (`link/../x` with `link -> memory/private/sub`).
+   const raw = isAbsolute(p) ? p : `${cwd}/${p}`;
+   const real = walkReal(canonical ? `/${withoutLookupPrefix(raw.split(/\/+/).filter((s) => s !== "" && s !== ".")).join("/")}` : raw, rp, { hops: 0, whole: canonical });
+   // Again for a part that does not exist yet: whatever it becomes is not system content under that name.
+-  return canonical && real !== null ? real.replace(DATA_VOLUME, "") : real;
++  return real;
+ }
+ 
+ /**

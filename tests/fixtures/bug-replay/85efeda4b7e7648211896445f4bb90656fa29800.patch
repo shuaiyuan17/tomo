@@ -1,0 +1,13 @@
+diff --git a/src/cli/lcm.ts b/src/cli/lcm.ts
+index c3f06111..dd76e262 100644
+--- a/src/cli/lcm.ts
++++ b/src/cli/lcm.ts
+@@ -396,7 +396,7 @@ lcmCommand
+   .command("prune-tools")
+   .description("Prune bulky tool results and base64 images from a session")
+   .requiredOption("--session-id <id>", "SDK session ID")
+-  .option("--min-size <chars>", `Only prune entries of at least N chars (default ${DEFAULT_PRUNE_MIN_SIZE})`, wholeNumber)
++  .option("--min-size <chars>", `Only prune entries of at least N chars (default ${DEFAULT_PRUNE_MIN_SIZE})`, parseInt)
+   .option("--tools <names>", "Comma-separated tool names to prune (e.g. Read,Bash,WebSearch)")
+   .option("--no-images", "Skip pruning base64 images")
+   .option("--dry-run", "Preview what would be pruned without modifying")

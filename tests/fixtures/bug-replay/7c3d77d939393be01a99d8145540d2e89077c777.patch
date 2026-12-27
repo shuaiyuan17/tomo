@@ -1,0 +1,14 @@
+diff --git a/src/permissions/broker.ts b/src/permissions/broker.ts
+index 37e22fd9..4b7774de 100644
+--- a/src/permissions/broker.ts
++++ b/src/permissions/broker.ts
+@@ -477,8 +477,7 @@ export class PermissionBroker {
+     if (inPrivate === "failed" && !onCard && this.pending.has(request.id)) return undelivered(UNREACHABLE);
+     const group = this.pending.has(request.id) && !request.otherGroups ? this.deps.groupChat(request.groupKey) : undefined;
+     const inGroup: PostResult = group && CHAT_CHANNELS.includes(group.channel.name)
+-      ? await this.post(group, request, permissionGroupText({ code: request.code, access: request.access,
+-        ...(request.action ? { tool: request.action.tool } : {}), onWeb: inPrivate === "failed" }, minutes))
++      ? await this.post(group, request, permissionOwnerText(viewOf(request), minutes))
+       : "failed";
+ 
+     let note: string | undefined;

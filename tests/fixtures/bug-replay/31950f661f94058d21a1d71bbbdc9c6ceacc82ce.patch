@@ -1,0 +1,12 @@
+diff --git a/src/agent/sdk-options.ts b/src/agent/sdk-options.ts
+index 7ee47baa..4e79817f 100644
+--- a/src/agent/sdk-options.ts
++++ b/src/agent/sdk-options.ts
+@@ -227,7 +227,6 @@ export function sdkOptions(
+   // task's prompt (it names this session's mid-turn nonce, new with each
+   // build), and a space (its instructions and MEMORY.md as they are now).
+   const systemPrompt = sessionPrompt.sharedVariant || promptIsOwners(sessionContext?.sessionKey) || !seesAllMemory(groupMemoryView(sessionContext?.sessionKey))
+-    || subsession !== undefined
+     || (sessionContext !== undefined && isSpaceSessionKey(sessionContext.sessionKey))
+     ? { type: "custom" as const, prompt: promptBlocks, snapshot: false }
+     : promptBlocks;

@@ -1,0 +1,17 @@
+diff --git a/src/agent.ts b/src/agent.ts
+index d2c9a53e..5604edf5 100644
+--- a/src/agent.ts
++++ b/src/agent.ts
+@@ -509,12 +509,6 @@ export class Agent {
+         : this.parts.backgroundTurns.handleContinuity(prompt);
+       delivery.catch((err) => log.error({ err }, "Failed to send restart reason"));
+     }
+-    try {
+-      // Last: a turn queued on a session above reads its interrupted note first, and its wake then has nothing to do.
+-      this.parts.interruptedWakes.wakeAfterStart(replayed, { countAttempts: countReplays });
+-    } catch (err) {
+-      log.error({ err }, "Could not wake the sessions owed an interrupted note");
+-    }
+     this.parts.usageLimitWakes.start();
+   }
+ 

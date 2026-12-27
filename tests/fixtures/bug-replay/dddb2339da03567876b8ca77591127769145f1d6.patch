@@ -1,0 +1,13 @@
+diff --git a/src/cron/store.ts b/src/cron/store.ts
+index 6a200e88..b33efe69 100644
+--- a/src/cron/store.ts
++++ b/src/cron/store.ts
+@@ -925,7 +925,7 @@ function skipIfStale(job: CronJob, now: number): StaleSkip | null {
+   // A legacy resume marker is not a missed slot; recoverInterrupted settles it.
+   if (job.interruptedAt != null) return null;
+   const singleFire = isSingleFire(job);
+-  if (singleFire && (job.retryCount ?? 0) > 0) return null;
++  if (singleFire) return null;
+   const dueAt = job.nextRunAt;
+   const windowMs = staleWindowMs(job, dueAt);
+   const lateByMs = now - (singleFire ? Math.max(dueAt, job.heldAt ?? dueAt) : dueAt);

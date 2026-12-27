@@ -1,0 +1,26 @@
+diff --git a/src/channels/imsg-satellite.ts b/src/channels/imsg-satellite.ts
+index 9f1716e7..e73d7df3 100644
+--- a/src/channels/imsg-satellite.ts
++++ b/src/channels/imsg-satellite.ts
+@@ -106,7 +106,7 @@ export class ChatDbServiceLookup implements ServiceLookup {
+       // Bump recency (Map preserves insertion order → re-insert = most recent).
+       this.cache.delete(guid);
+       this.cache.set(guid, cached);
+-      return cached;
++      return cached || undefined;
+     }
+ 
+     this.ensureOpen();
+@@ -114,9 +114,9 @@ export class ChatDbServiceLookup implements ServiceLookup {
+ 
+     try {
+       const row = this.stmt.get(guid);
+-      const service = typeof row?.service === "string" && row.service ? row.service : undefined;
+-      if (service) this.remember(guid, service);
+-      return service;
++      const service = typeof row?.service === "string" ? row.service : "";
++      this.remember(guid, service);
++      return service || undefined;
+     } catch (err) {
+       log.debug({ err, guid }, "imsg satellite service lookup query failed");
+       return undefined;

@@ -1,0 +1,16 @@
+diff --git a/src/channels/inbound-storage.ts b/src/channels/inbound-storage.ts
+index 8146d531..3214302f 100644
+--- a/src/channels/inbound-storage.ts
++++ b/src/channels/inbound-storage.ts
+@@ -22,9 +22,9 @@ const MIB = 1024 ** 2;
+ const GIB = 1024 ** 3;
+ 
+ /** One file from the owner: a long phone video, with room to spare. */
+-export const MAX_STORED_FILE_BYTES = 2 * GIB;
++export const MAX_STORED_FILE_BYTES = MAX_DOCUMENT_BYTES;
+ /** One file from a group. */
+-const MAX_GROUP_STORED_FILE_BYTES = 512 * MIB;
++const MAX_GROUP_STORED_FILE_BYTES = MAX_DOCUMENT_BYTES;
+ /** Everything one group chat may store in a (local) day. */
+ const MAX_GROUP_DAY_BYTES = 2 * GIB;
+ /** Up to this size a file only has to leave a tenth of the reserve free, and may be copied while the chat waits. */

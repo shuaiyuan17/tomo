@@ -1,0 +1,12 @@
+diff --git a/web/src/message-body.tsx b/web/src/message-body.tsx
+index 13c7e755..ef8895db 100644
+--- a/web/src/message-body.tsx
++++ b/web/src/message-body.tsx
+@@ -160,7 +160,6 @@ export function useFileOpener(name: string, url: string | undefined, onPreviewCl
+    * the tab, it falls back to the blob tab (or a download).
+    */
+   const openPdfTab = async () => {
+-    if (pdfUrl && framesPdf() && openPdfFrameTab(pdfUrl, name)) { setFailed(false); return; }
+     await openPdfBlob();
+   };
+   const kind = pageUrl && /\.html?$/i.test(name) ? "page" : previewKind(name) ?? (videoUrl && isVideoName(name) ? "video" : undefined);

@@ -1,0 +1,38 @@
+diff --git a/src/i18n/error-detail.ts b/src/i18n/error-detail.ts
+index 98e365bf..8e0b67c2 100644
+--- a/src/i18n/error-detail.ts
++++ b/src/i18n/error-detail.ts
+@@ -20,7 +20,7 @@ export function errorDetail(err: unknown, locale: Locale = ownerLocale()): strin
+   if (err instanceof RewindError) return rewindText(t, err);
+   if (err instanceof ClaudeLoginError) return claudeLoginText(t, err);
+   if (err instanceof McpLoginError) return mcpLoginText(t, err);
+-  if (err instanceof McpOAuthError) return mcpOAuthReason(t, err);
++  if (err instanceof McpOAuthError) return err.kind === "other" ? shortErrorMessage(err) : mcpOAuthReason(t, err);
+   return shortErrorMessage(err);
+ }
+ 
+diff --git a/src/mcp/oauth-callback.ts b/src/mcp/oauth-callback.ts
+index 7364575c..1a5f7bc3 100644
+--- a/src/mcp/oauth-callback.ts
++++ b/src/mcp/oauth-callback.ts
+@@ -167,7 +167,8 @@ export async function startCallbackServer(expectedState: string, configuredRedir
+   const fail = (error: string, iss: string | undefined): boolean => {
+     if (callbackSettled) return false;
+     callbackSettled = true;
+-    rejectCallback?.(new McpOAuthError(issuerFailure(issuer, iss) ?? failureFromProviderCode(error)));
++    const kind = issuerFailure(issuer, iss) ?? failureFromProviderCode(error);
++    rejectCallback?.(kind === "other" ? new Error(error) : new McpOAuthError(kind));
+     return true;
+   };
+ 
+diff --git a/src/mcp/oauth-errors.ts b/src/mcp/oauth-errors.ts
+index f188cb28..8fb55562 100644
+--- a/src/mcp/oauth-errors.ts
++++ b/src/mcp/oauth-errors.ts
+@@ -112,5 +112,5 @@ export function toMcpOAuthError(err: unknown, server: string): McpOAuthError {
+   const { syscall, path } = (err instanceof Error ? err : {}) as NodeJS.ErrnoException;
+   // The only files this flow touches are the token store's, the only socket it opens the callback listener's.
+   const kind = syscall === "listen" ? "callback_listener" : path !== undefined || err instanceof SyntaxError ? "token_store" : "other";
+-  return new McpOAuthError(kind, { server, code });
++  return Object.assign(new McpOAuthError(kind, { server, code }), err instanceof Error ? { message: err.message } : {});
+ }

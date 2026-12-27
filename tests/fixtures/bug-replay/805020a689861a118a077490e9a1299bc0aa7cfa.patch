@@ -1,0 +1,16 @@
+diff --git a/src/cli/service.ts b/src/cli/service.ts
+index 15883f2f..5b88f00d 100644
+--- a/src/cli/service.ts
++++ b/src/cli/service.ts
+@@ -261,10 +261,7 @@ export function buildPlist(inputs: PlistInputs = {}): string {
+          a missing permission or program, a broken config). Retrying those
+          every 30 seconds cannot help; "tomo restart" starts it again. -->
+     <key>KeepAlive</key>
+-    <dict>
+-      <key>SuccessfulExit</key>
+-      <false/>
+-    </dict>
++    <true/>
+ 
+     <!-- Do not respawn faster than this. With KeepAlive and launchd's 10s
+          default, a start that fails deterministically (a pid file held by a

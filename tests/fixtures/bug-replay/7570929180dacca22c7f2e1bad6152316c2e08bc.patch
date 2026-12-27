@@ -1,0 +1,27 @@
+diff --git a/src/agent.ts b/src/agent.ts
+index d2c9a53e..165d2396 100644
+--- a/src/agent.ts
++++ b/src/agent.ts
+@@ -17,7 +17,6 @@ import type { HeartbeatCarry } from "./agent/background-turns.js";
+ import type { ChannelHealth } from "./startup-report.js";
+ import type { InboxRecord } from "./agent/durable-inbox.js";
+ import type { ReplayOutcome } from "./agent/inbound-replay.js";
+-import { boundCommandHandoff, isDetachableCommand } from "./agent/command-handoff.js";
+ import type { TaskBoard } from "./web/tasks.js";
+ import { describeSessionModel, forgetSessionSettings, switchSessionModel, type ModelSwitchOutcome } from "./agent/model-switch.js";
+ import { formatTomoEvent, isMemoryCheckNote, markOwnerAudience, markOwnerPrivate, neutralizeTomoEventTags } from "./tomo-event.js";
+@@ -108,12 +107,8 @@ export class Agent {
+       // No owner set up: there is nobody to tell, so nothing to wait for.
+       return owner === undefined || this.parts.pendingNotesQueue.queueNote(owner, markOwnerAudience(formatTomoEvent("skipped-message", `The owner could not be reached with this; pass it on: ${neutralizeTomoEventTags(text)}`)));
+     });
+-    channel.onCommand((cmd, chatId, senderName, args, senderId) => {
+-      const run = this.parts.commands.handle(channel, cmd, chatId, senderName, args, senderId);
+-      // A command waiting on something outside Tomo (/login) holds the
+-      // channel's inbound queue for a bounded time only.
+-      return isDetachableCommand(cmd) ? boundCommandHandoff(run, { command: cmd, channel: channel.name }) : run;
+-    });
++    channel.onCommand((cmd, chatId, senderName, args, senderId) =>
++      this.parts.commands.handle(channel, cmd, chatId, senderName, args, senderId));
+     this.state.channels.push(channel);
+   }
+ 

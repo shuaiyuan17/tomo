@@ -1,0 +1,58 @@
+diff --git a/src/web/api/chat.ts b/src/web/api/chat.ts
+index 93f4fbdc..2ade23fe 100644
+--- a/src/web/api/chat.ts
++++ b/src/web/api/chat.ts
+@@ -79,7 +79,6 @@ export async function dismiss({ req, res, params, rpc, requireOwner, namedEpoch
+   const requestId = capture(params, 0);
+   const epoch = namedEpoch();
+   await body(req); // Content is unused; read so the connection stays clean.
+-  requireOwner();
+   json(res, 200, await rpc({ method: "dismiss", requestId, epoch }));
+ }
+ 
+diff --git a/src/web/api/files.ts b/src/web/api/files.ts
+index 4550e5db..50c1427e 100644
+--- a/src/web/api/files.ts
++++ b/src/web/api/files.ts
+@@ -131,7 +131,6 @@ export async function upload({ server, deps, req, res, url, requireOwner, curren
+ export async function discardStagedUpload({ deps, req, res, params, requireOwner }: RequestContext): Promise<void> {
+   const uploadId = capture(params, 0);
+   await body(req).catch(() => undefined);
+-  requireOwner();
+   discardUpload(required(deps.uploadsDir), uploadId);
+   json(res, 200, {});
+ }
+diff --git a/src/web/api/routes.ts b/src/web/api/routes.ts
+index e647daa8..7e92130e 100644
+--- a/src/web/api/routes.ts
++++ b/src/web/api/routes.ts
+@@ -101,7 +101,7 @@ export const ROUTES: readonly Route[] = [
+   { method: "GET", path: "/api/v1/home", gate: "read", handle: home.home },
+   { method: "GET", path: "/api/v1/home/page", gate: "read", handle: home.homePage },
+   { method: "GET", path: /^\/api\/v1\/home\/assets\/([^/]+)$/, gate: "read", handle: home.homeAsset },
+-  { method: "POST", path: "/api/v1/home/snapshot", gate: "owner", handle: home.homeSnapshot },
++  { method: "POST", path: "/api/v1/home/snapshot", gate: "csrf", handle: async (ctx) => home.homeSnapshot(ctx, await ctx.currentEpoch()) },
+ 
+   // Shelf
+   { method: "GET", path: "/api/v1/shelf", gate: "read", handle: shelf.shelf },
+@@ -128,7 +128,7 @@ export const ROUTES: readonly Route[] = [
+   { method: "PUT", path: /^\/api\/v1\/persona\/([A-Z]{1,16}\.md)$/, gate: "owner", handle: study.savePersona },
+   { method: "GET", path: "/api/v1/cron", gate: "read", handle: study.cronJobs },
+   { method: "POST", path: "/api/v1/cron", gate: "owner", handle: study.createCronJob },
+-  { method: ["PATCH", "DELETE"], path: /^\/api\/v1\/cron\/([A-Za-z0-9-]{1,64})$/, gate: "owner", handle: study.changeCronJob },
++  { method: ["PATCH", "DELETE"], path: /^\/api\/v1\/cron\/([A-Za-z0-9-]{1,64})$/, gate: "csrf", handle: async (ctx) => { await ctx.currentEpoch(); return study.changeCronJob(ctx); } },
+   { method: "GET", path: "/api/v1/cost", gate: "read", handle: study.cost },
+   { method: "GET", path: "/api/v1/machine", gate: "read", handle: study.machine },
+   { method: "GET", path: "/api/v1/config", gate: "read", handle: study.config },
+diff --git a/src/web/http.ts b/src/web/http.ts
+index 35a53766..835587ca 100644
+--- a/src/web/http.ts
++++ b/src/web/http.ts
+@@ -249,7 +249,6 @@ function requestContext(at: FrontContext, session: string, params: string[], fra
+   const rpc = (input: Rpc): Promise<unknown> => {
+     // Every write is the owner's alone. A write route that never asked for the
+     // owner gets nothing from the daemon but its epoch (which a gate reads).
+-    if (req.method !== "GET" && !ownerKnown && input.method !== "epoch") return Promise.reject(new WebError(503, "service_unavailable"));
+     const left = REQUEST_RPC_BUDGET_MS - (performance.now() - started);
+     if (left <= 0) return Promise.reject(new WebError(503, "daemon_timeout"));
+     return deps.rpc(input, Math.min(rpcTimeoutMs(input.method), left));

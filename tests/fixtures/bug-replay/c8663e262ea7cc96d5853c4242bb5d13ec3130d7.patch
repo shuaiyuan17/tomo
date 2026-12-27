@@ -1,0 +1,16 @@
+diff --git a/src/agent/background-turns.ts b/src/agent/background-turns.ts
+index 259eef81..b2b4b66e 100644
+--- a/src/agent/background-turns.ts
++++ b/src/agent/background-turns.ts
+@@ -497,11 +497,6 @@ export class BackgroundTurns {
+         if (settled) return;
+         settled = true;
+         try {
+-          // Shutdown closes the session under a running background turn: expected, not an error to page anyone about.
+-          if (this.deps.isStopping()) {
+-            log.debug({ err, key }, "Background task turn ended by shutdown");
+-            return;
+-          }
+           // The owner's Stop ended it as its CLI died (P2): stopped, not failed.
+           if (err instanceof StopOutlivedError) {
+             log.info({ err, key }, "Background task turn ended stopped; its CLI died with the owner's Stop pending");

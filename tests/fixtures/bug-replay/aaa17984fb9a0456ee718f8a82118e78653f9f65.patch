@@ -1,0 +1,15 @@
+diff --git a/src/agent/bash-sandbox.ts b/src/agent/bash-sandbox.ts
+index a49fc65f..d5221674 100644
+--- a/src/agent/bash-sandbox.ts
++++ b/src/agent/bash-sandbox.ts
+@@ -129,10 +129,6 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
+     ...(policy.writeDenyFolder ? namedFolderDeny(policy.writeDenyFolder) : []),
+     ...(policy.writeDenyNames ?? []).map((file) => `(deny file-write* (regex #"${anyCaseRegex(file)}"))`),
+     ...(policy.writeDenyAnywhere ?? []).map((name) => `(deny file-write* (regex #"/${anyCaseName(name)}$"))`),
+-    // One rule over memory/groups/ with the own folder carved out inside it
+-    // (`require-not`): an allow would come after the denies and re-open them,
+-    // and a list by name would miss a folder made later.
+-    ...(policy.otherGroups ? otherGroupsDeny(policy.otherGroups, sub) : []),
+     // The part of memory the group's policy does not open, carved out the same way.
+     ...(policy.hiddenMemory ? hiddenMemoryRules(policy.hiddenMemory, sub) : []),
+     ...(policy.otherTemps ? otherTempsDeny(policy.otherTemps) : []),

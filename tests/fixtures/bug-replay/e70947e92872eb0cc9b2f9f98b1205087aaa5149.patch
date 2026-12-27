@@ -1,0 +1,12 @@
+diff --git a/src/agent/group-fs-policy.ts b/src/agent/group-fs-policy.ts
+index 1d8b6632..1db4b6d0 100644
+--- a/src/agent/group-fs-policy.ts
++++ b/src/agent/group-fs-policy.ts
+@@ -480,7 +480,6 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
+   const above = writableDirsAbove(input.workspaceDir, writeDirs);
+   const loadedFiles = [
+     ...[input.workspaceDir, ...above].flatMap((dir) => CLI_LOADED_FILES.map((name) => join(dir, name))),
+-    ...PROMPT_FILES.map((name) => join(input.workspaceDir, name)),
+   ];
+   // What the owner's instruction files import is loaded with them, there yet or not; the files found are
+   // listed too, so the folders above one cannot be moved to change where a relative import leads.

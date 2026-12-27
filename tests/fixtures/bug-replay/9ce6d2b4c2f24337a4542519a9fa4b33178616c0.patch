@@ -1,0 +1,49 @@
+diff --git a/src/mcp/message-tools.ts b/src/mcp/message-tools.ts
+index 49295ffa..8e6216df 100644
+--- a/src/mcp/message-tools.ts
++++ b/src/mcp/message-tools.ts
+@@ -59,7 +59,7 @@ function listSessionsTool(scope: CallerScope): RuntimeTool {
+     ].join("\n"),
+     {},
+     async () => {
+-      const catalog = scope.send.listSessionCatalog(chatReach(scope));
++      const catalog = scope.send.listSessionCatalog();
+       return textResult(JSON.stringify(catalog, null, 2));
+     },
+     {
+@@ -158,7 +158,7 @@ function renameGroupChatTool(scope: CallerScope): RuntimeTool {
+       ),
+     },
+     async ({ target, title }) => {
+-      const result = await scope.send.renameGroupChat(target, title, chatReach(scope));
++      const result = await scope.send.renameGroupChat(target, title);
+ 
+       if (result.ok) {
+         return textResult("OK. Group chat title renamed.");
+@@ -207,7 +207,7 @@ function reactToMessageTool(scope: CallerScope): RuntimeTool {
+       ),
+     },
+     async ({ target, reaction, match, remove }) => {
+-      const result = await send.reactToMessage(target, reaction, remove, match, chatReach(scope));
++      const result = await send.reactToMessage(target, reaction, remove, match);
+ 
+       if (result.ok) {
+         // `Target:` only for this transcript's own messages, and on a summoned
+@@ -249,7 +249,7 @@ function editMessageTool(scope: CallerScope): RuntimeTool {
+       ),
+     },
+     async ({ target, new_text, match }) => {
+-      const result = await scope.send.editSentMessage(target, new_text, match, chatReach(scope));
++      const result = await scope.send.editSentMessage(target, new_text, match);
+ 
+       if (result.ok) {
+         return textResult("OK. Message edited.");
+@@ -283,7 +283,7 @@ function unsendMessageTool(scope: CallerScope): RuntimeTool {
+       ),
+     },
+     async ({ target, match }) => {
+-      const result = await scope.send.unsendMessage(target, match, chatReach(scope));
++      const result = await scope.send.unsendMessage(target, match);
+ 
+       if (result.ok) {
+         return textResult("OK. Message unsent.");

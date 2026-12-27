@@ -65,7 +65,8 @@ describe("the section", () => {
     // A row says what the file is, then how long it is, or why it has no text.
     const row = (name: string) => section.querySelector(`[data-memory-self-file="${name}"]`)!;
     expect(row("SOUL.md").tagName).toBe("BUTTON");
-    expect(row("SOUL.md").textContent).toContain("Tomo's personality and values");
+    // What the file is leads; its name follows as the caption.
+    expect(row("SOUL.md").textContent).toMatch(/^Tomo's personality and valuesSOUL\.md/);
     expect(row("SOUL.md").textContent).toContain("2 lines");
     expect(row("AGENT.md").textContent).toContain("1 line");
     expect(row("CONTINUITY.md").textContent).toContain("Not created yet");

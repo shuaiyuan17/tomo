@@ -591,6 +591,7 @@ export function buildAgentParts(state: AgentState) {
     routing: deliveryRouting,
     turnRunner,
     delivery,
+    mirrorMedia: (sessionKey, ref, path, opts) => mirrorMediaToWeb(getChannel("web"), sessionKey, ref, path, opts),
     router,
     sessions,
     deferredTurns,

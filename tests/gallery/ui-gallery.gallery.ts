@@ -1344,7 +1344,8 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
   });
   await s("study", "mcp-remove", async (snap) => {
     await page.goto(`${url}/#study/mcp`);
-    await page.getByRole("button", { name: "Remove docs" }).filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: "More for docs" }).filter({ visible: true }).first().click();
+    await page.getByRole("menuitem", { name: "Remove" }).click();
     await page.waitForTimeout(400);
     await snap();
     await page.keyboard.press("Escape");
@@ -1352,7 +1353,8 @@ async function chromeSteps(page: Page, vp: Viewport, theme: Theme): Promise<void
   await s("study", "cron-edit", async (snap) => {
     await page.goto(`${url}/#study/cron`);
     await page.getByText("Dentist reminder", { exact: true }).filter({ visible: true }).first().waitFor();
-    await page.getByRole("button", { name: "Edit Morning brief" }).filter({ visible: true }).first().click();
+    await page.getByRole("button", { name: "More for Morning brief" }).filter({ visible: true }).first().click();
+    await page.getByRole("menuitem", { name: "Edit" }).click();
     await page.getByTestId("cron-editor").filter({ visible: true }).first().waitFor();
     await page.waitForTimeout(400);
     await snap();

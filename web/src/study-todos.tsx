@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, ArrowUpRight, Check, CheckSquare, ChevronRight, CornerDownRight, Ellipsis, MessageCircleQuestion, Minus, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowUpRight, Check, CheckSquare, ChevronRight, CornerDownRight, MessageCircleQuestion, Minus, Trash2 } from "lucide-react";
 import type { WebTodoItem, WebTodoResolution, WebTodos } from "../../src/web/protocol.js";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tip } from "@/components/ui/tooltip";
@@ -17,7 +17,7 @@ import { LINK_PROPS } from "./links.js";
 import { useLongPress } from "./long-press.js";
 import { useResource } from "./study-data.js";
 import { listMotion, measureExit, useAppeared, useExiting, useWaitShown } from "./motion.js";
-import { Empty, gutter, iconButton, meta, MetaLine, row, SectionHeading, type Mutator } from "./study-ui.js";
+import { Empty, gutter, menuRow, meta, MetaLine, row, RowMenu, SectionHeading, type Mutator } from "./study-ui.js";
 import { Toast, type Notice, type StuckNotice } from "./toast.js";
 import { closedLabel, groupTodos, isDue, refTarget, reviewLabel, snoozeLabel, summarizeTodos, WAITING_ORDER, type TodoGroup, type TodoSummary, type WaitingOn } from "./todos.js";
 
@@ -233,20 +233,13 @@ function DoneButton({ item, close }: { item: WebTodoItem; close: NonNullable<Row
 function TodoMenu({ item, actions, open, onOpen }: { item: WebTodoItem; actions: RowActions; open: boolean; onOpen: (open: boolean) => void }) {
   const { t } = useTranslation("todos");
   const { close, ask } = actions;
-  const menuRow = "rounded-lg py-1.5 text-[13px]";
   return <div className="-mt-1 flex self-start max-phone:col-start-3 max-phone:row-start-1 pointer-coarse:-mt-2 pointer-coarse:-mr-1">
-    <DropdownMenu modal={false} open={open} onOpenChange={onOpen}>
-      <DropdownMenuTrigger asChild>
-        <button type="button" data-press="icon" data-todo-more={item.id} aria-label={t("actions.more", { title: item.title })} className={iconButton}>
-          <Ellipsis className="size-4" strokeWidth={1.75} aria-hidden="true" /></button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48 rounded-xl p-1" onCloseAutoFocus={(e) => { if (document.activeElement && document.activeElement !== document.body) e.preventDefault(); }}>
-        {ask && <DropdownMenuItem className={menuRow} data-todo-ask="" onSelect={() => ask({ todo: item.id, title: item.title })}><MessageCircleQuestion strokeWidth={1.75} />{t("actions.chat")}</DropdownMenuItem>}
-        {ask && close && <DropdownMenuSeparator />}
-        {close && <><DropdownMenuItem className={menuRow} onSelect={() => close(item, "done")}><Check strokeWidth={1.75} />{t("actions.done")}</DropdownMenuItem>
-          <DropdownMenuItem className={menuRow} variant="destructive" data-todo-delete="" onSelect={() => close(item, "drop")}><Trash2 strokeWidth={1.75} />{t("actions.delete")}</DropdownMenuItem></>}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <RowMenu label={t("actions.more", { title: item.title })} open={open} onOpen={onOpen} data-todo-more={item.id}>
+      {ask && <DropdownMenuItem className={menuRow} data-todo-ask="" onSelect={() => ask({ todo: item.id, title: item.title })}><MessageCircleQuestion strokeWidth={1.75} />{t("actions.chat")}</DropdownMenuItem>}
+      {ask && close && <DropdownMenuSeparator />}
+      {close && <><DropdownMenuItem className={menuRow} onSelect={() => close(item, "done")}><Check strokeWidth={1.75} />{t("actions.done")}</DropdownMenuItem>
+        <DropdownMenuItem className={menuRow} variant="destructive" data-todo-delete="" onSelect={() => close(item, "drop")}><Trash2 strokeWidth={1.75} />{t("actions.delete")}</DropdownMenuItem></>}
+    </RowMenu>
   </div>;
 }
 

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Channel } from "../channels/types.js";
 import { config } from "../config.js";
 import { withUndeliveredReplyNote } from "../continuity-defaults.js";
@@ -38,7 +39,7 @@ import type { SubsessionService } from "./subsessions/service.js";
 import { watchSendAttempts } from "./send-attempts.js";
 import { isSilentReply } from "./text-utils.js";
 import { turnRan, type TurnOutcome } from "./turn-outcome.js";
-import type { OwnerNoticeTarget, ShutdownTurnEnd, TurnRunner, TurnSpec } from "./turn-runner.js";
+import type { OwnerNoticeTarget, ShutdownTurnEnd, TurnRunner, TurnRunnerDeps, TurnSpec } from "./turn-runner.js";
 import type { TurnScope } from "./turn-scope.js";
 
 /** A summoned group's restart notice, as it is stored while it waits for the owner's session. */
@@ -57,6 +58,8 @@ export interface BackgroundTurnsDeps {
   routing: DeliveryRouting;
   turnRunner: Pick<TurnRunner, "runTurn">;
   delivery: DeliveryPipeline;
+  /** File an attachment delivered on a non-web channel for the web view, under `ref` (Channel.mirrorMedia). */
+  mirrorMedia?: TurnRunnerDeps["mirrorMedia"];
   router: Pick<OwnerRouter, "ownerSessionKey" | "sessionReplyTarget">;
   sessions: Pick<SessionStore, "hasEverHadEntry" | "listActiveEntries">;
   deferredTurns: Pick<DeferredGroupTurns, "reserve" | "add" | "place" | "mustWait" | "ran" | "drop">;
@@ -395,12 +398,16 @@ export class BackgroundTurns {
     const { channel, chatId } = target;
     const stopTyping = this.deps.routing.startTurnTyping(channel, chatId, this.deps.routing.isPassiveReplyTarget(channel.name, chatId));
     let settled = false;
+    // It answers no message, so it has no turn id to file its attachments under: a ref of its own, which its records carry.
+    const mediaRef = randomUUID();
+    const mirror = channel.name !== "web" ? this.deps.mirrorMedia : undefined;
     const sender = this.deps.delivery.createBlockSender(channel, chatId, {
       blockPrivateMedia: () => this.deps.access.isPrivateMemoryBarred(key),
       attachmentBarred: (path) => this.deps.access.isAttachmentBarred(key, path),
+      ...(mirror ? { onMediaShipped: (path: string) => mirror(key, mediaRef, path) } : {}),
     });
     const transcript = createOrderedBlockTranscript((entry, at) => {
-      this.deps.routing.appendAssistantRecord(key, entry, channel.name, { said: [{ start: 0, at }] });
+      this.deps.routing.appendAssistantRecord(key, entry, channel.name, { ...(mirror && /MEDIA:|STICKER:/i.test(entry) ? { mediaRef } : {}), said: [{ start: 0, at }] });
     });
 
     const stop = async () => {

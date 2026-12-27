@@ -44,9 +44,12 @@ export const chipTint = { plain: "bg-foreground/[0.07] text-muted-foreground", c
 /** A text link in a heading or a caption; on a touch screen its target is larger than its words. */
 export const textLink = "relative inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded text-[12px] leading-[18px] text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5";
 
-/** What a row starts with: an icon on a tinted square. */
-export function Face({ icon: Icon, className }: { icon: LucideIcon; className?: string }) {
-  return <span aria-hidden="true" className={cn("mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg", className ?? "bg-foreground/[0.06] text-muted-foreground")}>
+/**
+ * What a row starts with: an icon on a tinted square. `plain`: the icon alone, in the same room, for a list
+ * whose rows all have the same one (a tint on each would say nothing and weigh a lot).
+ */
+export function Face({ icon: Icon, className, plain }: { icon: LucideIcon; className?: string; plain?: boolean }) {
+  return <span aria-hidden="true" className={cn("mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg", className ?? (plain ? "text-muted-foreground" : "bg-foreground/[0.06] text-muted-foreground"))}>
     <Icon className="size-[18px]" strokeWidth={1.75} /></span>;
 }
 
@@ -87,10 +90,11 @@ export function CoreSelf({ list, onOpen, when }: { list: WebPersonaList; onOpen:
         <button type="button" data-press="row" data-memory-self-file={file.name} onClick={() => onOpen(file.name)} className={rowButton}>
           <Face icon={ICON[file.name]} className={file.content !== undefined ? "bg-primary/[0.12] text-primary" : undefined} />
           <span className="min-w-0 flex-1">
-            <span className="block truncate font-mono text-[13px] leading-5 font-medium">{file.name}</span>
-            <span className="mt-0.5 block text-[13px] leading-[19px] text-muted-foreground">{role(file.name)}</span>
-            {state ? <span className={cn(meta, "mt-0.5 block")}>{state}</span>
+            <span className="block truncate text-[14px] leading-5 font-medium">{role(file.name)}</span>
+            {/* A state is a sentence: a line of its own under the file's name, not a fragment after a dot. */}
+            {state ? <><span className={cn(meta, "mt-0.5 block truncate font-mono")}>{file.name}</span><span className={cn(meta, "block")}>{state}</span></>
               : <MetaLine className="mt-0.5">
+                <span className="font-mono">{file.name}</span>
                 {file.content !== undefined && (file.content.trim() ? <span className="tabular-nums">{t("memory.self.lines", { count: lineCount(file.content) })}</span> : t("memory.self.empty"))}
                 {file.modifiedAt !== undefined && when(file.modifiedAt)}
               </MetaLine>}
@@ -106,8 +110,8 @@ export function CoreSelfSide({ list, current, onOpen }: { list: WebPersonaList; 
   const role = useRole();
   return <ul className="m-0 list-none space-y-px p-0">
     {list.files.filter((f) => isPersonaFile(f.name)).map((file) => <li key={file.name}><button type="button" data-press="row" onClick={() => onOpen(file.name)} aria-current={current === file.name ? "true" : undefined} className={sideRow}>
-      <span className="block truncate font-mono text-[12.5px] leading-5 font-medium">{file.name}</span>
-      <span className="block text-[12px] leading-[17px] text-muted-foreground">{role(file.name)}</span>
+      <span className="block truncate text-[13px] leading-5 font-medium">{role(file.name)}</span>
+      <span className="block truncate font-mono text-[11.5px] leading-[17px] text-muted-foreground">{file.name}</span>
     </button></li>)}
   </ul>;
 }

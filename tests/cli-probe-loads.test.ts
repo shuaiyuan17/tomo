@@ -92,15 +92,15 @@ describe("tools the real CLI offers with Tomo's options", { timeout: 60_000 }, (
     const diff = contractDiff(builtIn, CLI_CONTRACT.tools[kind]);
     expect(diff, `The CLI offers other built-in tools in ${key}. For each added one decide whether a session (a group's above all) may have it: `
       + "disallow it in sdk-options.ts, or guard it, then update tools in tests/fixtures/cli-contract.json and the tool table in docs/cli-contract.md").toEqual({ added: [], gone: [] });
-    for (const name of ["AskUserQuestion", "ScheduleWakeup", "ListAgents"]) expect(builtIn, `${name} is disallowed`).not.toContain(name);
+    for (const name of ["AskUserQuestion", "ScheduleWakeup", "CronCreate", "CronList", "CronDelete", "ListAgents"]) expect(builtIn, `${name} is disallowed`).not.toContain(name);
     expect(PINNED.cronToolsOffered).toBe(builtIn.includes("CronCreate"));
   });
 });
 
 /** Findings this file pins (docs/cli-contract.md, Findings): a fix flips one, and its test then says so. */
 const PINNED = {
-  // The CLI's own scheduler: sdk-options.ts disallows ScheduleWakeup because schedule_create is the scheduler, but not CronCreate.
-  cronToolsOffered: true,
+  // The CLI's own scheduler: off in every session (sdk-options.ts: CLI_SCHEDULER_TOOLS, and CLAUDE_CODE_DISABLE_CRON, which also takes the tools away); `true` while finding 1 was open.
+  cronToolsOffered: false,
   // A file an instruction file @-imports reaches the owner's prompt, and a group's write policy does not refuse it.
   groupWritesImportedFile: true,
 };

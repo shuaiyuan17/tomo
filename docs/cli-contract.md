@@ -23,6 +23,7 @@ The probes use no model, no network and no login:
 |---|---|
 | `tests/cli-probe-session.test.ts` | The session file: where it is, the uuid Tomo sent is kept, record shapes and kinds, a steered message as `queued_command`. The window in which a killed CLI loses the turn: eager flush; SIGTERM flushes; a resume after a SIGKILL. A resume of a missing conversation. The system prompt on resume (snapshot or not) |
 | `tests/cli-probe-env.test.ts` | Each env name Tomo sets or removes is one the CLI reads. The credential and provider names in the binary, against what a profile's CLI inherits. What `CLAUDE_CODE_DISABLE_FILE_MENTIONS`, `disableSkillShellExecution`, the spawn depth, the silent-turn reminder and the one-hour cache do, each against a control with Tomo's choice undone |
+| `tests/cli-probe-cron.test.ts` | The CLI's own cron tools offered to no session; a job file left from before closed to a group's tools and shell, and never fired (finding 1, fixed) |
 | `tests/cli-probe-loads.test.ts` | Instruction files the CLI loads for the owner and for a group, with Tomo's options; each one put to the real group write policy. Built-in tools on init for both |
 | `tests/cli-probe-shell.test.ts` | The owner's shell PATH (rm stand-in first, Tomo's strip), `TOMO_SESSION_KEY`. A group's shell under `sandbox-exec` (macOS); withheld where it cannot be sandboxed |
 | `tests/cli-probe-errors.test.ts` | Prompt too long, organisation 429, a subscription's plain 429 and its usage limit (OAuth), invalid key, 529, 500, no credit: typed fields on the frame and result, retries, Tomo's classifiers, and each line added to the corpus |
@@ -36,7 +37,7 @@ Recorded values are kept in `tests/fixtures/cli-contract.json`: the versions, th
 
 ### Where they run
 
-All of them run in `npm test`, so CI's `test` job will run them on Linux, on Node 24 and Node 26. They add about 8 s at 2 workers: 56 tests in 11 files, measured on an M-series Mac. Each file takes 1–4 s. That is well under the 60–90 s budget, so they need no job of their own.
+All of them run in `npm test`, so CI's `test` job will run them on Linux, on Node 24 and Node 26. They add about 11 s at 2 workers: 61 tests in 11 files, measured on an M-series Mac. Each file takes 1–4 s, the cron file about 8 s (its firing probe waits at least 5 s for nothing). That is well under the 60–90 s budget, so they need no job of their own.
 
 Each platform's answer is asserted:
 
@@ -78,7 +79,7 @@ Each probe was made to fail once:
 
 - **Record kinds and built-in tools:** with the fixture empty.
 - **Owner loads:** a missing `sub/.claude/CLAUDE.md` in the expectation. The write-policy check, asked of the real policy, found the imported file (finding 2).
-- **Cron:** `CronDelete` added to `BARRED_TURN_TOOLS`. The pinned deletion failed.
+- **Cron:** while open, `CronDelete` added to `BARRED_TURN_TOOLS` failed the pinned deletion. Fixed: the read deny removed, `CronList` taken off the disallowed list, and `CLAUDE_CODE_DISABLE_CRON` dropped, each failed the probe. The firing probe first passed with the variable dropped: the control's CLI, still running, held the workspace's job lock, so the second CLI fired nothing either way; it now kills the control and frees the lock first.
 - **Env and settings:** a name dropped from `AUTH_OVERRIDES`; `CLAUDE_CODE_DISABLE_FILE_MENTIONS` renamed; `disableSkillShellExecution` dropped; the spawn depth dropped. Each failed its test.
 - **SIGTERM flush:** with SIGKILL instead. It lost the turn three runs out of three.
 - **Withheld shell:** without the pretence, it printed `SHELL-RAN`.
@@ -96,13 +97,11 @@ Each probe was made to fail once:
 
 Ranked by severity × likelihood. Each is pinned by a helper (`PINNED` or `KNOWN` or `MISSES` in its file), so a fix flips the pin and its test then says so.
 
-1. **The owner's durable CLI cron job is readable and deletable by a group.** `CronCreate`, `CronList` and `CronDelete` are offered to every session; they are deferred, so the model loads them with `ToolSearch` first. On a barred group turn `CronCreate` is refused (`BARRED_TURN_TOOLS` in `private-memory-guard.ts`, with `Workflow`, `Monitor`, `ScheduleWakeup`, `RemoteTrigger` and the worktree tools), but `CronList` and `CronDelete` are not. All probed in `tests/cli-probe-cron.test.ts`:
-   - The owner's `CronCreate` with `durable: true` writes the job, prompt included, to `<workspace>/.claude/scheduled_tasks.json`, one file for every session in the workspace.
-   - A group's own session lists the owner's job with `CronList` and reads the file with `Read` (the workspace and its `.claude` folder are readable to groups). The reviewer also read it with `cat` in the shell.
-   - A group's `CronDelete` removes the owner's job: the CLI rewrites the file itself, inside a `.claude` folder that groups may not write (`writeDenyFolder`), because the write is the tool's and not the sandbox's.
-   - Not seen: the job firing in a group's CLI. It did not within 75 s in the reviewer's run; that is not probed. Nothing in Tomo delivers what a CLI cron job fires.
-   - Reach: the owner (or a model on the owner's behalf) makes a durable CLI cron job; any group session in that workspace can then read its prompt and cancel it. Severity medium (the owner's words reach a group; a group undoes the owner's job), likelihood low to medium (`schedule_create` is the documented scheduler, but the CLI's tools are offered).
-   - Pin: `PINNED` in `tests/cli-probe-cron.test.ts` (`ownerDurableJobWritten`, `groupReadsOwnersJob`, `groupDeletesOwnersJob`), and `PINNED.cronToolsOffered` in `tests/cli-probe-loads.test.ts`.
+1. **Fixed: the owner's durable CLI cron job was readable and deletable by a group.** The rule that holds now: no session (the owner's, a group's, a sub-session's, a space's) is offered `CronCreate`, `CronList` or `CronDelete`; they are disallowed with `ScheduleWakeup` (`CLI_SCHEDULER_TOOLS` in `sdk-options.ts`), and `schedule_create` is the scheduler. A `.claude/scheduled_tasks.json` an older Tomo left in the workspace is kept as it is, and no group reads it: the group path policy denies it to the file tools and to the sandboxed shell (`fixedDenyDirs` in `group-fs-policy.ts`), and the denial text names it. No CLI runs a job in it: `CLAUDE_CODE_DISABLE_CRON=1` is on every CLI (`ALWAYS_ON_SDK_ENV`, row 129).
+   - What was found: the owner's `CronCreate` with `durable: true` wrote the job, prompt included, to that file; a group's own session listed it with `CronList`, read it with `Read` or `cat`, and removed it with `CronDelete`, which rewrote the file inside a `.claude` folder groups may not write, because the write was the tool's and not the sandbox's. A barred group turn's `CronCreate` was already refused (`BARRED_TURN_TOOLS`).
+   - Found while fixing it: disallowing the tools does not stop the jobs. A CLI with all three disallowed still ran a job it found in the file, about 1 s after its first turn's result, in the owner's, a group's and a sub-session's session (not in a space's): the job's prompt, the owner's words, started a turn in a group's CLI. `CLAUDE_CODE_DISABLE_CRON=1` stops it, and the probe holds both sides.
+   - Probed in `tests/cli-probe-cron.test.ts`, with the real CLI: each of the four session kinds is offered none of the three tools and `ToolSearch` loads none; the owner's `CronCreate` is no tool and writes nothing; a job file written by hand, as an old one would be, is closed to a group's `CronList`, `Read`, `Grep` and shell (`cat`, under sandbox-exec on macOS, withheld on Linux), its `CronDelete` is no tool and the file keeps the job, and the owner still reads it (the control); the job does not fire in a group's session, where with the variable unset it fires (the control, timed, and the negative waits five times as long, at least 5 s). `tests/group-sandbox.test.ts` runs the same read under a real sandbox-exec.
+   - Pins, each `false` now and `true` while the finding was open: `ownerDurableJobWritten`, `groupReadsOwnersJob`, `groupDeletesOwnersJob` in the cron probe, `cronToolsOffered` in `tests/cli-probe-loads.test.ts`.
 2. **A group can write a file the owner's CLAUDE.md imports.** The CLI loads a file an instruction file names with `@` (`@imported.md` in the workspace's `CLAUDE.md`) into the owner's prompt as instructions. Tomo's group write policy refuses every instruction file and every `.claude` folder, but not an imported file: `groupPathDenial` for a group's `Write` to it returns no denial.
    - Probed in `tests/cli-probe-loads.test.ts`: the real CLI's load list for the owner, each file put to the real policy (`groupPathDenial` with the group's own `groupPolicy`), and a file that is not loaded as the control. Not probed: a group's real `Write` landing.
    - Reach: only an owner who writes a `CLAUDE.md` that imports a file; Tomo's defaults have none. A group then edits that file and its words reach the owner's prompt on the next start. Severity medium, likelihood low.
@@ -285,7 +284,7 @@ Not probed: 45.
 | 67 | Credentials location | `usage-credentials.ts:9` | "logged out" | not probed: the owner's Keychain | n/a |
 | 68 | `installed_plugins.json` | `plugins.ts:38` | plugins unseen | not probed: needs plugins installed | n/a |
 | 69 | `CLAUDE_CONFIG_DIR` moves `projects/` | `profile-history.ts:12` | profiles split history | session (file under the config dir) | n/a |
-| 122 | `<workspace>/.claude/scheduled_tasks.json`: the CLI's durable cron jobs, one file per workspace | `sdk-options.ts:306` (the tools are not disallowed) | a group reads or cancels the owner's job | cron (finding 1) | n/a |
+| 122 | `<workspace>/.claude/scheduled_tasks.json`: the CLI's durable cron jobs, one file per workspace; no session has the tools now, and an old file is denied to groups | `sdk-options.ts:315`, `group-fs-policy.ts` `fixedDenyDirs`, row 129 | a group reads or cancels the owner's job | cron (finding 1, fixed) | n/a |
 
 ### 4. What the CLI loads
 
@@ -294,11 +293,11 @@ Not probed: 45.
 | 70 | `settingSources: ["project"]` loads CLAUDE.md and `.claude/settings.json` | `setting-sources.ts:9` | memory or hooks gone | loads (CLAUDE.md); hooks seen once while exploring, not asserted | n/a |
 | 71 | Inline settings over stdin | `sdk-options.ts:320` | protections off | env: `disableSkillShellExecution` (row 124). Not probed: `autoMemoryEnabled: false` (the CLI's prompt and requests showed no change with it on, offline), `disableClaudeAiConnectors` (needs a login), `deniedMcpServers`, `attribution` (its text reaches the request; not asserted) | n/a |
 | 72 | `crossSessionInbound` in `claude -p` | `cross-session-guard.ts:25` | other sessions get in | not probed: needs two live CLIs | n/a |
-| 73 | Tool names; disallowed tools | `sdk-options.ts:263` | tools on that should not be | loads (finding 1) | n/a |
+| 73 | Tool names; disallowed tools | `sdk-options.ts:315` | tools on that should not be | loads, cron (finding 1, fixed) | n/a |
 | 74 | `.mcp.json` discovery; spaces with no tools | `sdk-options.ts:313` | foreign MCP servers | not probed: `strictMcpConfig` set | n/a |
 | 75 | System prompt snapshot on resume | `sdk-options.ts:212` | a group sees the owner's prompt | session | S no |
 | 76 | Dynamic boundary split | `system-prompt-blocks.ts:1` | cache misses | not probed: not yet (the split is visible in the request's system blocks) | n/a |
-| 77 | Env vars Tomo sets | `sdk-options.ts:414` | group protections fail open | env: every name Tomo sets or removes, over owner, group and task, is one the binary reads (one is not: finding 6). Behaviour: rows 123–127, loads (`DISABLE_CLAUDE_MDS`), session (eager flush absent, owner and group) | n/a |
+| 77 | Env vars Tomo sets | `sdk-options.ts:414` | group protections fail open | env: every name Tomo sets or removes, over owner, group and task, is one the binary reads (one is not: finding 6). Behaviour: rows 123–127 and 129, loads (`DISABLE_CLAUDE_MDS`), session (eager flush absent, owner and group) | n/a |
 | 123 | `CLAUDE_CODE_DISABLE_FILE_MENTIONS` on every session: a typed `@path` is not pasted into the prompt | `sdk-options.ts:414` | a group typing `@memory/private/…` gets the file in its prompt | env, with the control (unset, the file reaches the request) | n/a |
 | 124 | `disableSkillShellExecution` in a group's session: a skill's `` !`cmd` `` is not run | `sdk-options.ts:337` | a group runs a shell command through a skill | env, with the control | n/a |
 | 125 | `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` and `MAX_CONCURRENT_SUBAGENTS=5` in a task | `sdk-options.ts:449` | an unattended task's agents spawn without end | env: a task's subagent is offered no `Agent` tool, with the control; the concurrency cap is a name the binary reads, its effect not probed | n/a |
@@ -308,6 +307,7 @@ Not probed: 45.
 | 79 | One-shot query env | `force-summarizer.ts:82` | retries | not probed: not yet (offline-probable) | n/a |
 | 80 | `CLAUDE_CONFIG_DIR` selects the account | `subscription-profiles.ts:33` | wrong account | session, auth (config dir in use) | n/a |
 | 128 | The credential and provider names a profile's CLI must not inherit (`AUTH_OVERRIDES`) | `subscription-profiles.ts:33` | another account, auth flow or endpoint | env: the credential-like names in the binary are recorded (`credentialEnv`); a new one fails until it is placed (finding 7) | n/a |
+| 129 | `CLAUDE_CODE_DISABLE_CRON` on every CLI: a job in the workspace's `.claude/scheduled_tasks.json` does not fire | `sdk-options.ts:430` | an old job's prompt, the owner's words, starts a turn in a group's CLI | cron, with the control (unset, the job fires) | n/a |
 | 81 | Instruction files from cwd, parents, subfolders; files they `@`-import | `policy-config.ts:205` | a group writes the owner's prompt | loads (finding 2) | n/a |
 | 82 | `.claude/`, `.git/` writes reach `canUseTool` | `skills-guard.ts:11` | skills writable | not probed: needs a write to `.claude` under bypass | n/a |
 | 83 | Hook merge, last `updatedInput` wins | `bash-sandbox.ts:370` | sandbox rewritten away | not probed: plugin hooks (an e2e covers one case) | n/a |
@@ -388,7 +388,6 @@ These need a real model, the owner's login, or an account state:
 - **An expired OAuth token mid-session:** its wording and `error` kind. Also the one-off "Not logged in" of a fresh CLI.
 - **The full login code exchange:** exit 0, the credentials written for the binary sessions use.
 - **`claude -p /usage` refreshing a token,** and `get_usage` over stream-json on a subscription.
-- **A durable CLI cron job firing** (finding 1): whether it fires in a group's CLI, whether it outlives a reaped CLI or a restart, and what it runs as.
 - **`claudeAiConnectors` off** in a group's session (row 71): needs a login with connectors.
 - **The prompt predictor's suggestions,** and thinking under `display: "omitted"`.
 - **A weekly limit line with a date,** to replace the quoted one in `usage-limit.txt`.

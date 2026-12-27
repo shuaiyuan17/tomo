@@ -1,6 +1,7 @@
 import { isUnknownArray } from "../is-record.js";
 import type { ElicitationRequest, ElicitationResult, McpSdkServerConfigWithInstance, McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import { subscriptionProfileEnv, type SubscriptionProfile } from "./subscription-profiles.js";
+import { withoutCredentialEnv } from "./cli-credential-env.js";
 import { backgroundLaunchGuardHooks } from "./compact-reservations.js";
 import { compactedHooks } from "./spawn-gate.js";
 import { resumeGateHooks } from "./running-agents-ledger.js";
@@ -494,10 +495,10 @@ export function buildSdkEnv(args: {
 }): NodeJS.ProcessEnv {
   const useDirectApiKey = config.auth.method === "api-key";
 
-  // Nothing session-specific to wire: the daemon's env (credentials included)
-  // plus the always-on flags.
+  // Nothing session-specific to wire: the daemon's env plus the always-on
+  // flags, less the credentials no CLI inherits (cli-credential-env.ts).
   if (!args.subscriptionProfile && !args.disableAutoCompact && !useDirectApiKey && !args.sessionKey && !args.unattended && !args.groupSteered) {
-    return withMcpToolTimeout(withoutDaemonOnlyEnv({ ...process.env, ...ALWAYS_ON_SDK_ENV }));
+    return withoutCredentialEnv(withMcpToolTimeout(withoutDaemonOnlyEnv({ ...process.env, ...ALWAYS_ON_SDK_ENV })), "any");
   }
 
   // SDK `env` fully replaces the child's env (not merged, despite the d.ts),
@@ -505,14 +506,10 @@ export function buildSdkEnv(args: {
   // locate its runtime.
   const env: NodeJS.ProcessEnv = withMcpToolTimeout(withoutDaemonOnlyEnv({ ...process.env }));
   Object.assign(env, ALWAYS_ON_SDK_ENV);
-  // A base URL the daemon inherited is not passed on here: model calls go to
-  // Anthropic directly.
-  delete env.ANTHROPIC_BASE_URL;
-  if (useDirectApiKey && config.auth.apiKey) {
-    env.ANTHROPIC_API_KEY = config.auth.apiKey;
-  } else {
-    delete env.ANTHROPIC_API_KEY;
-  }
+  // An inherited base URL, API key or another session's hand-off is not passed
+  // on: model calls go to Anthropic directly, on the login or `auth`'s key.
+  withoutCredentialEnv(env, "any");
+  if (useDirectApiKey && config.auth.apiKey) env.ANTHROPIC_API_KEY = config.auth.apiKey;
   if (args.disableAutoCompact) {
     env.DISABLE_AUTO_COMPACT = "1";
   }

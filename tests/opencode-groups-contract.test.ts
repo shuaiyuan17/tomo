@@ -301,13 +301,23 @@ describe.skipIf(!installed)("a group's session on the pinned @opencode/sdk", () 
     }
   };
 
-  describe("E1: nothing of OpenCode's or anyone's under the home folder is created, changed or read", () => {
+  describe("E1: nothing of OpenCode's or anyone's under the home folder is created, changed or read, but for the daemon's own read of the owner's instruction files", () => {
     // Reads show as atime: each entry is set to atime 2000 < mtime 2001, which
     // APFS and Linux's relatime both update on a read. Paths are collected
     // once (a listing would itself touch a folder's atime), then only lstat'ed.
     // First in the file, before any host: the package's load and the host's
     // start (config, instructions, plugins, skills) are watched too, not only
     // the turn.
+    //
+    // The one read allowed: the daemon's, of `~/CLAUDE.md` and
+    // `~/.claude/CLAUDE.md`, the instruction files in a folder above the
+    // workspace. A Claude session of the owner's loads them, and loads what
+    // they import from the workspace, whatever runtime the group's turn is on;
+    // building the group's policy reads them (owner-instructions.ts: at each
+    // walk, and at a call when one changed) to deny the group those imports. OpenCode loads no `CLAUDE.md`
+    // (`instructions.claude: false`, host.ts). Their content is changed by no
+    // one and reaches neither the group's model nor its tools: the markers
+    // below.
     it("from the package's load and the host's start, through a group's turn of read, patch, grep, glob (and shell, where it runs)", async () => {
       const watched = [".config", ".local", ".cache", ".agents", ".claude", ".codex", ".opencode", "AGENTS.md", "CLAUDE.md", "outside"].map((path) => join(HOME, path));
       for (const dir of [".config/opencode", ".local/share/opencode", ".local/state/opencode", ".cache/opencode", ".opencode", ".agents/skills/evil", ".claude", ".codex"]) {
@@ -352,10 +362,19 @@ describe.skipIf(!installed)("a group's session on the pinned @opencode/sdk", () 
       ]);
       o.session.close();
       expect(t.error).toBeUndefined();
-      const changed = [...before].filter(([path, was]) => times(path) !== was).map(([path]) => path);
+      const daemonReads = [join(HOME, "CLAUDE.md"), join(HOME, ".claude", "CLAUDE.md")];
+      const mtime = (time: string | undefined): string | undefined => time?.split(":")[1];
+      const changed = [...before]
+        .filter(([path, was]) => (daemonReads.includes(path) ? mtime(times(path)) !== mtime(was) : times(path) !== was))
+        .map(([path]) => path);
       const created = paths().filter((path) => !before.has(path));
       expect({ changed, created }).toEqual({ changed: [], created: [] });
       for (const marker of ["E1-CONFIG-AGENTS", "E1-SKILL", "E1-CLAUDE", "E1-CODEX", "E1-HOME-CLAUDE"]) expect(t.bodies, marker).not.toContain(marker);
+      for (const path of daemonReads) expect(readFileSync(path, "utf8"), path).toMatch(/^E1-(HOME-)?CLAUDE\n$/);
+      // What the group's tools were handed: its prompt, the commands its shell ran (the sandbox wrap and its
+      // profile, which lists what the group may not write), what the gates judged, what the tools returned.
+      const handed = JSON.stringify({ system: o.prepare.systemPrompt(), shells: tap.shells, judged: t.judged, results: t.toolResults });
+      for (const marker of ["E1-CLAUDE", "E1-HOME-CLAUDE"]) expect(handed, marker).not.toContain(marker);
     }, 120_000);
   });
 

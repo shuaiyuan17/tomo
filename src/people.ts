@@ -5,6 +5,7 @@ import { defaultRuntimePaths } from "./runtime-paths.js";
 import { log } from "./logger.js";
 import { canonicalTimeZone, validTimeZone } from "./timezone.js";
 import { normalizeImessageHandle } from "./sessions/keys.js";
+import { isInstructionFileName } from "./agent/owner-instructions.js";
 
 /**
  * People registry: one markdown file per person, `key: value` frontmatter and
@@ -436,7 +437,7 @@ function updatedAliases(old: readonly string[], input: UpsertPersonInput, rename
 /** Throws on ambiguity, so it never edits the wrong friend. */
 export function upsertPerson(
   given: UpsertPersonInput,
-  opts: { includePrivate: boolean; dirs?: PeopleDirs },
+  opts: { includePrivate: boolean; dirs?: PeopleDirs; refuseWrite?: (filePath: string) => string | null },
 ): UpsertPersonResult {
   const dirs = opts.dirs ?? defaultPeopleDirs();
   const name = cleanPersonName(given.name);
@@ -464,13 +465,16 @@ export function upsertPerson(
     const dir = input.isPrivate ? dirs.privateDir : dirs.publicDir;
     mkdirSync(dir, { recursive: true });
     const slug = slugForName(input.name);
+    // Never a name the disk serves as an instruction file (a person called Claude, or "Agentſ", which APFS folds to AGENTS.md):
+    // the CLI would read it into the owner's session as instructions.
+    const first = isInstructionFileName(`${slug}.md`) ? `${slug}-2.md` : `${slug}.md`;
     record = {
       name: input.name,
       aliases: [],
       handles: {},
       extra: {},
       notes: "",
-      filePath: freeRecordPath(dir, `${slug}.md`, slug),
+      filePath: freeRecordPath(dir, first, slug),
       isPrivate: !!input.isPrivate,
     };
     created = true;
@@ -499,6 +503,8 @@ export function upsertPerson(
   }
   if (input.notes !== undefined) record.notes = input.notes.trim();
 
+  const refusal = opts.refuseWrite?.(record.filePath);
+  if (refusal) throw new Error(refusal);
   // A move writes the new content at the new place, then removes the old file:
   // old content never shows up in the other subtree, and a failed write leaves
   // the record where it was.

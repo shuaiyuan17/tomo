@@ -81,6 +81,8 @@ Security-related settings (`groupPolicies`, `groupSandbox`, `credentialBroker`, 
 
 - By default Claude models use your Claude subscription login, through the Claude Code binary bundled with the Agent SDK (no separate `claude` install): `tomo init` offers to log in, `/login` from your owner DM refreshes it.
 - For Anthropic API billing: `tomo config` → **Anthropic authentication**, enter an API key. The method is stored under `auth`; the key goes only to direct Claude Agent SDK child processes. `ANTHROPIC_API_KEY` takes precedence over the saved setting.
+- What the Claude CLI behind a conversation takes from Tomo's environment (the same for the memory check, the summarizer, the usage refresh and `/login`): never another API key (`CLAUDE_API_KEY`), a base URL, sign-in address or local model socket (`ANTHROPIC_BASE_URL`, `CLAUDE_CODE_API_BASE_URL`, `ANTHROPIC_UNIX_SOCKET`), an inference gateway (`CLAUDE_CODE_USE_GATEWAY`), the address or token of one of the CLI's side services (remote control, artifacts, memory, plugins), or what a Claude Code session, runner or launcher passes to the programs it starts (remote-session tokens and ids, account ids), even when Tomo was started from one. Proxy and certificate settings (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`, `CLAUDE_CODE_CLIENT_CERT`) are passed on.
+- Conversations on the default login do follow the variables that choose the CLI's login, account or provider when they are in Tomo's environment: a token (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_AUTH_TOKEN`), extra request headers (`ANTHROPIC_CUSTOM_HEADERS`), and a cloud provider (`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` and the like). Set there, they decide which account or provider those conversations use, past the Claude login. A subscription profile's conversations never take them (below). `tomo login` without `--profile` runs in your terminal, with that terminal's environment.
 
 ### Several Claude Code subscriptions (experimental)
 
@@ -120,7 +122,7 @@ With several accounts:
 - Claude.ai connectors (Gmail, Drive, …) belong to an account: after a failover a conversation's tools can change, and data fetched through one account's connectors stays in it under the other. Without failover a restart or `/new` can still assign a different account.
 - Each conversation's account is in `profile-bindings.json` next to the database. If that is unreadable, or the account was removed or renamed in `auth.profiles`, a configured account adopts it (a warning is logged): with failover off, the one time it can move.
 - Leaving the experiment (flag off, or one login) leaves conversations last run on a non-default account unresumable without `/new`.
-- `/usage` in your owner conversation shows every profile's limits. Each profile keeps its own sign-in. An API key in the environment takes precedence; tasks sent through a gateway or to Codex keep their own routing.
+- `/usage` in your owner conversation shows every profile's limits. Each profile keeps its own sign-in, and nothing in Tomo's environment chooses another account for it: a profile's conversations also leave out the Claude CLI's token, account, organization, federation and cloud-provider variables (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK` and the like), which your conversations on the default login still follow. An API key in the environment takes precedence; tasks sent through a gateway or to Codex keep their own routing.
 
 ## iMessage
 

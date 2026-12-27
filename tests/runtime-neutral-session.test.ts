@@ -10,6 +10,7 @@ import { installAgentTestHooks, mockConfig, mockWorkspace, resetConfig } from ".
 import { buildSdkEnv, sdkOptions, type SessionContext } from "../src/agent/sdk-options.js";
 import { buildSessionPrompt, isGroupSession } from "../src/agent/session-prompt.js";
 import { sessionShellEnv } from "../src/agent/session-env.js";
+import { CLI_CREDENTIAL_ENV } from "../src/agent/cli-credential-env.js";
 import { prepareReplyBlock } from "../src/agent/block-render.js";
 import { FABRICATED_MARKER_NOTICE } from "../src/agent/inbound-markers.js";
 import { SYSTEM_PROMPT_DYNAMIC_BOUNDARY } from "../src/workspace/system-prompt-blocks.js";
@@ -121,8 +122,9 @@ describe("sessionShellEnv", () => {
   const CLAUDE_ONLY = [
     "CLAUDE_CODE_DISABLE_FILE_MENTIONS", "CLAUDE_CODE_DISABLE_CRON", "CLAUDE_CODE_EAGER_FLUSH", "CLAUDE_CODE_SILENT_TURN_REMINDER", "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
     "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS",
-    "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "DISABLE_AUTO_COMPACT", "ENABLE_PROMPT_CACHING_1H",
-    "MCP_TOOL_TIMEOUT",
+    "DISABLE_AUTO_COMPACT", "ENABLE_PROMPT_CACHING_1H", "MCP_TOOL_TIMEOUT",
+    // The credential names it strips, and the API key it sets (cli-credential-env.ts).
+    ...Object.keys(CLI_CREDENTIAL_ENV).filter((name) => CLI_CREDENTIAL_ENV[name]![0] === "every"),
   ];
 
   it.each(["dm:shuai", "telegram:-100123", "task:s1"])("is the Claude child's env without the Claude-only variables (%s)", (sessionKey) => {

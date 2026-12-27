@@ -561,11 +561,13 @@ export class Agent {
     this.parts.subsessionWiring.stopService();
     this.parts.wakes.stop();
     // A turn held for a full context is not run by a stopping agent: a scheduled job is given back as refused.
-    // The owner hears what else was dropped; the notice rides the channel quiesce bound below.
+    // The owner hears what else was dropped. Its own bound, awaited beside the
+    // channel quiesce (so it adds no time), and never part of whether the stop
+    // was clean: a hung send must not cost the inbox its clean-stop mark.
     const droppedNotice = heldDroppedNotice(this.parts.contextBlock.stop());
-    const toldDropped = droppedNotice ? this.notifyOwner(droppedNotice).catch((err: unknown) => {
-      log.warn({ err }, "Could not tell the owner which held automated turns a shutdown dropped");
-    }) : undefined;
+    const toldDropped = droppedNotice
+      ? boundedShutdownStep("held turns notice", CHANNEL_QUIESCE_TIMEOUT_MS, () => this.notifyOwner(droppedNotice))
+      : undefined;
     this.parts.usageLimitWakes.stop();
     // Before any session is closed: closing empties its task set, and what is
     // still running now was interrupted, not finished.
@@ -597,8 +599,9 @@ export class Agent {
       quiesced = await boundedShutdownStep(
         "channel quiesce",
         CHANNEL_QUIESCE_TIMEOUT_MS,
-        () => Promise.all([...this.state.channels.map((ch) => ch.quiesce()), toldDropped]),
+        () => Promise.all(this.state.channels.map((ch) => ch.quiesce())),
       );
+      await toldDropped;
     } finally {
       try {
         // The batcher cannot grow any more. These messages were sent and will

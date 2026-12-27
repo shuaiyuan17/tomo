@@ -239,6 +239,28 @@ describe("a session too full for a turn, after forced compaction gave up", () =>
     }
   });
 
+  it("a shutdown notice that hangs does not cost the stop its clean mark", async () => {
+    const { agent, tg } = await ownerSession();
+    await untilCompactionGivesUp(agent, tg);
+    await agent.handleContinuity(formatTomoEvent("heartbeat", "It is 02:00. Free time."));
+    await drainQueue(agent);
+    expect(agentInternals(agent).contextBlock.state(KEY)?.held).toEqual(["heartbeat"]);
+    const markCleanStop = vi.fn();
+    Object.defineProperty(agentInternals(agent).inboxCustody, "inbox", { value: { markCleanStop, close: () => {} }, configurable: true });
+    const notify = vi.spyOn(agent, "notifyOwner").mockImplementation(() => new Promise(() => {}));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let done = false;
+      const stopping = agent.stop().finally(() => { done = true; });
+      for (let i = 0; i < 40 && !done; i++) await vi.advanceTimersByTimeAsync(1_000);
+      await stopping;
+      expect(notify).toHaveBeenCalledOnce();
+      expect(markCleanStop).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("the owner's turn that gets an answer opens it even when the usage reading cannot be had", async () => {
     const { agent, tg } = await ownerSession();
     try {

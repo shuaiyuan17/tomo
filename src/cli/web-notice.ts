@@ -30,18 +30,18 @@ export interface WebNoticeDeps {
 }
 
 /**
- * Only for the failures the owner must fix (a busy port, missing files; the
- * others are for `tomo status` and `tomo doctor`), only when the web UI is
- * still not serving after the wait, once per outage (not again when the
- * previous run's report had it down for the same reason), and only with
- * another chat up to carry it (notifyOwner never sends one to the web UI).
+ * Only when the web UI is still not serving after the wait, and then only for
+ * the failures the owner must fix (a busy port, missing files; the others are
+ * for `tomo status` and `tomo doctor`), judged by the last attempt's failure,
+ * not the first: a first launch that missed its deadline under load can be
+ * followed by a retry that finds the port taken. Once per outage (not again
+ * when the previous run's report had it down for the same reason), and only
+ * with another chat up to carry it (notifyOwner never sends one to the web UI).
  * Returns the cancel, for a stop during the wait.
  */
 export function scheduleWebNotice(deps: WebNoticeDeps): () => void {
   const { web } = deps;
   if (web.isServing()) return () => {};
-  const failure = web.status().lastError;
-  if (failure !== WEB_PORT_IN_USE && failure !== WEB_ASSETS_MISSING) return () => {};
   const now = deps.channels().web;
   if (deps.before?.state === "down" && now?.state === "down" && deps.before.problem.reason === now.problem.reason) {
     deps.skipped("the previous run already had it down for the same reason");

@@ -107,6 +107,25 @@ it("does not come up without the built UI: the real web process says so, and the
   expect(diagnostic.filter(([text, level]) => level === "error" && text.includes("files are missing"))).toHaveLength(1);
 }, 10_000);
 
+it.each([
+  ["port_in_use", WEB_PORT_IN_USE, "Web UI port is in use; choose another web.port and restart.", "error"],
+  ["assets_missing", WEB_ASSETS_MISSING, "Web UI files are missing from this install (dist/web-assets/index.html); reinstall Tomo, or run `npm run build` in a source checkout.", "error"],
+  ["token_unusable", WEB_TOKEN_UNUSABLE, "Web UI access token (web-token) cannot be read or written; fix the file and restart.", "error"],
+  ["something_else", "child reported a startup failure", "Web UI could not start.", "warn"],
+])("a start the web process reports failed with %s: the failure named, and the operator's line for it", async (reason, lastError, line, level) => {
+  const childPath = join(root, "fails.cjs");
+  writeFileSync(childPath, `
+    process.on("message", (m) => {
+      if (m.type === "ping") process.send({ type: "pong" });
+      if (m.type === "init") { process.send({ type: "failed", reason: ${JSON.stringify(reason)} }); process.exit(1); }
+    });`);
+  const diagnostic: Array<[string, string | undefined]> = [];
+  supervisor = new WebSupervisor(channel, { ...options(), diagnostic: (text, level) => diagnostic.push([text, level]) }, { childPath, startupMs: 5_000, heartbeatMs: 1_000, maxRestarts: 0 });
+  await supervisor.start();
+  expect(supervisor.status().lastError).toBe(lastError);
+  expect(diagnostic).toContainEqual([line, level]);
+}, 10_000);
+
 it("whenServing waits through a failed start for the next ready", async () => {
   // Fails its first start, as a busy port does, and is ready on the next: no real port involved.
   const childPath = join(root, "second-time.cjs");

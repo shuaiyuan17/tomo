@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { config } from "../src/config.js";
+import { parseAnthropicAuthConfig } from "../src/auth.js";
 import { buildSdkEnv } from "../src/agent/sdk-options.js";
 import { subscriptionProfileEnv } from "../src/agent/subscription-profiles.js";
 import { CLI_CREDENTIAL_ENV } from "../src/agent/cli-credential-env.js";
@@ -94,8 +95,8 @@ const PASSED = [
 const PROFILE = { name: "probe", configDir: "/probe-profile" };
 const ALL = [...STRIPPED_FROM_EVERY_CLI, ...STRIPPED_FROM_PROFILES_ONLY, ...PASSED];
 
-/** Every CLI child Tomo builds an env for, by what it is. */
-const CHILDREN: Array<[string, () => NodeJS.ProcessEnv, "default" | "profile"]> = [
+/** Every CLI child that runs a conversation (or the memory check, the summarizer): the ones `auth` decides the key of. */
+const SESSIONS: Array<[string, () => NodeJS.ProcessEnv, "default" | "profile"]> = [
   ["the owner's session", () => buildSdkEnv({ disableAutoCompact: true, model: "claude-sonnet-5", sessionKey: "dm:owner" }), "default"],
   ["a group's session", () => buildSdkEnv({ disableAutoCompact: true, model: "claude-sonnet-5", sessionKey: "telegram:-100123", groupSteered: true, cliTempDir: "/probe-temp" }), "default"],
   ["a task", () => buildSdkEnv({ disableAutoCompact: false, model: "claude-sonnet-5", sessionKey: "task:t1", unattended: true }), "default"],
@@ -105,6 +106,11 @@ const CHILDREN: Array<[string, () => NodeJS.ProcessEnv, "default" | "profile"]> 
   ["the owner's session on a profile", () => buildSdkEnv({ disableAutoCompact: true, model: "claude-sonnet-5", sessionKey: "dm:owner", subscriptionProfile: PROFILE }), "profile"],
   ["a group's session on a profile", () => buildSdkEnv({ disableAutoCompact: true, model: "claude-sonnet-5", sessionKey: "telegram:-100123", groupSteered: true, subscriptionProfile: PROFILE }), "profile"],
   ["the force summarizer on a profile", () => buildSdkEnv({ disableAutoCompact: true, model: "claude-sonnet-5", subscriptionProfile: PROFILE }), "profile"],
+];
+
+/** Every CLI child Tomo builds an env for, by what it is. */
+const CHILDREN: Array<[string, () => NodeJS.ProcessEnv, "default" | "profile"]> = [
+  ...SESSIONS,
   ["chat /login, on the default login", () => claudeLoginEnv(), "default"],
   ["a profile's usage read and login", () => subscriptionProfileEnv(PROFILE), "profile"],
 ];
@@ -139,6 +145,27 @@ describe("credential names in the daemon's environment, per CLI child", () => {
       expect(env.ANTHROPIC_API_KEY).toBe("sk-ant-owner-key");
       expect(STRIPPED_FROM_EVERY_CLI.filter((name) => name !== "ANTHROPIC_API_KEY" && env[name] !== undefined)).toEqual([]);
     }
+  });
+
+  // `auth` as config.json and the daemon's ANTHROPIC_API_KEY resolve it
+  // (docs/configuration.md, Authentication): a key reaches a session only
+  // when the method is api-key. A key left in config.json under the
+  // subscription login must not bill conversations to the API.
+  it.each([
+    { what: "subscription login with a key still stored", raw: { method: "subscription", apiKey: "sk-ant-stored" }, daemonKey: undefined, key: undefined },
+    { what: "subscription profiles with a key still stored", raw: { method: "subscription", apiKey: "sk-ant-stored", profiles: [PROFILE, { name: "other", configDir: "/other-profile" }] }, daemonKey: undefined, key: undefined },
+    { what: "an unknown method with a key stored (read as the subscription login)", raw: { method: "bogus", apiKey: "sk-ant-stored" }, daemonKey: undefined, key: undefined },
+    { what: "api-key with a key", raw: { method: "api-key", apiKey: "sk-ant-stored" }, daemonKey: undefined, key: "sk-ant-stored" },
+    { what: "a stored key and no method", raw: { apiKey: "sk-ant-stored" }, daemonKey: undefined, key: "sk-ant-stored" },
+    { what: "api-key with no key anywhere", raw: { method: "api-key" }, daemonKey: undefined, key: undefined },
+    { what: "the daemon's ANTHROPIC_API_KEY over the subscription login", raw: { method: "subscription", apiKey: "sk-ant-stored" }, daemonKey: "sk-ant-daemon", key: "sk-ant-daemon" },
+    { what: "the daemon's ANTHROPIC_API_KEY over subscription profiles", raw: { method: "subscription", profiles: [PROFILE, { name: "other", configDir: "/other-profile" }] }, daemonKey: "sk-ant-daemon", key: "sk-ant-daemon" },
+    { what: "the daemon's ANTHROPIC_API_KEY over a stored key", raw: { method: "api-key", apiKey: "sk-ant-stored" }, daemonKey: "sk-ant-daemon", key: "sk-ant-daemon" },
+  ])("the API key every session gets: $what", ({ raw, daemonKey, key }) => {
+    vi.stubEnv("ANTHROPIC_API_KEY", daemonKey);
+    config.auth = parseAnthropicAuthConfig(raw);
+    const got = SESSIONS.map(([what, build]) => [what, build().ANTHROPIC_API_KEY]);
+    expect(got).toEqual(SESSIONS.map(([what]) => [what, key]));
   });
 
   it("the daemon's own environment is never written to", () => {

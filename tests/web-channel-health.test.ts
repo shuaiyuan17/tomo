@@ -79,9 +79,14 @@ describe("the web channel's reported health follows its web process", () => {
     const err = await web.start().then(() => null, (e: unknown) => e);
     expect(err).toBeInstanceOf(WebNotServing);
     expect(err).toBeInstanceOf(ChannelStartRetrying);
-    expect(err).toMatchObject({ lastError: WEB_PORT_IN_USE, port: 9465 });
+    expect(err).toMatchObject({ lastError: WEB_PORT_IN_USE, port: 9465, message: "The web UI is not serving (port in use)." });
     const recovered = (err as InstanceType<typeof ChannelStartRetrying>).recovered;
     supervisor.comeUp();
     await expect(recovered).resolves.toBeUndefined();
+  });
+
+  it("says only that it is not serving when its start named no failure", async () => {
+    const err = await webWith(fakeSupervisor({ serving: false, lastError: null })).start().then(() => null, (e: unknown) => e);
+    expect(err).toMatchObject({ name: "WebNotServing", lastError: null, message: "The web UI is not serving." });
   });
 });

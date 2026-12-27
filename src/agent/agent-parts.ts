@@ -49,7 +49,7 @@ import { DeferredGroupTurns, DeferredTurnStore, GroupWaitNotices, type GroupWait
 import { DeliveryPipeline } from "./delivery-pipeline.js";
 import { DeliveryRouting, type DeliveryRoutingDeps } from "./delivery-routing.js";
 import { Doorbell } from "./doorbell.js";
-import { ForceCompactor, type ForceCompactorDeps } from "./force-compactor.js";
+import { compactorAsks, ForceCompactor, type ForceCompactorDeps } from "./force-compactor.js";
 import { ContextBlock, type ContextBlockDeps } from "./context-block.js";
 import { pendingTriggerIsCompact } from "../lcm/compact.js";
 import { GroupBudget } from "./group-budget.js";
@@ -358,9 +358,7 @@ export function buildAgentParts(state: AgentState) {
   /** Automated turns held on a session forced compaction could not shrink (agent/context-block.ts). */
   const contextBlock = new ContextBlock({
     enqueue: (key, task) => sessionQueue.enqueue(key, task),
-    retryCompaction: (key) => ports.forceCompactor.get().retryBlocked(key),
-    blockedBy: (key) => ports.forceCompactor.get().blocked(key),
-    onBlocked: (key, reason) => ports.forceCompactor.get().tellPaused(key, reason),
+    ...compactorAsks(() => ports.forceCompactor.get()),
     // A compact `tomo lcm` published from a terminal: nothing in this process ran it.
     compactPending: (key) => pendingTriggerIsCompact(sessions.getSdkSessionId(key), config.sdkSessionsDir),
   } satisfies AllDeps<ContextBlockDeps, "now" | "timers">);
@@ -819,6 +817,7 @@ export function buildAgentParts(state: AgentState) {
     transcript: inboundTranscript,
     strictNudge,
     usageLimitWakes,
+    contextBlocked: (key) => contextBlock.wouldHold(key),
   } satisfies AllDeps<InboundTurnsDeps>);
   /** Whether inbound may steer into a running turn (agent/inbound-queue.ts). */
   const steering = new SteeringGate({

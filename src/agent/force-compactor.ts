@@ -6,7 +6,7 @@ import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
 import { isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, sessionKind, spaceIdFromSessionKey } from "../sessions/keys.js";
 import { localDateTag } from "../lcm/blocks.js";
 import type { ForceCompactReport } from "../lcm/force-compact.js";
-import { CONTEXT_BLOCK_RETRY_BASE_MS, ContextBlock, type BlockEnd, type CompactorBlock, type ContextBlockReason, type DroppedHeldTurn } from "./context-block.js";
+import { CONTEXT_BLOCK_RETRY_BASE_MS, ContextBlock, type BlockEnd, type CompactorBlock, type ContextBlockDeps, type ContextBlockReason, type DroppedHeldTurn } from "./context-block.js";
 import type { ForceCompactHold } from "./live-session-manager-deps.js";
 import type { QueryResult } from "./sdk-result.js";
 import type { RunningTaskRecord } from "./running-agents-ledger.js";
@@ -521,6 +521,15 @@ interface RunArgs {
   beforePct: number;
   /** A held session's scheduled retry: the owner hears of it only if it worked. */
   quiet: boolean;
+}
+
+/** What the gate asks of the compactor, built later than the gate (agent-parts.ts). */
+export function compactorAsks(compactor: () => ForceCompactor): Required<Pick<ContextBlockDeps, "retryCompaction" | "blockedBy" | "onBlocked">> {
+  return {
+    retryCompaction: (key) => compactor().retryBlocked(key),
+    blockedBy: (key) => compactor().blocked(key),
+    onBlocked: (key, reason) => compactor().tellPaused(key, reason),
+  };
 }
 
 // i18n-dynamic: notices:forceCompact.heldKind.*

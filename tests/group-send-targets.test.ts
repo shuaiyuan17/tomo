@@ -202,9 +202,11 @@ describe("send_message in direct mode, by caller and target", () => {
 
   it("sends to the owner only where the owner is: a stored target that is not one of their handles is refused", async () => {
     const { agent, tg } = await boot();
-    agentInternals(agent).sessions.setReplyTarget(DM, { channelName: "telegram", chatId: "999" });
-    for (const target of ["owner", "alex", DM]) {
-      expect(text(await send(agent, GROUP, [[GROUP]], { target, message: "hi", mode: "direct" })), target).toContain(REFUSAL);
+    for (const stored of [{ channelName: "telegram", chatId: "999" }, { channelName: "web", chatId: "space:abc" }]) {
+      agentInternals(agent).sessions.setReplyTarget(DM, stored);
+      for (const target of ["owner", "alex", DM]) {
+        expect(text(await send(agent, GROUP, [[GROUP]], { target, message: "hi", mode: "direct" })), `${target} ${stored.chatId}`).toContain(REFUSAL);
+      }
     }
     expect(tg.delivered).toEqual([]);
     // Named on one of the owner's handles, it lands there.
@@ -219,6 +221,16 @@ describe("send_message in direct mode, by caller and target", () => {
     for (const target of [OTHER, IM_GROUP, "owner", UNKNOWN, LAPSED, "telegram:777", "imessage:+15550001111", "nobody", "signal:1", "telegram"]) {
       answers.add(text(await send(agent, GROUP, [[GROUP]], { target, message: "x", mode: "direct", reply_to: "zz" })));
       answers.add(text(await send(agent, GROUP, [[GROUP]], { target, message: "x\nMEDIA:\"/etc/hosts\"", mode: "direct", reply_to: "zz", effect: "confetti" })));
+    }
+    // Called with no reach, a group's turn and a call with no caller have none.
+    const id = registry(agent).begin(GROUP, [GROUP]);
+    try {
+      for (const caller of [GROUP, undefined]) {
+        const r = await agent.toolPorts.send.sendToSession(OTHER, "x", caller, { replyTo: "zz" });
+        answers.add(r.ok ? "sent" : `send_message failed: ${r.error}`);
+      }
+    } finally {
+      registry(agent).end(GROUP, id);
     }
     // A turn several chats share has no chat of its own: reply_to works nowhere, the owner's chat included.
     answers.add(text(await send(agent, DM, [["dm"], [GROUP]], { target: "owner", message: "x", mode: "direct", reply_to: "zz" })));

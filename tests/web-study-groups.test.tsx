@@ -48,7 +48,12 @@ async function show(groups: WebGroupPolicy[], focus: string | null = groups[0]?.
 const named = (text: string, scope: ParentNode = document.body) => [...scope.querySelectorAll<HTMLElement>("button, [role=switch]")].find((b) => b.textContent === text || b.getAttribute("aria-label") === text)!;
 const click = (element: HTMLElement) => act(async () => { element.click(); });
 const toggle = (name: string) => [...host.querySelectorAll<HTMLElement>("[role=switch]")].find((s) => document.getElementById(s.getAttribute("aria-labelledby")!)?.textContent === name)!;
-const list = () => [...host.querySelectorAll('nav[aria-label="Groups"] li')].map((li) => li.textContent);
+/** What a row says, less what is only drawn (its avatar). */
+const said = (element: Element) => { const copy = element.cloneNode(true) as Element; copy.querySelectorAll('[aria-hidden="true"]').forEach((node) => node.remove()); return copy.textContent; };
+const rows = () => [...host.querySelectorAll('nav[aria-label="Groups"] li')];
+const list = () => rows().map(said);
+/** The fold's button: its name, then what it holds. */
+const more = () => [...host.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent === "MoreCommands, files, memory, tools")!;
 const bar = () => host.querySelector("[data-testid=save-bar]");
 const dialog = () => document.querySelector("[role=alertdialog]");
 async function addFolder(path: string) {
@@ -59,16 +64,20 @@ async function addFolder(path: string) {
 }
 
 describe("the list", () => {
-  it("says each group's level and what it adds, and whether it is on the old settings, waits for a restart or is not in use", async () => {
+  it("says where each group is, what the first level adds or the wider level it has, and whether it is on the old settings, waits for a restart or is not in use", async () => {
     await show([
       group("g1", "Garden", { files: { write: ["~/Projects/garden"], read: ["~/a", "~/b"] }, mcpServers: ["weather"] }),
-      group("g2", "Family", {}, { source: "none" }),
+      group("g2", "Family", {}, { source: "none", channel: "imessage" }),
       group("g3", "Book club", { preset: "unsandboxed" }, { source: "older", move: { entry: { preset: "unsandboxed" }, changes: [], id: REV } }),
       group("g4", "Server", { preset: "owner" }, { restart: "access" }),
       group("g5", "Family", {}, { problems: [{ code: "path_unresolved", settings: ["files.read"], path: "~/x", message: "" }] }),
       group("g6", null, {}),
     ]);
-    expect(list()).toEqual(["GardenBasic · garden · a · +2", "Family · 0002Basic", "Book clubThis MacOld settings", "ServerSame as meNeeds a restart", "Family · 0005BasicNot in use", "Unnamed group · 0006Basic"]);
+    // The first level is not said: a group names its level only when it has more.
+    expect(list()).toEqual(["GardenTelegram · garden · a · +2", "Family · 0002iMessage", "Book clubTelegramThis MacOld settings", "ServerTelegramSame as meNeeds a restart", "Family · 0005TelegramNot in use", "Unnamed group · 0006Telegram"]);
+    // Each row leads with a mark for its name; a group with no name has an icon there.
+    expect(rows().map((li) => li.querySelector('[aria-hidden="true"].rounded-full')?.textContent)).toEqual(["G", "F", "BC", "S", "F", ""]);
+    expect(rows()[5].querySelector('[aria-hidden="true"].rounded-full svg')).not.toBeNull();
     // One highlight for the list, in the picked group's row; the menu that stands in for the list names the same group.
     const pills = [...host.querySelectorAll('nav[aria-label="Groups"] [data-slot=selection-pill]')];
     expect(pills.map((pill) => pill.closest("button")!.getAttribute("aria-current"))).toEqual(["true"]);
@@ -140,7 +149,7 @@ describe("changing a group", () => {
 
   it("a conflict shows at both settings, each with its way out, and cannot be saved", async () => {
     await show([group("g1", "Garden", {})]);
-    await click(named("More", host));
+    await click(more());
     await click(toggle("Services on this Mac"));
     expect([...host.querySelectorAll("[data-note]")].map((n) => [n.closest("[data-setting]")!.querySelector("p")!.textContent, n.getAttribute("data-note")])).toEqual([
       ["Services on this Mac", "localhostMemory"], ["Private memory", "memoryLocalhost"]]);
@@ -234,7 +243,7 @@ describe("what must not be lost or shown wrongly", () => {
     await addFolder("~/draft");
     await show([group("g1", "Garden", { preset: "unsandboxed" }, { source: "older", rev: "b".repeat(32), move: { id: REV, entry: { preset: "unsandboxed" }, changes: [] } })]);
     expect(host.textContent).not.toContain("~/draft");
-    expect(list()).toEqual(["GardenThis MacOld settings"]);
+    expect(list()).toEqual(["GardenTelegramThis MacOld settings"]);
   });
 
   it("settings that fit no level: any pick mends them, and what was closed stays closed", async () => {
@@ -324,7 +333,7 @@ describe("spending, Tomo's own tools, file writes and shared memory", () => {
 
   it("unset: no limit, all tools on, all of memory, changing files on; nothing to save", async () => {
     await show([group("g1", "Garden", {})]);
-    await click(named("More", host));
+    await click(more());
     expect(budget().value).toBe("");
     expect(picker("Model").textContent).toBe("Same as yours");
     expect(picker("Tomo's own tools").textContent).toBe("All on");
@@ -356,7 +365,7 @@ describe("spending, Tomo's own tools, file writes and shared memory", () => {
 
   it("only answering, no file writes, chosen memory folders and no MEMORY.md are sent as the config's keys", async () => {
     await show([group("g1", "Garden", {})]);
-    await click(named("More", host));
+    await click(more());
     await pick("Tomo's own tools", "Only answering");
     await click(toggle("Change files"));
     await pick("Shared memory", "Chosen folders");
@@ -387,7 +396,7 @@ describe("spending, Tomo's own tools, file writes and shared memory", () => {
     expect(groupPolicyProblems(entry).flatMap((p) => notesFor(p, entry)).map((n) => [n.row, n.kind])).toEqual([["folders", "folderNoWrite"], ["writing", "noWriteFolder"]]);
     await show([group("g1", "Garden", {})]);
     await addFolder("~/g");
-    await click(named("More", host));
+    await click(more());
     await click(toggle("Change files"));
     expect((named("Save", host) as HTMLButtonElement).disabled).toBe(true);
     await click(named("Turn on", host));

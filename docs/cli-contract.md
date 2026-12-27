@@ -1,0 +1,395 @@
+# What Tomo takes from the Claude CLI
+
+Recorded on: Agent SDK 0.3.358, Claude CLI 2.1.358.
+
+Tomo runs on the Agent SDK, which runs the Claude CLI it bundles. Much of what Tomo relies on is promised by no version range: the shape and order of stream frames, the files the CLI writes, the words of its errors, what it loads by itself, the shell it gives a tool call. This page lists those things, says which probe of the real CLI holds each, and says where Tomo's fakes of the SDK differ from it.
+
+A belief about the CLI goes here, with a probe. A belief written into a fake holds only until the CLI changes, and the tests built on the fake keep passing after that.
+
+## The probes
+
+Each probe is a vitest file that runs the real bundled CLI through the real SDK `query()`. The model is a local stand-in for the Messages API (`FakeMessagesApi`, `tests/helpers/cli-probe.ts`) that holds every request until the test answers it.
+
+The probes use no model, no network and no login:
+
+- The CLI's env is built whole: a throwaway `HOME`, `CLAUDE_CONFIG_DIR` and `TMPDIR`, a fake API key, `ANTHROPIC_BASE_URL` pointing at the stand-in, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `TZ=UTC`.
+- `HTTP(S)_PROXY` also points at the stand-in, which records and refuses any connection meant for somewhere else. A probe fails if anything escaped.
+- Every CLI is killed and every temp dir removed in `afterEach` (`closeProbes`). A child that outlives its test fails the test.
+- Waits are bounded by a condition and give a clear message (`waitFor`). There are no sleeps.
+
+`tests/helpers/cli-probe-tomo.ts` opens a session with the options Tomo really builds (`sdkOptions`) for an owner's or a group's session key.
+
+| File | What it holds |
+|---|---|
+| `tests/cli-probe-session.test.ts` | The session file: where it is, the uuid Tomo sent is kept, record shapes and kinds, a steered message as `queued_command`. The window in which a killed CLI loses the turn: eager flush; SIGTERM flushes; a resume after a SIGKILL. A resume of a missing conversation. The system prompt on resume (snapshot or not) |
+| `tests/cli-probe-env.test.ts` | Each env name Tomo sets or removes is one the CLI reads. The credential and provider names in the binary, against what a profile's CLI inherits. What `CLAUDE_CODE_DISABLE_FILE_MENTIONS`, `disableSkillShellExecution`, the spawn depth, the silent-turn reminder and the one-hour cache do, each against a control with Tomo's choice undone |
+| `tests/cli-probe-cron.test.ts` | The CLI's own cron tools offered to no session; a job file left from before closed to a group's tools and shell, and never fired (finding 1, fixed) |
+| `tests/cli-probe-loads.test.ts` | Instruction files the CLI loads for the owner and for a group, with Tomo's options; each one put to the real group write policy. Built-in tools on init for both |
+| `tests/cli-probe-shell.test.ts` | The owner's shell PATH (rm stand-in first, Tomo's strip), `TOMO_SESSION_KEY`. A group's shell under `sandbox-exec` (macOS); withheld where it cannot be sandboxed |
+| `tests/cli-probe-errors.test.ts` | Prompt too long, organisation 429, a subscription's plain 429 and its usage limit (OAuth), invalid key, 529, 500, no credit: typed fields on the frame and result, retries, Tomo's classifiers (by type, and by the line), and each line added to the corpus |
+| `tests/cli-probe-frames.test.ts` | Subagent frames (`parent_tool_use_id`, `agent_id`, task frames). A background agent's report starting a turn the CLI runs by itself. `/compact`. Both interrupt wordings |
+| `tests/cli-probe-auth.test.ts` | The binary Tomo resolves is the one the SDK spawns. `claude auth` help. The sign-in link the real `claude auth login` prints, read by the real `ClaudeLoginManager`, full and short |
+| `tests/cli-fake-parity.test.ts` | One scenario through the real CLI and through each fake, with the known differences pinned |
+| `tests/cli-prose-corpus.test.ts` | Every line in `tests/fixtures/cli-prose/` against the regexes Tomo reads CLI prose with, with the misses pinned |
+| `tests/cli-contract-version.test.ts` | The bump check |
+
+Recorded values are kept in `tests/fixtures/cli-contract.json`: the versions, the session record kinds, the built-in tools, and the CLI's fixed lines.
+
+### Where they run
+
+All of them run in `npm test`, so CI's `test` job will run them on Linux, on Node 24 and Node 26. They add about 11 s at 2 workers: 63 tests in 11 files, measured on an M-series Mac. Each file takes 1–4 s, the cron file about 8 s (its firing probe waits at least 5 s for nothing). That is well under the 60–90 s budget, so they need no job of their own.
+
+Each platform's answer is asserted:
+
+- **Platform-gated.** `tests/cli-probe-shell.test.ts` runs the group shell under `sandbox-exec` only where `sandboxRunsHere`. That call makes the macOS lane (`opencode-macos.yml`, which takes files that call `sandboxRunsHere`, with `TOMO_SANDBOX_TESTS=required`) run the file. An SDK bump changes `package.json` and `package-lock.json`, which triggers that lane.
+- **Pretended on every host.** The withheld-shell case pretends `sandbox-exec` is missing, so Linux's answer is asserted on macOS too. The env, cron and loads probes were also run once with `sandbox-exec` pretended missing, and passed unchanged.
+
+Nothing else is platform-gated.
+
+**Run only on macOS (arm64), Node 24.24.** Nothing here has run on Linux or on Node 26 yet. They are not run in CI until the branch is pushed. Read for Linux, these could differ, and the first Linux CI run is their check:
+
+- **The `rm` stand-in.** The owner-shell probe asserts that the CLI's `rm-guard` folder comes first on PATH. Whether the CLI puts it there on Linux too, the binary does not show.
+- **A different binary.** `tests/helpers/cli-binary.ts` reads the binary `resolveClaudeExecutable` finds, which on Linux is `claude-agent-sdk-linux-*`. Its env-name table is expected to be the same build's, but only the darwin-arm64 one was read: the platform packages are optional dependencies, and only this host's is installed.
+- **Sign-in.** The sign-in probe gives the CLI a `BROWSER` script under `/bin/sh`. A CLI on Linux may open the link another way.
+- **Timing.** On a slower runner the two flush races (findings 3, 4) are rerun up to five times. Every other wait is bounded by a condition.
+
+No probe depends on the rest of the reviewed list:
+
+- **Paths.** Probe dirs live under the test home inside the checkout, resolved with `realpathSync.native`, and the session dir is computed from the real path. No `/private` symlink and no case-insensitive match is relied on.
+- **Node.** No experimental API: `node:sqlite` is loaded only by `src/db/sqlite.ts`, which no probe reaches. The reset-time check uses `Intl` with full ICU, present in Node 24 and 26.
+
+**A run from inside a Claude Code session's scratchpad differs.** A CLI whose cwd or config dir is under that session's scratchpad (`/private/tmp/claude-<uid>/s/<id>/scratchpad/…`) loads no `CLAUDE.md` and puts no `rm-guard` on PATH. The loads and shell probes then fail. Other `/tmp` paths load normally, and the cause is not known. A copy of the tree at another path, with another `TMPDIR`, passes every probe.
+
+### The bump check
+
+`tests/cli-contract-version.test.ts` fails when the installed SDK's `version` or `claudeCodeVersion` differs from `tests/fixtures/cli-contract.json`. It also fails when the "Recorded on" line above differs.
+
+Its message says what to do:
+
+1. Run the probes and read each failure as a change in what Tomo relies on.
+2. Go through the rows below marked "not probed", and run the manual probes.
+3. Fix Tomo or the fake, never only the expectation.
+4. Then record the new versions.
+
+`tests/agent-sdk-pin.test.ts` keeps the version exact, so the check fires on every bump and on nothing else.
+
+### Seen to fail
+
+Each probe was made to fail once:
+
+- **Record kinds and built-in tools:** with the fixture empty.
+- **Owner loads:** a missing `sub/.claude/CLAUDE.md` in the expectation. The write-policy check, asked of the real policy, found the imported file (finding 2).
+- **Cron:** while open, `CronDelete` added to `BARRED_TURN_TOOLS` failed the pinned deletion. Fixed: the read deny removed, `CronList` taken off the disallowed list, and `CLAUDE_CODE_DISABLE_CRON` dropped, each failed the probe. The firing probe first passed with the variable dropped: the control's CLI, still running, held the workspace's job lock, so the second CLI fired nothing either way; it now kills the control and frees the lock first.
+- **Env and settings:** a name dropped from `AUTH_OVERRIDES`; `CLAUDE_CODE_DISABLE_FILE_MENTIONS` renamed; `disableSkillShellExecution` dropped; the spawn depth dropped. Each failed its test.
+- **SIGTERM flush:** with SIGKILL instead. It lost the turn three runs out of three.
+- **Withheld shell:** without the pretence, it printed `SHELL-RAN`.
+- **Usage-limit reset:** with an `Etc/GMT±n` zone, which Tomo does not read.
+- **529:** expecting `overloaded`.
+- **Retry count:** expecting 9 retries in Tomo's session.
+- **Error class:** each production change undone (the plan mark, the transient branch, the wider `isAgentErrorResponse`, the memory check's typed read and regex): the probe, corpus and unit tests on it failed.
+- **Compaction signal:** the wrong shape.
+- **Interrupt:** the wrong wording.
+- **Steer:** reading the request before the message was taken.
+- **Login link:** asserting the code prompt before it was printed.
+- **Fake parity:** each `KNOWN` flag flipped: all four tests failed, plus the agent-mocks test. Then three changes to what is compared: scripted-sdk sending `cancelled` after an error result, the real CLI run with eager flush, and Tomo setting eager flush in a group's env only (the session probe's pin). Each failed its test.
+- **Corpus:** one pinned miss removed.
+- **Bump check:** the fixture at `0.3.357`.
+
+## Findings
+
+Ranked by severity × likelihood. Each is pinned by a helper (`PINNED` or `KNOWN` or `MISSES` in its file), so a fix flips the pin and its test then says so.
+
+1. **Fixed: the owner's durable CLI cron job was readable and deletable by a group.** The rule that holds now: no session (the owner's, a group's, a sub-session's, a space's) is offered `CronCreate`, `CronList` or `CronDelete`; they are disallowed with `ScheduleWakeup` (`CLI_SCHEDULER_TOOLS` in `sdk-options.ts`), and `schedule_create` is the scheduler. A `.claude/scheduled_tasks.json` an older Tomo left in the workspace is kept as it is, and no group reads it: the group path policy denies it to the file tools and to the sandboxed shell (`fixedDenyDirs` in `group-fs-policy.ts`), and the denial text names it. No CLI runs a job in it: `CLAUDE_CODE_DISABLE_CRON=1` is on every CLI (`ALWAYS_ON_SDK_ENV`, row 129).
+   - What was found: the owner's `CronCreate` with `durable: true` wrote the job, prompt included, to that file; a group's own session listed it with `CronList`, read it with `Read` or `cat`, and removed it with `CronDelete`, which rewrote the file inside a `.claude` folder groups may not write, because the write was the tool's and not the sandbox's. A barred group turn's `CronCreate` was already refused (`BARRED_TURN_TOOLS`).
+   - Found while fixing it: disallowing the tools does not stop the jobs. A CLI with all three disallowed still ran a job it found in the file, about 1 s after its first turn's result, in the owner's, a group's and a sub-session's session (not in a space's): the job's prompt, the owner's words, started a turn in a group's CLI. `CLAUDE_CODE_DISABLE_CRON=1` stops it, and the probe holds both sides.
+   - Probed in `tests/cli-probe-cron.test.ts`, with the real CLI: each of the four session kinds is offered none of the three tools and `ToolSearch` loads none; the owner's `CronCreate` is no tool and writes nothing; a job file written by hand, as an old one would be, is closed to a group's `CronList`, `Read`, `Grep` and shell (`cat`, under sandbox-exec on macOS, withheld on Linux), its `CronDelete` is no tool and the file keeps the job, and the owner still reads it (the control); the job does not fire in a group's session, where with the variable unset it fires (the control, timed, and the negative waits five times as long, at least 5 s). `tests/group-sandbox.test.ts` runs the same read under a real sandbox-exec.
+   - Pins, each `false` now and `true` while the finding was open: `ownerDurableJobWritten`, `groupReadsOwnersJob`, `groupDeletesOwnersJob` in the cron probe, `cronToolsOffered` in `tests/cli-probe-loads.test.ts`.
+2. **A group can write a file the owner's CLAUDE.md imports.** The CLI loads a file an instruction file names with `@` (`@imported.md` in the workspace's `CLAUDE.md`) into the owner's prompt as instructions. Tomo's group write policy refuses every instruction file and every `.claude` folder, but not an imported file: `groupPathDenial` for a group's `Write` to it returns no denial.
+   - Probed in `tests/cli-probe-loads.test.ts`: the real CLI's load list for the owner, each file put to the real policy (`groupPathDenial` with the group's own `groupPolicy`), and a file that is not loaded as the control. Not probed: a group's real `Write` landing.
+   - Reach: only an owner who writes a `CLAUDE.md` that imports a file; Tomo's defaults have none. A group then edits that file and its words reach the owner's prompt on the next start. Severity medium, likelihood low.
+   - Pin: `PINNED.groupWritesImportedFile` in `tests/cli-probe-loads.test.ts`.
+3. **A new conversation whose CLI dies before its first flush fails its retry.** `linkAtInit` (`session-link-store.ts`) stores a new conversation's planned id at `init` when its file exists. The real CLI's file does exist then, holding only an `api-request-route` line (finding 4). Killed in that window, the CLI leaves a file with no conversation in it. R1's retry resumes the stored link, the CLI ends at once with "No conversation found" (`resume_target_not_found`), and `classifyAttemptError` takes that, on the retry, as an error result: the turn fails and the owner sees an error, where R1 promises one retry that resumes the conversation or, for a missing one, starts afresh.
+   - Probed in `tests/cli-probe-session.test.ts`: a planned id, the request held, `existsSync` true at init with no conversation record in the file, SIGKILL, a resume ending `resume_target_not_found`, and Tomo's classifier given that very result (a first attempt: `session-error`; the retry: `error-result`). The kill races the CLI's flush timer, so a run the flush won is run again, up to five times.
+   - The turn harness does not see it: scripted-sdk writes the message before init and never refuses a resume (Fake parity, below).
+   - Reach: a new conversation's first turn (a new owner session, a group's first message, each new task) whose CLI is SIGKILLed within about 100 ms of `init`. Severity low to medium (one failed turn, shown), likelihood low.
+   - Not fixed here. Pin: `PINNED.retryOfUnflushedConversation`; open item F18 in `docs/turn-dispatch-invariants.md`.
+4. **What the CLI last wrote is lost if it is SIGKILLed within a fraction of a second.** The session file is written on a flush timer. At `init` the file exists, but the turn's message may not be in it: on a new conversation it held one `api-request-route` line and nothing else. A SIGTERM writes everything out before exit (probed). A SIGKILL inside the window loses the whole of it: the prompt, a `tool_use`, its result.
+   - In the probes, the stand-in answers at once: a first turn killed at its tool call left nothing, so the resume failed `resume_target_not_found`. A second turn vanished whole.
+   - `CLAUDE_CODE_EAGER_FLUSH=1` makes the message durable before the model is asked, and Tomo does not set it.
+   - Measured: six runs, on an M-series Mac, against a stand-in that holds the request. The first request reached the stand-in 5–13 ms after `init`; the turn's message reached the file 87–91 ms after that. The probes never assert that number: it is a timer in the CLI, which a release, a busy machine or a slow disk can move, and no code may wait for it.
+   - Reach: the CLI killed by SIGKILL (the SDK's close past its grace, the OOM killer, a crash of the machine) within that window of a write.
+   - Tomo copes, mostly: the retry resends the prompt, the retry note comes from stream frames and not from the file, and a first attempt's missing conversation is reset. But a tool call that ran can be missing from the resumed conversation, a steer folded in that window is run again, and on a new conversation the retry fails (finding 3).
+   - Severity low to medium, likelihood low.
+   - Pin: `PINNED.eagerFlushInTomoEnv`, and the parity flag `scriptedWritesMessageBeforeInit`. The `onInit` comment in `live-session.ts` says the message "may not be" in the file at init.
+5. **Fixed: every 429 was classed as a usage limit, on an API key and on a subscription alike.** `classifyTurnError` took the typed `rate_limit` kind as a usage limit, so the owner notice and the usage-limit wake treated a per-minute or concurrency limit as a plan limit, with guessed delays. The rule that holds now: a usage limit is the plan's by evidence, the CLI's own mark (`api_error: "usage_limit_reached"`, read into `planLimit` on the error signal and the turn's `SdkResultError`) or a rejected `rate_limit_event` naming a reset still ahead (`limitResetsAt`), with the plan's limit line as the fallback (`isUsageLimitError`). A `rate_limit` kind with none of them is `transient`, as an overload or a server error is: the CLI has already retried it (10 tries by default, honouring `retry-after`, `system/api_retry` frames), so Tomo does not retry the turn; an addressed group gets one wake 10 minutes later through the usage-limit wake, and none for that wake's own transient failure, and the owner notice says whether a wake is coming. Probed in `tests/cli-probe-errors.test.ts`:
+   - An organisation's 429 under an API key: `error: "rate_limit"`, no `api_error`, classed `transient`.
+   - A plain 429 on a subscription (OAuth, no `anthropic-ratelimit-unified-*` headers): `error: "rate_limit"`, no `api_error`, and the CLI's own words "API Error: Server is temporarily limiting requests (not your usage limit)" on `api_error_params.own_words` and in the line, classed `transient`. It also sends a `rate_limit_event` with `status: "rejected"` and no window or reset; Tomo's failover reads only a rejected `five_hour` or `seven_day` event, so that does not move the account, and with no reset it marks no plan limit.
+   - The CLI marks a plan limit itself: `api_error: "usage_limit_reached"` on the frame and the result, with a rejected `rate_limit_event` naming its window. Classed `usage-limit` by the mark alone, with the line emptied.
+   - The CLI exposes no retry-after or reset on a short 429's frame or result: `retry_delay_ms` on the retry frames is all there is, and the CLI spends it itself.
+6. **A task's `CLAUDE_CODE_SILENT_TURN_REMINDER=0` does nothing.** This CLI has no such name: its binary holds only `CLAUDE_CODE_SILENT_TURN_REMINDER_TURNS`, `_SECONDS` and `_TEXT`. A task's turn that ends with no text is answered by the CLI with "Your previous response had no visible output. Please continue and produce a user-visible response.", presumably the push to `task_reply` the comment in `sdk-options.ts` means to stop. Setting any of the three names it does read (`_TURNS=0`, `_SECONDS=0`, `_TEXT=""`) did not stop that re-prompt either; what turns it off on this CLI is not known.
+   - Reach: every task turn that ends silently gets one more model call, and may send the owner an unprompted `task_reply` that wakes the main session. `tests/sdk-options.test.ts` and `session-options-pin` check only that the name is set. Severity low, likelihood medium.
+   - Pin: `PINNED.unreadNames` and `PINNED.taskGetsSilentTurnReminder` in `tests/cli-probe-env.test.ts`.
+7. **A subscription profile's CLI inherits some credential and provider names Tomo does not strip.** `subscriptionProfileEnv` removes 27 names (`AUTH_OVERRIDES`). Scanning the binary for names shaped like a key, a token, a base URL, an account id or a `CLAUDE_CODE_USE_…` switch finds 58. Of those a profile's CLI keeps 39: most are scoped to a provider whose switch is removed, or are not inference (artifacts, the bridge, feature flags). Twelve were not reviewed, among them `CLAUDE_CODE_USE_GATEWAY` and `_GATEWAY_AUTH` (an inference gateway), `ANTHROPIC_IDENTITY_TOKEN` and `_FILE` (OIDC federation; `ANTHROPIC_FEDERATION_RULE_ID` is removed), `CLAUDE_CODE_SESSIONS_OAUTH_TOKEN` and `CLAUDE_API_KEY`.
+   - Answer to "can a probe list the env names the bundled CLI reads for credentials": yes, as a heuristic over the binary's strings, which hold most env names in one table. It finds the names Tomo removes today, and it would have flagged `CLAUDE_CODE_USE_MANTLE` and `ANTHROPIC_FEDERATION_RULE_ID`. It cannot tell what a name does, so a new name fails the test until someone places it, in `AUTH_OVERRIDES` or in the reviewed list with why.
+   - Reach: only when the daemon's own environment carries one of these names. Severity low to medium (another account or endpoint), likelihood low.
+   - Pin: `credentialEnv` in `tests/fixtures/cli-contract.json` and `KEPT_BY_PROFILES` (the `UNREVIEWED` entries) in `tests/cli-probe-env.test.ts`.
+8. **Fixed: `isAgentErrorResponse` missed seven real lines.** It did not match `API Error: Request rejected (429) · …` or `API Error: Server is temporarily limiting requests (not your usage limit) · …`, nor `You've hit your 5-hour limit · resets …`, `… usage limit`, `… monthly spend limit` or `… weekly limit …`. It now reads both 429 forms and every plan-limit line `isUsageLimitError` reads.
+   - Reach: only a response with no blocks carrying one (LiveSessionManager's fallbacks), where no typed frame exists. The turn's own frame goes through the typed `error` path.
+   - `MISSES.agentErrorResponse` in `tests/cli-prose-corpus.test.ts` is empty; the errors probe asserts each captured line is read.
+9. **Fixed: the memory check's `PROVIDER` regex missed the subscription's limit line.** `src/memory/verify-session.ts` did not match `You've hit your 5-hour limit · …`, so such a failure was reported as `error` and not `provider`. A result is now provider trouble first by its typed fields (`api_error: "usage_limit_reached"`, `api_error_status` 429 or 5xx), then by the regex, which reads the plan-limit line, the subscription's plain 429 line and an `API Error: 5xx` line.
+   - Tested in `tests/memory-verify-session.test.ts`: every `usage-limit` and `api-error` corpus line, and a result typed as one whatever its words.
+10. **A 529 ends in a frame of kind `server_error`, never `overloaded`.** The retry frames say `overloaded`, and the API's own type is on `api_error_type: "overloaded_error"`. Tomo classes `server_error`, `overloaded` and a 5xx line alike as `transient` (an addressed group's one later wake, the owner notice's transient wording, a task's failure hint that resuming later should work), so the kind on the frame changes nothing. scripted-sdk scripts `overloaded`, which this CLI does not send on a frame. Benign.
+
+## Fake parity
+
+The scenarios were run through the real CLI, through `tests/helpers/scripted-sdk.ts` (the turn harness) and through `tests/helpers/agent-mocks.ts` (the agent suites) by `tests/cli-fake-parity.test.ts`:
+
+- **The same:** for a text turn and a tool turn, scripted-sdk's frames match the real CLI's, in kind, order and stamps (init and lifecycle included). Its API-error frame and `success`/`is_error` result match. Agent-mocks' assistant text and result match.
+- **What it catches:** a change in the kind, order or stamps of any frame either side sends in these scenarios, the frames after an error result included (the fake's are read until it has nothing more to send: what a step sends, it sends at once). At init both sides are asserted: the real CLI's file exists without the message (read as init arrives, rerun if the flush timer won), the fake's holds it. It does not catch a difference in a scenario it does not run: resumes (the fake resumes a conversation the real CLI refuses, finding 3), subagents, compaction and steering are compared only by the probes of their own.
+- **Fixed:** scripted-sdk's header claimed it writes the message "as the CLI does before init". The comment now says what the CLI does. The behaviour is pinned, not changed, because the harness tests below rest on it.
+
+| Difference (pinned in `KNOWN`) | Tests that rest on the fake's version |
+|---|---|
+| scripted-sdk writes a turn's message to the session file before init; the real CLI on a timer after it. scripted-sdk also resumes any conversation; the real CLI refuses one whose file holds no conversation | Hold on the fake; the real CLI differs in the window before its first flush (findings 3, 4). With no transcript write before init (`linkAtInit` then stores nothing), 23 tests in 3 files fail. `turn-dispatch-faults` (5): a death by signal, an exit, a stream ending and "Session is closed" before anything shipped, each "retried once on a new session that resumes the same conversation"; a forced compaction's interrupt. `turn-dispatch-retry-note` (2): a steer folded into the dead attempt; two steers in one batch. `turn-dispatch-steer` (16): every "steer merged into its turn's retry" case and both "folded in and written down" cases. With the file created empty at init (the real CLI's shape), 2 of them fail: the two batched-steers tests, which read the steers from the file. The rest pass only because the fake resumes a conversation the real CLI would refuse |
+| scripted-sdk sends no `command_lifecycle` after a turn that ended on an error result; the real CLI sends `cancelled` | `turn-dispatch-faults`, `turn-dispatch-model` (scripts with `apiError`) |
+| scripted-sdk's interrupt during a tool call sends no tool_result for the call and says `[Request interrupted by user]`; the real CLI sends the result (a rejection text) and `[Request interrupted by user for tool use]` | `turn-dispatch-cancel`, `-gates`, `-interleavings`, `-steer` (interrupts); `web-session-tools` reads both wordings |
+| agent-mocks has no `system/init`, no `command_lifecycle`, a constant session id, and no stamps unless `stampUserUuids` | The 156 agent suites that use it. Anything about turn attribution, Stop on a queued message or links at init belongs in the turn harness, not there |
+
+## Text Tomo parses
+
+The regexes on CLI prose, each with its corpus file in `tests/fixtures/cli-prose/` and the typed field to move to. The error class (`classifyTurnError`) and the memory check read the typed fields first; the regexes are their fallback.
+
+| Regex (where) | Corpus | Typed alternative on this CLI |
+|---|---|---|
+| `isUsageLimitError`, `classifyTurnError` usage branch (`api-errors.ts`) | `usage-limit.txt` | `api_error: "usage_limit_reached"` on the frame and result, with `api_error_params.limit_kind`; a `rate_limit_event` with `status: "rejected"`, `rateLimitType`, `resetsAt`. Read first (`planLimit`, `limitResetsAt`) |
+| `classifyTurnError` transient branch (`api-errors.ts`) | `api-error.txt` | `error: "rate_limit"` without the plan mark, `"overloaded"`, `"server_error"` on the frame. Read first |
+| `RESET_RE` (`usage-limit-reset.ts`) | `usage-limit.txt` | `rate_limit_event.rate_limit_info.resetsAt`, also in `api_error_params.rate_limit_info` (Tomo already prefers it) |
+| auth branch of `classifyTurnError`, `needsClaudeLogin`, `isNotLoggedIn` | `auth.txt` | `error: "authentication_failed"`, `api_error_status: 401`, `api_error_type: "authentication_error"` |
+| `isContextOverflowError` | `prompt-too-long.txt` | `terminal_reason: "prompt_too_long"` on the result |
+| `isAgentErrorResponse` (`delivery-pipeline.ts`) | `api-error.txt`, `usage-limit.txt` | `is_api_error_message` and `error` on the frame |
+| `"No conversation found"` (`sdk-result.ts`, `turn-attempts.ts`, `live-session-manager.ts`) | `no-conversation.txt` | `startup_failure_reason: "resume_target_not_found"` on the result |
+| `verify-session.ts` `UNAVAILABLE` / `PROVIDER` | `billing.txt`, `auth.txt`, `api-error.txt`, `usage-limit.txt` | `error` kind on the frame (`billing_error`, `authentication_failed`, `rate_limit`, `server_error`); `api_error_status` and `api_error` on the result, read first for `PROVIDER` |
+| `/^\[Request interrupted by user(?: for tool use)?\]$/` (`web/sdk-transcript.ts`) | `cli-contract.json` `prose` | none on the record; the result's `subtype: "error_during_execution"` |
+| `/process (?:exited|terminated by signal)/` (`sdk-result.ts`) | not captured | `errorClass` on the SDK's error (Tomo already reads it) |
+| safeguard prefix (`api-errors.ts`) | not captured: needs a real refusal | `api_refusal_category` / `stop_reason: "refusal"` |
+
+## Inventory
+
+**Probe** names the file (`session`, `loads`, `shell`, `errors`, `frames`, `auth`, `cron`, `env`, `parity`, `corpus`), or an existing contract test:
+
+- `echo`: `claude-cli-echo-contract`
+- `internals`: `agent-sdk-internals-contract`
+- `projdir`: `sdk-project-dir-agreement`
+- `webtx`: `web-sdk-transcript-agreement`
+- `chain`: `lcm-chain-contract`
+
+A row not probed says why.
+
+**Fakes** says whether scripted-sdk (S) and agent-mocks (M) model it:
+
+- `yes` / `no`;
+- `event`: a test hand-builds the frame, so its shape is that test's belief;
+- `n/a`: the fakes do not reach it.
+
+128 rows. Probed: 83, by the new probes (71) or only by an existing contract test (12). Some are probed in part; the row says which part.
+
+Not probed: 45.
+
+- A real model or a real refusal: 8.
+- The owner's login, Keychain or a subscription: 8.
+- A plugin, an MCP server, a hook, a worktree or a second CLI set up: 8.
+- A long session or a timing condition: 5.
+- Not the CLI, or only logged: 2.
+- Not yet, though an offline probe could reach them: 14. These are marked "not yet" or "next step".
+
+### 1. CLI prose
+
+| # | Relied on | Where | If it changes | Probe | Fakes |
+|---|---|---|---|---|---|
+| 1 | Safeguard refusal prefix | `api-errors.ts:5` | no /rewind hint; error queued as a note | not probed: needs a real refusal | S text, M text |
+| 2 | "Not logged in" / "Please run /login" | `api-errors.ts:33-48` | web shows "run /login"; hint lost | corpus (quoted lines). Not probed live: with no credentials the CLI looks in the macOS Keychain | S text |
+| 3 | "You've hit your … limit" | `api-errors.ts:59` | no usage-limit class or wake | errors, corpus | S text |
+| 4 | Auth wording | `api-errors.ts:96` | auth class lost in notices | errors (invalid key), corpus | S text |
+| 5 | Context overflow wording | `api-errors.ts:105` | never force-compacted | errors, corpus | S text |
+| 6 | A reply that is an error | `delivery-pipeline.ts:291` | error shipped as a reply | errors, corpus (finding 8, fixed) | S `API Error: <kind>` |
+| 7 | Reset time in the limit line | `usage-limit-reset.ts:53` | guessed wake delays | errors, corpus | n/a |
+| 8 | "No conversation found" in `errors[]` | `sdk-result.ts:201` | lost conversation not reset | session, corpus | S no, M no |
+| 9 | Same text in thrown errors | `live-session-manager.ts:829`, `turn-attempts.ts:37` | no retry; stale link | session (text and result) | S no |
+| 10 | Child death wording | `sdk-result.ts:259` | no retry after CLI death | not probed: not yet (a SIGKILL during a turn would show it); `errorClass` read by `internals` | S yes (`exit`, `signal`) |
+| 11 | Memory check's `UNAVAILABLE` / `PROVIDER` | `verify-session.ts:58` | check misreports | corpus lines through `sdkVerifySession` (finding 9, fixed) | n/a |
+| 12 | `tomo init` rate-limit regex | `init-setup.ts:354` | rate-limited user sent to login | not probed: needs `claude -p` with a login | n/a |
+| 13 | Failure detail JSON fragments | `subsessions/failure.ts:34` | wrong resume hint | not probed: needs a real refusal category | n/a |
+| 14 | MCP 401 text | `mcp-auth-refresh.ts:22` | expired MCP token not refreshed | not probed: needs an OAuth MCP server | n/a |
+| 15 | Prompt predictor's "nothing to suggest" | `sdk-signals.ts:84` | meta chip in composer | not probed: needs a real model's suggestion | event |
+| 16 | Interrupt marker records | `web/sdk-transcript.ts:227` | interrupts counted as turns | frames (both wordings), parity | S one wording (pinned) |
+| 17 | `<task-notification>` envelope | `web/sdk-transcript.ts:249` | reports shown as user messages | frames (report reaches the model) | M `pushTaskNotificationTurn` |
+| 18 | WebSearch result format | `web/sdk-transcript.ts:183` | no links in web view | not probed: WebSearch is server-side | n/a |
+| 19 | `<system-reminder>` blocks | `web/subagent-reader.ts:127` | reminders as messages | session (steer arrives in one) | n/a |
+| 20 | Scaffold tags in model text | `scaffold-filter.ts:15` | scaffolding reaches chats | not probed: model output | n/a |
+| 21 | macOS `security` errors | `usage-credentials.ts:91` | n/a (not the CLI) | not probed: not the CLI | n/a |
+
+### 2. Stream fields
+
+| # | Relied on | Where | If it changes | Probe | Fakes |
+|---|---|---|---|---|---|
+| 22 | Frame `error` kinds; `api_error: "usage_limit_reached"` | `sdk-signals.ts:11` | no typed error; a plan limit read as a short one (the line still names it) | errors (7 kinds, the mark; findings 5, 10) | S yes, incl. `overloaded`; no mark |
+| 23 | Error frame's text is the error line | `live-session.ts:923` | error shipped as reply | errors | S yes |
+| 24 | `system/api_retry` fields | `sdk-signals.ts:109` | no retry indicator | errors | event |
+| 25 | `status: compacting` then null | `sdk-signals.ts:117` | badge sticks | frames | event |
+| 26 | Refusal subtypes | `sdk-signals.ts:123` | no refusal signal | not probed: needs a real refusal | event |
+| 27 | `rate_limit_event` fields | `sdk-signals.ts:137` | no failover; wrong wake | errors (subscription) | event |
+| 28 | `tool_progress` on a timer | `sdk-signals.ts:148` | inactivity timer wrong | not probed: timing over a long tool | event |
+| 29 | `prompt_suggestion` | `sdk-signals.ts:101` | no suggestion | not probed: needs a real model | event |
+| 30 | Result fields and subtypes | `sdk-result.ts:26` | success misread | errors, session, frames | S yes, M partial |
+| 31 | Cumulative cost per process | `usage-counters.ts:66` | ledger miscounts | not probed: not yet (the stand-in could send usage) | S no |
+| 32 | Attribution by `user_message_uuids`; zero-turn result for a re-delivered report | `live-session.ts:669` | replies shift a turn | parity (stamps); frames (self-started result). Re-delivery on resume not probed: timing | S yes |
+| 33 | Client uuid stamped back | `read-receipts.ts:9` | no receipts | session, parity | S yes, M off by default |
+| 34 | `parent_tool_use_id` on subagent frames | `live-session.ts:894` | subagent text delivered | frames | event |
+| 35 | `aborted`, `supersedes` | `live-session.ts:931` | cut-off replies unmarked | not probed: no offline trigger | S yes |
+| 36 | Frame `timestamp` | `live-session.ts:158` | block time wrong | not probed: not yet (shape only) | S yes |
+| 37 | Agent/Task `subagent_type` | `live-session.ts:973` | wrong kind | frames | event |
+| 38 | `origin.kind: task-notification`, `runId` | `live-session.ts:678` | reports due forever | frames | S yes |
+| 39 | `isReplay` echoes | `live-session.ts:990` | steers wait out the timeout | echo, session | S yes, M yes |
+| 40 | tool_result fields | `live-session.ts:1720` | results lost | session, frames | S yes |
+| 41 | `command_lifecycle` | `live-session.ts:65` | Stop waits out the timeout | parity, internals | S yes (one gap, pinned), M no |
+| 42 | `system/init` per turn, naming its messages | `live-session.ts:1044` | wrong attribution | parity, frames | S yes, M no |
+| 43 | `init.mcp_servers[]` | `live-session.ts:1137` | MCP health blank | loads (tomo-internal listed) | S no |
+| 44 | `system/informational` | `live-session.ts:1143` | warnings lost | not probed: needs a failing hook or setting | event |
+| 45 | `compact_boundary.compact_metadata` | `live-session.ts:1150` | compaction unseen | frames | event |
+| 46 | Task frames and fields | `task-tracker.ts:16` | task panel wrong | frames (agents); `local_bash` not probed: timing | event |
+| 47 | `tool_use_summary` | `live-session.ts:1000` | log only | not probed: log only | n/a |
+| 48 | `transportError` values | `cli-turn-tracker.ts:470` | Stop misreads a lost CLI | internals (read from sdk.mjs) | S yes |
+| 49 | `errorClass` on death | `sdk-result.ts:271` | wrong retry | internals | S yes |
+| 50 | `getContextUsage()` shape | `session-usage-meter.ts:14` | nudges stop | not probed: not yet (a control request on a probe session) | n/a |
+| 51 | `get_usage` reply | `subscription-profiles.ts:73` | failover unknown | not probed: needs a subscription login | n/a |
+
+### 3. Files
+
+| # | Relied on | Where | If it changes | Probe | Fakes |
+|---|---|---|---|---|---|
+| 52 | Session dir name | `runtime-paths.ts:33` | no file found | session, projdir | S yes |
+| 53 | `<id>.jsonl` | `sessions/store.ts:39` | no file found | session | S yes |
+| 54 | Subagent transcripts and meta | `web/sdk-transcript.ts:16` | SendMessage cannot resume | webtx; frames runs a subagent, files not asserted | n/a |
+| 55 | Record shapes | `web/sdk-transcript.ts:84` | unreadable entries | session (kinds fixture), webtx | S partial |
+| 56 | Message as `user` under uuid; fold as `queued_command` | `folded-steer.ts:31` | fold shown twice or lost | session | S yes (written early, pinned) |
+| 57 | Loader honours a written summary | `lcm/compact.ts:274` | history lost | chain | n/a |
+| 58 | Raw uuid regexes for relink | `lcm/relink.ts:15` | orphans | chain | n/a |
+| 59 | Mirror of the SDK loader | `lcm/loader-ids.ts:3` | chain check wrong | chain | n/a |
+| 60 | `getSessionMessages({dir})` | `lcm/chain-check.ts:36` | check fails | chain | n/a |
+| 61 | Local "Prompt is too long" pre-check | `lcm/stale-usage.ts:16` | stuck session | not probed: needs a long transcript with real usage | n/a |
+| 62 | Active chain walk | `lcm/force-compact.ts:151` | wrong chain | chain | n/a |
+| 63 | Image and result shapes to prune | `lcm/prune-tools.ts:227` | not pruned | not probed: not yet (an MCP tool can return an image) | n/a |
+| 64 | Empty text blocks resent | `sessions/repair.ts:33` | resume rejected | not probed: not yet (the stand-in can send an empty text block) | n/a |
+| 65 | /rewind (`forkSession`, origins) | `session-rewind.ts:79` | wrong turns | not probed: not yet (fork a probe transcript) | n/a |
+| 66 | `sessions/<pid>.json` | `web/machine-sessions.ts:12` | machine view empty | not probed: not yet (written by an interactive CLI only) | n/a |
+| 67 | Credentials location | `usage-credentials.ts:9` | "logged out" | not probed: the owner's Keychain | n/a |
+| 68 | `installed_plugins.json` | `plugins.ts:38` | plugins unseen | not probed: needs plugins installed | n/a |
+| 69 | `CLAUDE_CONFIG_DIR` moves `projects/` | `profile-history.ts:12` | profiles split history | session (file under the config dir) | n/a |
+| 122 | `<workspace>/.claude/scheduled_tasks.json`: the CLI's durable cron jobs, one file per workspace; no session has the tools now, and an old file is denied to groups | `sdk-options.ts:315`, `group-fs-policy.ts` `fixedDenyDirs`, row 129 | a group reads or cancels the owner's job | cron (finding 1, fixed) | n/a |
+
+### 4. What the CLI loads
+
+| # | Relied on | Where | If it changes | Probe | Fakes |
+|---|---|---|---|---|---|
+| 70 | `settingSources: ["project"]` loads CLAUDE.md and `.claude/settings.json` | `setting-sources.ts:9` | memory or hooks gone | loads (CLAUDE.md); hooks seen once while exploring, not asserted | n/a |
+| 71 | Inline settings over stdin | `sdk-options.ts:320` | protections off | env: `disableSkillShellExecution` (row 124). Not probed: `autoMemoryEnabled: false` (the CLI's prompt and requests showed no change with it on, offline), `disableClaudeAiConnectors` (needs a login), `deniedMcpServers`, `attribution` (its text reaches the request; not asserted) | n/a |
+| 72 | `crossSessionInbound` in `claude -p` | `cross-session-guard.ts:25` | other sessions get in | not probed: needs two live CLIs | n/a |
+| 73 | Tool names; disallowed tools | `sdk-options.ts:315` | tools on that should not be | loads, cron (finding 1, fixed) | n/a |
+| 74 | `.mcp.json` discovery; spaces with no tools | `sdk-options.ts:313` | foreign MCP servers | not probed: `strictMcpConfig` set | n/a |
+| 75 | System prompt snapshot on resume | `sdk-options.ts:212` | a group sees the owner's prompt | session | S no |
+| 76 | Dynamic boundary split | `system-prompt-blocks.ts:1` | cache misses | not probed: not yet (the split is visible in the request's system blocks) | n/a |
+| 77 | Env vars Tomo sets | `sdk-options.ts:414` | group protections fail open | env: every name Tomo sets or removes, over owner, group and task, is one the binary reads (one is not: finding 6). Behaviour: rows 123–127 and 129, loads (`DISABLE_CLAUDE_MDS`), session (eager flush absent, owner and group) | n/a |
+| 123 | `CLAUDE_CODE_DISABLE_FILE_MENTIONS` on every session: a typed `@path` is not pasted into the prompt | `sdk-options.ts:414` | a group typing `@memory/private/…` gets the file in its prompt | env, with the control (unset, the file reaches the request) | n/a |
+| 124 | `disableSkillShellExecution` in a group's session: a skill's `` !`cmd` `` is not run | `sdk-options.ts:337` | a group runs a shell command through a skill | env, with the control | n/a |
+| 125 | `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` and `MAX_CONCURRENT_SUBAGENTS=5` in a task | `sdk-options.ts:449` | an unattended task's agents spawn without end | env: a task's subagent is offered no `Agent` tool, with the control; the concurrency cap is a name the binary reads, its effect not probed | n/a |
+| 126 | `CLAUDE_CODE_SILENT_TURN_REMINDER=0` in a task | `sdk-options.ts:450` | a task is pushed to `task_reply` after a silent turn | env (finding 6) | n/a |
+| 127 | `ENABLE_PROMPT_CACHING_1H` | `sdk-options.ts:516` | five-minute cache, re-paid | env, with the control | n/a |
+| 78 | Auto-compact window minimum | `config/subsessions.ts:38` | compacts early | not probed: long transcript | n/a |
+| 79 | One-shot query env | `force-summarizer.ts:82` | retries | not probed: not yet (offline-probable) | n/a |
+| 80 | `CLAUDE_CONFIG_DIR` selects the account | `subscription-profiles.ts:33` | wrong account | session, auth (config dir in use) | n/a |
+| 128 | The credential and provider names a profile's CLI must not inherit (`AUTH_OVERRIDES`) | `subscription-profiles.ts:33` | another account, auth flow or endpoint | env: the credential-like names in the binary are recorded (`credentialEnv`); a new one fails until it is placed (finding 7) | n/a |
+| 129 | `CLAUDE_CODE_DISABLE_CRON` on every CLI: a job in the workspace's `.claude/scheduled_tasks.json` does not fire | `sdk-options.ts:430` | an old job's prompt, the owner's words, starts a turn in a group's CLI | cron, with the control (unset, the job fires) | n/a |
+| 81 | Instruction files from cwd, parents, subfolders; files they `@`-import | `policy-config.ts:205` | a group writes the owner's prompt | loads (finding 2) | n/a |
+| 82 | `.claude/`, `.git/` writes reach `canUseTool` | `skills-guard.ts:11` | skills writable | not probed: needs a write to `.claude` under bypass | n/a |
+| 83 | Hook merge, last `updatedInput` wins | `bash-sandbox.ts:370` | sandbox rewritten away | not probed: plugin hooks (an e2e covers one case) | n/a |
+| 84 | Hook contracts | `claude-tool-call.ts:12`, … | guards skipped | shell runs Tomo's PreToolUse (withheld shell); others not probed one by one | n/a |
+
+### 5. The shell
+
+| # | Relied on | Where | If it changes | Probe | Fakes |
+|---|---|---|---|---|---|
+| 85 | rm stand-in first on PATH | `bash-sandbox.ts:278` | `rm` breaks in groups | shell | n/a |
+| 86 | `CLAUDE_CODE_TMPDIR` holds output and socket | `group-temp.ts:15` | groups read others' output | shell (group writes its temp dir); socket not asserted | n/a |
+| 87 | Shell inherits Tomo's env | `session-env.ts:16` | tools lose the session key | shell | n/a |
+| 88 | git outside the sandbox for worktrees | `private-memory-guard.ts:244` | escape | not probed: worktree subagents | n/a |
+| 89 | Grep path trimming; glob base | `permission-paths.ts:110` | guard misses a path | not probed: not yet (the stand-in can call Grep with odd paths) | n/a |
+
+### 6. Frames, order, control requests
+
+| # | Relied on | Where | If it changes | Probe | Fakes |
+|---|---|---|---|---|---|
+| 90 | `cancelAsyncMessage` | `live-session.ts:53` | queued message survives Stop | internals | S yes |
+| 91 | `interrupt()` → `still_queued` | `live-session.ts:1484` | wrong Stop | not probed: not yet (shape only) | S yes |
+| 92 | Queued message survives interrupt; latch | `live-session.ts:1432` | wrong Stop | not probed: order-dependent, covered by the harness's belief | S yes |
+| 93 | `stopTask`, `backgroundTasks` | `live-session.ts:1663` | agents killed | not probed: not yet (a held background agent would do) | n/a |
+| 94 | `getTaskOutput` | `live-session.ts:2027` | no output | internals | S no |
+| 95 | `supportedCommands`, `mcpServerStatus`, … | `query-tooling.ts:19` | tooling fails | session (`mcpServerStatus` used to sync) | n/a |
+| 96 | `priority: "next"` drains at tool boundaries | `live-session.ts:1954` | steer waits | session, echo | S yes |
+| 97 | `mcpServersDelivery: "initialize"` | `live-session.ts:343` | argv leak | loads (Tomo's options run) | n/a |
+| 98 | Options in use (thinking display, summaries) | `sdk-options.ts:355` | thinking shown | not probed: needs real thinking | n/a |
+| 99 | `result.result` text | `live-session.ts:1258` | reply lost | errors, parity | S yes |
+| 100 | At init the transcript is written | `live-session.ts:113` | wrong belief | session, parity: wrong, corrected (finding 4) | S writes early (pinned) |
+| 101 | `/compact <instructions>` over stream-json | `turn-plan.ts:87` | compaction ignored | frames | S no |
+| 102 | `_meta["claudecode/toolUseId"]` | `internal-server.ts:64` | sender proxy loses the call | not probed: not yet (the held tool can read its request meta) | n/a |
+| 103 | MCP name mangling | `mcp-access.ts:19` | wrong allow list | loads (`mcp__tomo-internal__list_sessions`); connectors not probed | n/a |
+| 104 | Agent runs in background by default | `spawn-gate.ts:14` | spawn gate wrong | frames (explicit `run_in_background` both ways); the default not asserted | n/a |
+
+### 7. Resume
+
+| # | Relied on | Where | If it changes | Probe | Fakes |
+|---|---|---|---|---|---|
+| 105 | Planned `sessionId` used | `sdk-options.ts:373` | link wrong | parity (planned id), session | S yes |
+| 106 | `replay-user-messages`, `allow-account-switch` | `sdk-options.ts:379` | steering off; resume refused | session (replay); account switch not probed: needs two accounts | S yes |
+| 107 | Relink then repair before resume | `claude-runtime.ts:115` | resume fails | chain | n/a |
+| 108 | Resume-missing, cumulative usage, re-delivered report | (items 8, 31, 32) | as there | session (missing); others not probed | S partial |
+| 109 | A fresh CLI's one-off "Not logged in" | `live-session.ts:1341` | auth resend | not probed: a race in the CLI's login read | S no |
+
+### 8. Process lifecycle
+
+| # | Relied on | Where | If it changes | Probe | Fakes |
+|---|---|---|---|---|---|
+| 110 | `transport.process` | `live-session.ts:2018` | wait on close wrong | internals | S yes |
+| 111 | Close: stdin end, SIGTERM, SIGKILL; writes until exit | `live-session-manager.ts:71` | lost lines | session (SIGTERM flushes; SIGKILL loses) | S yes (`freeze`) |
+| 112 | Exit 0 after a code means accepted | `claude-login.ts:179` | false success | not probed: needs a real code | n/a |
+
+### 9. Login and refresh
+
+| # | Relied on | Where | If it changes | Probe | Fakes |
+|---|---|---|---|---|---|
+| 113 | `auth login` with full-link env and `BROWSER` | `claude-login.ts:100` | /login fails | auth | n/a |
+| 114 | Link scraped from output | `claude-login.ts:13` | "no sign-in link" | auth (both forms) | n/a |
+| 115 | `code#state`, state matches the link | `claude-login.ts:221` | code refused | auth (state in the full link and the browser's); the exchange not probed: needs an account | n/a |
+| 116 | Verification command | `claude-login.ts:297` | false failure | not probed: needs a login | n/a |
+| 117 | `claude -p /usage` refreshes OAuth | `usage.ts:294` | token expires | not probed: needs a login | n/a |
+| 118 | `get_usage` over stream-json | `subscription-profiles.ts:88` | failover unknown | not probed: needs a subscription | n/a |
+| 119 | `claude --version`, interactive login | `init-setup.ts:376` | init fails | auth (`--version`) | n/a |
+
+### 10. Binary resolution
+
+| # | Relied on | Where | If it changes | Probe | Fakes |
+|---|---|---|---|---|---|
+| 120 | Tomo's resolver order matches the SDK's | `claude-login.ts:321` | /login signs in another binary | auth | n/a |
+| 121 | `errorClass`, control-request rejection | `sdk-result.ts:263` | Stop and retry wrong | internals | S yes |
+
+## Needs a manual probe
+
+These need a real model, the owner's login, or an account state:
+
+- **A safeguard refusal and a model refusal fallback:** their lines, `api_refusal_category`, `stop_reason`.
+- **An expired OAuth token mid-session:** its wording and `error` kind. Also the one-off "Not logged in" of a fresh CLI.
+- **The full login code exchange:** exit 0, the credentials written for the binary sessions use.
+- **`claude -p /usage` refreshing a token,** and `get_usage` over stream-json on a subscription.
+- **`claudeAiConnectors` off** in a group's session (row 71): needs a login with connectors.
+- **The prompt predictor's suggestions,** and thinking under `display: "omitted"`.
+- **A weekly limit line with a date,** to replace the quoted one in `usage-limit.txt`.
+- **A long session reaching auto-compaction and the local "Prompt is too long" pre-check.**

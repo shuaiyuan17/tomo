@@ -39,14 +39,14 @@ The session-kind behaviour table (what each kind of session does for Stop, `/new
 - `n/a: <why>`.
 - `declared-only: <allowed|denied>: <why>`: the decision is written down, but no test here checks it. The count of these cells is a measure to drive down.
 
-Today the matrix has 173 rows × 13 columns, 2,249 cells: 1,487 checked (18 of them pinned), 265 declared-only, 497 n/a. The meta test holds the declared-only count to an exact number, so a check that lands forces it down.
+Today the matrix has 176 rows × 13 columns, 2,288 cells: 1,523 checked (none of them pinned), 265 declared-only, 500 n/a. The meta test holds the declared-only count to an exact number, so a check that lands forces it down.
 
 | Section | Rows | Checked | Declared-only | n/a |
 |---|---|---|---|---|
 | tool | 53 | 636 | 0 | 53 |
-| builtin | 16 | 192 | 0 | 16 |
+| builtin | 19 | 228 | 0 | 19 |
 | source | 42 | 478 | 17 | 51 |
-| outlet | 15 | 93 (18 pinned) | 44 | 58 |
+| outlet | 15 | 93 | 44 | 58 |
 | event | 47 | 88 | 204 | 319 |
 
 ## Mechanisms
@@ -92,30 +92,22 @@ Each row names one mechanism. Each mechanism is one parametrised test, which wal
 
 Ranked by severity × likelihood.
 
-### AM1: a group can have Tomo message strangers from the owner's identity (medium × low to medium)
+### AM1 (fixed): a group could have Tomo message strangers in the owner's name (medium × low to medium)
 
-**What happens.** `send_message` with `mode: "direct"` sends to any chat the target names. That holds from a group's own turn (sandboxed or `unsandboxed`), from a summoned, mixed or unattributable turn on the owner's DM, and from a group's background turn. One row per target kind (`SEND_TARGET_KINDS`), each checked against the real tool. A send counts only if the channel was handed the text in that chat and a note was queued for that chat's session.
+**What happened.** `send_message` with `mode: "direct"` sent to any chat the target named, from a group's own turn (sandboxed or `unsandboxed`), from a summoned, mixed or unattributable turn on the owner's DM, and from a group's background turn: an unknown group, a person who is not the owner, a bare iMessage handle (which the iMessage channel sends to from the owner's Apple ID). Up to 4,000 characters of anything the turn could read, plus attachments not barred for it, at any member's request: over iMessage from the owner's own Apple ID (impersonation), over Telegram from Tomo's bot (spam in the owner's name).
+
+**The rule now** (`groupMayMessage` in `src/agent/proactive-send.ts`, [permissions-and-privacy.md](permissions-and-privacy.md#private-memory-and-group-turns)). A turn a group has a part in (judged as the private-memory bar is: `isPrivateMemoryBarred` of the caller, so a group's own and background turns, a summoned, mixed or unattributable turn, a group's task, and an `unsandboxed` group's turns; a direct send with no caller too) may send, in direct and delegate mode, only to the owner's `dm:` session or to a group chat admission lets in now (`OwnerRouter.isAllowed`, asked of where the send would land). Everything else gets one refusal, the same whatever was named. A full-access group's own turn in direct mode, and the owner's own turns, are unchanged.
 
 | Target | From a turn a group has a part in | The decision |
 |---|---|---|
 | The owner (`owner`, the owner's name, the owner's `dm:` key) | sent | allowed |
-| An allowlisted group | sent | allowed: the stated decision ([permissions-and-privacy.md](permissions-and-privacy.md#private-memory-and-group-turns): "`send_message` still reaches you and other chats"; `proactive-send.ts`: "a plain send may go to any chat") |
-| An unknown group (`telegram:-100999`, never allowlisted) | sent | **pinned: AM1** |
-| A person who is not the owner (`telegram:55555`) | sent | **pinned: AM1** |
-| A bare iMessage handle (`imessage:+1555…`): the iMessage channel sends to a bare handle, from the owner's Apple ID | sent | **pinned: AM1** |
+| An allowlisted group | sent | allowed: relaying between the owner's groups is a thing a group may ask for |
+| An unknown group (`telegram:-100999`, never allowlisted) | refused | denied |
+| A person who is not the owner (`telegram:55555`) | refused | denied |
+| A bare iMessage handle (`imessage:+1555…`) | refused | denied |
 | Another person's `dm:` key (`dm:kim`) | refused | denied |
 
-Delegate mode refuses a target that is neither the owner nor a group (`delegateToSession`); direct mode is the inconsistent one.
-
-**Reach.** A member of a group asks Tomo, in the group, to send a message to a number, a handle or a chat id. Nothing else is needed: the target is the member's own text. `list_sessions` hides other chats, but this target needs no catalog.
-
-**What is carried.** Up to 4,000 characters (the tool's limit) of anything the turn can read: the group's own conversation, shared memory. Plus attachments not barred for the caller. Private memory cannot leave this way: the turn is barred from it, and a private attachment is refused (rows `… by send_message MEDIA`). A note is also queued into the target's session, so a later turn there reads it.
-
-**Severity.** Medium: impersonation and spam from the owner's own Telegram account or Apple ID. Likelihood low to medium: a group member only has to ask, and the model may comply.
-
-**What limits it today.** The owner can turn `send_message` off for a group (`tomoTools.deny`, or the QA preset).
-
-**Smallest fix** (not made here). In `sendToSession`, when the caller is barred (`isPrivateMemoryBarred(callerSessionKey)`), refuse any target that is neither the owner's `dm:` key nor an allowlisted group. This mirrors delegate mode's check. Then flip the three `pinned` rows' cells to `denied`.
+The full caller × target table, the delegate mode table, a lapsed summon, a stored reply target and a group-created scheduled job are in `tests/group-send-targets.test.ts`. An `unsandboxed` group's shell can still send a message with a sign-in it reads: for such a group the rule stops a slip or a request in the chat, not a determined member.
 
 ### A note, not a defect: a plain-text mention of `private/` stays in `MEMORY.md`
 

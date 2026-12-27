@@ -1,0 +1,3 @@
+# A resume with no conversation (src/agent/sdk-result.ts isResumeMissing, live-session-manager.ts, turn-attempts.ts).
+# Captured from the CLI of SDK 0.3.358 by tests/cli-probe-session.test.ts:
+No conversation found with session ID: <id>

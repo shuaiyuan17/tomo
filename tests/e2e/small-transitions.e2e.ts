@@ -123,16 +123,20 @@ it("a disclosure (a cron job's form, under its row) toggled mid-way turns back f
   await browserExpect(row).toBeVisible();
   const before = (await row.boundingBox())!.height;
   const rowHeight = height("li[id^=cron-job-]");
-  // Its full height, open, once it has stopped growing.
-  const trigger = row.locator("button[aria-label^=Edit]");
-  const opened = await framesUntil<number | null>(page, rowHeight, () => trigger.click(), stillAfterMoving);
+  // Its full height, open, once it has stopped growing: Edit is in the row's menu, and the form's own Cancel closes it.
+  const more = row.locator("button[data-cron-more]");
+  const edit = page.getByRole("menuitem", { name: "Edit" });
+  await more.click();
+  const opened = await framesUntil<number | null>(page, rowHeight, () => edit.click(), stillAfterMoving);
   const full = opened.at(-1)!;
   expect(full, opened.join(",")).toBeGreaterThan(before + 10);
-  const shut = await framesUntil<number | null>(page, rowHeight, () => trigger.click(), stillAfterMoving);
+  const shut = await framesUntil<number | null>(page, rowHeight, () => row.getByTestId("cron-editor").getByRole("button", { name: "Cancel" }).click(), stillAfterMoving);
   expect(shut.at(-1)).toBeCloseTo(before, 0);
+  await more.click();
+  await browserExpect(edit).toBeVisible();
   const turned = await framesUntil<number | null>(page, rowHeight, () => page.evaluate(() => {
-    const trigger = document.querySelector<HTMLButtonElement>("li[id^=cron-job-] button[aria-label^=Edit]")!;
-    trigger.click(); setTimeout(() => trigger.click(), 80);
+    document.querySelector<HTMLElement>("[role=menuitem][data-cron-edit]")!.click();
+    setTimeout(() => [...document.querySelectorAll<HTMLButtonElement>("li[id^=cron-job-] [data-testid=cron-editor] button")].find((b) => b.textContent === "Cancel")!.click(), 80);
   }), stillAfterMoving);
   const values = turned.filter((v): v is number => v !== null);
   const peak = Math.max(...values), top = values.indexOf(peak);
@@ -234,7 +238,8 @@ it("a deleted cron job fades and collapses, and the one under it moves up throug
   const rows = page.locator("li[id^=cron-job-]");
   await browserExpect(rows).toHaveCount(2);
   const name = (await rows.first().locator("h2, h3").first().textContent())!.trim();
-  await page.getByRole("button", { name: `Delete ${name}` }).click();
+  await page.getByRole("button", { name: `More for ${name}` }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   await browserExpect(page.getByRole("alertdialog")).toBeVisible();
   const other = name === "Morning brief" ? "Evening wrap" : "Morning brief";
   const top = await page.locator(`li[id^=cron-job-]:has-text("${other}")`).boundingBox();
@@ -262,7 +267,8 @@ it("with reduced motion each is instant: the done log opens at once, the reply s
   page = await open("study/cron", reduced);
   const rows = page.locator("li[id^=cron-job-]");
   await browserExpect(rows).toHaveCount(2);
-  await page.getByRole("button", { name: "Delete Morning brief" }).click();
+  await page.getByRole("button", { name: "More for Morning brief" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   // Until the server has said the job is gone and the list has one row, however long that takes.
   const count = await framesUntil<number>(page, `() => document.querySelectorAll("li[id^=cron-job-]").length`,
     () => page.getByRole("alertdialog").getByRole("button", { name: "Delete job" }).click(), (seen) => seen.at(-1) === 1);

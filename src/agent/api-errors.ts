@@ -48,31 +48,56 @@ export function isNotLoggedIn(text: string): boolean {
 }
 
 /**
- * The CLI's line for an exhausted usage window: "You've hit your limit",
- * "… your session limit", "… your 5-hour limit", "… your weekly limit". The
- * window's name is one or two words between "your" and "limit", so a window
- * the CLI names later is recognised without a change here.
+ * The CLI's whole line for an exhausted usage window: "You've hit your limit",
+ * "… your session limit", "… your 5-hour limit · resets 10:30pm (…)", "… your
+ * monthly spend limit · /usage-credits to raise it". The window's name is one
+ * or two words between "your" and "limit", so a window the CLI names later is
+ * recognised without a change here. The whole line, ending at "limit" or
+ * going on only after the CLI's " · ": a model's reply that begins "You've hit
+ * your daily limit on …" is a reply, not this error.
  */
 export function isUsageLimitError(text: string): boolean {
-  return /^You['’]ve hit (?:your )?(?:[\w-]+ ){0,2}limit\b/i.test(text.trim());
+  return /^You['’]ve hit your (?:[\w-]+ ){0,2}limit(?: · [^\n]*)?$/i.test(text.trim());
+}
+
+/** What the CLI's error frame says by type: its `error` kind, and whether it marked the plan's usage limit. */
+export interface TypedApiError {
+  kind: SdkErrorKind;
+  /**
+   * The subscription's plan limit, by the CLI's own mark (`api_error:
+   * "usage_limit_reached"` on the frame) or a rejected rate_limit event naming
+   * a reset still ahead. A 429 with neither, whose line is not the plan's
+   * limit line either, is a short rate limit.
+   */
+  planLimit?: boolean;
+}
+
+/** Typed kinds that pass on their own: the CLI has already retried them (up to CLAUDE_CODE_MAX_RETRIES, honouring retry-after) before the turn failed. */
+const TRANSIENT_KINDS: ReadonlySet<SdkErrorKind> = new Set<SdkErrorKind>(["rate_limit", "overloaded", "server_error"]);
+
+/** The CLI's line for a 429 that is not the plan's limit, or a 5xx: "API Error: Request rejected (429) · …", "… Server is temporarily limiting requests …", "API Error: 529 Overloaded. …". */
+function isTransientApiError(text: string): boolean {
+  return /^API Error: (?:(?:429|5\d\d)\b|Request rejected \(429\)|Server is temporarily limiting requests\b)/i.test(text);
 }
 
 /**
- * Coarse error class for an owner notice (see owner-error-notice.ts).
- * `kind` is the typed API error the turn ended on, when the caller has it
- * (SdkResultError.apiError): the text is matched on the strings the CLI
- * actually emits, so the kind still names a limit whose wording changed.
- * Anything unrecognised is "other".
+ * Coarse error class for an owner notice (see owner-error-notice.ts) and the
+ * usage-limit wake. `typed` is what the turn's error frame said by type, when
+ * the caller has it (SdkResultError.apiError): the plan mark decides a usage
+ * limit, and a `rate_limit` kind without it is a short rate limit, transient
+ * like an overload. The text is the fallback, matched on the strings the CLI
+ * actually emits. Anything unrecognised is "other".
  */
-export type TurnErrorClass = "safeguard" | "auth" | "usage-limit" | "other";
+export type TurnErrorClass = "safeguard" | "auth" | "usage-limit" | "transient" | "other";
 
-export function classifyTurnError(text: string, kind?: SdkErrorKind): TurnErrorClass {
+export function classifyTurnError(text: string, typed?: TypedApiError): TurnErrorClass {
   const trimmed = text.trim();
   if (isSafeguardError(trimmed)) return "safeguard";
   if (/^Failed to authenticate\b|authentication_error|OAuth token (?:has )?expired|Invalid API key|Please run \/login|^API Error: 401\b/i.test(trimmed)) {
     return "auth";
   }
-  if (kind === "rate_limit" || isUsageLimitError(trimmed)) return "usage-limit";
+  if (typed?.planLimit || isUsageLimitError(trimmed)) return "usage-limit";
+  if ((typed && TRANSIENT_KINDS.has(typed.kind)) || isTransientApiError(trimmed)) return "transient";
   return "other";
 }
 

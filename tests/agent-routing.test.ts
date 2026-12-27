@@ -227,6 +227,7 @@ describe("DM message routing", () => {
   describe("a group's turn acts only in its own chat", () => {
     type Tool = { name: string; handler: (args: never, extra: never) => Promise<{ content: Array<{ text: string }>; isError?: boolean }> };
     const OUT_OF_REACH = /only on that chat's own messages/;
+    const GROUP_REFUSAL = /a group's turn may message only the owner or one of the owner's group chats, with reply_to only in its own chat/;
 
     async function setUp() {
       resetConfig({ identities: [ownerIdentity("owner", { telegram: "12345" })] });
@@ -279,8 +280,9 @@ describe("DM message routing", () => {
 
       const send = (target: string, reply_to?: string) => call(group, "send_message", { target, message: "hi", mode: "direct", reply_to });
       for (const target of ["owner", "telegram:12345", "telegram:-100other"]) {
+        // reply_to elsewhere gets the group refusal, so it cannot tell an allowlisted chat from another.
         const hit = await send(target, "hello");
-        expect(hit).toMatch(OUT_OF_REACH);
+        expect(hit).toMatch(GROUP_REFUSAL);
         expect(await send(target, "no such words")).toBe(hit);
         expect(await send(target)).toMatch(/^OK/);
       }
@@ -299,8 +301,8 @@ describe("DM message routing", () => {
       expect(await call("dm:owner", "edit_message", { target: "telegram:-100grp", new_text: "rewritten" })).toBe("OK. Message edited.");
       const reply = (target: string) => call("dm:owner", "send_message", { target, message: "hi", mode: "direct", reply_to: "hello" });
       expect(await reply("telegram:-100grp")).toMatch(/^OK/);
-      expect(await reply("owner")).toMatch(OUT_OF_REACH);
-      expect(await reply("telegram:-100other")).toMatch(OUT_OF_REACH);
+      expect(await reply("owner")).toMatch(GROUP_REFUSAL);
+      expect(await reply("telegram:-100other")).toMatch(GROUP_REFUSAL);
 
       scoped.mockReturnValue(MIXED_AUDIENCE_KEY);
       expect(await call("dm:owner", "edit_message", { target: "telegram:-100grp", new_text: "again" })).toMatch(/more than one chat/);

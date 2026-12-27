@@ -870,6 +870,7 @@ export class LiveSessionManager {
       }
     }, () => opencode.resumeId(key));
     if (!published) return session;
+    this.turnsOnOpencode(key);
     log.info({ key, resume: prepared.resumed, runtime: "opencode", model: `${model.providerID}/${model.modelID}` }, "Live session created");
     return session;
   }
@@ -1836,6 +1837,7 @@ export class LiveSessionManager {
     // turn, runtime/opencode/session.ts).
     if (this.runtimeOf.get(session) === "opencode") {
       this.deps.opencode?.afterTurn?.(key, session.lastResult);
+      this.turnsOnOpencode(key);
       return;
     }
 
@@ -1845,6 +1847,14 @@ export class LiveSessionManager {
 
     // Fire-and-forget: the reply does not wait on the nudge.
     this.deps.maybeNudgeCompact(key, session.lastResult);
+  }
+
+  private turnsOnOpencode(key: string): void {
+    try {
+      this.deps.turnsOnOpencode?.(key);
+    } catch (err) {
+      log.warn({ err, key }, "Could not tell the forced compactor that the session runs on OpenCode");
+    }
   }
 
   /**

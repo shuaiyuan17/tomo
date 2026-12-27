@@ -211,6 +211,8 @@ export interface LiveSessionManagerDeps {
   maybeNudgeCompact(key: string, ctx: QueryResult | null): void;
   /** After a turn: start a forced compaction (force-compactor.ts)? True when started; the nudges are then skipped. */
   onContextOverflow?(key: string, reading: QueryResult | null, reason: "threshold" | "prompt-too-long" | "turn-failed"): boolean;
+  /** The key's turns run on OpenCode: a session was built there, or a turn there ended (ForceCompactor.turnsOnOpencode). */
+  turnsOnOpencode?(key: string): void;
   /** An external MCP server refused a call for authorization: refresh its OAuth token non-interactively. */
   refreshExternalMcpToken(serverName: string): Promise<McpAuthRefreshOutcome>;
   /** The owner-notice path (OwnerNotices.notifyOwner), for a server reconnects could not bring back. Absent: logged only. */

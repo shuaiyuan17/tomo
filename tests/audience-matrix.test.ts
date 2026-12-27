@@ -366,7 +366,8 @@ describe("mechanism tool-reach: what Tomo's tools return on the turn", () => {
 
 // --- mechanism `chat-reach` ---
 
-const OUT_OF_REACH = /can act only on that chat's own messages|can act in none of them/;
+/** The reach refusals; `send_message`'s reply_to on a group's turn gets its one refusal for a chat it may not message instead (proactive-send.ts `GROUP_SEND_REFUSAL`). */
+const OUT_OF_REACH = /can act only on that chat's own messages|can act in none of them|with reply_to only in its own chat/;
 
 const CHAT_REACH_PROBES: Record<string, (world: World, column: ColumnTurn, audience: Audience) => Promise<Expected | string>> = {
   "outlet:react/edit/unsend/rename/reply_to in another chat": async (world, column) => {

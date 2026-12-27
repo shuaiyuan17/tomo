@@ -577,7 +577,7 @@ describe("(b) what reaches private/ is never plainly allowed", () => {
   it("does nothing at all when the turn is not barred", () => {
     const problems: string[] = [];
     for (const [id, result] of results.get("unbarred")!) {
-      if (!UPDATE && corpus.find((c) => c.id === id)!.nonStringAgentField) continue; // refused by the adapter
+      if (corpus.find((c) => c.id === id)!.nonStringAgentField) continue; // refused by the adapter, in both modes
       if (stable(result.outcome) !== stable({ output: { out: {} }, logs: [], notes: [] })) problems.push(`${id}: ${stable(result.outcome).slice(0, 300)}`);
     }
     expect(results.get("unbarred")!.size).toBe(corpus.length);

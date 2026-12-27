@@ -12,7 +12,7 @@ import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../
 import { DELIVERY_FAILED_MARKER, DELIVERY_UNKNOWN_MARKER, NOT_DELIVERED_MARKER } from "./block-transcript.js";
 import type { GroupWaitNotices } from "./deferred-group-turns.js";
 import { ATTACHMENT_NOT_RESTORED, INBOX_STALE_NOT_PROCESSED, restoreMessage, type DurableInbox, type InboxRecord, type PersistedMessage } from "./durable-inbox.js";
-import type { InboundItem } from "./inbound-batcher.js";
+import { addressesTomo, type InboundItem } from "./inbound-batcher.js";
 import type { InboundQueue } from "./inbound-queue.js";
 import type { InboundTranscript } from "./inbound-transcript.js";
 import type { PendingNotesQueue } from "./pending-notes-queue.js";
@@ -202,7 +202,7 @@ export class InboxReplay {
           replyTarget: { ...newest.resolution.replyTarget },
           inbound: { channel: newest.channel, chatId: newest.message.chatId, isGroup: newest.message.isGroup === true },
           receivedAt: newest.receivedAt,
-          mentioned: recs.some((r) => r.message.isMentioned === true),
+          mentioned: addressesTomo(recs),
         }, joins)
         : () => {};
       const notes = chunks.map((chunk, i) => {

@@ -337,6 +337,28 @@ describe("which runtime a session is built on", () => {
   });
 });
 
+describe("what the forced compactor is told of a key on OpenCode", () => {
+  it("a session built there and each turn that ends there say so; a turn on Claude does not", async () => {
+    const turnsOnOpencode = vi.fn();
+    const w = world({ deps: { turnsOnOpencode } });
+    await ownerTurn(w);
+    // Once when the session was built, once when its turn ended.
+    expect(turnsOnOpencode.mock.calls).toEqual([[OWNER], [OWNER]]);
+    await ownerTurn(w);
+    expect(turnsOnOpencode).toHaveBeenCalledTimes(3);
+
+    const onClaude = vi.fn();
+    const c = world({ model: undefined, deps: { turnsOnOpencode: onClaude } });
+    await expect(ownerTurn(c)).resolves.toBe("claude says hi");
+    expect(onClaude).not.toHaveBeenCalled();
+  });
+
+  it("a hook that throws does not fail the turn", async () => {
+    const w = world({ deps: { turnsOnOpencode: () => { throw new Error("boom"); } } });
+    await expect(ownerTurn(w)).resolves.toBe("from opencode");
+  });
+});
+
 describe("the registry link of a session on OpenCode", () => {
   it("sets the key's Claude conversation aside instead of retiring it, and takes it back when the key returns to Claude", async () => {
     let model: string | undefined = "claude-sonnet-5-5";

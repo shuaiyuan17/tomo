@@ -27,7 +27,7 @@ import { redactChatIdForLog } from "./blocked-inbound-log.js";
 import type { DeferredGroupTurns } from "./deferred-group-turns.js";
 import type { DeliveryRouting } from "./delivery-routing.js";
 import type { GroupBudget } from "./group-budget.js";
-import type { InboundItem } from "./inbound-batcher.js";
+import { addressesTomo, type InboundItem } from "./inbound-batcher.js";
 import { stampSource } from "./inbound-markers.js";
 import type { InboundTranscript } from "./inbound-transcript.js";
 import type { OwnerNotices } from "./owner-notices.js";
@@ -117,6 +117,8 @@ export interface InboundTurnsDeps {
   transcript: Pick<InboundTranscript, "appendInboundUser" | "formatGroupText" | "summonedGroupOrigin" | "groupLabels">;
   strictNudge: Pick<StrictDeliveryNudge, "unsent">;
   usageLimitWakes: Pick<UsageLimitWakes, "missed">;
+  /** An automated turn on the key would be held now (ContextBlock.wouldHold). */
+  contextBlocked: (key: string) => boolean;
 }
 
 /**
@@ -327,6 +329,14 @@ export class InboundTurns {
       inboxHooks?.requeued();
       return;
     }
+    const addressed = addressesTomo(items);
+    // A group whose context is too full for an automated turn spends no model
+    // call on chatter nobody addressed: recorded above, and done, as a silent
+    // turn would leave it. Addressed, it runs, and is the try the gate waits for.
+    if (!isDm && isGroupSessionKey(key) && !addressed && this.deps.contextBlocked(key)) {
+      log.info({ sessionKey: key, count: items.length }, "Group chatter not run: the session's context is too full for automated turns");
+      return;
+    }
     // A group over its daily cap starts no turn; its messages stay in the transcript.
     if (!isDm && isGroupSessionKey(key)) {
       this.deps.sandboxReload.refresh();
@@ -389,14 +399,14 @@ export class InboundTurns {
         ...(!isDm && isGroupSessionKey(key) ? {
           onUsageLimit: (hit: UsageLimitHit) => this.deps.usageLimitWakes.missed(key, hit, {
             target: { channelName: replyChannel.name, chatId: replyChatId },
-            addressed: items.some((it) => it.message.isMentioned === true),
+            addressed,
           }),
         } : {}),
         errorLogMessage: turn.errorLogMessage,
         steer: turn.steer,
         steerAudience: items.map((it) => (isDm && isGroupItem(it) ? rawSessionKey(it.channel.name, it.message.chatId) : key)),
         passiveListen: isPassiveGroup,
-        ...(strict ? { strictDelivery: { addressed: items.some((it) => it.message.isMentioned === true) } } : {}),
+        ...(strict ? { strictDelivery: { addressed } } : {}),
         ...(ownItem ? { voiceReply: { group: isGroup && !isDm, spoken: spokenTurn } } : {}),
         ...(isDm && last.message.client === "ios" ? { fromApp: true } : {}),
         ...(inboxHooks ? { inboxHooks } : {}),

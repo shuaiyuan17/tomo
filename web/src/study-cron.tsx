@@ -6,6 +6,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from "@/components/ui/button";
 import { IconSwap } from "@/components/ui/icon-swap";
 import { Reveal } from "@/components/ui/collapsible";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ApiError, mutate } from "./api.js";
@@ -17,7 +18,7 @@ import { formatUntil } from "./scheduled.js";
 import { StatusMark, type MarkStatus } from "./status-mark.js";
 import { useNow } from "./use-now.js";
 import { listMotion, measureExit, reducedMotion, useAppeared, useExiting, useToggleHeight } from "./motion.js";
-import { Empty, gutter, HeaderActions, iconButton, meta, panel, row, Status, type Mutator } from "./study-ui.js";
+import { Empty, gutter, HeaderActions, iconButton, menuRow, meta, panel, row, RowMenu, Status, type Mutator } from "./study-ui.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import "./i18n/ns-cron.js";
 
@@ -229,24 +230,24 @@ export function CronActions({ job, mutator, onDone, onEdit, editing }: { job: We
     delete: { title: t("confirm.deleteTitle", { name: job.name }), action: t("confirm.delete"), body: t("confirm.deleteBody") },
   };
   const toggle: CronAction = job.enabled ? "pause" : "resume";
-  const editButton = useRef<HTMLButtonElement>(null);
-  useFocusBack(editButton, !!editing, EDITOR);
+  // The row's "…" is what opened the form and the Delete question: the focus goes back to it when either closes.
+  const moreButton = useRef<HTMLButtonElement>(null);
+  useFocusBack(moreButton, !!editing, EDITOR);
+  useFocusBack(moreButton, open === "delete", "[role=alertdialog]");
   const shown = open ?? lastAction;
   const action = cn(iconButton, "disabled:pointer-events-none disabled:opacity-50");
   return <>
+    {/* The job's own control (pause, resume) stays on the row; Edit and Delete are in its menu, as on every Study list. */}
     <div className="col-start-4 row-span-2 row-start-1 -my-1 flex shrink-0 items-center gap-0.5 self-start @max-[640px]/study:col-start-3 @max-[640px]/study:row-span-1 pointer-coarse:-my-2">
-      {onEdit && <Tip label={t("edit")}>
-        <button ref={editButton} type="button" data-press="icon" className={cn(action, "aria-expanded:bg-foreground/[0.07] aria-expanded:text-foreground")} disabled={disabled} onClick={onEdit}
-          aria-label={t("editLabel", { name: job.name })} aria-expanded={editing ?? false}><Pencil className="size-4" strokeWidth={1.75} aria-hidden="true" /></button>
-      </Tip>}
       <Tip label={job.enabled ? t("pause") : t("resume")}>
         <button type="button" data-press="icon" className={action} disabled={disabled} onClick={() => show(toggle)}
           aria-label={job.enabled ? t("pauseLabel", { name: job.name }) : t("resumeLabel", { name: job.name })}><IconSwap swap={job.enabled ? "pause" : "play"}>{job.enabled ? <Pause className="size-4" strokeWidth={1.75} aria-hidden="true" /> : <Play className="size-4" strokeWidth={1.75} aria-hidden="true" />}</IconSwap></button>
       </Tip>
-      <Tip label={t("delete")}>
-        <button type="button" data-press="icon" className={cn(action, "hover:text-destructive")} disabled={disabled} onClick={() => show("delete")}
-          aria-label={t("deleteLabel", { name: job.name })}><Trash2 className="size-4" strokeWidth={1.75} aria-hidden="true" /></button>
-      </Tip>
+      <RowMenu button={moreButton} label={t("moreLabel", { name: job.name })} disabled={disabled} data-cron-more={job.id}>
+        {/* Off while the form is open: its own Cancel closes it. */}
+        {onEdit && <DropdownMenuItem className={menuRow} data-cron-edit="" disabled={editing} onSelect={onEdit}><Pencil strokeWidth={1.75} />{t("edit")}</DropdownMenuItem>}
+        <DropdownMenuItem className={menuRow} variant="destructive" data-cron-delete="" onSelect={() => show("delete")}><Trash2 strokeWidth={1.75} />{t("delete")}</DropdownMenuItem>
+      </RowMenu>
     </div>
     <AlertDialog open={open !== null} busy={busy} onOpenChange={(next) => { if (!next && !busy) { setOpen(null); setError(null); } }}>
       <AlertDialogContent>

@@ -17,7 +17,16 @@ export interface UsageLimitHit {
   resetsAt?: number;
   /** The window that event named (`five_hour`, `seven_day`, `seven_day_opus`, …); absent with no event. */
   window?: string;
+  /**
+   * Not a limit: a short rate limit, an overload or a server error, which the
+   * CLI had already retried (api-errors.ts "transient"). One wake after
+   * `TRANSIENT_WAKE_DELAY_MS`, and none for that wake's own failure.
+   */
+  transient?: true;
 }
+
+/** After transient trouble: when the one wake runs. The CLI's own retries took a few minutes already. */
+export const TRANSIENT_WAKE_DELAY_MS = 10 * 60_000;
 
 /** Past the reset time the account's window has opened, give or take a clock. */
 export const RESET_MARGIN_MS = 60_000;

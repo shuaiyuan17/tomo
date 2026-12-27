@@ -60,6 +60,25 @@ it("a group's permissions, from its chat to config.json: a folder, a conflict, a
   // The whole bar: while a save runs its button says "Saving…".
   const bar = page.getByTestId("save-bar");
 
+  // The list says which chat a group is in; the first level is not said, a wider one is.
+  const rows = page.getByRole("navigation", { name: "Groups" }).getByRole("listitem");
+  await browserExpect(rows.filter({ hasText: "Garden" })).toContainText("Telegram");
+  await browserExpect(rows.filter({ hasText: "Garden" })).not.toContainText("Basic");
+  // The daily budget is a plain field: none of the browser's steppers (beside "No limit" they read as a list to pick from), and its unit only once there is an amount.
+  const budget = editor.getByRole("spinbutton", { name: "Daily budget" });
+  const unit = budget.locator("xpath=following-sibling::span");
+  expect(await budget.evaluate((input) => getComputedStyle(input).appearance)).toBe("textfield");
+  await browserExpect(unit).toBeHidden();
+  await budget.fill("3");
+  await browserExpect(unit).toBeVisible();
+  expect(await unit.evaluate((el) => { const sign = el.getBoundingClientRect(), field = el.previousElementSibling!.getBoundingClientRect(); return sign.left > field.left && sign.right < field.right; })).toBe(true);
+  await budget.fill("");
+  await browserExpect(unit).toBeHidden();
+  await browserExpect(bar).toHaveCount(0);
+  // The fold says what it holds while it is closed.
+  const fold = editor.getByRole("button", { name: "More" });
+  await browserExpect(fold.getByText("Commands, files, memory, tools")).toBeVisible();
+
   // A folder needs no question, and the rest of the file is as it was.
   await editor.getByRole("button", { name: "Add folder" }).click();
   await page.keyboard.type(garden);
@@ -77,7 +96,8 @@ it("a group's permissions, from its chat to config.json: a folder, a conflict, a
   await page.getByRole("button", { name: "Cancel" }).click();
 
   // Two settings that conflict, then one of the ways out, by keyboard.
-  await editor.getByRole("button", { name: "More" }).click();
+  await fold.click();
+  await browserExpect(fold.getByText("Commands, files, memory, tools")).toBeHidden();
   await editor.getByRole("switch", { name: "Services on this Mac" }).focus();
   await page.keyboard.press("Space");
   await browserExpect(editor.locator("[data-note]")).toHaveCount(2);

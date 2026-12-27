@@ -14,8 +14,8 @@ import { STARTER_SCENE } from "./starter.js";
  * Always a valid scene: the file checked whole, else the last good one
  * (persisted, so a restart with a broken file still shows a room), else the
  * starter. Changes are seen by a stat poll (`fs-poll.ts`: no fs.watch, whose
- * close blocks the thread on macOS), then read after a short debounce; a poll
- * never throws or spins.
+ * close blocks the thread on macOS), then read after a short debounce; the
+ * poll never throws or spins.
  */
 
 export interface HomeView {
@@ -59,8 +59,9 @@ export class HomeSceneStore {
   /** Creates the starter file if there is none, loads, and starts watching. */
   start(): void {
     ensureStarterScene(this.options.workspaceDir);
-    this.refresh();
+    // The poll's baseline first: a write landing during the first read is then a change.
     this.stopPoll = pollForChanges({ intervalMs: this.pollMs, signature: () => this.statSignature(), onChange: () => this.schedule() });
+    this.refresh();
   }
   stop(): void {
     this.stopPoll?.();
@@ -134,14 +135,23 @@ export class HomeSceneStore {
 
   /**
    * Cheap: lstat of `home`, the scene, `assets` and each entry in it (a folder
-   * replaced by rename shows as a new inode). Throws when a folder cannot be
-   * looked at or listed: the poll then keeps what it last saw.
+   * replaced by rename shows as a new inode). A path that cannot be looked at
+   * or listed is recorded by its error code, not as missing: becoming
+   * unreadable and readable again are each one change, which `refresh` reads
+   * (last good scene plus a problem), and staying unreadable is no change.
    */
   private statSignature(): string {
+    const stamp = (path: string): string => {
+      try { return pathStamp(path); } catch (error) { return `!${errorCode(error)}`; }
+    };
     const home = join(this.options.workspaceDir, HOME_DIR);
-    const parts = [pathStamp(home), pathStamp(join(home, SCENE_FILE)), pathStamp(join(home, ASSETS_DIR))];
+    const parts = [stamp(home), stamp(join(home, SCENE_FILE)), stamp(join(home, ASSETS_DIR))];
     const assets = homeDirectory(this.options.workspaceDir, ASSETS_DIR);
-    if (assets) for (const name of readdirSync(assets).sort().slice(0, MAX_ASSET_ENTRIES)) parts.push(`${name}=${pathStamp(join(assets, name))}`);
+    if (assets) {
+      try {
+        for (const name of readdirSync(assets).sort().slice(0, MAX_ASSET_ENTRIES)) parts.push(`${name}=${stamp(join(assets, name))}`);
+      } catch (error) { parts.push(`assets!${errorCode(error)}`); }
+    }
     return parts.join("|");
   }
   private schedule(): void {
@@ -152,6 +162,10 @@ export class HomeSceneStore {
     }, this.debounceMs);
     this.debounce.unref?.();
   }
+}
+
+function errorCode(error: unknown): string {
+  return (error as NodeJS.ErrnoException).code ?? "unknown";
 }
 
 /** Never overwrites (O_EXCL), never follows or creates through a link. */

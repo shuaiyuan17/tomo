@@ -9,11 +9,11 @@ import { lstatSync } from "node:fs";
  * clearing a timer.
  *
  * What a poll cannot see: a change undone before the next tick (a file made
- * and removed within one interval), and an in-place rewrite that keeps the
- * inode and size when the file's timestamps are coarser than the time since
- * the poll before it (Linux stamps files from a clock that moves once a
- * kernel tick, a few ms; HFS+ and some network filesystems keep seconds).
- * Replacing a file by rename always shows, as a new inode.
+ * and removed within one interval), and an in-place rewrite of the same size
+ * whose mtime and ctime equal those of the write a poll last read. That takes
+ * whole-second timestamps (HFS+, some network filesystems: a second write in
+ * the same second, after a poll read the first); on APFS and ext4 it cannot
+ * happen in practice. Replacing a file by rename always shows, as a new inode.
  */
 
 /**
@@ -24,7 +24,8 @@ import { lstatSync } from "node:fs";
 export function pathStamp(path: string): string {
   try {
     const s = lstatSync(path, { bigint: true });
-    return `${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}:${s.mode}`;
+    // Mode is left out: a chmod moves ctime.
+    return `${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR") return "-";
@@ -63,7 +64,7 @@ export function pollForChanges({ intervalMs, signature, onChange }: PollForChang
       const next = signature();
       const changed = next !== last;
       last = next;
-      if (changed && !stopped) onChange();
+      if (changed) onChange();
     } catch { /* next tick */ }
     if (!stopped) arm();
   };

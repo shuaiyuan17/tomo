@@ -104,7 +104,7 @@ file 20 to 30 times with two workers while busy loops held every core.
 
 | Test | Before | Cause | Now |
 |---|---|---|---|
-| `continuity-script` › the manual trigger file | 6 of 25 runs | test: waited 1 s (`vi.waitFor`'s default) for an FSEvents event; with 10 s it still failed when the machine was busy enough | the runner polls for the trigger, and the test moves a fake clock |
+| `continuity-script` › the manual trigger file | 6 of 25 runs | test: waited 1 s (`vi.waitFor`'s default) for an FSEvents event; with 10 s it still failed when the machine was busy enough | the runner polls for the trigger, and the test moves a fake clock; 0 of 30 |
 | `web-startup`, a different test each time | 2 of 17 runs (5 s timeouts, then the next test failing on the one left running) | test: every `tomo start` here ran the real home, whose watchers' `close()` blocked the thread (2 to 3.5 s a test in the CPU profiles; single tests took up to 22 s), from its own stop and from earlier tests' homes polling folders `afterEach` had deleted | the home is a stand-in like the other parts; 0 of 30 |
 | `voice-reply` › gives up without waiting out the cap; the Ogg copy in the cap | not seen failing | test: `Date.now() - started` under 650 ms against a 700 ms synthesis, and 400 against 500 | asserts the synthesis or copy had not finished when the call returned |
 

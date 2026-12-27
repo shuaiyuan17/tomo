@@ -307,6 +307,10 @@ describe("ContinuityRunner", () => {
         poll();
         expect(existsSync(triggerFile)).toBe(false);
         expect(handleContinuity).toHaveBeenCalledTimes(1);
+        // The trigger gone is a change too, and not another trigger.
+        poll();
+        poll();
+        expect(handleContinuity).toHaveBeenCalledTimes(1);
       } finally { r.stop(); }
     });
 

@@ -4,12 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathStamp, pollForChanges } from "../src/fs-poll.js";
 
-/** Paths whose lstat fails with EACCES, as a folder that cannot be looked into does for any user but root. */
-const denied = vi.hoisted(() => new Set<string>());
+/**
+ * `denied`: folders whose entries' lstat fails with EACCES, as a folder that
+ * cannot be looked into does for any user but root. `faked`: paths whose
+ * lstat returns the given stats, to change one field while the rest hold.
+ */
+const { denied, faked } = vi.hoisted(() => ({ denied: new Set<string>(), faked: new Map<string, object>() }));
 vi.mock("node:fs", async (original) => {
   const real = await original<typeof import("node:fs")>();
   const lstatSync = ((path: string, ...rest: unknown[]) => {
     if ([...denied].some((dir) => String(path).startsWith(`${dir}/`))) throw Object.assign(new Error(`EACCES: permission denied, lstat '${String(path)}'`), { code: "EACCES" });
+    const fake = faked.get(String(path));
+    if (fake) return fake;
     return (real.lstatSync as (...args: unknown[]) => unknown)(path, ...rest);
   }) as typeof real.lstatSync;
   return { ...real, lstatSync };
@@ -20,6 +26,8 @@ beforeEach(() => { root = mkdtempSync(join(tmpdir(), "tomo-fs-poll-")); });
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  denied.clear();
+  faked.clear();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -34,14 +42,13 @@ describe("pathStamp", () => {
     expect(pathStamp(join(root, "file", "below"))).toBe("-");
   });
 
-  it("tells create, modify, delete and replace-by-rename apart", () => {
+  it("differs after a create, an in-place write, a replace by rename and a delete", () => {
     const path = join(root, "f");
     const missing = pathStamp(path);
     writeFileSync(path, "one");
     const created = pathStamp(path);
     expect(created).not.toBe(missing);
 
-    // In place, same size: told apart by the modification time.
     writeFileSync(path, "two");
     utimesSync(path, SAME_TIME, SAME_TIME);
     const before = pathStamp(path);
@@ -49,13 +56,10 @@ describe("pathStamp", () => {
     utimesSync(path, SAME_TIME, new Date(SAME_TIME.getTime() + 1));
     expect(pathStamp(path)).not.toBe(before);
 
-    // In place, another size.
     const sameSize = pathStamp(path);
     writeFileSync(path, "longer");
     expect(pathStamp(path)).not.toBe(sameSize);
 
-    // Atomic replace with the same size and timestamps: a new inode.
-    const inPlace = pathStamp(path);
     const tmp = join(root, "f.tmp");
     writeFileSync(tmp, "LONGER");
     utimesSync(tmp, SAME_TIME, SAME_TIME);
@@ -63,10 +67,23 @@ describe("pathStamp", () => {
     const old = pathStamp(path);
     renameSync(tmp, path);
     expect(pathStamp(path)).not.toBe(old);
-    expect(pathStamp(path)).not.toBe(inPlace);
 
     rmSync(path);
     expect(pathStamp(path)).toBe("-");
+  });
+
+  it("each of inode, size, mtime and ctime alone tells two stamps apart", () => {
+    const path = join(root, "stubbed");
+    const base = { ino: 7n, size: 3n, mtimeNs: 1_000_000_000n, ctimeNs: 1_000_000_000n, mode: 0o100644n };
+    const stampOf = (stats: object) => { faked.set(path, stats); return pathStamp(path); };
+    const first = stampOf(base);
+    expect(stampOf({ ...base })).toBe(first);
+    // A rename onto the path, same size and times.
+    expect(stampOf({ ...base, ino: 8n })).not.toBe(first);
+    expect(stampOf({ ...base, size: 4n })).not.toBe(first);
+    // A write whose ctime the kernel's clock had not moved for, or the reverse.
+    expect(stampOf({ ...base, mtimeNs: base.mtimeNs + 1n })).not.toBe(first);
+    expect(stampOf({ ...base, ctimeNs: base.ctimeNs + 1n })).not.toBe(first);
   });
 
   it("does not follow a link", () => {

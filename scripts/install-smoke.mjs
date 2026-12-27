@@ -35,6 +35,10 @@
  *   links to and the bootstrap API (naming the room page, which it does only
  *   when it could read it), the workspace defaults and bundled skills copied;
  *   then `tomo stop`, after which nothing it started is left running;
+ * - the same start with the built web UI taken out of the installed package:
+ *   the start still succeeds, but the report, web-status.json, `tomo start`
+ *   and `tomo doctor` all say the web UI is not reachable and why, and nothing
+ *   calls it up;
  * - the same start on the data directory Tomo 0.15 left (no database: cron
  *   jobs, pending notes and the inbox in their files, the owner in the
  *   `identities` form, a retired key) and on the one 0.16 left (database at
@@ -49,7 +53,7 @@
  * leaves the temp directory for a look after a failure.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire, isBuiltin } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -445,6 +449,13 @@ async function startAndStop(label, { bin, home }) {
   const status = expectExit(`${label}: tomo status (running)`, await run(bin, ["status"], { env }));
   check(status.stdout.includes(`running (PID ${pid}`), `${label}: tomo status does not say it is running as ${pid}:\n${status.stdout}`);
 
+  await stopAndCheck(label, { bin, home, pid });
+}
+
+/** `tomo stop`, then: the daemon gone, its pid file released, its report "stopped", nothing it started left running. */
+async function stopAndCheck(label, { bin, home, pid }) {
+  const tomoHome = join(home, ".tomo");
+  const env = cleanEnv(home);
   expectExit(`${label}: tomo stop`, await run(bin, ["stop"], { env }));
   await waitFor(`${label}: daemon ${pid} exited`, STOP_WAIT_MS, () => !alive(pid));
   check(!existsSync(join(tomoHome, "tomo.pid")), `${label}: the pid file is still there after tomo stop`);
@@ -503,6 +514,40 @@ async function freshHome({ bin, pkgDir }) {
   check(schemaVersion === latest, `fresh home: database at schema version ${schemaVersion}, the package's latest is ${latest}`);
   expectExit("fresh home: tomo db check", await run(bin, ["db", "check"], { env }));
   log(`ok  fresh home: database created at schema version ${latest}`);
+}
+
+/** The installed package without its built web UI: Tomo starts, and every surface says the web UI is not reachable. */
+async function noWebUi({ bin, pkgDir }) {
+  const label = "package without its web UI";
+  const assets = join(pkgDir, "dist", "web-assets");
+  const home = join(root, "no-web-ui", "home");
+  const tomoHome = join(home, ".tomo");
+  const env = cleanEnv(home);
+  tomoHomes.push(tomoHome);
+  renameSync(assets, `${assets}-moved`);
+  try {
+    writeConfig(tomoHome, { owner: { name: "smoke" }, web: { enabled: true, port: await freePort() } });
+    const started = await startDaemon(label, { bin, home });
+    const pid = pidFrom(tomoHome);
+    check(pid !== null && alive(pid), `${label}: after tomo start, the pid file names no live process`);
+    check(/✗ web — This Tomo install has no web UI files/.test(started.stdout) && !started.stdout.includes("Open Tomo in your browser"),
+      `${label}: tomo start does not say the web UI has no files, or still prints its link:\n${started.stdout}`);
+    const report = readJson(join(tomoHome, "data", "startup.json"));
+    check(report?.pid === pid && report.state === "running", `${label}: startup report is not "running" for pid ${pid}: ${JSON.stringify(report)}`);
+    check(report.channels?.web?.state === "down" && /no web UI files/.test(report.channels.web.problem?.reason ?? ""),
+      `${label}: the report does not say the web channel is down for its missing files: ${JSON.stringify(report.channels)}`);
+    await waitFor(`${label}: web-status.json names the missing files`, 15_000, () => {
+      const status = readJson(join(tomoHome, "web-status.json"));
+      return status?.daemonPid === pid && status.state !== "running" && status.lastError === "web UI files missing";
+    });
+    const doctor = expectExit(`${label}: tomo doctor`, await run(bin, ["doctor"], { env }), [1]);
+    check(/✗ Install\s+missing from this install: dist\/web-assets\/index\.html/.test(doctor.stdout) && /✗ Web UI\s+This Tomo install has no web UI files/.test(doctor.stdout),
+      `${label}: tomo doctor does not name the missing web UI:\n${doctor.stdout}`);
+    log(`ok  ${label}: start succeeded; report, web-status.json, tomo start and tomo doctor say the web UI has no files`);
+    await stopAndCheck(label, { bin, home, pid });
+  } finally {
+    renameSync(`${assets}-moved`, assets);
+  }
 }
 
 // --- data directories older releases left ---
@@ -669,6 +714,7 @@ try {
   await freshHome(installed);
   await dataDir015(installed);
   await dataDir016(installed);
+  await noWebUi(installed);
   log(`passed in ${((Date.now() - started) / 1000).toFixed(1)}s`);
 } catch (err) {
   failed = true;

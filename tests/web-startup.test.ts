@@ -10,6 +10,12 @@ const fixture = await vi.hoisted(async () => {
   const { join } = await import("node:path");
   return { root: join(tmpdir(), `tomo-web-startup-${process.pid}-${Math.random().toString(36).slice(2)}`),
     enabled: true, constructionFails: false, registered: [] as Channel[], messages: [] as string[], warnings: [] as unknown[], errors: [] as unknown[],
+    /** The package's defaults folder looks missing (package-files.ts). */
+    defaultsMissing: false,
+    /** Telegram configured beside the web UI; off, the web UI is the only channel. */
+    telegram: true,
+    /** Where the agent reports each channel's health: the start's report. */
+    health: undefined as undefined | ((name: string, health: import("../src/startup-report.js").ChannelHealth) => void),
     /** What the agent was asked to tell the owner. */
     ownerNotices: [] as string[],
     /** "<part> start" / "<part> stop", in call order. */
@@ -38,7 +44,7 @@ vi.mock("../src/config.js", () => ({
   config: { get web() { return { enabled: fixture.enabled, port: 0 }; },
     owner: { name: "owner", telegram: ["test-owner"], imessage: [] },
     tomoHome: fixture.root, dbPath: `${fixture.root}/scheduler-db/data/tomo.db`, workspaceDir: `${fixture.root}/workspace`, sessionsDir: `${fixture.root}/sessions`,
-    sdkSessionsDir: `${fixture.root}/sdk`, logsDir: `${fixture.root}/logs`, telegramToken: "synthetic-token",
+    sdkSessionsDir: `${fixture.root}/sdk`, logsDir: `${fixture.root}/logs`, get telegramToken() { return fixture.telegram ? "synthetic-token" : ""; },
     metrics: { enabled: false }, continuity: true,
     logs: { maxSizeMB: 50, keep: 5 }, diskGuard: { enabled: false, lowFreeGB: 8, criticalFreeGB: 3, checkMinutes: 5, path: null },
     backup: { dir: `${fixture.root}/unmounted-disk/backups`, error: null },
@@ -52,7 +58,7 @@ vi.mock("../src/logger.js", () => ({ log: { info: (message: string) => fixture.m
 vi.mock("../src/process-handlers.js", () => ({ installBootstrapErrorHandlers: () => {}, installProcessErrorHandlers: () => {}, raiseFatal: (err: unknown) => { throw err; }, exitProcess: (code: number) => process.exit(code) }));
 vi.mock("../src/agent.js", () => ({ Agent: class {
   prepareOwner() { fixture.duringStartup?.(); }
-  setChannelHealthListener() {}
+  setChannelHealthListener(listener: NonNullable<typeof fixture.health>) { fixture.health = listener; }
   async notifyOwner(text: string) { fixture.ownerNotices.push(String(text)); return true; }
   webSubsessions() { return undefined; }
   webSpaces() { return undefined; }
@@ -63,7 +69,12 @@ vi.mock("../src/agent.js", () => ({ Agent: class {
   recordedWebRequests() { fixture.lifecycle.push("web requests read"); return new Set<string>(); }
   noteInterruptedWebRequests() {}
   addChannel(channel: Channel) { fixture.registered.push(channel); channel.onMessage(async () => true); }
-  async start() { fixture.lifecycle.push("agent start"); for (const channel of fixture.registered) await channel.start(); }
+  // The real channel start: its health reports are what the startup report says.
+  async start() {
+    fixture.lifecycle.push("agent start");
+    const { startChannels } = await import("../src/agent/channel-starter.js");
+    await startChannels(fixture.registered, { onHealth: (name, health) => fixture.health?.(name, health) });
+  }
   async stop() { await Promise.resolve(); fixture.lifecycle.push("agent stop"); }
 } }));
 vi.mock("../src/channels/index.js", () => ({ TelegramChannel: class { name = "telegram"; onMessage() {} async start() {} async stop() {} } }));
@@ -75,6 +86,12 @@ vi.mock("../src/web/supervisor.js", async (original) => {
       super(args[0], { ...args[1], assetsDir: `${fixture.root}/assets` }, args[2]);
     }
   } };
+});
+// The notice's wait, short: the test waits for the decision, not for the clock.
+vi.mock("../src/cli/web-notice.js", async (original) => ({ ...await original<typeof import("../src/cli/web-notice.js")>(), WEB_NOTICE_WAIT_MS: 20 }));
+vi.mock("../src/package-files.js", async (original) => {
+  const real = await original<typeof import("../src/package-files.js")>();
+  return { ...real, get BUNDLED_DEFAULTS_DIR() { return fixture.defaultsMissing ? `${fixture.root}/no-defaults` : real.BUNDLED_DEFAULTS_DIR; } };
 });
 vi.mock("../src/cron/scheduler.js", () => ({ CronScheduler: class extends fixture.part("cron") {} }));
 vi.mock("../src/cron/store.js", async (original) => ({ ...await original<typeof import("../src/cron/store.js")>(), CronStore: class {} }));
@@ -113,6 +130,7 @@ beforeEach(() => {
   mkdirSync(fixture.root, { recursive: true }); fixture.enabled = true; fixture.constructionFails = false;
   mkdirSync(`${fixture.root}/assets`, { recursive: true });
   writeFileSync(`${fixture.root}/assets/index.html`, "<!doctype html><title>Tomo — Conversation</title>");
+  fixture.defaultsMissing = false; fixture.health = undefined; fixture.telegram = true;
   fixture.registered = []; fixture.messages = []; fixture.warnings = []; fixture.errors = []; fixture.lifecycle = []; fixture.failingStop = null; fixture.duringStartup = null; fixture.ownerNotices = []; assertChannels.mockClear(); watchBus.reset();
 });
 afterEach(async () => {
@@ -286,4 +304,36 @@ it("after a clean stop, tells the owner nothing", async () => {
   await startCommand.parseAsync(["--foreground"], { from: "user" });
   expect(readStartupReport(startupReportPath(fixture.root))).not.toHaveProperty("previousExit");
   expect(fixture.ownerNotices).toEqual([]);
+});
+it("reports the web UI down, not up, when its files are missing, and tells the owner once in the chat that is up", async () => {
+  rmSync(`${fixture.root}/assets/index.html`);
+  await startCommand.parseAsync(["--foreground"], { from: "user" });
+  const report = readStartupReport(startupReportPath(fixture.root));
+  expect(report?.state).toBe("running");
+  expect(report?.channels.telegram).toMatchObject({ state: "up" });
+  expect(report?.channels.web).toMatchObject({ state: "down", problem: { setup: true, reason: expect.stringContaining("no web UI files") as unknown } });
+  // Not before the wait, which the start does not take part in.
+  expect(fixture.ownerNotices).toEqual([]);
+  await vi.waitFor(() => expect(fixture.ownerNotices).toEqual([expect.stringContaining("this Tomo install has no web UI files")]));
+});
+it("does not tell the owner when the web UI, the only channel, is down: there is no chat to carry it", async () => {
+  fixture.telegram = false;
+  rmSync(`${fixture.root}/assets/index.html`);
+  await startCommand.parseAsync(["--foreground"], { from: "user" });
+  expect(fixture.registered.map((channel) => channel.name)).toEqual(["web"]);
+  expect(readStartupReport(startupReportPath(fixture.root))?.channels.web).toMatchObject({ state: "down" });
+  // The logger stand-in keeps a structured line's first argument.
+  await vi.waitFor(() => expect(fixture.messages as unknown[]).toContainEqual({ why: "no other chat is up to carry it" }));
+  expect(fixture.ownerNotices).toEqual([]);
+});
+it("tells the owner nothing about the web UI when it came up", async () => {
+  await startCommand.parseAsync(["--foreground"], { from: "user" });
+  expect(readStartupReport(startupReportPath(fixture.root))?.channels.web).toMatchObject({ state: "up" });
+  expect(fixture.ownerNotices).toEqual([]);
+});
+it("starts without the package's defaults folder, and says so in the log", async () => {
+  fixture.defaultsMissing = true;
+  await startCommand.parseAsync(["--foreground"], { from: "user" });
+  expect(readStartupReport(startupReportPath(fixture.root))?.state).toBe("running");
+  expect(fixture.warnings).toContainEqual(expect.stringContaining("This Tomo install has no defaults folder"));
 });

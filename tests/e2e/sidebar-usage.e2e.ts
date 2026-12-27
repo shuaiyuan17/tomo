@@ -9,6 +9,7 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { settledBox } from "../helpers/e2e-box.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
@@ -51,7 +52,7 @@ async function open(width: number, height: number, { spaces = 3, percent = 78 } 
     return route.fulfill({ json: { state: "ok", plan: "max", fetchedAt: now, updatedAt: now, nextRefreshAt: now, expiresAt: now + HOUR, serverNow: now,
       windows: [{ ...window, id: "week", scoped: false, percent: 82 }, { ...window, id: "model", kind: "weekly_scoped", model: "Opus", scoped: true, percent: 41 }] } });
   });
-  await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
   await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toBeEnabled();
   if (phone) { await page.getByRole("button", { name: /^Menu/ }).click(); await browserExpect(page.locator("#sidebar")).toHaveAttribute("data-state", "open"); }
   await browserExpect(week(page)).toBeVisible();

@@ -9,6 +9,8 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig } from "../helpers/agent-harness.js";
+import { animationsDone } from "../helpers/e2e-box.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -107,7 +109,7 @@ async function open(viewport: { width: number; height: number }, hash: string): 
   browser = await chromium.launch();
   const context = await browser.newContext({ viewport, locale: "zh-CN", timezoneId: "America/Los_Angeles", deviceScaleFactor: viewport.width < 600 ? 2 : 1, reducedMotion: "reduce" });
   const page = await context.newPage();
-  const url = `http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`;
+  const url = `http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`;
   await page.goto(`${url}${hash}`);
   return { page, url };
 }
@@ -118,7 +120,7 @@ async function shoot(page: Page, name: string, width: number) {
   mkdirSync(SHOTS, { recursive: true });
   const height = await page.locator("#study [role=tabpanel]").evaluate((panel) => panel.scrollHeight + panel.getBoundingClientRect().top + 8);
   await page.setViewportSize({ width, height: Math.max(700, Math.ceil(height)) });
-  await page.waitForTimeout(250);
+  await animationsDone(page);
   await page.screenshot({ path: resolve(SHOTS, `${name}.png`) });
 }
 

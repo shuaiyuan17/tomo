@@ -9,6 +9,8 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk } from "../helpers/agent-harness.js";
+import { animationsDone } from "../helpers/e2e-box.js";
+import { webPort } from "../helpers/e2e-web.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
@@ -45,7 +47,7 @@ const position = () => page.locator("[data-lightbox-position]");
 
 async function open(width: number, height: number, hash = "") {
   page = await browser.newPage({ viewport: { width, height } });
-  await page.goto(`http://127.0.0.1:${supervisor.status().port}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}${hash}`);
+  await page.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}${hash}`);
   await browserExpect(page.getByText("Connected", { exact: true })).toBeAttached();
 }
 async function attach() {
@@ -68,7 +70,7 @@ it("a waiting picture opens in the viewer, pages through the others, and closing
   await browserExpect(position()).toHaveText("2 / 3");
   const local = await thumb("two.png").locator("img").getAttribute("src");
   await browserExpect(viewer().locator("[data-current]")).toHaveAttribute("src", local!);
-  await page.waitForTimeout(400);
+  await animationsDone(page);
   await page.screenshot({ path: `${SHOTS}/composer-picture-open.png` });
   await page.keyboard.press("ArrowRight");
   await browserExpect(position()).toHaveText("3 / 3");

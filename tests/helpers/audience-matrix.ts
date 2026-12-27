@@ -77,7 +77,6 @@ const A = "allowed";
 const D = "denied";
 const na = (why: string): Cell => `n/a: ${why}`;
 const declared = (value: Expected, why: string): Cell => `declared-only: ${value}: ${why}`;
-const pinned = (value: Expected, finding: string): Cell => `pinned: ${value}: ${finding}`;
 
 /** No session is built on a raw DM key any more; the owner's messages run on `dm:` (checked in the delivery mechanism). */
 const LEGACY = na("no session is built on a raw DM key: the owner's messages run on dm: (checked by the delivery mechanism)");
@@ -346,18 +345,15 @@ const OWNER_NOTE: Cells = {
   space: na("nothing queues a pending note onto a space"), bgOwner: A, bgGroup: na("as for a group"), legacyDm: LEGACY,
 };
 
-/** Findings (docs/audience-matrix.md "Findings"). */
-const AM1 = "AM1 a turn a group has a part in sends, by send_message direct, to any chat that is neither the owner nor an allowlisted group: an unknown group, a person who is not the owner, a bare iMessage handle";
-
 /** The kinds of chat `send_message` in direct mode can name, each a row (target in tests/audience-matrix.test.ts `SEND_TARGETS`). */
 export const SEND_TARGET_KINDS = ["the owner", "an allowlisted group", "an unknown group", "a person who is not the owner", "a bare iMessage handle", "another person's dm: key"] as const;
 
-/** Any chat session may send there: the owner, and (the stated decision, docs/permissions-and-privacy.md "Private memory and group turns": "send_message still reaches you and other chats") an allowlisted group. */
+/** Any chat session may send there: the owner, and (the stated decision, docs/permissions-and-privacy.md "Private memory and group turns": a group's turn "reaches you and your allowlisted groups") an allowlisted group. */
 const SEND_FROM_ANY_CHAT: Cells = { ...CHAT_SESSIONS, taskOwner: na("a task has no send_message: it speaks through task_reply"), taskGroup: na("as for the owner's task"), space: na("a space has no send_message") };
-/** Only the owner's own reach sends there; a turn a group has a part in may not (pinned: AM1). */
+/** Only the owner's own reach sends there (`groupMayMessage` in proactive-send.ts): a turn a group has a part in may not, `unsandboxed` included. A full-access group's own turn is the owner's. */
 const SEND_FROM_OWNER_REACH: Cells = {
   ...SEND_FROM_ANY_CHAT,
-  group: pinned(A, AM1), unsandboxed: pinned(A, AM1), summoned: pinned(A, AM1), mixed: pinned(A, AM1), unknown: pinned(A, AM1), bgGroup: pinned(A, AM1),
+  group: D, unsandboxed: D, summoned: D, mixed: D, unknown: D, bgGroup: D,
 };
 const SEND_NOWHERE: Cells = Object.fromEntries(Object.entries(SEND_FROM_ANY_CHAT).map(([a, cell]) => [a, cell === A ? D : cell])) as Cells;
 const SEND_CELLS: Record<(typeof SEND_TARGET_KINDS)[number], Cells> = {

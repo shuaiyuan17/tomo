@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -70,6 +71,37 @@ describe("the env names Tomo hands the CLI", () => {
     const base = Object.fromEntries(seen.map((name) => [name, "probe"]));
     const kept = Object.keys(subscriptionProfileEnv({ name: "probe", configDir: "/probe-profile" } as never, base)).filter((name) => seen.includes(name)).sort();
     expect(kept).toEqual(seen.filter((name) => CLI_CREDENTIAL_ENV[name]![0] === "pass").sort());
+  });
+});
+
+/**
+ * The SDK's own list of the CLI's credential names: `sdk.mjs` exports the
+ * CLI's env names in esbuild blocks (`var X={};Do(X,{NAME:()=>…,…})`), one of
+ * them the credentials. Found by a member, since the minified names change
+ * between builds; a bundle without it fails here, not silently.
+ */
+function sdkCredentialNames(): string[] {
+  const sdk = readFileSync(join(dirname(createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk")), "sdk.mjs"), "utf8");
+  const blocks = [...sdk.matchAll(/var ([\w$]+)=\{\};[\w$]+\(\1,\{([^}]*)\}\)/g)]
+    .map((block) => [...block[2]!.matchAll(/([A-Z_][A-Z0-9_]*):\(\)=>/g)].map((name) => name[1]!));
+  const credentials = blocks.find((names) => names.includes("CLAUDE_CODE_OAUTH_TOKEN"));
+  if (!credentials) throw new Error("sdk.mjs has no export block of env names holding CLAUDE_CODE_OAUTH_TOKEN: find the SDK's credential list again");
+  return credentials;
+}
+
+/** In the SDK's credential list, and not a credential Tomo decides, with why. */
+const SDK_LISTED_NOT_A_CREDENTIAL: Record<string, string> = {
+  CLAUDE_CODE_FULL_SIGN_IN_LINK: "how `claude auth login` prints its link; Tomo sets it for /login",
+};
+
+describe("the env names Tomo hands the CLI, against the SDK's own list", () => {
+  it("each name in the SDK's credential list is decided in CLI_CREDENTIAL_ENV, but a cloud provider's own, a duration, or one reviewed as no credential", () => {
+    const listed = sdkCredentialNames();
+    expect(listed.length).toBeGreaterThan(40);
+    const undecided = listed.filter((name) => !(name in CLI_CREDENTIAL_ENV)
+      && !/^(?:AWS|GOOGLE|AZURE|GCE|CLOUDSDK|CLOUD_ML)_/.test(name) && !name.endsWith("_MS") && !(name in SDK_LISTED_NOT_A_CREDENTIAL));
+    expect(undecided, "The SDK lists these as the CLI's credentials: decide each in CLI_CREDENTIAL_ENV (stripped when in doubt)").toEqual([]);
+    expect(Object.keys(SDK_LISTED_NOT_A_CREDENTIAL).filter((name) => !listed.includes(name)), "no longer in the SDK's list: drop it here").toEqual([]);
   });
 });
 

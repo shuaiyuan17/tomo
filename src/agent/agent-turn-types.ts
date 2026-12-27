@@ -4,7 +4,7 @@ import type { InboundItem } from "./inbound-batcher.js";
 import type { OwnerNoticeTarget, ShutdownTurnEnd } from "./turn-runner.js";
 import type { UsageSource } from "../usage/ledger.js";
 import type { TurnOrigin, TurnSender } from "./audience.js";
-import type { UsageLimitHit } from "./usage-limit-reset.js";
+import type { UsageLimitHook } from "./usage-limit-reset.js";
 
 // Request and option shapes passed between the Agent's turn entry points.
 
@@ -52,7 +52,7 @@ export interface UserTurnRequest {
   /** Owner DM notice for an error `suppressErrors` keeps out of the chat. */
   ownerNotice?: OwnerNoticeTarget;
   /** Told when the turn fails on a usage limit (a group's own session: agent/usage-limit-wakes.ts). */
-  onUsageLimit?: (hit: UsageLimitHit) => boolean | void;
+  onUsageLimit?: UsageLimitHook;
   /** This turn's inbound audiences, in order ("dm" or a summoned group's key); session-scoped tools resolve against these. */
   audiences?: string[];
   /**

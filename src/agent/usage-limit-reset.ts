@@ -1,5 +1,6 @@
 import { canonicalTimeZone } from "../timezone.js";
 import { systemTimeZone } from "../usage/local-time.js";
+import type { SdkSignal } from "./sdk-signals.js";
 
 /**
  * When to try again after a usage limit, best source first: the reset time
@@ -8,6 +9,16 @@ import { systemTimeZone } from "../usage/local-time.js";
  * "… · resets Dec 28, 6am (…)", "… · resets 5pm"), else a wait at a guess.
  * The event is exact; the line is to the minute and its day is worked out.
  */
+
+/**
+ * What a usage-limit hook armed for the failed turn, for the owner notice:
+ * the group's one wake (usage-limit-wakes.ts), or the task wake's retries
+ * (subsessions/wakes.ts).
+ */
+export type ArmedWake = "group" | "task";
+
+/** Told when a turn failed on a usage limit or transient trouble (TurnErrorPolicy.onUsageLimit). */
+export type UsageLimitHook = (hit: UsageLimitHit) => ArmedWake | void;
 
 /** What a turn that failed on a usage limit knows about it. */
 export interface UsageLimitHit {
@@ -30,6 +41,8 @@ export const TRANSIENT_WAKE_DELAY_MS = 10 * 60_000;
 
 /** Past the reset time the account's window has opened, give or take a clock. */
 export const RESET_MARGIN_MS = 60_000;
+/** Two reset times closer than this are one: the SDK's is to the second, the error line's to the minute. */
+export const SAME_RESET_MS = 2 * 60_000;
 /** With no reset time known: the wait before each try. After the last, no more. */
 export const GUESS_DELAYS_MS: readonly number[] = [15 * 60_000, 30 * 60_000, 60 * 60_000, 2 * 60 * 60_000];
 
@@ -45,6 +58,58 @@ export function usageLimitResetOf(hit: Pick<UsageLimitHit, "detail" | "resetsAt"
  */
 export function isAccountWideLimit(window: string | undefined): boolean {
   return window === "five_hour" || window === "seven_day";
+}
+
+/** Does `window` hold back `model`? All do but one model's own (`seven_day_opus`); a model not known is held back by every one. */
+function limitCovers(window: string, model: string | undefined): boolean {
+  const family = /^seven_day_(opus|sonnet)$/.exec(window)?.[1];
+  return family === undefined || model === undefined || model.toLowerCase().includes(family);
+}
+
+/**
+ * The usage windows one CLI has said reject calls, from its rate_limit
+ * events. It says so once per window, not with each failure after it, so each
+ * is kept until the CLI says that same window allows calls again, or a turn
+ * works. An event about another window ends none: a weekly warning can come
+ * while the five-hour window rejects. Nor does one that names no window,
+ * except a rejection that named none either: to forget a reset time costs
+ * tries that fail, to keep it only a wait.
+ */
+export class RejectedWindows {
+  /** The reset time (ms epoch) by window; `""` for a rejection that named none. */
+  private readonly resets = new Map<string, number>();
+
+  observe(signal: Extract<SdkSignal, { kind: "rate_limit" }>): void {
+    const window = signal.limit ?? "";
+    if (signal.status === "rejected" && signal.resetsAt !== undefined) this.resets.set(window, signal.resetsAt);
+    else this.resets.delete(window);
+  }
+
+  turnWorked(): void {
+    this.resets.clear();
+  }
+
+  /** The one that holds `model` back longest; undefined with none, or with every reset time past (an earlier limit's). */
+  longest(model: string | undefined, now: number): { resetsAt: number; window?: string } | undefined {
+    let longest: { resetsAt: number; window?: string } | undefined;
+    for (const [window, resetsAt] of this.resets) {
+      if (resetsAt <= now || !limitCovers(window, model) || (longest && longest.resetsAt >= resetsAt)) continue;
+      longest = { resetsAt, ...(window ? { window } : {}) };
+    }
+    return longest;
+  }
+}
+
+/**
+ * When to try again what has to go on trying (a sub-session's note): just
+ * past the reset; a minute from now when that has gone by, since the limit
+ * has most likely lifted, but once for each such reset (`triedPast`: the last
+ * one tried so); else at the first guess.
+ */
+export function usageLimitRetryAt(resetsAt: number | undefined, now: number, triedPast?: number): number {
+  if (resetsAt !== undefined && resetsAt > now) return resetsAt + RESET_MARGIN_MS;
+  const spent = resetsAt === undefined || (triedPast !== undefined && Math.abs(resetsAt - triedPast) <= SAME_RESET_MS);
+  return now + (spent ? GUESS_DELAYS_MS[0]! : RESET_MARGIN_MS);
 }
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];

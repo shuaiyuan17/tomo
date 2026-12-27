@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ReplyContext, SendOptions, TurnRequest } from "./turn-request.js";
 import type { HandoffTicket } from "./session-links.js";
 import type { PromptContextTicket } from "./live-session-manager-deps.js";
+import type { SentPrompt } from "./context-view.js";
 import type { Channel, IncomingMessage, StopTyping } from "../channels/types.js";
 import { log } from "../logger.js";
 import { shortErrorMessage } from "../error-text.js";
@@ -24,7 +25,7 @@ import { suppressedAttachmentsNote, undeliveredBlockNote, unansweredNote, withhe
 import { Doorbell } from "./doorbell.js";
 import type { OwnerText } from "../i18n/index.js";
 import { formatVisibleError, isSafeguardError, type VisibleErrorKind } from "./api-errors.js";
-import type { UsageLimitHit } from "./usage-limit-reset.js";
+import type { UsageLimitHook } from "./usage-limit-reset.js";
 import { tellUsageLimit } from "./usage-limit-wakes.js";
 import { sleep } from "../sleep.js";
 import { turnRan, type TurnEndKind, type TurnOutcome } from "./turn-outcome.js";
@@ -57,7 +58,7 @@ export interface RunWithRetryRequest {
   /** Called as the CLI folds this steer into another request's turn (TurnRequest.onFolded). Observers only. */
   onFolded?: () => void;
   /** See MessageRequest.onPromptHandedOff. May fire once per attempt. */
-  onPromptHandedOff?: () => void;
+  onPromptHandedOff?: (sent?: SentPrompt) => void;
   /** See TurnInputOptions.onModelHolds. May start and end once per attempt. */
   onModelHolds?: SendOptions["onModelHolds"];
   /** The owner's /rewind stopped this turn (not another interrupt). */
@@ -236,7 +237,7 @@ interface TurnErrorPolicy {
    * Told when the turn failed on a usage limit or transient trouble, whatever the policy then does
    * with the error (agent/usage-limit-wakes.ts). True: a wake is armed for it. Must not throw.
    */
-  onUsageLimit?: (hit: UsageLimitHit) => boolean | void;
+  onUsageLimit?: UsageLimitHook;
 }
 
 /** The parts of an owner notice the spec builder knows (see SuppressedErrorReport). */
@@ -270,6 +271,8 @@ export interface TurnSpec {
   onRewound?: () => void;
   /** Set once the SDK has taken this turn's prompt (notes included). */
   promptTaken?: boolean;
+  /** How the transcript names the prompt the SDK last took for this turn (the retry's, when there was one). */
+  sentPrompt?: SentPrompt;
   /** Set when runWithRetry returned normally (the turn reached its result). */
   completed?: boolean;
   requestId?: string;
@@ -334,12 +337,11 @@ export interface TurnRunnerDeps {
   drainPendingNotes(sessionKey: string): string;
   /** Put drained notes back: the turn they were drained for never ran. */
   restorePendingNotes?(sessionKey: string, drained: string): void;
-  /** The turn the notes were drained for has ended: drop them from the
-   *  durable store (until now a crash re-delivers them). */
-  settlePendingNotes?(sessionKey: string, drained: string): void;
-  /** The prompt carrying the notes reached the model but the turn did not
-   *  finish normally: put them back, marked as possibly partly answered. */
-  restoreInterruptedPendingNotes?(sessionKey: string, drained: string): void;
+  /** The turn the notes were drained for has ended: drop them from the durable
+   *  store (a crash until now re-delivers them). `sent`: their prompt. */
+  settlePendingNotes?(sessionKey: string, drained: string, sent?: SentPrompt): void;
+  /** Their prompt reached the model but the turn did not finish normally: put them back, marked as possibly partly answered. */
+  restoreInterruptedPendingNotes?(sessionKey: string, drained: string, sent?: SentPrompt): void;
   /** A memory-change note for the key's live session (never durable: see
    *  PromptContextNotes.take), put ahead of the notes. */
   takePromptContextNote?(sessionKey: string): PromptContextTicket | undefined;
@@ -555,8 +557,8 @@ export class TurnRunner {
         // it ran (`notRun`), the SDK's pull notwithstanding: nothing read them.
         if (notes) {
           if (!spec.promptTaken || spec.replyContext?.notRun) this.deps.restorePendingNotes?.(spec.key, notes);
-          else if (spec.completed && !spec.shutdownInterrupted) this.deps.settlePendingNotes?.(spec.key, notes);
-          else this.deps.restoreInterruptedPendingNotes?.(spec.key, notes);
+          else if (spec.completed && !spec.shutdownInterrupted) this.deps.settlePendingNotes?.(spec.key, notes, spec.sentPrompt);
+          else this.deps.restoreInterruptedPendingNotes?.(spec.key, notes, spec.sentPrompt);
         }
         // Unlike the notes above, a stopped turn does not count as told: Stop
         // says this turn needs no further answer, not that the model took in
@@ -733,7 +735,7 @@ export class TurnRunner {
       hasShipped: () => spec.joined === true || spec.handedOff === true || sink.hasShipped(),
       replyContext: spec.replyContext,
       ...(spec.requestId && reply?.steer ? steerJoinHooks(spec) : {}),
-      onPromptHandedOff: () => { spec.promptTaken = true; spec.onPromptHandedOff?.(); }, onModelHolds: spec.onModelHolds,
+      onPromptHandedOff: (sent) => { spec.promptTaken = true; spec.sentPrompt = sent; spec.onPromptHandedOff?.(); }, onModelHolds: spec.onModelHolds,
       ...(spec.onRewound ? { onRewound: spec.onRewound } : {}),
       flushOnShutdown: sink.flushBlockTranscript,
       onShutdownInterrupted: () => {
@@ -804,9 +806,7 @@ export class TurnRunner {
     const wakeArmed = tellUsageLimit(spec.errors.onUsageLimit, response);
     if (!isSafeguardError(response)) this.deps.queuePendingErrorNote(spec.key, formatVisibleError(spec.errors.visibleError, response, "en"));
     if (spec.errors.response === "note-only") {
-      if (spec.errors.responseSuppressedLog) {
-        log.warn({ sessionKey: spec.key }, spec.errors.responseSuppressedLog);
-      }
+      if (spec.errors.responseSuppressedLog) log.warn({ sessionKey: spec.key }, spec.errors.responseSuppressedLog);
       this.reportSuppressed(spec, response, { wakeArmed });
       await stopTyping({ clear: true });
       return "failed";
@@ -1270,7 +1270,7 @@ export class TurnRunner {
     const target = spec.errors.ownerNotice;
     if (!target || !this.deps.reportSuppressedError) return;
     try {
-      const known: SuppressedErrorFacts = { ...(facts.apiError ? { apiError: facts.apiError } : {}), ...(facts.wakeArmed ? { wakeArmed: true } : {}) };
+      const known: SuppressedErrorFacts = { ...(facts.apiError ? { apiError: facts.apiError } : {}), ...(facts.wakeArmed ? { wakeArmed: facts.wakeArmed } : {}) };
       this.deps.reportSuppressedError(spec.key, target, detail, ...(Object.keys(known).length ? [known] as const : [] as const));
     } catch (err) {
       log.warn({ err, sessionKey: spec.key }, "Owner error notice failed");

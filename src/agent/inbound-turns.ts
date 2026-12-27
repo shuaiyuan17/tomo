@@ -409,10 +409,10 @@ export class InboundTurns {
         ...(isPassiveGroup ? { ownerNotice: this.deps.ownerNotices.ownerNoticeTarget(key, ownerT("notices")("suppressed.turn.message"), rawSessionKey(last.channel.name, last.message.chatId)) } : {}),
         // The group's own session only: the owner's has a heartbeat that reads what a limit kept it from.
         ...(!isDm && isGroupSessionKey(key) ? {
-          onUsageLimit: (hit: UsageLimitHit) => this.deps.usageLimitWakes.missed(key, hit, {
+          onUsageLimit: (hit: UsageLimitHit) => (this.deps.usageLimitWakes.missed(key, hit, {
             target: { channelName: replyChannel.name, chatId: replyChatId },
             addressed,
-          }),
+          }) ? "group" : undefined),
         } : {}),
         errorLogMessage: turn.errorLogMessage,
         steer: turn.steer,

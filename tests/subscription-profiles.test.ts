@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readProfileUsage, subscriptionProfileEnv, SubscriptionProfileMonitor } from "../src/agent/subscription-profiles.js";
+import { held, PASSED_PROBE, stubCredentialEnv } from "./helpers/credential-env.js";
 
 const primary = { name: "Primary", configDir: "/profiles/one" };
 const backup = { name: "Backup", configDir: "/profiles/two" };
@@ -165,6 +166,27 @@ describe("Claude Code subscription profiles", () => {
     });
     expect(base.CLAUDE_CONFIG_DIR).toBe("/previous");
     expect(base.ANTHROPIC_API_KEY).toBe("fixture");
+  });
+
+  it("reads a profile's usage with its own folder, and none of the inherited names that choose another account or no CLI gets", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tomo-profile-env-"));
+    const cli = join(dir, "claude");
+    writeFileSync(cli, [
+      `#!${process.execPath}`,
+      `require("node:fs").writeFileSync(${JSON.stringify(join(dir, "env.json"))}, JSON.stringify(process.env));`,
+      "console.log(JSON.stringify({type:'control_response',response:{request_id:'usage',subtype:'success',response:{rate_limits_available:true,rate_limits:{seven_day:{utilization:12}}}}}));",
+    ].join("\n"), { mode: 0o700 });
+    try {
+      const { every, profile } = stubCredentialEnv();
+      expect(await readProfileUsage(primary, cli)).toEqual({ weekly: { percent: 12 } });
+      const seen = JSON.parse(readFileSync(join(dir, "env.json"), "utf8")) as Record<string, string>;
+      expect(held(seen, [...every, ...profile])).toEqual([]);
+      expect(seen[PASSED_PROBE]).toBe(`probe-fake-${PASSED_PROBE}`);
+      expect(seen.CLAUDE_CONFIG_DIR).toBe(primary.configDir);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("requests only official structured plan data from the selected CLI process and discards other frames", async () => {

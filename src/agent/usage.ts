@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { resolveClaudeExecutable } from "./claude-login.js";
 import { credentialFailureText, readClaudeCredentials, UsageCredentialError, type ClaudeCredentials } from "./usage-credentials.js";
 import { formatUsageReport, type UsageResponse } from "./usage-format.js";
-import { inheritedEnv } from "../child-env.js";
+import { childEnv } from "../child-env.js";
+import { withoutCredentialEnv } from "./cli-credential-env.js";
 import { CROSS_SESSION_CLI_ARGS } from "./cross-session-guard.js";
 
 export { keychainErrorMessage } from "./usage-credentials.js";
@@ -325,7 +326,8 @@ export function runClaudeRefresh(
         cwd: opts.cwd ?? tmpdir(),
         // stdin ignored: `-p` would otherwise wait on an open stdin pipe.
         stdio: ["ignore", "ignore", "ignore"],
-        env: inheritedEnv(),
+        // The default login's: without what no Claude CLI child inherits (cli-credential-env.ts).
+        env: withoutCredentialEnv(childEnv(), "any"),
       });
     } catch {
       settle("failed_to_start");

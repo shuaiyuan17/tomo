@@ -1,4 +1,6 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { config } from "../src/config.js";
@@ -169,8 +171,8 @@ function fakeCredentialEnv(elsewhere: string, scopes: readonly string[]): Record
   return Object.fromEntries(Object.entries(CLI_CREDENTIAL_ENV)
     .filter(([name, [scope]]) => scopes.includes(scope) && name !== "ANTHROPIC_BASE_URL" && name !== "ANTHROPIC_API_KEY")
     .map(([name]) => [name,
-      /^CLAUDE_CODE_USE_|^CLAUDE_CODE_(?:ASSUME_FIRST_PARTY_BASE_URL|PROVIDER_MANAGED_BY_HOST|LAUNCHER_RUNS_API_KEY_HELPER)$/.test(name) ? "1"
-        : /(?:BASE_URL|_BASE|OAUTH_URL)$/.test(name) ? elsewhere
+      /^CLAUDE_CODE_USE_|^_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL$|^CLAUDE_CODE_(?:PROVIDER_MANAGED_BY_HOST|LAUNCHER_RUNS_API_KEY_HELPER)$/.test(name) ? "1"
+        : /(?:_URL|_BASE)$/.test(name) ? elsewhere
           : /(?:_FD|FILE_DESCRIPTOR)$/.test(name) ? "9"
             : `probe-fake-${name}`]));
 }
@@ -201,6 +203,32 @@ describe("credentials in the daemon's environment, against the CLI a session get
     expect(shell.text).not.toContain(elsewhere.url);
     expect(auth(api)).toEqual(api.requests.map(() => ({ authorization: `Bearer ${LOGIN}`, apiKey: undefined, fake: [] })));
     expect([...elsewhere.requests, ...elsewhere.side, ...elsewhere.other]).toEqual([]);
+  });
+
+  it("ANTHROPIC_UNIX_SOCKET: a subscription profile's session calls the API it was given, and nothing reaches the socket", async () => {
+    // The socket's path must fit a unix socket's (about 100 bytes): not under the probe's dirs.
+    const dir = mkdtempSync(join(tmpdir(), "sock-"));
+    const socketRequests: string[] = [];
+    const server: Server = createServer((request, response) => {
+      socketRequests.push(`${request.method} ${request.url} ${request.headers.authorization ?? ""}`);
+      response.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "probe socket" } }));
+    });
+    await new Promise<void>((resolve) => server.listen(join(dir, "api.sock"), resolve));
+    try {
+      const api = await fakeApi();
+      vi.stubEnv("ANTHROPIC_UNIX_SOCKET", join(dir, "api.sock"));
+      const s = openTomoSession(api, OWNER, { subscriptionProfile: PROFILE }, { inherit: ["ANTHROPIC_UNIX_SOCKET"], env: { ANTHROPIC_API_KEY: undefined, CLAUDE_CODE_OAUTH_TOKEN: LOGIN } });
+      expect(s.options.env?.ANTHROPIC_UNIX_SOCKET, "Tomo hands it to a profile's CLI").toBeUndefined();
+      s.send("go");
+      await waitFor("a request, to the API or the socket", () => api.requests.length > 0 || socketRequests.length > 0, s.trace);
+      expect(socketRequests, "the CLI sent its model call, with the login, to the socket").toEqual([]);
+      await turn(api, s, [{ text: "done" }]);
+      expect(auth(api)).toEqual([{ authorization: `Bearer ${LOGIN}`, apiKey: undefined, fake: [] }]);
+      expect(socketRequests).toEqual([]);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("a group's session on the default login inherits none of those no CLI gets, and signs in with that login", async () => {

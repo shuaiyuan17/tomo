@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { errorMessage } from "../error-text.js";
-import { childEnv, inheritedEnv } from "../child-env.js";
+import { childEnv } from "../child-env.js";
+import { withoutCredentialEnv } from "./cli-credential-env.js";
 import { CROSS_SESSION_CLI_ARGS } from "./cross-session-guard.js";
 
 const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
@@ -287,21 +288,24 @@ function parseUrl(text: string): URL | null {
 /**
  * The env for `claude auth login` behind /login: full sign-in link, no
  * browser (BROWSER=true), since the owner opens the link in a chat and nobody
- * may be at this machine. `tomo login` runs the CLI itself.
+ * may be at this machine. Without the credentials no Claude CLI child inherits
+ * (cli-credential-env.ts): the login it writes is the one the sessions read.
+ * `tomo login` runs the CLI itself, in the owner's terminal.
  */
 export function claudeLoginEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return { ...childEnv(env), [FULL_SIGN_IN_LINK_ENV]: "1", BROWSER: "true" };
+  return { ...withoutCredentialEnv(childEnv(env), "any"), [FULL_SIGN_IN_LINK_ENV]: "1", BROWSER: "true" };
 }
 
 /** The verification call's arguments; exported for tests. */
 export const CLAUDE_VERIFY_ARGS = ["-p", "Reply with exactly OK.", "--safe-mode", "--no-session-persistence", "--tools", "", ...CROSS_SESSION_CLI_ARGS] as const;
 
+/** A real model call on the default login, with the environment a session on it gets (cli-credential-env.ts). */
 export function verifyClaudeLogin(): Promise<void> {
   return new Promise((resolve, reject) => {
     execFile(
       resolveClaudeExecutable(),
       [...CLAUDE_VERIFY_ARGS],
-      { timeout: 60_000, env: inheritedEnv() },
+      { timeout: 60_000, env: withoutCredentialEnv(childEnv(), "any") },
       (err, stdout, stderr) => {
         if (!err) {
           resolve();

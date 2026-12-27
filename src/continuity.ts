@@ -130,17 +130,17 @@ export class ContinuityRunner {
       }
     }
 
-    let scriptLine = "";
-    if (this.script) {
-      scriptLine = `\n\n${await runContinuityScript(this.script)}`;
-    }
-
-    const prompt = formatTomoEvent(
+    const scriptOutput = this.script ? await runContinuityScript(this.script) : undefined;
+    const body = `It is ${timestamp}.${weatherLine} Read CONTINUITY.md. This is free time — reflect, research, or prepare something useful.`;
+    // The weather service's answer and the script's output come from outside.
+    const compose = (older: readonly string[]): string => formatTomoEvent(
       "heartbeat",
-      // The weather service's answer and the script's output come from outside.
-      neutralizeTomoEventTags(`It is ${timestamp}.${weatherLine} Read CONTINUITY.md. This is free time — reflect, research, or prepare something useful.${scriptLine}`),
+      neutralizeTomoEventTags(`${body}${scriptOutput !== undefined ? `\n\n${scriptOutput}` : ""}${older.length > 0
+        ? `\n\nWhile this session could not take automated turns, earlier heartbeats' script printed (oldest first):\n\n${older.join("\n\n")}`
+        : ""}`),
       { ts: now },
     );
+    const prompt = compose([]);
 
     log.info({
       city: this.city,
@@ -150,8 +150,9 @@ export class ContinuityRunner {
     watchBus.publish({ type: "heartbeat" });
 
     try {
-      // A script's output may say something once (a reminder, an alert), so such a heartbeat is not replaced by the next.
-      await this.agent.handleContinuity(prompt, { replaceable: this.script === null });
+      // A script's output may say something once (a reminder, an alert): a
+      // newer heartbeat that runs in this one's place carries it, with its time.
+      await this.agent.handleContinuity(prompt, scriptOutput !== undefined ? { carry: { text: `[${timestamp}] ${scriptOutput}`, compose } } : {});
       log.info("Continuity heartbeat completed");
     } catch (err) {
       log.error({ err }, "Continuity heartbeat failed");

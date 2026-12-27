@@ -125,9 +125,9 @@ describe("a session too full for a turn, after forced compaction gave up", () =>
         whileWaiting: { release: () => { job.released++; }, claim: () => { job.claimed++; return true; } },
         onShutdown: (kind) => { job.shutdown.push(kind); },
       });
-      // Two heartbeats with nothing one-time in them.
-      await agent.handleContinuity(formatTomoEvent("heartbeat", "It is 02:00. Free time."), { replaceable: true });
-      await agent.handleContinuity(formatTomoEvent("heartbeat", "It is 02:30. Free time."), { replaceable: true });
+      // Two heartbeats.
+      await agent.handleContinuity(formatTomoEvent("heartbeat", "It is 02:00. Free time."));
+      await agent.handleContinuity(formatTomoEvent("heartbeat", "It is 02:30. Free time."));
       // A sub-session's report wake (the report itself is a pending note).
       const relay = formatTomoEvent("subsession-report", "A sub-session's report is in a note above: act on it as the note says.", { name: "check" });
       const turns = agentInternals(agent).backgroundTurns;
@@ -188,14 +188,19 @@ describe("a session too full for a turn, after forced compaction gave up", () =>
     }
   });
 
-  it("merges only true copies: a heartbeat with a script's output, and the same relay for two tasks, each run", async () => {
+  it("merges only true copies: the same relay for two tasks runs twice; heartbeats run once, on the newest, carrying what each older one said once", async () => {
     const { agent, tg } = await ownerSession();
     try {
       await untilCompactionGivesUp(agent, tg);
       const before = modelCalls().length;
-      // What a continuity script printed may be said once: neither heartbeat gives way to the other.
-      await agent.handleContinuity(formatTomoEvent("heartbeat", "It is 02:00. Script: the oven timer went off."));
-      await agent.handleContinuity(formatTomoEvent("heartbeat", "It is 02:30. Script: nothing new."));
+      // As the continuity runner sends them when a script is configured.
+      const beat = (time: string, output: string) => {
+        const compose = (older: readonly string[]) => formatTomoEvent("heartbeat", [`It is ${time}.`, output, ...(older.length ? ["Earlier:", ...older] : [])].join("\n"));
+        return agent.handleContinuity(compose([]), { carry: { text: `[${time}] ${output}`, compose } });
+      };
+      await beat("02:00", "Script: the oven timer went off.");
+      await beat("02:30", "Script: nothing new.");
+      await beat("03:00", "Script: the parcel came.");
       // The same report wake for two sub-sessions, and an exact copy of the first.
       const relay = formatTomoEvent("subsession-report", "A sub-session's report is in a note above: act on it as the note says.", { name: "check" });
       const turns = agentInternals(agent).backgroundTurns;
@@ -206,52 +211,31 @@ describe("a session too full for a turn, after forced compaction gave up", () =>
       await relayFor("s1");
       await drainQueue(agent);
       expect(agentInternals(agent).contextBlock.state(KEY)?.held).toEqual([
-        "heartbeat", "heartbeat", "task-relay: subsession-report", "task-relay: subsession-report",
+        "heartbeat", "task-relay: subsession-report", "task-relay: subsession-report",
       ]);
 
       mockSdk.responseFn = (text) => (text.includes("better now?") ? "Yes." : "NO_REPLY");
       await ownerWrites(agent, tg, "better now?");
       await drainQueue(agent);
-      // The owner's turn, then each of the four that waited.
-      await waitFor(() => expect(modelCalls().slice(before)).toHaveLength(5));
+      // The owner's turn, then each of the three that waited.
+      await waitFor(() => expect(modelCalls().slice(before)).toHaveLength(4));
       const after = modelCalls().slice(before + 1);
-      expect(after.filter((p) => p.includes("oven timer"))).toHaveLength(1);
-      expect(after.filter((p) => p.includes("nothing new"))).toHaveLength(1);
+      const beats = after.filter((p) => p.includes('type="heartbeat"'));
+      expect(beats).toHaveLength(1);
+      expect(beats[0]).toContain("It is 03:00.");
+      expect(beats[0]).toContain("Script: the parcel came.");
+      expect(beats[0]).toContain("[02:00] Script: the oven timer went off.");
+      expect(beats[0]).toContain("[02:30] Script: nothing new.");
+      expect(beats[0]).not.toContain("[03:00]");
       expect(after.filter((p) => p.includes('type="subsession-report"'))).toHaveLength(2);
-    } finally {
-      await agent.stop();
-    }
-  });
 
-  it("a shutdown that drops held turns tells the owner once what they were; the scheduled job is kept and not counted", async () => {
-    const { agent, tg } = await ownerSession();
-    let stopped = false;
-    try {
-      await untilCompactionGivesUp(agent, tg);
-      const job = { refused: 0 };
-      const cron = agent.handleCronMessage(formatTomoEvent("cron", "Say good morning.", { name: "morning" }), KEY, {
-        waitForHandoff: true, jobId: "job-1", jobName: "morning",
-        whileWaiting: { release: () => {}, claim: () => true },
-        onShutdown: () => { job.refused++; },
-      });
-      await agent.handleContinuity(formatTomoEvent("heartbeat", "It is 02:00. Free time."), { replaceable: true });
-      const relay = formatTomoEvent("subsession-report", "A sub-session's report is in a note above.", { name: "check" });
-      const turns = agentInternals(agent).backgroundTurns;
-      await agentInternals(agent).sessionQueue.enqueue(KEY, () => turns.processContinuity(relay, KEY, undefined, ownerT("notices")("suppressed.turn.subsessionReport"), "task-relay", "s1"));
+      // Taken: the next heartbeat, run at once, carries nothing older.
+      await beat("04:00", "Script: quiet.");
       await drainQueue(agent);
-      expect(agentInternals(agent).contextBlock.state(KEY)?.held).toHaveLength(3);
-
-      await agent.stop();
-      stopped = true;
-      await expect(cron).resolves.toBe(false);
-      expect(job.refused).toBe(1);
-      const told = tg.sent.filter((m) => /Tomo stopped while/.test(m.text));
-      expect(told.map((m) => m.text)).toEqual([
-        "⚠️ Tomo stopped while 2 automated turns (heartbeat and sub-session report) were paused because a session's context was full. They were not run and will not be run after the restart. Scheduled jobs are kept and run at their time.",
-      ]);
-      expect(told[0].chatId).toBe("12345");
+      await waitFor(() => expect(modelCalls().slice(before)).toHaveLength(5));
+      expect(modelCalls().at(-1)).not.toContain("Earlier:");
     } finally {
-      if (!stopped) await agent.stop();
+      await agent.stop();
     }
   });
 

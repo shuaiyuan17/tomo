@@ -13,6 +13,7 @@ import { mcpConnectionStatusPath, seenMcpServerNames } from "./mcp/connection-st
 import { log } from "./logger.js";
 import { startChannels } from "./agent/channel-starter.js";
 import { heldDroppedNotice } from "./agent/force-compactor.js";
+import type { HeartbeatCarry } from "./agent/background-turns.js";
 import type { ChannelHealth } from "./startup-report.js";
 import type { InboxRecord } from "./agent/durable-inbox.js";
 import type { ReplayOutcome } from "./agent/inbound-replay.js";
@@ -229,8 +230,8 @@ export class Agent {
     return this.parts.backgroundTurns.handleCronMessage(message, sessionKey, options);
   }
 
-  /** `replaceable`: a held heartbeat may give way to a newer one (BackgroundTurns.handleContinuity). */
-  async handleContinuity(prompt: string, opts?: { replaceable?: boolean }): Promise<void> {
+  /** `carry`: what this heartbeat says once, kept if a newer one runs in its place (BackgroundTurns.handleContinuity). */
+  async handleContinuity(prompt: string, opts?: { carry?: HeartbeatCarry }): Promise<void> {
     return this.parts.backgroundTurns.handleContinuity(prompt, opts);
   }
 

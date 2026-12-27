@@ -95,6 +95,22 @@ function continuityTurnKind(prompt: string, usageSource: UsageSource): string {
   return type && type !== usageSource ? `${usageSource}: ${type}` : usageSource;
 }
 
+/**
+ * What a heartbeat says once (a continuity script's output), and how its
+ * prompt reads with the older heartbeats' texts that merged into it while
+ * the session was held (ContinuityRunner composes it).
+ */
+export interface HeartbeatCarry {
+  text: string;
+  compose(older: readonly string[]): string;
+}
+
+/** A heartbeat in the queue: its place in order, and what it carries. */
+interface HeldHeartbeat {
+  id: number;
+  carry?: HeartbeatCarry;
+}
+
 function continuityCategory(usageSource: UsageSource): HeldTurnCategory {
   if (usageSource === "heartbeat") return "heartbeat";
   if (usageSource === "task-relay") return "subsessionReport";
@@ -114,6 +130,10 @@ function continuityCategory(usageSource: UsageSource): HeldTurnCategory {
  * (`createUnownedTurnRequest`), and `task:` keys (the sub-session service).
  */
 export class BackgroundTurns {
+  private heartbeatSeq = 0;
+  /** Per key, the one-time texts of heartbeats not run yet, in order (handleContinuity). */
+  private readonly heartbeatCarry = new Map<string, Array<{ id: number; text: string }>>();
+
   constructor(private readonly deps: BackgroundTurnsDeps) {}
 
   /** Handle a cron-triggered message (queued per session key). Never rejects. */
@@ -131,12 +151,13 @@ export class BackgroundTurns {
       });
   }
 
-  /** A continuity heartbeat: runs on the owner's session, else the first channel's last chat (queued). */
   /**
-   * `replaceable`: the prompt carries nothing a newer heartbeat does not (no
-   * continuity script's output), so a held one gives way to the newest.
+   * A continuity heartbeat: runs on the owner's session, else the first
+   * channel's last chat (queued). Held heartbeats are one turn, on the newest
+   * clock; `carry` is what this one says once (a continuity script's output),
+   * handed to the newest when it runs in its place.
    */
-  async handleContinuity(prompt: string, opts: { replaceable?: boolean } = {}): Promise<void> {
+  async handleContinuity(prompt: string, opts: { carry?: HeartbeatCarry } = {}): Promise<void> {
     const dmKey = this.deps.router.ownerSessionKey();
     let key: string;
 
@@ -150,8 +171,9 @@ export class BackgroundTurns {
       key = rawSessionKey(channel.name, chatId);
     }
 
-    const replaceable = opts.replaceable === true;
-    return this.deps.enqueueForSession(key, () => this.processContinuity(prompt, key, undefined, ownerT("notices")("suppressed.turn.heartbeat"), "heartbeat", undefined, undefined, replaceable))
+    const heartbeat: HeldHeartbeat = { id: ++this.heartbeatSeq, ...(opts.carry ? { carry: opts.carry } : {}) };
+    if (opts.carry) this.carriedFor(key).push({ id: heartbeat.id, text: opts.carry.text });
+    return this.deps.enqueueForSession(key, () => this.processContinuity(prompt, key, undefined, ownerT("notices")("suppressed.turn.heartbeat"), "heartbeat", undefined, undefined, heartbeat))
       .then(() => {})
       .catch((err) => {
         log.error({ err, sessionKey: key }, "Continuity failed in queue");
@@ -207,14 +229,13 @@ export class BackgroundTurns {
     taskId?: string,
     /** A summoned group's restart notice that already waited for the owner's session. */
     waiting?: WaitingTurn,
-    /** A heartbeat that carries nothing one-time (BackgroundTurns.handleContinuity). */
-    replaceable = false,
+    /** A continuity heartbeat (BackgroundTurns.handleContinuity). */
+    heartbeat?: HeldHeartbeat,
   ): Promise<TurnEnd> {
-    // Merging drops every prompt but the newest, so only true copies merge:
-    // the same everything, down to the deferred row. A heartbeat differs from
-    // the next only by its clock, so one waits, on the newest, unless it
-    // carries something one-time.
-    const coalesce = replaceable && eventTypeOf(prompt) === "heartbeat"
+    // Merging runs only the newest prompt, so only true copies merge: the
+    // same everything, down to the deferred row. Heartbeats differ by their
+    // clock: one waits, on the newest, carrying what the older ones said once.
+    const coalesce = heartbeat
       ? "heartbeat"
       : JSON.stringify([usageSource, turnKind, taskId ?? null, audiences ?? null, waiting?.rowId ?? null, prompt]);
     return this.deps.contextBlock.through(key, {
@@ -223,17 +244,39 @@ export class BackgroundTurns {
       kept: waiting?.rowId !== undefined,
       coalesce,
     }, async () => {
+      if (heartbeat) prompt = this.withCarried(key, prompt, heartbeat);
       if (audiences?.some((a) => isGroupSessionKey(a))) {
         return this.runGroupBackgroundTurn(
           key,
           restartBackgroundTurn(prompt, audiences),
-          { run: (again) => this.processContinuity(prompt, key, audiences, turnKind, usageSource, taskId, again, replaceable) },
+          { run: (again) => this.processContinuity(prompt, key, audiences, turnKind, usageSource, taskId, again) },
           waiting,
           (hooks) => this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId, hooks),
         );
       }
       return this.runContinuity(prompt, key, audiences, turnKind, usageSource, taskId);
     });
+  }
+
+  private carriedFor(key: string): Array<{ id: number; text: string }> {
+    let list = this.heartbeatCarry.get(key);
+    if (!list) this.heartbeatCarry.set(key, list = []);
+    return list;
+  }
+
+  /**
+   * The prompt this heartbeat runs on: its own, or, when older heartbeats
+   * merged into it while held, one composed with what each of them said
+   * once. Their texts are taken, so none is told twice.
+   */
+  private withCarried(key: string, prompt: string, heartbeat: HeldHeartbeat): string {
+    const list = this.heartbeatCarry.get(key);
+    if (!list) return prompt;
+    const older = list.filter((c) => c.id < heartbeat.id).map((c) => c.text);
+    const rest = list.filter((c) => c.id > heartbeat.id);
+    if (rest.length > 0) this.heartbeatCarry.set(key, rest);
+    else this.heartbeatCarry.delete(key);
+    return older.length > 0 && heartbeat.carry ? heartbeat.carry.compose(older) : prompt;
   }
 
   /**

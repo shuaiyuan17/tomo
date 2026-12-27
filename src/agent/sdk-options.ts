@@ -426,10 +426,17 @@ function withoutTools<T extends { settings: Record<string, unknown>; plugins?: u
  *  CLAUDE_CODE_DISABLE_CRON: with its cron tools disallowed (CLI_SCHEDULER_TOOLS)
  *  the CLI still runs the jobs in the workspace's `.claude/scheduled_tasks.json`,
  *  in whichever session it is, a group's too; the owner's job prompt would
- *  start a turn there. */
+ *  start a turn there.
+ *  CLAUDE_CODE_EAGER_FLUSH: without it the CLI writes a turn's message to the
+ *  session file on a timer, about 90 ms after the model request, so a SIGKILL
+ *  in that window loses the message, and a new conversation linked at `init`
+ *  (linkAtInit) has nothing to resume. With it the message is in the file by
+ *  `init`. It does not cover tool calls and results, which stay on the timer
+ *  (docs/cli-contract.md, finding 4). */
 const ALWAYS_ON_SDK_ENV = {
   CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
   CLAUDE_CODE_DISABLE_CRON: "1",
+  CLAUDE_CODE_EAGER_FLUSH: "1",
 } as const;
 
 /**

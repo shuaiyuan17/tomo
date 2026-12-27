@@ -286,6 +286,38 @@ describe("a session too full for a turn, after forced compaction gave up", () =>
     }
   });
 
+  it("a shutdown that drops held turns tells the owner once what they were; the scheduled job is kept and not counted", async () => {
+    const { agent, tg } = await ownerSession();
+    let stopped = false;
+    try {
+      await untilCompactionGivesUp(agent, tg);
+      const job = { refused: 0 };
+      const cron = agent.handleCronMessage(formatTomoEvent("cron", "Say good morning.", { name: "morning" }), KEY, {
+        waitForHandoff: true, jobId: "job-1", jobName: "morning",
+        whileWaiting: { release: () => {}, claim: () => true },
+        onShutdown: () => { job.refused++; },
+      });
+      await agent.handleContinuity(formatTomoEvent("heartbeat", "It is 02:00. Free time."));
+      const relay = formatTomoEvent("subsession-report", "A sub-session's report is in a note above.", { name: "check" });
+      const turns = agentInternals(agent).backgroundTurns;
+      await agentInternals(agent).sessionQueue.enqueue(KEY, () => turns.processContinuity(relay, KEY, undefined, ownerT("notices")("suppressed.turn.subsessionReport"), "task-relay", "s1"));
+      await drainQueue(agent);
+      expect(agentInternals(agent).contextBlock.state(KEY)?.held).toHaveLength(3);
+
+      await agent.stop();
+      stopped = true;
+      await expect(cron).resolves.toBe(false);
+      expect(job.refused).toBe(1);
+      const told = tg.sent.filter((m) => /Tomo stopped while/.test(m.text));
+      expect(told.map((m) => m.text)).toEqual([
+        "⚠️ Tomo stopped while 2 automated turns (heartbeat and sub-session report) were paused for a full context. They were dropped and will not run after the restart. Scheduled jobs stay due.",
+      ]);
+      expect(told[0].chatId).toBe("12345");
+    } finally {
+      if (!stopped) await agent.stop();
+    }
+  });
+
   it("the owner's turn that gets an answer opens it even when the usage reading cannot be had", async () => {
     const { agent, tg } = await ownerSession();
     try {

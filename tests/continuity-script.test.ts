@@ -1,11 +1,30 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContinuityRunner } from "../src/continuity.js";
-import { runContinuityScript, type ContinuityScriptConfig } from "../src/continuity-script.js";
+import { DEFAULT_CONTINUITY_SCRIPT_TIMEOUT_MS, runContinuityScript, type ContinuityScriptConfig } from "../src/continuity-script.js";
 import { log } from "../src/logger.js";
 import { watchBus } from "../src/watch/bus.js";
+
+/**
+ * The runner's trigger watcher, with the event handed over by the test. On
+ * macOS fs.watch goes through FSEvents, whose delivery has no bound: a new
+ * watcher's first event took a median 0.25 s on a quiet machine and over 10 s
+ * on a loaded one, and closing a watcher blocks the thread until FSEvents
+ * answers. What the runner does with an event is what is tested here.
+ */
+const watched = vi.hoisted(() => [] as Array<{ dir: string; listener: (event: string, filename: string | null) => void }>);
+vi.mock("node:fs", async (original) => {
+  const real = await original<typeof import("node:fs")>();
+  return {
+    ...real,
+    watch: (dir: string, listener: (event: string, filename: string | null) => void) => {
+      watched.push({ dir, listener });
+      return { close: () => {} };
+    },
+  };
+});
 
 let tmpDir: string;
 
@@ -17,10 +36,11 @@ afterEach(() => {
   rmSync(tmpDir, { recursive: true, force: true });
 });
 
+/** The production timeout: only the test about timing out sets a short one, so a slow spawn on a loaded machine is not read as a hung script. */
 function scriptConfig(path: string, overrides: Partial<ContinuityScriptConfig> = {}): ContinuityScriptConfig {
   return {
     path,
-    timeoutMs: 1_000,
+    timeoutMs: DEFAULT_CONTINUITY_SCRIPT_TIMEOUT_MS,
     maxOutputChars: 2_000,
     ...overrides,
   };
@@ -94,15 +114,19 @@ describe("runContinuityScript", () => {
     // and a backgrounded grandchild inherits them. Resolving on it, one
     // `sleep 30 &` in the user's status script would stop the heartbeat for
     // thirty seconds, and a daemon started the same way would stop it forever.
-    const path = writeScript("background.sh", "#!/bin/sh\nsleep 30 &\necho done-now\nexit 0\n");
+    const pidFile = join(tmpDir, "background.pid");
+    const path = writeScript("background.sh", `#!/bin/sh\nsleep 30 &\necho $! > ${pidFile}\necho done-now\nexit 0\n`);
 
-    const startedAt = Date.now();
-    const result = await runContinuityScript(scriptConfig(path, { timeoutMs: 20_000 }));
-    const elapsed = Date.now() - startedAt;
-
-    expect(result).toContain("status: completed successfully");
-    expect(result).toContain("done-now");
-    expect(elapsed).toBeLessThan(10_000);
+    const result = await runContinuityScript(scriptConfig(path));
+    const grandchild = Number(readFileSync(pidFile, "utf-8").trim());
+    try {
+      expect(result).toContain("status: completed successfully");
+      expect(result).toContain("done-now");
+      // Proof it did not wait for 'close': the grandchild holding the pipes is still running.
+      expect(isRunning(grandchild)).toBe(true);
+    } finally {
+      try { process.kill(grandchild, "SIGKILL"); } catch { /* already gone */ }
+    }
   });
 
   it("kills the whole process group when the script times out", async () => {
@@ -241,27 +265,33 @@ describe("ContinuityRunner", () => {
       scriptConfig(path),
       { triggerDir },
     );
-    let triggerInterval: ReturnType<typeof setInterval> | null = null;
+    watched.length = 0;
 
     try {
       runner.start();
+      expect(watched.map((w) => w.dir)).toEqual([triggerDir]);
+      const [{ listener }] = watched;
       const triggerFile = join(triggerDir, "continuity.trigger");
-      triggerInterval = setInterval(() => {
-        writeFileSync(triggerFile, String(Date.now()));
-      }, 25);
 
-      await vi.waitFor(() => {
-        expect(handleContinuity.mock.calls.length).toBeGreaterThanOrEqual(1);
-      });
+      // Another file, or an event for a trigger already taken: nothing runs.
+      writeFileSync(join(triggerDir, "other"), "x");
+      listener("rename", "other");
+      listener("rename", "continuity.trigger");
 
+      writeFileSync(triggerFile, String(Date.now()));
+      listener("rename", "continuity.trigger");
+      expect(existsSync(triggerFile)).toBe(false);
+
+      // The heartbeat runs the script, a real process: allowed more than
+      // waitFor's default 1 s for a machine busy enough to start it slowly.
+      await vi.waitFor(() => expect(handleContinuity).toHaveBeenCalledTimes(1), { timeout: 5_000 });
       const prompt = handleContinuity.mock.calls[0][0] as string;
       expect(prompt).toContain("Continuity script result:");
       expect(prompt).toContain("manual-output");
     } finally {
-      if (triggerInterval) clearInterval(triggerInterval);
       runner.stop();
     }
-  });
+  }, 10_000);
 
   it("adds the weather line when a city is configured, and leaves it out when the lookup fails", async () => {
     const fetchMock = vi.fn()

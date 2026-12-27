@@ -631,15 +631,15 @@ export function buildAgentParts(state: AgentState) {
   const forceCompactor = new ForceCompactor({
     hold: (key) => liveSessionManager.holdForForceCompact(key),
     quiesce: (hold, beforeClose) => liveSessionManager.quiesceForForceCompact(hold, beforeClose),
+    sdkSessionId: (key) => sessions.getSdkSessionId(key),
     markInterrupted: (key) => runningAgents ? runningAgents.markSessionInterrupted(key) : [],
     sessionClosed: (key) => runningAgents?.sessionClosed(key),
-    compact: ({ key, sdkSessionId, contextUsed, contextMax, signal }) => forceCompactSession({
+    compact: ({ key, sdkSessionId, contextUsed, contextMax, provenOver, archiveUnclear, signal }) => forceCompactSession({
       sdkSessionId,
       sdkSessionsDir: config.sdkSessionsDir,
       sessionsDir: config.sessionsDir,
       workspaceDir: config.workspaceDir,
-      contextUsed,
-      contextMax,
+      contextUsed, contextMax, provenOver, archiveUnclear,
       freshTail: config.lcm.dailyFreshTail,
       summarize: sdkForceSummarizer({
         model: config.lcm.forceCompactModel,

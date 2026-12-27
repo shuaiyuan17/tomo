@@ -32,6 +32,24 @@ To see a test fail the way it does on CI, slow the browser down:
 `TOMO_E2E_CPU_SLOWDOWN=20 npx vitest run --config vitest.e2e.config.ts tests/e2e/<file>`
 (Chrome's CPU throttling on every page, `tests/setup/e2e-cpu-slowdown.ts`). Run one browser at a time.
 
+## The rules for a unit test
+
+The same, without a lint rule to hold them (below):
+
+- **Wait on the condition**, with `vi.waitFor` / `expect.poll`. Their default timeout is 1 s: a wait
+  around a spawned process gets a longer one, said why on its line.
+- **No budget in ms around a wait.** "Returned before X" is an order (a flag X sets, read when the
+  call returns: timers fire in order however loaded the machine), not `Date.now() - started`.
+- **`fs.watch` is not a test's clock on macOS.** It goes through FSEvents: a new watcher's first
+  event took a median 0.25 s on a quiet machine and over 10 s on a loaded one, and `close()` blocks
+  the whole thread until FSEvents answers (median 6 ms, but 1.3 s at p90 and 3.9 s at worst on a
+  loaded one). inotify on Linux has neither, so CI does not show it. A test of what code does
+  with a watch event hands the event over itself (`tests/continuity-script.test.ts` stubs
+  `watch`); a test of something else stubs the part that watches (`tests/web-startup.test.ts`
+  stubs the home).
+- **Stop what the test started.** A daemon part left running keeps its timers and watchers into
+  the next test, on folders `afterEach` deleted.
+
 ## Quarantine
 
 For a flake that could not be fixed yet, and only that: add it to `tests/e2e/quarantine.json` with
@@ -76,3 +94,41 @@ The remaining bare waits in the suppressions are mostly windows of absence that 
 reason written down; the riskiest synchronisers left are `drawn()` in `home.e2e.ts` (1.8 s for the
 room's walks and fades; it needs an idle signal from the room), `chat-order.e2e.ts`, and
 `message-menu.e2e.ts`, whose long-press `hold()` is 520 ms against a 450 ms threshold.
+
+## What was found (2026-12-27)
+
+Two unit test files that failed on a loaded machine and passed alone. Reproduced by running the
+file 20 to 30 times with two workers while busy loops held every core.
+
+| Test | Before | Cause | Now |
+|---|---|---|---|
+| `continuity-script` › the manual trigger file | 6 of 25 runs | test: waited 1 s (`vi.waitFor`'s default) for an FSEvents event; with 10 s it still failed when the machine was busy enough | the test hands the runner the watch event; 0 of 30 |
+| `web-startup`, a different test each time | 2 of 17 runs (5 s timeouts, then the next test failing on the one left running) | test: every `tomo start` here ran the real home, whose watchers' `close()` blocked the thread (2 to 3.5 s a test in the CPU profiles; single tests took up to 22 s), from its own stop and from earlier tests' homes polling folders `afterEach` had deleted | the home is a stand-in like the other parts; 0 of 30 |
+| `voice-reply` › gives up without waiting out the cap; the Ogg copy in the cap | not seen failing | test: `Date.now() - started` under 650 ms against a 700 ms synthesis, and 400 against 500 | asserts the synthesis or copy had not finished when the call returned |
+
+In `continuity-script` the scripts' own timeout is the production 30 s (a short one only where
+timing out is the point), and the background-child test checks the child is still running when the
+call returns, then kills it, instead of timing it and leaving a `sleep 30` behind.
+
+Not changed:
+
+- `home-store`, `home-status`, `home-web`, `home-tool` start a real home each test and close its
+  three watchers in `afterEach`: on a loaded machine a test of a few ms took 4 to 5 s, all of it in
+  the hooks (10 s `hookTimeout`). None failed in 8 loaded runs. `home-store` is about the watching
+  and has a 100 ms poll behind it; the other three could stub `watch`.
+- The daemon does the same at shutdown: `HomeSceneStore.stop()` and `ContinuityRunner.stop()` close
+  watchers on the main thread, which on a loaded Mac can hold the shutdown for seconds.
+- `continuity-script` › kills the whole process group: a 500 ms script timeout that must come after
+  the script has written its child's pid (a spawn measured at 14 ms at worst under load).
+- `web-file-uploads` › slow uploads (line 404): 300 ms for eight slow uploads to reach the server
+  before the ninth must be refused, inside the 800 ms they last. Two-sided; needs a count from the
+  server to wait on.
+- Budgets in ms on CPU-bound work, which the rule above already covers: `redact` (200 and 500 ms),
+  `voice-inbound` (1 s for a 30 ms budget), `home-tool` › no read of /home (1 s), `startup-view`,
+  `usage-limits-log`, `imsg-inbound-files`, `web-screen`, `tailscale-serve`, `db-lock`,
+  `managed-backend`, `opencode-plugin-contract`, `subsessions-pull-request-watch`.
+
+A lint rule like `no-bare-wait` for unit tests would flag about 170 sleeps outside `tests/e2e/`,
+most of them fair (a fake clock's flush, a window in which nothing may happen): not without a long
+suppression list. One on `expect(Date.now() - …).toBeLessThan(…)` alone would flag 17 sites, the
+ones above among them: each fixed or given a `wait-ok:` reason, it could hold without suppressions.

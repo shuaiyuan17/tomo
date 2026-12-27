@@ -85,6 +85,84 @@ describe("force summarizer", () => {
   });
 });
 
+describe("what a failed summary call says about trying again", () => {
+  const stretch = { from: "a", to: "b", events: 3, label: "whole day x", text: "conversation" };
+  const failed = async (events: unknown[], opts: { hangs?: boolean } = {}) => {
+    fake.next = async function* ({ options }) {
+      yield* events;
+      if (!opts.hangs) return;
+      await new Promise((resolve) => options.abortController.signal.addEventListener("abort", resolve, { once: true }));
+      throw new Error("aborted");
+    };
+    const err: unknown = await sdkForceSummarizer({ model: "sonnet", timeoutMs: opts.hangs ? 10 : 10_000, boundProfile: () => undefined })(stretch).then(() => null, (e: unknown) => e);
+    const { retry, resetsAt } = err as { retry: string; resetsAt?: number };
+    return { retry, ...(resetsAt !== undefined ? { resetsAt } : {}) };
+  };
+  const result = (text: string, over: Record<string, unknown> = {}) => ({ type: "result", subtype: "success", is_error: true, result: text, ...over });
+  const apiError = (error: string) => ({ type: "assistant", error, message: { content: [] } });
+  const retry = (error: string) => ({ type: "system", subtype: "api_retry", attempt: 1, max_retries: 2, retry_delay_ms: 1, error });
+  const answer = { type: "assistant", message: { content: [] } };
+
+  it("later, with the reset the SDK named, at the account's limit", async () => {
+    const event = { type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: 1_800_000_000 } };
+    expect(await failed([event, result("some new wording")])).toEqual({ retry: "later", resetsAt: 1_800_000_000_000 });
+    expect(await failed([event], { hangs: true })).toEqual({ retry: "later", resetsAt: 1_800_000_000_000 });
+  });
+
+  it.each([
+    ["the typed error", [apiError("overloaded"), result("odd")]],
+    ["the typed error of a login", [apiError("authentication_failed"), result("odd")]],
+    ["the status", [result("odd", { api_error_status: 503 })]],
+    ["the limit's own line", [result("You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)")]],
+    ["the typed error of a limit", [apiError("rate_limit"), result("odd")]],
+    ["the plan's limit mark", [{ ...apiError("rate_limit"), api_error: "usage_limit_reached" }, result("odd")]],
+    ["a short rate limit's line", [result("API Error: Request rejected (429) · slow down")]],
+    ["a server error's line", [result("API Error: 529 Overloaded. Try again later")]],
+    ["a network error's text", [{ type: "result", subtype: "error_during_execution", is_error: true, errors: ["getaddrinfo ENOTFOUND api.example.com"] }]],
+  ])("later, by %s", async (_what, events) => {
+    expect(await failed(events)).toEqual({ retry: "later" });
+  });
+
+  it("later when it ran out of time in the provider's retries, unclear when it was at work", async () => {
+    expect(await failed([retry("overloaded")], { hangs: true })).toEqual({ retry: "later" });
+    expect(await failed([], { hangs: true })).toEqual({ retry: "unclear" });
+    expect(await failed([retry("overloaded"), answer], { hangs: true })).toEqual({ retry: "unclear" });
+  });
+
+  it("never when this text is what is refused, unclear when nothing says why", async () => {
+    expect(await failed([apiError("invalid_request"), result("Prompt is too long")])).toEqual({ retry: "never" });
+    expect(await failed([apiError("max_output_tokens"), result("odd")])).toEqual({ retry: "never" });
+    expect(await failed([apiError("invalid_request"), result("API Error: 400 odd")])).toEqual({ retry: "unclear" });
+    expect(await failed([result("API Error: Claude Code's safeguards flagged this message as harmful")])).toEqual({ retry: "never" });
+  });
+
+  it("the typed kind wins over the words: a refused request that mentions the network or a 429 does not wait for good", async () => {
+    expect(await failed([apiError("invalid_request"), result("API Error: 400 network_config: field rate_limit_429 is not allowed")])).toEqual({ retry: "unclear" });
+    expect(await failed([apiError("model_not_found"), result("odd: connection reset")])).toEqual({ retry: "unclear" });
+  });
+
+  it("a retry's status is not carried onto the error frame that ends the call", async () => {
+    const retried = { ...retry("server_error"), error_status: 503 };
+    expect(await failed([retried, apiError("invalid_request"), result("API Error: 400 odd")])).toEqual({ retry: "unclear" });
+    // The status the result itself names still counts.
+    expect(await failed([retried, apiError("invalid_request"), result("API Error: 400 odd", { api_error_status: 503 })])).toEqual({ retry: "later" });
+  });
+
+  it("later, by the typed error alone, when the result does not say it failed", async () => {
+    expect(await failed([apiError("overloaded"), result("a long text that names no error ".repeat(20), { is_error: false })])).toEqual({ retry: "later" });
+  });
+
+  it("later when every account is full", async () => {
+    routing.monitor = { forTurn: async () => undefined };
+    try {
+      expect(await failed([])).toEqual({ retry: "later" });
+    } finally {
+      routing.monitor = undefined;
+      fake.next = undefined;
+    }
+  });
+});
+
 describe("force summarizer with subscription profiles on (failover off)", () => {
   const stretch = { from: "a", to: "b", events: 3, label: "whole day x", text: "conversation" };
   const monitorWith = (fullPrimary: boolean) => {
@@ -102,7 +180,7 @@ describe("force summarizer with subscription profiles on (failover off)", () => 
     expect(envArgs.at(-1)?.subscriptionProfile?.name).toBe("primary");
   });
 
-  it("stays on the bound account even when it is full: the call fails there (the caller archives), never moves", async () => {
+  it("stays on the bound account even when it is full: the call fails there (the stretch waits), never moves", async () => {
     routing.monitor = monitorWith(true);
     await sdkForceSummarizer({ model: "sonnet", boundProfile: () => "primary" })(stretch);
     expect(envArgs.at(-1)?.subscriptionProfile?.name).toBe("primary");

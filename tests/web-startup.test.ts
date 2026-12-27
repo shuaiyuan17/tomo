@@ -84,6 +84,13 @@ vi.mock("../src/version.js", () => ({ VersionChecker: class extends fixture.part
 vi.mock("../src/lcm/runner.js", () => ({ RollupRunner: class extends fixture.part("rollup") {} }));
 vi.mock("../src/memory/verify.js", () => ({ MemoryVerifyScheduler: class extends fixture.part("memory-verify") {}, memoryVerifyDue: () => false, tidyVerifyRows: () => ({ gaveUp: 0, agedOut: 0 }), runMemoryVerify: async () => undefined }));
 vi.mock("../src/memory/verify-wiring.js", () => ({ configuredVerifyDeps: () => ({}), verifyOwnerKey: () => undefined }));
+// The real home watches the workspace with fs.watch. On macOS closing one blocks the
+// whole thread until FSEvents answers, measured at 2 to 3.5 s on a loaded machine,
+// and every test here starts a home that nothing stops, on a folder afterEach deletes.
+vi.mock("../src/home/service.js", async (original) => ({ ...await original<typeof import("../src/home/service.js")>(), HomeService: class extends fixture.part("home") {
+  attachWeb() {}
+  refresh() {}
+} }));
 vi.mock("../src/watch/server.js", () => ({ WatchServer: class extends fixture.part("watch") {} }));
 vi.mock("../src/disk-guard.js", async (original) => ({ ...await original<typeof import("../src/disk-guard.js")>(), DiskGuard: class extends fixture.part("disk") {} }));
 vi.mock("../src/watch/snapshot.js", () => ({ buildWatchSnapshot: () => ({}) }));
@@ -134,7 +141,7 @@ it("starts every background part, and on SIGTERM stops each of them before the a
   const exit = vi.spyOn(process, "exit").mockImplementation((() => { fixture.lifecycle.push("exit"); }) as () => never);
   try {
     await startCommand.parseAsync(["--foreground"], { from: "user" });
-    const parts = ["continuity", "version", "rollup", "memory-verify", "disk", "cron", "pets", "watch", "voice-sweep"];
+    const parts = ["continuity", "version", "rollup", "memory-verify", "disk", "cron", "pets", "watch", "voice-sweep", "home"];
     expect(fixture.lifecycle.filter((line) => line.endsWith(" start")).sort()).toEqual([...parts, "agent"].map((name) => `${name} start`).sort());
     // Jobs may fire the moment a scheduler starts, so the agent is up first.
     for (const name of ["cron", "pets", "memory-verify"]) expect(fixture.lifecycle.indexOf(`${name} start`)).toBeGreaterThan(fixture.lifecycle.indexOf("agent start"));

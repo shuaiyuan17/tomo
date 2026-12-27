@@ -10,7 +10,13 @@ import { KINDS } from "./detect.mjs";
 const HEADING = "Tests weakened";
 
 /** A reason that only repeats the template's placeholder, or says nothing. */
-const EMPTY_REASON = /^(<[^>]*>|\.{3}|…|tbd|todo|n\/?a|none|-+)$/i;
+const EMPTY_REASON = /^(<[^>]*>|\.{3}|…|tbd|todo|n\/?a|none|-+|yes|ok|okay|done|fine|intended|intentional)[.!]?$/i;
+
+/** Kinds as people may write them: singular, or without "test". */
+const KIND_ALIASES = new Map([
+  ["deleted test file", "deleted test files"], ["deleted files", "deleted test files"], ["deleted file", "deleted test files"],
+  ["removed test", "removed tests"], ["skip", "skips"], ["assertion", "assertions"], ["fixture", "fixtures"], ["baseline", "baselines"],
+]);
 
 /**
  * The reasons under `## Tests weakened`, one line per kind (`- removed tests: <why>`).
@@ -22,13 +28,14 @@ export function statedReasons(body) {
   const reasons = new Map();
   if (!body) return reasons;
   const lines = body.replace(/\r\n?/g, "\n").replace(/<!--[\s\S]*?(-->|$)/g, "").split("\n");
-  const start = lines.findIndex((line) => new RegExp(`^#{1,6}\\s*${HEADING}\\s*#*\\s*$`, "i").test(line.trim()));
+  const start = lines.findIndex((line) => new RegExp(`^#{1,6}\\s*${HEADING}\\s*:?\\s*#*\\s*$`, "i").test(line.trim()));
   if (start < 0) return reasons;
   for (const line of lines.slice(start + 1)) {
     if (/^#{1,6}\s/.test(line.trim())) break;
-    const m = /^\s*[-*]\s*`?([a-z ]+?)`?\s*:\s*(.*?)\s*$/i.exec(line);
+    const m = /^\s*(?:[-*+]|\d+[.)])\s*`?([a-z ]+?)`?\s*:\s*(.*?)\s*$/i.exec(line);
     if (!m) continue;
-    const kind = /** @type {Kind} */ (m[1].trim().toLowerCase().replace(/\s+/g, " "));
+    const written = m[1].trim().toLowerCase().replace(/\s+/g, " ");
+    const kind = /** @type {Kind} */ (KIND_ALIASES.get(written) ?? written);
     if (KINDS.includes(kind) && m[2].length >= 3 && !EMPTY_REASON.test(m[2])) reasons.set(kind, m[2]);
   }
   return reasons;
@@ -70,7 +77,7 @@ export function report({ findings, review, reasons, enforce, note }) {
       ...missing.map((k) => `- ${k}: <why>`),
       "```",
       "",
-      "The check reads the description as it was when the run started: push again after editing it.",
+      "The check reads the description from the event that started the run. After editing it, push again, or close and reopen the pull request; Re-run reads the old description.",
     );
   }
   return { missing, fail, markdown: `${out.join("\n")}\n` };

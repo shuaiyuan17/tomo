@@ -23,17 +23,19 @@ A fix says where its defect came from, in the `Origin:` line the PR template ask
 
 CI's `static` job compares the PR with its target branch (`npm run tests:weakened -- --base origin/main` does the same locally) and lists, in the job summary, each of these kinds:
 
-- **deleted test files**, and **removed tests**: a test title in no test file any more. A test moved to another file is not removed; a reworded one is paired with its new title.
-- **skips**: `.skip`, `.todo`, `skipIf`/`runIf`, `x`-prefixed, a test with no body, a test's own `skip()`, a new entry in `tests/e2e/quarantine.json`, a vitest `exclude` added or `include` taken away.
-- **assertions**: a test that kept its title (or was reworded) with fewer `expect`/`assert` calls written in it.
+- **deleted test files**, and **removed tests**: a test title in no test file any more. A test moved to another file that the same CI run reads is not removed, and keeps its skip and assertion checks; one moved where no CI run reads it (`tests/perf/`, a subfolder of `tests/e2e/`) is. A reworded title is paired with its new one.
+- **skips**: `.skip`, `.todo`, `.fails`, `skipIf`/`runIf`, `x`-prefixed, `{ skip: true }` and the like in a test's options, a test with no body, a test's own `skip()`, a new entry in `tests/e2e/quarantine.json`, a vitest `exclude` added or `include` taken away.
+- **assertions**: a test that kept its title, or was reworded or moved, with fewer `expect`/`assert` calls written in it.
 - **fixtures**: a file under `tests/fixtures/` or a snapshot that lost or changed lines.
 - **baselines**: a one-way number moved the wrong way: `eslint-suppressions.json` (except a new rule's starting list), the coverage floor, a lint rule's limit (complexity, file and function length), the audience matrix's declared-only count, the quarantine's limits, the root AGENTS.md size, a `PINNED`/`KNOWN`/`MISSES`/`KNOWN_OPEN` list in the probe and gate suites, a harness finding newly pinned.
-- **lint**: a rule turned off or down to `warn`, a new `eslint-disable`, `@ts-ignore` or coverage-ignore comment.
-- **guard**: the guard's own files or the CI workflows changed.
+- **lint**: a rule turned off or down to `warn`; a new `ignores` entry in `eslint.config.js`, or a new `files` entry in a block that turns a rule off or to `warn`; a new `eslint-disable`, `@ts-ignore`, `@ts-expect-error` or coverage-ignore comment.
+- **guard**: the guard's own files, a workflow, `knip.jsonc`, `.dependency-cruiser.mjs`, or the `test`, `test:coverage`, `lint`, `typecheck:tests`, `deadcode` or `deps:check` script changed.
 
-A PR states a reason for each kind it shows, in its description, under the heading `## Tests weakened`, one line per kind: `- removed tests: <why>`. The step fails for a kind with none; with one, the finding is listed with the reason beside it. A push to `main`, and a Dependabot PR, are reported and never fail. The description is read when the run starts, so edit it and push again.
+A PR states a reason for each kind it shows, in its description, under the heading `## Tests weakened`, one line per kind: `- removed tests: <why>`. A bare "yes", "ok" or "done" is no reason. The step fails for a kind with none; with one, the finding is listed with the reason beside it. A push to `main`, and a Dependabot PR, are reported and never fail. The description is read from the event that started the run: after editing it, push again, or close and reopen the PR. A re-run of the job reads the old description.
 
-The rules a PR is judged by are the target branch's: CI runs that branch's copy of the guard. The paths in `scripts/weakened-tests/hard-to-undo.json` (privacy and the sandbox, migrations, what deletes or rewrites data, admission, credentials, the guard) put "Needs a person's review" at the top of the summary and the label `needs-human-review` on the PR (`.github/workflows/needs-review.yml`, which runs no code from the PR). That never fails a check.
+What it holds, and what it does not: CI runs the target branch's copy of the script, so a PR cannot change the rules by editing them. But on a pull request the workflow file itself comes from the PR, which can skip or delete the step (the guard reports a changed workflow only while it still runs), and the steps before it already run the PR's code. The guard makes a weakening visible and costs its author one line to explain; the control is the person who reads the summary and the reasons.
+
+The paths in `scripts/weakened-tests/hard-to-undo.json` (privacy and the sandbox, migrations, what deletes or rewrites data, admission, credentials, CI and the guard) put "Needs a person's review" at the top of the summary and the label `needs-human-review` on the PR (`.github/workflows/needs-review.yml`, which runs no code from the PR). The label must exist in the repository; when it cannot be applied the step warns. Neither ever fails a check.
 
 ## What to keep
 

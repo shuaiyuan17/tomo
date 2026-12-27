@@ -12,9 +12,13 @@
  * does a Dependabot PR. It also lists the paths that need a person's review
  * (weakened-tests/hard-to-undo.json); that never fails the check.
  *
- * On a pull request CI runs the target branch's copy of this script, so a PR
- * cannot change the rules it is judged by; a change to the guard's own files
- * is a finding and needs a reason.
+ * On a pull request CI runs the target branch's copy of this script, so editing
+ * it does not change the verdict; a change to the guard's own files is a
+ * finding and needs a reason. That is all it holds: the workflow file comes
+ * from the pull request, which can skip or delete the step, and earlier steps
+ * run the PR's code. It makes a weakening visible and costs the author one
+ * line to explain; the control is the person who reads the summary and the
+ * reasons.
  *
  *   --base <rev>        what to compare with (its merge base with --head); default origin/main
  *   --head <rev>        default HEAD
@@ -65,6 +69,8 @@ export function gitTree(cwd, rev) {
   /** @type {Map<string, string | undefined>} */
   const cache = new Map();
   const prefetch = (paths) => {
+    // `cat-file --batch` reads one path per line: a path holding a newline is not read.
+    for (const p of paths) if (p.includes("\n")) cache.set(p, undefined);
     const wanted = [...new Set(paths)].filter((p) => !cache.has(p));
     if (wanted.length === 0) return;
     const out = git(cwd, ["cat-file", "--batch"], wanted.map((p) => `${rev}:${p}\n`).join(""));
@@ -128,7 +134,16 @@ export function main(argv, env = process.env, cwd = process.cwd()) {
   const head = commit(values.head);
   const target = commit(values.base);
   let from = target;
-  try { from = git(cwd, ["merge-base", target, head]).toString("utf8").trim(); } catch { /* a shallow clone may not reach it: compare with the target itself */ }
+  let baseNote;
+  try {
+    from = git(cwd, ["merge-base", target, head]).toString("utf8").trim();
+  } catch {
+    // A shallow clone may not reach it. The target's tip then stands in, and
+    // whatever the target gained since the head branched shows as the head's doing.
+    const warning = `No merge base of ${values.base} and ${values.head} (a shallow clone?): comparing with ${values.base} itself, so its own newer changes show as findings.`;
+    process.stderr.write(`${env.GITHUB_ACTIONS ? "::warning::" : "warning: "}${warning}\n`);
+    baseNote = `**Warning:** ${warning}`;
+  }
   const changes = gitChanges(cwd, from, head);
 
   if (values["marker-only"]) {
@@ -147,7 +162,7 @@ export function main(argv, env = process.env, cwd = process.cwd()) {
   const { findings, review } = analyse({ changes, base, head: tree, areas: AREAS, ts });
 
   const pr = values["body-file"] ? { enforce: true, body: readFileSync(values["body-file"], "utf8"), note: undefined } : pullRequestBody(env);
-  const result = report({ findings, review, reasons: statedReasons(pr.body), enforce: pr.enforce, note: pr.note });
+  const result = report({ findings, review, reasons: statedReasons(pr.body), enforce: pr.enforce, note: [baseNote, pr.note].filter(Boolean).join("\n\n") || undefined });
   process.stdout.write(result.markdown);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, result.markdown);
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `needs-review=${review.length > 0}\n`);

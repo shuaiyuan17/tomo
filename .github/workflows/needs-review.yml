@@ -2,8 +2,8 @@ name: Needs review
 
 # Labels a pull request `needs-human-review` when it touches what is hard to
 # undo (scripts/weakened-tests/hard-to-undo.json). The `static` job in ci.yml
-# says the same at the top of its summary. Never a required check, and it never
-# fails a pull request.
+# says the same at the top of its summary. Never a required check. The label
+# must exist in the repository; applying it is only a warning when it fails.
 #
 # This is the only job with a token that can write (labels, on pull requests
 # only), so it runs no code from the pull request: it reads the PR's files as
@@ -42,9 +42,11 @@ jobs:
       - name: Paths that need a person's review
         id: marker
         run: |
+          set -o pipefail
           guard="$RUNNER_TEMP/weakened-tests"
           mkdir -p "$guard"
-          if git archive HEAD^1 scripts/weakened-tests.mjs scripts/weakened-tests | tar -x -C "$guard"; then
+          if git cat-file -e "HEAD^1:scripts/weakened-tests.mjs" 2>/dev/null; then
+            git archive HEAD^1 scripts/weakened-tests.mjs scripts/weakened-tests | tar -x -C "$guard"
             node "$guard/scripts/weakened-tests.mjs" --base HEAD^1 --marker-only
           else
             echo "The target branch has no copy of the guard yet."

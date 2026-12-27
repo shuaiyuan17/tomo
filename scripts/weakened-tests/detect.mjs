@@ -10,8 +10,9 @@
  * - a test that returns early, or a fixture or helper changed so a test
  *   checks less;
  * - lint and test configuration loosened other than by a rule's severity or
- *   numeric limit, a vitest include/exclude entry, or a suppression count
- *   (a rule's other options, its `files`/`ignores`);
+ *   numeric limit, an `ignores` entry, a `files` entry of a block that turns
+ *   rules off or to warn, a vitest include/exclude entry, or a suppression
+ *   count (a rule's other options are not read);
  * - inline snapshots (`toMatchInlineSnapshot`): they are test text.
  */
 
@@ -31,7 +32,10 @@ const GUARD_SELF = /^(scripts\/weakened-tests|tests\/weakened-tests)/;
 const TEST_ROOTS = new Set(["it", "test", "xit", "xtest", "fit"]);
 const DESCRIBE_ROOTS = new Set(["describe", "xdescribe", "suite"]);
 const MODIFIERS = new Set(["skip", "only", "todo", "each", "for", "concurrent", "sequential", "skipIf", "runIf", "fails", "shuffle"]);
-const SKIPPING = new Set(["skip", "todo", "skipIf", "runIf"]);
+/** `fails` too: the test passes only while what it checks is broken. */
+const SKIPPING = new Set(["skip", "todo", "skipIf", "runIf", "fails"]);
+/** The same, given in a test's options object: `it(title, { skip: true }, fn)`. */
+const SKIPPING_OPTIONS = new Set(["skip", "todo", "fails"]);
 const VITEST_CONFIGS = /^vitest(\.[\w-]+)?\.config\.[cm]?[jt]s$/;
 const QUARANTINE = "tests/e2e/quarantine.json";
 const SUPPRESSIONS = "eslint-suppressions.json";
@@ -43,7 +47,7 @@ const HARNESS_PIN = /\bpinned(?:Rewrite|Store|Ingress)?\(\s*["'`]([^"'`]+)["'`]\
 /** Comments that switch a check off, counted per file. */
 const ESCAPES = [
   { name: "eslint-disable comments", pattern: /(?:\/\/|\/\*)\s*eslint-disable\b/g },
-  { name: "@ts-ignore / @ts-nocheck comments", pattern: /(?:\/\/|\/\*)\s*@ts-(?:ignore|nocheck)\b/g },
+  { name: "@ts-ignore / @ts-nocheck / @ts-expect-error comments", pattern: /(?:\/\/|\/\*)\s*@ts-(?:ignore|nocheck|expect-error)\b/g },
   { name: "coverage-ignore comments", pattern: /(?:\/\/|\/\*)\s*(?:istanbul|c8|v8)\s+ignore\b/g },
 ];
 
@@ -71,6 +75,7 @@ export function analyse({ changes, base, head, areas, ts }) {
     ...baselineFindings(changes, base, head, ts),
     ...escapeFindings(changes, base, head),
     ...guardFindings(changes, areas),
+    ...checkScriptFindings(changes, base, head),
   ];
   findings.sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.path.localeCompare(b.path));
   return { findings, review: needsReview(changes.map((c) => c.path), areas) };
@@ -102,8 +107,9 @@ function parseTestFile(text, path, ts) {
       const call = testCall(node, ts);
       if (call) {
         const title = titleOf(node.arguments[0], source, ts);
-        const skipped = call.root.startsWith("x") || call.members.some((m) => SKIPPING.has(m)) || (call.test && !node.arguments.some((a) => isFunction(a, ts)));
-        if (skipped) skips.push(`${[call.root, ...call.members].join(".")}${call.condition ? `(${flat(call.condition)})` : ""}: ${title}`);
+        const options = skippingOptions(node, ts).map((p) => flat(p));
+        const skipped = call.root.startsWith("x") || call.members.some((m) => SKIPPING.has(m)) || options.length > 0 || (call.test && !node.arguments.some((a) => isFunction(a, ts)));
+        if (skipped) skips.push(`${[call.root, ...call.members].join(".")}${call.condition ? `(${flat(call.condition)})` : ""}${options.length > 0 ? ` {${options.join(",")}}` : ""}: ${title}`);
         if (call.test) {
           const body = node.arguments.find((a) => isFunction(a, ts));
           tests.push({ title, assertions: body ? countAssertions(body, ts) : 0, skipped });
@@ -118,6 +124,15 @@ function parseTestFile(text, path, ts) {
   };
   visit(source, undefined);
   return { tests, skips, pins };
+}
+
+/** The `skip`/`todo`/`fails` properties of a test's options object, unless written as `false`. */
+function skippingOptions(node, ts) {
+  return node.arguments.slice(1).map((a) => unwrap(a, ts)).filter((a) => ts.isObjectLiteralExpression(a)).flatMap((o) => o.properties.filter((p) => {
+    const name = p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : "";
+    if (!SKIPPING_OPTIONS.has(name)) return false;
+    return !(ts.isPropertyAssignment(p) && p.initializer.kind === ts.SyntaxKind.FalseKeyword);
+  }));
 }
 
 /** How a test function names its context: `(ctx) =>` (ctx.skip()) or `({ skip }) =>` (skip()). */
@@ -252,6 +267,19 @@ export function pairRenames(gone, fresh) {
   return { pairs, unpaired: gone.filter((_, i) => !usedFrom.has(i)) };
 }
 
+/**
+ * Which CI run picks a test file up: the unit run (vitest.config.ts: vitest's
+ * default include and exclude) or the browser run (vitest.e2e.config.ts).
+ * Perf and gallery files run in no CI job. A test counts as moved only within
+ * one run; moved anywhere else, it is removed.
+ * @param {string} path @returns {"unit" | "e2e" | undefined}
+ */
+export function ciRun(path) {
+  if (/^tests\/e2e\/[^/]+\.e2e\.ts$/.test(path)) return "e2e";
+  const excluded = /(^|\/)(node_modules|dist|cypress|\.idea|\.git|\.cache|\.output|\.temp)\//.test(path) || path.startsWith(".claude/worktrees/");
+  return !excluded && /\.(test|spec)\.[cm]?[jt]sx?$/.test(path) ? "unit" : undefined;
+}
+
 /** @param {Change[]} changes @param {Tree} base @param {Tree} head @param {typeof import("typescript")} ts @returns {Finding[]} */
 function testFindings(changes, base, head, ts) {
   const files = changes.filter((c) => TEST_FILE.test(c.path)).map((c) => c.path).sort();
@@ -263,29 +291,32 @@ function testFindings(changes, base, head, ts) {
   /** @type {Finding[]} */
   const findings = [];
 
-  // What each file's head has beyond its base: first taken as tests moved from another file, then as renames here.
-  /** @type {Map<string, Map<string, number>>} */
-  const added = new Map();
-  for (const { path, before, after } of parsed) {
-    const was = tally(before?.tests.map((t) => t.title) ?? []);
-    const extra = new Map();
-    for (const [title, n] of tally(after?.tests.map((t) => t.title) ?? [])) if (n > (was.get(title) ?? 0)) extra.set(title, n - (was.get(title) ?? 0));
-    added.set(path, extra);
-  }
-  const takeMoved = (title) => {
-    for (const extra of added.values()) {
-      if ((extra.get(title) ?? 0) > 0) { bump(extra, title, -1); return true; }
+  /** The occurrences of each title one side has beyond the other: the last ones, in file order. */
+  const beyond = (mine = [], theirs = []) => {
+    const left = tally(theirs.map((t) => t.title));
+    const out = [];
+    for (const t of mine) {
+      if ((left.get(t.title) ?? 0) > 0) bump(left, t.title, -1);
+      else out.push(t);
     }
-    return false;
+    return out;
   };
-  /** @type {Map<string, string[]>} */
+  // What each file's head has beyond its base: first taken as tests moved from another file, then as renames here.
+  /** @type {Map<string, { title: string, assertions: number, skipped: boolean }[]>} */
+  const added = new Map(parsed.map(({ path, before, after }) => [path, beyond(after?.tests, before?.tests)]));
+  /** @type {Map<string, { title: string, assertions: number, skipped: boolean }[]>} */
   const goneByFile = new Map();
   for (const { path, before, after } of parsed) {
     if (!before) continue;
-    const now = tally(after?.tests.map((t) => t.title) ?? []);
     const gone = [];
-    for (const [title, n] of tally(before.tests.map((t) => t.title))) {
-      for (let lost = n - (now.get(title) ?? 0); lost > 0; lost -= 1) if (!takeMoved(title)) gone.push(title);
+    for (const lost of beyond(before.tests, after?.tests)) {
+      const to = [...added].find(([dest, extra]) => dest !== path && ciRun(dest) !== undefined && ciRun(dest) === ciRun(path) && extra.some((t) => t.title === lost.title));
+      if (!to) { gone.push(lost); continue; }
+      const [dest, extra] = to;
+      const moved = extra.splice(extra.findIndex((t) => t.title === lost.title), 1)[0];
+      // A skip in a file that existed is caught by that file's own skip count.
+      if (moved.skipped && !lost.skipped && parsed.find((f) => f.path === dest)?.before === undefined) findings.push({ kind: "skips", path: dest, detail: `moved from ${path} and skipped: "${short(lost.title)}"` });
+      else if (!moved.skipped && moved.assertions < lost.assertions) findings.push({ kind: "assertions", path: dest, detail: `assertions fell from ${lost.assertions} to ${moved.assertions}: "${short(lost.title)}", moved from ${path}` });
     }
     goneByFile.set(path, gone);
   }
@@ -295,19 +326,19 @@ function testFindings(changes, base, head, ts) {
     const gone = goneByFile.get(path) ?? [];
     if (!after) {
       if (gone.length > 0 || before.tests.length === 0) {
-        findings.push({ kind: "deleted test files", path, detail: before.tests.length === 0 ? "deleted (no tests found in it)" : `deleted; ${gone.length} of its ${before.tests.length} tests are found in no other test file: ${gone.slice(0, 5).map((t) => `"${short(t)}"`).join(", ")}${gone.length > 5 ? ", ..." : ""}` });
+        findings.push({ kind: "deleted test files", path, detail: before.tests.length === 0 ? "deleted (no tests found in it)" : `deleted; ${gone.length} of its ${before.tests.length} tests are found in no other test file that the same CI run reads: ${gone.slice(0, 5).map((t) => `"${short(t.title)}"`).join(", ")}${gone.length > 5 ? ", ..." : ""}` });
       }
       continue;
     }
-    const fresh = [...(added.get(path) ?? new Map())].flatMap(([title, n]) => Array.from({ length: n }, () => title));
-    const assertionsOf = (tests, title) => tests.find((t) => t.title === title)?.assertions ?? 0;
-    const { pairs, unpaired } = pairRenames(gone, fresh);
+    const fresh = added.get(path) ?? [];
+    const { pairs, unpaired } = pairRenames(gone.map((t) => t.title), fresh.map((t) => t.title));
     for (const title of unpaired) findings.push({ kind: "removed tests", path, detail: `removed: "${short(title)}"` });
     for (const [from, to] of pairs) {
-      if (after.tests.find((t) => t.title === to)?.skipped) continue;
-      const n = assertionsOf(before.tests, from);
-      const m = assertionsOf(after.tests, to);
-      if (m < n) findings.push({ kind: "assertions", path, detail: `assertions fell from ${n} to ${m}: "${short(from)}", renamed "${short(to)}"` });
+      const was = gone.find((t) => t.title === from);
+      const now = fresh.find((t) => t.title === to);
+      // A rename into a skip is reported once, by the file's skip count.
+      if (!was || !now || now.skipped) continue;
+      if (now.assertions < was.assertions) findings.push({ kind: "assertions", path, detail: `assertions fell from ${was.assertions} to ${now.assertions}: "${short(from)}", renamed "${short(to)}"` });
     }
 
     const skipsBefore = tally(before.skips);
@@ -530,7 +561,85 @@ function eslintConfigFindings(path, before, after, ts) {
       findings.push({ kind: "baselines", path, detail: `rule ${rule}: limit raised from ${la.join(", ")} to ${lb.join(", ")}` });
     }
   }
+  const scopeBefore = eslintScopes(before, ts);
+  const scopeAfter = eslintScopes(after, ts);
+  const fresh = (a, b) => {
+    const left = tally(a);
+    return b.filter((x) => {
+      if ((left.get(x) ?? 0) > 0) { bump(left, x, -1); return false; }
+      return true;
+    });
+  };
+  for (const entry of new Set(fresh(scopeBefore.ignores, scopeAfter.ignores))) findings.push({ kind: "lint", path, detail: `new ignores entry: ${entry}` });
+  for (const entry of new Set(fresh(scopeBefore.loosened, scopeAfter.loosened))) findings.push({ kind: "lint", path, detail: `rules off or at warn for a new files entry: ${entry}` });
   return findings;
+}
+
+/**
+ * The strings an eslint config lists in its `ignores` arrays, and in the `files`
+ * of blocks that set a rule to off or warn, with consts written in the file
+ * (`ignores: [...ALLOWLIST]`) resolved. A change elsewhere in the file is not
+ * read: the file changes often, for reasons that weaken nothing.
+ * @returns {{ ignores: string[], loosened: string[] }}
+ */
+function eslintScopes(text, ts) {
+  const out = { ignores: [], loosened: [] };
+  if (text === undefined) return out;
+  const source = ts.createSourceFile("eslint.config.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  /** @type {Map<string, import("typescript").Expression>} */
+  const consts = new Map();
+  const collect = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) consts.set(node.name.text, node.initializer);
+    ts.forEachChild(node, collect);
+  };
+  collect(source);
+  const strings = (node, depth = 0) => {
+    const at = unwrap(node, ts);
+    if (depth > 5) return [];
+    if (ts.isStringLiteralLike(at)) return [at.text];
+    if (ts.isIdentifier(at)) return consts.has(at.text) ? strings(consts.get(at.text), depth + 1) : [];
+    if (ts.isSpreadElement(at)) return strings(at.expression, depth + 1);
+    if (ts.isArrayLiteralExpression(at)) return at.elements.flatMap((e) => strings(e, depth + 1));
+    return [];
+  };
+  const prop = (object, name) => object.properties.find((p) => ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === name);
+  const visit = (node) => {
+    if (ts.isObjectLiteralExpression(node)) {
+      const ignores = prop(node, "ignores");
+      if (ignores && ts.isPropertyAssignment(ignores)) out.ignores.push(...strings(ignores.initializer));
+      const files = prop(node, "files");
+      const rules = prop(node, "rules");
+      const rulesObject = rules && ts.isPropertyAssignment(rules) ? unwrap(rules.initializer, ts) : undefined;
+      const loosens = rulesObject && ts.isObjectLiteralExpression(rulesObject) && rulesObject.properties.some((p) => {
+        if (!ts.isPropertyAssignment(p)) return false;
+        const value = unwrap(p.initializer, ts);
+        const severity = ts.isArrayLiteralExpression(value) ? value.elements[0] : value;
+        return severity !== undefined && ts.isStringLiteral(severity) && (severity.text === "off" || severity.text === "warn");
+      });
+      if (loosens && files && ts.isPropertyAssignment(files)) out.loosened.push(...strings(files.initializer));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return out;
+}
+
+/** Scripts that run the checks CI relies on: a change to one changes what checks a pull request. */
+const CHECK_SCRIPTS = ["test", "test:coverage", "lint", "typecheck:tests", "deadcode", "deps:check"];
+
+/** @param {Change[]} changes @param {Tree} base @param {Tree} head @returns {Finding[]} */
+function checkScriptFindings(changes, base, head) {
+  if (!changes.some((c) => c.path === "package.json")) return [];
+  const scripts = (tree) => {
+    try { return JSON.parse(tree.read("package.json") ?? "{}").scripts ?? {}; } catch { return {}; }
+  };
+  const before = scripts(base);
+  const after = scripts(head);
+  return CHECK_SCRIPTS.filter((name) => before[name] !== after[name]).map((name) => ({
+    kind: /** @type {const} */ ("guard"),
+    path: "package.json",
+    detail: `the \`${name}\` script changed: ${JSON.stringify(before[name] ?? null)} became ${JSON.stringify(after[name] ?? null)}`,
+  }));
 }
 
 // ---------------------------------------------------------------- lint escapes

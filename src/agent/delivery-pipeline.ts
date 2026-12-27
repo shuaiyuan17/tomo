@@ -15,7 +15,7 @@ import {
 import { deliverText } from "../channels/delivery.js";
 import { ReplyFiles, inReply } from "../channels/shelf-links.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
-import { formatVisibleError, isSafeguardError } from "./api-errors.js";
+import { formatVisibleError, isSafeguardError, isUsageLimitError } from "./api-errors.js";
 import { isPrivateAttachmentPath } from "./private-memory-guard.js";
 import {
   endsWithTrailingNoReply,
@@ -281,13 +281,20 @@ export interface BlockSender {
   deliver(block: string, saidAt?: number): Promise<DeliveryReceipt | void>;
 }
 
+/**
+ * The CLI's error line standing as a whole response (no blocks, so no typed
+ * frame to read: LiveSessionManager's fallbacks). Its 429 lines put words
+ * before the status ("API Error: Request rejected (429) · …", "API Error:
+ * Server is temporarily limiting requests …"), and its plan-limit line names
+ * any window ("You've hit your 5-hour limit · …").
+ */
 export function isAgentErrorResponse(response: string): boolean {
   const text = response.trim();
-  return /^API Error: \d+/i.test(text)
+  return /^API Error: (?:\d+|Request rejected \(\d{3}\)|Server is temporarily limiting requests\b)/i.test(text)
     || isSafeguardError(text)
     || /^Failed to authenticate\.\s+API Error: \d+/i.test(text)
     || /^\{"type":"error"/.test(text)
-    || /^You['’]ve hit (?:your )?(?:session )?limit\b/i.test(text);
+    || isUsageLimitError(text);
 }
 
 /**

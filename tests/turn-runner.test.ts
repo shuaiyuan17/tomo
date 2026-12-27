@@ -317,6 +317,25 @@ describe("SDK error results through the turn pipeline", () => {
   });
 });
 
+describe("a model reply that only looks like a limit error", () => {
+  it.each([
+    "You've hit your daily limit on Twitter; it resets at midnight UTC, so try again tomorrow.",
+    "You've hit the limit of what the free plan allows.",
+    "You've hit your credit card limit for this month.",
+    "You’ve hit the rate limit on GitHub's API.",
+  ])("is delivered as written, with no error note, no usage-limit hook and no wake: %s", async (reply) => {
+    const hits: unknown[] = [];
+    const h = makeHarness(async (req) => {
+      await req.onBlock?.(reply);
+      return reply;
+    });
+    expect(turnRan(await h.runner.runTurn(replySpec(h, { errors: { ...replySpec(h).errors, onUsageLimit: (hit) => { hits.push(hit); } } })))).toBe(true);
+    expect(h.channel.sent.map((m) => m.text)).toEqual([reply]);
+    expect(h.errorNotes).toEqual([]);
+    expect(hits).toEqual([]);
+  });
+});
+
 describe("safeguard failures", () => {
   it("does not queue ordinary API Error prose as a pending error note", async () => {
     const reply = "API Error: is a label for a failed API request.";
@@ -1141,13 +1160,27 @@ describe("TurnRunner: an error the policy kept out of the chat", () => {
   it("a result error that ended on a typed API error is reported with its kind", async () => {
     const reports: unknown[][] = [];
     const limit = "You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)";
-    const h = makeHarness(async () => { throw new SdkResultError(limit, "success", [], 1, { kind: "rate_limit", nothingRan: true }); },
+    const h = makeHarness(async () => { throw new SdkResultError(limit, "success", [], 1, { kind: "rate_limit", nothingRan: true, planLimit: true }); },
       { reportSuppressedError: (...args) => { reports.push(args); } });
     await h.runner.runTurn(sendSpec(h, { errors: noteOnly() }));
-    expect(reports).toEqual([["telegram:123", ownerNotice, limit, "rate_limit"]]);
+    expect(reports).toEqual([["telegram:123", ownerNotice, limit, { apiError: { kind: "rate_limit", planLimit: true } }]]);
   });
 
-  it("a usage-limit failure is told to the policy's hook, with the SDK's reset time when the error carries one; other failures are not", async () => {
+  it("the owner notice is told when the hook armed a wake for the failed turn", async () => {
+    const reports: unknown[][] = [];
+    const busy = "API Error: Server is temporarily limiting requests (not your usage limit) · Too many requests";
+    const fail = async () => { throw new SdkResultError(busy, "success", [], 1, { kind: "rate_limit", nothingRan: true }); };
+    for (const armed of [true, false]) {
+      const h = makeHarness(fail, { reportSuppressedError: (...args) => { reports.push(args); } });
+      await h.runner.runTurn(sendSpec(h, { errors: { ...noteOnly(), onUsageLimit: () => armed } }));
+    }
+    expect(reports).toEqual([
+      ["telegram:123", ownerNotice, busy, { apiError: { kind: "rate_limit" }, wakeArmed: true }],
+      ["telegram:123", ownerNotice, busy, { apiError: { kind: "rate_limit" } }],
+    ]);
+  });
+
+  it("a usage-limit failure is told to the policy's hook, with the SDK's reset time when the error carries one; transient trouble as such; other failures are not", async () => {
     const limit = "You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)";
     const run = async (respond: () => Promise<string>, errors: Partial<TurnSpec["errors"]> = {}) => {
       const hits: unknown[] = [];
@@ -1162,9 +1195,19 @@ describe("TurnRunner: an error the policy kept out of the chat", () => {
     // Whatever the policy does with the error itself.
     expect(await run(async () => { throw new SdkResultError(limit, "success"); }, { thrown: "deliver" })).toEqual([{ detail: limit }]);
     expect(await run(async () => { throw new SdkResultError(limit, "success"); }, { thrown: "ignore" })).toEqual([{ detail: limit }]);
-    expect(await run(async () => { throw new SdkResultError("worded some new way", "success", [], 1, { kind: "rate_limit", nothingRan: true }); })).toEqual([{ detail: "worded some new way" }]);
+    // The plan's limit by type, whatever its words: the CLI's mark, or a rejected event's reset still ahead.
+    expect(await run(async () => { throw new SdkResultError("worded some new way", "success", [], 1, { kind: "rate_limit", nothingRan: true, planLimit: true }); })).toEqual([{ detail: "worded some new way" }]);
+    const resetAhead = new SdkResultError("worded some new way", "success", [], 1, { kind: "rate_limit", nothingRan: true });
+    resetAhead.limitResetsAt = 1_800_000_000_000;
+    expect(await run(async () => { throw resetAhead; })).toEqual([{ detail: "worded some new way", resetsAt: 1_800_000_000_000 }]);
+    // A 429 with neither is a short rate limit the CLI already retried: told as transient, with no reset to wait for.
+    expect(await run(async () => { throw new SdkResultError("worded some new way", "success", [], 1, { kind: "rate_limit", nothingRan: true }); })).toEqual([{ detail: "worded some new way", transient: true }]);
+    const busy = "API Error: Server is temporarily limiting requests (not your usage limit) · Too many requests";
+    expect(await run(async () => { throw new SdkResultError(busy, "success", [], 1, { kind: "rate_limit", nothingRan: true }); })).toEqual([{ detail: busy, transient: true }]);
+    const org = "API Error: Request rejected (429) · This request would exceed the rate limit for your organization";
+    expect(await run(async () => org)).toEqual([{ detail: org, transient: true }]);
+    expect(await run(async () => "API Error: 529 overloaded")).toEqual([{ detail: "API Error: 529 overloaded", transient: true }]);
     expect(await run(async () => { throw new Error("boom"); })).toEqual([]);
-    expect(await run(async () => "API Error: 529 overloaded")).toEqual([]);
     expect(await run(async () => "all good")).toEqual([]);
     // A hook that throws does not break the turn's own error handling.
     const h = makeHarness(async () => { throw new SdkResultError(limit, "success"); });

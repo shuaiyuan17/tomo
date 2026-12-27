@@ -15,7 +15,7 @@ The snapshots are records of that day and are not kept up to date. This file is.
 
 - **High inside the harnessed core.** Turn dispatch, ingress and recovery, transcript rewrites and the stores are killed or faulted at every durable write point, and their checkers are tested on the raising and the non-raising side (`docs/*-invariants.md`).
 - **Low at the edges of what the tests simulate:** the real Claude CLI and SDK, the channel adapters, a real browser other than Chromium, macOS, and the installed package.
-- **The merge gate does not hold by itself.** `main` is protected (changes go through a PR, administrators included, no force push) and "require branches to be up to date" is on, but the list of required checks is empty, so neither a red check nor a stale branch stops a merge. No ruleset, no required review. Merging on green is a convention.
+- **The merge gate does not hold by itself.** `main` is protected (changes go through a PR, administrators included, no force push) and "require branches to be up to date" is on, and when this audit was written the list of required checks was empty, so neither a red check nor a stale branch stopped a merge. Four checks are required since 2026-12-26 (item 1). No ruleset, no required review.
 
 ## What the escaped bugs say
 
@@ -61,9 +61,9 @@ Status: `open`, `started`, `done`, or `owner` (only the repository's admin can d
 
 | # | Change | Why | Status |
 |---|---|---|---|
-| 1 | Require the `ci passed` check on `main` | Nothing is required to merge | `owner`, see below |
+| 1 | Require the `ci passed` check on `main` | Nothing was required to merge | `started`: four checks required since 2026-12-26; left: the switch to `ci passed`, which is the `owner`'s, see below |
 | 2 | Browser tests whose red means a defect: root causes fixed, a rule against new bare waits, a short quarantine list | 7 of 11 failures on `main` in ten days were flakes; a required check must be trustworthy | `done`: `docs/flaky-tests.md` |
-| 3 | A real-CLI probe suite that runs when the SDK version changes | 15 defects and 3 of the 7 regressions came from the CLI or SDK | `started`: probes, fake parity, prose corpus and bump check in `npm test` (`docs/cli-contract.md`); left: the inventory's unprobed rows, the manual probes it lists, and moving prose parsing to the typed fields |
+| 3 | A real-CLI probe suite that runs when the SDK version changes | 15 defects and 3 of the 7 regressions came from the CLI or SDK | `started`: probes, fake parity, prose corpus and bump check in `npm test` (`docs/cli-contract.md`); left: the inventory's unprobed rows, the manual probes it lists, and moving the rest of the prose parsing to the typed fields (the error class of a 429, a 529 and a 5xx reads them now) |
 | 3a | The SDK's exact pin held by a test (`tests/agent-sdk-pin.test.ts`) | The rule was a comment, and an install wrote a caret range the next day | `done` |
 | 4 | A CI report of deleted tests, new skips, rewritten fixtures, a lowered floor or grown suppressions, each needing a stated reason; and a label, set from the paths a PR touches (privacy, migrations, deleting data), that marks it as needing a person's review | Nothing compares a PR's tests with its base; "review what is hard to undo" has no mechanism | `open` |
 | 5 | Channel journeys: a fake Bot API and a fake `chat.db` wired to the real agent, with a journey table | Telegram and iMessage are never tested end to end | `done`: `docs/channel-journeys.md` |
@@ -91,11 +91,11 @@ The meta tests in items 5 and 6 are what make the first two points fail in CI an
 
 ### Item 1: the merge gate
 
-Read on 2026-12-26: `main` is protected; a change needs a PR, administrators included; force pushes are refused; "require branches to be up to date" is on; `required_status_checks.contexts` is empty; no ruleset; no required approval; the repository is owned by a personal account, so no merge queue.
+Read on 2026-12-26: `main` is protected; a change needs a PR, administrators included; force pushes are refused; "require branches to be up to date" is on; `required_status_checks.contexts` holds `static`, `test (24)`, `test (26)` and `opencode contract (ubuntu-latest)`, for administrators too (it was empty that morning); no ruleset; no required approval; the repository is owned by a personal account, so no merge queue.
 
 In two steps, because a required check that flakes blocks honest merges:
 
-1. **Now: require `static`, `test (24)`, `test (26)` and `opencode contract (ubuntu-latest)`.** These do not flake.
+1. **Done on 2026-12-26: `static`, `test (24)`, `test (26)` and `opencode contract (ubuntu-latest)` are required.** These do not flake.
 2. **Item 2 has landed: once the browser shards have stayed green on `main` for a few days, require `ci passed` instead.** It is the last job of `ci.yml` and passes only when those four and every browser shard passed. Naming one check keeps the gate valid when a shard is added or renamed.
 
 - **The macOS workflow is never required.** It starts only for some paths, and a required check that never starts leaves a PR waiting for good.

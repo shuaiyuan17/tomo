@@ -15,18 +15,10 @@ const NOW = Date.UTC(2026, 11, 26, 12, 0);
 const lines = (name: string) => readCorpus(name).map(concreteLine);
 
 /** Lines a regex Tomo uses does not match today (docs/cli-contract.md, Findings). */
-const MISSES = {
+const MISSES: { agentErrorResponse: string[] } = {
   // delivery-pipeline.ts isAgentErrorResponse: reached only by a response with no blocks
   // (LiveSessionManager's fallbacks); the turn's typed `error` path handles the frame itself.
-  agentErrorResponse: [
-    "API Error: Request rejected (429) · This request would exceed the rate limit for your organization of 50,000 input tokens per minute.",
-    "API Error: Server is temporarily limiting requests (not your usage limit) · Number of concurrent connections has exceeded your rate limit.",
-    "You've hit your 5-hour limit · resets 7:30pm (Asia/Tokyo)",
-    "You've hit your usage limit",
-    "You've hit your monthly spend limit",
-    "You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)",
-    "You've hit your weekly limit · resets Dec 28, 6am",
-  ],
+  agentErrorResponse: [],
 };
 
 describe("CLI prose Tomo parses, against a corpus of real lines", () => {
@@ -35,6 +27,13 @@ describe("CLI prose Tomo parses, against a corpus of real lines", () => {
       expect(isUsageLimitError(line), line).toBe(true);
       expect(classifyTurnError(line), line).toBe("usage-limit");
       if (line.includes(" resets ")) expect(usageLimitResetAt(line, NOW, "UTC"), line).toEqual(expect.any(Number));
+    }
+  });
+
+  it("a 429 that is not the plan's limit, an overload, a server error: transient, never a usage limit (the fallback when no typed kind came with it)", () => {
+    for (const line of lines("api-error")) {
+      expect(isUsageLimitError(line), line).toBe(false);
+      expect(classifyTurnError(line), line).toBe("transient");
     }
   });
 
@@ -55,10 +54,21 @@ describe("CLI prose Tomo parses, against a corpus of real lines", () => {
     for (const line of lines("billing")) expect(classifyTurnError(line), line).toBe("other");
   });
 
-  it("an error response with no blocks: shipped as an error notice, except the pinned misses", () => {
+  it("an error response with no blocks: shipped as an error notice", () => {
     const all = ["api-error", "usage-limit", "auth", "prompt-too-long", "billing"].flatMap(lines);
     const errorLike = ["api-error", "usage-limit"].flatMap(lines);
     expect(errorLike.filter((line) => !isAgentErrorResponse(line))).toEqual(MISSES.agentErrorResponse);
+    // A model's reply that begins like a limit line is a reply: only the CLI's whole line is its error.
+    for (const reply of [
+      "You've hit your daily limit on Twitter; it resets at midnight UTC, so try again tomorrow.",
+      "You've hit the limit of what the free plan allows.",
+      "You've hit your credit card limit for this month.",
+      "You’ve hit the rate limit on GitHub's API.",
+      "You've hit your weekly limit. Try again on Monday.",
+    ]) {
+      expect(isAgentErrorResponse(reply), reply).toBe(false);
+      expect(isUsageLimitError(reply), reply).toBe(false);
+    }
     // Auth, overflow and billing lines are handled before delivery, never as a reply's text.
     expect(all.filter((line) => !errorLike.includes(line) && isAgentErrorResponse(line))).toEqual([]);
   });

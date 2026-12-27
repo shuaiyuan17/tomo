@@ -33,7 +33,7 @@ const pkg = JSON.parse(
 
 const program = new Command()
   .name("tomo")
-  .description("Tomo — personal assistant powered by Claude")
+  .description("Tomo — personal AI assistant")
   .version(pkg.version);
 
 program.addCommand(initCommand);

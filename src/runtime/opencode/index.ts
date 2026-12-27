@@ -46,7 +46,7 @@ export { EventPump, type EventPumpOptions, type PumpItem, type SessionEvents } f
 export {
   openaiLogout,
   openaiSignIns,
-  openLoginHost,
+  openLoginHost, hasGoogleKey,
   readStoredOpenaiSignIns,
   runOpenaiLogin, signInLink,
   SignInStoreError,

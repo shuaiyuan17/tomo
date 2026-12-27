@@ -69,7 +69,7 @@ const SIGN_IN_OPEN = "Another process has the OpenCode sign-in open (another `to
  * holder uses. The refusal when either is held or cannot be taken, with the
  * one taken let go.
  */
-function takeSignInLocks(deps: LoginOpenaiDeps): SignInLocks | { refusal: string } {
+export function takeSignInLocks(deps: Pick<LoginOpenaiDeps, "maintenanceLock" | "lock" | "scrub">, name = "ChatGPT"): SignInLocks | { refusal: string } {
   let maintenance: Held | null = null;
   let lock: Held | null = null;
   let refusal: string | null = null;
@@ -83,7 +83,7 @@ function takeSignInLocks(deps: LoginOpenaiDeps): SignInLocks | { refusal: string
       refusal = SIGN_IN_OPEN;
     }
   } catch (err) {
-    refusal = `ChatGPT sign-in could not run: ${deps.scrub(errorMessage(err))}`;
+    refusal = `${name} sign-in could not run: ${deps.scrub(errorMessage(err))}`;
   }
   if (refusal !== null || !maintenance || !lock) {
     lock?.release();

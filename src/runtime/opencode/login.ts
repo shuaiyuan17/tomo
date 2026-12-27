@@ -4,6 +4,7 @@
  * state dir and waits. A credential is global to the database, so the
  * daemon's host finds it.
  *
+ * Setup also connects a Gemini API key and reads model IDs from this host.
  * No token leaves this file: the host is narrowed to calls that return no
  * credential value, `--status` returns a label, and every host text printed
  * besides the sign-in link and device code goes through `withoutSecrets`.
@@ -68,7 +69,7 @@ export interface LoginHost {
 
 /** The dotted paths of `LoginHost`'s calls: what the contract test looks for on the real host. */
 export const LOGIN_HOST_CALLS = [
-  "integration.get", "integration.oauth.connect", "integration.oauth.status", "integration.oauth.cancel", "credential.remove", "close",
+  "integration.connect.key", "model.list", "integration.get", "integration.oauth.connect", "integration.oauth.status", "integration.oauth.cancel", "credential.remove", "close",
 ] as const;
 
 export interface OpenLoginHostOptions {
@@ -80,8 +81,15 @@ export interface OpenLoginHostOptions {
   stateDir: string;
 }
 
+interface SetupHost extends LoginHost {
+  integration: LoginHost["integration"] & {
+    connect: { key(input: { integrationID: string; location: { directory: string }; key: string }): Promise<void> };
+  };
+  model: { list(input: { location: { directory: string } }): Promise<{ data: Array<{ providerID: string; id: string }> }> };
+}
+
 /** A host on the daemon's state dir, narrowed to `LoginHost`, and the directory its calls name. */
-export async function openLoginHost(options: OpenLoginHostOptions): Promise<{ host: LoginHost; directory: string }> {
+export async function openLoginHost(options: OpenLoginHostOptions): Promise<{ host: SetupHost; directory: string }> {
   // A directory of its own to name in the calls: empty, so nothing of the workspace is read for a sign-in.
   const directory = join(options.dataDir, "login");
   for (const dir of [options.stateDir, join(options.stateDir, "config"), directory]) mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -101,11 +109,13 @@ export async function openLoginHost(options: OpenLoginHostOptions): Promise<{ ho
     await (raw as { close?: () => Promise<void> } | null)?.close?.().catch(() => {});
     throw new Error(`The OpenCode host lacks ${missing.join(", ")}: this is not the runtime Tomo was built for`);
   }
-  const host = raw as LoginHost;
+  const host = raw as SetupHost;
   return {
     directory,
     host: {
+      model: { list: (input) => host.model.list(input) },
       integration: {
+        connect: { key: (input) => host.integration.connect.key(input) },
         get: (input) => host.integration.get(input),
         oauth: {
           connect: (input) => host.integration.oauth.connect(input),
@@ -134,28 +144,39 @@ const INTEGRATION_POLL_MS = 100;
 const POLL_MS = 1_000;
 
 /**
- * Waits until the integration offers the methods in `need`: the host builds
+ * Waits until the integration offers the requested methods: the host builds
  * it up in steps, and an early answer would say "not offered" or "not signed
  * in". `ready` says whether they came.
  */
-async function openaiIntegration(host: LoginHost, directory: string, need: readonly string[], io: Pick<LoginIo, "sleep" | "now">): Promise<{ methods: LoginMethod[]; connections: LoginConnection[]; ready: boolean }> {
+async function waitForIntegration(host: LoginHost, directory: string, integrationID: string, readyWhen: (methods: LoginMethod[]) => boolean, io: Pick<LoginIo, "sleep" | "now">): Promise<{ methods: LoginMethod[]; connections: LoginConnection[]; ready: boolean }> {
   const deadline = io.now() + INTEGRATION_WAIT_MS;
   for (;;) {
     let found: { methods: LoginMethod[]; connections: LoginConnection[] } | undefined;
     let failure: unknown;
     try {
-      const { data } = await host.integration.get({ integrationID: OPENAI_INTEGRATION, location: { directory } });
+      const { data } = await host.integration.get({ integrationID, location: { directory } });
       // An answer without both lists is not an empty one: it is not an answer.
       if (Array.isArray(data?.methods) && Array.isArray(data.connections)) found = { methods: data.methods, connections: data.connections };
       else failure = new Error("its answer has no list of sign-in methods or of sign-ins");
     } catch (err) {
       failure = err;
     }
-    const ready = found !== undefined && need.every((id) => found.methods.some((m) => m?.type === "oauth" && m.id === id));
+    const ready = found !== undefined && readyWhen(found.methods);
     if (found && (ready || io.now() >= deadline)) return { ...found, ready };
-    if (io.now() >= deadline) throw new Error(`OpenCode has no OpenAI sign-in (${withoutSecrets(errorMessage(failure))})`, { cause: failure });
+    if (io.now() >= deadline) throw new Error(`OpenCode has no ${integrationID === "openai" ? "OpenAI" : "Google"} sign-in (${withoutSecrets(errorMessage(failure))})`, { cause: failure });
     await io.sleep(INTEGRATION_POLL_MS);
   }
+}
+
+function openaiIntegration(host: LoginHost, directory: string, need: readonly string[], io: Pick<LoginIo, "sleep" | "now">) {
+  return waitForIntegration(host, directory, OPENAI_INTEGRATION,
+    (methods) => need.every((id) => methods.some((m) => m?.type === "oauth" && m.id === id)), io);
+}
+
+export async function hasGoogleKey(host: LoginHost, directory: string, io: Pick<LoginIo, "sleep" | "now">): Promise<boolean> {
+  const { ready, connections } = await waitForIntegration(host, directory, "google", (methods) => methods.some((m) => m.type === "key"), io);
+  if (!ready) throw new Error("OpenCode did not finish loading Gemini");
+  return connections.some((c) => c.type === "credential" && c.method === "key");
 }
 
 /** A stored ChatGPT sign-in, as much of it as may be shown. */

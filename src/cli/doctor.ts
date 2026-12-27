@@ -10,7 +10,8 @@ import type { StartupProblem } from "../startup-errors.js";
 import type { ImessageChecks } from "../channels/imsg-self-echo.js";
 import { IMESSAGE_SETUP_URL } from "../docs-links.js";
 import { describeIgnoredTelegramDms, ignoredDmsPath, readIgnoredDms, recentIgnoredTelegramDms, type IgnoredDms } from "../ignored-dms.js";
-import { isDmAllowlistEntry, isOwnerHandle, type OwnerConfig } from "../owner.js";
+import { isListedProviderModel } from "../runtime/model-ref.js";
+import { ownerSessionKey, isDmAllowlistEntry, isOwnerHandle, type OwnerConfig } from "../owner.js";
 import type { TelegramTokenCheck } from "./setup-probes.js";
 import { matchesChannelBinding } from "../sessions/keys.js";
 import { nodeSupported } from "../node-version.js";
@@ -58,6 +59,7 @@ export interface DoctorEnv {
   retiredConfigNotice?: string;
   /** `unknownConfigNotice()`: top-level keys of config.json Tomo does not read. */
   unknownConfigNotice?: string;
+  privateOpencode?: boolean;
   authMethod: string;
   /** Why the configured Anthropic authentication can't work, or null. */
   authError: string | null;
@@ -135,6 +137,9 @@ const CLAUDE_MISSING_FIX = "Reinstall Tomo: npm install -g tomo-ai";
 async function claudeCheck(env: DoctorEnv): Promise<CheckResult> {
   if (env.authError) return { name: "Claude", status: "fail", detail: env.authError, fix: "Fix it in `tomo config` → Anthropic authentication" };
   const auth = await env.claudeAuth();
+  if (env.privateOpencode && (auth.kind === "missing" || (auth.kind === "logged-out" && env.authMethod !== "api-key"))) {
+    return { name: "Claude", status: "warn", detail: "Your private chat uses OpenCode. Claude is unavailable for other sessions.", fix: auth.kind === "missing" ? CLAUDE_MISSING_FIX : "Run `tomo login` to use Claude" };
+  }
   if (auth.kind === "missing") return { name: "Claude", status: "fail", detail: `Tomo's Claude Code program did not run (${auth.detail})`, fix: CLAUDE_MISSING_FIX };
   // No login needed, but turns still run on Tomo's Claude Code program.
   if (env.authMethod === "api-key") return { name: "Claude", status: "ok", detail: "using an Anthropic API key" };
@@ -563,6 +568,7 @@ async function realDoctorEnv(): Promise<DoctorEnv> {
     configIssues,
     retiredConfigNotice: retiredConfigNotice(),
     unknownConfigNotice: unknownConfigNotice(),
+    privateOpencode: !!config.owner && isListedProviderModel(config.sessionModelOverrides[ownerSessionKey(config.owner)] ?? "", config.runtimes.opencode),
     authMethod: config.auth.method,
     authError: config.auth.error,
     owner: config.owner,

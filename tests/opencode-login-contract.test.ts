@@ -2,9 +2,7 @@
 // go with nobody at a browser: the calls it makes exist, the OpenAI
 // integration offers the two ChatGPT sign-ins by the ids Tomo asks for, a
 // flow starts and can be cancelled, and an empty store reads as "not signed
-// in". No sign-in is made; the only credentials ever in this test's state
-// dir are the two with fake values the last test stores, to pin the table
-// `tomo login openai --status` reads.
+// in". No sign-in is made; all credentials stored here use fake values.
 //
 // Skipped when the package is not installed, like tests/opencode-contract.test.ts.
 // The device-code flow asks auth.openai.com for a code, so it runs only with
@@ -13,10 +11,12 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } fr
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { chooseOpencodeModel } from "../src/cli/init-opencode.js";
+import { scriptedPrompts } from "./helpers/scripted-prompts.js";
 import { runLoginOpenai, type LoginOpenaiDeps } from "../src/cli/login-openai.js";
 import {
   openaiLogout, openaiSignIns, openLoginHost, readStoredOpenaiSignIns, runOpenaiLogin, withoutSecrets, LOGIN_HOST_CALLS,
-  type LoginHost, type LoginIo,
+  type LoginIo,
 } from "../src/runtime/opencode/index.js";
 import { hostCreateOptions } from "../src/runtime/opencode/host.js";
 import { loadOpencode } from "../src/runtime/opencode/load.js";
@@ -34,7 +34,7 @@ it("the pinned runtime is installed where CI says it must be", () => {
 
 describe.skipIf(!installed)("signing in on the pinned @opencode/sdk", () => {
   let tomoHome = "";
-  let host: LoginHost;
+  let host: Awaited<ReturnType<typeof openLoginHost>>["host"];
   let directory = "";
   const requested: string[] = [];
   const realFetch = globalThis.fetch;
@@ -85,7 +85,7 @@ describe.skipIf(!installed)("signing in on the pinned @opencode/sdk", () => {
     expect(statSync(daemon.database.path).isFile()).toBe(true);
     expect(statSync(daemon.database.path).mode & 0o077).toBe(0);
     expect(statSync(stateDir).mode & 0o777).toBe(0o700);
-    expect(LOGIN_HOST_CALLS.length).toBe(6);
+    expect(LOGIN_HOST_CALLS.length).toBe(8);
   });
 
   it("reads an empty store as not signed in, and signs out of nothing", async () => {
@@ -137,9 +137,26 @@ describe.skipIf(!installed)("signing in on the pinned @opencode/sdk", () => {
     expect(run.opened).toEqual([]);
   }, 60_000);
 
-  // Last: it stores credentials, and the tests above read an empty store.
+  it("Gemini setup saves a key in the daemon store and reuses it after reopening", async () => {
+    const model = "google/gemini-flash-latest";
+    const first = scriptedPrompts({ password: [" ", "fake-gemini-value"], select: [model] });
+    const select = first.port.select;
+    first.port.select = async (opts) => {
+      expect(opts.options[0].value).toBe(model);
+      expect(opts.options.every((o) => o.value.startsWith("google/gemini-"))).toBe(true);
+      return select(opts);
+    };
+    expect(await chooseOpencodeModel(first.port, "google", { host, directory })).toBe(model);
+    expect(first.logs.join(" ")).not.toContain("fake-gemini-value");
+    await host.close();
+    ({ host, directory } = await openLoginHost({ runtimeDir: RUNTIME_DIR, dataDir: opencodeDataDir(tomoHome), stateDir: opencodeStateDir(tomoHome) }));
+    const again = scriptedPrompts({ confirm: [true], select: [model] });
+    expect(await chooseOpencodeModel(again.port, "google", { host, directory })).toBe(model);
+    expect(again.remaining.confirm).toEqual([]);
+  }, 60_000);
+
   it("--status reads the credential table the host writes, beside the open host: the active OAuth sign-in only, and nothing of any value", async () => {
-    // The narrowed host has no call that stores a credential: a host of the same options, with the whole API, stores two.
+    // Use the full API to create and activate synthetic OAuth credentials.
     await host.close();
     const stateDir = opencodeStateDir(tomoHome);
     const mod = await loadOpencode({ runtimeDir: RUNTIME_DIR, dataDir: opencodeDataDir(tomoHome) });
@@ -153,7 +170,7 @@ describe.skipIf(!installed)("signing in on the pinned @opencode/sdk", () => {
       const key = await raw.credential.create({ integrationID: OPENAI_INTEGRATION, label: "an API key", value: { type: "key", key: fake.key } });
       // The newer credential is the active one; OpenCode keeps the older one, inactive.
       const active = (await raw.credential.list()).map((c) => [c.id, c.active]);
-      expect(active).toHaveLength(2);
+      expect(active.filter(([id]) => id === key.id || id === oauth.id)).toHaveLength(2);
       expect(active).toContainEqual([key.id, true]);
       expect(active).toContainEqual([oauth.id, false]);
 

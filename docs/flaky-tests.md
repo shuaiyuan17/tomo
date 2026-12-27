@@ -78,6 +78,7 @@ those were already fixed by the time this was written. What was left:
 | `chat-media`: a PDF in the chat opens in the page | 2 (main) | unknown: timed out waiting for the Download button's download; not reproduced in 8 runs at 6x throttle | quarantined |
 | `chat` › 16,000 three-byte characters | 1 (main) | unknown: a 30 s timeout on a 2 s test; not reproduced | watched |
 | `web-highlight` › linear in unclosed openers | 2 (main) | test: a 25 ms budget, overshot at 26 and 28 ms | compares 10k against 40k characters |
+| `message-menu` › a real touch | 1 | test: the finger went down as soon as the page connected, while the list was still filling and scrolling to its end | waits for the last message and the list at its end; reproduced at 6x and 12x throttle (3 of 3), fixed (4 of 4) |
 
 Fixed before this page, each after its failures: `motion` (frames on the machine's clock, now a
 held clock), `signals` and `home` › trade places (a box measured before it was laid out),

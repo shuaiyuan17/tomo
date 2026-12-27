@@ -239,6 +239,31 @@ describe("a session too full for a turn, after forced compaction gave up", () =>
     }
   });
 
+  it("turns reserved on disk as deferred rows: two with the same text wait apart, and a shutdown drops neither", async () => {
+    const { agent, tg } = await ownerSession();
+    let stopped = false;
+    try {
+      await untilCompactionGivesUp(agent, tg);
+      const turns = agentInternals(agent).backgroundTurns;
+      const queue = agentInternals(agent).sessionQueue;
+      const restart = formatTomoEvent("restart", "Tomo restarted.", { name: "restart" });
+      const kind = ownerT("notices")("suppressed.turn.restart");
+      for (const waiting of [{ rowId: 1 }, { rowId: 2 }, undefined]) {
+        void queue.enqueue(KEY, () => turns.processContinuity(restart, KEY, undefined, kind, "restart", undefined, waiting));
+      }
+      await drainQueue(agent);
+      expect(agentInternals(agent).contextBlock.state(KEY)?.held).toHaveLength(3);
+      await agent.stop();
+      stopped = true;
+      // Only the one with nothing on disk is told as dropped.
+      expect(tg.sent.filter((m) => /Tomo stopped while/.test(m.text)).map((m) => m.text)).toEqual([
+        "⚠️ Tomo stopped while 1 automated turn (restart notice) was paused for a full context. It was dropped and will not run after the restart. Scheduled jobs stay due.",
+      ]);
+    } finally {
+      if (!stopped) await agent.stop();
+    }
+  });
+
   it("a shutdown notice that hangs does not cost the stop its clean mark", async () => {
     const { agent, tg } = await ownerSession();
     await untilCompactionGivesUp(agent, tg);

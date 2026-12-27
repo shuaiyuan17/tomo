@@ -709,6 +709,18 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
       expect(resumed(w.deps)).toHaveLength(1);
     });
 
+    it("a block that outlasts the hour: the resumed notice starts the hour again, so a block right after is not told", async () => {
+      const w = await heldSession(1);
+      w.skip(61 * 60_000);
+      answered(w);
+      await settle();
+      expect(resumed(w.deps)).toHaveLength(1);
+      // The hour's compactions are spent again before it blocks.
+      for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await w.refusedTurn();
+      expect(w.gate.isBlocked("dm:owner")).toBe(true);
+      expect(w.paused()).toHaveLength(0);
+    });
+
     it("for a group, the group's name, to the owner", async () => {
       const w = gated({ groupTitle: () => "Book club" });
       for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await w.refusedTurn("telegram:-1");
@@ -718,6 +730,37 @@ describe("a session forced compaction cannot shrink: its automated turns are hel
       await settle();
       expect(resumed(w.deps)).toEqual(["✅ The context of the group “Book club” fits again, and its automated turns are back on. 1 paused turn ran."]);
     });
+  });
+
+  it("each session is told it is paused on its own: one session's notice does not silence another's", async () => {
+    const { refusedTurn, paused } = gated({ groupTitle: () => "Book club" });
+    for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn("dm:owner");
+    for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn("telegram:-1");
+    expect(paused().map((c) => String(c[0]))).toEqual([
+      expect.stringContaining("your conversation"),
+      expect.stringContaining("Book club"),
+    ]);
+  });
+
+  it("a refusal for size that reports tokens in does not open the gate: what it holds stays held", async () => {
+    const { fc, gate, refusedTurn } = gated();
+    for (let i = 0; i <= FORCE_COMPACT_MAX_PER_HOUR; i++) await refusedTurn();
+    let ran = false;
+    void gate.through("dm:owner", { kind: "job" }, async () => { ran = true; return true; });
+    fc.maybeStart("dm:owner", reading(990, 1000, false, 700), "prompt-too-long");
+    for (let i = 0; i < 100; i++) await Promise.resolve();
+    expect(gate.isBlocked("dm:owner")).toBe(true);
+    expect(ran).toBe(false);
+  });
+
+  it("reads the clock when asked, not as it was when built", () => {
+    const fc = new ForceCompactor(makeDeps().deps);
+    vi.useFakeTimers({ now: new Date("2031-05-01T10:00:00Z") });
+    try {
+      expect((fc as unknown as { now: () => number }).now()).toBe(Date.parse("2031-05-01T10:00:00Z"));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   describe("the key's turns run on OpenCode (turnsOnOpencode)", () => {

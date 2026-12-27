@@ -575,3 +575,72 @@ describe("ContextBlock: the compaction retry and the probe", () => {
     expect(opened).toHaveBeenCalledExactlyOnceWith(KEY);
   });
 });
+
+describe("ContextBlock: the schedule's numbers", () => {
+  const armedAt = (timers: Array<{ at: number; cleared: boolean; fired: boolean }>) => timers.filter((t) => !t.cleared && !t.fired).map((t) => t.at);
+
+  it("each probe refused for size waits longer before the next compaction", async () => {
+    const { gate, now, advance, retryCompaction } = world();
+    gate.block(KEY, "gave-up", now() + 1_000);
+    await advance(1_000);
+    const starts: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      // The compaction changed something; the turn let try is refused.
+      gate.compacted(KEY, true);
+      await gate.through(KEY, { kind: `t${i}` }, async () => { gate.refused(KEY); return false; });
+      const from = now();
+      const before = retryCompaction.mock.calls.length;
+      while (retryCompaction.mock.calls.length === before && now() - from <= 2 * CONTEXT_BLOCK_RETRY_CAP_MS) await advance(60_000);
+      starts.push(now() - from);
+    }
+    expect(starts).toEqual([CONTEXT_BLOCK_RETRY_BASE_MS, 2 * CONTEXT_BLOCK_RETRY_BASE_MS, 4 * CONTEXT_BLOCK_RETRY_BASE_MS]);
+  });
+
+  it("while nothing comes to try a compaction that changed something, the producers are told again, each time later", async () => {
+    const { gate, now, advance } = world();
+    const told: number[] = [];
+    gate.onMayRun(() => told.push(now()));
+    gate.block(KEY, "gave-up", now() + 3_600_000);
+    const from = now();
+    gate.compacted(KEY, true);
+    for (let i = 0; i < 4 * 60; i++) await advance(60_000);
+    const B = CONTEXT_BLOCK_RETRY_BASE_MS;
+    expect(told.map((t) => t - from)).toEqual([0, B, 2 * B, 4 * B, 8 * B]);
+  });
+
+  it("a step that finds a probe still running asks again after the probe gap", async () => {
+    const { gate, now, advance, timers } = world();
+    gate.block(KEY, "gave-up", now() + 1_000);
+    await advance(1_000);
+    void gate.through(KEY, { kind: "a" }, () => new Promise<boolean>(() => {}));
+    gate.compacted(KEY, true);
+    await advance(CONTEXT_BLOCK_RETRY_BASE_MS);
+    expect(armedAt(timers)).toContain(now() + CONTEXT_BLOCK_PROBE_GAP_MS);
+  });
+
+  it("with real timers, a retry weeks away is armed within what setTimeout keeps", () => {
+    vi.useFakeTimers();
+    try {
+      const gate = new ContextBlock({ enqueue: async (_k, task) => task(), retryCompaction: () => "started" });
+      const spy = vi.spyOn(globalThis, "setTimeout");
+      gate.block(KEY, "gave-up", Date.now() + 40 * 24 * 3_600_000);
+      expect(Math.max(...spy.mock.calls.map((c) => c[1] as number))).toBe(2 ** 31 - 1);
+      gate.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads the clock when asked, not as it was when built", () => {
+    const gate = new ContextBlock({ enqueue: async (_k, task) => task(), retryCompaction: () => "started" });
+    vi.useFakeTimers({ now: new Date("2031-05-01T10:00:00Z") });
+    try {
+      gate.block(KEY, "gave-up", Date.now() + 1_000);
+      expect(gate.state(KEY)?.since).toBe(Date.parse("2031-05-01T10:00:00Z"));
+      gate.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+

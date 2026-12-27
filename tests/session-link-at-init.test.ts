@@ -9,7 +9,8 @@ vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/a
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
 import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockSdk, resetConfig } from "./helpers/agent-harness.js";
-import { transcriptHoldsConversation } from "../src/agent/session-link-store.js";
+import { SessionLinkStore, transcriptHoldsConversation } from "../src/agent/session-link-store.js";
+import type { RuntimeSession } from "../src/runtime/session.js";
 
 installAgentTestHooks();
 
@@ -77,6 +78,37 @@ describe("whether a CLI transcript holds a conversation", () => {
       expect(transcriptHoldsConversation(join(dir, "missing.jsonl"))).toBe("no");
       mkdirSync(join(dir, "dir.jsonl"));
       expect(transcriptHoldsConversation(join(dir, "dir.jsonl"))).toBe("unknown");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// The R1 retry's note (`SessionLinkStore.noteRetryOfNew`) is for the build of
+// that one retry: a later build of the same link resumes it, as any session
+// with a result does, since the CLI finds its own file by id wherever it is.
+describe("the note that a retry is of a new conversation's first turn", () => {
+  it("is answered once, by the build it was made for", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tomo-retry-note-"));
+    resetConfig({ sdkSessionsDir: dir });
+    const file = join(dir, "planned.jsonl");
+    const store = new SessionLinkStore(
+      { getSdkSessionId: () => "planned", setSdkSessionId: () => {} },
+      { setOpencodeLink: () => {}, runtimeOf: () => "claude", isCurrent: () => true },
+    );
+    const firstTurn = { lastResult: null } as unknown as RuntimeSession;
+    store.plan(firstTurn, "planned");
+    try {
+      // The CLI died before writing anything: the retry's build starts a new conversation.
+      store.noteRetryOfNew("dm:shuai", firstTurn);
+      expect(store.nothingToResume("dm:shuai", "planned")).toBe(true);
+      expect(store.nothingToResume("dm:shuai", "planned")).toBe(false);
+      // A file that could not be told: the retry resumes it. Gone from where Tomo looks later, it is still resumed.
+      store.noteRetryOfNew("dm:shuai", firstTurn);
+      writeFileSync(file, `${JSON.stringify({ type: "api-request-route" })}\n{"type":"us`);
+      expect(store.nothingToResume("dm:shuai", "planned")).toBe(false);
+      rmSync(file);
+      expect(store.nothingToResume("dm:shuai", "planned")).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

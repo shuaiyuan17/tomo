@@ -9,6 +9,9 @@
     // Swapped in for the web UI's i18n by a resolveId plugin in web/vite.embed.config.ts.
     "web/src/home/embed/i18n.ts",
     "scripts/*.mjs",
+    // Started by file path (scripts/mutants.mjs), and loaded by vitest as a setup file.
+    "scripts/mutants/vitest-run.mjs",
+    "scripts/mutants/hits-setup.mjs",
     "tests/e2e/*.e2e.ts",
     "tests/gallery/*.gallery.ts",
     "tests/perf/*.perf.ts",

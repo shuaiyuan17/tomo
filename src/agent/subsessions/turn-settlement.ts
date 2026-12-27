@@ -68,7 +68,10 @@ export function settleTurn(record: Readonly<SubsessionRecord>, result: TurnResul
   const changes = {
     pendingInput, seenThrough, heldThrough, failStreak, lastFailure,
     interruptStreak: outcome.ok ? 0 : record.interruptStreak,
-    startDelivered: record.startDelivered || (outcome.ok && turn.start),
+    // Any completed turn, not only one planned as the start: a finished task's
+    // answer turn after a first turn cut short completes on a conversation that
+    // holds the brief, and recovery reads an unset mark as a wait cut short.
+    startDelivered: record.startDelivered || outcome.ok,
     resumeNeeded: record.resumeNeeded && !(outcome.ok && turn.resume),
     postCompactReminder: !reminderAnswered && (record.postCompactReminder || autoCompacts !== undefined),
   };

@@ -224,7 +224,7 @@ describe("the guard itself and the paths that need a person's review", () => {
   it("reports a change to the guard's own files, and marks it for review", () => {
     const changes = changesOf({ "scripts/weakened-tests.mjs": "a\n" }, { "scripts/weakened-tests.mjs": "b\n" });
     const result = analyse({ changes, base: tree({}), head: tree({}), areas: AREAS, ts });
-    expect(result.findings).toEqual([{ kind: "guard", path: "scripts/weakened-tests.mjs", detail: "the weakened-tests guard changed" }]);
+    expect(result.findings).toEqual([{ kind: "guard", path: "scripts/weakened-tests.mjs", detail: "changes what checks a pull request" }]);
     expect(result.review.map((r) => r.reason)).toEqual(["CI and the weakened-tests guard: what checks a pull request"]);
   });
 

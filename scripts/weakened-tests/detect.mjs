@@ -579,5 +579,5 @@ export function needsReview(paths, areas) {
 /** A change to the guard's own files: on a pull request the guard that runs is the target branch's copy, so the change takes effect once merged. */
 function guardFindings(changes, areas) {
   const guard = areas.filter((a) => a.guard);
-  return needsReview(changes.map((c) => c.path), guard).flatMap((hit) => hit.paths.map((path) => ({ kind: /** @type {const} */ ("guard"), path, detail: "the weakened-tests guard changed" })));
+  return needsReview(changes.map((c) => c.path), guard).flatMap((hit) => hit.paths.map((path) => ({ kind: /** @type {const} */ ("guard"), path, detail: "changes what checks a pull request" })));
 }

@@ -38,7 +38,7 @@ Recorded values are kept in `tests/fixtures/cli-contract.json`: the versions, th
 
 ### Where they run
 
-All of them run in `npm test`, so CI's `test` job will run them on Linux, on Node 24 and Node 26. They add about 15 s at 2 workers: 88 tests in 12 files, measured on an M-series Mac. Each file takes 1–5 s, the cron file about 8 s (its firing probe waits at least 5 s for nothing). That is well under the 60–90 s budget, so they need no job of their own.
+All of them run in `npm test`, so CI's `test` job will run them on Linux, on Node 24 and Node 26. They add about 15 s at 2 workers: 89 tests in 12 files, measured on an M-series Mac. Each file takes 1–5 s, the cron file about 8 s (its firing probe waits at least 5 s for nothing). That is well under the 60–90 s budget, so they need no job of their own.
 
 Each platform's answer is asserted:
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **iMessage, first messages after installing**: if Tomo's connection to Messages restarted (or Tomo itself did) before it had seen any message, an iMessage sent during the restart was never answered. Tomo now remembers where it started reading and picks such a message up.
 - **Telegram replies sent twice**: when Telegram answered a send with a server error (a 502 while it is having trouble) after carrying it out, Tomo took it as not sent and sent the reply again. A server error is now treated as "may have arrived", as a timeout is: Tomo does not send that part again.
 - **A scheduled job turned off while it runs**: `tomo cron list` and the web showed a next run for it once the run ended, though it would not run. It now shows none until you turn it on again.
 - **Reliability**: when Tomo was killed at the exact moment it recorded that a conversation's Claude Code session had changed, the conversation could lose its link and start fresh at the next message (Tomo's own transcript was kept). The change is now written in one step.

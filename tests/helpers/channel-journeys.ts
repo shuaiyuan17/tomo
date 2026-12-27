@@ -754,14 +754,12 @@ const watchDiesBeforeFirstRow: JourneyRun = async ({ h, side }) => {
   await h.advance(side.inboundBackoffMs);
   // Past two rounds of the inbound watchdog, which does not act without a cursor.
   await h.advance(5 * 60_000);
-  // The resubscribe has no cursor to start from, so it starts from now: the row that came in between is never handed over.
-  expect(h.prompts(OWNER_KEY), pinnedJourney("CJ2")).toEqual([]);
-  expect(h.landed(), pinnedJourney("CJ2")).toEqual([]);
-  expect(h.check(), pinnedJourney("CJ2")).toEqual([`lost:${m.id}`]);
-  // The next message is answered: only the one in the gap is gone.
+  // The resubscribe starts from chat.db's newest row as read at the first subscribe: the row that came in between is handed over once.
+  expect(h.prompts(OWNER_KEY)).toEqual([expect.stringContaining(m.text)]);
+  expect(h.check()).toEqual([]);
   const later = side.owner("hello?");
   await h.idle();
-  expect(h.prompts(OWNER_KEY)).toEqual([expect.stringContaining(later.text)]);
+  expect(h.prompts(OWNER_KEY)).toEqual([expect.stringContaining(m.text), expect.stringContaining(later.text)]);
 };
 
 const telegramEditIgnored: JourneyRun = async ({ h, side }) => {
@@ -1077,7 +1075,7 @@ export const JOURNEYS: Journey[] = [
   },
   {
     id: "watch-dies-before-first-row",
-    title: "the inbound side breaks on a fresh home, before any message was handled: a message sent meanwhile is lost (CJ2)",
+    title: "the inbound side breaks on a fresh home, before any message was handled: a message sent meanwhile is answered once (CJ2, fixed)",
     telegram: { notApplicable: "Telegram keeps unconfirmed updates on its side: a poll error before the first update loses nothing (inbound-breaks)" },
     imessage: watchDiesBeforeFirstRow,
     web: { notApplicable: "the web channel receives over HTTP, not a watch" },

@@ -46,7 +46,7 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
 `FakeImsgCli` speaks imsg's NDJSON JSON-RPC through the channel's `spawnFn` seam (the `FakeChild` of `fake-imsg.ts`). Like imsg, it carries no `service` on the watch stream, so the channel must read it from chat.db.
 
 - **Models**:
-  - `watch.subscribe` with an exclusive `since_rowid`. **Without one it starts from the newest row, as imsg starts from "now"** (CJ2 rests on this; the channel's own log text and the inbound watchdog assume the same).
+  - `watch.subscribe` with an exclusive `since_rowid`. **Without one it starts from the newest row, as imsg starts from "now"** (the channel's own log text and the inbound watchdog assume the same; the channel passes one whenever chat.db can be read).
   - Tomo's own `is_from_me` rows on the stream.
   - Sends that insert an own row and answer its GUID.
   - Tapbacks (associated types 2000+/3000+), attachments by path.
@@ -64,7 +64,7 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
   - Contacts
 - **Shape from**: the RPC methods and parameters the channel sends (`imessage-imsg.ts`, `imsg-rpc.ts`) and the watch-row fields it reads (`imsg-watch-row.ts`).
 - **Assumed about imsg, which the repository cannot confirm.** Each assumption names the journeys that rest on it.
-  - **No `since_rowid` starts from the newest row.** Rests on: `watch-dies-before-first-row` (CJ2).
+  - **No `since_rowid` starts from the newest row; `since_rowid: 0` is accepted** (the binary's text `since_rowid must be a non-negative integer`). Rests on: the subscribe over an unreadable chat.db, which no journey runs.
   - **`since_rowid` is exclusive.** Rests on: `restart-before-ack`, `restart-after-ack`, `inbound-breaks`, `sms-dm-dropped` (the cursor checks).
   - **Tomo's own rows are streamed after the send's answer, with no debounce.** The fake streams them at once. Rests on: every iMessage journey that sends, which must skip its own rows.
   - **The GUID shapes are `any;-;`, `SMS;-;`, `RCS;-;`, `iMessage;-;` for DMs and `any;+;` for groups.** Rests on: `sms-dm-dropped`, `owner-handle-spelling`, `unlisted-group-dropped`.
@@ -124,7 +124,7 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
 | `send-gateway-5xx` | covered | n/a: an RPC error is assumed to mean nothing sent | n/a: no provider send to fail |
 | `provider-busy` | covered | covered | n/a: no provider to be busy |
 | `inbound-breaks` | covered | covered | n/a: receives over HTTP |
-| `watch-dies-before-first-row` | n/a: Telegram keeps unconfirmed updates | covered (pins CJ2) | n/a: receives over HTTP |
+| `watch-dies-before-first-row` | n/a: Telegram keeps unconfirmed updates | covered | n/a: receives over HTTP |
 | `restart-before-ack` | covered | covered | n/a: no transport acknowledgement |
 | `restart-during-photo-download` | covered | n/a: a still-downloading attachment is not modelled | n/a: uploads before it sends |
 | `queued-behind-media-crash` | covered (pins a stated cost) | n/a: imsg acknowledges after the hand-off | n/a: journals before it answers |
@@ -159,7 +159,6 @@ Pinned with `pinnedJourney("<id>")`, so a fix fails the pin and says to update t
 | Id | Finding | Severity | Likelihood |
 |---|---|---|---|
 | CJ1 | A reply that went out is recorded only when its turn ends, so a crash anywhere in the rest of the turn makes the restart's wake read "nothing sent" | Low to medium | Low |
-| CJ2 | The imsg watch child dying before the first row was ever handled loses the rows that arrive while it restarts | Medium | Very low |
 | CJ3 | A reply the provider refused twice leaves the owner in silence until they write again | Low | Low |
 
 ### CJ1: a delivered block is unrecorded until the turn ends
@@ -170,15 +169,6 @@ Pinned with `pinnedJourney("<id>")`, so a fix fails the pin and says to update t
 - **Reach**: an unclean exit during any turn that keeps working after its first delivered block.
 - **Fix** (S): write each delivered block's transcript entry when its send settles. `recordedAny` already stops the whole-response write from adding a second copy.
 - **Tests**: `kill-after-reply` (both channels).
-
-### CJ2: a watch restart with no cursor starts from now
-
-- **Sequence**: every path through a watch row advances the cursor: a message, Tomo's own row, a dropped row, a reaction, an empty row. So the cursor is 0, with no cursor file, only before the first row of any kind on a home. In that window the watch child exits, and the owner sends a message during the restart back-off (1 s first). The resubscribe has no `since_rowid`, so imsg starts from the newest row and the message is never streamed. A daemon restart in the same window loses rows the same way: the new process subscribes with no `since_rowid`. The inbound watchdog deliberately does nothing without a cursor (`imsg-inbound-watchdog.ts`).
-- **Owner sees**: no answer to that message, and nothing tells them. Later messages are answered.
-- **Reach**: the first row after installing, or after the cursor file could not be read (which the channel logs as an error), together with a watch child crash or a daemon restart before it.
-- **Artefact check**: this rests on imsg starting from the newest row when given no `since_rowid` (see the imsg assumptions above).
-- **Fix** (S): at the first subscribe with no cursor, read `SELECT MAX(ROWID) FROM message` and pass it as `since_rowid`. Do not use `newestInboundRowAfter(0)`, which skips Tomo's own rows. Persist it as the cursor, or keep it only in memory when the cursor file is unreadable.
-- **Tests**: `watch-dies-before-first-row` (the child restart; the daemon restart is the same subscribe and is not run separately).
 
 ### CJ3: a reply refused twice leaves the owner in silence
 
@@ -191,6 +181,8 @@ Pinned with `pinnedJourney("<id>")`, so a fix fails the pin and says to update t
 ### Fixed
 
 - **CJ4: a Telegram 5xx.** Only a 4xx `GrammyError` (429 included) is a refusal, marked nothing sent and definite (`isRefusal` in `telegram.ts`); a 5xx is ambiguous, as an `HttpError` is, so the turn runner does not send the block again (it records it as a timeout's is). The cost: a send that really failed on a 5xx is not retried. Tests: `send-gateway-5xx` (landed once); `telegram.test.ts` ("never marks a 5xx answer as nothing sent …").
+
+- **CJ2: a watch restart with no cursor.** With no cursor (no row handled yet, or a cursor file that would not read), the first subscribe reads `SELECT MAX(ROWID) FROM message` (Tomo's own rows included) and passes it as `since_rowid`; every later subscribe with no cursor reuses that value (`firstSubscribeFloor` in `imsg-rpc.ts`). A value above 0 is persisted as the cursor, so a daemon restart starts from it too; over an unreadable cursor file it is kept in memory only. While chat.db cannot be read the subscribe has no `since_rowid` (imsg's "now"), and the gap stays. Tests: `watch-dies-before-first-row` (answered once); `imsg-rpc-transport.test.ts` ("with no cursor, subscribes from chat.db's newest row …", an empty table and one with rows).
 
 ### Observed, not counted as defects
 

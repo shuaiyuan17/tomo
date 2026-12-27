@@ -92,9 +92,9 @@ Each row names one mechanism. Each mechanism is one parametrised test, which wal
 
 Ranked by severity × likelihood.
 
-### AM1 (fixed): a group could have Tomo message strangers from the owner's identity (medium × low to medium)
+### AM1 (fixed): a group could have Tomo message strangers in the owner's name (medium × low to medium)
 
-**What happened.** `send_message` with `mode: "direct"` sent to any chat the target named, from a group's own turn (sandboxed or `unsandboxed`), from a summoned, mixed or unattributable turn on the owner's DM, and from a group's background turn: an unknown group, a person who is not the owner, a bare iMessage handle (which the iMessage channel sends to from the owner's Apple ID). Up to 4,000 characters of anything the turn could read, plus attachments not barred for it, as impersonation or spam from the owner's own accounts, at any member's request.
+**What happened.** `send_message` with `mode: "direct"` sent to any chat the target named, from a group's own turn (sandboxed or `unsandboxed`), from a summoned, mixed or unattributable turn on the owner's DM, and from a group's background turn: an unknown group, a person who is not the owner, a bare iMessage handle (which the iMessage channel sends to from the owner's Apple ID). Up to 4,000 characters of anything the turn could read, plus attachments not barred for it, at any member's request: over iMessage from the owner's own Apple ID (impersonation), over Telegram from Tomo's bot (spam in the owner's name).
 
 **The rule now** (`groupMayMessage` in `src/agent/proactive-send.ts`, [permissions-and-privacy.md](permissions-and-privacy.md#private-memory-and-group-turns)). A turn a group has a part in (judged as the private-memory bar is: `isPrivateMemoryBarred` of the caller, so a group's own and background turns, a summoned, mixed or unattributable turn, a group's task, and an `unsandboxed` group's turns; a direct send with no caller too) may send, in direct and delegate mode, only to the owner's `dm:` session or to a group chat admission lets in now (`OwnerRouter.isAllowed`, asked of where the send would land). Everything else gets one refusal, the same whatever was named. A full-access group's own turn in direct mode, and the owner's own turns, are unchanged.
 

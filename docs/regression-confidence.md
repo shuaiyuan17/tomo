@@ -37,6 +37,19 @@ What it holds, and what it does not: CI runs the target branch's copy of the scr
 
 The paths in `scripts/weakened-tests/hard-to-undo.json` (privacy and the sandbox, migrations, what deletes or rewrites data, admission, credentials, CI and the guard) put "Needs a person's review" at the top of the summary and the label `needs-human-review` on the PR (`.github/workflows/needs-review.yml`, which runs no code from the PR). The label must exist in the repository; when it cannot be applied the step warns. Neither ever fails a check.
 
+## Mutants on changed lines
+
+CI's `mutants` job breaks the lines a pull request wrote in `src/**/*.ts`, one small break at a time (a condition negated, a boundary moved, a guard or a call removed, an `await` dropped, a literal changed), and runs the tests that reach each line, from the nearest test files. `npm run mutants -- --base origin/main` does the same locally; `scripts/mutants.mjs` says how. The same change always gets the same mutants: at most 40, spread over the changed files, conditions and boundaries first.
+
+The job summary lists each break no test noticed:
+
+- **survived**: the tests it ran that reach the line all passed with the break in it (from at most four test files, the nearest; the summary names how many farther ones also reach it);
+- **no test reached the line**: none of the test files nearest the change ran it.
+
+Each one asks the author: nothing fails if this condition is inverted; is that intended? The pull request answers each with a test that fails on the break, or with one line in its description saying why the break changes nothing (an equivalent mutant: the value is read nowhere, or the two sides of a comparison are never equal).
+
+The job is advisory: it fails no check, and `ci passed` does not wait for it. It does not see a test that runs the code in another process (the CLI binary, a spawned daemon) or reads it as text, nor anything outside `src/`.
+
 ## The release path
 
 `npm run smoke:install` (CI's `install-smoke` job, `scripts/install-smoke.mjs`) packs the package, extracts the tarball into a fresh prefix and installs the production dependencies the lockfile pins. It then checks, against the installed package:

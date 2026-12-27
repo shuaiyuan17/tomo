@@ -760,6 +760,7 @@ describe("the shell environment of a session on OpenCode", () => {
   it.each([
     ["subscription sign-in", { method: "oauth" }],
     ["an API key", { method: "api-key", apiKey: "sk-config" }],
+    ["the subscription login with a key still stored", { method: "subscription", apiKey: "sk-config" }],
   ])("holds nothing the owner's Claude shell does not, and the same values (%s)", (_name, auth) => {
     resetConfig({ auth } as never);
     vi.stubEnv("ANTHROPIC_BASE_URL", "https://proxy.example");

@@ -210,6 +210,17 @@ describe("ownerInstructions", () => {
     expect(found().unresolvable).toBeUndefined();
   }, 60_000);
 
+  it("a file imported under the data volume's long name and under its own is read once toward the bound", () => {
+    // On macOS `/System/Volumes/Data/<path>` is `<path>`, and only the kernel's
+    // name for a file tells the two spellings apart. Elsewhere the long name
+    // opens nothing, and is still taken for the short one.
+    const long = `/System/Volumes/Data${ws}`;
+    mkdirSync(join(ws, "m"));
+    put(join(ws, "CLAUDE.md"), Array.from({ length: 1001 }, (_, i) => `@m/${i}.md\n@${long}/m/${i}.md`).join("\n"));
+    for (let i = 0; i < 1001; i++) writeFileSync(join(ws, "m", `${i}.md`), "x\n");
+    expect(found().unresolvable).toBeUndefined();
+  }, 60_000);
+
   it("ownerInstructionsNow keeps a walk's files for MEMO_MS per workspace, reading what they import at each call, then walks again", () => {
     put(join(ws, "CLAUDE.md"), "@a.md\n");
     const first = ownerInstructionsNow(ws, home, 1_000);

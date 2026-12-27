@@ -8,9 +8,10 @@ const WAIT = 10_000;
 const portDown: ChannelHealth = { state: "down", since: 1, problem: { reason: "Another program is using the web UI's port (9465), so the web UI is not reachable." } };
 const telegramUp: ChannelHealth = { state: "up", since: 1 };
 
-/** A web supervisor that is not serving after its start, for `lastError`, and serves once `comeUp()` is called. */
-function harness(lastError: string | null, o: { before?: ChannelHealth; channels?: Record<string, ChannelHealth> } = {}) {
+/** A web supervisor that is not serving after its start, for `lastError` (a retry's failure: `failAgain`), and serves once `comeUp()` is called. */
+function harness(firstError: string | null, o: { before?: ChannelHealth; channels?: Record<string, ChannelHealth> } = {}) {
   let serving = false;
+  let lastError = firstError;
   const waiters: Array<() => void> = [];
   const sent: string[] = [];
   const skipped: string[] = [];
@@ -27,7 +28,7 @@ function harness(lastError: string | null, o: { before?: ChannelHealth; channels
     skipped: (why) => { skipped.push(why); },
     waitMs: WAIT,
   };
-  return { deps, sent, skipped, comeUp: () => { serving = true; for (const w of waiters.splice(0)) w(); } };
+  return { deps, sent, skipped, failAgain: (error: string) => { lastError = error; }, comeUp: () => { serving = true; for (const w of waiters.splice(0)) w(); } };
 }
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -55,6 +56,24 @@ describe("the owner's notice that the web UI did not come up", () => {
   it("is left to tomo status and doctor for a failure the owner cannot act on", async () => {
     const h = harness("startup timed out");
     scheduleWebNotice(h.deps);
+    await vi.advanceTimersByTimeAsync(WAIT);
+    expect(h.sent).toEqual([]);
+  });
+
+  it("goes when a retry within the wait finds the port taken, after a first launch that missed its deadline under load", async () => {
+    const h = harness("startup timed out");
+    scheduleWebNotice(h.deps);
+    await vi.advanceTimersByTimeAsync(2_000);
+    h.failAgain(WEB_PORT_IN_USE);
+    await vi.advanceTimersByTimeAsync(WAIT);
+    expect(h.sent).toEqual([`${WEB_PORT_IN_USE} 9465`]);
+  });
+
+  it("is not sent when the failure after the wait is one the owner cannot act on", async () => {
+    const h = harness(WEB_PORT_IN_USE);
+    scheduleWebNotice(h.deps);
+    await vi.advanceTimersByTimeAsync(2_000);
+    h.failAgain("startup timed out");
     await vi.advanceTimersByTimeAsync(WAIT);
     expect(h.sent).toEqual([]);
   });

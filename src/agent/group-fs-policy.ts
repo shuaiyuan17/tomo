@@ -618,13 +618,17 @@ interface ResolvedGroupPathPolicy {
 }
 
 function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): ResolvedGroupPathPolicy {
+  let writeDeny: string[] | undefined;
   return {
     read: resolvedAllowDirs([...policy.readDirs, ...policy.writeDirs], cwd),
     readFiles: resolvedAllowDirs(policy.readFiles, cwd),
     write: resolvedAllowDirs(policy.writeDirs, cwd),
     deny: resolvedDenyDirs(policy.denyDirs, cwd),
     denyPrefixes: policy.denyPrefixes.flatMap((p) => resolvedDenyDirs([dirname(p)], cwd).map((d) => foldPath(join(d, basename(p))))),
-    writeDeny: resolvedDenyDirs([...policy.writeDenyDirs, ...(policy.writeDenyFiles ?? [])], cwd),
+    // Resolved when first asked, which only a write does: one path for every file an owner's instruction file imports.
+    get writeDeny() {
+      return writeDeny ??= resolvedDenyDirs([...policy.writeDenyDirs, ...(policy.writeDenyFiles ?? [])], cwd);
+    },
     ...(policy.writeDenyFolder ? { writeDenyFolder: policy.writeDenyFolder } : {}),
     writeDenyAnywhere: (policy.writeDenyAnywhere ?? []).map(foldPath),
     ...(policy.otherTemps ? { otherTemps: policy.otherTemps } : {}),

@@ -6,7 +6,7 @@ import { SETTLE_RETRY_MS } from "../src/agent/subsessions/turn-plan.js";
 import { type TaskTurnOutcome } from "../src/agent/subsessions/service-types.js";
 import { appendInput, HARNESS } from "../src/agent/subsessions/types.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
-import { harness, noticeNotes, path, spawn, useTempTable, working, type Harness, isNoticeNote } from "./subsessions-service-harness.js";
+import { harness, noticeNotes, path, spawn, useTempTable, working, type Harness, isNoticeNote } from "./helpers/subsessions-service-harness.js";
 
 useTempTable();
 

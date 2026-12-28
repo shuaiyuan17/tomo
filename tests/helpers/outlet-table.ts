@@ -66,7 +66,7 @@ export const OUTLETS: OutletRow[] = [
   {
     id: "web-live",
     what: "The web channel's live blocks (block, block-retract events) in the browser and Tomo for iOS",
-    finalised: "WebChannel.deliver → fileAttachment → OutgoingMediaStore.file (isPrivate: webAttachmentRefused by the sending session's bar)",
+    finalised: "WebChannel.deliver → fileAttachment → OutgoingMediaStore.file (isPrivate: webAttachmentRefused by the sending session's bar; filing the copy is the send)",
     cells: { P1: "checked", P2: "checked", P3: NOT_ERROR, P4: "checked", P5: "n/a: the live view is what went out; P5 is about reading it back", P6: "n/a: the web channel has no groups of its own" },
   },
   {

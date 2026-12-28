@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MAX_OUTGOING_BYTES, MAX_OUTGOING_FILE_BYTES, OUTGOING_FILE_TYPE, OutgoingMediaError, OutgoingMediaStore } from "../src/web/outgoing-media.js";
+import { MAX_OUTGOING_BYTES, MAX_OUTGOING_FILE_BYTES, migrateOutgoingMedia, OUTGOING_FILE_TYPE, OutgoingMediaError, OutgoingMediaStore, outgoingImagesDir, outgoingMediaDir } from "../src/web/outgoing-media.js";
 import { WebChannel } from "../src/channels/web.js";
 import { WatchBus } from "../src/watch/bus.js";
 import type { WebEvent } from "../src/web/protocol.js";
@@ -136,6 +136,123 @@ describe("OutgoingMediaStore retention", () => {
   });
 });
 
+// The store was `memory/outgoing-images/` in the workspace; it is `data/web/outgoing/` in Tomo's home.
+describe("the store's move out of the workspace", () => {
+  const dirs = () => ({ old: outgoingImagesDir(join(root, "workspace")), now: outgoingMediaDir(join(root, "home")) });
+  /** A store as it was before the move, with a picture and a file filed in it. */
+  const before = () => {
+    const { old } = dirs();
+    const was = new OutgoingMediaStore(old);
+    const pic = was.file("dm:owner", ["ref-pic"], write("a.png", PNG));
+    const doc = was.file("dm:owner", ["ref-doc"], write("report.pdf", "%PDF-1.4 report"));
+    return { pic, doc };
+  };
+  const moved = () => { const { old, now } = dirs(); return new OutgoingMediaStore(now, { legacyDir: old }); };
+  const stored = (dir: string) => { try { return readdirSync(dir).sort(); } catch { return []; } };
+  const shows = (s: OutgoingMediaStore, ids: { pic: { id: string }; doc: { id: string } }) => {
+    expect(s.read("dm:owner", ids.pic.id)?.bytes.equals(PNG)).toBe(true);
+    expect(s.read("dm:owner", ids.doc.id)?.bytes.toString()).toBe("%PDF-1.4 report");
+    expect(s.has("dm:owner", ids.doc.id)).toBe(true);
+    expect(s.rewrite("dm:owner", ["ref-pic"], `MEDIA:${join(root, "a.png")}`).content).toBe(`MEDIA:web:${ids.pic.id}`);
+    expect(s.rewrite("dm:owner", ["ref-doc"], `MEDIA:${join(root, "report.pdf")}`).content).toMatch(new RegExp(`^MEDIA:web:file:${ids.doc.id}:15:report\\.pdf$`));
+  };
+
+  it("before it has run, old copies are read where they are, and new ones are filed in the new place", () => {
+    const ids = before();
+    const s = moved();
+    shows(s, ids);
+    const fresh = s.file("dm:owner", ["ref-new"], write("b.png", PNG));
+    expect(stored(dirs().now)).toEqual([`${fresh.id}.png`, "index.jsonl"].sort());
+    expect(s.read("dm:owner", fresh.id)?.bytes.equals(PNG)).toBe(true);
+    shows(s, ids);
+  });
+
+  it("moves every copy and index line, keeps what was filed in the new place meanwhile, and leaves nothing behind", async () => {
+    const ids = before();
+    const fresh = moved().file("dm:owner", ["ref-new"], write("b.png", PNG));
+    const { old, now } = dirs();
+    expect(await migrateOutgoingMedia(old, now)).toBe(2);
+    expect(existsSync(old)).toBe(false);
+    expect(stored(now)).toEqual([`${ids.pic.id}.png`, `${ids.doc.id}.bin`, `${fresh.id}.png`, "index.jsonl"].sort());
+    // Old ids and old records resolve, with or without the old place named; the old lines come first (they are older).
+    shows(moved(), ids);
+    shows(new OutgoingMediaStore(now), ids);
+    expect(new OutgoingMediaStore(now).read("dm:owner", fresh.id)?.bytes.equals(PNG)).toBe(true);
+    const lines = readFileSync(join(now, "index.jsonl"), "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { id: string }).id);
+    expect(lines).toEqual([ids.pic.id, ids.doc.id, fresh.id]);
+    // Again: nothing to do.
+    expect(await migrateOutgoingMedia(old, now)).toBeUndefined();
+  });
+
+  it("stopped at any point, it loses nothing and the next run finishes it", async () => {
+    // After the copies, before the index: the files are in both places, the lines only in the old one.
+    let ids = before();
+    let { old, now } = dirs();
+    mkdirSync(now, { recursive: true });
+    writeFileSync(join(now, `${ids.pic.id}.png`), PNG);
+    // A copy cut short never has a store name, and one left from a killed run is written again.
+    writeFileSync(join(now, `${ids.doc.id}.bin.migrating`), "%PDF-1.4 rep");
+    shows(moved(), ids);
+    expect(await migrateOutgoingMedia(old, now)).toBe(2);
+    shows(new OutgoingMediaStore(now), ids);
+    expect(stored(now)).toEqual([`${ids.pic.id}.png`, `${ids.doc.id}.bin`, "index.jsonl"].sort());
+    expect(existsSync(old)).toBe(false);
+
+    // After the index, before the old files went: both places whole. No line is added twice.
+    rmSync(join(root, "home"), { recursive: true, force: true });
+    ids = before();
+    ({ old, now } = dirs());
+    const keep = join(root, "kept");
+    mkdirSync(keep);
+    for (const name of stored(old)) writeFileSync(join(keep, name), readFileSync(join(old, name)));
+    await migrateOutgoingMedia(old, now);
+    mkdirSync(old, { recursive: true });
+    for (const name of stored(keep)) writeFileSync(join(old, name), readFileSync(join(keep, name)));
+    shows(moved(), ids);
+    expect(await migrateOutgoingMedia(old, now)).toBe(2);
+    expect(readFileSync(join(now, "index.jsonl"), "utf8").trim().split("\n")).toHaveLength(2);
+    expect(existsSync(old)).toBe(false);
+    shows(new OutgoingMediaStore(now), ids);
+
+    // Part of the old files already gone (stopped while removing them): the rest follow.
+    mkdirSync(old, { recursive: true });
+    writeFileSync(join(old, `${ids.doc.id}.bin`), readFileSync(join(keep, `${ids.doc.id}.bin`)));
+    expect(await migrateOutgoingMedia(old, now)).toBe(1);
+    expect(existsSync(old)).toBe(false);
+    shows(new OutgoingMediaStore(now), ids);
+  });
+
+  it("a copy that cannot be moved leaves the old place whole and read, for the next start", async () => {
+    const ids = before();
+    const { old, now } = dirs();
+    // Something in the way of the new copy that is not a file: it cannot be read back or replaced.
+    mkdirSync(join(now, `${ids.doc.id}.bin`), { recursive: true });
+    expect(await migrateOutgoingMedia(old, now)).toBe(1);
+    expect(stored(old)).toEqual([`${ids.pic.id}.png`, `${ids.doc.id}.bin`, "index.jsonl"].sort());
+    shows(moved(), ids);
+    rmSync(join(now, `${ids.doc.id}.bin`), { recursive: true });
+    expect(await migrateOutgoingMedia(old, now)).toBe(2);
+    expect(existsSync(old)).toBe(false);
+    shows(new OutgoingMediaStore(now), ids);
+  });
+
+  it("takes only the store's own files, and follows no link where the old store was", async () => {
+    const ids = before();
+    const { old, now } = dirs();
+    writeFileSync(join(old, "notes.md"), "not the store's");
+    symlinkSync(write("memory/private/diary.png", PNG), join(old, `${"b".repeat(32)}.png`));
+    await migrateOutgoingMedia(old, now);
+    expect(stored(now)).toEqual([`${ids.pic.id}.png`, `${ids.doc.id}.bin`, "index.jsonl"].sort());
+    // What is not the store's stays where it was, and so does its folder.
+    expect(stored(old)).toEqual([`${"b".repeat(32)}.png`, "notes.md"]);
+    // A link in place of the whole old store is not a store.
+    rmSync(old, { recursive: true });
+    symlinkSync(join(root, "memory", "private"), old);
+    expect(await migrateOutgoingMedia(old, join(root, "elsewhere"))).toBeUndefined();
+    expect(existsSync(join(root, "elsewhere"))).toBe(false);
+  });
+});
+
 describe("the web outlet files pictures instead of failing the request", () => {
   const setup = (outgoingMedia?: OutgoingMediaStore) => {
     const channel = new WebChannel({ name: "owner", telegram: ["test-owner"], imessage: [] }, new WatchBus(), { outgoingMedia });
@@ -224,22 +341,36 @@ describe("the web outlet files pictures instead of failing the request", () => {
   it("a spoken reply sent on another channel is mirrored from data/ as harness-made, and its quoted record resolves", async () => {
     const { channel } = setup(store);
     const audio = write("data/voice replies/tomo-voice-2.m4a", "m4a bytes");
-    channel.mirrorMedia("dm:owner", "ref-v", audio);
+    // Not yet mirrored: gone. (The web chat's own send of it is filed as harness-made: "a voice reply is an audio file".)
     expect(store.rewrite("dm:owner", ["ref-v"], `MEDIA:"${audio}"`).content).toBe("MEDIA:web:gone");
     channel.mirrorMedia("dm:owner", "ref-v", audio, { harnessMade: true });
     expect(store.rewrite("dm:owner", ["ref-v"], `MEDIA:"${audio}"`).content).toMatch(/^MEDIA:web:file:[a-f0-9]{32}:9:tomo-voice-2\.m4a$/);
     await channel.stop();
   });
-  it("mirrorMedia files another channel's delivery for the owner's DM only, under its ref; private paths are still refused", async () => {
+  it("mirrorMedia files another channel's delivery for the owner's DM only, under its ref; what was delivered is not judged again, what the web chat sends is", async () => {
     const { channel } = setup(store);
     const shot = write("tmp/after.png", PNG);
     channel.mirrorMedia("dm:owner", "ref-1", shot);
     expect(store.rewrite("dm:owner", [undefined, undefined, "ref-1"], `MEDIA:${shot}`).content).toMatch(/^MEDIA:web:[a-f0-9]{32}$/);
     channel.mirrorMedia("telegram:-1", "ref-2", shot);
     expect(store.rewrite("telegram:-1", ["ref-2"], `MEDIA:${shot}`).content).toBe("MEDIA:web:gone");
+    // A path the store's own check refuses. In the web chat, filing the copy is the send: refused, nothing filed.
     const secret = write("memory/private/p.png", PNG);
+    const requestId = randomUUID();
+    await channel.receive({ requestId, text: "show me" });
+    await expect(channel.send({ chatId: requestId, text: "", photo: secret })).rejects.toThrow(/refused: private/);
+    expect(store.rewrite("dm:owner", [requestId], `MEDIA:${secret}`).content).toBe("MEDIA:web:gone");
+    const copies = () => readdirSync(join(root, "store")).filter((name) => name !== "index.jsonl").length;
+    const before = copies();
+    // Delivered on another channel (the check was before that send): the copy is of what went out.
     expect(() => channel.mirrorMedia("dm:owner", "ref-3", secret)).not.toThrow();
-    expect(store.rewrite("dm:owner", ["ref-3"], `MEDIA:${secret}`).content).toBe("MEDIA:web:gone");
+    expect(store.rewrite("dm:owner", ["ref-3"], `MEDIA:${secret}`).content).toMatch(/^MEDIA:web:[a-f0-9]{32}$/);
+    expect(copies()).toBe(before + 1);
+    // Still the owner's DM only, and still a real file: one that is not there is logged by its reason and shows as gone.
+    channel.mirrorMedia("telegram:-1", "ref-4", secret);
+    expect(copies()).toBe(before + 1);
+    channel.mirrorMedia("dm:owner", "ref-5", join(root, "tmp", "never-there.pdf"));
+    expect(store.rewrite("dm:owner", ["ref-5"], `MEDIA:${join(root, "tmp", "never-there.pdf")}`).content).toBe("MEDIA:web:gone");
     await channel.stop();
   });
 });

@@ -557,7 +557,7 @@ Shapes: *one value* (resolved once, the judged value opened), *descriptor* (open
 | `memory-tools` | descriptor | covered | The memory tools' `path` argument |
 | `content-file` | descriptor | covered | `memory_write`'s `content_file`, on the owner's turn |
 | `web-session-media` | one value | covered | `/api/v1/sessions/:id/{media,file,pdf,video}?path=`: a file a served history page named |
-| `web-outgoing-media` | one value | covered | The web view's copy of a sent file (web delivery, `mirrorMedia`, a task's report attachments) |
+| `web-outgoing-media` | one value | covered | The web view's copy of a file the web chat sends or a task's report attaches. A copy of what another channel delivered (`mirrorMedia`) is not judged again: the delivery rows judged that send |
 | `shelf` | descriptor | covered | The Shelf: `shelf://` links in replies, `/api/v1/shelf/*?name=`, trash and restore |
 | `home-assets` | descriptor | covered | Home assets and drafts: `/api/v1/home/assets/:name`, `home_check`'s `file` |
 | `memory-reader` | descriptor | covered | The web Study's `/api/v1/memory/file?path=` |

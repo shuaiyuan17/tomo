@@ -6,7 +6,7 @@
  * A case (tests/fixtures/bug-replay/cases.json) names the commit that fixed a
  * defect. For each case, in a scratch clone of HEAD:
  *
- * 1. The defect: `tests/fixtures/bug-replay/<commit>.patch` applied, when a
+ * 1. The defect: `<commit>.patch` from the `--patches` folder applied, when a
  *    hand-written one exists; otherwise the fix's change to `src/` and
  *    `web/src/` reversed (`git apply -R`, then `--3way`). Tests are never
  *    touched. A patch that does not apply is `stale`; one that applies but
@@ -39,6 +39,7 @@
  *   --workers <n>    vitest workers; default 2
  *   --work <dir>     where the scratch clone goes
  *   --cases <file>   the cases file; default tests/fixtures/bug-replay/cases.json
+ *   --patches <dir>  hand-written defect patches, `<commit>.patch`; none by default
  *   --no-e2e         skip browser tests
  */
 import { execFileSync, spawnSync } from "node:child_process";
@@ -94,6 +95,7 @@ export async function main(argv, env = process.env, cwd = process.cwd()) {
     workers: { type: "string", default: "2" },
     work: { type: "string" },
     cases: { type: "string" },
+    patches: { type: "string" },
     "no-e2e": { type: "boolean", default: false },
   } });
   const numbers = { minutes: Number(values.minutes), nearest: Number(values.nearest), workers: Number(values.workers) };
@@ -229,8 +231,8 @@ export async function main(argv, env = process.env, cwd = process.cwd()) {
     const replay = async (c) => {
       reset();
       const notes = [];
-      const fixture = join(root, "tests", "fixtures", "bug-replay", `${c.commit}.patch`);
-      const hand = existsSync(fixture);
+      const fixture = values.patches ? join(resolve(cwd, values.patches), `${c.commit}.patch`) : undefined;
+      const hand = fixture !== undefined && existsSync(fixture);
       let patch;
       try {
         patch = hand ? readFileSync(fixture, "utf8") : git(root, ["diff", "--binary", `${c.commit}^1`, c.commit, "--", "src", "web/src", ":(exclude,glob)**/*.md"]);

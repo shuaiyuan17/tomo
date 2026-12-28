@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { beforeName, caseId, isE2eTest, isUnitTest, parseCases, parseNameStatus, patchPaths, pickCases } from "../scripts/bug-replay/cases.mjs";
@@ -40,16 +40,8 @@ describe("the cases file", () => {
     expect(() => pickCases(cases, ["1122"])).toThrow(/no case matches 1122/);
   });
 
-  it("the repository's set parses, and each hand-written patch belongs to a case and changes only product code", () => {
-    const cases = parseCases(readFileSync(join(DIR, "cases.json"), "utf8"));
-    expect(cases.length).toBeGreaterThan(0);
-    const commits = new Set(cases.map((c) => c.commit));
-    for (const name of readdirSync(DIR).filter((n) => n.endsWith(".patch"))) {
-      expect(commits.has(name.replace(/\.patch$/, "")), `${name} names no case`).toBe(true);
-      const text = readFileSync(join(DIR, name), "utf8");
-      expect(text.startsWith("diff --git "), `${name} is a plain diff`).toBe(true);
-      for (const path of patchPaths(text)) expect(path, name).toMatch(/^(src|web\/src)\//);
-    }
+  it("the repository's set parses", () => {
+    expect(parseCases(readFileSync(join(DIR, "cases.json"), "utf8")).length).toBeGreaterThan(0);
   });
 });
 

@@ -89,11 +89,9 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
             badge.kind === "asking" ? "bg-warn text-background" : "bg-primary text-primary-foreground")}><RollingCount key={badge.kind} value={badge.count} quiet={!settled} /></m.span>}</AnimatePresence>
       </ToggleButton>
       {screen && <ToggleButton toggle={screen} controls="screen-window" title={t("header.screen")} label={t("header.screenLabel")}><Monitor strokeWidth={1.75} /></ToggleButton>}
-      <span role="status" data-connection={connection} className="ml-1.5 flex items-center gap-2 tracking-[0.02em] text-xs text-muted-foreground max-phone:ml-0.5">
-        <i className={cn("size-1.5 shrink-0 rounded-full border border-muted-foreground", connection === "live" && "border-primary bg-primary ring-2 ring-primary/20", connection !== "live" && connection !== "locked" && "animate-pulse border-warn bg-warn/40")} />
-        {/* On a phone the words hang under the bar, and taps go through them. */}
-        <span data-testid="connection-words" className={cn("whitespace-nowrap", connection === "live" ? "sr-only"
-          : "max-phone:pointer-events-none max-phone:absolute max-phone:top-full max-phone:right-2.5 max-phone:mt-1.5 max-phone:rounded-full max-phone:border max-phone:bg-card max-phone:px-2.5 max-phone:py-1 max-phone:shadow-xs")}>{t(CONNECTION_LABELS[connection])}</span></span>
+      {/* Connected says nothing on screen (read out only); trouble shows as words. On a phone they hang under the bar, and taps go through them. */}
+      <span role="status" data-connection={connection} data-testid="connection-words" className={connection === "live" ? "sr-only"
+        : "ml-1.5 whitespace-nowrap text-xs tracking-[0.02em] text-muted-foreground max-phone:pointer-events-none max-phone:absolute max-phone:top-full max-phone:right-2.5 max-phone:mt-1.5 max-phone:ml-0 max-phone:rounded-full max-phone:border max-phone:bg-card max-phone:px-2.5 max-phone:py-1 max-phone:shadow-xs"}>{t(CONNECTION_LABELS[connection])}</span>
     </div>
   </header>;
 });

@@ -38,6 +38,7 @@ function makeDeps(over: Partial<Omit<ForceCompactorDeps, "notifyOwner" | "queueN
     queueNote: vi.fn((_k: string, _n: string) => { events.push("note"); return true; }),
     notifyOwner: vi.fn<ForceCompactorDeps["notifyOwner"]>(async () => { events.push("owner"); return true; }),
     groupTitle: vi.fn(() => "Family"),
+    spaceName: vi.fn(() => "the space “Rewrite”"),
     reportInterrupted: vi.fn(() => { events.push("interrupted-note"); }),
     ...over,
   };
@@ -120,7 +121,7 @@ describe("ForceCompactor triggers", () => {
 });
 
 describe("ForceCompactor run", () => {
-  it("names a space as this space, and says each notice is about it, so it goes to the space's own feed", async () => {
+  it("names a space as this space in its own feed and by its name in the owner's chat, and offers no command a space cannot run", async () => {
     const SPACE = "space:c1";
     const told = (deps: { notifyOwner: { mock: { calls: unknown[][] } } }) => deps.notifyOwner.mock.calls.map(([text, about]) => [String(text).split(" ").slice(0, 6).join(" "), about]);
     let now = 0;
@@ -147,6 +148,24 @@ describe("ForceCompactor run", () => {
     await fc3.running(SPACE);
     expect([...told(failed.deps), ...told(waiting.deps)]).toEqual([["⚠️ The context of this space", SPACE], ["⚠️ The context of this space", SPACE]]);
     expect(String(waiting.deps.notifyOwner.mock.calls[0]![0])).toMatch(/summary model is unavailable/);
+    const over = makeDeps();
+    const fc4 = new ForceCompactor(over.deps);
+    fc4.maybeStart(SPACE, reading(990), "threshold");
+    await fc4.running(SPACE);
+    fc4.maybeStart(SPACE, reading(990, 1000, false, 0), "prompt-too-long");
+    await vi.waitFor(() => expect(over.deps.notifyOwner).toHaveBeenCalledTimes(1));
+    expect(String(over.deps.notifyOwner.mock.calls[0]![0])).toMatch(/^⚠️ Tomo force-compacted this space .*still refused/);
+
+    // Each comes worded for the owner's chat too, naming the space, should its
+    // feed not take it; neither offers what a space has no way to do.
+    const calls = [done, failed, waiting, over].flatMap((d) => d.deps.notifyOwner.mock.calls);
+    for (const [text, , elsewhere] of calls) {
+      expect(String(elsewhere)).toBe(String(text).replace("this space", "the space “Rewrite”"));
+      for (const words of [String(text), String(elsewhere)]) {
+        expect(words).not.toMatch(/\/new|\/rewind|on that session|prune-tools/);
+      }
+    }
+    expect(done.deps.spaceName).toHaveBeenCalledWith(SPACE);
   });
 
   it("records the background work, then closes, compacts, notes the session inside the hold, and tells the owner once", async () => {

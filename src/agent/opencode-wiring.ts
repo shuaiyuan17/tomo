@@ -348,9 +348,20 @@ export class OpencodeHostService {
   }
 }
 
-/** What the owner is told about a context record Tomo could not use: which conversation (the owner's, or which task), and what became of the file. */
-export function opencodeContextNotice(broken: BrokenRecord): OwnerText {
+/**
+ * What the owner is told about a context record Tomo could not use: which
+ * conversation (the owner's, which task, or which space, named by
+ * `spaceName`), and what became of the file.
+ */
+export function opencodeContextNotice(broken: BrokenRecord, spaceName: (key: string) => string): OwnerText {
   const t = ownerT("notices");
+  if (isSpaceSessionKey(broken.key)) {
+    const space = spaceName(broken.key);
+    if (broken.unreadable) return t("opencodeContext.unreadableSpace", { space, file: broken.path, reason: broken.reason });
+    return broken.movedTo
+      ? t("opencodeContext.setAsideSpace", { space, reason: broken.reason, moved: broken.movedTo })
+      : t("opencodeContext.keptSpace", { space, file: broken.path, reason: broken.reason });
+  }
   const task = taskIdFromSessionKey(broken.key);
   if (broken.unreadable) {
     return task !== undefined

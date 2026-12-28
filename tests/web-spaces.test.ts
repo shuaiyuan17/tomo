@@ -597,11 +597,38 @@ describe("a notice about a space's own turn", () => {
     expect(store().get(OWNER).messages).toEqual([]);
   });
 
-  it("goes nowhere else when its conversation cannot be recorded", async () => {
-    vi.spyOn(agentInternals(agent).sessions, "append").mockImplementationOnce(() => { throw new Error("disk full"); });
-    await expect(notices().noticeAbout(SPACE, ownerT("notices")("forceCompact.gaveUp", { session: ownerT("notices")("forceCompact.sessionSpace"), count: 3 }))).resolves.toBe(false);
-    expect(telegram.sent).toEqual([]);
-    expect(store().get(OWNER).messages).toEqual([]);
+  it("that cannot be recorded in its conversation goes once to the owner's private chat instead, naming the space, and never offers /rewind", async () => {
+    const t = ownerT("notices");
+    const append = vi.spyOn(agentInternals(agent).sessions, "append");
+    const failSpaceOnce = () => append.mockImplementationOnce(() => { throw new Error("disk full"); });
+    const spaceAppends = () => append.mock.calls.filter(([key]) => key === SPACE).length;
+    const named = t("spaceName.titled", { title: "Rewrite" });
+
+    // A notice composed for both places (as a forced compaction's is).
+    failSpaceOnce();
+    await expect(notices().noticeAbout(SPACE,
+      t("forceCompact.gaveUp", { session: t("forceCompact.sessionSpace"), count: 3 }),
+      t("forceCompact.gaveUp", { session: notices().spaceName(SPACE), count: 3 }))).resolves.toBe(true);
+    expect(spaceAppends()).toBe(1);
+    expect(telegram.sent).toEqual([{ chatId: "test-owner", text: String(t("forceCompact.gaveUp", { session: named, count: 3 })) }]);
+
+    // A failure kept out of the conversation: worded for the chat it lands in.
+    failSpaceOnce();
+    notices().reportSuppressedError(SPACE, notices().ownerNoticeTarget(SPACE, t("suppressed.turn.background")), "API Error: Example Model's safeguards flagged this message (https://example.invalid).");
+    await waitFor(() => expect(telegram.sent).toHaveLength(2));
+    expect(spaceAppends()).toBe(2);
+    const told = telegram.sent[1]!;
+    expect(told.chatId).toBe("test-owner");
+    expect(told.text.split("\n")[0]).toBe(String(t("suppressed.header", { turn: t("suppressed.turn.background"), label: named })));
+    expect(told.text).not.toContain(String(t("suppressed.label.space")));
+    // The safeguard's recovery, without the /rewind a space does not have.
+    expect(told.text).toContain("tomo lcm compact");
+    expect(told.text).not.toContain("/rewind");
+    // Nothing reached the space's feed, and a notice it did take was never sent twice.
+    expect(store().get(SPACE).messages).toHaveLength(2);
+    await notices().noticeAbout(SPACE, t("forceCompact.gaveUp", { session: t("forceCompact.sessionSpace"), count: 3 }), t("forceCompact.gaveUp", { session: named, count: 3 }));
+    expect(store().get(SPACE).messages).toHaveLength(3);
+    expect(telegram.sent).toHaveLength(2);
   });
 
   it("of a forced compaction of its full context is in its own feed, naming it as this space, and the owner's chat hears nothing", async () => {

@@ -5,6 +5,7 @@ import { log } from "../logger.js";
 import { OWNER_CHANNELS, isOwnerHandle, ownerBindings } from "../owner.js";
 import type { OwnerRouter } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
+import type { SpaceStore } from "../spaces/store.js";
 import {
   dmIdentityFromSessionKey,
   dmSessionKeyForIdentity,
@@ -12,6 +13,7 @@ import {
   isGroupSessionKey,
   isSpaceSessionKey,
   sessionKind,
+  spaceIdFromSessionKey,
   privateReplyTargetFromSessionKey,
 } from "../sessions/keys.js";
 import type { ReplyTarget } from "../sessions/types.js";
@@ -21,6 +23,8 @@ import { defuseAttachmentTags } from "./text-utils.js";
 
 export interface OwnerNoticesDeps {
   sessions: SessionStore;
+  /** The owner's spaces: a space's title, to name it outside its own feed. */
+  spaces: Pick<SpaceStore, "get">;
   router: OwnerRouter;
   getChannel(name: string): Channel | undefined;
   isStopping(): boolean;
@@ -57,7 +61,7 @@ export class OwnerNotices {
     this.lastGoodTurnAt = deps.lastGoodTurnAt;
     // Rate-limited DMs for errors kept out of a chat, sent through this object.
     this.ownerErrorNotifier = new OwnerErrorNotifier({
-      send: (text, report) => this.sendOwnerNotice(text, report.deliverTo),
+      send: (text, report, elsewhere) => this.sendOwnerNotice(text, report.deliverTo, elsewhere),
       enabled: () => config.notifyOwnerOnSuppressedErrors !== false,
     });
   }
@@ -100,7 +104,7 @@ export class OwnerNotices {
         return { noticeKey, label: t("suppressed.label.subsession", { key: noticeKey }), turnKind };
       case "space":
         // A space has no chat: its errors go to its own feed, where the owner reads it.
-        return { noticeKey, label: t("suppressed.label.space"), turnKind, deliverTo: noticeKey };
+        return { noticeKey, label: t("suppressed.label.space"), labelElsewhere: this.spaceName(noticeKey), turnKind, deliverTo: noticeKey };
       case "group": // handled above; kept so every kind takes a stance
       case "raw":
         return { noticeKey, label: t("suppressed.label.privateChat", { key: noticeKey }), turnKind };
@@ -153,10 +157,11 @@ export class OwnerNotices {
    * send failed hands it to the next, also when the notice may have arrived
    * (a timeout, a Telegram 5xx): a notice twice costs little, a missing one
    * leaves the owner unaware. The last chat's failure throws. A space's
-   * (`deliverTo` a space key) goes to its feed alone.
+   * (`deliverTo` a space key) goes to its feed, or `elsewhere` to the owner
+   * when the feed cannot take it (tellSpace).
    */
-  async sendOwnerNotice(text: OwnerText, deliverTo: string | undefined): Promise<boolean> {
-    if (deliverTo !== undefined && isSpaceSessionKey(deliverTo)) return this.tellSpace(deliverTo, text);
+  async sendOwnerNotice(text: OwnerText, deliverTo: string | undefined, elsewhere?: OwnerText): Promise<boolean> {
+    if (deliverTo !== undefined && isSpaceSessionKey(deliverTo)) return this.tellSpace(deliverTo, text, elsewhere);
     const targets = this.ownerNoticeTargets(deliverTo);
     if (targets.length === 0) {
       log.warn({ deliverTo }, "Owner error notice dropped: no configured owner identity with a reachable DM");
@@ -254,24 +259,44 @@ export class OwnerNotices {
     return this.sendOwnerNotice(text, undefined);
   }
 
-  /** A notice about `sessionKey`'s own conversation: a space's goes to its feed, any other's to the owner (`notifyOwner`). */
-  async noticeAbout(sessionKey: string, text: OwnerText): Promise<boolean> {
-    return this.sendOwnerNotice(text, isSpaceSessionKey(sessionKey) ? sessionKey : undefined);
+  /**
+   * A notice about `sessionKey`'s own conversation: a space's goes to its
+   * feed, any other's to the owner (`notifyOwner`). `elsewhere`: a space's
+   * notice worded for the owner's chat, naming the space (`spaceName`), for
+   * when its feed cannot take it.
+   */
+  async noticeAbout(sessionKey: string, text: OwnerText, elsewhere?: OwnerText): Promise<boolean> {
+    return this.sendOwnerNotice(text, isSpaceSessionKey(sessionKey) ? sessionKey : undefined, elsewhere);
+  }
+
+  /** A space as the owner's chat names it: its title, as the web UI shows it, else its id. */
+  spaceName(spaceKey: string): OwnerText {
+    const t = ownerT("notices");
+    const id = spaceIdFromSessionKey(spaceKey) ?? spaceKey;
+    let title: string | undefined;
+    try {
+      title = this.deps.spaces.get(id)?.title;
+    } catch (err) {
+      log.warn({ err, sessionKey: spaceKey }, "Could not read the space's title for a notice; naming it by its id");
+    }
+    return title !== undefined ? t("spaceName.titled", { title }) : t("spaceName.untitled", { id });
   }
 
   /**
    * A space has no chat: its notice is recorded in its own conversation, as a
    * notice routed to the app is in the owner's, so its page shows it, after a
-   * reload too, and waits there while the page is closed. Never another chat:
-   * one that cannot be recorded is logged and lost (false).
+   * reload too, and waits there while the page is closed. A notice exists
+   * because something went wrong, so one the feed cannot take is not lost: it
+   * goes once to the owner's private chat, as `elsewhere` (or as it is,
+   * without one). Recording is not tried again.
    */
-  private tellSpace(spaceKey: string, notice: OwnerText): boolean {
+  private async tellSpace(spaceKey: string, notice: OwnerText, elsewhere: OwnerText | undefined): Promise<boolean> {
     const text = defuseAttachmentTags(notice);
     try {
       this.deps.recordSpaceNotice(spaceKey, text);
     } catch (err) {
-      log.warn({ err, sessionKey: spaceKey }, "A notice about a space could not be recorded in its conversation; a space has no chat to send it to");
-      return false;
+      log.warn({ err, sessionKey: spaceKey }, "A notice about a space could not be recorded in its conversation; sending it to the owner's chat");
+      return this.notifyOwner(elsewhere ?? notice);
     }
     this.deps.spaceNoticeRecorded(text);
     return true;

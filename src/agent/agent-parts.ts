@@ -227,7 +227,7 @@ export function buildAgentParts(state: AgentState) {
     },
   });
   const ownerNotices = new OwnerNotices({
-    sessions,
+    sessions, spaces,
     router,
     getChannel,
     isStopping: () => state.stopping,
@@ -340,7 +340,7 @@ export function buildAgentParts(state: AgentState) {
       return owner ? ownerToolCatalog(ports.tools.get(), owner) : [];
     },
     onContextBroken: (broken) => {
-      void ownerNotices.notifyOwner(opencodeContextNotice(broken)).catch((err) => log.warn({ err }, "Could not tell the owner about a broken OpenCode context record"));
+      void ownerNotices.notifyOwner(opencodeContextNotice(broken, (key) => ownerNotices.spaceName(key))).catch((err) => log.warn({ err }, "Could not tell the owner about a broken OpenCode context record"));
     },
   });
   /** The runtime selection policy model pickers, task admission and live sessions share (agent/session-runtime.ts). */
@@ -657,7 +657,8 @@ export function buildAgentParts(state: AgentState) {
     }),
     persistedWindow: (key) => sessions.getEntry(key)?.stats?.contextMax,
     queueNote: (key, note) => pendingNotesQueue.queueNote(key, note),
-    notifyOwner: (text, about) => ownerNotices.noticeAbout(about, text),
+    notifyOwner: (text, about, elsewhere) => ownerNotices.noticeAbout(about, text, elsewhere),
+    spaceName: (key) => ownerNotices.spaceName(key),
     groupTitle: (key) => sessions.getEntry(key)?.chatTitle,
     reportInterrupted: (key, records) => interruptedNotices.reportForceInterrupted(key, records),
     memoryPassSkipped: (days) => {

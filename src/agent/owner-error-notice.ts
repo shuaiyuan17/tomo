@@ -23,6 +23,8 @@ export interface SuppressedErrorReport {
   noticeKey: string;
   /** Human label for the session, e.g. `group "Family" (imessage:…)`. */
   label: OwnerText;
+  /** A space's label outside its own feed (its name), for the notice the owner's chat gets when the feed cannot take it. */
+  labelElsewhere?: OwnerText;
   /** What failed, sentence-initial: "A message turn", "Cron job \"x\"". */
   turnKind: OwnerText;
   /** The error text (thrown message or agent-error response). */
@@ -49,8 +51,9 @@ export type SuppressedErrorFacts = Pick<SuppressedErrorReport, "apiError" | "wak
 
 export interface OwnerErrorNotifierDeps {
   /** Deliver a DM to the owner (OwnerNotices.sendOwnerNotice). Resolving false
-   *  means there was no owner target; it counts as a failed send. */
-  send(text: OwnerText, report: SuppressedErrorReport): Promise<boolean | void>;
+   *  means there was no owner target; it counts as a failed send. `elsewhere`:
+   *  a space's notice as the owner's chat gets it, when its feed cannot. */
+  send(text: OwnerText, report: SuppressedErrorReport, elsewhere?: OwnerText): Promise<boolean | void>;
   /** Config gate, read per report so a config reload applies. */
   enabled(): boolean;
   now?: () => number;
@@ -165,7 +168,9 @@ export class OwnerErrorNotifier {
     // cannot both notify.
     this.windows.set(windowKey, { lastSentAt: now, dropped: 0 });
     try {
-      const delivered = await this.deps.send(formatOwnerNotice(report, cls, dropped, now), report);
+      const inFeed = report.deliverTo !== undefined && isSpaceSessionKey(report.deliverTo);
+      const elsewhere = inFeed ? formatOwnerNotice({ ...report, label: report.labelElsewhere ?? report.label, deliverTo: undefined }, cls, dropped, now) : undefined;
+      const delivered = await this.deps.send(formatOwnerNotice(report, cls, dropped, now), report, elsewhere);
       if (delivered === false) throw new Error("no owner DM target");
       log.info({ noticeKey: report.noticeKey, errorClass: cls }, "Owner notified of a suppressed error");
       return true;

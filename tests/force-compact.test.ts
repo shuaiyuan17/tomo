@@ -635,7 +635,7 @@ describe("a session the estimate undercounts", () => {
       hold: (key: string) => ({ key, release: () => {} }),
       quiesce: async (_h: unknown, beforeClose: () => boolean) => (beforeClose() ? b.sessionId : null),
       sdkSessionId: () => b.sessionId, markInterrupted: () => [], sessionClosed: () => {}, queueNote: () => true, notifyOwner: async () => true,
-      groupTitle: () => undefined, reportInterrupted: () => {}, now: () => account.now,
+      groupTitle: () => undefined, spaceName: () => "", reportInterrupted: () => {}, now: () => account.now,
       compact: async ({ key: _key, ...args }) => {
         const r = await forceCompactSession({
           sdkSessionsDir, sessionsDir, workspaceDir: workspace, freshTail: 4, ...args,

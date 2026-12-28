@@ -526,3 +526,54 @@ A sub-session with `backend: "acp"` ([configuration](configuration.md#agent-cli-
 - It can't write to `cwd` (checked at every start). Its sandbox leaves open temporary and cache directories (`/tmp`, `$TMPDIR`, `~/.cache`, `~/Library/Caches`), a few small ones (`~/memory`, `~/.npm/_logs`, Go's telemetry folder) and the CLI's own scratch folders for the task. Tomo can't close these, and other programs keep things they run in the caches (a Playwright browser, for one): a branch written to mislead the agent could, through it, change a file there that you run later. Review code from people you don't trust some other way.
 - Its shell has no network. Its web search tool still works, without asking: it runs at Google, where the conversation already is.
 - What it reads in `cwd` goes to Google. Unless you turned it off, Google may use it to improve its products: turn off **Enable Telemetry** in your Antigravity account before you point it at a private repository.
+
+## The path judged is the path opened
+
+Every check on a path asks about a value, and something then opens a value: the Claude CLI's file tools, a channel sending an attachment, the web server, the kernel under the group sandbox. A path can be read more than one way, so the two can differ: the kernel walks `..` after following a link (`notes/link/../x` is `x` next to where the link leads), the CLI tidies `..` away first (`notes/x`), `~` is a folder to one and a name to the other, and on a Mac `/var` and `/private/var`, a name in another case or in another Unicode form, and `/System/Volumes/Data/...` are the same file.
+
+**The rule for new code: resolve once, then judge and open that one value.** Open by descriptor where you can (`O_NOFOLLOW`, then check what was opened). Where the opener reads the spelling itself (the CLI, a channel), judge every reading it might take (`bothReadings`): a deny refuses when any reading lands in a closed place; or refuse a spelling whose readings differ (`isAmbiguousPath`), as the group gates do. An allow takes a path only when it lands inside on every reading (`insideOnEveryReading`, used by the agent profiles' write roots and the `.claude/skills/` carve-out): each of those readings resolved both by the kernel's `realpath(3)` and by Node's JS `realpathSync`, which reads a link's stored target tidied before it follows the links inside it, so the two can name different files where no `..` is spelled. The memory tools check where a write lands by both too. A path that names a file by volume and inode (`/.vol/<volume>/<inode>/…`) is opened by the kernel and placed by no realpath: every deny takes it as landing in what it guards, and no allow takes it.
+
+`tests/path-gate-property.test.ts` holds every gate to one property: **if the gate lets a spelling through, what is then opened is a file its policy allows.** The spellings come from one generator (`tests/helpers/path-spellings.ts`), which builds a real tree shaped like an install (never the real home), with the links an owner makes (some arranged so that Node's realpath and the kernel's part), and spells every file and folder in it each way above, relative to the workspace and to the daemon's own folder, through each link, by volume and inode, and past `PATH_MAX`. Where the disk tells case, Unicode form or the long s apart (Linux), those spellings are new names, and the oracle, which opens each spelling, follows the disk. Each gate runs through its real entry point; what was opened is found by opening it as the opener would and reading which file that was. The sandboxed group's shell runs for real under `sandbox-exec`. Seeded: `PATHS_SEED` picks the sample, `PATHS_SEQUENCES` the number of trees per gate (one on a pull request, ten in the nightly). The table of gates is `tests/helpers/path-gate-table.ts`; a module under `src/` that calls a judging function and is not claimed by a row fails the test.
+
+Shapes: *one value* (resolved once, the judged value opened), *descriptor* (opened without following a link, then checked), *both readings* (the opener reads the spelling again; every reading judged, or a spelling whose readings differ refused), *kernel* (the sandbox judges at each `open`), *one reading* (the judge takes one reading, the opener may take another: what the rule forbids). Cells: *checked* (the property is run), *pinned* (it fails today; a test holds today's answer until a fix), *covered* (no spelling reaches it from outside, or a test of its own holds the safe shape), *never called* (wired, but a probe of the real CLI shows nothing calls it).
+
+| Gate | Shape | Cell | What |
+|---|---|---|---|
+| `group-file-tools` | both readings | checked | Read, Write and Edit on a sandboxed group's own turn |
+| `summoned-file-tools` | both readings | checked | Read, Write and Edit on a group's turn summoned into the owner's session |
+| `summoned-subagent-file-tools` | both readings | checked | Read and Write from a background subagent a summoned group's turn started, after that turn ended |
+| `unsandboxed-file-tools` | both readings | checked | Read, Write and Edit on an `unsandboxed` group's turn: the private-memory guards only |
+| `group-search` | both readings | checked | Glob and Grep on a sandboxed group's own turn: the root they walk |
+| `reply-attachments` | both readings | checked | A `MEDIA:` tag in a sandboxed group's reply block |
+| `reply-attachments-unsandboxed` | both readings | checked | A `MEDIA:` tag in an `unsandboxed` group's reply block |
+| `direct-attachments` | both readings | checked | A `MEDIA:` tag in a sandboxed group's `send_message` direct |
+| `direct-attachments-unsandboxed` | both readings | checked | A `MEDIA:` tag in an `unsandboxed` group's `send_message` direct |
+| `permission-answer` | one value | checked | `request_permission`'s "already allowed": a promise that the next file-tool call succeeds |
+| `group-shell` | kernel | checked | A sandboxed group's Bash: the sandbox-exec profile |
+| `memory-store-guard` | both readings | checked | Direct file-tool writes to memory Markdown, refused on every session (`memory.storeGuard: enforce`) |
+| `todo-db-guards` | both readings | checked | Direct file-tool writes to the todo store and to tomo.db, refused on every session |
+| `task-memory-guard` | both readings | checked | A sub-session's file-tool writes to memory/ and the prompt files |
+| `agent-profile-writes` | both readings | checked | An `agentProfiles` subagent's Write and Edit, allowed only inside its write roots |
+| `skills-writes` | both readings | never called | The owner's session writing under `.claude/skills/` without a permission prompt |
+| `memory-tools` | descriptor | covered | The memory tools' `path` argument |
+| `content-file` | descriptor | covered | `memory_write`'s `content_file`, on the owner's turn |
+| `web-session-media` | one value | covered | `/api/v1/sessions/:id/{media,file,pdf,video}?path=`: a file a served history page named |
+| `web-outgoing-media` | one value | covered | The web view's copy of a sent file (web delivery, `mirrorMedia`, a task's report attachments) |
+| `shelf` | descriptor | covered | The Shelf: `shelf://` links in replies, `/api/v1/shelf/*?name=`, trash and restore |
+| `home-assets` | descriptor | covered | Home assets and drafts: `/api/v1/home/assets/:name`, `home_check`'s `file` |
+| `memory-reader` | descriptor | covered | The web Study's `/api/v1/memory/file?path=` |
+| `opencode` | both readings | covered | An OpenCode session's file tools |
+| `acp-cwd` | one value | covered | An agent CLI task's working folder |
+| `inbound-files` | one value | covered | A file an incoming iMessage names in chat.db |
+| `config-extras` | both readings | covered | A group's directories in `groupPolicies` / `groupSandbox` and its grants |
+
+What the check takes from the CLI, each held by a probe of the real CLI (`tests/cli-probe-paths.test.ts`, [CLI contract](cli-contract.md)), so a CLI update that changes one fails there:
+
+- A file tool's `file_path` reaches the hook absolute, tidied (Node's `path.resolve`), with a leading `~` expanded and white space trimmed, a trailing slash kept. The CLI trims it before the hook, so the hook and the opener see the same value.
+- A search's `path` reaches the hook as written, white space and all.
+- Glob and Grep do not follow a link they meet inside the folder they walk.
+- Write refuses a path whose last name is a link, and a `/.vol/` path.
+- A `cd` out of the project does not carry to the next Bash call: the shell's folder is reset.
+- Under `bypassPermissions`, which Tomo sets on every session it gives a `canUseTool`, the CLI never calls `canUseTool`.
+
+So the property's readings are wider than the shipped CLI needs: they also hold for a runtime that does not tidy or trim first, and for the shell, which takes the spelling as typed. A channel opens a relative attachment path from the daemon's folder, which is why one is never sent.

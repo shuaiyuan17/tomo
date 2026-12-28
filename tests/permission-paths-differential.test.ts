@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
+import { PATHS_SEED, prng } from "./helpers/path-spellings.js";
 
 /**
  * The guards' path resolution before and after it took a path with no link on
@@ -55,7 +56,7 @@ const paths = await import("../src/agent/permission-paths.js");
 const { groupPathPolicy, groupPathDenial } = await import("../src/agent/group-fs-policy.js");
 const { forgetOwnerInstructions, isOwnerInstructionPath, ownerInstructions, ownerInstructionsNow, ownerInstructionWriteRefusal, MEMO_MS } = await import("../src/agent/owner-instructions.js");
 
-const SEED = Number(process.env.PATHS_SEED ?? 20261227);
+const SEED = PATHS_SEED;
 // The code before resolves a deep path slowly, which bounds the sample a run can afford: PATHS_SEQUENCES=400 for a deeper one.
 const SEQUENCES = Number(process.env.PATHS_SEQUENCES ?? 16);
 const STEPS = 6;
@@ -64,18 +65,6 @@ const PROBES = 24;
 /** Of those, the paths the refusals and the group decisions are asked about, by both sides; and more, in the shadow pass. */
 const DECIDE = 3;
 const SHADOW = 4;
-
-/** mulberry32: the same seed gives the same sequence on every machine. */
-function prng(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 // The temp dir, as for other tests' trees: the policy asked here does not grant it (its temp dirs are named).
 const top = realpathSync.native(mkdtempSync(join(tmpdir(), "tomo-paths-diff-")));

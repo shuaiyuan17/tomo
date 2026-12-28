@@ -139,7 +139,7 @@ export const KIND_ROWS: KindRow[] = [
     group: p("agent-owner-error-notice.test.ts", "passive group safeguard refusal: one owner DM, nothing in the group"),
     task: p("subsessions-notice-via-main.test.ts", "a pinned note on the owning session, a wake, nothing to the chat"),
     space: u("pinned by audience-session-kinds.test.ts: OwnerNotices.ownerNoticeTarget labels a space's held-back failure as the space's, for the owner's private chat, with no /rewind"),
-    legacyDm: u("ownerNoticeTarget labels a raw key's failure as a private chat's and sends it only to the owner's own handles; tested only for a group's failure"),
+    legacyDm: p("audience-session-kinds.test.ts", "a legacy DM key's held-back failure is labelled as a private chat's and goes only to the owner's own handles, with no /rewind"),
   } },
   { id: "attachments", behaviour: "Pictures and files the person sends", cells: {
     ownerDm: p("agent-inbound-entry.test.ts", "the owner's DM with an image and a document"),

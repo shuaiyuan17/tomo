@@ -45,7 +45,7 @@ A cell shows the file of the test that pins it. The data file has the exact test
 | Restart recovery and wake | interrupted-wakes | ingress-f3-wake | ingress-f3-wake | subsessions-service-recovery | web-spaces | interrupted-wakes |
 | Usage-limit handling | agent-usage-limit-wake | usage-limit-wakes | agent-usage-limit-wake | usage-limit-wakes | usage-limit-wakes | usage-limit-wakes |
 | Full context (automated turns held) | agent-context-block | agent-context-block-chatter | agent-context-block-chatter | context-block | context-block | n/a |
-| Owner notices | agent-owner-error-notice | agent-owner-error-notice | agent-owner-error-notice | subsessions-notice-via-main | undecided | undecided |
+| Owner notices | agent-owner-error-notice | agent-owner-error-notice | agent-owner-error-notice | subsessions-notice-via-main | undecided | audience-session-kinds |
 | Attachments | agent-inbound-entry | undecided | undecided | subsessions-addressing | web-channel | n/a |
 | Permission requests | agent-permissions | agent-permissions | agent-permissions | audience-matrix | audience-matrix | n/a |
 | Sub-session start | spawn-on-owners-word | group-subsessions | group-subsessions | audience-matrix | audience-matrix | n/a |
@@ -83,10 +83,6 @@ There are 17 undecided cells. Each is a question with a recommendation, and noth
 ### The legacy DM key
 
 These matter only while an owner's adoption of a legacy key is deferred.
-
-**`notices × legacyDm`**
-- *Today:* a failure goes only to the owner's own handles, labelled as a private chat's.
-- *Recommendation:* keep it, and pin it.
 
 ## How to add a row or a column
 

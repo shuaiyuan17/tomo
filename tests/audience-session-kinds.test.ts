@@ -20,7 +20,7 @@ import { ownerT, raw } from "../src/i18n/index.js";
 import { spaceSessionKey } from "../src/sessions/keys.js";
 
 const SPACE_KEY = spaceSessionKey("c9");
-import { DM, OWNER_CHAT, SUMMONED, bootWorld } from "./helpers/audience-world.js";
+import { DM, LEGACY_DM, OWNER_CHAT, SUMMONED, bootWorld } from "./helpers/audience-world.js";
 import { SourceIndex } from "./helpers/audience-registry.js";
 import { KIND_COLUMNS, KIND_COLUMN_IDS, KIND_ROWS, emptyKindCells, undecidedKindCells, type KindRow } from "./helpers/audience-session-kinds.js";
 
@@ -107,6 +107,20 @@ describe("pins the table needed", () => {
     expect(target.label).toContain(SPACE_KEY);
     expect(target).not.toHaveProperty("rewindable");
     expect(target).not.toHaveProperty("deliverTo");
+    await stopAll();
+  });
+
+  it("a legacy DM key's held-back failure is labelled as a private chat's and goes only to the owner's own handles, with no /rewind", async () => {
+    const world = await bootWorld();
+    const notices = agentInternals(world.agent).ownerNotices;
+    const target = notices.ownerNoticeTarget(LEGACY_DM, raw("a turn"));
+    expect(target.noticeKey).toBe(LEGACY_DM);
+    expect(target.label).toBe(ownerT("notices")("suppressed.label.privateChat", { key: LEGACY_DM }));
+    expect(target).not.toHaveProperty("rewindable");
+    expect(target).not.toHaveProperty("deliverTo");
+    world.tg.clearDelivered();
+    await expect(notices.sendOwnerNotice(raw("held back"), target.deliverTo)).resolves.toBe(true);
+    expect(world.tg.delivered.map((d) => [d.chatId, d.text])).toEqual([[OWNER_CHAT, "held back"]]);
     await stopAll();
   });
 

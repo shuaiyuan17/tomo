@@ -5,7 +5,7 @@
 import { homedir } from "node:os";
 import { isAbsolute, resolve as pathResolve } from "node:path";
 import type { AgentProfile } from "../config/agent-profiles.js";
-import { isInsideExact, pathCandidates, abs, isInside, realResolve, realDir, bashTokens } from "./permission-paths.js";
+import { pathCandidates, abs, isInside, realResolve, realDir, bashTokens, insideOnEveryReading, namesByNumber } from "./permission-paths.js";
 
 // Commands that write, matched by whole token anywhere in the command (`echo x
 // | tee /etc/hosts`): tracking command position means parsing the shell, and
@@ -529,8 +529,8 @@ export function expandTilde(p: string): string {
  * A configured root as written and as resolved: `/tmp` is `/private/tmp`, and
  * a root in one spelling never matches a path in the other (fails open).
  */
-function rootSpellings(root: string, cwd: string, canonical = false): string[] {
-  const real = realDir(root, cwd, canonical);
+function rootSpellings(root: string, cwd: string): string[] {
+  const real = realDir(root, cwd, true);
   return real !== null && real !== root ? [root, real] : [root];
 }
 
@@ -542,12 +542,13 @@ function rootSpellings(root: string, cwd: string, canonical = false): string[] {
 export function landsIn(p: string, roots: string[], cwd: string, includeAncestors: boolean): boolean {
   if (roots.length === 0) return false;
   const expanded = expandTilde(p);
+  if (namesByNumber(expanded, cwd)) return true;
   const lexical = abs(expanded, cwd);
   const real = realResolve(expanded, cwd, true);
   // A program that trims the path and tidies `..` away before it opens the file lands here instead.
   const tidy = abs(expandTilde(p.trim()), cwd);
   const tidied = tidy === expanded ? real : realResolve(tidy, cwd, true);
-  return roots.some((root) => rootSpellings(root, cwd, true).some((r) => {
+  return roots.some((root) => rootSpellings(root, cwd).some((r) => {
     if (isInside(lexical, r) || (tidied !== null && isInside(tidied, r))) return true;
     if (real !== null && isInside(real, r)) return true;
     if (!includeAncestors) return false;
@@ -557,10 +558,9 @@ export function landsIn(p: string, roots: string[], cwd: string, includeAncestor
 
 /**
  * Does `p` land in one of the profile's writeRoots? An allow: case-sensitive,
- * and an unresolvable path is false.
+ * an unresolvable path is false, and it must land inside on every reading
+ * ({@link insideOnEveryReading}).
  */
 export function landsInWriteRoot(p: string, profile: AgentProfile, cwd: string): boolean {
-  const real = realResolve(expandTilde(p), cwd);
-  if (real === null) return false;
-  return profile.writeRoots.some((root) => rootSpellings(root, cwd).some((r) => isInsideExact(real, r)));
+  return insideOnEveryReading(expandTilde(p), cwd, profile.writeRoots);
 }

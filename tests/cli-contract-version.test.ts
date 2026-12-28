@@ -75,10 +75,12 @@ describe("the inventory in docs/cli-contract.md", () => {
 
   it("each named file exists, once, and declares what the row names", () => {
     const wrong: string[] = [];
+    const parsed = new Map<string, Set<string>>();
+    const namesIn = (path: string): Set<string> => parsed.get(path) ?? parsed.set(path, declaredNames(path)).get(path)!;
     for (const { row, file, name } of places) {
       const matches = sources.filter((f) => f === `src/${file}` || f.endsWith(`/${file}`));
       if (matches.length !== 1) { wrong.push(`#${row} ${file}: ${matches.length} files match`); continue; }
-      if (!declaredNames(join(root, matches[0]!)).has(name)) wrong.push(`#${row} ${file}: no declaration ${name}`);
+      if (!namesIn(join(root, matches[0]!)).has(name)) wrong.push(`#${row} ${file}: no declaration ${name}`);
     }
     expect(wrong).toEqual([]);
   });

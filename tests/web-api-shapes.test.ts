@@ -12,7 +12,7 @@ vi.mock("../src/credentials/store.js", async (original) => ({
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig, resetConfig } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig, mockSdk, resetConfig } from "./helpers/agent-harness.js";
 import { WebChannel } from "../src/channels/web.js";
 import { WebData } from "../src/web/data.js";
 import { answerRpc } from "../src/web/supervisor-rpc.js";
@@ -288,6 +288,15 @@ it("the web API's responses keep the shapes pinned in tests/fixtures/web-api-sha
   seedHome(now);
   watchBus.reset();
 
+  // Turns wait here while the test holds them: what a sample shows is the test's choice, never the clock's.
+  let gate: Promise<void> = Promise.resolve();
+  const hold = (): (() => void) => {
+    let open!: () => void;
+    gate = new Promise<void>((resolve) => { open = resolve; });
+    return () => { open(); gate = Promise.resolve(); };
+  };
+  mockSdk.responseFn = async () => { await gate; return "mock response"; };
+
   const agent = new Agent();
   const home = new HomeService({ workspaceDir: mockConfig.workspaceDir, lastGoodPath: join(mockConfig.tomoHome, "data", "home", "last-good.json"), pollMs: 10, debounceMs: 0 });
   const usage = new UsageCache(() => fetchUsage({ loadCredentials: async () => ({ claudeAiOauth: { accessToken: "fake-test-token", expiresAt: now + HOUR, subscriptionType: "max_20x" } }),
@@ -382,9 +391,12 @@ it("the web API's responses keep the shapes pinned in tests/fixtures/web-api-sha
     const picture = await staged();
     await write("DELETE /api/v1/uploads/:id", "DELETE", `/api/v1/uploads/${(await staged()).uploadId}`, {});
     // One after the other: a message sent during a turn may join it, which its receipt says.
+    // Its turn is held until the answer is back: a turn settled first takes the text off the receipt the answer shows.
     const send = async (input: Record<string, unknown>) => {
       const requestId = randomUUID();
+      const open = hold();
       await write("POST /api/v1/messages", "POST", "/api/v1/messages", { requestId, targetId: OWNER_ID, ...input }, 202);
+      open();
       await vi.waitFor(async () => expect((await web.get(`/api/v1/messages/${requestId}`)).json()).toMatchObject({ state: "completed" }), { timeout: 10_000, interval: 20 });
       await read("GET /api/v1/messages/:id", `/api/v1/messages/${requestId}`);
       return requestId;
@@ -412,11 +424,55 @@ it("the web API's responses keep the shapes pinned in tests/fixtures/web-api-sha
     await vi.waitFor(() => expect(channel.snapshot().tasks.length).toBeGreaterThan(0), { timeout: 5_000, interval: 20 });
     await read("GET /api/v1/sessions/:id/tasks/:taskId/command", `/api/v1/sessions/${OWNER_ID}/tasks/bash1/command`);
 
-    // Sub-sessions: one waiting on the owner, one finished with a report.
+    // The stream as a first login opens it, while the suggestion stands (the next turn takes it back).
+    const first = openStream(web, "?bootstrap=1");
+    await vi.waitFor(() => expect(first.text()).toContain("event: bootstrap"), { timeout: 5_000, interval: 20 });
+    first.stop();
+
+    // The home's status at two moments chosen on purpose, as the room reads it and as it is pushed: a turn
+    // open with a tool, a subagent and a retry; then all quiet. Every field that only one of them has is
+    // then optional whatever other moments the stream happens to catch.
+    const pushed = (match: (status: Record<string, unknown>) => boolean) => vi.waitFor(() => expect(frames(stream.text()).some(({ event, data }) => {
+      const update = data as { type?: string; status?: Record<string, unknown> };
+      return event === "update" && update.type === "home-status" && !!update.status && match(update.status);
+    })).toBe(true), { timeout: 5_000, interval: 20 });
+    const busy = (status: Record<string, unknown>) => status.working === true && !!status.by && !!status.tool && !!status.trouble
+      && (status.subagents as unknown[]).length > 0 && status.idleSince === undefined;
+    const quiet = (status: Record<string, unknown>) => status.working === false && typeof status.idleSince === "number" && status.by === undefined
+      && status.tool === undefined && status.trouble === undefined && (status.subagents as unknown[]).length === 0;
+    const heldId = randomUUID();
+    const release = hold();
+    await write("POST /api/v1/messages", "POST", "/api/v1/messages", { requestId: heldId, targetId: OWNER_ID, text: "Hold on" }, 202);
+    await vi.waitFor(() => expect(home.status().working).toBe(true), { timeout: 5_000, interval: 20 });
+    const later = Date.now();
+    const bash = { taskId: "bash1", taskType: "local_bash", description: "npm test", toolUseId: "toolu_9", ambient: false, background: true, startedAt: ts };
+    watchBus.publish({ type: "tool.start", ts: later, sessionKey: OWNER_KEY, tool: "Read", toolUseId: "toolu_10", title: "Read the notes" });
+    watchBus.publish({ type: "tasks", ts: later, sessionKey: OWNER_KEY, tasks: [bash,
+      { taskId: "agent2", taskType: "local_agent", subagentType: "Explore", description: "Find the slow test", ambient: false, background: true, startedAt: later }] });
+    watchBus.publish({ type: "sdk", ts: later, sessionKey: OWNER_KEY, signal: { kind: "retry", attempt: 1, maxRetries: 3, delayMs: 2000, error: "overloaded" } });
+    await pushed(busy);
+    expect(busy((await read<{ status: Record<string, unknown> }>("GET /api/v1/home", "/api/v1/home")).status)).toBe(true);
+    watchBus.publish({ type: "tool.end", ts: later, sessionKey: OWNER_KEY, tool: "Read", toolUseId: "toolu_10", ok: true });
+    watchBus.publish({ type: "tasks", ts: later, sessionKey: OWNER_KEY, tasks: [bash], ended: [{ taskId: "agent2", status: "completed" }] });
+    release();
+    await vi.waitFor(async () => expect((await web.get(`/api/v1/messages/${heldId}`)).json()).toMatchObject({ state: "completed" }), { timeout: 10_000, interval: 20 });
+    // A tool call after a retry means the retry worked: the trouble goes.
+    watchBus.publish({ type: "tool.start", ts: later, sessionKey: OWNER_KEY, tool: "Read", toolUseId: "toolu_11", title: "Read the notes" });
+    watchBus.publish({ type: "tool.end", ts: later, sessionKey: OWNER_KEY, tool: "Read", toolUseId: "toolu_11", ok: true });
+    await vi.waitFor(() => expect(quiet(home.status() as unknown as Record<string, unknown>)).toBe(true), { timeout: 5_000, interval: 20 });
+    await pushed(quiet);
+    expect(quiet((await read<{ status: Record<string, unknown> }>("GET /api/v1/home", "/api/v1/home")).status)).toBe(true);
+
+    // Sub-sessions: one waiting on the owner, one finished with a report, one cancelled (no context reading).
     const service = agent.subsessions!;
     expect(service.spawn(OWNER_KEY, { title: "Bump the dependencies", brief: "Bump them and open a PR.", quote: ["bump the deps"] }).ok).toBe(true);
     expect(service.spawn(OWNER_KEY, { title: "Ship the changelog", brief: "Write it and open a PR." }).ok).toBe(true);
-    await vi.waitFor(() => expect(service.get("s2")?.status).toBe("active"), { timeout: 10_000, interval: 20 });
+    // Each first turn over before anything is read: a turn's end records the context reading the list shows.
+    await vi.waitFor(() => expect([service.get("s1")?.lastTurnAt, service.get("s2")?.lastTurnAt]).not.toContain(undefined), { timeout: 10_000, interval: 20 });
+    expect(service.spawn(OWNER_KEY, { title: "Retire the old docs", brief: "Remove the old docs site." }).ok).toBe(true);
+    await vi.waitFor(() => expect(service.get("s3")?.lastTurnAt).toBeDefined(), { timeout: 10_000, interval: 20 });
+    await service.cancel("s3", "Not needed after all");
+    expect(service.get("s3")?.status).toBe("cancelled");
     service.postUpdate("task:s1", "Found a breaking change");
     service.setPlan("task:s1", [{ step: "Open the PR", status: "in_progress" }], [{ step: "Read the release notes", result: "one breaking change" }]);
     expect((await service.ask("task:s1", "Open a draft PR?")).ok).toBe(true);
@@ -425,11 +481,11 @@ it("the web API's responses keep the shapes pinned in tests/fixtures/web-api-sha
     await read("GET /api/v1/subsessions", "/api/v1/subsessions");
     await read("GET /api/v1/subsessions/:id", "/api/v1/subsessions/s1?groups=1");
     const finished = await read<{ reportSeq: number }>("GET /api/v1/subsessions/:id", "/api/v1/subsessions/s2?groups=1");
+    await read("GET /api/v1/subsessions/:id", "/api/v1/subsessions/s3?groups=1");
     await write("POST /api/v1/subsessions/:id/messages", "POST", "/api/v1/subsessions/s1/messages?groups=1", { requestId: randomUUID(), text: "Yes, a draft" });
     await write("POST /api/v1/subsessions/:id/done", "POST", "/api/v1/subsessions/s2/done?groups=1", { report: finished.reportSeq });
 
-    // Home and Now: the room, and the room once its file is broken (the last good scene, with the problem).
-    await read("GET /api/v1/home", "/api/v1/home");
+    // Home and Now: the room once its file is broken (the last good scene, with the problem).
     writeFileSync(join(mockConfig.workspaceDir, "home", "scene.json"), "{ not json");
     await vi.waitFor(() => expect(home.web().problems).toBeDefined(), { timeout: 5_000, interval: 20 });
     await read("GET /api/v1/home", "/api/v1/home");
@@ -470,10 +526,6 @@ it("the web API's responses keep the shapes pinned in tests/fixtures/web-api-sha
     const after = await read<{ jobs: Array<{ id: string; revision: string }> }>("GET /api/v1/cron", "/api/v1/cron");
     await write("DELETE /api/v1/cron/:id", "DELETE", `/api/v1/cron/${after.jobs[0].id}`, { revision: after.jobs[0].revision, confirm: true });
 
-    // The stream once more, as a first login opens it.
-    const first = openStream(web, "?bootstrap=1");
-    await vi.waitFor(() => expect(first.text()).toContain("event: bootstrap"), { timeout: 5_000, interval: 20 });
-    first.stop();
     await vi.waitFor(() => expect(stream.text()).toContain("\"type\":\"subsessions\""), { timeout: 5_000, interval: 20 });
     await vi.waitFor(() => expect(stream.text()).toContain("\"type\":\"home\""), { timeout: 5_000, interval: 20 });
     stream.stop();

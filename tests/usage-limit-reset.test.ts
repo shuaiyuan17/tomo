@@ -128,12 +128,17 @@ describe("RejectedWindows", () => {
 });
 
 describe("usageLimitRetryAt", () => {
-  it("a minute past the reset; a minute from now when it has gone by, once for that reset; else the first guess", () => {
-    expect(usageLimitRetryAt(NOW + 1, NOW)).toBe(NOW + 1 + RESET_MARGIN_MS);
-    expect(usageLimitRetryAt(undefined, NOW)).toBe(NOW + GUESS_DELAYS_MS[0]!);
+  it("a minute past the reset; a minute from now when it has gone by, once for that reset; else a guess", () => {
+    expect(usageLimitRetryAt(NOW + 1, NOW, undefined, 3)).toEqual({ at: NOW + 1 + RESET_MARGIN_MS, guessed: false });
+    expect(usageLimitRetryAt(undefined, NOW)).toEqual({ at: NOW + GUESS_DELAYS_MS[0]!, guessed: true });
     const past = NOW - 10 * 60_000;
-    expect(usageLimitRetryAt(past, NOW)).toBe(NOW + RESET_MARGIN_MS);
-    expect(usageLimitRetryAt(past, NOW, past - 60 * 60_000)).toBe(NOW + RESET_MARGIN_MS);
-    expect(usageLimitRetryAt(past, NOW, past + 30_000)).toBe(NOW + GUESS_DELAYS_MS[0]!);
+    expect(usageLimitRetryAt(past, NOW)).toEqual({ at: NOW + RESET_MARGIN_MS, guessed: false });
+    expect(usageLimitRetryAt(past, NOW, past - 60 * 60_000)).toEqual({ at: NOW + RESET_MARGIN_MS, guessed: false });
+    expect(usageLimitRetryAt(past, NOW, past + 30_000)).toEqual({ at: NOW + GUESS_DELAYS_MS[0]!, guessed: true });
+  });
+
+  it("each guess waits longer than the one before, up to two hours, and never stops", () => {
+    const waits = [0, 1, 2, 3, 4, 50].map((guesses) => (usageLimitRetryAt(undefined, NOW, undefined, guesses).at - NOW) / 60_000);
+    expect(waits).toEqual([15, 30, 60, 120, 120, 120]);
   });
 });

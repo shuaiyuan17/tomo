@@ -17,6 +17,21 @@ found when they were written.
     `css: true` its CSS animations) and move it a frame at a time: `framesUntil` reads every frame
     until the change has settled. The browser's own frames are as many as the runner had time to
     draw, which can be none of a 150 ms fade.
+- **An assertion does not depend on which frames were drawn, how many, or how far apart.** A
+  loaded runner draws one frame of a 200 ms glide, or none, and two frames far apart in time show a
+  steady glide as a jump. So a test never needs some drawn frame to be partway, never counts
+  frames, and never bounds the step between two drawn frames. It holds the animation and reads it:
+  `holdNext` (`tests/helpers/motion-frames.ts`) catches the first animation an element gets (Web
+  Animations, CSS animations and transitions) as it is made, holds it at points of its duration
+  and reads the page there, or keeps it held while the page does something else (a second pick
+  mid-fade). What Motion plays on the page's own clock (a layout animation) is stepped on the held
+  clock, where a bound per frame is a bound per 16 ms of the page's time. Failing both, a rate:
+  a distance against `performance.now()` stamped in the same frame callback, said so on its
+  line. How many times something started or in what order comes from its events
+  (`animationstart`, `animationiteration`) or a `MutationObserver`, not from frames that saw it.
+  What every frame must show (one way only, never two at once, never off its row) may still be
+  read frame by frame: fewer frames show less of it, never a fault that is not there. A sampling
+  window ends on a condition (nothing animates any more, the thing is gone), not after a time.
 - **A wait that must be a time says why on its line**: `// wait-ok: <reason>`, on the line or the
   one above. The fair reasons: a window in which something must *not* happen, a sampling window,
   a press held past a threshold the UI defines, a poll's interval. The lint rule
@@ -196,3 +211,32 @@ Not changed:
 flagged, 15 changed form and 8 kept a budget with a reason. A rule like `no-bare-wait` for the 166 sleeps did not
 land: most are fair (a fake clock's flush, a window in which nothing may happen, a stand-in's own
 delay), and the ones that synchronise are found by a loaded run, not by their shape.
+
+## What was found (2026-12-28, the nightly deep run)
+
+| Test | Failures | Cause | Now |
+|---|---|---|---|
+| `chat-glide` › back from another tab, what came meanwhile is simply there | 1 (WebKit, Linux) | **product**: `useAppeared` read `document.hidden` in the render and again in its effect; shown again in between (a slow engine took the test's return there), the effect counted as new a message the render had put on screen without its entrance, and the next render faded it in | the render's reading is the effect's; a test shows the page again between the two, which failed on both engines before |
+| `chat-glide` › every message comes in the same way, once | 1 (WebKit, Linux): the live reply's fade in `cut$` | **product**: the entrance hold (400 ms) counted from the commit, the 260 ms fade from the first frame that painted it; a long task between the two ended the hold mid-fade. A recorded reply's wait for its last block's fade counted the same way | both count from that frame; a test with a 300 ms task there failed on both engines before (4 runs in 5: when the browser paints before the effect runs there is nothing to catch), and passes after |
+| `home` › the conversation opens beside the room | 1 (Chromium at 4x, Linux): `partway frames in 0,…,0,398.59375,400` | test: "some frame partway" counted the frames drawn; mounting the conversation took most of the 200 ms slide, so the first frame drawn had it 99.6% open (379 of 400 here at 12x) | `slideFrames` also holds the column's first animation as it is made, at half its duration, and `expectSlide` asks that one to be partway, with the gap unchanged; a column with no transition fails it. Also `home` › below 1440px (the rail's swap) and `chat-history` (the rail) |
+| `selection-glide` › a pick mid-way turns the highlight from where it is | 1 (Chromium at 4x, Linux): `61 → 91.8 → 121.9` | test: a bound on the step between two drawn frames (30 px); two frames of a steady glide far apart in time are 30 px apart. With every frame of the page made about 50 ms longer (a busy loop in its frame callback), the four glide tests of the file failed on a fast machine | the glides step on the held clock (Motion plays a layout animation on the page's clock): the pick itself moves the highlight nowhere (read just before it and as it leaves it, no time gone by), then under 30 px a frame of 16 ms, heading for Home from its turn. A pick that starts the glide again from the row it was leaving fails it, as does a glide made instant |
+
+Then every assertion of the same kind in the browser tests, found by their samplers (`requestAnimationFrame` loops,
+`frames`, `slideFrames`) and changed to the rule above: what needed a frame partway holds the animation
+(`chat` › overlays on their first open, `view-fade` › a view, a second switch, a Study page, `study-cost` › Refresh,
+`selection-glide` › the theme toggle and the type chip), what counted frames or animations seen on them reads events
+or every change instead (`view-fade`'s fade counts, `chat` › the cold start's entrance, `chat-history` › the jump
+pill leaving, `selection-glide` › a reload), and what bounded a lag in frames holds the list's glide still at points
+of its way (`message-menu` › the menu goes with its message). A sampling window that ended after a time ends on a
+condition (`slideFrames`, `selection-glide`). The same busy loop failed three of the old `view-fade` tests, and
+showed two assertions that depended on how fast the page loaded, not on frames: the
+conversation's own content fade on a slow start counted among the Study's (`view-fade` › content that kept its
+skeleton, and › moving around fades nothing), and "came at once" meant within 300 ms of real time (the page's
+clock stands still while the Study loads). At 12x, `chat` › the cold start's entrance ran past its 600 ms: it was timed
+from the first frame that showed the start to the frame each layer's animation started in, so it counted the page's
+first render (200 ms there) and the wait for a frame. It is timed from the page's first render going on, and each
+layer from when its element was put on the page or given its class; the start must come before that render. Each changed assertion fails on the break it guards, checked by making
+that break in the product.
+
+No lint rule for "a bound on the step between frames": on the held clock the same shape is the right check, and
+telling the two apart needs to know where the frames came from.

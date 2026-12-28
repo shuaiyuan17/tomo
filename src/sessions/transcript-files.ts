@@ -1,4 +1,4 @@
-import { existsSync, linkSync, readdirSync } from "node:fs";
+import { existsSync, linkSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
@@ -95,12 +95,18 @@ export class TranscriptFiles {
     }
   }
 
-  /** Exactly the read set's coverage: a file a reader sees and a migration misses would be left behind. */
+  /**
+   * Exactly the read set's coverage: a file a reader sees and a migration
+   * misses would be left behind. Throws when a file cannot be told present or
+   * absent (only ENOENT is absent): a family read as empty would be re-keyed
+   * without its history.
+   */
   transcriptFamilyMoves(from: string, to: string): { from: string; base: string; sidecarOnly: boolean }[] {
     const moves: { from: string; base: string; sidecarOnly: boolean }[] = [];
     const names = this.dirNames();
+    const present = (path: string) => statSync(path, { throwIfNoEntry: false }) !== undefined;
     const active = join(this.dir, `${from}.jsonl`);
-    if (existsSync(active)) moves.push({ from: active, base: to, sidecarOnly: false });
+    if (present(active)) moves.push({ from: active, base: to, sidecarOnly: false });
     for (const sidecar of this.legacySidecarsFor(from, names)) {
       moves.push({ from: sidecar, base: to, sidecarOnly: true });
     }
@@ -108,7 +114,7 @@ export class TranscriptFiles {
     for (const month of familyMonths(from, names)) {
       const base = `_archive_${to}_${month}`;
       const archive = join(this.dir, `_archive_${from}_${month}.jsonl`);
-      if (existsSync(archive)) moves.push({ from: archive, base, sidecarOnly: false });
+      if (present(archive)) moves.push({ from: archive, base, sidecarOnly: false });
       for (const sidecar of this.legacySidecarsFor(`_archive_${from}_${month}`, names)) {
         moves.push({ from: sidecar, base, sidecarOnly: true });
       }

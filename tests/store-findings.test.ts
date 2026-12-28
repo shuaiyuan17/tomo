@@ -14,10 +14,10 @@ import { transcriptFileStem } from "../src/sessions/transcript-names.js";
 import { fsSeam } from "./helpers/rewrite-fs-seam.js";
 import { advance, bury, makeStoreWorld, pinnedStore, runScenario } from "./helpers/store-harness.js";
 import {
-  activeId, BOB, CLI_CLEAR_GROUP, entries, N1, N2, newStore, OLD_DM, OWNER, REGISTRY_SCENARIOS, registryFixture, registryPath, S1, sdkIds, STUB, X1,
+  activeId, BOB, entries, N1, N2, newStore, OLD_DM, OWNER, REGISTRY_SCENARIOS, registryFixture, registryPath, S1, sdkIds, STUB, X1,
 } from "./helpers/store-registry.js";
 import { cronFixture, jobsByName } from "./helpers/store-cron.js";
-import { pausedAfterRestart } from "./helpers/store-keyed.js";
+import { KEYED_SCENARIOS, pausedAfterRestart } from "./helpers/store-keyed.js";
 import { PauseStore } from "../src/sessions/pause-store.js";
 import { SummonStore } from "../src/sessions/summon-store.js";
 import { FileLockTimeoutError } from "../src/file-lock.js";
@@ -43,60 +43,74 @@ function nth(points: { label: string; index: number }[], label: string, n = 0): 
   return hit.index;
 }
 
-describe("R1: a link over a linked session is two saves", () => {
-  it("killed between them, the key has no active link after the restart; the new session's file is named by nothing", async () => {
+describe("R1 (fixed): a link over a linked session is one save", () => {
+  it("a kill before or after any write point leaves the old link or the new one, never neither", async () => {
     const dry = await runScenario(S.LINK_NEW);
-    const second = nth(dry.points, "rename:registry", 1);
-    const res = await runScenario(S.LINK_NEW, { plan: { kind: "kill", actor: "daemon", index: second, when: "before" } });
-    expect(res.violations, pinnedStore("R1")).toEqual(["mixed"]);
-    const w = res.world;
-    const list = entries(w);
-    expect(activeId(list, OWNER), pinnedStore("R1")).toBeUndefined();
-    expect(list.some((e) => e.channelKey === OWNER && e.sdkSessionId === S1 && e.unlinkedAt !== null)).toBe(true);
-    expect(list.some((e) => e.sdkSessionId === N1), pinnedStore("R1")).toBe(false);
-    expect(sdkIds(w)).toContain(N1);
+    expect(dry.points.filter((p) => p.label === "rename:registry")).toHaveLength(1);
+    for (const p of dry.points.filter((q) => q.write)) {
+      for (const when of ["before", "after"] as const) {
+        const res = await runScenario(S.LINK_NEW, { plan: { kind: "kill", actor: "daemon", index: p.index, when } });
+        expect(res.violations, `${when} ${p.label} #${p.index}`).toEqual([]);
+        expect([S1, N1], `${when} ${p.label} #${p.index}`).toContain(activeId(entries(res.world), OWNER));
+      }
+    }
   });
 
-  it("a failed second save throws, and the caller's retry after the next turn links it (the daemon lives)", async () => {
+  it("a failed save throws and changes nothing; the caller's retry after the next turn links it (the daemon lives)", async () => {
     const dry = await runScenario(S.LINK_NEW);
-    const second = nth(dry.points, "open-w:registry.tmp", 1);
-    const res = await runScenario(S.LINK_NEW, { plan: { kind: "fault", actor: "daemon", index: second, code: "ENOSPC" } });
+    const res = await runScenario(S.LINK_NEW, { plan: { kind: "fault", actor: "daemon", index: nth(dry.points, "open-w:registry.tmp"), code: "ENOSPC" } });
     expect(res.out.error).toBeDefined();
     const w = res.world;
+    expect(activeId(entries(w), OWNER)).toBe(S1);
     // What SessionLinkStore does with a refused write: retried at the next turn's completion.
     const store = newStore(w);
     store.setSdkSessionId(OWNER, N1);
     expect(activeId(entries(w), OWNER)).toBe(N1);
+    expect(entries(w).some((e) => e.channelKey === OWNER && e.sdkSessionId === S1 && e.unlinkedAt !== null)).toBe(true);
   });
 });
 
-describe("R2: an expired SDK file the cleanup could not delete is forgotten with its entry", () => {
-  it("unlink fails: the entry goes, the file stays, and no later start knows to delete it", async () => {
+describe("R2 (fixed): an expired SDK file the cleanup could not delete keeps its entry", () => {
+  it("unlink fails: the entry and the file stay, and the next start deletes the file and forgets the entry", async () => {
     const dry = await runScenario(S.CLEANUP);
-    const res = await runScenario(S.CLEANUP, { plan: { kind: "fault", actor: "daemon", index: nth(dry.points, "unlink:session"), code: "EACCES" } });
-    expect(res.violations, pinnedStore("R2")).toEqual([`forgot:${X1}`, `expired-kept:${X1}`]);
-    const w = res.world;
-    expect(sdkIds(w), pinnedStore("R2")).toContain(X1);
-    expect(entries(w).some((e) => e.sdkSessionId === X1)).toBe(false);
+    const unlink = nth(dry.points, "unlink:session");
+    let afterFault: { files: string[]; named: boolean } | undefined;
+    const res = await runScenario(S.CLEANUP, {
+      plan: { kind: "fault", actor: "daemon", index: unlink, code: "EACCES" },
+      afterOp: (w) => { afterFault = { files: sdkIds(w), named: entries(w).some((e) => e.sdkSessionId === X1) }; },
+    });
+    expect(afterFault).toEqual({ files: expect.arrayContaining([X1]), named: true });
+    expect(res.violations).toEqual([]);
+    expect(sdkIds(res.world)).not.toContain(X1);
+    expect(entries(res.world).some((e) => e.sdkSessionId === X1)).toBe(false);
   });
 });
 
-describe("R3: a re-key whose existsSync of the transcript fails moves nothing", () => {
-  it("the registry and the notes move; the history stays under the old name, out of the new key's reach", async () => {
+describe("R3 (fixed): a re-key that cannot tell whether a transcript is there refuses, and its retry moves the history", () => {
+  it("an I/O error on any look at a transcript leaves no violation; the history reaches the new key", async () => {
     const dry = await runScenario(S.REKEY);
-    // Of the re-key's `existsSync` calls on a transcript, the family listing's (`transcriptFamilyMoves`) is the one.
-    const hits: number[] = [];
-    for (const p of dry.points.filter((q) => q.label === "exists:transcript")) {
+    const looks = dry.points.filter((q) => q.label === "exists:transcript" || q.label === "stat:transcript");
+    expect(looks.some((q) => q.label === "stat:transcript")).toBe(true);
+    for (const p of looks) {
       const r = await runScenario(S.REKEY, { plan: { kind: "fault", actor: "daemon", index: p.index, code: "EIO" } });
-      if (r.violations.length > 0) hits.push(p.index);
+      expect(r.violations, `${p.label} #${p.index}`).toEqual([]);
     }
-    expect(hits, pinnedStore("R3")).toHaveLength(1);
-    const res = await runScenario(S.REKEY, { plan: { kind: "fault", actor: "daemon", index: hits[0]!, code: "EIO" } });
-    expect(res.violations, pinnedStore("R3")).toEqual(["unreadable-transcript"]);
+    // The re-key's own family listing (the last stat; the one before is the legacy migration's, which defers on a throw): the
+    // re-key throws before it changes anything, and the retry (the scenario's recovery) completes it.
+    const family = looks.filter((q) => q.label === "stat:transcript").at(-1)!;
+    const res = await runScenario(S.REKEY, { plan: { kind: "fault", actor: "daemon", index: family.index, code: "EIO" } });
+    expect(res.out.error).toBeDefined();
     const w = res.world;
     expect(activeId(entries(w), BOB)).toBeDefined();
-    expect(existsSync(join(w.sessionsDir, `${transcriptFileStem(OLD_DM)}.jsonl`)), pinnedStore("R3")).toBe(true);
-    expect(newStore(w, { cleanup: false }).get(BOB).messages, pinnedStore("R3")).toEqual([]);
+    expect(existsSync(join(w.sessionsDir, `${transcriptFileStem(OLD_DM)}.jsonl`))).toBe(false);
+    expect(newStore(w, { cleanup: false }).get(BOB).messages).not.toEqual([]);
+  });
+
+  it("the family is listed before anything changes: no ledger or registry write comes before its last look", async () => {
+    const dry = await runScenario(S.REKEY);
+    const lastLook = dry.points.filter((q) => q.label === "stat:transcript").at(-1)!.index;
+    const firstChange = dry.points.find((q) => q.write && (q.label.endsWith(":ledger") || q.label.endsWith(":ledger.tmp") || q.label.endsWith(":registry") || q.label.endsWith(":registry.tmp")) && q.index > nth(dry.points, "readFile:registry"))!.index;
+    expect(lastLook).toBeLessThan(firstChange);
   });
 });
 
@@ -120,6 +134,25 @@ describe("R4: a link change that failed stays in memory while a bookkeeping chan
     seam.reset();
   });
 
+  it("a relink over a linked session is not affected: with bookkeeping unsaved, its failed save is restored away", () => {
+    const w = makeStoreWorld();
+    registryFixture(w);
+    const daemon = newStore(w);
+    seam.reset();
+    seam.sleepHook = (ms) => advance(ms);
+    seam.failing = { actor: "daemon", role: "registry.tmp", code: "ENOSPC" };
+    seam.as("daemon", () => {
+      daemon.touchSession(STUB);
+      expect(() => daemon.setSdkSessionId(OWNER, N2)).toThrow(/ENOSPC/);
+    });
+    seam.failing = null;
+    expect(daemon.getSessionLink(OWNER)?.id).toBe(S1);
+    seam.as("daemon", () => daemon.touchSession(STUB));
+    expect(activeId(entries(w), OWNER)).toBe(S1);
+    expect(entries(w).some((e) => e.sdkSessionId === N2)).toBe(false);
+    seam.reset();
+  });
+
   it("with nothing unsaved, a failed link change is re-read away (the documented case)", () => {
     const w = makeStoreWorld();
     registryFixture(w);
@@ -133,19 +166,53 @@ describe("R4: a link change that failed stays in memory while a bookkeeping chan
   });
 });
 
-describe("Q1: a registry lock that cannot be created is written without it", () => {
-  it("another process's write between the unlocked read and the save is lost", async () => {
-    // The fault fires once: the read runs unlocked, the save takes the lock again and gets it.
+describe("Q1 (fixed): a registry lock that cannot be created refuses, as a held one does", () => {
+  it("the link change throws before it reads or writes anything, so no other process's change can be lost; the retry links it", async () => {
     await runScenario(S.LINK_STUB);
     const plan = { kind: "fault" as const, actor: "daemon", index: 1, code: "EACCES" as const };
     const probe = await runScenario(S.LINK_STUB, { plan });
     expect(probe.fired?.point.label).toBe("mkdir:registry.lock");
-    const afterRead = nth(probe.points, "readFile:registry") + 1;
-    const res = await runScenario(S.LINK_STUB, {
-      plan,
-      place: (w, c) => { seam.at("daemon", afterRead, () => seam.as("cli", () => CLI_CLEAR_GROUP.run(c, w))); },
-    });
-    expect(res.violations, pinnedStore("Q1")).toEqual(["lost-update:cli"]);
+    expect(String(probe.out.error)).toMatch(/EACCES/);
+    expect(probe.points.some((p) => p.label === "readFile:registry" && p.index > 1)).toBe(false);
+    expect(probe.violations).toEqual([]);
+    expect(activeId(entries(probe.world), STUB)).not.toBe(N1);
+    const store = newStore(probe.world, { cleanup: false });
+    store.setSdkSessionId(STUB, N1);
+    expect(activeId(entries(probe.world), STUB)).toBe(N1);
+  });
+
+  it("a save outside a mutator refuses too: the old-format migration on a read writes nothing and keeps the old file for the next load", () => {
+    const w = makeStoreWorld();
+    const oldFile = join(w.sessionsDir, "_sdk_sessions.json");
+    writeFileSync(oldFile, JSON.stringify({ [OWNER]: S1 }));
+    seam.reset();
+    seam.failing = { actor: "daemon", role: "registry.lock", code: "EACCES" };
+    try {
+      seam.as("daemon", () => { newStore(w, { cleanup: false }).getSessionLink(OWNER); });
+    } finally { seam.failing = null; }
+    expect(existsSync(registryPath(w))).toBe(false);
+    expect(existsSync(oldFile)).toBe(true);
+    seam.as("daemon", () => { expect(newStore(w, { cleanup: false }).getSessionLink(OWNER)?.id).toBe(S1); });
+    expect(activeId(entries(w), OWNER)).toBe(S1);
+    expect(existsSync(oldFile)).toBe(false);
+    seam.reset();
+  });
+
+  it("bookkeeping skips: the file is left as it was", () => {
+    const w = makeStoreWorld();
+    registryFixture(w);
+    const store = newStore(w, { cleanup: false });
+    const before = readFileSync(registryPath(w), "utf-8");
+    seam.reset();
+    seam.failing = { actor: "daemon", role: "registry.lock", code: "EACCES" };
+    try {
+      seam.as("daemon", () => {
+        expect(() => store.setChatTitle(STUB, "Renamed")).not.toThrow();
+        expect(() => store.setSdkSessionId(STUB, N1)).toThrow(/EACCES/);
+      });
+    } finally { seam.failing = null; }
+    expect(readFileSync(registryPath(w), "utf-8")).toBe(before);
+    seam.reset();
   });
 });
 
@@ -179,21 +246,42 @@ const GROUP_A = "telegram:-100";
 const GROUP_B = "telegram:-200";
 const summonedAfterRestart = (path: string, key: string, now: number) => new SummonStore(path).get(key, now).entry !== undefined;
 
-describe("K1d: a lost /dismiss brings the summon back after a restart", () => {
-  it("the dismissed group's own messages do not retry the write; after a restart its messages route to the owner's session again", () => {
+describe("K1d (fixed): a /dismiss whose write failed is carried to disk by the group's own messages", () => {
+  it("held unsaved, it is said to hold only until a restart; the group's next message a minute on writes it, and a restart keeps it dismissed", () => {
     const w = makeStoreWorld();
     const path = join(w.dataDir, "summons.json");
     const t0 = Date.now();
     const store = new SummonStore(path);
     store.set(GROUP_A, "alex", t0);
-    withFailingKeyedWrites(() => store.delete(GROUP_A));
-    // The group writes on: it is not summoned in memory, so nothing rewrites the file.
+    withFailingKeyedWrites(() => store.delete(GROUP_A, t0));
+    expect(store.hasUnsaved()).toBe(true);
+    // Within the retry interval the group's message does not write again.
+    expect(store.get(GROUP_A, t0 + 30_000).entry).toBeUndefined();
+    expect(summonedAfterRestart(path, GROUP_A, t0 + 59 * MIN)).toBe(true);
+    // The group writes on: its message's routing read carries the dismissal to disk.
     store.touch(GROUP_A, t0 + 5 * MIN);
     expect(store.get(GROUP_A, t0 + 5 * MIN).entry).toBeUndefined();
-    // A restart within the expiry after the last persisted activity: summoned again.
-    expect(summonedAfterRestart(path, GROUP_A, t0 + 59 * MIN), pinnedStore("K1d")).toBe(true);
-    // Past it, the summon lapses at the group's first message.
-    expect(summonedAfterRestart(path, GROUP_A, t0 + 61 * MIN)).toBe(false);
+    expect(store.hasUnsaved()).toBe(false);
+    expect(summonedAfterRestart(path, GROUP_A, t0 + 59 * MIN)).toBe(false);
+    seam.reset();
+  });
+
+  it("while the disk still refuses, each retry is one write a minute at most, never a loop", () => {
+    const w = makeStoreWorld();
+    const path = join(w.dataDir, "summons.json");
+    const t0 = Date.now();
+    const store = new SummonStore(path);
+    store.set(GROUP_A, "alex", t0);
+    const [perWrite, failed] = withFailingKeyedWrites(() => {
+      store.delete(GROUP_A, t0);
+      const one = seam.failed;
+      for (let s = 1; s <= 150; s++) store.get(GROUP_A, t0 + s * 1000);
+      return [one, seam.failed];
+    });
+    // The dismissal's own write, then one retry at +60 s and one at +120 s.
+    expect(perWrite).toBeGreaterThan(0);
+    expect(failed).toBe(3 * perWrite);
+    expect(store.hasUnsaved()).toBe(true);
     seam.reset();
   });
 
@@ -239,32 +327,67 @@ describe("K1s: a failed /summon is retried by the group's next message", () => {
   });
 });
 
-describe("K1p: a lost /pause or /resume waits for the next change of pauses.json", () => {
-  it("/pause answered, then a restart unpauses the group", () => {
+describe("K1p (fixed): a /pause or /resume whose write failed is carried to disk by the next group message", () => {
+  it("/pause held unsaved is said to hold only until a restart; a group message a minute on writes it, and a restart keeps the pause", () => {
     const w = makeStoreWorld();
     const path = join(w.dataDir, "pauses.json");
+    const t0 = Date.now();
     const store = withFailingKeyedWrites(() => {
       const s = new PauseStore(path);
-      s.pause(GROUP_B, "Cy");
+      s.pause(GROUP_B, "Cy", t0);
       return s;
     });
-    expect(store.isPaused(GROUP_B)).toBe(true);
-    expect(pausedAfterRestart(w, GROUP_B), pinnedStore("K1p")).toBe(false);
-    // Any later save of the same process writes every row it holds.
-    store.pause("telegram:-300", "Bea");
+    expect(store.isPaused(GROUP_B, t0)).toBe(true);
+    expect(store.hasUnsaved()).toBe(true);
+    expect(pausedAfterRestart(w, GROUP_B)).toBe(false);
+    // Any group's message asks whether it is paused; a minute after the failure that writes the pause.
+    expect(store.isPaused("telegram:-300", t0 + MIN)).toBe(false);
+    expect(store.hasUnsaved()).toBe(false);
     expect(pausedAfterRestart(w, GROUP_B)).toBe(true);
     seam.reset();
   });
+
+  it("/resume held unsaved is written the same way", () => {
+    const w = makeStoreWorld();
+    const path = join(w.dataDir, "pauses.json");
+    const t0 = Date.now();
+    const store = new PauseStore(path);
+    store.pause(GROUP_B, "Cy", t0);
+    withFailingKeyedWrites(() => store.resume(GROUP_B, t0));
+    expect(store.hasUnsaved()).toBe(true);
+    expect(pausedAfterRestart(w, GROUP_B)).toBe(true);
+    store.isPaused(GROUP_B, t0 + MIN);
+    expect(pausedAfterRestart(w, GROUP_B)).toBe(false);
+  });
 });
 
-describe("P1: an unreadable pauses.json lifts every pause", () => {
-  it.each([["0 bytes", ""], ["not JSON", "{\"version\":1,\"pauses\":{"]])("%s: no group is paused, and the file is kept", (_what, text) => {
+describe("P1 (fixed): an unreadable pauses.json pauses every group", () => {
+  it.each([["0 bytes", ""], ["not JSON", "{\"version\":1,\"pauses\":{"]])("%s: every group is paused, no private chat is, and the file is kept", (_what, text) => {
     const w = makeStoreWorld();
     const path = join(w.dataDir, "pauses.json");
     writeFileSync(path, text);
     const store = new PauseStore(path);
-    expect(store.isPaused(GROUP_B), pinnedStore("P1")).toBe(false);
+    expect(store.isUnreadable()).toBe(true);
+    expect(store.isPaused(GROUP_B)).toBe(true);
+    expect(store.isPaused("imessage:iMessage;+;chat123456789")).toBe(true);
+    expect(store.isPaused("telegram:12345")).toBe(false);
     expect(readFileSync(path, "utf-8")).toBe(text);
+  });
+
+  it("a /resume lifts it in that group only, in memory: it is said to hold only until a restart, and the file is kept", () => {
+    const w = makeStoreWorld();
+    const path = join(w.dataDir, "pauses.json");
+    writeFileSync(path, "");
+    const store = new PauseStore(path);
+    expect(store.resume(GROUP_B)).toBe(true);
+    expect(store.hasUnsaved()).toBe(true);
+    expect(store.isPaused(GROUP_B)).toBe(false);
+    expect(store.isPaused(GROUP_A)).toBe(true);
+    expect(store.resume(GROUP_B)).toBe(false);
+    store.pause(GROUP_B, "Cy");
+    expect(store.isPaused(GROUP_B)).toBe(true);
+    expect(readFileSync(path, "utf-8")).toBe("");
+    expect(new PauseStore(path).isPaused(GROUP_B)).toBe(true);
   });
 
   it("an unreadable summons.json, by contrast, says so (the daemon treats the owner's session as mixed)", () => {
@@ -275,8 +398,8 @@ describe("P1: an unreadable pauses.json lifts every pause", () => {
   });
 });
 
-describe("C1: a recurring job disabled while it runs", () => {
-  it("is disabled after its outcome, with a next run that never fires", () => {
+describe("C1 (fixed): a recurring job disabled while it runs", () => {
+  it("is disabled after its outcome, with no next run until it is enabled again", () => {
     const w = makeStoreWorld();
     const store = cronFixture(w);
     const hourly = jobsByName(w).get("hourly")!;
@@ -285,8 +408,11 @@ describe("C1: a recurring job disabled while it runs", () => {
     store.markRun(hourly.id, "ok");
     const after = jobsByName(w).get("hourly")!;
     expect(after.enabled).toBe(false);
-    expect(after.nextRunAt, pinnedStore("C1")).not.toBeNull();
+    expect(after.lastStatus).toBe("ok");
+    expect(after.nextRunAt).toBeNull();
     expect(store.getDueJobs().map((j) => j.name)).not.toContain("hourly");
+    store.setEnabled(hourly.id, true);
+    expect(jobsByName(w).get("hourly")!.nextRunAt).toBeGreaterThan(Date.now());
   });
 });
 
@@ -424,5 +550,17 @@ describe("invariants a scenario does not show on its own", () => {
     const parked = new CronStore(w.dbPath).get(reminder.id)!;
     expect(parked.enabled).toBe(false);
     expect(parked.lastStatus).toBe("interrupted");
+  });
+});
+
+describe("Q3 (fixed): pauses.json and summons.json are written durably", () => {
+  it.each([["pauses", KEYED_SCENARIOS.PAUSE], ["summons", KEYED_SCENARIOS.DISMISS]] as const)("%s: the temp file is fsynced before the rename, and the directory after it", async (_file, scenario) => {
+    const dry = await runScenario(scenario);
+    const labels = dry.points.map((p) => p.label);
+    const synced = labels.indexOf("fsync:keyed.tmp");
+    const renamed = labels.findIndex((l) => l.startsWith("rename:"));
+    expect(synced).toBeGreaterThanOrEqual(0);
+    expect(synced).toBeLessThan(renamed);
+    expect(labels.slice(renamed + 1)).toContain("fsync:other");
   });
 });

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { forgetOwnerInstructions, importTokens, isOwnerInstructionPath, MAX_ENTRIES, MAX_FOLDERS, MEMO_MS, onOwnerInstructionsUntellable, ownerInstructions, ownerInstructionsNow, ownerInstructionsWalked, ownerInstructionWriteRefusal } from "../src/agent/owner-instructions.js";
+import { forgetOwnerInstructions, importTokens, isOwnerInstructionPath, MAX_ENTRIES, MAX_FOLDERS, MEMO_MS, onOwnerInstructionsUntellable, ownerInstructions, ownerInstructionsNow, ownerInstructionsWalked, ownerInstructionWriteRefusal, type OwnerInstructions } from "../src/agent/owner-instructions.js";
 import { IMPORT_WRAPPERS } from "./helpers/markdown-imports.js";
 import { groupToolsNotice } from "../src/agent/group-tools-notice.js";
 
@@ -14,6 +14,8 @@ import { groupToolsNotice } from "../src/agent/group-tools-notice.js";
 let root: string;
 let ws: string;
 let home: string;
+/** What the walk finds above the test's own folder (a temp dir inside a checkout has a CLAUDE.md up there): not the test's to assert. */
+let above: OwnerInstructions;
 const put = (path: string, body: string) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, body); };
 
 beforeEach(() => {
@@ -22,6 +24,8 @@ beforeEach(() => {
   ws = join(root, "tomo", "workspace");
   home = join(root, "home");
   mkdirSync(ws, { recursive: true });
+  above = ownerInstructions(ws, home);
+  forgetOwnerInstructions();
 });
 afterEach(() => {
   chmodSync(root, 0o755);
@@ -29,7 +33,13 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const found = () => ownerInstructions(ws, home);
+/** What the test put there: a set less what lies above its temp dir. */
+const mine = <T extends OwnerInstructions>(set: T): T => ({ ...set,
+  files: set.files.filter((p) => !above.files.includes(p)),
+  imports: set.imports.filter((p) => !above.imports.includes(p)),
+  importedDirs: set.importedDirs.filter((p) => !above.importedDirs.includes(p)) });
+const found = () => mine(ownerInstructions(ws, home));
+const now = (at?: number) => mine(ownerInstructionsNow(ws, home, at));
 const imports = () => found().imports.map((p) => p.startsWith(`${ws}/`) ? p.slice(ws.length + 1) : p).sort();
 
 describe("importTokens", () => {
@@ -63,7 +73,7 @@ describe("ownerInstructions", () => {
     put(join(ws, "proj", "deep", "CLAUDE.md"), "@notes.md\n");
     put(join(ws, "proj", ".claude", "CLAUDE.md"), "@../p.md\n");
     put(join(root, "tomo", "CLAUDE.md"), "@above.md\n@/elsewhere/abs.md\n@~/in-home.md\n");
-    expect(imports()).toEqual(["/elsewhere/abs.md", join(home, "in-home.md"), join(root, "tomo", "above.md"), "proj/deep/notes.md", "proj/p.md"]);
+    expect(imports()).toEqual(["/elsewhere/abs.md", join(home, "in-home.md"), join(root, "tomo", "above.md"), "proj/deep/notes.md", "proj/p.md"].sort());
   });
 
   it("not node_modules, .git, or a folder reached through a link", () => {
@@ -155,23 +165,28 @@ describe("ownerInstructions", () => {
     expect(found().unresolvable).toBeUndefined();
     for (let i = MAX_FOLDERS - 50; i < MAX_FOLDERS + 10; i++) mkdirSync(join(ws, "flood", String(i)));
     expect(found().cause).toEqual({ kind: "walking" });
-    expect(ownerInstructionsNow(ws, home).unresolvable).toContain(`more than ${MAX_FOLDERS} folders`);
+    expect(now().unresolvable).toContain(`more than ${MAX_FOLDERS} folders`);
     await ownerInstructionsWalked();
-    expect(ownerInstructionsNow(ws, home)).toMatchObject({ imports: [join(ws, "a.md")] });
-    expect(ownerInstructionsNow(ws, home).unresolvable).toBeUndefined();
+    expect(now()).toMatchObject({ imports: [join(ws, "a.md")] });
+    expect(now().unresolvable).toBeUndefined();
     expect(heard).toEqual([]);
   }, 60_000);
 
   it("a folder of more files than one walk may read: the synchronous walk stops there, and the background one finishes", async () => {
     put(join(ws, "CLAUDE.md"), "@a.md\n");
     mkdirSync(join(ws, "dump"));
-    for (let i = 0; i < MAX_ENTRIES - 100; i++) writeFileSync(join(ws, "dump", String(i)), "");
-    expect(found().cause).toBeUndefined();
-    for (let i = MAX_ENTRIES - 100; i <= MAX_ENTRIES; i++) writeFileSync(join(ws, "dump", String(i)), "");
-    expect(found().cause).toEqual({ kind: "walking" });
-    ownerInstructionsNow(ws, home);
-    await ownerInstructionsWalked();
-    expect(ownerInstructionsNow(ws, home)).toMatchObject({ imports: [join(ws, "a.md")] });
+    try {
+      for (let i = 0; i < MAX_ENTRIES - 100; i++) writeFileSync(join(ws, "dump", String(i)), "");
+      expect(found().cause).toBeUndefined();
+      for (let i = MAX_ENTRIES - 100; i <= MAX_ENTRIES; i++) writeFileSync(join(ws, "dump", String(i)), "");
+      expect(found().cause).toEqual({ kind: "walking" });
+      ownerInstructionsNow(ws, home);
+      await ownerInstructionsWalked();
+      expect(now()).toMatchObject({ imports: [join(ws, "a.md")] });
+    } finally {
+      // Removed inside this test's own limit: left to afterEach, removing 50,000 files outlasted the 10 s a hook has on a loaded machine.
+      rmSync(join(ws, "dump"), { recursive: true, force: true });
+    }
   }, 120_000);
 
   it("a notice that could not be sent is tried again at the next walk that finds the same cause", async () => {
@@ -190,7 +205,7 @@ describe("ownerInstructions", () => {
     const heard: unknown[] = [];
     onOwnerInstructionsUntellable(async (cause, at) => { heard.push([cause, at]); return true; });
     put(join(ws, "CLAUDE.md"), Array.from({ length: 2001 }, (_, i) => `@m/${i}.md`).join("\n"));
-    for (let i = 0; i < 3; i++) expect(ownerInstructionsNow(ws, home, 1_000 + i * MEMO_MS).cause).toEqual({ kind: "imports", limit: 2000 });
+    for (let i = 0; i < 3; i++) expect(now(1_000 + i * MEMO_MS).cause).toEqual({ kind: "imports", limit: 2000 });
     expect(heard).toEqual([[{ kind: "imports", limit: 2000 }, ws]]);
     const notice = groupToolsNotice({ kind: "imports", limit: 2000 }, ws);
     expect(notice).toContain("2,000");
@@ -223,14 +238,14 @@ describe("ownerInstructions", () => {
 
   it("ownerInstructionsNow keeps a walk's files for MEMO_MS per workspace, reading what they import at each call, then walks again", () => {
     put(join(ws, "CLAUDE.md"), "@a.md\n");
-    const first = ownerInstructionsNow(ws, home, 1_000);
+    const first = now(1_000);
     put(join(ws, "CLAUDE.md"), "@b.md\n");
     put(join(ws, "proj", "CLAUDE.md"), "@c.md\n");
-    const kept = ownerInstructionsNow(ws, home, 1_000 + MEMO_MS - 1);
+    const kept = now(1_000 + MEMO_MS - 1);
     // A new instruction file waits for the walk; a new import does not; a removed one stays until the walk.
     expect(kept.files).toEqual(first.files);
     expect(kept.imports.sort()).toEqual([join(ws, "a.md"), join(ws, "b.md")]);
-    expect(ownerInstructionsNow(ws, home, Date.now() + MEMO_MS).imports.sort()).toEqual([join(ws, "b.md"), join(ws, "proj", "c.md")]);
+    expect(now(Date.now() + MEMO_MS).imports.sort()).toEqual([join(ws, "b.md"), join(ws, "proj", "c.md")]);
   });
 
   it("between walks, an import added to an instruction file is seen transitively, even when the rewrite keeps the size and the modification time", () => {
@@ -245,9 +260,9 @@ describe("ownerInstructions", () => {
     writeFileSync(join(ws, "CLAUDE.md"), "@x.md\n");
     utimesSync(join(ws, "CLAUDE.md"), second, second);
     expect(statSync(join(ws, "CLAUDE.md"))).toMatchObject({ size: was.size, mtimeMs: was.mtimeMs, ino: was.ino });
-    expect(ownerInstructionsNow(ws, home, 1_002).imports.sort()).toEqual([join(ws, "a.md"), join(ws, "x.md")]);
+    expect(now(1_002).imports.sort()).toEqual([join(ws, "a.md"), join(ws, "x.md")]);
     // What the new import imports in turn, a file the walk never read.
     put(join(ws, "x.md"), "@n/x.md\n@n/later.md\n");
-    expect(ownerInstructionsNow(ws, home, 1_003).imports.sort()).toEqual([join(ws, "a.md"), join(ws, "n", "later.md"), join(ws, "n", "x.md"), join(ws, "x.md")]);
+    expect(now(1_003).imports.sort()).toEqual([join(ws, "a.md"), join(ws, "n", "later.md"), join(ws, "n", "x.md"), join(ws, "x.md")]);
   });
 });

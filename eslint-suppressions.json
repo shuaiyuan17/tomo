@@ -228,7 +228,7 @@
   },
   "tests/e2e/message-menu.e2e.ts": {
     "e2e-waits/no-bare-wait": {
-      "count": 23
+      "count": 22
     }
   },
   "tests/e2e/motion.e2e.ts": {
@@ -278,7 +278,7 @@
   },
   "tests/e2e/view-fade.e2e.ts": {
     "e2e-waits/no-bare-wait": {
-      "count": 11
+      "count": 9
     }
   },
   "web/src/chat-glide.ts": {

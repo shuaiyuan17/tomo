@@ -255,6 +255,48 @@ it("back from another tab, what came meanwhile is simply there, however late it 
   expect(await fadedIn(page, "While you were away.")).toBe(0);
 });
 
+it("what was put on screen while the page was hidden is simply there, even when the page shows again before what follows that render has run", async () => {
+  seed(30);
+  const page = await open();
+  await background(page, true);
+  // Shown again at once after the message is put in the page: a slow engine can take a return between a render and its effects.
+  await page.evaluate(() => new MutationObserver((_, watch) => {
+    if (!document.body.textContent?.includes("While you were away.")) return;
+    watch.disconnect();
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }).observe(document.body, { childList: true, subtree: true, characterData: true }));
+  inbound("While you were away.");
+  await browserExpect(page.getByText("While you were away.")).toBeAttached();
+  hold();
+  await input(page).fill("Still there?"); await input(page).press("Enter");
+  await browserExpect.poll(() => fadedIn(page, "Still there?")).toBe(1);
+  expect(await fadedIn(page, "While you were away.")).toBe(0);
+});
+
+it("a long task between a reply's first block and the frame that paints it delays its entrance, and does not cut it short", async () => {
+  seed(30);
+  const page = await open();
+  hold();
+  await input(page).fill("Sent from here"); await input(page).press("Enter");
+  await browserExpect.poll(() => fadedIn(page, "Sent from here")).toBe(1);
+  // The page busy right after the block is put in it (a long render, a slow phone): its entrance starts only at the next frame.
+  // The long task is the next one queued, behind the effects of the render that put the block in.
+  await page.evaluate(() => new MutationObserver((_, watch) => {
+    if (![...document.querySelectorAll("article.message")].some((el) => el.textContent?.includes("The first block."))) return;
+    watch.disconnect();
+    const next = new MessageChannel();
+    next.port1.onmessage = () => { next.port1.close(); const until = performance.now() + 300; while (performance.now() < until) { /* busy */ } };
+    next.port2.postMessage(0);
+  }).observe(document.body, { childList: true, subtree: true, characterData: true }));
+  say("The first block.");
+  await browserExpect.poll(() => fadedIn(page, "The first block.")).toBe(1);
+  await browserExpect(page.locator("article.message").filter({ hasText: "The first block." })).not.toHaveClass(/motion-enter/);
+  // A cancelled animation's event comes with a later frame.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await page.evaluate(() => (window as typeof window & { cut$: string[] }).cut$)).toEqual([]);
+});
+
 it("every message that comes while the page is looked at comes in the same way, once: sent, streamed block by block, recorded at once, from another channel, between others, after a failed read", async () => {
   seed(30);
   const page = await open();

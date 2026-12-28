@@ -140,8 +140,10 @@ export class OwnerNotices {
   }
 
   /**
-   * Deliver an owner notice; false when there is no owner target. A chat that
-   * refused with nothing sent hands it to the next; any other failure throws.
+   * Deliver an owner notice; false when there is no owner target. A chat whose
+   * send failed hands it to the next, also when the notice may have arrived
+   * (a timeout, a Telegram 5xx): a notice twice costs little, a missing one
+   * leaves the owner unaware. The last chat's failure throws.
    */
   async sendOwnerNotice(text: OwnerText, deliverTo: string | undefined): Promise<boolean> {
     const targets = this.ownerNoticeTargets(deliverTo);
@@ -154,8 +156,8 @@ export class OwnerNotices {
         await this.deliver(target, text);
         return true;
       } catch (err) {
-        if (!isNothingSent(err) || i === targets.length - 1) throw err;
-        log.warn({ err, channel: target.channel.name }, "Owner notice refused; trying the owner's next chat");
+        if (i === targets.length - 1) throw err;
+        log.warn({ err, channel: target.channel.name, nothingSent: isNothingSent(err) }, "Owner notice failed; trying the owner's next chat");
       }
     }
     return false;

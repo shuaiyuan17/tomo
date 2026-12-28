@@ -1328,8 +1328,14 @@ export class SubsessionService {
       expectFrom: ["active"],
       ...(guard ? { guard } : {}),
       // What it holds now waits for the owner's wake; restart recovery must
-      // not take it for a turn cut short.
-      patch: (r) => { r.heldThrough = lastInputSeq(r); r.pausedBy = { kind: why.kind, ...(why.resetsAt !== undefined ? { resetsAt: why.resetsAt } : {}) }; },
+      // not take it for a turn cut short, so it marks none of it seen: input a
+      // completed turn carried whose result could not be written (unsavedSeen,
+      // in memory only) is marked here.
+      patch: (r) => {
+        r.heldThrough = lastInputSeq(r);
+        r.seenThrough = Math.max(r.seenThrough, this.runtimes.unsavedSeen.get(record.id) ?? 0);
+        r.pausedBy = { kind: why.kind, ...(why.resetsAt !== undefined ? { resetsAt: why.resetsAt } : {}) };
+      },
     });
     if (outcome.ok) {
       this.runtimes.continueOwed.delete(record.id);

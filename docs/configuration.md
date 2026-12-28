@@ -137,7 +137,7 @@ Pick iMessage in `tomo init` or `tomo config` → Channels, or edit the config. 
 }
 ```
 
-Only the bound handle's DMs are answered; iMessage groups need the group secret (or an explicit `allowlist` entry with the group's chat GUID).
+Who is answered, and how a group is let in (the group secret, or an `allowlist` entry with the group's chat GUID): [channels.md](channels.md#imessage).
 
 ## Environment variables
 
@@ -327,7 +327,7 @@ Once a day from 03:00 (or the first hourly check after, if Tomo was not running)
 
 - A file whose version is not accounted for gets one `outside` record: created, changed or deleted, versions before and after. A tool write whose version-before is not the known version also reveals an edit in between, even if the write has since hidden it.
 - No text is recorded (the pre-edit content is kept nowhere); these records are not checked; `tomo memory status` counts them. A record carries the time the scan found the edit, not when it was made.
-- The first scan on an install (or after updating to this version) only takes a baseline, silently.
+- The first scan only takes a baseline, silently.
 - An incomplete scan (out of time, a folder or entry unreadable) records nothing that night; status shows the last complete scan, flags it past two days, and says when attempts since were incomplete.
 - A file that cannot be read safely (a link, a hard link, changed while read), anything under a linked folder, and a file over 1 MB keep their last known version: never reported deleted. A file over 1 MB is not read, so its edits go unreported while that large, and it is not offered for the re-check (`tomo memory verify --dry-run` counts them). A file present but never readable (or over 1 MB when first seen) is remembered as present and its first readable version taken without a record. Known limit: such a file deleted by hand and recreated by a memory tool before the next scan is not reported.
 - Paths outside the scan (attachments, the people registry, hidden names) are not compared, recorded writes included.
@@ -416,7 +416,7 @@ With at least one phone registered:
 
 | Your last message to Tomo was sent from | The reply | A message Tomo sends on its own |
 |---|---|---|
-| Telegram or iMessage | In that chat, no push | As `proactiveDelivery` says, but the ring (`"app"`, and now also `"app-only"`) is a push |
+| Telegram or iMessage | In that chat, no push | As `proactiveDelivery` says, but the ring (`"app"` or `"app-only"`) is a push |
 | Tomo for iOS | In the app, and a push | In your conversation, and a push |
 | The web UI | In the web UI, no push | In your conversation, and a push; no push while the web UI is in use |
 
@@ -632,12 +632,27 @@ What it gets: the brief, your quoted words, the `task_*` tools (through `tomo ta
 
 ## Other agent runtimes (`runtimes`)
 
-**Set up private chat.** Choose **Google Gemini** or **ChatGPT** in `tomo init`. Setup offers to install or update OpenCode (about 360 MB), reuses a matching install, and lists models from the installed catalog. You can skip Claude entirely for this conversation. To change models, add a key or switch providers later, stop Tomo, run `tomo init` again and start Tomo. You can keep your channels and workspace without `--force`.
+**Set up private chat.** Choose **Google Gemini** or **ChatGPT** in `tomo init`. Setup offers to install or update OpenCode (about 360 MB), reuses a matching install, and lists models from the installed catalog. You can skip Claude entirely for this conversation ([what that leaves out](#without-a-claude-login)). To change models, add a key or switch providers later (back to Claude too), stop Tomo, run `tomo init` again and start Tomo. You can keep your channels and workspace without `--force`.
 
-- **Gemini** uses a [Google AI Studio API key](https://aistudio.google.com/apikey). If you have Google Cloud credits, use a project on the billing account that received them. Check billing before sending a message. Usage beyond the credits may incur charges. The first message tests provider access.
-- **ChatGPT** uses the same browser or device sign-in as `tomo login openai`.
+- **Gemini** uses a [Google AI Studio API key](https://aistudio.google.com/apikey). If you have Google Cloud credits, use a project on the billing account that received them. Check billing before sending a message. Usage beyond the credits may incur charges. The first message tests provider access: if Google refuses it, the reply says whether it is the key, its permissions or its quota, and what to do.
+- **ChatGPT** uses the same browser or device sign-in as `tomo login openai`: the browser one opens the link for you on a Mac.
 - OpenCode stores credentials in its local database under `~/.tomo/data/opencode/state` when submitted, even if you cancel a later prompt. A new Gemini key becomes active and OpenCode keeps prior credentials. Revoke unused keys in Google AI Studio. These credentials are excluded from Tomo backups.
-- Setup enables OpenCode, adds the model to `runtimes.opencode.models` and selects it for your owner session in `sessionModelOverrides`. It leaves the global Claude default and the group switch alone. Choosing Claude clears an OpenCode selection for the owner. Existing model overrides for other sessions still apply when you enable OpenCode.
+- Setup enables OpenCode, adds the model to `runtimes.opencode.models` and selects it for your owner session in `sessionModelOverrides`. It leaves the global Claude default and the group switch alone. If Claude itself reports no login, setup also sets `subsessions.defaultModel` to that model and says so, unless it is set already. A login it could not check (a usage limit, an overload, no network, an expired token) leaves tasks on Claude. When you pick another model later and tasks are on an OpenCode model, setup asks whether they should follow. Choosing Claude clears an OpenCode selection for the owner once the Claude login works (skip the login and your chat stays as it was), and asks whether tasks on an OpenCode model should go back too. Existing model overrides for other sessions still apply when you enable OpenCode.
+
+### Without a Claude login
+
+With only a Gemini key or a ChatGPT sign-in, your private chat (memory, reminders and scheduled jobs included) and the tasks you start from it work. The rest uses Claude until you change it:
+
+| Does not work | Without Claude | With a Claude login (`tomo login`) |
+|---|---|---|
+| Group chats | Turn them on in `tomo config` → Group chats, set `runtimes.opencode.groups` to `true`, `tomo restart`, then send `/model <provider/model>` in the group. A group's tasks still need Claude | Work |
+| Spaces (web UI) | Pick the model in the space's model menu | Work |
+| Nightly memory check | No other way: the night is skipped | Works |
+| Daily and weekly roll-ups, with their memory pass and upkeep | No other way. As a conversation fills up, Tomo is still asked to roll it up | Only while your private chat is on Claude: stop Tomo and choose Claude in `tomo init` |
+
+Tasks set to an OpenCode model stay on it after you sign in to Claude; `subsessions.defaultModel` changes that.
+
+### The `runtimes` block
 
 Off by default. With it on, your own DM session, and the sub-sessions you start from it, can run on another provider's model through OpenCode, an optional runtime installed with `tomo runtime install opencode`; with `groups` on too, so can group chats. Every other session stays on Claude.
 

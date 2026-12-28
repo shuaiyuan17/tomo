@@ -126,12 +126,22 @@ export const notices = {
     recoveryOther: "Recovery: check the Tomo log (~/.tomo/logs/tomo.log) for details.",
   },
   /** Under a reply the model was cut off in (an interrupt or a broken connection). */
-  reply: { cutOff: "(reply cut off)" },
+  reply: {
+    cutOff: "(reply cut off)",
+    /** A reply to the owner refused twice on one app, told on another; never the reply's text. */
+    undelivered: "⚠️ A reply to you could not be delivered on {{channel}}: it refused the message twice. The reply is in the conversation in the web UI, or ask me here to send it again.",
+    undeliveredNoWeb: "⚠️ A reply to you could not be delivered on {{channel}}: it refused the message twice. Ask me here to send it again.",
+    undeliveredGroup: "⚠️ A reply in group \"{{title}}\" could not be delivered: {{channel}} refused it twice.",
+    undeliveredGroupUntitled: "⚠️ A reply in group {{key}} could not be delivered: {{channel}} refused it twice.",
+  },
   error: {
     prefix: "[error] {{error}}",
     cron: "[error] cron failed: {{error}}",
     continuity: "[error] continuity failed: {{error}}",
     bare: "{{error}}",
+    geminiKey: "Google refused the Gemini API key: it is not valid, has expired or was turned off. Create one at https://aistudio.google.com/apikey, then on the machine running Tomo: `tomo stop`, `tomo init` (choose Google Gemini and enter the new key), `tomo start`.",
+    geminiPermission: "Google accepted the Gemini API key but does not allow it to use this model. In https://aistudio.google.com/apikey check that the key's project has the Gemini API turned on and the key has no restrictions, or create a key in a new project and enter it with `tomo init`.",
+    geminiQuota: "The Gemini API key has reached Google's limit: too many requests, or its free quota or credits are used up. Wait a few minutes and send that again. If it keeps happening, check usage and billing at https://aistudio.google.com/usage, or choose a Flash model in `tomo init`.",
     authHintAfter: "{{error}}\n\nIf Tomo isn't signed in to Claude: run `tomo login` in a terminal on the Mac running Tomo, then `tomo restart`. In a Telegram or iMessage DM, sending /login works too.",
     authHint: "Tomo isn't signed in to Claude. To sign in, run `tomo login` in a terminal on the Mac running Tomo, then `tomo restart`. In a Telegram or iMessage DM, sending /login works too.",
     rewindHint: "{{error}}\n\nIn your owner DM, use /rewind to return to before the last user message, or /rewind N to go back further, then send an edited request. This changes conversation context only; completed actions are not undone.",

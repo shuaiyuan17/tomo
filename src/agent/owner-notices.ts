@@ -16,6 +16,7 @@ import {
 import type { ReplyTarget } from "../sessions/types.js";
 import { OwnerErrorNotifier, type SuppressedErrorFacts } from "./owner-error-notice.js";
 import type { OwnerNoticeTarget } from "./turn-runner.js";
+import { defuseAttachmentTags } from "./text-utils.js";
 
 export interface OwnerNoticesDeps {
   sessions: SessionStore;
@@ -31,6 +32,9 @@ export interface OwnerNoticesDeps {
   /** A recorded notice was handed to the app (Doorbell.recorded). */
   noticeHandedOver?(outlet: Channel): void;
 }
+
+/** How a channel is named to the owner: product names, never translated. */
+const CHANNEL_LABELS: Readonly<Record<string, string>> = { telegram: "Telegram", imessage: "iMessage" };
 
 /**
  * Notices to the owner that need no model call: suppressed-error reports,
@@ -163,8 +167,14 @@ export class OwnerNotices {
     return false;
   }
 
-  /** Send a notice to the owner's chat (or the app conversation, with the doorbell): transcript first, then the ping; unrecordable, sent in full. */
-  private async deliver(target: { channel: Channel; chatId: string }, text: OwnerText): Promise<void> {
+  /**
+   * Send a notice to the owner's chat (or the app conversation, with the
+   * doorbell): transcript first, then the ping; unrecordable, sent in full. A
+   * parameter's line that opens on an attachment tag (an error quoting a path)
+   * is defused: the record's reader would show it as a missing file.
+   */
+  private async deliver(target: { channel: Channel; chatId: string }, notice: OwnerText): Promise<void> {
+    const text = defuseAttachmentTags(notice);
     const routed = this.deps.routeNotice?.(target) ?? target;
     if (routed.channel !== target.channel && this.deps.recordNotice) {
       try {
@@ -194,6 +204,42 @@ export class OwnerNotices {
       ...(sdkSessionId ? { sdkSessionId } : {}),
       ...(lastGoodTurnAt !== undefined ? { lastGoodTurnAt } : {}),
     });
+  }
+
+  /**
+   * A reply on `sessionKey` that `channelName` refused twice: the owner is told
+   * in private, never with the reply's text (the other chat may be less
+   * private than the first). The owner's own reply is told on another of their
+   * chats only, the one that refused it being no way to say so; a group's, in
+   * any of the owner's chats, naming the group. Nothing for any other session,
+   * or when no such chat is up. Never throws, and a notice that fails is only
+   * logged: it never starts another.
+   */
+  async tellReplyUndelivered(sessionKey: string, channelName: string): Promise<void> {
+    if (this.stopping) return;
+    const t = ownerT("notices");
+    const channel = CHANNEL_LABELS[channelName] ?? channelName;
+    let text: OwnerText;
+    let targets: Array<{ channel: Channel; chatId: string }>;
+    if (sessionKey === this.router.ownerSessionKey()) {
+      text = config.web?.enabled ? t("reply.undelivered", { channel }) : t("reply.undeliveredNoWeb", { channel });
+      targets = this.ownerNoticeTargets(undefined).filter((target) => target.channel.name !== channelName);
+    } else if (isGroupSessionKey(sessionKey)) {
+      const title = this.sessions.getEntry(sessionKey)?.chatTitle;
+      text = title ? t("reply.undeliveredGroup", { title, channel }) : t("reply.undeliveredGroupUntitled", { key: sessionKey, channel });
+      targets = this.ownerNoticeTargets(undefined);
+    } else {
+      return;
+    }
+    for (const target of targets) {
+      try {
+        await this.deliver(target, text);
+        return;
+      } catch (err) {
+        log.warn({ err, sessionKey, channel: target.channel.name }, "Could not tell the owner a reply was not delivered; trying their next chat");
+      }
+    }
+    log.info({ sessionKey, refusedBy: channelName, tried: targets.length }, "A reply was refused twice and the owner could not be told on another chat");
   }
 
   /** DM the configured owner, no model call; never falls back to another chat. False when nothing was sent. */

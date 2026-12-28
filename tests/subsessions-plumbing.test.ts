@@ -64,6 +64,12 @@ describe("sub-session memory guard", () => {
     expect(isMemoryWrite("Write", { file_path: "/ws/tmp/out.md", content: "x" }, ctx)).toBe(false);
   });
 
+  it("denies a write that names a file by volume and inode: no realpath says whether it is in memory/", () => {
+    expect(isMemoryWrite("Write", { file_path: "/.vol/16777234/2/notes.md", content: "x" }, ctx)).toBe(true);
+    expect(isMemoryWrite("Bash", { command: "echo hi >> /.vol/16777234/2/MEMORY.md" }, ctx)).toBe(true);
+    expect(isMemoryWrite("Write", { file_path: "/ws/.vol/out.md", content: "x" }, ctx)).toBe(false);
+  });
+
   it("answers the hook with a deny and a reason", async () => {
     const hooks = subsessionMemoryGuardHooks("task:s1", "/ws", "/ws");
     const deny = await hooks.PreToolUse[0].hooks[0]({ tool_name: "Write", tool_input: { file_path: "/ws/memory/a.md", content: "x" } });

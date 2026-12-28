@@ -8,7 +8,7 @@ import { MESSAGE_NOTE_MARKER } from "../src/agent/subsessions/notes.js";
 import { type TaskTurnOutcome } from "../src/agent/subsessions/service-types.js";
 import { HARNESS, PENDING_INPUT_MAX, appendInput } from "../src/agent/subsessions/types.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
-import { classifyFailure, failureCategory, failureHint } from "../src/agent/subsessions/failure.js";
+import { classifyFailure, failureHint } from "../src/agent/subsessions/failure.js";
 import { type SubsessionConfig } from "../src/config/subsessions.js";
 import { flush, spawnTask, subsessionHarness, type SubsessionHarness } from "./helpers/subsession-harness.js";
 
@@ -163,11 +163,11 @@ describe("via-main notices: the cause, privacy, nothing lost or twice", () => {
   });
 
   it("failureCategory reads refusal, API error type, SDK kind and overflow", () => {
-    expect(failureCategory({ refusal: "reasoning_extraction" })).toBe("reasoning_extraction");
-    expect(failureCategory({ detail: 'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"x"}}' })).toBe("invalid_request");
-    expect(failureCategory({ errorKind: "rate_limit" })).toBe("rate_limit");
-    expect(failureCategory({ errorKind: "unknown", detail: "prompt is too long" })).toBe("prompt_too_long");
-    expect(failureCategory({ detail: "boom" })).toBeUndefined();
+    expect(classifyFailure({ refusal: "reasoning_extraction" }).category).toBe("reasoning_extraction");
+    expect(classifyFailure({ detail: 'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"x"}}' }).category).toBe("invalid_request");
+    expect(classifyFailure({ errorKind: "rate_limit" }).category).toBe("rate_limit");
+    expect(classifyFailure({ errorKind: "unknown", detail: "prompt is too long" }).category).toBe("prompt_too_long");
+    expect(classifyFailure({ detail: "boom" }).category).toBeUndefined();
   });
 
   it("failureHint: a refusal of any name or a bad request says start over; a missing model is configuration; an unknown cause is one more try", () => {

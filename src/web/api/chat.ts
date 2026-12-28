@@ -12,6 +12,11 @@ function isOwnersSpace(deps: RequestContext["deps"], sessionId: string): boolean
   return deps.data.catalog().sessions.some((s) => s.id === sessionId && s.kind === "space");
 }
 
+/** A space or a group the catalog shows: a conversation whose running turn the owner may stop. */
+function isStoppable(deps: RequestContext["deps"], sessionId: string): boolean {
+  return deps.data.catalog().sessions.some((s) => s.id === sessionId && (s.kind === "space" || s.kind === "group"));
+}
+
 export function sessions({ deps, res }: RequestContext): void {
   const { sessions, ownerId, setupRequired } = deps.data.catalog();
   json(res, 200, { sessions, ownerId, setupRequired });
@@ -90,14 +95,13 @@ export async function compact({ req, res, rpc, requireOwner, namedEpoch }: Reque
   json(res, 202, await rpc({ method: "compact", epoch }));
 }
 
-/** Stops the owner conversation's running turn. */
-/** The owner's turn, or a space's when the body names it (`{ sessionId }`). */
+/** Stops a running turn: the owner conversation's, or the space's or group's the body names (`{ sessionId }`). */
 export async function stop({ deps, req, res, rpc, requireOwner, namedEpoch }: RequestContext): Promise<void> {
   const parsed = stopSchema.safeParse(await body(req) ?? {});
   if (!parsed.success) throw new WebError(400, "invalid_stop");
   const ownerId = requireOwner();
   const target = parsed.data.sessionId;
-  if (target !== undefined && target !== ownerId && !isOwnersSpace(deps, target)) throw new WebError(403, "owner_dm_only");
+  if (target !== undefined && target !== ownerId && !isStoppable(deps, target)) throw new WebError(403, "owner_dm_only");
   const epoch = namedEpoch();
   json(res, 200, await rpc({ method: "stop", epoch, ...(parsed.data.sessionId ? { sessionId: parsed.data.sessionId } : {}) }));
 }

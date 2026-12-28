@@ -61,7 +61,7 @@ function oldJobFile(): string {
   return id;
 }
 
-/** What holds now. Each was `true` while finding 1 was open; a regression flips one back and its test says so. */
+/** What holds while finding 1 stays fixed: each flag is `true` under that defect, so a regression flips one and its test says so. */
 const PINNED = {
   /** The owner's session can make a durable CLI job in the workspace's .claude folder. */
   ownerDurableJobWritten: false,

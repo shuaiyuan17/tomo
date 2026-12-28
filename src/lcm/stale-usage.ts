@@ -49,25 +49,6 @@ function effectiveUsageTotal(usage: unknown): number {
   return top;
 }
 
-const SYNTHETIC_MODEL = "<synthetic>";
-
-/** The anchor reading as described above, without the estimate after it; undefined when none. */
-export function cliAnchorUsage(events: readonly unknown[]): number | undefined {
-  for (let i = events.length - 1; i >= 0; i--) {
-    const e = events[i] as { type?: string; subtype?: string; message?: { model?: string; usage?: unknown }; isUnmetered?: boolean } | null;
-    if (!e || typeof e !== "object") continue;
-    if (e.type === "system" && e.subtype === "compact_boundary") return 0;
-    if (e.type !== "assistant" || !e.message || !("usage" in e.message)) continue;
-    if (e.message.model === SYNTHETIC_MODEL || e.isUnmetered === true) continue;
-    const u = e.message.usage as Record<string, unknown> | undefined;
-    if (!u) continue;
-    const inputSide = usageTotal(u) - (typeof u.output_tokens === "number" ? u.output_tokens : 0);
-    if (inputSide <= 0) continue;
-    return effectiveUsageTotal(u);
-  }
-  return undefined;
-}
-
 /** In place; returns how many changed. Raw lines untouched. */
 export function capStaleUsage(entries: SdkEntry[], ceiling: number | ((index: number) => number), now: Date = new Date()): number {
   let changed = 0;

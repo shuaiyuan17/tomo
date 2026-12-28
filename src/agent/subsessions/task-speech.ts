@@ -11,7 +11,7 @@ import { formatTomoEvent, neutralizeTomoEventTags } from "../../tomo-event.js";
 import { type SubsessionStore, type TransitionOptions, type TransitionOutcome } from "./store.js";
 import type { SubsessionEvent } from "./state-machine.js";
 import { type BackendTraits } from "./backend.js";
-import { defuseAttachmentTags, extractAttachments, hasAttachmentTag } from "../text-utils.js";
+import { defuseAttachmentTags, extractAttachments, hasAttachmentTag, trimBlock } from "../text-utils.js";
 import { isReportNote, formatMessageNote, messageNoteName, messageNoteNameOf, parseMessageNoteName, type SpeakKind } from "./notes.js";
 import { TERMINAL_STATUSES, lastInputSeq, type SubsessionInput, type SubsessionRecord } from "./types.js";
 import type { SpeakResult } from "./service-types.js";
@@ -83,7 +83,7 @@ export class TaskSpeech {
     const guard = (r: SubsessionRecord) => (r.pendingInput.some((i) => i.seq > (this.host.inflight.get(r.id)?.through ?? 0))
       ? "input is pending that this turn does not carry" : undefined);
     if (!this.host.traitsOf(record).localFiles && hasAttachmentTag(question)) return { ok: false, error: NO_CLOUD_FILES };
-    return this.askViaMain(record, question.trim(), guard);
+    return this.askViaMain(record, trimBlock(question), guard);
   }
 
   /**
@@ -123,7 +123,7 @@ export class TaskSpeech {
     const record = this.store.byKey(key);
     if (!record) return { ok: false, error: "No task record for this session." };
     if (TERMINAL_STATUSES.has(record.status)) return { ok: false, error: `This task is ${record.status}; nothing more is sent.` };
-    let body = text.trim();
+    let body = trimBlock(text);
     if (!body) return { ok: false, error: "text is empty" };
     // A cloud task's files are in its sandbox: a tag would name a file on this
     // machine. Its tools say so; a turn's plain text has nobody to tell.

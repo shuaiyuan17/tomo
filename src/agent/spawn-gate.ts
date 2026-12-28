@@ -34,16 +34,6 @@ export function isBackgroundSubagentLaunch(call: ToolCall): boolean {
   return call.kind === "subagent" && call.background;
 }
 
-/**
- * {@link isBackgroundSubagentLaunch} on a Claude tool's raw name and input.
- * Not through `claudeToolCall`: the adapter (claude-tool-call.ts) imports
- * `SUBAGENT_TOOLS` and `agentRunsInBackground` from here, so both give the same
- * answer, and importing it back would be a cycle.
- */
-export function launchesBackgroundSubagent(toolName: string, toolInput: unknown): boolean {
-  return SUBAGENT_TOOLS.has(toolName) && agentRunsInBackground(toolInput);
-}
-
 /** The context reading the gate looks at: the nudger's QueryResult fields. */
 export interface ContextReading {
   contextUsed: number;

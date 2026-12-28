@@ -48,8 +48,3 @@ export function baseKey(key: string, keys: ReadonlySet<string> | ReadonlyMap<str
 export function isOptionalPluralForm(key: string, keys: ReadonlySet<string> | ReadonlyMap<string, unknown>): boolean {
   return !key.endsWith("_other") && baseKey(key, keys) !== key;
 }
-
-/** The `{{name}}` / `{{name, format}}` placeholders a text interpolates. */
-export function placeholdersOf(text: string): Set<string> {
-  return new Set([...text.matchAll(/\{\{\s*([\w.]+)\s*(?:,[^}]*)?\}\}/g)].map((m) => m[1]!));
-}

@@ -39,7 +39,7 @@ The session-kind behaviour table (what each kind of session does for Stop, `/new
 - `n/a: <why>`.
 - `declared-only: <allowed|denied>: <why>`: the decision is written down, but no test here checks it. The count of these cells is a measure to drive down.
 
-Today the matrix has 177 rows × 13 columns, 2,301 cells: 1,534 checked (none of them pinned), 265 declared-only, 502 n/a. The meta test holds the declared-only count to an exact number, so a check that lands forces it down.
+Today the matrix has 178 rows × 13 columns, 2,314 cells: 1,544 checked (none of them pinned), 265 declared-only, 505 n/a. The meta test holds the declared-only count to an exact number, so a check that lands forces it down.
 
 | Section | Rows | Checked | Declared-only | n/a |
 |---|---|---|---|---|
@@ -47,7 +47,7 @@ Today the matrix has 177 rows × 13 columns, 2,301 cells: 1,534 checked (none of
 | builtin | 19 | 228 | 0 | 19 |
 | source | 42 | 478 | 17 | 51 |
 | outlet | 15 | 93 | 44 | 58 |
-| event | 48 | 99 | 204 | 321 |
+| event | 49 | 109 | 204 | 324 |
 
 ## Mechanisms
 
@@ -62,7 +62,7 @@ Each row names one mechanism. Each mechanism is one parametrised test, which wal
 | `session-options` | What the session is built with: no `CLAUDE.md`, no skill shell, no plugin with hooks, the group's own temp dir | `sdkOptions` for each column |
 | `prompt` | The prompt variant the turn runs on (`promptVariantFor`). The real `buildSystemPrompt` shared and group variants hold none of the private lines (`audience-matrix-prompt.test.ts`) | Both |
 | `note-drain` | Whether a pending note marked owner-audience or full-prompt is drained into the turn. One extra case has no column: the owner's own turn on the shared prompt (a group summoned in), the one turn that tells the two marks apart | `drainPendingNotes` under each registered turn |
-| `event` | The same, for the note a real producer makes: the five sub-session reports, `interrupted-agents`, the interrupted browser messages (`web`), the memory check's urgent note, a group's turns given up (`summon-busy`), a failed delivery's note (`errors/delivery`), what the owner did in the app (`owner-actions`, a live note), the memory-change note (`memory`, handed over by `promptNotes.take`) and the line that names the notes a failed turn carried (`pending-notes`: the column's failed turn carried a note, its prompt is on record where the key resumes, and only the line naming it without its words counts; an owner-only note carried by the owner's turn is checked not to be named in a summoned, mixed or unknown-audience drain). Every call that puts an owner mark on a note (`markOwnerAudience`, `markOwnerPrivate`, found by the checker) is mapped to its row, by module and count | The producers in the agent's wiring |
+| `event` | The same, for the note a real producer makes: the five sub-session reports, `interrupted-agents`, the interrupted browser messages (`web`), the memory check's urgent note, a group's turns given up (`summon-busy`), a failed delivery's note (`errors/delivery`), what the owner did in the app (`owner-actions`, a live note), the memory-change note (`memory`, handed over by `promptNotes.take`), the note a start's replay leaves where a restart cut a turn short (`inbox/interrupted`: it quotes the messages, so on the owner's session it is marked, and a group's or a space's own is not), and the line that names the notes a failed turn carried (`pending-notes`: the column's failed turn carried a note, its prompt is on record where the key resumes, and only the line naming it without its words counts; an owner-only note carried by the owner's turn is checked not to be named in a summoned, mixed or unknown-audience drain). Every call that puts an owner mark on a note (`markOwnerAudience`, `markOwnerPrivate`, found by the checker) is mapped to its row, by module and count | The producers in the agent's wiring |
 | `delivery` | A turn run end to end: whether its reply reaches a group's chat, and whether a picture from each file source goes out with it. `sendNotification` takes no turn, so its row is declared and it is checked once per configuration: with an owner, only the owner's chat; with none, the first private chat and never a group | The agent with a mock channel |
 | `chat-reach` | React, edit, unsend, rename and `reply_to` aimed at another chat; `list_sessions` naming another group | Calling the real tools |
 | `web-route` | Every route but pairing, each method, with a path filled from its pattern, refuses a request without the login cookie. The web is the owner's whatever the session, so this is checked per route, not per column: the row's cells are declared, with this test as the reason | `ROUTES`, and the real web service |
@@ -90,34 +90,19 @@ Each row names one mechanism. Each mechanism is one parametrised test, which wal
 
 ## Findings
 
-Ranked by severity × likelihood.
+Ranked by severity × likelihood. A cell pinned to today's behaviour (`pinned: …`) names its finding here, as `AMn`, until a fix flips the cell. None is open.
 
-### AM1 (fixed): a group could have Tomo message strangers in the owner's name (medium × low to medium)
+Who a turn a group has a part in may message is a rule of its own (`groupMayMessage`, `src/agent/AGENTS.md`; for the owner, [permissions-and-privacy.md](permissions-and-privacy.md#private-memory-and-group-turns)). The matrix checks it in its `send_message direct to …` outlet rows, one per kind of target; `tests/group-send-targets.test.ts` holds the full caller × target table, delegate mode, a lapsed summon, a stored reply target and a group-created scheduled job.
 
-**What happened.** `send_message` with `mode: "direct"` sent to any chat the target named, from a group's own turn (sandboxed or `unsandboxed`), from a summoned, mixed or unattributable turn on the owner's DM, and from a group's background turn: an unknown group, a person who is not the owner, a bare iMessage handle (which the iMessage channel sends to from the owner's Apple ID). Up to 4,000 characters of anything the turn could read, plus attachments not barred for it, at any member's request: over iMessage from the owner's own Apple ID (impersonation), over Telegram from Tomo's bot (spam in the owner's name).
+## What the shared and group variants drop from `MEMORY.md`
 
-**The rule now** (`groupMayMessage` in `src/agent/proactive-send.ts`, [permissions-and-privacy.md](permissions-and-privacy.md#private-memory-and-group-turns)). A turn a group has a part in (judged as the private-memory bar is: `isPrivateMemoryBarred` of the caller, so a group's own and background turns, a summoned, mixed or unattributable turn, a group's task, and an `unsandboxed` group's turns; a direct send with no caller too) may send, in direct and delegate mode, only to the owner's `dm:` session or to a group chat admission lets in now (`OwnerRouter.isAllowed`, asked of where the send would land). Everything else gets one refusal, the same whatever was named. A full-access group's own turn in direct mode, and the owner's own turns, are unchanged.
-
-| Target | From a turn a group has a part in | The decision |
-|---|---|---|
-| The owner (`owner`, the owner's name, the owner's `dm:` key) | sent | allowed |
-| An allowlisted group | sent | allowed: relaying between the owner's groups is a thing a group may ask for |
-| An unknown group (`telegram:-100999`, never allowlisted) | refused | denied |
-| A person who is not the owner (`telegram:55555`) | refused | denied |
-| A bare iMessage handle (`imessage:+1555…`) | refused | denied |
-| Another person's `dm:` key (`dm:kim`) | refused | denied |
-
-The full caller × target table, the delegate mode table, a lapsed summon, a stored reply target and a group-created scheduled job are in `tests/group-send-targets.test.ts`. An `unsandboxed` group's shell can still send a message with a sign-in it reads: for such a group the rule stops a slip or a request in the chat, not a determined member.
-
-### A note, not a defect: a plain-text mention of `private/` stays in `MEMORY.md`
-
-The shared and group prompt variants drop the `MEMORY.md` lines that link into `private/` with a Markdown link. A line that names a private file in plain text (`see private/health.md`) stays: `MEMORY.md` is shared, and the line carries no file content. But a file's name can itself be sensitive (`private/divorce-lawyer.md`). Extending the stripping to a plain `private/` path is cheap: one pattern, `PRIVATE_LINK_RE` in `src/workspace/`. The prompt test pins the link form today.
+The shared and group prompt variants drop the `MEMORY.md` lines that link into `private/` with a Markdown link (`isPrivateIndexLine`, `src/workspace/private-memory.ts`). A line that names a private file in plain text (`see private/health.md`) stays. `MEMORY.md` is shared by design: it is loaded into every conversation, group chats included, and Tomo is told to keep what is private in `private/`, not in the shared files. `tests/audience-matrix-prompt.test.ts` pins both: the linking line is dropped, the plain-text line stays.
 
 ## Declared-only cells
 
 Each says why it is not checked.
 
-- **Events: 204 cells.** Most `formatTomoEvent` producers put their note in the session they are about, with no audience mark of their own: their audience is the session's, which the `note-drain` rows check for the marks. Every producer that sets an owner mark is mapped by the meta test; ten are checked through the real producer. Three are declared, each because no world here reaches it: `skipped-message` (only when the owner cannot be reached at all), the forced compaction's memory pass (`force-compacted/memory-pass`, after a compaction run), and the restart replay's `inbox` notes (at start, from the durable inbox).
+- **Events: 204 cells.** Most `formatTomoEvent` producers put their note in the session they are about, with no audience mark of their own: their audience is the session's, which the `note-drain` rows check for the marks. Every producer that sets an owner mark is mapped by the meta test, to fifteen rows; twelve are checked through the real producer. Three are declared, each because no world here reaches it: `skipped-message` (only when the owner cannot be reached at all), the forced compaction's memory pass (`force-compacted/memory-pass`, after a compaction run), and the restart replay's note about a message to a sub-session too old to deliver (`inbox`, which needs a task whose channel is gone).
 - **Outlets: 44 cells.**
   - The fixed harness notices (commands, activation, budget, summon expiry, permission prompts) are text from `src/i18n`, with no model text.
   - Reply text from a mixed or unattributable batch, a task, a space or a background turn is not driven end to end.
@@ -145,32 +130,4 @@ The unattributable column (`unknown`), the tasks, the space and a group's backgr
 - **The web feed's SSE content per session.** Every web route is checked as login-gated. That the owner is their only reader is the web's own model (`src/web/AGENTS.md`).
 - **Channel transport.** Delivery is checked down to the `Channel` call on a mock channel. The channel journey tests (`docs/channel-journeys.md`) cover the transport.
 - **A channel method reached without a property access** (see the robustness table above).
-
-## Mutants
-
-Each mechanism was seen to fail. A mutant breaks one production guard at a time in a scratch copy, then runs the four matrix files. The script is kept outside the repository.
-
-Two sets were run: 34 written with the matrix (33 killed) and 25 from an independent review (24 killed).
-
-| Area | Guard broken | Caught by |
-|---|---|---|
-| Bar | `privateMemoryBarFor` for a summoned turn; for a group session | tool, file-gate, tool-reach, chat-reach |
-| Shell | The sandbox profile's read deny on `memory/private/` | file-gate |
-| Shell | External MCP mounted for a group; its gate open for a group | file-gate (two layers, each checked) |
-| Tools | recall, credential, home, private people, memory tools, task tools, memory check, takeover: each opened to every audience | tool, tool-reach |
-| Tools | A space given every tool | tool |
-| Session options | A space's options unrestricted; claude.ai connectors, `CLAUDE.md`, plugins with hooks, skill shell, the owner's temp dir, each given to groups | builtin, file-gate, session-options |
-| Prompt | A summoned turn on the full prompt; a group on the owner's prompt; the shared variant keeping private lines | tool (the prompt variant also drives notes), prompt, audience-matrix-prompt |
-| Notes | Owner-audience and full-prompt holds removed; task and interrupted-agents notes unmarked | note-drain, event |
-| Attachments | A private picture in a reply not blocked; `send_message` sending a private file | delivery, tool-reach |
-| Delivery | Chat actions in any chat; a summoned turn's reply into the group | chat-reach, delivery |
-| Web feed | A read without the login cookie; the `stream` gate served before the login | web-route (every route) |
-| Sources | `memory_search` and `memory_list` returning private files to a group; a space's memory tools given the whole tree; private people records to a group's own turn | tool-reach |
-| Tasks, cron | A group's task given the owner's scope; the owner's jobs shown to a summoned turn | tool, tool-reach |
-| Notes | The owner's app actions and the memory-change note drained into a summoned turn | event (through the real producer) |
-| Attribution | A summoned group's message attributed as the owner's; a group's delegate run as the owner's; an unknown audience taken as the owner | attribution test, delivery, tool |
-| Shell | Every group, a summoned turn, or a partial policy left unsandboxed | file-gate |
-| Notices | `sendNotification`'s fallback with no owner configured going to a group | delivery (the no-owner test) |
-| **Survived** | `sendToOwnerDm` (command replies to the owner's DM) refusing a reply target that is a group | Not driven: the router never gives a group as the owner's DM target, so this guard is defence in depth |
-| **Survived** | The attachment guard's first private-memory check removed | Not a leak: the later checks in `attachmentBarredFor` (the group's hidden memory paths, the private-attachment check) still drop a private file for every barred column, so the check is redundant there |
-
+- **Two guards no check drives, each behind another that holds.** `sendToOwnerDm` refusing a group as the owner's DM target: the router never gives one. The attachment guard's first private-memory check: the later checks in `attachmentBarredFor` (the group's hidden memory paths, the private-attachment check) drop a private file for every barred column without it.

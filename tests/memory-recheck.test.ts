@@ -18,9 +18,11 @@ const { MemoryLedger } = await import("../src/memory/ledger.js");
 const { closeSharedTomoDbs, sharedTomoDb } = await import("../src/db/index.js");
 const { memoryVerifyDue, runMemoryVerify } = await import("../src/memory/verify.js");
 const { VerifySessionError } = await import("../src/memory/verify-session.js");
-const { buildRecheckTools, RECHECK_TOOL_NAMES } = await import("../src/mcp/verify-tools.js");
-const { MEMORY_WRITE_TOOL_NAMES } = await import("../src/mcp/memory-tools.js");
-const { RecheckReport, RECHECK_SYSTEM_PROMPT, dueRecheckFiles, pickRecheckFiles, recheckFileBytes, RECHECK_AFTER_DAYS, renderRecheckItem, readRecheckItems } = await import("../src/memory/recheck.js");
+const { buildRecheckTools } = await import("../src/mcp/verify-tools.js");
+const { MEMORY_READ_TOOL_NAMES, MEMORY_WRITE_TOOL_NAMES } = await import("../src/mcp/memory-tools.js");
+const { RecheckReport, RECHECK_SYSTEM_PROMPT, dueRecheckFiles, pickRecheckFiles, recheckFileBytes, RECHECK_AFTER_DAYS, renderRecheckItem, readRecheckItems, REPORT_RECHECKS_TOOL } = await import("../src/memory/recheck.js");
+/** Every tool the re-check's session may have, in order. */
+const RECHECK_TOOL_NAMES = [...MEMORY_READ_TOOL_NAMES, "recall_conversation", REPORT_RECHECKS_TOOL];
 const { scanMemoryFiles, OUTSIDE_SCAN_MAX_FILE_BYTES } = await import("../src/memory/outside.js");
 const { VERIFY_SYSTEM_PROMPT } = await import("../src/memory/verify-prompt.js");
 const checks = await import("../src/memory/checks.js");

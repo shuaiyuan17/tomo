@@ -4,7 +4,7 @@ import {
   compactSession, compactSessionGated,
   checkAndClearCompactTrigger, getCompactTriggerPath, pendingTriggerIsCompact,
 } from "../src/lcm/compact.js";
-import { readSinceOffset, readWholeFile } from "../src/lcm/transcript-io.js";
+import { readSinceOffset, readWholeFile } from "./helpers/transcript-files.js";
 import { getSdkSessionPath } from "../src/sessions/index.js";
 import { summaryBlocksFromEvents, withoutHeaderForMerge, withoutHeaderForPreview } from "../src/lcm/summary-reader.js";
 import {

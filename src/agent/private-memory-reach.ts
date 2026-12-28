@@ -1,24 +1,28 @@
 // Does a path, Glob, Grep or Bash command reach memory/private/?
 import { isAbsolute, relative } from "node:path";
 import { minimatch } from "minimatch";
-import { escapesUpward, abs, foldPath, isInside, hasTraversalSegment, realResolve, realDir, bashTokens } from "./permission-paths.js";
+import { escapesUpward, abs, bothReadings, foldPath, isInside, hasTraversalSegment, namesByNumber, realResolve, realDir, bashTokens } from "./permission-paths.js";
 
 /**
- * Does `p` land at or inside the private memory dir? Three rules:
+ * Does `p` land at or inside the private memory dir? Four rules:
  *  1. Lexical: `memory/../memory/private/x` is the plain path.
  *  2. Real: a symlink (`memory/notes -> memory/private`) never spells
  *     `private`. Both sides are resolved, since the private dir may itself sit
  *     under a symlinked prefix (`/tmp` -> `/private/tmp`).
  *  3. `..` anywhere under `memory/` is refused: it is folded lexically before
  *     links are followed, while the kernel walks `<link-target>/../x`.
+ *  4. With a `..`, the tidied path resolved too: the CLI's file tools tidy
+ *     first and then follow links, so `notes/x/../link` (no `x`) opens where
+ *     `notes/link` leads, which the kernel's reading never reaches.
  */
 export function landsInPrivate(p: string, ctx: { cwd: string; memoryDir: string; privateDir: string }): boolean {
+  if (namesByNumber(p, ctx.cwd)) return true;
   const lexical = abs(p, ctx.cwd);
   if (isInside(lexical, ctx.privateDir)) return true;
   if (hasTraversalSegment(p) && isInside(lexical, ctx.memoryDir)) return true;
-  const real = realResolve(p, ctx.cwd, true);
   const realPrivate = realPrivateDir(ctx);
-  return real !== null && realPrivate !== null && isInside(real, realPrivate);
+  if (realPrivate === null) return false;
+  return bothReadings(p, ctx.cwd, true).some((real) => real !== null && isInside(real, realPrivate));
 }
 
 function realPrivateDir(ctx: { cwd: string; privateDir: string }): string | null {

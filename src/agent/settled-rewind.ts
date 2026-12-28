@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import { getSdkSessionPath } from "../sessions/index.js";
 import { log } from "../logger.js";
-import { prepareSessionRewind, RewindError, rewindFailureMessage, SessionHistoryChangedError, type PreparedRewind } from "./session-rewind.js";
+import { prepareSessionRewind, RewindError, SessionHistoryChangedError, type PreparedRewind } from "./session-rewind.js";
 import { sleep } from "../sleep.js";
 import type { RewindOutcome } from "./agent-turn-types.js";
 
@@ -19,8 +19,6 @@ export interface SettleOptions {
 }
 
 const DEFAULTS: Required<Omit<SettleOptions, "signal">> = { quietMs: 500, maxWaitMs: 5_000, pollMs: 50, attempts: 3 };
-
-export const HISTORY_KEPT_CHANGING = rewindFailureMessage({ kind: "kept_changing" });
 
 function fileVersion(path: string): { version: string; mtimeMs: number } {
   try {

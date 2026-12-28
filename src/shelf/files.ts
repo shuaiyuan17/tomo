@@ -121,11 +121,6 @@ export function shelfDirectory(workspaceDir: string): string | null {
   }
 }
 
-/** Top level only; readShelf has the folders. */
-export async function listShelf(workspaceDir: string): Promise<ShelfItem[]> {
-  return (await readShelf(workspaceDir)).items;
-}
-
 /**
  * Unservable files and unreadable or linked folders are left out; throws when
  * the shelf itself is unreadable. Bounded (MAX_SHELF_SCANNED entries,

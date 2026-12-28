@@ -13,6 +13,8 @@ type Channel = import("../src/channels/types.js").Channel;
 
 const OWNER = "dm:owner";
 const GROUP = "telegram:-1001";
+/** The owner's per-channel DM key from before dm: keys. */
+const LEGACY = "telegram:12345";
 const INTERRUPTED = '<tomo-event type="inbox" name="interrupted">Message 1 — hi</tomo-event>';
 
 /**
@@ -80,6 +82,16 @@ describe("InterruptedWakes", () => {
     expect(s.runs[0]!.prompt).toContain("In a group where you only listen, nothing is owed unless you were addressed.");
     // A reply the record lost (F10): the model's own conversation still has it.
     expect(s.runs[0]!.prompt).toContain("If your own conversation shows a reply you wrote to a message, take it that it arrived unless the note says it was not delivered");
+    expect(s.stored.size).toBe(0);
+  });
+
+  it("wakes a legacy DM key, live while the owner's adoption of it is deferred, as the owner's session is woken", async () => {
+    const s = setup({ [LEGACY]: mark({ replyTarget: { channelName: "telegram", chatId: "12345" }, inbound: { channel: "telegram", chatId: "12345", isGroup: false } }) });
+    s.notes.set(LEGACY, [INTERRUPTED]);
+    s.wakes.wakeAfterStart(none, { countAttempts: true });
+    expect(s.tasks.map((t) => t.key)).toEqual([LEGACY]);
+    await s.runAll();
+    expect(s.runs.map((r) => [r.key, r.target.channel.name, r.target.chatId])).toEqual([[LEGACY, "telegram", "12345"]]);
     expect(s.stored.size).toBe(0);
   });
 
@@ -190,6 +202,7 @@ describe("InterruptedWakes", () => {
   for (const [what, marks, over, replay] of [
     ["a sub-session", { "task:t1": mark() }, {}, none],
     ["a space", { "space:s1": mark() }, {}, none],
+    ["a private chat's raw key with no owner configured (no DM is admitted then)", { [LEGACY]: mark() }, { router: { isAllowed: () => true, ownerSessionKey: () => undefined } }, none],
     ["a session a replayed message of its own reads first", { [OWNER]: mark() }, {}, { ...none, replayedOn: new Set([OWNER]) }],
     ["a message too old to answer", { [OWNER]: mark({ receivedAt: Date.now() - 7 * 60 * 60_000 }) }, {}, none],
     ["a passive group's message that did not address Tomo", { [GROUP]: groupMark({ mentioned: false }) }, {}, none],
@@ -200,6 +213,8 @@ describe("InterruptedWakes", () => {
   ] as const) {
     it(`no wake for ${what}: the mark is cleared and the note left for the next turn`, () => {
       const s = setup(marks, over as Partial<Deps>);
+      // Each marked session owes a fresh note, so only the reason named here stops the wake.
+      for (const key of Object.keys(marks)) if (!s.notes.has(key)) s.notes.set(key, [INTERRUPTED]);
       s.wakes.wakeAfterStart(replay, { countAttempts: true });
       expect(s.tasks).toEqual([]);
       expect(s.inbox.countWake).not.toHaveBeenCalled();
@@ -214,6 +229,19 @@ describe("InterruptedWakes", () => {
     await s.runAll();
     expect(s.runs).toEqual([]);
     expect(s.stored.size).toBe(0);
+  });
+
+  it("a note quoting a summoned group's message after an unclean stop: nothing queued or counted, and no given-up notice, however many tries the mark has", () => {
+    const quoting = `<tomo-event type="inbox" name="interrupted">${SUMMONED_GROUP_IN_NOTE}Message 1 — Pat: hi</tomo-event>`;
+    for (const attempts of [0, 2]) {
+      const s = setup({ [OWNER]: mark({ attempts }) });
+      s.notes.set(OWNER, [INTERRUPTED, quoting]);
+      s.wakes.wakeAfterStart(none, { countAttempts: true });
+      expect(s.tasks).toEqual([]);
+      expect(s.inbox.countWake).not.toHaveBeenCalled();
+      expect(s.notices).toEqual([]);
+      expect(s.stored.size).toBe(0);
+    }
   });
 
   it("a note a turn queued at start took and did not finish (its CLI died): the wake makes no model call", async () => {
@@ -318,10 +346,29 @@ describe("InboxReplay: the interrupted note and its wake mark", () => {
       expect(replay([row("a", OWNER)], [line("user", "text a", "a"), line("assistant", `${marker}here you go`)]).note(OWNER))
         .toContain("[When Tomo restarted, its record showed a reply to it that was not delivered.]");
     }
+    // A recorded silence sent nothing: a turn shutdown cut short records the manager's NO_REPLY.
+    expect(replay([row("a", OWNER)], [line("user", "text a", "a"), line("assistant", "NO_REPLY")]).note(OWNER)).toContain(NOTHING);
     // Only what followed the message's own entry counts, not a reply to an earlier one.
     expect(replay([row("a", OWNER)], [line("user", "older", "z"), line("assistant", "re: older"), line("user", "text a", "a")]).note(OWNER)).toContain(NOTHING);
     expect(replay([row("a", OWNER)], []).note(OWNER)).toContain("[When Tomo restarted, its record did not show whether anything was sent after it.]");
     expect(replay([row("a", OWNER)], () => { throw new Error("unreadable"); }).note(OWNER)).toContain("[When Tomo restarted, its record did not show whether anything was sent after it.]");
+  });
+
+  it("a record marked going out, with nothing on record after it: the note says a reply may have reached them and not to start again", () => {
+    const going = { ...row("a", OWNER), replyGoingOut: true as const };
+    const warned = "[When Tomo restarted, a reply to it had been going out, before its record was written: they may have received it, in whole or in part. "
+      + "Do not answer it again from the start: check what your own conversation shows you said, and continue from there if it was cut short; "
+      + "if you cannot tell, say briefly that a restart interrupted you and ask whether your reply arrived.";
+    for (const tail of [[line("user", "text a", "a")], [line("user", "text a", "a"), line("assistant", "[not processed — shutting down]")], [], [line("user", "older", "z"), line("assistant", "re: older")]]) {
+      const note = replay([going], tail).note(OWNER);
+      expect(note).toContain(warned);
+      expect(note).not.toContain(NOTHING);
+    }
+    // What is on record wins: a reply recorded after it is read as before.
+    expect(replay([going], [line("user", "text a", "a"), line("assistant", "here you go")]).note(OWNER))
+      .toContain("[When Tomo restarted, its record showed something sent in this conversation after it: check it before answering again.]");
+    expect(replay([going], [line("user", "text a", "a"), line("assistant", `${DELIVERY_FAILED_MARKER}here you go`)]).note(OWNER))
+      .toContain("[When Tomo restarted, its record showed a reply to it that was not delivered.]");
   });
 
   it("marks a wake only for a session with a chat of its own, and names the sessions a replayed message of their own audience reads first", () => {
@@ -338,6 +385,12 @@ describe("InboxReplay: the interrupted note and its wake mark", () => {
       expect(r2.marked).toEqual([]);
       expect(r2.note(OWNER)).toContain(SUMMONED_GROUP_IN_NOTE.trim());
     }
+    // The mark says whether any message cut short addressed Tomo: a passive group's chatter alone is not woken for.
+    const groupRow = (id: string, isMentioned?: boolean) => ({ ...row(id, GROUP), message: { ...row(id, GROUP).message, isGroup: true, ...(isMentioned === undefined ? {} : { isMentioned }) } });
+    expect(replay([groupRow("p"), groupRow("q", false)], []).dues.get(GROUP)).toMatchObject({ mentioned: false });
+    expect(replay([groupRow("p"), groupRow("q", true)], []).dues.get(GROUP)).toMatchObject({ mentioned: true });
+    // A legacy DM key has a chat of its own: woken as dm: is.
+    expect(replay([row("l", LEGACY)], []).marked).toEqual([LEGACY]);
     // Known as a group's by its chat even where the message does not say so.
     expect(replay([{ ...groupOnOwner, message: { ...groupOnOwner.message, isGroup: undefined } }], []).marked).toEqual([]);
     // A summoned group's message replayed on the owner's session is not the owner's audience.

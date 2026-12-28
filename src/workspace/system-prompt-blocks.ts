@@ -82,12 +82,6 @@ export function assembleSystemPrompt(staticPrompt: string, dynamicSections: stri
   ];
 }
 
-/** The blocks before the marker: the part shared across sessions. */
-export function staticPromptBlocks(blocks: readonly string[]): string[] {
-  const i = blocks.indexOf(SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
-  return i === -1 ? [...blocks] : blocks.slice(0, i);
-}
-
 /** Use wherever one string is needed, so the marker never counts as content. */
 export function flattenSystemPrompt(blocks: string | readonly string[]): string {
   if (typeof blocks === "string") return blocks;

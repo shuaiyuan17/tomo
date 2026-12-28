@@ -33,7 +33,7 @@ export interface TurnOutcome {
   cutShort: boolean;
 }
 
-/** Did the turn reach the model's result, and was that result not an error? What `runTurn` used to return as `true`. */
+/** Did the turn reach the model's result, and was that result not an error? */
 export function turnRan(outcome: TurnOutcome): boolean {
   switch (outcome.end) {
     case "delivered": case "silent": case "suppressed": case "merged": return true;

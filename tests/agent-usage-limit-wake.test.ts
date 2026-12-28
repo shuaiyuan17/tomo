@@ -224,6 +224,17 @@ describe("a group whose turns failed on a usage limit", () => {
     await agent.stop();
   });
 
+  it("a group whose daily budget is used up by the reset is not woken", async () => {
+    const { agent, im } = await setup();
+    await groupMessageThatHitsTheLimit(agent, im, "is the steak a filet?");
+    mockConfig.groupPolicies = { [GROUP_KEY]: { budget: { dailyUsd: 0 } } } as never;
+    mockSdk.responseFn = () => "late";
+    await advanceTo(RESET_1 + 60 * MINUTE, agent);
+    expect(wakePrompts()).toEqual([]);
+    expect(im.delivered).toEqual([]);
+    await agent.stop();
+  });
+
   it("the owner's own session is not woken: only a group's", async () => {
     const { agent, tg } = await setup();
     failNextTurnWith(LIMIT_1);

@@ -14,7 +14,8 @@ import {
 import { SummaryCallError } from "../src/lcm/summary-failure.js";
 import { ForceCompactor, SUMMARY_WAIT_MS, type ForceCompactorDeps } from "../src/agent/force-compactor.js";
 import type { ForceCompactReport } from "../src/lcm/force-compact.js";
-import { capStaleUsage, capStaleUsageInFile, cliAnchorUsage } from "../src/lcm/stale-usage.js";
+import { capStaleUsage, capStaleUsageInFile } from "../src/lcm/stale-usage.js";
+import { cliAnchorUsage } from "./helpers/cli-usage-reading.js";
 
 /**
  * The disk half of a forced compaction against the INSTALLED SDK's loader

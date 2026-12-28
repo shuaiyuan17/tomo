@@ -115,6 +115,16 @@ describe.skipIf(!installed)("signing in on the pinned @opencode/sdk", () => {
     expect(await openaiSignIns(host, directory, io().io)).toEqual([]);
   });
 
+  it("ChatGPT setup in `tomo init` opens the link it prints", async () => {
+    const opened: string[] = [];
+    const { port } = scriptedPrompts({ select: ["browser"] });
+    // Giving up is Ctrl-C, which the setup listens for.
+    const done = chooseOpencodeModel(port, "openai", { host, directory }, (url) => { opened.push(url); setTimeout(() => process.emit("SIGINT"), 0); });
+    expect(await done).toBeNull();
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toMatch(/^https:\/\/auth\.openai\.com\//);
+  }, 30_000);
+
   it("gives a pending attempt a deadline, and forgets it once it is cancelled", async () => {
     const where = { integrationID: OPENAI_INTEGRATION, location: { directory } };
     const { data: attempt } = await host.integration.oauth.connect({ ...where, methodID: CHATGPT_BROWSER_METHOD });

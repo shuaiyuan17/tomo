@@ -26,6 +26,7 @@
     "typecheck:tests": "node scripts/typecheck-tests.mjs",
     "tests:weakened": "node scripts/weakened-tests.mjs",
     "mutants": "node scripts/mutants.mjs",
+    "replay": "node scripts/bug-replay.mjs",
     "api:shapes": "node scripts/api-shapes.mjs",
     "prepublishOnly": "npm run build",
     "test:e2e": "npm run build && npm run test:e2e:ci",

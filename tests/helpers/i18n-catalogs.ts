@@ -1,7 +1,12 @@
-import { baseKey, flattenCatalog, isOptionalPluralForm, placeholdersOf } from "../../src/i18n/catalog.js";
+import { baseKey, flattenCatalog, isOptionalPluralForm } from "../../src/i18n/catalog.js";
 import { findUsedKeys, isDynamic, type Source } from "./i18n-ast.js";
 
 export { readSources } from "./i18n-ast.js";
+
+/** The `{{name}}` / `{{name, format}}` placeholders a text interpolates. */
+function placeholdersOf(text: string): Set<string> {
+  return new Set([...text.matchAll(/\{\{\s*([\w.]+)\s*(?:,[^}]*)?\}\}/g)].map((m) => m[1]!));
+}
 
 /** One app's catalogs and the source that uses them. */
 export interface CatalogSet {

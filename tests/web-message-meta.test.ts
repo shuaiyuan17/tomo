@@ -5,7 +5,7 @@ import { channelLabel, dayDividers, dayLabel, messageDateTime, messageTime, meta
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHistory, RecordedMessage, rowHidden } from "../web/src/conversation-rows.js";
-import { pilledTapbacks } from "../web/src/reactions.js";
+import { reactionState } from "../web/src/reactions.js";
 import { formatReactionMarker } from "../src/channels/text-utils.js";
 import type { HistoryMessage } from "../src/web/protocol.js";
 import { rowStamps, type ChatRow } from "../web/src/chat-rows.js";
@@ -125,7 +125,7 @@ describe("meta compares with the row above that shows", () => {
   /** What each message's meta line shows outright, with the conversation's own hidden rows left out. */
   const shown = (messages: HistoryMessage[]) => {
     const parsed = parseHistory(messages);
-    const pilled = pilledTapbacks(messages);
+    const pilled = reactionState(messages, [], {}, false, true).pilled;
     const before = previousShown(messages, (i) => rowHidden(messages[i].role, parsed[i].parsed, pilled.has(messages[i].id), false));
     return messages.map((message, i) => metaShown(before[i], message));
   };

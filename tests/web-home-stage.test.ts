@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PerspectiveCamera } from "three";
 import type { HomeScene } from "../src/home/scene.js";
 import type { HomeStage } from "../web/src/home/three/stage.js";
-import { seeded } from "../web/src/home/wander.js";
+import { seeded } from "./helpers/seeded-random.js";
 
 /**
  * The stage's part of wandering, without a GPU: three.js's renderer and the
@@ -35,7 +35,8 @@ beforeEach(() => {
   clock = 1000;
   vi.stubGlobal("performance", { now: () => clock * 1000 });
   vi.stubGlobal("window", { devicePixelRatio: 1 });
-  vi.stubGlobal("document", { fonts: undefined, createElement: () => ({ getContext: () => null, width: 0, height: 0 }) });
+  // documentElement: the web's i18n reads the served locale from it when the stage first loads it.
+  vi.stubGlobal("document", { fonts: undefined, documentElement: { dataset: {} }, createElement: () => ({ getContext: () => null, width: 0, height: 0 }) });
   vi.stubGlobal("requestAnimationFrame", () => 1);
   vi.stubGlobal("cancelAnimationFrame", () => {});
 });

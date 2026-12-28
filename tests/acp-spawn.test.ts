@@ -8,67 +8,48 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_SUBSESSIONS } from "../src/config/subsessions.js";
-import { SubsessionService } from "../src/agent/subsessions/service.js";
-import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { ACP_TRAITS, type TaskBackend } from "../src/agent/subsessions/backend.js";
 import { acpPlace } from "../src/agent/acp/wiring.js";
 import { buildTaskOwnerTools } from "../src/mcp/subsession-tools.js";
 import { formatStartEvent } from "../src/agent/subsessions/prompt.js";
 import { configLoader } from "./helpers/config-loader.js";
+import { subsessionHarness, type SubsessionHarness } from "./helpers/subsession-harness.js";
 
 let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-acp-spawn-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-interface H {
-  service: SubsessionService;
-  store: SubsessionStore;
+interface H extends SubsessionHarness {
   acpTurns: string[];
   localTurns: string[];
   on: { acp: boolean; secretsKnown: boolean; listed: boolean; session: boolean };
 }
 
 function harness(quotaPercent = 0): H {
-  const store = new SubsessionStore(join(dir, "subsessions.json"), { strictTransitions: true });
-  const h = { store, acpTurns: [] as string[], localTurns: [] as string[], on: { acp: true, secretsKnown: true, listed: true, session: false } } as H;
+  const on = { acp: true, secretsKnown: true, listed: true, session: false };
+  const acpTurns: string[] = [];
+  const localTurns: string[] = [];
   const fake: TaskBackend = {
     kind: "acp",
     traits: ACP_TRAITS,
-    runTurn: async (record) => { h.acpTurns.push(record.sessionKey); h.service.finish(record.sessionKey, "done"); return { ok: true }; },
+    runTurn: async (record) => { acpTurns.push(record.sessionKey); h.service.finish(record.sessionKey, "done"); return { ok: true }; },
     stop: async () => {},
-    hasSession: () => h.on.session,
+    hasSession: () => on.session,
     ensureSession: () => {},
     unlinkSession: () => {},
     contextUsage: () => undefined,
   };
-  h.service = new SubsessionService({
-    store,
-    config: () => ({ ...DEFAULT_SUBSESSIONS, enabled: true }),
-    runTaskTurn: async (key) => { h.localTurns.push(key); return { ok: true }; },
-    noticeToScope: async () => {},
-    noticeOwner: async () => {},
-    queuePendingNote: () => true,
-    queuePendingNoteWith: (_key, _note, also) => { try { also(); } catch { return false; } return true; },
-    persistPendingNotes: () => true,
-    hasPendingNote: () => false,
-    wakeScope: () => {},
-    contextUsage: () => undefined,
-    cronJobCount: () => 0,
-    removeCronJobs: () => {},
-    stopSession: async () => {},
-    registryReadable: () => true,
-    hasSdkSession: () => false,
-    ensureRegistryEntry: () => {},
-    unlinkRegistryEntry: () => {},
-    registryTaskKeys: () => [],
-    isStopping: () => false,
-    quotaReading: () => ({ window: "five_hour", percent: quotaPercent }),
-    managedSecretsKnown: () => h.on.secretsKnown,
-    acpBackend: () => (h.on.acp ? fake : undefined),
-    ownerEquivalentScope: (key) => h.on.listed && key === "telegram:-100999",
-    acpPlace: (agent, cwd, readOnly) => acpPlace({ agents: { codex: { command: "codex-acp", args: [], env: {}, label: "Codex", sessionOptions: { mode: "workspace-write" } } }, roots: [join(dir, "root")] }, join(dir, "ws"), agent, cwd, readOnly),
-  });
+  const h: H = Object.assign(subsessionHarness({
+    path: join(dir, "subsessions.json"),
+    onTurn: (turn) => { localTurns.push(turn.key); return { ok: true }; },
+    deps: {
+      managedSecretsKnown: () => on.secretsKnown,
+      acpBackend: () => (on.acp ? fake : undefined),
+      ownerEquivalentScope: (key) => on.listed && key === "telegram:-100999",
+      acpPlace: (agent, cwd, readOnly) => acpPlace({ agents: { codex: { command: "codex-acp", args: [], env: {}, label: "Codex", sessionOptions: { mode: "workspace-write" } } }, roots: [join(dir, "root")] }, join(dir, "ws"), agent, cwd, readOnly),
+    },
+  }), { acpTurns, localTurns, on });
+  h.quota = quotaPercent;
   h.service.recoverAtStartup();
   h.service.start();
   return h;

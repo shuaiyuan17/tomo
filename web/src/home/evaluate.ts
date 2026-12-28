@@ -102,11 +102,6 @@ export function fillSign(template: string, values: SignValues): string {
   return text.length > MAX_SIGN_CHARS ? `${text.slice(0, MAX_SIGN_CHARS - 1).trimEnd()}…` : text;
 }
 
-/** Where Tomo (or the pet) is: the first rule whose condition holds, else its own spot. */
-export function characterSpot(character: { spot: string; rules?: Array<{ when: string | string[]; spot: string }> }, conditions: Conditions): string {
-  return character.rules?.find((rule) => holds(rule.when, conditions))?.spot ?? character.spot;
-}
-
 export interface Seating {
   /** Subagent id → index into `visitors.spots`. */
   seated: Map<string, number>;

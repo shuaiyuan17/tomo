@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineTool } from "./define-tool.js";
-import { buildMemoryTools, MEMORY_READ_TOOL_NAMES } from "./memory-tools.js";
+import { buildMemoryTools } from "./memory-tools.js";
 import { buildRecallTools, type RecallGroupSource, type RecallScoredOpts, type RecallSearchOpts } from "./recall-tools.js";
 import type { RuntimeTool } from "../runtime/types.js";
 import type { MemoryAccess, MemoryStore } from "../memory/store.js";
@@ -9,16 +9,6 @@ import type { TranscriptRecall } from "../sessions/transcript-search.js";
 import type { VerifyReport } from "../memory/verify-report.js";
 import { REPORT_CHECKS_TOOL } from "../memory/verify-prompt.js";
 import { REPORT_RECHECKS_TOOL, type RecheckReport } from "../memory/recheck.js";
-
-/**
- * The whole set the nightly check's session gets: memory reads, recall over
- * the owner's DM, and `report_checks` (in-memory only). Nothing writes, runs
- * or reaches the network (tests/memory-verify.test.ts asserts the names).
- */
-export const VERIFY_TOOL_NAMES = [...MEMORY_READ_TOOL_NAMES, "recall_conversation", REPORT_CHECKS_TOOL] as const;
-
-/** Closed the same way (tests/memory-recheck.test.ts). */
-export const RECHECK_TOOL_NAMES = [...MEMORY_READ_TOOL_NAMES, "recall_conversation", REPORT_RECHECKS_TOOL] as const;
 
 /** Private reach, nothing writable. */
 export const VERIFY_MEMORY_ACCESS: MemoryAccess = { privateBarred: false, canWrite: false, canWriteCore: false };
@@ -62,6 +52,11 @@ function readingTools(deps: { store: () => MemoryStore; recall: VerifyRecallSour
   ];
 }
 
+/**
+ * The whole set the nightly check's session gets: memory reads, recall over
+ * the owner's DM, and `report_checks` (in-memory only). Nothing writes, runs
+ * or reaches the network (tests/memory-verify.test.ts asserts the names).
+ */
 export function buildVerifyTools(deps: { store: () => MemoryStore; recall: VerifyRecallSource; report: VerifyReport }): RuntimeTool[] {
   return [
     ...readingTools(deps),
@@ -86,6 +81,7 @@ export function buildVerifyTools(deps: { store: () => MemoryStore; recall: Verif
   ];
 }
 
+/** Closed the same way (tests/memory-recheck.test.ts). */
 export function buildRecheckTools(deps: { store: () => MemoryStore; recall: VerifyRecallSource; report: RecheckReport }): RuntimeTool[] {
   return [
     ...readingTools(deps),

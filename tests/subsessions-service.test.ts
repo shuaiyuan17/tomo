@@ -10,7 +10,7 @@ import { DONE_STEPS_KEEP, PAST_REPORT_MAX, PLAN_MAX_STEPS, PLAN_STEP_MAX, UPDATE
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import type { TaskRuntimes } from "../src/agent/subsessions/task-runtime.js";
 import { subsessionDetail } from "../src/web/subsessions-view.js";
-import { harness, messageNotes, noticeNotes, path, spawn, useTempTable, working, type Harness, isNoticeNote } from "./subsessions-service-harness.js";
+import { harness, messageNotes, noticeNotes, path, spawn, useTempTable, working, type Harness, isNoticeNote } from "./helpers/subsessions-service-harness.js";
 
 useTempTable();
 

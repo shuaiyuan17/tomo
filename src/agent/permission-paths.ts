@@ -96,6 +96,18 @@ export function hasLookupPrefix(p: string): boolean {
   return LOOKUP_PREFIX.test(p);
 }
 
+const BY_NUMBER = /^\/+\.vol(?:\/|$)/i;
+
+/**
+ * Does `p`, as spelled or tidied, name a file by its volume and inode
+ * (`/.vol/<volume>/<inode>/…`)? The kernel opens it; no realpath names where,
+ * so no gate can say whether it lands in a place it guards. A deny takes it as
+ * landing there; an allow never takes it.
+ */
+export function namesByNumber(p: string, cwd: string): boolean {
+  return BY_NUMBER.test(p) || BY_NUMBER.test(abs(p, cwd));
+}
+
 function withoutLookupPrefix(segs: string[]): string[] {
   let at = 0;
   for (;;) {
@@ -116,7 +128,7 @@ export function isAmbiguousPath(p: string, cwd: string): boolean {
   if (p.trim() !== p) return true;
   const tidy = abs(p, cwd);
   if (hasLookupPrefix(p) || hasLookupPrefix(tidy)) return true;
-  return hasTraversalSegment(p) && realResolve(p, cwd, true) !== realResolve(tidy, cwd, true);
+  return bothReadings(p, cwd, true).length > 1;
 }
 
 /** `dir` by the data volume's own path too: a search at or above that mount point walks into it. */
@@ -210,6 +222,41 @@ export function realResolve(p: string, cwd: string, canonical = false): string |
   const real = walkReal(canonical ? `/${withoutLookupPrefix(raw.split(/\/+/).filter((s) => s !== "" && s !== ".")).join("/")}` : raw, rp, { hops: 0, whole: canonical });
   // Again for a part that does not exist yet: whatever it becomes is not system content under that name.
   return canonical && real !== null ? real.replace(DATA_VOLUME, "") : real;
+}
+
+/**
+ * Where `p` lands, read both ways a path is read: in the kernel's order (each
+ * link followed, then `..` walked from its target) and tidied first, as the
+ * CLI's file tools read it (`..` folded away, then links followed). One entry
+ * when the two agree, which they do without a `..`; null for a reading that
+ * resolves nowhere. A deny judges every entry; an allow needs every entry
+ * non-null and allowed, so the opener cannot take the reading it skipped.
+ */
+export function bothReadings(p: string, cwd: string, canonical = false): Array<string | null> {
+  const kernel = realResolve(p, cwd, canonical);
+  if (!hasTraversalSegment(p)) return [kernel];
+  const tidy = realResolve(abs(p, cwd), cwd, canonical);
+  return tidy === kernel ? [kernel] : [kernel, tidy];
+}
+
+/**
+ * Is `p` inside one of `roots` however it is read? The test every allow takes.
+ * Each of {@link bothReadings}, resolved by both realpaths: Node's JS one tidies
+ * a link's own stored target (`s/../x`) before following the links in it,
+ * where the kernel (realpath(3), `canonical`) walks `..` from the target of
+ * `s`. Each root is resolved under the same flag, so a root in one spelling is
+ * compared with a path in the same. A reading that resolves nowhere is not
+ * inside, and neither is a path that names a file by number ({@link namesByNumber}).
+ */
+export function insideOnEveryReading(p: string, cwd: string, roots: readonly string[]): boolean {
+  if (roots.length === 0 || namesByNumber(p, cwd)) return false;
+  return [false, true].every((canonical) => {
+    const spellings = roots.flatMap((root) => {
+      const real = realDir(root, cwd, canonical);
+      return real !== null && real !== root ? [root, real] : [root];
+    });
+    return bothReadings(p, cwd, canonical).every((real) => real !== null && spellings.some((r) => isInsideExact(real, r)));
+  });
 }
 
 /**

@@ -430,7 +430,13 @@ export class MemoryStore {
     return memoryVersion(Buffer.from(text, "utf8"));
   }
 
-  /** By real path, checked again right before the write, so a folder swapped for a link cannot carry a group's write into private/. */
+  /**
+   * By real path, checked again right before the write, so a folder swapped
+   * for a link cannot carry a group's write into private/. By both realpaths:
+   * Node's JS one tidies a link's stored target (`s/../x`) before following
+   * the links in it, the kernel's does not, and the write goes where the
+   * kernel goes.
+   */
   private placeOk(r: Resolved, access: MemoryAccess): void {
     const root = this.root();
     // The nearest folder that exists, so this can run before mkdir creates the rest.
@@ -443,7 +449,12 @@ export class MemoryStore {
         dir = dirname(dir);
       }
     }
-    const real = join(realpathSync(dir), ...missing);
+    this.realPlaceOk(r, access, root, join(realpathSync(dir), ...missing));
+    this.realPlaceOk(r, access, realpathSync.native(this.opts.memoryDir), join(realpathSync.native(dir), ...missing));
+  }
+
+  /** {@link placeOk} for one reading: `real` where the write lands, `root` the memory folder by the same realpath. */
+  private realPlaceOk(r: Resolved, access: MemoryAccess, root: string, real: string): void {
     if (!isInside(real, root)) throw new MemoryToolError(`${r.rel} leads outside memory/; memory tools don't follow links.`);
     if (access.privateBarred && landsInPrivate(real, { cwd: root, memoryDir: root, privateDir: join(root, PRIVATE_MEMORY_SUBDIR) })) {
       throw new MemoryToolError(PRIVATE_BARRED_REFUSAL);

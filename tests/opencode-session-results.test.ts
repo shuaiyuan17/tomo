@@ -1,17 +1,63 @@
-// OpencodeSession on the fake host (world: opencode-session-world.ts): what a turn
+// OpencodeSession on the fake host (world: helpers/opencode-session-world.ts): what a turn
 // reports, the plugin's redaction of tool results, recovery from a request the provider
 // refused as too long, and the summary call of a forced compaction.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReplyContext } from "../src/agent/turn-request.js";
-import { QUERY_TIMEOUT_ERROR_PREFIX, SdkResultError } from "../src/agent/sdk-result.js";
+import { EXECUTION_ERROR_RESPONSE, QUERY_TIMEOUT_ERROR_PREFIX, SdkResultError } from "../src/agent/sdk-result.js";
 import { markRedactionReady, registerSecretValue } from "../src/credentials/redactor.js";
 import { BindingRegistry, OUTPUT_WITHHELD, tomoPlugin, type OpencodeOpenRequest, type OpencodePrepareRequest, type SessionBinding, type ForceCompactOutcome, type OpencodeContexts } from "../src/runtime/opencode/index.js";
+import { formatVisibleError, geminiRefusalText } from "../src/agent/api-errors.js";
 import { isOverflowError } from "../src/runtime/opencode/session.js";
 import { FORCE_SUMMARY_SYSTEM_PROMPT } from "../src/lcm/force-summary-prompt.js";
 import { runPluginSetup } from "./helpers/fake-opencode-host.js";
-import { useOpencodeWorld, MODEL, tick, type World, world, type Opened, opened, turn, step } from "./opencode-session-world.js";
+import { useOpencodeWorld, MODEL, tick, type World, world, type Opened, opened, turn, step } from "./helpers/opencode-session-world.js";
 
 useOpencodeWorld();
+
+const GOOGLE_OVERFLOW = "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).";
+
+describe("a Gemini call Google turned down", () => {
+  const KEY = "AIzaFakeKeyForTests";
+  const FLASH = { providerID: "google", id: "gemini-flash-latest" };
+
+  it.each([
+    ["key", { type: "provider.auth", status: 400, message: `API key not valid. Please pass a valid API key. (${KEY})` }, "aistudio.google.com/apikey", "authentication_failed"],
+    ["key", { type: "provider.auth", status: 403, message: "Your API key was reported as leaked. Please use another API key." }, "tomo init", "authentication_failed"],
+    ["permission", { type: "provider.auth", status: 403, message: "Generative Language API has not been used in project 123 before or it is disabled." }, "Gemini API turned on", "authentication_failed"],
+    ["quota", { type: "provider.quota", status: 429, message: "You exceeded your current quota, please check your plan and billing details." }, "billing", "billing_error"],
+    ["quota", { type: "provider.rate-limit", status: 429, message: "Resource has been exhausted (e.g. check quota)." }, "Wait a few minutes", "rate_limit"],
+    ["quota", { type: "provider.quota", status: 429, message: "You exceeded your current quota, please check your plan and billing details.", response: { body: '{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}' } }, "Wait a few minutes", "rate_limit"],
+    ["quota", { type: "provider.quota", status: 429, message: "You exceeded your current quota, please check your plan and billing details.", response: { body: '[{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier"},{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]' } }, "billing", "billing_error"],
+  ] as const)("says it is the %s and what to do, with none of Google's words", async (refusal, error, hint, kind) => {
+    const o = await opened({ world: world({ models: [FLASH] }), request: { model: FLASH } });
+    const t = await turn(o);
+    o.emit("session.step.started", { model: FLASH });
+    o.emit("session.execution.failed", { error });
+    const err = await t.done.then(() => { throw new Error("the turn did not fail"); }, (e: unknown) => e as SdkResultError);
+    expect(err).toBeInstanceOf(SdkResultError);
+    expect(err.message).toBe(geminiRefusalText(refusal));
+    expect(err.message).toContain(hint);
+    expect(err.message).not.toContain(KEY);
+    expect(err.apiError).toEqual({ kind, nothingRan: false });
+    expect(formatVisibleError("reply", err.message, "en")).toBe(`[error] ${geminiRefusalText(refusal)}`);
+    expect(formatVisibleError("reply", err.message, "zh-Hans")).toBe(`[错误] ${geminiRefusalText(refusal, "zh-Hans")}`);
+    o.session.close();
+  });
+
+  it("says so only for Google, and only for those", async () => {
+    const google = await opened({ world: world({ models: [FLASH] }), request: { model: FLASH } });
+    const other = await turn(google);
+    google.emit("session.step.started", { model: FLASH });
+    google.emit("session.execution.failed", { error: { type: "provider.internal", status: 500, message: "Internal error" } });
+    await expect(other.done).rejects.toMatchObject({ message: EXECUTION_ERROR_RESPONSE, errors: ["provider.internal: Internal error"] });
+    google.session.close();
+    const openai = await opened();
+    const t = await turn(openai);
+    openai.emit("session.execution.failed", { error: { type: "provider.auth", status: 401, message: "Incorrect API key provided" } });
+    await expect(t.done).rejects.toMatchObject({ message: EXECUTION_ERROR_RESPONSE });
+    openai.session.close();
+  });
+});
 
 describe("what a turn reports", () => {
   let o: Opened;
@@ -263,6 +309,16 @@ describe("a request the provider refused as too long (context.ts)", () => {
     await expect(t.done).resolves.toBe("Answered.");
   });
 
+  it("compacts for Google's words too, to the window they name", async () => {
+    const o = await withContext(async () => compacted());
+    const t = await turn(o);
+    o.emit("session.execution.failed", { error: { type: "provider.invalid-request", message: GOOGLE_OVERFLOW, status: 400 } });
+    await tick(12);
+    expect(o.windows).toEqual([1_048_576]);
+    o.emit("session.execution.succeeded");
+    await t.done;
+  });
+
   it("tells a task's model to keep short, not to roll up or prune (it has no lcm tools), and opens its context with no archiving", async () => {
     const still = compacted({ reachedSafe: false });
     const owner = await withContext(async () => still);
@@ -419,7 +475,9 @@ describe("a request the provider refused as too long (context.ts)", () => {
     expect(isOverflowError(OVERFLOW)).toBe(true);
     expect(isOverflowError({ message: "Bad request", response: { body: '{"error":{"code":"context_length_exceeded"}}' } })).toBe(true);
     expect(isOverflowError({ message: "prompt is too long: 210000 tokens > 200000 maximum" })).toBe(true);
+    expect(isOverflowError({ message: GOOGLE_OVERFLOW })).toBe(true);
     expect(isOverflowError({ message: "rate limited" })).toBe(false);
+    expect(isOverflowError({ message: "Quota exceeded for metric: generate_content_free_tier_input_token_count, limit: 250000" })).toBe(false);
     expect(isOverflowError(undefined)).toBe(false);
   });
 });

@@ -58,7 +58,7 @@ To use Tomo from your iPhone (Tomo for iOS) or another device, share it privatel
 ### Requirements
 
 - **Node.js 24 or newer** (Tomo keeps its runtime state in the built-in `node:sqlite`)
-- **A model for private chat.** In `tomo init`, choose Claude (subscription or Anthropic API key), Google Gemini ([API key](https://aistudio.google.com/apikey)), or ChatGPT (sign in). For Gemini and ChatGPT, setup offers to install [OpenCode](docs/configuration.md#other-agent-runtimes-runtimes) and lets you pick a model. Group chats and tasks still default to Claude.
+- **A model for private chat.** In `tomo init`, choose Claude (subscription or Anthropic API key), Google Gemini ([API key](https://aistudio.google.com/apikey)), or ChatGPT (sign in). For Gemini and ChatGPT, setup offers to install [OpenCode](docs/configuration.md#other-agent-runtimes-runtimes) and lets you pick a model. Without a Claude login, tasks run on that model too, but group chats, spaces, the nightly memory check and the daily and weekly roll-ups do not work until you [set them up](docs/configuration.md#without-a-claude-login).
 - **Optionally, a messaging channel** (the web UI works without one):
   - **Telegram** — a bot token from [@BotFather](https://t.me/BotFather)
   - **iMessage** — a Mac with its own iMessage address for Tomo, the [imsg CLI](https://github.com/openclaw/imsg), Full Disk Access and Messages automation. Follow the [iMessage setup guide](docs/imessage-setup.md)

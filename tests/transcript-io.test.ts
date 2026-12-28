@@ -13,8 +13,9 @@ vi.mock("../src/sleep.js", async (original) => ({
 }));
 
 import {
-  drainOldInodeAfterRename, readSinceOffset, sweepStaleStagingFiles,
+  drainOldInodeAfterRename, sweepStaleStagingFiles,
 } from "../src/lcm/transcript-io.js";
+import { readSinceOffset } from "./helpers/transcript-files.js";
 import { isRawJsonlLine } from "../src/jsonl.js";
 import {
   appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync,

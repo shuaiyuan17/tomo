@@ -81,6 +81,20 @@ describe("a folder swapped for a link after the path was checked", () => {
     expect(() => placeOk({ rel: "swapped/new/sub/x.md", abs: join(mem, "swapped", "new", "sub", "x.md") }, barred)).toThrow(/not available on this turn/);
   });
 
+  it("is judged where the kernel lands too: a link whose stored target walks `..` after another link", () => {
+    const { symlinkSync } = process.getBuiltinModule("node:fs");
+    mkdirSync(join(mem, "private", "deep"), { recursive: true });
+    mkdirSync(join(mem, "private", "ydir"));
+    mkdirSync(join(mem, "ydir"));
+    symlinkSync(join(mem, "private", "deep"), join(mem, "s"));
+    // Node's JS realpath reads `t` as mem/ydir; the kernel opens mem/private/ydir.
+    symlinkSync("s/../ydir", join(mem, "t"));
+    const placeOk = (store as unknown as { placeOk: (r: { rel: string; abs: string }, a: typeof OWNER) => void }).placeOk.bind(store);
+    const barred = { privateBarred: true, canWrite: true, canWriteCore: false, groupDir: "groups/g", outsideGroupAllowed: true };
+    expect(() => placeOk({ rel: "t/x.md", abs: join(mem, "t", "x.md") }, barred)).toThrow(/not available on this turn/);
+    expect(() => placeOk({ rel: "ydir/x.md", abs: join(mem, "ydir", "x.md") }, barred)).not.toThrow();
+  });
+
   it("a search whose reading ran out of time still searches what it read", () => {
     writeFileSync(join(mem, "a.md"), topic("needle"));
     writeFileSync(join(mem, "b.md"), topic("needle"));

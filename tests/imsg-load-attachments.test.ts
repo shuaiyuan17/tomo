@@ -3,10 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ImsgAttachmentIntake, type LoadedAttachments } from "../src/channels/imsg-inbound-attachments.js";
-import { NULL_ATTACHMENT_LOOKUP } from "../src/channels/imsg-attachment-lookup.js";
 import { MAX_DOCUMENT_BYTES } from "../src/channels/documentStore.js";
 import { log } from "../src/logger.js";
-import { PNG_BYTES } from "./helpers/fake-imsg.js";
+import { NULL_ATTACHMENT_LOOKUP, PNG_BYTES } from "./helpers/fake-imsg.js";
 import { policy } from "./imsg-storage-policy.js";
 
 // ImsgAttachmentIntake.loadAttachments on its own: which list each attachment

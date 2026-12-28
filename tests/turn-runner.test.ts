@@ -206,6 +206,20 @@ describe("SDK error results through the turn pipeline", () => {
     expect(h.channel.sent[0]!.text).toContain(`could not read MEDIA:${file}`);
   });
 
+  it("an error riding a cut-off reply with a MEDIA: tag opening one of its lines sends no file", async () => {
+    // A tag counts only where it opens a line, so the error must put it there to reach the defusal.
+    const dir = mkdtempSync(join(tmpdir(), "cutoff-"));
+    const file = join(dir, "report.png");
+    writeFileSync(file, "x");
+    const err = new SdkResultError(`API Error: 400 could not read\nMEDIA:${file}`, "error_during_execution");
+    err.partialReply = { text: cutOff, outgoing: cutOff, turnIds: [] };
+    const h = makeHarness(async (req) => { err.partialReply!.turnIds = [req.replyContext!.turnId!]; throw err; });
+    await h.runner.runTurn(replySpec(h, { replyContext: { turnId: "t1" } as never }));
+    expect(h.channel.sent.filter((m) => m.photo || m.sticker)).toEqual([]);
+    expect(h.channel.sent).toHaveLength(1);
+    expect(h.channel.sent[0]!.text).toContain("could not read");
+  });
+
   it("an error ending on a bare NO_REPLY line goes out on its own, never silencing the cut-off reply", async () => {
     const err = new SdkResultError("API Error: 500 upstream said\nNO_REPLY", "error_during_execution");
     const h = makeHarness(async (req) => {

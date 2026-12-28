@@ -58,12 +58,19 @@ export class SourceIndex {
     }
   }
 
-  private declared(file: string, name: string): ts.Declaration {
+  private declared(file: string, name: string): ts.InterfaceDeclaration | ts.TypeAliasDeclaration | ts.ClassDeclaration {
     const source = this.files.find((f) => this.rel(f) === file);
-    let found: ts.Declaration | undefined;
-    if (source) ts.forEachChild(source, (n) => { if ((ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n)) && n.name.text === name) found = n; });
+    let found: ts.InterfaceDeclaration | ts.TypeAliasDeclaration | ts.ClassDeclaration | undefined;
+    if (source) ts.forEachChild(source, (n) => { if ((ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n) || ts.isClassDeclaration(n)) && n.name?.text === name) found = n; });
     if (!found) throw new Error(`no type ${name} in ${file}`);
     return found;
+  }
+
+  /** The type a declaration names: a class's instance type, an interface's or an alias's type. */
+  private typeNamed(file: string, name: string): ts.Type {
+    const declaration = this.declared(file, name);
+    if (ts.isClassDeclaration(declaration)) return this.checker.getDeclaredTypeOfSymbol(this.checker.getSymbolAtLocation(declaration.name!)!);
+    return this.checker.getTypeAtLocation(declaration);
   }
 
   /** The members of a union of string literals, `export type <name> = "a" | "b"`, as the checker sees it. */
@@ -103,17 +110,37 @@ export class SourceIndex {
    * without a property access (`x["send"]`, a destructured method).
    */
   channelOutletModules(): Map<string, number> {
-    const channel = this.checker.getTypeAtLocation(this.declared("channels/types.ts", "Channel"));
-    const outbound: readonly string[] = CHANNEL_OUTBOUND;
+    return this.memberAccessModules("channels/types.ts", "Channel", CHANNEL_OUTBOUND, (file) => file.startsWith("channels/"));
+  }
+
+  /**
+   * Every access to one of `methods`, outside the files `skip` names, on a
+   * receiver an instance of the class, interface or alias `name` (declared in
+   * `file`) could be passed as, by module. The same reach and misses as
+   * {@link channelOutletModules}.
+   */
+  memberAccessModules(file: string, name: string, methods: readonly string[], skip: (file: string) => boolean = () => false): Map<string, number> {
+    const target = this.typeNamed(file, name);
     const out = new Map<string, number>();
-    const files = this.files.filter((f) => !this.rel(f).startsWith("channels/"));
-    this.each((node, file) => {
-      if (!ts.isPropertyAccessExpression(node) || !outbound.includes(node.name.text)) return;
+    const files = this.files.filter((f) => !skip(this.rel(f)));
+    this.each((node, source) => {
+      if (!ts.isPropertyAccessExpression(node) || !methods.includes(node.name.text)) return;
       const receiver = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node.expression));
-      if (receiver.flags & ts.TypeFlags.Any || !this.checker.isTypeAssignableTo(channel, receiver)) return;
-      out.set(this.rel(file), (out.get(this.rel(file)) ?? 0) + 1);
+      if (receiver.flags & ts.TypeFlags.Any || !this.checker.isTypeAssignableTo(target, receiver)) return;
+      out.set(this.rel(source), (out.get(this.rel(source)) ?? 0) + 1);
     }, files);
     return out;
+  }
+
+  /** The string literal values of property `prop` across the members of the union `name` in `file` (a tagged union's tags). */
+  unionTags(file: string, name: string, prop: string): string[] {
+    const type = this.typeNamed(file, name);
+    const members = type.isUnion() ? type.types : [type];
+    return members.flatMap((member) => {
+      const symbol = member.getProperty(prop);
+      const value = symbol && this.checker.getTypeOfSymbol(symbol);
+      return value?.isStringLiteral() ? [value.value] : [];
+    });
   }
 }
 

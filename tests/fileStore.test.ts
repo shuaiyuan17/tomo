@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -15,10 +15,27 @@ const {
   FALLBACK_MIME,
   MAX_MIME_LENGTH,
   sanitizeAttachmentFilename,
-  saveInboundFile,
 } = await import("../src/channels/fileStore.js");
 const { saveInboundDocument } = await import("../src/channels/documentStore.js");
 const { saveInboundImage } = await import("../src/channels/imageStore.js");
+const { storeLocalFile } = await import("../src/channels/inbound-storage.js");
+
+/** The file store as the channels use it: the bytes are a file on disk first (iMessage's copy, a web upload), stored with storeLocalFile. */
+async function saveFileByPath(buffer: Buffer, mimeType: string, meta: SaveMeta, baseDir: string): Promise<string | null> {
+  const sources = await mkdtemp(join(tmpdir(), "tomo-file-source-"));
+  try {
+    const source = join(sources, "source");
+    await writeFile(source, buffer);
+    const roomy = { maxFileBytes: 1024 ** 2, reserveBytes: 0, reserveShare: 0 };
+    const result = await storeLocalFile(source, mimeType, meta, baseDir, {
+      group: false,
+      policy: { owner: roomy, group: roomy, disk: async () => ({ freeBytes: 1e12, totalBytes: 2e12 }) },
+    });
+    return result.status === "saved" ? result.savedPath : null;
+  } finally {
+    await rm(sources, { recursive: true, force: true });
+  }
+}
 
 describe("sanitizeAttachmentFilename", () => {
   it("caps a long sanitised name", () => {
@@ -108,9 +125,9 @@ describe("buildFilePath", () => {
   });
 });
 
-// The three stores (image, document, file) save through the same
-// `writeWithoutOverwrite`; each row keeps its own path layout and the exact
-// name its store gives the second of two same-named saves.
+// The three stores (image, document, file) never overwrite a stored file
+// (`claimFreeName`); each row keeps its own path layout and the exact name its
+// store gives the second of two same-named saves.
 type SaveMeta = { sessionKey?: string; guid?: string; filename?: string; timestamp?: Date };
 type Save = (buffer: Buffer, mimeType: string, meta: SaveMeta, baseDir: string) => Promise<string | null>;
 
@@ -156,7 +173,7 @@ describe.each<{
   },
   {
     store: "file",
-    save: saveInboundFile,
+    save: saveFileByPath,
     mime: "application/zip",
     meta: { sessionKey: "imessage_dm", filename: "id_rsa.zip", timestamp: new Date(2026, 7, 27, 22, 4, 46) },
     savedAt: "memory/incoming-files/2026-08-27/220446_imessage_dm_id_rsa.zip",
@@ -217,38 +234,6 @@ describe.each<{
   it("returns null (never throws) when the destination is unwritable", async () => {
     // /dev/null is not a directory, so mkdir fails at once (ENOTDIR).
     expect(await save(Buffer.from("x"), mime, meta, "/dev/null/\0invalid")).toBeNull();
-  });
-});
-
-describe("saveInboundFile", () => {
-  let base: string;
-
-  beforeEach(async () => {
-    base = await mkdtemp(join(tmpdir(), "tomo-filestore-"));
-  });
-
-  afterEach(async () => {
-    await rm(base, { recursive: true, force: true });
-  });
-
-  it("cannot be made to escape the target directory by a hostile filename", async () => {
-    const dayDir = join(base, "memory", "incoming-files", "2026-08-27");
-    const hostiles = ["../../etc/passwd", "/etc/passwd", "..\\..\\sam", "evil\0.sh"];
-    for (const hostile of hostiles) {
-      const path = await saveInboundFile(Buffer.from("x"), "application/zip", {
-        sessionKey: "imessage_dm",
-        filename: hostile,
-        timestamp: new Date(2026, 7, 27, 22, 4, 46),
-      }, base);
-      expect(path).toBeTruthy();
-      // Directly in the day folder: no traversal, and no subdirectory either.
-      expect(dirname(path!)).toBe(dayDir);
-      expect(path).not.toContain("..");
-    }
-    // Every file landed there, and nothing else was created anywhere under
-    // the base (one directory chain, one file per hostile name).
-    expect(await readdir(dayDir)).toHaveLength(hostiles.length);
-    expect(await readdir(base, { recursive: true })).toHaveLength(3 + hostiles.length);
   });
 });
 

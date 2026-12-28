@@ -101,6 +101,8 @@ const REFUSALS: Record<Check, string> = {
 let root: string;
 let web: WebService;
 let ownerId: string | null;
+/** The conversations the catalog lists besides the owner's: none unless a test puts some here. */
+let listed: { id: string; kind: string }[];
 /** What reached past the HTTP layer: the daemon's RPCs (without the epoch read), cron changes, persona saves. */
 let reached: string[];
 
@@ -108,7 +110,7 @@ beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "tomo-web-gate-"));
   mkdirSync(join(root, "assets"));
   writeFileSync(join(root, "assets", "index.html"), "<!doctype html>");
-  ownerId = OWNER; reached = [];
+  ownerId = OWNER; reached = []; listed = [];
   const rpc: HttpDependencies["rpc"] = async (input) => {
     if (input.method === "epoch") return EPOCH;
     if (input.method === "snapshot") return { snapshot: { epoch: EPOCH }, replay: null };
@@ -116,7 +118,7 @@ beforeEach(async () => {
     return {};
   };
   const data = {
-    catalog: () => ({ sessions: [], ownerId, setupRequired: ownerId ? false : "owner" }),
+    catalog: () => ({ sessions: listed, ownerId, setupRequired: ownerId ? false : "owner" }),
     agentName: () => "Tomo", locale: () => undefined, shelfDeletable: () => true, todosWritable: () => true,
     cron: { change: async () => { reached.push("cron"); return { ok: true }; }, edit: async () => { reached.push("cron"); return { ok: true }; },
       create: async () => { reached.push("cron"); return { ok: true }; } },
@@ -202,6 +204,16 @@ it("only the owner's own conversation can be aimed at", async () => {
   ];
   for (const route of foreign) expect(await send(route)).toBe("403 owner_dm_only");
   expect(reached).toEqual([]);
+});
+
+it("Stop reaches a space or a group the catalog lists by its id, and no other kind of conversation", async () => {
+  const TASK = "t".repeat(43), DM = "d".repeat(43);
+  listed = [{ id: SPACE, kind: "space" }, { id: GROUP, kind: "group" }, { id: TASK, kind: "task" }, { id: DM, kind: "dm" }];
+  expect(await send({ ...ROUTES["stop the turn"]!, body: { sessionId: SPACE } })).toBe("ok");
+  expect(await send({ ...ROUTES["stop the turn"]!, body: { sessionId: GROUP } })).toBe("ok");
+  expect(await send({ ...ROUTES["stop the turn"]!, body: { sessionId: TASK } })).toBe("403 owner_dm_only");
+  expect(await send({ ...ROUTES["stop the turn"]!, body: { sessionId: DM } })).toBe("403 owner_dm_only");
+  expect(reached).toEqual(["stop", "stop"]);
 });
 
 it("Stop still takes a body with fields it does not know, as it did before spaces", async () => {

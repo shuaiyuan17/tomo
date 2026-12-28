@@ -19,7 +19,11 @@ const { localDateTag } = await import("../src/lcm/blocks.js");
 const { openTomoDb, closeSharedTomoDbs } = await import("../src/db/index.js");
 const { runMemoryVerify, claimVerifyRun, memoryVerifyDue, memoryVerifyRunning, MemoryVerifyScheduler, VERIFY_NOTHING_TO_CHECK, VERIFY_NO_OWNER, VERIFY_ALREADY_RUNNING, VERIFY_NOT_RECORDED, VERIFY_STOPPED, VERIFY_LIVE_MS, VERIFY_FOUND_STALE, VERIFY_REPEATED_ERRORS, VERIFY_CLAIM_LOST, VERIFY_NOT_DUE, tidyVerifyRows } = await import("../src/memory/verify.js");
 const { VerifyUnavailableError, VerifySessionError, VERIFY_SESSION_REASONS } = await import("../src/memory/verify-session.js");
-const { buildVerifyTools, VERIFY_TOOL_NAMES, VERIFY_MEMORY_ACCESS } = await import("../src/mcp/verify-tools.js");
+const { buildVerifyTools, VERIFY_MEMORY_ACCESS } = await import("../src/mcp/verify-tools.js");
+const { MEMORY_READ_TOOL_NAMES } = await import("../src/mcp/memory-tools.js");
+const { REPORT_CHECKS_TOOL } = await import("../src/memory/verify-prompt.js");
+/** Every tool the nightly check's session may have, in order. */
+const VERIFY_TOOL_NAMES = [...MEMORY_READ_TOOL_NAMES, "recall_conversation", REPORT_CHECKS_TOOL];
 const { storeRecallSource } = await import("../src/mcp/recall-tools.js");
 const { VerifyReport } = await import("../src/memory/verify-report.js");
 const { chunkVerifyRows, hasVerifyRows, selectVerifyRows, applicableLenses, VERIFY_MAX_AGE_DAYS, VERIFY_CHUNK_MAX_ROWS } = await import("../src/memory/verify-input.js");

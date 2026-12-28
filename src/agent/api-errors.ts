@@ -1,18 +1,43 @@
 import { ownerLocale, ownerT, type Locale, type OwnerText } from "../i18n/index.js";
 import type { SdkErrorKind } from "./sdk-signals.js";
+import { defuseAttachmentTags } from "./text-utils.js";
 
 /** CLI error frames do not always include an HTTP status code. */
 export function isSafeguardError(text: string): boolean {
   return /^API Error: [^\r\n]+['’]s safeguards flagged this message\b/i.test(text.trim());
 }
 
+/** Why Google turned a Gemini call down, when the owner can do something about it. */
+export type GeminiRefusal = "key" | "permission" | "quota";
+const GEMINI_REFUSALS: readonly GeminiRefusal[] = ["key", "permission", "quota"];
+
+/** Fixed text with the next step, never Google's own words (they may name the key or its project). */
+export function geminiRefusalText(refusal: GeminiRefusal, locale: Locale = "en"): OwnerText {
+  const t = ownerT("notices", locale);
+  switch (refusal) {
+    case "key": return t("error.geminiKey");
+    case "permission": return t("error.geminiPermission");
+    case "quota": return t("error.geminiQuota");
+  }
+}
+
 /** Which turn's error a chat sees: a reply, a cron job, a continuity heartbeat; `bare` has no prefix. */
 export type VisibleErrorKind = "reply" | "cron" | "continuity" | "bare";
 
-/** A failed turn's chat line: prefix, the detail as it came, and a /rewind or sign-in hint where it applies; "en" is also next turn's error note. */
-export function formatVisibleError(kind: VisibleErrorKind, detail: string, locale: Locale = ownerLocale()): OwnerText {
+/**
+ * A failed turn's chat line: prefix, the detail as it came, and a /rewind or
+ * sign-in hint where it applies; "en" is also next turn's error note. Every
+ * outlet that shows an error takes it from here, so a line of the detail that
+ * opens on an attachment tag (an API error quoting a path) is defused here:
+ * a send that reads tags would attach the file, and the history reader would
+ * show the line as a missing file in place of the words.
+ */
+export function formatVisibleError(kind: VisibleErrorKind, given: string, locale: Locale = ownerLocale()): OwnerText {
+  const detail = defuseAttachmentTags(given);
   const t = ownerT("notices", locale);
-  const error = isSafeguardError(detail) ? t("error.rewindHint", { error: detail })
+  const gemini = GEMINI_REFUSALS.find((refusal) => geminiRefusalText(refusal) === detail);
+  const error = gemini ? geminiRefusalText(gemini, locale)
+    : isSafeguardError(detail) ? t("error.rewindHint", { error: detail })
     // The CLI's own words say "run /login", which only works in a Telegram or
     // iMessage DM (the web chat sends it to Claude as a message). Replace them
     // rather than append, so the bubble does not contradict itself.

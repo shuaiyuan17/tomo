@@ -161,7 +161,7 @@ function renameGroupChatTool(scope: CallerScope): RuntimeTool {
       const result = await scope.send.renameGroupChat(target, title, chatReach(scope));
 
       if (result.ok) {
-        return textResult("OK. Group chat title renamed.");
+        return textResult(result.note ? `OK. Group chat title renamed. ${result.note}` : "OK. Group chat title renamed.");
       }
       return textResult(`rename_group_chat failed: ${result.error}`, true);
     },
@@ -252,7 +252,7 @@ function editMessageTool(scope: CallerScope): RuntimeTool {
       const result = await scope.send.editSentMessage(target, new_text, match, chatReach(scope));
 
       if (result.ok) {
-        return textResult("OK. Message edited.");
+        return textResult(result.note ? `OK. Message edited. ${result.note}` : "OK. Message edited.");
       }
       return textResult(`edit_message failed: ${result.error}`, true);
     },

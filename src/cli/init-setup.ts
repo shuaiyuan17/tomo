@@ -12,7 +12,9 @@ import {
   promptTelegramUserId,
   type PromptPort,
 } from "./config/owner-setup.js";
+import { childEnv } from "../child-env.js";
 import { errorMessage } from "../error-text.js";
+import { isRecord } from "../is-record.js";
 import { parseAnthropicAuthConfig } from "../auth.js";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { LAUNCH_AGENT_PATH } from "./service.js";
@@ -345,13 +347,17 @@ export type ClaudeRuntimeCheck =
   | { kind: "ok"; version: string; auth: "logged-in" }
   /** An API key will be used (no login needed): from ANTHROPIC_API_KEY, or saved in config.json. */
   | { kind: "ok"; version: string; auth: "api-key"; keySource: "environment" | "config" }
+  /** The CLI said so itself: there is no login (with profiles, on none of them). */
   | { kind: "not-logged-in"; version: string }
+  /** It failed in another way (an expired token, a plan that ended, words this does not know): not proof that there is no login. */
+  | { kind: "refused"; version: string; detail: string }
   /** The check could not reach a verdict (rate limit, network, timeout): the
    *  login may be fine, so retry rather than send the user to a browser login. */
   | { kind: "unverified"; version: string; reason: "rate-limited" | "network" | "timeout"; detail: string }
   | { kind: "missing"; error: string };
 
-const RATE_LIMIT_RE = /rate.?limit|\b429\b|usage limit|overloaded|\b529\b|too many requests/i;
+const RATE_LIMIT_RE = /rate.?limit|\b429\b|usage limit|hit your (?:[\w'’-]+ ){0,3}limit\b|limiting requests|overloaded|too many requests|API Error: 5\d\d\b/i;
+const NOT_LOGGED_IN_RE = /\bnot logged in\b/i;
 const NETWORK_RE = /ENOTFOUND|ECONNREFUSED|ECONNRESET|EAI_AGAIN|ETIMEDOUT|ENETUNREACH|getaddrinfo|fetch failed|socket hang up|network/i;
 
 /** Why a login verification failed, when it was not about the login. */
@@ -368,7 +374,7 @@ export function classifyVerifyFailure(err: unknown): "rate-limited" | "network" 
 export async function checkClaudeRuntime(deps: {
   resolveExecutable?: () => string;
   version?: (exe: string) => Promise<string>;
-  verifyLogin?: () => Promise<void>;
+  verifyLogin?: (env?: NodeJS.ProcessEnv) => Promise<void>;
   env?: NodeJS.ProcessEnv;
   /** config.json's `auth`, when there is a config (`tomo init --force`). */
   savedAuth?: unknown;
@@ -388,14 +394,29 @@ export async function checkClaudeRuntime(deps: {
   if (auth.method === "api-key" && auth.apiKey && auth.apiKeySource) {
     return { kind: "ok", version, auth: "api-key", keySource: auth.apiKeySource };
   }
-  try {
-    await (deps.verifyLogin ?? verifyClaudeLogin)();
-    return { kind: "ok", version, auth: "logged-in" };
-  } catch (err) {
-    const reason = classifyVerifyFailure(err);
-    if (reason) return { kind: "unverified", version, reason, detail: errorMessage(err) };
-    return { kind: "not-logged-in", version };
+  if (isRecord(deps.savedAuth) && deps.savedAuth.profiles !== undefined && auth.error) return { kind: "refused", version, detail: auth.error };
+  const verify = async (env?: NodeJS.ProcessEnv): Promise<ClaudeRuntimeCheck> => {
+    try {
+      await (deps.verifyLogin ?? verifyClaudeLogin)(env);
+      return { kind: "ok", version, auth: "logged-in" };
+    } catch (err) {
+      const reason = classifyVerifyFailure(err);
+      const detail = errorMessage(err);
+      if (reason) return { kind: "unverified", version, reason, detail };
+      return NOT_LOGGED_IN_RE.test(detail) ? { kind: "not-logged-in", version } : { kind: "refused", version, detail };
+    }
+  };
+  if (!auth.profiles) return verify();
+  // Loaded only here: it reads config.json, which a first install does not have.
+  const { subscriptionProfileEnv } = await import("../agent/subscription-profiles.js");
+  // Conversations run on any account that works. An unreachable service is the same for each: no use waiting it out on all of them.
+  let found: ClaudeRuntimeCheck = { kind: "not-logged-in", version };
+  for (const profile of auth.profiles) {
+    const check = await verify(subscriptionProfileEnv(profile, childEnv()));
+    if (check.kind === "ok" || (check.kind === "unverified" && check.reason !== "rate-limited")) return check;
+    if (found.kind === "not-logged-in" || check.kind === "unverified") found = check.kind === "not-logged-in" ? found : check;
   }
+  return found;
 }
 
 /** Run `claude auth login` through the bundled binary, interactively. */

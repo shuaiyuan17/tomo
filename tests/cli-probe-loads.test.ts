@@ -159,7 +159,7 @@ describe("tools the real CLI offers with Tomo's options", { timeout: 60_000 }, (
     const diff = contractDiff(builtIn, CLI_CONTRACT.tools[kind]);
     expect(diff, `The CLI offers other built-in tools in ${key}. For each added one decide whether a session (a group's above all) may have it: `
       + "disallow it in sdk-options.ts, or guard it, then update tools in tests/fixtures/cli-contract.json and the tool table in docs/cli-contract.md").toEqual({ added: [], gone: [] });
-    for (const name of ["AskUserQuestion", "ScheduleWakeup", "CronCreate", "CronList", "CronDelete", "ListAgents"]) expect(builtIn, `${name} is disallowed`).not.toContain(name);
+    for (const name of ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "ScheduleWakeup", "CronCreate", "CronList", "CronDelete", "ListAgents"]) expect(builtIn, `${name} is disallowed`).not.toContain(name);
     expect(PINNED.cronToolsOffered).toBe(builtIn.includes("CronCreate"));
   });
 });

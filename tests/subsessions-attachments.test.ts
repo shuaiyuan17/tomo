@@ -8,7 +8,7 @@ import type { FiledAttachment, FinishOutcome } from "../src/agent/subsessions/se
 import { OutgoingMediaStore } from "../src/web/outgoing-media.js";
 import { subsessionDetail } from "../src/web/subsessions-view.js";
 import { formatTaskDetail } from "../src/mcp/subsession-tools.js";
-import { harness, spawn, useTempTable, working } from "./subsessions-service-harness.js";
+import { harness, spawn, useTempTable, working } from "./helpers/subsessions-service-harness.js";
 
 useTempTable();
 

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { inputModality, trackInputModality } from "../web/src/input-modality.js";
+import { focusOrigin, inputModality, trackInputModality } from "../web/src/input-modality.js";
 
 let stop: () => void;
 beforeEach(() => { document.documentElement.removeAttribute("data-input"); stop = trackInputModality(document); });
@@ -54,5 +54,47 @@ describe("input modality", () => {
     trackInputModality(doc)();
     const touch = calls.find(([type]) => type === "touchstart");
     expect(touch?.[1]).toMatchObject({ passive: true });
+  });
+});
+
+describe("focusOrigin: where focus goes back to", () => {
+  afterEach(() => { document.body.replaceChildren(); });
+  const pressOn = (el: Element) => el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+
+  it("the focused element; on the body, the control a click pressed (Safari focuses no button it clicks), until anything takes focus", () => {
+    document.body.innerHTML = `<button id="open"><span id="label">Open</span></button><button id="other" disabled>Other</button><p id="text">Words</p><textarea id="field"></textarea>`;
+    const open = document.getElementById("open")!, field = document.getElementById("field") as HTMLTextAreaElement;
+    expect(focusOrigin()).toBeNull();
+    // Pressed on the label inside it, as a click lands; focus stays on the body, as in Safari.
+    pressOn(document.getElementById("label")!);
+    expect(document.activeElement).toBe(document.body);
+    expect(focusOrigin()).toBe(open);
+    // A press on what takes no focus, or on a disabled control, lets go of it, as Chromium's blur does.
+    pressOn(document.getElementById("text")!);
+    expect(focusOrigin()).toBeNull();
+    pressOn(open);
+    pressOn(document.getElementById("other")!);
+    expect(focusOrigin()).toBeNull();
+    // Focus somewhere real wins, and is what a later blur leaves nothing behind of.
+    pressOn(open);
+    field.focus();
+    expect(focusOrigin()).toBe(field);
+    field.blur();
+    expect(focusOrigin()).toBeNull();
+    // Focus that went to a box round it (Safari focuses a tabindex=-1 region a click lands in) still leaves it the origin.
+    const region = document.createElement("main");
+    region.tabIndex = -1;
+    document.body.append(region);
+    const inside = document.createElement("button");
+    region.append(inside);
+    pressOn(inside);
+    region.focus();
+    expect(document.activeElement).toBe(region);
+    expect(focusOrigin()).toBe(inside);
+    region.blur();
+    // Gone from the page: not given back to.
+    pressOn(open);
+    open.remove();
+    expect(focusOrigin()).toBeNull();
   });
 });

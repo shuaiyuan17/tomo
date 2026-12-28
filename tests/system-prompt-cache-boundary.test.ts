@@ -20,10 +20,15 @@ import {
   SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   flattenSystemPrompt,
   renderSessionSection,
-  staticPromptBlocks,
 } from "../src/workspace/system-prompt-blocks.js";
 
 installAgentTestHooks();
+
+/** The blocks before the marker, where the SDK splits: the part shared across sessions. */
+function staticPromptBlocks(blocks: readonly string[]): string[] {
+  const i = blocks.indexOf(SYSTEM_PROMPT_DYNAMIC_BOUNDARY);
+  return i === -1 ? [...blocks] : blocks.slice(0, i);
+}
 
 const internalServer = { type: "sdk", name: "tomo-internal", instance: {} } as unknown as McpSdkServerConfigWithInstance;
 

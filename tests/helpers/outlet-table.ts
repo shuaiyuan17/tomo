@@ -47,7 +47,7 @@ export const OUTLETS: OutletRow[] = [
   {
     id: "reply",
     what: "A turn's reply blocks in a chat (Telegram, iMessage), the delegate and restate turns included",
-    finalised: "LiveSession.shipBlock → prepareReplyBlock (scaffold cut, NO_REPLY block dropped, marker advisory, cut-off mark) → DeliveryPipeline (findAttachmentTags, blockPrivateMedia / attachmentBarred, caption split)",
+    finalised: "LiveSession.shipBlock → prepareReplyBlock (scaffold cut, trimBlock keeping a first line indented as code, NO_REPLY block dropped, marker advisory, cut-off mark) → DeliveryPipeline (findAttachmentTags, blockPrivateMedia / attachmentBarred, caption split)",
     cells: { P1: "checked", P2: "checked", P3: NOT_ERROR, P4: "checked", P5: "checked", P6: "n/a: the turn's own words; where a reply may land is the audience matrix's delivery row" },
   },
   {

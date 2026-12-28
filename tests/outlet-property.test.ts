@@ -39,6 +39,7 @@ import { FABRICATED_MARKER_NOTICE, detectFabricatedMarkers, formatInboundStamp }
 import { endsWithTrailingNoReply, isSilentReply } from "../src/agent/text-utils.js";
 import { rawSessionKey } from "../src/sessions/keys.js";
 import { SourceIndex, CHANNEL_OUTBOUND } from "./helpers/audience-registry.js";
+import { TAG_PLACEMENT, isTagBySyntax, placedTag } from "./helpers/tag-placements.js";
 import { BLOCK_PREPARERS, CHANNEL_MODULES, OUTLETS, PROPERTY_IDS, PUSH_SENDERS, RECORD_WRITERS, WEB_EVENTS, probedCells, undecidedCells, type OutletRow } from "./helpers/outlet-table.js";
 
 installAgentTestHooks();
@@ -227,6 +228,14 @@ const PROBES: Record<string, () => Promise<void>> = {
       await w.owner("show me");
       expect(photos(w.sentSince(from)).map((m) => m.photo)).toEqual([p]);
     }), RUNS);
+    // Wherever the block puts the line, its first line included: a file goes exactly when the syntax makes it a tag.
+    await fc.assert(fc.asyncProperty(TAG_PLACEMENT, async (placement) => {
+      const p = w.picture();
+      const from = w.tg.sent.length;
+      mockSdk.responseFn = () => placedTag(placement, p);
+      await w.owner("show me");
+      expect(photos(w.sentSince(from)).map((m) => m.photo), JSON.stringify(placement)).toEqual(isTagBySyntax(placement) ? [p] : []);
+    }), { numRuns: 24, examples: [[{ before: "", indent: "    ", fence: "", quoted: false, after: "" }], [{ before: "\n\n", indent: "\t", fence: "", quoted: true, after: "\n" }]] });
   },
 
   "reply × P2": async () => {
@@ -620,21 +629,7 @@ const TODAY: Record<string, () => Promise<void>> = {};
  * Open findings no cell holds: today's behaviour, each in docs/outlets.md. A
  * fix fails its test; then the test asserts the property instead.
  */
-const OPEN: Record<string, () => Promise<void>> = {
-  "OP2: a reply block that opens on a line four spaces in (a code block) sends that line's file": async () => {
-    const w = await world();
-    const p = w.picture();
-    let from = w.tg.sent.length;
-    mockSdk.responseFn = () => `    MEDIA:${p}`;
-    await w.owner("show me");
-    expect(photos(w.sentSince(from)).map((m) => m.photo)).toEqual([p]);
-    // The same line after another one is code, and sends nothing.
-    from = w.tg.sent.length;
-    mockSdk.responseFn = () => `Code:\n\n    MEDIA:${p}`;
-    await w.owner("show me");
-    expect(photos(w.sentSince(from))).toEqual([]);
-  },
-};
+const OPEN: Record<string, () => Promise<void>> = {};
 
 // --- an MCP sign-in the provider refuses with words of its own (tests/agent-mcp-oauth-error-text.test.ts has the rest) ---
 
@@ -701,7 +696,8 @@ if (pinnedKeys.length > 0) describe("each pinned cell is today's behaviour, and 
   }
 });
 
-describe("open findings outside the table (today's behaviour)", () => {
+// Defined only while it has an entry: an empty suite fails.
+if (Object.keys(OPEN).length > 0) describe("open findings outside the table (today's behaviour)", () => {
   for (const [name, today] of Object.entries(OPEN)) it(name, today, 60_000);
 });
 

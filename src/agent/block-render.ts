@@ -1,7 +1,7 @@
 /** Per-block rendering rules for assistant content (thinking, scaffold leaks, NO_REPLY, fabricated markers). */
 
 import { ownerT } from "../i18n/index.js";
-import { endsWithTrailingNoReply, isSilentReply } from "./text-utils.js";
+import { endsWithTrailingNoReply, isSilentReply, trimBlock } from "./text-utils.js";
 import { filterScaffoldLeak } from "./scaffold-filter.js";
 import { detectFabricatedMarkers, markFabricatedText, recordFabricatedMarkers, type FabricatedMarker } from "./inbound-markers.js";
 
@@ -83,7 +83,9 @@ export function renderBlock(block: ResponseBlock, showThinking: boolean): BlockR
   if (block.type === "thinking" && !showThinking) return { kind: "empty", scaffoldFiltered: false };
   const scaffold = filterScaffoldLeak(block.text);
   const scaffoldFiltered = scaffold.filtered;
-  const text = scaffold.text.trim();
+  // The parser reads the block as the model wrote it: a first line indented
+  // as code keeps its indent (trimBlock), so a tag on it stays words.
+  const text = trimBlock(scaffold.text);
   if (!text) return { kind: "empty", scaffoldFiltered };
   if (endsWithTrailingNoReply(text)) return { kind: "no-reply", scaffoldFiltered };
 
@@ -178,5 +180,5 @@ export function renderResponseBlocks(blocks: ResponseBlock[], showThinking: bool
   // end for the delivery layer's trailing-NO_REPLY check.
   const kept = lastKeptWasNoReply ? [...rendered, "NO_REPLY"] : rendered;
 
-  return { text: kept.join("\n").trim(), scaffoldFiltered };
+  return { text: trimBlock(kept.join("\n")), scaffoldFiltered };
 }

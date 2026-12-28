@@ -25,7 +25,7 @@ export function stripTrailingNoReply(response: string): { visible: string; hadTr
   }
 
   return {
-    visible: hadTrailingNoReply ? lines.join("\n").trim() : response,
+    visible: hadTrailingNoReply ? trimBlock(lines.join("\n")) : response,
     hadTrailingNoReply,
   };
 }
@@ -76,6 +76,18 @@ export interface AttachmentTag {
   text: string;
   /** The path (a leading `~/` expanded) or the sticker id. */
   value: string;
+}
+
+/**
+ * A block of model text without the blank space around it, except its first
+ * line's indentation when that makes the line code (four spaces, or a tab
+ * within the first four columns): {@link findAttachmentTags} reads a tag there
+ * as words, and a plain trim would make it one. A shorter indent means nothing
+ * to the syntax and is trimmed.
+ */
+export function trimBlock(text: string): string {
+  const body = text.replace(/\s+$/, "").replace(/^\s*\n/, "");
+  return /^(?: {4}| {0,3}\t)/.test(body) ? body : body.trimStart();
 }
 
 /** Is `path` (absolute) to be sent as an attachment? */

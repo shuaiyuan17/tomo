@@ -43,7 +43,7 @@ A cell is `checked` (a probe drives the outlet's real path with adversarial inpu
 
 In all, 16 outlets × 6 properties: 27 checked, 0 pinned, 6 via another row, 63 n/a.
 
-The probes use generated inputs where a parser decides: a tag at a line's start (zero to three spaces, quoted or bare, after words or a list) against ten shapes that are not a tag (mid-line, lower and title case, four spaces in, fenced, a code span, quoted, a full-width colon, a zero-width space before it, a relative path); `NO_REPLY` in three cases with odd spacing, alone, after a reply, after a tool call; the CLI's interruption note in both forms, as a string or a block, padded.
+The probes use generated inputs where a parser decides: a tag at a line's start (zero to three spaces, quoted or bare, after words or a list) against ten shapes that are not a tag (mid-line, lower and title case, four spaces in, fenced, a code span, quoted, a full-width colon, a zero-width space before it, a relative path); a tag placed in a reply block (first line or after blank lines, words, a list or a quote; zero to six spaces or a tab in; fenced or not), where a file must go exactly when the syntax's own statement (`tests/helpers/tag-placements.ts`: a line's start, at most three spaces in, outside a fence) says it is a tag; `NO_REPLY` in three cases with odd spacing, alone, after a reply, after a tool call; each kind of line the scaffold filter cuts, after words, in a direct send, an edit and a group's title; the CLI's interruption note in both forms, as a string or a block, padded.
 
 ## How the rows are held to the code
 
@@ -59,9 +59,7 @@ The meta tests read `src/` with the TypeScript checker (`tests/helpers/audience-
 
 ## Open findings
 
-### OP2: a reply block that opens on a line four spaces in sends that line's file
-
-`renderBlock` trims the block before the parser reads it, so a block whose first line is `    MEDIA:/path` (a code block, by the syntax) loses its indent and sends the file. Four spaces in after another line holds. Fixing it means keeping a block's leading indent through `renderBlock`, which every reply block passes, and the reply-block pins: a decision, so pinned. It is outside the table because the rest of `reply × P1` holds; its own test asserts today's behaviour.
+None. A probe that finds a property broken pins today's behaviour and names the finding here (`OPn`), until a fix flips it.
 
 ## Observed, not counted as defects
 

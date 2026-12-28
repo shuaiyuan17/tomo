@@ -600,13 +600,6 @@ const TODAY: Record<string, () => Promise<void>> = {
     await w.asTurn(DM, ["dm"], () => agentInternals(w.agent).proactive.editSentMessage("owner", `Done.\n${ENVELOPE}`));
     expect(w.tg.edits.at(-1)!.text).toBe(`Done.\n${ENVELOPE}`);
   },
-  "owner-notices × P5": async () => {
-    const w = await world({ proactiveDelivery: "app" });
-    await w.owner("hi");
-    const p = w.picture();
-    await w.agent.sendNotification(raw(`Tomo's job failed: could not read\nMEDIA:${p}`));
-    expect((await w.history()).at(-1)).toBe("[proactive] Tomo's job failed: could not read\nMEDIA:web:gone");
-  },
 };
 
 /**
@@ -617,12 +610,15 @@ const OPEN: Record<string, () => Promise<void>> = {
   "OP5: a reply block that opens on a line four spaces in (a code block) sends that line's file": async () => {
     const w = await world();
     const p = w.picture();
+    let from = w.tg.sent.length;
     mockSdk.responseFn = () => `    MEDIA:${p}`;
     await w.owner("show me");
-    expect(photos(w.tg.sent).map((m) => m.photo)).toEqual([p]);
+    expect(photos(w.sentSince(from)).map((m) => m.photo)).toEqual([p]);
+    // The same line after another one is code, and sends nothing.
+    from = w.tg.sent.length;
     mockSdk.responseFn = () => `Code:\n\n    MEDIA:${p}`;
     await w.owner("show me");
-    expect(photos(w.tg.sent).map((m) => m.photo)).toEqual([p]);
+    expect(photos(w.sentSince(from))).toEqual([]);
   },
 };
 

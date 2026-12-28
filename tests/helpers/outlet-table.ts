@@ -133,13 +133,13 @@ export const OUTLETS: OutletRow[] = [
   {
     id: "owner-notices",
     what: "Notices to the owner: sendNotification, notifyOwner, error notices, MCP sign-in, credential and takeover prompts",
-    finalised: "OwnerNotices.deliver (the doorbell's route, the record [proactive] <text>); text from the owner's catalog (OwnerText) with parameters",
+    finalised: "OwnerNotices.deliver (tags defused, the doorbell's route, the record [proactive] <text>); text from the owner's catalog (OwnerText) with parameters",
     cells: {
       P1: "checked",
       P2: "n/a: catalog text frames every parameter; no notice is a bare parameter",
       P3: "checked",
       P4: NO_FILE,
-      P5: "pinned: OP4: a notice's tag-shaped line reads back as a missing file",
+      P5: "checked",
       P6: "n/a: never sent to a group (audience matrix: sendNotification row)",
     },
   },

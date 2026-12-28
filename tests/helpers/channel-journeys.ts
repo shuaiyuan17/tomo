@@ -468,9 +468,11 @@ const sendFailsForGood: JourneyRun = async ({ h, side, other }) => {
   side.owner("ping");
   await h.idle();
   await h.advance(60_000);
-  // Nothing reaches the owner, on this app or the other, until they write again.
-  expect(textsIn(side, side.ownerChat), pinnedJourney("CJ3")).toEqual([]);
-  expect(textsIn(other, other.ownerChat), pinnedJourney("CJ3")).toEqual([]);
+  // Nothing reaches the owner on this app; the other app carries one short notice, without the reply's text.
+  expect(textsIn(side, side.ownerChat)).toEqual([]);
+  const label = side.name === "telegram" ? "Telegram" : "iMessage";
+  expect(textsIn(other, other.ownerChat)).toEqual([expect.stringContaining(`could not be delivered on ${label}`)]);
+  expect(textsIn(other, other.ownerChat).join("\n")).not.toContain("This never arrives.");
   // Recorded as not delivered, and the next turn is told.
   expect(h.transcript(OWNER_KEY).at(-1)?.content).toMatch(/^\[delivery failed\]/);
   scriptedSdk.script([{ text: "Sorry, trying again." }, { result: "success" }]);
@@ -480,6 +482,8 @@ const sendFailsForGood: JourneyRun = async ({ h, side, other }) => {
   expect(prompt).toContain("This never arrives.");
   expect(prompt).toMatch(/not delivered|did not reach|delivery/i);
   expect(textsIn(side, side.ownerChat)).toEqual(["Sorry, trying again."]);
+  // Once per failed reply: the notice was not sent again.
+  expect(textsIn(other, other.ownerChat)).toHaveLength(1);
 };
 
 const telegramGateway5xx: JourneyRun = async ({ h, side }) => {
@@ -969,7 +973,7 @@ export const JOURNEYS: Journey[] = [
   },
   {
     id: "send-fails-for-good",
-    title: "a send refused twice: recorded as not delivered, the owner told nothing until they write again (CJ3), then the turn is told",
+    title: "a send refused twice: recorded as not delivered, the owner told once on their other app without the text, then the turn is told",
     telegram: sendFailsForGood,
     imessage: sendFailsForGood,
     web: { notApplicable: "the web channel publishes to its own process (no provider send to fail)" },

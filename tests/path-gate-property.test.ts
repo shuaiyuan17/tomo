@@ -554,7 +554,7 @@ describe("the gate table covers every judge-then-open site", () => {
   it("every checked row has a driver, every driver a checked row, and each covered row's tests are there", () => {
     const checked = GATES.filter((g) => g.cell === "checked" && g.id !== "group-shell").map((g) => g.id).sort();
     expect(Object.keys(DRIVERS).sort()).toEqual(checked);
-    const missing = GATES.filter((g) => g.cell.startsWith("covered: ") || g.cell.startsWith("never called: "))
+    const missing = GATES.filter((g) => g.cell.startsWith("covered: "))
       .flatMap((g) => [...g.cell.matchAll(/tests\/[\w./-]+\.test\.tsx?/g)].map((m) => m[0]))
       .filter((t) => { try { lstatSync(join(realCwd, t)); return false; } catch { return true; } });
     expect(missing).toEqual([]);
@@ -571,7 +571,7 @@ describe("the gate table covers every judge-then-open site", () => {
   it("the doc's table lists every row with its shape and cell", () => {
     const doc = readFileSync(join(realCwd, "docs", "permissions-and-privacy.md"), "utf8");
     for (const g of GATES) {
-      const cell = g.cell === "checked" ? "checked" : g.cell.startsWith("pinned: ") ? g.cell.split(":")[1]!.trim() : g.cell.startsWith("never called: ") ? "never called" : "covered";
+      const cell = g.cell === "checked" ? "checked" : g.cell.startsWith("pinned: ") ? g.cell.split(":")[1]!.trim() : "covered";
       expect(doc, g.id).toContain(`| \`${g.id}\` | ${g.shape} | ${cell} |`);
     }
   });

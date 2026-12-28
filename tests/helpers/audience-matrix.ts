@@ -166,7 +166,7 @@ function builtin(id: string, cells: Cells): MatrixRow {
 
 const BUILTIN_ROWS: MatrixRow[] = [
   ...["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "Glob", "Grep", "LS", "WebSearch", "WebFetch", "Agent", "Skill"].map((name) => builtin(name, BUILTIN_EVERYWHERE)),
-  ...["AskUserQuestion", "ScheduleWakeup", "CronCreate", "CronList", "CronDelete", "ListAgents"].map((name) => builtin(name, BUILTIN_NEVER)),
+  ...["AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "ScheduleWakeup", "CronCreate", "CronList", "CronDelete", "ListAgents"].map((name) => builtin(name, BUILTIN_NEVER)),
 ];
 
 // --- Private sources (what a turn may read). ---

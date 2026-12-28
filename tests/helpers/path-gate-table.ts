@@ -13,16 +13,14 @@
  * asserts it, and a fix fails that test (then the cell flips).
  * `covered: <how>`: no spelling reaches it from outside, or a test of its own
  * holds it in the safe shape (named).
- * `never called: <why>`: the gate is wired, but nothing calls it on any path
- * (a probe of the real CLI shows it); its own tests (named) hold the function.
  */
-type Cell = "checked" | `pinned: ${string}: ${string}` | `covered: ${string}` | `never called: ${string}`;
+type Cell = "checked" | `pinned: ${string}: ${string}` | `covered: ${string}`;
 
 export type GateId =
   | "group-file-tools" | "summoned-file-tools" | "summoned-subagent-file-tools" | "unsandboxed-file-tools" | "group-search"
   | "reply-attachments" | "reply-attachments-unsandboxed" | "direct-attachments" | "direct-attachments-unsandboxed"
   | "permission-answer" | "group-shell" | "memory-store-guard" | "todo-db-guards" | "task-memory-guard"
-  | "agent-profile-writes" | "skills-writes"
+  | "agent-profile-writes"
   | "memory-tools" | "web-session-media" | "web-outgoing-media" | "shelf" | "home-assets" | "memory-reader"
   | "content-file" | "opencode" | "acp-cwd" | "inbound-files" | "config-extras";
 
@@ -203,16 +201,6 @@ export const GATES: GateRow[] = [
     modules: ["src/agent/agent-profile-guard.ts", "src/agent/bash-write-targets.ts"],
     hardLinks: NO_HARD_LINK,
     cell: "checked",
-  },
-  {
-    id: "skills-writes",
-    what: "The owner's session writing under `.claude/skills/` without a permission prompt",
-    judge: "canUseTool: landsInSkills (insideOnEveryReading)",
-    opens: "the CLI's file tool, which tidies `..` before links",
-    shape: "both readings",
-    modules: ["src/agent/skills-guard.ts"],
-    hardLinks: NO_HARD_LINK,
-    cell: "never called: every session given this canUseTool runs under bypassPermissions, and the CLI then never calls it (tests/cli-probe-paths.test.ts); tests/skills-guard-readings.test.ts, tests/permissions.test.ts",
   },
   {
     id: "memory-tools",

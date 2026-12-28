@@ -28,9 +28,7 @@
     "owner": [
       "Bash",
       "Edit",
-      "EnterPlanMode",
       "EnterWorktree",
-      "ExitPlanMode",
       "ExitWorktree",
       "Glob",
       "Grep",
@@ -55,9 +53,7 @@
     "group": [
       "Bash",
       "Edit",
-      "EnterPlanMode",
       "EnterWorktree",
-      "ExitPlanMode",
       "ExitWorktree",
       "Glob",
       "Grep",

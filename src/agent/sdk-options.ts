@@ -22,7 +22,6 @@ import { TOMO_INTERNAL_MCP_NAME } from "../mcp/internal-server.js";
 import { adaptiveThinkingFor, canonicalModelId } from "../models.js";
 import { agentProfileGuardHooks } from "./agent-profile-guard.js";
 import { privateMemoryBarFor, privateMemoryGuardHooks, type PrivateMemoryBar } from "./private-memory-guard.js";
-import { skillsCanUseTool } from "./skills-guard.js";
 import { todoStoreGuardHooks } from "./todo-store-guard.js";
 import { TODO_TOOL_NAMES } from "../mcp/todo-tools.js";
 import { MEMORY_TOOL_NAMES, SPACE_MEMORY_TOOL_NAMES } from "../mcp/memory-tools.js";
@@ -54,6 +53,15 @@ import { waitForRedaction, scrubDeep, WITHHELD_OUTPUT, withheldFallbackOutput, w
  * in that file from running: CLAUDE_CODE_DISABLE_CRON does (ALWAYS_ON_SDK_ENV).
  */
 const CLI_SCHEDULER_TOOLS = ["ScheduleWakeup", "CronCreate", "CronList", "CronDelete"] as const;
+
+/**
+ * The CLI's plan mode, off in every session. A session runs without permission
+ * prompts and has nobody to answer one; plan mode leaves that mode, and its
+ * exit asks through a prompt nobody answers. The CLI drops these tools while
+ * the SDK is given no permission callback, but that is the SDK's choice, not
+ * a rule a later version keeps.
+ */
+const CLI_PLAN_MODE_TOOLS = ["EnterPlanMode", "ExitPlanMode"] as const;
 
 /** A `groupFullAccess` group's own session (permissions/group-policy.ts): set at session start, from config. */
 function fullAccessSession(sessionKey: string | undefined): boolean {
@@ -310,10 +318,11 @@ export function sdkOptions(
       ...(config.credentialBroker?.enabled ? CREDENTIAL_TOOL_NAMES.map((name) => `mcp__${TOMO_INTERNAL_MCP_NAME}__${name}`) : []),
       ...externalMcpAllowedTools,
     ],
-    // Nobody can answer AskUserQuestion here, and schedule_create is the
-    // scheduler (CLI_SCHEDULER_TOOLS). `fileWrite: false` groups get no writing
-    // file tools (the gate refuses them too). ListAgents: cross-session-guard.ts.
-    disallowedTools: ["AskUserQuestion", ...CLI_SCHEDULER_TOOLS, ...CROSS_SESSION_DISALLOWED_TOOLS, ...(writesOffFor(sessionContext, isGroup && !unattended) ? [...FILE_WRITE_TOOLS] : [])],
+    // Nobody can answer AskUserQuestion here, or plan mode's exit
+    // (CLI_PLAN_MODE_TOOLS), and schedule_create is the scheduler
+    // (CLI_SCHEDULER_TOOLS). `fileWrite: false` groups get no writing file
+    // tools (the gate refuses them too). ListAgents: cross-session-guard.ts.
+    disallowedTools: ["AskUserQuestion", ...CLI_PLAN_MODE_TOOLS, ...CLI_SCHEDULER_TOOLS, ...CROSS_SESSION_DISALLOWED_TOOLS, ...(writesOffFor(sessionContext, isGroup && !unattended) ? [...FILE_WRITE_TOOLS] : [])],
     // "Skill" in allowedTools is deprecated in favour of `skills`. The SDK
     // appends `"Skill"` (or `"Skill(name)"` per entry) to the CLI's
     // --allowedTools only when `skills` is defined; "all" keeps every
@@ -356,9 +365,6 @@ export function sdkOptions(
         pr: "Made by [Tomo](https://github.com/shuaiyuan17/tomo)",
       },
     },
-    // Never called under bypassPermissions, which every session here runs
-    // under (tests/cli-probe-paths.test.ts; ./skills-guard.ts).
-    canUseTool: skillsCanUseTool,
     ...(sessionContext?.onMcpElicitation ? { onElicitation: sessionContext.onMcpElicitation } : {}),
     // Token-level partials are disabled. Completed content blocks still arrive
     // on assistant events and are delivered immediately (delivery-pipeline.ts).
@@ -404,8 +410,7 @@ export function sdkOptions(
  * `bypassPermissions` would run it.
  */
 function withoutTools<T extends { settings: Record<string, unknown>; plugins?: unknown[] }>(options: T, internalMcpServer: McpSdkServerConfigWithInstance) {
-  const rest: T & { canUseTool?: unknown; allowDangerouslySkipPermissions?: unknown } = { ...options };
-  delete rest.canUseTool;
+  const rest: T & { allowDangerouslySkipPermissions?: unknown } = { ...options };
   delete rest.allowDangerouslySkipPermissions;
   return {
     ...rest,

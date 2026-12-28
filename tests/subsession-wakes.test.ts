@@ -343,7 +343,7 @@ describe("SubsessionWakes: a usage limit", () => {
     expect(await untilTurn(w)).toBe(RESET_MARGIN_MS);
     // The same reset, as the error line rounds it.
     state.limit = { resetsAt: START - HOUR + 30_000 };
-    for (let i = 0; i < 3; i++) expect(await untilTurn(w)).toBe(GUESS_DELAYS_MS[0]);
+    for (let i = 0; i < 3; i++) expect(await untilTurn(w)).toBe(GUESS_DELAYS_MS[i]);
     // Another one gone by has its own try.
     state.limit = { resetsAt: START };
     await untilTurn(w);
@@ -357,6 +357,27 @@ describe("SubsessionWakes: a usage limit", () => {
     w.wakes.message(KEY);
     await tick();
     expect(await untilTurn(w)).toBe(RESET_MARGIN_MS);
+  });
+
+  it("with no reset time, each try waits longer, up to two hours, without end; a named reset or a turn that worked starts over", async () => {
+    const state = limited(undefined);
+    const { w } = state;
+    w.wakes.message(KEY);
+    await tick();
+    const minutes = async (n: number) => { const out: number[] = []; for (let i = 0; i < n; i++) out.push(await untilTurn(w) / 60_000); return out; };
+    expect(await minutes(6)).toEqual([15, 30, 60, 120, 120, 120]);
+    state.limit = { resetsAt: Date.now() + 10 * HOUR };
+    await untilTurn(w);
+    state.limit = { resetsAt: undefined };
+    await untilTurn(w);
+    expect(await minutes(2)).toEqual([15, 30]);
+    state.limit = null;
+    await untilTurn(w);
+    state.limit = { resetsAt: undefined };
+    w.notes.set(KEY, 1);
+    w.wakes.message(KEY);
+    await tick();
+    expect(await minutes(2)).toEqual([15, 30]);
   });
 
   it("with no word from the CLI but the error's, it waits for the time that names", async () => {

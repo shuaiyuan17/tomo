@@ -104,12 +104,13 @@ export class RejectedWindows {
  * When to try again what has to go on trying (a sub-session's note): just
  * past the reset; a minute from now when that has gone by, since the limit
  * has most likely lifted, but once for each such reset (`triedPast`: the last
- * one tried so); else at the first guess.
+ * one tried so); else at a guess, longer after each one before it (`guesses`)
+ * and then every two hours.
  */
-export function usageLimitRetryAt(resetsAt: number | undefined, now: number, triedPast?: number): number {
-  if (resetsAt !== undefined && resetsAt > now) return resetsAt + RESET_MARGIN_MS;
+export function usageLimitRetryAt(resetsAt: number | undefined, now: number, triedPast?: number, guesses = 0): { at: number; guessed: boolean } {
+  if (resetsAt !== undefined && resetsAt > now) return { at: resetsAt + RESET_MARGIN_MS, guessed: false };
   const spent = resetsAt === undefined || (triedPast !== undefined && Math.abs(resetsAt - triedPast) <= SAME_RESET_MS);
-  return now + (spent ? GUESS_DELAYS_MS[0]! : RESET_MARGIN_MS);
+  return { at: now + (spent ? GUESS_DELAYS_MS[Math.min(guesses, GUESS_DELAYS_MS.length - 1)]! : RESET_MARGIN_MS), guessed: spent };
 }
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];

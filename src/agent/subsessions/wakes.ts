@@ -85,6 +85,8 @@ export class SubsessionWakes {
   private readonly triedEarly = new Map<string, number | undefined>();
   /** The reset time, already past, a session's wake was last tried a minute after (usageLimitRetryAt). */
   private readonly triedPast = new Map<string, number>();
+  /** Tries in a row at a guess, with no reset time to go by. */
+  private readonly guesses = new Map<string, number>();
   private readonly unsubscribe: () => void;
 
   constructor(private readonly deps: SubsessionWakesDeps) {
@@ -216,7 +218,10 @@ export class SubsessionWakes {
     if (hit) {
       const now = Date.now();
       const resetsAt = usageLimitResetOf(hit, now);
-      const at = usageLimitRetryAt(resetsAt, now, this.triedPast.get(parentKey));
+      const guesses = this.guesses.get(parentKey) ?? 0;
+      const { at, guessed } = usageLimitRetryAt(resetsAt, now, this.triedPast.get(parentKey), guesses);
+      if (guessed) this.guesses.set(parentKey, guesses + 1);
+      else this.guesses.delete(parentKey);
       if (resetsAt !== undefined && resetsAt <= now) this.triedPast.set(parentKey, resetsAt);
       this.limitWaits.set(parentKey, { since: now, resetsAt, window: hit.window });
       this.retry.scheduleAt(parentKey, at);
@@ -243,6 +248,7 @@ export class SubsessionWakes {
   private accountWorked(turn: Extract<WatchEvent, { type: "turn.end" }>): void {
     this.triedEarly.delete(turn.sessionKey);
     this.triedPast.delete(turn.sessionKey);
+    this.guesses.delete(turn.sessionKey);
     for (const [key, wait] of [...this.limitWaits]) {
       if (key !== turn.sessionKey) {
         if (turn.ts - turn.durationMs < wait.since || !this.deps.onClaude(turn.sessionKey)) continue;

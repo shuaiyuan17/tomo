@@ -36,23 +36,20 @@
  *                    of those that reached its site; default 4
  *   --out <file>     also write the report here
  */
-import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { changedLines, isMutable } from "./mutants/diff.mjs";
 import { applyMutant, findMutants, instrument, OPERATOR_LABEL, parses } from "./mutants/mutate.mjs";
 import { duration, report } from "./mutants/report.mjs";
+import { killGroup, loadTypeScript, resolveImport, runVitest, UNIT_TEST } from "./mutants/run.mjs";
 import { chooseMutants, seedOf, takeInTurn, testsFor, valueImports } from "./mutants/select.mjs";
 
 /** @typedef {import("./mutants/mutate.mjs").Mutant} Mutant */
 /** @typedef {import("./mutants/report.mjs").Outcome} Outcome */
 
-const RUNNER = join(import.meta.dirname, "mutants", "vitest-run.mjs");
-/** The test files the default vitest run reads (vitest.config.ts), minus the other runs' folders. */
-const UNIT_TEST = /^tests\/(?!e2e\/|perf\/|gallery\/|fixtures\/).*\.(test|spec)\.tsx?$/;
 const GENERATED = /@generated|DO NOT EDIT|auto-generated/i;
 /** A line on stderr as the run goes: CI's log shows where the time went. */
 const progress = (line) => process.stderr.write(`mutants: ${line}\n`);
@@ -62,67 +59,6 @@ const RUN_OVERHEAD_MS = 15_000;
 
 function git(cwd, args) {
   return execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
-}
-
-/** The file a relative import names, as a repo path (`.js` written for `.ts`), or undefined. */
-function resolveImport(root, from, spec) {
-  const base = resolve(root, dirname(from), spec);
-  const stem = base.replace(/\.js$/, "");
-  const hit = [`${stem}.ts`, `${stem}.tsx`, join(base, "index.ts"), base].find((f) => existsSync(f) && statSync(f).isFile());
-  return hit && relative(root, hit);
-}
-
-/**
- * Run vitest once in its own process group, killed with all it started past `limitMs`.
- * @returns {Promise<{ modules?: { file: string, state: string, duration: number, tests: { id: string, name: string, state: string, duration: number, error?: string }[] }[], errors?: number, error?: string, timedOut: boolean, ms: number }>}
- */
-function runVitest(job, temp, limitMs, env = process.env, track = () => {}) {
-  const jobFile = join(temp, "job.json");
-  const result = join(temp, "result.json");
-  rmSync(result, { force: true });
-  writeFileSync(jobFile, JSON.stringify({ ...job, result }));
-  const started = Date.now();
-  return new Promise((done) => {
-    const child = spawn(process.execPath, [RUNNER, jobFile], { cwd: job.root, detached: true, stdio: ["ignore", "ignore", "pipe"], env });
-    track(child);
-    let stderr = "";
-    child.stderr.on("data", (chunk) => { stderr = (stderr + String(chunk)).slice(-4000); });
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      killGroup(child);
-    }, Math.max(1000, limitMs));
-    child.on("close", () => {
-      clearTimeout(timer);
-      track(undefined);
-      // A worker the runner left behind dies with its group.
-      killGroup(child);
-      const ms = Date.now() - started;
-      if (timedOut) return done({ timedOut, ms });
-      try {
-        done({ ...JSON.parse(readFileSync(result, "utf8")), timedOut, ms });
-      } catch {
-        done({ error: stderr || "the runner wrote no result", timedOut, ms });
-      }
-    });
-  });
-}
-
-function killGroup(child) {
-  try {
-    if (child.pid) process.kill(-child.pid, "SIGKILL");
-  } catch {
-    // Already gone.
-  }
-}
-
-/** The repository's own typescript, else the one beside the script. */
-function loadTypeScript(cwd) {
-  try {
-    return createRequire(join(resolve(cwd), "package.json"))("typescript");
-  } catch {
-    return createRequire(import.meta.url)("typescript");
-  }
 }
 
 /** @param {string[]} argv @returns {Promise<number>} the exit code */

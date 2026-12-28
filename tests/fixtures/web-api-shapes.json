@@ -1,5 +1,20 @@
 {
-  "breaking": [],
+  "breaking": [
+    {
+      "path": "GET /api/v1/home $.status.idleSince",
+      "reason": "always optional in the server; the first recording sampled only the idle state",
+      "lines": [
+        "changed: GET /api/v1/home $.status.idleSince: number -> number (optional)"
+      ]
+    },
+    {
+      "path": "event update $<type=home-status>.status.idleSince",
+      "reason": "always optional in the server; the first recording sampled only the idle state",
+      "lines": [
+        "changed: event update $<type=home-status>.status.idleSince: number -> number (optional)"
+      ]
+    }
+  ],
   "shapes": [
     "DELETE /api/v1/cron/:id $.ok: boolean",
     "DELETE /api/v1/cron/:id $: object",
@@ -258,10 +273,17 @@
     "GET /api/v1/home $.scene: object",
     "GET /api/v1/home $.starter: boolean",
     "GET /api/v1/home $.status.at: number",
+    "GET /api/v1/home $.status.by: string (optional)",
     "GET /api/v1/home $.status.compacting: boolean",
-    "GET /api/v1/home $.status.idleSince: number",
+    "GET /api/v1/home $.status.idleSince: number (optional)",
     "GET /api/v1/home $.status.subagents: array",
+    "GET /api/v1/home $.status.subagents[].id: string",
+    "GET /api/v1/home $.status.subagents[].task: string",
+    "GET /api/v1/home $.status.subagents[].type: string",
+    "GET /api/v1/home $.status.subagents[]: object",
     "GET /api/v1/home $.status.tasks: number",
+    "GET /api/v1/home $.status.tool: string (optional)",
+    "GET /api/v1/home $.status.trouble: string (optional)",
     "GET /api/v1/home $.status.working: boolean",
     "GET /api/v1/home $.status: object",
     "GET /api/v1/home $: object",
@@ -830,6 +852,9 @@
     "POST /api/v1/subsessions/:id/done $: object",
     "POST /api/v1/subsessions/:id/messages $.status: string",
     "POST /api/v1/subsessions/:id/messages $.task.activeMs: number",
+    "POST /api/v1/subsessions/:id/messages $.task.context.max: number",
+    "POST /api/v1/subsessions/:id/messages $.task.context.used: number",
+    "POST /api/v1/subsessions/:id/messages $.task.context: object",
     "POST /api/v1/subsessions/:id/messages $.task.createdAt: number",
     "POST /api/v1/subsessions/:id/messages $.task.id: string",
     "POST /api/v1/subsessions/:id/messages $.task.lastActivityAt: number",
@@ -903,6 +928,8 @@
     "event bootstrap $.sessions[].writable: boolean",
     "event bootstrap $.sessions[]: object",
     "event bootstrap $.setupRequired: boolean",
+    "event bootstrap $.suggestions: object",
+    "event bootstrap $.suggestions{}: string",
     "event bootstrap $.tasks: array",
     "event bootstrap $.tasks[].ambient: boolean",
     "event bootstrap $.tasks[].background: boolean",
@@ -941,10 +968,17 @@
     "event update $<type=block>.type: string",
     "event update $<type=block>: variant",
     "event update $<type=home-status>.status.at: number",
+    "event update $<type=home-status>.status.by: string (optional)",
     "event update $<type=home-status>.status.compacting: boolean",
-    "event update $<type=home-status>.status.idleSince: number",
+    "event update $<type=home-status>.status.idleSince: number (optional)",
     "event update $<type=home-status>.status.subagents: array",
+    "event update $<type=home-status>.status.subagents[].id: string",
+    "event update $<type=home-status>.status.subagents[].task: string",
+    "event update $<type=home-status>.status.subagents[].type: string",
+    "event update $<type=home-status>.status.subagents[]: object",
     "event update $<type=home-status>.status.tasks: number",
+    "event update $<type=home-status>.status.tool: string (optional)",
+    "event update $<type=home-status>.status.trouble: string (optional)",
     "event update $<type=home-status>.status.working: boolean",
     "event update $<type=home-status>.status: object",
     "event update $<type=home-status>.type: string",

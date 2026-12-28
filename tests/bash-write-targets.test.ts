@@ -1154,6 +1154,7 @@ describe("isCutOf", () => {
 //
 //   <root>/protected/inner/           the protected directory
 //   <root>/protected/out   -> <root>/open        (a link leading OUT of it)
+//   <root>/protected/deep  -> <root>/protected/inner/deeper (two folders down, inside it)
 //   <root>/protected-sibling/         shares the name prefix, nothing else
 //   <root>/open/                      an unprotected directory
 //   <root>/open/link       -> <root>/protected   (a link leading INTO it)
@@ -1165,10 +1166,11 @@ const protectedDir = join(root, "protected");
 const siblingDir = join(root, "protected-sibling");
 const openDir = join(root, "open");
 const aliasDir = join(root, "alias");
-mkdirSync(join(protectedDir, "inner"), { recursive: true });
+mkdirSync(join(protectedDir, "inner", "deeper"), { recursive: true });
 mkdirSync(siblingDir);
 mkdirSync(openDir);
 symlinkSync(openDir, join(protectedDir, "out"));
+symlinkSync(join(protectedDir, "inner", "deeper"), join(protectedDir, "deep"));
 symlinkSync(protectedDir, join(openDir, "link"));
 symlinkSync(root, join(openDir, "uplink"));
 symlinkSync(protectedDir, aliasDir);
@@ -1348,6 +1350,13 @@ describe("landsInWriteRoot", () => {
   it("judges a symlink by where it lands: a link out of the root is not granted", () => {
     expect(landsInWriteRoot(join(openDir, "link", "inner", "file.txt"), profile(openDir), root)).toBe(false);
     expect(landsInWriteRoot(join(openDir, "uplink", "protected", "file.txt"), profile(openDir), root)).toBe(false);
+  });
+
+  it("is false when either reading leaves the root: the kernel walks `deep/../..` from the link's target, the CLI's file tools tidy it away first", () => {
+    // Not join(): it would tidy the `..` away.
+    expect(landsInWriteRoot(`${protectedDir}/deep/../../file.txt`, profile(protectedDir), root)).toBe(false);
+    expect(landsInWriteRoot(`${protectedDir}/deep/file.txt`, profile(protectedDir), root)).toBe(true);
+    expect(landsInWriteRoot(`${protectedDir}/deep/../file.txt`, profile(protectedDir), root)).toBe(true);
   });
 
   it("grants a path that reaches the root through a symlink", () => {

@@ -5,7 +5,7 @@
 import { homedir } from "node:os";
 import { isAbsolute, resolve as pathResolve } from "node:path";
 import type { AgentProfile } from "../config/agent-profiles.js";
-import { isInsideExact, pathCandidates, abs, isInside, realResolve, realDir, bashTokens } from "./permission-paths.js";
+import { isInsideExact, pathCandidates, abs, isInside, realResolve, realDir, bashTokens, bothReadings } from "./permission-paths.js";
 
 // Commands that write, matched by whole token anywhere in the command (`echo x
 // | tee /etc/hosts`): tracking command position means parsing the shell, and
@@ -557,10 +557,11 @@ export function landsIn(p: string, roots: string[], cwd: string, includeAncestor
 
 /**
  * Does `p` land in one of the profile's writeRoots? An allow: case-sensitive,
- * and an unresolvable path is false.
+ * an unresolvable path is false, and both readings must land inside (the
+ * kernel walks `link/..` from the link's target, the CLI's file tools tidy
+ * it away first).
  */
 export function landsInWriteRoot(p: string, profile: AgentProfile, cwd: string): boolean {
-  const real = realResolve(expandTilde(p), cwd);
-  if (real === null) return false;
-  return profile.writeRoots.some((root) => rootSpellings(root, cwd).some((r) => isInsideExact(real, r)));
+  return bothReadings(expandTilde(p), cwd).every((real) =>
+    real !== null && profile.writeRoots.some((root) => rootSpellings(root, cwd).some((r) => isInsideExact(real, r))));
 }

@@ -1,6 +1,6 @@
 # Channel journeys
 
-Provider selection in `tomo init` is CLI-only. Telegram, iMessage and web are all n/a for this setup step. They use the same owner session once configured (see `tests/init-opencode.test.ts`).
+Provider selection in `tomo init` is CLI-only. Telegram, iMessage and web are all n/a for this setup step. They use the same owner session once configured (see `tests/init-flow.test.ts`).
 
 What a person does in a chat app, and what must come out at the other end. Each journey runs the real Telegram or iMessage channel class through the real `Agent`. That covers the dispatcher, admission as in production (`useRealAdmission`), the durable inbox, the router, the turn runner and delivery. Each channel has a fake transport under it, and the scripted CLI stands in for the model, on a temp home with a fixed fake clock (2034). A journey asserts on outcomes: what the transport received, what the transcripts and the inbox hold, what the model was given, and the ingress checker's verdict over the run (`docs/ingress-recovery-invariants.md`). `withJourney` runs that check at the end of every journey. A code fails the journey unless the journey's own assertions took it up. The one exception is `lost:`, for a journey that says it checks its replies itself (`repliesAssertedByJourney`): its replies are in its own words, or deliberately absent, so the checker cannot tie them to a message. Unhandled rejections, doubled deliveries and wrong audiences always count.
 

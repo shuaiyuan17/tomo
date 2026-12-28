@@ -1,5 +1,6 @@
 import { defineTool, textResult, type ToolText } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
+import { isProviderModelId } from "../runtime/model-ref.js";
 import { z } from "zod";
 import { EFFORT_LEVELS } from "../config/models.js";
 import { type SubsessionService } from "../agent/subsessions/service.js";
@@ -110,9 +111,17 @@ function compactionLine(c: SubsessionCompaction): string {
   return `- ${iso(c.at)}: ${who}; ${size}`;
 }
 
-/** task_spawn's `model`. The ids that run on OpenCode are named only when there are some. */
-function modelDescription(providerModels: readonly string[]): string {
-  const claude = "opus (default), sonnet for routine work, fable when the owner asks for it. No haiku.";
+/** task_spawn's `model`. The ids that run on OpenCode are named only when there are some; `subsessions.defaultModel` is the default when it is set and this session's tasks can run on it. */
+function modelDescription(providerModels: readonly string[], defaultModel: string | undefined): string {
+  if (defaultModel !== undefined && providerModels.includes(defaultModel)) {
+    const others = providerModels.filter((model) => model !== defaultModel);
+    return `Leave it out for ${defaultModel}, the default (runs on the OpenCode runtime, on this machine). Only when the owner asks for it: ${[...others, "opus", "sonnet", "fable"].join(", ")} (the last three need a Claude login). No haiku.`;
+  }
+  const uses = [["opus", ""], ["sonnet", " for routine work"], ["fable", " when the owner asks for it"]] as const;
+  // A provider model that is not listed here: these tasks run on Claude's default instead.
+  const claudeDefault = defaultModel === undefined || isProviderModelId(defaultModel) ? "opus" : defaultModel;
+  const named = uses.some(([model]) => model === claudeDefault);
+  const claude = `${named ? "" : `Leave it out for ${claudeDefault}, the default. Or `}${uses.map(([model, use]) => `${model}${model === claudeDefault ? " (default)" : model === "opus" ? " for demanding work" : use}`).join(", ")}. No haiku.`;
   if (providerModels.length === 0) return claude;
   return `${claude} Or, only when the owner asks for it: ${providerModels.join(", ")} (runs on the OpenCode runtime, on this machine).`;
 }
@@ -359,6 +368,8 @@ interface TaskOwnerDeps {
   ownerScope?: string;
   /** The `provider/model` ids a task may name, run on the OpenCode runtime (runtimes.opencode, while it is on). Empty or absent: none. */
   providerModels?: readonly string[];
+  /** `subsessions.defaultModel`: what a task that names no model runs on. */
+  defaultModel?: string;
   /** A group not the owner's equal: `quote` refused, local tasks only. */
   groupScope?: boolean;
 }
@@ -480,7 +491,7 @@ function taskSpawnTool(deps: TaskOwnerDeps, { context, gated }: OwnerToolKit): R
       title: z.string().min(1).max(80).describe("A few words naming the task, in the owner's language."),
       brief: z.string().min(1).max(20000),
       quote: z.array(z.string().min(1).max(4000)).max(10).optional().describe("The owner's messages about this task, verbatim."),
-      model: z.string().optional().describe(modelDescription(deps.providerModels ?? [])),
+      model: z.string().optional().describe(modelDescription(deps.providerModels ?? [], deps.defaultModel)),
       effort: z.enum(EFFORT_LEVELS).optional(),
       backend: z.enum(["local", "managed", "acp"]).optional().describe("local (default): on this machine. managed: in Anthropic's cloud, only when the owner asks for it. acp: in another vendor's agent CLI, only when the owner names it."),
       agent: z.string().min(1).max(32).optional().describe("acp only: which agent (a name in acp.agents: codex, antigravity)."),

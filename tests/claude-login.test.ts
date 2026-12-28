@@ -150,6 +150,23 @@ describe("ClaudeLoginManager and the CLI's sign-in link (2026-12-10)", () => {
     }
   });
 
+  it("the login check gives the CLI no input to wait for, and reports its error over a warning on stderr", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tomo-login-check-"));
+    // As the CLI does: the error on stdout, and a warning on stderr when stdin stays open.
+    writeFileSync(join(dir, "claude"), `#!${process.execPath}
+const fail = (warning) => { console.error(warning); console.log("You've hit your 5-hour limit"); process.exit(1); };
+const wait = setTimeout(() => fail("Warning: no stdin data"), 2000);
+process.stdin.on("end", () => { clearTimeout(wait); fail("Warning: something else"); }).resume();
+`, { mode: 0o755 });
+    vi.stubEnv("TOMO_CLAUDE_PATH", join(dir, "claude"));
+    try {
+      await expect(verifyClaudeLogin()).rejects.toThrow("You've hit your 5-hour limit · Warning: something else");
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it.skipIf(process.platform === "win32")("opens no browser on this machine, and still gets the link", async () => {
     const dir = mkdtempSync(join(tmpdir(), "tomo-login-"));
     const opened = join(dir, "opened");

@@ -102,7 +102,7 @@ export class ClaudeLoginManager {
       stdio: ["pipe", "pipe", "pipe"],
       env: claudeLoginEnv(),
     }));
-    this.verifyLogin = options.verifyLogin ?? verifyClaudeLogin;
+    this.verifyLogin = options.verifyLogin ?? (() => verifyClaudeLogin());
     this.timeoutMs = options.timeoutMs ?? LOGIN_TIMEOUT_MS;
     this.urlWaitMs = options.urlWaitMs ?? LOGIN_URL_WAIT_MS;
   }
@@ -299,19 +299,20 @@ export function claudeLoginEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Pro
 /** The verification call's arguments; exported for tests. */
 export const CLAUDE_VERIFY_ARGS = ["-p", "Reply with exactly OK.", "--safe-mode", "--no-session-persistence", "--tools", "", ...CROSS_SESSION_CLI_ARGS] as const;
 
-/** A real model call on the default login, with the environment a session on it gets (cli-credential-env.ts). */
-export function verifyClaudeLogin(): Promise<void> {
+/** A real model call, with the environment a session gets (cli-credential-env.ts): on the default login, or on the one `env` names. */
+export function verifyClaudeLogin(env: NodeJS.ProcessEnv = withoutCredentialEnv(childEnv(), "any")): Promise<void> {
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       resolveClaudeExecutable(),
       [...CLAUDE_VERIFY_ARGS],
-      { timeout: 60_000, env: withoutCredentialEnv(childEnv(), "any") },
+      { timeout: 60_000, env },
       (err, stdout, stderr) => {
         if (!err) {
           resolve();
           return;
         }
-        const detail = `${stderr || stdout}`.trim().split("\n")[0]?.slice(0, 300);
+        // The CLI puts its error on stdout and its warnings on stderr; one that does not start says why on stderr only.
+        const detail = [stdout, stderr].map((out) => out.trim().split("\n")[0]).filter(Boolean).join(" · ").slice(0, 300);
         const failure = new ClaudeLoginError({ kind: "verification_failed", ...(detail ? { detail } : {}) });
         // execFile's timeout kills the child: say so, so callers can tell a
         // slow/unreachable service from a missing login.
@@ -319,6 +320,9 @@ export function verifyClaudeLogin(): Promise<void> {
         reject(failure);
       },
     );
+    // Left open, the CLI waits 3 seconds for input on it and then warns.
+    child.stdin?.on("error", () => {});
+    child.stdin?.end();
   });
 }
 

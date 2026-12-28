@@ -368,7 +368,11 @@ export class SubsessionWiring {
             responseSuppressedLog: "Sub-session turn returned an agent error response",
             thrown: "ignore",
             thrownLogMessage: "Sub-session turn failed",
-            onSuppressedError: (detail) => { failure.detail = detail; },
+            onSuppressedError: (detail, facts) => {
+              failure.detail = detail;
+              // OpenCode reports no SDK signal: its error names the kind itself.
+              if (facts?.apiError && facts.apiError.kind !== "unknown") failure.errorKind ??= facts.apiError.kind;
+            },
           },
         });
       } finally {

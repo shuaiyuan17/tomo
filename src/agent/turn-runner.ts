@@ -208,7 +208,7 @@ interface TurnErrorPolicy {
    * Told the short error text of a failure this policy kept out of the chat
    * (the same detail an owner notice would carry). Must not throw.
    */
-  onSuppressedError?: (detail: string) => void;
+  onSuppressedError?: (detail: string, facts?: SuppressedErrorFacts) => void;
   /**
    * Told when the turn failed on a usage limit or transient trouble, whatever the policy then does
    * with the error (agent/usage-limit-wakes.ts). True: a wake is armed for it. Must not throw.
@@ -1255,7 +1255,7 @@ export class TurnRunner {
   /** Hand an error the policy kept out of the chat to the owner notifier. */
   private reportSuppressed(spec: TurnSpec, detail: string, facts: SuppressedErrorFacts = {}): void {
     try {
-      spec.errors.onSuppressedError?.(detail);
+      spec.errors.onSuppressedError?.(detail, facts);
     } catch (err) {
       log.warn({ err, sessionKey: spec.key }, "Suppressed-error hook failed");
     }

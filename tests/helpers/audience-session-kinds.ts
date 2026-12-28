@@ -91,7 +91,7 @@ export const KIND_ROWS: KindRow[] = [
     group: p("agent-commands.test.ts", "a group member who is not the owner can neither pause nor resume, and hears nothing"),
     task: na("no command reaches a task key; the owner drives tasks with /s and /tasks from their own chat"),
     space: na("the web channel takes no slash command"),
-    legacyDm: u("ChatCommandHandler gates by chat and isOwnerSender, not by session key, so a raw DM gets the owner's DM treatment; untested"),
+    legacyDm: p("agent-commands.test.ts", "serves the owner's commands on a legacy DM key while its adoption is deferred, as on dm:"),
   } },
   { id: "memory-tools", behaviour: "Memory tools, and where they write", cells: {
     ownerDm: p("memory-tools-wiring.test.ts", "the owner's DM gets all eight"),

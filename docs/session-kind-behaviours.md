@@ -39,7 +39,7 @@ A cell shows the file of the test that pins it. The data file has the exact test
 | Stop | web-turn-signals | web-stop-agent | web-stop-agent | subsessions-agent | web-spaces | web-turn-signals |
 | `/new` | agent-commands | audience-session-kinds | agent-usage-limit-wake | n/a | n/a | agent-commands |
 | `/rewind` | rewind-command | rewind-command | rewind-command | n/a | n/a | n/a |
-| Commands allowed | agent-commands | agent-commands | agent-commands | n/a | n/a | undecided |
+| Commands allowed | agent-commands | agent-commands | agent-commands | n/a | n/a | agent-commands |
 | Memory tools | memory-tools-wiring | memory-tools-wiring | memory-tools-wiring | memory-tools-wiring | space-memory | n/a |
 | Compaction / prune | sdk-options | lcm-runner | sdk-options | sdk-options | undecided | undecided |
 | Restart recovery and wake | interrupted-wakes | ingress-f3-wake | ingress-f3-wake | subsessions-service-recovery | web-spaces | undecided |
@@ -88,10 +88,6 @@ There are 17 undecided cells. Each is a question with a recommendation, and noth
 ### The legacy DM key
 
 These matter only while an owner's adoption of a legacy key is deferred.
-
-**`commands × legacyDm`**
-- *Today:* it gets the owner's DM treatment, gated by chat and sender.
-- *Recommendation:* keep it.
 
 **`compaction × legacyDm`**
 - *Today:* it uses LCM, as `dm:` does.

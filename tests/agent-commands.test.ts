@@ -901,6 +901,29 @@ describe("chat commands", () => {
     await agent.stop();
   });
 
+  it("serves the owner's commands on a legacy DM key while its adoption is deferred, as on dm:: the session is the legacy one, owner-only commands run", async () => {
+    resetConfig({ identities: [ownerIdentity("owner", { telegram: "12345" })] });
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    const parts = agentInternals(agent);
+    // A per-channel session from before dm: keys, whose adoption cannot be saved now.
+    parts.sessions.setSdkSessionId("telegram:12345", "sdk-legacy");
+    vi.spyOn(parts.ownerAdoption, "adoptLegacySession").mockImplementation(() => { throw new Error("registry unreadable"); });
+
+    await tg.simulateCommand("status", "12345", "TestUser", undefined, "12345");
+    expect(tg.sent.at(-1)?.text).toContain("Session: telegram:12345");
+    await tg.simulateCommand("model", "12345", "TestUser", "sonnet-1m", "12345");
+    expect(tg.sent.at(-1)?.text).toBe("🔄 Switched to claude-sonnet-5-6");
+    expect(mockConfig.sessionModelOverrides["telegram:12345"]).toBe("claude-sonnet-5-6");
+    expect(mockConfig.sessionModelOverrides["dm:owner"]).toBeUndefined();
+    // Another sender's /model in that chat is refused, as in the owner's DM.
+    await tg.simulateCommand("model", "12345", "Guest", "haiku", "99999");
+    expect(tg.sent.at(-1)?.text).not.toContain("Switched");
+    expect(mockConfig.sessionModelOverrides["telegram:12345"]).toBe("claude-sonnet-5-6");
+    await agent.stop();
+  });
+
   it("/model reports an error instead of crashing when config.json is malformed", async () => {
     resetConfig({ identities: [ownerIdentity("owner", { telegram: "12345" })] });
     const agent = new Agent();

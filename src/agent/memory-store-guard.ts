@@ -5,7 +5,7 @@ import { log } from "../logger.js";
 import type { ToolCall, ToolGate } from "../runtime/tool-gate.js";
 import { ALLOW, deny } from "../runtime/tool-gate.js";
 import { asPreToolUseHook } from "./claude-tool-call.js";
-import { abs, foldPath, isInside, pathCandidates, realResolve } from "./permission-paths.js";
+import { abs, bothReadings, foldPath, isInside, pathCandidates, realResolve } from "./permission-paths.js";
 import { isSpaceMemoryPath, SPACES_MEMORY_DIR } from "../workspace/memory-index.js";
 import { argumentWords, storeCommandSegments, commandWordIndex, expandTilde, writerAt, redirectTargets } from "./bash-write-targets.js";
 
@@ -50,13 +50,7 @@ function memoryRoots(ctx: Ctx): string[] {
  */
 function landingsOf(p: string, ctx: Ctx): string[] {
   const expanded = expandTilde(p);
-  const tidy = abs(expanded, ctx.cwd);
-  const out = [tidy];
-  for (const reading of new Set([expanded, tidy])) {
-    const real = realResolve(reading, ctx.cwd, true);
-    if (real !== null) out.push(real);
-  }
-  return out;
+  return [abs(expanded, ctx.cwd), ...bothReadings(expanded, ctx.cwd, true).filter((real) => real !== null)];
 }
 
 /** `landing` relative to memory/ (folded), or undefined when it is not at or under it. */

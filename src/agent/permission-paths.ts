@@ -116,7 +116,7 @@ export function isAmbiguousPath(p: string, cwd: string): boolean {
   if (p.trim() !== p) return true;
   const tidy = abs(p, cwd);
   if (hasLookupPrefix(p) || hasLookupPrefix(tidy)) return true;
-  return hasTraversalSegment(p) && realResolve(p, cwd, true) !== realResolve(tidy, cwd, true);
+  return bothReadings(p, cwd, true).length > 1;
 }
 
 /** `dir` by the data volume's own path too: a search at or above that mount point walks into it. */
@@ -210,6 +210,21 @@ export function realResolve(p: string, cwd: string, canonical = false): string |
   const real = walkReal(canonical ? `/${withoutLookupPrefix(raw.split(/\/+/).filter((s) => s !== "" && s !== ".")).join("/")}` : raw, rp, { hops: 0, whole: canonical });
   // Again for a part that does not exist yet: whatever it becomes is not system content under that name.
   return canonical && real !== null ? real.replace(DATA_VOLUME, "") : real;
+}
+
+/**
+ * Where `p` lands, read both ways a path is read: in the kernel's order (each
+ * link followed, then `..` walked from its target) and tidied first, as the
+ * CLI's file tools read it (`..` folded away, then links followed). One entry
+ * when the two agree, which they do without a `..`; null for a reading that
+ * resolves nowhere. A deny judges every entry; an allow needs every entry
+ * non-null and allowed, so the opener cannot take the reading it skipped.
+ */
+export function bothReadings(p: string, cwd: string, canonical = false): Array<string | null> {
+  const kernel = realResolve(p, cwd, canonical);
+  if (!hasTraversalSegment(p)) return [kernel];
+  const tidy = realResolve(abs(p, cwd), cwd, canonical);
+  return tidy === kernel ? [kernel] : [kernel, tidy];
 }
 
 /**

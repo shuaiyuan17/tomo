@@ -1,7 +1,7 @@
 // Does a path, Glob, Grep or Bash command reach memory/private/?
 import { isAbsolute, relative } from "node:path";
 import { minimatch } from "minimatch";
-import { escapesUpward, abs, foldPath, isInside, hasTraversalSegment, realResolve, realDir, bashTokens } from "./permission-paths.js";
+import { escapesUpward, abs, bothReadings, foldPath, isInside, hasTraversalSegment, realResolve, realDir, bashTokens } from "./permission-paths.js";
 
 /**
  * Does `p` land at or inside the private memory dir? Four rules:
@@ -21,11 +21,7 @@ export function landsInPrivate(p: string, ctx: { cwd: string; memoryDir: string;
   if (hasTraversalSegment(p) && isInside(lexical, ctx.memoryDir)) return true;
   const realPrivate = realPrivateDir(ctx);
   if (realPrivate === null) return false;
-  const readings = hasTraversalSegment(p) ? [p, lexical] : [p];
-  return readings.some((reading) => {
-    const real = realResolve(reading, ctx.cwd, true);
-    return real !== null && isInside(real, realPrivate);
-  });
+  return bothReadings(p, ctx.cwd, true).some((real) => real !== null && isInside(real, realPrivate));
 }
 
 function realPrivateDir(ctx: { cwd: string; privateDir: string }): string | null {

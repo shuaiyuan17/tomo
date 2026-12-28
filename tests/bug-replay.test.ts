@@ -125,8 +125,8 @@ describe("verdicts", () => {
   });
 
   it("names the standing check a file belongs to", () => {
-    expect(["tests/turn-dispatch-model.test.ts", "tests/ingress-ir4-row-states.test.ts", "tests/store-cron-crash.test.ts", "tests/channel-journeys-telegram.test.ts", "tests/audience-session-kinds.test.ts", "tests/cli-probe-loads.test.ts", "tests/web-api-shapes.test.ts", "tests/web-http.test.ts"].map(checkOf))
-      .toEqual(["turn harness", "ingress harness", "store harness", "channel journeys", "audience matrix", "CLI contract", "web API shapes", undefined]);
+    expect(["tests/turn-dispatch-model.test.ts", "tests/ingress-ir4-row-states.test.ts", "tests/store-cron-crash.test.ts", "tests/channel-journeys-telegram.test.ts", "tests/audience-session-kinds.test.ts", "tests/cli-probe-loads.test.ts", "tests/web-api-shapes.test.ts", "tests/outlet-property.test.ts", "tests/web-http.test.ts"].map(checkOf))
+      .toEqual(["turn harness", "ingress harness", "store harness", "channel journeys", "audience matrix", "CLI contract", "web API shapes", "outlet property", undefined]);
   });
 });
 

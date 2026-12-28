@@ -125,7 +125,7 @@ export interface RecordedMessageProps {
   request?: WebRequest;
   /** Shown reactions; compared by content, not identity. */
   reactions: readonly ShownReaction[];
-  /** reactions.ts pilledTapbacks: no line of its own. */
+  /** reactions.ts reactionState's `pilled`: no line of its own. */
   pilled: boolean;
   /** message-meta.ts metaShown; otherwise on hover or focus only. */
   showTime: boolean; showChannel: boolean;

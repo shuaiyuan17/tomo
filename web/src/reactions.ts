@@ -92,17 +92,6 @@ function pendingTapbacks(messages: readonly HistoryMessage[], pending: readonly 
   return out;
 }
 
-/** Uncertain, replaced, or out-pilled by a pending tapback, it keeps its line. `complete`: no older history left to load. */
-export function pilledTapbacks(messages: readonly HistoryMessage[], pending: readonly WebRequest[] = [], complete = true): Set<string> {
-  return reactionState(messages, pending, {}, false, complete).pilled;
-}
-
-/** By message or request id; one per sender per message, the latest winning, as on iMessage. */
-export function collectReactions(messages: readonly HistoryMessage[], pending: readonly WebRequest[],
-  agentReactions: Readonly<Record<string, WebReaction>>, group: boolean, complete = true): Map<string, ShownReaction[]> {
-  return reactionState(messages, pending, agentReactions, group, complete).reactions;
-}
-
 /** From ToolOutcome `reacted`. */
 export interface AgentReactCall { id: string; ts: number; reaction: string; remove: boolean; channel: string; at: number; text: string }
 
@@ -160,7 +149,13 @@ function reactTargets(messages: readonly HistoryMessage[], calls: readonly Agent
   return out;
 }
 
-/** Derive hidden lines and their pills together so each tapback is matched once. */
+/**
+ * Derive hidden lines and their pills together so each tapback is matched once.
+ * `pilled`: the tapbacks with no line of their own (one uncertain, replaced, or
+ * out-pilled by a pending tapback keeps its line). `reactions`: by message or
+ * request id, one per sender per message, the latest winning, as on iMessage.
+ * `complete`: no older history left to load.
+ */
 export function reactionState(messages: readonly HistoryMessage[], pending: readonly WebRequest[],
   agentReactions: Readonly<Record<string, WebReaction>>, group: boolean, complete: boolean, agentCalls: readonly AgentReactCall[] = []) {
   const recorded = recordedTapbacks(messages, complete);

@@ -8,8 +8,7 @@ import { childEnv } from "../child-env.js";
 import { withoutCredentialEnv } from "./cli-credential-env.js";
 import { CROSS_SESSION_CLI_ARGS } from "./cross-session-guard.js";
 
-export { keychainErrorMessage } from "./usage-credentials.js";
-export { formatCountdown, formatReset, formatUsageReport, subscriptionLabel, usageWindows } from "./usage-format.js";
+export { formatUsageReport, subscriptionLabel, usageWindows } from "./usage-format.js";
 export type { UsageResponse } from "./usage-format.js";
 
 const USAGE_ENDPOINT = "https://api.anthropic.com/api/oauth/usage";

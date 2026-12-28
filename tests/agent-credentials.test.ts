@@ -9,7 +9,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 // The Agent builds a KeychainBackend. No test here may reach the real keychain.
 vi.mock("../src/credentials/store.js", async (original) => {
   const actual = await original<typeof import("../src/credentials/store.js")>();
-  return { ...actual, KeychainBackend: actual.MemoryBackend };
+  return { ...actual, KeychainBackend: (await import("./helpers/memory-credential-backend.js")).MemoryBackend };
 });
 
 import { log } from "../src/logger.js";
@@ -17,7 +17,7 @@ import { Agent, MockChannel, drainQueue, installAgentTestHooks, makeMsg, mockCon
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { CREDENTIAL_SCOPE_REFUSAL } from "../src/mcp/credential-tools.js";
 import { clearSecretValuesForTests } from "../src/credentials/redactor.js";
-import type { MemoryBackend } from "../src/credentials/store.js";
+import type { MemoryBackend } from "./helpers/memory-credential-backend.js";
 import { WebChannel } from "../src/channels/web.js";
 import { WebRequestJournal } from "../src/web/request-journal.js";
 import { WatchBus } from "../src/watch/bus.js";

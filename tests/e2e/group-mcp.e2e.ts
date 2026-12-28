@@ -19,7 +19,7 @@ import { createSdkMcpServer, query, tool, type Query, type SDKUserMessage } from
 import { config } from "../../src/config.js";
 import { sdkOptions, type SessionContext } from "../../src/agent/sdk-options.js";
 import { resolveGroupPolicy } from "../../src/permissions/group-policy.js";
-import { parseExternalMcpServers } from "../../src/mcp/external-config.js";
+import { inspectExternalMcpServers } from "../../src/mcp/external-config.js";
 import { closeSenderProxy, senderProxy } from "../../src/agent/sender-proxy.js";
 
 const GROUP = "telegram:-100271";
@@ -164,10 +164,10 @@ it("every kind of server Tomo pushes to a live session has a type the CLI takes"
   // empty or null. What Tomo pushes: config entries as parsed (a stdio one written
   // with no `type` stays without one, which is the CLI's default), a
   // `passSender` proxy (an SDK server) and its own server.
-  const parsed = parseExternalMcpServers({
+  const parsed = inspectExternalMcpServers({
     plain: { command: process.execPath, args: [PROBE, "mail"] },
     typed: { type: "stdio", command: process.execPath, args: [PROBE, "weather"] },
-  });
+  }).servers;
   const proxied = senderProxy("proxied", probe("project"), { sender: () => undefined, version: "0.0.1" });
   const internal = createSdkMcpServer({ name: "tomo-internal", version: "0.0.1", tools: [] });
   try {

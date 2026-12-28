@@ -20,16 +20,6 @@ export class CredentialStoreError extends Error {
   }
 }
 
-export class MemoryBackend implements CredentialBackend {
-  readonly items = new Map<string, string>();
-  async put(name: string, value: string): Promise<void> {
-    this.items.set(name, value);
-  }
-  async get(name: string): Promise<string | null> {
-    return this.items.get(name) ?? null;
-  }
-}
-
 const ERR_NOT_FOUND = 44;
 /** How long one `security` call may take: long enough for the owner to answer a
  *  keychain prompt, and never for good (the redactor's load waits for it). */

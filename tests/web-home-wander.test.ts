@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { HomeWander } from "../src/home/scene.js";
 import { WANDER_EVERY_DEFAULT } from "../web/src/home/contract.js";
-import { pickNext, placeCharacter, seeded, startWander, stayFor, stepWander, wanders, type Wanderer, type WanderState } from "../web/src/home/wander.js";
+import { pickNext, placeCharacter, startWander, stayFor, stepWander, wanders, type Wanderer, type WanderState } from "../web/src/home/wander.js";
+import { seeded } from "./helpers/seeded-random.js";
 
 const WANDER: HomeWander = { spots: ["cushion", "window", "pool-side", "bookshelf"], every: [30, 90] };
 const CRAB: Wanderer = { spot: "cushion", rules: [{ when: "by:heartbeat", spot: "window" }, { when: "working", spot: "desk-chair" }], wander: WANDER };

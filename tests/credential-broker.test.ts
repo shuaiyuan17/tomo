@@ -10,7 +10,8 @@ import { chatCaptureChannel, webCaptureChannel } from "../src/credentials/captur
 import { clearSecretValuesForTests, ensureRedactionReady, redactionReady, scrubKnownSecrets, WITHHELD_OUTPUT } from "../src/credentials/redactor.js";
 import { credentialRedactionHooks } from "../src/agent/sdk-options.js";
 import { keychainReadCommand } from "../src/credentials/names.js";
-import { BrokerStateFile, CredentialStoreError, MemoryBackend } from "../src/credentials/store.js";
+import { BrokerStateFile, CredentialStoreError } from "../src/credentials/store.js";
+import { MemoryBackend } from "./helpers/memory-credential-backend.js";
 import { markDefiniteFailure, type Channel, type IncomingMessage, type OutgoingMessage } from "../src/channels/types.js";
 import { log } from "../src/logger.js";
 

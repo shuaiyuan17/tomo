@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BRIEF_LIMIT, IO_LIMIT, itemsFromLine, readSubagentBrief, readSubagentModel, MAX_LINE_BYTES, MAX_LINE_ITEMS, MAX_PAGE_ITEMS, PAGE_BYTES, readSubagentPage, SubagentReadError } from "../src/web/subagent-reader.js";
+import { BRIEF_LIMIT, IO_LIMIT, readLine, readSubagentBrief, readSubagentModel, MAX_LINE_BYTES, MAX_LINE_ITEMS, MAX_PAGE_ITEMS, PAGE_BYTES, readSubagentPage, SubagentReadError } from "../src/web/subagent-reader.js";
 import { toolItemsFromLine } from "../src/web/session-tools.js";
 import { groupRows, viewRows } from "../web/src/subagent.js";
 
@@ -25,16 +25,16 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 describe("subagent transcript items", () => {
   it("keeps assistant text, tool calls and results; drops the prompt; clips and scrubs", () => {
     // The first entry (offset 0) is the brief, served separately: never repeated as an item.
-    expect(itemsFromLine(line("user", [{ type: "text", text: "the brief" }]), 0)).toEqual([]);
-    const [call] = itemsFromLine(line("assistant", [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: "/repo/a.ts" } }]), 10);
+    expect(readLine(line("user", [{ type: "text", text: "the brief" }]), 0).items).toEqual([]);
+    const [call] = readLine(line("assistant", [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: "/repo/a.ts" } }]), 10).items;
     expect(call).toMatchObject({ kind: "tool", id: "10:0", toolUseId: "t1", name: "Read", summary: "Read /repo/a.ts" });
-    const [result] = itemsFromLine(line("user", [{ type: "tool_result", tool_use_id: "t1", content: [{ type: "text", text: "x".repeat(IO_LIMIT + 50) }] }]), 20);
+    const [result] = readLine(line("user", [{ type: "tool_result", tool_use_id: "t1", content: [{ type: "text", text: "x".repeat(IO_LIMIT + 50) }] }]), 20).items;
     expect(result).toMatchObject({ kind: "result", toolUseId: "t1", truncated: true, isError: false });
     expect((result as { output: string }).output).toHaveLength(IO_LIMIT);
     const secret = "sk-ant-api03-" + "A".repeat(90);
-    const [scrubbed] = itemsFromLine(text(`token ${secret}`), 30);
+    const [scrubbed] = readLine(text(`token ${secret}`), 30).items;
     expect(JSON.stringify(scrubbed)).not.toContain(secret);
-    expect(itemsFromLine("not json", 0)).toEqual([]);
+    expect(readLine("not json", 0).items).toEqual([]);
   });
 });
 
@@ -42,25 +42,25 @@ describe("thinking and images in a subagent transcript", () => {
   const entry = (type: string, content: unknown) => JSON.stringify({ type, timestamp: "2026-11-15T10:00:00.000Z", message: { role: type, content } });
   const png = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgoAAAA=" } };
   it("non-empty thinking is an item, clipped like text; empty or redacted thinking is nothing", () => {
-    const items = itemsFromLine(entry("assistant", [{ type: "thinking", thinking: "Check the pager first.", signature: "s" },
-      { type: "thinking", thinking: "  ", signature: "s" }, { type: "redacted_thinking", data: "opaque" }, { type: "text", text: "On it." }]), 10);
+    const items = readLine(entry("assistant", [{ type: "thinking", thinking: "Check the pager first.", signature: "s" },
+      { type: "thinking", thinking: "  ", signature: "s" }, { type: "redacted_thinking", data: "opaque" }, { type: "text", text: "On it." }]), 10).items;
     expect(items).toEqual([
       { kind: "thinking", id: "10:0", text: "Check the pager first.", truncated: false, ts: Date.parse("2026-11-15T10:00:00.000Z") },
       { kind: "text", id: "10:3", text: "On it.", truncated: false, ts: Date.parse("2026-11-15T10:00:00.000Z") },
     ]);
-    const [long] = itemsFromLine(entry("assistant", [{ type: "thinking", thinking: "t".repeat(9_000) }]), 20);
+    const [long] = readLine(entry("assistant", [{ type: "thinking", thinking: "t".repeat(9_000) }]), 20).items;
     expect(long).toMatchObject({ kind: "thinking", truncated: true });
   });
 
   it("an image in a tool result is counted, never written as text or carried", () => {
-    const [result] = itemsFromLine(entry("user", [{ type: "tool_result", tool_use_id: "t1", content: [{ type: "text", text: "saved" }, png, png] }]), 30);
+    const [result] = readLine(entry("user", [{ type: "tool_result", tool_use_id: "t1", content: [{ type: "text", text: "saved" }, png, png] }]), 30).items;
     expect(result).toMatchObject({ kind: "result", output: "saved", images: 2 });
     expect(JSON.stringify(result)).not.toContain("[image]");
     expect(JSON.stringify(result)).not.toContain("iVBORw0KGgo");
-    const [only] = itemsFromLine(entry("user", [{ type: "tool_result", tool_use_id: "t2", content: [png] }]), 40);
+    const [only] = readLine(entry("user", [{ type: "tool_result", tool_use_id: "t2", content: [png] }]), 40).items;
     expect(only).toMatchObject({ output: "", images: 1 });
     // Other non-text parts keep their [type] label.
-    const [doc] = itemsFromLine(entry("user", [{ type: "tool_result", tool_use_id: "t3", content: [{ type: "document", source: {} }] }]), 50);
+    const [doc] = readLine(entry("user", [{ type: "tool_result", tool_use_id: "t3", content: [{ type: "document", source: {} }] }]), 50).items;
     expect(doc).toMatchObject({ output: "[document]" });
     expect(doc).not.toHaveProperty("images");
   });
@@ -77,15 +77,15 @@ describe("messages sent while the subagent is busy (queued_command)", () => {
     message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "Tests 13 passed" }, { type: "text", text: "One more bug: do it as its own PR." }] } });
   const otherAttachment = JSON.stringify({ type: "attachment", attachment: { type: "edited_text_file", filename: "/x" }, timestamp: "2026-11-15T01:15:26.000Z" });
   it("a queued_command attachment is a message to the subagent, with its prompt and time", () => {
-    expect(itemsFromLine(queued, 500)).toEqual([{ kind: "message", id: "500:queued", text: "One more bug: do it as its own PR.", truncated: false, ts: Date.parse("2026-11-15T01:15:25.588Z") }]);
+    expect(readLine(queued, 500).items).toEqual([{ kind: "message", id: "500:queued", text: "One more bug: do it as its own PR.", truncated: false, ts: Date.parse("2026-11-15T01:15:25.588Z") }]);
   });
   it("the api-request-blob copy and other attachments show nothing (no duplicate message or result)", () => {
-    expect(itemsFromLine(blob, 900)).toEqual([]);
-    expect(itemsFromLine(otherAttachment, 950)).toEqual([]);
+    expect(readLine(blob, 900).items).toEqual([]);
+    expect(readLine(otherAttachment, 950).items).toEqual([]);
   });
   it("in order: the result, then the message — which splits the run of calls like any message", () => {
     const tool = JSON.stringify({ type: "assistant", timestamp: "2026-11-15T01:15:20.000Z", message: { content: [{ type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "npm test" } }] } });
-    const items = [tool, toolResult, queued, blob].flatMap((line, i) => itemsFromLine(line, i * 100 + 1));
+    const items = [tool, toolResult, queued, blob].flatMap((line, i) => readLine(line, i * 100 + 1).items);
     expect(groupRows(viewRows(items)).map((b) => b.kind)).toEqual(["tool", "message"]);
   });
   it("the main chat's inline calls never pick these up (its own history has the messages)", () => {
@@ -220,8 +220,8 @@ describe("readSubagentPage", () => {
     expect(long).toMatchObject({ truncated: true });
     expect(long.text).toHaveLength(BRIEF_LIMIT);
     // Harness reminders on a user entry are not a message; tool results stay results.
-    const mixed = itemsFromLine(JSON.stringify({ type: "user", message: { content: [{ type: "text", text: "<system-reminder>x</system-reminder>" },
-      { type: "tool_result", tool_use_id: "t9", content: "out" }] } }), 50);
+    const mixed = readLine(JSON.stringify({ type: "user", message: { content: [{ type: "text", text: "<system-reminder>x</system-reminder>" },
+      { type: "tool_result", tool_use_id: "t9", content: "out" }] } }), 50).items;
     expect(mixed.map((i) => i.kind)).toEqual(["result"]);
   });
 

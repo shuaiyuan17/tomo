@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { itemsFromLine } from "../src/web/subagent-reader.js";
+import { readLine } from "../src/web/subagent-reader.js";
 import { MEMORY_CHECK_LIST_PREAMBLE } from "../src/agent/tool-summary.js";
 
 // Each kind of block a transcript line can hold, as the view items it becomes,
@@ -27,19 +27,19 @@ describe("a line's blocks as view items", () => {
   ];
 
   it("without a timestamp or a tool id", () => {
-    expect(JSON.stringify(itemsFromLine(line("assistant", assistant), 3), null, 1)).toMatchSnapshot();
-    expect(JSON.stringify(itemsFromLine(line("user", user), 0), null, 1)).toMatchSnapshot();
+    expect(JSON.stringify(readLine(line("assistant", assistant), 3).items, null, 1)).toMatchSnapshot();
+    expect(JSON.stringify(readLine(line("user", user), 0).items, null, 1)).toMatchSnapshot();
   });
 
   it("with a timestamp", () => {
-    expect(JSON.stringify(itemsFromLine(line("assistant", assistant, TS), 3), null, 1)).toMatchSnapshot();
-    expect(JSON.stringify(itemsFromLine(line("user", user, TS), 0), null, 1)).toMatchSnapshot();
+    expect(JSON.stringify(readLine(line("assistant", assistant, TS), 3).items, null, 1)).toMatchSnapshot();
+    expect(JSON.stringify(readLine(line("user", user, TS), 0).items, null, 1)).toMatchSnapshot();
   });
 
   it("through a redaction that withholds a call reaching memory/private", () => {
     const redact = { input: (raw: Record<string, unknown>) => ({ ...raw, hidden: true }), output: (t: string) => t.replaceAll("a", "*"),
       reachesPrivate: (name: string) => name === "Read", activities: true };
     const blocks = [{ type: "tool_use", id: "r1", name: "Read", input: { file_path: "/x/memory/private/a.md" } }, { type: "tool_use", id: "g1", name: "Grep", input: { pattern: "a" } }];
-    expect(JSON.stringify(itemsFromLine(line("assistant", blocks, TS), 1, redact), null, 1)).toMatchSnapshot();
+    expect(JSON.stringify(readLine(line("assistant", blocks, TS), 1, redact).items, null, 1)).toMatchSnapshot();
   });
 });

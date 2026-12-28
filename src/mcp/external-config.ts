@@ -48,14 +48,6 @@ export interface ExternalMcpInspection {
   missingEnv: Record<string, string[]>;
 }
 
-/** Parse `mcpServers`, dropping what cannot work. See `inspectExternalMcpServers` for the reasons. */
-export function parseExternalMcpServers(
-  raw: unknown,
-  env: Env = process.env,
-): Record<string, ExternalMcpServerConfig> {
-  return inspectExternalMcpServers(raw, env).servers;
-}
-
 /** Disabled entries are left out silently. A `url` without `type` is http, as other clients read it. */
 export function inspectExternalMcpServers(raw: unknown, env: Env = process.env): ExternalMcpInspection {
   const result: ExternalMcpInspection = { servers: {}, problems: [], problemByServer: {}, missingEnv: {} };

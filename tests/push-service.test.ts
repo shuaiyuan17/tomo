@@ -6,7 +6,7 @@ import { parsePushSettings, RELAY_CREDENTIAL, splitRelayLine } from "../src/conf
 import { issues } from "../src/config/validate.js";
 import { saveRelay } from "../src/cli/config/push.js";
 import { CONFIG_PATH, saveConfig } from "../src/cli/config/shared.js";
-import { MemoryBackend } from "../src/credentials/store.js";
+import { MemoryBackend } from "./helpers/memory-credential-backend.js";
 import { log } from "../src/logger.js";
 import { PushDevices } from "../src/push/devices.js";
 import { PRESENCE_TTL_MS, WebPresence } from "../src/push/presence.js";

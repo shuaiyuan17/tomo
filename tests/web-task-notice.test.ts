@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BACKGROUND_TASK_TOOL, mayHoldToolBlocks, SUBAGENT_MESSAGE_TOOL, taskNotice } from "../src/web/sdk-transcript.js";
-import { itemsFromLine } from "../src/web/subagent-reader.js";
+import { readLine } from "../src/web/subagent-reader.js";
 import { toolItemsFromLine } from "../src/web/session-tools.js";
 import { toolTitle } from "../src/agent/tool-summary.js";
 import { groupSummary, viewRows, type ToolRow } from "../web/src/subagent.js";
@@ -31,7 +31,7 @@ describe("task notifications: a background task reporting back", () => {
   it("becomes a titled step that opens to the report, in the main chat and the subagent view", () => {
     const text = line([{ type: "text", text: NOTICE }]);
     expect(mayHoldToolBlocks(text)).toBe(true);
-    for (const items of [toolItemsFromLine(text, 500), itemsFromLine(text, 500)]) {
+    for (const items of [toolItemsFromLine(text, 500), readLine(text, 500).items]) {
       expect(items).toEqual([
         { kind: "tool", id: "500:notice", toolUseId: "notice:500", name: SUBAGENT_MESSAGE_TOOL, summary: "Message from subagent · Study model picker", input: "", inputTruncated: false, ts: Date.parse("2026-11-15T04:00:00.000Z") },
         { kind: "result", id: "500:notice-result", toolUseId: "notice:500", output: "The picker is in. Nine tests pass.", truncated: false, isError: false, ts: Date.parse("2026-11-15T04:00:00.000Z") },

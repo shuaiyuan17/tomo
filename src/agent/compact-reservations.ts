@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { log } from "../logger.js";
 import { ALLOW, deny, type ToolGate } from "../runtime/tool-gate.js";
-import { asPreToolUseHook, claudeToolCall } from "./claude-tool-call.js";
+import { asPreToolUseHook } from "./claude-tool-call.js";
 import { isBackgroundSubagentLaunch } from "./spawn-gate.js";
 
 /**
@@ -192,14 +192,6 @@ export class CompactReservations {
     }
     return r;
   }
-}
-
-/**
- * Would this Claude tool call start a background task? The call's
- * `background`, as `claudeToolCall` works it out.
- */
-export function startsBackgroundTask(toolName: string, toolInput: unknown): boolean {
-  return claudeToolCall(toolName, toolInput).background;
 }
 
 /**

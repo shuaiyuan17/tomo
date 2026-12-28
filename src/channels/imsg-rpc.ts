@@ -86,6 +86,8 @@ export interface ImsgRpcDeps {
   onWatchMessage(data: Record<string, unknown>, generation: number): Promise<void>;
   /** Called once per stretch in which restarts ran out and -32004 refusals go through. */
   onLaneRestartsExhausted?(info: { restarts: number; windowMs: number }): void;
+  /** chat.db's newest rowid (0 for an empty table); undefined when it cannot be read. */
+  newestRowId?(): number | undefined;
 }
 
 /** True for imsg's -32004 "Mutation lane blocked" error response. */
@@ -147,6 +149,8 @@ export class ImsgRpcClient {
   private lastCapabilityProbeError: unknown = null;
   /** Exclusive chat.db rowid cursor; watch resubscribes after this row. */
   private lastRowId = 0;
+  /** See firstSubscribeFloor. */
+  private subscribeFloor: number | undefined;
   /** The cursor file exists and would not read: it is not written this run (see loadCursor). */
   private cursorUnreadable = false;
   private cursorPersistFailing = false;
@@ -295,16 +299,17 @@ export class ImsgRpcClient {
     this.watchSpawnedAt = Date.now();
 
     // From the persisted cursor, so rows that arrived while down replay (the dedupe drops repeats).
+    const since = this.lastRowId > 0 ? this.lastRowId : this.firstSubscribeFloor();
     try {
       const result = await conn.request("watch.subscribe", {
         attachments: true,
         convert_attachments: true,
         include_reactions: true,
-        ...(this.lastRowId > 0 ? { since_rowid: this.lastRowId } : {}),
+        ...(since !== undefined ? { since_rowid: since } : {}),
       });
       const subscription = result.subscription;
       this.subscriptionId = typeof subscription === "number" ? subscription : null;
-      log.info({ subscription: this.subscriptionId, sinceRowId: this.lastRowId || undefined }, "imsg watch subscribed");
+      log.info({ subscription: this.subscriptionId, sinceRowId: since }, "imsg watch subscribed");
     } catch (err) {
       // The subscribe failed (FDA missing, startup error, ...): kill the child
       // before propagating, or it leaks as a live `imsg rpc` process.
@@ -315,6 +320,25 @@ export class ImsgRpcClient {
       conn.kill("subscribe failed");
       throw err;
     }
+  }
+
+  /**
+   * With no cursor yet (no row handled, or a cursor file that would not read):
+   * chat.db's newest row as read at the first subscribe, kept, not imsg's own
+   * "now" at each subscribe, so a child restart before the first row replays
+   * what arrived meanwhile. Persisted as the cursor when there is a row, which
+   * covers a daemon restart too. Undefined (imsg's "now") while chat.db cannot
+   * be read; imsg takes 0, its minimum, for an empty table.
+   */
+  private firstSubscribeFloor(): number | undefined {
+    if (this.subscribeFloor === undefined) {
+      this.subscribeFloor = this.deps.newestRowId?.();
+      if (this.subscribeFloor !== undefined && this.subscribeFloor > this.lastRowId) {
+        this.lastRowId = this.subscribeFloor;
+        this.persistCursor();
+      }
+    }
+    return this.subscribeFloor;
   }
 
   private handleChildDown(conn: ImsgRpcConnection, reason: string): void {

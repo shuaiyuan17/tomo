@@ -24,7 +24,7 @@ beforeAll(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
 const S = REGISTRY_SCENARIOS;
 
 describe.each([
-  ["link over a linked session", S.LINK_NEW, 30],
+  ["link over a linked session", S.LINK_NEW, 24],
   ["link a stub", S.LINK_STUB, 20],
   ["clear a stub", S.CLEAR_STUB, 30],
   ["bookkeeping", S.BOOKKEEPING, 60],

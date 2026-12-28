@@ -118,3 +118,10 @@ export function newestInboundRowAfter(
   if (typeof value === "bigint") return Number(value);
   return typeof value === "number" ? value : null;
 }
+
+/** The newest row of any kind (Tomo's own included); 0 for an empty table. Read-only. */
+export function newestRowId(db: { prepare(sql: string): { get(...params: unknown[]): Record<string, unknown> | undefined } }): number {
+  const value = db.prepare("SELECT MAX(ROWID) AS rowId FROM message").get()?.rowId;
+  if (typeof value === "bigint") return Number(value);
+  return typeof value === "number" ? value : 0;
+}

@@ -72,27 +72,32 @@ function keyedScenario(name: string, file: string, field: string, good: Record<s
   };
 }
 
+/** What the command answers: a change the store holds unsaved is said to hold only until a restart, so it is not an ok. */
+function answer(store: { hasUnsaved(): boolean }): void {
+  if (store.hasUnsaved()) throw new Error("not saved: holds until a restart");
+}
+
 const GROUP_A = "telegram:-100";
 const GROUP_B = "telegram:-200";
 
 /** `/pause` in a second group. */
 const PAUSE = keyedScenario("pause", "pauses.json", "pauses", { [GROUP_A]: { pausedAt: 1, pausedBy: "Bea" } },
-  (path) => { new PauseStore(path).pause(GROUP_B, "Cy", 2); },
+  (path) => { const s = new PauseStore(path); s.pause(GROUP_B, "Cy", 2); answer(s); },
   (path) => { new PauseStore(path); });
 
 /** `/resume` in the paused group. */
 const RESUME = keyedScenario("resume", "pauses.json", "pauses", { [GROUP_A]: { pausedAt: 1, pausedBy: "Bea" } },
-  (path) => { new PauseStore(path).resume(GROUP_A); },
+  (path) => { const s = new PauseStore(path); s.resume(GROUP_A); answer(s); },
   (path) => { new PauseStore(path); });
 
 /** `/summon` in a second group. */
 const SUMMON = keyedScenario("summon", "summons.json", "summons", { [GROUP_A]: { identity: "alex", summonedAt: 1, lastActivityAt: 1 } },
-  (path) => { new SummonStore(path).set(GROUP_B, "alex"); },
+  (path) => { const s = new SummonStore(path); s.set(GROUP_B, "alex"); answer(s); },
   (path) => { new SummonStore(path); });
 
 /** `/dismiss` of the summoned group. */
 const DISMISS = keyedScenario("dismiss", "summons.json", "summons", { [GROUP_A]: { identity: "alex", summonedAt: 1, lastActivityAt: 1 } },
-  (path) => { new SummonStore(path).delete(GROUP_A); },
+  (path) => { const s = new SummonStore(path); s.delete(GROUP_A); answer(s); },
   (path) => { new SummonStore(path); });
 
 export const KEYED_SCENARIOS = { PAUSE, RESUME, SUMMON, DISMISS };

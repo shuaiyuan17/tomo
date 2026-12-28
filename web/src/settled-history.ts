@@ -38,9 +38,13 @@ export function useSettledHistory(history: HistoryPage, blocks: ReadonlyArray<{ 
   }, [held, history, tick]);
   useEffect(() => {
     const { ids, at } = came.current, now = performance.now();
-    for (const block of blocks) if (!ids.has(block.id)) at.set(blockKey(block), now);
+    const keys = blocks.filter((block) => !ids.has(block.id)).map(blockKey);
+    for (const key of keys) at.set(key, now);
     came.current.ids = new Set(blocks.map((block) => block.id));
     if (!blocks.length) at.clear();
+    // A block's fade starts with the frame that first paints it, which a long task can hold back. Not cancelled
+    // when the blocks change before it: it only writes into this ref.
+    if (keys.length) requestAnimationFrame(() => { const painted = performance.now(); for (const key of keys) if (at.get(key) === now) at.set(key, painted); });
   }, [blocks]);
   return shown.current;
 }

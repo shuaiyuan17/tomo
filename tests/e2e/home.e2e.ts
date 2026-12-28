@@ -482,7 +482,8 @@ it("below 1440px the room is never squeezed between both side columns: the one o
     await browserExpect.poll(() => page.locator("#tasks-rail").evaluate((el) => getComputedStyle(el).marginRight)).toBe("0px");
     const railFull = (await page.locator("#tasks-rail").boundingBox())!.width;
     const swap = await slideFrames(page, '[data-testid="home-room"]', "#tasks-rail", () => chat.click());
-    expect(swap.filter((frame) => frame.shown > 2 && frame.shown < railFull - 2).length, swap.map((frame) => frame.shown).join(",")).toBeGreaterThan(0);
+    expect(swap.midway?.shown, swap.frames.map((frame) => frame.shown).join(",")).toBeGreaterThan(2);
+    expect(swap.midway!.shown).toBeLessThan(railFull - 2);
     await browserExpect.poll(() => widths(page)).toEqual({ roomy: true, chat: true, rail: false, sideways: false });
     await browserExpect(page.locator("#tasks-rail")).toBeAttached();
     if (width === 1280) {

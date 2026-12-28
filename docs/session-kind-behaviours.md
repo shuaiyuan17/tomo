@@ -34,6 +34,7 @@ A cell shows the file of the test that pins it. The data file has the exact test
 
 | Behaviour | Owner `dm:` | Summoned | Group | Task | Space | Legacy DM |
 |---|---|---|---|---|---|---|
+| Private chat provider chosen in `tomo init` | init-opencode | n/a | n/a | n/a | n/a | n/a |
 | Reply target | agent-inbound-entry | agent-inbound-entry | agent-inbound-entry | subsessions-agent | web-spaces | agent-inbound-entry |
 | Steer | agent-inbound-entry | agent-prompt-variant | group-strict-delivery | subsessions-mid-turn-input | web-spaces | agent-inbound-entry |
 | Stop | web-turn-signals | web-stop-agent | web-stop-agent | subsessions-agent | web-spaces | web-turn-signals |
@@ -51,28 +52,19 @@ A cell shows the file of the test that pins it. The data file has the exact test
 | Sub-session start | spawn-on-owners-word | group-subsessions | group-subsessions | audience-matrix | audience-matrix | n/a |
 | Cron | agent-cron | cron-mcp-tools | cron-mcp-tools | subsessions-agent | audience-matrix | owner-migration-golden |
 
-Why the legacy column is mostly n/a: a raw DM key is history. The owner's messages run on `dm:`, which `tests/audience-matrix.test.ts` pins. A raw key stays live only while an adoption is deferred, and it then behaves as a private chat.
+The legacy column: a raw DM key is history. The owner's messages run on `dm:`, which `tests/audience-matrix.test.ts` pins. A raw key stays live only while the owner's adoption of it is deferred, and it then behaves as the owner's private chat: the behaviours a turn on it has are pinned on it, and the rest are n/a.
 
 ## Questions for the owner
 
-There are 17 undecided cells. Each is a question with a recommendation, and nothing here decides it in code. When you decide one, write its test, put the file and title in the cell, and remove the question.
-
-### The summoned group
-
-**Not undecided, but a choice to consider: `lcm_*` on a barred turn.** Compaction during a summoned turn is decided and pinned. The rollup nudge is deferred while a group is summoned in (`lcm/runner.ts`, pinned by `lcm-runner.test.ts`), and a nudge that carries the memory step is dropped if a summon starts. The forced compaction's memory-pass note is held from summoned turns (owner-audience). A summoned group's words are recorded as `from:group`. The one path left is the model calling `lcm_rollup` itself on a summoned turn. That summarises DM history already in the session's context, so it is no audience leak. *Optional:* deny `lcm_rollup` and `lcm_prune` on a barred turn, so only the owner's own turns rewrite the owner's history.
-
-### The group
-
-### The space
+One cell is undecided: a question with a recommendation, and nothing here decides it in code. When it is decided, write its test, put the file and title in the cell, and remove the question.
 
 **`notices × space`: where should a space's held-back failure go?**
 
 - *Today:* to the owner's private chat, labelled as the space's, with no `/rewind` hint (pinned by `tests/audience-session-kinds.test.ts`).
-- *Recommendation:* show it in the space's own web feed instead, since the space has no chat. The alternative is to keep the private chat and pin it.
+- *Why it is not simply moved:* the space's web feed has no way in for it. The web outlet only answers a request, and a held-back failure answers none, so the feed needs an entry of its own: a new outlet (with its audience-matrix row) and a feed entry the iOS app reads.
+- *Recommendation:* show it in the space's own feed, since the space has no chat, as a change of its own that adds that entry. Until then it stays in the private chat.
 
-### The legacy DM key
-
-These matter only while an owner's adoption of a legacy key is deferred.
+A choice outside the table: **`lcm_*` on a barred turn.** The rollup nudge is deferred while a group is summoned in (`lcm/runner.ts`, pinned by `lcm-runner.test.ts`), a nudge that carries the memory step is dropped if a summon starts, and the forced compaction's memory-pass note is held from summoned turns (owner-audience). A summoned group's words are recorded as `from:group`. The one path left is the model calling `lcm_rollup` itself on a summoned turn. That summarises DM history already in the session's context, so it is no audience leak. *Optional:* deny `lcm_rollup` and `lcm_prune` on a barred turn, so only the owner's own turns rewrite the owner's history.
 
 ## How to add a row or a column
 

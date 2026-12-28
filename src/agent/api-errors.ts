@@ -1,5 +1,6 @@
 import { ownerLocale, ownerT, type Locale, type OwnerText } from "../i18n/index.js";
 import type { SdkErrorKind } from "./sdk-signals.js";
+import { defuseAttachmentTags } from "./text-utils.js";
 
 /** CLI error frames do not always include an HTTP status code. */
 export function isSafeguardError(text: string): boolean {
@@ -9,8 +10,16 @@ export function isSafeguardError(text: string): boolean {
 /** Which turn's error a chat sees: a reply, a cron job, a continuity heartbeat; `bare` has no prefix. */
 export type VisibleErrorKind = "reply" | "cron" | "continuity" | "bare";
 
-/** A failed turn's chat line: prefix, the detail as it came, and a /rewind or sign-in hint where it applies; "en" is also next turn's error note. */
-export function formatVisibleError(kind: VisibleErrorKind, detail: string, locale: Locale = ownerLocale()): OwnerText {
+/**
+ * A failed turn's chat line: prefix, the detail as it came, and a /rewind or
+ * sign-in hint where it applies; "en" is also next turn's error note. Every
+ * outlet that shows an error takes it from here, so a line of the detail that
+ * opens on an attachment tag (an API error quoting a path) is defused here:
+ * a send that reads tags would attach the file, and the history reader would
+ * show the line as a missing file in place of the words.
+ */
+export function formatVisibleError(kind: VisibleErrorKind, given: string, locale: Locale = ownerLocale()): OwnerText {
+  const detail = defuseAttachmentTags(given);
   const t = ownerT("notices", locale);
   const error = isSafeguardError(detail) ? t("error.rewindHint", { error: detail })
     // The CLI's own words say "run /login", which only works in a Telegram or

@@ -1209,9 +1209,8 @@ export class TurnRunner {
     if (!turnId || !partial.turnIds.includes(turnId)) return;
     const withError = spec.errors.thrown === "deliver" && !isSuppressed(spec.delivery);
     // The error rides the reply's own send, whose text is read for MEDIA:/
-    // STICKER: tags, so any tag in it (an API error quoting a path) is
-    // defused here and never sends a file.
-    const visibleError = withError ? defuseAttachmentTags(formatVisibleError(spec.errors.visibleError, shortErrorMessage(err))) : undefined;
+    // STICKER: tags: formatVisibleError defuses any in it.
+    const visibleError = withError ? formatVisibleError(spec.errors.visibleError, shortErrorMessage(err)) : undefined;
     // Joined only for a text-only reply that fits one message on every channel
     // and does not end on a bare NO_REPLY: split, the error would be lost or doubled.
     const joined = visibleError ? `${partial.outgoing}\n\n${visibleError}` : undefined;

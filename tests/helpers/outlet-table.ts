@@ -59,7 +59,7 @@ export const OUTLETS: OutletRow[] = [
       P2: "n/a: an error is never a sentinel; a NO_REPLY line inside an error is the error's own text and never silences the reply",
       P3: "n/a: the API's and the CLI's own error line is shown on purpose, under the translated prefix (formatVisibleError)",
       P4: NO_FILE,
-      P5: "pinned: OP1: a lone error's tag-shaped line reads back as a missing file",
+      P5: "checked",
       P6: NOT_GROUP,
     },
   },

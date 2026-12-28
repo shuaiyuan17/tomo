@@ -582,14 +582,6 @@ const PROBES: Record<string, () => Promise<void>> = {
 
 /** Today's behaviour of each pinned cell: what a fix changes. Each probe of a pinned cell throws today. */
 const TODAY: Record<string, () => Promise<void>> = {
-  "reply-error × P5": async () => {
-    const w = await world();
-    const p = w.picture();
-    mockSdk.responseFn = () => { mockSdk.nextResult = apiError(`API Error: 400 could not read\nMEDIA:${p}`); return []; };
-    await w.owner("go");
-    expect(w.tg.sent.at(-1)!.text).toContain(`\nMEDIA:${p}`);
-    expect((await w.history()).at(-1)).toContain("could not read\nMEDIA:web:gone");
-  },
   "send-direct × P2": async () => {
     const w = await world();
     await directSilenceAndMarkers(w);

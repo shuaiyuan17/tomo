@@ -25,7 +25,7 @@ A cell is `checked` (a probe drives the outlet's real path with adversarial inpu
 | Outlet | Finalised in | P1 | P2 | P3 | P4 | P5 | P6 |
 |---|---|---|---|---|---|---|---|
 | `reply`: a turn's reply blocks in a chat | `prepareReplyBlock`, `DeliveryPipeline` | checked | checked | n/a | checked | checked | n/a |
-| `reply-error`: a failed turn's error, alone or under the cut-off reply | `formatVisibleError`, `TurnRunner` | checked | n/a | n/a | n/a | OP1 | n/a |
+| `reply-error`: a failed turn's error, alone or under the cut-off reply | `formatVisibleError` (tags defused), `TurnRunner` | checked | n/a | n/a | n/a | checked | n/a |
 | `web-live`: the web channel's live blocks | `WebChannel.deliver`, `OutgoingMediaStore.file` | checked | checked | n/a | checked | n/a | n/a |
 | `history`: the record through the history and tools APIs | the record writers; `OutgoingMediaStore.rewrite`, `readSessionTools` | checked | checked | n/a | checked | checked | n/a |
 | `push`: a notification on the owner's phone | `Doorbell`, `PushBell` | checked | checked | n/a | n/a | n/a | n/a |
@@ -41,7 +41,7 @@ A cell is `checked` (a probe drives the outlet's real path with adversarial inpu
 | `shelf`: files Tomo made for the owner | the Shelf routes | n/a | n/a | n/a | n/a | n/a | n/a |
 | `watch`: `tomo watch` and the log | the watch bus, the logger | n/a | n/a | n/a | n/a | n/a | n/a |
 
-In all, 16 outlets × 6 properties: 23 checked, 4 pinned, 6 via another row, 63 n/a.
+In all, 16 outlets × 6 properties: 24 checked, 3 pinned, 6 via another row, 63 n/a.
 
 The probes use generated inputs where a parser decides: a tag at a line's start (zero to three spaces, quoted or bare, after words or a list) against ten shapes that are not a tag (mid-line, lower and title case, four spaces in, fenced, a code span, quoted, a full-width colon, a zero-width space before it, a relative path); `NO_REPLY` in three cases with odd spacing, alone, after a reply, after a tool call; the CLI's interruption note in both forms, as a string or a block, padded.
 
@@ -58,10 +58,6 @@ The meta tests read `src/` with the TypeScript checker (`tests/helpers/audience-
 | `WEB_EVENTS` | Every member of the `WebEvent` union, by its `type` | An event published outside that type |
 
 ## Open findings
-
-### OP1: a lone error's tag-shaped line reads back as a missing file
-
-An API or CLI error whose text has a line opening on `MEDIA:` goes to the chat as written when it is sent alone, and is recorded as written; the web history then reads the line as an attachment and shows "no longer available" in place of the words. Under a cut-off reply the same error is defused. No file goes out either way.
 
 ### OP2: `send_message` direct does not run the scaffold filter
 

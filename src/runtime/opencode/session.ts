@@ -22,6 +22,7 @@
  * have no timeout ("Shell timeout"). Not here: background tasks, live
  * tooling, steering, retraction.
  */
+import { geminiRefusalText, type GeminiRefusal } from "../../agent/api-errors.js";
 import { renderResponseBlocks, type ResponseBlock } from "../../agent/block-render.js";
 import { EMPTY_REPLY, EXECUTION_ERROR_RESPONSE, SdkResultError, SteerDeclinedError, TurnInterruptedError, type QueryResult } from "../../agent/sdk-result.js";
 import { DELIVERY_TIMEOUT_MS, formatTimeout, normalizeTimeoutMs, queryTimeoutError } from "../../agent/turn-timeouts.js";
@@ -559,7 +560,7 @@ export class OpencodeSession implements RuntimeSession {
         return;
       case "session.execution.failed":
         if (await this.recoverFromOverflow(turn, data.error)) return;
-        await this.finish(turn, { kind: "failed", detail: errorDetail(data.error) });
+        await this.finish(turn, { kind: "failed", detail: errorDetail(data.error), error: data.error });
         return;
       case "session.execution.interrupted":
         await this.finish(turn, { kind: "interrupted", detail: `interrupted: ${typeof data.reason === "string" ? data.reason : "unknown"}` });
@@ -839,13 +840,13 @@ export class OpencodeSession implements RuntimeSession {
   }
 
   /** The execution ended: usage, the context reading, then the turn's promise. */
-  private async finish(turn: Turn, end: { kind: "succeeded" } | { kind: "failed" | "interrupted"; detail: string }): Promise<void> {
+  private async finish(turn: Turn, end: { kind: "succeeded" } | { kind: "failed" | "interrupted"; detail: string; error?: unknown }): Promise<void> {
     // The end can be read before `sessions.prompt` returned.
     this.handOff(turn);
     const stopped = end.kind === "interrupted" && turn.stopRequested;
     const failure = end.kind === "succeeded" || stopped
       ? null
-      : new SdkResultError(EXECUTION_ERROR_RESPONSE, "error_during_execution", [end.detail], turn.steps);
+      : executionError(end, turn.model ?? this.deps.model, turn.steps);
     // What a step said before the owner's Stop cut it short is in OpenCode's conversation, so the owner gets it. What a
     // step of a failed execution said and never saw stand is not handed on.
     if (failure) turn.held = [];
@@ -1247,14 +1248,14 @@ export function isOverflowError(error: unknown): boolean {
   const { message, response } = error as { message?: unknown; response?: { body?: unknown } };
   const body = response?.body;
   const text = `${typeof message === "string" ? message : ""}\n${typeof body === "string" ? body : body === undefined ? "" : JSON.stringify(body)}`;
-  return /context_length_exceeded|maximum context length|prompt is too long|exceeds? the context window|input is too long for (?:the )?requested model|context window exceeded/i.test(text);
+  return /context_length_exceeded|maximum context length|prompt is too long|exceeds? the context window|input is too long for (?:the )?requested model|context window exceeded|input token count.*exceeds the maximum/i.test(text);
 }
 
-/** The window an overflow error names ("maximum context length is N tokens"), if it names one. */
+/** The window an overflow error names ("maximum context length is N tokens", Google's "maximum number of tokens allowed (N)"), if it names one. */
 function overflowWindow(error: unknown): number | undefined {
   const message = (error as { message?: unknown } | null)?.message;
-  const match = typeof message === "string" ? /maximum context length is (\d+) tokens/i.exec(message) : null;
-  const window = match ? Number(match[1]) : NaN;
+  const match = typeof message === "string" ? /maximum context length is (\d+) tokens|maximum number of tokens allowed \(?(\d+)/i.exec(message) : null;
+  const window = match ? Number(match[1] ?? match[2]) : NaN;
   return Number.isFinite(window) && window > 0 ? window : undefined;
 }
 
@@ -1271,6 +1272,25 @@ function overflowNote(outcome: ForceCompactOutcome, lcmTools: boolean): string {
     "The message before this note is still unanswered: carry on with it now, as you would have.",
     ...(outcome.reachedSafe ? [] : [lcmTools ? "Context is still high: keep this turn short, and roll up or prune when you can." : "Context is still high: keep this turn short."]),
   ].join("\n"));
+}
+
+/** What a failed execution rejects its turn with: a Gemini refusal the owner can act on says so, anything else is the general error. */
+function executionError(end: { detail: string; error?: unknown }, model: string, steps: number): SdkResultError {
+  const refusal = model.startsWith("google/") ? geminiRefusal(end.error) : undefined;
+  if (!refusal) return new SdkResultError(EXECUTION_ERROR_RESPONSE, "error_during_execution", [end.detail], steps);
+  // `nothingRan` false: OpenCode has made its own retries, and another try on the same key ends the same.
+  return new SdkResultError(geminiRefusalText(refusal), "error_during_execution", [end.detail], steps,
+    { kind: refusal === "quota" ? "billing_error" : "authentication_failed", nothingRan: false });
+}
+
+/** OpenCode's `provider.auth` covers a bad key and a refused project alike: Google answers 403 for the second, and for a key it has blocked. */
+function geminiRefusal(error: unknown): GeminiRefusal | undefined {
+  if (error === null || typeof error !== "object") return undefined;
+  const { type, message, status } = error as { type?: unknown; message?: unknown; status?: unknown };
+  if (type === "provider.quota" || type === "provider.rate-limit") return "quota";
+  if (type !== "provider.auth") return undefined;
+  const keyItself = typeof message === "string" && /api key (?:not valid|not found|expired|was reported as leaked)|valid api key/i.test(message);
+  return status === 403 && !keyItself ? "permission" : "key";
 }
 
 function errorDetail(error: unknown): string {

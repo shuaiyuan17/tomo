@@ -205,6 +205,7 @@ function taskOwnerTools(scope: CallerScope): RuntimeTool[] {
     } } : {}),
     // A group's task runs on Claude only (runtime/select.ts): no OpenCode model is offered to it.
     providerModels: config.runtimes.opencode.enabled && !taskGroupSession ? config.runtimes.opencode.models : [],
+    ...(config.subsessions.defaultModel ? { defaultModel: config.subsessions.defaultModel } : {}),
   }) : [];
 }
 

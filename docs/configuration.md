@@ -632,12 +632,27 @@ What it gets: the brief, your quoted words, the `task_*` tools (through `tomo ta
 
 ## Other agent runtimes (`runtimes`)
 
-**Set up private chat.** Choose **Google Gemini** or **ChatGPT** in `tomo init`. Setup offers to install or update OpenCode (about 360 MB), reuses a matching install, and lists models from the installed catalog. You can skip Claude entirely for this conversation. To change models, add a key or switch providers later, stop Tomo, run `tomo init` again and start Tomo. You can keep your channels and workspace without `--force`.
+**Set up private chat.** Choose **Google Gemini** or **ChatGPT** in `tomo init`. Setup offers to install or update OpenCode (about 360 MB), reuses a matching install, and lists models from the installed catalog. You can skip Claude entirely for this conversation ([what that leaves out](#without-a-claude-login)). To change models, add a key or switch providers later (back to Claude too), stop Tomo, run `tomo init` again and start Tomo. You can keep your channels and workspace without `--force`.
 
-- **Gemini** uses a [Google AI Studio API key](https://aistudio.google.com/apikey). If you have Google Cloud credits, use a project on the billing account that received them. Check billing before sending a message. Usage beyond the credits may incur charges. The first message tests provider access.
-- **ChatGPT** uses the same browser or device sign-in as `tomo login openai`.
+- **Gemini** uses a [Google AI Studio API key](https://aistudio.google.com/apikey). If you have Google Cloud credits, use a project on the billing account that received them. Check billing before sending a message. Usage beyond the credits may incur charges. The first message tests provider access: if Google refuses it, the reply says whether it is the key, its permissions or its quota, and what to do.
+- **ChatGPT** uses the same browser or device sign-in as `tomo login openai`: the browser one opens the link for you on a Mac.
 - OpenCode stores credentials in its local database under `~/.tomo/data/opencode/state` when submitted, even if you cancel a later prompt. A new Gemini key becomes active and OpenCode keeps prior credentials. Revoke unused keys in Google AI Studio. These credentials are excluded from Tomo backups.
-- Setup enables OpenCode, adds the model to `runtimes.opencode.models` and selects it for your owner session in `sessionModelOverrides`. It leaves the global Claude default and the group switch alone. Choosing Claude clears an OpenCode selection for the owner. Existing model overrides for other sessions still apply when you enable OpenCode.
+- Setup enables OpenCode, adds the model to `runtimes.opencode.models` and selects it for your owner session in `sessionModelOverrides`. It leaves the global Claude default and the group switch alone. With no Claude login it can use, setup also sets `subsessions.defaultModel` to that model, unless it is set already. Choosing Claude clears an OpenCode selection for the owner once the Claude login works (skip the login and your chat stays as it was), and asks whether tasks on an OpenCode model should go back too. Existing model overrides for other sessions still apply when you enable OpenCode.
+
+### Without a Claude login
+
+With only a Gemini key or a ChatGPT sign-in, your private chat (memory, reminders and scheduled jobs included) and the tasks you start from it work. The rest uses Claude until you change it:
+
+| Does not work | Without Claude | With a Claude login (`tomo login`) |
+|---|---|---|
+| Group chats | Turn them on in `tomo config` → Group chats, set `runtimes.opencode.groups` to `true`, `tomo restart`, then send `/model <provider/model>` in the group. A group's tasks still need Claude | Work |
+| Spaces (web UI) | Pick the model in the space's model menu | Work |
+| Nightly memory check | No other way: the night is skipped | Works |
+| Daily and weekly roll-ups, with their memory pass and upkeep | No other way. As a conversation fills up, Tomo is still asked to roll it up | Only while your private chat is on Claude: stop Tomo and choose Claude in `tomo init` |
+
+Tasks set to an OpenCode model stay on it after you sign in to Claude; `subsessions.defaultModel` changes that.
+
+### The `runtimes` block
 
 Off by default. With it on, your own DM session, and the sub-sessions you start from it, can run on another provider's model through OpenCode, an optional runtime installed with `tomo runtime install opencode`; with `groups` on too, so can group chats. Every other session stays on Claude.
 

@@ -227,6 +227,20 @@ describe("the owner's task on a listed OpenCode model", () => {
     await agent.stop();
   });
 
+  it("runs a task that names no model on subsessions.defaultModel, and task_spawn's description names it as the default", async () => {
+    const { agent } = await boot({ runtimes: ON, subsessions: { ...mockConfig.subsessions, enabled: true, defaultModel: GPT } });
+    const spawn = buildTomoInternalTools(agent.toolPorts, OWNER).find((tool) => tool.name === "task_spawn")!;
+    const description = (spawn.inputSchema.model as { description?: string }).description!;
+    expect(description).toContain(`Leave it out for ${GPT}, the default`);
+    expect(description).not.toContain("opus (default)");
+    expect(agent.subsessions!.spawn(OWNER, { title: "t", brief: "b" })).toMatchObject({ ok: true });
+    await runTurn(1, async (sessionID) => { await call(sessionID, "tomo-internal_task_finish", { report: "done" }); });
+    await waitFor(() => expect(agent.subsessions!.get("s1")).toMatchObject({ status: "finished" }));
+    expect(claudeOpened("task:s1")).toEqual([]);
+    await drainQueue(agent);
+    await agent.stop();
+  });
+
   it("names the listed models in task_spawn's description only while the switch is on", async () => {
     const description = (agent: AgentInstance) => {
       const spawn = buildTomoInternalTools(agent.toolPorts, OWNER).find((tool) => tool.name === "task_spawn")!;

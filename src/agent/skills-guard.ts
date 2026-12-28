@@ -1,6 +1,6 @@
 // canUseTool: re-allow `.claude/skills/` under bypassPermissions.
 import { config } from "../config.js";
-import { isInsideExact, pathCandidates, realResolve, realDir, bashTokens, bothReadings } from "./permission-paths.js";
+import { isInsideExact, pathCandidates, realDir, bashTokens, bothReadings, insideOnEveryReading } from "./permission-paths.js";
 
 const SKILLS_DIR = `${config.workspaceDir}/.claude/skills/`;
 
@@ -17,7 +17,7 @@ const PROTECTED_ROOTS = [`${config.workspaceDir}/.claude`, `${config.workspaceDi
  * SDK canUseTool callback: under `bypassPermissions` writes to `.claude/`,
  * `.git/` etc. still fall through here, and only `.claude/skills/` is allowed
  * back, for Tomo's skill library. An allow predicate tests containment after
- * {@link realResolve} (`..` collapsed, symlinks followed, even to a missing
+ * {@link insideOnEveryReading} (`..` collapsed, symlinks followed, even to a missing
  * target), never `startsWith`/`includes`, which `skills/../settings.local.json`
  * or a mention after an `rm` would pass.
  */
@@ -54,21 +54,18 @@ function namesProtectedPath(cmd: string): boolean {
   return bashTokens(cmd).some((token) => /(^|[/=])\.(claude|git)(\/|$)/.test(token));
 }
 
-/** Does `p` really land at-or-inside `<ws>/.claude/skills`, by both readings
- *  (the kernel walks `link/..` from the link's target, the CLI's file tools
- *  tidy it away first)? Both sides are real-resolved, since the workspace may
- *  sit under a symlinked prefix. */
+/** Does `p` really land at-or-inside `<ws>/.claude/skills`, on every reading
+ *  ({@link insideOnEveryReading})? The workspace may sit under a symlinked
+ *  prefix: the root is resolved too. */
 function landsInSkills(p: string): boolean {
-  const root = realDir(SKILLS_ROOT, config.workspaceDir) ?? SKILLS_ROOT;
-  return bothReadings(p, config.workspaceDir).every((real) => real !== null && isInsideExact(real, root));
+  return insideOnEveryReading(p, config.workspaceDir, [SKILLS_ROOT]);
 }
 
-/** Does `p` really land in a protected tree OUTSIDE the skills carve-out? */
+/** Does `p` land in a protected tree OUTSIDE the skills carve-out, on any reading? */
 function landsInProtectedNonSkills(p: string): boolean {
-  const real = realResolve(p, config.workspaceDir);
-  if (real === null) return false;
   if (landsInSkills(p)) return false;
-  return PROTECTED_ROOTS.some((root) => isInsideExact(real, realDir(root, config.workspaceDir) ?? root));
+  return [false, true].some((canonical) => bothReadings(p, config.workspaceDir, canonical).some((real) =>
+    real !== null && PROTECTED_ROOTS.some((root) => isInsideExact(real, realDir(root, config.workspaceDir, canonical) ?? root))));
 }
 
 /** Words that move the shell's working directory. Every relative token after

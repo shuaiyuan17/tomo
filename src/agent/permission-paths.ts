@@ -228,6 +228,26 @@ export function bothReadings(p: string, cwd: string, canonical = false): Array<s
 }
 
 /**
+ * Is `p` inside one of `roots` however it is read? The test every allow takes.
+ * Each of {@link bothReadings}, resolved by both realpaths: Node's JS one tidies
+ * a link's own stored target (`s/../x`) before following the links in it,
+ * where the kernel (realpath(3), `canonical`) walks `..` from the target of
+ * `s`. Each root is resolved under the same flag, so a root in one spelling is
+ * compared with a path in the same. A reading that resolves nowhere is not
+ * inside.
+ */
+export function insideOnEveryReading(p: string, cwd: string, roots: readonly string[]): boolean {
+  if (roots.length === 0) return false;
+  return [false, true].every((canonical) => {
+    const spellings = roots.flatMap((root) => {
+      const real = realDir(root, cwd, canonical);
+      return real !== null && real !== root ? [root, real] : [root];
+    });
+    return bothReadings(p, cwd, canonical).every((real) => real !== null && spellings.some((r) => isInsideExact(real, r)));
+  });
+}
+
+/**
  * Resolve `raw` (absolute, not normalised) segment by segment as the kernel
  * does: a `..` steps to the parent of where a link landed. Once a prefix does
  * not exist the rest is attached lexically; a dangling link is followed.

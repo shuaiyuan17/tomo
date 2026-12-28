@@ -17,6 +17,13 @@ const tree = vi.hoisted(() => {
   // `deep` leads two folders down, inside the skills folder.
   mkdirSync(join(skills, "a", "b"), { recursive: true });
   symlinkSync(join(skills, "a", "b"), join(skills, "deep"));
+  // `third`'s stored target walks `..` after `high`: Node's JS realpath reads
+  // skills/tdir, the kernel opens .claude/tdir, outside the skills folder.
+  mkdirSync(join(ws, ".claude", "far", "d"), { recursive: true });
+  mkdirSync(join(ws, ".claude", "far", "tdir"));
+  mkdirSync(join(skills, "tdir"));
+  symlinkSync(join(ws, ".claude", "far", "d"), join(skills, "high"));
+  symlinkSync("high/../tdir", join(skills, "third"));
   return { root, ws, skills };
 });
 afterAll(() => rmSync(tree.root, { recursive: true, force: true }));
@@ -41,5 +48,10 @@ describe("skillsCanUseTool: both readings of a path", () => {
   it("approves a write through the same link that stays in the skills folder by both readings", async () => {
     expect((await skillsCanUseTool("Write", { file_path: `${tree.skills}/deep/SKILL.md`, content: "x" })).behavior).toBe("allow");
     expect((await skillsCanUseTool("Write", { file_path: `${tree.skills}/deep/../SKILL.md`, content: "x" })).behavior).toBe("allow");
+  });
+
+  it("does not approve a write the kernel puts outside the skills folder though Node's JS realpath reads it inside", async () => {
+    expect((await skillsCanUseTool("Write", { file_path: join(tree.skills, "third", "SKILL.md"), content: "x" })).behavior).toBe("deny");
+    expect((await skillsCanUseTool("Write", { file_path: join(tree.skills, "tdir", "SKILL.md"), content: "x" })).behavior).toBe("allow");
   });
 });

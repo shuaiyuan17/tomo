@@ -1155,6 +1155,9 @@ describe("isCutOf", () => {
 //   <root>/protected/inner/           the protected directory
 //   <root>/protected/out   -> <root>/open        (a link leading OUT of it)
 //   <root>/protected/deep  -> <root>/protected/inner/deeper (two folders down, inside it)
+//   <root>/protected/high  -> <root>/open/far
+//   <root>/protected/third -> high/../tdir       (stored relative: Node's JS realpath reads
+//                                                   <root>/protected/tdir, the kernel opens <root>/open/tdir)
 //   <root>/protected-sibling/         shares the name prefix, nothing else
 //   <root>/open/                      an unprotected directory
 //   <root>/open/link       -> <root>/protected   (a link leading INTO it)
@@ -1171,6 +1174,11 @@ mkdirSync(siblingDir);
 mkdirSync(openDir);
 symlinkSync(openDir, join(protectedDir, "out"));
 symlinkSync(join(protectedDir, "inner", "deeper"), join(protectedDir, "deep"));
+mkdirSync(join(openDir, "far"));
+mkdirSync(join(openDir, "tdir"));
+mkdirSync(join(protectedDir, "tdir"));
+symlinkSync(join(openDir, "far"), join(protectedDir, "high"));
+symlinkSync("high/../tdir", join(protectedDir, "third"));
 symlinkSync(protectedDir, join(openDir, "link"));
 symlinkSync(root, join(openDir, "uplink"));
 symlinkSync(protectedDir, aliasDir);
@@ -1357,6 +1365,24 @@ describe("landsInWriteRoot", () => {
     expect(landsInWriteRoot(`${protectedDir}/deep/../../file.txt`, profile(protectedDir), root)).toBe(false);
     expect(landsInWriteRoot(`${protectedDir}/deep/file.txt`, profile(protectedDir), root)).toBe(true);
     expect(landsInWriteRoot(`${protectedDir}/deep/../file.txt`, profile(protectedDir), root)).toBe(true);
+  });
+
+  it("resolves the root by each realpath with the path: a root reached through a link whose stored target is in another case", () => {
+    // Node's JS realpath keeps the case the link stores; the kernel's gives the folder's own.
+    const upper = join(root, "upper-alias");
+    symlinkSync(join(root, "PROTECTED"), upper);
+    let folds = false;
+    try { folds = statSync(join(root, "PROTECTED")).ino === statSync(protectedDir).ino; } catch { /* a disk that tells case apart */ }
+    try {
+      expect(landsInWriteRoot(join(upper, "file.txt"), profile(upper), root)).toBe(folds);
+    } finally {
+      rmSync(upper);
+    }
+  });
+
+  it("is false when the kernel's realpath leaves the root though Node's JS one stays in it: a link's stored target walks `..` after another link", () => {
+    expect(landsInWriteRoot(join(protectedDir, "third", "file.txt"), profile(protectedDir), root)).toBe(false);
+    expect(landsInWriteRoot(join(protectedDir, "tdir", "file.txt"), profile(protectedDir), root)).toBe(true);
   });
 
   it("grants a path that reaches the root through a symlink", () => {

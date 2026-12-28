@@ -1382,12 +1382,11 @@ describe("landsInWriteRoot", () => {
 
   it("resolves the root by each realpath with the path: a root reached through a link whose stored target is in another case", () => {
     // Node's JS realpath keeps the case the link stores; the kernel's gives the folder's own.
+    // On a disk that tells case apart the link dangles, and the root and the path both stay as spelled.
     const upper = join(root, "upper-alias");
     symlinkSync(join(root, "PROTECTED"), upper);
-    let folds = false;
-    try { folds = statSync(join(root, "PROTECTED")).ino === statSync(protectedDir).ino; } catch { /* a disk that tells case apart */ }
     try {
-      expect(landsInWriteRoot(join(upper, "file.txt"), profile(upper), root)).toBe(folds);
+      expect(landsInWriteRoot(join(upper, "file.txt"), profile(upper), root)).toBe(true);
     } finally {
       rmSync(upper);
     }

@@ -1,6 +1,6 @@
 // canUseTool: re-allow `.claude/skills/` under bypassPermissions.
 import { config } from "../config.js";
-import { isInsideExact, pathCandidates, realResolve, realDir, bashTokens } from "./permission-paths.js";
+import { isInsideExact, pathCandidates, realResolve, realDir, bashTokens, bothReadings } from "./permission-paths.js";
 
 const SKILLS_DIR = `${config.workspaceDir}/.claude/skills/`;
 
@@ -54,12 +54,13 @@ function namesProtectedPath(cmd: string): boolean {
   return bashTokens(cmd).some((token) => /(^|[/=])\.(claude|git)(\/|$)/.test(token));
 }
 
-/** Does `p` really land at-or-inside `<ws>/.claude/skills`? Both sides are
- *  real-resolved, since the workspace may sit under a symlinked prefix. */
+/** Does `p` really land at-or-inside `<ws>/.claude/skills`, by both readings
+ *  (the kernel walks `link/..` from the link's target, the CLI's file tools
+ *  tidy it away first)? Both sides are real-resolved, since the workspace may
+ *  sit under a symlinked prefix. */
 function landsInSkills(p: string): boolean {
-  const real = realResolve(p, config.workspaceDir);
-  if (real === null) return false;
-  return isInsideExact(real, realDir(SKILLS_ROOT, config.workspaceDir) ?? SKILLS_ROOT);
+  const root = realDir(SKILLS_ROOT, config.workspaceDir) ?? SKILLS_ROOT;
+  return bothReadings(p, config.workspaceDir).every((real) => real !== null && isInsideExact(real, root));
 }
 
 /** Does `p` really land in a protected tree OUTSIDE the skills carve-out? */

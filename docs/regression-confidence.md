@@ -61,6 +61,19 @@ Each one asks the author: nothing fails if this condition is inverted; is that i
 
 The job is advisory: it fails no check, and `ci passed` does not wait for it. It does not see a test that runs the code in another process (the CLI binary, a spawned daemon) or reads it as text, nor anything outside `src/`.
 
+## Historical bug replay
+
+Past defects put back into today's code, to measure whether today's tests would catch them. `npm run replay -- --all --out <dir>` replays every case in `tests/fixtures/bug-replay/cases.json`; `--case <PR>` replays one. It runs by hand, never on a pull request: a full run takes hours. `scripts/bug-replay.mjs` says how.
+
+Each case names the commit that fixed a defect. In a scratch clone of HEAD, the replay puts the defect back: `<commit>.patch` from the folder `--patches` names when there is one, otherwise the fix's change to `src/` and `web/src/` reversed. Tests are never touched. It runs the test files the fix added or changed, the nearest test files by import, and every standing check (the harnesses, the model tests, the journeys, the audience matrix, the CLI contract, the API shapes) that reaches the changed code by import, once with no defect and once with it. Two verdicts:
+
+- **Recurrence:** a test fails with the defect back. Every case should; one that does not has no regression test that holds, and is owed one.
+- **Class:** a test fails other than the fix's own (a file it changed runs as it was before the fix). This says whether a systematic check catches the kind of defect, not only the instance. It is the number the checks above are meant to raise.
+
+A case is `stale` when its patch no longer applies to today's code, and `not expressible` when the patch applies but does not type-check: the code has changed shape. Neither is counted as caught. The patches are not in this repository: they go stale as the code moves, and are kept beside the results of the runs. A stale case worth keeping gets a hand-written patch: the smallest change to today's `src/` or `web/src/` that brings the defect's behaviour back, written from the fix and not from the tests (a patch shaped to make the tests fail measures nothing).
+
+When a fix for an escaped defect merges, add its case: the PR number, the commit on `main`, and the PR's title. A fix that a PR made in several commits names the one commit that fixed this defect, with a `part` letter.
+
 ## The release path
 
 `npm run smoke:install` (CI's `install-smoke` job, `scripts/install-smoke.mjs`) packs the package, extracts the tarball into a fresh prefix and installs the production dependencies the lockfile pins. It then checks, against the installed package:

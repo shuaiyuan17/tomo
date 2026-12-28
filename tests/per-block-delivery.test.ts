@@ -230,6 +230,8 @@ interface Rig {
   errorNotes: string[];
   /** Each noteReplyGoingOut: the session, and how many messages the chat had then. */
   goingOut: string[];
+  /** Replies the owner was to hear of elsewhere (tellReplyUndelivered): session and channel. */
+  undelivered: Array<[string, string]>;
   /** The session under test — for state the hooks read (undelivered reply). */
   session: InstanceType<typeof LiveSession>;
   run: (events: AnyEvent[], overrides?: Partial<TurnSpec>) => Promise<boolean>;
@@ -250,6 +252,7 @@ function makeRig(settings: {
   const said: Rig["said"] = [];
   const errorNotes: string[] = [];
   const goingOut: string[] = [];
+  const undelivered: Array<[string, string]> = [];
   const session = new LiveSession({} as never, "test:session", undefined, settings);
   const harness = harnessRef.current!;
 
@@ -261,6 +264,7 @@ function makeRig(settings: {
     queuePendingErrorNote: () => {},
     queueDeliveryFailureNote: (_key, note) => { errorNotes.push(note); },
     noteReplyGoingOut: (key) => { goingOut.push(`${key}@${channel.sent.length}`); },
+    tellReplyUndelivered: (key, channelName) => { undelivered.push([key, channelName]); },
     blockRetryDelayMs: 0,
     startTurnTyping: (): StopTyping => async () => {},
     isPrivateMemoryBarred: () => settings.attachmentBarred !== undefined,
@@ -302,7 +306,7 @@ function makeRig(settings: {
     return done;
   };
 
-  return { order, channel, transcript, said, errorNotes, goingOut, session, run, close: () => session.close() };
+  return { order, channel, transcript, said, errorNotes, goingOut, undelivered, session, run, close: () => session.close() };
 }
 
 let rigs: Rig[] = [];
@@ -1111,6 +1115,43 @@ describe("an `always` turn whose block failed to send does not claim it was deli
     expect(r.errorNotes).toHaveLength(1);
     expect(r.errorNotes[0]).toContain("NOT delivered");
     expect(r.errorNotes[0]).not.toContain("UNKNOWN");
+    // Refused twice: the owner is to hear of it on another chat.
+    expect(r.undelivered).toEqual([["dm:owner", "imessage"]]);
+  });
+
+  it("tells of a reply refused twice once per turn, however many of its blocks were refused", async () => {
+    const r = rig();
+    r.channel.refuseAlways.add("first");
+    r.channel.refuseAlways.add("second");
+
+    await r.run([assistant([textBlock("first")]), assistant([textBlock("second")]), result()]);
+
+    expect(r.errorNotes).toHaveLength(2);
+    expect(r.undelivered).toEqual([["dm:owner", "imessage"]]);
+  });
+
+  it("tells nothing of a block that landed on its re-send, went out in part, or may have arrived", async () => {
+    const r = rig();
+    r.channel.refuseOnce.add("second try lands");
+    r.channel.partialOnce.add("half of it");
+    r.channel.failTexts.add("maybe sent");
+
+    await r.run([assistant([textBlock("second try lands")]), assistant([textBlock("half of it")]), assistant([textBlock("maybe sent")]), result()]);
+
+    expect(r.errorNotes).toHaveLength(2);
+    expect(r.undelivered).toEqual([]);
+  });
+
+  it("tells nothing for a turn that is not a reply (a scheduled job's send)", async () => {
+    const r = rig();
+    r.channel.refuseAlways.add("cron words");
+
+    await r.run([assistant([textBlock("cron words")]), result()], {
+      source: "cron", transcript: "on-delivery", delivery: { kind: "send", channel: r.channel, chatId: "chat1" },
+    });
+
+    expect(r.errorNotes).toHaveLength(1);
+    expect(r.undelivered).toEqual([]);
   });
 
   it("never re-sends an AMBIGUOUS failure — it may already be on the owner's phone", async () => {

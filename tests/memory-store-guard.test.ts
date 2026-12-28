@@ -70,6 +70,21 @@ describe("memory-store guard: file tools", () => {
     symlinkSync(tree.mem, link);
     expect(hits("Write", { file_path: `${link}/x.md` })).toBe(true);
   });
+
+  // What the CLI's file tool writes is the tidied path, through any link on it.
+  it.each([
+    ["a trailing /. after the name", `${tree.mem}/MEMORY.md/.`],
+    ["a trailing /x/.. after the name", "memory/topic.md/x/.."],
+  ])("refuses a note spelled with %s", (_what, file_path) => {
+    expect(hits("Write", { file_path })).toBe(true);
+  });
+
+  it("refuses a write through a link whose own name is not a note's", () => {
+    const link = join(tree.ws, "plain-name");
+    symlinkSync(join(tree.mem, "MEMORY.md"), link);
+    expect(hits("Write", { file_path: link })).toBe(true);
+  });
+
 });
 
 describe("memory-store guard: Bash", () => {

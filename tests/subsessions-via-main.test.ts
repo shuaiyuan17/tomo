@@ -556,6 +556,22 @@ describe("via-main: nothing lost, nothing twice", () => {
     expect(h.store.get(t.id)!.sent.at(-1)).toMatchObject({ kind: "reply", via: "panel" });
   });
 
+  it("a panel answer that opens on a tag indented as code stays in the panel: the tag is words, as written", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "panel-file-")), "report.pdf");
+    writeFileSync(file, "x");
+    const h = harness({}, async (key, prompt) => {
+      if (prompt.includes("subsession-owner-message")) await h.service.reply(key, `    MEDIA:${file}\n`);
+      return { ok: true };
+    });
+    h.service.start();
+    const t = spawn(h);
+    await flush();
+    h.notes.clear();
+    h.service.ownerMessage("dm:owner", t.id, "show me the tag", { source: "panel" });
+    await flush();
+    expect(h.store.get(t.id)!.sent.at(-1)).toMatchObject({ kind: "reply", via: "panel", text: `    MEDIA:${file}` });
+  });
+
   it("a retried turn hands over again only what the main session already read, marked as a possible repeat", async () => {
     let tries = 0;
     const seen: string[][] = [];

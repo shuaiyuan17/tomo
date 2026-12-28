@@ -29,8 +29,8 @@ A cell is `checked` (a probe drives the outlet's real path with adversarial inpu
 | `web-live`: the web channel's live blocks | `WebChannel.deliver`, `OutgoingMediaStore.file` | checked | checked | n/a | checked | n/a | n/a |
 | `history`: the record through the history and tools APIs | the record writers; `OutgoingMediaStore.rewrite`, `readSessionTools` | checked | checked | n/a | checked | checked | n/a |
 | `push`: a notification on the owner's phone | `Doorbell`, `PushBell` | checked | checked | n/a | n/a | n/a | n/a |
-| `send-direct`: `send_message` direct | `ProactiveSendService.sendToSession` | checked | OP1 | n/a | checked | checked | n/a |
-| `chat-actions`: edit, react, unsend, rename | `ProactiveSendService` | n/a | OP1 | n/a | n/a | n/a | n/a |
+| `send-direct`: `send_message` direct | `prepareToolText`, `ProactiveSendService.sendToSession` | checked | checked | n/a | checked | checked | n/a |
+| `chat-actions`: edit, react, unsend, rename | `prepareToolText`, `ProactiveSendService` | n/a | checked | n/a | n/a | n/a | n/a |
 | `background`: cron, heartbeats, wakes, turns the CLI starts | `BackgroundTurns`, `DeliveryPipeline` | via reply | checked | n/a | checked | via reply | n/a |
 | `opencode`: the OpenCode runtime's blocks | `prepareReplyBlock` (opencode-wiring), the same sink | via reply | via reply | n/a | via reply | via reply | n/a |
 | `owner-notices`: notices to the owner | `OwnerNotices.deliver` (tags defused) | checked | n/a | checked | n/a | checked | n/a |
@@ -41,9 +41,9 @@ A cell is `checked` (a probe drives the outlet's real path with adversarial inpu
 | `shelf`: files Tomo made for the owner | the Shelf routes | n/a | n/a | n/a | n/a | n/a | n/a |
 | `watch`: `tomo watch` and the log | the watch bus, the logger | n/a | n/a | n/a | n/a | n/a | n/a |
 
-In all, 16 outlets × 6 properties: 25 checked, 2 pinned, 6 via another row, 63 n/a.
+In all, 16 outlets × 6 properties: 27 checked, 0 pinned, 6 via another row, 63 n/a.
 
-The probes use generated inputs where a parser decides: a tag at a line's start (zero to three spaces, quoted or bare, after words or a list) against ten shapes that are not a tag (mid-line, lower and title case, four spaces in, fenced, a code span, quoted, a full-width colon, a zero-width space before it, a relative path); `NO_REPLY` in three cases with odd spacing, alone, after a reply, after a tool call; the CLI's interruption note in both forms, as a string or a block, padded.
+The probes use generated inputs where a parser decides: a tag at a line's start (zero to three spaces, quoted or bare, after words or a list) against ten shapes that are not a tag (mid-line, lower and title case, four spaces in, fenced, a code span, quoted, a full-width colon, a zero-width space before it, a relative path); a tag placed in a reply block (first line or after blank lines, words, a list or a quote; zero to six spaces or a tab in; fenced or not), where a file must go exactly when the syntax's own statement (`tests/helpers/tag-placements.ts`: a line's start, at most three spaces in, outside a fence) says it is a tag; `NO_REPLY` in three cases with odd spacing, alone, after a reply, after a tool call; each kind of line the scaffold filter cuts, after words, in a direct send, an edit and a group's title; the CLI's interruption note in both forms, as a string or a block, padded.
 
 ## How the rows are held to the code
 
@@ -59,17 +59,20 @@ The meta tests read `src/` with the TypeScript checker (`tests/helpers/audience-
 
 ## Open findings
 
-### OP1: `send_message` direct and `edit_message` do not run the scaffold filter
+None. A probe that finds a property broken pins today's behaviour and names the finding here (`OPn`), until a fix flips it.
 
-A reply block has a harness envelope line (`<system-reminder>`, a role marker, `_end_of_dialog_`) cut from it; a direct send or an edit goes out with it. The marker guard and the `NO_REPLY` refusal do run there. Whether a tool argument the model wrote should be cut like a reply is a decision, so it is pinned, not fixed.
+## Questions for the owner
 
-### OP2: a reply block that opens on a line four spaces in sends that line's file
+What the code does today where the right behaviour is a decision. Each is pinned by a test named after it (`tests/outlet-property.test.ts`, "questions for the owner"), so the decision flips that test; then the question leaves this list.
 
-`renderBlock` trims the block before the parser reads it, so a block whose first line is `    MEDIA:/path` (a code block, by the syntax) loses its indent and sends the file. Four spaces in after another line holds. Fixing it means keeping a block's leading indent through `renderBlock`, which every reply block passes, and the reply-block pins: a decision, so pinned. It is outside the table because the rest of `reply × P1` holds; its own test asserts today's behaviour.
+### OQ1: should a reply from Tomo for iOS that closes on `NO_REPLY` ring the phone?
+
+- *Today:* when a message from Tomo for iOS gets a reply whose last block is `NO_REPLY`, the blocks before it are delivered (in the conversation, block by block) and recorded, but no notification rings: `TurnRunner` takes the joined response as silent and returns before `pushReply`. No sentinel reaches the phone, so P2 holds.
+- *Options:* ring when any text was delivered, with that text as the body, as a reply without `NO_REPLY` does; or stay silent, as a reply that chose silence at its end.
+- *Recommendation:* ring when any text was delivered. The owner was told something they have not seen, and the closing `NO_REPLY` was the model's housekeeping, not a wish that the earlier words go unread.
 
 ## Observed, not counted as defects
 
-- **A reply closed by `NO_REPLY` is not pushed.** When a message from Tomo for iOS gets a reply whose last block is `NO_REPLY`, the reply is in the conversation (shipped block by block, and recorded), but no notification rings: `TurnRunner` takes the joined response as silent and returns before `pushReply`. No sentinel reaches the phone, so P2 holds; whether such a reply should ring is a decision for the doorbell's rules, not this table.
 - **The owner's attachments are judged more strictly on the web than in a chat.** The web's copy refuses Tomo's home outside the workspace and sign-in folders even on the owner's own turn; the chat outlets do not. The owner's own turn is not barred, so nothing private reaches another audience; the web is the stricter of the two.
 
 ## What is not covered

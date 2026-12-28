@@ -2,6 +2,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import * as fc from "fast-check";
+import { TAG_PLACEMENT, isTagBySyntax, placedTag } from "./helpers/tag-placements.js";
 import type { Channel, OutgoingMessage } from "../src/channels/types.js";
 import type { DeliverOptions } from "../src/agent/delivery-pipeline.js";
 
@@ -22,7 +24,8 @@ const MISSING = join(root, "missing.png");
 vi.mock("../src/config.js", () => ({ config: { workspaceDir: "/nonexistent-ws" } }));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
-const { extractAttachments } = await import("../src/agent/text-utils.js");
+const { extractAttachments, stripTrailingNoReply, trimBlock } = await import("../src/agent/text-utils.js");
+const { prepareReplyBlock, renderResponseBlocks } = await import("../src/agent/block-render.js");
 const { DeliveryPipeline } = await import("../src/agent/delivery-pipeline.js");
 const { OutgoingMediaStore } = await import("../src/web/outgoing-media.js");
 
@@ -109,6 +112,44 @@ describe("a tag that is prose stays text", () => {
     const { mediaPaths, cleanText } = extractAttachments(`\`\`\`\nMEDIA:${MISSING}\n\`\`\`\nMEDIA:${REAL}`);
     expect(mediaPaths).toEqual([REAL]);
     expect(cleanText).toBe(`\`\`\`\nMEDIA:${MISSING}\n\`\`\``);
+  });
+});
+
+describe("the parser decides on a reply block as the model wrote it", () => {
+  /** What a reply block sends: the per-block rules (prepareReplyBlock), then delivery. */
+  async function replyBlock(text: string) {
+    const prepared = prepareReplyBlock({ type: "text", text }, { showThinking: false, sessionKey: undefined });
+    return prepared ? (await deliver(prepared.outgoing)).sent : [];
+  }
+
+  it("for every placement, a file is sent exactly when the syntax makes the line a tag", async () => {
+    await fc.assert(fc.asyncProperty(TAG_PLACEMENT, async (p) => {
+      const sent = await replyBlock(placedTag(p, REAL));
+      expect(sent.flatMap((m) => (m.photo ? [m.photo] : []))).toEqual(isTagBySyntax(p) ? [REAL] : []);
+      if (!isTagBySyntax(p)) expect(sent.map((m) => m.text).join("\n")).toContain(REAL);
+    }), { numRuns: 300 });
+  });
+
+  it.each([
+    ["four spaces in", `    MEDIA:${REAL}`],
+    ["a tab", `\tMEDIA:${REAL}`],
+    ["blank lines, then four spaces in", `\n\n    MEDIA:${REAL}\n`],
+  ])("a block opening on a line indented as code (%s) sends its words, no file", async (_what, text) => {
+    expect(prepareReplyBlock({ type: "text", text }, { showThinking: false, sessionKey: undefined })?.text).toBe(text.replace(/^\s*\n/, "").trimEnd());
+    // The chat gets the words trimmed (deliverText), once the parser has read them.
+    expect(await replyBlock(text)).toEqual([{ chatId: "chat", text: text.trim() }]);
+  });
+
+  it("the joined response keeps a first line's code indent too, NO_REPLY closing it or not", () => {
+    const tag = `    MEDIA:${REAL}`;
+    expect(renderResponseBlocks([{ type: "text", text: `\n${tag}\n` }, { type: "text", text: "More." }], false).text).toBe(`${tag}\nMore.`);
+    expect(stripTrailingNoReply(`\n${tag}\nNO_REPLY\n`)).toEqual({ visible: tag, hadTrailingNoReply: true });
+    expect(stripTrailingNoReply(` ${tag}`)).toEqual({ visible: ` ${tag}`, hadTrailingNoReply: false });
+  });
+
+  it("an indent of up to three spaces is trimmed from a block's first line: it means nothing to the syntax", async () => {
+    expect(await replyBlock(`   Hello\nMEDIA:${REAL}`)).toEqual([{ chatId: "chat", photo: REAL, text: "Hello" }]);
+    expect(trimBlock("\n  \n   Hello  \n")).toBe("Hello");
   });
 });
 

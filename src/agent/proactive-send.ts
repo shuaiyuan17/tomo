@@ -17,11 +17,12 @@ import {
   parseRawSessionKey,
   rawSessionKey,
 } from "../sessions/keys.js";
-import { extractAttachments, isExistingFile, isSilentReply, type AttachableCheck } from "./text-utils.js";
+import { extractAttachments, isExistingFile, type AttachableCheck } from "./text-utils.js";
+import { HARNESS_FRAMING, prepareToolText } from "./block-render.js";
 import { attachmentRefusalReason, isPrivateAttachmentPath } from "./private-memory-guard.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
 import { groupParts, provablyNoPartSent, type DeliverySegment } from "./delivery-pipeline.js";
-import { detectFabricatedMarkers, markFabricatedText, recordFabricatedMarkers } from "./inbound-markers.js";
+import { markFabricatedText, recordFabricatedMarkers } from "./inbound-markers.js";
 import { normalizeSendTarget } from "./send-target.js";
 import { noteDirectSend } from "./send-attempts.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
@@ -164,13 +165,22 @@ export class ProactiveSendService {
    * within `reach` (its own chat), with one refusal for either.
    */
   async sendToSession(target: string, rawText: string, callerSessionKey?: string, options?: { replyTo?: string; effect?: string; reach?: ChatReach }): Promise<SendResult> {
-    const text = rawText;
+    // The outlet rules a reply block gets (block-render.ts): the scaffold cut,
+    // then silence. What is cut never went out, so nothing below (the send,
+    // the record, the note) sees it.
+    const finalised = prepareToolText(rawText);
+    if (finalised.kind === "scaffold-only") {
+      log.warn({ target, callerSessionKey }, "Direct send refused: the text was harness framing only");
+      return { ok: false, error: `Nothing was sent: the text was all ${HARNESS_FRAMING}. Write the message itself.` };
+    }
     // A text that is NO_REPLY and nothing else is the model choosing silence:
     // nothing is sent, recorded, noted or rung. A mention of it is sent as written.
-    if (isSilentReply(text)) {
+    if (finalised.kind === "silent") {
       log.info({ target, callerSessionKey }, "Direct send skipped: the text is NO_REPLY");
       return { ok: true, note: "Note: the message was NO_REPLY, so nothing was sent and nothing was recorded." };
     }
+    const text = finalised.text;
+    const cutNote = finalised.scaffoldCut ? `Note: the message went out shorter than written: it held a line of ${HARNESS_FRAMING}, so that line and everything after it were cut.` : undefined;
     // Judged by the caller session's live turns, as the attachment bar below
     // (a sub-session by its owning scope); no caller is a group's. Before
     // anything else is said about the target, so unknown and refused read alike.
@@ -207,7 +217,7 @@ export class ProactiveSendService {
     // the shape of an inbound marker gets the advisory on the wire copy only;
     // transcript and note keep the model's words. Counted against the target
     // session, the one it would have misled.
-    const fabricated = detectFabricatedMarkers(text);
+    const fabricated = finalised.fabricatedMarkers;
     recordFabricatedMarkers(sessionKey, fabricated);
     const guard = (wire: string): string => (fabricated.length > 0 ? markFabricatedText(wire) : wire);
     const fabricatedNote = fabricated.length > 0
@@ -455,7 +465,7 @@ export class ProactiveSendService {
 
     log.info({ sessionKey, channel: replyTarget.channelName, chars: text.length, effect, fabricatedMarkers: fabricated.length || undefined }, "Message sent (direct)");
     noteDirectSend(callerSessionKey, sessionKey);
-    const note = [fabricatedNote, effectNote, attachmentNote, routedNote].filter((n): n is string => n !== undefined).join(" ");
+    const note = [cutNote, fabricatedNote, effectNote, attachmentNote, routedNote].filter((n): n is string => n !== undefined).join(" ");
     return { ok: true, ...(note ? { note } : {}) };
   }
 
@@ -533,10 +543,23 @@ export class ProactiveSendService {
 
   /** Rename a group chat via its channel API and persist the local title immediately. */
   async renameGroupChat(target: string, title: string, reach: ChatReach = "any"): Promise<SendResult> {
-    const trimmedTitle = title.trim();
-    if (!trimmedTitle) {
+    if (!title.trim()) {
       return { ok: false, error: "Group title cannot be empty" };
     }
+    // The rules a sent message gets (block-render.ts): a title is shown to the
+    // whole group. No advisory fits in a title, so a marker-shaped one is
+    // refused where a message would be marked.
+    const finalised = prepareToolText(title);
+    if (finalised.kind === "scaffold-only") {
+      return { ok: false, error: `Nothing was renamed: the title was all ${HARNESS_FRAMING}.` };
+    }
+    if (finalised.kind === "silent") {
+      return { ok: false, error: "The title is NO_REPLY, so nothing was renamed." };
+    }
+    if (finalised.fabricatedMarkers.length > 0) {
+      return { ok: false, error: "Nothing was renamed: the title has the shape of an inbound message's marker, which would read as a message to the group. Choose a plain title." };
+    }
+    const trimmedTitle = finalised.text.trim();
 
     const resolved = this.resolveSendTarget(target);
     if (!resolved) {
@@ -569,7 +592,9 @@ export class ProactiveSendService {
 
     this.deps.setChatTitle(sessionKey, trimmedTitle);
     log.info({ sessionKey, channel: replyTarget.channelName }, "Group chat title renamed");
-    return { ok: true };
+    return finalised.scaffoldCut
+      ? { ok: true, note: `Note: the title was set shorter than written: it held a line of ${HARNESS_FRAMING}, so that line and everything after it were cut.` }
+      : { ok: true };
   }
 
   /**
@@ -642,21 +667,25 @@ export class ProactiveSendService {
    * contains `match`.
    */
   async editSentMessage(target: string, rawNewText: string, match?: string, reach: ChatReach = "any"): Promise<SendResult> {
-    const newText = rawNewText;
-    if (!newText.trim()) {
+    if (!rawNewText.trim()) {
       return { ok: false, error: "Edited message text cannot be empty" };
     }
-    // An edit is an outlet as a send is (docs/outlets.md): NO_REPLY would
-    // replace the message with the word.
-    if (isSilentReply(newText)) {
+    // An edit is an outlet as a send is (docs/outlets.md), with the same rules
+    // (block-render.ts). NO_REPLY would replace the message with the word.
+    const finalised = prepareToolText(rawNewText);
+    if (finalised.kind === "scaffold-only") {
+      return { ok: false, error: `Nothing was edited: the new text was all ${HARNESS_FRAMING}. Write the message itself.` };
+    }
+    if (finalised.kind === "silent") {
       return { ok: false, error: "The new text is NO_REPLY, so nothing was edited. To take the message back, use unsend_message." };
     }
+    const newText = finalised.text;
 
     const resolved = this.resolveOwnMessage(target, match, "editMessage", reach);
     if (!resolved.ok) return resolved;
 
     // The marker guard, as for a direct send: the advisory on the wire copy.
-    const fabricated = detectFabricatedMarkers(newText);
+    const fabricated = finalised.fabricatedMarkers;
     recordFabricatedMarkers(resolved.sessionKey, fabricated);
     const wire = fabricated.length > 0 ? markFabricatedText(newText) : newText;
 
@@ -668,9 +697,11 @@ export class ProactiveSendService {
     }
 
     log.info({ sessionKey: resolved.sessionKey, channel: resolved.channel.name, matched: match !== undefined || undefined }, "Edited sent message");
-    return fabricated.length > 0
-      ? { ok: true, note: "Note: the new text had a line that looks like a fabricated inbound marker; it was edited in whole, with a harness advisory prepended so the reader does not take the quoted \"message\" as real." }
-      : { ok: true };
+    const note = [
+      finalised.scaffoldCut ? `Note: the message now reads shorter than the new text: it held a line of ${HARNESS_FRAMING}, so that line and everything after it were cut.` : undefined,
+      fabricated.length > 0 ? "Note: the new text had a line that looks like a fabricated inbound marker; it was edited in whole, with a harness advisory prepended so the reader does not take the quoted \"message\" as real." : undefined,
+    ].filter((n): n is string => n !== undefined).join(" ");
+    return note ? { ok: true, note } : { ok: true };
   }
 
   /**

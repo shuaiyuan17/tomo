@@ -51,7 +51,7 @@ export const KIND_ROWS: KindRow[] = [
     group: p("agent-inbound-entry.test.ts", "group message (mentioned) from someone else"),
     task: p("subsessions-agent.test.ts", "runs a task's turns on its own key, and nothing it writes reaches the chat"),
     space: p("web-spaces.test.ts", "answers in its own session with only its instructions and its memory tools"),
-    legacyDm: u("while the owner's adoption of a legacy key is deferred, OwnerRouter.resolve returns the raw key with the reply target set to the chat the owner wrote from; router.test.ts checks the key, not the reply target"),
+    legacyDm: p("agent-inbound-entry.test.ts", "the owner's DM runs on the legacy key, and its reply goes to the chat the owner wrote from"),
   } },
   { id: "steer", behaviour: "A message arriving mid-turn steers into it", cells: {
     ownerDm: p("agent-inbound-entry.test.ts", "the owner's DM steered into the owner's running turn"),

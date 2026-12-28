@@ -34,7 +34,7 @@ A cell shows the file of the test that pins it. The data file has the exact test
 
 | Behaviour | Owner `dm:` | Summoned | Group | Task | Space | Legacy DM |
 |---|---|---|---|---|---|---|
-| Reply target | agent-inbound-entry | agent-inbound-entry | agent-inbound-entry | subsessions-agent | web-spaces | undecided |
+| Reply target | agent-inbound-entry | agent-inbound-entry | agent-inbound-entry | subsessions-agent | web-spaces | agent-inbound-entry |
 | Steer | agent-inbound-entry | agent-prompt-variant | group-strict-delivery | subsessions-mid-turn-input | undecided | undecided |
 | Stop | web-turn-signals | undecided | undecided | subsessions-agent | web-spaces | undecided |
 | `/new` | undecided | undecided (pinned) | agent-usage-limit-wake | n/a | n/a | agent-commands |
@@ -55,7 +55,7 @@ Why the legacy column is mostly n/a: a raw DM key is history. The owner's messag
 
 ## Questions for the owner
 
-There are 18 undecided cells. Each is a question with a recommendation, and nothing here decides it in code. When you decide one, write its test, put the file and title in the cell, and remove the question.
+There are 17 undecided cells. Each is a question with a recommendation, and nothing here decides it in code. When you decide one, write its test, put the file and title in the cell, and remove the question.
 
 ### The summoned group
 
@@ -122,10 +122,6 @@ There are 18 undecided cells. Each is a question with a recommendation, and noth
 ### The legacy DM key
 
 These matter only while an owner's adoption of a legacy key is deferred.
-
-**`reply-target × legacyDm`**
-- *Today:* the reply goes to the chat the owner wrote from. `router.test.ts` checks the key but not the reply target.
-- *Recommendation:* pin it.
 
 **`steer × legacyDm`**
 - *Today:* it steers like any private chat.

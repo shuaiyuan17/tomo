@@ -195,9 +195,10 @@ export class TurnScope {
   }
 
   /**
-   * A turn on this session was handed a note with a message's own words in it
-   * (one a restart cut short): its writes may be what the owner just said,
-   * so a scheduled turn's are no longer `UNSENT_ORIGIN`.
+   * A turn on this session was handed the owner's own words in a note (a
+   * message a restart cut short, one to a sub-session too old to deliver,
+   * the mirror of what they told a sub-session): its writes may be what the
+   * owner said, so a scheduled turn's are no longer `UNSENT_ORIGIN`.
    */
   messageWordsHandedTo(sessionKey: string): void {
     this.turnAudiences.dropMemoryRuns(sessionKey, UNSENT_ORIGIN);

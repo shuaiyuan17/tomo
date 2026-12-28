@@ -54,7 +54,7 @@ import {
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { MIXED_AUDIENCE_KEY, TurnAudienceRegistry, originAudienceFor } from "../src/agent/audience.js";
 import { log } from "../src/logger.js";
-import { INTERRUPTED_NOTE_MARKER } from "../src/agent/pending-notes-queue.js";
+import { formatTomoEvent } from "../src/tomo-event.js";
 
 installAgentTestHooks();
 
@@ -533,13 +533,29 @@ describe("the `auto` origin: only a scheduled job's or a heartbeat's turn, marke
     await agent.stop();
   });
 
-  it("a scheduled turn handed a message a restart cut short writes as a message's turn", async () => {
+  it("a scheduled turn or a heartbeat handed the owner's own words in a note writes as a message's turn", async () => {
     const { agent, seen } = await ownerAgent();
-    agentInternals(agent).pendingNotesQueue.queueNote(OWNER, `${INTERRUPTED_NOTE_MARKER}\n[Alex]: remember I moved the dentist to Friday`);
+    const queue = (note: string) => agentInternals(agent).pendingNotesQueue.queueNote(OWNER, note);
+    // A message a restart cut short, as its first delivery is written (no retry prefix).
+    const interrupted = () => formatTomoEvent("inbox", "Tomo restarted before answering:\n[Alex]: remember I moved the dentist to Friday", { name: "interrupted" });
+    queue(interrupted());
     await agent.handleCronMessage("scheduled job", OWNER, { memoryOrigin: "auto" });
-    // The note is gone with that turn: the next job is `auto` again.
+    queue(interrupted());
+    await agent.handleContinuity("System: Free time.");
+    await drainQueue(agent);
+    // A message to a sub-session that was too old to deliver.
+    queue(formatTomoEvent("inbox", "Before Tomo restarted the owner sent this to sub-session s3: use the blue one", { name: "stale-task-message" }));
     await agent.handleCronMessage("scheduled job", OWNER, { memoryOrigin: "auto" });
-    expect(seen).toEqual([undefined, "auto"]);
+    // What the owner told a sub-session, mirrored into this turn.
+    const mirror = vi.spyOn(agentInternals(agent).wakes, "takeMirrorNote").mockReturnValueOnce({ key: OWNER, prefix: "MIRROR\n\n", upTo: {} });
+    await agent.handleCronMessage("scheduled job", OWNER, { memoryOrigin: "auto" });
+    mirror.mockRestore();
+    // Any other note leaves it a scheduled turn's, and so is the next one with none.
+    queue(formatTomoEvent("inbox", "A build finished.", { name: "notice" }));
+    await agent.handleCronMessage("scheduled job", OWNER, { memoryOrigin: "auto" });
+    await agent.handleContinuity("System: Free time.");
+    await drainQueue(agent);
+    expect(seen).toEqual([undefined, undefined, undefined, undefined, "auto", "auto"]);
     await agent.stop();
   });
 

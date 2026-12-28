@@ -344,7 +344,7 @@ describe("which memory job a write belongs to (TurnAudienceRegistry)", () => {
     expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
     reg.end("dm:a", steered);
     expect(scope.memoryOriginFor("dm:a", false)).toBe("auto");
-    // A message a restart cut short was handed to the turn: for the rest of it, a message's.
+    // The owner's own words were handed to the turn in a note: for the rest of it, a message's.
     scope.messageWordsHandedTo("dm:a");
     expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
     reg.endMemoryRun("dm:a", cron);

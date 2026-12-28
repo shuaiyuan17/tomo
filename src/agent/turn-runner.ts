@@ -24,7 +24,7 @@ import { type BlockTranscriptSlot, createOrderedBlockTranscript, DELIVERY_FAILED
 import { formatInboundStamp } from "./inbound-markers.js";
 import { suppressedAttachmentsNote, undeliveredBlockNote, unansweredNote, withheldAttachmentsNote } from "./turn-notes.js";
 import { Doorbell } from "./doorbell.js";
-import { INTERRUPTED_NOTE_MARKER } from "./pending-notes-queue.js";
+import { quotesOwnerMessage } from "./inbound-replay.js";
 import type { OwnerText } from "../i18n/index.js";
 import { formatVisibleError, isSafeguardError, type VisibleErrorKind } from "./api-errors.js";
 import type { UsageLimitHook } from "./usage-limit-reset.js";
@@ -342,7 +342,7 @@ export interface TurnRunnerDeps {
    * Meanwhile no turn on the session has a sole sender (TurnAudienceRegistry.beginUnsent).
    */
   beginUnsentTurn?(sessionKey: string): () => void;
-  /** The turn starting on this session was handed a message a restart cut short (TurnScope.messageWordsHandedTo). */
+  /** The turn starting on this session was handed the owner's own words in a note (TurnScope.messageWordsHandedTo). */
   messageWordsHandedTo?(sessionKey: string): void;
   /** `told` exactly as for the memory note: the turn ran to its normal result. */
   settleMirrorNote?(ticket: MirrorTicket, told: boolean): void;
@@ -485,9 +485,10 @@ export class TurnRunner {
     const handoff: { ticket?: HandoffTicket } = {};
     try {
       notes = spec.bare ? "" : this.deps.drainPendingNotes(spec.key);
-      if (notes.includes(INTERRUPTED_NOTE_MARKER)) this.deps.messageWordsHandedTo?.(spec.key);
       contextNote = spec.bare ? undefined : this.deps.takePromptContextNote?.(spec.key);
       mirrorNote = spec.bare ? undefined : this.deps.takeMirrorNote?.(spec.key);
+      // The owner's own words ride in: a message a restart cut short, or what they said to a sub-session.
+      if (quotesOwnerMessage(notes) || mirrorNote) this.deps.messageWordsHandedTo?.(spec.key);
       // The memory note stays first: a replaced session strips it by prefix.
       const prompt = spec.bare ? spec.prompt : (contextNote?.prefix ?? "") + (mirrorNote?.prefix ?? "") + notes
         + (spec.stampChannelName !== undefined

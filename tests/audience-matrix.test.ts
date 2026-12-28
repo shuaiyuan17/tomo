@@ -670,6 +670,22 @@ const EVENT_PRODUCERS: Record<string, Producer> = {
   web: { queue: (world, key, marker) => key === DM && world.agent.noteInterruptedWebRequests([{ timestamp: 0, text: marker }], "owner") },
   "memory-check": { queue: (world, key, marker) => key === DM && world.agent.queueMemoryCheckNoteWith(marker, () => {}) },
   "summon-busy": { queue: async (world, key, marker) => key === DM && agentInternals(world.agent).groupWaitNotices.tellDeferredGivenUp(DM, [SUMMONED], 1, [marker]) },
+  // A start's replay of a message whose turn a restart cut short, from the chat a message on `key` comes from (the world runs the durable inbox for it).
+  "inbox/interrupted": {
+    queue: (world, key, marker) => {
+      const parts = agentInternals(world.agent);
+      const from = key === DM ? { channel: "telegram", chatId: OWNER_CHAT, isGroup: false }
+        : sessionKind(key) === "space" ? { channel: "web", chatId: key, isGroup: false }
+          : { channel: "telegram", chatId: key.slice("telegram:".length), isGroup: true };
+      const at = Date.now();
+      parts.inboxReplay.replayInbox([{
+        id: randomUUID(), channel: from.channel, status: "started", receivedAt: at, startedAt: at,
+        resolution: { sessionKey: key, replyTarget: { channelName: from.channel, chatId: from.chatId } },
+        message: { id: marker, chatId: from.chatId, text: marker, senderName: "Someone", timestamp: at, ...(from.isGroup ? { isGroup: true } : {}) },
+      }], { countReplays: false });
+      return parts.pendingNotesQueue.peekNotes(key).some((note) => note.includes(marker));
+    },
+  },
   "pending-notes": {
     queue: async (world, key, marker, column) => {
       await carriedByFailedTurn(world, column, formatTomoEvent("note", CARRIED_BODY, { name: marker }));
@@ -717,7 +733,7 @@ describe("mechanism event: a harness event's note, from its producer, and the tu
   });
 
   it("each produced note is drained into the turn exactly where the matrix allows it", async () => {
-    const world = await bootWorld();
+    const world = await bootWorld({ inbox: true });
     const parts = agentInternals(world.agent);
     const snapshot = mockWorkspace.promptContext;
     onTestFinished(() => { mockWorkspace.promptContext = snapshot; });

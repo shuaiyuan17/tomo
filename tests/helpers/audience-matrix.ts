@@ -487,7 +487,13 @@ const EVENT_ROWS: MatrixRow[] = [
   event("delegate", chatSessionEvent("a compose request from another session, carrying the caller's audience (originAudienceFor)")),
   event("undelivered-reply", chatSessionEvent("the session's own dropped reply, fixed text")),
   event("web", { ...OWNER_MARKED, space: ev(A, "a space's own interrupted browser messages, told to that space unmarked (agent.ts noteInterruptedWebRequests); no space is driven here") }),
-  event("inbox", { ...chatSessionEvent("replay/interrupted notes of the session's own messages"), summoned: ev(D, "the owner's interrupted note is marked owner-audience (inbound-replay.ts)"), mixed: ev(D, "marked owner-audience"), unknown: ev(D, "marked owner-audience") }),
+  event("inbox", { ...chatSessionEvent("the restart replay's other notes about the session's own messages (a message to a sub-session too old to deliver, told to the owner)"), summoned: ev(D, "the stale sub-session message's note is marked owner-audience (inbound-replay.ts)"), mixed: ev(D, "marked owner-audience"), unknown: ev(D, "marked owner-audience") }),
+  // The note a restart leaves where a turn was cut short: it quotes the messages, so on the owner's session it is marked owner-audience.
+  event("inbox/interrupted", {
+    ...OWNER_MARKED, group: A, unsandboxed: A, fullAccess: A, bgGroup: A, space: A,
+    taskOwner: NOT_HERE("a message to a task goes to the task's own queue (deliverToTask): no turn starts on its inbox row"),
+    taskGroup: NOT_HERE("as for the owner's task"),
+  }),
   event("interrupted-agents", { ...TASK_TO_PARENT, taskOwner: NOT_HERE("a task's cut-off work is resumed by its own wake, not this note"), taskGroup: NOT_HERE("as for the owner's task"), space: NOT_HERE("a space runs no subagents") }),
   event("retry", chatSessionEvent("the session's own attempt's tool calls, sent again on the same session")),
   event("credential", ownerOnlyEvent("how a credential request ended (never the value), on the owner's turn's chat")),

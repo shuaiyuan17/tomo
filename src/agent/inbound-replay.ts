@@ -16,6 +16,7 @@ import { addressesTomo, type InboundItem } from "./inbound-batcher.js";
 import type { InboundQueue } from "./inbound-queue.js";
 import type { InboundTranscript } from "./inbound-transcript.js";
 import type { PendingNotesQueue } from "./pending-notes-queue.js";
+import { isSilentReply } from "./text-utils.js";
 import { taskMessageId, type TaskOwnerRouting } from "./subsessions/owner-routing.js";
 
 /** What settling the durable inbox at start needs from the agent. The inbox is read at call time (a test swaps it). */
@@ -340,15 +341,19 @@ function attachmentWhere(path: string | undefined): string {
  * written: the model checks this before answering again. Worded for that
  * moment, since the note may be read again later, after more was sent. A
  * reply sent as the process died may have arrived without a record, so
- * "nothing" is never "not sent"; a block recorded as failed or kept back is
- * not something sent. A reply's entry is written only when its turn ends, so
- * a row marked going out (`DurableInbox.markReplyGoingOut`) with nothing on
- * record had part or all of a reply sent, or on its way, as Tomo stopped.
+ * "nothing" is never "not sent"; a block recorded as failed or kept back, or
+ * a recorded silence, is not something sent. A reply's entry is written only
+ * when its turn ends, so a row marked going out (`DurableInbox.markReplyGoingOut`)
+ * with nothing on record had part or all of a reply sent, or on its way, as
+ * Tomo stopped.
  */
 function sentAfter(tail: readonly SessionMessage[] | undefined, rec: InboxRecord): string {
   const inboxId = rec.id;
   const at = tail?.findIndex((m) => m.role === "user" && m.inboxId === inboxId) ?? -1;
-  const recorded = tail && at >= 0 ? tail.slice(at + 1).filter((m) => m.role === "assistant" && !m.content.startsWith(INBOX_NOT_PROCESSED_PREFIX)) : [];
+  // A recorded silence sent nothing: a turn shutdown cut short records the manager's NO_REPLY.
+  const recorded = tail && at >= 0
+    ? tail.slice(at + 1).filter((m) => m.role === "assistant" && !m.content.startsWith(INBOX_NOT_PROCESSED_PREFIX) && !isSilentReply(m.content))
+    : [];
   if (rec.replyGoingOut && recorded.length === 0) return REPLY_WAS_GOING_OUT;
   if (!tail || at < 0) return "When Tomo restarted, its record did not show whether anything was sent after it.";
   const after = recorded.filter((m) => ![DELIVERY_FAILED_MARKER, NOT_DELIVERED_MARKER].some((p) => m.content.startsWith(p)));

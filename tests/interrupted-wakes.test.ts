@@ -333,6 +333,8 @@ describe("InboxReplay: the interrupted note and its wake mark", () => {
       expect(replay([row("a", OWNER)], [line("user", "text a", "a"), line("assistant", `${marker}here you go`)]).note(OWNER))
         .toContain("[When Tomo restarted, its record showed a reply to it that was not delivered.]");
     }
+    // A recorded silence sent nothing: a turn shutdown cut short records the manager's NO_REPLY.
+    expect(replay([row("a", OWNER)], [line("user", "text a", "a"), line("assistant", "NO_REPLY")]).note(OWNER)).toContain(NOTHING);
     // Only what followed the message's own entry counts, not a reply to an earlier one.
     expect(replay([row("a", OWNER)], [line("user", "older", "z"), line("assistant", "re: older"), line("user", "text a", "a")]).note(OWNER)).toContain(NOTHING);
     expect(replay([row("a", OWNER)], []).note(OWNER)).toContain("[When Tomo restarted, its record did not show whether anything was sent after it.]");

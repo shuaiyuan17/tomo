@@ -29,8 +29,8 @@ A cell is `checked` (a probe drives the outlet's real path with adversarial inpu
 | `web-live`: the web channel's live blocks | `WebChannel.deliver`, `OutgoingMediaStore.file` | checked | checked | n/a | checked | n/a | n/a |
 | `history`: the record through the history and tools APIs | the record writers; `OutgoingMediaStore.rewrite`, `readSessionTools` | checked | checked | n/a | checked | checked | n/a |
 | `push`: a notification on the owner's phone | `Doorbell`, `PushBell` | checked | checked | n/a | n/a | n/a | n/a |
-| `send-direct`: `send_message` direct | `ProactiveSendService.sendToSession` | checked | OP2 | n/a | checked | checked | n/a |
-| `chat-actions`: edit, react, unsend, rename | `ProactiveSendService` | n/a | OP2 | n/a | n/a | n/a | n/a |
+| `send-direct`: `send_message` direct | `ProactiveSendService.sendToSession` | checked | OP1 | n/a | checked | checked | n/a |
+| `chat-actions`: edit, react, unsend, rename | `ProactiveSendService` | n/a | OP1 | n/a | n/a | n/a | n/a |
 | `background`: cron, heartbeats, wakes, turns the CLI starts | `BackgroundTurns`, `DeliveryPipeline` | via reply | checked | n/a | checked | via reply | n/a |
 | `opencode`: the OpenCode runtime's blocks | `prepareReplyBlock` (opencode-wiring), the same sink | via reply | via reply | n/a | via reply | via reply | n/a |
 | `owner-notices`: notices to the owner | `OwnerNotices.deliver` (tags defused) | checked | n/a | checked | n/a | checked | n/a |
@@ -59,17 +59,17 @@ The meta tests read `src/` with the TypeScript checker (`tests/helpers/audience-
 
 ## Open findings
 
-### OP2: `send_message` direct and `edit_message` do not run the scaffold filter
+### OP1: `send_message` direct and `edit_message` do not run the scaffold filter
 
 A reply block has a harness envelope line (`<system-reminder>`, a role marker, `_end_of_dialog_`) cut from it; a direct send or an edit goes out with it. The marker guard and the `NO_REPLY` refusal do run there. Whether a tool argument the model wrote should be cut like a reply is a decision, so it is pinned, not fixed.
 
-### OP5: a reply block that opens on a line four spaces in sends that line's file
+### OP2: a reply block that opens on a line four spaces in sends that line's file
 
 `renderBlock` trims the block before the parser reads it, so a block whose first line is `    MEDIA:/path` (a code block, by the syntax) loses its indent and sends the file. Four spaces in after another line holds. Fixing it means keeping a block's leading indent through `renderBlock`, which every reply block passes, and the reply-block pins: a decision, so pinned. It is outside the table because the rest of `reply × P1` holds; its own test asserts today's behaviour.
 
 ## Observed, not counted as defects
 
-- **A reply closed by `NO_REPLY` is not pushed.** An app message whose turn ships a reply and then ends on `NO_REPLY` is answered in the conversation, and no notification rings: the closing token makes the whole turn silent, which is the rule for housekeeping turns.
+- **A reply closed by `NO_REPLY` is not pushed.** When a message from Tomo for iOS gets a reply whose last block is `NO_REPLY`, the reply is in the conversation (shipped block by block, and recorded), but no notification rings: `TurnRunner` takes the joined response as silent and returns before `pushReply`. No sentinel reaches the phone, so P2 holds; whether such a reply should ring is a decision for the doorbell's rules, not this table.
 - **The owner's attachments are judged more strictly on the web than in a chat.** The web's copy refuses Tomo's home outside the workspace and sign-in folders even on the owner's own turn; the chat outlets do not. The owner's own turn is not barred, so nothing private reaches another audience; the web is the stricter of the two.
 
 ## What is not covered

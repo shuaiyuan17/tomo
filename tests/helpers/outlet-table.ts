@@ -87,7 +87,7 @@ export const OUTLETS: OutletRow[] = [
     finalised: "ProactiveSendService.sendToSession: isSilentReply, the marker guard, findAttachmentTags with the caller's bar, then the record [proactive] <text>",
     cells: {
       P1: "checked",
-      P2: "pinned: OP2: a harness envelope line goes out uncut (no scaffold filter)",
+      P2: "pinned: OP1: a harness envelope line goes out uncut (no scaffold filter)",
       P3: NOT_ERROR,
       P4: "checked",
       P5: "checked",
@@ -100,7 +100,7 @@ export const OUTLETS: OutletRow[] = [
     finalised: "ProactiveSendService.editSentMessage (isSilentReply, the marker guard) / reactToMessage / unsendMessage / setChatTitle",
     cells: {
       P1: "n/a: an edit goes out as text only; no channel reads tags in an edit",
-      P2: "pinned: OP2: a harness envelope line goes out uncut (no scaffold filter)",
+      P2: "pinned: OP1: a harness envelope line goes out uncut (no scaffold filter)",
       P3: NOT_ERROR, P4: NO_FILE, P5: "n/a: edits and reactions are not recorded", P6: "n/a: which chat a barred turn may act in is the audience matrix's chat-reach row",
     },
   },

@@ -607,7 +607,7 @@ const TODAY: Record<string, () => Promise<void>> = {
  * fix fails its test; then the test asserts the property instead.
  */
 const OPEN: Record<string, () => Promise<void>> = {
-  "OP5: a reply block that opens on a line four spaces in (a code block) sends that line's file": async () => {
+  "OP2: a reply block that opens on a line four spaces in (a code block) sends that line's file": async () => {
     const w = await world();
     const p = w.picture();
     let from = w.tg.sent.length;

@@ -356,8 +356,8 @@ export function sdkOptions(
         pr: "Made by [Tomo](https://github.com/shuaiyuan17/tomo)",
       },
     },
-    // Re-allows `.claude/skills/` writes that bypassPermissions routes here
-    // as denials (./skills-guard.ts).
+    // Never called under bypassPermissions, which every session here runs
+    // under (tests/cli-probe-paths.test.ts; ./skills-guard.ts).
     canUseTool: skillsCanUseTool,
     ...(sessionContext?.onMcpElicitation ? { onElicitation: sessionContext.onMcpElicitation } : {}),
     // Token-level partials are disabled. Completed content blocks still arrive

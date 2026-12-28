@@ -9,7 +9,7 @@
  * The label is what the report credits when it catches a defect.
  * @type {[string, RegExp][]}
  */
-export const CHECKS = [
+const CHECKS = [
   ["turn harness", /^tests\/(turn-dispatch-[^/]+|turn-harness-checkers|cli-turn-tracker-model|force-compact-stretch-model)\.test\.ts$/],
   ["ingress harness", /^tests\/(ingress-[^/]+|durable-inbox[^/]*)\.test\.ts$/],
   ["rewrite harness", /^tests\/(transcript-rewrite-[^/]+|durable-rewrites)\.test\.ts$/],

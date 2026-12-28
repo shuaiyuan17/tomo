@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { log } from "../logger.js";
-import { localDateFolder, localTimeStamp, sanitize, writeWithoutOverwrite } from "./attachment-write.js";
+import { localDateFolder, localTimeStamp, sanitize } from "./attachment-write.js";
 import { documentMimeToExt, MAX_DOCUMENT_BYTES } from "./documentStore.js";
 import { neutralizeMarkerDelimiters } from "./text-utils.js";
 import { findFfmpeg } from "../ffmpeg.js";
@@ -150,31 +150,6 @@ export function buildFilePath(
   const name = sanitizeAttachmentFilename(meta.filename, mimeType);
   const filename = `${localTimeStamp(ts)}_${session}_${name}`;
   return { dir, filename, fullPath: join(dir, filename) };
-}
-
-/** Never overwrites (`IMG_0001` twice in a second is ordinary) and never throws: null on failure. */
-export async function saveInboundFile(
-  buffer: Buffer,
-  mimeType: string | undefined,
-  meta: FileSaveMeta,
-  baseDir: string,
-): Promise<string | null> {
-  try {
-    const { dir, filename } = buildFilePath(baseDir, mimeType, meta);
-    const written = await writeWithoutOverwrite(dir, filename, buffer);
-    if (!written) {
-      log.error({ dir, filename }, "Gave up finding a free filename for inbound file");
-      return null;
-    }
-    log.info(
-      { path: written, bytes: buffer.length, mimeType },
-      "Saved inbound file",
-    );
-    return written;
-  } catch (err) {
-    log.error({ err, mimeType, bytes: buffer.length }, "Failed to save inbound file");
-    return null;
-  }
 }
 
 function describeNotice(notice: SavedFileNotice): string {

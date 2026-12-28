@@ -276,9 +276,9 @@ describe("imsg arbitrary file attachments", () => {
   });
 
   // A hostile `transfer_name` and two same-named files in one message reach
-  // storeLocalFile as they are (one at a time); the naming it shares with
-  // saveInboundFile (buildFilePath, claimFreeName) keeps them in the day folder
-  // without overwriting each other, as fileStore.test.ts pins.
+  // storeLocalFile as they are (one at a time); its naming (buildFilePath,
+  // claimFreeName) keeps them in the day folder without overwriting each other,
+  // as fileStore.test.ts and web-file-uploads.test.ts pin.
 
   it.each([
     ["image", "image/png", 51],

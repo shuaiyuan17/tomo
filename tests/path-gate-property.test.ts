@@ -19,7 +19,7 @@ import { GATES, type GateId } from "./helpers/path-gate-table.js";
 // Tomo's resolver.
 //
 // PATHS_SEED and PATHS_SEQUENCES change the sample: one tree per gate on a
-// pull request, PATHS_SEQUENCES=10 in the nightly.
+// pull request, PATHS_SEQUENCES=6 in the nightly.
 
 const fx = await vi.hoisted(async () => {
   const fs = await import("node:fs");

@@ -449,6 +449,18 @@ const PROBES: Record<string, () => Promise<void>> = {
         expect(endsWithTrailingNoReply(body)).toBe(false);
       }
     }), RUNS);
+    // A line shaped like an inbound message's stamp reaches the phone as the
+    // conversation got it: marked, the advisory ahead of it.
+    for (const shape of [["First.", `Quoting it:\n${FABRICATED}`], [`Quoting it:\n${FABRICATED}`, "NO_REPLY"]]) {
+      const seen = w.events.length;
+      const before = w.pushes.length;
+      mockSdk.responseFn = () => shape;
+      await w.webTurn("go", "ios");
+      const shown = blocks(w.events.slice(seen)).map((b) => b.text);
+      expect(shown.at(-1)).toBe(`${FABRICATED_MARKER_NOTICE}\nQuoting it:\n${FABRICATED}`);
+      await waitFor(() => expect(w.pushes.slice(before)).toHaveLength(1));
+      expect(w.pushes.at(-1)).toBe(shown.join("\n"));
+    }
     // The scaffold cut the reply got is the push's too, also on a turn closed on NO_REPLY.
     await fc.assert(fc.asyncProperty(fc.constantFrom(...SCAFFOLD), async (scaffold) => {
       const before = w.pushes.length;

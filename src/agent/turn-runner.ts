@@ -15,6 +15,7 @@ import type { MessageOrigin } from "../runtime/session.js";
 import { EMPTY_REPLY, STEER_MERGED, SdkResultError, SharedPromptUnavailableError, SteerDeclinedError, TurnInterruptedError, typedApiErrorOf } from "./sdk-result.js";
 import type { SuppressedErrorFacts } from "./owner-error-notice.js";
 import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, judgeResponse, type JoinedResponse } from "./text-utils.js";
+import { replyPushText, type BlockSink } from "./block-sink.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
 import { DEFAULT_BLOCK_RETRY_DELAY_MS, blockRetryDelay, retryableBlockFailure } from "./block-resend.js";
 import { saidBlocks } from "../sessions/said-blocks.js";
@@ -410,25 +411,6 @@ export function injectTimestamp(text: string, channelName?: string, senderTimeZo
   return `${formatInboundStamp(channelName, new Date(), senderTimeZone)} ${text}`;
 }
 
-/** A turn's block sink (TurnRunner.makeBlockSink): what it ships while the turn runs, and what it says about that after. */
-interface BlockSink {
-  onBlock: (block: string, outgoing?: string, at?: number) => Promise<void>;
-  onBlockAbandoned: () => void;
-  onBlockRetract: (block: string, outgoing: string, seq: number) => Promise<void>;
-  deliverBlock: (block: string, outgoing?: string) => Promise<boolean>;
-  handledAny: () => boolean;
-  hasShipped: () => boolean;
-  deliveredAny: () => boolean;
-  flushBlockTranscript: () => boolean;
-  recordedAny: () => boolean;
-  said: () => Array<{ text: string; at: number }>;
-  withheldAny: () => boolean;
-  deliveryFailed: () => boolean;
-  shownText: () => string | null;
-  spokenAudio: () => readonly string[];
-  end: () => void;
-}
-
 /** The reply context a turn starts with: its id, where it answers, and what it was asked in. */
 function newReplyContext(spec: TurnSpec): ReplyContext {
   const delivery = spec.delivery;
@@ -667,7 +649,7 @@ export class TurnRunner {
     // True when the whole response went out in the one send below.
     const wholeDelivered = target ? await this.deliverWholeResponse(spec, reply, target, joined.deliverText) : false;
     await stopTyping({ clear: true });
-    this.pushReply(spec, joined.deliverText);
+    this.pushReply(spec, replyPushText(sink, joined));
     // The spoken reply follows the text, made from what the chat shows (not
     // raw model text). Inside the turn, holding the queue: detached, the voice
     // and its record could land after the next turn's.
@@ -806,7 +788,7 @@ export class TurnRunner {
     // Closed on NO_REPLY after blocks went out: the owner was told something
     // all the same, and the phone rings with it. Not a turn shutdown cut
     // short: its response is the manager's NO_REPLY, which carries no text.
-    if (sink.deliveredAny() && !spec.shutdownInterrupted) this.pushReply(spec, joined.deliverText);
+    if (sink.deliveredAny() && !spec.shutdownInterrupted) this.pushReply(spec, replyPushText(sink, joined));
     // A turn whose only content was a dropped thinking block resolves as a
     // bare NO_REPLY (live-session.ts) and exits here, so this is the path
     // the turn-end repair most often runs from.
@@ -1139,6 +1121,13 @@ export class TurnRunner {
         const shown = handed.filter((e) => e.shown && !e.outcome?.superseded);
         if (shown.some((e) => e.outcome?.failed || e.outcome?.withheld)) return null;
         return shown.length ? shown.map((e) => e.outgoing).join("\n\n") : null;
+      },
+      // What the chat was handed of this turn, as handed (a block's advisory
+      // included), in model order: each block not superseded, whatever its
+      // send came to. null when none was handed.
+      handedText: () => {
+        const kept = handed.filter((e) => !e.superseded);
+        return kept.length ? kept.map((e) => e.outgoing).join("\n") : null;
       },
       spokenAudio: () => spoken,
       end: () => { ended = true; },

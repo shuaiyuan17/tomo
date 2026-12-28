@@ -1499,6 +1499,19 @@ describe("the push for a reply to a message from Tomo for iOS", () => {
     expect(outcome.end).toBe("silent");
   });
 
+  it.each([["", "The other."], ["\nNO_REPLY", "The other.\nNO_REPLY"]])("rings with the copy the conversation was handed, a block's advisory included (closing: %j)", async (_closing, response) => {
+    const sent: string[] = [];
+    const web = new FakeChannel("web");
+    web.send = async (message) => { sent.push(message.text); };
+    const respond: Respond = async (req) => {
+      await req.onBlock?.("The other.", "ADVISORY\nThe other.");
+      return response;
+    };
+    const { pushes } = await fromApp(respond, web);
+    expect(sent).toEqual(["ADVISORY\nThe other."]);
+    expect(pushes).toEqual(["ADVISORY\nThe other."]);
+  });
+
   it("rings without the attachment's tag, and for an attachment alone with no words", async () => {
     expect((await fromApp(blocksThen(["Here it is.\nMEDIA:/tmp/p.png"]))).pushes).toEqual(["Here it is."]);
     expect((await fromApp(blocksThen(["MEDIA:/tmp/p.png"]))).pushes).toEqual([""]);
@@ -1509,6 +1522,16 @@ describe("the push for a reply to a message from Tomo for iOS", () => {
     const broken = new FakeChannel("web");
     broken.send = async () => { throw new Error("the conversation would not take it"); };
     expect((await fromApp(blocksThen(["The answer."]), broken)).pushes).toEqual([]);
+  });
+
+  // Pinned as it is: a reply not closed on NO_REPLY rings whatever its sends
+  // came to, with what was handed to the conversation (docs/configuration.md).
+  it("rings for a reply not closed on NO_REPLY though every block's send failed", async () => {
+    const broken = new FakeChannel("web");
+    broken.send = async () => { throw new Error("the conversation would not take it"); };
+    const { pushes, outcome } = await fromApp(blocksThen(["The answer."], "The answer."), broken);
+    expect(pushes).toEqual(["The answer."]);
+    expect(outcome.end).toBe("delivered");
   });
 
   it("rings nothing for a block taken back before the turn closed on NO_REPLY", async () => {

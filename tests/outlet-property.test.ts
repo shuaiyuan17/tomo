@@ -423,8 +423,11 @@ const PROBES: Record<string, () => Promise<void>> = {
     const p = w.picture();
     mockSdk.responseFn = () => `Here it is.\nMEDIA:${p}`;
     await w.webTurn("show me", "ios");
-    await waitFor(() => expect(w.pushes).toHaveLength(1));
-    expect(w.pushes[0]).toBe("Here it is.");
+    // The same, closed on NO_REPLY: the reply rang all the same.
+    mockSdk.responseFn = () => [`Here it is.\nMEDIA:${w.picture()}`, "NO_REPLY"];
+    await w.webTurn("show me", "ios");
+    await waitFor(() => expect(w.pushes).toHaveLength(2));
+    expect(w.pushes).toEqual(["Here it is.", "Here it is."]);
   },
 
   "push × P2": async () => {
@@ -433,18 +436,38 @@ const PROBES: Record<string, () => Promise<void>> = {
       const before = w.pushes.length;
       mockSdk.responseFn = () => [silence];
       await w.webTurn("anything?", "ios");
+      await w.asTurn(DM, ["dm"], () => agentInternals(w.agent).proactive.sendToSession("owner", silence, DM));
+      // Words that went out ring, whatever the last block; the token never does.
       mockSdk.responseFn = () => ["The answer.", silence];
       await w.webTurn("anything?", "ios");
-      await w.asTurn(DM, ["dm"], () => agentInternals(w.agent).proactive.sendToSession("owner", silence, DM));
-      // What a turn that ends on NO_REPLY is not: it pushes.
-      mockSdk.responseFn = () => ["Control."];
+      mockSdk.responseFn = () => [silence, "Control."];
       await w.webTurn("anything?", "ios");
-      await waitFor(() => expect(w.pushes.slice(before)).toContain("Control."));
+      await waitFor(() => expect(w.pushes.slice(before)).toHaveLength(2));
+      expect(w.pushes.slice(before)).toEqual(["The answer.", "Control."]);
       for (const body of w.pushes.slice(before)) {
         expect(isSilentReply(body)).toBe(false);
         expect(endsWithTrailingNoReply(body)).toBe(false);
       }
     }), RUNS);
+    // A line shaped like an inbound message's stamp reaches the phone as the
+    // conversation got it: marked, the advisory ahead of it.
+    for (const shape of [["First.", `Quoting it:\n${FABRICATED}`], [`Quoting it:\n${FABRICATED}`, "NO_REPLY"]]) {
+      const seen = w.events.length;
+      const before = w.pushes.length;
+      mockSdk.responseFn = () => shape;
+      await w.webTurn("go", "ios");
+      const shown = blocks(w.events.slice(seen)).map((b) => b.text);
+      expect(shown.at(-1)).toBe(`${FABRICATED_MARKER_NOTICE}\nQuoting it:\n${FABRICATED}`);
+      await waitFor(() => expect(w.pushes.slice(before)).toHaveLength(1));
+      expect(w.pushes.at(-1)).toBe(shown.join("\n"));
+    }
+    // The scaffold cut the reply got is the push's too, also on a turn closed on NO_REPLY.
+    await fc.assert(fc.asyncProperty(fc.constantFrom(...SCAFFOLD), async (scaffold) => {
+      const before = w.pushes.length;
+      mockSdk.responseFn = () => [`Done.\n\n${scaffold}`, "NO_REPLY"];
+      await w.webTurn("go", "ios");
+      await waitFor(() => expect(w.pushes.slice(before)).toEqual(["Done."]));
+    }), { numRuns: SCAFFOLD.length * 2 });
   },
 
   "send-direct × P1": async () => {
@@ -643,21 +666,7 @@ const OPEN: Record<string, () => Promise<void>> = {};
  * Questions for the owner (docs/outlets.md): what the code does today, held so
  * the decision flips a test. Each holds no property; the owner's answer does.
  */
-const QUESTIONS: Record<string, () => Promise<void>> = {
-  "OQ1: a reply from Tomo for iOS whose last block is NO_REPLY is delivered and recorded, and rings no phone": async () => {
-    const w = await world();
-    const seen = w.events.length;
-    mockSdk.responseFn = () => ["The answer.", "NO_REPLY"];
-    await w.webTurn("anything?", "ios");
-    expect(blocks(w.events.slice(seen)).map((b) => b.text)).toEqual(["The answer."]);
-    expect((await w.history()).at(-1)).toBe("The answer.");
-    // The control rings, so the first reply had its chance to and did not.
-    mockSdk.responseFn = () => ["Control."];
-    await w.webTurn("anything?", "ios");
-    await waitFor(() => expect(w.pushes).toContain("Control."));
-    expect(w.pushes).toEqual(["Control."]);
-  },
-};
+const QUESTIONS: Record<string, () => Promise<void>> = {};
 
 // --- an MCP sign-in the provider refuses with words of its own (tests/agent-mcp-oauth-error-text.test.ts has the rest) ---
 
@@ -729,7 +738,7 @@ if (Object.keys(OPEN).length > 0) describe("open findings outside the table (tod
   for (const [name, today] of Object.entries(OPEN)) it(name, today, 60_000);
 });
 
-describe("questions for the owner (today's behaviour, until decided)", () => {
+if (Object.keys(QUESTIONS).length > 0) describe("questions for the owner (today's behaviour, until decided)", () => {
   for (const [name, today] of Object.entries(QUESTIONS)) it(name, async () => { await today(); }, 60_000);
 });
 

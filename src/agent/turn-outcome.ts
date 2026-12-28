@@ -8,7 +8,7 @@
 export type TurnEndKind =
   /** Reached its result and its reply is in the chat (block by block, or in one send). */
   | "delivered"
-  /** Reached its result and had nothing to say (NO_REPLY, or an empty reply: see `empty`). */
+  /** Reached its result and closed on NO_REPLY (blocks before it may have gone out), or an empty reply: see `empty`. */
   | "silent"
   /** Reached its result; this turn's delivery keeps its text out of the chat on purpose. */
   | "suppressed"

@@ -551,7 +551,7 @@ export function webAttachmentRefused(path: string, barred: boolean): boolean {
   const expanded = expandTilde(path);
   if (landsInPrivate(expanded, { cwd: config.workspaceDir, memoryDir: MEMORY_DIR, privateDir: PRIVATE_MEMORY_DIR })) return true;
   if (harnessDataDirs().some((dir) => landsInPrivate(expanded, { cwd: config.workspaceDir, memoryDir: dir, privateDir: dir }))) return true;
-  return credentialAttachmentPath(expanded);
+  return credentialAttachmentPath(expanded, true);
 }
 
 /**
@@ -561,12 +561,17 @@ export function webAttachmentRefused(path: string, barred: boolean): boolean {
  * logs, the keychains, Tomo's config and web token), every sign-in directory,
  * and Tomo's home outside the workspace. A sign-in directory that cannot be
  * listed (a link out of it cannot be found) refuses every attachment.
+ * `ownersTurn`: the owner's own turn, refused everything only for that, not
+ * because what a group may not write cannot be told.
  */
-function credentialAttachmentPath(path: string): boolean {
+function credentialAttachmentPath(path: string, ownersTurn = false): boolean {
   if (reachesTomoHome(path, config.tomoHome, config.workspaceDir)) return true;
   const policy = groupPolicy({ read: [], write: [], checked: true });
   const shelf = join(config.workspaceDir, SHELF_DIR);
-  const open: GroupPathPolicy = { ...policy, readDirs: ["/"], readFiles: [], writeDirs: [], denyDirs: policy.denyDirs.filter((dir) => dir !== shelf) };
+  // A group whose policy cannot be told ships nothing. The owner's own turn is no
+  // group's: only what is asked here, a read, has to be tellable for it.
+  const unresolvable = ownersTurn ? policy.unresolvableRead : policy.unresolvable;
+  const open: GroupPathPolicy = { ...policy, readDirs: ["/"], readFiles: [], writeDirs: [], denyDirs: policy.denyDirs.filter((dir) => dir !== shelf), unresolvable };
   return groupPathDenial("Read", { file_path: path }, config.workspaceDir, open) !== null;
 }
 

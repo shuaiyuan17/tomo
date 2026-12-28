@@ -52,6 +52,7 @@ const { resolveGroupPolicy } = await import("../src/permissions/group-policy.js"
 const { parseGroupPolicies } = await import("../src/config-group-policies.js");
 const { configuredPrograms, placesFor, policyPlaces } = await import("../src/permissions/policy-places.js");
 const { groupPathPolicy } = await import("../src/agent/group-fs-policy.js");
+const { forgetOwnerInstructions } = await import("../src/agent/owner-instructions.js");
 
 const runs = sandboxRunsHere(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
 const GROUP = "telegram:-100555";
@@ -366,6 +367,42 @@ describe("the web view's store", () => {
     const paths = [PRIVATE, put(join(fx.tomoHome, "data", "usage.ndjson")), join(fx.tomoHome, "config.json"),
       join(fx.home, ".ssh", "id"), put(join(fx.home, ".aws", "credentials")), put(join(fx.ws, "secrets", "token.txt")), link];
     for (const path of paths) expect(files(OWNER, path), path).toBe(false);
+  });
+
+  // What a group may not WRITE cannot be told (the owner's instruction files import
+  // too many files): groups lose their tools, but the owner's own turn reads nothing
+  // through that policy, so its copies are filed as before.
+  describe("when what a group may not write cannot be told", () => {
+    beforeEach(() => {
+      put(join(fx.ws, "CLAUDE.md"), Array.from({ length: 2001 }, (_, i) => `@m/${i}.md`).join("\n"));
+      for (let i = 0; i < 2001; i++) put(join(fx.ws, "m", `${i}.md`), "x\n");
+      forgetOwnerInstructions();
+    });
+    afterEach(() => {
+      rmSync(join(fx.ws, "CLAUDE.md"), { force: true });
+      rmSync(join(fx.ws, "m"), { recursive: true, force: true });
+      forgetOwnerInstructions();
+    });
+
+    it("the owner's turn still files a Shelf file and a workspace file", () => {
+      expect(groupPathPolicy({ workspaceDir: fx.ws, privateDir: dirname(PRIVATE), homeSceneDir: join(fx.ws, "home"), tomoHome: fx.tomoHome, dataDirs: [] }).unresolvable).toContain("more than 2000");
+      expect(files(OWNER, put(join(fx.ws, "shelf", "reports", "summary.pdf"), "%PDF-1.4\n"))).toBe(true);
+      expect(files(OWNER, put(join(fx.ws, "out", "report.md"), "# r\n"))).toBe(true);
+    });
+
+    it("the owner's turn still may not file private memory, Tomo's state or a credential", () => {
+      const paths = [PRIVATE, put(join(fx.tomoHome, "data", "usage.ndjson")), join(fx.tomoHome, "config.json"),
+        join(fx.home, ".ssh", "id"), put(join(fx.home, ".aws", "credentials")), put(join(fx.ws, "secrets", "token.txt"))];
+      for (const path of paths) expect(files(OWNER, path), path).toBe(false);
+    });
+
+    it("a group's turn is refused everything, as before", () => {
+      const shelf = put(join(fx.ws, "shelf", "look.png"));
+      expect(files(GROUP, shelf)).toBe(false);
+      // A group whose file tools reach every path ships nothing while its policy cannot be told.
+      const everywhere = accessOf({ preset: "unsandboxed" });
+      expect(attachmentBarredFor(shelf, "group-session", GROUP, () => undefined, () => everywhere)).toBe(true);
+    });
   });
 
   it("a group's turn keeps the Shelf and credentials closed", () => {

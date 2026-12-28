@@ -37,7 +37,7 @@ const { asPreToolUseHook, claudeHookCall, claudeHookOutput, claudeToolCall } = a
 const { FILE_WRITE_TOOLS, filePathOf } = await import("../src/agent/permission-paths.js");
 const { SEARCH_TOOLS } = await import("../src/agent/private-memory-access.js");
 const { BARRED_TURN_TOOLS, privateMemoryGuardHooks } = await import("../src/agent/private-memory-guard.js");
-const { startsBackgroundTask } = await import("../src/agent/compact-reservations.js");
+const { backgroundLaunchGate } = await import("../src/agent/compact-reservations.js");
 const { SUBAGENT_TOOLS } = await import("../src/agent/spawn-gate.js");
 const { todoStoreGuardHooks, TODO_STORE_WRITE_DENIAL } = await import("../src/agent/todo-store-guard.js");
 const { resumeGateHooks } = await import("../src/agent/running-agents-ledger.js");
@@ -133,9 +133,11 @@ describe("claudeToolCall: background", () => {
   const names = ["Bash", "Read", "Agent", "Task", "Monitor", "SendMessage", "mcp__tomo-internal__task_spawn", "WebFetch"];
 
   it("agrees with the pending-compact guard on every tool", () => {
+    const pending = backgroundLaunchGate(undefined, () => "a compact is pending");
     for (const name of names) {
       for (const input of inputs) {
-        expect(claudeToolCall(name, input).background, `${name} ${JSON.stringify(input)}`).toBe(startsBackgroundTask(name, input));
+        const call = claudeToolCall(name, input);
+        expect(call.background, `${name} ${JSON.stringify(input)}`).toBe(!(pending(call) as GateDecision).allow);
       }
     }
   });

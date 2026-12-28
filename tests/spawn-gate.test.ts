@@ -4,7 +4,7 @@ vi.mock("../src/logger.js", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-const { spawnDenial, isBackgroundSubagentLaunch, launchesBackgroundSubagent, spawnGateEnabled, compactedHooks } = await import("../src/agent/spawn-gate.js");
+const { agentRunsInBackground, spawnDenial, isBackgroundSubagentLaunch, spawnGateEnabled, compactedHooks, SUBAGENT_TOOLS } = await import("../src/agent/spawn-gate.js");
 const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
 const { backgroundLaunchGuardHooks, CompactReservations } = await import("../src/agent/compact-reservations.js");
 const { buildHooksOption } = await import("../src/agent/sdk-options.js");
@@ -47,13 +47,13 @@ describe("spawnDenial (the decision)", () => {
   });
 
   it("only a new background subagent launch is in scope", () => {
-    expect(launchesBackgroundSubagent("Agent", { prompt: "x" })).toBe(true);
-    expect(launchesBackgroundSubagent("Agent", { prompt: "x", run_in_background: true })).toBe(true);
-    expect(launchesBackgroundSubagent("Task", { prompt: "x" })).toBe(true);
-    expect(launchesBackgroundSubagent("Agent", { prompt: "x", run_in_background: false })).toBe(false);
-    expect(launchesBackgroundSubagent("SendMessage", { to: "a1", message: "go on" })).toBe(false);
-    expect(launchesBackgroundSubagent("Bash", { command: "tomo lcm compact", run_in_background: true })).toBe(false);
-    expect(launchesBackgroundSubagent("mcp__tomo-internal__task_spawn", { brief: "x" })).toBe(false);
+    expect(isBackgroundSubagentLaunch(claudeToolCall("Agent", { prompt: "x" }))).toBe(true);
+    expect(isBackgroundSubagentLaunch(claudeToolCall("Agent", { prompt: "x", run_in_background: true }))).toBe(true);
+    expect(isBackgroundSubagentLaunch(claudeToolCall("Task", { prompt: "x" }))).toBe(true);
+    expect(isBackgroundSubagentLaunch(claudeToolCall("Agent", { prompt: "x", run_in_background: false }))).toBe(false);
+    expect(isBackgroundSubagentLaunch(claudeToolCall("SendMessage", { to: "a1", message: "go on" }))).toBe(false);
+    expect(isBackgroundSubagentLaunch(claudeToolCall("Bash", { command: "tomo lcm compact", run_in_background: true }))).toBe(false);
+    expect(isBackgroundSubagentLaunch(claudeToolCall("mcp__tomo-internal__task_spawn", { brief: "x" }))).toBe(false);
   });
 });
 
@@ -128,15 +128,16 @@ describe("isBackgroundSubagentLaunch (the gate's question, of any runtime's call
     expect(isBackgroundSubagentLaunch({ name: "Agent", kind: "shell", command: "sleep 9", input: {}, background: true })).toBe(false);
   });
 
-  // launchesBackgroundSubagent cannot go through the adapter (an import cycle), so this holds the two together.
-  it("answers a Claude call as launchesBackgroundSubagent does", () => {
+  // The adapter (claude-tool-call.ts) reads a launch from these two, so the raw name and input are what it must agree with.
+  it("answers a Claude call as the raw name and input say", () => {
+    const launches = (name: string, input: unknown) => SUBAGENT_TOOLS.has(name) && agentRunsInBackground(input);
     const inputs: unknown[] = [
       {}, { run_in_background: true }, { run_in_background: false }, { run_in_background: "false" },
       { run_in_background: false, isolation: "remote" }, { isolation: "worktree", run_in_background: false }, null, undefined, "x", [], 5,
     ];
     for (const name of ["Agent", "Task", "Bash", "Monitor", "SendMessage", "mcp__tomo-internal__task_spawn", "agent"]) {
       for (const input of inputs) {
-        expect(isBackgroundSubagentLaunch(claudeToolCall(name, input)), `${name} ${JSON.stringify(input)}`).toBe(launchesBackgroundSubagent(name, input));
+        expect(isBackgroundSubagentLaunch(claudeToolCall(name, input)), `${name} ${JSON.stringify(input)}`).toBe(launches(name, input));
       }
     }
   });

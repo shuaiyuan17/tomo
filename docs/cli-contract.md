@@ -30,7 +30,7 @@ The probes use no model, no network and no login:
 | `tests/cli-probe-verify.test.ts` | The login check of `tomo init` and `/login`: no login, a used-up limit, a short 429, 529, 500, an expired token, each told apart (only the CLI's own "Not logged in" counts as no login) |
 | `tests/cli-probe-context.test.ts` | After a turn that failed (the usage limit, also after a tool ran; 400, 500, a dropped connection, a stream cut mid-reply; prompt too long from the API and from the CLI itself; an interrupt; a kill at the request, with and without eager flush, and during a tool call), its prompt is in the next request exactly when the transcript has it on its active chain, in the same process and after a resume; not after `/compact`, a resume that finds nothing, or a resume further up (the left branch moved last in the file too); two calls side by side are no branch. The limit's rejection comes once, with the first failure, and `RejectedWindows` keeps its reset for each failure after. Notes carried by twenty failed turns are in the conversation once (`readContextView`, `PendingNotesQueue`) |
 | `tests/cli-probe-frames.test.ts` | Subagent frames (`parent_tool_use_id`, `agent_id`, task frames). A background agent's report starting a turn the CLI runs by itself. `/compact`. Both interrupt wordings |
-| `tests/cli-probe-paths.test.ts` | What the path gates take from the CLI (`docs/permissions-and-privacy.md`, "The path judged is the path opened"): a file tool's `file_path` at the hook is absolute, tidied, `~`-expanded and trimmed, a trailing slash kept; a search's `path` is as written; Glob and Grep do not follow a link inside the folder they walk; Write refuses a final-name link and a `/.vol/` path; a `cd` out of the project is reset; under `bypassPermissions` the CLI never calls `canUseTool` (against a control in the default mode, which calls it) |
+| `tests/cli-probe-paths.test.ts` | What the path gates take from the CLI (`docs/permissions-and-privacy.md`, "The path judged is the path opened"): a file tool's `file_path` at the hook is absolute, tidied, `~`-expanded and trimmed, a trailing slash kept; a search's `path` is as written; Glob and Grep do not follow a link inside the folder they walk; Write refuses a final-name link and a `/.vol/` path; a `cd` out of the project is reset; under `bypassPermissions` the CLI asks nobody before a write into `.claude/`, so the owner's lands and a group's is stopped by Tomo's hooks alone (against a control in the default mode, where the write needs a permission) |
 | `tests/cli-probe-auth.test.ts` | The binary Tomo resolves is the one the SDK spawns. `claude auth` help. The sign-in link the real `claude auth login` prints, read by the real `ClaudeLoginManager`, full and short |
 | `tests/cli-fake-parity.test.ts` | One scenario through the real CLI and through each fake, with the known differences pinned |
 | `tests/cli-prose-corpus.test.ts` | Every line in `tests/fixtures/cli-prose/` against the regexes Tomo reads CLI prose with, with the misses pinned |
@@ -173,7 +173,7 @@ The regexes on CLI prose, each with its corpus file in `tests/fixtures/cli-prose
 
 **Where** names the file (its path under `src/`, the folder left out where the name is unique) and the declaration that relies on it; `tests/cli-contract-version.test.ts` checks that each file has that declaration.
 
-**Probe** names the file (`session`, `context`, `loads`, `shell`, `errors`, `frames`, `auth`, `cron`, `env`, `parity`, `corpus`), or an existing contract test:
+**Probe** names the file (`session`, `context`, `loads`, `shell`, `errors`, `frames`, `auth`, `cron`, `env`, `paths`, `parity`, `corpus`), or an existing contract test:
 
 - `echo`: `claude-cli-echo-contract`
 - `internals`: `agent-sdk-internals-contract`
@@ -189,13 +189,13 @@ A row not probed says why.
 - `event`: a test hand-builds the frame, so its shape is that test's belief;
 - `n/a`: the fakes do not reach it.
 
-130 rows. Probed: 85, by the probe files above (73) or only by one of the contract tests below (12). Some are probed in part; the row says which part.
+130 rows. Probed: 86, by the probe files above (74) or only by one of the contract tests below (12). Some are probed in part; the row says which part.
 
-Not probed: 45.
+Not probed: 44.
 
 - A real model or a real refusal: 8.
 - The owner's login, Keychain or a subscription: 8.
-- A plugin, an MCP server, a hook, a worktree or a second CLI set up: 8.
+- A plugin, an MCP server, a hook, a worktree or a second CLI set up: 7.
 - A long session or a timing condition: 5.
 - Not the CLI, or only logged: 2.
 - Not yet, though an offline probe could reach them: 14. These are marked "not yet" or "next step".
@@ -293,7 +293,7 @@ Not probed: 45.
 | 70 | `settingSources: ["project"]` loads CLAUDE.md and `.claude/settings.json` | `setting-sources.ts` `SDK_SETTING_SOURCES` | memory or hooks gone | loads (CLAUDE.md); hooks seen once while exploring, not asserted | n/a |
 | 71 | Inline settings over stdin | `sdk-options.ts` `sdkOptions` | protections off | env: `disableSkillShellExecution` (row 124). Not probed: `autoMemoryEnabled: false` (the CLI's prompt and requests showed no change with it on, offline), `disableClaudeAiConnectors` (needs a login), `deniedMcpServers`, `attribution` (its text reaches the request; not asserted) | n/a |
 | 72 | `crossSessionInbound` in `claude -p` | `cross-session-guard.ts` `CROSS_SESSION_DISALLOWED_TOOLS` | other sessions get in | not probed: needs two live CLIs | n/a |
-| 73 | Tool names; disallowed tools | `sdk-options.ts` `sdkOptions` | tools on that should not be | loads, cron (finding 1, fixed) | n/a |
+| 73 | Tool names; disallowed tools, plan mode's among them | `sdk-options.ts` `sdkOptions` | tools on that should not be | loads (no session is offered `AskUserQuestion`, `EnterPlanMode` or `ExitPlanMode`), cron (finding 1, fixed) | n/a |
 | 74 | `.mcp.json` discovery; spaces with no tools | `sdk-options.ts` `sdkOptions` | foreign MCP servers | not probed: `strictMcpConfig` set | n/a |
 | 75 | System prompt snapshot on resume | `sdk-options.ts` `sdkOptions` | a group sees the owner's prompt | session | S no |
 | 76 | Dynamic boundary split | `system-prompt-blocks.ts` `SdkBoundary` | cache misses | not probed: not yet (the split is visible in the request's system blocks) | n/a |
@@ -309,7 +309,7 @@ Not probed: 45.
 | 128 | The credential and provider names a CLI child may inherit, per child (`CLI_CREDENTIAL_ENV`) | `cli-credential-env.ts` | another account, auth flow or endpoint | env: the credential-like names in the binary are recorded (`credentialEnv`) and each is decided; a profile's, a group's and an API-key session's real CLI, with a fake value for each in the daemon's environment (finding 7) | n/a |
 | 129 | `CLAUDE_CODE_DISABLE_CRON` on every CLI: a job in the workspace's `.claude/scheduled_tasks.json` does not fire | `sdk-options.ts` `ALWAYS_ON_SDK_ENV` | an old job's prompt, the owner's words, starts a turn in a group's CLI | cron, with the control (unset, the job fires) | n/a |
 | 81 | Instruction files from cwd, parents, subfolders; files they `@`-import | `policy-config.ts` `CLI_INSTRUCTION_FILES`, `owner-instructions.ts` | a group writes the owner's prompt | loads (finding 2, fixed) | n/a |
-| 82 | `.claude/`, `.git/` writes reach `canUseTool` | `skills-guard.ts` `PROTECTED_ROOTS` | skills writable | not probed: needs a write to `.claude` under bypass | n/a |
+| 82 | Under `bypassPermissions` a write into `.claude/` is asked about by nobody | `sdk-options.ts` `sdkOptions`, `group-fs-policy.ts` `groupPathPolicy` | the owner's skill writes wait on a prompt; or a group's are refused twice and the hook's deny goes untested | paths: the owner's Writes land, a group's are refused by Tomo's hooks and land without them, with the control (the default mode refuses) | n/a |
 | 83 | Hook merge, last `updatedInput` wins | `bash-sandbox.ts` `foreignPreToolUseHookSource` | sandbox rewritten away | not probed: plugin hooks (an e2e covers one case) | n/a |
 | 84 | Hook contracts | `claude-tool-call.ts` `ClaudeHookCallInput`, … | guards skipped | shell runs Tomo's PreToolUse (withheld shell); others not probed one by one | n/a |
 

@@ -12,9 +12,15 @@ import type { ImsgChannelConfig } from "../../src/channels/imsg-channel-config.j
 import type { ImsgCapabilities } from "../../src/channels/imsg-rpc.js";
 import type { IncomingMessage } from "../../src/channels/types.js";
 import type { ServiceLookup } from "../../src/channels/imsg-satellite.js";
-import { NULL_ATTACHMENT_LOOKUP } from "../../src/channels/imsg-attachment-lookup.js";
+import type { AttachmentLookup } from "../../src/channels/imsg-attachment-lookup.js";
 
 export type RpcRequest = { jsonrpc: string; id: number; method: string; params: Record<string, unknown> };
+
+/** A chat.db that has no attachment rows. */
+export const NULL_ATTACHMENT_LOOKUP: AttachmentLookup = {
+  attachmentsForMessage: () => [],
+  close: () => {},
+};
 
 class FakeStdin extends EventEmitter {
   writable = true;

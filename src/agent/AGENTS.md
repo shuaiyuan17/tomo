@@ -51,7 +51,7 @@ What the turn path keeps true, where, and which test holds it: `docs/turn-dispat
 ### Tool gates
 
 - `src/runtime/tool-gate.ts`: a `ToolGate` judges a `ToolCall` → `GateDecision` (allow, allow rewritten, refuse). `claude-tool-call.ts` adapts PreToolUse (`asPreToolUseHook`). It **never coerces** (a field is normalized only if the raw value has the type) and keeps **`name` and `input` verbatim** (a rewrite returns the complete input, fallbacks search the raw input, some rules name one tool).
-- **`installedHooks` (`sdk-options.ts`) is the one gate list**: add a guard only there, only through `asPreToolUseHook`. `gateBehind` + `sessionToolGates` give a second runtime the same closures in order; it must supply what is not in the list: `allowedTools`/`disallowedTools`, permission mode, `skills-guard`'s `canUseTool`. `composeGates` applies the CLI's merge rules.
+- **`installedHooks` (`sdk-options.ts`) is the one gate list**: add a guard only there, only through `asPreToolUseHook`. `gateBehind` + `sessionToolGates` give a second runtime the same closures in order; it must supply what is not in the list: `allowedTools`/`disallowedTools`, permission mode. `composeGates` applies the CLI's merge rules.
 - `src/runtime/opencode/tool-call.ts` (no OpenCode import) turns one call into `ToolCall`s, refusing an unnamed tool and input OpenCode would repair after judging.
 - Shared with Claude, no SDK shape: `buildSessionPrompt`, `sessionShellEnv` (`buildSdkEnv` uses its pieces), `prepareReplyBlock`. `tests/session-options-pin.test.ts` and `tests/reply-block-pin.test.ts` hold the Claude output: a change there changes Claude.
 

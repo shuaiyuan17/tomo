@@ -26,11 +26,6 @@ export interface AttachmentLookup {
   close(): void;
 }
 
-export const NULL_ATTACHMENT_LOOKUP: AttachmentLookup = {
-  attachmentsForMessage: () => [],
-  close: () => {},
-};
-
 interface SqliteStatement {
   all(...params: unknown[]): Array<Record<string, unknown>>;
 }

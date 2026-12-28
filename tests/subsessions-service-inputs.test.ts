@@ -12,7 +12,7 @@ import { formatOwnerMessageEvent } from "../src/agent/subsessions/prompt.js";
 import { PENDING_INPUT_MAX, PENDING_INPUT_OWNER_RESERVE, appendInput, HARNESS } from "../src/agent/subsessions/types.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import type { SubsessionRecord } from "../src/agent/subsessions/types.js";
-import { dir, harness, messageNotes, noticeNotes, path, spawn, useTempTable, working, type Harness } from "./subsessions-service-harness.js";
+import { dir, harness, messageNotes, noticeNotes, path, spawn, useTempTable, working, type Harness } from "./helpers/subsessions-service-harness.js";
 
 useTempTable();
 

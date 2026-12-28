@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 import * as sdk from "@anthropic-ai/claude-agent-sdk";
-import { prepareSessionRewind } from "../src/agent/session-rewind.js";
-import { HISTORY_KEPT_CHANGING, prepareSettledSessionRewind } from "../src/agent/settled-rewind.js";
+import { prepareSessionRewind, rewindFailureMessage } from "../src/agent/session-rewind.js";
+import { prepareSettledSessionRewind } from "../src/agent/settled-rewind.js";
 import { SessionStore } from "../src/sessions/store.js";
 import * as fsUtils from "../src/fs-utils.js";
 import { sdkSessionsDirForWorkspace } from "../src/runtime-paths.js";
@@ -346,7 +346,7 @@ describe("rewinding a session that was just closed", () => {
     });
     const publish = vi.fn();
     await expect(prepareSettledSessionRewind(sid, 1, workspace, sdkDir, publish, { quietMs: 30, pollMs: 5 }))
-      .rejects.toThrow(HISTORY_KEPT_CHANGING);
+      .rejects.toThrow(rewindFailureMessage({ kind: "kept_changing" }));
     expect(forked).toHaveLength(3);
     expect(publish).not.toHaveBeenCalled();
     expect(forkFiles()).toEqual([]);

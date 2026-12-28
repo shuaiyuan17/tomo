@@ -1,5 +1,5 @@
 // OpencodeRuntime and OpencodeSession on the fake host (world:
-// opencode-session-world.ts): what prepare() does before a session exists, and
+// helpers/opencode-session-world.ts): what prepare() does before a session exists, and
 // how a turn's events become reply blocks and a result. The plugin is Tomo's
 // real one, run against the recording context, so "bound", "barred" and
 // "unbound" are what the gate hook answers. How a turn ends is in
@@ -15,7 +15,7 @@ import { OPENCODE_SESSION_ENV } from "../src/runtime/opencode/plugin.js";
 import { LATE_DELIVERY_MS } from "../src/runtime/opencode/session.js";
 import type { OpencodeHost } from "../src/runtime/opencode/host.js";
 import { FakeOpencodeHost, runPluginSetup } from "./helpers/fake-opencode-host.js";
-import { useOpencodeWorld, WORKSPACE, ELSEWHERE_FILE, MODEL, note, prepareBlock, tick, world, request, type Opened, opened, turn, step } from "./opencode-session-world.js";
+import { useOpencodeWorld, WORKSPACE, ELSEWHERE_FILE, MODEL, note, prepareBlock, tick, world, request, type Opened, opened, turn, step } from "./helpers/opencode-session-world.js";
 
 useOpencodeWorld();
 

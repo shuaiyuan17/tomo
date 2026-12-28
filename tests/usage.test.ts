@@ -8,13 +8,12 @@ import {
   buildUsageReport,
   CLAUDE_REFRESH_ARGS,
   fetchUsage,
-  formatCountdown,
-  formatReset,
   formatUsageReport,
-  keychainErrorMessage,
   runClaudeRefresh,
   type RefreshOutcome,
 } from "../src/agent/usage.js";
+import { formatCountdown, formatReset } from "../src/agent/usage-format.js";
+import { keychainErrorMessage } from "../src/agent/usage-credentials.js";
 import { held, PASSED_PROBE, stubCredentialEnv } from "./helpers/credential-env.js";
 
 // The real spawn, observable: one test below swaps in a fake child so the

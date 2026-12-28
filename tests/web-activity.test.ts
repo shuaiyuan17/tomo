@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { ACTIVITY_TEXT_LIMIT, failureReason, toolActivity, toolOutcome } from "../src/web/activity.js";
 import { pairOutputs, toolItemsFromLine } from "../src/web/session-tools.js";
-import { itemsFromLine } from "../src/web/subagent-reader.js";
+import { readLine } from "../src/web/subagent-reader.js";
 import { clearSecretValuesForTests, registerSecretValue } from "../src/credentials/redactor.js";
 import { toolTitle } from "../src/agent/tool-summary.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
@@ -265,7 +265,7 @@ describe("the main chat's tool items carry activity and outcome", () => {
     expect(failed.kind === "result" && failed.reason).toBe("the title is blank.");
   });
   it("a subagent's transcript (no outcome pairing there) gets no activity: its rows stay plain", () => {
-    expect(itemsFromLine(line("assistant", [{ type: "tool_use", id: "x", name: I("schedule_remove"), input: { id: "ab12" } }]), 0)[0])
+    expect(readLine(line("assistant", [{ type: "tool_use", id: "x", name: I("schedule_remove"), input: { id: "ab12" } }]), 0).items[0])
       .not.toHaveProperty("activity");
   });
   it("memory tools read their input: clipped snippets, line counts, a new file", () => {

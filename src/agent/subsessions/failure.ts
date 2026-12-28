@@ -43,10 +43,6 @@ export function classifyFailure(f: TurnFailure | undefined): { category?: string
   return {};
 }
 
-export function failureCategory(f: TurnFailure | undefined): string | undefined {
-  return classifyFailure(f).category;
-}
-
 /** A refusal, an invalid request, a context overflow: the conversation itself is what fails. */
 const CONTAMINATED = "Its conversation itself is what fails, so resuming it will likely fail again: cancel it and start the work over as a new task (task_spawn) with a clean brief.";
 

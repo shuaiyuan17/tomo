@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { expandEnvVars, inspectExternalMcpServers, parseExternalMcpServers, UNNAMED_BARE_VARIABLE } from "../src/mcp/external-config.js";
+import { expandEnvVars, inspectExternalMcpServers, UNNAMED_BARE_VARIABLE } from "../src/mcp/external-config.js";
 
 describe("external MCP config", () => {
   it("parses stdio, http, and sse servers", () => {
-    const servers = parseExternalMcpServers({
+    const servers = inspectExternalMcpServers({
       filesystem: {
         command: "npx",
         args: ["-y", "@modelcontextprotocol/server-filesystem", "$ROOT"],
@@ -20,7 +20,7 @@ describe("external MCP config", () => {
         alwaysLoad: true,
         timeout: 5000,
       },
-    }, { ROOT: "/tmp/root", TOKEN: "secret" });
+    }, { ROOT: "/tmp/root", TOKEN: "secret" }).servers;
 
     expect(servers.filesystem.server).toEqual({
       command: "npx",
@@ -41,12 +41,12 @@ describe("external MCP config", () => {
   });
 
   it("skips disabled or malformed servers", () => {
-    const servers = parseExternalMcpServers({
+    const servers = inspectExternalMcpServers({
       disabled: { type: "http", url: "https://example.com/mcp", enabled: false },
       badName: { type: "http" },
       "bad name": { command: "node", args: ["server.js"] },
       valid: { type: "stdio", command: "node", args: ["server.js"] },
-    });
+    }).servers;
 
     expect(Object.keys(servers)).toEqual(["valid"]);
     expect(servers.valid.server).toEqual({ type: "stdio", command: "node", args: ["server.js"] });
@@ -57,7 +57,7 @@ describe("external MCP config", () => {
   });
 
   it("parses harness-only OAuth config without putting it in the SDK server object", () => {
-    const servers = parseExternalMcpServers({
+    const servers = inspectExternalMcpServers({
       github: {
         type: "http",
         url: "https://api.githubcopilot.com/mcp/",
@@ -69,7 +69,7 @@ describe("external MCP config", () => {
           redirectUri: "http://127.0.0.1:3917/callback",
         },
       },
-    }, { AUTH_HOST: "github.com/login/oauth" });
+    }, { AUTH_HOST: "github.com/login/oauth" }).servers;
 
     expect(servers.github.server).toEqual({
       type: "http",

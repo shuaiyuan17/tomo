@@ -42,7 +42,6 @@ vi.mock("../src/agent/bash-sandbox.js", () => ({
 
 const { log } = await import("../src/logger.js");
 const { agentProfileDenial, agentProfileGuardHooks } = await import("../src/agent/agent-profile-guard.js");
-const { skillsCanUseTool } = await import("../src/agent/skills-guard.js");
 const { MIXED_AUDIENCE_KEY } = await import("../src/agent/audience.js");
 const {
   barredSearchDenialReason,
@@ -1165,114 +1164,6 @@ describe("isPrivateMemoryAccess — self-anchoring Glob/Grep patterns", () => {
     ["still allows an absolute pattern into the workspace outside the memory tree", "Glob", { path: "/tmp", pattern: "/ws/skills/*.md" }, false],
   ]);
 });
-
-// The `.claude/skills/` re-allow. This one is an ALLOW predicate, so the
-// failure mode is the mirror image of the guard above: a string test that
-// over-matches hands back the very paths the SDK protected.
-
-describe("skillsCanUseTool", () => {
-  const allow = async (toolName: string, input: Record<string, unknown>) =>
-    (await skillsCanUseTool(toolName, input)).behavior;
-
-  it("allows a write inside the skills dir", async () => {
-    expect(await allow("Write", { file_path: "/ws/.claude/skills/tomo-x/SKILL.md", content: "x" })).toBe("allow");
-    expect(await allow("Read", { file_path: "/ws/.claude/skills/tomo-x/refs/a.md" })).toBe("allow");
-  });
-
-  it("denies a path that only STARTS with the skills prefix", async () => {
-    // A `startsWith` test says yes; the path lands in `.claude/`, which is
-    // exactly what the SDK routed here to protect.
-    expect(await allow("Write", { file_path: "/ws/.claude/skills/../settings.local.json", content: "x" }))
-      .toBe("deny");
-    expect(await allow("Edit", { file_path: "/ws/.claude/skills/a/../../settings.json", old_string: "a", new_string: "b" }))
-      .toBe("deny");
-  });
-
-  it("denies protected paths outside the carve-out", async () => {
-    expect(await allow("Write", { file_path: "/ws/.claude/settings.local.json", content: "x" })).toBe("deny");
-    expect(await allow("Write", { file_path: "/ws/.git/config", content: "x" })).toBe("deny");
-  });
-
-  it("allows Bash housekeeping whose only named path is inside skills", async () => {
-    expect(await allow("Bash", { command: "mkdir -p /ws/.claude/skills/tomo-x" })).toBe("allow");
-    expect(await allow("Bash", { command: "rm -rf /ws/.claude/skills/tomo-x" })).toBe("allow");
-  });
-
-  it("denies a Bash command that merely MENTIONS the skills dir", async () => {
-    // An `includes(SKILLS_DIR)` test approves the whole command on the
-    // strength of the trailing comment.
-    expect(await allow("Bash", { command: "rm -rf /ws/.claude/settings.local.json # /ws/.claude/skills/" }))
-      .toBe("deny");
-    expect(await allow("Bash", { command: "echo /ws/.claude/skills/ && cat /ws/.git/config" })).toBe("deny");
-    expect(await allow("Bash", { command: "cp /ws/.claude/skills/a.md /ws/.claude/agents/a.md" })).toBe("deny");
-  });
-
-  it("denies a Bash command that names no skills path at all", async () => {
-    expect(await allow("Bash", { command: "ls /tmp" })).toBe("deny");
-  });
-
-  it("denies a Bash command that moves the working directory", async () => {
-    // Every relative token here is resolved against the WORKSPACE, so the
-    // `cd` is invisible: `../settings.local.json` reads as `/settings.local.json`,
-    // which is in no protected tree. Run for real it deletes
-    // `/ws/.claude/settings.local.json`.
-    expect(await allow("Bash", { command: "cd /ws/.claude/skills && rm -rf ../settings.local.json" }))
-      .toBe("deny");
-    expect(await allow("Bash", { command: "cd /ws/.claude/skills && rm -rf tomo-x" })).toBe("deny");
-  });
-
-  it("denies a Bash token with a .. segment", async () => {
-    expect(await allow("Bash", { command: "rm -rf /ws/.claude/skills/../agents" })).toBe("deny");
-    expect(await allow("Bash", { command: "cp /ws/.claude/skills/a.md ../a.md" })).toBe("deny");
-    // `..` as a SEGMENT, not as a substring — an ordinary name that merely
-    // contains dots is still housekeeping.
-    expect(await allow("Bash", { command: "touch /ws/.claude/skills/a..b.md" })).toBe("allow");
-  });
-
-  it("denies a --flag=path whose value leaves the skills dir", async () => {
-    // The whole word starts with `-`: skipped as a flag, it would leave the
-    // command approved on the strength of its source path alone.
-    expect(await allow("Bash", { command: "tar -xf /ws/.claude/skills/x.tar --directory=/ws/.claude" }))
-      .toBe("deny");
-    expect(await allow("Bash", { command: "cp /ws/.claude/skills/a.md --target-directory=/ws/.claude/agents" }))
-      .toBe("deny");
-    expect(await allow("Bash", { command: "tar -xf /ws/.claude/skills/x.tar --directory=../.claude" }))
-      .toBe("deny");
-    // A flag with no `=` still names no path.
-    expect(await allow("Bash", { command: "cp -r /ws/.claude/skills/a /ws/.claude/skills/b" })).toBe("allow");
-  });
-
-  it("denies the two-token flag form that escapes the skills dir", async () => {
-    expect(await allow("Bash", { command: "tar -xf /ws/.claude/skills/x.tar -C ../.claude" })).toBe("deny");
-    expect(await allow("Bash", { command: "tar -xf /ws/.claude/skills/x.tar -C /ws/.claude" })).toBe("deny");
-    expect(await allow("Bash", { command: "tar -xf /ws/.claude/skills/x.tar -C /ws/.claude/skills/out" }))
-      .toBe("allow");
-  });
-
-  it("denies a Bash command whose target the shell would construct", async () => {
-    expect(await allow("Bash", { command: "cp /ws/.claude/skills/a.md $DEST" })).toBe("deny");
-    expect(await allow("Bash", { command: "cp /ws/.claude/skills/a.md ~/.claude/settings.json" })).toBe("deny");
-  });
-
-  it("tells the agent how to rewrite a Bash command that touches nothing protected", async () => {
-    const message = async (command: string) => {
-      const result = await skillsCanUseTool("Bash", { command });
-      return result.behavior === "deny" ? result.message : "";
-    };
-    const unclear = await message("(cd dist && zip -r ../out.zip .); rm -rf dist");
-    expect(unclear).toContain("separate commands with absolute paths");
-    expect(unclear).not.toContain("skills");
-    expect(await message("rm -rf /ws/.claude/agents")).toContain("/ws/.claude/skills/");
-    expect(await message("cd /repo && rm -rf .git")).toContain("/ws/.claude/skills/");
-  });
-
-  it("names the auto-approved prefix in the denial", async () => {
-    const result = await skillsCanUseTool("Write", { file_path: "/ws/.claude/settings.json", content: "x" });
-    expect(result.behavior).toBe("deny");
-    if (result.behavior === "deny") expect(result.message).toContain("/ws/.claude/skills/");
-  });
-});
-
 
 // Per-agent permission scoping (config `agentProfiles`).
 //

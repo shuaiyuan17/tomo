@@ -8,12 +8,12 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, syml
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_SUBSESSIONS } from "../src/config/subsessions.js";
 import { SubsessionService } from "../src/agent/subsessions/service.js";
 import { ENDED_KEEP_MS, FINISHED_KEEP_MS } from "../src/agent/subsessions/table-upkeep.js";
 import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { acpPlace, removeAcpScratch } from "../src/agent/acp/wiring.js";
 import { scratchIdentity } from "../src/agent/acp/scratch.js";
+import { subsessionHarness } from "./helpers/subsession-harness.js";
 
 const idOf = (path: string) => scratchIdentity(lstatSync(path));
 
@@ -31,29 +31,10 @@ const storePath = () => join(dir, "subsessions.json");
 type Remove = NonNullable<ConstructorParameters<typeof SubsessionService>[0]["acpRemoveScratch"]>;
 
 function service(removed: string[], remove?: Remove): SubsessionService {
-  return new SubsessionService({
-    store: new SubsessionStore(storePath(), { strictTransitions: true }),
-    config: () => ({ ...DEFAULT_SUBSESSIONS, enabled: true }),
-    runTaskTurn: async () => ({ ok: true }),
-    noticeToScope: async () => {},
-    noticeOwner: async () => {},
-    queuePendingNote: () => true,
-    queuePendingNoteWith: (_key, _note, also) => { try { also(); } catch { return false; } return true; },
-    persistPendingNotes: () => true,
-    hasPendingNote: () => false,
-    wakeScope: () => {},
-    contextUsage: () => undefined,
-    cronJobCount: () => 0,
-    removeCronJobs: () => {},
-    stopSession: async () => {},
-    registryReadable: () => true,
-    hasSdkSession: () => false,
-    ensureRegistryEntry: () => {},
-    unlinkRegistryEntry: () => {},
-    registryTaskKeys: () => [],
-    isStopping: () => false,
-    acpRemoveScratch: remove ?? ((record) => { const out = removeAcpScratch(ws, record); if (out === "removed") removed.push(record.id); return out; }),
-  });
+  return subsessionHarness({
+    path: storePath(),
+    deps: { acpRemoveScratch: remove ?? ((record) => { const out = removeAcpScratch(ws, record); if (out === "removed") removed.push(record.id); return out; }) },
+  }).service;
 }
 
 /** An acp task that ran and ended: `scratch` in its own directory, else in `cwd`. */

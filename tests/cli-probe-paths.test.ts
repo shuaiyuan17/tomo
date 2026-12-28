@@ -25,13 +25,11 @@ beforeEach(() => {
 interface Seen { tool: string; input: Record<string, unknown> }
 
 /**
- * One owner turn that makes `calls` one at a time. A hook ahead of Tomo's
- * records what each PreToolUse saw; `canUseTool` is wrapped to record each
- * call the CLI made to it.
+ * One turn on `key` (the owner's by default) that makes `calls` one at a
+ * time. A hook ahead of Tomo's records what each PreToolUse saw.
  */
-async function turn(calls: Array<{ name: string; input: Record<string, unknown> }>, control?: (options: Options) => Options) {
+async function turn(calls: Array<{ name: string; input: Record<string, unknown> }>, control?: (options: Options) => Options, key = OWNER) {
   const seen: Seen[] = [];
-  const asked: string[] = [];
   const adjust = (options: Options): Options => {
     const record: HookCallbackMatcher = { hooks: [async (input) => {
       const i = input as { tool_name?: string; tool_input?: Record<string, unknown> };
@@ -39,15 +37,10 @@ async function turn(calls: Array<{ name: string; input: Record<string, unknown> 
       return {};
     }] };
     const base = control ? control(options) : options;
-    const inner = base.canUseTool;
-    return {
-      ...base,
-      hooks: { ...base.hooks, PreToolUse: [record, ...(base.hooks?.PreToolUse ?? [])] },
-      ...(inner ? { canUseTool: async (name, input, extra) => { asked.push(name); return inner(name, input, extra); } } : {}),
-    };
+    return { ...base, hooks: { ...base.hooks, PreToolUse: [record, ...(base.hooks?.PreToolUse ?? [])] } };
   };
   const api = await fakeApi();
-  const s = openTomoSession(api, OWNER, {}, { adjust });
+  const s = openTomoSession(api, key, {}, { adjust });
   s.send("[telegram] go");
   // Each answer makes one call; the request answered next carries its result.
   const answered = [];
@@ -55,7 +48,7 @@ async function turn(calls: Array<{ name: string; input: Record<string, unknown> 
   answered.push(await api.answer({ text: "done" }));
   const results = answered.slice(1).map((request) => toolResults(request).at(-1) ?? { text: "", isError: false });
   await s.frame("the result", (frame) => frame.type === "result");
-  return { seen, asked, results, s };
+  return { seen, results, s };
 }
 
 describe("paths through the real CLI's tools", { timeout: 60_000 }, () => {
@@ -141,21 +134,31 @@ describe("paths through the real CLI's tools", { timeout: 60_000 }, () => {
     expect(results[1]!.text.trim(), results[1]!.text).toBe(ws());
   });
 
-  it("under bypassPermissions the CLI never calls canUseTool: the owner's Write into `.claude/` is done without it", async () => {
-    const { asked, results } = await turn([
-      { name: "Write", input: { file_path: join(ws(), ".claude", "settings.local.json"), content: "{}\n" } },
-      { name: "Write", input: { file_path: join(ws(), ".claude", "skills", "probe", "SKILL.md"), content: "x\n" } },
-    ]);
-    expect(asked).toEqual([]);
-    expect(results.map((r) => r.isError)).toEqual([false, false]);
+  const intoClaude = () => [
+    { name: "Write", input: { file_path: join(ws(), ".claude", "settings.local.json"), content: "{}\n" } },
+    { name: "Write", input: { file_path: join(ws(), ".claude", "skills", "probe", "SKILL.md"), content: "x\n" } },
+  ];
+
+  it("under bypassPermissions the CLI asks nobody before a write into `.claude/`: the owner's Writes there land", async () => {
+    const { results } = await turn(intoClaude());
+    expect(results.map((r) => r.isError), results.map((r) => r.text).join("\n")).toEqual([false, false]);
     expect(readFileSync(join(config.workspaceDir, ".claude", "settings.local.json"), "utf8")).toBe("{}\n");
+    expect(readFileSync(join(config.workspaceDir, ".claude", "skills", "probe", "SKILL.md"), "utf8")).toBe("x\n");
   });
 
-  it("control: in the default mode the same Write is put to canUseTool, so the recorder above sees a call when there is one", async () => {
-    const { asked } = await turn(
-      [{ name: "Write", input: { file_path: join(ws(), ".claude", "settings.local.json"), content: "{}\n" } }],
-      (options) => ({ ...options, permissionMode: "default", allowDangerouslySkipPermissions: false }),
-    );
-    expect(asked).toContain("Write");
+  it("control: in the default mode the same Write needs a permission nobody gives, and is not done", async () => {
+    const { results } = await turn(intoClaude().slice(0, 1), (options) => ({ ...options, permissionMode: "default", allowDangerouslySkipPermissions: false }));
+    expect(results[0]!.isError, results[0]!.text).toBe(true);
+    expect(existsSync(join(config.workspaceDir, ".claude", "settings.local.json"))).toBe(false);
+  });
+
+  it("so a sandboxed group's Writes into `.claude/` are refused by Tomo's hooks alone: without them the same Writes land", async () => {
+    const group = "telegram:-100555";
+    const refused = await turn(intoClaude(), undefined, group);
+    expect(refused.results.map((r) => r.isError), refused.results.map((r) => r.text).join("\n")).toEqual([true, true]);
+    expect(existsSync(join(config.workspaceDir, ".claude"))).toBe(false);
+    const unguarded = await turn(intoClaude(), (options) => ({ ...options, hooks: {} }), group);
+    expect(unguarded.results.map((r) => r.isError), unguarded.results.map((r) => r.text).join("\n")).toEqual([false, false]);
+    expect(existsSync(join(config.workspaceDir, ".claude", "skills", "probe", "SKILL.md"))).toBe(true);
   });
 });

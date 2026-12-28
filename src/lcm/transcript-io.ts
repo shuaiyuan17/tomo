@@ -1,6 +1,6 @@
 /** IO for rewriting a live SDK session file: pinned reads to the last complete line, the old-inode drain, staging sweeps. */
 import {
-  appendFileSync, unlinkSync, openSync, fstatSync, readSync, closeSync, readdirSync, statSync,
+  appendFileSync, unlinkSync, fstatSync, readSync, readdirSync, statSync,
 } from "node:fs";
 import { join } from "node:path";
 import { log } from "../logger.js";
@@ -18,33 +18,6 @@ export interface SdkEvent extends TranscriptEvent {
     content: unknown;
   };
   [key: string]: unknown;
-}
-
-/** `readWholeFileFromFd` on a path. Exported for tests only. */
-export function readWholeFile(path: string): {
-  text: string;
-  size: number;
-  hasPartialTail: boolean;
-} {
-  const fd = openSync(path, "r");
-  try {
-    return readWholeFileFromFd(fd);
-  } finally {
-    closeSync(fd);
-  }
-}
-
-/** `readSinceOffsetFromFd` on a path. Exported for tests only. */
-export function readSinceOffset(
-  path: string,
-  offset: number,
-): { events: SdkEntry[]; readUpTo: number; hasPartialTail: boolean } {
-  const fd = openSync(path, "r");
-  try {
-    return readSinceOffsetFromFd(fd, offset);
-  } finally {
-    closeSync(fd);
-  }
 }
 
 /**

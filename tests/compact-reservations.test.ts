@@ -5,9 +5,10 @@ vi.mock("../src/logger.js", () => ({
 }));
 
 const {
-  CompactReservations, backgroundLaunchGate, backgroundLaunchGuardHooks, startsBackgroundTask,
+  CompactReservations, backgroundLaunchGate, backgroundLaunchGuardHooks,
   BACKGROUND_LAUNCH_SETTLE_MS, COMPACT_RESERVATION_REWRITE_SAFETY_MS,
 } = await import("../src/agent/compact-reservations.js");
+const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
 
 const IDLE = { activeBackgroundTasks: 0, awaitingTaskReport: false, backgroundingInFlight: 0 };
 
@@ -140,16 +141,16 @@ describe("CompactReservations", () => {
 
 describe("background launch guard hook", () => {
   it("knows which calls start a background task", () => {
-    expect(startsBackgroundTask("Agent", { prompt: "x", run_in_background: true })).toBe(true);
-    expect(startsBackgroundTask("Task", { prompt: "x", run_in_background: true })).toBe(true);
-    expect(startsBackgroundTask("Bash", { command: "sleep 9", run_in_background: true })).toBe(true);
-    expect(startsBackgroundTask("Monitor", {})).toBe(true);
+    expect(claudeToolCall("Agent", { prompt: "x", run_in_background: true }).background).toBe(true);
+    expect(claudeToolCall("Task", { prompt: "x", run_in_background: true }).background).toBe(true);
+    expect(claudeToolCall("Bash", { command: "sleep 9", run_in_background: true }).background).toBe(true);
+    expect(claudeToolCall("Monitor", {}).background).toBe(true);
     // The SDK's Agent tool runs in the background unless told otherwise.
-    expect(startsBackgroundTask("Agent", { prompt: "x" })).toBe(true);
-    expect(startsBackgroundTask("Agent", { prompt: "x", run_in_background: false })).toBe(false);
-    expect(startsBackgroundTask("Agent", { prompt: "x", run_in_background: false, isolation: "remote" })).toBe(true);
-    expect(startsBackgroundTask("Bash", { command: "ls" })).toBe(false);
-    expect(startsBackgroundTask("Read", null)).toBe(false);
+    expect(claudeToolCall("Agent", { prompt: "x" }).background).toBe(true);
+    expect(claudeToolCall("Agent", { prompt: "x", run_in_background: false }).background).toBe(false);
+    expect(claudeToolCall("Agent", { prompt: "x", run_in_background: false, isolation: "remote" }).background).toBe(true);
+    expect(claudeToolCall("Bash", { command: "ls" }).background).toBe(false);
+    expect(claudeToolCall("Read", null).background).toBe(false);
   });
 
   it("denies a background launch with a readable reason while pending, lets everything else through", async () => {

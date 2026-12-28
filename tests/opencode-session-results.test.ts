@@ -1,4 +1,4 @@
-// OpencodeSession on the fake host (world: opencode-session-world.ts): what a turn
+// OpencodeSession on the fake host (world: helpers/opencode-session-world.ts): what a turn
 // reports, the plugin's redaction of tool results, recovery from a request the provider
 // refused as too long, and the summary call of a forced compaction.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +10,7 @@ import { formatVisibleError, geminiRefusalText } from "../src/agent/api-errors.j
 import { isOverflowError } from "../src/runtime/opencode/session.js";
 import { FORCE_SUMMARY_SYSTEM_PROMPT } from "../src/lcm/force-summary-prompt.js";
 import { runPluginSetup } from "./helpers/fake-opencode-host.js";
-import { useOpencodeWorld, MODEL, tick, type World, world, type Opened, opened, turn, step } from "./opencode-session-world.js";
+import { useOpencodeWorld, MODEL, tick, type World, world, type Opened, opened, turn, step } from "./helpers/opencode-session-world.js";
 
 useOpencodeWorld();
 

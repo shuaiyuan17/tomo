@@ -56,12 +56,7 @@ function resultText(parts: ResultPart[]): { text: string; images: number } {
   return { text, images };
 }
 
-/** Turn one transcript line into view items. Unknown shapes yield nothing (readLine also says what was not read). */
-export function itemsFromLine(line: string, offset: number, redact?: ToolRedaction): SubagentItem[] {
-  return readLine(line, offset, redact).items;
-}
-
-/** One line's items, and what in it the parser did not recognise (sdk-transcript.ts). */
+/** One transcript line's view items (an unknown shape yields none), and what in it the parser did not recognise (sdk-transcript.ts). */
 export function readLine(line: string, offset: number, redact?: ToolRedaction): { items: SubagentItem[]; problems: Problem[] } {
   const { entry, problems } = parseEntry(line);
   return { items: itemsFromEntry(entry, offset, redact), problems };

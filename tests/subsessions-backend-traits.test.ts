@@ -9,37 +9,33 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SUBSESSIONS } from "../src/config/subsessions.js";
-import { SubsessionService } from "../src/agent/subsessions/service.js";
-import { SubsessionStore } from "../src/agent/subsessions/store.js";
 import { CLOUD_TRAITS, LOCAL_TRAITS, type BackendTraits, type TaskBackend } from "../src/agent/subsessions/backend.js";
+import { subsessionHarness, type SubsessionHarness } from "./helpers/subsession-harness.js";
 
 let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "tomo-backend-traits-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-interface H {
-  service: SubsessionService;
-  store: SubsessionStore;
+interface H extends SubsessionHarness {
   /** Session keys whose turns ran on the fake backend. */
   fakeTurns: string[];
   /** Session keys of the fake backend's `/compact` turns. */
   fakeCompacts: string[];
   /** Session keys whose turns ran on the local backend. */
   localTurns: string[];
-  notes: string[];
 }
 
 function harness(traits: BackendTraits, quotaPercent = 0): H {
-  const store = new SubsessionStore(join(dir, "subsessions.json"), { strictTransitions: true });
-  const h = { store, fakeTurns: [] as string[], fakeCompacts: [] as string[], localTurns: [] as string[], notes: [] as string[] } as H;
+  const fakeTurns: string[] = [];
+  const fakeCompacts: string[] = [];
+  const localTurns: string[] = [];
   const fake: TaskBackend = {
     kind: "managed",
     traits,
     // A task turn finishes the task (so it is idle after it); a `/compact` turn is only noted.
     runTurn: async (record, turn) => {
-      if (turn.bare) { h.fakeCompacts.push(record.sessionKey); return { ok: true }; }
-      h.fakeTurns.push(record.sessionKey);
+      if (turn.bare) { fakeCompacts.push(record.sessionKey); return { ok: true }; }
+      fakeTurns.push(record.sessionKey);
       h.service.finish(record.sessionKey, "done");
       return { ok: true };
     },
@@ -50,36 +46,16 @@ function harness(traits: BackendTraits, quotaPercent = 0): H {
     unlinkSession: () => {},
     contextUsage: () => undefined,
   };
-  h.service = new SubsessionService({
-    store,
-    config: () => ({ ...DEFAULT_SUBSESSIONS, enabled: true }),
-    runTaskTurn: async (key) => { h.localTurns.push(key); return { ok: true }; },
-    noticeToScope: async () => {},
-    noticeOwner: async () => {},
-    queuePendingNote: (_key, note) => { h.notes.push(note); return true; },
-    queuePendingNoteWith: (_key, note, also) => {
-      try { also(); } catch { return false; }
-      h.notes.push(note);
-      return true;
+  const h: H = Object.assign(subsessionHarness({
+    path: join(dir, "subsessions.json"),
+    onTurn: (turn) => { localTurns.push(turn.key); return { ok: true }; },
+    deps: {
+      managedBackend: () => fake,
+      managedLimits: () => ({ budgetCents: 500 }),
+      managedCleanup: () => fake,
     },
-    persistPendingNotes: () => true,
-    hasPendingNote: () => false,
-    wakeScope: () => {},
-    contextUsage: () => undefined,
-    cronJobCount: () => 0,
-    removeCronJobs: () => {},
-    stopSession: async () => {},
-    registryReadable: () => true,
-    hasSdkSession: () => false,
-    ensureRegistryEntry: () => {},
-    unlinkRegistryEntry: () => {},
-    registryTaskKeys: () => [],
-    isStopping: () => false,
-    quotaReading: () => ({ window: "five_hour", percent: quotaPercent }),
-    managedBackend: () => fake,
-    managedLimits: () => ({ budgetCents: 500 }),
-    managedCleanup: () => fake,
-  });
+  }), { fakeTurns, fakeCompacts, localTurns });
+  h.quota = quotaPercent;
   return h;
 }
 

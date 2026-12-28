@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { HistoryMessage, WebRequest } from "../src/web/protocol.js";
 import { formatReactionMarker } from "../src/channels/text-utils.js";
 import { parseHistory, RecordedMessage, type RowActions } from "../web/src/conversation-rows.js";
-import { collectReactions, pilledTapbacks, REACTIONS } from "../web/src/reactions.js";
+import { reactionState, REACTIONS } from "../web/src/reactions.js";
 import { ReactionPills } from "../web/src/components/ai/message-actions.js";
 
 const msg = (id: string, role: HistoryMessage["role"], content: string): HistoryMessage => ({ id, role, content, timestamp: Number(id) * 1000, channel: "imessage" });
@@ -26,17 +26,17 @@ const history = [
 
 describe("pilledTapbacks", () => {
   it("is the latest tapback on each loaded message; a replaced one or one on a message not loaded is not", () => {
-    expect([...pilledTapbacks(history)]).toEqual(["4"]);
-    expect(pilledTapbacks([])).toEqual(new Set());
+    expect([...reactionState(history, [], {}, false, true).pilled]).toEqual(["4"]);
+    expect(reactionState([], [], {}, false, true).pilled).toEqual(new Set());
   });
 
   it("is not one whose pill a pending tapback of this page's has taken: that one keeps its line until it is recorded", () => {
     const pending: WebRequest = { requestId: "r9", state: "queued", sessionId: "dm:owner", text: "", timestamp: 6000, reply: { text: "Sure, give me a minute.", reaction: "laugh" } };
-    expect([...pilledTapbacks(history, [pending])]).toEqual([]);
+    expect([...reactionState(history, [pending], {}, false, true).pilled]).toEqual([]);
     // The pill shows the pending one, so the recorded one is said by its line.
-    expect(collectReactions(history, [pending], {}, false).get("1")).toEqual([{ from: "you", reaction: expect.objectContaining({ kind: "laugh" }), pending: true }]);
+    expect(reactionState(history, [pending], {}, false, true).reactions.get("1")).toEqual([{ from: "you", reaction: expect.objectContaining({ kind: "laugh" }), pending: true }]);
     // A pending tapback on another message leaves this pill alone.
-    expect([...pilledTapbacks(history, [{ ...pending, reply: { text: "A message from long ago that is not loaded", reaction: "laugh" } }])]).toEqual(["4"]);
+    expect([...reactionState(history, [{ ...pending, reply: { text: "A message from long ago that is not loaded", reaction: "laugh" } }], {}, false, true).pilled]).toEqual(["4"]);
   });
 });
 
@@ -65,15 +65,15 @@ describe("a pill only where the tapback's message is certain", () => {
     msg("5", "user", formatReactionMarker("love", "Can you book the table?")),
   ];
   it("a quote that fits two messages gets no pill, and its line stays", () => {
-    expect([...pilledTapbacks(twoOks)]).toEqual(["5"]);
-    const reactions = collectReactions(twoOks, [], {}, false);
+    expect([...reactionState(twoOks, [], {}, false, true).pilled]).toEqual(["5"]);
+    const reactions = reactionState(twoOks, [], {}, false, true).reactions;
     expect(reactions.get("1")).toBeUndefined();
     expect(reactions.get("3")).toBeUndefined();
     expect(reactions.get("2")?.[0].reaction.kind).toBe("love");
   });
   it("nor does a pending one", () => {
     const pending: WebRequest = { requestId: "r9", state: "queued", sessionId: "dm:owner", text: "", timestamp: 6000, reply: { text: "OK", reaction: "laugh" } };
-    const reactions = collectReactions(twoOks, [pending], {}, false);
+    const reactions = reactionState(twoOks, [pending], {}, false, true).reactions;
     expect(reactions.get("1")).toBeUndefined();
     expect(reactions.get("3")).toBeUndefined();
   });
@@ -81,7 +81,7 @@ describe("a pill only where the tapback's message is certain", () => {
 
 describe("a pill says its tapback's time and channel", () => {
   it("carries them from the recorded tapback", () => {
-    const [pill] = collectReactions(history, [], {}, false).get("1")!;
+    const [pill] = reactionState(history, [], {}, false, true).reactions.get("1")!;
     expect(pill).toMatchObject({ at: 4000, channel: "imessage" });
   });
   it("in its label, and as a quiet word shown on hover, focus or a tap on the message", () => {
@@ -114,10 +114,10 @@ describe("with older history still to load", () => {
     msg("4", "user", formatReactionMarker("love", "The migration renames files and never rewrites them.")),
   ];
   it("a short quote is not sure (an older \"OK\" may be the one): no pill, its line stays", () => {
-    expect([...pilledTapbacks(loaded, [], false)]).toEqual(["4"]);
-    expect(collectReactions(loaded, [], {}, false, false).get("1")).toBeUndefined();
+    expect([...reactionState(loaded, [], {}, false, false).pilled]).toEqual(["4"]);
+    expect(reactionState(loaded, [], {}, false, false).reactions.get("1")).toBeUndefined();
     // Once everything is loaded, the only "OK" is the one.
-    expect([...pilledTapbacks(loaded, [], true)].sort()).toEqual(["3", "4"]);
+    expect([...reactionState(loaded, [], {}, false, true).pilled].sort()).toEqual(["3", "4"]);
   });
   it("the conversation says whether older history is left to load", () => {
     const source = readFileSync(resolve(import.meta.dirname, "../web/src/conversation.tsx"), "utf8");
@@ -125,7 +125,7 @@ describe("with older history still to load", () => {
     expect(source).toMatch(/reactionState\(said, pendingWithoutSent, webReactions, group, complete, reactCalls\)/);
   });
   it("a long quote names its message anyway", () => {
-    expect(collectReactions(loaded, [], {}, false, false).get("2")?.[0].reaction.kind).toBe("love");
+    expect(reactionState(loaded, [], {}, false, false).reactions.get("2")?.[0].reaction.kind).toBe("love");
   });
 });
 
@@ -136,6 +136,6 @@ describe("a cut quote", () => {
     // One message that is the cut text itself, one the quote may have been cut from.
     const list = [msg("1", "assistant", long), msg("2", "assistant", cut), msg("3", "user", formatReactionMarker("like", long))];
     expect(parseHistory(list)[2].parsed.tapback?.reply?.truncated).toBe(true);
-    expect([...pilledTapbacks(list)]).toEqual([]);
+    expect([...reactionState(list, [], {}, false, true).pilled]).toEqual([]);
   });
 });

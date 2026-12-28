@@ -1,4 +1,4 @@
-// OpencodeSession on the fake host (world: opencode-session-world.ts): the inactivity
+// OpencodeSession on the fake host (world: helpers/opencode-session-world.ts): the inactivity
 // timeout, stop, interrupt and steer, and the rule that nothing runs without a turn of
 // Tomo's, each turn taking only its own execution.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +8,7 @@ import type { RuntimeSession } from "../src/runtime/session.js";
 import { deny } from "../src/runtime/tool-gate.js";
 import { CLOSE_SETTLE_MS, OpencodeSession as SessionClass } from "../src/runtime/opencode/session.js";
 import { FakeOpencodeHost } from "./helpers/fake-opencode-host.js";
-import { useOpencodeWorld, MODEL, prepareBlock, tick, request, type Opened, opened, turn, step } from "./opencode-session-world.js";
+import { useOpencodeWorld, MODEL, prepareBlock, tick, request, type Opened, opened, turn, step } from "./helpers/opencode-session-world.js";
 
 useOpencodeWorld();
 

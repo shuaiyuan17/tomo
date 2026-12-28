@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { summarizeToolInput, summarizeToolResult, toolTitle, isMemoryCheckTool, MEMORY_CHECK_RESULT_WITHHELD, MEMORY_CHECK_LIST_PREAMBLE } from "../src/agent/tool-summary.js";
 import { pairOutputs, toolItemsFromLine, PRIVATE_HIDDEN } from "../src/web/session-tools.js";
-import { itemsFromLine, MEMORY_CHECK_WITHHELD } from "../src/web/subagent-reader.js";
+import { readLine, MEMORY_CHECK_WITHHELD } from "../src/web/subagent-reader.js";
 
 // The memory check's two tools (stage 3 of the memory loop) carry private
 // memory both ways: memory_check_list's answer quotes findings, and a
@@ -56,7 +56,7 @@ describe("the memory check's tools wherever tool calls are observed", () => {
   }
 
   it("a subagent's page in the web UI (no pairing, no redaction): the outcome only, the list's answer hidden", () => {
-    const items = calls.flatMap((l, i) => itemsFromLine(l, i * 1000));
+    const items = calls.flatMap((l, i) => readLine(l, i * 1000).items);
     expectClean(JSON.stringify(items));
     expect((items.find((i) => i.kind === "result") as { output: string }).output).toBe(MEMORY_CHECK_WITHHELD);
   });

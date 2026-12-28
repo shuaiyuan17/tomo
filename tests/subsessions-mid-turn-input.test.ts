@@ -10,7 +10,7 @@ import { flush, subsessionHarness } from "./helpers/subsession-harness.js";
 import { buildSubsessionPrompt } from "../src/agent/subsessions/prompt.js";
 import { buildTaskSelfTools } from "../src/mcp/subsession-tools.js";
 import { waitNote } from "../src/agent/subsessions/input-wait.js";
-import { harness, path, spawn, useTempTable, type Harness } from "./subsessions-service-harness.js";
+import { harness, path, spawn, useTempTable, type Harness } from "./helpers/subsessions-service-harness.js";
 import type { Turn } from "./helpers/subsession-harness.js";
 import type { TaskTurnOutcome } from "../src/agent/subsessions/service-types.js";
 

@@ -364,6 +364,30 @@ async function readStored(path: string): Promise<Buffer | undefined> {
 }
 
 /**
+ * One of the old store's files, put in `dir` under its name unless the same bytes are there: written beside
+ * the name, synced, read back, compared, then named. Its hash; undefined for what is not a file of the store's.
+ */
+async function copyStored(legacyDir: string, dir: string, name: string): Promise<string | undefined> {
+  // Only a file the store wrote: a link or a folder under one of its names is not its own, and stays.
+  const is = await lstat(join(legacyDir, name)).catch((err: unknown) => { if (isEnoent(err)) return undefined; throw err; });
+  if (!is?.isFile()) return undefined;
+  const bytes = await readStored(join(legacyDir, name));
+  if (!bytes) return undefined;
+  const sum = sha256(bytes);
+  const target = join(dir, name);
+  const there = await readStored(target);
+  if (there && sha256(there) === sum) return sum;
+  const part = `${target}.migrating`;
+  await unlink(part).catch(() => {});
+  const handle = await open(part, "wx", 0o600);
+  try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
+  const written = await readStored(part);
+  if (!written || sha256(written) !== sum) { await unlink(part).catch(() => {}); throw new Error("the copy does not match"); }
+  await rename(part, target);
+  return sum;
+}
+
+/**
  * Move the store from its old place (`legacyDir`, in the workspace) to `dir`.
  * Each copy is written beside its final name, read back and compared, and only
  * then given its name; the index lines follow, once every copy is in place;
@@ -389,23 +413,8 @@ export async function migrateOutgoingMedia(legacyDir: string, dir: string): Prom
   let failed = 0;
   for (const name of names.filter((n) => STORED.test(n))) {
     try {
-      // Only a file the store wrote: a link or a folder under one of its names is not its own, and stays.
-      const is = await lstat(join(legacyDir, name)).catch((err: unknown) => { if (isEnoent(err)) return undefined; throw err; });
-      if (!is?.isFile()) continue;
-      const bytes = await readStored(join(legacyDir, name));
-      if (!bytes) continue;
-      const sum = sha256(bytes);
-      const target = join(dir, name);
-      const there = await readStored(target);
-      if (!there || sha256(there) !== sum) {
-        const part = `${target}.migrating`;
-        await unlink(part).catch(() => {});
-        const handle = await open(part, "wx", 0o600);
-        try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
-        const written = await readStored(part);
-        if (!written || sha256(written) !== sum) { await unlink(part).catch(() => {}); throw new Error("the copy does not match"); }
-        await rename(part, target);
-      }
+      const sum = await copyStored(legacyDir, dir, name);
+      if (sum === undefined) continue;
       moved.push({ name, sum });
     } catch (err) {
       failed++;

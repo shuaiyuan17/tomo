@@ -418,6 +418,7 @@ interface BlockSink {
   deliverBlock: (block: string, outgoing?: string) => Promise<boolean>;
   handledAny: () => boolean;
   hasShipped: () => boolean;
+  deliveredAny: () => boolean;
   flushBlockTranscript: () => boolean;
   recordedAny: () => boolean;
   said: () => Array<{ text: string; at: number }>;
@@ -658,15 +659,7 @@ export class TurnRunner {
 
     if (isSuppressed(delivery)) return this.endSuppressed(spec, joined, stopTyping);
 
-    if (joined.silent) {
-      log.info(spec.silentLog ?? "Silent reply (no message sent)");
-      await stopTyping({ clear: true });
-      // A turn whose only content was a dropped thinking block resolves as a
-      // bare NO_REPLY (live-session.ts) and exits here, so this is the path
-      // the turn-end repair most often runs from.
-      this.maybeRequestRestate(spec, delivery);
-      return "silent";
-    }
+    if (joined.silent) return this.endSilent(spec, joined, sink, stopTyping);
 
     // Blocks already shipped; what lands here the sink never sent (no target
     // when they arrived, retried below, or never handed to onBlock).
@@ -804,6 +797,21 @@ export class TurnRunner {
     }
     await stopTyping({ clear: true });
     return "failed";
+  }
+
+  /** A turn that closed on NO_REPLY (or said nothing): no whole-response send, and a push only for blocks that went out. */
+  private async endSilent(spec: TurnSpec, joined: JoinedResponse, sink: BlockSink, stopTyping: StopTyping): Promise<TurnEndKind> {
+    log.info(spec.silentLog ?? "Silent reply (no message sent)");
+    await stopTyping({ clear: true });
+    // Closed on NO_REPLY after blocks went out: the owner was told something
+    // all the same, and the phone rings with it. Not a turn shutdown cut
+    // short: its response is the manager's NO_REPLY, which carries no text.
+    if (sink.deliveredAny() && !spec.shutdownInterrupted) this.pushReply(spec, joined.deliverText);
+    // A turn whose only content was a dropped thinking block resolves as a
+    // bare NO_REPLY (live-session.ts) and exits here, so this is the path
+    // the turn-end repair most often runs from.
+    this.maybeRequestRestate(spec, spec.delivery);
+    return "silent";
   }
 
   /** A turn whose own text never reaches the chat: what it said goes to the spec's hook instead. */
@@ -1113,6 +1121,9 @@ export class TurnRunner {
       },
       handledAny: () => handledAny,
       hasShipped: () => shipped,
+      // A block went out (its words, or its attachment alone) and is still
+      // shown: not one whose send failed, nor one taken back.
+      deliveredAny: () => handed.some((e) => e.shown),
       // For both paths on which the post-turn recording never runs: the turn
       // threw, or shutdown converted its rejection into a bare NO_REPLY.
       flushBlockTranscript: () => { transcript.flushAll(); return recordedAny; },

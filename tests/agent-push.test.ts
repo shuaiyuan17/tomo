@@ -233,6 +233,40 @@ describe("the reply to the owner's message", () => {
     await agent.stop();
   });
 
+  it.each([
+    ["words, then NO_REPLY", ["The answer.", "NO_REPLY"]],
+    ["NO_REPLY, then words", ["NO_REPLY", "The answer."]],
+    ["words over two blocks, then NO_REPLY", ["The answer.", "And more.", "NO_REPLY"]],
+  ])("rings with the words that went out, whatever the last block: %s", async (_name, blocks) => {
+    const { agent, tg, web } = await setup();
+    mockSdk.responseFn = () => blocks;
+    await write(agent, web, "ios");
+    await settle(agent);
+    const words = blocks.filter((b) => b !== "NO_REPLY");
+    expect(texts(web)).toEqual(words);
+    expect(pushed()).toEqual([words.join("\n")]);
+    expect(texts(tg)).toEqual([]);
+    await agent.stop();
+  });
+
+  it.each([
+    ["with words", "Here it is.\n", "Here it is."],
+    ["alone", "", undefined],
+  ])("a picture %s, then NO_REPLY: rings as the same reply without NO_REPLY does", async (_name, before, body) => {
+    const { agent, web } = await setup();
+    const picture = join(agentEnv.tmpDir, "chart.png");
+    writeFileSync(picture, "png");
+    for (const blocks of [[`${before}MEDIA:${picture}`], [`${before}MEDIA:${picture}`, "NO_REPLY"]]) {
+      mockSdk.responseFn = () => blocks;
+      await write(agent, web, "ios");
+    }
+    await settle(agent);
+    expect(web.sent.filter((m) => m.photo).map((m) => m.photo)).toEqual([picture, picture]);
+    // Without words the push carries nothing sealed, and the phone shows its fixed line.
+    expect(relay.pushes.map((p) => [p.kind, p.note?.body])).toEqual([["message", body], ["message", body]]);
+    await agent.stop();
+  });
+
   it("pushes the error that came instead", async () => {
     const { agent, web } = await setup();
     mockSdk.responseFn = () => "API Error: 429 rate limited";
@@ -261,6 +295,26 @@ describe("the reply to the owner's message", () => {
     await settle(agent);
     expect(relay.pushes).toHaveLength(1);
     expect(texts(tg)).toEqual([]);
+    await agent.stop();
+  });
+
+  it.each(["web", "ios"] as const)("to a message from %s and one from the app that joined its turn, which closes on NO_REPLY: one push, with its words", async (first) => {
+    const { agent, web } = await setup();
+    mockSdk.steerEcho = true;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    mockSdk.responseFn = async (text) => { if (text.includes("FIRST")) await gate; return ["both answered", "NO_REPLY"]; };
+    const running = write(agent, web, first, "FIRST");
+    const live = () => (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { pendingSteers: unknown[]; isBusy(): boolean }> }).liveSessions.get(OWNER_KEY);
+    await waitFor(() => expect(live()?.isBusy()).toBe(true));
+    const joining = write(agent, web, "ios", "SECOND");
+    await waitFor(() => expect(live()?.pendingSteers).toHaveLength(1));
+    release();
+    await Promise.all([running, joining]);
+    await settle(agent);
+    // The scripted CLI answers each message the turn folded in.
+    expect(texts(web)).toEqual(["both answered", "both answered"]);
+    expect(pushed()).toEqual(["both answered\nboth answered"]);
     await agent.stop();
   });
 
@@ -398,6 +452,18 @@ describe("groups", () => {
     await agent.toolPorts.send.sendToSession("owner", "news");
     await settle(agent);
     expect(pushed()).toEqual(["news"]);
+    await agent.stop();
+  });
+
+  it("a group's turn that closes on NO_REPLY after its words rings no phone", async () => {
+    const { agent, tg } = await setup({ source: "ios" });
+    mockConfig.passiveGroups = { telegram: ["-100"] };
+    mockSdk.responseFn = () => ["hello group", "NO_REPLY"];
+    await tg.simulateMessage(makeMsg({ chatId: "-100", isGroup: true, isMentioned: true, text: "hi Tomo" }));
+    await drainQueue(agent);
+    await settle(agent);
+    expect(tg.sent.map((m) => [m.chatId, m.text])).toEqual([["-100", "hello group"]]);
+    expect(relay.pushes).toEqual([]);
     await agent.stop();
   });
 });

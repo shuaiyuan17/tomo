@@ -63,13 +63,7 @@ None. A probe that finds a property broken pins today's behaviour and names the 
 
 ## Questions for the owner
 
-What the code does today where the right behaviour is a decision. Each is pinned by a test named after it (`tests/outlet-property.test.ts`, "questions for the owner"), so the decision flips that test; then the question leaves this list.
-
-### OQ1: should a reply from Tomo for iOS that closes on `NO_REPLY` ring the phone?
-
-- *Today:* when a message from Tomo for iOS gets a reply whose last block is `NO_REPLY`, the blocks before it are delivered (in the conversation, block by block) and recorded, but no notification rings: `TurnRunner` takes the joined response as silent and returns before `pushReply`. No sentinel reaches the phone, so P2 holds.
-- *Options:* ring when any text was delivered, with that text as the body, as a reply without `NO_REPLY` does; or stay silent, as a reply that chose silence at its end.
-- *Recommendation:* ring when any text was delivered. The owner was told something they have not seen, and the closing `NO_REPLY` was the model's housekeeping, not a wish that the earlier words go unread.
+None. Where the right behaviour is a decision, a test named after the question (`OQn`, in `tests/outlet-property.test.ts`, "questions for the owner") pins what the code does today, so the decision flips that test; then the question leaves this list.
 
 ## Observed, not counted as defects
 

@@ -420,6 +420,7 @@ With at least one phone registered:
 | Tomo for iOS | In the app, and a push | In your conversation, and a push |
 | The web UI | In the web UI, no push | In your conversation, and a push; no push while the web UI is in use |
 
+- **A reply rings with its words**; one that is only a picture or a file rings with the phone's fixed line. A reply Tomo ends by choosing to say nothing more (`NO_REPLY`) rings too, with what it wrote before, when any of that reached the app. A turn that says nothing at all rings nothing, and neither does one you stopped.
 - **One or the other.** A phone whose push fails for now (the relay or Apple is down, or takes over 5 s) is tried once more. When no phone took the push, it falls back to the chat: the full text with `"chat"`, the fixed line with `"app"`, nothing with `"app-only"`. A reply's fallback is the line, since the reply is already in the app. A relay that took the push but answered too late cannot be told from one that did not: then both ring, rather than neither.
 - **Several phones.** When one took the push and another still did not, the chat gets that message too: the phone that missed it may be the one with you. While the same phone goes on missing them, the others are enough and the chat stays quiet, so you are not told of every message twice; once it has taken a push, its next miss counts as new.
 - **In use** means a browser tab that is visible, has the focus, and saw the pointer, a key or a scroll in the last two minutes. The app never counts.

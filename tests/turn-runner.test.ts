@@ -1475,3 +1475,72 @@ describe("TurnRunner: what a turn hands the session and does with its answer", (
     expect(h.transcript.map((t) => t.content).filter((c) => c.startsWith("MEDIA:"))).toEqual(media);
   });
 });
+
+describe("the push for a reply to a message from Tomo for iOS", () => {
+  type Respond = (req: RunWithRetryRequest) => Promise<string>;
+  /** A turn on the web channel from the app; what the phone was handed. */
+  async function fromApp(respond: Respond, web: Channel = new FakeChannel("web"), fromAppTurn = true): Promise<{ pushes: string[]; outcome: TurnOutcome }> {
+    const pushes: string[] = [];
+    const h = makeHarness(respond, { pushReply: (_key, text) => { pushes.push(text); } });
+    const outcome = await h.runner.runTurn(replySpec(h, {
+      key: "dm:alex",
+      delivery: { kind: "reply", channel: web, chatId: "req-1", ...(fromAppTurn ? { fromApp: true } : {}) },
+    }));
+    return { pushes, outcome };
+  }
+  const blocksThen = (blocks: string[], response = `${blocks.join("\n")}\nNO_REPLY`): Respond => async (req) => {
+    for (const block of blocks) await req.onBlock?.(block);
+    return response;
+  };
+
+  it("rings with the words that went out when the turn closes on NO_REPLY; the turn is still silent", async () => {
+    const { pushes, outcome } = await fromApp(blocksThen(["The answer.", "And more."]));
+    expect(pushes).toEqual(["The answer.\nAnd more."]);
+    expect(outcome.end).toBe("silent");
+  });
+
+  it("rings without the attachment's tag, and for an attachment alone with no words", async () => {
+    expect((await fromApp(blocksThen(["Here it is.\nMEDIA:/tmp/p.png"]))).pushes).toEqual(["Here it is."]);
+    expect((await fromApp(blocksThen(["MEDIA:/tmp/p.png"]))).pushes).toEqual([""]);
+  });
+
+  it("rings nothing when nothing went out: NO_REPLY alone, or every block's send failed", async () => {
+    expect((await fromApp(async () => "NO_REPLY")).pushes).toEqual([]);
+    const broken = new FakeChannel("web");
+    broken.send = async () => { throw new Error("the conversation would not take it"); };
+    expect((await fromApp(blocksThen(["The answer."]), broken)).pushes).toEqual([]);
+  });
+
+  it("rings nothing for a block taken back before the turn closed on NO_REPLY", async () => {
+    const web = Object.assign(new FakeChannel("web"), { retractBlock: async () => true });
+    const respond: Respond = async (req) => {
+      await req.onBlock?.("draft");
+      await req.onBlockRetract?.("draft", "draft", 0);
+      return "NO_REPLY";
+    };
+    expect((await fromApp(respond, web)).pushes).toEqual([]);
+  });
+
+  it("rings nothing for a turn that was not from the app, nor for one the owner stopped", async () => {
+    expect((await fromApp(blocksThen(["The answer."]), new FakeChannel("web"), false)).pushes).toEqual([]);
+    const stopped: Respond = async (req) => {
+      await req.onBlock?.("The answer.");
+      req.replyContext!.stopped = true;
+      return "NO_REPLY";
+    };
+    expect((await fromApp(stopped)).pushes).toEqual([]);
+  });
+
+  // Pinned, not decided: a turn shutdown cut short after a block went out
+  // resolves as the manager's NO_REPLY, which carries none of that text.
+  it("rings nothing for a turn shutdown cut short after a block went out", async () => {
+    const cut: Respond = async (req) => {
+      await req.onBlock?.("The answer.");
+      req.onShutdownInterrupted?.();
+      return "NO_REPLY";
+    };
+    const { pushes, outcome } = await fromApp(cut);
+    expect(pushes).toEqual([]);
+    expect(outcome.cutShort).toBe(true);
+  });
+});

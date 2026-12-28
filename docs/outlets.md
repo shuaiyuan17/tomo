@@ -29,8 +29,8 @@ A cell is `checked` (a probe drives the outlet's real path with adversarial inpu
 | `web-live`: the web channel's live blocks | `WebChannel.deliver`, `OutgoingMediaStore.file` | checked | checked | n/a | checked | n/a | n/a |
 | `history`: the record through the history and tools APIs | the record writers; `OutgoingMediaStore.rewrite`, `readSessionTools` | checked | checked | n/a | checked | checked | n/a |
 | `push`: a notification on the owner's phone | `Doorbell`, `PushBell` | checked | checked | n/a | n/a | n/a | n/a |
-| `send-direct`: `send_message` direct | `ProactiveSendService.sendToSession` | checked | OP1 | n/a | checked | checked | n/a |
-| `chat-actions`: edit, react, unsend, rename | `ProactiveSendService` | n/a | OP1 | n/a | n/a | n/a | n/a |
+| `send-direct`: `send_message` direct | `prepareToolText`, `ProactiveSendService.sendToSession` | checked | checked | n/a | checked | checked | n/a |
+| `chat-actions`: edit, react, unsend, rename | `prepareToolText`, `ProactiveSendService` | n/a | checked | n/a | n/a | n/a | n/a |
 | `background`: cron, heartbeats, wakes, turns the CLI starts | `BackgroundTurns`, `DeliveryPipeline` | via reply | checked | n/a | checked | via reply | n/a |
 | `opencode`: the OpenCode runtime's blocks | `prepareReplyBlock` (opencode-wiring), the same sink | via reply | via reply | n/a | via reply | via reply | n/a |
 | `owner-notices`: notices to the owner | `OwnerNotices.deliver` (tags defused) | checked | n/a | checked | n/a | checked | n/a |
@@ -41,7 +41,7 @@ A cell is `checked` (a probe drives the outlet's real path with adversarial inpu
 | `shelf`: files Tomo made for the owner | the Shelf routes | n/a | n/a | n/a | n/a | n/a | n/a |
 | `watch`: `tomo watch` and the log | the watch bus, the logger | n/a | n/a | n/a | n/a | n/a | n/a |
 
-In all, 16 outlets × 6 properties: 25 checked, 2 pinned, 6 via another row, 63 n/a.
+In all, 16 outlets × 6 properties: 27 checked, 0 pinned, 6 via another row, 63 n/a.
 
 The probes use generated inputs where a parser decides: a tag at a line's start (zero to three spaces, quoted or bare, after words or a list) against ten shapes that are not a tag (mid-line, lower and title case, four spaces in, fenced, a code span, quoted, a full-width colon, a zero-width space before it, a relative path); `NO_REPLY` in three cases with odd spacing, alone, after a reply, after a tool call; the CLI's interruption note in both forms, as a string or a block, padded.
 
@@ -58,10 +58,6 @@ The meta tests read `src/` with the TypeScript checker (`tests/helpers/audience-
 | `WEB_EVENTS` | Every member of the `WebEvent` union, by its `type` | An event published outside that type |
 
 ## Open findings
-
-### OP1: `send_message` direct and `edit_message` do not run the scaffold filter
-
-A reply block has a harness envelope line (`<system-reminder>`, a role marker, `_end_of_dialog_`) cut from it; a direct send or an edit goes out with it. The marker guard and the `NO_REPLY` refusal do run there. Whether a tool argument the model wrote should be cut like a reply is a decision, so it is pinned, not fixed.
 
 ### OP2: a reply block that opens on a line four spaces in sends that line's file
 

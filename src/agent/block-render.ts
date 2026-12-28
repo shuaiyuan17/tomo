@@ -1,7 +1,7 @@
 /** Per-block rendering rules for assistant content (thinking, scaffold leaks, NO_REPLY, fabricated markers). */
 
 import { ownerT } from "../i18n/index.js";
-import { endsWithTrailingNoReply } from "./text-utils.js";
+import { endsWithTrailingNoReply, isSilentReply } from "./text-utils.js";
 import { filterScaffoldLeak } from "./scaffold-filter.js";
 import { detectFabricatedMarkers, markFabricatedText, recordFabricatedMarkers, type FabricatedMarker } from "./inbound-markers.js";
 
@@ -125,6 +125,30 @@ export function prepareReplyBlock(
     : rendered.text;
   return { text: rendered.text, outgoing };
 }
+
+/**
+ * What the outlet rules make of text a tool hands over to go out as written
+ * (`send_message` direct, `edit_message`, a group's new title): `send`, with
+ * the scaffold cut renderBlock makes and the fabricated markers found for the
+ * caller to mark; `silent` for NO_REPLY alone; `scaffold-only` when the cut
+ * leaves nothing. Unlike a block it is not trimmed (direct mode sends the
+ * words as written), and only NO_REPLY alone is silence: a tool call is one
+ * message the model chose to send, not a turn closing on the token.
+ */
+export type ToolText =
+  | { kind: "send"; text: string; scaffoldCut: boolean; fabricatedMarkers: FabricatedMarker[] }
+  | { kind: "silent" }
+  | { kind: "scaffold-only" };
+
+export function prepareToolText(text: string): ToolText {
+  const scaffold = filterScaffoldLeak(text);
+  if (scaffold.filtered && !scaffold.text.trim()) return { kind: "scaffold-only" };
+  if (isSilentReply(scaffold.text)) return { kind: "silent" };
+  return { kind: "send", text: scaffold.text, scaffoldCut: scaffold.filtered, fabricatedMarkers: detectFabricatedMarkers(scaffold.text) };
+}
+
+/** What the scaffold cut removes, as a tool result names it to the model (`ToolText`). */
+export const HARNESS_FRAMING = "harness framing (a role marker, a system-reminder or task-notification tag, an end-of-dialog marker, a narrator paragraph), which Tomo never sends";
 
 /**
  * Join a turn's blocks into its response string, for what needs the whole

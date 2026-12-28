@@ -317,7 +317,9 @@ describe("DM message routing", () => {
       scoped.mockReturnValue("dm:owner");
       for (const target of ["owner", "telegram:-100grp", "telegram:-100other"]) expect(await reply(target)).toMatch(/^OK/);
       expect(await call("dm:owner", "react_to_message", { target: "telegram:-100other", reaction: "like", remove: false })).toMatch(/^OK/);
-      expect(await call("dm:owner", "rename_group_chat", { target: "telegram:-100other", title: "Renamed" })).toMatch(/^OK/);
+      expect(await call("dm:owner", "rename_group_chat", { target: "telegram:-100other", title: "Renamed" })).toBe("OK. Group chat title renamed.");
+      // A cut title is told to the model with the result.
+      expect(await call("dm:owner", "rename_group_chat", { target: "telegram:-100other", title: "Renamed\n_end_of_dialog_" })).toMatch(/^OK\. Group chat title renamed\. Note: the title was set shorter than written: .* were cut\.$/);
       expect(listedGroups(await call("dm:owner", "list_sessions", {})).sort()).toEqual(["telegram:-100grp", "telegram:-100other"]);
       expect(tg.reacted.map((r) => r.chatId)).toEqual(["-100other"]);
       await agent.stop();

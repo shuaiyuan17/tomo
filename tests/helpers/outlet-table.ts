@@ -84,10 +84,10 @@ export const OUTLETS: OutletRow[] = [
   {
     id: "send-direct",
     what: "send_message in direct mode, to the owner or a group",
-    finalised: "ProactiveSendService.sendToSession: isSilentReply, the marker guard, findAttachmentTags with the caller's bar, then the record [proactive] <text>",
+    finalised: "ProactiveSendService.sendToSession: prepareToolText (the scaffold cut, NO_REPLY alone silent), the marker guard, findAttachmentTags with the caller's bar, then the record [proactive] <text>",
     cells: {
       P1: "checked",
-      P2: "pinned: OP1: a harness envelope line goes out uncut (no scaffold filter)",
+      P2: "checked",
       P3: NOT_ERROR,
       P4: "checked",
       P5: "checked",
@@ -96,11 +96,11 @@ export const OUTLETS: OutletRow[] = [
   },
   {
     id: "chat-actions",
-    what: "edit_message, react_to_message, unsend_message, rename_chat on a message or chat Tomo is in",
-    finalised: "ProactiveSendService.editSentMessage (isSilentReply, the marker guard) / reactToMessage / unsendMessage / setChatTitle",
+    what: "edit_message, react_to_message, unsend_message, rename_group_chat on a message or chat Tomo is in",
+    finalised: "ProactiveSendService.editSentMessage (prepareToolText, the marker guard) / renameGroupChat (prepareToolText; a marker-shaped title refused) / reactToMessage and unsendMessage (no text: a reaction is one of six names)",
     cells: {
       P1: "n/a: an edit goes out as text only; no channel reads tags in an edit",
-      P2: "pinned: OP1: a harness envelope line goes out uncut (no scaffold filter)",
+      P2: "checked",
       P3: NOT_ERROR, P4: NO_FILE, P5: "n/a: edits and reactions are not recorded", P6: "n/a: which chat a barred turn may act in is the audience matrix's chat-reach row",
     },
   },
@@ -168,13 +168,17 @@ export const OUTLETS: OutletRow[] = [
     id: "web-feed",
     what: "The web feed's other events: tool lines, turn status, suggestions, tasks, compaction, cards (permission, credential, takeover), Home",
     finalised: "WebChannel publishes (publishQuietly), HomeService.emit",
-    cells: { P1: "n/a: status, not a message; no reader acts on tags", P2: OWNER_ONLY, P3: OWNER_ONLY, P4: NO_FILE, P5: "n/a: not recorded", P6: OWNER_ONLY },
+    cells: {
+      P1: "n/a: status, not a message; no reader acts on tags",
+      P2: "n/a: shown to the owner only (web login), as a log: a task's own words in the task panel (task_reply, task_ask) are its record, as written; what a task says reaches a chat only through the main session's reply (reply P2)",
+      P3: OWNER_ONLY, P4: NO_FILE, P5: "n/a: not recorded", P6: OWNER_ONLY,
+    },
   },
   {
     id: "shelf",
     what: "The Shelf (<workspace>/shelf/): files Tomo made for the owner",
     finalised: "the web routes under /api/v1/shelf (login-gated)",
-    cells: { P1: "n/a: files, not text", P2: "n/a: files, not text", P3: "n/a: files, not text", P4: OWNER_ONLY, P5: "n/a: files, not text", P6: OWNER_ONLY },
+    cells: { P1: "n/a: files, not text", P2: "n/a: files, not text; a title is read from the file itself, shown to the owner only", P3: "n/a: files, not text", P4: OWNER_ONLY, P5: "n/a: files, not text", P6: OWNER_ONLY },
   },
   {
     id: "watch",

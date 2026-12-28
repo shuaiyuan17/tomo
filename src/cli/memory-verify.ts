@@ -145,7 +145,6 @@ export async function memoryVerifyNow(): Promise<CliOut> {
       `Changes: ${r.rows} selected, ${r.checked} checked, ${r.left} left for a later night, ${r.agedOut} given up on (waited too long), ${r.gaveUp} given up on (two sessions left them without every verdict)`,
       `Re-check of old content: ${r.recheckOffered} files offered, ${r.rechecked} judged, ${r.recheckFound} findings`,
       `Edits outside the memory tools: ${r.outside === undefined ? "not scanned" : r.outside.partial ? "the scan was incomplete, nothing recorded" : r.outside.baseline ? "took the first baseline, nothing recorded" : `${r.outside.recorded} recorded`}`,
-      `Owner corrections recognised: ${r.corrections}`,
       `Sessions run: ${r.chunks}; findings recorded: ${r.found}${r.found > 0 ? " (tomo memory checks lists them)" : ""}`,
       `Tool calls: ${Object.entries(r.toolCalls).map(([n, c]) => `${n} ${c}`).join(", ") || "none"}`,
     ];

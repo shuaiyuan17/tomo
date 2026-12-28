@@ -506,10 +506,8 @@ export function buildAgentParts(state: AgentState) {
     },
     settleHandoff: (ticket, told) => liveSessionManager.links.settleHandoff(ticket, told),
     // A cron job's, a heartbeat's: no sole sender while it runs (passSender).
-    beginUnsentTurn: (sessionKey) => {
-      const id = turnScope.turnAudiences.beginUnsent(sessionKey);
-      return () => turnScope.turnAudiences.endUnsent(sessionKey, id);
-    },
+    beginUnsentTurn: (sessionKey) => turnScope.beginUnsentTurn(sessionKey),
+    messageWordsHandedTo: (sessionKey) => turnScope.messageWordsHandedTo(sessionKey),
     // What the owner and this session's sub-sessions said to each other,
     // read from the task table each time (so never replayed stale after a
     // restart) and marked seen only by a turn that completed.

@@ -762,7 +762,7 @@ export interface WebMemoryFile {
    */
   marks?: WebMemoryFileMarks;
 }
-type WebMemoryWriteOrigin = "turn" | "pass" | "upkeep" | "group" | "task" | "outside" | "other";
+type WebMemoryWriteOrigin = "turn" | "auto" | "pass" | "upkeep" | "group" | "task" | "outside" | "other";
 type WebMemoryCheckStatus = "open" | "parked" | "waiting-owner";
 export interface WebMemoryFileMarks {
   changed: Array<{ from: number; to: number; at: number; origin: WebMemoryWriteOrigin }>;

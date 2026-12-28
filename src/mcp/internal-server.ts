@@ -146,8 +146,8 @@ function ownerTakeoverTools({ takeover, key: callerSessionKey, ownerSession, tur
 function sessionMemoryTools({ access, memoryOriginFor, key: callerSessionKey, barFor, groupOf, askOwner }: CallerScope): RuntimeTool[] {
   return buildMemoryTools({
     store: memoryStore,
-    // The owner's turn unless it is a memory job's (TurnScope.memoryOriginFor); a
-    // group's turn is the group's.
+    // The owner's turn unless it is a memory job's, a scheduled job's or a heartbeat's
+    // (TurnScope.memoryOriginFor); a group's turn is the group's.
     access: () => {
       const bar = barFor();
       if (!bar) {

@@ -93,7 +93,7 @@ export const study = {
     lens: { evidence: "evidence", temporal: "time", preservation: "kept", placement: "placement", other: "other" },
     status: { open: "to handle", parked: "set aside", "waiting-owner": "waiting for you" },
     verdict: { fail: "failed", hold: "unsure" },
-    origin: { turn: "written in a conversation", pass: "daily tidy-up", upkeep: "weekly upkeep", group: "written in a group", task: "written by a task", outside: "changed outside the tools", other: "written" },
+    origin: { turn: "written in a conversation", auto: "written in a scheduled turn", pass: "daily tidy-up", upkeep: "weekly upkeep", group: "written in a group", task: "written by a task", outside: "changed outside the tools", other: "written" },
   },
   mcp: {
     group: { config: "In config.json", live: "From live sessions" },

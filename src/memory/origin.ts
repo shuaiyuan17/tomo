@@ -7,8 +7,15 @@ import { taskSessionKey } from "../sessions/keys.js";
 /** The two memory jobs that run inside a rollup turn of the owner's DM. */
 export type MemoryRunJob = "pass" | "upkeep";
 
-/** The owner's own turn on their DM session (any channel, their cron jobs and heartbeats too). */
+/** A turn on the owner's DM session that a message started (any channel). */
 export const TURN_ORIGIN = "turn";
+
+/**
+ * A turn on the owner's DM session that nobody sent (a cron job, a heartbeat,
+ * continuity) and no message joined: what it saves it read or concluded, so
+ * the nightly check does not look for the owner's words behind it.
+ */
+export const UNSENT_ORIGIN = "auto";
 
 /**
  * `pass:<YYYY-MM-DD>` (the daily memory pass for that day) or

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **No connection dot in the web UI's top bar** (#1349): the dot at the right end of the bar is gone. While connected nothing is shown there; while connecting, reconnecting or locked out the words are, as before. Screen readers still hear "Connected".
+
 ## 0.20.0 (2026-12-28)
 
 **Upgrading:** check the default-model change and the first two Security entries. No config key was removed; Node.js 24+ and the license are unchanged from 0.19.0. Includes privacy fixes; upgrading is recommended.

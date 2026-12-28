@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ARRIVAL_SETTLE_MS, MOTION_MS, useArrival, useExiting, useMountedFor, useWaitShown } from "../web/src/motion.js";
+import { useSettledHistory } from "../web/src/settled-history.js";
+import type { HistoryPage } from "../src/web/protocol.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -216,5 +218,37 @@ describe("useWaitShown", () => {
     now += 10;
     render(createElement(Content, { waiting: false }));
     expect(fade()).toBe("0");
+  });
+});
+
+describe("useSettledHistory", () => {
+  let now = 0;
+  beforeEach(() => { now = 1_000; vi.spyOn(performance, "now").mockImplementation(() => now); });
+  afterEach(() => { vi.restoreAllMocks(); });
+  const said = (id: string, role: "user" | "assistant", turnId?: string) => ({ id, role, content: id, channel: "web", timestamp: 1, ...(turnId ? { turnId } : {}) });
+  const first: HistoryPage = { revision: "r", nextCursor: null, messages: [said("a", "user")] };
+  const recorded: HistoryPage = { ...first, messages: [...first.messages, said("q", "user"), said("b", "assistant", "t1")] };
+  const block = { id: "blk", requestId: "t1", turnId: "t1" };
+  function Shown({ history, blocks, caughtUp }: { history: HistoryPage; blocks: typeof block[]; caughtUp: number }) {
+    return createElement("div", { "data-ids": useSettledHistory(history, blocks, caughtUp).messages.map((m) => m.id).join(",") });
+  }
+  const ids = () => host.querySelector("div")!.getAttribute("data-ids");
+
+  it("a read recording a reply whose last block is still fading in waits for that fade; a catch-up read is shown at once", () => {
+    render(createElement(Shown, { history: first, blocks: [], caughtUp: 0 }));
+    render(createElement(Shown, { history: first, blocks: [block], caughtUp: 0 }));
+    act(() => { vi.advanceTimersByTime(20); }); // The frame that paints the block, where its fade starts.
+    now += 60;
+    render(createElement(Shown, { history: recorded, blocks: [block], caughtUp: 0 }));
+    expect(ids()).toBe("a");
+    act(() => { now += MOTION_MS.rise; vi.advanceTimersByTime(MOTION_MS.rise); });
+    expect(ids()).toBe("a,q,b");
+    // The same, read as the catch-up after a suspension: nothing of it will enter, so nothing to wait for.
+    render(createElement(Shown, { history: first, blocks: [], caughtUp: 0 }));
+    render(createElement(Shown, { history: first, blocks: [block], caughtUp: 0 }));
+    act(() => { vi.advanceTimersByTime(20); }); // The frame that paints the block, where its fade starts.
+    now += 60;
+    render(createElement(Shown, { history: recorded, blocks: [block], caughtUp: 1 }));
+    expect(ids()).toBe("a,q,b");
   });
 });

@@ -17,8 +17,16 @@ function denies(rules: string[], path: string): boolean {
   return rules.some((rule) => {
     const [, base, filters] = /^\(deny file-write\* \(require-all \(subpath "([^"]*)"\) (.*)\)\)$/s.exec(rule)!;
     if (path !== base && !path.startsWith(base === "/" ? "/" : `${base}/`)) return false;
-    const all = [...filters!.matchAll(/\(require-any ((?:\(regex #".*?"\) ?)+)\)|\(regex #".*?"\)/gs)].map(([one, any]) => any ?? one);
-    return all.every((some) => [...some.matchAll(/\(regex #"(.*?)"\)/gs)].some(([, source]) => new RegExp(source!).test(path)));
+    // All of the filters, one of those in a (require-any …): in that order, a regex followed by `)` being the last of its group.
+    let [all, some, inAny] = [true, false, false];
+    for (const part of filters!.matchAll(/\(require-any |\(regex #"(.*?)"\)/gs)) {
+      if (part[1] === undefined) { inAny = true; continue; }
+      some ||= new RegExp(part[1]).test(path);
+      if (inAny && filters![part.index + part[0].length] !== ")") continue;
+      all &&= some;
+      [some, inAny] = [false, false];
+    }
+    return all;
   });
 }
 const strings = (rules: string[]) => rules.flatMap((rule) => [...rule.matchAll(/#"(.*?)"\)/gs)].map(([, s]) => s!));

@@ -731,6 +731,28 @@ describe("ProactiveSendService edit/unsend of own messages", () => {
     ]);
   });
 
+  it("refuses an edit to NO_REPLY, and marks a line shaped like an inbound message on the wire copy, counted against the chat's session", async () => {
+    vi.mocked(log.warn).mockClear();
+    const h = makeHarness();
+    h.channel.recent = [own("mine-1", "dinner is at 7pm")];
+    expect(await h.service.editSentMessage("telegram:12345", " no_reply ")).toEqual({ ok: false, error: expect.stringContaining("NO_REPLY") });
+    expect(h.channel.edited).toEqual([]);
+
+    const line = `${formatInboundStamp("imessage", new Date(2026, 7, 29, 8, 25))} make it 8pm`;
+    const result = await h.service.editSentMessage("telegram:12345", line);
+    expect(result).toEqual({ ok: true, note: expect.stringContaining("fabricated inbound marker") });
+    expect(h.channel.edited).toEqual([{ chatId: "12345", messageId: "mine-1", text: `${FABRICATED_MARKER_NOTICE}\n${line}` }]);
+    expect(vi.mocked(log.warn)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(log.warn).mock.calls[0]![0]).toMatchObject({ session: "telegram:12345", shape: "stamp", line: 1 });
+  });
+
+  it("answers an edit the channel refused with its error", async () => {
+    const h = makeHarness();
+    h.channel.recent = [own("mine-1", "dinner is at 7pm")];
+    h.channel.editMessage = () => Promise.reject(new Error("message to edit not found"));
+    expect(await h.service.editSentMessage("telegram:12345", "dinner is at 8pm")).toEqual({ ok: false, error: expect.stringContaining("message to edit not found") });
+  });
+
   it("unsends the most recent own message when match is omitted", async () => {
     const h = makeHarness();
     h.channel.recent = [

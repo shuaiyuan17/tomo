@@ -16,6 +16,7 @@ import {
 import type { ReplyTarget } from "../sessions/types.js";
 import { OwnerErrorNotifier, type SuppressedErrorFacts } from "./owner-error-notice.js";
 import type { OwnerNoticeTarget } from "./turn-runner.js";
+import { defuseAttachmentTags } from "./text-utils.js";
 
 export interface OwnerNoticesDeps {
   sessions: SessionStore;
@@ -166,8 +167,14 @@ export class OwnerNotices {
     return false;
   }
 
-  /** Send a notice to the owner's chat (or the app conversation, with the doorbell): transcript first, then the ping; unrecordable, sent in full. */
-  private async deliver(target: { channel: Channel; chatId: string }, text: OwnerText): Promise<void> {
+  /**
+   * Send a notice to the owner's chat (or the app conversation, with the
+   * doorbell): transcript first, then the ping; unrecordable, sent in full. A
+   * parameter's line that opens on an attachment tag (an error quoting a path)
+   * is defused: the record's reader would show it as a missing file.
+   */
+  private async deliver(target: { channel: Channel; chatId: string }, notice: OwnerText): Promise<void> {
+    const text = defuseAttachmentTags(notice);
     const routed = this.deps.routeNotice?.(target) ?? target;
     if (routed.channel !== target.channel && this.deps.recordNotice) {
       try {

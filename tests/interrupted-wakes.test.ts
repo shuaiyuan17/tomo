@@ -213,6 +213,8 @@ describe("InterruptedWakes", () => {
   ] as const) {
     it(`no wake for ${what}: the mark is cleared and the note left for the next turn`, () => {
       const s = setup(marks, over as Partial<Deps>);
+      // Each marked session owes a fresh note, so only the reason named here stops the wake.
+      for (const key of Object.keys(marks)) if (!s.notes.has(key)) s.notes.set(key, [INTERRUPTED]);
       s.wakes.wakeAfterStart(replay, { countAttempts: true });
       expect(s.tasks).toEqual([]);
       expect(s.inbox.countWake).not.toHaveBeenCalled();

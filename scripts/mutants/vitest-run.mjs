@@ -6,8 +6,8 @@
  *
  * The job: { root, tests: [{ file, ids? }] (ids: only these tests of the
  * file), sources: { [absolutePath]: text }, workers, bail, hits (whether to
- * load the probe setup file), include?, result (where the outcome is written
- * as JSON) }.
+ * load the probe setup file), include?, config? (a vitest config file other
+ * than the root's), result (where the outcome is written as JSON) }.
  *
  * fsModuleCache is off: its key is read from the file on disk, not from what
  * `load` returned, so every mutant of one file would get the first one's
@@ -43,6 +43,7 @@ try {
     coverage: { enabled: false },
     reporters: [{}],
     ...(job.include ? { include: job.include } : {}),
+    ...(job.config ? { config: job.config } : {}),
   }, { plugins: [plugin] });
   const project = vitest.getRootProject();
   const specs = job.tests.map((t) => project.createSpecification(t.file, t.ids ? { testIds: t.ids } : undefined));
@@ -59,6 +60,8 @@ try {
       }),
     })),
     errors: run.unhandledErrors.length,
+    // The test file each unhandled error came from, where vitest knows it.
+    errorFiles: run.unhandledErrors.map((e) => (e && typeof e === "object" && "VITEST_TEST_PATH" in e ? String(e.VITEST_TEST_PATH) : null)),
   };
   await vitest.close();
 } catch (error) {

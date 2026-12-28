@@ -104,9 +104,10 @@ export class MemoryRuns {
     });
   }
 
-  /** Is any run of this job on record for the period? Undefined when it can't be read. */
-  has(job: MemoryRunJobName, period: string): boolean | undefined {
-    return this.guarded<boolean | undefined>("read a period's runs", undefined, (db) => db.get("SELECT 1 FROM memory_runs WHERE job = ? AND period = ? LIMIT 1", job, period) !== undefined);
+  /** Every run of this job on record for the period, oldest first. Undefined when it can't be read. */
+  of(job: MemoryRunJobName, period: string): Array<Pick<MemoryRunRow, "outcome" | "reason">> | undefined {
+    return this.guarded<Array<Pick<MemoryRunRow, "outcome" | "reason">> | undefined>("read a period's runs", undefined,
+      (db) => db.all<Pick<MemoryRunRow, "outcome" | "reason">>("SELECT outcome, reason FROM memory_runs WHERE job = ? AND period = ? ORDER BY started_at, id", job, period));
   }
 
   /** The highest run id so far (0 for none), or undefined when it can't be read. */

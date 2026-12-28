@@ -1,3 +1,4 @@
+import type { DueRollupOutcome } from "./agent/context-nudge.js";
 import { ownerT, type OwnerText } from "./i18n/index.js";
 import type { Channel } from "./channels/types.js";
 import type { CompactReservation } from "./lcm/background-gate.js";
@@ -175,7 +176,7 @@ export class Agent {
   }
 
   /** What a context nudge on the owner's DM tries first (ContextNudger.dueDailyRollup). */
-  setDueDailyRollup(run: (sessionKey: string) => Promise<boolean>): void {
+  setDueDailyRollup(run: (sessionKey: string) => Promise<DueRollupOutcome>): void {
     this.parts.contextNudger.dueDailyRollup = run;
   }
 

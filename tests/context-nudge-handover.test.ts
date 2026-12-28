@@ -17,9 +17,11 @@ const GROUP = "telegram:-100";
 const at = (pct: number) => ({ contextUsed: pct * 2_000, contextMax: 200_000 }) as never;
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
-function nudgerWith(dueRollup?: (key: string) => Promise<boolean>) {
+type Outcome = "landed" | "busy" | "none";
+/** `recorded`: the usage the session records when a nudge is re-sent after a hand-over. */
+function nudgerWith(dueRollup?: (key: string) => Promise<Outcome>, recorded?: () => { contextUsed: number; contextMax: number } | undefined) {
   const nudges: Array<{ key: string; name: string }> = [];
-  const nudger = new ContextNudger({ getSdkSessionId: () => "sdk-1" } as never, async (message, key) => {
+  const nudger = new ContextNudger({ getSdkSessionId: () => "sdk-1", getEntry: () => ({ stats: recorded?.() }) } as never, async (message, key) => {
     nudges.push({ key, name: /name="([^"]+)"/.exec(message)![1] });
     return true;
   });
@@ -32,7 +34,7 @@ describe("a context nudge on the owner's DM hands a past day's due rollup to the
   beforeEach(() => { fixture.prunableChars = 0; });
 
   it("the runner's rollup landed: no nudge of its own, and no latch, so the next turn over the threshold is judged afresh", async () => {
-    const { nudger, nudges, handed } = nudgerWith(async () => true);
+    const { nudger, nudges, handed } = nudgerWith(async () => "landed");
     nudger.maybeNudgeCompact(OWNER, at(75));
     await settle();
     expect(handed).toEqual([OWNER]);
@@ -44,7 +46,7 @@ describe("a context nudge on the owner's DM hands a past day's due rollup to the
   });
 
   it("nothing was due, or the runner's turn did not run or threw: the nudge goes out as before, once", async () => {
-    for (const outcome of [async () => false, async () => { throw new Error("disk"); }]) {
+    for (const outcome of [async () => "none" as const, async (): Promise<Outcome> => { throw new Error("disk"); }]) {
       const { nudger, nudges, handed } = nudgerWith(outcome);
       nudger.maybeNudgeCompact(OWNER, at(75));
       await settle();
@@ -63,28 +65,51 @@ describe("a context nudge on the owner's DM hands a past day's due rollup to the
   });
 
   it("while the runner's turn is in flight, turns that end meanwhile queue no nudge behind it", async () => {
-    let finish!: (landed: boolean) => void;
-    const { nudger, nudges, handed } = nudgerWith(() => new Promise<boolean>((r) => { finish = r; }));
+    let finish!: (outcome: Outcome) => void;
+    const { nudger, nudges, handed } = nudgerWith(() => new Promise<Outcome>((r) => { finish = r; }));
     nudger.maybeNudgeCompact(OWNER, at(75));
     nudger.maybeNudgeCompact(OWNER, at(76));
     nudger.maybeNudgeCompact(OWNER, at(90));
     await settle();
     expect(handed).toEqual([OWNER]);
     expect(nudges).toEqual([]);
-    finish(false);
+    finish("none");
     await settle();
     expect(nudges).toEqual([{ key: OWNER, name: "daily" }]);
   });
 
+  it("the runner is already nudging this session: nothing is sent, and nothing latched", async () => {
+    const { nudger, nudges, handed } = nudgerWith(async () => "busy");
+    nudger.maybeNudgeCompact(OWNER, at(75));
+    await settle();
+    nudger.maybeNudgeCompact(OWNER, at(75));
+    await settle();
+    expect(handed).toEqual([OWNER, OWNER]);
+    expect(nudges).toEqual([]);
+  });
+
+  it("a nudge sent after a hand-over that did not land is judged on the usage recorded by then, not the reading from before", async () => {
+    // The runner's turn freed enough: nothing to ask for any more.
+    const freed = nudgerWith(async () => "none", () => ({ contextUsed: 80_000, contextMax: 200_000 }));
+    freed.nudger.maybeNudgeCompact(OWNER, at(75));
+    await settle();
+    expect(freed.nudges).toEqual([]);
+    // It grew past the compact threshold meanwhile: that is what is asked for.
+    const grew = nudgerWith(async () => "none", () => ({ contextUsed: 180_000, contextMax: 200_000 }));
+    grew.nudger.maybeNudgeCompact(OWNER, at(75));
+    await settle();
+    expect(grew.nudges).toEqual([{ key: OWNER, name: "compact" }]);
+  });
+
   it("a group's nudge, a prune nudge, and a nudger with no runner are as they were", async () => {
-    const group = nudgerWith(async () => true);
+    const group = nudgerWith(async () => "landed");
     group.nudger.maybeNudgeCompact(GROUP, at(75));
     await settle();
     expect(group.handed).toEqual([]);
     expect(group.nudges).toEqual([{ key: GROUP, name: "daily" }]);
 
     fixture.prunableChars = 200_000;
-    const prune = nudgerWith(async () => true);
+    const prune = nudgerWith(async () => "landed");
     prune.nudger.maybeNudgeCompact(OWNER, at(75));
     await settle();
     expect(prune.handed).toEqual([]);

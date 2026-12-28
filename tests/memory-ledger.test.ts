@@ -425,12 +425,12 @@ describe("tomo memory status", () => {
     runs.begin("pass", "2026-12-13");
     rolled("dm:alex", "2026-12-13");
     expect(notes).toEqual([]);
-    expect([runs.has("pass", "2026-12-13"), runs.has("pass", "2026-12-12"), runs.has("upkeep", "2026-12-13")]).toEqual([true, false, false]);
+    expect(runs.of("pass", "2026-12-12")).toEqual([]);
 
     // The note could not be kept: no record that claims the next turn was asked.
     kept = false;
     rolled("dm:alex", "2026-12-12");
-    expect(runs.has("pass", "2026-12-12")).toBe(false);
+    expect(runs.of("pass", "2026-12-12")).toEqual([]);
     kept = true;
     rolled("dm:alex", "2026-12-12");
     rolled("dm:alex", "2026-12-12");
@@ -442,6 +442,37 @@ describe("tomo memory status", () => {
     expect(notes[0][1]).toContain("The daily rollup of 2026-12-12 was written without the daily memory pass");
     expect(notes[0][1]).toContain("browse it with recall_conversation");
     expect(report()).toMatch(/^2026-12-12\s+skipped \(its rollup was written before the pass ran; the next turn is asked for it\)/m);
+  });
+
+  it("a day whose pass failed or was skipped for room is still made up when the model rolls it up; one that ran, or was already asked for, is not", () => {
+    const runs = new MemoryRuns({ dbPath, now: () => now });
+    const asked: string[] = [];
+    const queue = { queueNote: (_key: string, note: string) => { asked.push(/The daily rollup of (\S+)/.exec(note)![1]); return true; } };
+    const rolled = (day: string) => noteDailyRollupWithoutPass(queue, "dm:alex", day, { runs, today: () => "2026-12-14" });
+
+    // The pass's turn failed, then the context nudge had the model roll the day up.
+    runs.finish(runs.begin("pass", "2026-12-13")!, "failed", "the turn did not complete");
+    // No room for the pass: the runner's nudge asked for the rollup alone.
+    runs.skipped("pass", "2026-12-12", "the context is too full");
+    runs.skipped("pass", "2026-12-11", "a group was summoned in before it ran");
+    runs.finish(runs.begin("pass", "2026-12-10")!, "interrupted");
+    for (const day of ["2026-12-13", "2026-12-12", "2026-12-11", "2026-12-10"]) { rolled(day); rolled(day); }
+    expect(asked).toEqual(["2026-12-13", "2026-12-12", "2026-12-11", "2026-12-10"]);
+    expect(runs.of("pass", "2026-12-12")).toEqual([
+      { outcome: "skipped", reason: "the context is too full" },
+      { outcome: "skipped", reason: "its rollup was written before the pass ran; the next turn is asked for it" },
+    ]);
+
+    // Done, ran without the rollup landing, running now, or a forced compaction that queued its own note.
+    runs.finish(runs.begin("pass", "2026-12-09")!, "done");
+    runs.finish(runs.begin("pass", "2026-12-08")!, "ran", "the rollup did not land");
+    runs.begin("pass", "2026-12-07");
+    runs.skipped("pass", "2026-12-06", SKIP_FORCED_COMPACTION);
+    // A failed attempt before one that ran does not bring the note back.
+    runs.finish(runs.begin("pass", "2026-12-05")!, "failed", "the turn did not complete");
+    runs.finish(runs.begin("pass", "2026-12-05")!, "done");
+    for (const day of ["2026-12-09", "2026-12-08", "2026-12-07", "2026-12-06", "2026-12-05"]) rolled(day);
+    expect(asked).toHaveLength(4);
   });
 
   it("says what it could not read instead of showing zero", () => {

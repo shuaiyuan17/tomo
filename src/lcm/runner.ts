@@ -1,3 +1,4 @@
+import type { DueRollupOutcome } from "../agent/context-nudge.js";
 import { join } from "node:path";
 import { log } from "../logger.js";
 import type { Agent } from "../agent.js";
@@ -318,6 +319,8 @@ export class RollupRunner {
   private lastNudged: NudgeCooldownStore;
   /** Guards against a second check starting while one is still awaiting a turn. */
   private checking = false;
+  /** The session of the last rollup nudge turn awaited: while `checking`, the one in flight (a check awaits nothing else). */
+  private nudging: string | undefined;
   /** What the memory step of a DM nudge reads (the memory root, the session's context usage). */
   private memory: MemoryPassDeps;
   /** The next nudge for such a period goes without the step. In memory only. */
@@ -445,13 +448,15 @@ export class RollupRunner {
    * rolled the day up from the context nudge and the pass has nothing to
    * read. Outside the daytime hours too: a turn has just ended. Every other
    * rule of the check holds (one at a time, cooldown, deferrals, the room
-   * the pass needs). Resolves true when the rollup landed.
+   * the pass needs). `landed`: the rollup was written. `busy`: a rollup
+   * nudge of this session is in flight right now, so nothing else should be
+   * asked of it. `none`: nothing was due, or it did not run or land.
    */
-  async rollUpDueDaily(sessionKey: string): Promise<boolean> {
-    if (this.checking) return false;
+  async rollUpDueDaily(sessionKey: string): Promise<DueRollupOutcome> {
+    if (this.checking) return this.nudging === sessionKey ? "busy" : "none";
     this.checking = true;
     try {
-      return await this.checkAllSessions({ sessionKey, level: "daily" });
+      return await this.checkAllSessions({ sessionKey, level: "daily" }) ? "landed" : "none";
     } finally {
       this.checking = false;
     }
@@ -533,6 +538,7 @@ export class RollupRunner {
         this.lastNudged.set(cooldownKey, now);
         // A nudge carrying the step is dropped if a group is summoned in meanwhile.
         let droppedForSummon = false;
+        this.nudging = sessionKey;
         const delivered = await this.agent.handleCronMessage(
           nudgeText(next, sdkSessionId, sessionKey, memoryPass), sessionKey, {
             showTyping: false,
@@ -545,7 +551,8 @@ export class RollupRunner {
         );
         // A completed turn may have spent itself on the step: still due means
         // not landed, and the next nudge goes without the step.
-        const after = delivered && hasStep ? this.dueAfterTurn(sessionKey, sdkSessionId, next) : undefined;
+        // A hand-over is told whether it landed, so it is read then too.
+        const after = delivered && (hasStep || only) ? this.dueAfterTurn(sessionKey, sdkSessionId, next) : undefined;
         // Unreadable counts as landed for the nudge's cooldown and retry.
         const landed = delivered && after !== "due";
         if (hasStep) {

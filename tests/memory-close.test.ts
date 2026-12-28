@@ -486,7 +486,7 @@ describe("a past day's rollup asked for by a context nudge (RollupRunner.rollUpD
   afterEach(() => { vi.useRealTimers(); });
 
   /** Two sessions with the same rollups due; the rollup of a nudged turn lands when `lands`. */
-  function nightRunner(opts: { lands?: boolean; background?: boolean } = {}) {
+  function nightRunner(opts: { lands?: boolean; background?: boolean; full?: boolean } = {}) {
     const nudges: Array<{ key: string; text: string; origin?: string }> = [];
     const runs: string[] = [];
     let release: (() => void) | undefined;
@@ -509,7 +509,7 @@ describe("a past day's rollup asked for by a context nudge (RollupRunner.rollUpD
       skipped: (job: string, period: string, reason: string) => { runs.push(`skipped ${job} ${period}: ${reason}`); },
       lastRunId: () => 0, closeInterrupted: () => 0,
     };
-    const runner = new RollupRunner(agent as never, new NudgeCooldownStore(null), { memoryDir: () => MEM, now: () => new Date(now) }, recorder as never);
+    const runner = new RollupRunner(agent as never, new NudgeCooldownStore(null), { memoryDir: () => MEM, now: () => new Date(now), ...(opts.full ? { contextUsage: () => ({ used: 185_000, max: 200_000 }) } : {}) }, recorder as never);
     return { runner, nudges, runs, held, release: () => release?.(), tick: () => (runner as unknown as { checkAll(): Promise<void> }).checkAll() };
   }
 
@@ -519,47 +519,66 @@ describe("a past day's rollup asked for by a context nudge (RollupRunner.rollUpD
     await r.tick();
     expect(r.nudges).toEqual([]);
 
-    await expect(r.runner.rollUpDueDaily("dm:alex")).resolves.toBe(true);
+    await expect(r.runner.rollUpDueDaily("dm:alex")).resolves.toBe("landed");
     expect(r.nudges).toHaveLength(1);
     expect(r.nudges[0]).toMatchObject({ key: "dm:alex", origin: "pass:2026-12-13" });
     expect(r.nudges[0].text).toContain("Before the rollup: the memory pass for 2026-12-13.");
     expect(r.runs).toEqual(["begin pass 2026-12-13", "finish done"]);
     // The week stays the hourly check's, and the other session was not looked at.
     expect(fixture.due).toEqual([WEEKLY]);
-    await expect(r.runner.rollUpDueDaily("dm:alex")).resolves.toBe(false);
+    await expect(r.runner.rollUpDueDaily("dm:alex")).resolves.toBe("none");
     expect(r.nudges).toHaveLength(1);
   });
 
   it("resolves false, so the context nudge goes out itself, when no day is due, the rollup did not land, or the check defers", async () => {
     fixture.due = [WEEKLY];
     const none = nightRunner();
-    await expect(none.runner.rollUpDueDaily("dm:alex")).resolves.toBe(false);
+    await expect(none.runner.rollUpDueDaily("dm:alex")).resolves.toBe("none");
     expect(none.nudges).toEqual([]);
 
     fixture.due = [DAILY];
     const stuck = nightRunner({ lands: false });
-    await expect(stuck.runner.rollUpDueDaily("dm:alex")).resolves.toBe(false);
+    await expect(stuck.runner.rollUpDueDaily("dm:alex")).resolves.toBe("none");
     expect(stuck.runs).toEqual(["begin pass 2026-12-13", "finish ran"]);
     // Within the cooldown the day is not nudged twice.
-    await expect(stuck.runner.rollUpDueDaily("dm:alex")).resolves.toBe(false);
+    await expect(stuck.runner.rollUpDueDaily("dm:alex")).resolves.toBe("none");
     expect(stuck.nudges).toHaveLength(1);
 
     const busy = nightRunner({ background: true });
-    await expect(busy.runner.rollUpDueDaily("dm:alex")).resolves.toBe(false);
+    await expect(busy.runner.rollUpDueDaily("dm:alex")).resolves.toBe("none");
     expect(busy.nudges).toEqual([]);
   });
 
-  it("is one check at a time: a second day due is not nudged while the first one's turn runs", async () => {
+  it("a rollup nudged without the pass (no room for it) that did not land is not reported as landed", async () => {
+    fixture.due = [DAILY];
+    const r = nightRunner({ full: true, lands: false });
+    await expect(r.runner.rollUpDueDaily("dm:alex")).resolves.toBe("none");
+    expect(r.nudges).toHaveLength(1);
+    expect(r.nudges[0].text).not.toContain("Before the rollup: the memory pass for");
+    expect(r.runs).toEqual(["skipped pass 2026-12-13: the context is too full"]);
+    fixture.due = [DAILY];
+    await expect(nightRunner({ full: true }).runner.rollUpDueDaily("dm:alex")).resolves.toBe("landed");
+  });
+
+  it("is one check at a time: while a session's nudge turn runs, a second hand-over for it is `busy` and nudges nothing; another session's is `none`", async () => {
     fixture.due = [DAILY, { level: "daily", period: "2026-12-12", childCount: 3 }];
     const r = nightRunner({ lands: false });
     r.held.hold = true;
     const first = r.runner.rollUpDueDaily("dm:alex");
     await vi.waitFor(() => expect(r.nudges).toHaveLength(1));
     expect(r.nudges[0].text).toContain("memory pass for 2026-12-12");
-    await expect(r.runner.rollUpDueDaily("dm:alex")).resolves.toBe(false);
+    await expect(r.runner.rollUpDueDaily("dm:alex")).resolves.toBe("busy");
+    await expect(r.runner.rollUpDueDaily("telegram:-100")).resolves.toBe("none");
     expect(r.nudges).toHaveLength(1);
     r.release();
-    await first;
+    await expect(first).resolves.toBe("none");
+    // Over: while another session's nudge runs, this one is not reported busy.
+    fixture.due = [DAILY];
+    const other = r.runner.rollUpDueDaily("telegram:-100");
+    await vi.waitFor(() => expect(r.nudges).toHaveLength(2));
+    await expect(r.runner.rollUpDueDaily("dm:alex")).resolves.toBe("none");
+    r.release();
+    await other;
   });
 });
 

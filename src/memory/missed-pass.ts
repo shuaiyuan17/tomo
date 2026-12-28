@@ -28,7 +28,7 @@ function missedPassNote(day: string): string {
 }
 
 export interface MissedPassDeps {
-  runs: Pick<MemoryRuns, "has" | "skipped">;
+  runs: Pick<MemoryRuns, "of" | "skipped">;
   /** Local YYYY-MM-DD. */
   today: () => string;
 }
@@ -36,16 +36,27 @@ export interface MissedPassDeps {
 const liveDeps = (): MissedPassDeps => ({ runs: new MemoryRuns({ dbPath: config.dbPath }), today: () => localDateTag(new Date()) });
 
 /**
+ * Is the day's pass accounted for? It ran or is running now (the runner's
+ * nudge records the run before its turn), or a make-up note was already
+ * queued for it (by the forced compaction, or here). A pass that failed,
+ * was interrupted or was skipped for any other reason is not: the rollup
+ * taking the day now is the last chance to ask for it.
+ */
+function passAccountedFor(runs: ReadonlyArray<{ outcome: string; reason: string | null }>): boolean {
+  return runs.some((r) => r.outcome === "running" || r.outcome === "done" || r.outcome === "ran"
+    || (r.outcome === "skipped" && (r.reason === SKIP_FORCED_COMPACTION || r.reason === SKIP_ROLLED_UP_FIRST)));
+}
+
+/**
  * A daily block was written from the tool path. Only the owner's DM has a
- * pass, only a past day's is lost (today's comes with its own rollup), and
- * a day with any run on record had its pass, has it running now (the
- * runner's nudge records the run before its turn) or was already noted.
+ * pass, and only a past day's is lost (today's comes with its own rollup).
  * The note goes first: a record without it would lose the pass for good.
  * `notes.queueNote` is false when the note could not be kept.
  */
 export function noteDailyRollupWithoutPass(notes: { queueNote(sessionKey: string, note: string): boolean }, sessionKey: string, day: string, deps: MissedPassDeps = liveDeps()): void {
   if (sessionKind(sessionKey) !== "owner-dm" || day >= deps.today()) return;
-  if (deps.runs.has("pass", day) !== false) return;
+  const runs = deps.runs.of("pass", day);
+  if (runs === undefined || passAccountedFor(runs)) return;
   if (!notes.queueNote(sessionKey, markOwnerAudience(formatTomoEvent("force-compacted", missedPassNote(day), { name: "memory-pass" })))) return;
   deps.runs.skipped("pass", day, SKIP_ROLLED_UP_FIRST);
 }

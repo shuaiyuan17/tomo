@@ -813,7 +813,7 @@ describe("the owner's past day and its memory pass", () => {
 
   it("a context nudge on the owner's DM asks the rollup runner first, and sends nothing itself when its rollup landed", async () => {
     const { agent, tg } = await ownerAgent();
-    const dueRollup = vi.fn(async () => true);
+    const dueRollup = vi.fn(async () => "landed" as const);
     agent.setDueDailyRollup(dueRollup);
     mockSdk.contextUsage = { totalTokens: 180_000, maxTokens: 200_000 };
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "Hi" }));
@@ -832,7 +832,7 @@ describe("the owner's past day and its memory pass", () => {
     // Kept across a restart: on disk before any turn takes it.
     expect(agentInternals(agent).pendingNotesQueue.hasQueuedDurableNote(OWNER, (n) => n.includes('name="memory-pass"'))).toBe(true);
     const runs = new MemoryRuns({ dbPath: join(agentEnv.tmpDir, "data", "tomo.db") });
-    expect(runs.has("pass", "2020-01-02")).toBe(true);
+    expect(runs.of("pass", "2020-01-02")).toMatchObject([{ outcome: "skipped" }]);
 
     await tg.simulateMessage(makeMsg({ chatId: "12345", text: "morning" }));
     await drainQueue(agent);

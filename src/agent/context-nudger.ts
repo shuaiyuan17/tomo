@@ -5,7 +5,7 @@ import { isGroupSessionKey, sessionKind } from "../sessions/keys.js";
 import { resolveBlockRange } from "../lcm/blocks.js";
 import { pruneTools } from "../lcm/index.js";
 import { formatTomoEvent } from "../tomo-event.js";
-import { COMPACT_NUDGE_PCT, decideContextNudge, PRUNE_NUDGE_MIN_FRAC, type ContextNudgeLatch } from "./context-nudge.js";
+import { COMPACT_NUDGE_PCT, decideContextNudge, PRUNE_NUDGE_MIN_FRAC, type ContextNudgeLatch, type DueRollupOutcome } from "./context-nudge.js";
 import type { QueryResult } from "./sdk-result.js";
 import { usesLcmCompact } from "./sdk-options.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
@@ -31,10 +31,9 @@ export class ContextNudger {
   private handedOver = new Set<string>();
   /**
    * The rollup runner's nudge for a past day due on the owner's DM
-   * (RollupRunner.rollUpDueDaily); resolves true when that rollup landed.
-   * Set once the runner exists.
+   * (RollupRunner.rollUpDueDaily). Set once the runner exists.
    */
-  dueDailyRollup: ((sessionKey: string) => Promise<boolean>) | undefined;
+  dueDailyRollup: ((sessionKey: string) => Promise<DueRollupOutcome>) | undefined;
   /** Sessions with an owner-requested compact still queued or running. */
   private manualCompacts = new Map<string, { compacted: boolean }>();
 
@@ -47,8 +46,10 @@ export class ContextNudger {
    * A rollup is about to be asked for. On the owner's DM a past day still
    * due goes first, by the runner's nudge: it carries that day's memory pass
    * while the day is still in context, and frees the most. No latch: when it
-   * lands, the turn after it is judged afresh; when nothing was due or it
-   * did not run, the nudge goes out as it would have. True: handed over.
+   * lands, or the runner is already nudging this session, the turn after is
+   * judged afresh; when nothing was due or it did not land, the nudge goes
+   * out, on the usage the session records by then (the runner's turn may
+   * have changed it). True: handed over.
    */
   private handOverToDueRollup(key: string, ctx: QueryResult, kind: "prune" | "daily" | "compact"): boolean {
     const dueRollup = this.dueDailyRollup;
@@ -56,10 +57,12 @@ export class ContextNudger {
     this.handedOver.add(key);
     void dueRollup(key).catch((err) => {
       log.warn({ err, key }, "Context nudge: the due daily rollup failed; sending the nudge itself");
-      return false;
-    }).then((landed) => {
+      return "none" as const;
+    }).then((outcome) => {
       this.handedOver.delete(key);
-      if (!landed) this.nudge(key, ctx, false);
+      if (outcome !== "none") return;
+      const stats = this.sessions.getEntry(key)?.stats;
+      this.nudge(key, stats?.contextMax ? { ...ctx, contextUsed: stats.contextUsed, contextMax: stats.contextMax, contextEstimated: stats.contextEstimated } : ctx, false);
     });
     return true;
   }

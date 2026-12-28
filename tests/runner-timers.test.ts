@@ -52,11 +52,11 @@ describe("background runners release their timers on stop()", () => {
   });
 
   it("a started RollupRunner offers the agent's context nudge its due daily rollup", async () => {
-    let offered: ((key: string) => Promise<boolean>) | undefined;
+    let offered: ((key: string) => Promise<string>) | undefined;
     const runner = new RollupRunner({ listActiveSessions: vi.fn(() => []), setDueDailyRollup: (run: typeof offered) => { offered = run; } } as never, inMemoryCooldowns());
     expect(offered).toBeUndefined();
     runner.start();
-    await expect(offered!("dm:someone")).resolves.toBe(false);
+    await expect(offered!("dm:someone")).resolves.toBe("none");
     runner.stop();
   });
 

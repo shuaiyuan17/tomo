@@ -2,7 +2,7 @@ import { lstatSync, readdirSync, realpathSync, type Dirent } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { expandTilde } from "./bash-write-targets.js";
-import { abs, foldPath, isInside, isInsideExact, placesOnTheWay, realResolve } from "./permission-paths.js";
+import { abs, FoldedPaths, FolderPlaces, foldPath, isInside, isInsideExact, placesOnTheWay, realResolve } from "./permission-paths.js";
 import { attachmentPathsIn, callIsBarredSearch, effectiveSearchRoot, isSearchCall, isSendMessageCall, messageOf } from "./private-memory-access.js";
 import type { ToolCall } from "../runtime/tool-gate.js";
 import { claudeToolCall } from "./claude-tool-call.js";
@@ -398,7 +398,8 @@ function linkedFromClaudeFolder(dir: string, workspaceDir: string): { ends: stri
 
 /** Files that may be links: where they lead, and the links on the way. */
 function endsOf(files: readonly string[]): { ends: string[]; links: string[] } {
-  const ways = files.map(placesOnTheWay).filter((way) => way.length > 1);
+  const places = new FolderPlaces();
+  const ways = files.filter((file) => !places.absent(file)).map(placesOnTheWay).filter((way) => way.length > 1);
   return { ends: ways.map((way) => way.at(-1)!), links: ways.flatMap((way) => way.slice(0, -1)) };
 }
 
@@ -576,7 +577,9 @@ function spellingsOf(p: string, cwd: string): { spelled: string; real: string } 
 
 /** Deny dirs, each as spelled and as resolved. */
 function resolvedDenyDirs(dirs: readonly string[], cwd: string): string[] {
+  const places = new FolderPlaces();
   return dirs.flatMap((d) => {
+    if (abs(d, "/") === d && places.absent(d)) return [d];
     const s = spellingsOf(d, cwd);
     return s ? [...new Set([s.spelled, s.real])] : [abs(d, cwd)];
   });
@@ -610,7 +613,7 @@ interface ResolvedGroupPathPolicy {
   write: string[];
   deny: string[];
   denyPrefixes: string[];
-  writeDeny: string[];
+  writeDeny: FoldedPaths;
   writeDenyFolder?: { name: string; within: string[] };
   /** Folded. */
   writeDenyAnywhere: string[];
@@ -618,7 +621,7 @@ interface ResolvedGroupPathPolicy {
 }
 
 function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): ResolvedGroupPathPolicy {
-  let writeDeny: string[] | undefined;
+  let writeDeny: FoldedPaths | undefined;
   return {
     read: resolvedAllowDirs([...policy.readDirs, ...policy.writeDirs], cwd),
     readFiles: resolvedAllowDirs(policy.readFiles, cwd),
@@ -627,7 +630,7 @@ function resolveGroupPathPolicy(policy: GroupPathPolicy, cwd: string): ResolvedG
     denyPrefixes: policy.denyPrefixes.flatMap((p) => resolvedDenyDirs([dirname(p)], cwd).map((d) => foldPath(join(d, basename(p))))),
     // Resolved when first asked, which only a write does: one path for every file an owner's instruction file imports.
     get writeDeny() {
-      return writeDeny ??= resolvedDenyDirs([...policy.writeDenyDirs, ...(policy.writeDenyFiles ?? [])], cwd);
+      return writeDeny ??= new FoldedPaths(resolvedDenyDirs([...policy.writeDenyDirs, ...(policy.writeDenyFiles ?? [])], cwd));
     },
     ...(policy.writeDenyFolder ? { writeDenyFolder: policy.writeDenyFolder } : {}),
     writeDenyAnywhere: (policy.writeDenyAnywhere ?? []).map(foldPath),
@@ -667,7 +670,7 @@ function inNamedFolder(path: string, folder: { name: string; within: string[] })
 function writeDenial(p: string, cwd: string, r: ResolvedGroupPathPolicy): string | null {
   const s = spellingsOf(p, cwd);
   if (s === null) return `${p} could not be resolved`;
-  if (hitsDeny(s, r.deny) || hitsDenyPrefix(s, r.denyPrefixes) || hitsOtherTemp(s, r.otherTemps) || hitsDeny(s, r.writeDeny)) return `${p} is never writable from a group turn`;
+  if (hitsDeny(s, r.deny) || hitsDenyPrefix(s, r.denyPrefixes) || hitsOtherTemp(s, r.otherTemps) || r.writeDeny.holds(s.spelled) || r.writeDeny.holds(s.real)) return `${p} is never writable from a group turn`;
   if (r.writeDenyFolder && [s.spelled, s.real].some((at) => inNamedFolder(at, r.writeDenyFolder!))) {
     return `${p} is in a ${r.writeDenyFolder.name} folder, which is never writable from a group turn`;
   }
@@ -675,7 +678,7 @@ function writeDenial(p: string, cwd: string, r: ResolvedGroupPathPolicy): string
     return `${p} is a file loaded as instructions, which is never writable from a group turn`;
   }
   // Nor a directory above a denied path: replacing it moves the tree out from under its name.
-  if ([...r.deny, ...r.writeDeny, ...(r.otherTemps ? [r.otherTemps.prefix] : [])].some((d) => isInside(d, s.spelled) || isInside(d, s.real))) return `${p} contains a protected path and is not writable from a group turn`;
+  if ([...r.deny, ...(r.otherTemps ? [r.otherTemps.prefix] : [])].some((d) => isInside(d, s.spelled) || isInside(d, s.real)) || r.writeDeny.below(s.spelled) || r.writeDeny.below(s.real)) return `${p} contains a protected path and is not writable from a group turn`;
   if (!inAllow(s, r.write)) return `${p} is outside what this group may write`;
   return null;
 }

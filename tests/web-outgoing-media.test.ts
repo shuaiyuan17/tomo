@@ -222,6 +222,70 @@ describe("the store's move out of the workspace", () => {
     shows(new OutgoingMediaStore(now), ids);
   });
 
+  it("resume the move while new attachments are being filed: no copy is lost", async () => {
+    // What a start that stopped after its copies and before the index leaves, found again hours later: every
+    // copy in the new place, older than the orphan age, with no line there. Meanwhile the daemon files new
+    // attachments, and the first filing of a start prunes.
+    for (let round = 0; round < 10; round++) {
+      rmSync(join(root, "workspace"), { recursive: true, force: true });
+      rmSync(join(root, "home"), { recursive: true, force: true });
+      const { old, now } = dirs();
+      const was = new OutgoingMediaStore(old);
+      const filed = Array.from({ length: 30 }, (_, i) => ({ ref: `ref-${i}`, path: write(`old-${i}.bin`, `copy ${i} of round ${round}`), ...was.file("dm:owner", [`ref-${i}`], write(`old-${i}.bin`, `copy ${i} of round ${round}`)) }));
+      mkdirSync(now, { recursive: true });
+      const hoursAgo = new Date(Date.now() - 3 * 60 * 60 * 1000);
+      for (const name of stored(old).filter((n) => n !== "index.jsonl")) {
+        writeFileSync(join(now, name), readFileSync(join(old, name)));
+        utimesSync(join(now, name), hoursAgo, hoursAgo);
+      }
+      const fresh: Array<{ id: string; ref: string }> = [];
+      const move = migrateOutgoingMedia(old, now);
+      let done = false;
+      void move.finally(() => { done = true; });
+      // The first filing comes at a different point of the move each round: before it has looked at a copy,
+      // or after it has found some, or all, of them in place.
+      for (let tick = 0; tick < round * 12 && !done; tick++) await new Promise((resolve) => setImmediate(resolve));
+      // Each filing from a store that has not pruned yet, as the daemon's two stores are at a start.
+      for (let i = 0; !done || i < 5; i++) {
+        const ref = `new-${i}`;
+        fresh.push({ ref, id: moved().file("dm:owner", [ref], write(`new-${i}.bin`, `new ${i}`)).id });
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      expect(await move, `round ${round}`).toBe(30);
+      const s = new OutgoingMediaStore(now);
+      for (const [i, f] of filed.entries()) {
+        expect(s.read("dm:owner", f.id)?.bytes.toString(), `round ${round}, copy ${i}`).toBe(`copy ${i} of round ${round}`);
+        expect(s.rewrite("dm:owner", [f.ref], `MEDIA:${f.path}`).content).toContain(f.id);
+      }
+      for (const f of fresh) expect(s.has("dm:owner", f.id), `round ${round}, ${f.ref}`).toBe(true);
+      expect(existsSync(old)).toBe(false);
+      // Once the move is over, the sweep is back: an unindexed old file goes with the next start's first filing.
+      const stray = join(now, `${"c".repeat(32)}.bin`);
+      writeFileSync(stray, "stray");
+      utimesSync(stray, hoursAgo, hoursAgo);
+      moved().file("dm:owner", ["after"], write("after.bin", "after"));
+      expect(existsSync(stray)).toBe(false);
+    }
+  }, 120_000);
+
+  it("a copy that has left the new place before its old file is removed keeps the old file, which is still read", async () => {
+    const ids = before();
+    const { old, now } = dirs();
+    // Taken away between the copy and the removal (here: as the copies are being made, by a store told nothing of the move).
+    const move = migrateOutgoingMedia(old, now);
+    for (let i = 0; i < 200 && !existsSync(join(now, `${ids.doc.id}.bin`)); i++) await new Promise((resolve) => setImmediate(resolve));
+    rmSync(join(now, `${ids.doc.id}.bin`), { force: true });
+    const count = await move;
+    if (count === 1) {
+      expect(stored(old)).toEqual([`${ids.doc.id}.bin`, "index.jsonl"].sort());
+      shows(moved(), ids);
+    }
+    // Either way nothing is lost, and the next run finishes.
+    await migrateOutgoingMedia(old, now);
+    shows(new OutgoingMediaStore(now), ids);
+    expect(existsSync(old)).toBe(false);
+  });
+
   it("a copy that cannot be moved leaves the old place whole and read, for the next start", async () => {
     const ids = before();
     const { old, now } = dirs();

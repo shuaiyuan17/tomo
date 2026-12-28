@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { lstat, mkdir, open, readdir, rename, rmdir, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { appendLinesSync, isEnoent, writeFileAtomicSync } from "../fs-utils.js";
+import { appendLinesSync, fsyncDirQuietly, fsyncFileSync, isEnoent, writeFileAtomicSync } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { sniffImageType } from "./image-type.js";
 import { findAttachmentTags } from "../agent/text-utils.js";
@@ -200,12 +200,22 @@ export class OutgoingMediaStore {
     let removed = 0;
     const unlink = (name: string) => { try { unlinkSync(join(dir, name)); removed++; } catch { /* already gone */ } };
     for (const entry of dropped) unlink(`${entry.id}.${EXT[entry.type]}`);
-    for (const name of readdirSync(dir)) {
+    // While the move from the old place is not over, a copy here may be one whose index line is still to come: no sweep.
+    for (const name of this.moving() ? [] : readdirSync(dir)) {
       const id = STORED.exec(name)?.[1];
       if (!id || indexed.has(id)) continue;
       try { if (now - lstatSync(join(dir, name)).mtimeMs >= ORPHAN_MIN_AGE_MS) unlink(name); } catch { /* gone */ }
     }
     if (dropped.length > 0 || removed > 0) log.info({ entries: dropped.length, files: removed }, "Pruned the web view's sent pictures and files");
+  }
+
+  /**
+   * Is the move from the old place ({@link migrateOutgoingMedia}) still to be finished? Its index is the last
+   * thing the move removes, so while it is there (or cannot be looked at) the move is pending or under way.
+   */
+  private moving(): boolean {
+    if (this.options.legacyDir === undefined) return false;
+    try { lstatSync(join(this.options.legacyDir, "index.jsonl")); return true; } catch (err) { return !isEnoent(err); }
   }
 
   /** The bytes a picture's entry holds on disk (its size is not in the index); 0 once it is gone. */
@@ -361,7 +371,9 @@ async function readStored(path: string): Promise<Buffer | undefined> {
  * a copy already in place is not written again, a line already there is not
  * added again, and until the end every copy is still in one place or both
  * (the store reads both). A copy that cannot be moved leaves the old place
- * whole, for the next start. Only the daemon runs it. Resolves to how many
+ * whole, for the next start. While the old index is there the store sweeps no
+ * unindexed file from `dir` (`moving`), and an old file goes only once its
+ * copy has been read again and found the same, after the index is on disk. Only the daemon runs it. Resolves to how many
  * copies are now in `dir` from the old place, or undefined when there was no
  * old place.
  */
@@ -373,7 +385,7 @@ export async function migrateOutgoingMedia(legacyDir: string, dir: string): Prom
     names = await readdir(legacyDir);
   } catch (err) { if (isEnoent(err)) return undefined; throw err; }
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  const moved: string[] = [];
+  const moved: Array<{ name: string; sum: string }> = [];
   let failed = 0;
   for (const name of names.filter((n) => STORED.test(n))) {
     try {
@@ -394,14 +406,14 @@ export async function migrateOutgoingMedia(legacyDir: string, dir: string): Prom
         if (!written || sha256(written) !== sum) { await unlink(part).catch(() => {}); throw new Error("the copy does not match"); }
         await rename(part, target);
       }
-      moved.push(name);
+      moved.push({ name, sum });
     } catch (err) {
       failed++;
       log.warn({ err: (err as NodeJS.ErrnoException).code ?? (err as Error).message }, "A copy of something Tomo sent could not be moved to the web view's new store");
     }
   }
   if (failed > 0) {
-    log.warn({ failed, moved: moved.length }, "The web view's store of sent pictures and files was not moved whole; the old copies are kept and read, and the next start tries again");
+    log.warn({ failed, copied: moved.length }, "The web view's store of sent pictures and files was not moved whole; the old copies are kept and read, and the next start tries again");
     return moved.length;
   }
   // The switch: the old lines this index lacks go ahead of its own (they are older). No await between
@@ -413,13 +425,34 @@ export async function migrateOutgoingMedia(legacyDir: string, dir: string): Prom
   const have = new Set(own);
   const ids = new Set(own.flatMap((line) => parseEntry(line)?.id ?? []));
   const missing = old.filter((line) => { const id = parseEntry(line)?.id; return id === undefined ? !have.has(line) : !ids.has(id); });
-  if (missing.length > 0) writeFileAtomicSync(index, `${[...missing, ...own].join("\n")}\n`, { mode: 0o600 });
-  // Last, what is now in both places leaves the old one. Anything else there is not the store's and stays.
-  for (const name of moved) await unlink(join(legacyDir, name)).catch(() => {});
+  // On disk, with the copies' names, before anything old goes: a power cut must not leave the lines nowhere.
+  if (missing.length > 0) writeFileAtomicSync(index, `${[...missing, ...own].join("\n")}\n`, { mode: 0o600, fsync: true });
+  else if (own.length > 0) fsyncFileSync(index);
+  fsyncDirQuietly(dir);
+  // Last, what is now in both places leaves the old one, each only once its copy is read again and is
+  // the same. Anything else there is not the store's and stays.
+  let kept = 0;
+  let gone = 0;
+  for (const { name, sum } of moved) {
+    const copy = await readStored(join(dir, name)).catch(() => undefined);
+    if (!copy || sha256(copy) !== sum) {
+      // Its line has left the index since (too old, pruned with its copy): nothing names it, and the old one goes too.
+      const id = STORED.exec(name)?.[1];
+      if (id !== undefined && !linesOf(index).some((line) => parseEntry(line)?.id === id) && old.some((line) => parseEntry(line)?.id === id)) { await unlink(join(legacyDir, name)).catch(() => {}); continue; }
+      kept++;
+      continue;
+    }
+    await unlink(join(legacyDir, name)).catch(() => {});
+    gone++;
+  }
+  if (kept > 0) {
+    log.warn({ kept, moved: gone }, "Copies moved to the web view's new store were no longer there; the old ones are kept and read, and the next start moves them again");
+    return gone;
+  }
   await unlink(join(legacyDir, "index.jsonl")).catch(() => {});
   await rmdir(legacyDir).catch(() => {});
-  if (moved.length > 0 || old.length > 0) log.info({ copies: moved.length, entries: missing.length }, "Moved the web view's store of sent pictures and files out of the workspace");
-  return moved.length;
+  if (gone > 0 || old.length > 0) log.info({ copies: gone, entries: missing.length }, "Moved the web view's store of sent pictures and files out of the workspace");
+  return gone;
 }
 
 /**

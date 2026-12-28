@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A message a restart cut short, on an install from before 0.10.0**: while your old per-app private chat had not yet been folded into your one conversation (the fold is put off when Tomo cannot save it at that moment), a message of yours that a restart cut short was not answered until you wrote again. It is now answered at the next start, as in your one conversation.
 - **`/new` in a summoned group**: while a group is summoned into your private conversation, `/new` typed there reset the group's own session, which the summoned conversation does not use, and answered "New session started" while the conversation went on unchanged. It now resets nothing and says that this conversation is your private one, so `/new` belongs in your private chat (or `/dismiss` the group first).
 - **Stop a group's turn from the web**: a group's conversation in the web UI shows when Tomo is working there, and offers Stop, as your own conversation does. Stop is yours alone: the group's members still have none. The group's conversation stays read-only otherwise. A stopped turn of a group with strict delivery no longer gets a reminder turn for the reply it left unsaid.
 - **The web app's manifest in Safari**: the web UI's security policy did not allow its own manifest (`manifest.webmanifest`, which gives the app its name, icons and full-screen look when added to the Home Screen or the Dock), and Safari, which reads it as the page opens, refused it. It is allowed now.

@@ -115,7 +115,7 @@ export const KIND_ROWS: KindRow[] = [
     group: p("ingress-f3-wake.test.ts", "a group's wake runs on the group's session and prompt, and answers in the group"),
     task: p("subsessions-service-recovery.test.ts", "resumes an active task through the scheduler with a resume event"),
     space: p("web-spaces.test.ts", "hears of its own interrupted messages; the owner's DM does not"),
-    legacyDm: u("InterruptedWakes skips a raw DM key and InboxReplay marks wakes only for dm: and group keys: a message cut short on a legacy key is never woken, though its interrupted note is queued on that key and read by its next turn"),
+    legacyDm: p("interrupted-wakes.test.ts", "wakes a legacy DM key, live while the owner's adoption of it is deferred, as the owner's session is woken"),
   } },
   { id: "usage-limit", behaviour: "A turn that failed on a usage limit", cells: {
     ownerDm: p("agent-usage-limit-wake.test.ts", "the owner's own session is not woken: only a group's"),

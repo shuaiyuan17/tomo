@@ -42,7 +42,7 @@ A cell shows the file of the test that pins it. The data file has the exact test
 | Commands allowed | agent-commands | agent-commands | agent-commands | n/a | n/a | agent-commands |
 | Memory tools | memory-tools-wiring | memory-tools-wiring | memory-tools-wiring | memory-tools-wiring | space-memory | n/a |
 | Compaction / prune | sdk-options | lcm-runner | sdk-options | sdk-options | sdk-options | sdk-options |
-| Restart recovery and wake | interrupted-wakes | ingress-f3-wake | ingress-f3-wake | subsessions-service-recovery | web-spaces | undecided |
+| Restart recovery and wake | interrupted-wakes | ingress-f3-wake | ingress-f3-wake | subsessions-service-recovery | web-spaces | interrupted-wakes |
 | Usage-limit handling | agent-usage-limit-wake | usage-limit-wakes | agent-usage-limit-wake | usage-limit-wakes | usage-limit-wakes | undecided |
 | Full context (automated turns held) | agent-context-block | agent-context-block-chatter | agent-context-block-chatter | context-block | context-block | n/a |
 | Owner notices | agent-owner-error-notice | agent-owner-error-notice | agent-owner-error-notice | subsessions-notice-via-main | undecided | undecided |
@@ -83,10 +83,6 @@ There are 17 undecided cells. Each is a question with a recommendation, and noth
 ### The legacy DM key
 
 These matter only while an owner's adoption of a legacy key is deferred.
-
-**`recovery × legacyDm`**
-- *Today:* a message cut short on a raw key is never woken. Its interrupted note is still queued on that key, so the key's next turn reads it; nothing runs until someone writes again.
-- *Recommendation:* wake it as `dm:` is woken, or finish the adoption at startup so that no raw key is live.
 
 **`usage-limit × legacyDm`**
 - *Today:* it is never woken, the same as `dm:`.

@@ -4,10 +4,10 @@ import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import type { OwnerRouter } from "../router.js";
 import type { PauseStore } from "../sessions/pause-store.js";
-import { isDmSessionKey, isGroupSessionKey } from "../sessions/keys.js";
+import { isGroupSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import type { DurableInbox, WakeMark } from "./durable-inbox.js";
-import { isInterruptedNote, SUMMONED_GROUP_IN_NOTE, type ReplayOutcome } from "./inbound-replay.js";
+import { hasChatToWake, isInterruptedNote, SUMMONED_GROUP_IN_NOTE, type ReplayOutcome } from "./inbound-replay.js";
 import { INTERRUPTED_NOTE_MARKER, type PendingNotesQueue } from "./pending-notes-queue.js";
 
 /** What waking sessions about messages a restart cut short needs. All read at call time. */
@@ -121,7 +121,7 @@ export class InterruptedWakes {
   /** Why `key` cannot have this wake now, the way it could not have a turn for a message now. */
   private notNow(key: string, mark: WakeMark, replay: ReplayOutcome): string | undefined {
     if (this.deps.isStopping()) return "stopping";
-    if (!isDmSessionKey(key) && !isGroupSessionKey(key)) return "no chat of its own";
+    if (!hasChatToWake(key, this.deps.router.ownerSessionKey())) return "no chat of its own";
     if (replay.replayedOn.has(key)) return "a replayed message's turn reads it";
     const maxAgeMs = config.inboxReplayMaxAgeMinutes * 60_000;
     if (maxAgeMs <= 0 || Date.now() - mark.receivedAt > maxAgeMs) return "too old to answer";

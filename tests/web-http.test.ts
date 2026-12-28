@@ -798,6 +798,8 @@ describe("local HTTP boundary", () => {
     const page = await call("/"); expect(page.status).toBe(200);
     expect(page.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
     expect(page.headers["content-security-policy"]).not.toContain("unsafe-inline");
+    // The app's manifest may load: Safari fetches it with the page, and refused it with `default-src 'none'` alone.
+    expect(page.headers["content-security-policy"]).toContain("manifest-src 'self'");
     expect(page.headers["x-content-type-options"]).toBe("nosniff");
     expect(page.headers["referrer-policy"]).toBe("no-referrer");
     expect((await call("/assets/app-test.js")).headers["content-type"]).toContain("javascript");

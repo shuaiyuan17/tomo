@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentProfile } from "../src/config/agent-profiles.js";
@@ -1193,6 +1193,13 @@ afterAll(() => {
 const homeVault = join(homedir(), "bash-write-targets-vault");
 
 describe("landsIn", () => {
+  it("is true for a path that names a file by volume and inode, which no realpath places", () => {
+    const st = statSync(protectedDir);
+    expect(landsIn(`/.vol/${st.dev}/${st.ino}/x.txt`, [protectedDir], root, false)).toBe(true);
+    expect(landsIn(`/.vol/1/2`, [join(root, "anywhere")], root, false)).toBe(true);
+    expect(landsIn(`/.vol/1/2`, [], root, false)).toBe(false);
+  });
+
   it("is true for the root itself and for anything under it", () => {
     expect(landsIn(protectedDir, [protectedDir], root, false)).toBe(true);
     expect(landsIn(join(protectedDir, "inner"), [protectedDir], root, false)).toBe(true);
@@ -1304,6 +1311,12 @@ describe("landsInWriteRoot", () => {
   function profile(...writeRoots: string[]): AgentProfile {
     return { writeRoots, denyPaths: [], denyReadPaths: [], bash: "worktree" };
   }
+
+  it("is false for a path that names a file by volume and inode, even inside a root", () => {
+    const st = statSync(protectedDir);
+    expect(landsInWriteRoot(`/.vol/${st.dev}/${st.ino}/file.txt`, profile(protectedDir), root)).toBe(false);
+    expect(landsInWriteRoot(`/.vol/${st.dev}/${st.ino}/file.txt`, profile("/"), root)).toBe(false);
+  });
 
   it("is true for the root itself and for anything under it", () => {
     expect(landsInWriteRoot(openDir, profile(openDir), root)).toBe(true);

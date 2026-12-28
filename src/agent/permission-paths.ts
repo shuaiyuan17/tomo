@@ -96,6 +96,18 @@ export function hasLookupPrefix(p: string): boolean {
   return LOOKUP_PREFIX.test(p);
 }
 
+const BY_NUMBER = /^\/+\.vol(?:\/|$)/i;
+
+/**
+ * Does `p`, as spelled or tidied, name a file by its volume and inode
+ * (`/.vol/<volume>/<inode>/…`)? The kernel opens it; no realpath names where,
+ * so no gate can say whether it lands in a place it guards. A deny takes it as
+ * landing there; an allow never takes it.
+ */
+export function namesByNumber(p: string, cwd: string): boolean {
+  return BY_NUMBER.test(p) || BY_NUMBER.test(abs(p, cwd));
+}
+
 function withoutLookupPrefix(segs: string[]): string[] {
   let at = 0;
   for (;;) {
@@ -234,10 +246,10 @@ export function bothReadings(p: string, cwd: string, canonical = false): Array<s
  * where the kernel (realpath(3), `canonical`) walks `..` from the target of
  * `s`. Each root is resolved under the same flag, so a root in one spelling is
  * compared with a path in the same. A reading that resolves nowhere is not
- * inside.
+ * inside, and neither is a path that names a file by number ({@link namesByNumber}).
  */
 export function insideOnEveryReading(p: string, cwd: string, roots: readonly string[]): boolean {
-  if (roots.length === 0) return false;
+  if (roots.length === 0 || namesByNumber(p, cwd)) return false;
   return [false, true].every((canonical) => {
     const spellings = roots.flatMap((root) => {
       const real = realDir(root, cwd, canonical);

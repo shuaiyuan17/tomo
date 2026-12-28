@@ -5,7 +5,7 @@
 import { homedir } from "node:os";
 import { isAbsolute, resolve as pathResolve } from "node:path";
 import type { AgentProfile } from "../config/agent-profiles.js";
-import { pathCandidates, abs, isInside, realResolve, realDir, bashTokens, insideOnEveryReading } from "./permission-paths.js";
+import { pathCandidates, abs, isInside, realResolve, realDir, bashTokens, insideOnEveryReading, namesByNumber } from "./permission-paths.js";
 
 // Commands that write, matched by whole token anywhere in the command (`echo x
 // | tee /etc/hosts`): tracking command position means parsing the shell, and
@@ -542,6 +542,7 @@ function rootSpellings(root: string, cwd: string): string[] {
 export function landsIn(p: string, roots: string[], cwd: string, includeAncestors: boolean): boolean {
   if (roots.length === 0) return false;
   const expanded = expandTilde(p);
+  if (namesByNumber(expanded, cwd)) return true;
   const lexical = abs(expanded, cwd);
   const real = realResolve(expanded, cwd, true);
   // A program that trims the path and tidies `..` away before it opens the file lands here instead.

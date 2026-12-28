@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync, symlinkSync } from "node:fs";
+import { readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
 // A real tree: ~/.tomo/{data/todos,workspace}, a store file, and a symlink
@@ -65,6 +65,20 @@ describe("writesTodoStore — file tools", () => {
   it("denies a link reached through a missing folder and `..`: the kernel finds nothing there, the CLI tidies to the link and writes where it leads", () => {
     symlinkSync(join(tree.todos, "made.json"), join(tree.ws, "later.json"));
     expect(writesTodoStore(claudeToolCall("Write", { file_path: "missing/../later.json", content: "{}" }), ctx)).toBe(true);
+  });
+
+  it("denies a path that names a file by volume and inode, which the kernel opens and no realpath places, by the file tools and the shell", () => {
+    const st = statSync(tree.todos);
+    const byNumber = `/.vol/${st.dev}/${st.ino}/todos.json`;
+    for (const call of [
+      claudeToolCall("Write", { file_path: byNumber, content: "{}" }),
+      claudeToolCall("Write", { file_path: `/tmp/../.vol/${st.dev}/${st.ino}/todos.json`, content: "{}" }),
+      claudeToolCall("Write", { file_path: `//./.VOL/${st.dev}/${st.ino}`, content: "{}" }),
+      claudeToolCall("Bash", { command: `echo '{}' > ${byNumber}` }),
+      claudeToolCall("Bash", { command: `cp /etc/hosts ${byNumber}` }),
+    ]) expect(writesTodoStore(call, ctx), JSON.stringify(call)).toBe(true);
+    expect(writesTodoStore(claudeToolCall("Write", { file_path: join(tree.ws, ".vol", "x.json"), content: "{}" }), ctx)).toBe(false);
+    expect(writesTodoStore(claudeToolCall("Write", { file_path: "/.volumes-elsewhere/x.json", content: "{}" }), ctx)).toBe(false);
   });
 
   it("does not judge an input it cannot read (the tool rejects it on its own)", () => {

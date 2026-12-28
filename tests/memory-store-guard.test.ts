@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { rmSync, symlinkSync } from "node:fs";
+import { rmSync, statSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
 const tree = vi.hoisted(() => {
@@ -95,6 +95,16 @@ describe("memory-store guard: file tools", () => {
     const link = join(tree.ws, "to-note.txt");
     symlinkSync(join(tree.mem, "new-note.md"), link);
     expect(hits("Write", { file_path: `${tree.ws}/missing/../to-note.txt` })).toBe(true);
+  });
+
+  it("refuses a path that names a file by volume and inode, which the kernel opens and no realpath places", () => {
+    const st = statSync(tree.mem);
+    expect(hits("Write", { file_path: `/.vol/${st.dev}/${st.ino}/MEMORY.md` })).toBe(true);
+    // A note by its own inode has no `.md` to go by.
+    expect(hits("Edit", { file_path: `/.vol/${st.dev}/${statSync(tree.home).ino}` })).toBe(true);
+    expect(bash(`echo x >> /.vol/${st.dev}/${st.ino}/MEMORY.md`)).toBe(true);
+    expect(bash(`rm -rf /.vol/${st.dev}/${st.ino}`)).toBe(true);
+    expect(hits("Write", { file_path: join(tree.ws, ".vol", "x.md") })).toBe(false);
   });
 });
 

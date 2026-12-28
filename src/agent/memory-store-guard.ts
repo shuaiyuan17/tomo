@@ -5,7 +5,7 @@ import { log } from "../logger.js";
 import type { ToolCall, ToolGate } from "../runtime/tool-gate.js";
 import { ALLOW, deny } from "../runtime/tool-gate.js";
 import { asPreToolUseHook } from "./claude-tool-call.js";
-import { abs, bothReadings, foldPath, isInside, pathCandidates, realResolve } from "./permission-paths.js";
+import { abs, bothReadings, foldPath, isInside, namesByNumber, pathCandidates, realResolve } from "./permission-paths.js";
 import { isSpaceMemoryPath, SPACES_MEMORY_DIR } from "../workspace/memory-index.js";
 import { argumentWords, storeCommandSegments, commandWordIndex, expandTilde, writerAt, redirectTargets } from "./bash-write-targets.js";
 
@@ -102,6 +102,7 @@ function maybeDir(p: string, cwd: string): boolean {
  * `MEMORY.md` once tidied, and a link named `notes.txt` may lead to one.
  */
 function isMemoryNote(p: string, ctx: Ctx): string | undefined {
+  if (namesByNumber(expandTilde(p), ctx.cwd)) return p;
   // A `.md` spelled under memory/ by any landing, whatever lies there.
   if (isMarkdown(p)) {
     const rel = underMemory(p, ctx);
@@ -117,7 +118,7 @@ function isMemoryNote(p: string, ctx: Ctx): string | undefined {
 
 /** For a destructive verb: memory/ itself, an ancestor of it, or a folder in it (not an attachment folder). */
 function isMemoryTree(p: string, ctx: Ctx): string | undefined {
-  if (containsMemory(p, ctx)) return p;
+  if (namesByNumber(expandTilde(p), ctx.cwd) || containsMemory(p, ctx)) return p;
   const rel = underMemory(p, ctx);
   if (rel === undefined || inIncoming(rel, p, ctx.cwd)) return undefined;
   return isMarkdown(p) || maybeDir(p, ctx.cwd) ? p : undefined;

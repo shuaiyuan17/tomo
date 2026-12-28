@@ -85,6 +85,11 @@ describe("memory-store guard: file tools", () => {
     expect(hits("Write", { file_path: link })).toBe(true);
   });
 
+  it("refuses a link reached through a missing folder and `..`: the kernel finds nothing there, the tidied path is the link", () => {
+    const link = join(tree.ws, "to-note.txt");
+    symlinkSync(join(tree.mem, "new-note.md"), link);
+    expect(hits("Write", { file_path: `${tree.ws}/missing/../to-note.txt` })).toBe(true);
+  });
 });
 
 describe("memory-store guard: Bash", () => {

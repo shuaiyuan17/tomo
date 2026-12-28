@@ -45,13 +45,17 @@ function memoryRoots(ctx: Ctx): string[] {
 
 /**
  * The paths a write to `p` may land on: as spelled (tidied, as the CLI's file
- * tools read it), and resolved in the kernel's order.
+ * tools read it), resolved in the kernel's order, and the tidied path resolved
+ * (`notes/x/../link` opens where `notes/link` leads).
  */
 function landingsOf(p: string, ctx: Ctx): string[] {
   const expanded = expandTilde(p);
-  const out = [abs(expanded, ctx.cwd)];
-  const real = realResolve(expanded, ctx.cwd, true);
-  if (real !== null) out.push(real);
+  const tidy = abs(expanded, ctx.cwd);
+  const out = [tidy];
+  for (const reading of new Set([expanded, tidy])) {
+    const real = realResolve(reading, ctx.cwd, true);
+    if (real !== null) out.push(real);
+  }
   return out;
 }
 

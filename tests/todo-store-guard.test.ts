@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
 // A real tree: ~/.tomo/{data/todos,workspace}, a store file, and a symlink
@@ -60,6 +60,11 @@ describe("writesTodoStore — file tools", () => {
       { tool_name: "Write", tool_input: { file_path: "innocent/todos.json" } },
       { tool_name: "Write", tool_input: { file_path: join(tree.todos, "..", "todos", "new.json") } },
     ]) expect(writesTodoStore(claudeToolCall(call.tool_name, call.tool_input), ctx), JSON.stringify(call)).toBe(true);
+  });
+
+  it("denies a link reached through a missing folder and `..`: the kernel finds nothing there, the CLI tidies to the link and writes where it leads", () => {
+    symlinkSync(join(tree.todos, "made.json"), join(tree.ws, "later.json"));
+    expect(writesTodoStore(claudeToolCall("Write", { file_path: "missing/../later.json", content: "{}" }), ctx)).toBe(true);
   });
 
   it("does not judge an input it cannot read (the tool rejects it on its own)", () => {

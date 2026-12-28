@@ -14,7 +14,7 @@ import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk, resetCo
 import { webPort } from "../helpers/e2e-web.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
-import { OutgoingMediaStore, outgoingImagesDir } from "../../src/web/outgoing-media.js";
+import { OutgoingMediaStore, outgoingMediaDir } from "../../src/web/outgoing-media.js";
 import { settledBox } from "../helpers/e2e-box.js";
 import { watchBus } from "../../src/watch/bus.js";
 
@@ -137,7 +137,7 @@ it("a file the store no longer has is a card that says so and opens nothing", as
   const files = [{ path: made("chart.png", PNG) }, { path: made("summary.md", "# Summary\n"), title: "What came of it" }, { path: made("kept.txt", "kept") }];
   expect(service.finish("task:s1", "Plan B is cheaper.", undefined, files).ok).toBe(true);
   const [picture, summary] = service.get("s1")!.attachments!;
-  new OutgoingMediaStore(outgoingImagesDir(mockConfig.workspaceDir)).discard("task:s1", [picture!.id, summary!.id]);
+  new OutgoingMediaStore(outgoingMediaDir(mockConfig.tomoHome)).discard("task:s1", [picture!.id, summary!.id]);
 
   const refused: string[] = [];
   page.on("response", (r) => { if (r.status() === 404) refused.push(r.url()); });

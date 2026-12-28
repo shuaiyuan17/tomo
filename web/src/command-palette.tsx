@@ -8,6 +8,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import type { View } from "./app-header.js";
 import { createCompositionGuard } from "./compose-keys.js";
+import { focusOrigin } from "./input-modality.js";
 import { trapTab } from "./layers.js";
 import { entrance, FADE, popMotion } from "./motion.js";
 import { pinOwnerFirst } from "./session-order.js";
@@ -172,7 +173,7 @@ function CommandPaletteDialog({
   useEffect(() => {
     if (!open) return;
     setQuery("");
-    const previous = document.activeElement as HTMLElement | null;
+    const previous = focusOrigin();
     const page = document.getElementById("root");
     const hadInert = page?.hasAttribute("inert") ?? false;
     if (!hadInert) page?.setAttribute("inert", "");

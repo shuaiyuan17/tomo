@@ -4,6 +4,7 @@ import { AnimatePresence, m, useIsPresent } from "motion/react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { focusOrigin } from "../../input-modality.js"
 import { trapTab } from "../../layers.js"
 import { entrance, FADE, popMotion } from "../../motion.js"
 
@@ -63,7 +64,7 @@ function AlertDialog({
   const active = open
   React.useEffect(() => {
     if (!active) return
-    const previous = document.activeElement as HTMLElement | null
+    const previous = focusOrigin()
     const page = document.getElementById("root")
     page?.setAttribute("inert", "")
     const onKey = (event: KeyboardEvent) => {

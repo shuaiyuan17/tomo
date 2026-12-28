@@ -125,7 +125,7 @@ export interface CronTurnOptions {
   /** Called with the turn's registered id when it begins (only when `audiences`
    *  registers it). A permission answer binds its Allow once to that id. */
   onTurnBegin?: (turnId: number) => void;
-  /** The memory job this turn runs (`pass:<day>`, `upkeep:<week>`): the memory tools' writes are ledgered under it. */
+  /** What the memory tools' writes in this turn are ledgered under: the memory job it runs (`pass:<day>`, `upkeep:<week>`), or `UNSENT_ORIGIN` for a scheduled job. Unset: a message's turn. */
   memoryOrigin?: string;
   /**
    * On a session whose context is full and could not be compacted

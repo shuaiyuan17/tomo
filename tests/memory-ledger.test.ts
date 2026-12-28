@@ -19,6 +19,7 @@ const { memoryStatusRefusal } = await import("../src/cli/memory.js");
 const { openTomoDb, closeSharedTomoDbs } = await import("../src/db/index.js");
 const { memoryVersion } = await import("../src/workspace/memory-index.js");
 const { TurnAudienceRegistry } = await import("../src/agent/audience.js");
+const { TurnScope } = await import("../src/agent/turn-scope.js");
 const { compactedDays } = await import("../src/agent/force-compactor.js");
 const { log } = await import("../src/logger.js");
 const { MEMORY_HISTORY_DAYS } = await import("../src/memory/history.js");
@@ -321,6 +322,40 @@ describe("which memory job a write belongs to (TurnAudienceRegistry)", () => {
     reg.endMemoryRun("dm:a", second);
     reg.endMemoryRun("dm:a", run);
     expect(reg.memoryRunOrigin("dm:a")).toBeUndefined();
+  });
+
+  it("only a turn registered as `auto` writes as it: not one that merely nobody sent, not beside a message or background work, not after a message's words were handed to it", () => {
+    const scope = new TurnScope({ subagentAudiencesPath: join(dir, "subagents.json"), ownerEquivalent: () => false, groupTitle: () => undefined });
+    const reg = scope.turnAudiences;
+    // No turn at all, a message's turn, and a turn nobody sent that nothing marked: the ledger's `turn`.
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
+    const inbound = reg.begin("dm:a", ["dm"]);
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
+    reg.end("dm:a", inbound);
+    const unsent = reg.beginUnsent("dm:a");
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
+
+    const cron = reg.beginMemoryRun("dm:a", "auto");
+    expect(scope.memoryOriginFor("dm:a", false)).toBe("auto");
+    expect(scope.memoryOriginFor("dm:a", true)).toBeUndefined();
+    expect(scope.memoryOriginFor("dm:b", false)).toBeUndefined();
+    // The owner's message steered in: what is saved now may be their word.
+    const steered = reg.begin("dm:a", ["dm"]);
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
+    reg.end("dm:a", steered);
+    expect(scope.memoryOriginFor("dm:a", false)).toBe("auto");
+    // The owner's own words were handed to the turn in a note: for the rest of it, a message's.
+    scope.messageWordsHandedTo("dm:a");
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
+    reg.endMemoryRun("dm:a", cron);
+
+    // A memory job's turn keeps its origin when such a note is handed to it: its writes come from the conversation either way.
+    const run = reg.beginMemoryRun("dm:a", "pass:2026-12-13");
+    scope.messageWordsHandedTo("dm:a");
+    expect(scope.memoryOriginFor("dm:a", false)).toBe("pass:2026-12-13");
+    reg.endMemoryRun("dm:a", run);
+    reg.endUnsent("dm:a", unsent);
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
   });
 });
 

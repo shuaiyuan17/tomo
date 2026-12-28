@@ -8,6 +8,7 @@ import type { SessionMessage } from "../sessions/types.js";
 import type { TranscriptRecall } from "../sessions/transcript-search.js";
 import type { VerifyReport } from "../memory/verify-report.js";
 import { REPORT_CHECKS_TOOL } from "../memory/verify-prompt.js";
+import { ownerConversationOriginsText } from "../memory/verify-input.js";
 import { REPORT_RECHECKS_TOOL, type RecheckReport } from "../memory/recheck.js";
 
 /** Private reach, nothing writable. */
@@ -26,11 +27,6 @@ const verdict = z.object({
   reason: z.string().max(2000).optional().describe("One sentence the owner can act on. Required for fail and hold."),
   evidence: z.string().max(2000).optional().describe("What shows it: a message time as recall gives it, or path:line; for a hold, what you searched."),
   lines: z.string().max(8000).optional().describe("Fail or hold: the lines concerned, quoted from the change."),
-});
-
-/** The evidence lens's verdict also says whether the change is the owner correcting a stored value. */
-const evidenceVerdict = verdict.extend({
-  correction: z.boolean().optional().describe("True when the change replaces a value memory held because the owner said it was wrong (not news that something changed), and their word backs it."),
 });
 
 /** The reading tools both check sessions get: memory with the owner's reach, read-only, and recall. */
@@ -62,11 +58,11 @@ export function buildVerifyTools(deps: { store: () => MemoryStore; recall: Verif
     ...readingTools(deps),
     defineTool(
       REPORT_CHECKS_TOOL,
-      "Record your verdicts. One entry per change (or per group of changes to one file judged together, listing all their ids), with a verdict for each lens that applies to it. Leave out evidence and temporal for changes whose origin is not turn, pass: or upkeep:. On an evidence pass, set correction when the change is the owner correcting a stored value. Can be called more than once; the answer lists the changes still without a verdict. For each change and lens your latest verdict counts: a later pass withdraws an earlier fail or hold, a later fail or hold replaces it.",
+      `Record your verdicts. One entry per change (or per group of changes to one file judged together, listing all their ids), with a verdict for each lens that applies to it. Leave out evidence and temporal for changes whose origin is not ${ownerConversationOriginsText()}. Can be called more than once; the answer lists the changes still without a verdict. For each change and lens your latest verdict counts: a later pass withdraws an earlier fail or hold, a later fail or hold replaces it.`,
       {
         entries: z.array(z.object({
           ids: z.array(z.number().int()).min(1).max(100).describe("The change ids this entry judges (all changes to one file)."),
-          evidence: evidenceVerdict.optional(),
+          evidence: verdict.optional(),
           temporal: verdict.optional(),
           preservation: verdict.optional(),
           placement: verdict.optional(),

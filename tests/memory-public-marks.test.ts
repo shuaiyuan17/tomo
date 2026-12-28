@@ -237,8 +237,8 @@ describe("PublicMemoryMarks", () => {
   });
 
   it("reduces an origin to its kind", () => {
-    expect(["turn", "outside", "pass:2026-12-13", "upkeep:2026-W50", "group:imessage_any_x", "task:s9", "weird"].map(originKind))
-      .toEqual(["turn", "outside", "pass", "upkeep", "group", "task", "other"]);
+    expect(["turn", "auto", "outside", "pass:2026-12-13", "upkeep:2026-W50", "group:imessage_any_x", "task:s9", "weird"].map(originKind))
+      .toEqual(["turn", "auto", "outside", "pass", "upkeep", "group", "task", "other"]);
   });
 
   it("returns no string a table holds as text: every string is a path, a lens, a verdict, a status or a kind", () => {

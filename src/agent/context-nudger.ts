@@ -1,11 +1,11 @@
 import { config } from "../config.js";
 import { log } from "../logger.js";
 import type { SessionStore } from "../sessions/index.js";
-import { isGroupSessionKey } from "../sessions/keys.js";
+import { isGroupSessionKey, sessionKind } from "../sessions/keys.js";
 import { resolveBlockRange } from "../lcm/blocks.js";
 import { pruneTools } from "../lcm/index.js";
 import { formatTomoEvent } from "../tomo-event.js";
-import { COMPACT_NUDGE_PCT, decideContextNudge, PRUNE_NUDGE_MIN_FRAC, type ContextNudgeLatch } from "./context-nudge.js";
+import { COMPACT_NUDGE_PCT, decideContextNudge, PRUNE_NUDGE_MIN_FRAC, type ContextNudgeLatch, type DueRollupOutcome } from "./context-nudge.js";
 import type { QueryResult } from "./sdk-result.js";
 import { usesLcmCompact } from "./sdk-options.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
@@ -27,6 +27,13 @@ export class ContextNudger {
   // The highest nudge level already fired in the current over-threshold
   // episode; cleared when usage drops below config.lcm.nudgeResetPct.
   private contextNudged = new Map<string, ContextNudgeLatch>();
+  /** Sessions whose nudge is with {@link dueDailyRollup} right now: no other nudge meanwhile. */
+  private handedOver = new Set<string>();
+  /**
+   * The rollup runner's nudge for a past day due on the owner's DM
+   * (RollupRunner.rollUpDueDaily). Set once the runner exists.
+   */
+  dueDailyRollup: ((sessionKey: string) => Promise<DueRollupOutcome>) | undefined;
   /** Sessions with an owner-requested compact still queued or running. */
   private manualCompacts = new Map<string, { compacted: boolean }>();
 
@@ -34,6 +41,31 @@ export class ContextNudger {
     private readonly sessions: SessionStore,
     private readonly handleCronMessage: (message: string, sessionKey: string, options: CronTurnOptions) => Promise<boolean>,
   ) {}
+
+  /**
+   * A rollup is about to be asked for. On the owner's DM a past day still
+   * due goes first, by the runner's nudge: it carries that day's memory pass
+   * while the day is still in context, and frees the most. No latch: when it
+   * lands, or the runner is already nudging this session, the turn after is
+   * judged afresh; when nothing was due or it did not land, the nudge goes
+   * out, on the usage the session records by then (the runner's turn may
+   * have changed it). True: handed over.
+   */
+  private handOverToDueRollup(key: string, ctx: QueryResult, kind: "prune" | "daily" | "compact"): boolean {
+    const dueRollup = this.dueDailyRollup;
+    if (!dueRollup || kind === "prune" || sessionKind(key) !== "owner-dm") return false;
+    this.handedOver.add(key);
+    void dueRollup(key).catch((err) => {
+      log.warn({ err, key }, "Context nudge: the due daily rollup failed; sending the nudge itself");
+      return "none" as const;
+    }).then((outcome) => {
+      this.handedOver.delete(key);
+      if (outcome !== "none") return;
+      const stats = this.sessions.getEntry(key)?.stats;
+      this.nudge(key, stats?.contextMax ? { ...ctx, contextUsed: stats.contextUsed, contextMax: stats.contextMax, contextEstimated: stats.contextEstimated } : ctx, false);
+    });
+    return true;
+  }
 
   /**
    * The one context-pressure nudge, once per completed turn (owned turns via
@@ -45,6 +77,10 @@ export class ContextNudger {
    * lose a response. `ctx` is passed because a reload may have dropped the session.
    */
   maybeNudgeCompact(key: string, ctx: QueryResult | null): void {
+    if (!this.handedOver.has(key)) this.nudge(key, ctx, true);
+  }
+
+  private nudge(key: string, ctx: QueryResult | null, mayHandOver: boolean): void {
     if (!usesLcmCompact(key)) return;
     if (!ctx || ctx.contextMax <= 0) return;
     // A failed context reading carries an approximation of the turn's own
@@ -99,6 +135,8 @@ export class ContextNudger {
       }
       return;
     }
+
+    if (mayHandOver && this.handOverToDueRollup(key, ctx, decision.kind)) return;
 
     // Latched before dispatch (the nudge turn must not re-trigger itself), and
     // rolled back if the turn never happened.

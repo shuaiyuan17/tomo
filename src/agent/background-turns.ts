@@ -1,3 +1,4 @@
+import { UNSENT_ORIGIN } from "../memory/origin.js";
 import { randomUUID } from "node:crypto";
 import type { Channel } from "../channels/types.js";
 import { config } from "../config.js";
@@ -804,10 +805,13 @@ export class BackgroundTurns {
     onUsageLimit?: UsageLimitHook,
   ): Promise<boolean> {
     const turnId = audiences ? this.deps.scope.turnAudiences.begin(key, audiences) : undefined;
+    // A heartbeat is nobody's message; every other continuity turn relays one or answers for one.
+    const unsentRunId = usageSource === "heartbeat" ? this.deps.scope.turnAudiences.beginMemoryRun(key, UNSENT_ORIGIN) : undefined;
     try {
       const groupKey = audiences?.find((a) => isGroupSessionKey(a));
       return await this.runContinuityTurn(prompt, key, turnKind, usageSource, groupKey, taskId, groupHooks, onUsageLimit);
     } finally {
+      if (unsentRunId !== undefined) this.deps.scope.turnAudiences.endMemoryRun(key, unsentRunId);
       if (turnId !== undefined) this.deps.scope.turnAudiences.end(key, turnId);
     }
   }

@@ -14,11 +14,14 @@ afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 const { MemoryStore } = await import("../src/memory/store.js");
 const { MemoryLedger, lineDiff, capLines, countMissedWrites, pruneMemoryLedgerText, MEMORY_LEDGER_TEXT_MAX_BYTES, MEMORY_LEDGER_TEXT_DAYS } = await import("../src/memory/ledger.js");
 const { MemoryRuns, decisiveRun, readMemoryRuns, SKIP_FORCED_COMPACTION } = await import("../src/memory/runs.js");
+const { noteDailyRollupWithoutPass } = await import("../src/memory/missed-pass.js");
+const { isOwnerAudienceNote } = await import("../src/tomo-event.js");
 const { memoryStatusReport } = await import("../src/memory/status.js");
 const { memoryStatusRefusal } = await import("../src/cli/memory.js");
 const { openTomoDb, closeSharedTomoDbs } = await import("../src/db/index.js");
 const { memoryVersion } = await import("../src/workspace/memory-index.js");
 const { TurnAudienceRegistry } = await import("../src/agent/audience.js");
+const { TurnScope } = await import("../src/agent/turn-scope.js");
 const { compactedDays } = await import("../src/agent/force-compactor.js");
 const { log } = await import("../src/logger.js");
 const { MEMORY_HISTORY_DAYS } = await import("../src/memory/history.js");
@@ -322,6 +325,40 @@ describe("which memory job a write belongs to (TurnAudienceRegistry)", () => {
     reg.endMemoryRun("dm:a", run);
     expect(reg.memoryRunOrigin("dm:a")).toBeUndefined();
   });
+
+  it("only a turn registered as `auto` writes as it: not one that merely nobody sent, not beside a message or background work, not after a message's words were handed to it", () => {
+    const scope = new TurnScope({ subagentAudiencesPath: join(dir, "subagents.json"), ownerEquivalent: () => false, groupTitle: () => undefined });
+    const reg = scope.turnAudiences;
+    // No turn at all, a message's turn, and a turn nobody sent that nothing marked: the ledger's `turn`.
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
+    const inbound = reg.begin("dm:a", ["dm"]);
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
+    reg.end("dm:a", inbound);
+    const unsent = reg.beginUnsent("dm:a");
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
+
+    const cron = reg.beginMemoryRun("dm:a", "auto");
+    expect(scope.memoryOriginFor("dm:a", false)).toBe("auto");
+    expect(scope.memoryOriginFor("dm:a", true)).toBeUndefined();
+    expect(scope.memoryOriginFor("dm:b", false)).toBeUndefined();
+    // The owner's message steered in: what is saved now may be their word.
+    const steered = reg.begin("dm:a", ["dm"]);
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
+    reg.end("dm:a", steered);
+    expect(scope.memoryOriginFor("dm:a", false)).toBe("auto");
+    // The owner's own words were handed to the turn in a note: for the rest of it, a message's.
+    scope.messageWordsHandedTo("dm:a");
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
+    reg.endMemoryRun("dm:a", cron);
+
+    // A memory job's turn keeps its origin when such a note is handed to it: its writes come from the conversation either way.
+    const run = reg.beginMemoryRun("dm:a", "pass:2026-12-13");
+    scope.messageWordsHandedTo("dm:a");
+    expect(scope.memoryOriginFor("dm:a", false)).toBe("pass:2026-12-13");
+    reg.endMemoryRun("dm:a", run);
+    reg.endUnsent("dm:a", unsent);
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
+  });
 });
 
 describe("tomo memory status", () => {
@@ -370,6 +407,72 @@ describe("tomo memory status", () => {
     expect(out).toContain("Topic files without a description: 2 of 4 listed");
     // Counts and sizes only: no memory text.
     expect(out).not.toMatch(/- x|no frontmatter/);
+  });
+
+  it("a past day the model rolled up before its pass: recorded as skipped with the reason, and the next turn asked for the pass, once", () => {
+    const runs = new MemoryRuns({ dbPath, now: () => now });
+    const notes: Array<[string, string]> = [];
+    let kept = true;
+    const queue = { queueNote: (key: string, note: string) => { if (kept) notes.push([key, note]); return kept; } };
+    const deps = { runs, today: () => "2026-12-14" };
+    const rolled = (key: string, day: string) => noteDailyRollupWithoutPass(queue, key, day, deps);
+
+    // Not the owner's DM, and not a past day: nothing to make up.
+    rolled("telegram:-100", "2026-12-12");
+    rolled("task:s3", "2026-12-12");
+    rolled("dm:alex", "2026-12-14");
+    // A day whose pass is on record (the rollup runner's own nudge begins the run before its turn).
+    runs.begin("pass", "2026-12-13");
+    rolled("dm:alex", "2026-12-13");
+    expect(notes).toEqual([]);
+    expect(runs.of("pass", "2026-12-12")).toEqual([]);
+
+    // The note could not be kept: no record that claims the next turn was asked.
+    kept = false;
+    rolled("dm:alex", "2026-12-12");
+    expect(runs.of("pass", "2026-12-12")).toEqual([]);
+    kept = true;
+    rolled("dm:alex", "2026-12-12");
+    rolled("dm:alex", "2026-12-12");
+    expect(notes).toHaveLength(1);
+    expect(notes[0][0]).toBe("dm:alex");
+    // The pinned, owner-only note the forced compaction's make-up pass uses: kept across a restart, never shown to a group.
+    expect(notes[0][1]).toContain('<tomo-event type="force-compacted" name="memory-pass"');
+    expect(isOwnerAudienceNote(notes[0][1])).toBe(true);
+    expect(notes[0][1]).toContain("The daily rollup of 2026-12-12 was written without the daily memory pass");
+    expect(notes[0][1]).toContain("browse it with recall_conversation");
+    expect(report()).toMatch(/^2026-12-12\s+skipped \(its rollup was written before the pass ran; the next turn is asked for it\)/m);
+  });
+
+  it("a day whose pass failed or was skipped for room is still made up when the model rolls it up; one that ran, or was already asked for, is not", () => {
+    const runs = new MemoryRuns({ dbPath, now: () => now });
+    const asked: string[] = [];
+    const queue = { queueNote: (_key: string, note: string) => { asked.push(/The daily rollup of (\S+)/.exec(note)![1]); return true; } };
+    const rolled = (day: string) => noteDailyRollupWithoutPass(queue, "dm:alex", day, { runs, today: () => "2026-12-14" });
+
+    // The pass's turn failed, then the context nudge had the model roll the day up.
+    runs.finish(runs.begin("pass", "2026-12-13")!, "failed", "the turn did not complete");
+    // No room for the pass: the runner's nudge asked for the rollup alone.
+    runs.skipped("pass", "2026-12-12", "the context is too full");
+    runs.skipped("pass", "2026-12-11", "a group was summoned in before it ran");
+    runs.finish(runs.begin("pass", "2026-12-10")!, "interrupted");
+    for (const day of ["2026-12-13", "2026-12-12", "2026-12-11", "2026-12-10"]) { rolled(day); rolled(day); }
+    expect(asked).toEqual(["2026-12-13", "2026-12-12", "2026-12-11", "2026-12-10"]);
+    expect(runs.of("pass", "2026-12-12")).toEqual([
+      { outcome: "skipped", reason: "the context is too full" },
+      { outcome: "skipped", reason: "its rollup was written before the pass ran; the next turn is asked for it" },
+    ]);
+
+    // Done, ran without the rollup landing, running now, or a forced compaction that queued its own note.
+    runs.finish(runs.begin("pass", "2026-12-09")!, "done");
+    runs.finish(runs.begin("pass", "2026-12-08")!, "ran", "the rollup did not land");
+    runs.begin("pass", "2026-12-07");
+    runs.skipped("pass", "2026-12-06", SKIP_FORCED_COMPACTION);
+    // A failed attempt before one that ran does not bring the note back.
+    runs.finish(runs.begin("pass", "2026-12-05")!, "failed", "the turn did not complete");
+    runs.finish(runs.begin("pass", "2026-12-05")!, "done");
+    for (const day of ["2026-12-09", "2026-12-08", "2026-12-07", "2026-12-06", "2026-12-05"]) rolled(day);
+    expect(asked).toHaveLength(4);
   });
 
   it("says what it could not read instead of showing zero", () => {

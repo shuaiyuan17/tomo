@@ -303,6 +303,16 @@ const fromGroupChat = (rec: InboxRecord): boolean => rec.message.isGroup === tru
 /** The note `replayInbox` writes for messages a restart cut short, as read back from pending notes (a marker may lead it). */
 export const isInterruptedNote = (note: string): boolean => note.includes('<tomo-event type="inbox" name="interrupted"');
 
+/**
+ * Notes that bring the owner's own words into the turn that takes them: the
+ * interrupted note and the one for a message to a sub-session too old to
+ * deliver quote a message; the make-up memory pass (forced compaction, a
+ * day rolled up before its pass) has the turn save what the owner said then.
+ */
+export const quotesOwnerMessage = (notes: string): boolean => isInterruptedNote(notes)
+  || notes.includes('<tomo-event type="inbox" name="stale-task-message"')
+  || notes.includes('<tomo-event type="force-compacted" name="memory-pass"');
+
 /** In an interrupted note on the owner's session that quotes a summoned group's message: no wake reads such a note (agent/interrupted-wakes.ts). */
 export const SUMMONED_GROUP_IN_NOTE = "At least one came from a group summoned into this conversation: anything for that group goes to the group, with only what it may see.\n";
 

@@ -78,3 +78,11 @@ export function decideContextNudge(input: DecideContextNudgeInput): ContextNudge
 
   return { kind: "none", newLatch: latchState ?? null };
 }
+
+/**
+ * What became of handing a context nudge to the rollup runner
+ * (RollupRunner.rollUpDueDaily). `landed`: a past day's rollup was written.
+ * `busy`: a rollup nudge of that session is in flight. `none`: nothing was
+ * due, or it did not run or land.
+ */
+export type DueRollupOutcome = "landed" | "busy" | "none";

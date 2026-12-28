@@ -3,7 +3,7 @@
 // hold needs a reason, and a verdict on a lens that does not apply is
 // dropped. Changes with every applicable lens judged are marked verified
 // however the session ended.
-import { MEMORY_CHECK_LENSES, removedSomething, type MemoryCheckFinding, type MemoryCheckLens, type MemoryCheckVerdict } from "./checks.js";
+import { MEMORY_CHECK_LENSES, type MemoryCheckFinding, type MemoryCheckLens, type MemoryCheckVerdict } from "./checks.js";
 import { applicableLenses, verifyRowFile, type VerifyRow } from "./verify-input.js";
 
 /** One lens's verdict on an entry, as `report_checks` takes it. */
@@ -12,8 +12,6 @@ interface ReportedVerdict {
   reason?: string;
   evidence?: string;
   lines?: string;
-  /** Evidence only: the change is the owner correcting a value memory held (see attributeCorrection). */
-  correction?: boolean;
 }
 
 /** One entry of `report_checks`: one change, or several changes to one file judged together. */
@@ -40,8 +38,6 @@ interface Judgement {
   reason?: string;
   lines?: string;
   evidence?: string;
-  /** An evidence verdict that saw the change as the owner's correction. */
-  correction?: true;
 }
 
 export class VerifyReport {
@@ -79,9 +75,7 @@ export class VerifyReport {
         const applies = ids.filter((id) => applicableLenses(this.rows.get(id)!.origin).includes(lens));
         const notApplied = ids.filter((id) => !applies.includes(id));
         if (notApplied.length > 0) ignored.push(`${lens} for ${notApplied.map((id) => `change ${id}`).join(", ")}`);
-        const correction = lens === "evidence" && v.correction === true ? { correction: true as const } : {};
-        const judgement: Judgement = v.verdict === "pass" ? { verdict: "pass", named: ids, ...correction } : {
-          ...correction,
+        const judgement: Judgement = v.verdict === "pass" ? { verdict: "pass", named: ids } : {
           verdict: v.verdict,
           named: ids,
           reason: clip(v.reason, REASON_MAX) ?? "",
@@ -118,17 +112,6 @@ export class VerifyReport {
   /** Changes with every applicable lens judged: what the session verified, however it ended. */
   covered(): number[] {
     return [...this.rows.values()].filter((row) => this.missingFor(row).length === 0).map((row) => row.id);
-  }
-
-  /** Evidence passed and flagged as a correction, covered, and only changes that removed something: a group's flag does not mark its pure additions. */
-  corrections(onlyIds?: ReadonlySet<number>): number[] {
-    return this.covered()
-      .filter((id) => !onlyIds || onlyIds.has(id))
-      .filter((id) => removedSomething(this.rows.get(id)!.removed))
-      .filter((id) => {
-        const j = this.verdicts.get(`${id}:evidence`);
-        return j?.verdict === "pass" && j.correction === true;
-      });
   }
 
   /** Covered changes only: an uncovered one is judged again whole, and a finding now would be recorded twice. */

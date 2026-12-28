@@ -131,6 +131,13 @@ export interface GroupPathPolicy {
   writeDenyAnywhere?: readonly string[];
   /** A protected entry is a symlink whose target cannot be established: no shell, no file tools. */
   unresolvable?: string;
+  /**
+   * The part of {@link unresolvable} that is about what may be read: a protected
+   * entry of Tomo's home or a sign-in directory whose links cannot be followed.
+   * Not what a group may not write (`.claude/`, the owner's instruction files).
+   * For the owner's own turn, which this policy judges for credentials alone.
+   */
+  unresolvableRead?: string;
   /** The shell may connect to services on this machine, but for `closedPorts`. */
   localhost?: { closedPorts: readonly number[] };
   /** The group's own temp directory, which its shell is pointed at (group-temp.ts). Absent: the shared ones. */
@@ -520,6 +527,7 @@ export function groupPathPolicy(input: GroupPathPolicyInput): GroupPathPolicy {
     ...(input.ownTempDir ? { tempDir: input.ownTempDir } : {}),
     ...(tempPrefix ? { otherTemps: { prefix: tempPrefix, ...(input.ownTempDir ? { own: input.ownTempDir } : {}) } } : {}),
     ...(unresolvable ? { unresolvable } : {}),
+    ...(links.unresolvable ?? signIns.unresolvable ? { unresolvableRead: links.unresolvable ?? signIns.unresolvable } : {}),
     ...(input.groupsMemoryDir !== undefined ? { otherGroupMemory: otherGroupMemoryDeny(input.groupsMemoryDir, input.ownGroupMemoryDir) } : {}),
     ...(input.memoryView ? { hiddenMemory: hiddenMemoryDeny(input.memoryView) } : {}),
   };

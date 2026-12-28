@@ -475,6 +475,113 @@ describe("the daily nudge with the loop closed", () => {
   });
 });
 
+describe("a past day's rollup asked for by a context nudge (RollupRunner.rollUpDueDaily)", () => {
+  const DAILY = { level: "daily", period: "2026-12-13", childCount: 4 } as const;
+  const WEEKLY = { level: "weekly", period: "2026-W50", childCount: 7 } as const;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    // 03:10: outside the hours of the runner's own check.
+    vi.setSystemTime(new Date(2026, 11, 14, 3, 10));
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** Two sessions with the same rollups due; the rollup of a nudged turn lands when `lands`. */
+  function nightRunner(opts: { lands?: boolean; background?: boolean; full?: boolean } = {}) {
+    const nudges: Array<{ key: string; text: string; origin?: string }> = [];
+    const runs: string[] = [];
+    let release: (() => void) | undefined;
+    const held = { hold: false };
+    const agent = {
+      listActiveSessions: () => [["dm:alex", "sdk-1"], ["telegram:-100", "sdk-2"]] as Array<[string, string]>,
+      hasBackgroundWork: () => opts.background ?? false,
+      isContextBlocked: () => false,
+      hasActiveSummonInto: () => false,
+      handleCronMessage: async (text: string, key: string, options: { memoryOrigin?: string }) => {
+        nudges.push({ key, text, ...(options.memoryOrigin ? { origin: options.memoryOrigin } : {}) });
+        if (held.hold) await new Promise<void>((r) => { release = r; });
+        if (opts.lands ?? true) fixture.due = fixture.due.filter((d) => d.level !== "daily");
+        return true;
+      },
+    };
+    const recorder = {
+      begin: (job: string, period: string) => { runs.push(`begin ${job} ${period}`); return runs.length; },
+      finish: (_id: number, outcome: string) => { runs.push(`finish ${outcome}`); return true; },
+      skipped: (job: string, period: string, reason: string) => { runs.push(`skipped ${job} ${period}: ${reason}`); },
+      lastRunId: () => 0, closeInterrupted: () => 0,
+    };
+    const runner = new RollupRunner(agent as never, new NudgeCooldownStore(null), { memoryDir: () => MEM, now: () => new Date(now), ...(opts.full ? { contextUsage: () => ({ used: 185_000, max: 200_000 }) } : {}) }, recorder as never);
+    return { runner, nudges, runs, held, release: () => release?.(), tick: () => (runner as unknown as { checkAll(): Promise<void> }).checkAll() };
+  }
+
+  it("nudges that session's due day at once, with its memory pass and run record, though the hourly check waits for the day", async () => {
+    fixture.due = [WEEKLY, DAILY];
+    const r = nightRunner();
+    await r.tick();
+    expect(r.nudges).toEqual([]);
+
+    await expect(r.runner.rollUpDueDaily("dm:alex")).resolves.toBe("landed");
+    expect(r.nudges).toHaveLength(1);
+    expect(r.nudges[0]).toMatchObject({ key: "dm:alex", origin: "pass:2026-12-13" });
+    expect(r.nudges[0].text).toContain("Before the rollup: the memory pass for 2026-12-13.");
+    expect(r.runs).toEqual(["begin pass 2026-12-13", "finish done"]);
+    // The week stays the hourly check's, and the other session was not looked at.
+    expect(fixture.due).toEqual([WEEKLY]);
+    await expect(r.runner.rollUpDueDaily("dm:alex")).resolves.toBe("none");
+    expect(r.nudges).toHaveLength(1);
+  });
+
+  it("resolves false, so the context nudge goes out itself, when no day is due, the rollup did not land, or the check defers", async () => {
+    fixture.due = [WEEKLY];
+    const none = nightRunner();
+    await expect(none.runner.rollUpDueDaily("dm:alex")).resolves.toBe("none");
+    expect(none.nudges).toEqual([]);
+
+    fixture.due = [DAILY];
+    const stuck = nightRunner({ lands: false });
+    await expect(stuck.runner.rollUpDueDaily("dm:alex")).resolves.toBe("none");
+    expect(stuck.runs).toEqual(["begin pass 2026-12-13", "finish ran"]);
+    // Within the cooldown the day is not nudged twice.
+    await expect(stuck.runner.rollUpDueDaily("dm:alex")).resolves.toBe("none");
+    expect(stuck.nudges).toHaveLength(1);
+
+    const busy = nightRunner({ background: true });
+    await expect(busy.runner.rollUpDueDaily("dm:alex")).resolves.toBe("none");
+    expect(busy.nudges).toEqual([]);
+  });
+
+  it("a rollup nudged without the pass (no room for it) that did not land is not reported as landed", async () => {
+    fixture.due = [DAILY];
+    const r = nightRunner({ full: true, lands: false });
+    await expect(r.runner.rollUpDueDaily("dm:alex")).resolves.toBe("none");
+    expect(r.nudges).toHaveLength(1);
+    expect(r.nudges[0].text).not.toContain("Before the rollup: the memory pass for");
+    expect(r.runs).toEqual(["skipped pass 2026-12-13: the context is too full"]);
+    fixture.due = [DAILY];
+    await expect(nightRunner({ full: true }).runner.rollUpDueDaily("dm:alex")).resolves.toBe("landed");
+  });
+
+  it("is one check at a time: while a session's nudge turn runs, a second hand-over for it is `busy` and nudges nothing; another session's is `none`", async () => {
+    fixture.due = [DAILY, { level: "daily", period: "2026-12-12", childCount: 3 }];
+    const r = nightRunner({ lands: false });
+    r.held.hold = true;
+    const first = r.runner.rollUpDueDaily("dm:alex");
+    await vi.waitFor(() => expect(r.nudges).toHaveLength(1));
+    expect(r.nudges[0].text).toContain("memory pass for 2026-12-12");
+    await expect(r.runner.rollUpDueDaily("dm:alex")).resolves.toBe("busy");
+    await expect(r.runner.rollUpDueDaily("telegram:-100")).resolves.toBe("none");
+    expect(r.nudges).toHaveLength(1);
+    r.release();
+    await expect(first).resolves.toBe("none");
+    // Over: while another session's nudge runs, this one is not reported busy.
+    fixture.due = [DAILY];
+    const other = r.runner.rollUpDueDaily("telegram:-100");
+    await vi.waitFor(() => expect(r.nudges).toHaveLength(2));
+    await expect(r.runner.rollUpDueDaily("dm:alex")).resolves.toBe("none");
+    r.release();
+    await other;
+  });
+});
+
 describe("the weekly nudge", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -826,6 +933,51 @@ describe("tomo memory status and tomo memory checks", () => {
     expect(shadow).toContain("Nightly check (shadow: findings are recorded, nothing is sent)");
     expect(shadow).toContain("Open findings: 1 (oldest 0 days); parked (shown on 3 days, still open): 1; waiting for the owner: 1; closed: 0 fixed, 0 dismissed; tomo memory checks lists them");
     expect(memoryStatusReport({ ...opts, act: true })).toContain("Nightly check (act: the daily memory pass settles open findings, urgent ones get a note at once)");
+  });
+
+  it("status counts how the last 14 days' findings ended, by lens and verdict, re-check findings apart", () => {
+    const set = (id: number, status: string) => db().run("UPDATE memory_checks SET status = ? WHERE id = ?", status, id);
+    set(finding("a.md", "evidence"), "fixed");
+    set(finding("a.md", "evidence"), "fixed");
+    set(finding("a.md", "evidence"), "dismissed");
+    set(finding("a.md", "evidence", { verdict: "hold" }), "dismissed");
+    set(finding("a.md", "evidence", { verdict: "hold" }), "waiting-owner");
+    set(finding("a.md", "evidence", { verdict: "hold" }), "parked");
+    finding("b.md", "temporal", { verdict: "hold" });
+    set(finding("c.md", "placement", { at: now - 13 * DAY }), "dismissed");
+    // Before the window: not counted.
+    set(finding("c.md", "preservation", { at: now - 14 * DAY }), "fixed");
+    const recheck = (verdict: "fail" | "hold") => checks.insertMemoryChecks(db(), null, now, [{
+      kind: "recheck", writeIds: [], firstWriteAt: now, path: "d.md", lens: "temporal", verdict, reason: "r",
+    }])[0];
+    set(recheck("fail"), "fixed");
+    recheck("fail");
+    set(recheck("hold"), "dismissed");
+    closeSharedTomoDbs();
+    const out = memoryStatusReport({ dbPath: DB, memoryDir: MEM, missedPath: join(ROOT, "data", "missed.jsonl"), now: new Date(now) });
+    expect(out.split("\n")).toContain(
+      "Findings of the last 14 days by lens (fixed / dismissed / still open; many dismissed: that lens raises false alarms): evidence: fail 2/1/0, hold 0/1/2; temporal: hold 0/0/1; placement: fail 0/1/0; re-check: fail 1/0/1, hold 0/1/0",
+    );
+  });
+
+  it("status says none when the last 14 days have no findings", () => {
+    finding("a.md", "evidence", { at: now - 20 * DAY });
+    closeSharedTomoDbs();
+    const out = memoryStatusReport({ dbPath: DB, memoryDir: MEM, missedPath: join(ROOT, "data", "missed.jsonl"), now: new Date(now) });
+    expect(out.split("\n")).toContain("Findings of the last 14 days by lens (fixed / dismissed / still open; many dismissed: that lens raises false alarms): none");
+  });
+
+  it("status counts every finding as on changes in a database from before re-check findings", () => {
+    finding("a.md", "temporal");
+    db().transaction(() => {
+      db().run("DROP INDEX memory_checks_recheck");
+      db().run("ALTER TABLE memory_checks DROP COLUMN kind");
+      for (const t of ["memory_rechecks", "memory_outside_scan", "memory_file_versions"]) db().run(`DROP TABLE ${t}`);
+    });
+    closeSharedTomoDbs();
+    const out = memoryStatusReport({ dbPath: DB, memoryDir: MEM, missedPath: join(ROOT, "data", "missed.jsonl"), now: new Date(now) });
+    expect(out.split("\n")).toContain("Findings of the last 14 days by lens (fixed / dismissed / still open; many dismissed: that lens raises false alarms): temporal: fail 0/0/1");
+    expect(out).toContain("Outside edits and re-check: not in the database yet (restart Tomo)");
   });
 
   it("checks: status and days shown; --all adds the closed ones with how they were closed", () => {

@@ -13,7 +13,7 @@ import type { TomoToolPorts } from "../mcp/caller-scope.js";
 import { buildTomoInternalTools, createTomoInternalMcpServer, ownerToolCatalog } from "../mcp/internal-server.js";
 import { McpOAuthManager } from "../mcp/oauth.js";
 import { clearUrgentMemoryChecksNotified } from "../memory/checks.js";
-import { MemoryRuns, SKIP_FORCED_COMPACTION } from "../memory/runs.js";
+import { noteDailyRollupWithoutPass, passSkippedByForcedCompaction } from "../memory/missed-pass.js";
 import { ownerSessionKey } from "../owner.js";
 import { OwnerActionLog } from "../owner-actions/log.js";
 import { groupPolicyChanged } from "../owner-actions/recorders.js";
@@ -506,10 +506,8 @@ export function buildAgentParts(state: AgentState) {
     },
     settleHandoff: (ticket, told) => liveSessionManager.links.settleHandoff(ticket, told),
     // A cron job's, a heartbeat's: no sole sender while it runs (passSender).
-    beginUnsentTurn: (sessionKey) => {
-      const id = turnScope.turnAudiences.beginUnsent(sessionKey);
-      return () => turnScope.turnAudiences.endUnsent(sessionKey, id);
-    },
+    beginUnsentTurn: (sessionKey) => turnScope.beginUnsentTurn(sessionKey),
+    messageWordsHandedTo: (sessionKey) => turnScope.messageWordsHandedTo(sessionKey),
     // What the owner and this session's sub-sessions said to each other,
     // read from the task table each time (so never replayed stale after a
     // restart) and marked seen only by a turn that completed.
@@ -661,10 +659,7 @@ export function buildAgentParts(state: AgentState) {
     spaceName: (key) => ownerNotices.spaceName(key),
     groupTitle: (key) => sessions.getEntry(key)?.chatTitle,
     reportInterrupted: (key, records) => interruptedNotices.reportForceInterrupted(key, records),
-    memoryPassSkipped: (days) => {
-      const runs = new MemoryRuns({ dbPath: config.dbPath });
-      for (const day of days) runs.skipped("pass", day, SKIP_FORCED_COMPACTION);
-    },
+    memoryPassSkipped: (days) => passSkippedByForcedCompaction(days),
     gate: contextBlock,
   } satisfies AllDeps<ForceCompactorDeps, "now">);
   ports.forceCompactor.set(forceCompactor);
@@ -896,6 +891,7 @@ export function buildAgentParts(state: AgentState) {
     // The owner's own private turn on their DM, by promptVariantFor's reading, on a live session known to have the full prompt.
     ownerFullPromptTurn: (key) => !!config.owner && key === ownerSessionKey(config.owner) && !promptVariantFor(key).shared && liveSessionManager.hasSharedPrompt(key) === false,
     memoryOriginFor: (key) => turnScope.memoryOriginFor(key, liveSessionManager.hasBackgroundWork(key)),
+    dailyRolledUp: (key, day) => noteDailyRollupWithoutPass(pendingNotesQueue, key, day),
   } satisfies AllDeps<TomoToolPorts>;
   ports.tools.set(toolPorts);
   /** The web's group permissions page (agent/group-policy-web.ts). */

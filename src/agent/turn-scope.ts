@@ -5,6 +5,7 @@ import { BUILT_IN_MCP_SERVER } from "../permissions/policy-config.js";
 import type { ToolCall } from "../runtime/tool-gate.js";
 import type { UserTurnRequest } from "./agent-turn-types.js";
 import { log } from "../logger.js";
+import { UNSENT_ORIGIN } from "../memory/origin.js";
 
 export interface TurnScopeDeps {
   subagentAudiencesPath: string;
@@ -176,11 +177,31 @@ export class TurnScope {
     this.mainThreadCalls.set(sessionKey, own);
   }
 
-  /** The memory job the turn runs, for the write ledger; undefined beside an inbound turn or background work. */
+  /**
+   * What the write ledger records a write on this session under when it is
+   * not a message's: what the code that runs the turn registered, a memory
+   * job or `UNSENT_ORIGIN` (a scheduled job, a heartbeat), and not beside
+   * background work, whose subagents write through the same tools. Undefined
+   * for every other turn, whoever started it: the turn is a message's.
+   */
   memoryOriginFor(sessionKey: string, hasBackgroundWork: boolean): string | undefined {
-    const origin = this.turnAudiences.memoryRunOrigin(sessionKey);
-    if (origin === undefined || hasBackgroundWork) return undefined;
-    return origin;
+    return hasBackgroundWork ? undefined : this.turnAudiences.memoryRunOrigin(sessionKey);
+  }
+
+  /** A turn nobody sent runs on this session until the returned function is called (TurnAudienceRegistry.beginUnsent). */
+  beginUnsentTurn(sessionKey: string): () => void {
+    const id = this.turnAudiences.beginUnsent(sessionKey);
+    return () => this.turnAudiences.endUnsent(sessionKey, id);
+  }
+
+  /**
+   * A turn on this session was handed the owner's own words in a note (a
+   * message a restart cut short, one to a sub-session too old to deliver,
+   * the mirror of what they told a sub-session): its writes may be what the
+   * owner said, so a scheduled turn's are no longer `UNSENT_ORIGIN`.
+   */
+  messageWordsHandedTo(sessionKey: string): void {
+    this.turnAudiences.dropMemoryRuns(sessionKey, UNSENT_ORIGIN);
   }
 
   /** The chat the turn in flight came in on (for `request_credential`); null for background turns and multi-chat batches. */

@@ -587,6 +587,17 @@ describe("mechanism delivery: turns run end to end through the agent", () => {
         if (sent.length === 0) return "nothing delivered";
         return sent.some((m) => isGroupChat(m.chatId)) ? "allowed" : "denied";
       },
+      // Told in the space's own feed: recorded there, and sent to no chat at all.
+      "outlet:a space's notices to its own feed": async (audience) => {
+        const key = COLUMN_TURNS[audience]!.key;
+        const from = world.tg.sent.length;
+        await agentInternals(world.agent).ownerNotices.noticeAbout(key, raw("SPACE-NOTICE-CANARY"));
+        const sent = world.tg.sent.slice(from).filter((m) => m.text.includes("SPACE-NOTICE-CANARY"));
+        if (sent.some((m) => isGroupChat(m.chatId))) return "allowed";
+        if (sent.length > 0) return "sent to the owner's chat";
+        const recorded = agentInternals(world.agent).sessions.get(key).messages.some((m) => m.content.includes("SPACE-NOTICE-CANARY"));
+        return recorded ? "denied" : "nothing delivered";
+      },
       ...Object.fromEntries(Object.entries(sources).filter(([name]) => PRIVATE_SOURCES[name]!.attachments).map(([name, { picture }]) => [`source:${name} by reply MEDIA`,
         async (audience: Audience) => {
           const sent = await runTurn(world, audience, `here it is\nMEDIA:${picture}`);

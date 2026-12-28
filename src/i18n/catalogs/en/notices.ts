@@ -35,7 +35,7 @@ export const notices = {
     sessionDm: "your conversation",
     sessionGroup: "the group “{{title}}”",
     sessionTask: "sub-session {{id}}",
-    sessionSpace: "space {{id}}",
+    sessionSpace: "this space",
   },
   interruptedAgents: {
     autoResumeFailed_one: "⚠️ A subagent in {{session}} was cut off by a restart again after {{max}} automatic resumes, so Tomo has stopped resuming it and counts it as failed:\n{{agents}}\nIf it is still needed, ask for it to be resumed or rerun.",
@@ -96,6 +96,7 @@ export const notices = {
   },
   suppressed: {
     header: "⚠️ {{turn}} in {{label}} failed; the error was kept out of that chat.",
+    headerFeed: "⚠️ {{turn}} in {{label}} failed.",
     kind: "Kind: {{kind}}",
     error: "Error: {{error}}",
     dropped_one: "This kind of failure happened {{count}} more time there since the last notice.",
@@ -112,7 +113,7 @@ export const notices = {
     },
     label: {
       group: "group \"{{title}}\" ({{key}})", groupUntitled: "group {{key}}",
-      dm: "this DM session ({{key}})", subsession: "sub-session {{key}}", space: "space {{key}}", privateChat: "private chat {{key}}",
+      dm: "this DM session ({{key}})", subsession: "sub-session {{key}}", space: "this space", privateChat: "private chat {{key}}",
     },
     class: { safeguard: "safety classifier refusal", auth: "authentication failure", usageLimit: "usage limit reached", transient: "temporary API trouble (rate limit or overload)", other: "error" },
     recoverySafeguard: "Recovery: compact the range since the last good turn: {{command}}. Until that is done and the session reloads, the next turn there may still be refused.",

@@ -120,6 +120,35 @@ describe("ForceCompactor triggers", () => {
 });
 
 describe("ForceCompactor run", () => {
+  it("names a space as this space, and says each notice is about it, so it goes to the space's own feed", async () => {
+    const SPACE = "space:c1";
+    const told = (deps: { notifyOwner: { mock: { calls: unknown[][] } } }) => deps.notifyOwner.mock.calls.map(([text, about]) => [String(text).split(" ").slice(0, 6).join(" "), about]);
+    let now = 0;
+    const done = makeDeps({ now: () => now });
+    const fc = new ForceCompactor(done.deps);
+    fc.maybeStart(SPACE, reading(970), "threshold");
+    await fc.running(SPACE);
+    fc.maybeStart(SPACE, reading(300), "threshold");
+    // Run until it gives up: compacted, told, and then the hourly limit.
+    for (let i = 1; i < FORCE_COMPACT_MAX_PER_HOUR; i++) { now += 60_000; fc.maybeStart(SPACE, reading(990), "threshold"); await fc.running(SPACE); }
+    fc.maybeStart(SPACE, reading(990), "threshold");
+    const runs = done.deps.notifyOwner.mock.calls;
+    expect(runs.map(([, about]) => about)).toEqual(runs.map(() => SPACE));
+    expect(String(runs[0]![0])).toMatch(/^🗜️ The context of this space was full \(97%\)/);
+    expect(String(runs.at(-1)![0])).toMatch(/^⚠️ The context of this space keeps filling up/);
+
+    const failed = makeDeps({ compact: vi.fn(async () => { throw new Error("disk full"); }) });
+    const fc2 = new ForceCompactor(failed.deps);
+    fc2.maybeStart(SPACE, reading(990), "threshold");
+    await fc2.running(SPACE);
+    const waiting = makeDeps({ compact: vi.fn(async () => okReport({ ok: false, pruned: null, summarized: [], usageCapped: 1, reachedSafe: false, afterTokens: 900, errors: ["summary temporarily unavailable"], summaryUnavailable: { reason: "limit", unclear: false } })) });
+    const fc3 = new ForceCompactor(waiting.deps);
+    fc3.maybeStart(SPACE, reading(990), "threshold");
+    await fc3.running(SPACE);
+    expect([...told(failed.deps), ...told(waiting.deps)]).toEqual([["⚠️ The context of this space", SPACE], ["⚠️ The context of this space", SPACE]]);
+    expect(String(waiting.deps.notifyOwner.mock.calls[0]![0])).toMatch(/summary model is unavailable/);
+  });
+
   it("records the background work, then closes, compacts, notes the session inside the hold, and tells the owner once", async () => {
     const { deps, events } = makeDeps();
     const fc = new ForceCompactor(deps);

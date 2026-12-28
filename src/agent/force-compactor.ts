@@ -3,7 +3,7 @@ import { log } from "../logger.js";
 import { errorMessage } from "../error-text.js";
 import { joinText, ownerLocale, ownerT, type OwnerText } from "../i18n/index.js";
 import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
-import { isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, sessionKind, spaceIdFromSessionKey } from "../sessions/keys.js";
+import { isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, sessionKind } from "../sessions/keys.js";
 import { localDateTag } from "../lcm/blocks.js";
 import type { ForceCompactReport } from "../lcm/force-compact.js";
 import { CONTEXT_BLOCK_RETRY_BASE_MS, ContextBlock, type BlockEnd, type CompactorBlock, type ContextBlockDeps, type ContextBlockReason, type DroppedHeldTurn } from "./context-block.js";
@@ -72,7 +72,8 @@ export interface ForceCompactorDeps {
   /** The window last recorded for the key in the session registry (stats), for a refusal right after a restart. */
   persistedWindow?(key: string): number | undefined;
   queueNote(key: string, note: string): boolean;
-  notifyOwner(text: OwnerText): Promise<boolean>;
+  /** A notice about `about`'s conversation (OwnerNotices.noticeAbout): a space's goes to its own feed, any other's to the owner. */
+  notifyOwner(text: OwnerText, about: string): Promise<boolean>;
   /** A group's title, for the owner notice. */
   groupTitle(key: string): string | undefined;
   /** Tell the session about the interrupted work and queue the turn that resumes it (after the hold is released). */
@@ -280,7 +281,7 @@ export class ForceCompactor {
     }
     this.pausedNoticeAt.set(key, now);
     this.pausedTold.add(key);
-    void this.deps.notifyOwner(ownerT("notices")("forceCompact.paused", { session: this.sessionName(key) }))
+    void this.deps.notifyOwner(ownerT("notices")("forceCompact.paused", { session: this.sessionName(key) }), key)
       .catch((err) => log.warn({ err, key }, "Could not tell the owner about a session whose automated turns are paused"));
   }
 
@@ -301,7 +302,7 @@ export class ForceCompactor {
     const t = ownerT("notices");
     const resumed = told && !byOwner && end.ran + end.late > 0;
     if (!resumed) {
-      if (compacted) void this.deps.notifyOwner(compacted).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
+      if (compacted) void this.deps.notifyOwner(compacted, key).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
       return;
     }
     this.pausedNoticeAt.set(key, this.now());
@@ -310,7 +311,7 @@ export class ForceCompactor {
       ...(end.ran > 0 ? [t("forceCompact.resumedRan", { count: end.ran })] : []),
       ...(end.late > 0 ? [t("forceCompact.resumedLate", { count: end.late })] : []),
     ];
-    void this.deps.notifyOwner(joinText(parts, " "))
+    void this.deps.notifyOwner(joinText(parts, " "), key)
       .catch((err) => log.warn({ err, key }, "Could not tell the owner that a session's automated turns are back on"));
   }
 
@@ -542,7 +543,7 @@ export class ForceCompactor {
         this.pausedTold.add(key);
         this.pausedNoticeAt.set(key, this.now());
       }
-      await this.deps.notifyOwner(waitNotice(this.sessionName(key), args.beforePct, report, until, this.now(), held))
+      await this.deps.notifyOwner(waitNotice(this.sessionName(key), args.beforePct, report, until, this.now(), held), key)
         .catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
     }
     if (!gate) return undefined;
@@ -570,7 +571,7 @@ export class ForceCompactor {
     // The pause is told in place of the failure, once; the block's own retries say nothing.
     if (paused) this.tellPaused(key, "failed");
     if (args.quiet || paused) return after;
-    await this.deps.notifyOwner(failedNotice(session, args.beforePct, report)).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
+    await this.deps.notifyOwner(failedNotice(session, args.beforePct, report), key).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
     return after;
   }
 
@@ -624,7 +625,7 @@ export class ForceCompactor {
       return;
     }
     const text = recovered ? pending.notice : t("forceCompact.stillOver", { session: pending.session, before: pending.before, after: pending.after });
-    void this.deps.notifyOwner(text).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
+    void this.deps.notifyOwner(text, key).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
   }
 
   private giveUp(key: string, count: number, now: number, reason: ForceCompactReason, retryAt: number): void {
@@ -641,7 +642,7 @@ export class ForceCompactor {
     if (last !== undefined && now - last < HOUR_MS) return;
     this.gaveUpNoticeAt.set(key, now);
     log.error({ key, count }, "Forced compaction keeps refilling; not trying again for now");
-    void this.deps.notifyOwner(ownerT("notices")("forceCompact.gaveUp", { session: this.sessionName(key), count }))
+    void this.deps.notifyOwner(ownerT("notices")("forceCompact.gaveUp", { session: this.sessionName(key), count }), key)
       .catch((err) => log.warn({ err, key }, "Could not tell the owner about a refilling session"));
   }
 
@@ -649,7 +650,8 @@ export class ForceCompactor {
   private sessionName(key: string): string {
     const t = ownerT("notices");
     if (isTaskSessionKey(key)) return t("forceCompact.sessionTask", { id: key.slice("task:".length) });
-    if (isSpaceSessionKey(key)) return t("forceCompact.sessionSpace", { id: spaceIdFromSessionKey(key) ?? key });
+    // A space's notices are read in its own feed (OwnerNotices.noticeAbout).
+    if (isSpaceSessionKey(key)) return t("forceCompact.sessionSpace");
     if (isGroupSessionKey(key)) return t("forceCompact.sessionGroup", { title: this.deps.groupTitle(key) ?? key });
     return t("forceCompact.sessionDm");
   }

@@ -1,6 +1,7 @@
 import { joinText, ownerT, type OwnerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import { classifyTurnError, isNotLoggedIn, withoutLoginInstruction, type TurnErrorClass, type TypedApiError } from "./api-errors.js";
+import { isSpaceSessionKey } from "../sessions/keys.js";
 import { truncate } from "../truncate.js";
 import { TRANSIENT_WAKE_DELAY_MS, type ArmedWake } from "./usage-limit-reset.js";
 
@@ -37,8 +38,9 @@ export interface SuppressedErrorReport {
   lastGoodTurnAt?: number;
   /** The turn ran on the owner's dm: session, where /rewind is available. */
   rewindable?: boolean;
-  /** dm: session whose own chat receives the notice (the failure happened
-   *  there); absent → the owner's default notification target. */
+  /** The session whose own conversation receives the notice (the failure
+   *  happened there): a dm: session's chat, or a space's feed; absent → the
+   *  owner's default notification target. */
   deliverTo?: string;
 }
 
@@ -119,8 +121,10 @@ function recoveryHint(t: OwnerT<"notices">, cls: TurnErrorClass, report: Suppres
 
 function formatOwnerNotice(report: SuppressedErrorReport, cls: TurnErrorClass, dropped: number, failedAt: number = Date.now()): OwnerText {
   const t = ownerT("notices");
+  // Shown in the space's own feed, where no chat was kept out of anything.
+  const inFeed = report.deliverTo !== undefined && isSpaceSessionKey(report.deliverTo);
   const lines = [
-    t("suppressed.header", { turn: report.turnKind, label: report.label }),
+    inFeed ? t("suppressed.headerFeed", { turn: report.turnKind, label: report.label }) : t("suppressed.header", { turn: report.turnKind, label: report.label }),
     t("suppressed.kind", { kind: classLabel(t, cls) }),
     // The CLI's "Not logged in · Please run /login" names a fix that is only a
     // message in the web chat; the recovery line below says what works.

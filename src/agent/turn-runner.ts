@@ -223,8 +223,9 @@ export interface OwnerNoticeTarget {
   label: OwnerText;
   turnKind: OwnerText;
   rewindable?: boolean;
-  /** dm: session whose own chat receives the notice; absent → the owner's
-   *  default notification target. */
+  /** The session whose own conversation receives the notice: a dm: session
+   *  (its chat) or a space (its feed); absent → the owner's default
+   *  notification target. */
   deliverTo?: string;
 }
 

@@ -137,6 +137,16 @@ describe("OwnerErrorNotifier", () => {
     ...overrides,
   });
 
+  it("says the error was kept out of the chat, except in a space's own feed, where it is shown", async () => {
+    const h = make();
+    await h.notifier.report(report({ noticeKey: "dm:alex", deliverTo: "dm:alex", label: raw("this DM") }));
+    await h.notifier.report(report({ noticeKey: "space:c1", deliverTo: "space:c1", label: raw("this space") }));
+    expect(h.sent.map((text) => text.split("\n")[0])).toEqual([
+      "⚠️ A message turn in this DM failed; the error was kept out of that chat.",
+      "⚠️ A message turn in this space failed.",
+    ]);
+  });
+
   it("sends once per (session, class) per window and counts what it folded in", async () => {
     const h = make();
     expect(await h.notifier.report(report())).toBe(true);

@@ -10,6 +10,7 @@ import {
   dmSessionKeyForIdentity,
   isDmSessionKey,
   isGroupSessionKey,
+  isSpaceSessionKey,
   sessionKind,
   privateReplyTargetFromSessionKey,
 } from "../sessions/keys.js";
@@ -31,6 +32,10 @@ export interface OwnerNoticesDeps {
   recordNotice?(text: string, channelName: string): void;
   /** A recorded notice was handed to the app (Doorbell.recorded). */
   noticeHandedOver?(outlet: Channel): void;
+  /** Record a notice in a space's own conversation, the feed its page shows. Throws when it could not be written. */
+  recordSpaceNotice(spaceKey: string, text: string): void;
+  /** A notice recorded in a space: rung on a registered phone, never in a chat (Doorbell.pushAlone). */
+  spaceNoticeRecorded(text: string): void;
 }
 
 /** How a channel is named to the owner: product names, never translated. */
@@ -68,8 +73,8 @@ export class OwnerNotices {
   /**
    * Owner-notice target for a failure kept out of a chat (owner-error-notice.ts):
    * a group's (or, via `groupKey`, a summoned group's) goes to the owner, never
-   * the group; an identity's dm: session's goes to that DM; a raw private
-   * chat's to the owner.
+   * the group; an identity's dm: session's goes to that DM; a space's to its
+   * own feed; a raw private chat's to the owner.
    */
   ownerNoticeTarget(sessionKey: string, turnKind: OwnerText, groupKey?: string): OwnerNoticeTarget {
     const t = ownerT("notices");
@@ -94,8 +99,8 @@ export class OwnerNotices {
         // A sub-session has no chat: its errors are reported to the owner.
         return { noticeKey, label: t("suppressed.label.subsession", { key: noticeKey }), turnKind };
       case "space":
-        // A space has no chat either: the owner hears of its errors in private.
-        return { noticeKey, label: t("suppressed.label.space", { key: noticeKey }), turnKind };
+        // A space has no chat: its errors go to its own feed, where the owner reads it.
+        return { noticeKey, label: t("suppressed.label.space"), turnKind, deliverTo: noticeKey };
       case "group": // handled above; kept so every kind takes a stance
       case "raw":
         return { noticeKey, label: t("suppressed.label.privateChat", { key: noticeKey }), turnKind };
@@ -147,9 +152,11 @@ export class OwnerNotices {
    * Deliver an owner notice; false when there is no owner target. A chat whose
    * send failed hands it to the next, also when the notice may have arrived
    * (a timeout, a Telegram 5xx): a notice twice costs little, a missing one
-   * leaves the owner unaware. The last chat's failure throws.
+   * leaves the owner unaware. The last chat's failure throws. A space's
+   * (`deliverTo` a space key) goes to its feed alone.
    */
   async sendOwnerNotice(text: OwnerText, deliverTo: string | undefined): Promise<boolean> {
+    if (deliverTo !== undefined && isSpaceSessionKey(deliverTo)) return this.tellSpace(deliverTo, text);
     const targets = this.ownerNoticeTargets(deliverTo);
     if (targets.length === 0) {
       log.warn({ deliverTo }, "Owner error notice dropped: no configured owner identity with a reachable DM");
@@ -245,6 +252,29 @@ export class OwnerNotices {
   /** DM the configured owner, no model call; never falls back to another chat. False when nothing was sent. */
   async notifyOwner(text: OwnerText): Promise<boolean> {
     return this.sendOwnerNotice(text, undefined);
+  }
+
+  /** A notice about `sessionKey`'s own conversation: a space's goes to its feed, any other's to the owner (`notifyOwner`). */
+  async noticeAbout(sessionKey: string, text: OwnerText): Promise<boolean> {
+    return this.sendOwnerNotice(text, isSpaceSessionKey(sessionKey) ? sessionKey : undefined);
+  }
+
+  /**
+   * A space has no chat: its notice is recorded in its own conversation, as a
+   * notice routed to the app is in the owner's, so its page shows it, after a
+   * reload too, and waits there while the page is closed. Never another chat:
+   * one that cannot be recorded is logged and lost (false).
+   */
+  private tellSpace(spaceKey: string, notice: OwnerText): boolean {
+    const text = defuseAttachmentTags(notice);
+    try {
+      this.deps.recordSpaceNotice(spaceKey, text);
+    } catch (err) {
+      log.warn({ err, sessionKey: spaceKey }, "A notice about a space could not be recorded in its conversation; a space has no chat to send it to");
+      return false;
+    }
+    this.deps.spaceNoticeRecorded(text);
+    return true;
   }
 
   /** Send a direct notification to the user's DM channel (no agent query) */

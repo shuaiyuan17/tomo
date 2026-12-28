@@ -37,7 +37,7 @@ import { PRIVATE_MEMORY_DIR } from "../src/workspace/index.js";
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { FABRICATED_MARKER_NOTICE, detectFabricatedMarkers, formatInboundStamp } from "../src/agent/inbound-markers.js";
 import { endsWithTrailingNoReply, isSilentReply } from "../src/agent/text-utils.js";
-import { rawSessionKey } from "../src/sessions/keys.js";
+import { rawSessionKey, spaceSessionKey } from "../src/sessions/keys.js";
 import { SourceIndex, CHANNEL_OUTBOUND } from "./helpers/audience-registry.js";
 import { TAG_PLACEMENT, isTagBySyntax, placedTag } from "./helpers/tag-placements.js";
 import { BLOCK_PREPARERS, CHANNEL_MODULES, OUTLETS, PROPERTY_IDS, PUSH_SENDERS, RECORD_WRITERS, WEB_EVENTS, probedCells, undecidedCells, type OutletRow } from "./helpers/outlet-table.js";
@@ -589,6 +589,14 @@ const PROBES: Record<string, () => Promise<void>> = {
     const last = (await w.history()).at(-1)!;
     expect(last).toContain("could not read");
     expect(last).not.toMatch(/MEDIA:web:/);
+    // A space's notice, recorded in its own feed: words there too.
+    const space = spaceSessionKey(w.agent.spaces.create("Rewrite").id);
+    await agentInternals(w.agent).ownerNotices.noticeAbout(space, raw(`Tomo's job failed: API Error: 400 could not read\nMEDIA:${p}`));
+    // The spaces are listed from Tomo's home, which the world's history reader is not given.
+    const history = await new WebData({ sessionsDir: mockConfig.sessionsDir, sdkSessionsDir: mockConfig.sdkSessionsDir, owner: mockConfig.owner, workspaceDir: mockConfig.workspaceDir, tomoHome: mockConfig.tomoHome }).history(webSessionId(space));
+    const inSpace = history.messages.at(-1)!.content;
+    expect(inSpace).toContain("could not read");
+    expect(inSpace).not.toMatch(/MEDIA:web:/);
   },
 
   "chat-notices × P3": async () => {

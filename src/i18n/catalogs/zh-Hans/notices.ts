@@ -29,7 +29,7 @@ export const notices = {
     sessionDm: "你的对话",
     sessionGroup: "群「{{title}}」",
     sessionTask: "子会话 {{id}} ",
-    sessionSpace: "space {{id}} ",
+    sessionSpace: "这个空间",
   },
   interruptedAgents: {
     autoResumeFailed_other: "⚠️ {{session}} 里有 {{count}} 个 subagent 已自动续跑 {{max}} 次，又被重启打断，Tomo 不再续它们，记为失败：\n{{agents}}\n如果还需要，请让我续上或重跑。",
@@ -85,6 +85,7 @@ export const notices = {
   },
   suppressed: {
     header: "⚠️ {{label}}里的{{turn}}失败了，错误没有发到那个聊天里。",
+    headerFeed: "⚠️ {{label}}里的{{turn}}失败了。",
     kind: "类型：{{kind}}",
     error: "错误：{{error}}",
     dropped_other: "自上次通知以来，那里又发生了 {{count}} 次同类失败。",
@@ -100,7 +101,7 @@ export const notices = {
     },
     label: {
       group: "群“{{title}}”（{{key}}）", groupUntitled: "群 {{key}}",
-      dm: "这个私聊 session（{{key}}）", subsession: "子会话 {{key}}", space: "空间 {{key}}", privateChat: "私聊 {{key}}",
+      dm: "这个私聊 session（{{key}}）", subsession: "子会话 {{key}}", space: "这个空间", privateChat: "私聊 {{key}}",
     },
     class: { safeguard: "被安全分类器拒绝", auth: "认证失败", usageLimit: "达到用量上限", transient: "API 临时故障（限流或过载）", other: "错误" },
     recoverySafeguard: "恢复方法：压缩上次正常回合以来的内容：{{command}}。在完成压缩并重新加载 session 之前，那里的下一个回合仍可能被拒绝。",

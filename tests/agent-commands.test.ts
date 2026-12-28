@@ -420,6 +420,32 @@ describe("chat commands", () => {
     await agent.stop();
   });
 
+  it("/new from the owner's private chat resets the owner's dm: session, the one every channel shares", async () => {
+    resetConfig({ identities: [ownerIdentity("shuai", { telegram: "12345" })] });
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    const web = new MockChannel("web");
+    agent.addChannel(tg); agent.addChannel(web);
+    const sessions = agentInternals(agent).sessions;
+    await tg.simulateMessage(makeMsg({ chatId: "12345", senderId: "12345", text: "Hi" }));
+    await drainQueue(agent);
+    expect(sessions.getSdkSessionId("dm:shuai")).toBe("mock-sdk-session-123");
+    tg.clearDelivered();
+
+    await tg.simulateCommand("new", "12345", "Shuai", undefined, "12345");
+
+    expect(tg.sent.map((m) => m.text)).toEqual([expect.stringContaining("New session")]);
+    expect(sessions.getSdkSessionId("dm:shuai")).toBeUndefined();
+    expect(sessions.getSdkSessionId("telegram:12345")).toBeUndefined();
+    // The web view of the same conversation starts fresh too: one session.
+    const before = queryCallCount();
+    await web.simulateMessage(makeMsg({ id: "web-1", chatId: "owner", text: "Hi from the web" }));
+    await drainQueue(agent);
+    expect(queryCallCount()).toBe(before + 1);
+    expect(lastQueryOptions().resume).toBeUndefined();
+    await agent.stop();
+  });
+
   it("/new resets the session: the SDK link is dropped and the next turn starts fresh", async () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");

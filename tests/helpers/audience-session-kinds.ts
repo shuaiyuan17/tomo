@@ -70,8 +70,8 @@ export const KIND_ROWS: KindRow[] = [
     legacyDm: p("web-turn-signals.test.ts", "stops the owner's lone legacy DM key while it has no dm: key, and the dm: key once it has one"),
   } },
   { id: "new", behaviour: "`/new` (a fresh conversation)", cells: {
-    ownerDm: u("ChatCommandHandler.handleNewCommand closes and clears the key router.resolve gives (dm:<owner>); the /new tests run with no owner configured"),
-    summoned: u("pinned by audience-session-kinds.test.ts: the owner's /new typed in a summoned group resets the group's own session, not the dm: session the summoned turns run on"),
+    ownerDm: p("agent-commands.test.ts", "/new from the owner's private chat resets the owner's dm: session, the one every channel shares"),
+    summoned: p("audience-session-kinds.test.ts", "the owner's /new typed in a summoned group resets neither session and says /new belongs in the owner's private chat"),
     group: p("agent-usage-limit-wake.test.ts", "/new drops the wake: the missed messages are not in the new conversation"),
     task: na("a task has no chat for /new to come from; it ends through task tools and its lifecycle"),
     space: na("the web channel takes no slash command (WebChannel.onCommand is a no-op)"),

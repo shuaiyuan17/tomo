@@ -181,6 +181,12 @@ export class ChatCommandHandler {
     }
 
     if (command === "new") {
+      // A summoned group's turns run on the owner's dm: session: /new there would
+      // start the owner's private conversation over from a group chat.
+      if (inGroup && this.deps.router.getSummonedIdentity(channel.name, chatId) !== undefined) {
+        await this.reply(channel, chatId, t("newSummoned"));
+        return;
+      }
       await this.handleNewCommand(channel, chatId, senderName, key);
       return;
     }

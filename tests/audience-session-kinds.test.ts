@@ -16,7 +16,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 
 import { agentInternals, installAgentTestHooks, makeMsg } from "./helpers/agent-harness.js";
 import { stopAll } from "./helpers/group-session.js";
-import { raw } from "../src/i18n/index.js";
+import { ownerT, raw } from "../src/i18n/index.js";
 import { spaceSessionKey } from "../src/sessions/keys.js";
 
 const SPACE_KEY = spaceSessionKey("c9");
@@ -110,7 +110,7 @@ describe("pins the table needed", () => {
     await stopAll();
   });
 
-  it("the owner's /new typed in a summoned group resets the group's own session, not the dm: session the summoned turns run on (undecided: docs/session-kind-behaviours.md)", async () => {
+  it("the owner's /new typed in a summoned group resets neither session and says /new belongs in the owner's private chat; dismissed, it resets the group's own", async () => {
     const world = await bootWorld();
     const parts = agentInternals(world.agent);
     const chatId = SUMMONED.slice("telegram:".length);
@@ -122,9 +122,16 @@ describe("pins the table needed", () => {
     await parts.sessionQueue.drain();
     expect(parts.sessions.getSdkSessionId(DM)).toBeDefined();
     expect(parts.sessions.getSdkSessionId(SUMMONED)).toBeDefined();
+    world.tg.clearDelivered();
 
     await world.tg.simulateCommand("new", chatId, "Alex", undefined, OWNER_CHAT);
 
+    expect(world.tg.sent.map((m) => [m.chatId, m.text])).toEqual([[chatId, ownerT("commands")("newSummoned")]]);
+    expect(parts.sessions.getSdkSessionId(SUMMONED)).toBeDefined();
+    expect(parts.sessions.getSdkSessionId(DM)).toBeDefined();
+
+    parts.router.dismissGroup("telegram", chatId);
+    await world.tg.simulateCommand("new", chatId, "Alex", undefined, OWNER_CHAT);
     expect(parts.sessions.getSdkSessionId(SUMMONED)).toBeUndefined();
     expect(parts.sessions.getSdkSessionId(DM)).toBeDefined();
     await stopAll();

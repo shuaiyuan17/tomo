@@ -37,7 +37,7 @@ A cell shows the file of the test that pins it. The data file has the exact test
 | Reply target | agent-inbound-entry | agent-inbound-entry | agent-inbound-entry | subsessions-agent | web-spaces | agent-inbound-entry |
 | Steer | agent-inbound-entry | agent-prompt-variant | group-strict-delivery | subsessions-mid-turn-input | web-spaces | agent-inbound-entry |
 | Stop | web-turn-signals | web-stop-agent | web-stop-agent | subsessions-agent | web-spaces | web-turn-signals |
-| `/new` | undecided | undecided (pinned) | agent-usage-limit-wake | n/a | n/a | agent-commands |
+| `/new` | agent-commands | audience-session-kinds | agent-usage-limit-wake | n/a | n/a | agent-commands |
 | `/rewind` | rewind-command | undecided | rewind-command | n/a | n/a | n/a |
 | Commands allowed | agent-commands | agent-commands | agent-commands | n/a | n/a | undecided |
 | Memory tools | memory-tools-wiring | memory-tools-wiring | memory-tools-wiring | memory-tools-wiring | space-memory | n/a |
@@ -58,12 +58,6 @@ Why the legacy column is mostly n/a: a raw DM key is history. The owner's messag
 There are 17 undecided cells. Each is a question with a recommendation, and nothing here decides it in code. When you decide one, write its test, put the file and title in the cell, and remove the question.
 
 ### The summoned group
-
-**`new × summoned`: what should the owner's `/new` do when typed in a summoned group?**
-
-- *Today:* it resets the group's own session. The summoned turns run on `dm:`, which is left alone. `tests/audience-session-kinds.test.ts` pins this.
-- *Effect:* an owner who types `/new` to start the summoned conversation over is told "New session", and the conversation carries on unchanged.
-- *Recommendation:* while a summon is active, have `/new` in that group reply that the conversation is the owner's DM and that `/new` belongs there. Resetting `dm:` from a group chat would surprise the other members as much as the owner.
 
 **`rewind × summoned`: may the owner `/rewind` from a summoned group?**
 
@@ -95,13 +89,6 @@ There are 17 undecided cells. Each is a question with a recommendation, and noth
 
 - *Today:* to the owner's private chat, labelled as the space's, with no `/rewind` hint (pinned by `tests/audience-session-kinds.test.ts`).
 - *Recommendation:* show it in the space's own web feed instead, since the space has no chat. The alternative is to keep the private chat and pin it.
-
-### The owner's DM
-
-**`new × ownerDm`: is `/new` from the owner's DM pinned to reset `dm:`?**
-
-- *Today:* `handleNewCommand` resets whatever key `router.resolve` gives, which is `dm:<owner>`. But the `/new` tests run with no owner configured.
-- *Recommendation:* pin it with an owner configured. This is a gap in the tests, not a choice to make.
 
 ### The legacy DM key
 

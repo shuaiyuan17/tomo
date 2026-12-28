@@ -8,6 +8,7 @@ import { AskCard } from "./ask.js";
 import { PREVIEW_LIMIT, previewKind, previewText, splitMessage, type SentFile } from "./attachments.js";
 import { formatSize } from "./uploads.js";
 import { dragDismisses, placeDrag, releaseDrag, useDragDismiss } from "./drag-dismiss.js";
+import { focusOrigin } from "./input-modality.js";
 import { trapTab } from "./layers.js";
 import { entrance, FADE, pointerVelocity, SPRING, useMountedFor } from "./motion.js";
 import { quoteWords } from "./quote-words.js";
@@ -277,7 +278,7 @@ function useOverlayFocus(open: boolean, mounted: boolean, onClose: () => void) {
   onCloseRef.current = onClose;
   useEffect(() => {
     if (!open) return;
-    const previous = document.activeElement as HTMLElement | null;
+    const previous = focusOrigin();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") { e.preventDefault(); onCloseRef.current(); return; }
       if (e.key === "Tab" && dialog.current) trapTab(dialog.current, e);

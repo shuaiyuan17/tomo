@@ -217,3 +217,55 @@ describe("useWebStore startup and reconnect snapshot deduplication", () => {
     expect(apiCalls).toEqual([]);
   });
 });
+
+describe("catchUp: what the next read brings may have come unseen", () => {
+  const setHidden = (hidden: boolean) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  afterEach(() => { Reflect.deleteProperty(document, "hidden"); });
+
+  async function connected(): Promise<{ drop: (error: Error) => void; streams: () => number }> {
+    let drop!: (error: Error) => void, streams = 0;
+    bootstrapImpl = async () => makeBootstrap();
+    streamImpl = () => { streams++; return new Promise((_resolve, reject) => { drop = reject; }); };
+    await act(async () => root.render(createElement(Probe)));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(store.getState().connection).toBe("live");
+    return { drop: (error) => drop(error), streams: () => streams };
+  }
+
+  it("a stream that goes down bumps it before the reconnect's revision bump sets off the read", async () => {
+    const { drop } = await connected();
+    expect(store.getState().catchUp).toBe(0);
+    await act(async () => { drop(new Error("disconnected")); await vi.advanceTimersByTimeAsync(0); });
+    expect(store.getState()).toMatchObject({ connection: "reconnecting", catchUp: 1, revision: 0 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(store.getState()).toMatchObject({ connection: "live", catchUp: 1, revision: 1 });
+  });
+
+  it("not before a first bootstrap: that one sets off no read that would end it", async () => {
+    let fail = true;
+    bootstrapImpl = () => fail ? Promise.reject(new Error("offline")) : Promise.resolve(makeBootstrap());
+    streamImpl = () => new Promise(() => {});
+    await act(async () => root.render(createElement(Probe)));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(store.getState()).toMatchObject({ connection: "reconnecting", catchUp: 0 });
+    fail = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(store.getState()).toMatchObject({ connection: "live", catchUp: 0, revision: 0 });
+  });
+
+  it("back after the reconnect threshold, or from the back/forward cache: bumped, and the stream reconnects; after a brief tab switch: neither", async () => {
+    const { streams } = await connected();
+    await act(async () => { setHidden(true); await vi.advanceTimersByTimeAsync(4_000); setHidden(false); await vi.advanceTimersByTimeAsync(0); });
+    expect(store.getState().catchUp).toBe(0);
+    expect(streams()).toBe(1);
+    await act(async () => { setHidden(true); await vi.advanceTimersByTimeAsync(6_000); setHidden(false); await vi.advanceTimersByTimeAsync(0); });
+    expect(store.getState()).toMatchObject({ catchUp: 1, revision: 1 });
+    expect(streams()).toBe(2);
+    await act(async () => { window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })); await vi.advanceTimersByTimeAsync(0); });
+    expect(store.getState()).toMatchObject({ catchUp: 2, revision: 2 });
+    expect(streams()).toBe(3);
+  });
+});

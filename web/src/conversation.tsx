@@ -69,9 +69,10 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const webReactions = useWebSelector(store, (s) => s.reactions);
   const sessionActivity = useWebSelector(store, (s) => s.activity[sessionId] ?? "");
   const revision = useWebSelector(store, (s) => s.revision);
+  const catchUp = useWebSelector(store, (s) => s.catchUp);
 
   const { status: historyStatus, reload, loadOlder, cut, letGo: letGoOfOld, gone } = loaded;
-  const history = useSettledHistory(loaded.history, allBlocks);
+  const history = useSettledHistory(loaded.history, allBlocks, loaded.caughtUp);
   const intro = useIntro(!!sessionId && historyStatus !== "loading");
   // Only a wait on screen counts: one behind another view showed no skeleton.
   const waited = useWaitShown(!!sessionId && historyStatus === "loading" && !hidden);
@@ -240,11 +241,16 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const scope = `${sessionId}:${history.revision ?? ""}`; // A rewritten history is a fresh transcript (as for the scroller below).
   const rowIds = useMemo(() => rows.map((row) => row.id), [rows]);
   const blockIds = useMemo(() => blocks.map((block) => block.id), [blocks]);
-  const appearedRows = useAppeared(rowIds, scope, settled);
-  const appearedBlocks = useAppeared(blockIds, scope, settled);
+  // Back from a suspension (iOS freezes a page in the background, `document.hidden` is false again before anything is
+  // read) or the bfcache, or with the stream down: what came meanwhile was not seen coming. Nothing enters until the
+  // read that brings it is shown, and that render is first sight (a scope of its own); what comes after it enters.
+  const catchingUp = loaded.caughtUp < catchUp;
+  const appearScope = `${scope}#${catchUp}`;
+  const appearedRows = useAppeared(rowIds, appearScope, settled && !catchingUp);
+  const appearedBlocks = useAppeared(blockIds, appearScope, settled && !catchingUp);
   // The running turn's steps rise in as they come too (the first often takes over from the dots).
   const trailingIds = useMemo(() => timeline.trailing.flatMap((entry) => entry.kind === "live" ? [] : entry.kind === "left" ? entry.calls.map(callKey) : [entry.key]), [timeline.trailing]);
-  const appearedSteps = useAppeared(trailingIds, scope, settled && tools !== NO_TOOLS); // (They are read after the messages.)
+  const appearedSteps = useAppeared(trailingIds, appearScope, settled && !catchingUp && tools !== NO_TOOLS); // (They are read after the messages.)
   // A reply that was shown streaming in does not rise a second time when it is recorded (its blocks have
   // finished coming in by then: settled-history.ts). One recorded before any block of it was shown rises
   // as any new message does.

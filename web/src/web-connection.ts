@@ -179,6 +179,10 @@ export function connectWebStore(store: ConnectableStore): () => void {
     }));
   };
 
+  // What the stream would have said meanwhile may have gone unseen: the next history read is first sight. Not before a
+  // first bootstrap: that one bumps no revision, so no read would follow to end the catch-up.
+  const behind = () => setState((old) => old.bootstrap ? { ...old, catchUp: old.catchUp + 1 } : old);
+
   let delay = 1_000;
   let attempt: AbortController | undefined;
   let locked = false;
@@ -214,6 +218,7 @@ export function connectWebStore(store: ConnectableStore): () => void {
     } catch (error) {
       if (own.signal.aborted) return;
       if (error instanceof ApiError && error.status === 401) { locked = true; setState((old) => old.connection === "locked" ? old : { ...old, connection: "locked" }); return; }
+      behind();
       setState((old) => old.connection === "reconnecting" ? old : { ...old, connection: "reconnecting" });
       retryTimer = setTimeout(() => { void connect(); }, delay);
       delay = Math.min(delay * 2, 10_000);
@@ -223,6 +228,7 @@ export function connectWebStore(store: ConnectableStore): () => void {
   // Back from the background or the bfcache the stream may be dead without knowing it: reconnect, unless the tab switch was brief.
   const stopResume = onResume((hiddenFor) => {
     if (locked || hiddenFor < RESUME_RECONNECT_MS) return;
+    behind();
     delay = 1_000;
     void connect();
   });

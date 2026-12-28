@@ -4,6 +4,7 @@ import { AnimatePresence, m, useIsPresent } from "motion/react"
 import { X } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { focusOrigin } from "../../input-modality.js"
 import { trapTab } from "../../layers.js"
 import { entrance, FADE, popMotion } from "../../motion.js"
 
@@ -29,7 +30,7 @@ function Dialog({ open, onOpenChange, title, closeLabel, className, children }: 
   close.current = onOpenChange
   React.useEffect(() => {
     if (!open) return
-    const previous = document.activeElement as HTMLElement | null
+    const previous = focusOrigin()
     const page = document.getElementById("root")
     page?.setAttribute("inert", "")
     dialogRef.current?.focus()

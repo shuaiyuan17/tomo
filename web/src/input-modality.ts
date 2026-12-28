@@ -25,15 +25,40 @@ export function isKeyboardFocus(el: Element): boolean {
 
 const noop = () => {};
 
+/** What a click focuses in Chromium: Safari focuses none of these on a click but a field. */
+const CLICK_FOCUSABLE = "button, a[href], summary, [tabindex]";
+/** The control a pointer last pressed, until anything takes focus. */
+const pressed = new WeakMap<Document, WeakRef<HTMLElement>>();
+
+/**
+ * Where focus is, to give it back to later (an overlay closing): the focused element, or the control a
+ * pointer last pressed while nothing else took focus since. Safari does not focus a button it clicks: after
+ * a click `document.activeElement` is the body there, or the nearest focusable box round the button (a
+ * `tabindex="-1"` region), where Chromium has the button.
+ */
+export function focusOrigin(doc: Document = document): HTMLElement | null {
+  const active = doc.activeElement;
+  const control = pressed.get(doc)?.deref();
+  if (control?.isConnected && (!active || active === doc.body || active.contains(control))) return control;
+  return active && active !== doc.body && "focus" in active ? active as HTMLElement : null;
+}
+
 /** Follows the modality on `doc` (capture phase, so a handler that stops propagation cannot hide a press). */
 export function trackInputModality(doc: Document = document): () => void {
   const root = doc.documentElement;
   const set = (value: InputModality) => { if (root.getAttribute("data-input") !== value) root.setAttribute("data-input", value); };
   const onKey = (e: KeyboardEvent) => { if (!MODIFIERS.has(e.key)) set("keyboard"); };
   const onOver = (e: PointerEvent) => { if (e.pointerType && root.getAttribute("data-pointer") !== e.pointerType) root.setAttribute("data-pointer", e.pointerType); };
-  const onPointer = (e: PointerEvent) => { set("pointer"); onOver(e); };
+  const onPointer = (e: PointerEvent) => {
+    set("pointer"); onOver(e);
+    const control = e.target instanceof Element ? e.target.closest<HTMLElement>(CLICK_FOCUSABLE) : null;
+    if (control && !control.matches(":disabled")) pressed.set(doc, new WeakRef(control)); else pressed.delete(doc);
+  };
+  // Not focus that goes to a box round the control (Safari's click): that leaves the control where focus belongs.
+  const onFocus = (e: FocusEvent) => { const control = pressed.get(doc)?.deref(); if (!(control && e.target instanceof Node && e.target.contains(control))) pressed.delete(doc); };
   doc.addEventListener("keydown", onKey, true);
   doc.addEventListener("pointerdown", onPointer, true);
+  doc.addEventListener("focusin", onFocus, true);
   doc.addEventListener("pointerover", onOver, { passive: true, capture: true });
   // iOS Safari applies `:active` (the press styles in styles.css) only on a page that listens for
   // `touchstart`; a pointer listener does not count. React happens to listen at its roots today; this
@@ -42,6 +67,7 @@ export function trackInputModality(doc: Document = document): () => void {
   doc.addEventListener("touchstart", noop, { passive: true, capture: true });
   return () => {
     doc.removeEventListener("keydown", onKey, true); doc.removeEventListener("pointerdown", onPointer, true);
+    doc.removeEventListener("focusin", onFocus, true); pressed.delete(doc);
     doc.removeEventListener("pointerover", onOver, { capture: true });
     doc.removeEventListener("touchstart", noop, { capture: true });
   };

@@ -78,15 +78,23 @@ function cutAt(history: HistoryPage, tail: Tail | null): HistoryMessage | undefi
   return at > 0 ? history.messages[at] : undefined;
 }
 
-/** Re-reads the latest page whenever `revision` changes or `reload` is called. */
-export function useHistory(sessionId: string, revision: number) {
+/**
+ * Re-reads the latest page whenever `revision` changes or `reload` is called.
+ * `caughtUp` is the store's `catchUp` as it was when the latest page shown was
+ * asked for: below `catchUp`, what came unseen has not been read yet; the read
+ * that brings it to `catchUp` is the one to show without entrances.
+ */
+export function useHistory(sessionId: string, revision: number, catchUp = 0) {
   // One state, so a response is judged in an updater against what is loaded then, not a lagging render.
   // `restarts`: an updater dropped everything to start again from the latest page.
-  const [state, setState] = useState<{ sessionId: string; history: HistoryPage; status: HistoryStatus; restarts: number; tail: Tail | null; gone: Gone }>(
-    { sessionId, history: EMPTY, status: "loading", restarts: 0, tail: null, gone: NOTHING_GONE });
+  const [state, setState] = useState<{ sessionId: string; history: HistoryPage; status: HistoryStatus; restarts: number; tail: Tail | null; gone: Gone; caughtUp: number }>(
+    { sessionId, history: EMPTY, status: "loading", restarts: 0, tail: null, gone: NOTHING_GONE, caughtUp: catchUp });
   // Reset before the children render; a later visit to the same session is a new generation too.
-  const { history, status, restarts, tail, gone } = state;
-  if (state.sessionId !== sessionId) setState({ sessionId, history: EMPTY, status: "loading", restarts: restarts + 1, tail: null, gone: NOTHING_GONE });
+  const { history, status, restarts, tail, gone, caughtUp } = state;
+  if (state.sessionId !== sessionId) setState({ sessionId, history: EMPTY, status: "loading", restarts: restarts + 1, tail: null, gone: NOTHING_GONE, caughtUp });
+  // Read as a read starts, not a reason to start one: a catch-up while the stream is down would only fail.
+  const catchUpNow = useRef(catchUp);
+  catchUpNow.current = catchUp;
   const [reloads, setReloads] = useState(0);
   const olderRequest = useRef<AbortController | null>(null);
   useEffect(() => () => { olderRequest.current?.abort(); }, [sessionId, restarts]);
@@ -95,10 +103,12 @@ export function useHistory(sessionId: string, revision: number) {
   useEffect(() => {
     if (!sessionId) return;
     const controller = new AbortController();
+    const asked = catchUpNow.current;
     void api<HistoryPage>(`/sessions/${sessionId}/messages`, { signal: controller.signal }).then((page) => {
       if (controller.signal.aborted) return;
       setState((old) => {
         if (old.restarts !== restarts) return old;
+        const caughtUp = Math.max(old.caughtUp, asked);
         const next = mergeLatest(old.history, page);
         // An older page still on its way for what is shown keeps "Load
         // earlier" disabled until it settles; one for a history this page
@@ -108,7 +118,7 @@ export function useHistory(sessionId: string, revision: number) {
         const [first] = page.messages;
         const tail = first && page.nextCursor !== null ? { id: first.id, cursor: page.nextCursor, previous: page.previous } : null;
         const sameTail = tail?.id === old.tail?.id && tail?.cursor === old.tail?.cursor;
-        return old.history === next && old.status === status && sameTail ? old : { ...old, history: next, status, tail: sameTail ? old.tail : tail };
+        return old.history === next && old.status === status && sameTail && old.caughtUp === caughtUp ? old : { ...old, history: next, status, tail: sameTail ? old.tail : tail, caughtUp };
       });
     }).catch(() => { if (!controller.signal.aborted) setState((old) => old.restarts === restarts ? { ...old, status: "error" } : old); });
     return () => controller.abort();
@@ -131,7 +141,7 @@ export function useHistory(sessionId: string, revision: number) {
       if (controller.signal.aborted) return;
       const rotated = error instanceof ApiError && error.status === 409 && error.code === "history_changed";
       setState((old) => old.restarts !== restarts || old.history.nextCursor !== cursor ? old
-        : rotated ? { sessionId, history: EMPTY, status: "loading", restarts: old.restarts + 1, tail: null, gone: NOTHING_GONE }
+        : rotated ? { sessionId, history: EMPTY, status: "loading", restarts: old.restarts + 1, tail: null, gone: NOTHING_GONE, caughtUp: old.caughtUp }
         : { ...old, status: "error" });
     }
   }, [cursor, status, sessionId, restarts]);
@@ -148,5 +158,5 @@ export function useHistory(sessionId: string, revision: number) {
     }
     return { ...old, history: { ...old.history, messages: old.history.messages.slice(at), nextCursor: old.tail!.cursor, previous: old.tail!.previous }, gone: { sent, replies } };
   }), []);
-  return useMemo(() => ({ history, status, reload, loadOlder, cut, letGo, gone }), [history, status, reload, loadOlder, cut, letGo, gone]);
+  return useMemo(() => ({ history, status, reload, loadOlder, cut, letGo, gone, caughtUp }), [history, status, reload, loadOlder, cut, letGo, gone, caughtUp]);
 }

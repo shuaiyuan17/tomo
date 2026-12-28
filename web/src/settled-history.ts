@@ -22,13 +22,18 @@ export function holdFor(shown: HistoryPage, next: HistoryPage, cameAt: ReadonlyM
   return wait;
 }
 
-/** The history to show: the one read, but never before the blocks it takes over from have finished coming in. */
-export function useSettledHistory(history: HistoryPage, blocks: ReadonlyArray<{ id: string; requestId: string; turnId?: string }>): HistoryPage {
-  const shown = useRef(history);
+/**
+ * The history to show: the one read, but never before the blocks it takes over from have finished coming in.
+ * A read with a new `caughtUp` (`useHistory`) is shown at once: what it brings is there at first sight, with no
+ * entrance, and held back it would come in after entrances start again.
+ */
+export function useSettledHistory(history: HistoryPage, blocks: ReadonlyArray<{ id: string; requestId: string; turnId?: string }>, caughtUp = 0): HistoryPage {
+  const shown = useRef({ history, caughtUp });
   const came = useRef({ ids: new Set<string>(), at: new Map<string, number>() });
   const [tick, again] = useState(0);
-  const wait = shown.current === history || document.hidden || reducedMotion() ? 0 : holdFor(shown.current, history, came.current.at, performance.now());
-  if (wait <= 0) shown.current = history;
+  const wait = shown.current.history === history || shown.current.caughtUp !== caughtUp || document.hidden || reducedMotion() ? 0
+    : holdFor(shown.current.history, history, came.current.at, performance.now());
+  if (wait <= 0) shown.current = { history, caughtUp };
   const held = wait > 0;
   useEffect(() => {
     if (!held) return;
@@ -46,5 +51,5 @@ export function useSettledHistory(history: HistoryPage, blocks: ReadonlyArray<{ 
     // when the blocks change before it: it only writes into this ref.
     if (keys.length) requestAnimationFrame(() => { const painted = performance.now(); for (const key of keys) if (at.get(key) === now) at.set(key, painted); });
   }, [blocks]);
-  return shown.current;
+  return shown.current.history;
 }

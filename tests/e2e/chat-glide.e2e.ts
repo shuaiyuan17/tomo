@@ -274,6 +274,96 @@ it("what was put on screen while the page was hidden is simply there, even when 
   expect(await fadedIn(page, "While you were away.")).toBe(0);
 });
 
+/**
+ * The page's side of the event stream as a phone has it. `freeze$`: the page is suspended (iOS freezes a page in the
+ * background): every stream it has open tells it nothing more, ever (the connection does not survive), and what the
+ * server sent meanwhile is kept in `withheld$`. `sleep$`: the wall clock moves on as it does while the page sleeps.
+ * `down$` / `up$`: the stream and the bootstrap cannot be reached, the open streams fail, until `up$`.
+ */
+const suspendable = (page: Page) => page.addInitScript(() => {
+  const w = window as typeof window & { freeze$: () => void; sleep$: (ms: number) => void; down$: () => void; up$: () => void; withheld$: string[] };
+  w.withheld$ = [];
+  const now = Date.now, skew = { ms: 0 };
+  Date.now = () => now() + skew.ms;
+  w.sleep$ = (ms) => { skew.ms += ms; };
+  let down = false;
+  const open = new Set<{ dead: boolean; fail: (error: Error) => void }>();
+  const real = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const path = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const events = path.includes("/api/v1/events");
+    if (down && (events || path.includes("/api/v1/bootstrap"))) throw new TypeError("Failed to fetch");
+    const response = await real(input, init);
+    if (!events || !response.body) return response;
+    const line = { dead: false, fail: (_error: Error) => {} };
+    open.add(line);
+    const text = new TextDecoder();
+    const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      start(controller) { line.fail = (error) => { try { controller.error(error); } catch { /* already closed */ } }; },
+      transform(chunk, out) { if (line.dead) w.withheld$.push(text.decode(chunk)); else out.enqueue(chunk); },
+      flush() { open.delete(line); },
+    }));
+    return new Response(body, { status: response.status, headers: response.headers });
+  };
+  w.freeze$ = () => { for (const line of open) line.dead = true; };
+  w.down$ = () => { down = true; for (const line of open) line.fail(new TypeError("network")); open.clear(); };
+  w.up$ = () => { down = false; };
+});
+const visibility = (page: Page, hidden: boolean) => page.evaluate((hidden) => {
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => hidden ? "hidden" : "visible" });
+  document.dispatchEvent(new Event("visibilitychange"));
+}, hidden);
+/** The page goes to the background and is suspended there. */
+const suspend = async (page: Page) => { await visibility(page, true); await page.evaluate(() => (window as typeof window & { freeze$: () => void }).freeze$()); };
+/** How many frames the server sent while the page was suspended that say `what`. */
+const withheld = (page: Page, what: string) => page.evaluate((what) => (window as typeof window & { withheld$: string[] }).withheld$.filter((frame) => frame.includes(what)).length, what);
+/** Something recorded while the page sleeps: the server sent word of it, and the page heard none. */
+async function whileAsleep(page: Page, text: string) {
+  inbound(text);
+  await browserExpect.poll(() => withheld(page, "invalidate")).toBeGreaterThan(0);
+}
+/** What came while the page was not looked at is in it, came in without an entrance, and the next message that comes enters as ever. */
+async function thereAtFirstSight(page: Page, text: string, next: string) {
+  await browserExpect(page.getByText(text, { exact: true })).toBeAttached();
+  await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
+  inbound(next);
+  await browserExpect.poll(() => fadedIn(page, next)).toBe(1);
+  await browserExpect.poll(() => gliding(page)).toBeGreaterThan(1);
+  expect(await fadedIn(page, text)).toBe(0);
+}
+
+it("back from a suspension (the page shows again before what came meanwhile is read): that is simply there; the next message comes in as ever", async () => {
+  seed(30);
+  const page = await open({}, false, suspendable);
+  await suspend(page);
+  await whileAsleep(page, "While the page slept.");
+  await page.evaluate(() => (window as typeof window & { sleep$: (ms: number) => void }).sleep$(6_000));
+  await visibility(page, false);
+  await thereAtFirstSight(page, "While the page slept.", "After the return.");
+});
+
+it("restored from the back/forward cache: what came meanwhile is simply there; the next message comes in as ever", async () => {
+  seed(30);
+  const page = await open({}, false, suspendable);
+  await suspend(page);
+  await whileAsleep(page, "While the page was cached.");
+  // Shown again at once by the clock (no reconnect for a brief switch), then the restore says it was frozen.
+  await visibility(page, false);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await thereAtFirstSight(page, "While the page was cached.", "After the restore.");
+});
+
+it("the stream down while the page is looked at: what came meanwhile was not seen coming and is simply there once it is back; the next message comes in as ever", async () => {
+  seed(30);
+  const page = await open({}, false, suspendable);
+  await page.evaluate(() => (window as typeof window & { down$: () => void }).down$());
+  await browserExpect(page.locator("header [role=status]")).toHaveAttribute("data-connection", "reconnecting");
+  inbound("During the outage.");
+  await page.evaluate(() => (window as typeof window & { up$: () => void }).up$());
+  await thereAtFirstSight(page, "During the outage.", "After the outage.");
+});
+
 it("a long task between a reply's first block and the frame that paints it delays its entrance, and does not cut it short", async () => {
   seed(30);
   const page = await open();

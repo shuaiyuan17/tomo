@@ -21,8 +21,8 @@ let root: Root;
 let host: HTMLElement;
 let state: ReturnType<typeof useHistory>;
 const commits: string[][] = [];
-function Probe({ revision, session = "s1" }: { revision: number; session?: string }) {
-  state = useHistory(session, revision);
+function Probe({ revision, session = "s1", catchUp }: { revision: number; session?: string; catchUp?: number }) {
+  state = useHistory(session, revision, catchUp);
   useLayoutEffect(() => { commits.push(state.history.messages.map((m) => m.id)); });
   return null;
 }
@@ -241,4 +241,31 @@ describe("useHistory: letting go of a long history", () => {
     // The question is recorded, its reply is not: a block of it still shows.
     expect(recordedReplyIds(state.history, state.gone)).toEqual(new Set(["q0", "t0"]));
   });
+});
+
+it("caughtUp: the store's catchUp a read was asked under, once that read lands, even with nothing new; a bump alone reads nothing", async () => {
+  const at = (revision: number, catchUp: number) => act(() => root.render(createElement(Probe, { revision, catchUp })));
+  at(0, 0);
+  await act(async () => calls[0].settle.resolve(page(["m1"], null, "r")));
+  expect(state.caughtUp).toBe(0);
+  // Back from a suspension: bumped as the page shows; the read comes with the reconnect's revision bump.
+  at(0, 1);
+  expect(calls).toHaveLength(1);
+  expect(state.caughtUp).toBe(0);
+  at(1, 1);
+  await act(async () => calls[1].settle.resolve(page(["m1", "m2"], null, "r")));
+  expect(state.caughtUp).toBe(1);
+  // Asked before the next bump, landing after it: not caught up.
+  at(2, 1);
+  at(2, 2);
+  await act(async () => calls[2].settle.resolve(page(["m1", "m2"], null, "r")));
+  expect(state.caughtUp).toBe(1);
+  at(3, 2);
+  await act(async () => calls[3].settle.resolve(page(["m1", "m2"], null, "r")));
+  expect(state.caughtUp).toBe(2);
+  expect(state.history.messages.map((m) => m.id)).toEqual(["m1", "m2"]);
+  // Nor a read that failed.
+  at(4, 3);
+  await act(async () => calls[4].settle.reject(new ApiError(503, "unavailable")));
+  expect(state.caughtUp).toBe(2);
 });

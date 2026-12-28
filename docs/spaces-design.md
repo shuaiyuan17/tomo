@@ -1,6 +1,6 @@
 # Spaces: design
 
-Status: built in this PR, as agreed in review. What the page does: `docs/web-ui.md`, "Spaces".
+How spaces are built, and why. What the page does: `docs/web-ui.md`, "Spaces".
 
 ## What a space is
 
@@ -8,11 +8,11 @@ A conversation the owner creates and names, beside the main DM: in effect a grou
 
 A first space might be "Rewrite": paste a draft, get it back in the owner's voice (`docs/examples/space-rewrite.example.md` is an example; nobody's real instructions ship in the repository).
 
-How a space links to the main DM (forwarding, hand-offs) is a later design. A space reads and writes only its own memory; the owner's conversation can read that memory when asked, and nothing else moves between them.
+A space has no link to the main DM (no forwarding, no hand-offs). A space reads and writes only its own memory; the owner's conversation can read that memory when asked, and nothing else moves between them.
 
 ## How it follows groups
 
-| | Groups today | Spaces |
+| | Groups | Spaces |
 |---|---|---|
 | Key | `<channel>:<chatId>`, `isGroupSessionKey` | `space:<id>` (`src/sessions/keys.ts`: `isSpaceSessionKey`, `sessionKind` → `"space"`, excluded from `parseRawSessionKey` so it never becomes a private reply target) |
 | Session flow | `InboundDispatcher.enqueueMessage` → `router.resolve` → `TurnRunner` → runtime | the same; the web message names the space (`router.ts` `isAllowed` / `resolve`, `inbound-dispatcher.ts`) |
@@ -35,8 +35,8 @@ How a space links to the main DM (forwarding, hand-offs) is a later design. A sp
 
 - **Owner only.** Writes behind the owner gate; spaces are listed only to the signed-in browser. No group, sub-session or chat channel has a route into a space.
 - **Its memory tools only.** A turn cannot read files, run commands, read the owner's memory or send anything, whatever the pasted text says. Defence in depth: `buildTomoInternalTools` returns only the space's memory tools for a space key, OpenCode keeps only those names, and the external MCP list is empty even if the options were changed.
-- **Where the data lives.** `data/` is closed to sandboxed groups like the rest of Tomo's state. An unsandboxed group's shell can read `~/.tomo/data`, spaces included, exactly as it can read the DM transcripts there today. This is "no worse than now", not a protection.
-- **No per-token deltas on the shared stream.** Replies go out in whole blocks, like every other web turn. Partial text would need an owner filter on the shared SSE stream, which it does not have; adding token streaming is out of scope.
+- **Where the data lives.** `data/` is closed to sandboxed groups like the rest of Tomo's state. An unsandboxed group's shell can read `~/.tomo/data`, spaces included, exactly as it can read the DM transcripts there. A space's data is no less exposed than the rest of `data/`: this is not a protection.
+- **No per-token deltas on the shared stream.** Replies go out in whole blocks, like every other web turn. Partial text would need an owner filter on the shared SSE stream, which it does not have.
 
 ## A space's memory
 
@@ -55,7 +55,7 @@ How a space links to the main DM (forwarding, hand-offs) is a later design. A sp
 - **Link-swap race.** Paths are checked, then opened (`placeOk` and the check right before the rename on write; the real-path check after opening on read). Another process on the machine could swap a folder for a link between the two. That needs a process that can already read the whole machine, so no directory-handle-based operations are used.
 - The memory-store guard matches literal paths in tool calls and shell commands; a script that builds the path at run time is not caught (see the trust model).
 
-## Not in this PR
+## What a space does not have
 
 - Any link with the owner DM (forwarding, hand-offs, notifications).
 - Per-space switches for persona files or more tools.

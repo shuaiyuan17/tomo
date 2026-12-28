@@ -25,4 +25,4 @@ Worked out from the draft itself; there is no picker.
 
 # Learned from my edits
 
-<!-- Proposed from the versions you paste back; you accept or edit them. -->
+<!-- Rules you add yourself after correcting a rewrite: a space does not learn from your edits. -->

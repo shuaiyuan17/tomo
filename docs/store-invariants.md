@@ -72,7 +72,7 @@ The runs:
 | `store-keyed-files.test.ts` | `/pause`, `/resume`, `/summon`, `/dismiss`: kills, write faults, read faults |
 | `store-findings.test.ts` | One run per finding, with what the stores hold afterwards (`pinnedStore("…")`), and invariants a sweep cannot show |
 
-In all 3,591 runs of a scenario, each checked: 2,285 kills and faults and 300 placements for the registry, 602 and 252 for cron, 152 for the keyed files; plus the findings tests' single runs. The new files take about 13 s with two workers, at any start hour and in any `TZ`.
+Every run is checked, and each passes at any start hour and in any `TZ`.
 
 ### Harness fidelity: what it does not model
 
@@ -118,7 +118,7 @@ Every row was run: a kill before and after each, and each fault.
 | Re-key | 61 / 34 (6 SQLite) | Transcripts linked then unlinked (killed between: both names, one inode; the retry finishes), ledger, notes (one transaction), registry: the retry completes from any point |
 | Expiry cleanup at start | 50 / 34 (a start: sweep, seed, cleanup) | The expired SDK file unlinked, then the ledger, then the registry: killed after the unlink, the entry stays and the next start forgets it |
 | Recovery from `.bak` | 30 / 20 | The `.corrupt-` hard link, then the registry rewritten from `.bak`: killed between, the next start recovers again with a second name (N1) |
-| `/pause`, `/resume`, `/summon`, `/dismiss` | 6 / 4 | Temp written, `chmod`, rename: before the rename, the old file and a temp the next start sweeps |
+| `/pause`, `/resume`, `/summon`, `/dismiss` | 10 / 7 | Temp written, `fsync`, `chmod`, rename, dir `fsync`: before the rename, the old file and a temp the next start sweeps |
 | A cron mutation | 7–12 / 2–5 | `BEGIN`, the select, inserts, updates, deletes, `COMMIT`: killed before `COMMIT`, rolled back |
 | The scheduler's first tick | 84 / 10, and 4 turn points | Recovery, staleness pass, report acks, claims, turns, outcomes: a kill between a claim and its outcome is an interrupted run, parked and told (never re-run) |
 | `jobs.json` import | 29 / 17 (5 SQLite) | Placeholder or import transaction, the copy aside, the placeholder renamed over: the next start finds the digest and does not import twice |
@@ -150,43 +150,17 @@ Ranked by severity times likelihood for one owner on one Mac. An open finding is
 
 - **Q2: a run claimed before the owner removed or disabled the job still runs once.** Group turns and summoned turns already give the claim back while they wait in the queue and re-claim it with `dueBy` when they start (`enqueueCronTurn`, `runGroupBackgroundTurn` in `background-turns.ts`), so a removal or disable meanwhile wins. Only the plain DM path holds the claim through the wait, which can be minutes behind a long turn. Recommended: extend give-back-and-re-claim to the DM path.
 
-## Mutation check
-
-42 mutants of the slice, each applied alone to a scratch copy and run against the new tests and the existing tests of the slice (46 files: `session-*`, `session-registry-*`, `cron-*`, the file lock, fs-utils, durable rewrites, the ledger, the pause and summon stores, pending notes, agent cron, the router, owner migration, commands, the `db` CLI, the cross-process lock test). "Killed" means a sweep failed on a violation of its own; "findings" a single run in `store-findings.test.ts`; "pin" a pinned finding's label list; "shape" a label list naming a point the mutant removed.
-
-| Mutant | New tests | Existing |
-|---|---|---|
-| link without retiring the old link (M01); stub not upgraded in place (M02); cleanup ignores a shared id (M03); cleanup forgets when the ledger failed (M04); cleanup expires early (M05) | killed | killed |
-| failed link change not re-read (M07); no `.bak` after a link change (M08); recovery renames the bad file away (M09); a read error reads as empty (M10); no `.bak` seeded (M14) | killed | killed |
-| cleanup ignores parked ids (M37); retire drops parked links (M38) | killed | killed |
-| atomic write in place (M16); no temp sweep at start (M18); lock dir left on release (M19) | killed | killed |
-| unreadable keyed file written (M20); wrong-shape rows dropped (M21) | killed | killed |
-| cron mutation outside a transaction (M23); markRun leaves the token open (M24); interrupted one-shot re-armed (M25); due-scan before recovery (M26); no run token (M27); report acknowledged unsent (M31); no rollback (M34); recovery leaves the token open (M36) | killed | killed |
-| the import records no digest (M39); recovery marked done although it failed (M41) | killed | killed |
-| failed bookkeeping save not marked dirty (M12); 0-byte registry with history starts empty (M11); corrupt keyed file reads as empty (M22) | killed (findings) | killed |
-| outcome retried in a loop within a tick (M28); a summon's activity never saved (M42) | killed (findings) | survived |
-| disabling keeps the next run (M30); `markStarted` claims a job no longer due (M35) | killed (`ghost-next`; the pin `ran-disabled` at new labels) | killed |
-| a lock that cannot be created is written without (M15); no forced re-read under the lock (M06) | killed (findings `Q1 (fixed)`) | survived |
-| atomic write without `fsync` (M17) | shape | killed |
-| `save` publishes unlocked when the lock is held (M13); a link change goes ahead unlocked on a lock timeout (M40) | survived | survived |
-| finished one-shot not deleted (M29); a stale run never skipped (M32); `jobs.json` imported again over the table (M33) | survived | killed |
-
-Why the rest survive:
-
-- **M06, equivalent in practice**: every save is a rename, so the inode in the stat cache changes and the next load re-reads anyway; the forced re-read guards a same-inode edit (an editor writing in place), which no actor here makes.
-- **M13, unreachable from a mutator**: inside `mutate` the lock is already held (re-entrant), so `save`'s own lock never times out; only `migrateOldFormat`'s save from `load` reaches it, and no test runs that path.
-- **M40, equivalent**: the change runs unlocked, then `save` takes the lock itself and refuses on the same timeout, and the failed change is dropped from memory; the file and the answer are the same as refusing first (findings: "a registry lock held by a live process past the timeout").
-- **M17, power loss** (fidelity 1): `fsync` is a point that flushes nothing.
-- **M29, M32, policy, not an invariant here**: a finished one-shot kept disabled, or a stale run fired late, breaks no code of this checker; `cron-store.test.ts` and `cron-stale-one-shot.test.ts` hold them.
-- **M33, equivalent under a crash**: the import after a crash reads the same file and writes the same rows; losing a change needs another process to edit between the import's commit and the placeholder, which no run places.
-
 ## Gaps not covered
 
 In order of value:
 
 1. Power loss (fidelity 1): the registry's and the keyed files' durability, SQLite's WAL under `synchronous=FULL` with `fullfsync`.
-2. The sub-session store.
+2. The sub-session store, which has a model test of its own (`docs/subsessions-invariants.md`).
 3. Two processes inside a lock or a transaction at once (fidelity 2): held by the real-process lock tests only.
 4. The link store and the commands around these stores, beyond the findings' single runs.
 5. Kills during a kill's own recovery (depth 2), run for transcripts but not here; a fault during the cron recovery itself is covered (the first tick after a crash mid-run).
-6. The migration from `_sdk_sessions.json` (the one path where `save` meets a held lock, M13).
+6. The migration from `_sdk_sessions.json`: `migrateOldFormat`'s save from `load` is the one path where `save` can meet a held lock (inside `mutate` the lock is already held, re-entrant), and no test runs it.
+7. A same-inode edit of the registry (an editor writing in place): the forced re-read under the lock guards it, and no actor here makes one; every save is a rename, so the stat cache sees a new inode anyway.
+8. Another process editing `jobs.json` between the import's commit and the placeholder's rename: no run places one there.
+
+Policy the checker has no code for, held by unit tests instead: a finished one-shot is deleted (`cron-store.test.ts`), and a stale run is skipped, not fired late (`cron-stale-one-shot.test.ts`).

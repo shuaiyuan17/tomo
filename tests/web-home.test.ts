@@ -6,7 +6,8 @@ import { STARTER_SCENE } from "../src/home/starter.js";
 import type { HomeStatus } from "../src/home/status.js";
 import * as contract from "../web/src/home/contract.js";
 import { cronFlashing, formatHomeSpan, homeCaption, localizeHomeStatus, newerStatus } from "../web/src/home/caption.js";
-import { fillSign, holds, homeConditions, partEffects, seatVisitors, signValues, characterSpot, visitorKind } from "../web/src/home/evaluate.js";
+import { fillSign, holds, homeConditions, partEffects, seatVisitors, signValues, visitorKind } from "../web/src/home/evaluate.js";
+import { placeCharacter, seeded, type Wanderer } from "../web/src/home/wander.js";
 import { waitingPosition } from "../src/home/waiting.js";
 import { layoutKind, layoutScene, rotationRows, transformBox, type LayoutNode } from "../web/src/home/layout.js";
 import { localSky, skyLight, skyOf, weatherWords } from "../web/src/home/sky.js";
@@ -129,14 +130,16 @@ describe("signs", () => {
 
 describe("characters", () => {
   it("Tomo and the pet go where their first holding rule says, else their own spot", () => {
+    // The room places both with placeCharacter (wander.ts); none of these wanders.
+    const spot = (character: Wanderer, conditions: Set<string>, tomo = true) => placeCharacter(character, conditions, null, NOW, seeded(1), { tomo, reduced: false }).spot;
     const tomo = { kind: "tomo", spot: "cushion", rules: [{ when: "by:heartbeat", spot: "window" }, { when: "working", spot: "desk" }] };
-    expect(characterSpot(tomo, new Set(["working", "by:heartbeat"]))).toBe("window");
-    expect(characterSpot(tomo, new Set(["working"]))).toBe("desk");
-    expect(characterSpot(tomo, new Set(["idle"]))).toBe("cushion");
+    expect(spot(tomo, new Set(["working", "by:heartbeat"]))).toBe("window");
+    expect(spot(tomo, new Set(["working"]))).toBe("desk");
+    expect(spot(tomo, new Set(["idle"]))).toBe("cushion");
     const pet = STARTER_SCENE.characters!.pet!;
-    expect(characterSpot(pet, homeConditions(idle({ pet: "sleeping" }), NOW))).toBe("pet-nest");
-    expect(characterSpot(pet, homeConditions(idle({ pet: "happy" }), NOW))).toBe("pet-bed");
-    expect(characterSpot({ spot: "bed" }, new Set())).toBe("bed");
+    expect(spot(pet, homeConditions(idle({ pet: "sleeping" }), NOW), false)).toBe("pet-nest");
+    expect(spot(pet, homeConditions(idle({ pet: "happy" }), NOW), false)).toBe("pet-bed");
+    expect(spot({ spot: "bed" }, new Set())).toBe("bed");
   });
   it("seats visitors in order, keeps each one's seat, and the waiting take freed seats", () => {
     const first = seatVisitors([{ id: "a" }, { id: "b" }, { id: "c" }], 2, new Map());

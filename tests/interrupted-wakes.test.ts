@@ -231,6 +231,19 @@ describe("InterruptedWakes", () => {
     expect(s.stored.size).toBe(0);
   });
 
+  it("a note quoting a summoned group's message after an unclean stop: nothing queued or counted, and no given-up notice, however many tries the mark has", () => {
+    const quoting = `<tomo-event type="inbox" name="interrupted">${SUMMONED_GROUP_IN_NOTE}Message 1 — Pat: hi</tomo-event>`;
+    for (const attempts of [0, 2]) {
+      const s = setup({ [OWNER]: mark({ attempts }) });
+      s.notes.set(OWNER, [INTERRUPTED, quoting]);
+      s.wakes.wakeAfterStart(none, { countAttempts: true });
+      expect(s.tasks).toEqual([]);
+      expect(s.inbox.countWake).not.toHaveBeenCalled();
+      expect(s.notices).toEqual([]);
+      expect(s.stored.size).toBe(0);
+    }
+  });
+
   it("a note a turn queued at start took and did not finish (its CLI died): the wake makes no model call", async () => {
     const s = setup({ [OWNER]: mark() });
     s.wakes.wakeAfterStart(none, { countAttempts: false });
@@ -372,6 +385,10 @@ describe("InboxReplay: the interrupted note and its wake mark", () => {
       expect(r2.marked).toEqual([]);
       expect(r2.note(OWNER)).toContain(SUMMONED_GROUP_IN_NOTE.trim());
     }
+    // The mark says whether any message cut short addressed Tomo: a passive group's chatter alone is not woken for.
+    const groupRow = (id: string, isMentioned?: boolean) => ({ ...row(id, GROUP), message: { ...row(id, GROUP).message, isGroup: true, ...(isMentioned === undefined ? {} : { isMentioned }) } });
+    expect(replay([groupRow("p"), groupRow("q", false)], []).dues.get(GROUP)).toMatchObject({ mentioned: false });
+    expect(replay([groupRow("p"), groupRow("q", true)], []).dues.get(GROUP)).toMatchObject({ mentioned: true });
     // A legacy DM key has a chat of its own: woken as dm: is.
     expect(replay([row("l", LEGACY)], []).marked).toEqual([LEGACY]);
     // Known as a group's by its chat even where the message does not say so.

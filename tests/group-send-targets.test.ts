@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 
 // Where `send_message` may go, by who is asking. The owner's own turn may
 // message any chat Tomo can reach. A turn a group is steering (its own chat,
@@ -14,7 +16,7 @@ vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, agentInternals, MockChannel, drainQueue, installAgentTestHooks, mockSdk, ownerIdentity, resetConfig, useRealAdmission } from "./helpers/agent-harness.js";
+import { Agent, agentEnv, agentInternals, MockChannel, drainQueue, installAgentTestHooks, mockSdk, ownerIdentity, resetConfig, useRealAdmission } from "./helpers/agent-harness.js";
 import { buildTomoInternalTools } from "../src/mcp/internal-server.js";
 import { CronStore } from "../src/cron/store.js";
 
@@ -47,7 +49,7 @@ afterEach(async () => {
   started.clear();
 });
 
-async function boot(): Promise<{ agent: AgentInstance; tg: MockChannel; im: MockChannel }> {
+function configure(): void {
   useRealAdmission();
   resetConfig({
     identities: [ownerIdentity("alex", { telegram: OWNER_TG, imessage: "alex@example.com" })],
@@ -56,8 +58,14 @@ async function boot(): Promise<{ agent: AgentInstance; tg: MockChannel; im: Mock
     groupPolicies: { [LOOSE]: { preset: "unsandboxed" } },
     groupFullAccess: [FULL],
   });
+}
+
+type Booted = { agent: AgentInstance; tg: MockChannel; im: MockChannel };
+
+async function boot(own = true): Promise<Booted> {
+  configure();
   const agent = new Agent();
-  started.add(agent);
+  if (own) started.add(agent);
   const tg = new MockChannel("telegram");
   const im = new MockChannel("imessage");
   agent.addChannel(tg);
@@ -66,6 +74,47 @@ async function boot(): Promise<{ agent: AgentInstance; tg: MockChannel; im: Mock
   await agent.start();
   agentInternals(agent).sessions.setChatTitle(LAPSED, "Old club");
   return { agent, tg, im };
+}
+
+/**
+ * One agent for every case of the describe it is called in, for cases that
+ * send and leave nothing a later case reads: booted at the first case, in a
+ * home of its own (each case's own temp home is still made and removed by
+ * installAgentTestHooks), its config and the channels' records put back
+ * before each case, stopped after the last.
+ */
+function sharedBoot(): () => Promise<Booted> {
+  let shared: Booted | undefined;
+  let home: string | undefined;
+  let caseHome: string | undefined;
+  const enter = () => {
+    caseHome = agentEnv.tmpDir;
+    agentEnv.tmpDir = home!;
+    configure();
+    mockSdk.responseFn = () => "NO_REPLY";
+  };
+  beforeEach(() => {
+    if (!shared) return;
+    enter();
+    shared.tg.clearDelivered();
+    shared.im.clearDelivered();
+  });
+  afterEach(() => {
+    if (caseHome !== undefined) agentEnv.tmpDir = caseHome;
+    caseHome = undefined;
+  });
+  afterAll(async () => {
+    await shared?.agent.stop();
+    if (home) rmSync(home, { recursive: true, force: true });
+  });
+  return async () => {
+    if (shared) return shared;
+    home = join(agentEnv.tmpDir, "..", `${agentEnv.tmpDir.split("/").at(-1)}-shared`);
+    mkdirSync(home, { recursive: true });
+    enter();
+    shared = await boot(false);
+    return shared;
+  };
 }
 
 const registry = (agent: AgentInstance) => agentInternals(agent).turnScope.turnAudiences;
@@ -143,10 +192,11 @@ function deliveredTo(tg: MockChannel, im: MockChannel, lands: Target["lands"]): 
 describe("send_message in direct mode, by caller and target", () => {
   for (const caller of CALLERS) {
     describe(caller.name, () => {
+      const booted = sharedBoot();
       for (const t of TARGETS) {
         const allowed = !t.nobody && (!caller.group || t.groupMay);
         it(`${allowed ? "reaches" : "does not reach"} ${t.name}`, async () => {
-          const { agent, tg, im } = await boot();
+          const { agent, tg, im } = await booted();
           const words = `hello from ${caller.name}`;
           const result = await send(agent, caller.key, caller.audiences, { target: t.target, message: words, mode: "direct" });
           if (allowed) {
@@ -256,13 +306,15 @@ describe("send_message in delegate mode, by caller and target", () => {
     const calls: string[] = [];
     const turns = agentInternals(agent).backgroundTurns;
     const real = turns.handleCronMessage.bind(turns);
-    vi.spyOn(turns, "handleCronMessage").mockImplementation(async (message, key, options) => {
+    const spy = vi.spyOn(turns, "handleCronMessage").mockImplementation(async (message, key, options) => {
       calls.push(key);
       return real(message, key, options);
     });
+    onTestFinished(() => spy.mockRestore());
     return calls;
   };
 
+  const booted = sharedBoot();
   for (const caller of CALLERS) {
     for (const t of TARGETS.filter((x) => !x.nobody)) {
       // Delegate mode judges the caller by the audience its turn carries: a
@@ -274,7 +326,7 @@ describe("send_message in delegate mode, by caller and target", () => {
       const group = caller.group || caller.key === FULL;
       const allowed = !mixed && (!group || t.groupMay) && !policyBetweenGroups;
       it(`${caller.name} ${allowed ? "starts" : "does not start"} a turn for ${t.name}`, async () => {
-        const { agent } = await boot();
+        const { agent } = await booted();
         const calls = delegated(agent);
         const r = await send(agent, caller.key, caller.audiences, { target: t.target, message: "tell them hi", mode: "delegate" });
         if (allowed) {

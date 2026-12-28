@@ -690,7 +690,7 @@ it("refuses a compact request from an earlier daemon epoch (real supervisor epoc
   expect(mockSdk.promptsBySession).toHaveLength(0);
 });
 
-it("the top bar is 45px on every screen and holds only the wordmark and where you are; the dot alone while connected, the words too when not", async () => {
+it("the top bar is 45px on every screen and holds only the wordmark and where you are; nothing while connected, the words when not", async () => {
   const token = readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim();
   /** The bar's height, and its text (spaces dropped) with the toggles' and the connection's taken out. */
   const bar = async (p: Page) => {
@@ -708,6 +708,9 @@ it("the top bar is 45px on every screen and holds only the wordmark and where yo
   await browserExpect(page.locator("header [role=status]")).toHaveAttribute("data-connection", "live");
   await browserExpect(liveWords).toHaveText("Connected");
   expect((await liveWords.boundingBox())!.width).toBeLessThanOrEqual(1);
+  // ...and no mark stands in for them: the bar ends with its last button.
+  const tail = await page.locator("header > div:last-child").evaluate((el) => el.getBoundingClientRect().right - [...el.querySelectorAll("button")].at(-1)!.getBoundingClientRect().right);
+  expect(Math.abs(tail)).toBeLessThanOrEqual(1);
   // Desktop: the Conversation, Home and the Study.
   let { box, text } = await bar(page);
   expect(box.height).toBe(45);
@@ -773,7 +776,7 @@ it("the top bar is 45px on every screen and holds only the wordmark and where yo
   const words = narrow.getByTestId("connection-words");
   await browserExpect(words).toHaveText(/^(Connecting|Reconnecting)…$/);
   const shown = await words.evaluate((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, clipped: el.scrollWidth > el.clientWidth + 0.5 }; });
-  // Shown beside the dot, not only to screen readers.
+  // Shown, not only to screen readers.
   expect(shown.right - shown.left).toBeGreaterThan(40);
   expect(shown.clipped).toBe(false);
   expect(shown.left).toBeGreaterThanOrEqual(0);

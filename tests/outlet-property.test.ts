@@ -754,7 +754,8 @@ const disagreement = (found: Map<string, number>, listed: Record<string, unknown
 });
 const NONE = { unlisted: [], stale: [] };
 
-describe("every outlet has a row", () => {
+// The type checker answers these: about 1 s alone, over the default 5 s on a CI runner under coverage.
+describe("every outlet has a row", { timeout: 30_000 }, () => {
   it("every cell is decided: checked or pinned with a probe, via a checked cell, or n/a with why", () => {
     expect(undecidedCells()).toEqual([]);
     expect(new Set(OUTLETS.map((row) => row.id)).size).toBe(OUTLETS.length);

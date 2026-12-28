@@ -79,6 +79,12 @@ describe("memory-store guard: file tools", () => {
     expect(hits("Write", { file_path })).toBe(true);
   });
 
+  it("refuses a write through a link named as a note into memory/, whatever the file there is called", () => {
+    const link = join(tree.ws, "looks-like.md");
+    symlinkSync(join(tree.mem, "notes", "data.json"), link);
+    expect(hits("Write", { file_path: link })).toBe(true);
+  });
+
   it("refuses a write through a link whose own name is not a note's", () => {
     const link = join(tree.ws, "plain-name");
     symlinkSync(join(tree.mem, "MEMORY.md"), link);

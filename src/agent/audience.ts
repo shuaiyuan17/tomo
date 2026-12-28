@@ -237,10 +237,10 @@ export class TurnAudienceRegistry {
   }
 
   /**
-   * A background turn on this session runs a memory job (its origin, see
-   * memory/origin.ts) until {@link endMemoryRun}. Registered by the code that
-   * runs the turn (BackgroundTurns.processCronMessage, `memoryOrigin`), not read from
-   * the prompt.
+   * A background turn on this session writes memory under an origin of its
+   * own (memory/origin.ts: a memory job's, or a scheduled turn's) until
+   * {@link endMemoryRun}. Registered by the code that runs the turn
+   * (BackgroundTurns: `memoryOrigin`, a heartbeat), not read from the prompt.
    */
   beginMemoryRun(sessionKey: string, origin: string): number {
     const id = this.nextId++;
@@ -272,6 +272,14 @@ export class TurnAudienceRegistry {
     if (!runs || runs.size !== 1) return undefined;
     if ((this.live.get(sessionKey)?.size ?? 0) > 0) return undefined;
     return [...runs.values()][0];
+  }
+
+  /** The turns registered under `origin` stop counting: what such a turn was handed makes its writes a message's. */
+  dropMemoryRuns(sessionKey: string, origin: string): void {
+    const runs = this.memoryRuns.get(sessionKey);
+    if (!runs) return;
+    for (const [id, o] of runs) if (o === origin) runs.delete(id);
+    if (runs.size === 0) this.memoryRuns.delete(sessionKey);
   }
 
   /** The ids of the turns registered live on this session right now. Ids are

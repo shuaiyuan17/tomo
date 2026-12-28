@@ -815,7 +815,7 @@ function useLineMarks(marks: WebMemoryFileMarks | undefined): MemoryLineMark[] {
       ? [{ from: c.from, to: c.to, kind: "check", label: t("memory.mark.checkLens", { lens: t(`memory.lens.${lensKey(c.lens)}`) }), checkId: c.id }] : []),
   ], [marks, t]);
 }
-const ORIGINS = ["turn", "pass", "upkeep", "group", "task", "outside"] as const;
+const ORIGINS = ["turn", "auto", "pass", "upkeep", "group", "task", "outside"] as const;
 const originKey = (origin: string): (typeof ORIGINS)[number] | "other" => (ORIGINS as readonly string[]).includes(origin) ? origin as (typeof ORIGINS)[number] : "other";
 
 /** What the nightly check found on this file: how many, which lenses, when, where it stands. Never why. */

@@ -8,6 +8,7 @@ import { watchBus } from "../watch/bus.js";
 import { formatDuration } from "./format.js";
 import { formatDateTime, joinText, ownerT, type OwnerText } from "../i18n/index.js";
 import { truncateLine } from "../truncate.js";
+import { UNSENT_ORIGIN } from "../memory/origin.js";
 
 /** Also the floor on how often a job fires: `MIN_EVERY_MS` mirrors it. */
 export const POLL_INTERVAL_MS = 30_000;
@@ -330,6 +331,7 @@ export class CronScheduler {
           waitForHandoff: true,
           jobId,
           jobName: name,
+          memoryOrigin: UNSENT_ORIGIN,
           onShutdown: (kind) => { shutdown = kind; },
           // Not started yet: on disk the job is still due, and `inFlight` keeps
           // it out of this process's scan.

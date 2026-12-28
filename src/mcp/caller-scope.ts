@@ -24,7 +24,7 @@ export interface TomoToolPorts {
   turns: Pick<TurnScope, "hasOwnerMessage" | "isOwnAudienceTurn" | "liveGroups" | "ownToolRefusal" | "scopedCallerKey" | "takeMainThreadCall" | "turnOrigin">;
   /** The owner's own turn on their DM on the full prompt: the one that searches group chats and reads memory check findings. */
   ownerFullPromptTurn: (key: string) => boolean;
-  /** The memory job a turn on this session writes for (`TurnScope.memoryOriginFor`, judged with the session's background work). */
+  /** The ledger origin of a write on this session that is not a message's turn (`TurnScope.memoryOriginFor`, judged with the session's background work). */
   memoryOriginFor: (key: string) => string | undefined;
   send: Pick<ProactiveSendService, "delegateToSession" | "editSentMessage" | "listSessionCatalog" | "reactToMessage" | "renameGroupChat" | "sendToSession" | "unsendMessage">;
   sessions: Pick<SessionStore, "getSdkSessionId" | "listAllSessions" | "recallTranscript" | "searchTranscript">;

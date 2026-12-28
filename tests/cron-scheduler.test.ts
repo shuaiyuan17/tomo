@@ -192,7 +192,7 @@ describe("CronScheduler", () => {
     // The job's id and name ride along for the usage ledger.
     const slow = store.list().find((j) => j.name === "slow")!;
     expect(fakeAgent.handleCronMessage).toHaveBeenCalledWith(
-      expect.any(String), "dm:alice", expect.objectContaining({ jobId: slow.id, jobName: "slow" }),
+      expect.any(String), "dm:alice", expect.objectContaining({ jobId: slow.id, jobName: "slow", memoryOrigin: "auto" }),
     );
     for (const job of store.list()) {
       expect(job.lastStatus).toBe("ok");

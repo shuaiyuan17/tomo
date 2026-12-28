@@ -37,7 +37,7 @@ function refuseFromGroup(command: string): void {
 
 memoryCommand
   .command("status")
-  .description("The last 14 days of memory passes, writes and check results, open findings, the check backlog, edits outside the memory tools, the re-check of old content, the owner's corrections, writes missing from the ledger, core sizes, topic files without a description")
+  .description("The last 14 days of memory passes, writes and check results, open findings and how the last 14 days' findings ended by lens, the check backlog, edits outside the memory tools, the re-check of old content, writes missing from the ledger, core sizes, topic files without a description")
   .action(() => {
     refuseFromGroup("tomo memory status");
     console.log(memoryStatusReport({

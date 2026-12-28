@@ -303,6 +303,9 @@ const fromGroupChat = (rec: InboxRecord): boolean => rec.message.isGroup === tru
 /** The note `replayInbox` writes for messages a restart cut short, as read back from pending notes (a marker may lead it). */
 export const isInterruptedNote = (note: string): boolean => note.includes('<tomo-event type="inbox" name="interrupted"');
 
+/** Notes that quote a message of the owner's word for word: the interrupted note, and the one for a message to a sub-session too old to deliver. */
+export const quotesOwnerMessage = (notes: string): boolean => isInterruptedNote(notes) || notes.includes('<tomo-event type="inbox" name="stale-task-message"');
+
 /** In an interrupted note on the owner's session that quotes a summoned group's message: no wake reads such a note (agent/interrupted-wakes.ts). */
 export const SUMMONED_GROUP_IN_NOTE = "At least one came from a group summoned into this conversation: anything for that group goes to the group, with only what it may see.\n";
 

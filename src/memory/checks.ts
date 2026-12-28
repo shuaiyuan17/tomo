@@ -8,7 +8,6 @@
 // and is dropped with the ledger's text (tests/memory-ledger-privacy.test.ts).
 import type { TomoDb } from "../db/index.js";
 import { MEMORY_LEDGER_TEXT_DAYS } from "./ledger.js";
-import { OUTSIDE_ORIGIN } from "./origin.js";
 import { isOwnerConversationOrigin } from "./verify-input.js";
 
 export const MEMORY_CHECK_LENSES = ["evidence", "temporal", "preservation", "placement"] as const;
@@ -200,8 +199,40 @@ export function memoryCheckStatusCounts(db: TomoDb): Record<MemoryCheckStatus, n
   return out;
 }
 
+/** How one group of findings ended: closed as fixed, dismissed, or not closed yet (open, parked, waiting for the owner). */
+interface MemoryCheckOutcomeCounts { fixed: number; dismissed: number; open: number }
+
+/** By group (a lens, or `recheck` for every re-check finding), then verdict. */
+export type MemoryCheckOutcomesByGroup = Partial<Record<MemoryCheckLens | "recheck", Partial<Record<"fail" | "hold", MemoryCheckOutcomeCounts>>>>;
+
+/**
+ * How the findings made at or after `since` ended. Counts only. `withKind`:
+ * the database has `memory_checks.kind` (migration 8); before it, every
+ * finding was on changes.
+ */
+export function memoryCheckOutcomesSince(db: TomoDb, since: number, withKind: boolean): MemoryCheckOutcomesByGroup {
+  const out: MemoryCheckOutcomesByGroup = {};
+  const rows = db.all<{ grp: string; verdict: string; status: string; n: number }>(
+    `SELECT CASE WHEN ${withKind ? "kind" : "'change'"} = 'recheck' THEN 'recheck' ELSE lens END AS grp, verdict, status, count(*) AS n
+     FROM memory_checks WHERE created_at >= ? GROUP BY grp, verdict, status`,
+    since,
+  );
+  for (const r of rows) {
+    if (r.verdict !== "fail" && r.verdict !== "hold") continue;
+    const grp = r.grp as MemoryCheckLens | "recheck";
+    const byVerdict = out[grp] ?? {};
+    const c = byVerdict[r.verdict] ?? { fixed: 0, dismissed: 0, open: 0 };
+    if (r.status === "fixed") c.fixed += Number(r.n);
+    else if (r.status === "dismissed") c.dismissed += Number(r.n);
+    else c.open += Number(r.n);
+    byVerdict[r.verdict] = c;
+    out[grp] = byVerdict;
+  }
+  return out;
+}
+
 /** Shorter lines than this (normalized) never count as overlap: a short line is in too many others. */
-export const OVERLAP_MIN_CHARS = 12;
+const OVERLAP_MIN_CHARS = 12;
 
 /** Whitespace collapsed, list marker dropped; frontmatter, headings and short lines left out. */
 export function meaningfulLines(text: string): string[] {
@@ -210,20 +241,6 @@ export function meaningfulLines(text: string): string[] {
     .filter((l) => l !== "---" && !/^#{1,6}( |$)/.test(l) && !/^[A-Za-z_][\w-]*:( |$)/.test(l))
     .map((l) => l.replace(/^[-*+] /, ""))
     .filter((l) => l.length >= OVERLAP_MIN_CHARS);
-}
-
-/**
- * A non-blank removed line outside a block the text shows as frontmatter; a
- * lone `key: value` counts (indistinguishable), and short lines count.
- */
-export function removedSomething(removed: string | null | undefined): boolean {
-  const lines = (removed ?? "").split("\n").map((l) => l.trim());
-  let start = lines.findIndex((l) => l !== "");
-  if (start !== -1 && lines[start] === "---") {
-    const close = lines.findIndex((l, k) => k > start && l === "---");
-    if (close !== -1) start = close + 1;
-  }
-  return start !== -1 && lines.slice(start).some((l) => l !== "");
 }
 
 /** Does a meaningful line of `quoted` contain, or lie inside, a meaningful line of `diff`? */
@@ -321,126 +338,4 @@ export function pruneMemoryCheckText(db: TomoDb, now: number, days = MEMORY_LEDG
     "UPDATE memory_checks SET lines = NULL, reason = NULL, evidence = NULL, resolution = NULL WHERE first_write_at < ? AND (lines IS NOT NULL OR reason IS NOT NULL OR evidence IS NOT NULL OR resolution IS NOT NULL)",
     cutoff,
   ));
-}
-
-/** A `key: value` line ("City: Boston"). */
-const KEY_VALUE = /^[A-Za-z_][\w -]*:\s+\S/;
-
-/** As meaningfulLines, but a body `key: value` is kept whatever its length. Not what `fixed` is checked by. */
-export function correctionLines(text: string): string[] {
-  let lines = text.split("\n").map((l) => l.replace(/\s+/g, " ").trim());
-  const start = lines.findIndex((l) => l !== "");
-  if (start !== -1 && lines[start] === "---") {
-    const close = lines.findIndex((l, k) => k > start && l === "---");
-    if (close !== -1) lines = [...lines.slice(0, start), ...lines.slice(close + 1)];
-  }
-  return lines
-    .filter((l) => l !== "" && l !== "---" && !/^#{1,6}( |$)/.test(l))
-    .map((l) => l.replace(/^[-*+] /, ""))
-    .filter((l) => l.length >= OVERLAP_MIN_CHARS || KEY_VALUE.test(l));
-}
-
-/** A short line must be equal: "Age: 4" is not inside "Age: 42". */
-function correctionOverlap(a: string, b: string): boolean {
-  const left = correctionLines(a);
-  const right = correctionLines(b);
-  const short = (l: string) => l.length < OVERLAP_MIN_CHARS;
-  return left.some((x) => right.some((y) => (short(x) || short(y) ? x === y : x.includes(y) || y.includes(x))));
-}
-
-/** Marks the correction and returns the write that added the corrected lines, followed back through moves; inside the caller's transaction. */
-export function attributeCorrection(db: TomoDb, id: number): number | undefined {
-  const c = db.get<{ path: string; to_path: string | null; removed: string | null }>("SELECT path, to_path, removed FROM memory_writes WHERE id = ?", id);
-  if (!c) return undefined;
-  const source = c.removed && correctionLines(String(c.removed)).length > 0
-    ? correctedSource(db, id, String(c.to_path ?? c.path), String(c.removed))
-    : undefined;
-  db.run("UPDATE memory_writes SET correction = 1, corrects_write = ? WHERE id = ?", source ?? null, id);
-  return source;
-}
-
-/** How many candidate rows one {@link correctedSource} query reads at a time. */
-const ATTRIBUTION_PAGE = 50;
-
-/** Pages only rows that can matter (moves into followed paths, tools writes with text), on the path indexes, so the cost is those files' history. */
-function correctedSource(db: TomoDb, before: number, path: string, removed: string): number | undefined {
-  const paths = [path];
-  let upper = before;
-  for (;;) {
-    const marks = paths.map(() => "?").join(", ");
-    const page = db.all<{ id: number; origin: string; tool: string; path: string; to_path: string | null; added: string | null }>(
-      `SELECT id, origin, tool, path, to_path, added FROM memory_writes
-       WHERE id < ? AND ((tool = 'move' AND to_path IN (${marks})) OR (tool != 'move' AND path IN (${marks}) AND added IS NOT NULL AND origin != ?))
-       ORDER BY id DESC LIMIT ${ATTRIBUTION_PAGE}`,
-      upper, ...paths, ...paths, OUTSIDE_ORIGIN,
-    );
-    let grew = false;
-    for (const w of page) {
-      upper = Number(w.id);
-      if (w.tool === "move") {
-        // The file was moved here from w.path: from this point back, follow
-        // that path too (the rest of this page was read without it).
-        if (!paths.includes(String(w.path))) {
-          paths.push(String(w.path));
-          grew = true;
-          break;
-        }
-        continue;
-      }
-      if (correctionOverlap(removed, String(w.added))) return Number(w.id);
-    }
-    if (!grew && page.length < ATTRIBUTION_PAGE) return undefined;
-  }
-}
-
-/** The owner's corrections since a time, by what the nightly check had made of the lines they corrected. */
-export interface CorrectionSummary {
-  total: number;
-  /** The write that added the corrected lines was checked and passed (no finding on it). */
-  passed: number;
-  /** It had a finding (any lens), or a re-check finding quoted the corrected lines first. */
-  flagged: number;
-  /** The check never saw it: not checked (yet, or given up on), or no such write in the ledger. */
-  neverSeen: number;
-  /** Who wrote the corrected lines, by origin kind (`turn`, `pass`, …; `unknown`: not in the ledger). */
-  byOrigin: Record<string, number>;
-}
-
-/**
- * Corrections the check recognised (memory_writes.correction) since `since`,
- * attributed. Reads only; throws on a database error.
- */
-export function correctionSummary(db: TomoDb, since: number): CorrectionSummary {
-  const out: CorrectionSummary = { total: 0, passed: 0, flagged: 0, neverSeen: 0, byOrigin: {} };
-  const rows = db.all<{ id: number; at: number; path: string; to_path: string | null; removed: string | null; corrects_write: number | null }>(
-    "SELECT id, at, path, to_path, removed, corrects_write FROM memory_writes WHERE correction = 1 AND at >= ? ORDER BY id", since,
-  );
-  if (rows.length === 0) return out;
-  const sources = new Map<number, { id: number; origin: string; verified: string }>();
-  for (const c of rows) {
-    if (c.corrects_write === null || sources.has(Number(c.corrects_write))) continue;
-    const s = db.get<{ id: number; origin: string; verified: string }>("SELECT id, origin, verified FROM memory_writes WHERE id = ?", Number(c.corrects_write));
-    if (s) sources.set(Number(c.corrects_write), s);
-  }
-  // Which sources have a finding: one pass over the findings' write ids for
-  // all of them, not one per correction.
-  const withFinding = new Set(sources.size === 0 ? [] : db.all<{ id: number }>(
-    "SELECT DISTINCT w.value AS id FROM memory_checks, json_each(memory_checks.write_ids) AS w WHERE w.value IN (SELECT value FROM json_each(?))",
-    JSON.stringify([...sources.keys()]),
-  ).map((r) => Number(r.id)));
-  for (const c of rows) {
-    out.total++;
-    const s = c.corrects_write === null ? undefined : sources.get(Number(c.corrects_write));
-    const [kind = "unknown"] = s ? String(s.origin).split(":") : [];
-    out.byOrigin[kind] = (out.byOrigin[kind] ?? 0) + 1;
-    const onSource = s !== undefined && withFinding.has(Number(s.id));
-    // Indexed by memory_checks_recheck (migration 9).
-    const rechecked = c.removed !== null && db.all<{ lines: string | null }>(
-      "SELECT lines FROM memory_checks WHERE kind = 'recheck' AND path = ? AND created_at < ? AND lines IS NOT NULL", String(c.to_path ?? c.path), Number(c.at),
-    ).some((f) => correctionOverlap(String(f.lines), String(c.removed)));
-    if (onSource || rechecked) out.flagged++;
-    else if (s?.verified === "verified") out.passed++;
-    else out.neverSeen++;
-  }
-  return out;
 }

@@ -54,6 +54,7 @@ import {
 import { createTomoInternalMcpServer } from "../src/mcp/internal-server.js";
 import { MIXED_AUDIENCE_KEY, TurnAudienceRegistry, originAudienceFor } from "../src/agent/audience.js";
 import { log } from "../src/logger.js";
+import { formatTomoEvent } from "../src/tomo-event.js";
 
 installAgentTestHooks();
 
@@ -462,7 +463,7 @@ describe("originAudienceFor", () => {
 });
 
 describe("a memory job's turn (the rollup nudge carrying the pass)", () => {
-  it("is the job's for the memory tools while it runs, and only then; a turn or background work beside it makes it the owner's", async () => {
+  it("is the job's for the memory tools while it runs, and only then; a turn or background work beside it makes it the owner's; an unmarked background turn's is a message's", async () => {
     ownerConfig();
     const agent = new Agent();
     const tg = new MockChannel("telegram");
@@ -490,8 +491,94 @@ describe("a memory job's turn (the rollup nudge carrying the pass)", () => {
     await agent.handleCronMessage("plain job", OWNER);
     await drainQueue(agent);
 
+    // A background turn its producer did not mark (a nudge, a tool's answer) may relay the owner's words.
     expect(seen).toEqual(["pass:2026-12-13", undefined, undefined, undefined]);
     expect(agent.toolPorts.memoryOriginFor(OWNER)).toBeUndefined();
+    await agent.stop();
+  });
+});
+
+describe("the `auto` origin: only a scheduled job's or a heartbeat's turn, marked by what runs it", () => {
+  async function ownerAgent() {
+    ownerConfig();
+    const agent = new Agent();
+    const tg = new MockChannel("telegram");
+    agent.addChannel(tg);
+    await tg.simulateMessage(makeMsg({ chatId: "12345", text: "hi" }));
+    await drainQueue(agent);
+    const seen: Array<string | undefined> = [];
+    mockSdk.responseFn = async () => {
+      seen.push(agent.toolPorts.memoryOriginFor(OWNER));
+      return "NO_REPLY";
+    };
+    return { agent, tg, seen };
+  }
+
+  it("a scheduled job's turn writes as `auto`; with background work in the session it is a message's, as a memory job's is", async () => {
+    const { agent, seen } = await ownerAgent();
+    await agent.handleCronMessage("scheduled job", OWNER, { memoryOrigin: "auto" });
+    const background = vi.spyOn(agentInternals(agent).liveSessionManager, "hasBackgroundWork").mockReturnValue(true);
+    await agent.handleCronMessage("scheduled job beside a subagent", OWNER, { memoryOrigin: "auto" });
+    background.mockRestore();
+    expect(seen).toEqual(["auto", undefined]);
+    await agent.stop();
+  });
+
+  it("a heartbeat's turn writes as `auto`", async () => {
+    const { agent, seen } = await ownerAgent();
+    await agent.handleContinuity("System: Free time.");
+    await drainQueue(agent);
+    expect(seen).toEqual(["auto"]);
+    expect(agent.toolPorts.memoryOriginFor(OWNER)).toBeUndefined();
+    await agent.stop();
+  });
+
+  it("a scheduled turn or a heartbeat handed the owner's own words in a note writes as a message's turn", async () => {
+    const { agent, seen } = await ownerAgent();
+    const queue = (note: string) => agentInternals(agent).pendingNotesQueue.queueNote(OWNER, note);
+    // A message a restart cut short, as its first delivery is written (no retry prefix).
+    const interrupted = () => formatTomoEvent("inbox", "Tomo restarted before answering:\n[Alex]: remember I moved the dentist to Friday", { name: "interrupted" });
+    queue(interrupted());
+    await agent.handleCronMessage("scheduled job", OWNER, { memoryOrigin: "auto" });
+    queue(interrupted());
+    await agent.handleContinuity("System: Free time.");
+    await drainQueue(agent);
+    // A message to a sub-session that was too old to deliver.
+    queue(formatTomoEvent("inbox", "Before Tomo restarted the owner sent this to sub-session s3: use the blue one", { name: "stale-task-message" }));
+    await agent.handleCronMessage("scheduled job", OWNER, { memoryOrigin: "auto" });
+    // What the owner told a sub-session, mirrored into this turn.
+    const mirror = vi.spyOn(agentInternals(agent).wakes, "takeMirrorNote").mockReturnValueOnce({ key: OWNER, prefix: "MIRROR\n\n", upTo: {} });
+    await agent.handleCronMessage("scheduled job", OWNER, { memoryOrigin: "auto" });
+    mirror.mockRestore();
+    // Any other note leaves it a scheduled turn's, and so is the next one with none.
+    queue(formatTomoEvent("inbox", "A build finished.", { name: "notice" }));
+    await agent.handleCronMessage("scheduled job", OWNER, { memoryOrigin: "auto" });
+    await agent.handleContinuity("System: Free time.");
+    await drainQueue(agent);
+    expect(seen).toEqual([undefined, undefined, undefined, undefined, "auto", "auto"]);
+    await agent.stop();
+  });
+
+  it("what the owner typed in the terminal is a message's turn", async () => {
+    const { agent, seen } = await ownerAgent();
+    await agent.handleWatchChat("from the terminal");
+    await drainQueue(agent);
+    expect(seen).toEqual([undefined]);
+    await agent.stop();
+  });
+
+  it("the turn that answers a message a restart cut short is a message's turn", async () => {
+    const { agent, tg, seen } = await ownerAgent();
+    await agentInternals(agent).backgroundTurns.runInterruptedWake(OWNER, "Tomo has just started again. [Alex]: where were we?", { channel: tg, chatId: "12345" });
+    expect(seen).toEqual([undefined]);
+    await agent.stop();
+  });
+
+  it("the turn the CLI starts when a subagent the owner asked for finishes is a message's turn", async () => {
+    const { agent } = await ownerAgent();
+    const request = agentInternals(agent).backgroundTurns.createUnownedTurnRequest(OWNER)!;
+    expect(agent.toolPorts.memoryOriginFor(OWNER)).toBeUndefined();
+    await request.resolve("the subagent finished");
     await agent.stop();
   });
 });

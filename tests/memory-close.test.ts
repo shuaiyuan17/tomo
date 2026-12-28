@@ -828,6 +828,51 @@ describe("tomo memory status and tomo memory checks", () => {
     expect(memoryStatusReport({ ...opts, act: true })).toContain("Nightly check (act: the daily memory pass settles open findings, urgent ones get a note at once)");
   });
 
+  it("status counts how the last 14 days' findings ended, by lens and verdict, re-check findings apart", () => {
+    const set = (id: number, status: string) => db().run("UPDATE memory_checks SET status = ? WHERE id = ?", status, id);
+    set(finding("a.md", "evidence"), "fixed");
+    set(finding("a.md", "evidence"), "fixed");
+    set(finding("a.md", "evidence"), "dismissed");
+    set(finding("a.md", "evidence", { verdict: "hold" }), "dismissed");
+    set(finding("a.md", "evidence", { verdict: "hold" }), "waiting-owner");
+    set(finding("a.md", "evidence", { verdict: "hold" }), "parked");
+    finding("b.md", "temporal", { verdict: "hold" });
+    set(finding("c.md", "placement", { at: now - 13 * DAY }), "dismissed");
+    // Before the window: not counted.
+    set(finding("c.md", "preservation", { at: now - 14 * DAY }), "fixed");
+    const recheck = (verdict: "fail" | "hold") => checks.insertMemoryChecks(db(), null, now, [{
+      kind: "recheck", writeIds: [], firstWriteAt: now, path: "d.md", lens: "temporal", verdict, reason: "r",
+    }])[0];
+    set(recheck("fail"), "fixed");
+    recheck("fail");
+    set(recheck("hold"), "dismissed");
+    closeSharedTomoDbs();
+    const out = memoryStatusReport({ dbPath: DB, memoryDir: MEM, missedPath: join(ROOT, "data", "missed.jsonl"), now: new Date(now) });
+    expect(out.split("\n")).toContain(
+      "Findings of the last 14 days by lens (fixed / dismissed / still open; many dismissed: that lens raises false alarms): evidence: fail 2/1/0, hold 0/1/2; temporal: hold 0/0/1; placement: fail 0/1/0; re-check: fail 1/0/1, hold 0/1/0",
+    );
+  });
+
+  it("status says none when the last 14 days have no findings", () => {
+    finding("a.md", "evidence", { at: now - 20 * DAY });
+    closeSharedTomoDbs();
+    const out = memoryStatusReport({ dbPath: DB, memoryDir: MEM, missedPath: join(ROOT, "data", "missed.jsonl"), now: new Date(now) });
+    expect(out.split("\n")).toContain("Findings of the last 14 days by lens (fixed / dismissed / still open; many dismissed: that lens raises false alarms): none");
+  });
+
+  it("status counts every finding as on changes in a database from before re-check findings", () => {
+    finding("a.md", "temporal");
+    db().transaction(() => {
+      db().run("DROP INDEX memory_checks_recheck");
+      db().run("ALTER TABLE memory_checks DROP COLUMN kind");
+      for (const t of ["memory_rechecks", "memory_outside_scan", "memory_file_versions"]) db().run(`DROP TABLE ${t}`);
+    });
+    closeSharedTomoDbs();
+    const out = memoryStatusReport({ dbPath: DB, memoryDir: MEM, missedPath: join(ROOT, "data", "missed.jsonl"), now: new Date(now) });
+    expect(out.split("\n")).toContain("Findings of the last 14 days by lens (fixed / dismissed / still open; many dismissed: that lens raises false alarms): temporal: fail 0/0/1");
+    expect(out).toContain("Outside edits and re-check: not in the database yet (restart Tomo)");
+  });
+
   it("checks: status and days shown; --all adds the closed ones with how they were closed", () => {
     const a = finding("a.md", "temporal");
     const b = finding("b.md", "temporal");

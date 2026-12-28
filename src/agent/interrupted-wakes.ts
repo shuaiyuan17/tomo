@@ -14,7 +14,7 @@ import { INTERRUPTED_NOTE_MARKER, type PendingNotesQueue } from "./pending-notes
 export interface InterruptedWakesDeps {
   inbox(): DurableInbox | undefined;
   router: Pick<OwnerRouter, "isAllowed" | "ownerSessionKey">;
-  pauses: Pick<PauseStore, "isPaused">;
+  pauses: Pick<PauseStore, "state">;
   pendingNotesQueue: Pick<PendingNotesQueue, "peekNotes">;
   getChannel(name: string): Channel | undefined;
   /** The owner's session a group is summoned into now, if any (its own session's turns go there). */
@@ -81,6 +81,11 @@ export class InterruptedWakes {
         inbox.clearWake(key);
         continue;
       }
+      if (isGroupSessionKey(key) && this.deps.pauses.state(key) === "unknown") {
+        // pauses.json could not be read: the mark stays for a start that can read it.
+        log.info({ sessionKey: key }, "Interrupted-message wake held: whether the group is paused is unknown (pauses.json could not be read)");
+        continue;
+      }
       if (target.channel.reachable?.() === false) {
         // Still retrying: an answer sent now would fail and use the note up. The
         // mark stays for a later start; the session's next turn reads the note meanwhile.
@@ -124,7 +129,7 @@ export class InterruptedWakes {
     // A passive-listen group's chatter: the cut turn was most likely to stay silent.
     if (!mark.mentioned) return "Tomo was not addressed";
     if (!this.deps.router.isAllowed(mark.inbound.channel, mark.inbound.chatId)) return "group not allowlisted";
-    if (this.deps.pauses.isPaused(key)) return "group paused";
+    if (this.deps.pauses.state(key) === "paused") return "group paused";
     if (this.deps.summonedDmKeyForGroupSession(key)) return "group summoned into the owner's session";
     return undefined;
   }

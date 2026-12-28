@@ -5,7 +5,7 @@ vi.mock("../src/sleep.js", async (importOriginal) => (await import("./helpers/re
 vi.mock("../src/db/sqlite.js", async (importOriginal) => (await import("./helpers/store-db-seam.js")).seamSqlite(await importOriginal()));
 
 import { EIO, enumerate, expectStoreCodes, fsReadPoints, KILL_AFTER, KILL_BEFORE, type Allowed, type Injection, type Scenario } from "./helpers/store-harness.js";
-import { REGISTRY_SCENARIOS, X1, type RegCtx } from "./helpers/store-registry.js";
+import { REGISTRY_SCENARIOS, type RegCtx } from "./helpers/store-registry.js";
 
 /**
  * The session registry and what a start does to it, killed just before and
@@ -24,10 +24,6 @@ async function expectRun(s: Scenario<RegCtx>, inj: Injection, allowed: Record<st
   expect(runs).toBeGreaterThanOrEqual(minRuns);
 }
 
-/** R1: the old link retired by the first save, the new one never linked: every point from the first rename to the second. */
-const R1_KILL: Record<string, Allowed> = {
-  mixed: { id: "R1", at: ["chmod:registry.tmp", "fsync:dir", "fsync:registry.tmp", "open-w:registry.tmp", "rename:registry", "write:registry.tmp"] },
-};
 /** N1: each start killed inside a recovery from `.bak` leaves one more hard link to the bad file. */
 const N1_BEFORE: Record<string, Allowed> = {
   "corrupt-pileup": { id: "N1", at: ["chmod:registry.tmp", "fsync:registry.tmp", "open-w:registry.tmp", "rename:registry", "write:registry.tmp"] },
@@ -35,20 +31,13 @@ const N1_BEFORE: Record<string, Allowed> = {
 const N1_AFTER: Record<string, Allowed> = {
   "corrupt-pileup": { id: "N1", at: ["chmod:registry.tmp", "fsync:registry.tmp", "link:registry.corrupt", "open-w:registry.tmp", "write:registry.tmp"] },
 };
-/** R2: an expired file the cleanup could not see or delete is forgotten with its entry, and stays on disk. */
-const R2_READ: Record<string, Allowed> = {
-  [`forgot:${X1}`]: { id: "R2", at: ["exists:session"] },
-  [`expired-kept:${X1}`]: { id: "R2", at: ["exists:session"] },
-};
-/** R3: an `existsSync` that fails reads as "no transcript": the re-key moves nothing and the history stays under the old name. */
-const R3: Record<string, Allowed> = { "unreadable-transcript": { id: "R3", at: ["exists:transcript"] } };
 
 const S = REGISTRY_SCENARIOS;
 
-describe("link over a linked session (two saves)", () => {
-  it("killed before each write point", () => expectRun(S.LINK_NEW, KILL_BEFORE, R1_KILL, 20));
-  it("killed after each write point", () => expectRun(S.LINK_NEW, KILL_AFTER, R1_KILL, 20));
-  it("EIO at each read point", () => expectRun(S.LINK_NEW, EIO, {}, 8, fsReadPoints));
+describe("link over a linked session (one save)", () => {
+  it("killed before each write point", () => expectRun(S.LINK_NEW, KILL_BEFORE, {}, 16));
+  it("killed after each write point", () => expectRun(S.LINK_NEW, KILL_AFTER, {}, 16));
+  it("EIO at each read point", () => expectRun(S.LINK_NEW, EIO, {}, 6, fsReadPoints));
 });
 
 describe.each([
@@ -71,14 +60,14 @@ describe.each([
 describe("re-key (transcripts, ledger, notes database, registry), then the retry", () => {
   it("killed before each write point", () => expectRun(S.REKEY, KILL_BEFORE, {}, 30));
   it("killed after each write point", () => expectRun(S.REKEY, KILL_AFTER, {}, 30));
-  it("EIO at each read point", () => expectRun(S.REKEY, EIO, R3, 20, fsReadPoints));
+  it("EIO at each read point", () => expectRun(S.REKEY, EIO, {}, 20, fsReadPoints));
 });
 
 describe("expiry cleanup at start", () => {
   it("killed before each write point", () => expectRun(S.CLEANUP, KILL_BEFORE, {}, 30));
   it("killed after each write point", () => expectRun(S.CLEANUP, KILL_AFTER, {}, 30));
-  // A failed read of the registry deletes nothing (`cleaned-unreadable` never shows); a failed `existsSync` of the expired file is R2.
-  it("EIO at each read point", () => expectRun(S.CLEANUP, EIO, R2_READ, 12, fsReadPoints));
+  // A failed read of the registry deletes nothing (`cleaned-unreadable` never shows).
+  it("EIO at each read point", () => expectRun(S.CLEANUP, EIO, {}, 12, fsReadPoints));
 });
 
 describe("recovery from .bak at start", () => {

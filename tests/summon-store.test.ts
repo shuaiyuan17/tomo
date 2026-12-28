@@ -71,6 +71,8 @@ describe("SummonStore", () => {
 
     // Removed as a side effect — second lookup reports nothing
     expect(store.get("telegram:-987", 2600)).toEqual({});
+    // And from disk: a restart does not report it again.
+    expect(new SummonStore(FILE, 1000).keys()).toEqual([]);
   });
 
   it("touch resets the expiry clock", () => {

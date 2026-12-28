@@ -90,16 +90,26 @@ describe("an owner notice its first chat refuses", () => {
     await agent.stop();
   });
 
-  // A send that may have arrived is not sent again elsewhere.
-  it("is not sent twice when the failure leaves it unknown whether it arrived", async () => {
+  // A notice twice is cheaper than none: one that may have arrived goes to the next chat too.
+  it("goes to the owner's next chat also when the failure leaves it unknown whether it arrived", async () => {
     resetConfig({ owner: { name: "alex", telegram: ["111"], imessage: ["alex@example.com"] } });
     const agent = new Agent();
     agent.addChannel(new RefusingChannel("telegram", new Error("socket hang up")));
     const imessage = new MockChannel("imessage");
     agent.addChannel(imessage);
     await agent.start();
-    await expect(agent.notifyOwner("hello" as never)).rejects.toThrow("socket hang up");
-    expect(imessage.sent).toEqual([]);
+    await expect(agent.notifyOwner("hello" as never)).resolves.toBe(true);
+    expect(imessage.sent.map((m) => m.chatId)).toEqual(["alex@example.com"]);
+    await agent.stop();
+  });
+
+  it("throws the last chat's failure when every chat's send failed", async () => {
+    resetConfig({ owner: { name: "alex", telegram: ["111"], imessage: ["alex@example.com"] } });
+    const agent = new Agent();
+    agent.addChannel(new RefusingChannel("telegram", new Error("socket hang up")));
+    agent.addChannel(new RefusingChannel("imessage", new Error("imsg child died")));
+    await agent.start();
+    await expect(agent.notifyOwner("hello" as never)).rejects.toThrow("imsg child died");
     await agent.stop();
   });
 });

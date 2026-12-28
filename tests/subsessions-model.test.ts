@@ -761,6 +761,10 @@ const REGRESSIONS: Array<[Op[], Partial<SubsessionConfig>]> = [
   [[{ k: "spawn" }, { k: "tool", t: 0 }, { k: "finish", t: 0 }, { k: "faultStore", n: 1, skip: 1 }, { k: "end", t: 0, how: "ok" }], { maxRunning: 1 }],
   // task_ask, then the turn fails: a restart must not end the wait for the owner.
   [[{ k: "ask", t: 0 }, { k: "end", t: 0, how: "fail" }, { k: "crash", downMs: 1_000 }], { maxRunning: 1 }],
+  // task_finish in a first turn a crash cuts short; the answer turn to a note reopens, asks and completes: a restart must not end that wait.
+  [[{ k: "finish", t: 0 }, { k: "note", t: 0 }, { k: "crash", downMs: 1_000 }, { k: "reopen", t: 0 }, { k: "ask", t: 0 }, { k: "end", t: 0, how: "ok" }, { k: "crash", downMs: 1_000 }], { maxRunning: 1 }],
+  // A completed turn's result cannot be written, then the quota gate pauses the task: after a restart its input still goes out marked as possibly seen.
+  [[{ k: "note", t: 0 }, { k: "end", t: 0, how: "ok" }, { k: "faultStore", n: 1, skip: 0 }, { k: "quota", pct: 95 }, { k: "end", t: 0, how: "ok" }, { k: "advance", ms: 31 * 60_000 }, { k: "crash", downMs: 1_000 }], { maxRunning: 1 }],
 ];
 
 const cfgArb: fc.Arbitrary<Partial<SubsessionConfig>> = fc.record({

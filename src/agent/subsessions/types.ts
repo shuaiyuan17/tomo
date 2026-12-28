@@ -234,7 +234,7 @@ export interface SubsessionRecord {
   activeAtOwnerInputMs?: number;
   /** A restart cut its work short: the next turn is a resume (check side effects first). Cleared by a completed turn. */
   resumeNeeded: boolean;
-  /** The start event (brief + the owner's words) reached a completed turn. */
+  /** A turn of it completed, so its conversation holds the start event (brief + the owner's words) and what it did. */
   startDelivered: boolean;
   /** Restarts in a row that cut it short with no completed turn between. */
   interruptStreak: number;

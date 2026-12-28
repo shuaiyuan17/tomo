@@ -1,5 +1,5 @@
 import { isRecord } from "../is-record.js";
-import { KeyedJsonFile } from "./keyed-json-file.js";
+import { KeyedJsonFile, type UnsavedReason } from "./keyed-json-file.js";
 
 export interface SummonEntry {
   /** Lowercased identity name whose dm: session owns the group. */
@@ -44,13 +44,28 @@ export class SummonStore {
     return this.file.isUnreadable();
   }
 
-  /** Active entry under `entry`, or a just-lapsed one under `expired` (removed as a side effect). */
+  /** The last summons change is not on disk: it holds only until the daemon restarts. */
+  hasUnsaved(): boolean {
+    return this.file.hasUnsaved();
+  }
+
+  unsavedReason(): UnsavedReason | undefined {
+    return this.file.unsavedReason();
+  }
+
+  /**
+   * Active entry under `entry`, or a just-lapsed one under `expired` (removed
+   * as a side effect). Asked for every group message, so it also writes again
+   * a change whose save failed (throttled): a dismissed group's own messages
+   * carry its dismissal to disk.
+   */
   get(rawKey: string, now = Date.now()): { entry?: SummonEntry; expired?: SummonEntry } {
+    this.file.retryUnsaved(this.summons, now);
     const entry = this.summons.get(rawKey);
     if (!entry) return {};
     if (this.expiryMs > 0 && now - entry.lastActivityAt > this.expiryMs) {
       this.summons.delete(rawKey);
-      this.file.save(this.summons);
+      this.file.save(this.summons, now);
       return { expired: entry };
     }
     return { entry };
@@ -63,12 +78,12 @@ export class SummonStore {
 
   set(rawKey: string, identity: string, now = Date.now()): void {
     this.summons.set(rawKey, { identity, summonedAt: now, lastActivityAt: now });
-    this.file.save(this.summons);
+    this.file.save(this.summons, now);
   }
 
-  delete(rawKey: string): boolean {
+  delete(rawKey: string, now = Date.now()): boolean {
     const deleted = this.summons.delete(rawKey);
-    if (deleted) this.file.save(this.summons);
+    if (deleted) this.file.save(this.summons, now);
     return deleted;
   }
 
@@ -80,7 +95,7 @@ export class SummonStore {
     const lastPersisted = this.lastPersistedTouch.get(rawKey) ?? 0;
     if (now - lastPersisted >= TOUCH_PERSIST_INTERVAL_MS) {
       this.lastPersistedTouch.set(rawKey, now);
-      this.file.save(this.summons);
+      this.file.save(this.summons, now);
     }
   }
 }

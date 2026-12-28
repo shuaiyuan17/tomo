@@ -168,6 +168,37 @@ describe("SubsessionService start: restart recovery and reconcile", () => {
     expect(h.store.get(id)).toMatchObject({ status: "waiting", waitingOn: "owner" });
   });
 
+  it("keeps a task waiting for the owner across a restart when it asked in an answer turn that completed after its first turn was cut short", async () => {
+    // The first turn called task_finish and a crash cut it short; after the
+    // restart the turn answering a note completed, reopening and asking.
+    const h = harness({}, async (turn, hh) => {
+      await hh.service.reopen(turn.key);
+      await hh.service.ask(turn.key, "which one?");
+      return { ok: true };
+    });
+    const t = h.store.create({ parentKey: "dm:owner", title: "t", brief: "b" });
+    h.store.transition(t.id, "start");
+    h.store.transition(t.id, "finish", { patch: (r) => { r.report = "R"; r.reportDelivered = true; } });
+    h.store.update(t.id, (r) => { appendInput(r, "a note from the main session", HARNESS); });
+    h.registry.add(t.sessionKey);
+    h.sdk.add(t.sessionKey);
+    h.service.start();
+    await flush();
+    expect(h.turns).toHaveLength(1);
+    expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", pendingInput: [], startDelivered: true });
+    h.service.stop();
+    // The process restarts: the completed wait stands, and no turn runs.
+    const h2 = harness();
+    h2.registry.add(t.sessionKey);
+    h2.sdk.add(t.sessionKey);
+    h2.service.start();
+    await flush();
+    expect(h2.turns).toHaveLength(0);
+    expect(h2.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", interruptStreak: 0 });
+    expect(h2.store.get(t.id)?.askViaMain?.text).toBe("which one?");
+    h2.service.stop();
+  });
+
   it("wakes the owning session again at start for a delivered report whose note is still unread", () => {
     const h = harness();
     seed(h, "finished", (s, i) => s.update(i, (r) => { r.reportDelivered = true; }));

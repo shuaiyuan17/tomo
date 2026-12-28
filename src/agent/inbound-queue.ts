@@ -107,7 +107,7 @@ export class SteeringGate {
 export interface InboundQueueDeps {
   sessionQueue: Pick<SessionQueue, "enqueue">;
   router: Pick<OwnerRouter, "isAllowed" | "resolve">;
-  pauses: Pick<PauseStore, "isPaused">;
+  pauses: Pick<PauseStore, "state">;
   custody: InboxCustody;
   transcript: Pick<InboundTranscript, "recordInboundItems">;
   deferredTurns: Pick<DeferredGroupTurns, "place" | "add" | "drainForShutdown">;
@@ -208,16 +208,21 @@ export class InboundQueue {
   }
 
   private async runInboundItems(items: InboundItem[], steer: boolean): Promise<void> {
-    const allowed = items.filter((it) =>
-      this.deps.router.isAllowed(it.channel.name, it.message.chatId)
-      && !((it.message.isGroup ?? false) && this.deps.pauses.isPaused(rawSessionKey(it.channel.name, it.message.chatId))));
-    if (allowed.length < items.length) {
-      log.debug({ dropped: items.length - allowed.length }, "Batched items dropped (no longer in allowlist, or group paused)");
+    const pause = (it: InboundItem) => (it.message.isGroup ?? false) ? this.deps.pauses.state(rawSessionKey(it.channel.name, it.message.chatId)) : "clear";
+    // A group whose pause is unknown (pauses.json unreadable): neither run nor
+    // dropped. Its inbox rows stay as they are for a start that can read the
+    // file; nothing retries them this run.
+    const held = items.filter((it) => pause(it) === "unknown");
+    if (held.length > 0) log.warn({ held: held.length }, "Group messages held, not answered: pauses.json could not be read, so whether the group is paused is unknown; they wait for a start that can read it");
+    const allowed = items.filter((it) => !held.includes(it)
+      && this.deps.router.isAllowed(it.channel.name, it.message.chatId)
+      && pause(it) !== "paused");
+    const dropped = items.filter((it) => !held.includes(it) && !allowed.includes(it));
+    if (dropped.length > 0) {
+      log.debug({ dropped: dropped.length }, "Batched items dropped (no longer in allowlist, or group paused)");
     }
-    for (const item of items) {
-      if (!allowed.includes(item)) item.channel.settleMessage?.(item.message.id, "refused");
-    }
-    this.deps.custody.inbox?.markDone(inboxIdsOf(items.filter((item) => !allowed.includes(item))));
+    for (const item of dropped) item.channel.settleMessage?.(item.message.id, "refused");
+    this.deps.custody.inbox?.markDone(inboxIdsOf(dropped));
     const routed = allowed.map((item) => this.rerouteQueuedItemToActiveSummon(item));
     const [received] = allowed;
     const [first] = routed;

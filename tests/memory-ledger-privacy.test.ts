@@ -78,6 +78,7 @@ describe("the memory ledger's privacy boundary", () => {
       "src/mcp/verify-tools.ts",
       "src/memory/checks.ts",
       "src/memory/close.ts",
+      "src/memory/missed-pass.ts",
       "src/memory/recheck.ts",
       "src/memory/status.ts",
       "src/memory/store.ts",

@@ -93,9 +93,10 @@ describe("lcm tools", () => {
   let reserveCalls: string[] = [];
   let finished: unknown[] = [];
   let untriggered: unknown[] = [];
-  beforeEach(() => { reserveCalls = []; finished = []; untriggered = []; drain.fails = false; });
+  let rolledDays: string[] = [];
+  beforeEach(() => { reserveCalls = []; finished = []; untriggered = []; rolledDays = []; drain.fails = false; });
 
-  function tool(opts: { noSessionId?: boolean; backgroundTasks?: number; workspaceDir?: string; name?: string } = {}): ToolHandle {
+  function tool(opts: { noSessionId?: boolean; backgroundTasks?: number; workspaceDir?: string; name?: string; dayNoteThrows?: boolean } = {}): ToolHandle {
     const tools = buildLcmTools({
       sdkSessionIdFor: () => (opts.noSessionId ? undefined : sessionId),
       sdkSessionsDir,
@@ -109,12 +110,22 @@ describe("lcm tools", () => {
           : { ok: true, key: "telegram:-100", reservationId: "r-1" };
       },
       finishCompact: (r, u) => { finished.push(r); if (u) untriggered.push(u); },
+      dailyRolledUp: (day) => { rolledDays.push(day); if (opts.dayNoteThrows) throw new Error("no database"); },
     }) as unknown as ToolHandle[];
     const name = opts.name ?? "lcm_rollup";
     const found = tools.find((t) => t.name === name);
     if (!found) throw new Error(`${name} not registered`);
     return found;
   }
+
+  it("reports the day a daily block was written for, once it is written; a failure there does not fail the rollup", async () => {
+    // Refused: nothing written, nothing reported.
+    await tool({ backgroundTasks: 2 }).handler({ level: "daily", period: "2026-09-08", summary: "9/8." }, {});
+    expect(rolledDays).toEqual([]);
+    const res = await tool({ dayNoteThrows: true }).handler({ level: "daily", period: "2026-09-08", summary: "9/8: two exchanges." }, {});
+    expect(JSON.parse(res.content[0]!.text)).toMatchObject({ status: "ok", blockTag: "daily 2026-09-08" });
+    expect(rolledDays).toEqual(["2026-09-08"]);
+  });
 
   it("writes the block, archives the period, and leaves the reload trigger — like the CLI", async () => {
     const res = await tool().handler({ level: "daily", period: "2026-09-08", summary: "9/8: two exchanges." }, {});

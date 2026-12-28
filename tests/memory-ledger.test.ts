@@ -14,6 +14,8 @@ afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 const { MemoryStore } = await import("../src/memory/store.js");
 const { MemoryLedger, lineDiff, capLines, countMissedWrites, pruneMemoryLedgerText, MEMORY_LEDGER_TEXT_MAX_BYTES, MEMORY_LEDGER_TEXT_DAYS } = await import("../src/memory/ledger.js");
 const { MemoryRuns, decisiveRun, readMemoryRuns, SKIP_FORCED_COMPACTION } = await import("../src/memory/runs.js");
+const { noteDailyRollupWithoutPass } = await import("../src/memory/missed-pass.js");
+const { isOwnerAudienceNote } = await import("../src/tomo-event.js");
 const { memoryStatusReport } = await import("../src/memory/status.js");
 const { memoryStatusRefusal } = await import("../src/cli/memory.js");
 const { openTomoDb, closeSharedTomoDbs } = await import("../src/db/index.js");
@@ -405,6 +407,41 @@ describe("tomo memory status", () => {
     expect(out).toContain("Topic files without a description: 2 of 4 listed");
     // Counts and sizes only: no memory text.
     expect(out).not.toMatch(/- x|no frontmatter/);
+  });
+
+  it("a past day the model rolled up before its pass: recorded as skipped with the reason, and the next turn asked for the pass, once", () => {
+    const runs = new MemoryRuns({ dbPath, now: () => now });
+    const notes: Array<[string, string]> = [];
+    let kept = true;
+    const queue = { queueNote: (key: string, note: string) => { if (kept) notes.push([key, note]); return kept; } };
+    const deps = { runs, today: () => "2026-12-14" };
+    const rolled = (key: string, day: string) => noteDailyRollupWithoutPass(queue, key, day, deps);
+
+    // Not the owner's DM, and not a past day: nothing to make up.
+    rolled("telegram:-100", "2026-12-12");
+    rolled("task:s3", "2026-12-12");
+    rolled("dm:alex", "2026-12-14");
+    // A day whose pass is on record (the rollup runner's own nudge begins the run before its turn).
+    runs.begin("pass", "2026-12-13");
+    rolled("dm:alex", "2026-12-13");
+    expect(notes).toEqual([]);
+    expect([runs.has("pass", "2026-12-13"), runs.has("pass", "2026-12-12"), runs.has("upkeep", "2026-12-13")]).toEqual([true, false, false]);
+
+    // The note could not be kept: no record that claims the next turn was asked.
+    kept = false;
+    rolled("dm:alex", "2026-12-12");
+    expect(runs.has("pass", "2026-12-12")).toBe(false);
+    kept = true;
+    rolled("dm:alex", "2026-12-12");
+    rolled("dm:alex", "2026-12-12");
+    expect(notes).toHaveLength(1);
+    expect(notes[0][0]).toBe("dm:alex");
+    // The pinned, owner-only note the forced compaction's make-up pass uses: kept across a restart, never shown to a group.
+    expect(notes[0][1]).toContain('<tomo-event type="force-compacted" name="memory-pass"');
+    expect(isOwnerAudienceNote(notes[0][1])).toBe(true);
+    expect(notes[0][1]).toContain("The daily rollup of 2026-12-12 was written without the daily memory pass");
+    expect(notes[0][1]).toContain("browse it with recall_conversation");
+    expect(report()).toMatch(/^2026-12-12\s+skipped \(its rollup was written before the pass ran; the next turn is asked for it\)/m);
   });
 
   it("says what it could not read instead of showing zero", () => {

@@ -174,6 +174,11 @@ export class Agent {
     return this.parts.contextNudger.requestCompact(sessionKey, onSettled);
   }
 
+  /** What a context nudge on the owner's DM tries first (ContextNudger.dueDailyRollup). */
+  setDueDailyRollup(run: (sessionKey: string) => Promise<boolean>): void {
+    this.parts.contextNudger.dueDailyRollup = run;
+  }
+
   /** A browser just read the sub-sessions. */
   subsessionsViewed(): void { this.parts.subsessionWiring.viewed(); }
   /** Be told whenever the sub-session table changes; returns the unsubscribe. */

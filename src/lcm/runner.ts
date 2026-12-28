@@ -379,6 +379,7 @@ export class RollupRunner {
   start(): void {
     log.info("Rollup runner started (hourly)");
     this.closeInterrupted();
+    this.agent.setDueDailyRollup?.((sessionKey) => this.rollUpDueDaily(sessionKey));
     this.initialTimer = setTimeout(() => this.runCheckAll(), INITIAL_DELAY_MS);
     this.timer = setInterval(() => this.runCheckAll(), CHECK_INTERVAL_MS);
   }
@@ -437,9 +438,31 @@ export class RollupRunner {
     }
   }
 
-  private async checkAllSessions(): Promise<void> {
+  /**
+   * A context nudge found the owner's DM over its threshold: when a past
+   * day's rollup is due there, it is nudged for now, with its memory pass,
+   * rather than left for the hour's check, by which time the model has
+   * rolled the day up from the context nudge and the pass has nothing to
+   * read. Outside the daytime hours too: a turn has just ended. Every other
+   * rule of the check holds (one at a time, cooldown, deferrals, the room
+   * the pass needs). Resolves true when the rollup landed.
+   */
+  async rollUpDueDaily(sessionKey: string): Promise<boolean> {
+    if (this.checking) return false;
+    this.checking = true;
+    try {
+      return await this.checkAllSessions({ sessionKey, level: "daily" });
+    } finally {
+      this.checking = false;
+    }
+  }
+
+  /** `only`: that session's due rollups of that level alone. Resolves true when a rollup landed. */
+  private async checkAllSessions(only?: { sessionKey: string; level: DuePromotion["level"] }): Promise<boolean> {
     const now = Date.now();
+    let anyLanded = false;
     for (const [sessionKey, sdkSessionId] of this.agent.listActiveSessions()) {
+      if (only && sessionKey !== only.sessionKey) continue;
       // Skip sessions on SDK auto-compact (groups with
       // config.lcm.groupCompactStyle="sdk").
       if (!usesLcmCompact(sessionKey)) continue;
@@ -464,7 +487,7 @@ export class RollupRunner {
       // A memory run begun for this nudge and not finished yet (closed as failed if anything throws).
       let runId: number | undefined;
       try {
-        const due = findDuePromotions(sdkSessionId, config.sdkSessionsDir);
+        const due = findDuePromotions(sdkSessionId, config.sdkSessionsDir).filter((p) => !only || p.level === only.level);
         if (due.length === 0) continue;
 
         const fresh = due.filter((p) => {
@@ -536,6 +559,7 @@ export class RollupRunner {
           runId = undefined;
         }
         if (landed) {
+          anyLanded = true;
           this.memoryStepFailed.delete(cooldownKey);
         } else if (hasStep && !droppedForSummon) {
           this.memoryStepFailed.add(cooldownKey);
@@ -559,6 +583,7 @@ export class RollupRunner {
         log.warn({ err, sessionKey }, "Rollup check failed");
       }
     }
+    return anyLanded;
   }
 }
 

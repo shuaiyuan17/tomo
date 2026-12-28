@@ -104,6 +104,11 @@ export class MemoryRuns {
     });
   }
 
+  /** Is any run of this job on record for the period? Undefined when it can't be read. */
+  has(job: MemoryRunJobName, period: string): boolean | undefined {
+    return this.guarded<boolean | undefined>("read a period's runs", undefined, (db) => db.get("SELECT 1 FROM memory_runs WHERE job = ? AND period = ? LIMIT 1", job, period) !== undefined);
+  }
+
   /** The highest run id so far (0 for none), or undefined when it can't be read. */
   lastRunId(): number | undefined {
     return this.guarded<number | undefined>("read the last run id", undefined, (db) => Number(db.get<{ id: number | null }>("SELECT max(id) AS id FROM memory_runs")?.id ?? 0));

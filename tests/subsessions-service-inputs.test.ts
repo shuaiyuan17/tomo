@@ -627,6 +627,61 @@ describe("SubsessionService: append-only inputs and one recovery phase", () => {
     }
   });
 
+  it("still says a turn's inputs may have been seen after a restart, when its result could not be written and a pause followed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: new Date("2026-11-01T00:00:00Z") });
+    try {
+      let failNext = false;
+      const h = harness({}, working(() => { failNext = true; }));
+      const realUpdate = h.store.update.bind(h.store);
+      h.store.update = ((...args: Parameters<typeof realUpdate>) => {
+        if (failNext) { failNext = false; throw new Error("disk full"); }
+        return realUpdate(...args);
+      }) as typeof realUpdate;
+      h.service.start();
+      const t = h.store.create({ parentKey: "dm:owner", title: "t", brief: "b" });
+      h.registry.add(t.sessionKey);
+      h.sdk.add(t.sessionKey);
+      h.service.relay(t.id, "the owner's ask");
+      h.service.schedule();
+      await flush();
+      expect(h.turns).toHaveLength(1);
+      // The retry finds the usage window at its limit: the task pauses holding the input.
+      h.quota = { window: "five_hour", percent: 95, resetsAt: Date.now() + SETTLE_RETRY_MS + 60_000 };
+      vi.advanceTimersByTime(SETTLE_RETRY_MS);
+      await flush();
+      expect(h.turns).toHaveLength(1);
+      expect(h.store.get(t.id)).toMatchObject({ status: "waiting", waitingOn: "owner", pausedBy: { kind: "quota" }, seenThrough: 1 });
+      h.service.stop();
+      // Restarted; once the window resets the task goes on, told it may have acted on the input already.
+      const h2 = harness({}, working((turn, hh) => hh.service.finish(turn.key, "ok")));
+      h2.registry.add(t.sessionKey);
+      h2.sdk.add(t.sessionKey);
+      h2.service.start();
+      vi.advanceTimersByTime(10 * 60_000);
+      await flush();
+      expect(h2.turns).toHaveLength(1);
+      expect(h2.turns[0].prompt).toContain("the owner's ask");
+      expect(h2.turns[0].prompt).toContain('type="subsession-redelivery"');
+      h2.service.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a pause marks nothing seen that no turn carried", async () => {
+    const h = harness({}, working((turn, hh) => {
+      // Arrives during the turn, which does not carry it; the next turn is gated.
+      hh.service.relay("s1", "a later note");
+      hh.quota = 95;
+    }));
+    h.service.start();
+    spawn(h);
+    await flush();
+    expect(h.turns).toHaveLength(1);
+    expect(h.store.get("s1")).toMatchObject({ status: "waiting", pausedBy: { kind: "quota" }, heldThrough: 1, seenThrough: 0 });
+    h.service.stop();
+  });
+
   it("consumes only the inputs a turn carried, not ones that arrived during it", async () => {
     let n = 0;
     const h = harness({}, working((turn, hh) => {

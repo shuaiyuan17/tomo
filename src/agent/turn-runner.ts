@@ -16,7 +16,7 @@ import { EMPTY_REPLY, STEER_MERGED, SdkResultError, SharedPromptUnavailableError
 import type { SuppressedErrorFacts } from "./owner-error-notice.js";
 import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, judgeResponse, type JoinedResponse } from "./text-utils.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
-import { isNothingSent } from "../channels/types.js";
+import { DEFAULT_BLOCK_RETRY_DELAY_MS, blockRetryDelay, retryableBlockFailure } from "./block-resend.js";
 import { saidBlocks } from "../sessions/said-blocks.js";
 import type { SaidBlock } from "../sessions/types.js";
 import { type BlockTranscriptSlot, createOrderedBlockTranscript, DELIVERY_FAILED_MARKER, NOT_DELIVERED_MARKER, SHUTDOWN_NOT_PROCESSED } from "./block-transcript.js";
@@ -163,30 +163,6 @@ export type TurnDelivery = ReplyTurnDelivery | SendTurnDelivery | DeferredSendTu
 const CUT_OFF_JOIN_MAX_CHARS = 3000;
 /** Error text already sent under a cut-off reply, per turn: joined requests share the error object. */
 const cutOffErrorShown = new WeakMap<SdkResultError, Map<string, string>>();
-
-/** Default pause before re-sending a block the channel says never went out. */
-const DEFAULT_BLOCK_RETRY_DELAY_MS = 1_000;
-/** Ceiling on a provider-requested back-off (Telegram 429 `retry_after`). The
- *  re-send runs inside the block's 60s delivery budget. */
-const MAX_BLOCK_RETRY_DELAY_MS = 10_000;
-
-/**
- * Is a failed block safe to send once more? Only when the channel says nothing
- * went out (`isNothingSent`): "definite" is not enough, chunk 1 of a long text
- * may be on the phone when chunk 2 is refused.
- */
-function retryableBlockFailure(err: unknown): boolean {
-  return !(err instanceof PartialDeliveryError) && isNothingSent(err);
-}
-
-/** The provider's own back-off when it gave one (grammY `parameters.retry_after`, seconds). */
-function blockRetryDelay(err: unknown, base: number): number {
-  const retryAfter = (err as { parameters?: { retry_after?: unknown } } | null)?.parameters?.retry_after;
-  if (typeof retryAfter === "number" && Number.isFinite(retryAfter) && retryAfter > 0) {
-    return Math.min(Math.max(base, retryAfter * 1000), MAX_BLOCK_RETRY_DELAY_MS);
-  }
-  return base;
-}
 
 /** How one block's send went, for the post-turn `always` append (makeBlockSink). */
 interface BlockOutcome {
@@ -392,6 +368,12 @@ export interface TurnRunnerDeps {
    * session it waits for the owner's turn.
    */
   queueDeliveryFailureNote?(sessionKey: string, note: string, ownerOnly?: boolean): void;
+  /**
+   * A reply block the channel refused twice, nothing sent either time: once per
+   * turn, for the owner to hear of it elsewhere (OwnerNotices.tellReplyUndelivered).
+   * Fire-and-forget; must not throw.
+   */
+  tellReplyUndelivered?(sessionKey: string, channelName: string): void;
   /** Read-and-clear: did the session drop a thinking block no text followed (the turn's last words never left)? */
   undeliveredReplyAtTurnEnd?(sessionKey: string): boolean;
   /** Ask for a follow-up turn restating the dropped reply as text, to `target`. Fire-and-forget. */
@@ -925,6 +907,8 @@ export class TurnRunner {
     // `always` append records per-block entries. Superseded blocks do not count.
     const outcomes: BlockOutcome[] = [];
     let inFlightOutcome: BlockOutcome | undefined;
+    // The owner is told of a reply refused twice once per turn, not per block.
+    let toldUndelivered = false;
     const counts = (pick: (o: BlockOutcome) => boolean): boolean => outcomes.some((o) => !o.superseded && pick(o));
     const transcript = createOrderedBlockTranscript(
       (entry, at) => {
@@ -1042,6 +1026,8 @@ export class TurnRunner {
         // turn ended, rewound): checked before and after the back-off.
         const givenUp = (): boolean => ended || !slot.isOpen();
         let failure: unknown = err;
+        // Both sends refused with nothing on the wire: the reply did not arrive.
+        let refusedTwice = false;
         if (givenUp()) {
           log.warn({ err, sessionKey: spec.key }, "Late failure for a block already given up on; not re-sending");
         } else if (retryableBlockFailure(err)) {
@@ -1059,6 +1045,7 @@ export class TurnRunner {
               return true;
             } catch (retryErr) {
               failure = retryErr;
+              refusedTwice = retryableBlockFailure(retryErr);
             }
           }
         }
@@ -1074,6 +1061,7 @@ export class TurnRunner {
         if (failure instanceof PartialDeliveryError && failure.withheld) outcome.withheld = true;
         if (failure instanceof PartialDeliveryError && failure.withheldPaths.length > 0) this.queueDeliveryNote(spec.key, withheldAttachmentsNote(failure.withheldPaths));
         slot.settle(failedDeliveryEntry(block, failure));
+        if (refusedTwice && reply && channelName && !toldUndelivered) { toldUndelivered = true; this.deps.tellReplyUndelivered?.(spec.key, channelName); }
         // Its text went out even though another piece (a picture, a sticker) failed.
         if (failure instanceof PartialDeliveryError) delivered = failure.segments.some((s) => s.delivered && s.caption === true);
       }

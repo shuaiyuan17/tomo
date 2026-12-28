@@ -5,6 +5,7 @@ import { BUILT_IN_MCP_SERVER } from "../permissions/policy-config.js";
 import type { ToolCall } from "../runtime/tool-gate.js";
 import type { UserTurnRequest } from "./agent-turn-types.js";
 import { log } from "../logger.js";
+import { UNSENT_ORIGIN } from "../memory/origin.js";
 
 export interface TurnScopeDeps {
   subagentAudiencesPath: string;
@@ -176,11 +177,16 @@ export class TurnScope {
     this.mainThreadCalls.set(sessionKey, own);
   }
 
-  /** The memory job the turn runs, for the write ledger; undefined beside an inbound turn or background work. */
+  /**
+   * What the write ledger records a write on this session under when it is
+   * not an inbound turn's: the memory job the turn runs (not beside
+   * background work), or `UNSENT_ORIGIN` for a turn nobody sent. Undefined:
+   * the turn is a message's.
+   */
   memoryOriginFor(sessionKey: string, hasBackgroundWork: boolean): string | undefined {
     const origin = this.turnAudiences.memoryRunOrigin(sessionKey);
-    if (origin === undefined || hasBackgroundWork) return undefined;
-    return origin;
+    if (origin !== undefined && !hasBackgroundWork) return origin;
+    return this.turnAudiences.unsentOnly(sessionKey) ? UNSENT_ORIGIN : undefined;
   }
 
   /** The chat the turn in flight came in on (for `request_credential`); null for background turns and multi-chat batches. */

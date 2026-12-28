@@ -19,6 +19,7 @@ const { memoryStatusRefusal } = await import("../src/cli/memory.js");
 const { openTomoDb, closeSharedTomoDbs } = await import("../src/db/index.js");
 const { memoryVersion } = await import("../src/workspace/memory-index.js");
 const { TurnAudienceRegistry } = await import("../src/agent/audience.js");
+const { TurnScope } = await import("../src/agent/turn-scope.js");
 const { compactedDays } = await import("../src/agent/force-compactor.js");
 const { log } = await import("../src/logger.js");
 const { MEMORY_HISTORY_DAYS } = await import("../src/memory/history.js");
@@ -321,6 +322,34 @@ describe("which memory job a write belongs to (TurnAudienceRegistry)", () => {
     reg.endMemoryRun("dm:a", second);
     reg.endMemoryRun("dm:a", run);
     expect(reg.memoryRunOrigin("dm:a")).toBeUndefined();
+  });
+
+  it("a turn nobody sent writes as `auto`, until a message joins it; a memory job's turn never does", () => {
+    const scope = new TurnScope({ subagentAudiencesPath: join(dir, "subagents.json"), ownerEquivalent: () => false, groupTitle: () => undefined });
+    const reg = scope.turnAudiences;
+    // No turn at all, and a message's turn: the ledger's `turn`.
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
+    const inbound = reg.begin("dm:a", ["dm"]);
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
+    reg.end("dm:a", inbound);
+
+    const cron = reg.beginUnsent("dm:a");
+    expect(scope.memoryOriginFor("dm:a", false)).toBe("auto");
+    expect(scope.memoryOriginFor("dm:a", true)).toBe("auto");
+    expect(scope.memoryOriginFor("dm:b", false)).toBeUndefined();
+    // The owner's message steered in: what is saved now may be their word.
+    const steered = reg.begin("dm:a", ["dm"]);
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
+    reg.end("dm:a", steered);
+    expect(scope.memoryOriginFor("dm:a", false)).toBe("auto");
+
+    // The rollup's turn is unsent too, but its writes come from the conversation.
+    const run = reg.beginMemoryRun("dm:a", "pass:2026-12-13");
+    expect(scope.memoryOriginFor("dm:a", false)).toBe("pass:2026-12-13");
+    expect(scope.memoryOriginFor("dm:a", true)).toBeUndefined();
+    reg.endMemoryRun("dm:a", run);
+    reg.endUnsent("dm:a", cron);
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
   });
 });
 

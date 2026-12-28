@@ -14,7 +14,7 @@ import {
   MEMORY_SOFT_LINES,
   readMemoryFile,
 } from "../workspace/memory-index.js";
-import { correctionSummary, MEMORY_CHECK_PARK_AFTER, memoryCheckStatusCounts, openMemoryCheckSummary, readMemoryChecksSince } from "./checks.js";
+import { MEMORY_CHECK_LENSES, MEMORY_CHECK_PARK_AFTER, memoryCheckOutcomesSince, memoryCheckStatusCounts, openMemoryCheckSummary, readMemoryChecksSince, type MemoryCheckOutcomesByGroup } from "./checks.js";
 import { hasOutsideSchema, readOutsideScanState } from "./outside.js";
 import { RECHECK_AFTER_DAYS, RECHECK_FILES_PER_NIGHT } from "./recheck.js";
 import { countMissedWrites } from "./ledger.js";
@@ -25,8 +25,6 @@ import { decisiveRun, readMemoryRuns, type MemoryRunRow } from "./runs.js";
 export const MEMORY_STATUS_DAYS = 14;
 /** A last complete outside-edit scan older than this is flagged. */
 const OUTSIDE_SCAN_STALE_DAYS = 2;
-/** The owner's corrections are counted over this many days. */
-const MEMORY_CORRECTION_DAYS = 30;
 const MEMORY_STATUS_WEEKS = 3;
 /** Enough of a file's top for its frontmatter (the prompt's list reads the same). */
 const DESCRIPTION_HEAD_BYTES = 16 * 1024;
@@ -117,6 +115,18 @@ function dayChecks(db: TomoDb, days: readonly Date[], withChecks: boolean): Map<
   return out;
 }
 
+/** How the window's findings ended, by lens and verdict: a lens whose findings are mostly dismissed is raising false alarms. */
+function outcomeLine(by: MemoryCheckOutcomesByGroup): string {
+  const groups = [...MEMORY_CHECK_LENSES, "recheck" as const].flatMap((g) => {
+    const verdicts = (["fail", "hold"] as const).flatMap((v) => {
+      const c = by[g]?.[v];
+      return c ? [`${v} ${c.fixed}/${c.dismissed}/${c.open}`] : [];
+    });
+    return verdicts.length > 0 ? [`${g === "recheck" ? "re-check" : g}: ${verdicts.join(", ")}`] : [];
+  });
+  return `Findings of the last ${MEMORY_STATUS_DAYS} days by lens (fixed / dismissed / still open; many dismissed: that lens raises false alarms): ${groups.length > 0 ? groups.join("; ") : "none"}`;
+}
+
 /** The nightly check's lines: its recent runs, open findings, backlog, rows given up on. */
 function checkLines(db: TomoDb, today: Date, now: Date, withChecks: boolean, act: boolean): string[] {
   const tags: string[] = [];
@@ -154,15 +164,16 @@ function checkLines(db: TomoDb, today: Date, now: Date, withChecks: boolean, act
   return [
     `Nightly check (${mode}): ${runLine.length > 0 ? runLine.join("; ") : `no run in the last 7 days`}`,
     open,
+    ...(withChecks ? [outcomeLine(memoryCheckOutcomesSince(db, since, hasOutsideSchema(db)))] : []),
     `Check backlog: ${unverified.length} change${unverified.length === 1 ? "" : "s"} waiting (${(backlogBytes / 1024).toFixed(1)} KB)${oldestWaiting !== null ? `, oldest ${days(oldestWaiting)} days` : ""}; not checked (waited over ${VERIFY_MAX_AGE_DAYS} days): ${given}; given up (${VERIFY_MAX_ATTEMPTS} sessions left them without every verdict): ${gaveUpOn}`,
     `Group and task writes checked in the last ${MEMORY_STATUS_DAYS} days without evidence and temporal (their conversation is out of reach): ${notOwner}`,
     ...gapLines(db, today, now),
   ];
 }
 
-/** Edits made outside the memory tools, the rotating re-check, and the owner's corrections attributed. Counts only. */
+/** Edits made outside the memory tools and the rotating re-check. Counts only. */
 function gapLines(db: TomoDb, today: Date, now: Date): string[] {
-  if (!hasOutsideSchema(db)) return ["Outside edits, re-check and corrections: not in the database yet (restart Tomo)"];
+  if (!hasOutsideSchema(db)) return ["Outside edits and re-check: not in the database yet (restart Tomo)"];
   const since = dayStart(today, -(MEMORY_STATUS_DAYS - 1)).getTime();
   const scan = readOutsideScanState(db);
   const outside = db.get<{ n: number; files: number }>(
@@ -180,12 +191,7 @@ function gapLines(db: TomoDb, today: Date, now: Date): string[] {
   const judged = Number(db.get<{ n: number }>("SELECT count(*) AS n FROM memory_rechecks WHERE checked_at >= ?", now.getTime() - RECHECK_AFTER_DAYS * DAY_MS)?.n ?? 0);
   const rf = db.get<{ open: number | null; total: number }>("SELECT sum(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open, count(*) AS total FROM memory_checks WHERE kind = 'recheck'");
   const recheckLine = `Re-check of old content (temporal lens, about ${RECHECK_FILES_PER_NIGHT} files a night when the changes leave room): ${judged} file${judged === 1 ? "" : "s"} judged in the last ${RECHECK_AFTER_DAYS} days; its findings: ${Number(rf?.open ?? 0)} open of ${Number(rf?.total ?? 0)}`;
-  const c = correctionSummary(db, now.getTime() - MEMORY_CORRECTION_DAYS * DAY_MS);
-  const origins = Object.entries(c.byOrigin).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, n]) => `${k === "unknown" ? "not in the ledger" : k} ${n}`).join(", ");
-  const correctionLine = c.total === 0
-    ? `Owner corrections in the last ${MEMORY_CORRECTION_DAYS} days (as the check's evidence lens recognised them): 0`
-    : `Owner corrections in the last ${MEMORY_CORRECTION_DAYS} days (as the check's evidence lens recognised them): ${c.total}; the corrected lines had been passed by the check ${c.passed}, flagged ${c.flagged}, never seen ${c.neverSeen}; written by ${origins}`;
-  return [outsideLine, recheckLine, correctionLine];
+  return [outsideLine, recheckLine];
 }
 
 function hasLedgerTables(db: TomoDb): boolean {

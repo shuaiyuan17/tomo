@@ -7,7 +7,7 @@
 import type { TomoDb } from "../db/index.js";
 import type { MemoryCheckLens } from "./checks.js";
 import { initialVerified, type MemoryWriteTool } from "./ledger.js";
-import { OUTSIDE_ORIGIN, TURN_ORIGIN } from "./origin.js";
+import { OUTSIDE_ORIGIN, TURN_ORIGIN, UNSENT_ORIGIN } from "./origin.js";
 
 /** About this much delta text (removed + added, UTF-8) is checked in one night. */
 export const VERIFY_NIGHT_MAX_BYTES = 150 * 1024;
@@ -49,9 +49,9 @@ export function verifyRowFile(row: Pick<VerifyRow, "path" | "toPath">): string {
   return row.toPath ?? row.path;
 }
 
-/** The owner's own conversation: their turn, the daily pass, the weekly upkeep. */
+/** The owner's own conversation: a message's turn, one nobody sent, the daily pass, the weekly upkeep. */
 export function isOwnerConversationOrigin(origin: string): boolean {
-  return origin === TURN_ORIGIN || origin.startsWith("pass:") || origin.startsWith("upkeep:");
+  return origin === TURN_ORIGIN || origin === UNSENT_ORIGIN || origin.startsWith("pass:") || origin.startsWith("upkeep:");
 }
 
 /** All four for the owner's conversation; a group's or task's cannot be checked against their conversation. */

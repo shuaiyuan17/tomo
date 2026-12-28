@@ -173,6 +173,9 @@ describe("memory tools on the tomo-internal server", () => {
     await owner.call("memory_write", { path: "origin-turn.md", content: "---\ndescription: O.\n---\nx\n", if_version: "new" });
     memoryRun = "pass:2026-12-13";
     await owner.call("memory_append", { path: "origin-turn.md", content: "- from the pass" });
+    // A turn nobody sent (a cron job, a heartbeat): TurnScope.memoryOriginFor names it.
+    memoryRun = "auto";
+    await owner.call("memory_append", { path: "origin-turn.md", content: "- from a scheduled job" });
     memoryRun = undefined;
     let summoned = true;
     const dm = server("dm:alex", () => summoned, () => "telegram:-100555");
@@ -187,6 +190,7 @@ describe("memory tools on the tomo-internal server", () => {
     expect(ledger().slice(before)).toEqual([
       { origin: "turn", tool: "write", path: "origin-turn.md" },
       { origin: "pass:2026-12-13", tool: "append", path: "origin-turn.md" },
+      { origin: "auto", tool: "append", path: "origin-turn.md" },
       { origin: "group:telegram:-100555", tool: "write", path: "groups/telegram_-100555/origin.md" },
       { origin: "turn", tool: "append", path: "origin-turn.md" },
       { origin: "group:telegram:-100777", tool: "write", path: "groups/telegram_-100777/origin.md" },

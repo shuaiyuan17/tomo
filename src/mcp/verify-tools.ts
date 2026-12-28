@@ -28,11 +28,6 @@ const verdict = z.object({
   lines: z.string().max(8000).optional().describe("Fail or hold: the lines concerned, quoted from the change."),
 });
 
-/** The evidence lens's verdict also says whether the change is the owner correcting a stored value. */
-const evidenceVerdict = verdict.extend({
-  correction: z.boolean().optional().describe("True when the change replaces a value memory held because the owner said it was wrong (not news that something changed), and their word backs it."),
-});
-
 /** The reading tools both check sessions get: memory with the owner's reach, read-only, and recall. */
 function readingTools(deps: { store: () => MemoryStore; recall: VerifyRecallSource }): RuntimeTool[] {
   return [
@@ -62,11 +57,11 @@ export function buildVerifyTools(deps: { store: () => MemoryStore; recall: Verif
     ...readingTools(deps),
     defineTool(
       REPORT_CHECKS_TOOL,
-      "Record your verdicts. One entry per change (or per group of changes to one file judged together, listing all their ids), with a verdict for each lens that applies to it. Leave out evidence and temporal for changes whose origin is not turn, pass: or upkeep:. On an evidence pass, set correction when the change is the owner correcting a stored value. Can be called more than once; the answer lists the changes still without a verdict. For each change and lens your latest verdict counts: a later pass withdraws an earlier fail or hold, a later fail or hold replaces it.",
+      "Record your verdicts. One entry per change (or per group of changes to one file judged together, listing all their ids), with a verdict for each lens that applies to it. Leave out evidence and temporal for changes whose origin is not turn, pass: or upkeep:. Can be called more than once; the answer lists the changes still without a verdict. For each change and lens your latest verdict counts: a later pass withdraws an earlier fail or hold, a later fail or hold replaces it.",
       {
         entries: z.array(z.object({
           ids: z.array(z.number().int()).min(1).max(100).describe("The change ids this entry judges (all changes to one file)."),
-          evidence: evidenceVerdict.optional(),
+          evidence: verdict.optional(),
           temporal: verdict.optional(),
           preservation: verdict.optional(),
           placement: verdict.optional(),

@@ -16,7 +16,7 @@ import { localDateTag } from "../lcm/blocks.js";
 import { log } from "../logger.js";
 import { buildRecheckTools, buildVerifyTools, type VerifyRecallSource } from "../mcp/verify-tools.js";
 import type { RuntimeTool } from "../runtime/types.js";
-import { attributeCorrection, insertMemoryChecks } from "./checks.js";
+import { insertMemoryChecks } from "./checks.js";
 import { hasOutsideSchema, OUTSIDE_SCAN_MAX_FILE_BYTES, outsideScanBasis, recordOutsideEdits, scanMemoryFilesAsync, type MemoryScan, type OutsideResult } from "./outside.js";
 import { dueRecheckFiles, pickRecheckFiles, markRecheckOffered, readRecheckItems, RECHECK_FILES_PER_NIGHT, RECHECK_MAX_BYTES, RECHECK_SYSTEM_PROMPT, RecheckReport, recheckPrompt, recordRechecks, type RecheckCandidate, type RecheckItem } from "./recheck.js";
 import type { MemoryStore } from "./store.js";
@@ -102,8 +102,6 @@ export interface MemoryVerifyResult {
   recheckOffered: number;
   rechecked: number;
   recheckFound: number;
-  /** Corrections the evidence lens recognised tonight (attributed in the ledger). */
-  corrections: number;
   /** The outside-edit scan: undefined when it did not run (no memory folder given, or it failed). */
   outside?: OutsideResult;
   /** The outcome could not be written: rewrites it as it ended, true once written; never written, the row goes stale. */
@@ -271,7 +269,7 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   const db = () => (deps.db ? deps.db() : sharedTomoDb(deps.dbPath));
   const started = now();
   const period = localDateTag(new Date(started));
-  const empty = { rows: 0, chunks: 0, checked: 0, found: 0, left: 0, agedOut: 0, gaveUp: 0, toolCalls: {}, recheckOffered: 0, rechecked: 0, recheckFound: 0, corrections: 0 };
+  const empty = { rows: 0, chunks: 0, checked: 0, found: 0, left: 0, agedOut: 0, gaveUp: 0, toolCalls: {}, recheckOffered: 0, rechecked: 0, recheckFound: 0 };
   const toolCalls: Record<string, number> = {};
   /** The tools with their calls counted (for the log and the CLI: names and counts, never arguments). */
   const counted = (tools: RuntimeTool[]): RuntimeTool[] => tools.map((t) => ({
@@ -334,7 +332,6 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   let checked = 0;
   let found = 0;
   let ran = 0;
-  let corrections = 0;
   let outcome: MemoryVerifyResult["outcome"] = rows === 0 ? "skipped" : "done";
   let reason: string | undefined = rows === 0 ? VERIFY_NOTHING_TO_CHECK : undefined;
   /** Sessions that ended without completing for a reason of their own: the night goes on. */
@@ -428,17 +425,13 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
         }
         const findings = report.findings(changed);
         insertMemoryChecks(conn, runId, now(), findings);
-        // The owner's corrections the evidence lens recognised: attributed to the write that added the corrected lines.
-        const corrected = report.corrections(changed);
-        for (const id of corrected) attributeCorrection(conn, id);
         const left = ids.filter((id) => !changed.has(id));
         if (failure && nightWide(failure)) refundVerifyAttempt(conn, left);
         if (repeatedError) refundVerifyAttempt(conn, [...lastErrorLeft!, ...left]);
-        return { checked: changed.size, found: findings.length, left, corrections: corrected.length };
+        return { checked: changed.size, found: findings.length, left };
       });
       checked += saved.checked;
       found += saved.found;
-      corrections += saved.corrections;
       lastErrorLeft = failure === "error" ? saved.left : undefined;
     } catch (err) {
       ended = true;
@@ -541,7 +534,7 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   } else if (incomplete.length > 0) {
     reason = `${reason}; earlier, ${incomplete.join("; ")}`;
   }
-  const recheck = { recheckOffered, rechecked, recheckFound, corrections };
+  const recheck = { recheckOffered, rechecked, recheckFound };
   if (lost) {
     // The row is the other check's now: nothing is written over its state.
     log.info({ rows, chunks: chunks.length, ran, checked, found, rechecked }, "Memory check stopped: another check took over its run");
@@ -563,7 +556,7 @@ export async function runMemoryVerify(deps: MemoryVerifyDeps, signal: AbortSigna
   // Counts only and harness-written reasons: never a path, a line, a finding's or the SDK's text.
   log.info({
     outcome, rows, chunks: chunks.length, ran, checked, found, left, agedOut, gaveUp, toolCalls,
-    recheckOffered, rechecked, recheckFound, corrections,
+    recheckOffered, rechecked, recheckFound,
     ...(recheckSkip && recheckSkip !== RECHECK_SKIPPED.none ? { recheckSkipped: recheckSkip } : {}),
     ...(outside ? { outsideRecorded: outside.recorded } : {}),
     ...(reason ? { reason } : {}),

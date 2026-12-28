@@ -462,7 +462,7 @@ describe("originAudienceFor", () => {
 });
 
 describe("a memory job's turn (the rollup nudge carrying the pass)", () => {
-  it("is the job's for the memory tools while it runs, and only then; a turn or background work beside it makes it the owner's", async () => {
+  it("is the job's for the memory tools while it runs, and only then; a turn or background work beside it makes it the owner's; any other scheduled job's is `auto`", async () => {
     ownerConfig();
     const agent = new Agent();
     const tg = new MockChannel("telegram");
@@ -490,7 +490,8 @@ describe("a memory job's turn (the rollup nudge carrying the pass)", () => {
     await agent.handleCronMessage("plain job", OWNER);
     await drainQueue(agent);
 
-    expect(seen).toEqual(["pass:2026-12-13", undefined, undefined, undefined]);
+    // A job nobody sent that runs no memory job writes as `auto`.
+    expect(seen).toEqual(["pass:2026-12-13", undefined, undefined, "auto"]);
     expect(agent.toolPorts.memoryOriginFor(OWNER)).toBeUndefined();
     await agent.stop();
   });

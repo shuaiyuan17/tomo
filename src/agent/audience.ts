@@ -274,6 +274,18 @@ export class TurnAudienceRegistry {
     return [...runs.values()][0];
   }
 
+  /**
+   * Are the turns running on this session only ones nobody sent? False while
+   * an inbound turn is live (a message steered in, or a turn beside it: the
+   * same rule as {@link memoryRunOrigin}) and while a memory job runs, whose
+   * writes come from the owner's conversation.
+   */
+  unsentOnly(sessionKey: string): boolean {
+    if (!this.unsent.get(sessionKey)?.size) return false;
+    if ((this.live.get(sessionKey)?.size ?? 0) > 0) return false;
+    return !this.memoryRuns.get(sessionKey)?.size;
+  }
+
   /** The ids of the turns registered live on this session right now. Ids are
    *  unique across sessions and never reused, so a grant tied to them ends
    *  when its turns do (`src/permissions/broker.ts`). */

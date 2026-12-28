@@ -341,18 +341,28 @@ function attachmentWhere(path: string | undefined): string {
  * moment, since the note may be read again later, after more was sent. A
  * reply sent as the process died may have arrived without a record, so
  * "nothing" is never "not sent"; a block recorded as failed or kept back is
- * not something sent.
+ * not something sent. A reply's entry is written only when its turn ends, so
+ * a row marked going out (`DurableInbox.markReplyGoingOut`) with nothing on
+ * record had part or all of a reply sent, or on its way, as Tomo stopped.
  */
-function sentAfter(tail: readonly SessionMessage[] | undefined, inboxId: string): string {
+function sentAfter(tail: readonly SessionMessage[] | undefined, rec: InboxRecord): string {
+  const inboxId = rec.id;
   const at = tail?.findIndex((m) => m.role === "user" && m.inboxId === inboxId) ?? -1;
+  const recorded = tail && at >= 0 ? tail.slice(at + 1).filter((m) => m.role === "assistant" && !m.content.startsWith(INBOX_NOT_PROCESSED_PREFIX)) : [];
+  if (rec.replyGoingOut && recorded.length === 0) return REPLY_WAS_GOING_OUT;
   if (!tail || at < 0) return "When Tomo restarted, its record did not show whether anything was sent after it.";
-  const replies = tail.slice(at + 1).filter((m) => m.role === "assistant" && !m.content.startsWith(INBOX_NOT_PROCESSED_PREFIX));
-  const after = replies.filter((m) => ![DELIVERY_FAILED_MARKER, NOT_DELIVERED_MARKER].some((p) => m.content.startsWith(p)));
+  const after = recorded.filter((m) => ![DELIVERY_FAILED_MARKER, NOT_DELIVERED_MARKER].some((p) => m.content.startsWith(p)));
   if (after.some((m) => m.content.startsWith(DELIVERY_UNKNOWN_MARKER))) return "When Tomo restarted, a reply to it had been going out, and whether it reached them was not known.";
   if (after.length > 0) return "When Tomo restarted, its record showed something sent in this conversation after it: check it before answering again.";
-  if (replies.length > 0) return "When Tomo restarted, its record showed a reply to it that was not delivered.";
+  if (recorded.length > 0) return "When Tomo restarted, its record showed a reply to it that was not delivered.";
   return "When Tomo restarted, its record showed nothing sent after it (a reply going out the moment Tomo stopped may still have arrived).";
 }
+
+/** A reply had gone out, or was on its way, with nothing yet on record: see `sentAfter`. */
+const REPLY_WAS_GOING_OUT = "When Tomo restarted, a reply to it had been going out, before its record was written: they may have received it, "
+  + "in whole or in part. Do not answer it again from the start: check what your own conversation shows you said, and continue from there if it "
+  + "was cut short; if you cannot tell, say briefly that a restart interrupted you and ask whether your reply arrived. Your conversation may hold "
+  + "words that never reached them, or lack the last of what did.";
 
 /** One interrupted message as quoted in the note, in full: sender, text, saved attachments, what was sent after it. */
 function formatInterruptedMessage(rec: InboxRecord, i: number, total: number, tail: readonly SessionMessage[] | undefined): string {
@@ -361,7 +371,7 @@ function formatInterruptedMessage(rec: InboxRecord, i: number, total: number, ta
   const attachments = [...(rec.message.images ?? []), ...(rec.message.documents ?? [])]
     .map((a) => `\n  [attachment ${a.mediaType}: ${attachmentWhere(a.savedPath)}]`).join("");
   return `Message ${i + 1}${total > 1 ? ` of ${total}` : ""} (${new Date(rec.receivedAt).toISOString()}) — ${neutralizeTomoEventTags(`${sender}${text}`)}${attachments}`
-    + `\n  [${sentAfter(tail, rec.id)}]`;
+    + `\n  [${sentAfter(tail, rec)}]`;
 }
 
 /**

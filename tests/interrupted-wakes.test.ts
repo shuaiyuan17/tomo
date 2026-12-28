@@ -339,6 +339,23 @@ describe("InboxReplay: the interrupted note and its wake mark", () => {
     expect(replay([row("a", OWNER)], () => { throw new Error("unreadable"); }).note(OWNER)).toContain("[When Tomo restarted, its record did not show whether anything was sent after it.]");
   });
 
+  it("a record marked going out, with nothing on record after it: the note says a reply may have reached them and not to start again", () => {
+    const going = { ...row("a", OWNER), replyGoingOut: true as const };
+    const warned = "[When Tomo restarted, a reply to it had been going out, before its record was written: they may have received it, in whole or in part. "
+      + "Do not answer it again from the start: check what your own conversation shows you said, and continue from there if it was cut short; "
+      + "if you cannot tell, say briefly that a restart interrupted you and ask whether your reply arrived.";
+    for (const tail of [[line("user", "text a", "a")], [line("user", "text a", "a"), line("assistant", "[not processed — shutting down]")], [], [line("user", "older", "z"), line("assistant", "re: older")]]) {
+      const note = replay([going], tail).note(OWNER);
+      expect(note).toContain(warned);
+      expect(note).not.toContain(NOTHING);
+    }
+    // What is on record wins: a reply recorded after it is read as before.
+    expect(replay([going], [line("user", "text a", "a"), line("assistant", "here you go")]).note(OWNER))
+      .toContain("[When Tomo restarted, its record showed something sent in this conversation after it: check it before answering again.]");
+    expect(replay([going], [line("user", "text a", "a"), line("assistant", `${DELIVERY_FAILED_MARKER}here you go`)]).note(OWNER))
+      .toContain("[When Tomo restarted, its record showed a reply to it that was not delivered.]");
+  });
+
   it("marks a wake only for a session with a chat of its own, and names the sessions a replayed message of their own audience reads first", () => {
     const r = replay([row("a", OWNER), row("b", GROUP), row("c", "task:t1"), row("d", OWNER, "received")], []);
     expect(r.marked.sort()).toEqual([GROUP, OWNER].sort());

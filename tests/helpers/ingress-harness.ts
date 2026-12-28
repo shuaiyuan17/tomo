@@ -117,7 +117,7 @@ export class ProcessDied extends Error {
 }
 
 export type PointKind =
-  | "inbox.accept" | "inbox.recorded" | "inbox.waiting" | "inbox.replay" | "inbox.start" | "inbox.selfRestart" | "inbox.done" | "inbox.cleanStop" | "inbox.wake"
+  | "inbox.accept" | "inbox.recorded" | "inbox.waiting" | "inbox.replay" | "inbox.start" | "inbox.selfRestart" | "inbox.replyGoingOut" | "inbox.done" | "inbox.cleanStop" | "inbox.wake"
   | "inbox.row" | "transcript" | "notes" | "ack" | "send" | "pull";
 
 export interface Point { world: number; index: number; kind: PointKind; detail: string }

@@ -148,6 +148,69 @@ describe("DurableInbox: crash and replay", () => {
     expect(reopen().pending()[0].selfRestart).toEqual({ reason: "deploy" });
   });
 
+  it("marks the started records on a session as having a reply going out, once, and keeps the mark across restarts", () => {
+    const writes: InboxWrite[] = [];
+    const inbox = reopen({ fault: (w) => { writes.push(w); } });
+    const a = acceptOk(inbox, "a");
+    const b = acceptOk(inbox, "b");
+    const other = inbox.accept("imessage", msg("o"), { ...resolution, sessionKey: "imessage:-100" });
+    if (other.status !== "accepted") throw new Error("expected accepted");
+    inbox.markStarted([a, other.id]);
+    writes.length = 0;
+    inbox.markReplyGoingOut("dm:owner");
+    // Only a started record on that session: not one still received, not another session's.
+    expect(inbox.pending().map((r) => [r.message.id, r.status, r.replyGoingOut])).toEqual([
+      ["a", "started", true],
+      ["b", "received", undefined],
+      ["o", "started", undefined],
+    ]);
+    expect(writes).toEqual(["replyGoingOut"]);
+    // Each later block of the turn finds nothing new to mark: no write.
+    inbox.markReplyGoingOut("dm:owner");
+    expect(writes).toEqual(["replyGoingOut"]);
+    // A message that joins the turn later is marked at the next send.
+    inbox.markStarted([b]);
+    inbox.markReplyGoingOut("dm:owner");
+    expect(writes).toEqual(["replyGoingOut", "start", "replyGoingOut"]);
+    expect(reopen().pending().filter((r) => r.replyGoingOut).map((r) => r.message.id)).toEqual(["a", "b"]);
+  });
+
+  it("a start held in memory is written first, so its record is marked going out too", () => {
+    let startFails = 0;
+    // Both tries of the start fail; it is held in memory.
+    const inbox = reopen({ fault: (w) => { if (w === "start" && startFails++ < 2) throw new Error("SQLITE_IOERR"); } });
+    const a = acceptOk(inbox, "a");
+    inbox.markStarted([a]);
+    expect(statuses()).toEqual([["a", "received"]]);
+    inbox.markReplyGoingOut("dm:owner");
+    expect(reopen().pending().map((r) => [r.status, r.replyGoingOut])).toEqual([["started", true]]);
+  });
+
+  it("a going-out mark that cannot be written is logged and dropped: no throw, and no retry", () => {
+    let tries = 0;
+    const inbox = reopen({ fault: (w) => { if (w === "replyGoingOut") { tries++; throw new Error("SQLITE_IOERR"); } } });
+    const a = acceptOk(inbox, "a");
+    inbox.markStarted([a]);
+    expect(() => inbox.markReplyGoingOut("dm:owner")).not.toThrow();
+    expect(tries).toBe(1);
+    expect(reopen().pending()[0]!.replyGoingOut).toBeUndefined();
+  });
+
+  it("the going-out mark goes with the record's done, and a closed inbox writes none", () => {
+    const inbox = reopen();
+    const a = acceptOk(inbox, "a");
+    inbox.markStarted([a]);
+    inbox.markReplyGoingOut("dm:owner");
+    inbox.markDone([a]);
+    expect(sharedTomoDb(dbPath).all<{ record: string | null }>("SELECT record FROM inbox")).toEqual([{ record: null }]);
+    const closing = reopen();
+    const b = acceptOk(closing, "b");
+    closing.markStarted([b]);
+    closing.close();
+    closing.markReplyGoingOut("dm:owner");
+    expect(reopen().pending()[0]!.replyGoingOut).toBeUndefined();
+  });
+
   it("returns pending records oldest first", () => {
     let t = 100;
     const first = reopen({ now: () => t });

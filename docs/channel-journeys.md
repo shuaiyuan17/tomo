@@ -130,14 +130,14 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
 | `restart-during-photo-download` | covered | n/a: a still-downloading attachment is not modelled | n/a: uploads before it sends |
 | `queued-behind-media-crash` | covered (pins a stated cost) | n/a: imsg acknowledges after the hand-off | n/a: journals before it answers |
 | `restart-after-ack` | covered | covered | n/a: no transport acknowledgement |
-| `kill-after-reply` | covered (pins CJ1) | covered (pins CJ1) | not covered: no browser test kills the daemon mid-turn |
+| `kill-after-reply` | covered (pins CJ1: not in the transcript) | covered (pins CJ1: not in the transcript) | not covered: no browser test kills the daemon mid-turn |
 | `stop-after-reply` | covered | covered | not covered: no browser test restarts the daemon mid-turn |
 
 In all, 41 journeys. Telegram runs 36 and iMessage 34. On the web, 10 are covered by a browser test, 8 are not covered, and 23 do not apply.
 
 Of the 8 web cells marked not covered, two are worth a browser test, written separately from this table:
 - `dm-silent`: NO_REPLY has leaked into the web history before.
-- `kill-after-reply`: CJ1 applies to a web turn as much as to a chat app's.
+- `kill-after-reply`: CJ1 applies to a web turn as much as to a chat app's, and a web request has no inbox row for the going-out mark.
 
 What each journey asserts is its title in `JOURNEYS` and the comments in its body. Notes:
 
@@ -162,16 +162,17 @@ Pinned with `pinnedJourney("<id>")`, so a fix fails the pin and says to update t
 
 | Id | Finding | Severity | Likelihood |
 |---|---|---|---|
-| CJ1 | A reply that went out is recorded only when its turn ends, so a crash anywhere in the rest of the turn makes the restart's wake read "nothing sent" | Low to medium | Low |
+| CJ1 | A reply that went out is recorded only when its turn ends, so after a crash in the rest of the turn the workspace transcript (recall, search, the web history) lacks it | Low | Low |
 
 ### CJ1: a delivered block is unrecorded until the turn ends
 
-- **Sequence**: a turn ships a text block (`deliverBlock`), then keeps working: tool calls, memory writes, or more text. Per-block transcript entries are deferred, and the turn's one entry for the whole response is written after the `result` event (`recordWholeResponse` in `turn-runner.ts`). An independent review confirmed this from the code. The process then exits uncleanly (crash, kill, OOM, power) before that write. At the next start the inbox note says the record "showed nothing sent after it", and the wake answers again.
-- **Owner sees**: an answer, then trailing memory or tool work, then an unclean exit, then the same answer again from the wake. Nothing is lost. A clean stop records what went out first, so it is not affected (`stop-after-reply`). The wake prompt asks the model to check its own SDK conversation, which does hold the reply. The scripted model cannot follow that, so the second answer in the pin is partly an artefact of the fake model. The missing record is real product behaviour.
-- **How it relates to F10** (`docs/ingress-recovery-invariants.md`): F10 describes this outcome. Its window is the rest of the turn after the first delivered block, not only the time between a send and its append. F10 there is corrected to say so.
+- **Sequence**: a turn ships a text block (`deliverBlock`), then keeps working: tool calls, memory writes, or more text. Per-block transcript entries are deferred, and the turn's one entry for the whole response is written after the `result` event (`recordWholeResponse` in `turn-runner.ts`). The process then exits uncleanly (crash, kill, OOM, power) before that write.
+- **The wake is warned**: before each send the inbox marks the turn's rows as having a reply going out (`DurableInbox.markReplyGoingOut`), so the restart's interrupted note says a reply had been going out before its record was written, that the owner may have it in whole or in part, and not to answer from the start but to continue from what the model's own conversation shows, or to ask whether it arrived. The model's own conversation (the SDK session the wake resumes) normally holds the blocks it wrote. A clean stop records what went out first (`stop-after-reply`). See F10 in `docs/ingress-recovery-invariants.md`.
+- **Still open**: the workspace transcript does not hold the blocks sent in a turn killed before it ended, so recall, search and the web history lack them. In the web history the owner sees their message with no reply after it, then the wake's reply (a continuation, or a line saying a restart interrupted Tomo and asking whether the reply arrived); the reply itself is only in Telegram or iMessage.
+- **Owner sees**: in the chat app, the reply, then after the restart the wake's continuation or question, not the same answer again from the start (the scripted model in the harness answers whatever it is told, so the pin checks the warning, not what a real model writes).
 - **Reach**: an unclean exit during any turn that keeps working after its first delivered block.
-- **Fix** (S): write each delivered block's transcript entry when its send settles. `recordedAny` already stops the whole-response write from adding a second copy.
-- **Tests**: `kill-after-reply` (both channels).
+- **Fix** for what stays open (M): record each delivered block when its send settles; that needs the superseded-block rule, the browser's merge of live blocks and every reader of the transcript to take per-block entries.
+- **Tests**: `kill-after-reply` (both channels: the transcript empty before the kill, pinned; the wake warned, and no `delivered-twice:`).
 
 ### Observed, not counted as defects
 

@@ -27,16 +27,17 @@ const delivered = (h: InstanceType<typeof H.IngressHarness>, world?: number) =>
  * not run again (its tools may have run), the session is told instead.
  */
 describe("IR4: the inbox row's states", () => {
-  it("a message's writes come in order: accepted, recorded, started, done", async () => {
+  it("a message's writes come in order: accepted, recorded, started, reply going out, done", async () => {
     await withHarness({}, async (h) => {
       await h.boot();
       await h.send(H.ownerMsg("a1", "alpha"));
       expect(h.points.filter((p) => p.kind.startsWith("inbox.") && p.detail === "a1").map((p) => p.kind))
-        .toEqual(["inbox.accept", "inbox.recorded", "inbox.start", "inbox.done"]);
+        .toEqual(["inbox.accept", "inbox.recorded", "inbox.start", "inbox.replyGoingOut", "inbox.done"]);
       const kinds = h.points.map((p) => p.kind);
-      // Acknowledged after acceptance, started before the CLI takes the prompt, done after the reply.
+      // Acknowledged after acceptance, started before the CLI takes the prompt, marked going out before the reply's send, done after it.
       expect(kinds.indexOf("ack")).toBeGreaterThan(kinds.indexOf("inbox.accept"));
       expect(kinds.indexOf("pull")).toBeGreaterThan(kinds.indexOf("inbox.start"));
+      expect(kinds.indexOf("send")).toBeGreaterThan(kinds.indexOf("inbox.replyGoingOut"));
       expect(kinds.indexOf("inbox.done")).toBeGreaterThan(kinds.indexOf("send"));
       expect(h.disk().rows.map((r) => r.status)).toEqual(["done"]);
       await h.stop();

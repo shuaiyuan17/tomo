@@ -522,6 +522,7 @@ export function buildAgentParts(state: AgentState) {
       const event = formatTomoEvent("errors", neutralizeTomoEventTags(note), { name: "delivery" });
       pendingNotesQueue.queueNote(sessionKey, ownerOnly && isDmSessionKey(sessionKey) ? markOwnerAudience(event) : event);
     },
+    noteReplyGoingOut: (sessionKey) => inboxCustody.inbox?.markReplyGoingOut(sessionKey),
     tellReplyUndelivered: (sessionKey, channelName) => {
       ownerNotices.tellReplyUndelivered(sessionKey, channelName).catch((err: unknown) => log.warn({ err, sessionKey }, "Could not tell the owner a reply was not delivered"));
     },

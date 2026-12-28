@@ -368,6 +368,8 @@ export interface TurnRunnerDeps {
    * session it waits for the owner's turn.
    */
   queueDeliveryFailureNote?(sessionKey: string, note: string, ownerOnly?: boolean): void;
+  /** A reply is about to be sent on the session (DurableInbox.markReplyGoingOut): before each send, the transcript entry coming only after. Must not throw. */
+  noteReplyGoingOut?(sessionKey: string): void;
   /**
    * A reply block the channel refused twice, nothing sent either time: once per
    * turn, for the owner to hear of it elsewhere (OwnerNotices.tellReplyUndelivered).
@@ -820,6 +822,7 @@ export class TurnRunner {
     // for a message that never arrived, which recall would read back as
     // something the owner was told. The error still propagates.
     try {
+      this.deps.noteReplyGoingOut?.(spec.key);
       const receipt = await this.deps.delivery.deliverResponse(spec.key, target.channel, target.chatId, deliverText, spec.silentMatcher, {
         ...(reply?.replyToMessageId ? { replyTo: reply.replyToMessageId } : {}),
         blockPrivateMedia: () => this.deps.isPrivateMemoryBarred(spec.key),
@@ -981,6 +984,7 @@ export class TurnRunner {
       // death) may already have put this block on the owner's phone, and
       // LiveSessionManager's no-retry-after-ship rule would send a duplicate.
       shipped = true;
+      this.deps.noteReplyGoingOut?.(spec.key);
       // The slot is taken here, before the send: the only moment guaranteed to
       // be in model order. Taken when the send settles, a fast block B could
       // overtake a wedged block A in the transcript.

@@ -81,7 +81,7 @@
 Rules: `web/AGENTS.md`, "The chat" and "Motion".
 
 - Until a running turn shows a step or word, three dots rise in turn under the last message, in the gap it already leaves. A history still loading shows a pulsing outline of an exchange. Both wait 300 ms.
-- Only what is new comes in (a sent bubble, a reply block, another channel's message): a 260 ms fade while the conversation glides up, or a 12 px rise in a conversation shorter than its view; once, to the end, even if the bubble is swapped for its recorded copy mid-rise. History never animates (load, reload, conversation change, "Load earlier").
+- Only what is new comes in (a sent bubble, a reply block, another channel's message): a 260 ms fade while the conversation glides up, or a 12 px rise in a conversation shorter than its view; once, to the end, even if the bubble is swapped for its recorded copy mid-rise. History never animates (load, reload, conversation change, "Load earlier"), nor does what came while the page was not looked at: in a hidden tab, or read only on the way back, after a phone suspended the page, a restore from the back/forward cache, or the event stream being down (the reconnect's history read is first sight; nothing enters until it is shown, then what comes enters as ever).
 - Durations are the `--motion-*` tokens in `web/src/styles.css`; under `prefers-reduced-motion` nothing animates.
 
 ### Scrolling

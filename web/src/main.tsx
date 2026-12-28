@@ -111,6 +111,7 @@ export function App() {
   const bootstrap = useWebSelector(store, (s) => s.bootstrap);
   const connection = useWebSelector(store, (s) => s.connection);
   const revision = useWebSelector(store, (s) => s.revision);
+  const catchUp = useWebSelector(store, (s) => s.catchUp);
   const subsessionRevision = useWebSelector(store, (s) => s.subsessionRevision);
   const runningTasks = useWebSelector(store, selectRunningTasks);
 
@@ -137,7 +138,7 @@ export function App() {
   const [selected, setSelected] = useState("");
   const selectedId = selected || ownerId || sessions[0]?.id || "";
   const session = useMemo(() => sessions.find((s) => s.id === selectedId), [sessions, selectedId]);
-  const history = useHistory(selectedId, revision);
+  const history = useHistory(selectedId, revision, catchUp);
   const [theme, setTheme] = useTheme();
 
   const overlay = useMediaQuery(OVERLAY_QUERY);

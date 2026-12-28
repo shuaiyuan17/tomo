@@ -33,6 +33,12 @@ export interface WebState {
   rateLimit?: WebRateLimit;
   suggestions: Record<string, string>;
   revision: number;
+  /**
+   * Bumped when what the next reads bring may have come while the page was not
+   * looked at: back from a suspension or the back/forward cache, or the stream
+   * down. The history read that follows is first sight (`useHistory`'s `caughtUp`).
+   */
+  catchUp: number;
   /** Bumped whenever the daemon reports a cron run; Study / Scheduled re-read /cron. */
   cronRevision: number;
   /** Also bumped on every (re)connect; the rail re-reads /subsessions. */
@@ -70,6 +76,7 @@ function initialState(): WebState {
     rateLimit: undefined,
     suggestions: {},
     revision: 0,
+    catchUp: 0,
     cronRevision: 0,
     subsessionRevision: 0,
     home: { revision: 0 },

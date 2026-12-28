@@ -70,7 +70,25 @@ export interface ImsgCall { method: string; params: Record<string, unknown>; wor
 /** What a send put in a chat: the method, its target and content. */
 export interface ImsgDelivery { method: string; chatGuid: string; text?: string; file?: string; replyTo?: string; guid: string; world: number }
 
-type ImsgFault = { code: number; message: string; data?: unknown } | "die" | "hang" | "sentThenDie";
+export type ImsgFault = { code: number; message: string; data?: unknown } | "die" | "hang" | "sentThenDie";
+
+/**
+ * What a harness's `onCall` may ask of one request. `after`: run once imsg
+ * carried it out (a send landed, a subscription opened), before the answer
+ * reaches the process: a harness kills it there. `fault`: fail this request
+ * as `fail` would.
+ */
+export interface ImsgCallHook { after?: () => void; fault?: ImsgFault }
+
+/**
+ * What a harness's `onRow` may ask of one row about to be streamed to a
+ * child. `serviceLate`: the row's `message.service` is not yet in chat.db
+ * when imsg streams it, and is there by the time the row is streamed again
+ * (a resubscribe's replay): the transient "not found" the service lookup
+ * must not take for an answer (modelled on the case the channel's own fix
+ * names; not observed on a real chat.db).
+ */
+export interface ImsgRowHook { serviceLate?: true }
 
 const APPLE_EPOCH_MS = Date.UTC(2001, 0, 1);
 const IMSG_SEND_METHODS = new Set(["send", "send.rich", "send.attachment", "send.sticker", "send.multipart"]);
@@ -138,9 +156,26 @@ export class FakeChatDb {
     return { rowId, guid };
   }
 
+  /** Clear a row's `message.service` (not yet written); returns what it was. */
+  hideService(guid: string): string | undefined {
+    const was = this.db.prepare("SELECT service FROM message WHERE guid = ?").get(guid)?.service;
+    this.db.prepare("UPDATE message SET service = NULL WHERE guid = ?").run(guid);
+    return typeof was === "string" ? was : undefined;
+  }
+
+  setService(guid: string, service: string): void {
+    this.db.prepare("UPDATE message SET service = ? WHERE guid = ?").run(service, guid);
+  }
+
   /** Mark a row edited (`date_edited`), as Messages does when its sender edits it. */
   markEdited(guid: string): void {
     this.db.prepare("UPDATE message SET date_edited = 1 WHERE guid = ?").run(guid);
+  }
+
+  /** The ROWID of the row with that GUID, if any. */
+  rowIdOf(guid: string): number | undefined {
+    const r = this.db.prepare("SELECT ROWID AS id FROM message WHERE guid = ?").get(guid);
+    return r ? Number(r.id) : undefined;
   }
 
   /** The row with that GUID, if any. */
@@ -211,8 +246,12 @@ export class FakeImsgCli {
   private readonly dead = new Set<number>();
   private readonly childWorld = new Map<FakeChild, number>();
   private subIds = 0;
-  /** Runs at each request, before it is answered: a harness kills the process here. */
-  onCall: ((call: ImsgCall) => void) | undefined;
+  /** Rows whose service was held back (`ImsgRowHook.serviceLate`), with the service they get back once streamed again. */
+  private readonly lateServices = new Map<string, string>();
+  /** Runs at each request, before it is answered: a harness kills the process here, or asks for a kill once imsg carried it out (`ImsgCallHook`). */
+  onCall: ((call: ImsgCall) => ImsgCallHook | void) | undefined;
+  /** Runs before each row is streamed to a child of process `world`: a harness kills the process here (the row never reaches it), or holds its service back. */
+  onRow: ((row: Record<string, unknown>, world: number) => ImsgRowHook | void) | undefined;
 
   constructor(readonly chatDb: FakeChatDb, readonly ownAddress = "tomo@example.com") {}
 
@@ -249,13 +288,15 @@ export class FakeImsgCli {
     const call = { method: req.method, params: req.params ?? {}, world };
     this.calls.push(call);
     if (!this.live(child, world)) return;
-    this.onCall?.(call);
+    const hook = this.onCall?.(call) ?? undefined;
     if (!this.live(child, world)) return;
-    const fault = this.faults.get(req.method)?.shift();
+    const fault = hook?.fault ?? this.faults.get(req.method)?.shift();
     if (fault === "hang") return;
     if (fault === "die") { child.emit("exit", 1, null); return; }
     if (fault && typeof fault === "object") { child.respondError(req.id, fault.code, fault.message, fault.data); return; }
     const result = this.handle(child, world, req);
+    hook?.after?.();
+    if (!this.live(child, world)) return;
     if (fault === "sentThenDie") { child.emit("exit", 1, null); return; }
     if ("error" in result && typeof result.error === "object" && result.error) {
       const { code, message } = result.error as { code: number; message: string };
@@ -322,6 +363,18 @@ export class FakeImsgCli {
     if (!this.subs.includes(sub) || !this.live(sub.child, sub.world)) return;
     for (const row of this.chatDb.watchRowsAfter(sub.next)) {
       if (!this.subs.includes(sub) || !this.live(sub.child, sub.world)) return;
+      const guid = String(row.guid);
+      const late = this.lateServices.get(guid);
+      if (late !== undefined) {
+        this.chatDb.setService(guid, late);
+        this.lateServices.delete(guid);
+      }
+      const hook = this.onRow?.(row, sub.world) ?? undefined;
+      if (!this.subs.includes(sub) || !this.live(sub.child, sub.world)) return;
+      if (hook?.serviceLate && late === undefined) {
+        const service = this.chatDb.hideService(guid);
+        if (service !== undefined) this.lateServices.set(guid, service);
+      }
       sub.next = row.id as number;
       sub.child.notifyMessage(row, sub.id);
     }

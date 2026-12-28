@@ -130,12 +130,27 @@ export interface TelegramDelivery {
   client: number;
 }
 
-type TelegramFault =
+export type TelegramFault =
   /** `landed`: the request was carried out before the error came back (a gateway 5xx after the backend sent it). */
   | { error_code: number; description: string; retry_after?: number; landed?: boolean }
-  | { network: "before" | "lostResponse" };
+  | { network: "before" | "lostResponse" }
+  /**
+   * Telegram does not answer at all, for `forMs` from this call on (fake time):
+   * every request meanwhile waits until its signal aborts (grammY's or the
+   * caller's timeout), then fails as a network error. grammY retries a failed
+   * identity call at once, so an outage of one request is no outage.
+   */
+  | { unreachableForMs: number };
 
-interface ApiCall { method: string; payload: Record<string, unknown>; client: number }
+export interface ApiCall { method: string; payload: Record<string, unknown>; client: number }
+
+/**
+ * What a harness's `onCall` may ask of one call. `after`: run once the request
+ * reached Telegram and was carried out, before the answer reaches the
+ * process (a harness kills the process there: the send landed, the offset
+ * confirmed, the answer lost). `fault`: fail this call as `fail` would.
+ */
+export interface CallHook { after?: () => void; fault?: TelegramFault }
 
 const TELEGRAM_FILE_LIMIT = 20 * 1024 * 1024;
 /** Messages in one run past which the fake calls it a runaway and stops: no journey comes near it. */
@@ -178,14 +193,18 @@ export class FakeTelegramApi {
   private readonly waiters = new Set<() => void>();
   private readonly faults = new Map<string, TelegramFault[]>();
   private readonly dead = new Set<number>();
+  /** Until when (fake time) Telegram answers no request (`unreachableForMs`). */
+  private unreachableUntil = 0;
+  /** The update that carried each message, by message_id. */
+  private readonly updateOf = new Map<number, number>();
   private clients = 0;
   private readonly files = new Map<string, { path: string; bytes: Buffer }>();
   /** Set while file downloads are held: each waits until `releaseDownloads`. */
   private held: Array<() => void> | null = null;
   /** Messages in chats, by `<chatId>:<messageId>`: for reply targets and edits. */
   private readonly messages = new Map<string, { fromBot: boolean; text?: string; caption?: string }>();
-  /** Runs at each call, before it is answered: a harness kills the process here. */
-  onCall: ((call: ApiCall) => void) | undefined;
+  /** Runs at each call, before it is answered: a harness kills the process here, or asks for a kill once the request was carried out (`CallHook`). */
+  onCall: ((call: ApiCall) => CallHook | void) | undefined;
 
   constructor(readonly token = "123456:TEST-TOKEN", readonly botInfo: typeof BOT_INFO = BOT_INFO) {}
 
@@ -223,10 +242,17 @@ export class FakeTelegramApi {
     return this.pending.map((u) => (u.message as { message_id?: number } | undefined)?.message_id).filter((id): id is number => id !== undefined);
   }
 
+  /** Has Telegram been told it may forget the update that carried this message (an offset past it)? */
+  isConfirmed(messageId: number): boolean {
+    const updateId = this.updateOf.get(messageId);
+    return updateId !== undefined && updateId <= this.confirmedThrough;
+  }
+
   /** Telegram receives an update for the bot; returns it with its id. */
   push(update: Record<string, unknown>): Record<string, unknown> & { update_id: number } {
     const full: Record<string, unknown> & { update_id: number } = { ...update, update_id: this.nextUpdateId++ };
     const message = (full.message ?? full.edited_message) as { chat?: { id: number }; message_id?: number; text?: string; caption?: string } | undefined;
+    if (full.message && message?.message_id !== undefined) this.updateOf.set(message.message_id, full.update_id);
     if (message?.chat && message.message_id !== undefined) {
       this.messages.set(`${message.chat.id}:${message.message_id}`, { fromBot: false, ...(message.text !== undefined ? { text: message.text } : {}) });
     }
@@ -248,9 +274,14 @@ export class FakeTelegramApi {
   }
 
   /** What `fetch` answers for a file URL (the harness routes `api.telegram.org/file/bot<token>/…` here). */
-  async fetchFile(url: string): Promise<Response> {
+  async fetchFile(url: string, client?: number): Promise<Response> {
     const prefix = `https://api.telegram.org/file/bot${this.token}/`;
     if (!url.startsWith(prefix)) throw new Error(`no network in tests: ${url}`);
+    if (client !== undefined) {
+      if (this.dead.has(client)) return await new Promise(() => {});
+      this.onCall?.({ method: "download", payload: { url }, client });
+      if (this.dead.has(client)) return await new Promise(() => {});
+    }
     if (this.held) await new Promise<void>((resolve) => { this.held!.push(resolve); });
     const filePath = url.slice(prefix.length);
     const file = [...this.files.values()].find((f) => f.path === filePath);
@@ -261,31 +292,57 @@ export class FakeTelegramApi {
     const call = { method, payload, client };
     this.calls.push(call);
     if (this.dead.has(client)) return await new Promise(() => {});
-    this.onCall?.(call);
+    const hook = this.onCall?.(call) ?? undefined;
     if (this.dead.has(client)) return await new Promise(() => {});
-    const fault = this.faults.get(method)?.shift();
+    const fault = hook?.fault ?? this.faults.get(method)?.shift();
+    if (fault && "unreachableForMs" in fault) this.unreachableUntil = Date.now() + fault.unreachableForMs;
+    if (Date.now() < this.unreachableUntil) {
+      // Fails at its signal's abort; a request with no signal fails as the outage ends.
+      await new Promise<void>((_, reject) => {
+        const fail = () => reject(new HttpError(`Network request for '${method}' failed!`, new Error("no answer (injected outage)")));
+        if (signal?.aborted) fail();
+        signal?.addEventListener("abort", fail, { once: true });
+        if (!signal) setTimeout(fail, this.unreachableUntil - Date.now());
+      });
+    }
     if (fault && "network" in fault && fault.network === "before") {
       throw new HttpError(`Network request for '${method}' failed!`, new Error("socket hang up (injected)"));
     }
     if (fault && "error_code" in fault) {
       if (fault.landed) this.handle(client, method, payload);
+      hook?.after?.();
+      if (this.dead.has(client)) return await new Promise(() => {});
       return { ok: false, error_code: fault.error_code, description: fault.description, ...(fault.retry_after !== undefined ? { parameters: { retry_after: fault.retry_after } } : {}) };
     }
-    const result = method === "getUpdates" ? await this.getUpdates(client, payload, signal) : this.handle(client, method, payload);
+    const result = method === "getUpdates" ? await this.getUpdates(client, payload, signal, hook?.after) : this.handle(client, method, payload);
+    if (method !== "getUpdates") hook?.after?.();
     if (this.dead.has(client)) return await new Promise(() => {});
     if (fault && "network" in fault) throw new HttpError(`Network request for '${method}' failed!`, new Error("response lost (injected)"));
     return result;
   }
 
-  private async getUpdates(client: number, payload: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+  /**
+   * The Bot API confirms every update below `offset` as soon as the request
+   * arrives ("An update is considered confirmed as soon as getUpdates is
+   * called with an offset higher than its update_id"), whether or not the
+   * caller lives to read the answer: `afterArrival` (a harness's kill) runs
+   * right after that, before any waiting.
+   */
+  private async getUpdates(client: number, payload: Record<string, unknown>, signal?: AbortSignal, afterArrival?: () => void): Promise<unknown> {
     const offset = typeof payload.offset === "number" ? payload.offset : 0;
     if (Array.isArray(payload.allowed_updates) && payload.allowed_updates.length > 0) this.allowed = new Set(payload.allowed_updates as string[]);
     const limit = typeof payload.limit === "number" ? payload.limit : 100;
     const timeout = typeof payload.timeout === "number" ? payload.timeout : 0;
+    let arrived = false;
     for (;;) {
       if (offset > 0) {
         this.pending = this.pending.filter((u) => u.update_id >= offset);
         this.confirmedThrough = Math.max(this.confirmedThrough, offset - 1);
+      }
+      if (!arrived) {
+        arrived = true;
+        afterArrival?.();
+        if (this.dead.has(client)) return await new Promise(() => {});
       }
       const ready = this.pending.filter((u) => this.wanted(u)).slice(0, limit);
       // Not wanted: Telegram drops it when it would have been sent.

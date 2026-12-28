@@ -120,4 +120,21 @@ describe("a restart after a reply began to go out", () => {
       await h.stop();
     });
   });
+
+  it("a clean stop before any send: the cut-short turn's recorded silence is not read as something sent", async () => {
+    await withHarness({}, async (h) => {
+      const m = H.ownerMsg("g6", "golf cut short by a stop");
+      scriptedSdk.script([{ gate: "never" }]);
+      await h.boot();
+      await h.send(m);
+      await h.stop();
+      // The manager ends a turn shutdown cut short with NO_REPLY, and the turn records it.
+      expect(h.disk().transcripts.get("dm_owner")?.map((l) => l.content)).toEqual(["golf cut short by a stop", "NO_REPLY"]);
+      await h.boot();
+      expect(wakeNote(h)).toMatch(NOTHING_SENT);
+      expect(wakeNote(h)).not.toMatch(/showed something sent|a reply to it that was not delivered/);
+      expect(checkIngress(factsOf(h))).toEqual([]);
+      await h.stop();
+    });
+  });
 });

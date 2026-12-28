@@ -153,6 +153,12 @@ export class Doorbell {
       : { with: "nothing", send: () => {} });
   }
 
+  /** A notice recorded in a conversation with no chat (a space): pushed to a registered phone, never sent to a chat. */
+  pushAlone(text: string): void {
+    if (!this.deps.push?.ready()) return;
+    this.push({ text }, { with: "nothing", send: () => {} });
+  }
+
   private push(message: Parameters<PushBell["ring"]>[0], fallback: ChatFallback): void {
     this.pushes = this.pushes
       .then(() => this.deps.push?.ring(message, fallback, this.shutdown.signal))

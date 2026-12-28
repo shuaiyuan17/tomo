@@ -3,7 +3,7 @@ import { log } from "../logger.js";
 import { errorMessage } from "../error-text.js";
 import { joinText, ownerLocale, ownerT, type OwnerText } from "../i18n/index.js";
 import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
-import { isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, sessionKind, spaceIdFromSessionKey } from "../sessions/keys.js";
+import { isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, sessionKind } from "../sessions/keys.js";
 import { localDateTag } from "../lcm/blocks.js";
 import type { ForceCompactReport } from "../lcm/force-compact.js";
 import { CONTEXT_BLOCK_RETRY_BASE_MS, ContextBlock, type BlockEnd, type CompactorBlock, type ContextBlockDeps, type ContextBlockReason, type DroppedHeldTurn } from "./context-block.js";
@@ -72,9 +72,16 @@ export interface ForceCompactorDeps {
   /** The window last recorded for the key in the session registry (stats), for a refusal right after a restart. */
   persistedWindow?(key: string): number | undefined;
   queueNote(key: string, note: string): boolean;
-  notifyOwner(text: OwnerText): Promise<boolean>;
+  /**
+   * A notice about `about`'s conversation (OwnerNotices.noticeAbout): a
+   * space's goes to its own feed, `elsewhere` (worded for the owner's chat) to
+   * the owner when the feed cannot take it; any other's to the owner.
+   */
+  notifyOwner(text: OwnerText, about: string, elsewhere?: OwnerText): Promise<boolean>;
   /** A group's title, for the owner notice. */
   groupTitle(key: string): string | undefined;
+  /** A space as the owner's chat names it (OwnerNotices.spaceName). */
+  spaceName(key: string): string;
   /** Tell the session about the interrupted work and queue the turn that resumes it (after the hold is released). */
   reportInterrupted(key: string, records: RunningTaskRecord[]): void;
   /** Record that these local days (YYYY-MM-DD, all before today) lost their daily memory pass to the compaction (`memory_runs`, one row per day however often). Owner's DM only. */
@@ -96,7 +103,7 @@ export class ForceCompactor {
   /** Last real window seen per key: a "Prompt is too long" result may carry none. */
   private windows = new Map<string, number>();
   /** A finished run whose result is told only once the session's next turn shows it: reached the API, or still refused. */
-  private pendingVerify = new Map<string, { notice: OwnerText; session: string; before: number; after: number; quiet: boolean }>();
+  private pendingVerify = new Map<string, { notice: Notice; before: number; after: number; quiet: boolean }>();
   /** Runs in a row, per key, that failed without changing a session refused for size. */
   private failedInARow = new Map<string, number>();
   /** Keys whose last word on size is a refusal: no turn has reached the model since, and no run has changed the file. */
@@ -108,7 +115,7 @@ export class ForceCompactor {
   /** Keys whose block the owner is ending themselves (/new, /rewind, a move to OpenCode): its end is not told. */
   private ownerEnding = new Set<string>();
   /** A held key's own retry that worked: its notice goes out with the block's end, as one. */
-  private compactedWhileHeld = new Map<string, OwnerText>();
+  private compactedWhileHeld = new Map<string, Notice>();
   /** Per key, the SDK session whose usage readings a forced compaction brought up to date, until a turn gets through: a size refusal meanwhile is no stale reading. */
   private unprovenFit = new Map<string, string>();
   /** Per key: no summary could be had. `until`: none starts before; `unclear`: tries in a row that failed on one stretch for no known reason. */
@@ -280,7 +287,7 @@ export class ForceCompactor {
     }
     this.pausedNoticeAt.set(key, now);
     this.pausedTold.add(key);
-    void this.deps.notifyOwner(ownerT("notices")("forceCompact.paused", { session: this.sessionName(key) }))
+    void this.tell(key, (session) => ownerT("notices")("forceCompact.paused", { session }))
       .catch((err) => log.warn({ err, key }, "Could not tell the owner about a session whose automated turns are paused"));
   }
 
@@ -301,16 +308,16 @@ export class ForceCompactor {
     const t = ownerT("notices");
     const resumed = told && !byOwner && end.ran + end.late > 0;
     if (!resumed) {
-      if (compacted) void this.deps.notifyOwner(compacted).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
+      if (compacted) void this.tell(key, compacted).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
       return;
     }
     this.pausedNoticeAt.set(key, this.now());
-    const parts = [
-      compacted ? joinText([compacted, t("forceCompact.resumedAfterCompact")], " ") : t("forceCompact.resumed", { session: this.sessionName(key) }),
+    const parts = (session: string) => [
+      compacted ? joinText([compacted(session), t("forceCompact.resumedAfterCompact")], " ") : t("forceCompact.resumed", { session }),
       ...(end.ran > 0 ? [t("forceCompact.resumedRan", { count: end.ran })] : []),
       ...(end.late > 0 ? [t("forceCompact.resumedLate", { count: end.late })] : []),
     ];
-    void this.deps.notifyOwner(joinText(parts, " "))
+    void this.tell(key, (session) => joinText(parts(session), " "))
       .catch((err) => log.warn({ err, key }, "Could not tell the owner that a session's automated turns are back on"));
   }
 
@@ -542,7 +549,8 @@ export class ForceCompactor {
         this.pausedTold.add(key);
         this.pausedNoticeAt.set(key, this.now());
       }
-      await this.deps.notifyOwner(waitNotice(this.sessionName(key), args.beforePct, report, until, this.now(), held))
+      const now = this.now();
+      await this.tell(key, (session) => waitNotice(session, isSpaceSessionKey(key), args.beforePct, report, until, now, held))
         .catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
     }
     if (!gate) return undefined;
@@ -552,7 +560,6 @@ export class ForceCompactor {
 
   /** A run that did not complete: counted, told (unless it was a held session's own retry), and the gate's part handed back. */
   private async settleFailed(key: string, args: RunArgs, report: ForceCompactReport | null, failure: string | null): Promise<(() => void) | undefined> {
-    const session = this.sessionName(key);
     const gate = this.gateFor(key);
     const changed = !!report && changedAnything(report);
     log.error({ key, failure }, "Forced compaction did not complete");
@@ -570,13 +577,12 @@ export class ForceCompactor {
     // The pause is told in place of the failure, once; the block's own retries say nothing.
     if (paused) this.tellPaused(key, "failed");
     if (args.quiet || paused) return after;
-    await this.deps.notifyOwner(failedNotice(session, args.beforePct, report)).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
+    await this.tell(key, (session) => failedNotice(session, isSpaceSessionKey(key), args.beforePct, report)).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
     return after;
   }
 
   /** A run that completed: its verdict waits for the session's next turn, which a held session is let one of. */
   private settleDone(key: string, args: RunArgs, report: ForceCompactReport, interrupted: number): (() => void) | undefined {
-    const session = this.sessionName(key);
     const gate = this.gateFor(key);
     const changed = changedAnything(report);
     this.failedInARow.delete(key);
@@ -585,7 +591,7 @@ export class ForceCompactor {
     const after = Math.round((report.afterTokens / report.contextMax) * 100);
     // "ok" from the rewrite is not recovery (the CLI can still refuse
     // locally). The verdict waits for the session's next turn.
-    this.pendingVerify.set(key, { notice: doneNotice(session, args.beforePct, after, report, interrupted), session, before: args.beforePct, after, quiet: args.quiet });
+    this.pendingVerify.set(key, { notice: (session) => doneNotice(session, args.beforePct, after, report, interrupted), before: args.beforePct, after, quiet: args.quiet });
     return gate ? () => gate.compacted(key, changed) : undefined;
   }
 
@@ -623,8 +629,9 @@ export class ForceCompactor {
       this.compactedWhileHeld.set(key, pending.notice);
       return;
     }
-    const text = recovered ? pending.notice : t("forceCompact.stillOver", { session: pending.session, before: pending.before, after: pending.after });
-    void this.deps.notifyOwner(text).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
+    const over = { before: pending.before, after: pending.after };
+    const stillOver: Notice = isSpaceSessionKey(key) ? (session) => t("forceCompact.stillOverSpace", { session, ...over }) : (session) => t("forceCompact.stillOver", { session, ...over });
+    void this.tell(key, recovered ? pending.notice : stillOver).catch((err) => log.warn({ err, key }, "Could not tell the owner about a forced compaction"));
   }
 
   private giveUp(key: string, count: number, now: number, reason: ForceCompactReason, retryAt: number): void {
@@ -641,15 +648,24 @@ export class ForceCompactor {
     if (last !== undefined && now - last < HOUR_MS) return;
     this.gaveUpNoticeAt.set(key, now);
     log.error({ key, count }, "Forced compaction keeps refilling; not trying again for now");
-    void this.deps.notifyOwner(ownerT("notices")("forceCompact.gaveUp", { session: this.sessionName(key), count }))
+    void this.tell(key, (session) => ownerT("notices")("forceCompact.gaveUp", { session, count }))
       .catch((err) => log.warn({ err, key }, "Could not tell the owner about a refilling session"));
   }
 
-  /** Never a group's content: its title at most. */
+  /**
+   * A notice about `key`, worded with its name. A space's is read in its own
+   * feed, as "this space"; should the feed not take it, the owner's chat gets
+   * it naming the space.
+   */
+  private tell(key: string, notice: Notice): Promise<boolean> {
+    if (!isSpaceSessionKey(key)) return this.deps.notifyOwner(notice(this.sessionName(key)), key);
+    return this.deps.notifyOwner(notice(ownerT("notices")("forceCompact.sessionSpace")), key, notice(this.deps.spaceName(key)));
+  }
+
+  /** Never a group's content: its title at most. A space is named by `tell`. */
   private sessionName(key: string): string {
     const t = ownerT("notices");
     if (isTaskSessionKey(key)) return t("forceCompact.sessionTask", { id: key.slice("task:".length) });
-    if (isSpaceSessionKey(key)) return t("forceCompact.sessionSpace", { id: spaceIdFromSessionKey(key) ?? key });
     if (isGroupSessionKey(key)) return t("forceCompact.sessionGroup", { title: this.deps.groupTitle(key) ?? key });
     return t("forceCompact.sessionDm");
   }
@@ -687,20 +703,23 @@ export function heldDroppedNotice(dropped: readonly DroppedHeldTurn[]): OwnerTex
   return t("forceCompact.heldDropped", { count: dropped.length, kinds: list });
 }
 
-/** The owner's notice of a forced compaction that did not complete: what it changed, if anything. */
-function failedNotice(session: string, before: number, report: ForceCompactReport | null): OwnerText {
+/** A notice worded with the name of the session it is about. */
+type Notice = (session: string) => OwnerText;
+
+/** The owner's notice of a forced compaction that did not complete: what it changed, if anything. A space has no /new, nor a command it can be named in. */
+function failedNotice(session: string, space: boolean, before: number, report: ForceCompactReport | null): OwnerText {
   const t = ownerT("notices");
-  return report && changedAnything(report)
-    ? t("forceCompact.partial", { session, before, after: Math.round((report.afterTokens / report.contextMax) * 100) })
-    : t("forceCompact.failed", { session, before });
+  if (report && changedAnything(report)) return t("forceCompact.partial", { session, before, after: Math.round((report.afterTokens / report.contextMax) * 100) });
+  return space ? t("forceCompact.failedSpace", { session, before }) : t("forceCompact.failed", { session, before });
 }
 
 /** The owner's notice of a forced compaction that waits for the summary model. `held`: the session's automated turns wait with it. */
-function waitNotice(session: string, before: number, report: ForceCompactReport, until: number, now: number, held: boolean): OwnerText {
+function waitNotice(session: string, space: boolean, before: number, report: ForceCompactReport, until: number, now: number, held: boolean): OwnerText {
   const t = ownerT("notices");
   const after = Math.round((report.afterTokens / report.contextMax) * 100);
+  const time = formatReset(new Date(until).toISOString(), now, ownerLocale()).clock;
   return joinText([
-    t("forceCompact.waiting", { session, before, after, time: formatReset(new Date(until).toISOString(), now, ownerLocale()).clock }),
+    space ? t("forceCompact.waitingSpace", { session, before, after, time }) : t("forceCompact.waiting", { session, before, after, time }),
     ...(held ? [t("forceCompact.waitingHeld")] : []),
     ...(report.archived.length > 0 ? [t("forceCompact.archived")] : []),
   ], " ");

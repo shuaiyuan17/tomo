@@ -47,7 +47,7 @@ import { subagentTranscriptExists } from "./cross-session-guard.js";
 import { DeferredGroupTurns, DeferredTurnStore, GroupWaitNotices, type GroupWaitNoticesDeps } from "./deferred-group-turns.js";
 import { DeliveryPipeline } from "./delivery-pipeline.js";
 import { DeliveryRouting, type DeliveryRoutingDeps } from "./delivery-routing.js";
-import { Doorbell } from "./doorbell.js";
+import { DOORBELL_CHANNEL_NAME, Doorbell } from "./doorbell.js";
 import { compactorAsks, ForceCompactor, type ForceCompactorDeps } from "./force-compactor.js";
 import { ContextBlock, type ContextBlockDeps } from "./context-block.js";
 import { pendingTriggerIsCompact } from "../lcm/compact.js";
@@ -227,7 +227,7 @@ export function buildAgentParts(state: AgentState) {
     },
   });
   const ownerNotices = new OwnerNotices({
-    sessions,
+    sessions, spaces,
     router,
     getChannel,
     isStopping: () => state.stopping,
@@ -239,6 +239,8 @@ export function buildAgentParts(state: AgentState) {
       sessions.append(key, { role: "assistant", content: `[proactive] ${text}`, channel: channelName, timestamp: Date.now() });
     },
     noticeHandedOver: (outlet) => doorbell.recorded(outlet),
+    recordSpaceNotice: (spaceKey, text) => sessions.append(spaceKey, { role: "assistant", content: `[proactive] ${text}`, channel: DOORBELL_CHANNEL_NAME, timestamp: Date.now() }),
+    spaceNoticeRecorded: (text) => doorbell.pushAlone(text),
   });
   const sandboxReload = new GroupSandboxReload(CONFIG_PATH, config, (notice) => {
     const t = ownerT("permissions");
@@ -338,7 +340,7 @@ export function buildAgentParts(state: AgentState) {
       return owner ? ownerToolCatalog(ports.tools.get(), owner) : [];
     },
     onContextBroken: (broken) => {
-      void ownerNotices.notifyOwner(opencodeContextNotice(broken)).catch((err) => log.warn({ err }, "Could not tell the owner about a broken OpenCode context record"));
+      void ownerNotices.notifyOwner(opencodeContextNotice(broken, (key) => ownerNotices.spaceName(key))).catch((err) => log.warn({ err }, "Could not tell the owner about a broken OpenCode context record"));
     },
   });
   /** The runtime selection policy model pickers, task admission and live sessions share (agent/session-runtime.ts). */
@@ -655,7 +657,8 @@ export function buildAgentParts(state: AgentState) {
     }),
     persistedWindow: (key) => sessions.getEntry(key)?.stats?.contextMax,
     queueNote: (key, note) => pendingNotesQueue.queueNote(key, note),
-    notifyOwner: (text) => ownerNotices.notifyOwner(text),
+    notifyOwner: (text, about, elsewhere) => ownerNotices.noticeAbout(about, text, elsewhere),
+    spaceName: (key) => ownerNotices.spaceName(key),
     groupTitle: (key) => sessions.getEntry(key)?.chatTitle,
     reportInterrupted: (key, records) => interruptedNotices.reportForceInterrupted(key, records),
     memoryPassSkipped: (days) => {

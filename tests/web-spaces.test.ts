@@ -5,6 +5,14 @@ vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js"
 vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
+// The disk half of a forced compaction: what it rewrote. Only the last describe turns forced compaction on.
+vi.mock("../src/lcm/force-compact.js", async (original) => ({
+  ...await original<typeof import("../src/lcm/force-compact.js")>(),
+  forceCompactSession: vi.fn(async () => ({
+    beforeTokens: 196_000, afterTokens: 80_000, contextMax: 200_000, pruned: { entries: 3, chars: 9000 },
+    summarized: [], archived: [], usageCapped: 1, usageCurrent: true, reachedSafe: true, ok: true, errors: [],
+  })),
+}));
 
 import { Agent, MockChannel, SessionStore, agentEnv, drainQueue, installAgentTestHooks, mockConfig, mockSdk, mockWorkspace, useRealAdmission, waitFor, agentInternals } from "./helpers/agent-harness.js";
 import { keepListedOverrides, parseModelSettings } from "../src/config/models.js";
@@ -20,6 +28,7 @@ import { WebError, type WebEvent } from "../src/web/protocol.js";
 import { instructionsRevision, SpaceStore, spacesDir } from "../src/spaces/store.js";
 import { buildOpencodeRequest } from "../src/agent/opencode-wiring.js";
 import { SPACE_MEMORY_TOOL_NAMES } from "../src/mcp/memory-tools.js";
+import { ownerT } from "../src/i18n/index.js";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -29,6 +38,7 @@ import { join } from "node:path";
 installAgentTestHooks();
 let agent: Agent;
 let web: WebChannel;
+let telegram: MockChannel;
 let events: WebEvent[];
 const SPACE = "space:c1";
 const spaceId = webSessionId(SPACE);
@@ -38,7 +48,8 @@ beforeEach(() => {
   mockConfig.identities = [{ name: "owner", channels: { telegram: "test-owner" }, replyPolicy: "last-active" }];
   agent = new Agent();
   web = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces() });
-  agent.addChannel(new MockChannel("telegram")); agent.addChannel(web);
+  telegram = new MockChannel("telegram");
+  agent.addChannel(telegram); agent.addChannel(web);
   events = []; web.events.subscribe(({ event }) => events.push(event));
 });
 afterEach(async () => { await agent.stop(); });
@@ -537,5 +548,114 @@ describe("a space that already has a conversation", () => {
     await inSpace("after the restart");
     expect(resumed()).toEqual([own]);
     expect(store().getSdkSessionId(OWNER)).toBe(dm);
+  });
+});
+
+describe("a notice about a space's own turn", () => {
+  const OWNER = "dm:owner";
+  const data = () => new WebData({ ...mockConfig, owner: mockConfig.owner });
+  /** What the space's page shows after a reload: its history, as the web API reads it. */
+  const reloaded = async () => (await data().history(spaceId)).messages.map((m) => m.content);
+  const notices = () => agentInternals(agent).ownerNotices;
+  async function inSpace(text: string): Promise<void> {
+    await web.receive({ requestId: randomUUID(), text, targetId: spaceId }); await drainQueue(agent);
+  }
+  beforeEach(async () => {
+    web.createSpace("Rewrite");
+    mockSdk.responseFn = () => ["ok"];
+    await inSpace("hello space");
+    events.length = 0;
+  });
+
+  it("goes to that space's own feed, read back after a reload, and to no chat: a failure kept out of the conversation", async () => {
+    const pushes = vi.spyOn(agent.push, "push");
+    notices().reportSuppressedError(SPACE, notices().ownerNoticeTarget(SPACE, ownerT("notices")("suppressed.turn.background")), "API Error: 500 the server broke");
+    await waitFor(() => expect(store().get(SPACE).messages).toHaveLength(3));
+    const notice = store().get(SPACE).messages.at(-1)!;
+    expect(notice).toMatchObject({ role: "assistant", channel: "app" });
+    expect(notice.content.split("\n")[0]).toBe(`[proactive] ${ownerT("notices")("suppressed.headerFeed", { turn: ownerT("notices")("suppressed.turn.background"), label: ownerT("notices")("suppressed.label.space") })}`);
+    expect(notice.content).toContain("the server broke");
+    // The page is told to read the space again, and a reload shows the notice where it was recorded.
+    expect(events).toContainEqual({ type: "invalidate", sessionId: spaceId });
+    expect((await reloaded()).at(-1)).toBe(notice.content);
+    // No chat hears of it, the owner's own conversation included, and no phone without one registered.
+    expect(telegram.sent).toEqual([]);
+    expect(store().get(OWNER).messages).toEqual([]);
+    expect(pushes).not.toHaveBeenCalled();
+  });
+
+  it("rings a registered phone as a notice routed to the app does, and never falls back to a chat when the phone misses it", async () => {
+    vi.spyOn(agent.push, "available").mockReturnValue(true);
+    vi.spyOn(agent.push, "ready").mockReturnValue(true);
+    const pushed: string[] = [];
+    vi.spyOn(agent.push, "push").mockImplementation(async (note) => { pushed.push(note.body); return [{ outcome: "failed", device: "phone-1" }] as never; });
+    await expect(notices().noticeAbout(SPACE, ownerT("notices")("forceCompact.gaveUp", { session: ownerT("notices")("forceCompact.sessionSpace"), count: 3 }))).resolves.toBe(true);
+    await waitFor(() => expect(pushed).toHaveLength(1));
+    expect(pushed[0]).toContain("this space");
+    await agentInternals(agent).doorbell.flush();
+    expect(telegram.sent).toEqual([]);
+    expect(store().get(OWNER).messages).toEqual([]);
+  });
+
+  it("that cannot be recorded in its conversation goes once to the owner's private chat instead, naming the space, and never offers /rewind", async () => {
+    const t = ownerT("notices");
+    const append = vi.spyOn(agentInternals(agent).sessions, "append");
+    const failSpaceOnce = () => append.mockImplementationOnce(() => { throw new Error("disk full"); });
+    const spaceAppends = () => append.mock.calls.filter(([key]) => key === SPACE).length;
+    const named = t("spaceName.titled", { title: "Rewrite" });
+
+    // A notice composed for both places (as a forced compaction's is).
+    failSpaceOnce();
+    await expect(notices().noticeAbout(SPACE,
+      t("forceCompact.gaveUp", { session: t("forceCompact.sessionSpace"), count: 3 }),
+      t("forceCompact.gaveUp", { session: notices().spaceName(SPACE), count: 3 }))).resolves.toBe(true);
+    expect(spaceAppends()).toBe(1);
+    expect(telegram.sent).toEqual([{ chatId: "test-owner", text: String(t("forceCompact.gaveUp", { session: named, count: 3 })) }]);
+
+    // A failure kept out of the conversation: worded for the chat it lands in.
+    failSpaceOnce();
+    notices().reportSuppressedError(SPACE, notices().ownerNoticeTarget(SPACE, t("suppressed.turn.background")), "API Error: Example Model's safeguards flagged this message (https://example.invalid).");
+    await waitFor(() => expect(telegram.sent).toHaveLength(2));
+    expect(spaceAppends()).toBe(2);
+    const told = telegram.sent[1]!;
+    expect(told.chatId).toBe("test-owner");
+    expect(told.text.split("\n")[0]).toBe(String(t("suppressed.header", { turn: t("suppressed.turn.background"), label: named })));
+    expect(told.text).not.toContain(String(t("suppressed.label.space")));
+    // The safeguard's recovery, without the /rewind a space does not have.
+    expect(told.text).toContain("tomo lcm compact");
+    expect(told.text).not.toContain("/rewind");
+    // Nothing reached the space's feed, and a notice it did take was never sent twice.
+    expect(store().get(SPACE).messages).toHaveLength(2);
+    await notices().noticeAbout(SPACE, t("forceCompact.gaveUp", { session: t("forceCompact.sessionSpace"), count: 3 }), t("forceCompact.gaveUp", { session: named, count: 3 }));
+    expect(store().get(SPACE).messages).toHaveLength(3);
+    expect(telegram.sent).toHaveLength(2);
+  });
+
+  it("of a forced compaction of its full context is in its own feed, naming it as this space, and the owner's chat hears nothing", async () => {
+    mockConfig.lcm = { ...mockConfig.lcm, forceCompactAtPct: 95 } as typeof mockConfig.lcm;
+    mockSdk.contextUsage = { totalTokens: 196_000, maxTokens: 200_000 };
+    await inSpace("a long one");
+    await agentInternals(agent).forceCompactor.running(SPACE);
+    // Its verdict waits for the next turn, which reached the API.
+    mockSdk.contextUsage = { totalTokens: 80_000, maxTokens: 200_000 };
+    await inSpace("still there?");
+    const done = `[proactive] ${ownerT("notices")("forceCompact.done", { session: ownerT("notices")("forceCompact.sessionSpace"), before: 98, after: 40 })}`;
+    // Told as that turn ends, ahead of its reply's record.
+    await waitFor(() => expect(store().get(SPACE).messages.map((m) => m.content)).toContain(done));
+    expect(await reloaded()).toContain(done);
+    expect(telegram.sent).toEqual([]);
+    expect(store().get(OWNER).messages).toEqual([]);
+  });
+
+  it("of a failed turn, a usage limit's included, is the error under the owner's own message in the space, as on the web in the DM", async () => {
+    const LIMIT = "You've hit your 5-hour limit · resets 10:30pm (America/Los_Angeles)";
+    mockSdk.responseFn = () => { mockSdk.nextResult = { subtype: "success", is_error: true, result: LIMIT }; return []; };
+    const requestId = randomUUID();
+    await web.receive({ requestId, text: "rewrite this", targetId: spaceId }); await drainQueue(agent);
+    expect(web.request(requestId)).toMatchObject({ state: "failed", sessionId: spaceId });
+    expect((await reloaded()).slice(-2)).toEqual(["rewrite this", expect.stringContaining(LIMIT)]);
+    expect(events.flatMap((e) => e.type === "block" ? [e.sessionId] : [])).toEqual([spaceId]);
+    expect(telegram.sent).toEqual([]);
+    expect(store().get(OWNER).messages).toEqual([]);
   });
 });

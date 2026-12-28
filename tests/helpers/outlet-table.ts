@@ -132,8 +132,8 @@ export const OUTLETS: OutletRow[] = [
   },
   {
     id: "owner-notices",
-    what: "Notices to the owner: sendNotification, notifyOwner, error notices, MCP sign-in, credential and takeover prompts",
-    finalised: "OwnerNotices.deliver (tags defused, the doorbell's route, the record [proactive] <text>); text from the owner's catalog (OwnerText) with parameters",
+    what: "Notices to the owner: sendNotification, notifyOwner, error notices, MCP sign-in, credential and takeover prompts; a space's in its own feed",
+    finalised: "OwnerNotices.deliver (tags defused, the doorbell's route, the record [proactive] <text>), OwnerNotices.tellSpace (tags defused, the space's record [proactive] <text>); text from the owner's catalog (OwnerText) with parameters",
     cells: {
       P1: "checked",
       P2: "n/a: catalog text frames every parameter; no notice is a bare parameter",

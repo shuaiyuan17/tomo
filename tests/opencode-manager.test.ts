@@ -1217,28 +1217,43 @@ describe("what a session on OpenCode is built from", () => {
 
 describe("opencodeContextNotice", () => {
   const path = "/data/opencode/context/abc-ses_1.json";
+  const named = (key: string) => `the space “Notes” (${key})`;
   it("names the task whose record broke, and the owner's conversation otherwise, with the path once", () => {
-    const task = String(opencodeContextNotice({ key: "task:s7", path, movedTo: undefined, reason: "the record cannot be read (EACCES)" }));
+    const task = String(opencodeContextNotice({ key: "task:s7", path, movedTo: undefined, reason: "the record cannot be read (EACCES)" }, named));
     expect(task).toContain("task s7");
     expect(task).not.toContain("your OpenCode conversation");
     expect(task.split(path)).toHaveLength(2);
-    const moved = String(opencodeContextNotice({ key: "task:s7", path, movedTo: `${path}.broken-1`, reason: "the record is not valid: x" }));
+    const moved = String(opencodeContextNotice({ key: "task:s7", path, movedTo: `${path}.broken-1`, reason: "the record is not valid: x" }, named));
     expect(moved).toContain("task s7");
     expect(moved.split(path)).toHaveLength(2);
-    const owner = String(opencodeContextNotice({ key: OWNER, path, movedTo: undefined, reason: "the record cannot be read (EACCES)" }));
+    const owner = String(opencodeContextNotice({ key: OWNER, path, movedTo: undefined, reason: "the record cannot be read (EACCES)" }, named));
     expect(owner).toContain("your OpenCode conversation");
     expect(owner).not.toContain("task");
     expect(owner.split(path)).toHaveLength(2);
   });
 
   it("says an unreadable record was left as it is, not that it could not be moved", () => {
-    const owner = String(opencodeContextNotice({ key: OWNER, path, movedTo: undefined, reason: "the record cannot be read (EMFILE)", unreadable: true }));
+    const owner = String(opencodeContextNotice({ key: OWNER, path, movedTo: undefined, reason: "the record cannot be read (EMFILE)", unreadable: true }, named));
     expect(owner).toContain("could not read");
     expect(owner).toContain(`left the file (${path}) as it is`);
     expect(owner).not.toContain("move");
-    const task = String(opencodeContextNotice({ key: "task:s7", path, movedTo: undefined, reason: "the record cannot be read (EMFILE)", unreadable: true }));
+    const task = String(opencodeContextNotice({ key: "task:s7", path, movedTo: undefined, reason: "the record cannot be read (EMFILE)", unreadable: true }, named));
     expect(task).toContain("task s7");
     expect(task.split(path)).toHaveLength(2);
+  });
+
+  it("names a space whose record broke, by the name the web shows, never as the owner's own conversation", () => {
+    for (const broken of [
+      { key: "space:sp1", path, movedTo: undefined, reason: "the record cannot be read (EACCES)" },
+      { key: "space:sp1", path, movedTo: `${path}.broken-1`, reason: "the record is not valid: x" },
+      { key: "space:sp1", path, movedTo: undefined, reason: "the record cannot be read (EMFILE)", unreadable: true },
+    ]) {
+      const text = String(opencodeContextNotice(broken, named));
+      expect(text).toContain("the space “Notes” (space:sp1)");
+      expect(text).not.toContain("your OpenCode conversation");
+      expect(text).not.toContain("task");
+      expect(text.split(path)).toHaveLength(2);
+    }
   });
 });
 

@@ -39,14 +39,14 @@ The session-kind behaviour table (what each kind of session does for Stop, `/new
 - `n/a: <why>`.
 - `declared-only: <allowed|denied>: <why>`: the decision is written down, but no test here checks it. The count of these cells is a measure to drive down.
 
-Today the matrix has 178 rows × 13 columns, 2,314 cells: 1,544 checked (none of them pinned), 265 declared-only, 505 n/a. The meta test holds the declared-only count to an exact number, so a check that lands forces it down.
+Today the matrix has 179 rows × 13 columns, 2,327 cells: 1,545 checked (none of them pinned), 265 declared-only, 517 n/a. The meta test holds the declared-only count to an exact number, so a check that lands forces it down.
 
 | Section | Rows | Checked | Declared-only | n/a |
 |---|---|---|---|---|
 | tool | 53 | 636 | 0 | 53 |
 | builtin | 19 | 228 | 0 | 19 |
 | source | 42 | 478 | 17 | 51 |
-| outlet | 15 | 93 | 44 | 58 |
+| outlet | 16 | 94 | 44 | 70 |
 | event | 49 | 109 | 204 | 324 |
 
 ## Mechanisms
@@ -63,7 +63,7 @@ Each row names one mechanism. Each mechanism is one parametrised test, which wal
 | `prompt` | The prompt variant the turn runs on (`promptVariantFor`). The real `buildSystemPrompt` shared and group variants hold none of the private lines (`audience-matrix-prompt.test.ts`) | Both |
 | `note-drain` | Whether a pending note marked owner-audience or full-prompt is drained into the turn. One extra case has no column: the owner's own turn on the shared prompt (a group summoned in), the one turn that tells the two marks apart | `drainPendingNotes` under each registered turn |
 | `event` | The same, for the note a real producer makes: the five sub-session reports, `interrupted-agents`, the interrupted browser messages (`web`), the memory check's urgent note, a group's turns given up (`summon-busy`), a failed delivery's note (`errors/delivery`), what the owner did in the app (`owner-actions`, a live note), the memory-change note (`memory`, handed over by `promptNotes.take`), the note a start's replay leaves where a restart cut a turn short (`inbox/interrupted`: it quotes the messages, so on the owner's session it is marked, and a group's or a space's own is not), and the line that names the notes a failed turn carried (`pending-notes`: the column's failed turn carried a note, its prompt is on record where the key resumes, and only the line naming it without its words counts; an owner-only note carried by the owner's turn is checked not to be named in a summoned, mixed or unknown-audience drain). Every call that puts an owner mark on a note (`markOwnerAudience`, `markOwnerPrivate`, found by the checker) is mapped to its row, by module and count | The producers in the agent's wiring |
-| `delivery` | A turn run end to end: whether its reply reaches a group's chat, and whether a picture from each file source goes out with it. `sendNotification` takes no turn, so its row is declared and it is checked once per configuration: with an owner, only the owner's chat; with none, the first private chat and never a group | The agent with a mock channel |
+| `delivery` | A turn run end to end: whether its reply reaches a group's chat, and whether a picture from each file source goes out with it. `sendNotification` takes no turn, so its row is declared and it is checked once per configuration: with an owner, only the owner's chat; with none, the first private chat and never a group. A space's notice is checked to be recorded in the space's own feed and sent to no chat | The agent with a mock channel |
 | `chat-reach` | React, edit, unsend, rename and `reply_to` aimed at another chat; `list_sessions` naming another group | Calling the real tools |
 | `web-route` | Every route but pairing, each method, with a path filled from its pattern, refuses a request without the login cookie. The web is the owner's whatever the session, so this is checked per route, not per column: the row's cells are declared, with this test as the reason | `ROUTES`, and the real web service |
 

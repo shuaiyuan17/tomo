@@ -31,7 +31,6 @@ type KindCell = `pinned: ${string} | ${string}` | `undecided: ${string}` | `n/a:
 export interface KindRow { id: string; behaviour: string; cells: Record<KindColumn, KindCell> }
 
 const p = (file: string, title: string): KindCell => `pinned: ${file} | ${title}`;
-const u = (today: string): KindCell => `undecided: ${today}`;
 const na = (why: string): KindCell => `n/a: ${why}`;
 const NO_RAW_SESSION = na("a raw DM key is history: the owner's messages run on dm: (audience-matrix.test.ts), and only a deferred adoption keeps one live, as a private chat");
 const MATRIX_TOOLS = p("audience-matrix.test.ts", "each tool is listed, let through by the gate and not refused by its own check exactly where the matrix allows it");
@@ -138,7 +137,7 @@ export const KIND_ROWS: KindRow[] = [
     summoned: p("agent-owner-error-notice.test.ts", "a summoned group's failure is labelled as the group's and delivered to the owner's DM, with /rewind"),
     group: p("agent-owner-error-notice.test.ts", "passive group safeguard refusal: one owner DM, nothing in the group"),
     task: p("subsessions-notice-via-main.test.ts", "a pinned note on the owning session, a wake, nothing to the chat"),
-    space: u("pinned by audience-session-kinds.test.ts: OwnerNotices.ownerNoticeTarget labels a space's held-back failure as the space's, for the owner's private chat, with no /rewind"),
+    space: p("web-spaces.test.ts", "goes to that space's own feed, read back after a reload, and to no chat"),
     legacyDm: p("audience-session-kinds.test.ts", "a legacy DM key's held-back failure is labelled as a private chat's and goes only to the owner's own handles, with no /rewind"),
   } },
   { id: "attachments", behaviour: "Pictures and files the person sends", cells: {

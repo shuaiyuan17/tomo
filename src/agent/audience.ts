@@ -237,10 +237,10 @@ export class TurnAudienceRegistry {
   }
 
   /**
-   * A background turn on this session runs a memory job (its origin, see
-   * memory/origin.ts) until {@link endMemoryRun}. Registered by the code that
-   * runs the turn (BackgroundTurns.processCronMessage, `memoryOrigin`), not read from
-   * the prompt.
+   * A background turn on this session writes memory under an origin of its
+   * own (memory/origin.ts: a memory job's, or a scheduled turn's) until
+   * {@link endMemoryRun}. Registered by the code that runs the turn
+   * (BackgroundTurns: `memoryOrigin`, a heartbeat), not read from the prompt.
    */
   beginMemoryRun(sessionKey: string, origin: string): number {
     const id = this.nextId++;
@@ -274,16 +274,12 @@ export class TurnAudienceRegistry {
     return [...runs.values()][0];
   }
 
-  /**
-   * Are the turns running on this session only ones nobody sent? False while
-   * an inbound turn is live (a message steered in, or a turn beside it: the
-   * same rule as {@link memoryRunOrigin}) and while a memory job runs, whose
-   * writes come from the owner's conversation.
-   */
-  unsentOnly(sessionKey: string): boolean {
-    if (!this.unsent.get(sessionKey)?.size) return false;
-    if ((this.live.get(sessionKey)?.size ?? 0) > 0) return false;
-    return !this.memoryRuns.get(sessionKey)?.size;
+  /** The turns registered under `origin` stop counting: what such a turn was handed makes its writes a message's. */
+  dropMemoryRuns(sessionKey: string, origin: string): void {
+    const runs = this.memoryRuns.get(sessionKey);
+    if (!runs) return;
+    for (const [id, o] of runs) if (o === origin) runs.delete(id);
+    if (runs.size === 0) this.memoryRuns.delete(sessionKey);
   }
 
   /** The ids of the turns registered live on this session right now. Ids are

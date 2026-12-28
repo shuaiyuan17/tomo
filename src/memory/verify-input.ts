@@ -49,9 +49,17 @@ export function verifyRowFile(row: Pick<VerifyRow, "path" | "toPath">): string {
   return row.toPath ?? row.path;
 }
 
-/** The owner's own conversation: a message's turn, one nobody sent, the daily pass, the weekly upkeep. */
+/** The owner's own conversation: a message's turn, a scheduled one, the daily pass, the weekly upkeep (a name ending in `:` is a prefix). */
+const OWNER_CONVERSATION_ORIGINS = [TURN_ORIGIN, UNSENT_ORIGIN, "pass:", "upkeep:"] as const;
+
 export function isOwnerConversationOrigin(origin: string): boolean {
-  return origin === TURN_ORIGIN || origin === UNSENT_ORIGIN || origin.startsWith("pass:") || origin.startsWith("upkeep:");
+  return OWNER_CONVERSATION_ORIGINS.some((o) => o.endsWith(":") ? origin.startsWith(o) : origin === o);
+}
+
+/** Those origins as the check's prompt and its report tool name them: "a, b, c or d". */
+export function ownerConversationOriginsText(wrap: (origin: string) => string = (o) => o): string {
+  const names = OWNER_CONVERSATION_ORIGINS.map(wrap);
+  return `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
 }
 
 /** All four for the owner's conversation; a group's or task's cannot be checked against their conversation. */

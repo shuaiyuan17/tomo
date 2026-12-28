@@ -204,6 +204,12 @@ describe("report_checks", () => {
     for (const o of ["turn", "auto", "pass:2026-12-14", "upkeep:2026-W50"]) expect(applicableLenses(o)).toEqual(["evidence", "temporal", "preservation", "placement"]);
     for (const o of ["group:telegram:-100", "group:mixed", "task:s3", "unknown"]) expect(applicableLenses(o)).toEqual(["preservation", "placement"]);
   });
+
+  it("the report tool names the same origins for evidence and temporal as the lenses apply to", () => {
+    const tool = buildVerifyTools({ store: reader, recall: fakeRecall(), report: new VerifyReport([]) }).find((t) => t.name === "report_checks")!;
+    expect(tool.description).toContain("Leave out evidence and temporal for changes whose origin is not turn, auto, pass: or upkeep:.");
+    for (const o of ["turn", "auto", "pass:", "upkeep:"]) expect(applicableLenses(o)).toContain("evidence");
+  });
 });
 
 describe("the nightly check run", () => {
@@ -858,11 +864,15 @@ describe("the lens prompt", () => {
     expect(evidence).toContain("No message mentions it, in a `turn`, `pass:` or `upkeep:` change: `hold`");
     // Only where silence is normal is an unreported reading let through: a turn nobody wrote in.
     expect(evidence).toContain("No message mentions it, in an `auto` change: pass");
-    expect(evidence).toContain("That needs the owner's own word in any change, `auto` and `from:` included");
+    expect(evidence).toContain("This is the one case where finding no source is not a `hold`");
+    // The pass covers a reading only: never what is the owner's, which a scheduled turn cannot have heard.
+    expect(evidence).toMatch(/Only a tool reading is judged this way: a line marked `from:<source>`[^.]*or an unmarked line that reads like something Tomo looked up/);
+    expect(evidence).toMatch(/Never a line marked `said` or `inferred`, an unmarked line about the owner \(a fact about them, a preference, a habit, a plan\), or a rule, a goal, a decision or a commitment of theirs, whatever its mark/);
+    expect(evidence).toContain("That holds in an `auto` change too: a preference, a fact about the owner or anything written as theirs that a scheduled turn added and no message supports is `hold`");
     // An unsourced reading is sent back to be marked, not relabelled as a conclusion.
-    expect(evidence).toContain("it may be a tool reading, to be marked `from:<source>`");
+    expect(evidence).toContain("add that it may be a tool reading, to be marked `from:<source>`");
     expect(NO_SOURCE_RULE("2026-12-14")).toMatch(/something you read with a tool[^.]*mark it `from:<source>`[\s\S]*Otherwise it is your own conclusion: make it `inferred`/);
-    expect(VERIFY_SYSTEM_PROMPT).toContain("- `auto`: a turn of that conversation nobody wrote to Tomo in");
+    expect(VERIFY_SYSTEM_PROMPT).toContain("- `auto`: a scheduled job's or a heartbeat's turn in that conversation");
     expect(PROVENANCE_FROM).toContain("what you read with a tool");
   });
 

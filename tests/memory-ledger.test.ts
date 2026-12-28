@@ -324,31 +324,37 @@ describe("which memory job a write belongs to (TurnAudienceRegistry)", () => {
     expect(reg.memoryRunOrigin("dm:a")).toBeUndefined();
   });
 
-  it("a turn nobody sent writes as `auto`, until a message joins it; a memory job's turn never does", () => {
+  it("only a turn registered as `auto` writes as it: not one that merely nobody sent, not beside a message or background work, not after a message's words were handed to it", () => {
     const scope = new TurnScope({ subagentAudiencesPath: join(dir, "subagents.json"), ownerEquivalent: () => false, groupTitle: () => undefined });
     const reg = scope.turnAudiences;
-    // No turn at all, and a message's turn: the ledger's `turn`.
+    // No turn at all, a message's turn, and a turn nobody sent that nothing marked: the ledger's `turn`.
     expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
     const inbound = reg.begin("dm:a", ["dm"]);
     expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
     reg.end("dm:a", inbound);
+    const unsent = reg.beginUnsent("dm:a");
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
 
-    const cron = reg.beginUnsent("dm:a");
+    const cron = reg.beginMemoryRun("dm:a", "auto");
     expect(scope.memoryOriginFor("dm:a", false)).toBe("auto");
-    expect(scope.memoryOriginFor("dm:a", true)).toBe("auto");
+    expect(scope.memoryOriginFor("dm:a", true)).toBeUndefined();
     expect(scope.memoryOriginFor("dm:b", false)).toBeUndefined();
     // The owner's message steered in: what is saved now may be their word.
     const steered = reg.begin("dm:a", ["dm"]);
     expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
     reg.end("dm:a", steered);
     expect(scope.memoryOriginFor("dm:a", false)).toBe("auto");
+    // A message a restart cut short was handed to the turn: for the rest of it, a message's.
+    scope.messageWordsHandedTo("dm:a");
+    expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
+    reg.endMemoryRun("dm:a", cron);
 
-    // The rollup's turn is unsent too, but its writes come from the conversation.
+    // A memory job's turn keeps its origin when such a note is handed to it: its writes come from the conversation either way.
     const run = reg.beginMemoryRun("dm:a", "pass:2026-12-13");
+    scope.messageWordsHandedTo("dm:a");
     expect(scope.memoryOriginFor("dm:a", false)).toBe("pass:2026-12-13");
-    expect(scope.memoryOriginFor("dm:a", true)).toBeUndefined();
     reg.endMemoryRun("dm:a", run);
-    reg.endUnsent("dm:a", cron);
+    reg.endUnsent("dm:a", unsent);
     expect(scope.memoryOriginFor("dm:a", false)).toBeUndefined();
   });
 });

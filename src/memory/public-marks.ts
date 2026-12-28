@@ -30,7 +30,7 @@ const MOVES_MAX = 50_000;
 const BUSY_MS = 200;
 
 /** What kind of turn wrote: never which group or task. */
-export type PublicWriteOrigin = "turn" | "pass" | "upkeep" | "group" | "task" | "outside" | "other";
+export type PublicWriteOrigin = "turn" | "auto" | "pass" | "upkeep" | "group" | "task" | "outside" | "other";
 /** Findings still to be handled. */
 const PUBLIC_CHECK_STATUSES = ["open", "parked", "waiting-owner"] as const;
 type PublicCheckStatus = (typeof PUBLIC_CHECK_STATUSES)[number];
@@ -55,7 +55,7 @@ export interface PublicLoopSummary {
 export type OnDisk = (path: string) => string | undefined;
 
 export function originKind(origin: string): PublicWriteOrigin {
-  if (origin === "turn" || origin === "outside") return origin;
+  if (origin === "turn" || origin === "auto" || origin === "outside") return origin;
   const kind = /^(pass|upkeep|group|task):/.exec(origin)?.[1];
   return (kind as PublicWriteOrigin | undefined) ?? "other";
 }

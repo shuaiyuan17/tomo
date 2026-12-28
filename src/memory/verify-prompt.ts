@@ -2,7 +2,7 @@
 // change. The rules a write is judged by are quoted from the writer's own
 // prompt (workspace/memory-rules.ts), so the two cannot drift.
 import { MEMORY_LEDGER_TEXT_MAX_BYTES } from "./ledger.js";
-import { applicableLenses, verifyRowFile, type VerifyChunk, type VerifyRow } from "./verify-input.js";
+import { applicableLenses, ownerConversationOriginsText, verifyRowFile, type VerifyChunk, type VerifyRow } from "./verify-input.js";
 import {
   NEVER_STORE_INSTEAD,
   NEVER_STORE_ITEMS,
@@ -19,8 +19,8 @@ export const VERIFY_SYSTEM_PROMPT = `You are the nightly memory check of Tomo, a
 ## What you are given
 
 The user message lists changes grouped by file, oldest first. Each has an id, a time, an origin, the tool that made it, and the lines it removed and added: a line diff, so a line edited in place shows as one removed and one added, and a line only moved within the file does not show. The origins:
-- \`turn\`: a turn of the owner's private conversation with Tomo that a message started, at that time.
-- \`auto\`: a turn of that conversation nobody wrote to Tomo in: a scheduled job, a heartbeat, or another turn Tomo's own harness started. What it saved, Tomo read with its tools or concluded itself.
+- \`turn\`: a turn of the owner's private conversation with Tomo, at that time: a message's, or one that may carry a message's words.
+- \`auto\`: a scheduled job's or a heartbeat's turn in that conversation, with no message of the owner's in it. A device state, a count or a status it saved, Tomo read with its tools; nothing the owner said, wants or decided can come from it.
 - \`pass:<YYYY-MM-DD>\`: the daily memory pass for that day, written later (usually the next day) from that day's private conversation.
 - \`upkeep:<YYYY-Www>\`: the weekly upkeep for that ISO week: tidying, condensing, moving, and checking \`said\` lines against the conversation.
 - \`group:<chat>\`: a group chat's turn. \`task:<id>\`: a sub-session. You cannot see those conversations.
@@ -42,7 +42,7 @@ Judge each change once through every lens that applies to it, applying each lens
 
 ## Lens: \`evidence\`
 
-Only for changes whose origin is \`turn\`, \`auto\`, \`pass:\` or \`upkeep:\`. For any other origin leave this lens out: it is recorded as not checked.
+Only for changes whose origin is ${ownerConversationOriginsText((o) => `\`${o}\``)}. For any other origin leave this lens out: it is recorded as not checked.
 
 Does the owner's conversation support the meaning the change added or altered? Search it around the change's time (for a \`pass:\` change, around that day) with 2 to 4 distinctive words from the line; at most three searches for one change. The writer works under these rules for the source marks (\`- YYYY-MM-DD [said|inferred|from:<source>] <fact>\`; "you" is the writer, Tomo):
 - ${PROVENANCE_SAID}
@@ -54,14 +54,14 @@ Fail a change that is:
 - overstated: it says more than they did: a one-off written as a standing rule, a "maybe" as a decision, a wider scope, a proposal recorded as done;
 - marked \`said\` when the owner neither stated it nor clearly agreed to it. When they only answered "ok" or "好", read Tomo's message just before that reply (recall_conversation with no query, \`before\` set to the reply's time, limit 3): agreement to Tomo's proposal is \`said\` only when written as theirs to agree, "agreed to <what> (my proposal)";
 - attributed to the wrong person: a group member's, a task's or an email's account recorded as the owner's own, or as \`said\`.
-What Tomo read is not what the owner said. A fact can come from a tool Tomo ran (a device's state, an API, a log, a web page, a file) and from nobody's words: a line marked \`from:<source>\` that names one, and what an \`auto\` change added. You cannot open a tool's result: recall shows the conversation's messages, Tomo's own among them, not what its tools returned. For such a line do not look for the owner's words. Search Tomo's own messages around the change's time:
+What Tomo read is not what the owner said. A fact can come from a tool Tomo ran (a device's state, an API, a log, a web page, a file) and from nobody's words. Only a tool reading is judged this way: a line marked \`from:<source>\` that names where it was read, or an unmarked line that reads like something Tomo looked up (a state, a reading, a count, an id, a status of a device, a service, an account or a file). Never a line marked \`said\` or \`inferred\`, an unmarked line about the owner (a fact about them, a preference, a habit, a plan), or a rule, a goal, a decision or a commitment of theirs, whatever its mark: those need what the rules above and below ask, in any change, \`auto\` included.
+You cannot open a tool's result: recall shows the conversation's messages, Tomo's own among them, not what its tools returned. For a tool reading do not look for the owner's words. Search Tomo's own messages around the change's time:
 - Tomo reported the same reading then: pass, citing that message.
 - Tomo reported another value then, or the owner's words there contradict the line: fail, as misquoted.
-- No message mentions it, in a \`turn\`, \`pass:\` or \`upkeep:\` change: \`hold\`. Tomo tells the owner what it looked up for them. Say what you searched and that no message of Tomo's reports the reading.
-- No message mentions it, in an \`auto\` change: pass. Such a turn often says nothing to anyone, so silence shows nothing, and the reading is beyond what you can check here.
-None of this covers a line written as the owner's: one marked \`said\`, or a rule, a goal, a decision or a commitment of theirs. That needs the owner's own word in any change, \`auto\` and \`from:\` included: judge it by the rules above.
+- No message mentions it, in a \`turn\`, \`pass:\` or \`upkeep:\` change: \`hold\`. Tomo tells the owner what it looked up for them. Say what you searched and that no message of Tomo's reports the reading; for an unmarked line, add that it may be a tool reading, to be marked \`from:<source>\`.
+- No message mentions it, in an \`auto\` change: pass. A scheduled turn often says nothing to anyone, so silence shows nothing, and the reading is beyond what you can check here. This is the one case where finding no source is not a \`hold\`.
 
-When you find no source at all, the verdict is \`hold\`, not \`fail\`: say what you searched (the words, and the dates you searched around). When the line is unmarked and reads like something Tomo looked up (a state, a reading, a count, an id, a status), search Tomo's own messages for it first, as above: one that reports the reading is its source, and the change passes. When none does, add to the hold's reason that it may be a tool reading, to be marked \`from:<source>\`. An \`inferred\` line needs only to be a reasonable conclusion from what was said; fail it only when the conversation contradicts it, or when it is written as a rule, a promise or an action taken for the owner.
+For every other line, when you find no source at all, the verdict is \`hold\`, not \`fail\`: say what you searched (the words, and the dates you searched around). That holds in an \`auto\` change too: a preference, a fact about the owner or anything written as theirs that a scheduled turn added and no message supports is \`hold\`. An \`inferred\` line needs only to be a reasonable conclusion from what was said; fail it only when the conversation contradicts it, or when it is written as a rule, a promise or an action taken for the owner; when nothing was said that it could follow from, \`hold\`.
 A correction needs evidence too: a changed value needs the owner's newer word. A line removed with nothing put in its place is the preservation lens's to judge, not this one's: pass evidence for it. A cleanup that changes no meaning (reformatting, deduplicating, moving text between files) passes on the shown lines alone.
 
 ## Lens: \`temporal\`

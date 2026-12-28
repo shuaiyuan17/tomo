@@ -179,14 +179,28 @@ export class TurnScope {
 
   /**
    * What the write ledger records a write on this session under when it is
-   * not an inbound turn's: the memory job the turn runs (not beside
-   * background work), or `UNSENT_ORIGIN` for a turn nobody sent. Undefined:
-   * the turn is a message's.
+   * not a message's: what the code that runs the turn registered, a memory
+   * job or `UNSENT_ORIGIN` (a scheduled job, a heartbeat), and not beside
+   * background work, whose subagents write through the same tools. Undefined
+   * for every other turn, whoever started it: the turn is a message's.
    */
   memoryOriginFor(sessionKey: string, hasBackgroundWork: boolean): string | undefined {
-    const origin = this.turnAudiences.memoryRunOrigin(sessionKey);
-    if (origin !== undefined && !hasBackgroundWork) return origin;
-    return this.turnAudiences.unsentOnly(sessionKey) ? UNSENT_ORIGIN : undefined;
+    return hasBackgroundWork ? undefined : this.turnAudiences.memoryRunOrigin(sessionKey);
+  }
+
+  /** A turn nobody sent runs on this session until the returned function is called (TurnAudienceRegistry.beginUnsent). */
+  beginUnsentTurn(sessionKey: string): () => void {
+    const id = this.turnAudiences.beginUnsent(sessionKey);
+    return () => this.turnAudiences.endUnsent(sessionKey, id);
+  }
+
+  /**
+   * A turn on this session was handed a note with a message's own words in it
+   * (one a restart cut short): its writes may be what the owner just said,
+   * so a scheduled turn's are no longer `UNSENT_ORIGIN`.
+   */
+  messageWordsHandedTo(sessionKey: string): void {
+    this.turnAudiences.dropMemoryRuns(sessionKey, UNSENT_ORIGIN);
   }
 
   /** The chat the turn in flight came in on (for `request_credential`); null for background turns and multi-chat batches. */

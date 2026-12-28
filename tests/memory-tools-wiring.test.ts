@@ -173,7 +173,7 @@ describe("memory tools on the tomo-internal server", () => {
     await owner.call("memory_write", { path: "origin-turn.md", content: "---\ndescription: O.\n---\nx\n", if_version: "new" });
     memoryRun = "pass:2026-12-13";
     await owner.call("memory_append", { path: "origin-turn.md", content: "- from the pass" });
-    // A turn nobody sent (a cron job, a heartbeat): TurnScope.memoryOriginFor names it.
+    // A scheduled job's or a heartbeat's turn: TurnScope.memoryOriginFor names it.
     memoryRun = "auto";
     await owner.call("memory_append", { path: "origin-turn.md", content: "- from a scheduled job" });
     memoryRun = undefined;

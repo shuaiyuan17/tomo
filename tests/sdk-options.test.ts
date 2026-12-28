@@ -703,17 +703,22 @@ describe("sdkOptions: a sub-session's auto-compact window follows subsessions.ma
   });
 });
 
-describe("sdkOptions: a sub-session gets no silent-turn reminder", () => {
+describe("sdkOptions: a sub-session's own env", () => {
   afterEach(() => { vi.unstubAllEnvs(); });
 
-  it("sets CLAUDE_CODE_SILENT_TURN_REMINDER=0 on a task session's child, and leaves other sessions alone", () => {
+  it("sets no silent-turn reminder name on any session: the CLI reads none that turns its re-prompt off", () => {
     resetConfig();
     vi.stubEnv("CLAUDE_CODE_SILENT_TURN_REMINDER", undefined);
     const task = sdkOptions(internalServer, undefined, undefined, { sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: false } as never });
-    expect(task.env?.CLAUDE_CODE_SILENT_TURN_REMINDER).toBe("0");
-    expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: "task:s2" }).CLAUDE_CODE_SILENT_TURN_REMINDER).toBe("0");
-    expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }).env).not.toHaveProperty("CLAUDE_CODE_SILENT_TURN_REMINDER");
-    expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" }).env).not.toHaveProperty("CLAUDE_CODE_SILENT_TURN_REMINDER");
+    const envs = [
+      task.env ?? {},
+      buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: "task:s2", unattended: true }),
+      sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }).env ?? {},
+      sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" }).env ?? {},
+    ];
+    for (const env of envs) expect(Object.keys(env).filter((name) => name.startsWith("CLAUDE_CODE_SILENT_TURN_REMINDER"))).toEqual([]);
+    // The task's other unattended settings are still on it.
+    expect(task.env?.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH).toBe("1");
   });
 
   it("caps a task session's own subagents at depth 1 and 5 at once, and leaves other sessions alone", () => {

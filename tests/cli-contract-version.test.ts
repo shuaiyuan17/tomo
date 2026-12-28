@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { CLI_CONTRACT } from "./helpers/cli-contract.js";
 
@@ -29,5 +30,56 @@ describe("the CLI the probes were recorded on", () => {
   it("docs/cli-contract.md names the same versions", () => {
     const doc = readFileSync(new URL("../docs/cli-contract.md", import.meta.url), "utf-8");
     expect(doc).toContain(`Recorded on: Agent SDK ${CLI_CONTRACT.sdk}, Claude CLI ${CLI_CONTRACT.cli}.`);
+  });
+});
+
+/** The names a module declares: top-level functions, classes, interfaces, types, enums and constants, a class's or an interface's members as `Class.member`, and a top-level object's keys as `object.key`. */
+function declaredNames(file: string): Set<string> {
+  const source = ts.createSourceFile(file, readFileSync(file, "utf-8"), ts.ScriptTarget.Latest, true);
+  const names = new Set<string>();
+  const visit = (node: ts.Node, owner: string | undefined, inFunction: boolean): void => {
+    let name: string | undefined;
+    let next = owner;
+    if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) || ts.isEnumDeclaration(node)) && node.name) {
+      name = node.name.text;
+      next = name;
+    } else if ((ts.isMethodDeclaration(node) || ts.isPropertyDeclaration(node) || ts.isGetAccessor(node) || ((ts.isPropertySignature(node) || ts.isMethodSignature(node)) && ts.isInterfaceDeclaration(node.parent))) && ts.isIdentifier(node.name)) {
+      name = owner ? `${owner}.${node.name.text}` : node.name.text;
+    } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && !inFunction) {
+      name = node.name.text;
+      next = name;
+    } else if (ts.isPropertyAssignment(node) && !inFunction && (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name))) {
+      name = owner ? `${owner}.${node.name.text}` : node.name.text;
+    }
+    if (name) names.add(name);
+    ts.forEachChild(node, (child) => visit(child, next, inFunction || ts.isFunctionLike(node)));
+  };
+  visit(source, undefined, false);
+  return names;
+}
+
+describe("the inventory in docs/cli-contract.md", () => {
+  const doc = readFileSync(new URL("../docs/cli-contract.md", import.meta.url), "utf-8");
+  const inventory = doc.slice(doc.indexOf("\n## Inventory\n"), doc.indexOf("\n## ", doc.indexOf("\n## Inventory\n") + 1));
+  const root = new URL("..", import.meta.url).pathname;
+  const sources = (readdirSync(join(root, "src"), { recursive: true }) as string[]).map((f) => `src/${f}`).filter((f) => /\.(?:ts|mjs|js)$/.test(f));
+  /** Each `file` `declaration` pair in a row's Where column. */
+  const places = inventory.split("\n").filter((line) => /^\| \d+ \|/.test(line))
+    .flatMap((line) => [...(line.split("|")[3] ?? "").matchAll(/`([\w./-]+\.(?:ts|mjs|js))` `([\w.$]+)`/g)].map(([, file, name]) => ({ row: line.split("|")[1]!.trim(), file: file!, name: name! })));
+
+  it("names places by file and declaration, never by line number (lines move with every change)", () => {
+    expect(inventory).toContain("| 1 |");
+    expect(places.length).toBeGreaterThan(100);
+    expect(inventory.match(/`[\w./-]+\.(?:ts|mjs|js):\d+/g) ?? []).toEqual([]);
+  });
+
+  it("each named file exists, once, and declares what the row names", () => {
+    const wrong: string[] = [];
+    for (const { row, file, name } of places) {
+      const matches = sources.filter((f) => f === `src/${file}` || f.endsWith(`/${file}`));
+      if (matches.length !== 1) { wrong.push(`#${row} ${file}: ${matches.length} files match`); continue; }
+      if (!declaredNames(join(root, matches[0]!)).has(name)) wrong.push(`#${row} ${file}: no declaration ${name}`);
+    }
+    expect(wrong).toEqual([]);
   });
 });

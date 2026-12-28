@@ -191,6 +191,8 @@ The regexes on CLI prose, each with its corpus file in `tests/fixtures/cli-prose
 
 ## Inventory
 
+**Where** names the file (its path under `src/`, the folder left out where the name is unique) and the declaration that relies on it; `tests/cli-contract-version.test.ts` checks that each file has that declaration.
+
 **Probe** names the file (`session`, `context`, `loads`, `shell`, `errors`, `frames`, `auth`, `cron`, `env`, `parity`, `corpus`), or an existing contract test:
 
 - `echo`: `claude-cli-echo-contract`
@@ -222,181 +224,181 @@ Not probed: 45.
 
 | # | Relied on | Where | If it changes | Probe | Fakes |
 |---|---|---|---|---|---|
-| 1 | Safeguard refusal prefix | `api-errors.ts:5` | no /rewind hint; error queued as a note | not probed: needs a real refusal | S text, M text |
-| 2 | "Not logged in" / "Please run /login" | `api-errors.ts:33-48` | web shows "run /login"; hint lost | corpus (quoted lines). Not probed live: with no credentials the CLI looks in the macOS Keychain | S text |
-| 3 | "You've hit your … limit" | `api-errors.ts:59` | no usage-limit class or wake | errors, corpus | S text |
-| 4 | Auth wording | `api-errors.ts:96` | auth class lost in notices | errors (invalid key), corpus | S text |
-| 5 | Context overflow wording | `api-errors.ts:105` | never force-compacted | errors, corpus | S text |
-| 6 | A reply that is an error | `delivery-pipeline.ts:291` | error shipped as a reply | errors, corpus (finding 8, fixed) | S `API Error: <kind>` |
-| 7 | Reset time in the limit line | `usage-limit-reset.ts:53` | guessed wake delays | errors, corpus | n/a |
-| 8 | "No conversation found" in `errors[]` | `sdk-result.ts:201` | lost conversation not reset | session, corpus, parity | S yes (a resume of a conversation it never wrote), M no |
-| 9 | Same text in thrown errors | `live-session-manager.ts:838`, `turn-attempts.ts:37` | no retry; stale link | session (text and result) | S no |
-| 10 | Child death wording | `sdk-result.ts:259` | no retry after CLI death | not probed: not yet (a SIGKILL during a turn would show it); `errorClass` read by `internals` | S yes (`exit`, `signal`) |
-| 11 | Memory check's `UNAVAILABLE` / `PROVIDER` | `verify-session.ts:58` | check misreports | corpus lines through `sdkVerifySession` (finding 9, fixed) | n/a |
-| 12 | `tomo init` rate-limit regex | `init-setup.ts:354` | rate-limited user sent to login | not probed: needs `claude -p` with a login | n/a |
-| 13 | Failure detail JSON fragments | `subsessions/failure.ts:34` | wrong resume hint | not probed: needs a real refusal category | n/a |
-| 14 | MCP 401 text | `mcp-auth-refresh.ts:22` | expired MCP token not refreshed | not probed: needs an OAuth MCP server | n/a |
-| 15 | Prompt predictor's "nothing to suggest" | `sdk-signals.ts:84` | meta chip in composer | not probed: needs a real model's suggestion | event |
-| 16 | Interrupt marker records | `web/sdk-transcript.ts:227` | interrupts counted as turns | frames (both wordings), parity | S one wording (pinned) |
-| 17 | `<task-notification>` envelope | `web/sdk-transcript.ts:249` | reports shown as user messages | frames (report reaches the model) | M `pushTaskNotificationTurn` |
-| 18 | WebSearch result format | `web/sdk-transcript.ts:183` | no links in web view | not probed: WebSearch is server-side | n/a |
-| 19 | `<system-reminder>` blocks | `web/subagent-reader.ts:127` | reminders as messages | session (steer arrives in one) | n/a |
-| 20 | Scaffold tags in model text | `scaffold-filter.ts:15` | scaffolding reaches chats | not probed: model output | n/a |
-| 21 | macOS `security` errors | `usage-credentials.ts:91` | n/a (not the CLI) | not probed: not the CLI | n/a |
+| 1 | Safeguard refusal prefix | `api-errors.ts` `isSafeguardError` | no /rewind hint; error queued as a note | not probed: needs a real refusal | S text, M text |
+| 2 | "Not logged in" / "Please run /login" | `api-errors.ts` `needsClaudeLogin` | web shows "run /login"; hint lost | corpus (quoted lines). Not probed live: with no credentials the CLI looks in the macOS Keychain | S text |
+| 3 | "You've hit your … limit" | `api-errors.ts` `isUsageLimitError` | no usage-limit class or wake | errors, corpus | S text |
+| 4 | Auth wording | `api-errors.ts` `classifyTurnError` | auth class lost in notices | errors (invalid key), corpus | S text |
+| 5 | Context overflow wording | `api-errors.ts` `isContextOverflowError` | never force-compacted | errors, corpus | S text |
+| 6 | A reply that is an error | `delivery-pipeline.ts` `isAgentErrorResponse` | error shipped as a reply | errors, corpus (finding 8, fixed) | S `API Error: <kind>` |
+| 7 | Reset time in the limit line | `usage-limit-reset.ts` `RESET_RE` | guessed wake delays | errors, corpus | n/a |
+| 8 | "No conversation found" in `errors[]` | `sdk-result.ts` `SdkResultError.isResumeMissing` | lost conversation not reset | session, corpus, parity | S yes (a resume of a conversation it never wrote), M no |
+| 9 | Same text in thrown errors | `live-session-manager.ts` `LiveSessionManager.createOpencodeSession`, `turn-attempts.ts` `isRecoverableSessionError` | no retry; stale link | session (text and result) | S no |
+| 10 | Child death wording | `sdk-result.ts` `saysCliGone` | no retry after CLI death | not probed: not yet (a SIGKILL during a turn would show it); `errorClass` read by `internals` | S yes (`exit`, `signal`) |
+| 11 | Memory check's `UNAVAILABLE` / `PROVIDER` | `verify-session.ts` `resultFailure` | check misreports | corpus lines through `sdkVerifySession` (finding 9, fixed) | n/a |
+| 12 | `tomo init` rate-limit regex | `init-setup.ts` `RATE_LIMIT_RE` | rate-limited user sent to login | not probed: needs `claude -p` with a login | n/a |
+| 13 | Failure detail JSON fragments | `subsessions/failure.ts` `classifyFailure` | wrong resume hint | not probed: needs a real refusal category | n/a |
+| 14 | MCP 401 text | `mcp-auth-refresh.ts` `isMcpAuthErrorText` | expired MCP token not refreshed | not probed: needs an OAuth MCP server | n/a |
+| 15 | Prompt predictor's "nothing to suggest" | `sdk-signals.ts` `META_SUGGESTION` | meta chip in composer | not probed: needs a real model's suggestion | event |
+| 16 | Interrupt marker records | `web/sdk-transcript.ts` `INTERRUPTION` | interrupts counted as turns | frames (both wordings), parity | S one wording (pinned) |
+| 17 | `<task-notification>` envelope | `web/sdk-transcript.ts` `TASK_NOTIFICATION_OPEN` | reports shown as user messages | frames (report reaches the model) | M `pushTaskNotificationTurn` |
+| 18 | WebSearch result format | `web/sdk-transcript.ts` `searchResultLinks` | no links in web view | not probed: WebSearch is server-side | n/a |
+| 19 | `<system-reminder>` blocks | `web/subagent-reader.ts` `userText` | reminders as messages | session (steer arrives in one) | n/a |
+| 20 | Scaffold tags in model text | `scaffold-filter.ts` `ENVELOPE_LINE_RES` | scaffolding reaches chats | not probed: model output | n/a |
+| 21 | macOS `security` errors | `usage-credentials.ts` `keychainErrorKind` | n/a (not the CLI) | not probed: not the CLI | n/a |
 
 ### 2. Stream fields
 
 | # | Relied on | Where | If it changes | Probe | Fakes |
 |---|---|---|---|---|---|
-| 22 | Frame `error` kinds; `api_error: "usage_limit_reached"` | `sdk-signals.ts:11` | no typed error; a plan limit read as a short one (the line still names it) | errors (7 kinds, the mark; findings 5, 10) | S yes, incl. `overloaded`; no mark |
-| 23 | Error frame's text is the error line | `live-session.ts:925` | error shipped as reply | errors | S yes |
-| 24 | `system/api_retry` fields | `sdk-signals.ts:109` | no retry indicator | errors | event |
-| 25 | `status: compacting` then null | `sdk-signals.ts:117` | badge sticks | frames | event |
-| 26 | Refusal subtypes | `sdk-signals.ts:123` | no refusal signal | not probed: needs a real refusal | event |
-| 27 | `rate_limit_event` fields; a rejection said once, with the first failure, not with each after | `sdk-signals.ts:137`, `usage-limit-reset.ts` `RejectedWindows` | no failover; wrong wake; a reset forgotten after the first failure | errors (subscription), context | event |
-| 28 | `tool_progress` on a timer | `sdk-signals.ts:148` | inactivity timer wrong | not probed: timing over a long tool | event |
-| 29 | `prompt_suggestion` | `sdk-signals.ts:101` | no suggestion | not probed: needs a real model | event |
-| 30 | Result fields and subtypes | `sdk-result.ts:26` | success misread | errors, session, frames | S yes, M partial |
-| 31 | Cumulative cost per process | `usage-counters.ts:66` | ledger miscounts | not probed: not yet (the stand-in could send usage) | S no |
-| 32 | Attribution by `user_message_uuids`; zero-turn result for a re-delivered report | `live-session.ts:671` | replies shift a turn | parity (stamps); frames (self-started result). Re-delivery on resume not probed: timing | S yes |
-| 33 | Client uuid stamped back | `read-receipts.ts:9` | no receipts | session, parity | S yes, M off by default |
-| 34 | `parent_tool_use_id` on subagent frames | `live-session.ts:896` | subagent text delivered | frames | event |
-| 35 | `aborted`, `supersedes` | `live-session.ts:933` | cut-off replies unmarked | not probed: no offline trigger | S yes |
-| 36 | Frame `timestamp` | `live-session.ts:160` | block time wrong | not probed: not yet (shape only) | S yes |
-| 37 | Agent/Task `subagent_type` | `live-session.ts:975` | wrong kind | frames | event |
-| 38 | `origin.kind: task-notification`, `runId` | `live-session.ts:680` | reports due forever | frames | S yes |
-| 39 | `isReplay` echoes | `live-session.ts:992` | steers wait out the timeout | echo, session | S yes, M yes |
-| 40 | tool_result fields | `live-session.ts:1722` | results lost | session, frames | S yes |
-| 41 | `command_lifecycle` | `live-session.ts:65` | Stop waits out the timeout | parity, internals | S yes (one gap, pinned), M no |
-| 42 | `system/init` per turn, naming its messages | `live-session.ts:1046` | wrong attribution | parity, frames | S yes, M no |
-| 43 | `init.mcp_servers[]` | `live-session.ts:1139` | MCP health blank | loads (tomo-internal listed) | S no |
-| 44 | `system/informational` | `live-session.ts:1145` | warnings lost | not probed: needs a failing hook or setting | event |
-| 45 | `compact_boundary.compact_metadata` | `live-session.ts:1152` | compaction unseen | frames | event |
-| 46 | Task frames and fields | `task-tracker.ts:16` | task panel wrong | frames (agents); `local_bash` not probed: timing | event |
-| 47 | `tool_use_summary` | `live-session.ts:1002` | log only | not probed: log only | n/a |
-| 48 | `transportError` values | `cli-turn-tracker.ts:470` | Stop misreads a lost CLI | internals (read from sdk.mjs) | S yes |
-| 49 | `errorClass` on death | `sdk-result.ts:271` | wrong retry | internals | S yes |
-| 50 | `getContextUsage()` shape | `session-usage-meter.ts:14` | nudges stop | not probed: not yet (a control request on a probe session) | n/a |
-| 51 | `get_usage` reply | `subscription-profiles.ts:73` | failover unknown | not probed: needs a subscription login | n/a |
+| 22 | Frame `error` kinds; `api_error: "usage_limit_reached"` | `sdk-signals.ts` `SdkErrorKind` | no typed error; a plan limit read as a short one (the line still names it) | errors (7 kinds, the mark; findings 5, 10) | S yes, incl. `overloaded`; no mark |
+| 23 | Error frame's text is the error line | `live-session.ts` `LiveSession.handleEvent` | error shipped as reply | errors | S yes |
+| 24 | `system/api_retry` fields | `sdk-signals.ts` `systemSignal` | no retry indicator | errors | event |
+| 25 | `status: compacting` then null | `sdk-signals.ts` `systemSignal` | badge sticks | frames | event |
+| 26 | Refusal subtypes | `sdk-signals.ts` `systemSignal` | no refusal signal | not probed: needs a real refusal | event |
+| 27 | `rate_limit_event` fields; a rejection said once, with the first failure, not with each after | `sdk-signals.ts` `rateLimitSignal`, `usage-limit-reset.ts` `RejectedWindows` | no failover; wrong wake; a reset forgotten after the first failure | errors (subscription), context | event |
+| 28 | `tool_progress` on a timer | `sdk-signals.ts` `toolProgressSignal` | inactivity timer wrong | not probed: timing over a long tool | event |
+| 29 | `prompt_suggestion` | `sdk-signals.ts` `sdkSignalOf` | no suggestion | not probed: needs a real model | event |
+| 30 | Result fields and subtypes | `sdk-result.ts` `SdkResultLike` | success misread | errors, session, frames | S yes, M partial |
+| 31 | Cumulative cost per process | `usage-counters.ts` `stepUsage` | ledger miscounts | not probed: not yet (the stand-in could send usage) | S no |
+| 32 | Attribution by `user_message_uuids`; zero-turn result for a re-delivered report | `live-session.ts` `LiveSession.whoseResult` | replies shift a turn | parity (stamps); frames (self-started result). Re-delivery on resume not probed: timing | S yes |
+| 33 | Client uuid stamped back | `read-receipts.ts` `consumedUuidsOf` | no receipts | session, parity | S yes, M off by default |
+| 34 | `parent_tool_use_id` on subagent frames | `live-session.ts` `LiveSession.handleEvent` | subagent text delivered | frames | event |
+| 35 | `aborted`, `supersedes` | `live-session.ts` `LiveSession.handleEvent` | cut-off replies unmarked | not probed: no offline trigger | S yes |
+| 36 | Frame `timestamp` | `live-session.ts` `finishedAt` | block time wrong | not probed: not yet (shape only) | S yes |
+| 37 | Agent/Task `subagent_type` | `live-session.ts` `LiveSession.handleEvent` | wrong kind | frames | event |
+| 38 | `origin.kind: task-notification`, `runId` | `live-session.ts` `LiveSession.whoseResult` | reports due forever | frames | S yes |
+| 39 | `isReplay` echoes | `live-session.ts` `LiveSession.handleEvent` | steers wait out the timeout | echo, session | S yes, M yes |
+| 40 | tool_result fields | `live-session.ts` `LiveSession.logToolResults` | results lost | session, frames | S yes |
+| 41 | `command_lifecycle` | `live-session.ts` `CommandLifecycleFrame` | Stop waits out the timeout | parity, internals | S yes (one gap, pinned), M no |
+| 42 | `system/init` per turn, naming its messages | `live-session.ts` `LiveSession.followCliTurn` | wrong attribution | parity, frames | S yes, M no |
+| 43 | `init.mcp_servers[]` | `live-session.ts` `LiveSession.handleSystemEvent` | MCP health blank | loads (tomo-internal listed) | S no |
+| 44 | `system/informational` | `live-session.ts` `LiveSession.handleSystemEvent` | warnings lost | not probed: needs a failing hook or setting | event |
+| 45 | `compact_boundary.compact_metadata` | `live-session.ts` `LiveSession.handleSystemEvent` | compaction unseen | frames | event |
+| 46 | Task frames and fields | `task-tracker.ts` `TaskSystemMessage` | task panel wrong | frames (agents); `local_bash` not probed: timing | event |
+| 47 | `tool_use_summary` | `live-session.ts` `LiveSession.handleEvent` | log only | not probed: log only | n/a |
+| 48 | `transportError` values | `cli-turn-tracker.ts` `QUERY_ENDING` | Stop misreads a lost CLI | internals (read from sdk.mjs) | S yes |
+| 49 | `errorClass` on death | `sdk-result.ts` `cliDied` | wrong retry | internals | S yes |
+| 50 | `getContextUsage()` shape | `session-usage-meter.ts` `ContextReading` | nudges stop | not probed: not yet (a control request on a probe session) | n/a |
+| 51 | `get_usage` reply | `subscription-profiles.ts` `readControlResponse` | failover unknown | not probed: needs a subscription login | n/a |
 
 ### 3. Files
 
 | # | Relied on | Where | If it changes | Probe | Fakes |
 |---|---|---|---|---|---|
-| 52 | Session dir name | `runtime-paths.ts:33` | no file found | session, projdir | S yes |
-| 53 | `<id>.jsonl` | `sessions/store.ts:39` | no file found | session | S yes |
-| 54 | Subagent transcripts and meta | `web/sdk-transcript.ts:16` | SendMessage cannot resume | webtx; frames runs a subagent, files not asserted | n/a |
-| 55 | Record shapes | `web/sdk-transcript.ts:84` | unreadable entries | session (kinds fixture), webtx | S partial |
-| 56 | Message as `user` under uuid; fold as `queued_command` | `folded-steer.ts:31` | fold shown twice or lost | session | S yes (the message before init with eager flush, at the next model frame without) |
-| 57 | Loader honours a written summary | `lcm/compact.ts:274` | history lost | chain | n/a |
-| 58 | Raw uuid regexes for relink | `lcm/relink.ts:15` | orphans | chain | n/a |
-| 59 | Mirror of the SDK loader | `lcm/loader-ids.ts:3` | chain check wrong | chain | n/a |
-| 60 | `getSessionMessages({dir})` | `lcm/chain-check.ts:36` | check fails | chain | n/a |
-| 61 | Local "Prompt is too long" pre-check | `lcm/stale-usage.ts:16` | stuck session | not probed: needs a long transcript with real usage | n/a |
-| 62 | Active chain walk | `lcm/force-compact.ts:151` | wrong chain | chain | n/a |
-| 63 | Image and result shapes to prune | `lcm/prune-tools.ts:227` | not pruned | not probed: not yet (an MCP tool can return an image) | n/a |
-| 64 | Empty text blocks resent | `sessions/repair.ts:33` | resume rejected | not probed: not yet (the stand-in can send an empty text block) | n/a |
-| 65 | /rewind (`forkSession`, origins) | `session-rewind.ts:79` | wrong turns | not probed: not yet (fork a probe transcript) | n/a |
-| 66 | `sessions/<pid>.json` | `web/machine-sessions.ts:12` | machine view empty | not probed: not yet (written by an interactive CLI only) | n/a |
-| 67 | Credentials location | `usage-credentials.ts:9` | "logged out" | not probed: the owner's Keychain | n/a |
-| 68 | `installed_plugins.json` | `plugins.ts:38` | plugins unseen | not probed: needs plugins installed | n/a |
-| 69 | `CLAUDE_CONFIG_DIR` moves `projects/` | `profile-history.ts:12` | profiles split history | session (file under the config dir) | n/a |
+| 52 | Session dir name | `runtime-paths.ts` `SDK_PROJECT_NAME_MAX` | no file found | session, projdir | S yes |
+| 53 | `<id>.jsonl` | `sessions/store.ts` `getSdkSessionPath` | no file found | session | S yes |
+| 54 | Subagent transcripts and meta | `web/sdk-transcript.ts` `subagentTranscriptFile` | SendMessage cannot resume | webtx; frames runs a subagent, files not asserted | n/a |
+| 55 | Record shapes | `web/sdk-transcript.ts` `parseEntry` | unreadable entries | session (kinds fixture), webtx | S partial |
+| 56 | Message as `user` under uuid; fold as `queued_command` | `folded-steer.ts` `transcriptHoldsMessage` | fold shown twice or lost | session | S yes (the message before init with eager flush, at the next model frame without) |
+| 57 | Loader honours a written summary | `lcm/compact.ts` `prepareRewrite` | history lost | chain | n/a |
+| 58 | Raw uuid regexes for relink | `lcm/relink.ts` `relinkCompactOrphans` | orphans | chain | n/a |
+| 59 | Mirror of the SDK loader | `lcm/loader-ids.ts` `loaderVisibleIds` | chain check wrong | chain | n/a |
+| 60 | `getSessionMessages({dir})` | `lcm/chain-check.ts` `sdkLoadChain` | check fails | chain | n/a |
+| 61 | Local "Prompt is too long" pre-check | `lcm/stale-usage.ts` `capStaleUsage` | stuck session | not probed: needs a long transcript with real usage | n/a |
+| 62 | Active chain walk | `lcm/force-compact.ts` `activeChain` | wrong chain | chain | n/a |
+| 63 | Image and result shapes to prune | `lcm/prune-tools.ts` `BlockPruner.toolResult` | not pruned | not probed: not yet (an MCP tool can return an image) | n/a |
+| 64 | Empty text blocks resent | `sessions/repair.ts` `repairSdkSessionFile` | resume rejected | not probed: not yet (the stand-in can send an empty text block) | n/a |
+| 65 | /rewind (`forkSession`, origins) | `session-rewind.ts` `prepareSessionRewind` | wrong turns | not probed: not yet (fork a probe transcript) | n/a |
+| 66 | `sessions/<pid>.json` | `web/machine-sessions.ts` `MachineSessions` | machine view empty | not probed: not yet (written by an interactive CLI only) | n/a |
+| 67 | Credentials location | `usage-credentials.ts` `KEYCHAIN_SERVICE` | "logged out" | not probed: the owner's Keychain | n/a |
+| 68 | `installed_plugins.json` | `plugins.ts` `InstalledPluginsFile` | plugins unseen | not probed: needs plugins installed | n/a |
+| 69 | `CLAUDE_CONFIG_DIR` moves `projects/` | `profile-history.ts` `prepareProfileHistory` | profiles split history | session (file under the config dir) | n/a |
 | 130 | A failed turn's prompt is in the next request exactly when the session file has it on its active chain after the newest compact boundary; the CLI does not resume the last record of a file with a branch left in it | `context-view.ts` | a note named that the model does not see, or repeated after every failed turn | context | S no, M `transcriptPath` (written by the test) |
-| 122 | `<workspace>/.claude/scheduled_tasks.json`: the CLI's durable cron jobs, one file per workspace; no session has the tools now, and an old file is denied to groups | `sdk-options.ts:315`, `group-fs-policy.ts` `fixedDenyDirs`, row 129 | a group reads or cancels the owner's job | cron (finding 1, fixed) | n/a |
+| 122 | `<workspace>/.claude/scheduled_tasks.json`: the CLI's durable cron jobs, one file per workspace; no session has the tools now, and an old file is denied to groups | `sdk-options.ts` `CLI_SCHEDULER_TOOLS`, `group-fs-policy.ts` `fixedDenyDirs`, row 129 | a group reads or cancels the owner's job | cron (finding 1, fixed) | n/a |
 
 ### 4. What the CLI loads
 
 | # | Relied on | Where | If it changes | Probe | Fakes |
 |---|---|---|---|---|---|
-| 70 | `settingSources: ["project"]` loads CLAUDE.md and `.claude/settings.json` | `setting-sources.ts:9` | memory or hooks gone | loads (CLAUDE.md); hooks seen once while exploring, not asserted | n/a |
-| 71 | Inline settings over stdin | `sdk-options.ts:320` | protections off | env: `disableSkillShellExecution` (row 124). Not probed: `autoMemoryEnabled: false` (the CLI's prompt and requests showed no change with it on, offline), `disableClaudeAiConnectors` (needs a login), `deniedMcpServers`, `attribution` (its text reaches the request; not asserted) | n/a |
-| 72 | `crossSessionInbound` in `claude -p` | `cross-session-guard.ts:25` | other sessions get in | not probed: needs two live CLIs | n/a |
-| 73 | Tool names; disallowed tools | `sdk-options.ts:315` | tools on that should not be | loads, cron (finding 1, fixed) | n/a |
-| 74 | `.mcp.json` discovery; spaces with no tools | `sdk-options.ts:313` | foreign MCP servers | not probed: `strictMcpConfig` set | n/a |
-| 75 | System prompt snapshot on resume | `sdk-options.ts:212` | a group sees the owner's prompt | session | S no |
-| 76 | Dynamic boundary split | `system-prompt-blocks.ts:1` | cache misses | not probed: not yet (the split is visible in the request's system blocks) | n/a |
-| 77 | Env vars Tomo sets | `sdk-options.ts:414` | group protections fail open | env: every name Tomo sets or removes, over owner, group and task, is one the binary reads. Behaviour: rows 123–127 and 129, loads (`DISABLE_CLAUDE_MDS`), session (eager flush set for owner, group and task, and what it does) | n/a |
-| 123 | `CLAUDE_CODE_DISABLE_FILE_MENTIONS` on every session: a typed `@path` is not pasted into the prompt | `sdk-options.ts:414` | a group typing `@memory/private/…` gets the file in its prompt | env, with the control (unset, the file reaches the request) | n/a |
-| 124 | `disableSkillShellExecution` in a group's session: a skill's `` !`cmd` `` is not run | `sdk-options.ts:337` | a group runs a shell command through a skill | env, with the control | n/a |
-| 125 | `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` and `MAX_CONCURRENT_SUBAGENTS=5` in a task | `sdk-options.ts:456` | an unattended task's agents spawn without end | env: a task's subagent is offered no `Agent` tool, with the control; the concurrency cap is a name the binary reads, its effect not probed | n/a |
+| 70 | `settingSources: ["project"]` loads CLAUDE.md and `.claude/settings.json` | `setting-sources.ts` `SDK_SETTING_SOURCES` | memory or hooks gone | loads (CLAUDE.md); hooks seen once while exploring, not asserted | n/a |
+| 71 | Inline settings over stdin | `sdk-options.ts` `sdkOptions` | protections off | env: `disableSkillShellExecution` (row 124). Not probed: `autoMemoryEnabled: false` (the CLI's prompt and requests showed no change with it on, offline), `disableClaudeAiConnectors` (needs a login), `deniedMcpServers`, `attribution` (its text reaches the request; not asserted) | n/a |
+| 72 | `crossSessionInbound` in `claude -p` | `cross-session-guard.ts` `CROSS_SESSION_DISALLOWED_TOOLS` | other sessions get in | not probed: needs two live CLIs | n/a |
+| 73 | Tool names; disallowed tools | `sdk-options.ts` `sdkOptions` | tools on that should not be | loads, cron (finding 1, fixed) | n/a |
+| 74 | `.mcp.json` discovery; spaces with no tools | `sdk-options.ts` `sdkOptions` | foreign MCP servers | not probed: `strictMcpConfig` set | n/a |
+| 75 | System prompt snapshot on resume | `sdk-options.ts` `sdkOptions` | a group sees the owner's prompt | session | S no |
+| 76 | Dynamic boundary split | `system-prompt-blocks.ts` `SdkBoundary` | cache misses | not probed: not yet (the split is visible in the request's system blocks) | n/a |
+| 77 | Env vars Tomo sets | `sdk-options.ts` `buildSdkEnv` | group protections fail open | env: every name Tomo sets or removes, over owner, group and task, is one the binary reads. Behaviour: rows 123–127 and 129, loads (`DISABLE_CLAUDE_MDS`), session (eager flush set for owner, group and task, and what it does) | n/a |
+| 123 | `CLAUDE_CODE_DISABLE_FILE_MENTIONS` on every session: a typed `@path` is not pasted into the prompt | `sdk-options.ts` `ALWAYS_ON_SDK_ENV` | a group typing `@memory/private/…` gets the file in its prompt | env, with the control (unset, the file reaches the request) | n/a |
+| 124 | `disableSkillShellExecution` in a group's session: a skill's `` !`cmd` `` is not run | `sdk-options.ts` `sdkOptions` | a group runs a shell command through a skill | env, with the control | n/a |
+| 125 | `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` and `MAX_CONCURRENT_SUBAGENTS=5` in a task | `sdk-options.ts` `SUBSESSION_SDK_ENV` | an unattended task's agents spawn without end | env: a task's subagent is offered no `Agent` tool, with the control; the concurrency cap is a name the binary reads, its effect not probed | n/a |
 | 126 | The CLI's re-prompt after a task's turn with no text | `sdk-options.ts` (sets nothing) | a task is pushed to `task_reply` after a silent turn | env: the re-prompt comes, and no name the CLI reads stops it (finding 6) | n/a |
-| 127 | `ENABLE_PROMPT_CACHING_1H` | `sdk-options.ts:523` | five-minute cache, re-paid | env, with the control | n/a |
-| 78 | Auto-compact window minimum | `config/subsessions.ts:38` | compacts early | not probed: long transcript | n/a |
-| 79 | One-shot query env | `force-summarizer.ts:82` | retries | not probed: not yet (offline-probable) | n/a |
-| 80 | `CLAUDE_CONFIG_DIR` selects the account | `subscription-profiles.ts:33` | wrong account | session, auth (config dir in use) | n/a |
+| 127 | `ENABLE_PROMPT_CACHING_1H` | `sdk-options.ts` `buildSdkEnv` | five-minute cache, re-paid | env, with the control | n/a |
+| 78 | Auto-compact window minimum | `config/subsessions.ts` `MIN_AUTO_COMPACT_WINDOW` | compacts early | not probed: long transcript | n/a |
+| 79 | One-shot query env | `force-summarizer.ts` `sdkForceSummarizer` | retries | not probed: not yet (offline-probable) | n/a |
+| 80 | `CLAUDE_CONFIG_DIR` selects the account | `subscription-profiles.ts` `subscriptionProfileEnv` | wrong account | session, auth (config dir in use) | n/a |
 | 128 | The credential and provider names a CLI child may inherit, per child (`CLI_CREDENTIAL_ENV`) | `cli-credential-env.ts` | another account, auth flow or endpoint | env: the credential-like names in the binary are recorded (`credentialEnv`) and each is decided; a profile's, a group's and an API-key session's real CLI, with a fake value for each in the daemon's environment (finding 7) | n/a |
-| 129 | `CLAUDE_CODE_DISABLE_CRON` on every CLI: a job in the workspace's `.claude/scheduled_tasks.json` does not fire | `sdk-options.ts:436` | an old job's prompt, the owner's words, starts a turn in a group's CLI | cron, with the control (unset, the job fires) | n/a |
-| 81 | Instruction files from cwd, parents, subfolders; files they `@`-import | `policy-config.ts:205`, `owner-instructions.ts` | a group writes the owner's prompt | loads (finding 2, fixed) | n/a |
-| 82 | `.claude/`, `.git/` writes reach `canUseTool` | `skills-guard.ts:11` | skills writable | not probed: needs a write to `.claude` under bypass | n/a |
-| 83 | Hook merge, last `updatedInput` wins | `bash-sandbox.ts:370` | sandbox rewritten away | not probed: plugin hooks (an e2e covers one case) | n/a |
-| 84 | Hook contracts | `claude-tool-call.ts:12`, … | guards skipped | shell runs Tomo's PreToolUse (withheld shell); others not probed one by one | n/a |
+| 129 | `CLAUDE_CODE_DISABLE_CRON` on every CLI: a job in the workspace's `.claude/scheduled_tasks.json` does not fire | `sdk-options.ts` `ALWAYS_ON_SDK_ENV` | an old job's prompt, the owner's words, starts a turn in a group's CLI | cron, with the control (unset, the job fires) | n/a |
+| 81 | Instruction files from cwd, parents, subfolders; files they `@`-import | `policy-config.ts` `CLI_INSTRUCTION_FILES`, `owner-instructions.ts` | a group writes the owner's prompt | loads (finding 2, fixed) | n/a |
+| 82 | `.claude/`, `.git/` writes reach `canUseTool` | `skills-guard.ts` `PROTECTED_ROOTS` | skills writable | not probed: needs a write to `.claude` under bypass | n/a |
+| 83 | Hook merge, last `updatedInput` wins | `bash-sandbox.ts` `foreignPreToolUseHookSource` | sandbox rewritten away | not probed: plugin hooks (an e2e covers one case) | n/a |
+| 84 | Hook contracts | `claude-tool-call.ts` `ClaudeHookCallInput`, … | guards skipped | shell runs Tomo's PreToolUse (withheld shell); others not probed one by one | n/a |
 
 ### 5. The shell
 
 | # | Relied on | Where | If it changes | Probe | Fakes |
 |---|---|---|---|---|---|
-| 85 | rm stand-in first on PATH | `bash-sandbox.ts:278` | `rm` breaks in groups | shell | n/a |
-| 86 | `CLAUDE_CODE_TMPDIR` holds output and socket | `group-temp.ts:15` | groups read others' output | shell (group writes its temp dir); socket not asserted | n/a |
-| 87 | Shell inherits Tomo's env | `session-env.ts:16` | tools lose the session key | shell | n/a |
-| 88 | git outside the sandbox for worktrees | `private-memory-guard.ts:244` | escape | not probed: worktree subagents | n/a |
-| 89 | Grep path trimming; glob base | `permission-paths.ts:110` | guard misses a path | not probed: not yet (the stand-in can call Grep with odd paths) | n/a |
+| 85 | rm stand-in first on PATH | `bash-sandbox.ts` `PATH_WITHOUT_RM_GUARD` | `rm` breaks in groups | shell | n/a |
+| 86 | `CLAUDE_CODE_TMPDIR` holds output and socket | `group-temp.ts` `PREFIX` | groups read others' output | shell (group writes its temp dir); socket not asserted | n/a |
+| 87 | Shell inherits Tomo's env | `session-env.ts` `stampSessionIdentity` | tools lose the session key | shell | n/a |
+| 88 | git outside the sandbox for worktrees | `private-memory-guard.ts` `asksForWorktree` | escape | not probed: worktree subagents | n/a |
+| 89 | Grep path trimming; glob base | `permission-paths.ts` `isAmbiguousPath` | guard misses a path | not probed: not yet (the stand-in can call Grep with odd paths) | n/a |
 
 ### 6. Frames, order, control requests
 
 | # | Relied on | Where | If it changes | Probe | Fakes |
 |---|---|---|---|---|---|
-| 90 | `cancelAsyncMessage` | `live-session.ts:53` | queued message survives Stop | internals | S yes |
-| 91 | `interrupt()` → `still_queued` | `live-session.ts:1486` | wrong Stop | not probed: not yet (shape only) | S yes |
-| 92 | Queued message survives interrupt; latch | `live-session.ts:1434` | wrong Stop | not probed: order-dependent, covered by the harness's belief | S yes |
-| 93 | `stopTask`, `backgroundTasks` | `live-session.ts:1665` | agents killed | not probed: not yet (a held background agent would do) | n/a |
-| 94 | `getTaskOutput` | `live-session.ts:2029` | no output | internals | S no |
-| 95 | `supportedCommands`, `mcpServerStatus`, … | `query-tooling.ts:19` | tooling fails | session (`mcpServerStatus` used to sync) | n/a |
-| 96 | `priority: "next"` drains at tool boundaries | `live-session.ts:1956` | steer waits | session, echo | S yes |
-| 97 | `mcpServersDelivery: "initialize"` | `live-session.ts:345` | argv leak | loads (Tomo's options run) | n/a |
-| 98 | Options in use (thinking display, summaries) | `sdk-options.ts:355` | thinking shown | not probed: needs real thinking | n/a |
-| 99 | `result.result` text | `live-session.ts:1260` | reply lost | errors, parity | S yes |
-| 100 | At init the transcript is written | `live-session.ts:112` | a new conversation linked with nothing to resume | session, parity: with eager flush, which Tomo sets, the message is in it; without, not (findings 3, 4) | S yes, both ways |
-| 101 | `/compact <instructions>` over stream-json | `turn-plan.ts:87` | compaction ignored | frames | S no |
-| 102 | `_meta["claudecode/toolUseId"]` | `internal-server.ts:64` | sender proxy loses the call | not probed: not yet (the held tool can read its request meta) | n/a |
-| 103 | MCP name mangling | `mcp-access.ts:19` | wrong allow list | loads (`mcp__tomo-internal__list_sessions`); connectors not probed | n/a |
-| 104 | Agent runs in background by default | `spawn-gate.ts:14` | spawn gate wrong | frames (explicit `run_in_background` both ways); the default not asserted | n/a |
+| 90 | `cancelAsyncMessage` | `live-session.ts` `CancelsQueuedMessages` | queued message survives Stop | internals | S yes |
+| 91 | `interrupt()` → `still_queued` | `live-session.ts` `LiveSession.askCliToStop` | wrong Stop | not probed: not yet (shape only) | S yes |
+| 92 | Queued message survives interrupt; latch | `live-session.ts` `LiveSession.stop` | wrong Stop | not probed: order-dependent, covered by the harness's belief | S yes |
+| 93 | `stopTask`, `backgroundTasks` | `live-session.ts` `LiveSession.stopTask` | agents killed | not probed: not yet (a held background agent would do) | n/a |
+| 94 | `getTaskOutput` | `live-session.ts` `LiveSession.getTaskOutput` | no output | internals | S no |
+| 95 | `supportedCommands`, `mcpServerStatus`, … | `query-tooling.ts` `QueryTooling.readSkills` | tooling fails | session (`mcpServerStatus` used to sync) | n/a |
+| 96 | `priority: "next"` drains at tool boundaries | `live-session.ts` `LiveSession.steer` | steer waits | session, echo | S yes |
+| 97 | `mcpServersDelivery: "initialize"` | `live-session.ts` `LiveSession` | argv leak | loads (Tomo's options run) | n/a |
+| 98 | Options in use (thinking display, summaries) | `sdk-options.ts` `sdkOptions` | thinking shown | not probed: needs real thinking | n/a |
+| 99 | `result.result` text | `live-session.ts` `LiveSession.handleResult` | reply lost | errors, parity | S yes |
+| 100 | At init the transcript is written | `live-session.ts` `LiveSessionSettings.onInit` | a new conversation linked with nothing to resume | session, parity: with eager flush, which Tomo sets, the message is in it; without, not (findings 3, 4) | S yes, both ways |
+| 101 | `/compact <instructions>` over stream-json | `turn-plan.ts` `compactTurn` | compaction ignored | frames | S no |
+| 102 | `_meta["claudecode/toolUseId"]` | `internal-server.ts` `callIdOf` | sender proxy loses the call | not probed: not yet (the held tool can read its request meta) | n/a |
+| 103 | MCP name mangling | `mcp-access.ts` `mcpToolServerName` | wrong allow list | loads (`mcp__tomo-internal__list_sessions`); connectors not probed | n/a |
+| 104 | Agent runs in background by default | `spawn-gate.ts` `SUBAGENT_TOOLS` | spawn gate wrong | frames (explicit `run_in_background` both ways); the default not asserted | n/a |
 
 ### 7. Resume
 
 | # | Relied on | Where | If it changes | Probe | Fakes |
 |---|---|---|---|---|---|
-| 105 | Planned `sessionId` used | `sdk-options.ts:373` | link wrong | parity (planned id), session | S yes |
-| 106 | `replay-user-messages`, `allow-account-switch` | `sdk-options.ts:379` | steering off; resume refused | session (replay); account switch not probed: needs two accounts | S yes |
-| 107 | Relink then repair before resume | `claude-runtime.ts:115` | resume fails | chain | n/a |
+| 105 | Planned `sessionId` used | `sdk-options.ts` `sdkOptions` | link wrong | parity (planned id), session | S yes |
+| 106 | `replay-user-messages`, `allow-account-switch` | `sdk-options.ts` `sdkOptions` | steering off; resume refused | session (replay); account switch not probed: needs two accounts | S yes |
+| 107 | Relink then repair before resume | `claude-runtime.ts` `ClaudeRuntime.prepareResume` | resume fails | chain | n/a |
 | 108 | Resume-missing, cumulative usage, re-delivered report | (items 8, 31, 32) | as there | session (missing; a new conversation under an existing file's id refused), parity (missing); others not probed | S partial (refuses a missing one) |
-| 109 | A fresh CLI's one-off "Not logged in" | `live-session.ts:1343` | auth resend | not probed: a race in the CLI's login read | S no |
+| 109 | A fresh CLI's one-off "Not logged in" | `live-session.ts` `LiveSession.resendAfterAuthFailure` | auth resend | not probed: a race in the CLI's login read | S no |
 
 ### 8. Process lifecycle
 
 | # | Relied on | Where | If it changes | Probe | Fakes |
 |---|---|---|---|---|---|
-| 110 | `transport.process` | `live-session.ts:2020` | wait on close wrong | internals | S yes |
-| 111 | Close: stdin end, SIGTERM, SIGKILL; writes until exit | `live-session-manager.ts:71` | lost lines | session (SIGTERM flushes; SIGKILL loses) | S yes (`freeze`) |
-| 112 | Exit 0 after a code means accepted | `claude-login.ts:179` | false success | not probed: needs a real code | n/a |
+| 110 | `transport.process` | `live-session.ts` `LiveSession.cliChild` | wait on close wrong | internals | S yes |
+| 111 | Close: stdin end, SIGTERM, SIGKILL; writes until exit | `live-session-manager.ts` `SDK_CLI_KILL_MS` | lost lines | session (SIGTERM flushes; SIGKILL loses) | S yes (`freeze`) |
+| 112 | Exit 0 after a code means accepted | `claude-login.ts` `ClaudeLoginManager.start` | false success | not probed: needs a real code | n/a |
 
 ### 9. Login and refresh
 
 | # | Relied on | Where | If it changes | Probe | Fakes |
 |---|---|---|---|---|---|
-| 113 | `auth login` with full-link env and `BROWSER` | `claude-login.ts:100` | /login fails | auth | n/a |
-| 114 | Link scraped from output | `claude-login.ts:13` | "no sign-in link" | auth (both forms) | n/a |
-| 115 | `code#state`, state matches the link | `claude-login.ts:221` | code refused | auth (state in the full link and the browser's); the exchange not probed: needs an account | n/a |
-| 116 | Verification command | `claude-login.ts:297` | false failure | not probed: needs a login | n/a |
-| 117 | `claude -p /usage` refreshes OAuth | `usage.ts:294` | token expires | not probed: needs a login | n/a |
-| 118 | `get_usage` over stream-json | `subscription-profiles.ts:88` | failover unknown | not probed: needs a subscription | n/a |
-| 119 | `claude --version`, interactive login | `init-setup.ts:376` | init fails | auth (`--version`) | n/a |
+| 113 | `auth login` with full-link env and `BROWSER` | `claude-login.ts` `ClaudeLoginManager` | /login fails | auth | n/a |
+| 114 | Link scraped from output | `claude-login.ts` `LOGIN_URL_RE` | "no sign-in link" | auth (both forms) | n/a |
+| 115 | `code#state`, state matches the link | `claude-login.ts` `ClaudeLoginManager.complete` | code refused | auth (state in the full link and the browser's); the exchange not probed: needs an account | n/a |
+| 116 | Verification command | `claude-login.ts` `CLAUDE_VERIFY_ARGS` | false failure | not probed: needs a login | n/a |
+| 117 | `claude -p /usage` refreshes OAuth | `agent/usage.ts` `CLAUDE_REFRESH_ARGS` | token expires | not probed: needs a login | n/a |
+| 118 | `get_usage` over stream-json | `subscription-profiles.ts` `readProfileUsage` | failover unknown | not probed: needs a subscription | n/a |
+| 119 | `claude --version`, interactive login | `init-setup.ts` `checkClaudeRuntime` | init fails | auth (`--version`) | n/a |
 
 ### 10. Binary resolution
 
 | # | Relied on | Where | If it changes | Probe | Fakes |
 |---|---|---|---|---|---|
-| 120 | Tomo's resolver order matches the SDK's | `claude-login.ts:321` | /login signs in another binary | auth | n/a |
-| 121 | `errorClass`, control-request rejection | `sdk-result.ts:263` | Stop and retry wrong | internals | S yes |
+| 120 | Tomo's resolver order matches the SDK's | `claude-login.ts` `resolveClaudeExecutable` | /login signs in another binary | auth | n/a |
+| 121 | `errorClass`, control-request rejection | `sdk-result.ts` `cliDied` | Stop and retry wrong | internals | S yes |
 
 ## Needs a manual probe
 

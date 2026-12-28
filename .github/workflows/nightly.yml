@@ -58,6 +58,21 @@ jobs:
         env:
           INGRESS_CRASH_DEPTH: 2
 
+      - name: Adapter kills in every scenario, and a kill in each recovery (ADAPTER_CRASH_DEPTH=2)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npx vitest run tests/adapter-points-telegram.test.ts tests/adapter-points-imessage.test.ts
+        env:
+          ADAPTER_CRASH_DEPTH: 2
+
+      # A new seed each night, printed in the test's title: RESTART_SEQ_SEED=<it>
+      # RESTART_SEQ_RUNS=1000 reproduces it, and a failure prints its sequence.
+      - name: Restart sequences, 1000 sampled on the night's seed
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npx vitest run tests/restart-sequences.test.ts
+        env:
+          RESTART_SEQ_SEED: ${{ github.run_number }}
+          RESTART_SEQ_RUNS: 1000
+
       - name: Three overlapping Stops, every ordering (TRACKER_MODEL_STOPS=3)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npx vitest run tests/cli-turn-tracker-model.test.ts

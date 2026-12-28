@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, vi } from "vitest";
@@ -123,11 +123,62 @@ export interface World {
   queryFrom: number;
 }
 
+/**
+ * The adapters' own durable steps and transport calls, where a run can kill
+ * the process or fail the step (docs/channel-journeys.md, "Adapter points").
+ * - `tg.call` / `im.call`: a request the channel sends (getUpdates, getMe,
+ *   getFile, every send; watch.subscribe and unsubscribe, every send).
+ *   Typing, read marks, chat actions and the command menu are not points:
+ *   nothing durable rides on them.
+ * - `tg.download`: a file download (Telegram's file URL).
+ * - `tg.handover` / `im.handover`: the update or row is in hand, about to go
+ *   to the agent; `tg.custody` / `im.custody`: the agent took it, the channel
+ *   has not yet told its transport.
+ * - `im.row`: imsg is about to stream a row to the process.
+ * - `im.cursor`, `im.dedupe`: the watch cursor file, the GUID dedupe file,
+ *   about to be written.
+ * - `im.attachments`: a row's attachments about to be read.
+ * - `tg.sent` / `im.sent`: a send answered, before the agent records it.
+ */
+export type AdapterPointKind =
+  | "tg.call" | "tg.download" | "tg.handover" | "tg.custody" | "tg.sent"
+  | "im.call" | "im.row" | "im.handover" | "im.custody" | "im.cursor" | "im.dedupe" | "im.attachments" | "im.sent";
+
+export interface AdapterPoint { world: number; index: number; kind: AdapterPointKind; detail: string }
+
+export const adapterPointLabel = (p: Pick<AdapterPoint, "world" | "index" | "kind" | "detail">): string => `w${p.world}#${p.index}:${p.kind}(${p.detail})`;
+
+/**
+ * What a run does at one point: `kill` the process just before it; `landed`
+ * (a transport call only): the request reaches the provider and is carried
+ * out, then the process dies before the answer; `fault`: the step fails once
+ * (`adapterFaultOf` says how) and the process goes on.
+ */
+export type PointAction = "kill" | "landed" | "fault";
+
+export interface PointPlan { world: number; index: number; action: PointAction }
+
+/** The transport calls that are points (the rest carry nothing durable). */
+const TG_POINT_METHODS = new Set(["getMe", "getUpdates", "getFile", "sendMessage", "sendPhoto", "sendDocument", "sendVoice", "sendSticker", "editMessageText", "editMessageCaption", "deleteMessage", "setMessageReaction"]);
+const IM_POINT_METHODS = new Set(["watch.subscribe", "watch.unsubscribe", "send", "send.rich", "send.attachment", "send.sticker", "send.multipart"]);
+
+/** Which points a fault can be injected at, and how it fails there. */
+export function adapterFaultOf(p: Pick<AdapterPoint, "kind" | "detail">): string | undefined {
+  if (p.kind === "tg.call" && p.detail === "getMe") return "Telegram does not answer for two minutes from the identity call on";
+  if (p.kind === "tg.call" && p.detail.startsWith("getUpdates")) return "a network error";
+  if (p.kind === "tg.call" && p.detail.startsWith("send")) return "the answer lost after the send went out";
+  if (p.kind === "im.call" && p.detail === "watch.subscribe") return "the child dies";
+  if (p.kind === "im.call" && p.detail.startsWith("send")) return "the child dies after the send went out";
+  if (p.kind === "im.row") return "its service not yet in chat.db";
+  if (p.kind === "im.cursor" || p.kind === "im.dedupe") return "the write fails";
+  return undefined;
+}
+
 /** Stub the global `fetch`: Telegram file URLs go to the fake, anything else fails (no network in tests). */
-function stubFetch(api: FakeTelegramApi): void {
+function stubFetch(api: FakeTelegramApi, client: () => number | undefined): void {
   vi.stubGlobal("fetch", (input: string | URL | Request) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    return api.fetchFile(url);
+    return api.fetchFile(url, client());
   });
 }
 
@@ -155,7 +206,36 @@ export class JourneyHarness {
    */
   killAfterCustody: ((m: IncomingMessage) => boolean) | undefined;
 
+  /** Adapter points reached, in order, while `recordPoints` is on (tests/helpers/adapter-runner.ts). */
+  readonly points: AdapterPoint[] = [];
+  recordPoints = false;
+  /** The points a run acts at (at most one per world), by world and index among that world's points. */
+  plans: PointPlan[] = [];
+  /**
+   * Every hand-over to the agent waits one macrotask first: admission that
+   * awaits I/O, as production's can (the credential and permission brokers
+   * run before the inbox takes it). The transport may move on meanwhile, which
+   * is the window a channel that does not wait for custody loses a message in.
+   */
+  slowHandover = false;
+  /** The imsg cursor on disk at each kill, stop and boot, in order: it must never move back. */
+  readonly cursorSeen: Array<{ world: number; at: string; cursor: number | undefined }> = [];
+  /** At each kill: updates Telegram was told it may forget, and imsg rows at or below the cursor on disk, that the inbox does not hold. */
+  readonly ackedUnheld: Array<{ world: number; ids: string[] }> = [];
+
   private disposed = false;
+  /** Per world, what its death resolves: a boot still waiting on `start()`, or a stop on `stop()`, returns. */
+  private readonly deaths = new Map<number, { promise: Promise<"died">; resolve: () => void }>();
+
+  private deathOf(world: number): Promise<"died"> {
+    let d = this.deaths.get(world);
+    if (!d) {
+      let resolve!: () => void;
+      const promise = new Promise<"died">((r) => { resolve = () => r("died"); });
+      this.deaths.set(world, d = { promise, resolve });
+    }
+    return d.promise;
+  }
   /** Every code a journey's `check()` returned. */
   private readonly asserted = new Set<string>();
   private unlinkedReplies = false;
@@ -186,8 +266,54 @@ export class JourneyHarness {
     this.imsgCaps = opts.imsgCaps ?? CAPS_FULL;
     scriptedSdk.reset();
     scriptedSdk.sessionsDir = mockConfig.sdkSessionsDir;
-    stubFetch(this.telegram);
+    stubFetch(this.telegram, () => { const w = this.worlds.at(-1); return w?.alive ? w.telegramClient : undefined; });
+    this.telegram.onCall = (call) => {
+      const world = this.clientWorld.get(call.client);
+      if (world === undefined || (call.method !== "download" && !TG_POINT_METHODS.has(call.method))) return undefined;
+      const kind = call.method === "download" ? "tg.download" : "tg.call";
+      const detail = call.method === "getUpdates" ? `getUpdates@${String(call.payload.offset ?? 0)}` : call.method;
+      return this.transportHook(world, kind, detail, (fault) => {
+        if (detail === "getMe") return { unreachableForMs: 120_000 };
+        if (detail.startsWith("getUpdates")) return { network: "before" as const };
+        return fault ? { network: "lostResponse" as const } : undefined;
+      });
+    };
+    this.imsg.onCall = (call) => {
+      if (!IM_POINT_METHODS.has(call.method)) return undefined;
+      return this.transportHook(call.world, "im.call", call.method, () => (call.method === "watch.subscribe" ? "die" : "sentThenDie"));
+    };
+    this.imsg.onRow = (row, world) => {
+      const action = this.reach("im.row", String(row.id), world);
+      if (action === "kill") this.kill(`before row ${String(row.id)}`);
+      return action === "fault" ? { serviceLate: true } : undefined;
+    };
     process.on("unhandledRejection", this.onRejection);
+  }
+
+  /**
+   * A transport call as a point: killed before it leaves (`kill`), carried out
+   * and then killed before the answer (`landed`), or failed (`fault`).
+   */
+  private transportHook<F>(world: number, kind: AdapterPointKind, detail: string, faultOf: (fault: true) => F | undefined): { after?: () => void; fault?: F } | undefined {
+    const action = this.reach(kind, detail, world);
+    if (action === "kill") { this.kill(`before ${kind}(${detail})`); return undefined; }
+    if (action === "landed") return { after: () => { this.kill(`after ${kind}(${detail}) was carried out`); } };
+    if (action === "fault") { const fault = faultOf(true); return fault === undefined ? undefined : { fault }; }
+    return undefined;
+  }
+
+  /** Record a point reached by `world` (default: the current one); what the plan does there, if this is its point. */
+  reach(kind: AdapterPointKind, detail: string, world = this.worlds.at(-1)?.n ?? 0): PointAction | undefined {
+    const w = this.worlds.find((x) => x.n === world);
+    if (!this.recordPoints || !w?.alive) return undefined;
+    const index = this.points.filter((p) => p.world === world).length;
+    const point = { world, index, kind, detail };
+    this.points.push(point);
+    const plan = this.plans.find((p) => p.world === world && p.index === index);
+    if (!plan) return undefined;
+    // A send's fault is the delivery policy's to answer for (docs/turn-dispatch-invariants.md): the checker reads `:send(` for it.
+    if (plan.action === "fault") this.trace.push({ type: "fault", world, point: `${adapterPointLabel(point)}${/^send/.test(detail) ? `:send(${detail})` : ""}` });
+    return plan.action;
   }
 
   get current(): World {
@@ -198,8 +324,8 @@ export class JourneyHarness {
 
   get agent(): Agent { return this.current.agent; }
 
-  /** Start a daemon process on the home and settle. */
-  async boot(): Promise<World> {
+  /** Start a daemon process on the home and settle. `untilStarted`: move time while the start waits on a timer. */
+  async boot(opts: { untilStarted?: boolean } = {}): Promise<World> {
     const n = this.worlds.length + 1;
     // Its own spelling of the path: its own connection, as a new process has.
     const dbPath = `${join(this.home, "data")}/${"./".repeat(n)}tomo.db`;
@@ -230,25 +356,108 @@ export class JourneyHarness {
     this.worlds.push(world);
     agent.addChannel(telegram);
     agent.addChannel(imessage);
-    for (const channel of [telegram, imessage]) this.wrapHandlers(channel);
+    for (const channel of [telegram, imessage]) this.wrapHandlers(channel, world);
+    this.wrapAdapterSteps(world);
     const rows = diskStateOf(this.home, mockConfig.sessionsDir).rows;
     this.trace.push({ type: "boot", world: n, replayed: rows.filter((r) => r.status !== "done").map((r) => r.msgId), rows: rows.map((r) => [r.msgId, r.status]) });
-    await agent.start();
+    this.cursorSeen.push({ world: n, at: "boot", cursor: this.imsgCursor() });
+    // A process killed while it starts never finishes starting: the boot returns then.
+    const died = this.deathOf(n);
+    let settled = false;
+    const starting = agent.start().then(() => "started" as const).finally(() => { settled = true; });
+    starting.catch(() => {});
+    // A start that waits on a timer (an identity call that never answers): time moves until it settles.
+    if (opts.untilStarted) {
+      for (let i = 0; i < 600 && !settled && world.alive; i++) {
+        await this.idle();
+        if (!settled && world.alive) await vi.advanceTimersByTimeAsync(1_000);
+      }
+    }
+    const outcome = await Promise.race([starting, died]).catch((err: unknown) => {
+      if (!world.alive) return "died" as const;
+      throw err;
+    });
+    if (outcome === "died") return world;
     await this.idle();
     return world;
   }
 
-  private wrapHandlers(channel: TelegramChannel | ImsgChannel): void {
+  private wrapHandlers(channel: TelegramChannel | ImsgChannel, world: World): void {
+    const tg = channel === world.telegram;
     const c = channel as unknown as { handlers: Array<(m: IncomingMessage) => Promise<boolean>> };
     c.handlers = c.handlers.map((handler) => async (m: IncomingMessage) => {
+      if (this.slowHandover) await new Promise<void>((resolve) => { setImmediate(resolve); });
+      if (this.reach(tg ? "tg.handover" : "im.handover", m.id, world.n) === "kill") {
+        this.kill(`before hand-over of ${m.id}`);
+        return await new Promise<boolean>(() => {});
+      }
       const took = await handler(m);
-      if (this.killAfterCustody?.(m)) {
+      if (this.killAfterCustody?.(m) || this.reach(tg ? "tg.custody" : "im.custody", m.id, world.n) === "kill") {
         this.killAfterCustody = undefined;
         this.kill(`after custody of ${m.id}`);
         return await new Promise<boolean>(() => {});
       }
       return took;
     });
+  }
+
+  /**
+   * The channels' own durable steps as points: the imsg cursor and dedupe
+   * writes, the attachment reads, and each send's answer. Instances are
+   * patched (the Agent reads `channel.send` at each call), so the production
+   * code is unchanged. A dead world writes nothing more (`kill`).
+   */
+  private wrapAdapterSteps(world: World): void {
+    const im = world.imessage as unknown as {
+      rpc: { persistCursor: () => void; cursorStorePath: string | null; lastRowId: number };
+      messageGuidDedupe: { persist: () => void; filePath: string | null };
+      loadRowAttachments: (raw: unknown[], ...rest: unknown[]) => Promise<unknown>;
+      send: (m: unknown) => Promise<unknown>;
+    };
+    const failingWrite = (target: { [k: string]: unknown }, field: string, write: () => void) => {
+      // One failed write: the path points under a regular file, so the directory cannot be made (ENOTDIR).
+      const blocker = join(this.home, "write-blocker");
+      writeFileSync(blocker, "");
+      const was = target[field];
+      target[field] = join(blocker, "x.json");
+      try { write(); } finally { target[field] = was; }
+    };
+    const persistCursor = im.rpc.persistCursor.bind(im.rpc);
+    im.rpc.persistCursor = () => {
+      if (!world.alive) return;
+      const action = this.reach("im.cursor", String(im.rpc.lastRowId), world.n);
+      if (action === "kill") { this.kill(`before the cursor write (${im.rpc.lastRowId})`); return; }
+      if (action === "fault") { failingWrite(im.rpc as unknown as { [k: string]: unknown }, "cursorStorePath", persistCursor); return; }
+      persistCursor();
+    };
+    const persistDedupe = im.messageGuidDedupe.persist.bind(im.messageGuidDedupe);
+    im.messageGuidDedupe.persist = () => {
+      if (!world.alive) return;
+      const action = this.reach("im.dedupe", "", world.n);
+      if (action === "kill") { this.kill("before the dedupe write"); return; }
+      if (action === "fault") { failingWrite(im.messageGuidDedupe as unknown as { [k: string]: unknown }, "filePath", persistDedupe); return; }
+      persistDedupe();
+    };
+    const loadAttachments = im.loadRowAttachments.bind(world.imessage);
+    im.loadRowAttachments = async (raw, ...rest) => {
+      if (raw.length > 0 && this.reach("im.attachments", String(raw.length), world.n) === "kill") {
+        this.kill("before the attachments are read");
+        return await new Promise(() => {});
+      }
+      return await loadAttachments(raw, ...rest);
+    };
+    for (const [channel, kind] of [[world.telegram, "tg.sent"], [world.imessage, "im.sent"]] as const) {
+      const ch = channel as unknown as { send: (m: { chatId: string }) => Promise<unknown> };
+      const send = ch.send.bind(channel);
+      ch.send = async (m) => {
+        const receipt = await send(m);
+        if (this.reach(kind, m.chatId, world.n) === "kill") {
+          this.kill(`after a send was answered (${m.chatId})`);
+          return await new Promise(() => {});
+        }
+        return receipt;
+      };
+    }
   }
 
   /** The current process dies now: nothing it still has in flight reaches disk or a person. */
@@ -264,10 +473,28 @@ export class JourneyHarness {
     const clock = Date.now();
     vi.clearAllTimers();
     vi.setSystemTime(clock);
+    this.noteAckedUnheld(w.n);
     closeDb(w);
     for (const name of POISONED_PARTS) poison((w.parts as Record<string, object>)[name]!, name);
     poison(w.agent, "agent");
     this.trace.push({ type: "kill", world: w.n, at });
+    this.deaths.get(w.n)?.resolve();
+    this.cursorSeen.push({ world: w.n, at: "kill", cursor: this.imsgCursor() });
+  }
+
+  /**
+   * What the transports were told the process took that the inbox does not
+   * hold, at the moment it died: Telegram updates below the confirmed offset,
+   * imsg rows at or below the cursor on disk. Only a person's message counts
+   * (a stranger's is refused before the inbox, Tomo's own rows are its own).
+   */
+  private noteAckedUnheld(world: number): void {
+    const held = new Set(this.disk().rows.map((r) => r.msgId));
+    const cursor = this.imsgCursor() ?? 0;
+    const ids = this.sent.filter((m) => !m.stranger && !held.has(m.id) && (m.channel === "telegram"
+      ? this.telegram.isConfirmed(Number(m.id))
+      : (this.chatDb.rowIdOf(m.id) ?? Infinity) <= cursor)).map((m) => m.id);
+    if (ids.length > 0) this.ackedUnheld.push({ world, ids });
   }
 
   /** A clean `tomo stop`. */
@@ -275,13 +502,16 @@ export class JourneyHarness {
     const w = this.worlds.at(-1);
     if (!w?.alive) return;
     const stopping = w.agent.stop();
+    stopping.catch(() => {});
     await this.idle();
-    await stopping;
+    // Killed while it stops (an adapter point inside the stop): the kill has done the rest.
+    if (await Promise.race([stopping.then(() => "stopped" as const), this.deathOf(w.n)]) === "died") return;
     w.alive = false;
     this.telegram.kill(w.telegramClient);
     this.imsg.kill(w.n);
     closeDb(w);
     this.trace.push({ type: "stop", world: w.n });
+    this.cursorSeen.push({ world: w.n, at: "stop", cursor: this.imsgCursor() });
   }
 
   /** Time passes (fake timers fire), then everything settles. */

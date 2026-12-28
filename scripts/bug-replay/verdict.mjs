@@ -16,6 +16,7 @@ const CHECKS = [
   ["store harness", /^tests\/store-[^/]+\.test\.ts$/],
   ["sub-session model", /^tests\/(subsessions-model|subsession-wakes)\.test\.ts$/],
   ["channel journeys", /^tests\/channel-journeys-[^/]+\.test\.ts$/],
+  ["adapter harness", /^tests\/(adapter-points-[^/]+|restart-sequences)\.test\.ts$/],
   ["audience matrix", /^tests\/(audience-matrix[^/]*|audience-session-kinds|group-send-targets)\.test\.ts$/],
   ["CLI contract", /^tests\/(cli-probe-[^/]+|cli-fake-parity|cli-prose-corpus|cli-contract-version|claude-cli-echo-contract|agent-sdk-internals-contract|agent-sdk-pin|lcm-chain-contract|sdk-project-dir-agreement)\.test\.ts$/],
   ["web API shapes", /^tests\/web-api-shapes\.test\.ts$/],

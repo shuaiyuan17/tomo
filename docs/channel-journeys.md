@@ -18,12 +18,12 @@ A new channel behaviour gets a journey here when it crosses the channel boundary
 It is installed as a grammY API transformer on the channel's own `Bot`, so `start()`, grammY's long-polling loop, its error back-off and every send run unchanged. No production seam was needed. File downloads go through a stubbed global `fetch`.
 
 - **Models**:
-  - `getUpdates`: offsets confirm updates for good, plus `limit`, `allowed_updates` (Telegram's default excludes reactions) and long polling.
+  - `getUpdates`: offsets confirm updates for good, as soon as the request arrives, before the long poll waits and whether or not the caller lives to read the answer (the Bot API reference: "An update is considered confirmed as soon as getUpdates is called with an offset higher than its update_id"). Plus `limit`, `allowed_updates` (Telegram's default excludes reactions) and long polling.
   - `sendMessage`: the 4096 limit, empty text, a missing reply target, and legacy-Markdown "can't parse entities" for unclosed `*` `_` `` ` `` ```.
   - Photo, document, voice and sticker sends (1024-character captions, and the file must exist).
   - `editMessageText`/`Caption`, `deleteMessage`, `setMessageReaction`, `sendChatAction`, `getFile` (20 MB).
-  - Faults: Bot API errors (429 with `retry_after`, 4xx, 5xx), a network error before the request, or after it (`lostResponse`: the send landed).
-  - Process death: a dead client is never answered.
+  - Faults: Bot API errors (429 with `retry_after`, 4xx, 5xx), a network error before the request, or after it (`lostResponse`: the send landed), and an outage (`unreachableForMs`: every request in that time waits for its own timeout, then fails as a network error).
+  - Process death: a dead client is never answered. A harness's `onCall` can kill the process before a request, or once Telegram carried it out and before the answer comes back (`CallHook.after`): a send landed, an offset confirmed. File downloads pass through the same hook.
 - **Update builders** (`TelegramUpdates`): private chat, group and supergroup, `@mention` and `bot_command` entities, replies, edits, photos, documents, the bot added to a group (`my_chat_member` plus `new_chat_members`), reactions.
 - **Does not model**:
   - webhooks
@@ -51,8 +51,10 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
   - Sends that insert an own row and answer its GUID.
   - Tapbacks (associated types 2000+/3000+), attachments by path.
   - RPC errors (definite refusals), a child that dies mid-request (`sentThenDie`: the send landed), a child that never answers.
-  - Process death.
+  - Process death, before a request or once imsg carried it out (`ImsgCallHook.after`), and before a row is streamed (`onRow`).
+  - A row whose `message.service` is not yet in chat.db when it is first streamed, and is there when it is streamed again (`ImsgRowHook.serviceLate`). Modelled on the case the channel's service lookup names, not observed on a real chat.db.
 - **Does not model**:
+  - chat.db locked or unreadable during a run (a busy Messages, Full Disk Access taken away): only a service not yet written
   - imsg's debounce of own rows (`debounce_ms`)
   - attachment conversion (`convert_attachments` is ignored)
   - still-downloading attachments
@@ -155,6 +157,71 @@ What each journey asserts is its title in `JOURNEYS` and the comments in its bod
 - **An imsg watch with no cursor** (`watch-dies-before-first-row`): with no row handled yet, or a cursor file that would not read, the first subscribe reads `SELECT MAX(ROWID) FROM message` (Tomo's own rows included) and passes it as `since_rowid`, and every later subscribe with no cursor reuses that value (`firstSubscribeFloor` in `imsg-rpc.ts`). A value above 0 is persisted as the cursor, so a daemon restart starts from it too; over an unreadable cursor file it is kept in memory only. While chat.db cannot be read the subscribe has no `since_rowid` (imsg's "now"), and a row that arrives during a restart before the first row is then not replayed.
 - **A reply refused twice** (`send-fails-for-good`): a block whose send is refused with nothing sent, re-sent once and refused again, is recorded `[delivery failed]` and the session's next turn is told. The owner hears of it at once on another of their chats that is up (`OwnerNotices.tellReplyUndelivered`): one short notice per reply, never its text, saying which app refused it and, with the web UI on, that the conversation there holds it. Never on the app that refused it, and nothing more when no other chat is up. A group's reply refused twice is told to the owner in private, naming the group, never in another chat. A notice that fails is only logged (CJ3, fixed).
 - **Ack points**: for Telegram, the next `getUpdates` offset past the update. For iMessage, the watch cursor file past the row. `restart-before-ack` kills between the agent's custody and that point (`JourneyHarness.killAfterCustody`).
+
+## Adapter points
+
+The ingress harness kills the process at named points between the channel's hand-over and the agent's custody (`docs/ingress-recovery-invariants.md`). The adapter points carry that into the channel classes themselves, on this file's world: the real `TelegramChannel` and `ImsgChannel`, the real `Agent`, the fakes above. No production seam was added: the points are the fakes' hooks and the harness's wrappers around a channel's own steps.
+
+- Runner: `tests/helpers/adapter-runner.ts`. Scenarios: `tests/helpers/adapter-scenarios.ts`. Expected codes, each with its reason: `tests/helpers/adapter-cases.ts`.
+- Tests: `tests/adapter-points-telegram.test.ts`, `tests/adapter-points-imessage.test.ts`.
+
+A dry run records every point a scenario reaches. Then one run per point kills the process just before it; for a transport call or a download, one more kills it just after the provider carried it out. A point a fault applies to gets one run with that fault instead. Every run then recovers the same way: start again if dead, eight minutes of fake time (Telegram's and imsg's back-offs, imsg's five-minute give-up on a row, the identity retry), a clean stop and start. The ingress checker reads the whole run, with the adapter's own codes added:
+
+- `acked-unheld:<id>`: when the process died, Telegram had been told it may forget the update (an offset past it), or the imsg cursor on disk was at or past the row, and the inbox did not hold the message.
+- `cursor-back:w<n>`: the imsg cursor on disk moved back. It may only stay or grow; one that moved back replays old rows as new.
+- `start-failed:w<n>`: a start failed although only a provider misbehaved.
+- `needs-restart:<id>`: still unanswered after the recovered process ran for minutes, answered only after the clean restart.
+- `nondeterministic:<point>`: the run did not reach the points the dry run did, up to the one it acted at.
+
+The points:
+
+| Point | Where | Fault |
+|---|---|---|
+| tg.call(getMe), tg.call(getUpdates@offset), tg.call(getFile), tg.call(send…) and edits | a Bot API request (kill before; after it was carried out) | `getMe`: Telegram does not answer for two minutes; `getUpdates`: a network error; a send: carried out, the answer lost |
+| tg.download | the file download after `getFile` (kill before; after it) | |
+| tg.handover, tg.custody | the channel calls the agent's handler; the handler returned (custody taken) | |
+| tg.sent | a send answered, before the turn records it | |
+| im.call(watch.subscribe), im.call(send…) | an imsg request (kill before; after it was carried out) | subscribe: the child dies; a send: carried out, then the child dies |
+| im.row | a row about to be streamed to the channel | its service is not yet in chat.db |
+| im.attachments | the channel reads the row's attachments | |
+| im.handover, im.custody | as for Telegram | |
+| im.dedupe, im.cursor | the GUID dedupe file and the watch cursor file are written | the write fails |
+| im.sent | as for Telegram | |
+
+The hand-over waits one turn of the event loop before it reaches the agent, as admission does when it awaits disk: without it, an adapter that hands a message on without waiting for custody looks safe, because the agent's synchronous part ran first.
+
+Scenarios, on every pull request: one Telegram message, two in one `getUpdates` answer, one iMessage, and an iMessage sent while Tomo is stopped (only the points of the start after it; the first start's are the one-message scenario's). `ADAPTER_CRASH_DEPTH=2` adds a Telegram photo, two iMessages back to back and an iMessage picture, enumerates every world of each scenario, and kills each recovery process again at each of its own points.
+
+Expected codes (anything else fails, and so does an expected code from a point it does not come from):
+
+- `start-failed:` from imsg's first subscribe failing: by design, the first subscribe must succeed or the start fails loudly (a missing binary, Full Disk Access), and launchd paces the next start.
+- `lost:` on iMessage from a kill in the first start ever, before the imsg floor was written: with no cursor on disk, a start begins at chat.db's newest row, so a message sent while that first start was dying is taken as history (`firstSubscribeFloor`). At depth 2, a second kill after the next start wrote that floor shows the same as `acked-unheld:`. The scenarios put one old row in chat.db first, as on any Mac; without it the floor is 0, which is never written. Its reach is the first start of a new install only, killed in its first second or so.
+- `told-twice:`, at depth 2 only: Q9 (`docs/ingress-recovery-invariants.md`), a wake killed before it settles has its note read again.
+
+A kill after a send was carried out and before the turn recorded it gives no code: the wake is warned that a reply had been going out (CJ1).
+
+What the adapter points showed in today's code: no message lost, answered twice unwarned or ingested twice, no cursor or offset past an undurable message or moving back, outside the codes above.
+
+## Restart sequences
+
+Up to three restarts, clean stops and kills mixed, with traffic before, between and after them, on the same world (iMessage's settle window set to 60 seconds, so a message can be waiting across a restart).
+
+- Runner: `tests/helpers/restart-sequences.ts`. Test: `tests/restart-sequences.test.ts`.
+- Traffic in each slot: nothing; a Telegram message answered; an iMessage answered; an iMessage still in its settle window at the restart (accepted, no turn); a Telegram message whose turn is still running at the restart; a turn the CLI started itself (a background report) still running at the restart. The last slot is traffic that settles.
+
+Checks:
+
+- **After every restart**: the ingress checker's codes, less what a message still in flight shows (`lost:`, `waiting:`), and the adapter codes. After a clean stop, no error-level log line from the stop or the start after it.
+- **At the end**, after eight minutes of fake time: every message accounted for (the checker's final codes). In a sequence with no kill, none recorded as not processed (`clean-unprocessed:`): a clean stop leaves waiting work for the next start. No interrupted note saying the record showed something sent after a message when nothing landed after it (`note-claims-sent:`): told that, the model may leave the message unanswered.
+- **Idempotence**: then two clean restarts with nothing new. Neither changes a store (every `tomo.db` table, every file under the home: the session registry, transcripts, the imsg cursor and dedupe, pauses and summons; and how far Telegram was told it may forget updates), sends anything or logs an error, so the second leaves what the first left. The iMessage checks file that `tomo status` reads is a report each start writes again, and is not compared.
+
+On every pull request: every sequence of one and two restarts with each kind of traffic before the first and nothing after (36), the same for three restarts with the three kinds of traffic still open at a restart (24), and 12 sequences sampled with traffic in every slot. The nightly samples more, on its own seed (`RESTART_SEQ_RUNS`, `RESTART_SEQ_SEED`, else `FC_SEED`).
+
+**Reproducing**: a failure prints the sequence, as `RESTART_SEQ_ONLY="imQueued stop none stop none stop none": <codes>`. Run that variable with `npx vitest run tests/restart-sequences.test.ts`. A sampled run's seed is in its test title.
+
+Not in this world: the cron scheduler (the daemon starts it after `agent.start()`, outside the `Agent`), so cron next-run times are not compared; web; sub-sessions.
+
+Found and fixed: a turn a clean stop cut short before it said anything is recorded as the manager's `NO_REPLY`, and the next start's interrupted note read that line as "its record showed something sent in this conversation after it: check it before answering again". A recorded silence is not something sent (`sentAfter` in `inbound-replay.ts`).
 
 ## Findings
 

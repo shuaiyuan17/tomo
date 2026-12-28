@@ -1,5 +1,6 @@
 import { defineTool, textResult, type ToolText } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
+import { isProviderModelId } from "../runtime/model-ref.js";
 import { z } from "zod";
 import { EFFORT_LEVELS } from "../config/models.js";
 import { type SubsessionService } from "../agent/subsessions/service.js";
@@ -110,13 +111,17 @@ function compactionLine(c: SubsessionCompaction): string {
   return `- ${iso(c.at)}: ${who}; ${size}`;
 }
 
-/** task_spawn's `model`. The ids that run on OpenCode are named only when there are some; one that is `subsessions.defaultModel` is the default. */
+/** task_spawn's `model`. The ids that run on OpenCode are named only when there are some; `subsessions.defaultModel` is the default when it is set and this session's tasks can run on it. */
 function modelDescription(providerModels: readonly string[], defaultModel: string | undefined): string {
   if (defaultModel !== undefined && providerModels.includes(defaultModel)) {
     const others = providerModels.filter((model) => model !== defaultModel);
     return `Leave it out for ${defaultModel}, the default (runs on the OpenCode runtime, on this machine). Only when the owner asks for it: ${[...others, "opus", "sonnet", "fable"].join(", ")} (the last three need a Claude login). No haiku.`;
   }
-  const claude = "opus (default), sonnet for routine work, fable when the owner asks for it. No haiku.";
+  const uses = [["opus", ""], ["sonnet", " for routine work"], ["fable", " when the owner asks for it"]] as const;
+  // A provider model that is not listed here: these tasks run on Claude's default instead.
+  const claudeDefault = defaultModel === undefined || isProviderModelId(defaultModel) ? "opus" : defaultModel;
+  const named = uses.some(([model]) => model === claudeDefault);
+  const claude = `${named ? "" : `Leave it out for ${claudeDefault}, the default. Or `}${uses.map(([model, use]) => `${model}${model === claudeDefault ? " (default)" : model === "opus" ? " for demanding work" : use}`).join(", ")}. No haiku.`;
   if (providerModels.length === 0) return claude;
   return `${claude} Or, only when the owner asks for it: ${providerModels.join(", ")} (runs on the OpenCode runtime, on this machine).`;
 }

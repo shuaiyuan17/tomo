@@ -235,11 +235,11 @@ describe("checkClaudeRuntime (no separately installed `claude` needed)", () => {
       .resolves.toEqual({ kind: "ok", version: "2.1.299 (/bundled/claude)", auth: "logged-in" });
   });
   it("skips the login check when an API key will be used", async () => {
-    await expect(checkClaudeRuntime({ resolveExecutable: exe, version: async () => "v", verifyLogin: async () => { throw new Error("no"); }, env: { ANTHROPIC_API_KEY: "sk-test" } }))
+    await expect(checkClaudeRuntime({ resolveExecutable: exe, version: async () => "v", verifyLogin: async () => { throw new Error("Not logged in"); }, env: { ANTHROPIC_API_KEY: "sk-test" } }))
       .resolves.toEqual({ kind: "ok", version: "v", auth: "api-key", keySource: "environment" });
   });
   it("counts an API key saved in config.json (`tomo init --force` must not call that not logged in)", async () => {
-    const noLogin = { resolveExecutable: exe, version: async () => "v", verifyLogin: async () => { throw new Error("no"); }, env: {} };
+    const noLogin = { resolveExecutable: exe, version: async () => "v", verifyLogin: async () => { throw new Error("Not logged in"); }, env: {} };
     await expect(checkClaudeRuntime({ ...noLogin, savedAuth: { method: "api-key", apiKey: "sk-ant-saved" } }))
       .resolves.toEqual({ kind: "ok", version: "v", auth: "api-key", keySource: "config" });
     // A key alone means api-key too (as the daemon reads it).
@@ -253,10 +253,51 @@ describe("checkClaudeRuntime (no separately installed `claude` needed)", () => {
       .resolves.toMatchObject({ keySource: "environment" });
   });
   it("reports not-logged-in (not fatal) and missing (fatal)", async () => {
-    await expect(checkClaudeRuntime({ resolveExecutable: exe, version: async () => "v", verifyLogin: async () => { throw new Error("no"); }, env: {} }))
+    await expect(checkClaudeRuntime({ resolveExecutable: exe, version: async () => "v", verifyLogin: async () => { throw new Error("Not logged in"); }, env: {} }))
       .resolves.toEqual({ kind: "not-logged-in", version: "v" });
     await expect(checkClaudeRuntime({ resolveExecutable: exe, version: async () => { throw new Error("ENOENT"); }, env: {} }))
       .resolves.toMatchObject({ kind: "missing" });
+  });
+  it("does not take a failure it cannot read for a missing login", async () => {
+    await expect(checkClaudeRuntime({ resolveExecutable: exe, version: async () => "v", verifyLogin: async () => { throw new Error("Failed to authenticate. API Error: 401"); }, env: {} }))
+      .resolves.toEqual({ kind: "refused", version: "v", detail: "Failed to authenticate. API Error: 401" });
+  });
+
+  describe("with subscription profiles", () => {
+    const savedAuth = { method: "subscription", profiles: [{ name: "one", configDir: "/profiles/one" }, { name: "two", configDir: "/profiles/two" }] };
+    /** Each account's login check: undefined passes. */
+    const check = (one: string | undefined, two: string | undefined, checked: string[] = []) => checkClaudeRuntime({
+      resolveExecutable: exe, version: async () => "v", env: {}, savedAuth,
+      verifyLogin: async (env) => {
+        const dir = env?.CLAUDE_CONFIG_DIR ?? "the default login";
+        checked.push(dir);
+        const failure = dir === "/profiles/one" ? one : dir === "/profiles/two" ? two : "Not logged in";
+        if (failure) throw new Error(failure);
+      },
+    });
+
+    it("checks each account's own login, and one that works is enough", async () => {
+      const checked: string[] = [];
+      await expect(check("Not logged in", undefined, checked)).resolves.toMatchObject({ kind: "ok" });
+      expect(checked).toEqual(["/profiles/one", "/profiles/two"]);
+    });
+    it("is not logged in only when none of them is", async () => {
+      await expect(check("Not logged in", "Not logged in")).resolves.toMatchObject({ kind: "not-logged-in" });
+      await expect(check("Not logged in", "You've hit your weekly limit")).resolves.toMatchObject({ kind: "unverified", reason: "rate-limited" });
+      await expect(check("You've hit your weekly limit", "Not logged in")).resolves.toMatchObject({ kind: "unverified", reason: "rate-limited" });
+      await expect(check("401 expired", "Not logged in")).resolves.toMatchObject({ kind: "refused" });
+    });
+    it("asks no further account when the service cannot be reached", async () => {
+      const checked: string[] = [];
+      await expect(check("fetch failed", undefined, checked)).resolves.toMatchObject({ kind: "unverified", reason: "network" });
+      expect(checked).toEqual(["/profiles/one"]);
+    });
+    it("a profile list it cannot read is not a missing login", async () => {
+      await expect(checkClaudeRuntime({
+        resolveExecutable: exe, version: async () => "v", env: {}, savedAuth: { method: "subscription", profiles: "broken" },
+        verifyLogin: async () => { throw new Error("Not logged in"); },
+      })).resolves.toMatchObject({ kind: "refused", detail: expect.stringContaining("auth.profiles") });
+    });
   });
 });
 

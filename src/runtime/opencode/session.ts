@@ -1280,7 +1280,7 @@ function executionError(end: { detail: string; error?: unknown }, model: string,
   if (!refusal) return new SdkResultError(EXECUTION_ERROR_RESPONSE, "error_during_execution", [end.detail], steps);
   // `nothingRan` false: OpenCode has made its own retries, and another try on the same key ends the same.
   return new SdkResultError(geminiRefusalText(refusal), "error_during_execution", [end.detail], steps,
-    { kind: refusal === "quota" ? "billing_error" : "authentication_failed", nothingRan: false });
+    { kind: refusal !== "quota" ? "authentication_failed" : isPassingLimit(end.error) ? "rate_limit" : "billing_error", nothingRan: false });
 }
 
 /** OpenCode's `provider.auth` covers a bad key and a refused project alike: Google answers 403 for the second, and for a key it has blocked. */
@@ -1291,6 +1291,13 @@ function geminiRefusal(error: unknown): GeminiRefusal | undefined {
   if (type !== "provider.auth") return undefined;
   const keyItself = typeof message === "string" && /api key (?:not valid|not found|expired|was reported as leaked)|valid api key/i.test(message);
   return status === 403 && !keyItself ? "permission" : "key";
+}
+
+/** Whether a quota refusal is the per-minute limit. Google words that one as a used-up quota too; only the quota's name in the body tells them apart. */
+function isPassingLimit(error: unknown): boolean {
+  if ((error as { type?: unknown }).type === "provider.rate-limit") return true;
+  const text = JSON.stringify(error);
+  return /per_?minute/i.test(text) && !/per_?day/i.test(text);
 }
 
 function errorDetail(error: unknown): string {

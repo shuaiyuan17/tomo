@@ -241,6 +241,35 @@ describe("the owner's task on a listed OpenCode model", () => {
     await agent.stop();
   });
 
+  it.each([
+    ["a used-up quota", { type: "provider.quota", status: 429, message: "You exceeded your current quota." }, "billing_error"],
+    ["a refused key", { type: "provider.auth", status: 400, message: "API key not valid." }, "authentication_failed"],
+  ])("a task Google refuses for %s is noted with that kind of failure", async (_what, error, category) => {
+    const FLASH = "google/gemini-flash-latest";
+    const { agent } = await boot({ runtimes: { opencode: { enabled: true, models: [FLASH] } } });
+    host().models = [{ providerID: "google", id: "gemini-flash-latest" }];
+    expect(agent.subsessions!.spawn(OWNER, { title: "t", brief: "b", model: FLASH })).toMatchObject({ ok: true });
+    await waitFor(() => expect(prompts()).toHaveLength(1));
+    const { sessionID } = prompts()[0]!;
+    host().emit("session.execution.started", { sessionID });
+    host().emit("session.execution.failed", { sessionID, error });
+    await waitFor(() => expect(agent.subsessions!.get("s1")?.lastFailure).toMatchObject({ category }));
+    await agent.stop();
+  });
+
+  it.each([
+    ["opus", "opus (default), sonnet for routine work, fable when the owner asks for it. No haiku."],
+    ["sonnet", "opus for demanding work, sonnet (default), fable when the owner asks for it. No haiku."],
+    ["claude-opus-5-5", "Leave it out for claude-opus-5-5, the default. Or opus for demanding work, sonnet for routine work, fable when the owner asks for it. No haiku."],
+    // Not listed: such a task runs on Claude's default.
+    [GPT, "opus (default), sonnet for routine work, fable when the owner asks for it. No haiku."],
+  ])("task_spawn's description names the default subsessions.defaultModel sets (%s)", async (defaultModel, expected) => {
+    const { agent } = await boot({ subsessions: { ...mockConfig.subsessions, enabled: true, defaultModel } });
+    const spawn = buildTomoInternalTools(agent.toolPorts, OWNER).find((tool) => tool.name === "task_spawn")!;
+    expect((spawn.inputSchema.model as { description?: string }).description).toBe(expected);
+    await agent.stop();
+  });
+
   it("names the listed models in task_spawn's description only while the switch is on", async () => {
     const description = (agent: AgentInstance) => {
       const spawn = buildTomoInternalTools(agent.toolPorts, OWNER).find((tool) => tool.name === "task_spawn")!;

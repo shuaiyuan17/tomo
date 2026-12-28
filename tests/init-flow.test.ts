@@ -8,7 +8,8 @@ import { CANCEL, scriptedPrompts, type ScriptedAnswers } from "./helpers/scripte
 const w = vi.hoisted(() => ({
   prompts: undefined as unknown as { port: Record<string, unknown>; logs: string[]; asked: string[]; remaining: Record<string, unknown[]> },
   pid: null as number | null,
-  claude: "none" as "none" | "ok" | "offline",
+  /** The login check's failure; null when the login works. */
+  claude: "Not logged in" as string | null,
   browserLogin: false,
   keys: [] as string[],
 }));
@@ -33,7 +34,7 @@ vi.mock("../src/cli/init-setup.js", async (original) => {
     ...real,
     checkClaudeRuntime: (deps: object) => real.checkClaudeRuntime({
       ...deps, env: {}, resolveExecutable: () => "claude", version: async () => "2.0.0",
-      verifyLogin: async () => { if (w.claude !== "ok") throw new Error(w.claude === "offline" ? "fetch failed" : "Not logged in"); },
+      verifyLogin: async () => { if (w.claude !== null) throw Object.assign(new Error(w.claude), { timedOut: w.claude === "timed out" }); },
     }),
     runInteractiveClaudeLogin: () => w.browserLogin,
   };
@@ -103,7 +104,7 @@ const REST = { text: ["Tomo", "Alex", ""], multiselect: [["web"]] };
 beforeEach(() => {
   rmSync(tomoHome, { recursive: true, force: true });
   mkdirSync(tomoHome, { recursive: true });
-  Object.assign(w, { pid: null, claude: "none", browserLogin: false, keys: [] });
+  Object.assign(w, { pid: null, claude: "Not logged in", browserLogin: false, keys: [] });
   vi.spyOn(process, "exit").mockImplementation((code) => { throw new Exit(code); });
 });
 afterEach(() => { vi.restoreAllMocks(); });
@@ -118,6 +119,7 @@ describe("a first install with a Gemini key", () => {
       subsessions: { defaultModel: FLASH },
     });
     expect(w.keys).toEqual([KEY]);
+    expect(said()).toContain(`setup sets tasks to ${FLASH} too`);
     expect(said()).toContain(`Your private chat and its tasks run on ${FLASH}`);
     for (const off of ["Group chats", "Spaces", "nightly memory check", "Daily and weekly"]) expect(said()).toContain(off);
     expect(said()).toContain("runtimes.opencode.groups");
@@ -125,12 +127,28 @@ describe("a first install with a Gemini key", () => {
   });
 
   it("with a Claude login: tasks stay on Claude", async () => {
-    w.claude = "ok";
+    w.claude = null;
     expect(await init({ ...REST, confirm: [true], select: ["google", FLASH, "chill"], password: [KEY] })).toBeUndefined();
     expect(config()).toMatchObject({ sessionModelOverrides: { [OWNER]: FLASH } });
     expect(config().subsessions).toBeUndefined();
     expect(said()).toContain("Tasks run on your Claude login");
     expect(said()).not.toContain("do not work yet");
+  });
+
+  it.each([
+    ["a used-up limit", "You've hit your 5-hour limit · resets 9pm", "over a usage limit"],
+    ["an overload", "API Error: 529 Overloaded.", "overloaded"],
+    ["no network", "getaddrinfo ENOTFOUND api.anthropic.com", "unreachable"],
+    ["a check that timed out", "timed out", "timed out"],
+    ["an expired token", "Failed to authenticate. API Error: 401 OAuth token has expired", "OAuth token has expired"],
+    ["words it does not know", "Something new", "Something new"],
+  ])("with %s in the way of the login check: tasks stay on Claude, and it says so", async (_what, failure, words) => {
+    w.claude = failure;
+    expect(await init({ ...REST, confirm: [true], select: ["google", FLASH, "chill"], password: [KEY] })).toBeUndefined();
+    expect(config()).toMatchObject({ sessionModelOverrides: { [OWNER]: FLASH } });
+    expect(config().subsessions).toBeUndefined();
+    expect(said()).toContain("Setup leaves tasks on Claude");
+    expect(said()).toContain(words);
   });
 
   it.each([
@@ -162,7 +180,30 @@ describe("init again on an existing install", () => {
       subsessions: { defaultModel: "sonnet", maxOpen: 9 },
       city: "Oslo",
     });
-    expect(said()).toContain("Tasks run on sonnet, as your config says");
+    expect(said()).toContain("Tasks are set to sonnet (subsessions.defaultModel in config.json), which needs Claude");
+  });
+
+  it.each([[true, PRO], [false, FLASH]])("another Gemini model asks whether tasks on the earlier one follow (%s)", async (follow, tasks) => {
+    installed({ subsessions: { defaultModel: FLASH, maxOpen: 9 } });
+    w.keys = ["saved"];
+    expect(await init({ select: ["google", PRO], confirm: [true, follow] })).toBeUndefined();
+    expect(w.prompts.asked).toContain(`confirm: Tasks run on ${FLASH}. Run them on ${PRO} too?`);
+    expect(config()).toMatchObject({ sessionModelOverrides: { [OWNER]: PRO }, subsessions: { defaultModel: tasks, maxOpen: 9 } });
+    expect(said()).toContain(follow ? `and its tasks run on ${PRO}` : `Tasks are set to ${FLASH}`);
+  });
+
+  it("tasks follow also when the private chat had left their model with /model", async () => {
+    installed({ subsessions: { defaultModel: FLASH } }, null);
+    w.keys = ["saved"];
+    expect(await init({ select: ["google", PRO], confirm: [true, true] })).toBeUndefined();
+    expect(config()).toMatchObject({ subsessions: { defaultModel: PRO } });
+  });
+
+  it("cancelled at the question about tasks: nothing changes", async () => {
+    const before = installed({ subsessions: { defaultModel: FLASH } });
+    w.keys = ["saved"];
+    expect(await init({ select: ["google", PRO], confirm: [true, CANCEL] })).toBe(0);
+    expect(config()).toEqual(before);
   });
 
   it("--force with Gemini sets the models over a kept config", async () => {
@@ -173,7 +214,7 @@ describe("init again on an existing install", () => {
 
   it("back to Claude with a login: the Gemini selection goes, and the tasks with it when asked to", async () => {
     installed({ subsessions: { defaultModel: FLASH, maxOpen: 9 } });
-    w.claude = "ok";
+    w.claude = null;
     expect(await init({ select: ["claude"], confirm: [true] })).toBeUndefined();
     expect(config()).toMatchObject({ sessionModelOverrides: {}, subsessions: { maxOpen: 9 } });
     expect(config().subsessions).not.toHaveProperty("defaultModel");
@@ -181,9 +222,25 @@ describe("init again on an existing install", () => {
 
   it("back to Claude: tasks stay where they are when the answer is no", async () => {
     installed({ subsessions: { defaultModel: FLASH } });
-    w.claude = "ok";
+    w.claude = null;
     expect(await init({ select: ["claude"], confirm: [false] })).toBeUndefined();
     expect(config()).toMatchObject({ sessionModelOverrides: {}, subsessions: { defaultModel: FLASH } });
+  });
+
+  it("back to Claude when /model has already moved the private chat: still asks about tasks, and leaves the chat's model", async () => {
+    installed({ sessionModelOverrides: { [OWNER]: "opus" }, subsessions: { defaultModel: FLASH, maxOpen: 9 } });
+    w.claude = null;
+    expect(await init({ select: ["claude"], confirm: [true] })).toBeUndefined();
+    expect(config()).toMatchObject({ sessionModelOverrides: { [OWNER]: "opus" } });
+    expect(config().subsessions).toEqual({ maxOpen: 9 });
+  });
+
+  it("back to Claude with accounts in auth.profiles that are not logged in: says how to sign in to one, and keeps the chat", async () => {
+    const before = installed({ auth: { method: "subscription", profiles: [{ name: "one", configDir: "/profiles/one" }, { name: "two", configDir: "/profiles/two" }] } });
+    expect(await init({ select: ["claude"] })).toBeUndefined();
+    expect(config()).toEqual(before);
+    expect(said()).toContain("tomo login --profile <name>");
+    expect(said()).toContain(`stays on ${FLASH}`);
   });
 
   it.each([
@@ -197,9 +254,9 @@ describe("init again on an existing install", () => {
   });
 
   it.each([
-    ["skipping the login", "none", ["claude", "skip"]],
-    ["a browser login that failed", "none", ["claude", "browser"]],
-    ["a login that could not be checked", "offline", ["claude"]],
+    ["skipping the login", "Not logged in", ["claude", "skip"]],
+    ["a browser login that failed", "Not logged in", ["claude", "browser"]],
+    ["a login that could not be checked", "fetch failed", ["claude"]],
   ] as const)("back to Claude, %s: the working Gemini chat is kept and said so", async (_how, claude, select) => {
     const before = installed({ subsessions: { defaultModel: FLASH } });
     w.claude = claude;
@@ -218,9 +275,16 @@ describe("init again on an existing install", () => {
 describe("while Tomo is running", () => {
   beforeEach(() => { w.pid = 4242; });
 
+  it("moving only tasks back to Claude is refused until it is stopped", async () => {
+    const before = installed({ subsessions: { defaultModel: FLASH } }, null);
+    w.claude = null;
+    expect(await init({ select: ["claude"] })).toBe(1);
+    expect(config()).toEqual(before);
+  });
+
   it.each(["claude", "google", "openai"])("a change of provider to %s is refused until it is stopped", async (provider) => {
     const before = installed();
-    w.claude = "ok";
+    w.claude = null;
     expect(await init({ select: [provider] })).toBe(1);
     expect(said()).toContain("tomo stop");
     expect(config()).toEqual(before);

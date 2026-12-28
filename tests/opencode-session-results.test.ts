@@ -25,7 +25,9 @@ describe("a Gemini call Google turned down", () => {
     ["key", { type: "provider.auth", status: 403, message: "Your API key was reported as leaked. Please use another API key." }, "tomo init", "authentication_failed"],
     ["permission", { type: "provider.auth", status: 403, message: "Generative Language API has not been used in project 123 before or it is disabled." }, "Gemini API turned on", "authentication_failed"],
     ["quota", { type: "provider.quota", status: 429, message: "You exceeded your current quota, please check your plan and billing details." }, "billing", "billing_error"],
-    ["quota", { type: "provider.rate-limit", status: 429, message: "Resource has been exhausted (e.g. check quota)." }, "Wait a few minutes", "billing_error"],
+    ["quota", { type: "provider.rate-limit", status: 429, message: "Resource has been exhausted (e.g. check quota)." }, "Wait a few minutes", "rate_limit"],
+    ["quota", { type: "provider.quota", status: 429, message: "You exceeded your current quota, please check your plan and billing details.", response: { body: '{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}' } }, "Wait a few minutes", "rate_limit"],
+    ["quota", { type: "provider.quota", status: 429, message: "You exceeded your current quota, please check your plan and billing details.", response: { body: '[{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier"},{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]' } }, "billing", "billing_error"],
   ] as const)("says it is the %s and what to do, with none of Google's words", async (refusal, error, hint, kind) => {
     const o = await opened({ world: world({ models: [FLASH] }), request: { model: FLASH } });
     const t = await turn(o);

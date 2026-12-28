@@ -60,16 +60,18 @@ describe.skipIf(!installed)("a Gemini turn Google refuses, on the pinned @openco
     if (tmp) rmSync(tmp, { recursive: true, force: true });
   });
 
-  const refused = (status: number, message: string, state: string, reason?: string) =>
-    ({ status, body: { error: { code: status, message, status: state, ...(reason ? { details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason, domain: "googleapis.com" }] } : {}) } } });
+  const refused = (status: number, message: string, state: string, reason?: string, quotaId?: string) =>
+    ({ status, body: { error: { code: status, message, status: state, ...(reason ? { details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason, domain: "googleapis.com" }] } : {}),
+      ...(quotaId ? { details: [{ "@type": "type.googleapis.com/google.rpc.QuotaFailure", violations: [{ quotaId }] }] } : {}) } } });
 
   // A plain "Resource has been exhausted" is left out: OpenCode retries that one for over a minute first.
   it.each([
-    ["key", refused(400, "API key not valid. Please pass a valid API key.", "INVALID_ARGUMENT", "API_KEY_INVALID")],
-    ["key", refused(403, "Your API key was reported as leaked. Please use another API key.", "PERMISSION_DENIED")],
-    ["permission", refused(403, "Generative Language API has not been used in project 123 before or it is disabled.", "PERMISSION_DENIED", "SERVICE_DISABLED")],
-    ["quota", refused(429, "You exceeded your current quota, please check your plan and billing details.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0", "RESOURCE_EXHAUSTED")],
-  ] as const)("ends on the %s message", async (refusal, response) => {
+    ["key", "authentication_failed", refused(400, "API key not valid. Please pass a valid API key.", "INVALID_ARGUMENT", "API_KEY_INVALID")],
+    ["key", "authentication_failed", refused(403, "Your API key was reported as leaked. Please use another API key.", "PERMISSION_DENIED")],
+    ["permission", "authentication_failed", refused(403, "Generative Language API has not been used in project 123 before or it is disabled.", "PERMISSION_DENIED", "SERVICE_DISABLED")],
+    ["quota", "billing_error", refused(429, "You exceeded your current quota, please check your plan and billing details.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0", "RESOURCE_EXHAUSTED")],
+    ["quota", "rate_limit", refused(429, "You exceeded your current quota, please check your plan and billing details.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 10\nPlease retry in 30s.", "RESOURCE_EXHAUSTED", undefined, "GenerateRequestsPerMinutePerProjectPerModel-FreeTier")],
+  ] as const)("ends on the %s message, as %s", async (refusal, kind, response) => {
     answer = response;
     const prepared = await runtime.prepare({
       key: "dm:contract", resumeId: undefined, model: { providerID: "google", id: "gemini-flash-latest" },
@@ -77,7 +79,7 @@ describe.skipIf(!installed)("a Gemini turn Google refuses, on the pinned @openco
       barred: () => false, shellEnv: () => ({}), redactOutput: false, outsideWorkspace: false,
     });
     const session = runtime.open({ prepared, timeoutMs: 60_000, showThinking: false, prepareBlock: () => null, onToolResult: () => {}, recordUsage: () => {} });
-    await expect(session.send({ text: "hi" })).rejects.toThrow(geminiRefusalText(refusal));
+    await expect(session.send({ text: "hi" })).rejects.toMatchObject({ message: geminiRefusalText(refusal), apiError: { kind } });
     expect(keysSeen.at(-1)).toBe(KEY);
     session.close();
     await session.whenClosed();

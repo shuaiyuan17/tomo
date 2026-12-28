@@ -139,10 +139,8 @@ export function taskModel(config: Config | undefined): string | undefined {
   return typeof model === "string" ? model : undefined;
 }
 
-/** Tasks on `model`, unless the config already says what they run on. */
 export function withTaskModel(config: Config, model: string): Config {
-  const subsessions = section(config.subsessions);
-  return (subsessions.defaultModel ?? null) === null ? { ...config, subsessions: { ...subsessions, defaultModel: model } } : config;
+  return { ...config, subsessions: { ...section(config.subsessions), defaultModel: model } };
 }
 
 export function withoutTaskModel(config: Config): Config {
@@ -151,12 +149,12 @@ export function withoutTaskModel(config: Config): Config {
   return { ...config, subsessions };
 }
 
-/** What a private chat on `model` leaves on Claude, and what to do about each. `tasks`: what tasks run on, when set. */
+/** What a private chat on `model` leaves on Claude, and what to do about each. `tasks`: `subsessions.defaultModel`, when set; `claude`: false only when there is no login. */
 export function explainClaudeOnly(p: InitPromptPort, model: string, tasks: string | undefined, claude: boolean): void {
   const rollups = "Daily and weekly conversation roll-ups and memory upkeep: they run only while your private chat is on Claude.";
   if (claude) {
     p.note([
-      `Your private chat runs on ${model}. ${tasks ? `Tasks run on ${tasks}.` : "Tasks run on your Claude login."}`,
+      `Your private chat runs on ${model}. ${tasks ? `Tasks run on ${tasks} (subsessions.defaultModel in config.json).` : "Tasks run on your Claude login."}`,
       "Group chats, spaces and the nightly memory check use your Claude login too.",
       "",
       "Off with this choice:",
@@ -166,7 +164,8 @@ export function explainClaudeOnly(p: InitPromptPort, model: string, tasks: strin
   }
   p.note([
     `Your private chat${tasks === model ? " and its tasks run" : " runs"} on ${model}. Reminders and scheduled jobs in it do too.`,
-    ...(tasks !== undefined && tasks !== model ? [`Tasks run on ${tasks}, as your config says.`] : []),
+    ...(tasks !== undefined && tasks !== model
+      ? [`Tasks are set to ${tasks} (subsessions.defaultModel in config.json)${isProviderModelId(tasks) ? "" : ", which needs Claude"}. Setup left that as it was.`] : []),
     "",
     "These need Claude and do not work yet:",
     "  • Group chats. Without Claude: turn them on in `tomo config` → Group chats, set",

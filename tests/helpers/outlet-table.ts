@@ -7,7 +7,7 @@
 // publishes a web event or prepares a reply block, and fail for one no row
 // claims.
 
-export const PROPERTIES = {
+const PROPERTIES = {
   P1: "An attachment tag is acted on only where the model wrote it and the syntax allows it (findAttachmentTags); a tag-shaped line in text the model did not write (an error, a notice) sends no file and reads as words",
   P2: "No bare sentinel reaches a person: no message that is only NO_REPLY or ends on the NO_REPLY a turn closed with, no harness envelope uncut, no fabricated inbound marker unmarked, no CLI record shown as a turn",
   P3: "A third party's error text (an OAuth provider's) never reaches a person: a classified reason in the owner's language does",
@@ -28,7 +28,7 @@ export const PROPERTY_IDS = Object.keys(PROPERTIES) as PropertyId[];
  * that checked cell, which the registry scans hold.
  * `n/a: <why>`.
  */
-export type Cell = "checked" | `pinned: ${string}: ${string}` | `via ${string} ${PropertyId}: ${string}` | `n/a: ${string}`;
+type Cell = "checked" | `pinned: ${string}: ${string}` | `via ${string} ${PropertyId}: ${string}` | `n/a: ${string}`;
 
 export interface OutletRow {
   id: string;

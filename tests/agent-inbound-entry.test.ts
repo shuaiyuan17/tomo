@@ -710,6 +710,37 @@ describe("single message: attachments and web", () => {
     await agent.stop();
   });
 
+  it("a summoned group member's image and document reach the turn on the owner's session, and the model sees them", async () => {
+    const { agent, tg, seen } = setup({ passiveGroups: {} });
+    await seed(agent, tg, seen);
+    internals(agent).router.summonGroup("telegram", GROUP_CHAT);
+    mockSdk.userContents.length = 0;
+    await tg.simulateMessage({ ...groupFrom("other", "@tomo SUMMONED-FILES"),
+      images: [{ data: "aW1n", mediaType: "image/png" }], documents: [{ data: "ZG9j", mediaType: "application/pdf", filename: "a.pdf" }] });
+    await drainQueue(agent);
+    expect(seen.map((s) => ({ key: s.key, attachments: s.attachments }))).toEqual([{ key: OWNER_KEY, attachments: {
+      images: [{ data: "aW1n", mediaType: "image/png" }],
+      documents: [{ data: "ZG9j", mediaType: "application/pdf", filename: "a.pdf" }],
+    } }]);
+    expect(mockSdk.userContents.flat().map((block) => block.type).filter((type) => type !== "text").sort()).toEqual(["document", "image"]);
+    await agent.stop();
+  });
+
+  it("a group member's image and document reach the group's own turn, and the model sees them", async () => {
+    const { agent, tg, seen } = setup({ passiveGroups: {} });
+    mockSdk.userContents.length = 0;
+    await tg.simulateMessage({ ...groupFrom("other", "@tomo GROUP-FILES"),
+      images: [{ data: "aW1n", mediaType: "image/png" }], documents: [{ data: "ZG9j", mediaType: "application/pdf", filename: "a.pdf" }] });
+    await drainQueue(agent);
+    expect(seen.map((s) => ({ key: s.key, attachments: s.attachments }))).toEqual([{ key: GROUP_KEY, attachments: {
+      images: [{ data: "aW1n", mediaType: "image/png" }],
+      documents: [{ data: "ZG9j", mediaType: "application/pdf", filename: "a.pdf" }],
+    } }]);
+    expect(ranOn("GROUP-FILES")).toEqual([{ session: GROUP_KEY, variant: "group" }]);
+    expect(mockSdk.userContents.flat().map((block) => block.type).filter((type) => type !== "text").sort()).toEqual(["document", "image"]);
+    await agent.stop();
+  });
+
   it("the owner's web message carries its request id", async () => {
     const { agent, seen } = setup();
     const web = new MockChannel("web");

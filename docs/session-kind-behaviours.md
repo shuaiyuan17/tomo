@@ -46,7 +46,7 @@ A cell shows the file of the test that pins it. The data file has the exact test
 | Usage-limit handling | agent-usage-limit-wake | usage-limit-wakes | agent-usage-limit-wake | usage-limit-wakes | usage-limit-wakes | usage-limit-wakes |
 | Full context (automated turns held) | agent-context-block | agent-context-block-chatter | agent-context-block-chatter | context-block | context-block | n/a |
 | Owner notices | agent-owner-error-notice | agent-owner-error-notice | agent-owner-error-notice | subsessions-notice-via-main | undecided | audience-session-kinds |
-| Attachments | agent-inbound-entry | undecided | undecided | subsessions-addressing | web-channel | n/a |
+| Attachments | agent-inbound-entry | agent-inbound-entry | agent-inbound-entry | subsessions-addressing | web-channel | n/a |
 | Permission requests | agent-permissions | agent-permissions | agent-permissions | audience-matrix | audience-matrix | n/a |
 | Sub-session start | spawn-on-owners-word | group-subsessions | group-subsessions | audience-matrix | audience-matrix | n/a |
 | Cron | agent-cron | cron-mcp-tools | cron-mcp-tools | subsessions-agent | audience-matrix | owner-migration-golden |
@@ -61,17 +61,7 @@ There are 17 undecided cells. Each is a question with a recommendation, and noth
 
 **Not undecided, but a choice to consider: `lcm_*` on a barred turn.** Compaction during a summoned turn is decided and pinned. The rollup nudge is deferred while a group is summoned in (`lcm/runner.ts`, pinned by `lcm-runner.test.ts`), and a nudge that carries the memory step is dropped if a summon starts. The forced compaction's memory-pass note is held from summoned turns (owner-audience). A summoned group's words are recorded as `from:group`. The one path left is the model calling `lcm_rollup` itself on a summoned turn. That summarises DM history already in the session's context, so it is no audience leak. *Optional:* deny `lcm_rollup` and `lcm_prune` on a barred turn, so only the owner's own turns rewrite the owner's history.
 
-**`attachments × summoned`: should a summoned member's picture reach the owner's DM session?**
-
-- *Today:* it does, as on any turn.
-- *Recommendation:* allow it, since the summon is the owner's choice, and pin it.
-
 ### The group
-
-**`attachments × group`: should a group's picture or document reach the group's turn?**
-
-- *Today:* it does. No gate depends on the session kind, and no test carries an attachment through to the turn.
-- *Recommendation:* allow it, and pin it end to end. The channel journey tests cover the transport.
 
 ### The space
 

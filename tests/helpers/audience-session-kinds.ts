@@ -143,8 +143,8 @@ export const KIND_ROWS: KindRow[] = [
   } },
   { id: "attachments", behaviour: "Pictures and files the person sends", cells: {
     ownerDm: p("agent-inbound-entry.test.ts", "the owner's DM with an image and a document"),
-    summoned: u("InboundTurns passes a summoned message's pictures and documents into the owner's dm: turn; nothing tests an attachment on a summoned turn"),
-    group: u("InboundTurns passes a group message's pictures and documents into the group's turn, with no gate by kind; no test sends one through to a group's turn"),
+    summoned: p("agent-inbound-entry.test.ts", "a summoned group member's image and document reach the turn on the owner's session, and the model sees them"),
+    group: p("agent-inbound-entry.test.ts", "a group member's image and document reach the group's own turn, and the model sees them"),
     task: p("subsessions-addressing.test.ts", "files the owner attached are named by path"),
     space: p("web-channel.test.ts", "space_attachments, ahead of journal_unavailable"),
     legacyDm: NO_RAW_SESSION,

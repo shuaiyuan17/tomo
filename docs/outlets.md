@@ -61,9 +61,18 @@ The meta tests read `src/` with the TypeScript checker (`tests/helpers/audience-
 
 None. A probe that finds a property broken pins today's behaviour and names the finding here (`OPn`), until a fix flips it.
 
+## Questions for the owner
+
+What the code does today where the right behaviour is a decision. Each is pinned by a test named after it (`tests/outlet-property.test.ts`, "questions for the owner"), so the decision flips that test; then the question leaves this list.
+
+### OQ1: should a reply from Tomo for iOS that closes on `NO_REPLY` ring the phone?
+
+- *Today:* when a message from Tomo for iOS gets a reply whose last block is `NO_REPLY`, the blocks before it are delivered (in the conversation, block by block) and recorded, but no notification rings: `TurnRunner` takes the joined response as silent and returns before `pushReply`. No sentinel reaches the phone, so P2 holds.
+- *Options:* ring when any text was delivered, with that text as the body, as a reply without `NO_REPLY` does; or stay silent, as a reply that chose silence at its end.
+- *Recommendation:* ring when any text was delivered. The owner was told something they have not seen, and the closing `NO_REPLY` was the model's housekeeping, not a wish that the earlier words go unread.
+
 ## Observed, not counted as defects
 
-- **A reply closed by `NO_REPLY` is not pushed.** When a message from Tomo for iOS gets a reply whose last block is `NO_REPLY`, the reply is in the conversation (shipped block by block, and recorded), but no notification rings: `TurnRunner` takes the joined response as silent and returns before `pushReply`. No sentinel reaches the phone, so P2 holds; whether such a reply should ring is a decision for the doorbell's rules, not this table.
 - **The owner's attachments are judged more strictly on the web than in a chat.** The web's copy refuses Tomo's home outside the workspace and sign-in folders even on the owner's own turn; the chat outlets do not. The owner's own turn is not barred, so nothing private reaches another audience; the web is the stricter of the two.
 
 ## What is not covered

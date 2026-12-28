@@ -631,6 +631,26 @@ const TODAY: Record<string, () => Promise<void>> = {};
  */
 const OPEN: Record<string, () => Promise<void>> = {};
 
+/**
+ * Questions for the owner (docs/outlets.md): what the code does today, held so
+ * the decision flips a test. Each holds no property; the owner's answer does.
+ */
+const QUESTIONS: Record<string, () => Promise<void>> = {
+  "OQ1: a reply from Tomo for iOS whose last block is NO_REPLY is delivered and recorded, and rings no phone": async () => {
+    const w = await world();
+    const seen = w.events.length;
+    mockSdk.responseFn = () => ["The answer.", "NO_REPLY"];
+    await w.webTurn("anything?", "ios");
+    expect(blocks(w.events.slice(seen)).map((b) => b.text)).toEqual(["The answer."]);
+    expect((await w.history()).at(-1)).toBe("The answer.");
+    // The control rings, so the first reply had its chance to and did not.
+    mockSdk.responseFn = () => ["Control."];
+    await w.webTurn("anything?", "ios");
+    await waitFor(() => expect(w.pushes).toContain("Control."));
+    expect(w.pushes).toEqual(["Control."]);
+  },
+};
+
 // --- an MCP sign-in the provider refuses with words of its own (tests/agent-mcp-oauth-error-text.test.ts has the rest) ---
 
 const PROVIDER_MARK = "provider-words-5c1a";
@@ -696,9 +716,13 @@ if (pinnedKeys.length > 0) describe("each pinned cell is today's behaviour, and 
   }
 });
 
-// Defined only while it has an entry: an empty suite fails.
+// Each defined only while it has an entry: an empty suite fails.
 if (Object.keys(OPEN).length > 0) describe("open findings outside the table (today's behaviour)", () => {
   for (const [name, today] of Object.entries(OPEN)) it(name, today, 60_000);
+});
+
+describe("questions for the owner (today's behaviour, until decided)", () => {
+  for (const [name, today] of Object.entries(QUESTIONS)) it(name, async () => { await today(); }, 60_000);
 });
 
 // --- meta: the table against the code ---
@@ -734,7 +758,7 @@ describe("every outlet has a row", () => {
     const count = (pred: (c: string) => boolean) => all.filter(pred).length;
     expect(doc).toContain(`In all, ${OUTLETS.length} outlets × ${PROPERTY_IDS.length} properties: ${count((c) => c === "checked")} checked, ${count((c) => /^OP\d+$/.test(c))} pinned, ${count((c) => c.startsWith("via "))} via another row, ${count((c) => c === "n/a")} n/a.`);
     for (const id of new Set(all.filter((c) => /^OP\d+$/.test(c)))) expect(doc).toMatch(new RegExp(`^### ${id}: `, "m"));
-    for (const name of Object.keys(OPEN)) expect(doc).toMatch(new RegExp(`^### ${name.split(":")[0]}: `, "m"));
+    for (const name of [...Object.keys(OPEN), ...Object.keys(QUESTIONS)]) expect(doc).toMatch(new RegExp(`^### ${name.split(":")[0]}: `, "m"));
   });
 
   it("fails on a fixture table with a missing cell, a bare n/a, a via to an unchecked cell and a stray property", () => {

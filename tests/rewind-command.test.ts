@@ -19,6 +19,7 @@ const prepare = vi.hoisted(() => vi.fn());
 const discard = vi.hoisted(() => vi.fn());
 vi.mock("../src/agent/session-rewind.js", async (importOriginal) => ({ ...await importOriginal<typeof import("../src/agent/session-rewind.js")>(), prepareSessionRewind: prepare }));
 import { Agent, MockChannel, expectNoChangeFor, installAgentTestHooks, resetConfig, mockSdk, drainQueue, makeMsg, agentInternals, agentState } from "./helpers/agent-harness.js";
+import { LiveSession } from "../src/agent/live-session.js";
 
 installAgentTestHooks();
 beforeEach(() => {
@@ -90,6 +91,28 @@ describe("/rewind", () => {
       try { await command(other); expect(prepare).not.toHaveBeenCalled(); }
       finally { await unconfigured.stop(); }
     } finally { await agent.stop(); }
+  });
+
+  it("from the owner's private chat rewinds dm: across a summoned group's turn, which counts as a message there; from the summoned group it is refused", async () => {
+    const { agent, channel, store } = setup();
+    const send = vi.spyOn(LiveSession.prototype, "send");
+    try {
+      agentInternals(agent).router.summonGroup("telegram", "-100000");
+      await channel.simulateMessage(makeMsg({ chatId: "-100000", isGroup: true, isMentioned: true, senderId: "member-example", senderName: "Member", text: "Summoned question" }));
+      await drainQueue(agent);
+      // The summoned turn ran on the owner's session, as a person's message: the kind /rewind counts.
+      expect(mockSdk.promptsBySession.map((p) => p.sessionKey)).toEqual(["dm:example"]);
+      expect(send.mock.calls.map(([options]) => options.origin)).toEqual([{ kind: "human" }]);
+      const linked = store.getSdkSessionId("dm:example");
+
+      await command(channel, undefined, "-100000", "owner-example");
+      expect(prepare).not.toHaveBeenCalled();
+      expect(channel.sent.at(-1)?.text).toContain("only available in an owner's private DM");
+
+      await command(channel);
+      expect(prepare.mock.calls.map((call) => call.slice(0, 2))).toEqual([[linked, 1]]);
+      expect(store.getSdkSessionId("dm:example")).toBe("fork-example");
+    } finally { send.mockRestore(); await agent.stop(); }
   });
 
   it("keeps the old link on preparation failure or a concurrent link change", async () => {

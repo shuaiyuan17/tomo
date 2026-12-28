@@ -38,7 +38,7 @@ A cell shows the file of the test that pins it. The data file has the exact test
 | Steer | agent-inbound-entry | agent-prompt-variant | group-strict-delivery | subsessions-mid-turn-input | web-spaces | agent-inbound-entry |
 | Stop | web-turn-signals | web-stop-agent | web-stop-agent | subsessions-agent | web-spaces | web-turn-signals |
 | `/new` | agent-commands | audience-session-kinds | agent-usage-limit-wake | n/a | n/a | agent-commands |
-| `/rewind` | rewind-command | undecided | rewind-command | n/a | n/a | n/a |
+| `/rewind` | rewind-command | rewind-command | rewind-command | n/a | n/a | n/a |
 | Commands allowed | agent-commands | agent-commands | agent-commands | n/a | n/a | undecided |
 | Memory tools | memory-tools-wiring | memory-tools-wiring | memory-tools-wiring | memory-tools-wiring | space-memory | n/a |
 | Compaction / prune | sdk-options | lcm-runner | sdk-options | sdk-options | undecided | undecided |
@@ -58,11 +58,6 @@ Why the legacy column is mostly n/a: a raw DM key is history. The owner's messag
 There are 17 undecided cells. Each is a question with a recommendation, and nothing here decides it in code. When you decide one, write its test, put the file and title in the cell, and remove the question.
 
 ### The summoned group
-
-**`rewind × summoned`: may the owner `/rewind` from a summoned group?**
-
-- *Today:* `/rewind` is refused in any group. Sent from the DM, it rewinds `dm:`, including the summoned turns on it.
-- *Recommendation:* keep it that way, and pin the DM-side rewind across a summoned turn.
 
 **Not undecided, but a choice to consider: `lcm_*` on a barred turn.** Compaction during a summoned turn is decided and pinned. The rollup nudge is deferred while a group is summoned in (`lcm/runner.ts`, pinned by `lcm-runner.test.ts`), and a nudge that carries the memory step is dropped if a summon starts. The forced compaction's memory-pass note is held from summoned turns (owner-audience). A summoned group's words are recorded as `from:group`. The one path left is the model calling `lcm_rollup` itself on a summoned turn. That summarises DM history already in the session's context, so it is no audience leak. *Optional:* deny `lcm_rollup` and `lcm_prune` on a barred turn, so only the owner's own turns rewrite the owner's history.
 

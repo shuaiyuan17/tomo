@@ -79,7 +79,7 @@ export const KIND_ROWS: KindRow[] = [
   } },
   { id: "rewind", behaviour: "`/rewind`", cells: {
     ownerDm: p("rewind-command.test.ts", "runs without a model request and the next user turn resumes the fork"),
-    summoned: u("handleRewindCommand refuses any group chat, summoned or not; the owner's /rewind from their DM rewinds dm:, the summoned turns on it included"),
+    summoned: p("rewind-command.test.ts", "from the owner's private chat rewinds dm: across a summoned group's turn, which counts as a message there; from the summoned group it is refused"),
     group: p("rewind-command.test.ts", "refuses groups, non-owners, and unconfigured installations"),
     task: na("a task has no chat; /rewind always targets the owner's dm: key"),
     space: na("the web has no command path and no rewind route"),

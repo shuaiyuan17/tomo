@@ -22,6 +22,7 @@ export const commands = {
     done_other: "↩️ Context rewound to before the last {{count}} user messages{{target}}.{{moved}}{{stopped}} Send an edited request to continue. Chat history is kept; completed actions and file changes are not undone.",
   },
   newSession: "🆕 New session started.",
+  newSummoned: "⚠️ This group is summoned into the main session, so this conversation is your private one: send /new in your private chat to start it over. /dismiss hands the group back to its own session first.",
   model: {
     ownerOnly: "⚠️ Only the owner can change the model.",
     current: "🧠 Current: {{model}}\n\nSwitch with: /model <name>\n",

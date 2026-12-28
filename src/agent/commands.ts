@@ -181,7 +181,7 @@ export class ChatCommandHandler {
     }
 
     if (command === "new") {
-      await this.handleNewCommand(channel, chatId, senderName, key);
+      await this.handleNewCommand(channel, chatId, senderName, key, inGroup);
       return;
     }
 
@@ -255,8 +255,14 @@ export class ChatCommandHandler {
     await this.reply(channel, chatId, t("rewind.done", { count: rewound.count, target, moved, stopped }));
   }
 
-  private async handleNewCommand(channel: Channel, chatId: string, senderName: string, key: string): Promise<void> {
+  private async handleNewCommand(channel: Channel, chatId: string, senderName: string, key: string, inGroup: boolean): Promise<void> {
     const t = ownerT("commands");
+    // A summoned group's turns run on the owner's dm: session: /new there would
+    // start the owner's private conversation over from a group chat.
+    if (inGroup && this.deps.router.getSummonedIdentity(channel.name, chatId) !== undefined) {
+      await this.reply(channel, chatId, t("newSummoned"));
+      return;
+    }
     this.deps.closeForNewSession(key);
     this.deps.sessions.clearSdkSessionId(key);
     // Where the new conversation begins, for the runtime hand-off's first

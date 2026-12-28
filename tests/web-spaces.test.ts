@@ -142,6 +142,25 @@ describe("a space", () => {
     expect(mockSdk.promptsBySession.filter((p) => p.sessionKey === SPACE).at(-1)!.systemPrompt).toContain("Changed mid-turn.");
   });
 
+  it("takes a second message written while its turn runs into that turn, as the owner's DM does", async () => {
+    web.createSpace("Rewrite");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    mockSdk.responseFn = async (text) => { if (text.includes("slow")) await held; return ["done"]; };
+    const running = web.receive({ requestId: randomUUID(), text: "slow", targetId: spaceId });
+    await waitFor(() => expect(mockSdk.promptsBySession.some((p) => p.sessionKey === SPACE)).toBe(true));
+    await web.receive({ requestId: randomUUID(), text: "and shorter", targetId: spaceId });
+    const pending = () => (agentInternals(agent).liveSessionManager as unknown as { liveSessions: Map<string, { pendingSteers: Array<{ text: string }> }> })
+      .liveSessions.get(SPACE)?.pendingSteers.map((steer) => steer.text) ?? [];
+    // Handed to the running turn's session, not left in the queue for a turn of its own.
+    await waitFor(() => expect(pending().some((text) => text.includes("and shorter"))).toBe(true));
+    release();
+    await running; await drainQueue(agent);
+    expect(mockSdk.promptsBySession.map((p) => [p.sessionKey, p.text.replace(/^\[[^\]]*\] /, "")])).toEqual([[SPACE, "slow"], [SPACE, "and shorter"]]);
+    expect(store().get(SPACE).messages.map((m) => m.content).slice(0, 2)).toEqual(["slow", "and shorter"]);
+    expect(store().get("dm:owner").messages).toEqual([]);
+  });
+
   it("is renamed and given an icon, which the catalog shows; a conversation that is not one of the owner's spaces cannot be written to", async () => {
     web.createSpace("Rewrite", "✍️");
     expect(new WebData({ ...mockConfig, owner: mockConfig.owner }).catalog().sessions.find((s) => s.id === spaceId)).toMatchObject({ icon: "✍️" });

@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, copyFileSync, writeFileSync, readFile
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as p from "@clack/prompts";
-import { setupOpencode, withPrivateModel } from "./init-opencode.js";
+import { explainClaudeOnly, privateProviderModel, setupOpencode, taskModel, withoutTaskModel, withPrivateModel, withTaskModel } from "./init-opencode.js";
 import { printBanner } from "./banner.js";
 import { writeMemoryCores } from "./memory-skeleton.js";
 import { enableAutostart, isAutostartEnabled, isMacOS } from "./service.js";
@@ -20,6 +20,9 @@ import { backupConfigIfParseableSync } from "./config/shared.js";
 import { currentOwner, deriveOwnerName } from "./config/owner-setup.js";
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import { DEFAULT_MODEL, PICKER_MODELS } from "../models.js";
+import { isRecord } from "../is-record.js";
+import { isProviderModelId } from "../runtime/model-ref.js";
+import type { OwnerConfig } from "../owner.js";
 import {
   buildInitConfig,
   askClaudeAuth,
@@ -150,37 +153,69 @@ export const initCommand = new Command("init")
     if (p.isCancel(provider)) cancelSetup();
     let opencodeModel: string | undefined;
     let apiKeyToSave: string | undefined;
+    const currentModel = privateProviderModel(existingConfig, existingConfig && currentOwner(existingConfig).owner);
+    const currentTasks = taskModel(existingConfig);
+    const providerTasks = currentTasks !== undefined && isProviderModelId(currentTasks) ? currentTasks : undefined;
+    // A running Tomo keeps the provider it started with, and would go on billing it.
+    if (existingConfig && getRunningPid() !== null
+      && (provider === "google" || provider === "openai" || (provider === "claude" && (currentModel ?? providerTasks) !== undefined))) {
+      p.log.error("Tomo is running. Stop it with `tomo stop`, run `tomo init` again to change your provider, then `tomo start`.");
+      process.exit(1);
+    }
+    /** The provider part of the new config: what the owner chose, applied to `config`. */
+    let applyProvider = (config: Record<string, unknown>, _owner: OwnerConfig) => config;
+    let claudeMissing = false;
+    let saved = existingConfig;
     if (provider === "google" || provider === "openai") {
       if (isReinit && (!existingConfig || !currentOwner(existingConfig).owner)) {
         p.log.error("Set up your owner with `tomo config` before choosing a provider.");
         process.exit(1);
       }
-      if (existingConfig && getRunningPid() !== null) {
-        p.log.error("Stop Tomo with `tomo stop`, then run `tomo init` again to set up OpenCode.");
-        process.exit(1);
-      }
+      let selected: string | null;
       try {
-        const selected = await setupOpencode(initPrompts, provider, TOMO_HOME);
-        if (!selected) cancelSetup();
-        opencodeModel = selected;
+        selected = await setupOpencode(initPrompts, provider, TOMO_HOME);
       } catch (err) {
         p.log.error(errorMessage(err));
         p.outro("Setup incomplete. Run `tomo init` to retry.");
         process.exit(1);
       }
+      if (!selected) cancelSetup();
+      const model = selected;
+      opencodeModel = model;
+      let moveTasks = false;
+      if (currentTasks === undefined) {
+        claudeMissing = moveTasks = await noClaudeLogin(existingConfig, model);
+      } else {
+        // Setup or the owner may have set it: only the owner can say whether it follows.
+        if (providerTasks !== undefined && providerTasks !== model) moveTasks = await askMoveTasks(providerTasks, model);
+        claudeMissing = await noClaudeLogin(existingConfig);
+      }
+      applyProvider = (config, owner) => {
+        const next = withPrivateModel(config, owner, model);
+        return moveTasks ? withTaskModel(next, model) : next;
+      };
     } else if (provider === "claude") {
-      apiKeyToSave = await setupClaude(existingConfig);
+      const claude = await setupClaude(existingConfig, currentModel);
+      apiKeyToSave = claude.apiKeyToSave;
+      if ((currentModel ?? providerTasks) !== undefined && claude.ready) {
+        const moveTasks = providerTasks !== undefined && await askMoveTasks(providerTasks, "Claude");
+        applyProvider = (config, owner) => {
+          const next = withPrivateModel(config, owner, undefined);
+          return moveTasks ? withoutTaskModel(next) : next;
+        };
+      }
     }
 
     if (isReinit) {
       p.log.info("Existing config found. Use --force to re-run setup (your other settings are kept).");
       if (existingConfig && provider !== "keep") {
         const owner = currentOwner(existingConfig).owner;
-        const next = owner ? withPrivateModel(existingConfig, owner, opencodeModel) : existingConfig;
+        const next = owner ? applyProvider(existingConfig, owner) : existingConfig;
         if (apiKeyToSave || next !== existingConfig) {
-          writeInitConfig(configPath, CONFIG_BACKUP_PATH, existingConfig, apiKeyToSave
+          saved = writeInitConfig(configPath, CONFIG_BACKUP_PATH, existingConfig, apiKeyToSave
             ? { ...next, auth: { method: "api-key", apiKey: apiKeyToSave } } : next);
           p.log.success("Provider settings saved");
+          if (getRunningPid() !== null) p.log.warn("Tomo is running on its earlier settings. Run `tomo restart` to use the new ones.");
         }
       }
     }
@@ -363,8 +398,8 @@ export const initCommand = new Command("init")
       });
 
       const { config, kept, replaced } = mergeInitConfig(existingConfig, freshConfig, setup.channels);
-      const next = withPrivateModel(config, owner, opencodeModel);
-      for (const field of ["sessionModelOverrides", "runtimes"]) {
+      const next = applyProvider(config, owner);
+      for (const field of ["sessionModelOverrides", "runtimes", "subsessions"]) {
         if (kept.includes(field) && next[field] !== config[field]) {
           kept.splice(kept.indexOf(field), 1);
           replaced.push(field);
@@ -374,6 +409,7 @@ export const initCommand = new Command("init")
       p.log.success(kept.length > 0
         ? `Config saved. Replaced: ${replaced.join(", ")}. Kept as they were: ${kept.join(", ")}.`
         : "Config saved");
+      saved = written;
       const finalOwner = currentOwner(written).owner ?? owner;
       let sessionNote = "";
       try {
@@ -387,7 +423,10 @@ export const initCommand = new Command("init")
       p.note(ownerSummary(finalOwner) + sessionNote, "Owner");
     }
 
-    if (opencodeModel) p.log.success(`Private chat uses ${opencodeModel} via OpenCode.`);
+    if (opencodeModel) {
+      p.log.success(`Private chat uses ${opencodeModel} via OpenCode.`);
+      explainClaudeOnly(initPrompts, opencodeModel, taskModel(saved), !claudeMissing);
+    }
 
     // Autostart: first time only, macOS only.
     let autostartedNow = false;
@@ -505,6 +544,36 @@ function webEnabledIn(configPath: string): boolean {
   }
 }
 
+/**
+ * Whether Claude itself says there is no login. A check that failed in any
+ * other way proves nothing: moving tasks to the paid provider on it would
+ * outlast the trouble. `tasksFor`: the model tasks go to when there is none.
+ */
+async function noClaudeLogin(existingConfig: Record<string, unknown> | undefined, tasksFor?: string): Promise<boolean> {
+  const check = await withSpinner("Checking for a Claude login", () => checkClaudeRuntime({ savedAuth: existingConfig?.auth }));
+  if (check.kind === "ok") return false;
+  if (check.kind === "not-logged-in") {
+    if (tasksFor) p.log.info(`No Claude login, so setup sets tasks to ${tasksFor} too (subsessions.defaultModel in config.json).`);
+    return true;
+  }
+  const why = check.kind === "unverified" ? unverifiedReason(check.reason) : check.kind === "missing" ? check.error : check.detail;
+  p.log.warn(`Couldn't tell whether your Claude login works: ${why}.${tasksFor
+    ? ` Setup leaves tasks on Claude. If you have no Claude login, set subsessions.defaultModel to "${tasksFor}" in ~/.tomo/config.json.` : ""}`);
+  return false;
+}
+
+function unverifiedReason(reason: "rate-limited" | "network" | "timeout"): string {
+  return reason === "rate-limited" ? "Claude is over a usage limit, rate-limiting or overloaded"
+    : reason === "network" ? "the network or the Claude service is unreachable"
+    : "the check timed out";
+}
+
+async function askMoveTasks(from: string, to: string): Promise<boolean> {
+  const answer = await p.confirm({ message: `Tasks run on ${from}. Run them on ${to} too?`, initialValue: true });
+  if (p.isCancel(answer)) cancelSetup();
+  return answer;
+}
+
 /** "partial": running with a chat channel down. */
 async function waitForAutostartedDaemon(since: number): Promise<{ state: "up" | "partial" | "starting" | "down"; pid: number | null }> {
   const s = p.spinner();
@@ -600,7 +669,9 @@ function existingImsgCliPath(config: Record<string, unknown> | undefined): boole
   return typeof channels?.imessage?.cliPath === "string" && channels.imessage.cliPath.trim() !== "";
 }
 
-async function setupClaude(existingConfig: Record<string, unknown> | undefined): Promise<string | undefined> {
+/** `keeping`: the model the private chat stays on unless Claude turns out `ready`. */
+async function setupClaude(existingConfig: Record<string, unknown> | undefined, keeping: string | undefined): Promise<{ apiKeyToSave?: string; ready: boolean }> {
+  let ready = false;
   // An API key to save to config.json: pasted below, or ANTHROPIC_API_KEY from this shell.
   let apiKeyToSave: string | undefined;
   const s0 = p.spinner();
@@ -615,23 +686,38 @@ async function setupClaude(existingConfig: Record<string, unknown> | undefined):
   }
   if (runtime.kind === "unverified") {
     s0.stop(`Claude Code found (${runtime.version}); login could not be checked`);
-    const why = runtime.reason === "rate-limited" ? "the Claude service is rate-limiting or overloaded"
-      : runtime.reason === "network" ? "the network or the Claude service is unreachable"
-      : "the check timed out";
-    p.log.warn(`Couldn't verify your Claude login because ${why}. That says nothing about the login itself — continuing. If Tomo doesn't answer later, run \`tomo login\`.`);
+    const why = unverifiedReason(runtime.reason);
+    p.log.warn(keeping
+      ? `Couldn't verify your Claude login because ${why}. Your private chat stays on ${keeping}. Run \`tomo init\` again later to switch to Claude.`
+      : `Couldn't verify your Claude login because ${why}. That says nothing about the login itself — continuing. If Tomo doesn't answer later, run \`tomo login\`.`);
   } else if (runtime.kind === "ok") {
     const using = runtime.auth === "logged-in" ? "logged in"
       : runtime.keySource === "environment" ? "using ANTHROPIC_API_KEY" : "using the API key saved in config.json";
     s0.stop(`Claude Code ready (${runtime.version}; ${using})`);
+    ready = true;
+  } else if (isRecord(existingConfig?.auth) && existingConfig.auth.profiles !== undefined) {
+    s0.stop(`Claude Code found (${runtime.version}); no configured account can be used`);
+    p.log.warn([
+      runtime.kind === "refused" ? runtime.detail : "None of the Claude accounts in auth.profiles is logged in.",
+      "Sign in with `tomo login --profile <name>`, or check them in `tomo config` → Anthropic authentication.",
+      ...(keeping ? [`Until then your private chat stays on ${keeping}.`] : []),
+    ].join("\n"));
   } else {
-    s0.stop(`Claude Code found (${runtime.version}) but not logged in`);
+    s0.stop(runtime.kind === "refused"
+      ? `Claude Code found (${runtime.version}), but its login did not work`
+      : `Claude Code found (${runtime.version}) but not logged in`);
+    if (runtime.kind === "refused") p.log.warn(runtime.detail);
     const choice = await askClaudeAuth(initPrompts);
     if (choice === null) cancelSetup();
     if (choice.kind === "api-key") {
       apiKeyToSave = choice.apiKey;
+      ready = true;
       p.log.success("Got it: Tomo saves the API key to ~/.tomo/config.json (owner-only, 0600).");
     } else if (choice.kind === "browser" && runInteractiveClaudeLogin()) {
       p.log.success("Logged in to Claude");
+      ready = true;
+    } else if (keeping) {
+      p.log.warn(`No working Claude login, so your private chat stays on ${keeping}. Run \`tomo init\` and choose Claude again when you want to switch.`);
     } else {
       p.log.warn([
         "Continuing without a Claude login. Tomo will not answer until you either:",
@@ -656,5 +742,5 @@ async function setupClaude(existingConfig: Record<string, unknown> | undefined):
       p.log.warn("Not saved. Tomo started at login (launchd) will NOT see ANTHROPIC_API_KEY and will fall back to your Claude login. Save it later with `tomo config` → Anthropic authentication.");
     }
   }
-  return apiKeyToSave;
+  return { ready, ...(apiKeyToSave ? { apiKeyToSave } : {}) };
 }

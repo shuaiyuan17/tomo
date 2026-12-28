@@ -230,7 +230,13 @@ export const Composer = memo(function Composer({ handle, store, session, session
   /** A resend's images are still being read back into the tray. */
   const restoring = resending?.restoring === true;
   const [stopping, setStopping] = useState(false);
-  useEffect(() => { if (!turnActive) setStopping(false); }, [turnActive]);
+  // A group's turn has no request for the Stop note to lapse with: the note goes when the turn ends.
+  const noRequests = session?.kind === "group";
+  useEffect(() => {
+    if (turnActive) return;
+    setStopping(false);
+    if (noRequests) setNote((old) => (old.text ? { text: null, at: "" } : old));
+  }, [turnActive, noRequests]);
 
   // The composer grows with its text, up to a cap (then it scrolls). Text
   // changes and width changes (window, rail, rotation) both re-measure.
@@ -504,7 +510,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
     if (!bootstrap || stopping) return;
     setStopping(true); setFeedback(deferred.t("chat:composer.stopping"));
     try {
-      const note = stopNote(stopOutcomeOf(await stopTurn(bootstrap, store.refreshBootstrap, session?.kind === "space" ? session.id : undefined)));
+      const note = stopNote(stopOutcomeOf(await stopTurn(bootstrap, store.refreshBootstrap, session && session.id !== bootstrap.ownerId ? session.id : undefined)));
       if (note) { setStopping(false); setFeedback(note.text, note.warn); }
     } catch { setStopping(false); setFeedback(deferred.t("chat:composer.stopFailed"), true); }
   };
@@ -521,8 +527,8 @@ export const Composer = memo(function Composer({ handle, store, session, session
     focus: (options) => input.current?.focus(options),
   }));
 
-  // Stop: offered in place of Send while a turn runs and there is nothing to send.
-  const showStop = writable && turnActive && live && !hasContent(draft, attachments.items) && !sending && !uncertain;
+  // Stop: offered in place of Send while a turn runs and there is nothing to send; in a group too, read-only as it is (Stop is the owner's control).
+  const showStop = (writable || session?.kind === "group") && turnActive && live && !hasContent(draft, attachments.items) && !sending && !uncertain;
   // The SDK's predicted next message: offered only while the composer is empty and idle.
   const suggestion = writable && !turnActive && !draft && !attachments.items.length && !resending && !uncertain ? sessionSuggestion : undefined;
   const pick = useCallback((text: string) => { setDraft(text); input.current?.focus(); }, []);

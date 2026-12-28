@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { Command } from "commander";
 import type { LoginHost, LoginIo, OpenaiLoginResult, SignInStoreError, StoredOpenaiSignIn } from "../runtime/opencode/index.js";
 import type { OpencodeRuntimeStatus } from "../runtime/opencode/install.js";
@@ -106,6 +107,12 @@ function interruptibleWait(io: LoginIo): Pick<LoginIo, "sleep" | "now"> {
   };
 }
 
+/** Only for a person at a terminal on a Mac; everyone else has the printed link. */
+export function openInBrowser(url: string): void {
+  if (process.platform !== "darwin" || process.stdout.isTTY !== true) return;
+  spawn("open", [url], { stdio: "ignore", detached: true }).on("error", () => {}).unref();
+}
+
 /** What a sign-in attempt ended in, said; the exit code. */
 function reportSignIn(deps: LoginOpenaiDeps, result: OpenaiLoginResult): number {
   switch (result.outcome) {
@@ -195,7 +202,6 @@ export const loginOpenaiCommand = new Command("openai")
       console.error("Give --status or --logout, not both.");
       process.exit(1);
     }
-    const { spawn } = await import("node:child_process");
     const { defaultRuntimePaths } = await import("../runtime-paths.js");
     const { getRunningPid } = await import("./status-info.js");
     const install = await import("../runtime/opencode/install.js");
@@ -222,11 +228,7 @@ export const loginOpenaiCommand = new Command("openai")
         sleep,
         now: () => Date.now(),
         signal: abort.signal,
-        openUrl: (url) => {
-          // Only for a person at a terminal on a Mac; everyone else has the printed link.
-          if (process.platform !== "darwin" || process.stdout.isTTY !== true) return;
-          spawn("open", [url], { stdio: "ignore", detached: true }).on("error", () => {}).unref();
-        },
+        openUrl: openInBrowser,
       },
       err: (line) => console.error(line),
     }));

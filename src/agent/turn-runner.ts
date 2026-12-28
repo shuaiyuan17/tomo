@@ -208,7 +208,7 @@ interface TurnErrorPolicy {
    * Told the short error text of a failure this policy kept out of the chat
    * (the same detail an owner notice would carry). Must not throw.
    */
-  onSuppressedError?: (detail: string) => void;
+  onSuppressedError?: (detail: string, facts?: SuppressedErrorFacts) => void;
   /**
    * Told when the turn failed on a usage limit or transient trouble, whatever the policy then does
    * with the error (agent/usage-limit-wakes.ts). True: a wake is armed for it. Must not throw.
@@ -368,6 +368,8 @@ export interface TurnRunnerDeps {
    * session it waits for the owner's turn.
    */
   queueDeliveryFailureNote?(sessionKey: string, note: string, ownerOnly?: boolean): void;
+  /** A reply is about to be sent on the session (DurableInbox.markReplyGoingOut): before each send, the transcript entry coming only after. Must not throw. */
+  noteReplyGoingOut?(sessionKey: string): void;
   /**
    * A reply block the channel refused twice, nothing sent either time: once per
    * turn, for the owner to hear of it elsewhere (OwnerNotices.tellReplyUndelivered).
@@ -820,6 +822,7 @@ export class TurnRunner {
     // for a message that never arrived, which recall would read back as
     // something the owner was told. The error still propagates.
     try {
+      this.deps.noteReplyGoingOut?.(spec.key);
       const receipt = await this.deps.delivery.deliverResponse(spec.key, target.channel, target.chatId, deliverText, spec.silentMatcher, {
         ...(reply?.replyToMessageId ? { replyTo: reply.replyToMessageId } : {}),
         blockPrivateMedia: () => this.deps.isPrivateMemoryBarred(spec.key),
@@ -981,6 +984,7 @@ export class TurnRunner {
       // death) may already have put this block on the owner's phone, and
       // LiveSessionManager's no-retry-after-ship rule would send a duplicate.
       shipped = true;
+      this.deps.noteReplyGoingOut?.(spec.key);
       // The slot is taken here, before the send: the only moment guaranteed to
       // be in model order. Taken when the send settles, a fast block B could
       // overtake a wedged block A in the transcript.
@@ -1250,7 +1254,7 @@ export class TurnRunner {
   /** Hand an error the policy kept out of the chat to the owner notifier. */
   private reportSuppressed(spec: TurnSpec, detail: string, facts: SuppressedErrorFacts = {}): void {
     try {
-      spec.errors.onSuppressedError?.(detail);
+      spec.errors.onSuppressedError?.(detail, facts);
     } catch (err) {
       log.warn({ err, sessionKey: spec.key }, "Suppressed-error hook failed");
     }

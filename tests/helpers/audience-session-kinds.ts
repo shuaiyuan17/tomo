@@ -123,7 +123,7 @@ export const KIND_ROWS: KindRow[] = [
     group: p("agent-usage-limit-wake.test.ts", "is woken once after the reset: one turn, the reply in the group, the missed messages not repeated"),
     task: p("usage-limit-wakes.test.ts", "the owner's session, a task and a space are never armed"),
     space: p("usage-limit-wakes.test.ts", "the owner's session, a task and a space are never armed"),
-    legacyDm: u("UsageLimitWakes arms only group keys, so a raw DM key is never woken (as for dm:); untested"),
+    legacyDm: p("usage-limit-wakes.test.ts", "a legacy DM key, live while the owner's adoption of it is deferred, is never armed either, as dm: is not"),
   } },
   { id: "full-context", behaviour: "A context forced compaction cannot shrink (automated turns held)", cells: {
     ownerDm: p("agent-context-block.test.ts", "holds each automated source without a model call, tells the owner once, lets the owner through, and runs what waited once a turn gets through"),

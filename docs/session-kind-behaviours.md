@@ -43,7 +43,7 @@ A cell shows the file of the test that pins it. The data file has the exact test
 | Memory tools | memory-tools-wiring | memory-tools-wiring | memory-tools-wiring | memory-tools-wiring | space-memory | n/a |
 | Compaction / prune | sdk-options | lcm-runner | sdk-options | sdk-options | sdk-options | sdk-options |
 | Restart recovery and wake | interrupted-wakes | ingress-f3-wake | ingress-f3-wake | subsessions-service-recovery | web-spaces | interrupted-wakes |
-| Usage-limit handling | agent-usage-limit-wake | usage-limit-wakes | agent-usage-limit-wake | usage-limit-wakes | usage-limit-wakes | undecided |
+| Usage-limit handling | agent-usage-limit-wake | usage-limit-wakes | agent-usage-limit-wake | usage-limit-wakes | usage-limit-wakes | usage-limit-wakes |
 | Full context (automated turns held) | agent-context-block | agent-context-block-chatter | agent-context-block-chatter | context-block | context-block | n/a |
 | Owner notices | agent-owner-error-notice | agent-owner-error-notice | agent-owner-error-notice | subsessions-notice-via-main | undecided | undecided |
 | Attachments | agent-inbound-entry | undecided | undecided | subsessions-addressing | web-channel | n/a |
@@ -83,10 +83,6 @@ There are 17 undecided cells. Each is a question with a recommendation, and noth
 ### The legacy DM key
 
 These matter only while an owner's adoption of a legacy key is deferred.
-
-**`usage-limit × legacyDm`**
-- *Today:* it is never woken, the same as `dm:`.
-- *Recommendation:* keep it.
 
 **`notices × legacyDm`**
 - *Today:* a failure goes only to the owner's own handles, labelled as a private chat's.

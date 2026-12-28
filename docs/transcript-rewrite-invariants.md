@@ -153,61 +153,6 @@ Each with the invariant that holds and the test that holds it.
 - **Q4: between `refuseIfReplaced` and `renameSync`.** A rename by another process in that gap is overwritten. In the second-rewriter runs this never loses a record (the other rewrite's removals are archived, its additions recomputable), and the daemon's reservations keep rewriters apart. Recommended: accept; closing it needs a compare-and-rename Node does not offer.
 - **Q5: compact counts what a prune archived as its archive.** Forced compaction prunes first; its compact then finds the stubbed records' originals in the archive (by uuid) and skips them, so the archive's copy of each is the original, not its stub, and archives the rest of the range itself. An older archive's pre-prune whole-file snapshot lines (unmarked) count the same way by uuid. Stated in `archiveEvents`'s header. Recommended: keep.
 
-## Mutation check
-
-48 mutants of the slice, each applied alone to a scratch copy and run against the new tests and against the existing tests of the slice (37 files: lcm, sessions, transcript, fs-utils, the force compactor, the live-session manager). "Shape" means the new tests failed only because the mutant removed points (a run-count floor, a pinned label that names a point the mutant deleted), not on a violation.
-
-| Mutant | New tests | Existing |
-|---|---|---|
-| compact: no refusal on a line in flight; drops late appends; no archive; ignores an archive failure; no inode check at the rename; no drain; no trigger; no archive dedupe; drops unparseable lines | killed | killed |
-| compact: strips `message.usage` from kept records; archives no superseded block; drops the records before its range | killed | killed |
-| compact: no wait for a line in flight (refuses more) | killed | survived |
-| compact: late appends parented on a removed record not re-pointed | killed | survived |
-| drain: no re-pointing | killed | killed |
-| drain: drops an unparseable line | killed | survived |
-| late read: cursor past a partial line; drops unparseable lines | killed | killed |
-| whole-file read never reports a partial line | killed | killed |
-| atomic write: no pre-rename check; no temp cleanup on a throw | killed | killed |
-| atomic write: `chmod` on the file after the rename | killed | — |
-| prune: renames over a line in flight; drops late appends; no trigger; ignores a snapshot archive failure; archives no snapshot | killed | killed |
-| prune: no drain; drops `last-prompt` lines | killed | survived |
-| relink: renames over a line in flight | killed | killed |
-| relink: no drain | killed | survived |
-| cap: renames over a line in flight; drops late appends; no drain | killed | survived |
-| rotation: no drain; no archive dedupe | killed | killed |
-| compact archive not fsynced | shape | killed |
-| compact archive append without the lock | shape | survived |
-| drain stops after one pass | shape | killed |
-| relink: no inode check | shape | survived |
-| rotation: no splice before the rename; no inode check | shape | killed |
-| repair: no backup copy; no inode check | shape | killed |
-| compact: no inode check after the async gate | survived | killed |
-| staging sweep ignores age | survived | killed |
-| rotation: no lock check before the rename | survived | killed |
-| chain check always passes | survived | killed |
-
-The new tests kill 36 of 48 on a violation; the existing ones kill 36 (counted when the findings were written; the mutants of the fixes are in the next table). Why the new tests miss the last twelve:
-
-- **Equivalent in a model without time or power loss**: the `fsync`s, the drain's second quiet pass, and rotation's splice before the rename (its drain after the rename reads from the same cursor and carries those lines over).
-- **Exclusion the harness assumes**: the archive lock and rotation's lock (a second actor runs whole, never inside another's critical section; fidelity 2), and the sweep's age test (no staging file is in flight while a sweep runs).
-- **Covered twice**: the inode check after the gate (the one at the rename refuses the same case; the archive append in between is deduped). TR6 is checked only through its effects, a lost or duplicated record; a mutant that undoes another rewrite without losing a record (relink's and repair's inode checks) goes unseen. The repair's backup copy is a file no check reads.
-- **Never exercised**: the chain check refusing. Every rewrite here produces a valid chain; `tests/lcm-chain-contract.test.ts` holds that check.
-
-Mutants of the fixes, each applied alone to a scratch copy and run against the harness's tests and the fix's own:
-
-| Mutant | Killed by |
-|---|---|
-| repair: no late splice; no drain; drops unparseable lines; a throw out of it | findings, interleave-others, crash |
-| repair: late appends spliced unrepaired; a whole unterminated last line refused at the snapshot, at the late read | findings, `sdk-session-repair.test.ts` |
-| drain: a failed read or append throws past the publish | findings, crash |
-| a failed drain not reported: `drainIncomplete` dropped by the compact, the prune, the tools | `compact.test.ts`, `lcm-mcp-tools.test.ts` |
-| archive dedupe read outside the archive lock | findings, interleave, rebuild |
-| verify sweep: skips an empty unmarked dir; removes an unmarked dir that holds something; ignores the empty dir's age | findings, crash |
-| rotation: no skip on a half line at its first read; no abandon on one at its splice | findings, interleave-others |
-| the tool path does not report `triggerMissing`; the manager ignores it | `lcm-mcp-tools.test.ts`, `live-session-manager.test.ts` |
-| prune (Q2): archives nothing; archives the stubs, not the originals; archives after its rename; publishes after a failed archive | findings, crash, `prune-tools.test.ts` |
-| prune (Q2): `lcm_prune` passes no archive; `tomo lcm prune-tools` passes none | `lcm-mcp-tools.test.ts`; `cli-read-commands.test.ts` |
-
 ## Gaps not covered
 
 In order of value:
@@ -218,6 +163,15 @@ In order of value:
 4. `fs/promises` paths.
 5. Two live daemons: the pid file prevents it.
 6. `prepareResume` reads `sessions.get(key).messages` before the repair, outside its catch. It throws only on a cache miss for a transcript that opens but cannot be read (EIO, or a directory at its path: `readSync` in `iterateJsonlBackwardsSync`); one that will not open (EACCES) reads as empty, and the repair then fills empty blocks with the placeholder instead of the transcript's text. A throw rejects `createLiveSession` and fails that turn, not the daemon; a turn for an inbound message has usually read the same session first (`inbound-transcript.ts`), so it fails there. Not a rewrite hazard; left as is.
+
+Guards the runs here cannot break, so a change that drops one passes them:
+
+- The relink's and the repair's inode checks: TR6 is checked only through its effects, and a rewrite that undoes another without losing a record shows none. The inode check after the chain-check gate is backed by the one at the rename, with the archive append between them deduped.
+- The repair's backup copy (`<id>.jsonl.repair.bak`): no check reads it.
+- The chain check refusing: every rewrite here produces a valid chain. `tests/lcm-chain-contract.test.ts` holds that check.
+- The staging sweep's age test: no staging file is in flight while a sweep runs.
+- The drain's second quiet pass, and rotation's splice before its rename (its drain after the rename reads from the same cursor and carries those lines over): with no time between calls, neither has anything to catch.
+- The `fsync`s and the archive lock's and rotation lock's exclusion: fidelity 1 and 2.
 
 Judged not worth a harness:
 

@@ -66,7 +66,7 @@ The same path policy applies to `Read`/`Write`/`Edit`/`Grep`/`Glob` and `MEDIA:`
 - **`CLAUDE.md` files are not loaded** in a group's session, its tasks, or your DM while a group is summoned in, the workspace root's included: a group can write one, and its `@path` imports are read without a tool call. A group with full access loads them as you do. Put what Tomo should know in a group in its workspace prompt files or memory.
 - **Plugins with hooks are not loaded** in a group's session, its tasks, or your DM while a group is summoned in: a mod in a plugin [can approve a call](https://code.claude.com/docs/en/permissions#precedence-among-rules-hooks-and-mods) that Tomo's guards blocked, and a hook can rewrite one after them. The whole plugin stays out, its skills and MCP servers too. A group with full access loads them as you do.
 - **Tomo's own state.** `~/.tomo/data/` holds every conversation, your DMs included: transcripts, the inbox, the usage ledger, the cron store, the memory write record (the text of every memory change, private ones included), the nightly check's findings (which quote them), its re-check state and memory-version snapshot, and the sessions directory when relocated. On group turns the file tools and `MEDIA:` are refused there and the shell profile denies reads and writes. A group gets what it needs through Tomo's tools.
-- **Spaces** (`docs/spaces-design.md`) keep their names and instructions in `~/.tomo/data/spaces/` and their conversations with the rest: closed to a sandboxed group like everything there, and readable by an unsandboxed group's shell exactly as your DM transcripts are. That is no worse than before, not a protection. A space's turn has only its memory tools, held to its own folder `memory/private/spaces/<id>/`, so text pasted into it cannot reach anything else. That folder is private memory: no group reaches it; your own conversation reads it only when asked and never writes it.
+- **Spaces** (`docs/spaces-design.md`) keep their names and instructions in `~/.tomo/data/spaces/` and their conversations with the rest: closed to a sandboxed group like everything there, and readable by an unsandboxed group's shell exactly as your DM transcripts are: the same exposure, not a protection. A space's turn has only its memory tools, held to its own folder `memory/private/spaces/<id>/`, so text pasted into it cannot reach anything else. That folder is private memory: no group reaches it; your own conversation reads it only when asked and never writes it.
 
 **Claude Code's messages between sessions are off** on every Tomo session, yours included: each refuses messages from other sessions (`crossSessionInbound: "refuse"`), `ListAgents` is not offered, and `SendMessage` reaches only a subagent the same session started (how an interrupted subagent is resumed), by its id only (a name could lead to another session of that name).
 
@@ -120,7 +120,7 @@ What one group may do, in one place (set it here, or in the web UI under Study â
 | `work` | `sandboxed`, for a group that works in directories you list in `files.write`; refused without one | sandboxed | off | blocked |
 | `unsandboxed` | `groupSandbox` with `unsandboxed: true` | unsandboxed | on | not-loaded |
 | `owner` | `groupFullAccess` | unsandboxed | on | open |
-| `qa` | `sandboxed` for a group that only asks and gets answers: `shell: "off"`, `outside: "refuse"`, `fileWrite: false`, and Tomo's tools that act beyond the chat turned off (a message to another chat, an edit, unsend or reaction, which can name a message in any chat, a schedule made or removed, a to-do, a memory or people write, a task) | off | off | blocked |
+| `qa` | `sandboxed` for a group that only asks and gets answers: `shell: "off"`, `outside: "refuse"`, `fileWrite: false`, and Tomo's tools that act beyond the chat turned off (a message to another chat, a group rename, an edit, unsend or reaction, which can name a message in any chat, a schedule made, re-enabled or removed, a to-do, a memory or people write, a task) | off | off | blocked |
 
 `owner` stands alone: no other setting can go with it but `budget`, `model` and `strictDelivery`, and no other setting reaches `"open"`.
 
@@ -139,7 +139,7 @@ A group has **none** of your MCP servers until you list them for it:
 - **When it counts**: a server you close is refused from the next call. One you open can be used from the group's next message, or after a restart when a plugin or `.mcp.json` brings it.
 - `mcpAllowedTools` has nothing to do with it: it only saves a question, and a tool not on it still runs.
 
-A group that lost servers when this setting arrived got one private message naming the groups, the servers and how to open one.
+An install that comes from a version where groups had your servers gets one private message, once, naming the groups, the servers they no longer have and how to open one.
 
 ### Background tasks in a group (`subsessions`)
 
@@ -292,7 +292,7 @@ Accepted, and how it compares with Claude:
 
 - **A command's background children outlive its turn.** A child started with `&` (or `nohup`) keeps running after the shell call returns, as with Claude's Bash. It stays inside the same sandbox, and since a group's shell cannot create links it cannot swap one in under the file tools. Stopping a turn kills the command it is running.
 - **OpenCode keeps each shell command's raw output** in files under `~/.tomo/data/opencode/`, before Tomo redacts credentials from what the model is sent. That is Tomo's own data folder: a group's tools and shell cannot read it.
-- **A few guards still match Claude's tool names** rather than the translated calls; the tests found no OpenCode tool that gets past one.
+- **A few guards still match Claude's tool names** rather than the translated calls; no OpenCode tool known to the tests gets past one.
 
 Known gaps (the same on Claude unless said):
 
@@ -508,7 +508,7 @@ An agent type with **no profile is unconstrained** (the real tool surface of `ge
 
 ## Agent CLI tasks
 
-A sub-session with `backend: "acp"` ([configuration](configuration.md#agent-cli-tasks-other-vendors-subscriptions-over-acp)) runs in another vendor's agent CLI (today, Codex or Antigravity). None of the controls above apply to it: it is not a Claude session, so the memory guard, group privacy rules, `agentProfiles` and the Bash sandbox never see what it does. What limits it is the CLI's own sandbox, pinned by Tomo, and these rules. The points about reads, writes, `.git` and the network describe Codex with its built-in `workspace-write` pin (Antigravity is below); for any other agent you configure, they are whatever that agent's own sandbox does with the `sessionOptions` you pin, which Tomo does not check:
+A sub-session with `backend: "acp"` ([configuration](configuration.md#agent-cli-tasks-other-vendors-subscriptions-over-acp)) runs in another vendor's agent CLI (two are set up: Codex and Antigravity). None of the controls above apply to it: it is not a Claude session, so the memory guard, group privacy rules, `agentProfiles` and the Bash sandbox never see what it does. What limits it is the CLI's own sandbox, pinned by Tomo, and these rules. The points about reads, writes, `.git` and the network describe Codex with its built-in `workspace-write` pin (Antigravity is below); for any other agent you configure, they are whatever that agent's own sandbox does with the `sessionOptions` you pin, which Tomo does not check:
 
 - **Your tasks only.** It starts only from your own conversation and only with `acp.enabled`; by convention only when you ask for that agent (Tomo doesn't check your words for it).
 - **It can read more than its directory.** Codex's `workspace-write` sandbox limits writes, not reads: the CLI can read any file your user account can, including `~/.tomo` (your private memory among it). Treat it as you would a coding agent you run in your own terminal.

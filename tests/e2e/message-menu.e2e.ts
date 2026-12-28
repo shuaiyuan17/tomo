@@ -203,21 +203,49 @@ it("the menu goes with its message as a new one moves the list, and closes once 
   await page.waitForTimeout(400);
   const gap = () => bubble.evaluate((el) => { const it = el.getBoundingClientRect(), its = document.querySelector("[data-message-menu-content]")!.getBoundingClientRect(); return Math.round(Math.min(Math.abs(its.top - it.bottom), Math.abs(it.top - its.bottom))); });
   const top = async () => (await bubble.boundingBox())!.y, from = await top(), apart = await gap();
-  // How far from its message it is, a frame at a time while the list glides.
-  await bubble.evaluate((el) => {
-    const w = window as typeof window & { gaps: number[] }; w.gaps = [];
-    const look = () => { const its = document.querySelector("[data-message-menu-content]"); if (!its) return;
-      const it = el.getBoundingClientRect(), box = its.getBoundingClientRect(); w.gaps.push(Math.round(Math.min(Math.abs(box.top - it.bottom), Math.abs(it.top - box.bottom)))); requestAnimationFrame(look); };
-    look();
+  // The list's glides from here on wait where they are (the test moves them), so the menu is looked at with the
+  // message at points of its way the test picks, not at the frames a machine happens to draw.
+  await page.evaluate(() => {
+    const w = window as typeof window & { held$: Animation[]; holding$: boolean }; w.held$ = []; w.holding$ = true;
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (this: Element, ...args: Parameters<typeof animate>) {
+      const animation = animate.apply(this, args);
+      if (w.holding$ && this.matches("[data-slot=chat-row-box]")) { w.held$.push(animation); queueMicrotask(() => { animation.pause(); animation.currentTime = 0; }); }
+      return animation;
+    };
   });
+  /** Every held glide at this point of its duration (1: its end), and how many frames until the menu is beside its message again. */
+  const at = (point: number) => bubble.evaluate((el, { point, apart }) => new Promise<number>((done) => {
+    for (const animation of (window as typeof window & { held$: Animation[] }).held$) {
+      if (point >= 1) animation.finish(); else animation.currentTime = point * Number(animation.effect!.getComputedTiming().duration);
+    }
+    let frames = 0;
+    // Read after each frame's work (a message posted in its callback): what that frame showed.
+    const after = new MessageChannel();
+    after.port1.onmessage = () => {
+      const its = document.querySelector("[data-message-menu-content]")!.getBoundingClientRect(), it = el.getBoundingClientRect();
+      if (Math.abs(Math.round(Math.min(Math.abs(its.top - it.bottom), Math.abs(it.top - its.bottom))) - apart) <= 2 || frames >= 10) { after.port1.close(); done(frames); } else look();
+    };
+    const look = () => requestAnimationFrame(() => { frames++; after.port2.postMessage(0); });
+    look();
+  }), { point, apart });
   answer("Two lines.\n\nOf a reply.");
   await browserExpect(page.locator("article.message.assistant").filter({ hasText: "Of a reply." }).first()).toBeVisible();
-  await page.waitForTimeout(1500);
+  await browserExpect.poll(() => page.evaluate(() => (window as typeof window & { held$: Animation[] }).held$.length)).toBeGreaterThan(0);
+  // At the glide's start the message is drawn where it was; halfway, part of the way up: the menu is beside it within
+  // a frame of either (it follows the message as drawn, not where the layout has already put it).
+  expect(await at(0), "at the start").toBeLessThanOrEqual(1);
+  expect(Math.abs(await top() - from)).toBeLessThanOrEqual(2);
+  expect(await at(0.5), "halfway").toBeLessThanOrEqual(1);
+  const half = await top();
+  expect(half).toBeLessThan(from - 2);
+  // Let go: at its end, and whatever glides come after, it is up there with its menu.
+  await page.evaluate(() => { (window as typeof window & { holding$: boolean }).holding$ = false; });
+  expect(await at(1), "at the end").toBeLessThanOrEqual(1);
+  await browserExpect.poll(top).toBeLessThan(half - 2);
   expect(await top()).toBeLessThan(from - 20);
   await browserExpect(menu(page)).toBeVisible();
-  expect(Math.abs(await gap() - apart)).toBeLessThanOrEqual(2);
-  const strayed = await page.evaluate((apart) => (window as typeof window & { gaps: number[] }).gaps.filter((gap) => Math.abs(gap - apart) > 2), apart);
-  expect(strayed.length, strayed.join()).toBeLessThanOrEqual(3);
+  await browserExpect.poll(gap).toBe(apart);
   await page.locator('[data-slot="message-scroller-viewport"]').evaluate((el) => { el.scrollTop = 0; });
   await browserExpect(menu(page)).toHaveCount(0);
 });

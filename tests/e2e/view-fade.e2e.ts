@@ -19,6 +19,8 @@ import { webPort } from "../helpers/e2e-web.js";
 import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
+import { holdNext, type Held } from "../helpers/motion-frames.js";
+import { MOTION_MS } from "../../web/src/motion.js";
 
 installAgentTestHooks();
 let agent: Agent;
@@ -47,29 +49,26 @@ beforeEach(async () => {
 afterEach(async () => { await Promise.all(browser?.contexts().map((context) => context.close()) ?? []); await agent.stop(); });
 
 /**
- * A page, with every `view-fade` / `motion-fade` animation it ever starts counted (polled each frame from its
- * first script on): `window.fades$` maps "<name>:<target>" to how many times it was seen starting.
+ * A page, with every `view-fade` / `motion-fade` animation it ever starts counted (by its `animationstart`, from its
+ * first script on: it comes however few frames the machine draws of a 160 ms fade): `window.fades$` maps
+ * "<name>:<target>" to how many times one started.
  */
 async function open(hash = "", options: BrowserContextOptions = {}, setup?: (page: Page) => Promise<unknown>): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 }, ...options });
   await page.addInitScript(() => {
-    const seen = new WeakSet<Animation>();
-    const fades: Record<string, number> = {};
-    (window as typeof window & { fades$: typeof fades }).fades$ = fades;
-    const look = () => {
-      for (const animation of document.getAnimations()) {
-        const name = (animation as CSSAnimation).animationName ?? "";
-        if ((name !== "view-fade" && name !== "motion-fade") || seen.has(animation)) continue;
-        seen.add(animation);
-        const target = (animation.effect as KeyframeEffect | null)?.target as HTMLElement | null;
-        // A placeholder's own held-back fade (`motion-wait`) is not content arriving.
-        if (target?.classList.contains("motion-wait")) continue;
-        const key = `${name}:${target?.id || (target?.parentElement?.getAttribute("role") === "tabpanel" ? "page" : target?.className) || "?"}`;
-        fades[key] = (fades[key] ?? 0) + 1;
-      }
-      requestAnimationFrame(look);
-    };
-    requestAnimationFrame(look);
+    const fades: Record<string, number> = {}, study: Record<string, number> = {};
+    (window as typeof window & { fades$: typeof fades; studyFades$: typeof study }).fades$ = fades;
+    (window as typeof window & { studyFades$: typeof study }).studyFades$ = study;
+    document.addEventListener("animationstart", (event) => {
+      const name = event.animationName;
+      if (name !== "view-fade" && name !== "motion-fade") return;
+      const target = event.target as HTMLElement;
+      // A placeholder's own held-back fade (`motion-wait`) is not content arriving.
+      if (target.classList.contains("motion-wait")) return;
+      const key = `${name}:${target.id || (target.parentElement?.getAttribute("role") === "tabpanel" ? "page" : target.className) || "?"}`;
+      fades[key] = (fades[key] ?? 0) + 1;
+      if (target.closest("#study")) study[key] = (study[key] ?? 0) + 1;
+    }, true);
   });
   await setup?.(page);
   await page.goto(`${url}/?t=${token}${hash ? `#${hash}` : ""}`);
@@ -112,8 +111,22 @@ const onScreen = (frame: Frame) => Object.keys(frame.views);
 /** Settled on `view`: alone on screen, fully opaque, its fade over and its mark gone. */
 const settledOn = (view: (typeof VIEWS)[number]) => (frame: Frame) => onScreen(frame).join() === view && frame.views[view] === 1 && frame.arrive === null;
 
-/** The arriving view fades in over several frames, never alongside the one it replaces, and ends at 1. */
-function expectFadeIn(frames: Frame[], from: (typeof VIEWS)[number], to: (typeof VIEWS)[number]): void {
+/** Its opacity (run in the page). */
+const opacityOf = "(el) => Number(getComputedStyle(el).opacity)";
+/**
+ * The next `view-fade` on `selector`, held a quarter of the way through (`--ease-soft` is 95% there at half): a busy
+ * machine draws no frame of a 160 ms fade, and this one is read all the same.
+ */
+const nextFade = (page: Page, selector: string, keep = false) => holdNext<number>(page, selector, opacityOf, { at: [0.25], name: "view-fade", keep });
+/** A view-fade of the declared length, part way through. */
+function expectPartway(fade: Held<number> | null, why: string): void {
+  expect(fade, `no fade: ${why}`).not.toBeNull();
+  expect(fade!.duration, why).toBe(MOTION_MS.view);
+  expect(fade!.readings[0], why).toBeGreaterThan(0.02);
+  expect(fade!.readings[0], why).toBeLessThan(0.98);
+}
+/** The arriving view fades in (`fade`: its own, held part way), never alongside the one it replaces, and ends at 1. */
+function expectFadeIn(frames: Frame[], from: (typeof VIEWS)[number], to: (typeof VIEWS)[number], fade: Held<number> | null): void {
   expect(frames.every((f) => onScreen(f).length <= 1), `two views at once: ${fmt(frames)}`).toBe(true);
   const first = frames.findIndex((f) => f.views[to] !== undefined);
   expect(first, fmt(frames)).toBeGreaterThan(0);
@@ -121,7 +134,7 @@ function expectFadeIn(frames: Frame[], from: (typeof VIEWS)[number], to: (typeof
   expect(frames.slice(first).every((f) => f.views[from] === undefined), fmt(frames)).toBe(true);
   const opacity = frames.slice(first).map((f) => f.views[to]!);
   expect(opacity[0], fmt(frames)).toBeLessThan(0.6);
-  expect(opacity.filter((o) => o > 0.02 && o < 0.98).length, fmt(frames)).toBeGreaterThanOrEqual(2);
+  expectPartway(fade, fmt(frames));
   for (let i = 1; i < opacity.length; i++) expect(opacity[i]!, fmt(frames)).toBeGreaterThanOrEqual(opacity[i - 1]! - 0.001);
   expect(opacity.at(-1)).toBe(1);
 }
@@ -131,8 +144,9 @@ it("a view switched to fades in (opacity only), the one it replaces gone at once
   const page = await open();
   await browserExpect(page.getByLabel("Conversation history")).toContainText("Answer 29");
   for (const [name, from, to] of [["The Study", "conversation", "study"], ["Shelf", "study", "shelf"], ["Home", "shelf", "home"], ["Conversation", "home", "conversation"]] as const) {
+    const fade = await nextFade(page, `#${to}`);
     const frames = await watchViews(page, () => nav(page, name), settledOn(to));
-    expectFadeIn(frames, from, to);
+    expectFadeIn(frames, from, to, await fade.caught());
     expect(await viewFadesRunning(page)).toBe(0);
     // Opacity only: no transform on the view, ever (it would hold fixed layers inside to its box).
     expect(await page.locator(`#${to}`).evaluate((el) => getComputedStyle(el).transform)).toBe("none");
@@ -147,15 +161,17 @@ it("a view switched to fades in (opacity only), the one it replaces gone at once
 
 it("a second switch mid-fade simply fades the next view in, and ends clean", async () => {
   const page = await open();
+  // The Study's fade stays held part way until the Shelf is picked: mid-fade, however slow the machine.
+  const study = await nextFade(page, "#study", true), shelf = await nextFade(page, "#shelf");
   const frames = await watchViews(page, async () => {
     await nav(page, "The Study");
-    await page.waitForTimeout(60);
+    expect(await study.caught(), "the Study's fade").not.toBeNull();
     await nav(page, "Shelf");
+    await study.release();
   }, settledOn("shelf"));
   expect(frames.every((f) => onScreen(f).length <= 1), fmt(frames)).toBe(true);
   // The Shelf, switched to mid-fade, fades in from its own start.
-  const shelf = frames.map((f) => f.views.shelf).filter((o): o is number => o !== undefined);
-  expect(shelf.filter((o) => o > 0.02 && o < 0.98).length, fmt(frames)).toBeGreaterThanOrEqual(2);
+  expectPartway(await shelf.caught(), fmt(frames));
   expect(frames.at(-1)!.views).toEqual({ shelf: 1 });
   expect(await viewFadesRunning(page)).toBe(0);
   expect(await page.locator("[data-arrive]").count()).toBe(0);
@@ -175,6 +191,9 @@ it("the page's first render plays no view fade, whichever view it opens on; movi
     expect(await page.locator("[data-arrive]").count()).toBe(0);
   }
   await browserExpect(page.getByLabel("Conversation history")).toContainText("Answer 29");
+  // What came in as the page opened has come (the history's own fade, if its skeleton showed on a slow machine).
+  await browserExpect(page.locator(".motion-fade")).toHaveCount(0);
+  const opened = await fades(page);
   // The Tasks rail opens and closes; the window narrows to a phone and back; the Study refreshes; the Shelf's layout changes with the width.
   await page.getByRole("button", { name: /tasks/i }).first().click();
   await page.waitForTimeout(300);
@@ -183,7 +202,7 @@ it("the page's first render plays no view fade, whichever view it opens on; movi
   await page.waitForTimeout(200);
   await page.setViewportSize({ width: 1280, height: 860 });
   await page.waitForTimeout(200);
-  expect(await fades(page), JSON.stringify(await fades(page))).toEqual({});
+  expect(await fades(page), JSON.stringify(await fades(page))).toEqual(opened);
   await nav(page, "Shelf");
   await browserExpect(page.locator("#shelf")).toBeVisible();
   await browserExpect.poll(() => page.locator("[data-arrive]").count()).toBe(0);
@@ -203,17 +222,10 @@ it("a Study page switched to fades in; the page the Study opens on does not fade
   // The view faded in; its first page did not (no fade on the page inside a fading view).
   expect(Object.keys(await fades(page)).filter((key) => key.startsWith("view-fade"))).toEqual(["view-fade:study"]);
   const page$ = '[role="tabpanel"] > div';
-  await page.evaluate((selector) => {
-    const state = { out: [] as number[], stop: false };
-    (window as typeof window & { tab$: typeof state }).tab$ = state;
-    const tick = () => { const el = document.querySelector(selector); state.out.push(el ? Number(getComputedStyle(el).opacity) : -1); if (!state.stop) requestAnimationFrame(tick); };
-    requestAnimationFrame(tick);
-  }, page$);
+  const fade = await nextFade(page, page$);
   await page.getByRole("tab", { name: "Cost", exact: true }).click();
-  await page.waitForTimeout(400);
-  const opacity = await page.evaluate(() => { const s = (window as typeof window & { tab$: { out: number[]; stop: boolean } }).tab$; s.stop = true; return s.out; });
-  expect(opacity.filter((o) => o > 0.02 && o < 0.98).length, opacity.join(",")).toBeGreaterThanOrEqual(2);
-  expect(opacity.at(-1)).toBe(1);
+  expectPartway(await fade.caught(), "the Cost page");
+  await browserExpect(page.locator(page$)).toHaveCSS("opacity", "1");
   expect(await fades(page)).toMatchObject({ "view-fade:page": 1 });
   // Over, and its mark gone: nothing left to replay.
   await browserExpect(page.locator(".view-fade")).toHaveCount(0);
@@ -223,15 +235,20 @@ it("a Study page switched to fades in; the page the Study opens on does not fade
 
 it("content that kept its skeleton on screen fades in when it comes; content that came at once is simply there", async () => {
   let delay = 900;
-  const page = await open("", {}, (p) => p.route((at) => at.pathname === "/api/v1/todos", async (route) => {
-    await new Promise((done) => setTimeout(done, delay));
-    await route.continue();
-  }));
+  const page = await open("", {}, async (p) => {
+    // The page's clock is Playwright's (running), so it can be held below.
+    await p.clock.install();
+    await p.route((at) => at.pathname === "/api/v1/todos", async (route) => {
+      await new Promise((done) => setTimeout(done, delay));
+      await route.continue();
+    });
+  });
   const content = page.locator('[role="tabpanel"] > div > div').first();
   await nav(page, "The Study");
   await browserExpect(page.locator('[role="tabpanel"] [role="status"]')).toBeVisible();
-  // The todos came after their skeleton had shown: they fade in, once.
-  const contentFades = async () => Object.entries(await fades(page)).filter(([key]) => key.startsWith("motion-fade")).map(([key, n]) => `${key.replace(/ motion-fade$/, "")}=${n}`);
+  // The todos came after their skeleton had shown: they fade in, once. (The Study's own: how long the conversation
+  // took to load as the page opened, and so whether its skeleton showed, is the machine's.)
+  const contentFades = async () => Object.entries(await page.evaluate(() => ({ ...(window as typeof window & { studyFades$: Record<string, number> }).studyFades$ }))).filter(([key]) => key.startsWith("motion-fade")).map(([key, n]) => `${key.replace(/ motion-fade$/, "")}=${n}`);
   await browserExpect.poll(contentFades, { timeout: 5_000 }).toEqual(["motion-fade:space-y-[22px]=1"]);
   expect(await fades(page)).toMatchObject({ "view-fade:study": 1 });
   // The class goes once the fade is over: nothing to replay.
@@ -242,11 +259,14 @@ it("content that kept its skeleton on screen fades in when it comes; content tha
   await page.waitForTimeout(delay + 400);
   expect(await fades(page)).toEqual(before);
 
-  // At once: no fade on the content.
+  // At once: no fade on the content. "At once" is before the skeleton's wait (300 ms of the page's clock) runs out, so
+  // the page's clock stands still while the Study loads: however slow the machine, the answer comes first.
   delay = 0;
   await nav(page, "Conversation");
+  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1_000);
   await nav(page, "The Study");
   await browserExpect(page.locator('[role="tabpanel"] > div > .space-y-\\[22px\\]:not(.motion-wait)')).toBeVisible();
+  await page.clock.resume();
   await page.waitForTimeout(400);
   expect(await contentFades()).toEqual(["motion-fade:space-y-[22px]=1"]);
 });

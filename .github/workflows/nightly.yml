@@ -79,6 +79,15 @@ jobs:
         env:
           TRACKER_MODEL_STOPS: 3
 
+      # Six trees per gate on the night's seed, printed with any failure:
+      # PATHS_SEED=<it> PATHS_SEQUENCES=1 reproduces it.
+      - name: Every path gate over six trees on the night's seed (PATHS_SEQUENCES=6)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npx vitest run tests/path-gate-property.test.ts
+        env:
+          PATHS_SEED: ${{ github.run_number }}
+          PATHS_SEQUENCES: 6
+
       # A new seed each night (the run number), printed with any failure:
       # FC_SEED=<it> FC_RUNS=3000 reproduces it.
       - name: Model tests, 3000 runs on the night's seed

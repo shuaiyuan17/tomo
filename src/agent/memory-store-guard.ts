@@ -5,7 +5,7 @@ import { log } from "../logger.js";
 import type { ToolCall, ToolGate } from "../runtime/tool-gate.js";
 import { ALLOW, deny } from "../runtime/tool-gate.js";
 import { asPreToolUseHook } from "./claude-tool-call.js";
-import { abs, foldPath, isInside, pathCandidates, realResolve } from "./permission-paths.js";
+import { abs, bothReadings, foldPath, isInside, namesByNumber, pathCandidates, realResolve } from "./permission-paths.js";
 import { isSpaceMemoryPath, SPACES_MEMORY_DIR } from "../workspace/memory-index.js";
 import { argumentWords, storeCommandSegments, commandWordIndex, expandTilde, writerAt, redirectTargets } from "./bash-write-targets.js";
 
@@ -43,26 +43,36 @@ function memoryRoots(ctx: Ctx): string[] {
   return real !== null && foldPath(real) !== foldPath(root) ? [root, real] : [root];
 }
 
-/** `p` relative to memory/ (folded), or undefined when it is not at or under it, by either spelling. */
-function underMemory(p: string, ctx: Ctx): string | undefined {
+/**
+ * The paths a write to `p` may land on: as spelled (tidied, as the CLI's file
+ * tools read it), resolved in the kernel's order, and the tidied path resolved
+ * (`notes/x/../link` opens where `notes/link` leads).
+ */
+function landingsOf(p: string, ctx: Ctx): string[] {
   const expanded = expandTilde(p);
-  const candidates = [abs(expanded, ctx.cwd)];
-  const real = realResolve(expanded, ctx.cwd, true);
-  if (real !== null) candidates.push(real);
+  return [abs(expanded, ctx.cwd), ...bothReadings(expanded, ctx.cwd, true).filter((real) => real !== null)];
+}
+
+/** `landing` relative to memory/ (folded), or undefined when it is not at or under it. */
+function relToMemory(landing: string, ctx: Ctx): string | undefined {
   for (const root of memoryRoots(ctx)) {
-    for (const c of candidates) {
-      if (isInside(c, root)) return foldPath(relative(foldPath(root), foldPath(c)));
-    }
+    if (isInside(landing, root)) return foldPath(relative(foldPath(root), foldPath(landing)));
+  }
+  return undefined;
+}
+
+/** `p` relative to memory/ (folded), or undefined when it is not at or under it, by any landing. */
+function underMemory(p: string, ctx: Ctx): string | undefined {
+  for (const landing of landingsOf(p, ctx)) {
+    const rel = relToMemory(landing, ctx);
+    if (rel !== undefined) return rel;
   }
   return undefined;
 }
 
 /** Is memory/ at or inside `p` (`rm -rf ~/.tomo/workspace`)? */
 function containsMemory(p: string, ctx: Ctx): boolean {
-  const expanded = expandTilde(p);
-  const targets = [abs(expanded, ctx.cwd)];
-  const real = realResolve(expanded, ctx.cwd, true);
-  if (real !== null) targets.push(real);
+  const targets = landingsOf(p, ctx);
   return memoryRoots(ctx).some((root) => targets.some((t) => isInside(root, t)));
 }
 
@@ -86,17 +96,29 @@ function maybeDir(p: string, cwd: string): boolean {
   return !last.includes(".");
 }
 
-/** A memory note this path names: a `.md` under memory/, outside the attachment folders. */
+/**
+ * A memory note this path names: a `.md` under memory/, outside the attachment
+ * folders. Judged at each landing, by the name there: `MEMORY.md/.` is
+ * `MEMORY.md` once tidied, and a link named `notes.txt` may lead to one.
+ */
 function isMemoryNote(p: string, ctx: Ctx): string | undefined {
-  if (!isMarkdown(p)) return undefined;
-  const rel = underMemory(p, ctx);
-  if (rel === undefined || rel === "" || inIncoming(rel)) return undefined;
-  return p;
+  if (namesByNumber(expandTilde(p), ctx.cwd)) return p;
+  // A `.md` spelled under memory/ by any landing, whatever lies there.
+  if (isMarkdown(p)) {
+    const rel = underMemory(p, ctx);
+    if (rel !== undefined && rel !== "" && !inIncoming(rel)) return p;
+  }
+  for (const landing of landingsOf(p, ctx)) {
+    if (!isMarkdown(landing)) continue;
+    const rel = relToMemory(landing, ctx);
+    if (rel !== undefined && rel !== "" && !inIncoming(rel)) return p;
+  }
+  return undefined;
 }
 
 /** For a destructive verb: memory/ itself, an ancestor of it, or a folder in it (not an attachment folder). */
 function isMemoryTree(p: string, ctx: Ctx): string | undefined {
-  if (containsMemory(p, ctx)) return p;
+  if (namesByNumber(expandTilde(p), ctx.cwd) || containsMemory(p, ctx)) return p;
   const rel = underMemory(p, ctx);
   if (rel === undefined || inIncoming(rel, p, ctx.cwd)) return undefined;
   return isMarkdown(p) || maybeDir(p, ctx.cwd) ? p : undefined;

@@ -21,6 +21,7 @@ const CHECKS = [
   ["CLI contract", /^tests\/(cli-probe-[^/]+|cli-fake-parity|cli-prose-corpus|cli-contract-version|claude-cli-echo-contract|agent-sdk-internals-contract|agent-sdk-pin|lcm-chain-contract|sdk-project-dir-agreement)\.test\.ts$/],
   ["web API shapes", /^tests\/web-api-shapes\.test\.ts$/],
   ["outlet property", /^tests\/outlet-property\.test\.ts$/],
+  ["path property", /^tests\/path-gate-property\.test\.ts$/],
 ];
 
 /** The standing check a test file belongs to, if any. @param {string} path */

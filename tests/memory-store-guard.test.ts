@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { rmSync, symlinkSync } from "node:fs";
+import { rmSync, statSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
 const tree = vi.hoisted(() => {
@@ -69,6 +69,42 @@ describe("memory-store guard: file tools", () => {
     const link = join(tree.ws, "notes-link");
     symlinkSync(tree.mem, link);
     expect(hits("Write", { file_path: `${link}/x.md` })).toBe(true);
+  });
+
+  // What the CLI's file tool writes is the tidied path, through any link on it.
+  it.each([
+    ["a trailing /. after the name", `${tree.mem}/MEMORY.md/.`],
+    ["a trailing /x/.. after the name", "memory/topic.md/x/.."],
+  ])("refuses a note spelled with %s", (_what, file_path) => {
+    expect(hits("Write", { file_path })).toBe(true);
+  });
+
+  it("refuses a write through a link named as a note into memory/, whatever the file there is called", () => {
+    const link = join(tree.ws, "looks-like.md");
+    symlinkSync(join(tree.mem, "notes", "data.json"), link);
+    expect(hits("Write", { file_path: link })).toBe(true);
+  });
+
+  it("refuses a write through a link whose own name is not a note's", () => {
+    const link = join(tree.ws, "plain-name");
+    symlinkSync(join(tree.mem, "MEMORY.md"), link);
+    expect(hits("Write", { file_path: link })).toBe(true);
+  });
+
+  it("refuses a link reached through a missing folder and `..`: the kernel finds nothing there, the tidied path is the link", () => {
+    const link = join(tree.ws, "to-note.txt");
+    symlinkSync(join(tree.mem, "new-note.md"), link);
+    expect(hits("Write", { file_path: `${tree.ws}/missing/../to-note.txt` })).toBe(true);
+  });
+
+  it("refuses a path that names a file by volume and inode, which the kernel opens and no realpath places", () => {
+    const st = statSync(tree.mem);
+    expect(hits("Write", { file_path: `/.vol/${st.dev}/${st.ino}/MEMORY.md` })).toBe(true);
+    // A note by its own inode has no `.md` to go by.
+    expect(hits("Edit", { file_path: `/.vol/${st.dev}/${statSync(tree.home).ino}` })).toBe(true);
+    expect(bash(`echo x >> /.vol/${st.dev}/${st.ino}/MEMORY.md`)).toBe(true);
+    expect(bash(`rm -rf /.vol/${st.dev}/${st.ino}`)).toBe(true);
+    expect(hits("Write", { file_path: join(tree.ws, ".vol", "x.md") })).toBe(false);
   });
 });
 

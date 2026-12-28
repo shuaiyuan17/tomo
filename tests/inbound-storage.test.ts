@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -69,6 +69,21 @@ describe("storeLocalFile", () => {
     const apfs = (await import("node:fs")).statfsSync(root).type === 0x1a;
     expect(await cloneFile(source, join(root, "dest"))).toBe(apfs);
     expect(existsSync(join(root, "dest"))).toBe(apfs);
+  });
+});
+
+describe("the default limits", () => {
+  it("keep a file past a chat attachment's size, from the owner and from a group", async () => {
+    // Sparse, and so is the stand-in clone: 40 MB on paper, nothing written.
+    const source = join(root, "long.mov");
+    writeFileSync(source, "");
+    truncateSync(source, 40 * 1024 ** 2);
+    const roomy: InboundStoragePolicy = { ...DEFAULT_STORAGE_POLICY, disk: async () => ({ freeBytes: 1e12, totalBytes: 2e12 }) };
+    const sparseClone = async (_from: string, to: string) => { writeFileSync(to, ""); truncateSync(to, 40 * 1024 ** 2); return true; };
+    for (const group of [false, true]) {
+      const result = await storeLocalFile(source, "video/quicktime", { ...meta, sessionKey: group ? "imessage_g" : "imessage_x" }, root, { group, policy: roomy, clone: sparseClone });
+      expect(result, group ? "group" : "owner").toMatchObject({ status: "saved", byteSize: 40 * 1024 ** 2 });
+    }
   });
 });
 

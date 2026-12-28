@@ -113,7 +113,13 @@ export const notices = {
     recoveryTransient: "恢复方法：不用修什么。API 繁忙或在限流，Claude Code 已经重试过几次。Tomo 不会自己重跑这个回合：消息留在对话里，等那里的下一个回合读到；定时任务只按它自己的计划和重试规则再跑。如果一直出现，查看 Tomo 日志（~/.tomo/logs/tomo.log）。",
     recoveryOther: "恢复方法：查看 Tomo 日志（~/.tomo/logs/tomo.log）了解详情。",
   },
-  reply: { cutOff: "（回复中断）" },
+  reply: {
+    cutOff: "（回复中断）",
+    undelivered: "⚠️ 有一条给你的回复没能在 {{channel}} 上送达：发送被拒绝了两次。可以在网页版的对话里看到这条回复，或者在这里让我再发一次。",
+    undeliveredNoWeb: "⚠️ 有一条给你的回复没能在 {{channel}} 上送达：发送被拒绝了两次。可以在这里让我再发一次。",
+    undeliveredGroup: "⚠️ 群“{{title}}”里的一条回复没能送达：{{channel}} 拒绝了两次。",
+    undeliveredGroupUntitled: "⚠️ 群 {{key}} 里的一条回复没能送达：{{channel}} 拒绝了两次。",
+  },
   error: {
     prefix: "[错误] {{error}}",
     cron: "[错误] cron 失败：{{error}}",

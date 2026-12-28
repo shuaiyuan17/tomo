@@ -126,7 +126,14 @@ export const notices = {
     recoveryOther: "Recovery: check the Tomo log (~/.tomo/logs/tomo.log) for details.",
   },
   /** Under a reply the model was cut off in (an interrupt or a broken connection). */
-  reply: { cutOff: "(reply cut off)" },
+  reply: {
+    cutOff: "(reply cut off)",
+    /** A reply to the owner refused twice on one app, told on another; never the reply's text. */
+    undelivered: "⚠️ A reply to you could not be delivered on {{channel}}: it refused the message twice. The reply is in the conversation in the web UI, or ask me here to send it again.",
+    undeliveredNoWeb: "⚠️ A reply to you could not be delivered on {{channel}}: it refused the message twice. Ask me here to send it again.",
+    undeliveredGroup: "⚠️ A reply in group \"{{title}}\" could not be delivered: {{channel}} refused it twice.",
+    undeliveredGroupUntitled: "⚠️ A reply in group {{key}} could not be delivered: {{channel}} refused it twice.",
+  },
   error: {
     prefix: "[error] {{error}}",
     cron: "[error] cron failed: {{error}}",

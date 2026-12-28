@@ -109,9 +109,9 @@ Ranked by severity × likelihood.
 
 The full caller × target table, the delegate mode table, a lapsed summon, a stored reply target and a group-created scheduled job are in `tests/group-send-targets.test.ts`. An `unsandboxed` group's shell can still send a message with a sign-in it reads: for such a group the rule stops a slip or a request in the chat, not a determined member.
 
-### A note, not a defect: a plain-text mention of `private/` stays in `MEMORY.md`
+### What the shared and group variants drop from `MEMORY.md`
 
-The shared and group prompt variants drop the `MEMORY.md` lines that link into `private/` with a Markdown link. A line that names a private file in plain text (`see private/health.md`) stays: `MEMORY.md` is shared, and the line carries no file content. But a file's name can itself be sensitive (`private/divorce-lawyer.md`). Extending the stripping to a plain `private/` path is cheap: one pattern, `PRIVATE_LINK_RE` in `src/workspace/`. The prompt test pins the link form today.
+The shared and group prompt variants drop the `MEMORY.md` lines that link into `private/` with a Markdown link (`isPrivateIndexLine`, `src/workspace/private-memory.ts`). A line that names a private file in plain text (`see private/health.md`) stays. `MEMORY.md` is shared by design: it is loaded into every conversation, group chats included, and Tomo is told to keep what is private in `private/`, not in the shared files. `tests/audience-matrix-prompt.test.ts` pins both: the linking line is dropped, the plain-text line stays.
 
 ## Declared-only cells
 

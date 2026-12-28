@@ -272,12 +272,21 @@ describe("F3: a wake turn answers what a restart cut short", () => {
       expect(turnsIn(h, 2)[0]!.prompts[0]).toMatch(/whiskey answered\n {2}\[When Tomo restarted, its record showed something sent in this conversation after it: check it before answering again\.\]/);
       await h.stop();
     });
-    // Delivered, the process dying before the record: the record cannot say.
+    // The process dying as the reply goes out, before its record: the row was marked going out first, so the note says so.
     await withHarness({ crash: [{ world: 1, kind: "send" }] }, async (h) => {
       await h.boot();
       await h.send(H.ownerMsg("w7", "whiskey cut at send"));
       await h.boot();
-      expect(turnsIn(h, 2)[0]!.prompts[0]).toMatch(/whiskey cut at send\n {2}\[When Tomo restarted, its record showed nothing sent after it \(a reply going out the moment Tomo stopped may still have arrived\)\.\]/);
+      expect(turnsIn(h, 2)[0]!.prompts[0]).toMatch(/whiskey cut at send\n {2}\[When Tomo restarted, a reply to it had been going out, before its record was written: they may have received it, in whole or in part\. Do not answer it again from the start/);
+      await h.stop();
+    });
+    // Dying just before that mark, nothing was sent: the record says nothing was, as it can.
+    await withHarness({ crash: [{ world: 1, kind: "inbox.replyGoingOut" }] }, async (h) => {
+      await h.boot();
+      await h.send(H.ownerMsg("w7", "whiskey cut before the mark"));
+      await h.boot();
+      expect(h.trace.filter((e) => e.type === "deliver" && e.world === 1)).toEqual([]);
+      expect(turnsIn(h, 2)[0]!.prompts[0]).toMatch(/whiskey cut before the mark\n {2}\[When Tomo restarted, its record showed nothing sent after it \(a reply going out the moment Tomo stopped may still have arrived\)\.\]/);
       await h.stop();
     });
   });

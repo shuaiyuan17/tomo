@@ -16,6 +16,8 @@ import { useMachineTempDir } from "./helpers/machine-temp-dir.js";
 import { buildSdkEnv, installedHooks, PRIVATE_MEMORY_GATE, sdkOptions, sessionHookArgs, usesLcmCompact } from "../src/agent/sdk-options.js";
 import { MEMORY_DIR } from "../src/workspace/index.js";
 import { TOMO_SESSION_KEY_ENV } from "../src/restart-reason.js";
+import { rawSessionKey, spaceSessionKey } from "../src/sessions/keys.js";
+import { SPACE_MEMORY_TOOL_NAMES } from "../src/mcp/memory-tools.js";
 
 // What sdkOptions() builds for a session: env, tools and connectors, the
 // settings the SDK is started with (auto memory, effort, no turn cap, thinking).
@@ -205,6 +207,28 @@ describe("buildSdkEnv: API-key routing", () => {
     mockConfig.lcm.groupCompactStyle = style;
     try {
       expect(usesLcmCompact(key)).toBe(expected);
+    } finally {
+      mockConfig.lcm.groupCompactStyle = "lcm";
+    }
+  });
+
+  it("a space is compacted by the SDK itself, with no LCM tool to answer a rollup with", () => {
+    resetConfig();
+    const space = spaceSessionKey("c1");
+    expect(usesLcmCompact(space)).toBe(false);
+    const options = sdkOptions(internalServer, undefined, undefined, { sessionKey: space });
+    expect(options.env).not.toHaveProperty("DISABLE_AUTO_COMPACT");
+    expect(options.allowedTools).toEqual(SPACE_MEMORY_TOOL_NAMES.map((name) => `mcp__tomo-internal__${name}`));
+    expect(SPACE_MEMORY_TOOL_NAMES.some((name) => name.startsWith("lcm_"))).toBe(false);
+  });
+
+  it("a legacy DM key is compacted by Tomo's LCM, as dm: is, whatever the groups' style", () => {
+    resetConfig();
+    const legacy = rawSessionKey("telegram", "12345");
+    mockConfig.lcm.groupCompactStyle = "sdk";
+    try {
+      expect(usesLcmCompact(legacy)).toBe(true);
+      expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: legacy }).env?.DISABLE_AUTO_COMPACT).toBe("1");
     } finally {
       mockConfig.lcm.groupCompactStyle = "lcm";
     }
@@ -679,17 +703,22 @@ describe("sdkOptions: a sub-session's auto-compact window follows subsessions.ma
   });
 });
 
-describe("sdkOptions: a sub-session gets no silent-turn reminder", () => {
+describe("sdkOptions: a sub-session's own env", () => {
   afterEach(() => { vi.unstubAllEnvs(); });
 
-  it("sets CLAUDE_CODE_SILENT_TURN_REMINDER=0 on a task session's child, and leaves other sessions alone", () => {
+  it("sets no silent-turn reminder name on any session: the CLI reads none that turns its re-prompt off", () => {
     resetConfig();
     vi.stubEnv("CLAUDE_CODE_SILENT_TURN_REMINDER", undefined);
     const task = sdkOptions(internalServer, undefined, undefined, { sessionKey: "task:s1", subsession: { staticPrompt: "task prompt", groupScope: false } as never });
-    expect(task.env?.CLAUDE_CODE_SILENT_TURN_REMINDER).toBe("0");
-    expect(buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: "task:s2" }).CLAUDE_CODE_SILENT_TURN_REMINDER).toBe("0");
-    expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }).env).not.toHaveProperty("CLAUDE_CODE_SILENT_TURN_REMINDER");
-    expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" }).env).not.toHaveProperty("CLAUDE_CODE_SILENT_TURN_REMINDER");
+    const envs = [
+      task.env ?? {},
+      buildSdkEnv({ disableAutoCompact: false, model: mockConfig.model, sessionKey: "task:s2", unattended: true }),
+      sdkOptions(internalServer, undefined, undefined, { sessionKey: "dm:shuai" }).env ?? {},
+      sdkOptions(internalServer, undefined, undefined, { sessionKey: "telegram:-100123" }).env ?? {},
+    ];
+    for (const env of envs) expect(Object.keys(env).filter((name) => name.startsWith("CLAUDE_CODE_SILENT_TURN_REMINDER"))).toEqual([]);
+    // The task's other unattended settings are still on it.
+    expect(task.env?.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH).toBe("1");
   });
 
   it("caps a task session's own subagents at depth 1 and 5 at once, and leaves other sessions alone", () => {

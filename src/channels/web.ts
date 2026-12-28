@@ -351,6 +351,8 @@ export class WebChannel implements Channel {
   private reactionsPath: string | undefined;
   /** When a tool's progress was last sent to the browser, by tool_use id. */
   private toolProgressAt = new Map<string, number>();
+  /** A group's turns running now, by browser session: a group's view has no request to show one by, and Stop needs to know. */
+  private groupTurns = new Map<string, number>();
   private readonly toolCommand: ((sessionKey: string, toolUseId: string) => string | undefined) | undefined;
   private readonly taskControl: { stop: (sessionKey: string, taskId: string) => Promise<boolean>; background: (sessionKey: string, toolUseId: string) => Promise<boolean> } | undefined;
   private readonly taskOutput: ((sessionKey: string, taskId: string) => Promise<TaskOutput | undefined>) | undefined;
@@ -862,12 +864,18 @@ export class WebChannel implements Channel {
     return { done: await this.taskControl.background(found.slot, toolUseId).catch(() => false) };
   }
 
-  /** Soft stop: the turn ends at the SDK's next checkpoint; background tasks keep running. */
+  /**
+   * Soft stop: the turn ends at the SDK's next checkpoint; background tasks
+   * keep running. `sessionId` names a space or a group the catalog shows: Stop
+   * is the owner's control over any turn the browser can see, a group's
+   * included, though the group's conversation is read-only there.
+   */
   async stopOwnerTurn(sessionId?: string): Promise<WebStopResult> {
     if (sessionId !== undefined && sessionId !== this.ownerId) {
-      const space = this.knownSpace(sessionId);
+      if (!this.ownerId) throw new WebError(409, "owner_setup_required");
+      const { key } = this.visibleKey(sessionId);
       if (!this.stopTurn) throw new WebError(503, "service_unavailable");
-      return this.stopOn(spaceSessionKey(space.id), this.stopTurn);
+      return this.stopOn(key, this.stopTurn);
     }
     const key = this.ownerKey();
     if (!this.stopTurn || !this.ownerId || !key) throw new WebError(409, "owner_setup_required");
@@ -1528,8 +1536,12 @@ export class WebChannel implements Channel {
         this.publishQuietly({ type: "turn", sessionId, status: null });
         this.setSuggestion(sessionId, null);
         if (event.requestId && this.receipts.has(event.requestId)) this.state(event.requestId, "running");
+        if (isGroupSessionKey(sessionKey)) this.countGroupTurn(sessionId, 1);
         break;
-      case "turn.end": if (event.requestId) this.endTurn(sessionId, event.requestId, event); break;
+      case "turn.end":
+        if (event.requestId) this.endTurn(sessionId, event.requestId, event);
+        if (isGroupSessionKey(sessionKey)) this.countGroupTurn(sessionId, -1);
+        break;
       case "compact": this.recordCompaction(sessionId, event); break;
       case "transcript":
       case "turn.stats": this.events.publish({ type: "invalidate", sessionId }); break;
@@ -1542,6 +1554,14 @@ export class WebChannel implements Channel {
       case "tool.pictures": this.events.publish({ type: "tool-pictures", sessionId, toolUseId: event.toolUseId.slice(0, 128) }); break;
       default: break;
     }
+  }
+
+  /** A steer runs as a turn inside the one it joins: the group shows as working until the last of them ends. */
+  private countGroupTurn(sessionId: string, step: 1 | -1): void {
+    const before = this.groupTurns.get(sessionId) ?? 0;
+    const after = Math.max(0, before + step);
+    if (after) this.groupTurns.set(sessionId, after); else this.groupTurns.delete(sessionId);
+    if ((before > 0) !== (after > 0)) this.publishQuietly({ type: "typing", sessionId, active: after > 0 });
   }
 
   private joinTurn(event: Extract<WatchEvent, { type: "turn.join" }>): void {

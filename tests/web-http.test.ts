@@ -54,7 +54,7 @@ beforeEach(async () => {
       if (input.method === "request") return channel.request(input.requestId);
       if (input.method === "dismiss") return channel.resolveInterrupted(input.requestId, "dismissed");
       if (input.method === "compact") return channel.requestCompact();
-      if (input.method === "stop") return channel.stopOwnerTurn();
+      if (input.method === "stop") return channel.stopOwnerTurn(input.sessionId);
       if (input.method === "task-action") return channel.taskAction(input.sessionId, input.taskId, input.action);
       if (input.method === "task") return channel.task(input.sessionId, input.taskId, input.output);
       if (input.method === "usage") return channel.usage(input.refresh);
@@ -620,6 +620,19 @@ describe("local HTTP boundary", () => {
     expect(stop).toHaveBeenCalledWith("dm:owner");
     stop.mockResolvedValueOnce("nothing-running");
     expect(JSON.parse((await post(mutationHeaders())).text)).toEqual({ stopped: false, outcome: "nothing-running" });
+  });
+  it("stop reaches a group's running turn by the group's conversation id; a conversation the catalog does not show is refused", async () => {
+    const stop = vi.fn(async (_key: string): Promise<WebStopResult["outcome"]> => "stopped");
+    (channel as unknown as { stopTurn: typeof stop }).stopTurn = stop;
+    (channel as unknown as { sessionKeys: () => string[] }).sessionKeys = () => ["dm:owner", "telegram:-1"];
+    const group = bootstrap.sessions.find((s) => s.kind === "group")!;
+    const ok = await web.send("POST", "/api/v1/stop", { sessionId: group.id });
+    expect(ok.status).toBe(200);
+    expect(JSON.parse(ok.text)).toEqual({ stopped: true, outcome: "stopped" });
+    expect(stop).toHaveBeenCalledWith("telegram:-1");
+    const unknown = await web.send("POST", "/api/v1/stop", { sessionId: webSessionId("telegram:-2") });
+    expect(unknown.status).toBe(403); expect(JSON.parse(unknown.text)).toEqual({ error: "owner_dm_only" });
+    expect(stop).toHaveBeenCalledTimes(1);
   });
   it("a task action needs the owner conversation, and reaches the task by its id", async () => {
     const stop = vi.fn(async (_key: string, _taskId: string) => true);

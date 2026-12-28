@@ -120,7 +120,7 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
 | `attachment-document-in` | covered | covered | `chat-media.e2e.ts` |
 | `attachment-video-in` | covered | covered | not covered: no browser test sends a video |
 | `send-fails-once` | covered | covered | n/a: no provider send to fail |
-| `send-fails-for-good` | covered (pins CJ3) | covered (pins CJ3) | n/a: no provider send to fail |
+| `send-fails-for-good` | covered | covered | n/a: no provider send to fail |
 | `send-ambiguous` | covered | covered | n/a: no provider send to fail |
 | `send-gateway-5xx` | covered | n/a: an RPC error is assumed to mean nothing sent | n/a: no provider send to fail |
 | `provider-busy` | covered | covered | n/a: no provider to be busy |
@@ -130,14 +130,14 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
 | `restart-during-photo-download` | covered | n/a: a still-downloading attachment is not modelled | n/a: uploads before it sends |
 | `queued-behind-media-crash` | covered (pins a stated cost) | n/a: imsg acknowledges after the hand-off | n/a: journals before it answers |
 | `restart-after-ack` | covered | covered | n/a: no transport acknowledgement |
-| `kill-after-reply` | covered (pins CJ1) | covered (pins CJ1) | not covered: no browser test kills the daemon mid-turn |
+| `kill-after-reply` | covered (pins CJ1: not in the transcript) | covered (pins CJ1: not in the transcript) | not covered: no browser test kills the daemon mid-turn |
 | `stop-after-reply` | covered | covered | not covered: no browser test restarts the daemon mid-turn |
 
 In all, 41 journeys. Telegram runs 36 and iMessage 34. On the web, 10 are covered by a browser test, 8 are not covered, and 23 do not apply.
 
 Of the 8 web cells marked not covered, two are worth a browser test, written separately from this table:
 - `dm-silent`: NO_REPLY has leaked into the web history before.
-- `kill-after-reply`: CJ1 applies to a web turn as much as to a chat app's.
+- `kill-after-reply`: CJ1 applies to a web turn as much as to a chat app's, and a web request has no inbox row for the going-out mark.
 
 What each journey asserts is its title in `JOURNEYS` and the comments in its body. Notes:
 
@@ -153,6 +153,7 @@ What each journey asserts is its title in `JOURNEYS` and the comments in its bod
 - **A stated cost, end to end**: `queued-behind-media-crash` shows the loss window that `TelegramChannel.ingest` and `docs/ingress-recovery-invariants.md` describe. A slow video and a text queued behind it in the same chat are both confirmed to Telegram before either reaches the inbox, so a crash then loses both. It is not counted as a finding here because it is already documented.
 - **A Telegram 5xx is ambiguous** (`send-gateway-5xx`): Telegram can answer a send it carried out with a gateway or backend error, so only a 4xx `GrammyError` (429 included) is a refusal, marked nothing sent and definite (`isRefusal` in `telegram.ts`); a 5xx is handled as a timeout is. What that costs: the block is not sent again, so one that really failed on a 5xx stays undelivered; it is recorded `[delivery failed]`, and the session's next turn is told it may or may not have arrived; a photo whose send failed on a 5xx does not have its caption sent again as text (`provablyUndelivered`). An owner notice is the exception: any failed send, a 5xx or a timeout included, is handed to the owner's next chat (`sendOwnerNotice`), since a notice twice costs little and a missing one leaves the owner unaware.
 - **An imsg watch with no cursor** (`watch-dies-before-first-row`): with no row handled yet, or a cursor file that would not read, the first subscribe reads `SELECT MAX(ROWID) FROM message` (Tomo's own rows included) and passes it as `since_rowid`, and every later subscribe with no cursor reuses that value (`firstSubscribeFloor` in `imsg-rpc.ts`). A value above 0 is persisted as the cursor, so a daemon restart starts from it too; over an unreadable cursor file it is kept in memory only. While chat.db cannot be read the subscribe has no `since_rowid` (imsg's "now"), and a row that arrives during a restart before the first row is then not replayed.
+- **A reply refused twice** (`send-fails-for-good`): a block whose send is refused with nothing sent, re-sent once and refused again, is recorded `[delivery failed]` and the session's next turn is told. The owner hears of it at once on another of their chats that is up (`OwnerNotices.tellReplyUndelivered`): one short notice per reply, never its text, saying which app refused it and, with the web UI on, that the conversation there holds it. Never on the app that refused it, and nothing more when no other chat is up. A group's reply refused twice is told to the owner in private, naming the group, never in another chat. A notice that fails is only logged (CJ3, fixed).
 - **Ack points**: for Telegram, the next `getUpdates` offset past the update. For iMessage, the watch cursor file past the row. `restart-before-ack` kills between the agent's custody and that point (`JourneyHarness.killAfterCustody`).
 
 ## Findings
@@ -161,25 +162,17 @@ Pinned with `pinnedJourney("<id>")`, so a fix fails the pin and says to update t
 
 | Id | Finding | Severity | Likelihood |
 |---|---|---|---|
-| CJ1 | A reply that went out is recorded only when its turn ends, so a crash anywhere in the rest of the turn makes the restart's wake read "nothing sent" | Low to medium | Low |
-| CJ3 | A reply the provider refused twice leaves the owner in silence until they write again | Low | Low |
+| CJ1 | A reply that went out is recorded only when its turn ends, so after a crash in the rest of the turn the workspace transcript (recall, search, the web history) lacks it | Low | Low |
 
 ### CJ1: a delivered block is unrecorded until the turn ends
 
-- **Sequence**: a turn ships a text block (`deliverBlock`), then keeps working: tool calls, memory writes, or more text. Per-block transcript entries are deferred, and the turn's one entry for the whole response is written after the `result` event (`recordWholeResponse` in `turn-runner.ts`). An independent review confirmed this from the code. The process then exits uncleanly (crash, kill, OOM, power) before that write. At the next start the inbox note says the record "showed nothing sent after it", and the wake answers again.
-- **Owner sees**: an answer, then trailing memory or tool work, then an unclean exit, then the same answer again from the wake. Nothing is lost. A clean stop records what went out first, so it is not affected (`stop-after-reply`). The wake prompt asks the model to check its own SDK conversation, which does hold the reply. The scripted model cannot follow that, so the second answer in the pin is partly an artefact of the fake model. The missing record is real product behaviour.
-- **How it relates to F10** (`docs/ingress-recovery-invariants.md`): F10 describes this outcome. Its window is the rest of the turn after the first delivered block, not only the time between a send and its append. F10 there is corrected to say so.
+- **Sequence**: a turn ships a text block (`deliverBlock`), then keeps working: tool calls, memory writes, or more text. Per-block transcript entries are deferred, and the turn's one entry for the whole response is written after the `result` event (`recordWholeResponse` in `turn-runner.ts`). The process then exits uncleanly (crash, kill, OOM, power) before that write.
+- **The wake is warned**: before each send the inbox marks the turn's rows as having a reply going out (`DurableInbox.markReplyGoingOut`), so the restart's interrupted note says a reply had been going out before its record was written, that the owner may have it in whole or in part, and not to answer from the start but to continue from what the model's own conversation shows, or to ask whether it arrived. The model's own conversation (the SDK session the wake resumes) normally holds the blocks it wrote. A clean stop records what went out first (`stop-after-reply`). See F10 in `docs/ingress-recovery-invariants.md`.
+- **Still open**: the workspace transcript does not hold the blocks sent in a turn killed before it ended, so recall, search and the web history lack them. In the web history the owner sees their message with no reply after it, then the wake's reply (a continuation, or a line saying a restart interrupted Tomo and asking whether the reply arrived); the reply itself is only in Telegram or iMessage.
+- **Owner sees**: in the chat app, the reply, then after the restart the wake's continuation or question, not the same answer again from the start (the scripted model in the harness answers whatever it is told, so the pin checks the warning, not what a real model writes).
 - **Reach**: an unclean exit during any turn that keeps working after its first delivered block.
-- **Fix** (S): write each delivered block's transcript entry when its send settles. `recordedAny` already stops the whole-response write from adding a second copy.
-- **Tests**: `kill-after-reply` (both channels).
-
-### CJ3: a reply refused twice leaves the owner in silence
-
-- **Sequence**: a block's send is refused (nothing sent), re-sent once, and refused again. It is recorded `[delivery failed]`, and a note for the model is queued for the session's next turn. Nothing else happens until the owner writes again.
-- **Owner sees**: no answer, and no notice, until they write again. Then the model is told and may send it again.
-- **Reach**: two definite refusals about a second apart, for example a Telegram bot blocked and unblocked, or Messages signed out.
-- **Fix** (S): send the owner a short notice on another of their channels, if one is up. The owner's other app could carry it.
-- **Tests**: `send-fails-for-good` (both channels).
+- **Fix** for what stays open (M): record each delivered block when its send settles; that needs the superseded-block rule, the browser's merge of live blocks and every reader of the transcript to take per-block entries.
+- **Tests**: `kill-after-reply` (both channels: the transcript empty before the kill, pinned; the wake warned, and no `delivered-twice:`).
 
 ### Observed, not counted as defects
 

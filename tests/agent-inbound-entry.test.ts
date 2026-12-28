@@ -18,6 +18,7 @@ import {
 } from "./helpers/agent-harness.js";
 import { GROUP_PROMPT_MARK, SHARED_PROMPT_MARK } from "./helpers/agent-mocks.js";
 import type { IncomingMessage } from "../src/channels/types.js";
+import { rawSessionKey } from "../src/sessions/keys.js";
 
 installAgentTestHooks();
 
@@ -709,6 +710,37 @@ describe("single message: attachments and web", () => {
     await agent.stop();
   });
 
+  it("a summoned group member's image and document reach the turn on the owner's session, and the model sees them", async () => {
+    const { agent, tg, seen } = setup({ passiveGroups: {} });
+    await seed(agent, tg, seen);
+    internals(agent).router.summonGroup("telegram", GROUP_CHAT);
+    mockSdk.userContents.length = 0;
+    await tg.simulateMessage({ ...groupFrom("other", "@tomo SUMMONED-FILES"),
+      images: [{ data: "aW1n", mediaType: "image/png" }], documents: [{ data: "ZG9j", mediaType: "application/pdf", filename: "a.pdf" }] });
+    await drainQueue(agent);
+    expect(seen.map((s) => ({ key: s.key, attachments: s.attachments }))).toEqual([{ key: OWNER_KEY, attachments: {
+      images: [{ data: "aW1n", mediaType: "image/png" }],
+      documents: [{ data: "ZG9j", mediaType: "application/pdf", filename: "a.pdf" }],
+    } }]);
+    expect(mockSdk.userContents.flat().map((block) => block.type).filter((type) => type !== "text").sort()).toEqual(["document", "image"]);
+    await agent.stop();
+  });
+
+  it("a group member's image and document reach the group's own turn, and the model sees them", async () => {
+    const { agent, tg, seen } = setup({ passiveGroups: {} });
+    mockSdk.userContents.length = 0;
+    await tg.simulateMessage({ ...groupFrom("other", "@tomo GROUP-FILES"),
+      images: [{ data: "aW1n", mediaType: "image/png" }], documents: [{ data: "ZG9j", mediaType: "application/pdf", filename: "a.pdf" }] });
+    await drainQueue(agent);
+    expect(seen.map((s) => ({ key: s.key, attachments: s.attachments }))).toEqual([{ key: GROUP_KEY, attachments: {
+      images: [{ data: "aW1n", mediaType: "image/png" }],
+      documents: [{ data: "ZG9j", mediaType: "application/pdf", filename: "a.pdf" }],
+    } }]);
+    expect(ranOn("GROUP-FILES")).toEqual([{ session: GROUP_KEY, variant: "group" }]);
+    expect(mockSdk.userContents.flat().map((block) => block.type).filter((type) => type !== "text").sort()).toEqual(["document", "image"]);
+    await agent.stop();
+  });
+
   it("the owner's web message carries its request id", async () => {
     const { agent, seen } = setup();
     const web = new MockChannel("web");
@@ -1244,6 +1276,48 @@ describe("steered message", () => {
         },
       ]
     `);
+    await agent.stop();
+  });
+});
+
+describe("a legacy DM key, while the owner's adoption of it is deferred", () => {
+  const LEGACY_KEY = rawSessionKey("telegram", OWNER_CHAT);
+  /** A per-channel session from before dm: keys whose adoption cannot be saved now: the router keeps routing the owner to it. */
+  function deferAdoption(agent: AgentInstance): void {
+    const parts = agentInternals(agent);
+    parts.sessions.setSdkSessionId(LEGACY_KEY, "sdk-legacy");
+    vi.spyOn(parts.ownerAdoption, "adoptLegacySession").mockImplementation(() => { throw new Error("registry unreadable"); });
+  }
+
+  it("the owner's DM runs on the legacy key, and its reply goes to the chat the owner wrote from", async () => {
+    const { agent, tg, seen } = setup();
+    deferAdoption(agent);
+    mockSdk.responseFn = () => "LEGACY-REPLY";
+    await tg.simulateMessage(ownerDm("LEGACY-HELLO"));
+    await drainQueue(agent);
+    expect(seen.map((s) => ({ key: s.key, reply: s.reply })))
+      .toEqual([{ key: LEGACY_KEY, reply: { channel: "telegram", chatId: OWNER_CHAT, replyToMessageId: undefined } }]);
+    expect(tg.delivered.map((d) => [d.chatId, d.text])).toEqual([[OWNER_CHAT, "LEGACY-REPLY"]]);
+    expect(ranOn("LEGACY-HELLO")).toEqual([{ session: LEGACY_KEY, variant: "full" }]);
+    await agent.stop();
+  });
+
+  it("the owner's DM steered into a running turn on the legacy key, as on dm:", async () => {
+    const { agent, tg, seen } = setup();
+    deferAdoption(agent);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    mockSdk.responseFn = async (text) => { if (text.includes("HOLD")) await gate; return "ok"; };
+    await tg.simulateMessage(ownerDm("HOLD"));
+    await waitFor(() => expect(ranOn("HOLD")).toHaveLength(1));
+    await tg.simulateMessage(ownerDm("STEERED"));
+    await waitFor(() => expect(seen).toHaveLength(2));
+    release();
+    await drainQueue(agent);
+    expect(seen.map((s) => ({ key: s.key, steer: s.steer, steerAudience: s.steerAudience }))).toEqual([
+      { key: LEGACY_KEY, steer: false, steerAudience: [LEGACY_KEY] },
+      { key: LEGACY_KEY, steer: true, steerAudience: [LEGACY_KEY] },
+    ]);
     await agent.stop();
   });
 });

@@ -85,7 +85,7 @@ export function submitCredential(id: string, input: WebCredentialSubmit, bootstr
   return mutate<WebCredentialResult>(`/credentials/${encodeURIComponent(id)}`, "POST", input, bootstrap, refresh);
 }
 
-/** The owner conversation's turn, or the space's `sessionId` names. */
+/** The owner conversation's turn, or the space's or group's `sessionId` names. */
 export function stopTurn(bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>, sessionId?: string): Promise<WebStopResult> {
   return mutate<WebStopResult>("/stop", "POST", sessionId ? { sessionId } : {}, bootstrap, refresh);
 }

@@ -279,6 +279,25 @@ describe("a reply written and never sent", () => {
     await agent.stop();
   });
 
+  it("is not asked for when the owner stopped the turn: no reminder turn, no notice", async () => {
+    const { agent, tg } = await boot();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    mockSdk.responseFn = async () => { await held; return "too late"; };
+    await tg.simulateMessage(groupMsg("what is it?"));
+    await waitFor(() => expect(prompts(GROUP)).toHaveLength(1));
+    // The turn has written text of its own when the Stop comes (the events are read in order).
+    mockSdk.queryControllers.at(-1)!.pushEvent({ type: "assistant", message: { content: [{ type: "text", text: "The answer is" }] } });
+    await expect(agent.stopTurn(GROUP)).resolves.toBe("stopped");
+    release();
+    await drainQueue(agent);
+
+    await expectNoChangeFor(() => expect(prompts(GROUP)).toHaveLength(1));
+    expect(tg.delivered).toEqual([]);
+    expect(transcript(GROUP).map((m) => m.content).join("\n")).toContain("The answer is");
+    await agent.stop();
+  });
+
   it("is dropped without a notice when the reminder turn answers NO_REPLY", async () => {
     const { agent, tg } = await boot();
     mockSdk.responseFn = (text) => (isNudge(text) ? "NO_REPLY" : "Hmm, nothing to add.");

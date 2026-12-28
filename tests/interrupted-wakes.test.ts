@@ -13,6 +13,8 @@ type Channel = import("../src/channels/types.js").Channel;
 
 const OWNER = "dm:owner";
 const GROUP = "telegram:-1001";
+/** The owner's per-channel DM key from before dm: keys. */
+const LEGACY = "telegram:12345";
 const INTERRUPTED = '<tomo-event type="inbox" name="interrupted">Message 1 — hi</tomo-event>';
 
 /**
@@ -80,6 +82,16 @@ describe("InterruptedWakes", () => {
     expect(s.runs[0]!.prompt).toContain("In a group where you only listen, nothing is owed unless you were addressed.");
     // A reply the record lost (F10): the model's own conversation still has it.
     expect(s.runs[0]!.prompt).toContain("If your own conversation shows a reply you wrote to a message, take it that it arrived unless the note says it was not delivered");
+    expect(s.stored.size).toBe(0);
+  });
+
+  it("wakes a legacy DM key, live while the owner's adoption of it is deferred, as the owner's session is woken", async () => {
+    const s = setup({ [LEGACY]: mark({ replyTarget: { channelName: "telegram", chatId: "12345" }, inbound: { channel: "telegram", chatId: "12345", isGroup: false } }) });
+    s.notes.set(LEGACY, [INTERRUPTED]);
+    s.wakes.wakeAfterStart(none, { countAttempts: true });
+    expect(s.tasks.map((t) => t.key)).toEqual([LEGACY]);
+    await s.runAll();
+    expect(s.runs.map((r) => [r.key, r.target.channel.name, r.target.chatId])).toEqual([[LEGACY, "telegram", "12345"]]);
     expect(s.stored.size).toBe(0);
   });
 
@@ -190,6 +202,7 @@ describe("InterruptedWakes", () => {
   for (const [what, marks, over, replay] of [
     ["a sub-session", { "task:t1": mark() }, {}, none],
     ["a space", { "space:s1": mark() }, {}, none],
+    ["a private chat's raw key with no owner configured (no DM is admitted then)", { [LEGACY]: mark() }, { router: { isAllowed: () => true, ownerSessionKey: () => undefined } }, none],
     ["a session a replayed message of its own reads first", { [OWNER]: mark() }, {}, { ...none, replayedOn: new Set([OWNER]) }],
     ["a message too old to answer", { [OWNER]: mark({ receivedAt: Date.now() - 7 * 60 * 60_000 }) }, {}, none],
     ["a passive group's message that did not address Tomo", { [GROUP]: groupMark({ mentioned: false }) }, {}, none],
@@ -200,6 +213,8 @@ describe("InterruptedWakes", () => {
   ] as const) {
     it(`no wake for ${what}: the mark is cleared and the note left for the next turn`, () => {
       const s = setup(marks, over as Partial<Deps>);
+      // Each marked session owes a fresh note, so only the reason named here stops the wake.
+      for (const key of Object.keys(marks)) if (!s.notes.has(key)) s.notes.set(key, [INTERRUPTED]);
       s.wakes.wakeAfterStart(replay, { countAttempts: true });
       expect(s.tasks).toEqual([]);
       expect(s.inbox.countWake).not.toHaveBeenCalled();
@@ -355,6 +370,8 @@ describe("InboxReplay: the interrupted note and its wake mark", () => {
       expect(r2.marked).toEqual([]);
       expect(r2.note(OWNER)).toContain(SUMMONED_GROUP_IN_NOTE.trim());
     }
+    // A legacy DM key has a chat of its own: woken as dm: is.
+    expect(replay([row("l", LEGACY)], []).marked).toEqual([LEGACY]);
     // Known as a group's by its chat even where the message does not say so.
     expect(replay([{ ...groupOnOwner, message: { ...groupOnOwner.message, isGroup: undefined } }], []).marked).toEqual([]);
     // A summoned group's message replayed on the owner's session is not the owner's audience.

@@ -25,7 +25,7 @@ afterAll(() => {
 });
 
 const put = (rel: string, body: string) => { mkdirSync(join(WS, "memory", rel, ".."), { recursive: true }); writeFileSync(join(WS, "memory", rel), body); };
-put("MEMORY.md", "- 2026-01-01 [said] SHARED-CORE-LINE\n- 2026-01-02 [said] PRIVATE-LINK-LINE, [health](private/health.md)\n");
+put("MEMORY.md", "- 2026-01-01 [said] SHARED-CORE-LINE\n- 2026-01-02 [said] PRIVATE-LINK-LINE, [health](private/health.md)\n- 2026-01-04 [said] PLAIN-MENTION-LINE, see private/health.md\n");
 put("private/MEMORY.md", "- 2026-01-03 [said] PRIVATE-CORE-LINE\n");
 put("private/health.md", "---\ndescription: PRIVATE-FILE-DESCRIPTION\n---\n- x\n");
 put("private/people/kim.md", "---\nname: Private Kimberly\n---\n");
@@ -52,5 +52,9 @@ describe("the prompt variants", () => {
     for (const name of ["shared", "group"] as const) {
       expect(PRIVATE.filter((marker) => variants[name].includes(marker)), name).toEqual([]);
     }
+  });
+
+  it("all keep a MEMORY.md line that names a private file in plain text: only a line linking into private/ is dropped", () => {
+    for (const [name, prompt] of Object.entries(variants)) expect(prompt, name).toContain("PLAIN-MENTION-LINE, see private/health.md");
   });
 });

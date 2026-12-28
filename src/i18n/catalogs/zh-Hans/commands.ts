@@ -22,6 +22,7 @@ export const commands = {
     done_other: "↩️ 上下文已回退到最近 {{count}} 条用户消息之前{{target}}。{{moved}}{{stopped}}发送修改后的请求即可继续。聊天记录会保留，已完成的操作和文件改动不会撤销。",
   },
   newSession: "🆕 已开始新的 session。",
+  newSummoned: "⚠️ 这个群已召唤了主 session，这里的对话就是你的私聊：要重新开始，请在私聊里发送 /new。先 /dismiss 可把群交回给它自己的 session。",
   model: {
     ownerOnly: "⚠️ 只有 owner 能切换模型。",
     current: "🧠 当前模型：{{model}}\n\n切换：/model <名称>\n",

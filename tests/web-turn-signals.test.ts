@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { TOOL_PROGRESS_EVERY_MS } from "../src/channels/web.js";
-import { useWebChannels, type WebChannelOptions } from "./helpers/web-channel.js";
+import { TEST_OWNER, useWebChannels, type WebChannelOptions } from "./helpers/web-channel.js";
+import { rawSessionKey } from "../src/sessions/keys.js";
+import { selectOwnerSessionKey } from "../src/web/data.js";
+import { webSessionId } from "../src/web/owner.js";
 import type { SdkSignal } from "../src/agent/sdk-signals.js";
 import type { WebStopResult } from "../src/web/protocol.js";
 
@@ -79,6 +82,41 @@ describe("Stop from the browser", () => {
     outcome = "still-running";
     await expect(channel.stopOwnerTurn()).resolves.toEqual({ stopped: false, outcome: "still-running" });
     expect(keys).toEqual(["dm:owner", "dm:owner", "dm:owner"]);
+  });
+
+  it("stops a group's turn by the group's own conversation id: only a group the catalog shows, and only with an owner", async () => {
+    const keys: string[] = [];
+    const options: WebChannelOptions = { sessionKeys: () => ["dm:owner", "telegram:-100"], stop: async (key) => { keys.push(key); return "stopped"; } };
+    const { channel } = setup(options);
+    await expect(channel.stopOwnerTurn(webSessionId("telegram:-100"))).resolves.toEqual({ stopped: true, outcome: "stopped" });
+    await expect(channel.stopOwnerTurn(webSessionId("telegram:-200"))).rejects.toMatchObject({ status: 404, code: "session_not_found" });
+    await expect(webChannel(options, null).channel.stopOwnerTurn(webSessionId("telegram:-100"))).rejects.toMatchObject({ status: 409, code: "owner_setup_required" });
+    expect(keys).toEqual(["telegram:-100"]);
+  });
+
+  it("shows a group as working while any of its turns runs, a steer's inside the one it joined included, so the read-only view can offer Stop", () => {
+    const { bus, events } = setup();
+    const group = webSessionId("telegram:-100");
+    const turn = (type: "turn.start" | "turn.end") => bus.publish(type === "turn.start"
+      ? { type, sessionKey: "telegram:-100", source: "user" }
+      : { type, sessionKey: "telegram:-100", source: "user", ok: true, durationMs: 1 });
+    turn("turn.start"); turn("turn.start"); turn("turn.end");
+    expect(events.filter((event) => event.type === "typing")).toEqual([{ type: "typing", sessionId: group, active: true }]);
+    turn("turn.end"); turn("turn.end");
+    expect(events.filter((event) => event.type === "typing")).toEqual([{ type: "typing", sessionId: group, active: true }, { type: "typing", sessionId: group, active: false }]);
+    // The owner's conversation shows its turns by their requests, not this way.
+    bus.publish({ type: "turn.start", sessionKey: "dm:owner", source: "user" });
+    expect(events.filter((event) => event.type === "typing")).toHaveLength(2);
+  });
+
+  it("stops the owner's lone legacy DM key while it has no dm: key, and the dm: key once it has one", async () => {
+    const keys: string[] = [];
+    let registry = [rawSessionKey("telegram", "test-owner"), "telegram:-100"];
+    const { channel } = setup({ ownerKey: () => selectOwnerSessionKey(TEST_OWNER, registry), stop: async (key) => { keys.push(key); return "stopped"; } });
+    await expect(channel.stopOwnerTurn()).resolves.toEqual({ stopped: true, outcome: "stopped" });
+    registry = [...registry, "dm:owner"];
+    await channel.stopOwnerTurn();
+    expect(keys).toEqual([rawSessionKey("telegram", "test-owner"), "dm:owner"]);
   });
 
   it("is refused without an owner or a stop hook, and a failing hook reads as could not stop, never as nothing running", async () => {

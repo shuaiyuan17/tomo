@@ -120,7 +120,7 @@ describe("buildSessionPrompt", () => {
 describe("sessionShellEnv", () => {
   /** What only the Claude child gets (buildSdkEnv), on top of the shared part. */
   const CLAUDE_ONLY = [
-    "CLAUDE_CODE_DISABLE_FILE_MENTIONS", "CLAUDE_CODE_DISABLE_CRON", "CLAUDE_CODE_EAGER_FLUSH", "CLAUDE_CODE_SILENT_TURN_REMINDER", "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+    "CLAUDE_CODE_DISABLE_FILE_MENTIONS", "CLAUDE_CODE_DISABLE_CRON", "CLAUDE_CODE_EAGER_FLUSH", "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
     "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS",
     "DISABLE_AUTO_COMPACT", "ENABLE_PROMPT_CACHING_1H", "MCP_TOOL_TIMEOUT",
     // The credential names it strips, and the API key it sets (cli-credential-env.ts).

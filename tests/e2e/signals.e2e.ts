@@ -8,7 +8,7 @@ vi.mock("../../src/workspace/index.js", async () => (await import("../helpers/ag
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, installAgentTestHooks, mockConfig, mockSdk } from "../helpers/agent-harness.js";
+import { Agent, MockChannel, SessionStore, installAgentTestHooks, makeMsg, mockConfig, mockSdk } from "../helpers/agent-harness.js";
 import { webPort } from "../helpers/e2e-web.js";
 import { IPHONE_14 } from "../helpers/e2e-devices.js";
 import { WebChannel } from "../../src/channels/web.js";
@@ -19,6 +19,7 @@ import { boxValue, settledBox } from "../helpers/e2e-box.js";
 installAgentTestHooks();
 let agent: Agent;
 let channel: WebChannel;
+let telegram: MockChannel;
 let supervisor: WebSupervisor;
 let browser: Browser;
 let url: string;
@@ -31,7 +32,8 @@ beforeEach(async () => {
   channel = new WebChannel(mockConfig.owner, undefined, { stop: (key) => agent.stopTurn(key),
     models: { view: (key) => agent.webModelView(key), switch: (key, model, from) => agent.switchModelFromWeb(key, model, from) } });
   supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0 });
-  channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(new MockChannel("telegram"));
+  telegram = new MockChannel("telegram");
+  channel.attach(supervisor); agent.addChannel(channel); agent.addChannel(telegram);
   await channel.start();
   url = `http://127.0.0.1:${(await webPort(supervisor))}`;
 });
@@ -109,6 +111,32 @@ it("shows what the SDK reports about a running turn, stops it, and offers the ne
   await page.evaluate(() => { window.location.hash = "study/model"; });
   await browserExpect(page.getByRole("tab", { name: "Model" })).toHaveAttribute("aria-selected", "true");
   await browserExpect(page.getByText("claude-sonnet-5[1m]").first()).toBeVisible();
+});
+
+it("a group's turn can be stopped from its read-only conversation; the group hears nothing", async () => {
+  const group = "telegram:-1";
+  const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
+  store.setChatTitle(group, "Test group");
+  store.append(group, { role: "user", content: "A shared group note.", channel: "telegram", timestamp: Date.now() });
+  (channel as unknown as { sessionKeys: () => string[] }).sessionKeys = () => ["dm:owner", group];
+  const page = await open({ viewport: { width: 1440, height: 900 } });
+  await page.getByRole("button", { name: /^Session/ }).click();
+  await page.getByRole("menuitemradio", { name: /Test group/ }).click();
+  await browserExpect(page.getByText("A shared group note.", { exact: true })).toBeVisible();
+  await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toBeDisabled();
+  const stop = page.getByRole("button", { name: "Stop Tomo" });
+  await browserExpect(stop).toHaveCount(0);
+
+  const release = heldTurn();
+  await telegram.simulateMessage(makeMsg({ chatId: "-1", isGroup: true, isMentioned: true, senderId: "555", senderName: "Robin", text: "@tomo the long thing" }));
+  await stop.click();
+  await browserExpect.poll(() => mockSdk.interrupts).toBe(1);
+  release("never delivered");
+  // The turn is over: Stop goes, the line says how it ended, and nothing was said in the group.
+  await browserExpect(stop).toHaveCount(0);
+  await browserExpect(page.locator(".feedback")).toHaveText("Stopped");
+  expect(telegram.delivered).toEqual([]);
+  expect(mockSdk.promptsBySession.map((p) => p.sessionKey)).toEqual([group]);
 });
 
 it("names a typed API error instead of a bare failure, until the next message", async () => {

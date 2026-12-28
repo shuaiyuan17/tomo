@@ -8,6 +8,7 @@ vi.mock("../src/logger.js", () => ({
 }));
 
 import type { Channel } from "../src/channels/types.js";
+import { rawSessionKey } from "../src/sessions/keys.js";
 import { closeSharedTomoDbs, relaxDurabilityForTests, sharedTomoDb } from "../src/db/index.js";
 import { setMeta } from "../src/db/legacy.js";
 import type { TurnOutcome } from "../src/agent/turn-outcome.js";
@@ -138,6 +139,14 @@ describe("UsageLimitWakes: arming", () => {
   it("the owner's session, a task and a space are never armed", () => {
     const w = world();
     for (const key of ["dm:owner", "task:abc", "space:xyz"]) w.wakes.missed(key, { detail: LIMIT_1 }, from(GROUP_A));
+    expect(w.store.load().size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a legacy DM key, live while the owner's adoption of it is deferred, is never armed either, as dm: is not", () => {
+    const w = world();
+    const legacy = rawSessionKey("telegram", "12345");
+    w.wakes.missed(legacy, { detail: LIMIT_1 }, from(legacy));
     expect(w.store.load().size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
   });

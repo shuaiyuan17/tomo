@@ -46,12 +46,12 @@ const REMOVED = ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_PLUGIN_
 /** Today's behaviour, pinned: a fix flips one and its test says so. */
 const PINNED = {
   /** Names Tomo sets that this CLI does not read. */
-  unreadNames: ["CLAUDE_CODE_SILENT_TURN_REMINDER"],
+  unreadNames: [] as string[],
   /**
    * A task's turn that ends with no text is answered by the CLI with "Your
-   * previous response had no visible output": the re-prompt Tomo's
-   * `CLAUDE_CODE_SILENT_TURN_REMINDER=0` was meant to stop. Neither that name
-   * nor the `_TURNS`, `_SECONDS` and `_TEXT` names this CLI reads stop it.
+   * previous response had no visible output". No name this CLI reads stops it
+   * (`CLAUDE_CODE_SILENT_TURN_REMINDER_TURNS`, `_SECONDS` and `_TEXT` do not),
+   * so Tomo sets none; docs/cli-contract.md, finding 6.
    */
   taskGetsSilentTurnReminder: true,
 };
@@ -163,7 +163,7 @@ describe("what each setting does, against a control with Tomo's choice undone", 
     expect(await subagentTools({ CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: undefined }), "control: without the cap a subagent can spawn").toContain("Agent");
   });
 
-  it("CLAUDE_CODE_SILENT_TURN_REMINDER=0 (a task): a turn with no text still gets the CLI's re-prompt", async () => {
+  it("a task's turn with no text gets the CLI's re-prompt, which no name Tomo could set turns off", async () => {
     const api = await fakeApi();
     const s = openTomoSession(api, TASK);
     s.send("go");

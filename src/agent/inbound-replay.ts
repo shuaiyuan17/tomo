@@ -6,7 +6,7 @@ import { ownerT, type OwnerText } from "../i18n/index.js";
 import { log } from "../logger.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
-import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, rawSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, sessionKind, rawSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import type { SessionMessage } from "../sessions/types.js";
 import { formatTomoEvent, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
 import { DELIVERY_FAILED_MARKER, DELIVERY_UNKNOWN_MARKER, NOT_DELIVERED_MARKER } from "./block-transcript.js";
@@ -197,7 +197,7 @@ export class InboxReplay {
       const newest = recs[recs.length - 1]!;
       const fromGroup = isDmSessionKey(key) && recs.some(fromGroupChat);
       const joins = this.pendingNotesQueue.peekNotes(key).some(isInterruptedNote);
-      const wake = (isDmSessionKey(key) && !fromGroup) || isGroupSessionKey(key)
+      const wake = hasChatToWake(key, this.router.ownerSessionKey()) && !fromGroup
         ? () => inbox.markWakeDueOrThrow(key, {
           replyTarget: { ...newest.resolution.replyTarget },
           inbound: { channel: newest.channel, chatId: newest.message.chatId, isGroup: newest.message.isGroup === true },
@@ -284,6 +284,19 @@ export class InboxReplay {
 const INBOX_NOT_PROCESSED_PREFIX = "[not processed";
 
 /** A row that came from a group's chat: on the owner's session, a summoned group's message. */
+/**
+ * May `key` be woken to answer a message a restart cut short: a session with a
+ * chat of its own. A legacy DM key is the owner's, live while its adoption is
+ * deferred, so only with an owner configured: with none, no DM is admitted.
+ */
+export function hasChatToWake(key: string, ownerKey: string | undefined): boolean {
+  switch (sessionKind(key)) {
+    case "owner-dm": case "group": return true;
+    case "raw": return ownerKey !== undefined;
+    case "task": case "space": return false;
+  }
+}
+
 const fromGroupChat = (rec: InboxRecord): boolean => rec.message.isGroup === true || isGroupSessionKey(rawSessionKey(rec.channel, rec.message.chatId));
 
 /** The note `replayInbox` writes for messages a restart cut short, as read back from pending notes (a marker may lead it). */

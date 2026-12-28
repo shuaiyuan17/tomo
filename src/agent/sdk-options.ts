@@ -463,13 +463,11 @@ function withMcpToolTimeout(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return env;
 }
 
-/** Env vars for a sub-session's child. The CLI's silent-turn reminder would
- *  push the model to task_reply, an unprompted message that wakes the main
- *  session; progress goes in task_plan / task_update. A task runs unattended,
- *  so its own subagents are capped: they cannot spawn more, and at most five
- *  run at once. */
+/** Env vars for a sub-session's child. A task runs unattended, so its own
+ *  subagents are capped: they cannot spawn more, and at most five run at once.
+ *  No name turns off the CLI's re-prompt after a turn with no text
+ *  (docs/cli-contract.md, finding 6). */
 const SUBSESSION_SDK_ENV = {
-  CLAUDE_CODE_SILENT_TURN_REMINDER: "0",
   CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1",
   CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: "5",
 } as const;

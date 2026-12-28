@@ -12,7 +12,7 @@ import { SessionStore, mockConfig, mockSdk } from "../helpers/agent-harness.js";
 import { browser, channel, page, url, useChatPage } from "./chat-harness.js";
 import { watchBus } from "../../src/watch/bus.js";
 import { solidPng } from "../helpers/png.js";
-import { expectSlide, frames, slideFrames } from "../helpers/motion-frames.js";
+import { expectSlide, slideFrames } from "../helpers/motion-frames.js";
 import { settledScroll } from "../helpers/e2e-box.js";
 
 /** One flick: another still on its way when the test goes on would scroll what it looks at. */
@@ -303,10 +303,24 @@ it("a jump-to-latest pill: shown a screen up, counts new messages without pullin
   await page.getByRole("button", { name: "2 new messages, jump to latest" }).focus();
   // Its words stay until it is gone (the count clears as soon as the view heads for the end): it never shrinks to its arrow.
   const wide = await page.locator("[data-slot=jump-to-latest]").evaluate((el) => Math.round(el.getBoundingClientRect().width));
-  const widths = await frames(page, "[data-slot=jump-to-latest]", "(el) => Math.round(el.getBoundingClientRect().width)", () => page.keyboard.press("Enter"), null);
-  const shown = widths.filter((w): w is number => w !== null);
-  expect(shown.length).toBeGreaterThan(1);
-  expect(Math.min(...shown)).toBe(wide);
+  // Read at every change to the page from the key press until it is gone, as the change is made (not on the frames a
+  // machine has time to draw): it leaves by fading (there, closed), with its words all the while.
+  await page.evaluate(() => {
+    const w = window as typeof window & { pill$: Array<{ state: string; width: number }>; pillGone$: boolean }; w.pill$ = []; w.pillGone$ = false;
+    const read = () => {
+      const el = document.querySelector<HTMLElement>("[data-slot=jump-to-latest]");
+      if (!el) { w.pillGone$ = true; watch.disconnect(); return; }
+      w.pill$.push({ state: el.dataset.state ?? "", width: Math.round(el.getBoundingClientRect().width) });
+    };
+    const watch = new MutationObserver(read);
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  await page.keyboard.press("Enter");
+  await browserExpect.poll(() => page.evaluate(() => (window as typeof window & { pillGone$: boolean }).pillGone$), { timeout: 10_000 }).toBe(true);
+  const states = await page.evaluate(() => (window as typeof window & { pill$: Array<{ state: string; width: number }> }).pill$);
+  const told = states.map((at) => `${at.state}:${at.width}`).join(" ");
+  expect(states.some((at) => at.state === "closed"), told).toBe(true);
+  expect(Math.min(...states.map((at) => at.width)), told).toBe(wide);
   // The jump has landed before the view is scrolled by hand below: a write to scrollTop ends a smooth
   // scroll where it is, short of the end, and from there the view follows nothing.
   await browserExpect.poll(() => history.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2);

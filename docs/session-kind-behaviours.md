@@ -51,6 +51,7 @@ A cell shows the file of the test that pins it. The data file has the exact test
 | Permission requests | agent-permissions | agent-permissions | agent-permissions | audience-matrix | audience-matrix | n/a |
 | Sub-session start | spawn-on-owners-word | group-subsessions | group-subsessions | audience-matrix | audience-matrix | n/a |
 | Cron | agent-cron | cron-mcp-tools | cron-mcp-tools | subsessions-agent | audience-matrix | owner-migration-golden |
+| A reply refused twice | reply-undelivered-notice | n/a | reply-undelivered-notice | reply-undelivered-notice | reply-undelivered-notice | reply-undelivered-notice |
 
 The legacy column: a raw DM key is history. The owner's messages run on `dm:`, which `tests/audience-matrix.test.ts` pins. A raw key stays live only while the owner's adoption of it is deferred, and it then behaves as the owner's private chat: the behaviours a turn on it has are pinned on it, and the rest are n/a.
 

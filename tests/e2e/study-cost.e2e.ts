@@ -16,7 +16,7 @@ import { WebChannel } from "../../src/channels/web.js";
 import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
 import type { WebCost } from "../../src/web/protocol.js";
-import { frames } from "../helpers/motion-frames.js";
+import { frames, holdNext } from "../helpers/motion-frames.js";
 
 installAgentTestHooks();
 const CATEGORY_KEYS = ["you", "background", "scheduled", "tasks"] as const;
@@ -233,11 +233,29 @@ it("Refresh turns its icon a whole turn (never snapping back from halfway); a pa
   const page = await open({ viewport: { width: 1280, height: 600 } });
   await browserExpect(page.getByRole("heading", { level: 1, name: "Cost" })).toBeAttached();
   const angle = "(el) => { const m = getComputedStyle(el).transform; if (!m || m === 'none') return 0; const [a, b] = m.slice(7, -1).split(',').map(Number); return Math.round(((Math.atan2(b, a) * 180 / Math.PI) + 360) % 360); }";
-  const turns = await frames(page, "#study [aria-label='Refresh'] svg", angle, async () => { await page.getByRole("button", { name: "Refresh", exact: true }).click(); await page.waitForTimeout(1_300); }, 0); // wait-ok: the spin is sampled while the refresh runs, for this long
-  // From one frame to the next the icon moves on a little (or wraps from 359 to 0): it never jumps back from halfway round.
-  const steps = turns.slice(1).map((v, i) => { const d = Math.abs((v ?? 0) - (turns[i] ?? 0)); return Math.min(d, 360 - d); });
-  expect(Math.max(...turns.map((v) => v ?? 0))).toBeGreaterThan(200);
-  expect(Math.max(...steps)).toBeLessThan(90);
+  const icon = "#study [aria-label='Refresh'] svg";
+  // A turn's start, its end, and the spin taken off the icon, in the order they come: events, however few frames the machine draws.
+  await page.evaluate((icon) => {
+    const w = window as typeof window & { spin$: string[] }; w.spin$ = [];
+    for (const type of ["animationstart", "animationiteration"]) document.addEventListener(type, (event) => {
+      if ((event as AnimationEvent).animationName === "spin" && (event.target as Element).matches(icon)) w.spin$.push(type);
+    }, true);
+    new MutationObserver(() => {
+      const el = document.querySelector(icon);
+      if (w.spin$.length && w.spin$.at(-1) !== "off" && !el?.classList.contains("animate-spin")) w.spin$.push("off");
+    }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
+  }, icon);
+  const turn = await holdNext<number>(page, icon, angle, { at: [0.75], name: "spin" });
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  // It turns: three quarters of the way through its turn, the icon is three quarters round.
+  expect((await turn.caught())?.readings[0]).toBeGreaterThan(200);
+  // The spin comes off only as a turn ends (the event of a turn ended, then the class gone): never from partway round.
+  const spin = () => page.evaluate(() => (window as typeof window & { spin$: string[] }).spin$);
+  await browserExpect.poll(async () => (await spin()).at(-1), { timeout: 10_000 }).toBe("off");
+  const seen = await spin();
+  expect(seen[0], seen.join()).toBe("animationstart");
+  expect(seen.at(-2), seen.join()).toBe("animationiteration");
+  await browserExpect(page.locator(icon)).toHaveCSS("transform", "none");
 
   // Read far down the Cost page, then switch page by the address (not a click): the new page's first frame is at its top.
   const panel = page.getByRole("tabpanel");

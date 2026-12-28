@@ -173,6 +173,14 @@ export const KIND_ROWS: KindRow[] = [
     space: MATRIX_TOOLS,
     legacyDm: p("owner-migration-golden.test.ts", "while an adoption is still pending, a raw-key cron job keeps running on the raw (legacy) session"),
   } },
+  { id: "reply-refused", behaviour: "A reply the channel refused twice", cells: {
+    ownerDm: p("reply-undelivered-notice.test.ts", "in the owner's conversation: told on the owner's other chat, never on the one that refused it, and without the reply"),
+    summoned: "n/a: a summoned group's turn replies in the owner's DM, so its reply is the owner's own (the owner `dm:` cell)",
+    group: p("reply-undelivered-notice.test.ts", "in a group: the owner is told in private which group, without the reply, never in another chat"),
+    task: p("reply-undelivered-notice.test.ts", "in a sub-session, a space or a legacy DM key: nothing"),
+    space: p("reply-undelivered-notice.test.ts", "in a sub-session, a space or a legacy DM key: nothing"),
+    legacyDm: p("reply-undelivered-notice.test.ts", "in a sub-session, a space or a legacy DM key: nothing"),
+  } },
 ];
 
 /** Cells that are not a well-formed decision: empty, a malformed value, a missing or stray column. */

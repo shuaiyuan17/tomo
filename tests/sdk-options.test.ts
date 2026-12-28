@@ -16,6 +16,8 @@ import { useMachineTempDir } from "./helpers/machine-temp-dir.js";
 import { buildSdkEnv, installedHooks, PRIVATE_MEMORY_GATE, sdkOptions, sessionHookArgs, usesLcmCompact } from "../src/agent/sdk-options.js";
 import { MEMORY_DIR } from "../src/workspace/index.js";
 import { TOMO_SESSION_KEY_ENV } from "../src/restart-reason.js";
+import { rawSessionKey, spaceSessionKey } from "../src/sessions/keys.js";
+import { SPACE_MEMORY_TOOL_NAMES } from "../src/mcp/memory-tools.js";
 
 // What sdkOptions() builds for a session: env, tools and connectors, the
 // settings the SDK is started with (auto memory, effort, no turn cap, thinking).
@@ -205,6 +207,28 @@ describe("buildSdkEnv: API-key routing", () => {
     mockConfig.lcm.groupCompactStyle = style;
     try {
       expect(usesLcmCompact(key)).toBe(expected);
+    } finally {
+      mockConfig.lcm.groupCompactStyle = "lcm";
+    }
+  });
+
+  it("a space is compacted by the SDK itself, with no LCM tool to answer a rollup with", () => {
+    resetConfig();
+    const space = spaceSessionKey("c1");
+    expect(usesLcmCompact(space)).toBe(false);
+    const options = sdkOptions(internalServer, undefined, undefined, { sessionKey: space });
+    expect(options.env).not.toHaveProperty("DISABLE_AUTO_COMPACT");
+    expect(options.allowedTools).toEqual(SPACE_MEMORY_TOOL_NAMES.map((name) => `mcp__tomo-internal__${name}`));
+    expect(SPACE_MEMORY_TOOL_NAMES.some((name) => name.startsWith("lcm_"))).toBe(false);
+  });
+
+  it("a legacy DM key is compacted by Tomo's LCM, as dm: is, whatever the groups' style", () => {
+    resetConfig();
+    const legacy = rawSessionKey("telegram", "12345");
+    mockConfig.lcm.groupCompactStyle = "sdk";
+    try {
+      expect(usesLcmCompact(legacy)).toBe(true);
+      expect(sdkOptions(internalServer, undefined, undefined, { sessionKey: legacy }).env?.DISABLE_AUTO_COMPACT).toBe("1");
     } finally {
       mockConfig.lcm.groupCompactStyle = "lcm";
     }

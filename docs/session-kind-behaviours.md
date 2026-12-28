@@ -41,7 +41,7 @@ A cell shows the file of the test that pins it. The data file has the exact test
 | `/rewind` | rewind-command | rewind-command | rewind-command | n/a | n/a | n/a |
 | Commands allowed | agent-commands | agent-commands | agent-commands | n/a | n/a | agent-commands |
 | Memory tools | memory-tools-wiring | memory-tools-wiring | memory-tools-wiring | memory-tools-wiring | space-memory | n/a |
-| Compaction / prune | sdk-options | lcm-runner | sdk-options | sdk-options | undecided | undecided |
+| Compaction / prune | sdk-options | lcm-runner | sdk-options | sdk-options | sdk-options | sdk-options |
 | Restart recovery and wake | interrupted-wakes | ingress-f3-wake | ingress-f3-wake | subsessions-service-recovery | web-spaces | undecided |
 | Usage-limit handling | agent-usage-limit-wake | usage-limit-wakes | agent-usage-limit-wake | usage-limit-wakes | usage-limit-wakes | undecided |
 | Full context (automated turns held) | agent-context-block | agent-context-block-chatter | agent-context-block-chatter | context-block | context-block | n/a |
@@ -75,11 +75,6 @@ There are 17 undecided cells. Each is a question with a recommendation, and noth
 
 ### The space
 
-**`compaction × space`: who compacts a space?**
-
-- *Today:* the SDK auto-compacts it, because `usesLcmCompact` is false for a space. `lcm_rollup` and `lcm_prune` are not offered.
-- *Recommendation:* decide whether a space should get the owner DM's rollups. Until then, pin the SDK compaction.
-
 **`notices × space`: where should a space's held-back failure go?**
 
 - *Today:* to the owner's private chat, labelled as the space's, with no `/rewind` hint (pinned by `tests/audience-session-kinds.test.ts`).
@@ -88,10 +83,6 @@ There are 17 undecided cells. Each is a question with a recommendation, and noth
 ### The legacy DM key
 
 These matter only while an owner's adoption of a legacy key is deferred.
-
-**`compaction × legacyDm`**
-- *Today:* it uses LCM, as `dm:` does.
-- *Recommendation:* keep it.
 
 **`recovery × legacyDm`**
 - *Today:* a message cut short on a raw key is never woken. Its interrupted note is still queued on that key, so the key's next turn reads it; nothing runs until someone writes again.

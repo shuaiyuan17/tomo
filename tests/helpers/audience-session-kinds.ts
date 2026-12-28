@@ -106,8 +106,8 @@ export const KIND_ROWS: KindRow[] = [
     summoned: p("lcm-runner.test.ts", "defers the rollup without arming its cooldown, and asks on the first tick after the summon ends"),
     group: p("sdk-options.test.ts", "usesLcmCompact: groupCompactStyle"),
     task: p("sdk-options.test.ts", "passes nothing when unset, not even a window Tomo inherited: the SDK keeps its own default"),
-    space: u("usesLcmCompact is false for a space key, so the SDK auto-compacts a space and lcm_rollup/lcm_prune are not offered; no test says so"),
-    legacyDm: u("usesLcmCompact is true for any raw key that is not a group (LCM, the SDK's auto-compact off); untested"),
+    space: p("sdk-options.test.ts", "a space is compacted by the SDK itself, with no LCM tool to answer a rollup with"),
+    legacyDm: p("sdk-options.test.ts", "a legacy DM key is compacted by Tomo's LCM, as dm: is, whatever the groups' style"),
   } },
   { id: "recovery", behaviour: "Restart recovery, and the wake after it", cells: {
     ownerDm: p("interrupted-wakes.test.ts", "wakes the owner's session on the note, answering where the message's reply would go, and clears the mark after"),

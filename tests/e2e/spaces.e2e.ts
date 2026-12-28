@@ -8,7 +8,8 @@ vi.mock("../../src/workspace/index.js", async () => (await import("../helpers/ag
 vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("../helpers/agent-mocks.js")).sdkModuleMock());
 vi.mock("../../src/logger.js", async () => (await import("../helpers/agent-mocks.js")).loggerModuleMock());
 
-import { Agent, MockChannel, SessionStore, installAgentTestHooks, mockConfig, mockSdk, mockWorkspace } from "../helpers/agent-harness.js";
+import { Agent, MockChannel, SessionStore, agentInternals, installAgentTestHooks, mockConfig, mockSdk, mockWorkspace } from "../helpers/agent-harness.js";
+import { raw } from "../../src/i18n/index.js";
 import { animationsDone } from "../helpers/e2e-box.js";
 import { webPort } from "../helpers/e2e-web.js";
 import { WebChannel } from "../../src/channels/web.js";
@@ -355,4 +356,25 @@ it("switches the open space's model on the Study's Model page, where the owner's
   await page.evaluate(() => { location.hash = "study/model"; });
   await browserExpect(page.getByText(/^Chosen for this|^The default from/)).toHaveText("The default from config.json.");
   await browserExpect(follow).toHaveCount(0);
+});
+
+it("shows a notice about a space in that space's conversation as it comes and after a reload, and not in the owner's", async () => {
+  await open(1280, 800);
+  await newSpace("Rewrite", "Pen");
+  mockSdk.responseFn = () => "A better draft.";
+  const field = page.getByRole("textbox", { name: "Message Tomo" });
+  await field.fill("make this nicer");
+  await field.press("Enter");
+  await browserExpect(page.locator(".message.assistant").getByText("A better draft.")).toBeVisible();
+  await agentInternals(agent).ownerNotices.noticeAbout("space:c1", raw("The context of this space was full, so Tomo compacted it itself."));
+  const notice = page.locator("article.message.assistant").filter({ hasText: "compacted it itself" });
+  await browserExpect(notice.locator(".markdown")).toHaveText("The context of this space was full, so Tomo compacted it itself.");
+  // Read back from the space's history.
+  await page.reload();
+  await spaces().getByRole("button", { name: "Rewrite", exact: true }).click();
+  await browserExpect(notice).toBeVisible();
+  await browserExpect(page.locator("main")).not.toContainText("[proactive]");
+  await page.locator("#sidebar").getByRole("button", { name: "Conversation", exact: true }).click();
+  await browserExpect(field).toHaveAttribute("placeholder", "What's on your mind?");
+  await browserExpect(page.locator("main")).not.toContainText("compacted it itself");
 });

@@ -46,7 +46,7 @@ A cell shows the file of the test that pins it. The data file has the exact test
 | Restart recovery and wake | interrupted-wakes | ingress-f3-wake | ingress-f3-wake | subsessions-service-recovery | web-spaces | interrupted-wakes |
 | Usage-limit handling | agent-usage-limit-wake | usage-limit-wakes | agent-usage-limit-wake | usage-limit-wakes | usage-limit-wakes | usage-limit-wakes |
 | Full context (automated turns held) | agent-context-block | agent-context-block-chatter | agent-context-block-chatter | context-block | context-block | n/a |
-| Owner notices | agent-owner-error-notice | agent-owner-error-notice | agent-owner-error-notice | subsessions-notice-via-main | undecided | audience-session-kinds |
+| Owner notices | agent-owner-error-notice | agent-owner-error-notice | agent-owner-error-notice | subsessions-notice-via-main | web-spaces | audience-session-kinds |
 | Attachments | agent-inbound-entry | agent-inbound-entry | agent-inbound-entry | subsessions-addressing | web-channel | n/a |
 | Permission requests | agent-permissions | agent-permissions | agent-permissions | audience-matrix | audience-matrix | n/a |
 | Sub-session start | spawn-on-owners-word | group-subsessions | group-subsessions | audience-matrix | audience-matrix | n/a |
@@ -57,13 +57,7 @@ The legacy column: a raw DM key is history. The owner's messages run on `dm:`, w
 
 ## Questions for the owner
 
-One cell is undecided: a question with a recommendation, and nothing here decides it in code. When it is decided, write its test, put the file and title in the cell, and remove the question.
-
-**`notices × space`: where should a space's held-back failure go?**
-
-- *Today:* to the owner's private chat, labelled as the space's, with no `/rewind` hint (pinned by `tests/audience-session-kinds.test.ts`).
-- *Why it is not simply moved:* the space's web feed has no way in for it. The web outlet only answers a request, and a held-back failure answers none, so the feed needs an entry of its own: a new outlet (with its audience-matrix row) and a feed entry the iOS app reads.
-- *Recommendation:* show it in the space's own feed, since the space has no chat, as a change of its own that adds that entry. Until then it stays in the private chat.
+No cell is undecided. An undecided cell gets a question here, with a recommendation, and nothing decides it in code; once it is decided, its test goes in the cell and the question goes.
 
 A choice outside the table: **`lcm_*` on a barred turn.** The rollup nudge is deferred while a group is summoned in (`lcm/runner.ts`, pinned by `lcm-runner.test.ts`), a nudge that carries the memory step is dropped if a summon starts, and the forced compaction's memory-pass note is held from summoned turns (owner-audience). A summoned group's words are recorded as `from:group`. The one path left is the model calling `lcm_rollup` itself on a summoned turn. That summarises DM history already in the session's context, so it is no audience leak. *Optional:* deny `lcm_rollup` and `lcm_prune` on a barred turn, so only the owner's own turns rewrite the owner's history.
 

@@ -222,10 +222,13 @@ export interface OwnerNoticeTarget {
   noticeKey: string;
   /** Where it failed, and what kind of turn it was: both read by the owner. */
   label: OwnerText;
+  /** A space's label in the owner's chat, should its feed not take the notice. */
+  labelElsewhere?: OwnerText;
   turnKind: OwnerText;
   rewindable?: boolean;
-  /** dm: session whose own chat receives the notice; absent → the owner's
-   *  default notification target. */
+  /** The session whose own conversation receives the notice: a dm: session
+   *  (its chat) or a space (its feed); absent → the owner's default
+   *  notification target. */
   deliverTo?: string;
 }
 

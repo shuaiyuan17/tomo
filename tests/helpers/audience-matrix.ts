@@ -401,6 +401,10 @@ const OUTLET_ROWS: MatrixRow[] = [
     "the web is behind the owner's login, whatever the session: checked per route, not per column (every route refuses a request without the login, tests/audience-matrix-web.test.ts; its writes, tests/web-write-gate.test.ts)")),
   outlet("fixed harness notices in the chat they answer (commands, activation, budget, summon expiry, permission prompts)", "delivery",
     declaredAll(REACHES_ITS_GROUP, "fixed text Tomo writes (src/i18n), no model text or memory, to the chat that asked or the owner's")),
+  outlet("a space's notices to its own feed", "delivery", {
+    ...naAll("only a space has no chat: a notice about any other session goes to the owner (OwnerNotices.noticeAbout), whose chat the rows above cover"),
+    space: D,
+  }),
   outlet("a sub-session's notices to the chat that owns it", "delivery", {
     ...naAll("a notice about a task goes to the task's owning chat (subsessions/wiring.ts noticeToScope)"),
     taskOwner: declared(D, "the owner's task: the owner's private chat (notifyOwner)"),

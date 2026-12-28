@@ -33,7 +33,7 @@ A cell is `checked` (a probe drives the outlet's real path with adversarial inpu
 | `chat-actions`: edit, react, unsend, rename | `prepareToolText`, `ProactiveSendService` | n/a | checked | n/a | n/a | n/a | n/a |
 | `background`: cron, heartbeats, wakes, turns the CLI starts | `BackgroundTurns`, `DeliveryPipeline` | via reply | checked | n/a | checked | via reply | n/a |
 | `opencode`: the OpenCode runtime's blocks | `prepareReplyBlock` (opencode-wiring), the same sink | via reply | via reply | n/a | via reply | via reply | n/a |
-| `owner-notices`: notices to the owner | `OwnerNotices.deliver` (tags defused) | checked | n/a | checked | n/a | checked | n/a |
+| `owner-notices`: notices to the owner, a space's in its own feed | `OwnerNotices.deliver`, `OwnerNotices.tellSpace` (tags defused) | checked | n/a | checked | n/a | checked | n/a |
 | `chat-notices`: harness notices in the chat they answer | commands, `PermissionBroker.post` | n/a | n/a | checked | n/a | n/a | checked |
 | `subsession-notices`: a task's notices to its chat | sub-session wiring | n/a | n/a | n/a | n/a | n/a | n/a |
 | `voice`: a spoken reply's audio | `voice/reply.ts` | n/a | n/a | n/a | n/a | n/a | n/a |

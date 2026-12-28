@@ -58,8 +58,8 @@ export const KIND_ROWS: KindRow[] = [
     summoned: p("agent-prompt-variant.test.ts", "a summoned group's message is not steered into the owner's turn running on the full prompt; it runs afterwards, on the shared one"),
     group: p("group-strict-delivery.test.ts", "a mention steered into a turn that began as overheard chatter makes it addressed"),
     task: p("subsessions-mid-turn-input.test.ts", "joins the turn at its next tool call, counts as read, and is not sent again with the next turn"),
-    space: u("SteeringGate (inbound-queue.ts) lets a web message steer into a busy, interactive turn on the space key, as for the owner's DM; no test steers into a space"),
-    legacyDm: u("SteeringGate has no rule by session kind: a turn on a raw DM key steers like any private chat; untested"),
+    space: p("web-spaces.test.ts", "takes a second message written while its turn runs into that turn, as the owner's DM does"),
+    legacyDm: p("agent-inbound-entry.test.ts", "the owner's DM steered into a running turn on the legacy key, as on dm:"),
   } },
   { id: "stop", behaviour: "Stop (web Stop, `/s <id> stop`)", cells: {
     ownerDm: p("web-turn-signals.test.ts", "stops the owner conversation's turn and says which of three things happened"),

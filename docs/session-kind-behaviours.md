@@ -35,7 +35,7 @@ A cell shows the file of the test that pins it. The data file has the exact test
 | Behaviour | Owner `dm:` | Summoned | Group | Task | Space | Legacy DM |
 |---|---|---|---|---|---|---|
 | Reply target | agent-inbound-entry | agent-inbound-entry | agent-inbound-entry | subsessions-agent | web-spaces | agent-inbound-entry |
-| Steer | agent-inbound-entry | agent-prompt-variant | group-strict-delivery | subsessions-mid-turn-input | undecided | undecided |
+| Steer | agent-inbound-entry | agent-prompt-variant | group-strict-delivery | subsessions-mid-turn-input | web-spaces | agent-inbound-entry |
 | Stop | web-turn-signals | undecided | undecided | subsessions-agent | web-spaces | undecided |
 | `/new` | undecided | undecided (pinned) | agent-usage-limit-wake | n/a | n/a | agent-commands |
 | `/rewind` | rewind-command | undecided | rewind-command | n/a | n/a | n/a |
@@ -97,11 +97,6 @@ There are 17 undecided cells. Each is a question with a recommendation, and noth
 
 ### The space
 
-**`steer × space`: should a second web message steer into a space's running turn?**
-
-- *Today:* it does, as on the owner's DM. No test covers it.
-- *Recommendation:* allow it, and pin it.
-
 **`compaction × space`: who compacts a space?**
 
 - *Today:* the SDK auto-compacts it, because `usesLcmCompact` is false for a space. `lcm_rollup` and `lcm_prune` are not offered.
@@ -122,10 +117,6 @@ There are 17 undecided cells. Each is a question with a recommendation, and noth
 ### The legacy DM key
 
 These matter only while an owner's adoption of a legacy key is deferred.
-
-**`steer × legacyDm`**
-- *Today:* it steers like any private chat.
-- *Recommendation:* same as `dm:`. Pin it only if adoption stays deferrable.
 
 **`stop × legacyDm`**
 - *Today:* the web Stop stops a lone legacy key when there is no `dm:` key.

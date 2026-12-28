@@ -268,22 +268,60 @@ describe("the store's move out of the workspace", () => {
     }
   }, 120_000);
 
-  it("a copy that has left the new place before its old file is removed keeps the old file, which is still read", async () => {
-    const ids = before();
+  /** A store as it was before the move, with `n` files filed in it; `last` is the one the move removes last. */
+  const many = (n: number) => {
     const { old, now } = dirs();
-    // Taken away between the copy and the removal (here: as the copies are being made, by a store told nothing of the move).
-    const move = migrateOutgoingMedia(old, now);
-    for (let i = 0; i < 200 && !existsSync(join(now, `${ids.doc.id}.bin`)); i++) await new Promise((resolve) => setImmediate(resolve));
-    rmSync(join(now, `${ids.doc.id}.bin`), { force: true });
-    const count = await move;
-    if (count === 1) {
-      expect(stored(old)).toEqual([`${ids.doc.id}.bin`, "index.jsonl"].sort());
-      shows(moved(), ids);
+    const was = new OutgoingMediaStore(old);
+    const src = write("many.txt", "hello");
+    const ids = Array.from({ length: n }, (_, i) => was.file("dm:owner", [`ref-${i}`], src).id);
+    const last = stored(old).filter((name) => name !== "index.jsonl").at(-1)!;
+    return { old, now, src, ids, last };
+  };
+  const tickUntil = async (ready: () => boolean) => { for (let i = 0; i < 200_000 && !ready(); i++) await new Promise((resolve) => setImmediate(resolve)); };
+  const reset = () => { rmSync(join(root, "workspace"), { recursive: true, force: true }); rmSync(join(root, "home"), { recursive: true, force: true }); };
+
+  it("a copy that leaves the new place once the index is merged keeps its old file, which is still read; the next run moves it", async () => {
+    for (let round = 0; round < 10; round++) {
+      reset();
+      const { old, now, ids, last } = many(30);
+      const move = migrateOutgoingMedia(old, now);
+      // The merged index is there: every copy was in place, and the old files are about to go, this one last.
+      await tickUntil(() => existsSync(join(now, "index.jsonl")));
+      rmSync(join(now, last));
+      expect(await move, `round ${round}`).toBe(29);
+      expect(stored(old)).toEqual([last, "index.jsonl"].sort());
+      const s = moved();
+      expect(ids.filter((id) => !s.read("dm:owner", id)), `round ${round}`).toEqual([]);
+      expect(await migrateOutgoingMedia(old, now)).toBe(1);
+      expect(existsSync(old)).toBe(false);
+      const after = new OutgoingMediaStore(now);
+      expect(ids.filter((id) => !after.read("dm:owner", id))).toEqual([]);
     }
-    // Either way nothing is lost, and the next run finishes.
-    await migrateOutgoingMedia(old, now);
-    shows(new OutgoingMediaStore(now), ids);
-    expect(existsSync(old)).toBe(false);
+  });
+
+  it("a copy pruned for its age during the move takes its old file with it; every other copy stays", async () => {
+    for (let round = 0; round < 3; round++) {
+      reset();
+      const { old, now, src, ids, last } = many(30);
+      const aged = last.split(".")[0]!;
+      // Older than the store keeps: the first filing in the new place prunes its line and its copy there.
+      const index = join(old, "index.jsonl");
+      writeFileSync(index, readFileSync(index, "utf8").trim().split("\n").map((line) => {
+        const entry = JSON.parse(line) as { id: string; at: number };
+        if (entry.id === aged) entry.at = Date.now() - 91 * 24 * 60 * 60 * 1000;
+        return JSON.stringify(entry);
+      }).join("\n") + "\n");
+      const move = migrateOutgoingMedia(old, now);
+      await tickUntil(() => existsSync(join(now, "index.jsonl")));
+      const fresh = moved().file("dm:owner", ["new"], src);
+      expect(existsSync(join(now, last)), `round ${round}`).toBe(false);
+      expect(await move, `round ${round}`).toBe(29);
+      // Nothing names it any more: its old file is gone too, and the move is over.
+      expect(existsSync(old)).toBe(false);
+      const s = new OutgoingMediaStore(now);
+      expect(ids.filter((id) => !s.read("dm:owner", id)), `round ${round}`).toEqual([aged]);
+      expect(s.has("dm:owner", fresh.id)).toBe(true);
+    }
   });
 
   it("a copy that cannot be moved leaves the old place whole and read, for the next start", async () => {

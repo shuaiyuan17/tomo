@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { explainChannelStartError, explainStartupFailure, fullDiskAccessHolder } from "../src/startup-errors.js";
+import { WebNotServing } from "../src/channels/web.js";
 import { ImsgRpcResponseError } from "../src/channels/imsg-rpc-connection.js";
 
 function rpcError(detail: string) {
@@ -84,5 +85,37 @@ describe("explainChannelStartError: edge cases", () => {
   it("marks only the known setup mistakes as setup problems", () => {
     expect(explainChannelStartError("telegram", Object.assign(new Error("x"), { name: "HttpError" })).setup).toBeFalsy();
     expect(explainChannelStartError("imessage", new Error("timed out")).setup).toBeFalsy();
+  });
+});
+
+describe("explainChannelStartError: the web UI", () => {
+  const never = new Promise<void>(() => {});
+  it("names the busy port and the config key, and keeps trying (not a setup problem)", () => {
+    const problem = explainChannelStartError("web", new WebNotServing("port in use", 9465, never));
+    expect(problem.reason).toBe("Another program is using the web UI's port (9465), so the web UI is not reachable.");
+    expect(problem.fix).toContain("web.port");
+    expect(problem.setup).toBeUndefined();
+  });
+
+  it("says an install without the built UI needs reinstalling, as a setup problem", () => {
+    expect(explainChannelStartError("web", new WebNotServing("web UI files missing", 9465, never))).toEqual({
+      setup: true,
+      reason: "This Tomo install has no web UI files (dist/web-assets), so the web UI is not reachable.",
+      fix: "Reinstall Tomo (`npm install -g tomo-ai`), or run `npm run build` in a source checkout, then `tomo restart`.",
+    });
+  });
+
+  it("passes any other failure on as the supervisor named it", () => {
+    expect(explainChannelStartError("web", new WebNotServing("startup timed out", 9465, never))).toEqual({ reason: "The web UI is not serving (startup timed out)." });
+  });
+
+  it("says only that it is not serving when no failure was named", () => {
+    expect(explainChannelStartError("web", new WebNotServing(null, 9465, never))).toEqual({ reason: "The web UI is not serving." });
+  });
+
+  it("says what to do when the access token cannot be kept", () => {
+    expect(explainChannelStartError("web", new WebNotServing("web token unusable", 9465, never))).toMatchObject({
+      setup: true, reason: expect.stringContaining("~/.tomo/web-token") as unknown, fix: expect.stringContaining("if it is a folder, remove it") as unknown,
+    });
   });
 });

@@ -37,11 +37,52 @@ What it holds, and what it does not: CI runs the target branch's copy of the scr
 
 The paths in `scripts/weakened-tests/hard-to-undo.json` (privacy and the sandbox, migrations, what deletes or rewrites data, admission, credentials, CI and the guard) put "Needs a person's review" at the top of the summary and the label `needs-human-review` on the PR (`.github/workflows/needs-review.yml`, which runs no code from the PR). The label must exist in the repository; when it cannot be applied the step warns. Neither ever fails a check.
 
+## The web API's contract with clients outside this repository
+
+Tomo for iOS decodes the web API's responses with models of its own, released on its own schedule. `tests/fixtures/web-api-shapes.json` is the contract with it: the shape of each response and event it reads (field names, JSON types, whether a field can be absent, the closed sets of values the code declares), taken by `tests/web-api-shapes.test.ts` from real responses of the web process's handlers over a seeded home, never from the types. Only routes and events such a client uses are in it; a route only the browser UI here uses is not.
+
+- **An additive change** (a new route, event type or field, a new value of a closed set) regenerates the file: `npm run api:shapes -- --update`. The client ignores what it does not know. The file only gains lines.
+- **A breaking change** (a field removed or renamed, a type changed, a field that could be absent and now cannot or the reverse, a value of a closed set removed) waits for a client release that no longer needs the old shape. Then the change adds `{ "path": "<endpoint> <path>", "reason": "<the client release that no longer needs it>" }` to the file's `breaking` list (the path covers everything under it) and regenerates; the update records the lines it allowed under that entry. Until then the test fails, and the update refuses to write it.
+- A change to the file that removes or changes lines is a `fixtures` finding of the weakened-tests guard, and labels the pull request `needs-human-review`.
+- `npm run api:shapes -- --out <dir>` writes every recorded response and the shapes, for a client's own tests to decode.
+
+A field the test's seeded home never produces is not in the file and not protected: a new response field that only some state produces needs that state in the seed.
+
+## Mutants on changed lines
+
+CI's `mutants` job breaks the lines a pull request wrote in `src/**/*.ts`, one small break at a time (a condition negated, a boundary moved, a guard or a call removed, an `await` dropped, a literal changed), and runs the tests that reach each line, from the nearest test files. `npm run mutants -- --base origin/main` does the same locally; `scripts/mutants.mjs` says how. The same change always gets the same mutants: at most 40, spread over the changed files, conditions and boundaries first.
+
+The job summary lists each break no test noticed:
+
+- **survived**: the tests it ran that reach the line all passed with the break in it (from at most four test files, the nearest; the summary names how many farther ones also reach it);
+- **no test reached the line**: none of the test files nearest the change ran it.
+
+Each one asks the author: nothing fails if this condition is inverted; is that intended? The pull request answers each with a test that fails on the break, or with one line in its description saying why the break changes nothing (an equivalent mutant: the value is read nowhere, or the two sides of a comparison are never equal).
+
+The job is advisory: it fails no check, and `ci passed` does not wait for it. It does not see a test that runs the code in another process (the CLI binary, a spawned daemon) or reads it as text, nor anything outside `src/`.
+
+## The release path
+
+`npm run smoke:install` (CI's `install-smoke` job, `scripts/install-smoke.mjs`) packs the package, extracts the tarball into a fresh prefix and installs the production dependencies the lockfile pins. It then checks, against the installed package:
+
+- every file git tracks under `defaults/`, `contrib/` and `native/`, and every file of the built web UI, is there;
+- every import in `dist/` with a literal specifier, static or dynamic, resolves inside the installed tree (a runtime dependency left in devDependencies fails here, even in a module loaded only later; a computed `import(name)` is not seen);
+- `bin` names a file in the package that starts with a node shebang.
+
+It runs the installed `tomo` with a throwaway home: `--version`, `--help`, `status`, `doctor` and `db check`, then `tomo start` with the web UI as the only channel until the daemon reports itself running, with the owner's session made, the database at the latest schema, the web page, every file it links to and the bootstrap API served (which names the room page only when the web process could read it), and the workspace defaults and bundled skills copied; then `tomo stop`, after which nothing it started is still running. With the built web UI taken out of the installed package it starts once more: the start succeeds, and the startup report, `web-status.json`, `tomo start` and `tomo doctor` all say the web UI is not reachable and why. It does the same start on the data directory 0.15 left (cron jobs, pending notes and the inbox in their files, the owner in the `identities` form, a retired key) and the one 0.16 left (the database at schema version 3, the inbox in its file): each must migrate, import, keep its rows and start. It cannot reach a turn: there is no login and no model. Run with `--fresh`, it installs with `npm install -g`, resolving dependencies from the registry as a user does; that mode is not part of the pull request checks, since an upstream release can turn it red.
+
+Extend it when a change:
+
+- makes the installed Tomo read a new file or folder from the package outside `dist/`, `defaults/`, `contrib/` and `native/`: add it to the files checked;
+- moves a store out of a file, or adds a migration that converts rows rather than only adding tables: put the old shape in the old data directory of the release that wrote it, and assert it arrives;
+- retires a config key or changes how an old form is read: put the old form in an old config.
+
 ## What to keep
 
 - The crash, fault and interleaving harnesses, their invariant documents and their pinned findings.
 - Assertions on outcomes, not on calls.
 - The real-CLI and OpenCode contract tests on every PR.
+- The install smoke test on every PR: the packed tarball installed and started.
 - Word-for-word pins of what Tomo sends: session options, the tool list, reply blocks.
 - Architecture rules held by lint, dependency-cruiser and meta tests.
 - A CI run of about ten minutes.
@@ -53,6 +94,18 @@ The paths in `scripts/weakened-tests/hard-to-undo.json` (privacy and the sandbox
 - **The macOS workflow and the quarantine job are never required.** The macOS workflow starts only for some paths, and a required check that never starts leaves a PR waiting for good.
 - **"Up to date" is kept on.** A PR that was green on a stale base can turn `main` red, and every PR after it. The cost is that each merge makes the other open PRs stale: update the branch, wait for a run, merge.
 - **When `main` is red, the next merge is its fix** and nothing else merges first.
+
+## The nightly deep run
+
+A pull request's CI runs a sample of the expensive checks. `.github/workflows/nightly.yml` runs the deep versions once a night on `main`, and by hand (`workflow_dispatch`). It never runs on a pull request and is never a required check.
+
+- **Harnesses at depth**: every turn ordering (`TURN_LIMIT=8000`), ingress crashes with a second kill in each recovery (`INGRESS_CRASH_DEPTH=2`), three overlapping Stops (`TRACKER_MODEL_STOPS=3`), and the model tests at 3000 runs on a new seed each night (`FC_SEED` is the run number).
+- **The unit suite five times**: in `Asia/Kolkata` (+5:30), `Pacific/Kiritimati` (+14) and `Pacific/Pago_Pago` (−11), and twice in UTC, on Node 24 and 26. The schedule puts both date-line zones on another date than UTC. A test passes in any zone: a time it shows in local time is built in local time (`new Date(y, m, d, h)`), or the job or the call is given its zone.
+- **The browser tests slowed down**: all of them at `TOMO_E2E_CPU_SLOWDOWN=4`, the quarantine skipped as in the blocking jobs.
+- **The chat's browser tests on WebKit**: the files written for both engines, whose header says `CHAT_MOTION_BROWSER=webkit` or `MESSAGE_MENU_BROWSER=webkit` runs them. A file joins the job's list when it is written to pass on both.
+- **The install with today's dependencies**: `npm run smoke:install -- --fresh`, which installs the tarball with `npm install -g` as a user does, resolving dependency ranges from the registry. A dependency's new release that breaks the install shows here and fails no pull request.
+
+When a night is red, the workflow opens the issue "Nightly deep run failed", or comments on the one still open, with the run and its failed jobs. A red night is a defect or a flake on `main`, and is handled as one: reproduce it with the step's own variables (a failure prints its seed), then fix the code or the test, or quarantine a browser test with its reason (`docs/flaky-tests.md`). Nothing is taken out of the nightly to turn it green. Close the issue when a night is green again.
 
 ## Differential testing
 

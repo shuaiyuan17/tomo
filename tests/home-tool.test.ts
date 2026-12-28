@@ -82,9 +82,18 @@ describe("home_check", () => {
   it("with the web UI up but no read of /home in the last 90 s: no home-look, no wait", async () => {
     const publish = vi.fn();
     service!.attachWeb({ publish, available: () => true, mayShowTask: () => false });
-    const started = Date.now();
-    const out = text(await tool().handler({}, {}));
-    expect(Date.now() - started).toBeLessThan(1000);
+    // "No wait" is no timer: with the clock held, a wait for a picture would never end.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let out = "";
+    try {
+      let answered = false;
+      const checking = tool().handler({}, {}).then((result) => { out = text(result); answered = true; });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answered).toBe(true);
+      await checking;
+    } finally {
+      vi.useRealTimers();
+    }
     expect(out).toContain("No browser has the Home page open right now");
     expect(publish.mock.calls.some(([e]) => e.type === "home-look")).toBe(false);
   });

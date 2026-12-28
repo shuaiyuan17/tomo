@@ -490,8 +490,8 @@ const telegramGateway5xx: JourneyRun = async ({ h, side }) => {
   side.owner("ping");
   await h.idle();
   await h.advance(1_000);
-  // The channel reads every `ok: false` as nothing sent, so the turn runner sends it again: the owner gets it twice.
-  expect(textsIn(side, side.ownerChat), pinnedJourney("CJ4")).toEqual(["Sent once?", "Sent once?"]);
+  // A 5xx is ambiguous, as a timeout is: never re-sent, so never twice.
+  expect(textsIn(side, side.ownerChat)).toEqual(["Sent once?"]);
 };
 
 const sendAmbiguous: JourneyRun = async ({ h, side }) => {
@@ -754,14 +754,12 @@ const watchDiesBeforeFirstRow: JourneyRun = async ({ h, side }) => {
   await h.advance(side.inboundBackoffMs);
   // Past two rounds of the inbound watchdog, which does not act without a cursor.
   await h.advance(5 * 60_000);
-  // The resubscribe has no cursor to start from, so it starts from now: the row that came in between is never handed over.
-  expect(h.prompts(OWNER_KEY), pinnedJourney("CJ2")).toEqual([]);
-  expect(h.landed(), pinnedJourney("CJ2")).toEqual([]);
-  expect(h.check(), pinnedJourney("CJ2")).toEqual([`lost:${m.id}`]);
-  // The next message is answered: only the one in the gap is gone.
+  // The resubscribe starts from chat.db's newest row as read at the first subscribe: the row that came in between is handed over once.
+  expect(h.prompts(OWNER_KEY)).toEqual([expect.stringContaining(m.text)]);
+  expect(h.check()).toEqual([]);
   const later = side.owner("hello?");
   await h.idle();
-  expect(h.prompts(OWNER_KEY)).toEqual([expect.stringContaining(later.text)]);
+  expect(h.prompts(OWNER_KEY)).toEqual([expect.stringContaining(m.text), expect.stringContaining(later.text)]);
 };
 
 const telegramEditIgnored: JourneyRun = async ({ h, side }) => {
@@ -985,7 +983,7 @@ export const JOURNEYS: Journey[] = [
   },
   {
     id: "send-gateway-5xx",
-    title: "a send carried out, then answered with a gateway 502: read as nothing sent, so re-sent and landed twice (CJ4)",
+    title: "a send carried out, then answered with a gateway 502: read as ambiguous, never re-sent, so landed once (CJ4, fixed)",
     telegram: telegramGateway5xx,
     imessage: { notApplicable: "imsg answers over a local pipe; an RPC error is read as nothing sent, an assumption listed in the doc" },
     web: { notApplicable: "the web channel publishes to its own process (no provider send to fail)" },
@@ -1077,7 +1075,7 @@ export const JOURNEYS: Journey[] = [
   },
   {
     id: "watch-dies-before-first-row",
-    title: "the inbound side breaks on a fresh home, before any message was handled: a message sent meanwhile is lost (CJ2)",
+    title: "the inbound side breaks on a fresh home, before any message was handled: a message sent meanwhile is answered once (CJ2, fixed)",
     telegram: { notApplicable: "Telegram keeps unconfirmed updates on its side: a poll error before the first update loses nothing (inbound-breaks)" },
     imessage: watchDiesBeforeFirstRow,
     web: { notApplicable: "the web channel receives over HTTP, not a watch" },

@@ -7,7 +7,7 @@ import { writeJsonAtomicSync, isEnoent } from "../fs-utils.js";
 import { log } from "../logger.js";
 import { ownerBindings, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "../owner.js";
 import type { Channel, CommandHandler, IncomingMessage, MessageHandler, MessageReaction, OutgoingMessage } from "./types.js";
-import { markDefiniteFailure } from "./types.js";
+import { ChannelStartRetrying, markDefiniteFailure } from "./types.js";
 import { watchBus, type WatchBus } from "../watch/bus.js";
 import type { WatchEvent, WatchTask } from "../watch/protocol.js";
 import type { VoiceSettingsAccess, VoiceSettingsChange } from "../voice/settings.js";
@@ -63,7 +63,27 @@ const SNAPSHOT_MAILBOX_BYTES = MAX_BUFFER_BYTES - 64 * 1024 - MAX_SNAPSHOT_TASK_
 /** Tomo's reactions on web messages kept (and shipped in the snapshot): the most recent ones. */
 export const MAX_WEB_REACTIONS = 256;
 
-export interface WebLifecycle { start(): Promise<void>; stop(): Promise<void>; isServing?(): boolean }
+export interface WebLifecycle {
+  start(): Promise<void>;
+  stop(): Promise<void>;
+  isServing?(): boolean;
+  /** Why the last attempt failed, and the port it was for (WebSupervisor.status). */
+  status?(): { lastError: string | null; targetPort: number };
+  /** Resolves once the web process serves (WebSupervisor.whenServing). */
+  whenServing?(): Promise<void>;
+}
+
+/**
+ * The web process is not serving at the end of the channel's start; its
+ * supervisor keeps retrying, so the start is a retrying one and never fatal.
+ * Worded for the owner by `explainChannelStartError` (startup-errors.ts).
+ */
+export class WebNotServing extends ChannelStartRetrying {
+  constructor(readonly lastError: string | null, readonly port: number, recovered: Promise<void>) {
+    super(`The web UI is not serving${lastError ? ` (${lastError})` : ""}.`, recovered);
+    this.name = "WebNotServing";
+  }
+}
 /** The credential broker as the browser's password card reaches it (src/credentials/broker.ts). */
 export interface WebCredentialAccess {
   /** The open request the card shows, or null. */
@@ -1281,7 +1301,14 @@ export class WebChannel implements Channel {
     if (sessionId) this.events.publish({ type: "typing", sessionId, active: true });
     return () => { if (sessionId) this.events.publish({ type: "typing", sessionId, active: false }); };
   }
-  async start(): Promise<void> { try { await this.lifecycle?.start(); } catch { /* Optional UI cannot fail Agent.start. */ } }
+  /** Up only once the web process listens with the UI to serve; otherwise rejects with {@link WebNotServing}. */
+  async start(): Promise<void> {
+    const lifecycle = this.lifecycle;
+    try { await lifecycle?.start(); } catch { /* Optional UI cannot fail Agent.start. */ }
+    if (!lifecycle?.whenServing || lifecycle.isServing?.() !== false) return;
+    const status = lifecycle.status?.();
+    throw new WebNotServing(status?.lastError ?? null, status?.targetPort ?? 0, lifecycle.whenServing());
+  }
   closeIngestion(): void { this.closed = true; this.voiceAbort.abort(); }
   async quiesce(): Promise<void> { await Promise.allSettled([...this.receiving, ...this.handoffs]); }
   async teardown(): Promise<void> {

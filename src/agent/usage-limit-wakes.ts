@@ -129,7 +129,7 @@ function parseMark(raw: string): UsageLimitWakeMark | undefined {
 export interface UsageLimitWakesDeps {
   store: Pick<UsageLimitWakeStore, "load" | "save" | "delete">;
   router: Pick<OwnerRouter, "isAllowed">;
-  pauses: Pick<PauseStore, "isPaused">;
+  pauses: Pick<PauseStore, "state">;
   getChannel(name: string): Channel | undefined;
   /** The owner's session a group is summoned into now, if any (its own session's turns go there). */
   summonedDmKeyForGroupSession(key: string): string | undefined;
@@ -373,7 +373,7 @@ export class UsageLimitWakes {
     const raw = parseRawSessionKey(key);
     if (!isGroupSessionKey(key) || !raw) return "not a group's own session";
     if (!this.deps.router.isAllowed(raw.channelName, raw.chatId)) return "group not allowlisted";
-    if (this.deps.pauses.isPaused(key)) return "group paused";
+    if (this.deps.pauses.state(key) === "paused") return "group paused";
     if (this.deps.summonedDmKeyForGroupSession(key)) return "group summoned into the owner's session";
     if (!mark.addressed) return "Tomo was not addressed";
     if (this.now() - mark.lastMissedAt > WAKE_MAX_AGE_MS) return "too old to answer";
@@ -383,6 +383,7 @@ export class UsageLimitWakes {
   private async wake(key: string): Promise<void> {
     const mark = this.marks.get(key);
     if (!mark || mark.dueAt === undefined) return;
+    if (this.unknownPause(key)) return;
     const why = this.notNow(key, mark);
     const channel = why === undefined ? this.deps.getChannel(mark.target.channelName) : undefined;
     if (!channel) {
@@ -463,6 +464,18 @@ export class UsageLimitWakes {
     if (!this.deps.contextBlocked?.(key)) return false;
     this.heldForContext.add(key);
     log.info({ sessionKey: key, turn: "usage-limit wake" }, "Automated turn held without a model call (the session's context is full; the wake runs once it takes turns again)");
+    return true;
+  }
+
+  /**
+   * pauses.json could not be read, so whether the group is paused is unknown:
+   * the mark stays on disk for a start that can read it, and leaves this run's
+   * schedule (no retry this run).
+   */
+  private unknownPause(key: string): boolean {
+    if (this.deps.pauses.state(key) !== "unknown") return false;
+    log.info({ sessionKey: key }, "Usage-limit wake held for the next start: whether the group is paused is unknown (pauses.json could not be read)");
+    this.marks.delete(key);
     return true;
   }
 

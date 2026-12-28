@@ -7,11 +7,12 @@ import { join } from "node:path";
 // that errors midway or runs past its time is untellable, never the files found
 // so far taken as all of them. And what holds while a walk is in flight: the
 // imports of the files already found are read at each call. Its listings are
-// steered through node:fs/promises, a file's opening through node:fs.
+// steered through node:fs/promises, a file's opening and its stat through node:fs.
 
 const steer = vi.hoisted(() => ({
   onList: null as ((dir: string) => void | Promise<void>) | null,
   onOpen: null as ((path: string) => void) | null,
+  onStat: null as ((path: string) => void) | null,
 }));
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
@@ -31,6 +32,10 @@ vi.mock("node:fs", async (original) => {
       steer.onOpen?.(String(path));
       return (real.openSync as (...a: unknown[]) => number)(path, ...rest);
     }) as typeof real.openSync,
+    statSync: ((path: string, ...rest: unknown[]) => {
+      steer.onStat?.(String(path));
+      return (real.statSync as (...a: unknown[]) => unknown)(path, ...rest);
+    }) as typeof real.statSync,
   };
 });
 
@@ -43,6 +48,7 @@ beforeEach(() => {
   forgetOwnerInstructions();
   steer.onList = null;
   steer.onOpen = null;
+  steer.onStat = null;
   root = realpathSync(mkdtempSync(join(tmpdir(), "tomo-owner-bg-")));
   ws = join(root, "workspace");
   mkdirSync(join(ws, "notes"), { recursive: true });
@@ -145,5 +151,22 @@ describe("a background walk", () => {
     // Readable again: the set kept stands, the import read again added.
     steer.onOpen = null;
     expect(ownerInstructionsNow(ws, home).imports.sort()).toEqual([join(ws, "notes", "a.md"), join(ws, "notes", "b.md"), join(ws, "notes", "c.md")]);
+  }, 60_000);
+
+  it("between walks, a file already found whose stat fails for a reason other than its absence makes the set untellable, and the owner is told", async () => {
+    const heard: unknown[] = [];
+    onOwnerInstructionsUntellable(async (cause) => { heard.push(cause); return true; });
+    ownerInstructionsNow(ws, home);
+    await ownerInstructionsWalked();
+    // Unreadable is not empty: the look that decides whether to read the file again fails, though the file itself opens.
+    steer.onStat = (path) => {
+      if (path === join(ws, "notes", "CLAUDE.md")) throw Object.assign(new Error("I/O error"), { code: "EIO" });
+    };
+    const found = ownerInstructionsNow(ws, home);
+    expect(found.cause).toEqual({ kind: "unreadable", code: "EIO" });
+    expect(ownerInstructionWriteRefusal(join(ws, "notes", "other.md"), ws, home)).toContain("cannot be told");
+    expect(heard).toEqual([{ kind: "unreadable", code: "EIO" }]);
+    steer.onStat = null;
+    expect(ownerInstructionsNow(ws, home).cause).toBeUndefined();
   }, 60_000);
 });

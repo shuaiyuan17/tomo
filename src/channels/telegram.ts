@@ -28,6 +28,15 @@ export function isMarkdownParseError(err: unknown): boolean {
     && /can't parse entities|can't find end of the entity|parse entities/i.test(err.description);
 }
 
+/**
+ * An `ok: false` answer that proves the call was refused: a 4xx (429 included).
+ * A 5xx is a gateway or backend error, which Telegram can return for a send it
+ * carried out, so it is ambiguous, as a timeout is.
+ */
+function isRefusal(err: unknown): err is GrammyError {
+  return err instanceof GrammyError && err.error_code < 500;
+}
+
 /** Telegram rejects sendMessage/editMessageText beyond 4096 chars. */
 const TELEGRAM_TEXT_LIMIT = 4096;
 /** Telegram rejects sendPhoto captions beyond 1024 chars. */
@@ -659,7 +668,7 @@ export class TelegramChannel implements Channel {
             try {
               await this.bot.api.sendDocument(message.chatId, new InputFile(file.path, file.name));
             } catch (err) {
-              throw err instanceof GrammyError ? markDefiniteFailure(err) : err;
+              throw isRefusal(err) ? markDefiniteFailure(err) : err;
             }
           }, true);
         } catch (err) {
@@ -681,15 +690,15 @@ export class TelegramChannel implements Channel {
       return progress.ids.length > 0 ? { messageIds: progress.ids } : undefined;
     } catch (err) {
       if (!(err instanceof PartialSendError)) {
-        if (progress.sent === 0 && (err instanceof GrammyError || err instanceof AttachmentUnreadableError)) {
+        if (progress.sent === 0 && (isRefusal(err) || err instanceof AttachmentUnreadableError)) {
           markNothingSent(err);
         } else if (progress.sent > 0) {
           markPartsSent(err, progress.sent, progress.total);
         }
       }
-      // A GrammyError (`ok: false`) sent nothing: definite, marked at the one
-      // exit. An HttpError (timeout) is ambiguous.
-      throw err instanceof GrammyError ? markDefiniteFailure(err) : err;
+      // A refusal (`ok: false`, 4xx) sent nothing: definite, marked at the one
+      // exit. An HttpError (timeout) and a 5xx are ambiguous.
+      throw isRefusal(err) ? markDefiniteFailure(err) : err;
     }
   }
 

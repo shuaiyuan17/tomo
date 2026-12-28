@@ -751,13 +751,16 @@ describe.skipIf(!installed)("Tomo's plugin on the pinned @opencode/sdk", () => {
 
   it("fires the permission hook: a question that is not about a call the gate approved is a deny at once, whatever the rules say", async () => {
     const assert = (sessionID: string, action: string) => ctx.permission.assert({ sessionID, action, resources: ["x"] });
-    const started = Date.now();
+    // Only the questions are timed, not the sessions opened for them.
+    let asked = 0;
+    const timed = async (question: Promise<unknown>) => { const at = Date.now(); try { return await question; } finally { asked += Date.now() - at; } };
     // An `ask` rule, asked by something that is not a gated tool call.
-    await expect(assert(await open("asking"), "read")).rejects.toThrow();
+    await expect(timed(assert(await open("asking"), "read"))).rejects.toThrow();
     // Rules that allow outright: the hook still has the last word.
-    await expect(assert(await open("allowed", {}, { permissions: [{ action: "*", resource: "*", effect: "allow" }] }), "read")).rejects.toThrow();
-    await expect(assert(await open("stranger", {}, { bind: false, environment: false }), "read")).rejects.toThrow();
-    expect(Date.now() - started).toBeLessThan(5000);
+    await expect(timed(assert(await open("allowed", {}, { permissions: [{ action: "*", resource: "*", effect: "allow" }] }), "read"))).rejects.toThrow();
+    await expect(timed(assert(await open("stranger", {}, { bind: false, environment: false }), "read"))).rejects.toThrow();
+    // wait-ok: an ask waits for a reply nobody sends, so any answer is a deny at once; 5 s is three answers from a local host.
+    expect(asked).toBeLessThan(5000);
   }, 60_000);
 
   it("a location that OpenCode reloads is set up again, and is gated before and after", async () => {
@@ -800,6 +803,7 @@ describe.skipIf(!installed)("Tomo's plugin on the pinned @opencode/sdk", () => {
   it("stops the pump without waiting for the stream, and wrote nothing under the real home", async () => {
     const started = Date.now();
     await pump.stop();
+    // wait-ok: the stream never ends, so a stop that waited for it would not return; 2 s is the stop itself.
     expect(Date.now() - started).toBeLessThan(2000);
     expect(REAL_DIRS.map(listing)).toEqual(realBefore);
   });

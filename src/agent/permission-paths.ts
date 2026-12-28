@@ -129,6 +129,7 @@ export function withDataVolumeName(dir: string): string[] {
  * ends. Whoever may write at any of them decides what is opened.
  */
 export function placesOnTheWay(path: string): string[] {
+  if (noLinkOnTheWay(path)) return [kernelName(path)];
   const out: string[] = [];
   let rest = path.split("/").filter((s) => s !== "" && s !== ".");
   let at = "";
@@ -145,6 +146,42 @@ export function placesOnTheWay(path: string): string[] {
     rest = [...link.split("/").filter((s) => s !== "" && s !== "."), ...rest];
   }
   return [...out, at || "/"].map((p) => kernelName(p));
+}
+
+/**
+ * Is `path` (absolute, normalized) free of links all the way, its last name
+ * there or not? Read as the walk below reads each name, with one realpath(3)
+ * for the folders: the guards ask this for every file they protect, on every
+ * call.
+ */
+function noLinkOnTheWay(path: string): boolean {
+  if (path === "/" || abs(path, "/") !== path || !linkFree(dirname(path))) return false;
+  try {
+    readlinkSync(path);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** Under `/System`, where {@link kernelName} may give a step another name. */
+const UNDER_SYSTEM = /^\/System(?:\/|$)/i;
+
+/**
+ * Is `path` there, with no link on the way, every name spelled as stored, no
+ * `.` or `..`, and not under `/System`? realpath(3) gives back a path of no
+ * links in stored names, so one that comes back exactly as asked is one; and so
+ * is every folder on the way, each its own real path. Then a walk one name at a
+ * time ({@link walkReal}, {@link placesOnTheWay}) steps through `path` itself
+ * and ends where it began.
+ */
+function linkFree(path: string): boolean {
+  if (abs(path, "/") !== path || UNDER_SYSTEM.test(path)) return false;
+  try {
+    return realpathSync.native(path) === path;
+  } catch {
+    return false;
+  }
 }
 
 /** Symlink hops to follow before giving up on a cycle. */
@@ -170,7 +207,7 @@ export function realResolve(p: string, cwd: string, canonical = false): string |
   // Not `abs()`: `path.resolve` folds `..` before following links, the kernel
   // after (`link/../x` with `link -> memory/private/sub`).
   const raw = isAbsolute(p) ? p : `${cwd}/${p}`;
-  const real = walkReal(canonical ? `/${withoutLookupPrefix(raw.split(/\/+/).filter((s) => s !== "" && s !== ".")).join("/")}` : raw, rp, { hops: 0 });
+  const real = walkReal(canonical ? `/${withoutLookupPrefix(raw.split(/\/+/).filter((s) => s !== "" && s !== ".")).join("/")}` : raw, rp, { hops: 0, whole: canonical });
   // Again for a part that does not exist yet: whatever it becomes is not system content under that name.
   return canonical && real !== null ? real.replace(DATA_VOLUME, "") : real;
 }
@@ -183,13 +220,24 @@ export function realResolve(p: string, cwd: string, canonical = false): string |
 function walkReal(
   raw: string,
   rp: (p: string) => string,
-  state: { hops: number },
+  state: { hops: number; whole: boolean },
 ): string | null {
   // `/` only: on POSIX `\` is part of a name, never a separator.
   const segs = raw.split(/\/+/).filter((s) => s !== "" && s !== ".");
   let current = "/";
   let exists = true;
-  for (let i = 0; i < segs.length; i++) {
+  let from = 0;
+  // Where the walk would come to by itself, found in one call: the whole path,
+  // or (a file not there yet) its folder.
+  if (state.whole) {
+    const path = `/${segs.join("/")}`;
+    if (linkFree(path)) return path;
+    if (segs.length > 1 && linkFree(dirname(path))) {
+      current = dirname(path);
+      from = segs.length - 1;
+    }
+  }
+  for (let i = from; i < segs.length; i++) {
     const seg = segs[i]!;
     if (seg === "..") {
       // `current` is real, so this is the kernel's `..`.

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -45,6 +45,42 @@ describe("awaitStartupSettled", () => {
     expect(text).toMatch(/one channel is not connected yet; Tomo keeps trying:/);
   });
 
+  it("shows the web UI when it is down, beside the chats, and not when it is up", () => {
+    const portTaken = { reason: "Another program is using the web UI's port (9465), so the web UI is not reachable.", fix: "Set another `web.port`." };
+    const path = startupReportPath(home());
+    const reporter = new StartupReporter(path, 9);
+    reporter.channel("telegram", { state: "up", since: 1 });
+    reporter.channel("web", { state: "down", since: 1, problem: portTaken });
+    reporter.running();
+    const text = renderStartOutcome({ kind: "settled", report: readStartupReport(path)! }, 9).lines.join("\n");
+    expect(text).toMatch(/^Tomo is running \(PID 9\), but one channel is not connected yet; Tomo keeps trying:/);
+    expect(text).toContain(`✗ web — ${portTaken.reason}`);
+    expect(text).toContain("Fix: Set another `web.port`.");
+
+    reporter.channel("web", { state: "up", since: 2 });
+    expect(renderStartOutcome({ kind: "settled", report: readStartupReport(path)! }, 9).lines).toEqual(["Tomo is running (PID 9).", "  ✓ telegram"]);
+  });
+
+  it("says the web UI, the only channel, is not reachable yet while Tomo keeps trying it", () => {
+    const path = startupReportPath(home());
+    const reporter = new StartupReporter(path, 9);
+    reporter.channel("web", { state: "down", since: 1, problem: { reason: "Another program is using the web UI's port (9465), so the web UI is not reachable." } });
+    reporter.running();
+    const view = renderStartOutcome({ kind: "settled", report: readStartupReport(path)! }, 9);
+    expect(view.lines[0]).toBe("Tomo is running (PID 9), but the web UI is not reachable yet; Tomo keeps trying:");
+    expect(view.lines[1]).toContain("✗ web — Another program is using the web UI's port (9465)");
+  });
+
+  it("does not call a start whose only channel, the web UI, is down plainly running", () => {
+    const path = startupReportPath(home());
+    const reporter = new StartupReporter(path, 9);
+    reporter.channel("web", { state: "down", since: 1, problem: { setup: true, reason: "This Tomo install has no web UI files (dist/web-assets), so the web UI is not reachable." } });
+    reporter.running();
+    const view = renderStartOutcome({ kind: "settled", report: readStartupReport(path)! }, 9);
+    expect(view.lines[0]).toBe("Tomo is running (PID 9), but no chat channel could start:");
+    expect(view.lines[1]).toBe("  ✗ web — This Tomo install has no web UI files (dist/web-assets), so the web UI is not reachable.");
+  });
+
   it("reports a process that died during startup, with its reason", async () => {
     const path = startupReportPath(home());
     const reporter = new StartupReporter(path, 7);
@@ -74,10 +110,18 @@ describe("awaitStartupSettled", () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(290); // waited: may be the old failure
     expect(before.outcome.kind).toBe("exited");
     new StartupReporter(path, 96, () => askedAt + 10).ended("failed", { reason: "fresh" });
-    const t0 = Date.now();
-    const fresh = await awaitLaunchedDaemon({ reportPath: path, readPid: () => null, isAlive: () => false, since: askedAt, appearTimeoutMs: 10_000, pollMs: 5 });
-    expect(Date.now() - t0).toBeLessThan(1_000);
-    expect(fresh.outcome).toMatchObject({ kind: "exited", report: { problem: { reason: "fresh" } } });
+    // "At once" is before the first poll: with the clock held, any wait would never end.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let fresh: Awaited<ReturnType<typeof awaitLaunchedDaemon>> | undefined;
+      const waiting = awaitLaunchedDaemon({ reportPath: path, readPid: () => null, isAlive: () => false, since: askedAt, appearTimeoutMs: 10_000, pollMs: 5 }).then((r) => { fresh = r; });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fresh).toBeDefined();
+      await waiting;
+      expect(fresh!.outcome).toMatchObject({ kind: "exited", report: { problem: { reason: "fresh" } } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says when the report could not be written", () => {

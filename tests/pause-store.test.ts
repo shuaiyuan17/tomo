@@ -72,13 +72,34 @@ describe("PauseStore", () => {
   it("never overwrites a file it could not parse", () => {
     writeFileSync(FILE, "{ not json\n");
     const store = new PauseStore(FILE);
-    expect(store.isPaused("telegram:-987")).toBe(false);
+    // Which groups were paused is unknown: every group counts as paused.
+    expect(store.isPaused("telegram:-987")).toBe(true);
 
     // The pause takes effect in this process, and the file is left for repair.
     store.pause("telegram:-111", "John", 1000);
     expect(store.isPaused("telegram:-111")).toBe(true);
     expect(store.resume("telegram:-111")).toBe(true);
     expect(readFileSync(FILE, "utf-8")).toBe("{ not json\n");
+  });
+
+  it("tells a known pause from an unknown one: unknown only for a group, while the file is unreadable, until a /pause or /resume there", () => {
+    writeFileSync(FILE, "{ not json\n");
+    const store = new PauseStore(FILE);
+    expect(store.state("telegram:-987")).toBe("unknown");
+    expect(store.state("dm:owner")).toBe("clear");
+    store.pause("telegram:-987", "John", 1000);
+    expect(store.state("telegram:-987")).toBe("paused");
+    expect(store.unsavedReason()).toBe("unreadable");
+    store.resume("telegram:-987");
+    expect(store.state("telegram:-987")).toBe("clear");
+    expect(store.state("telegram:-111")).toBe("unknown");
+    store.resume("telegram:-111");
+    expect(store.state("telegram:-111")).toBe("clear");
+
+    writeFileSync(FILE, JSON.stringify({ version: 1, pauses: { "telegram:-5": { pausedAt: 1 } } }));
+    const readable = new PauseStore(FILE);
+    expect(readable.state("telegram:-5")).toBe("paused");
+    expect(readable.state("telegram:-6")).toBe("clear");
   });
 
   it("never overwrites a file it could not read", () => {
@@ -88,7 +109,7 @@ describe("PauseStore", () => {
     failRead.path = FILE;
     const store = new PauseStore(FILE);
     failRead.path = null;
-    expect(store.isPaused("telegram:-987")).toBe(false);
+    expect(store.isPaused("telegram:-987")).toBe(true);
     store.pause("telegram:-111");
     expect(readFileSync(FILE, "utf-8")).toBe(before);
     expect(new PauseStore(FILE).isPaused("telegram:-987")).toBe(true);

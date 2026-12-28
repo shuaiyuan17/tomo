@@ -15,7 +15,9 @@ import { errorMessage } from "../error-text.js";
 import { describeUnreadable } from "./sdk-transcript.js";
 import { describePairRefusal } from "./tailnet-pairing.js";
 import { writeWebStatus, type WebState, type WebStatusRecord } from "./status-file.js";
+import { WEB_ASSETS_MISSING, WEB_PORT_IN_USE, WEB_TOKEN_UNUSABLE } from "../startup-errors.js";
 import { answerRpc } from "./supervisor-rpc.js";
+import { WEB_ASSETS_DIR } from "../package-files.js";
 
 export type DiagnosticLevel = "info" | "warn" | "error";
 
@@ -118,7 +120,10 @@ export class WebSupervisor implements WebLifecycle {
   private loadTimer?: ReturnType<typeof setInterval>;
   /** Load per CPU when the last failure was noted (the exit that follows may come after the load fell). */
   private failureLoad = 0;
-  private portInUseReported = false;
+  /** A failure only the owner can fix was logged at error level in this outage. */
+  private ownerFixReported = false;
+  /** Waiting for the next "ready" (whenServing). */
+  private servingWaiters: Array<() => void> = [];
   private unsubscribe?: () => void;
   private boundPort: number | null = null;
   private starting?: Promise<void>;
@@ -142,6 +147,12 @@ export class WebSupervisor implements WebLifecycle {
     return !this.stopping && this.state === "running" && this.child?.connected === true && this.child.exitCode === null;
   }
 
+  /** Resolves once a web process is serving; pending while it is not, including after stop(). */
+  whenServing(): Promise<void> {
+    if (this.isServing()) return Promise.resolve();
+    return new Promise((resolve) => { this.servingWaiters.push(resolve); });
+  }
+
   status(): Omit<WebStatusRecord, "daemonPid" | "updatedAt"> {
     return {
       state: this.state, port: this.boundPort, targetPort: this.options.port, pid: this.child?.pid ?? null, restarts: this.restarts,
@@ -158,7 +169,7 @@ export class WebSupervisor implements WebLifecycle {
     this.nextRetryAt = null;
     this.restarts = 0;
     this.lastError = null;
-    this.portInUseReported = false;
+    this.ownerFixReported = false;
     this.starting = this.launch().catch((err: unknown) => { this.report(`Web UI unavailable (${errorMessage(err)}); messaging channels remain active.`); })
       .finally(() => { this.starting = undefined; });
     return this.starting;
@@ -323,7 +334,7 @@ export class WebSupervisor implements WebLifecycle {
   private initOptions() {
     const { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, backupDir, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled, linkPreviewGroups } = this.options;
     return { sessionsDir, sdkSessionsDir, owner, port, tomoHome, externalOrigin, tailnetPairing, tailnetOwner, workspaceDir, cronDbPath, backupDir, todoLimits, agentName, locale, uploadsEnabled, fileUploadsEnabled, linkPreviewGroups,
-      assetsDir: this.options.assetsDir ?? fileURLToPath(new URL("../../dist/web-assets/", import.meta.url)),
+      assetsDir: this.options.assetsDir ?? WEB_ASSETS_DIR,
       ...(this.runtime.rpcDeadlineScale !== undefined ? { rpcDeadlineScale: this.runtime.rpcDeadlineScale } : {}),
       ...(this.runtime.takeoverBridge ? { takeoverBridge: this.runtime.takeoverBridge } : {}) };
   }
@@ -416,20 +427,25 @@ export class WebSupervisor implements WebLifecycle {
     }
     if (value.type === "transcript_unreadable") { const line = describeUnreadable(value); if (line) this.report(line, "warn"); return; }
     if (value.type === "ready" && typeof value.port === "number" && validAccessToken(value.accessToken)) { this.onReady(run, value.port, value.accessToken); return; }
-    if (value.type === "failed") {
-      const portInUse = value.reason === "port_in_use";
-      this.fail(portInUse ? "port in use" : "child reported a startup failure");
-      // A busy port is retried too (whatever holds it may go away), but
-      // reported at error level, once per outage: it usually needs a
-      // config change.
-      this.report(portInUse ? "Web UI port is in use; choose another web.port and restart." : "Web UI could not start.",
-        portInUse && !this.portInUseReported ? "error" : "warn");
-      if (portInUse) this.portInUseReported = true;
-      run.settle();
-      return;
-    }
+    if (value.type === "failed") { this.onFailed(run, value.reason); return; }
     if (value.type !== "rpc" || !Number.isSafeInteger(value.id)) return;
     this.onRpc(run, value.id as number, value.input);
+  }
+
+  /** The child's enumerated startup failure; the exit that follows schedules the retry. */
+  private onFailed(run: Run, reason: unknown): void {
+    const failure = OWNER_FIX_FAILURES[typeof reason === "string" ? reason : ""] ?? null;
+    this.fail(failure ?? "child reported a startup failure");
+    // Retried too (whatever holds the port may go away, a reinstall in place
+    // brings the files back), but reported at error level once per outage:
+    // each usually needs the owner.
+    const message = failure === WEB_PORT_IN_USE ? "Web UI port is in use; choose another web.port and restart."
+      : failure === WEB_ASSETS_MISSING ? "Web UI files are missing from this install (dist/web-assets/index.html); reinstall Tomo, or run `npm run build` in a source checkout."
+        : failure === WEB_TOKEN_UNUSABLE ? "Web UI access token (web-token) cannot be read or written; fix the file and restart."
+          : "Web UI could not start.";
+    this.report(message, failure && !this.ownerFixReported ? "error" : "warn");
+    if (failure) this.ownerFixReported = true;
+    run.settle();
   }
 
   private onReady(run: Run, port: number, accessToken: string): void {
@@ -439,8 +455,9 @@ export class WebSupervisor implements WebLifecycle {
     this.boundPort = port;
     const recovered = this.restarts;
     this.lastError = null;
-    this.portInUseReported = false;
+    this.ownerFixReported = false;
     this.setState("running");
+    for (const resolve of this.servingWaiters.splice(0)) resolve();
     if (recovered >= BACKOFF_ALERT_AFTER) this.report(`Web UI recovered after ${recovered} consecutive failed start(s).`);
     // Consecutive failures are forgotten only after a period of health,
     // so a child that crashes right after "ready" still backs off.
@@ -492,6 +509,11 @@ interface Run {
   pongs: number;
   lastAnswer: number;
 }
+
+/** The child's enumerated failures that need the owner, as `lastError` names them. */
+const OWNER_FIX_FAILURES: Record<string, string | undefined> = {
+  port_in_use: WEB_PORT_IN_USE, assets_missing: WEB_ASSETS_MISSING, token_unusable: WEB_TOKEN_UNUSABLE,
+};
 
 const seconds = (ms: number) => `${Math.round(ms / 1000)}s`;
 

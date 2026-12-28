@@ -57,6 +57,7 @@ export const notices = {
   doorbellPing: "有新消息，去 App 里看。",
   diskCritical: "⚠️ 放 Tomo 数据的那块盘快满了：只剩 {{free}} GB（低于 {{critical}} GB 就会提醒）。写满之后 Tomo 会卡住不回，直到腾出空间。备份和归档整理已经先停了，等空间回来再继续。值得先看的大目录：~/.tomo/workspace/tmp、~/.tomo/workspace/memory/incoming-images、~/.claude/projects、~/Library/Caches。",
   databaseDamaged: "⚠️ Tomo 的数据库（{{file}}）没通过启动自检。Tomo 没有动它，待处理笔记暂时只存在内存里，修好之前重启就会丢，子会话也先关着。在停掉 Tomo 并运行 `tomo db repair` 之前，收到的消息也不防崩溃：崩溃时还没回复的消息会丢失。修复：`tomo stop`，然后 `tomo db repair`（把坏库原样拷到一边、新建一个，并告诉你怎么把旧笔记读出来），再 `tomo start`。",
+  pausesUnreadable: "⚠️ Tomo 读不了 {{file}}（用 /pause 暂停的群的列表），没有动它。这个文件只在启动时读取，所以在修好文件并重启 Tomo 之前一直如此。在那之前，Tomo 不会回复任何群：新来的群消息会被忽略（不读取、不记住），和暂停的群一样。这次启动前就在等待的群消息会保留下来，暂不回复，等到 Tomo 能读这个文件的那次启动后再回复（如果那时还不算太旧）。在群里发 /resume 可以让 Tomo 在那里恢复，直到 Tomo 重启。修复：修好这个文件，或者删掉它（所有群都会取消暂停），然后重启 Tomo。",
   databaseDamagedInboxOff: "⚠️ Tomo 的数据库（{{file}}）没通过启动自检。Tomo 没有动它，待处理笔记暂时只存在内存里，修好之前重启就会丢，子会话也先关着。修复：`tomo stop`，然后 `tomo db repair`（把坏库原样拷到一边、新建一个，并告诉你怎么把旧笔记读出来），再 `tomo start`。",
   previousRunCrashed: "⚠️ Tomo 上次运行时崩溃了（{{reason}}），刚刚重新启动。当时手上的事可能没做完；详情见 `tomo status` 和日志。",
   previousRunKilled: "⚠️ Tomo 上次没有正常退出（进程被强行结束，或者 Mac 断电了），刚刚重新启动。当时手上的事可能没做完；详情见 `tomo status`。",
@@ -65,6 +66,8 @@ export const notices = {
   imsgChatDbUnreadable: "⚠️ 我读不到收到的 iMessage：“信息”的数据库（chat.db）打不开。通常是运行 Tomo 的那个 App 没有“完全磁盘访问权限”（系统设置 → 隐私与安全性 → 完全磁盘访问权限）。我每分钟会重试一次，修好之后不用重启。在那之前发给我的 iMessage 都不会有回复，几分钟后还读不到的会被跳过（我会告诉你是谁发的）。",
   telegramUnreachable: "⚠️ Tomo 连不上 Telegram（网络或 Telegram 出了问题）。其他渠道照常工作，我会在后台继续重试 Telegram；在那边发的消息会等连上之后再处理。",
   telegramTokenRefused: "⚠️ Telegram 不再接受 Tomo 的 bot token（已被撤销或更换）。在你用 `tomo config` 设置新 token 并运行 `tomo restart` 之前，Telegram 都无法使用。",
+  webPortInUse: "⚠️ 网页版没能启动：它的端口（{{port}}）被别的程序占用了，网页链接打不开。我在这边照常工作，并会继续重试这个端口。修复：关掉那个程序，或在 ~/.tomo/config.json 里换一个 `web.port`，再运行 `tomo restart`。",
+  webAssetsMissing: "⚠️ 网页版没能启动：这次安装的 Tomo 缺少网页文件，网页链接打不开。我在这边照常工作。请重新安装 Tomo（`npm install -g tomo-ai`），再运行 `tomo restart`。",
   mcpDown: "⚠️ MCP 服务器“{{server}}”挂了：连续 {{failures}} 次重连失败。重新连上之前，它的工具都用不了。可以试试 /mcp reconnect {{server}}（或在 web 的 MCP 页面点“重新连接”），或用 /new 开一个新的 session。",
   mcpOAuth: {
     authorize: "{{server}} 需要 MCP 登录。\n",

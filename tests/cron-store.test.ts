@@ -592,7 +592,8 @@ describe("CronStore interrupted-run recovery", () => {
 
   it("counts the slots a downtime swallowed for a cron-expression job too", () => {
     const store = new CronStore(TEST_PATH);
-    const job = store.add({ name: "hourly-cron", schedule: { kind: "cron", expr: "0 * * * *" }, message: "x", sessionKey: "dm:alice" });
+    // Its hours in UTC, as `top` counts them: in a zone with a half-hour offset the local hours fall at :30 UTC.
+    const job = store.add({ name: "hourly-cron", schedule: { kind: "cron", expr: "0 * * * *", tz: "UTC" }, message: "x", sessionKey: "dm:alice" });
     const hour = 3_600_000;
     const top = Math.floor(Date.now() / hour) * hour;
     const slot = top - 3 * hour; // 3 full hours ago, on the hour

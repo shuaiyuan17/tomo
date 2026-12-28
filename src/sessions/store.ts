@@ -1,6 +1,6 @@
-import { mkdirSync, existsSync, unlinkSync } from "node:fs";
+import { mkdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { appendLinesSync, sweepStaleTempFiles } from "../fs-utils.js";
+import { appendLinesSync, isEnoent, sweepStaleTempFiles } from "../fs-utils.js";
 import type { OwedHandoff, ParkedLink, Session, SessionMessage, SessionEntry, SessionLink, LastSource, ReplyTarget, UsageBaseline, UsageDelta } from "./types.js";
 import { isDmSessionKey } from "./keys.js";
 import { log } from "../logger.js";
@@ -515,10 +515,9 @@ export class SessionStore {
         return;
       }
 
-      // Unlink any existing session. Nested in our (re-entrant) lock before we
-      // mutate anything, so its own save publishes a consistent state.
-      this.clearSdkSessionId(key);
-
+      // Retire the key's active entries (there is no stub left: it was
+      // upgraded above) and link the new id in one write, so no kill between
+      // two saves leaves the key with no active link.
       const now = Date.now();
       const linked: SessionEntry = {
         sdkSessionId: sessionId,
@@ -533,8 +532,18 @@ export class SessionStore {
       setEntryRuntime(linked, runtime);
       // A replaced link is not a new conversation (only /new marks one).
       this.carryStartSeq(linked, key);
-      this.registry.push(linked);
-      this.saveRegistry();
+      const retiredIds: string[] = [];
+      const next = this.registry.map((e) => {
+        if (e.channelKey !== key || e.unlinkedAt !== null) return e;
+        const retired: SessionEntry = { ...e, unlinkedAt: now, expiresAt: now + UNLINKED_TTL_MS };
+        delete retired.usageBaseline;
+        retiredIds.push(retired.sdkSessionId);
+        return retired;
+      });
+      this.saveRegistryAs([...next, linked]);
+      for (const retiredId of retiredIds) {
+        log.info({ key, sessionId: retiredId, expiresAt: new Date(now + UNLINKED_TTL_MS).toISOString() }, "Session unlinked, will be deleted in 30 days");
+      }
     });
   }
 
@@ -890,6 +899,8 @@ export class SessionStore {
     // stillReferenced: one parked id can sit on several entries.
     const expired = this.registry.filter((e) => e.expiresAt !== null && e.expiresAt <= now && entryRuntime(e) !== undefined && !holdsUnrunnableLink(e));
     const deletedFiles = new Set<string>();
+    // A file that is still there (a delete that failed with anything but ENOENT) keeps every entry naming it, so the next start tries again.
+    const undeleted = new Set<string>();
 
     // Stubs have none: an empty id would alias every other stub below.
     const leftBehind = expired.flatMap((entry) => claudeSessionIdsOf(entry).map((sessionId) => ({ entry, sessionId })));
@@ -910,26 +921,27 @@ export class SessionStore {
       if (deletedFiles.has(sessionId)) continue;
       deletedFiles.add(sessionId);
 
-      const sdkFile = join(sdkDir, `${sessionId}.jsonl`);
-      if (existsSync(sdkFile)) {
-        try {
-          unlinkSync(sdkFile);
-          log.info({ sessionId }, "Deleted expired SDK session file");
-        } catch (err) {
-          log.warn({ err, sessionId }, "Failed to delete expired SDK session file");
+      try {
+        unlinkSync(join(sdkDir, `${sessionId}.jsonl`));
+        log.info({ sessionId }, "Deleted expired SDK session file");
+      } catch (err) {
+        if (!isEnoent(err)) {
+          undeleted.add(sessionId);
+          log.warn({ err, sessionId }, "Could not delete an expired SDK session file; its entry is kept and the next start tries again");
         }
       }
     }
 
-    if (expired.length > 0) {
+    const forget = expired.filter((e) => !claudeSessionIdsOf(e).some((id) => undeleted.has(id)));
+    if (forget.length > 0) {
       // Ledger before forgetting; if it fails the entries stay and the next start redoes this.
-      const forgotten = expired.flatMap((e) => [e.channelKey, ...(e.migratedFrom ? [e.migratedFrom] : [])]);
+      const forgotten = forget.flatMap((e) => [e.channelKey, ...(e.migratedFrom ? [e.migratedFrom] : [])]);
       if (!this.ledger.remember(forgotten)) return;
 
-      this.registry = this.registry.filter((e) => !expired.includes(e));
+      this.registry = this.registry.filter((e) => !forget.includes(e));
       // Best effort: housekeeping must not fail the constructor. Entries naming deleted files are swept next start.
       this.saveRegistryBestEffort("cleanupExpired");
-      log.info({ count: expired.length }, "Cleaned up expired sessions");
+      log.info({ count: forget.length }, "Cleaned up expired sessions");
     }
   }
 
@@ -1097,8 +1109,12 @@ export class SessionStore {
     }
 
     // Before anything moves: a notes database that cannot be opened refuses the
-    // re-key while it can still be retried.
+    // re-key while it can still be retried, and so does a transcript family
+    // that cannot be listed whole.
     this.pendingNotes.assertReady();
+    const oldStem = this.safeKey(oldKey);
+    const newStem = this.safeKey(newKey);
+    const moves = this.files.transcriptFamilyMoves(oldStem, newStem);
 
     // The registry forgets `oldKey`, so record its legacy stem first and refuse
     // on failure: a missing row lets another key adopt this one's messages.
@@ -1128,10 +1144,8 @@ export class SessionStore {
     // A taken destination makes the old file a read-only sidecar (`carryOntoBase`).
     if (existing) this.registry.splice(this.registry.indexOf(existing), 1);
 
-    const oldStem = this.safeKey(oldKey);
-    const newStem = this.safeKey(newKey);
     const sidecars: string[] = [];
-    for (const { from, base, sidecarOnly } of this.files.transcriptFamilyMoves(oldStem, newStem)) {
+    for (const { from, base, sidecarOnly } of moves) {
       const landed = this.files.carryOntoBase(from, base, sidecarOnly);
       if (landed !== null && LEGACY_SIDECAR_NAME_RE.test(landed)) sidecars.push(landed);
     }

@@ -74,6 +74,7 @@ export function explainChannelStartError(
   try {
     if (channel === "imessage") return explainImessage(err, env, execPath);
     if (channel === "telegram") return explainTelegram(err);
+    if (channel === "web") return explainWeb(err);
   } catch { /* fall through to the generic wording */ }
   return { reason: firstLine(err) };
 }
@@ -115,6 +116,44 @@ function explainImessage(err: unknown, env: NodeJS.ProcessEnv, execPath: string)
     };
   }
   return { reason: detail ? `imsg failed: ${detail}` : firstLine(err) };
+}
+
+/** The web channel's WebNotServing (channels/web.ts), matched by shape to keep this module light. */
+function explainWeb(err: unknown): StartupProblem {
+  const e = err as { name?: unknown; lastError?: unknown; port?: unknown } | null;
+  if (e?.name !== "WebNotServing") return { reason: firstLine(err) };
+  return webStartProblem(typeof e.lastError === "string" ? e.lastError : null, typeof e.port === "number" ? e.port : null);
+}
+
+/** The web supervisor's `lastError` (web-status.json) for the failures that need the owner: worded below and in the owner's notice. */
+export const WEB_PORT_IN_USE = "port in use";
+export const WEB_ASSETS_MISSING = "web UI files missing";
+export const WEB_TOKEN_UNUSABLE = "web token unusable";
+
+/** Why the web process is not serving, from its supervisor's `lastError` (web-status.json). The supervisor keeps retrying in every case. */
+export function webStartProblem(lastError: string | null, port: number | null): StartupProblem {
+  if (lastError === WEB_PORT_IN_USE) {
+    return {
+      reason: `Another program is using the web UI's port${port ? ` (${port})` : ""}, so the web UI is not reachable.`,
+      fix: "Stop that program, or set another `web.port` in ~/.tomo/config.json, then run `tomo restart`.",
+    };
+  }
+  if (lastError === WEB_ASSETS_MISSING) {
+    return {
+      setup: true,
+      reason: "This Tomo install has no web UI files (dist/web-assets), so the web UI is not reachable.",
+      fix: "Reinstall Tomo (`npm install -g tomo-ai`), or run `npm run build` in a source checkout, then `tomo restart`.",
+    };
+  }
+  if (lastError === WEB_TOKEN_UNUSABLE) {
+    return {
+      setup: true,
+      reason: "Tomo cannot read or write the web UI's access token (~/.tomo/web-token), so the web UI is not reachable.",
+      fix: "Make ~/.tomo/web-token a file Tomo can read and write (if it is a folder, remove it; a new token is made), then `tomo restart`.",
+    };
+  }
+  // Fits a first start that failed and a process that crashed after serving.
+  return { reason: `The web UI is not serving${lastError ? ` (${lastError})` : ""}.` };
 }
 
 function explainTelegram(err: unknown): StartupProblem {

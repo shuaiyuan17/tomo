@@ -13,7 +13,7 @@ import { agent, browser, channel, page, provider, supervisor, url, useChatPage }
 import { webSessionId } from "../../src/web/owner.js";
 import { watchBus } from "../../src/watch/bus.js";
 import { transcriptFileStem } from "../../src/sessions/transcript-names.js";
-import { frames } from "../helpers/motion-frames.js";
+import { holdNext } from "../helpers/motion-frames.js";
 import { settledBox } from "../helpers/e2e-box.js";
 
 /** The chat's shell and composer: access, the Tasks rail, lazy chunks, drafts, tasks, the top bar and how the page comes in. Shared setup: chat-harness.ts. */
@@ -796,8 +796,17 @@ it("the top bar is 45px on every screen and holds only the wordmark and where yo
   await narrow.close();
 });
 
-const between = (values: Array<number | null>, low: number, high: number) => values.some((v) => v !== null && v > low && v < high);
-
+/**
+ * What `read` says of `selector` with the first animation of `property` that `act` gives it held a quarter of the way
+ * through. A busy machine draws no frame of a 180 ms fade; a held one is there to read.
+ */
+async function partway(selector: string, property: string, read: string, act: () => Promise<void>): Promise<number> {
+  const hold = await holdNext<number>(page, selector, read, { at: [0.25], name: property });
+  await act();
+  const held = await hold.caught();
+  expect(held, `no ${property} animation on ${selector}`).not.toBeNull();
+  return held!.readings[0]!;
+}
 it("overlays rise in on their very first open too: the phone drawer, ⌘K and the screen window", async () => {
   // The screen window is offered only where the daemon can capture; offer it here.
   await page.route("**/api/v1/bootstrap", async (route) => {
@@ -809,21 +818,28 @@ it("overlays rise in on their very first open too: the phone drawer, ⌘K and th
   await browserExpect(page.getByText("Connected", { exact: true })).toBeVisible();
   const opacity = "(el) => Number(getComputedStyle(el).opacity)";
   // ⌘K: its chunk mounts already open, and it still fades in (it was simply there).
-  const palette = await frames(page, '[data-slot="command-dialog"]', opacity, () => page.keyboard.press("ControlOrMeta+k"), 1);
-  expect(between(palette, 0, 0.95)).toBe(true);
+  const palette = await partway('[data-slot="command-dialog"]', "opacity", opacity, () => page.keyboard.press("ControlOrMeta+k"));
+  expect(palette).toBeGreaterThan(0);
+  expect(palette).toBeLessThan(0.95);
+  await browserExpect(page.locator('[data-slot="command-dialog"]')).toHaveCSS("opacity", "1");
   await page.keyboard.press("Escape");
   // The screen window: its chunk arrives after the shell has already shown it (held back here, so it surely does).
   await page.route(/\/assets\/screen-[\w-]+\.js$/, async (route) => { await new Promise((r) => setTimeout(r, 300)); await route.continue(); });
-  const screen = await frames(page, "#screen-window", opacity, () => page.getByRole("button", { name: /^Screen/ }).click(), 1);
-  expect(between(screen, 0, 0.95)).toBe(true);
+  const screen = await partway("#screen-window", "opacity", opacity, () => page.getByRole("button", { name: /^Screen/ }).click());
+  expect(screen).toBeGreaterThan(0);
+  expect(screen).toBeLessThan(0.95);
+  await browserExpect(page.locator("#screen-window")).toHaveCSS("opacity", "1");
   await page.keyboard.press("Escape");
 
   // A phone: the drawer slides in from the left (it is not in place on the first frame).
   await page.setViewportSize({ width: 390, height: 844 });
   await browserExpect(page.locator("#sidebar")).toHaveAttribute("aria-hidden", "true");
   const width = await page.locator("#sidebar").evaluate((el) => el.getBoundingClientRect().width);
-  const drawer = await frames(page, "#sidebar", "(el) => el.getBoundingClientRect().x", () => page.getByRole("button", { name: /^Menu/ }).click(), 0);
-  expect(between(drawer, -width + 4, -4)).toBe(true);
+  const x = "(el) => el.getBoundingClientRect().x";
+  const drawer = await partway("#sidebar", "translate", x, () => page.getByRole("button", { name: /^Menu/ }).click());
+  expect(drawer).toBeGreaterThan(-width + 4);
+  expect(drawer).toBeLessThan(-4);
+  await browserExpect.poll(() => page.locator("#sidebar").evaluate((el) => el.getBoundingClientRect().x)).toBe(0);
 });
 
 it("the history softens at both edges: a fade under the header and a taller one into the composer, neither over the scrollbar", async () => {
@@ -860,8 +876,11 @@ it("the page comes in on a cold start — frame, then names, then what was loade
   const store = new SessionStore(mockConfig.sessionsDir, 20, mockConfig.sdkSessionsDir, { dbPath: mockConfig.dbPath });
   store.append("dm:owner", { role: "user", channel: "web", content: "Intro hello", timestamp: Date.now() - 2_000 });
   store.append("dm:owner", { role: "assistant", channel: "web", content: "Intro reply", timestamp: Date.now() - 1_000 });
-  // Every entrance animation the page runs, by layer, as it starts (polled each frame from the first script on),
-  // with when it ends on the page's clock. `intro-slow` in sessionStorage slows the clock and the timers the page's
+  // Every entrance animation the page runs, by layer, as it starts (its `animationstart`, which comes however few
+  // frames the machine draws of it), with when it is set to end: from the moment its element was put on the page or
+  // given its class, not the frame that started it (how long after that the machine draws a frame is the machine's).
+  // `shownAt`: the page's first render going on (before it, nothing shows; how long it takes is the machine's).
+  // `intro-slow` in sessionStorage slows the clock and the timers the page's
   // code reads (not the animations'), so what was loaded is always "there in the first moment" and its wiring is checked.
   await page.addInitScript(() => {
     const real = performance.now.bind(performance);
@@ -872,28 +891,42 @@ it("the page comes in on a cold start — frame, then names, then what was loade
       window.setTimeout = ((fn: TimerHandler, ms?: number, ...rest: unknown[]) => timeout(fn, (ms ?? 0) * slow, ...rest)) as typeof window.setTimeout;
     }
     const seen: Record<string, { delay: number; end: number }> = {};
-    const flags: { attrAt?: number; viewFade?: true } = {};
+    const flags: { attrAt?: number; shownAt?: number; viewFade?: true } = {};
     (window as typeof window & { __intro: unknown }).__intro = { seen, flags };
+    // When each element came, or was given an entrance class, as the change is made (before any frame shows it).
+    const placed = new WeakMap<Element, number>();
+    new MutationObserver((records) => {
+      const at = real();
+      for (const record of records) {
+        if (record.type === "attributes") {
+          if (record.target === document.documentElement && record.attributeName === "data-intro") flags.attrAt ??= document.documentElement.hasAttribute("data-intro") ? at : undefined;
+          // Only the class that starts an entrance (another change to the element would move nothing).
+          else if (record.attributeName === "class" && /\bintro-/.test((record.target as Element).className) && !/\bintro-/.test(record.oldValue ?? "")) placed.set(record.target as Element, at);
+          continue;
+        }
+        for (const node of record.addedNodes) {
+          if (!(node instanceof Element)) continue;
+          if (node.parentElement?.closest("#root")) flags.shownAt ??= at;
+          placed.set(node, at);
+          for (const inner of node.querySelectorAll("*")) placed.set(inner, at);
+        }
+      }
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: ["class", "data-intro"] });
     const layer = (el: Element) => el.matches('[data-testid="app-header"]') ? "shell" : el.matches('[data-testid="header-title"]') ? "title"
       : el.matches('[data-intro="shell"]') ? "frame" : el.matches('[data-slot="message-scroller"]') ? "content"
       : el.matches("#sidebar nav") ? "nav" : el.closest("#sidebar") ? "sidebar"
       : el.matches('[role="tabpanel"]') ? "page" : el.closest("#study") ? "tabs" : "other";
-    const look = () => {
-      if (flags.attrAt === undefined && document.documentElement.hasAttribute("data-intro")) flags.attrAt = real();
-      for (const animation of document.getAnimations()) {
-        const name = (animation as CSSAnimation).animationName ?? "";
-        const target = (animation.effect as KeyframeEffect | null)?.target;
-        // A view's fade-in (switching views) never plays on a cold start: the entrance owns that moment.
-        if (name === "view-fade") flags.viewFade = true;
-        if (!name.startsWith("intro-") || !target) continue;
-        const timing = animation.effect!.getComputedTiming();
-        seen[layer(target)] ??= { delay: Number(timing.delay ?? 0), end: real() + Number(timing.endTime ?? 0) - Number(timing.localTime ?? 0) };
-      }
-      if (real() < 8_000) requestAnimationFrame(look);
-    };
-    requestAnimationFrame(look);
+    document.addEventListener("animationstart", (event) => {
+      const name = event.animationName, target = event.target as Element;
+      // A view's fade-in (switching views) never plays on a cold start: the entrance owns that moment.
+      if (name === "view-fade") flags.viewFade = true;
+      const animation = target.getAnimations().find((a) => (a as CSSAnimation).animationName === name);
+      if (!name.startsWith("intro-") || !animation) return;
+      const timing = animation.effect!.getComputedTiming();
+      seen[layer(target)] ??= { delay: Number(timing.delay ?? 0), end: Math.max(placed.get(target) ?? 0, flags.attrAt ?? 0) + Number(timing.endTime ?? 0) };
+    }, true);
   });
-  type Intro = { seen: Record<string, { delay: number; end: number }>; flags: { attrAt?: number; viewFade?: true } };
+  type Intro = { seen: Record<string, { delay: number; end: number }>; flags: { attrAt?: number; shownAt?: number; viewFade?: true } };
   const intro = () => page.evaluate(() => (window as typeof window & { __intro: Intro }).__intro);
   // A fresh load, read once what it loads is on screen (and its rise has had time to start).
   const coldStart = async (hash = "") => {
@@ -908,16 +941,18 @@ it("the page comes in on a cold start — frame, then names, then what was loade
   const { seen, flags } = await coldStart();
   await browserExpect(page.getByLabel("Conversation history")).toContainText("Intro reply");
   expect(flags.attrAt).toBeTypeOf("number");
+  // On before the page's first render shows: its first frame is the entrance's first.
+  expect(flags.shownAt).toBeGreaterThanOrEqual(flags.attrAt!);
   expect(flags.viewFade).toBeUndefined();
   // The frame and the names always play; what was loaded plays when its data is there in the first moment
   // (a slow start lets it just appear: checked below with the page's clock slowed).
   expect(Object.keys(seen)).toEqual(expect.arrayContaining(["frame", "nav", "shell"]));
   expect(Object.keys(seen).filter((layer) => !["content", "frame", "nav", "shell", "sidebar"].includes(layer))).toEqual([]);
-  // Frame first, names a moment later, what was loaded last; all of it over within 600ms (a frame's slack).
+  // Frame first, names a moment later, what was loaded last; all of it over within 600ms of the page showing (a frame's slack).
   expect(seen.shell!.delay).toBe(0);
   expect(seen.frame!.delay).toBe(0);
   expect(seen.nav!.delay).toBeGreaterThan(0);
-  for (const entry of Object.values(seen)) expect(entry.end - flags.attrAt!).toBeLessThanOrEqual(600 + 20);
+  for (const entry of Object.values(seen)) expect(entry.end - flags.shownAt!).toBeLessThanOrEqual(600 + 20);
   // Over, and gone: nothing left to replay.
   expect(await page.evaluate(() => ({ attr: document.documentElement.hasAttribute("data-intro"), classes: document.querySelectorAll(".intro-rise, .intro-title, .intro-wait").length })))
     .toEqual({ attr: false, classes: 0 });
@@ -947,5 +982,5 @@ it("the page comes in on a cold start — frame, then names, then what was loade
   await page.emulateMedia({ reducedMotion: "reduce" });
   const reduced = await coldStart();
   await browserExpect(page.getByLabel("Conversation history")).toContainText("Intro reply");
-  expect(reduced).toEqual({ flags: {}, seen: {} });
+  expect(reduced).toEqual({ flags: { shownAt: expect.any(Number) }, seen: {} });
 });

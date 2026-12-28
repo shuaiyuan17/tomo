@@ -198,18 +198,26 @@ describe("the size cut", () => {
   });
 
   it("an install with 600 files stays inside the budget", () => {
-    const entries = [
-      ...Array.from({ length: 40 }, (_, i) => entry(`loose-${String(i).padStart(3, "0")}.md`, i % 2 ? undefined : "A loose topic file with a description of ordinary length.")),
-      ...["projects", "research", "notes", "health", "work"].flatMap((d) => files(d, 60)),
-      ...files("private/journal-like", 120),
-      ...Array.from({ length: 140 }, (_, i) => entry(`private/p-${String(i).padStart(3, "0")}.md`)),
+    // At 1, an install of 600 files. The time is taken at 64 times that, where linear and quadratic are far
+    // apart: 107 ms, and up to 1 s with every core busy and ten processes thrashing memory; a quadratic pass
+    // as cheap as one path comparison per pair takes 4 s, a costlier one minutes. A ratio of two sizes does
+    // not hold here: under memory load the large list falls out of cache and the small ones do not.
+    const install = (scale: number) => [
+      ...Array.from({ length: 40 * scale }, (_, i) => entry(`loose-${String(i).padStart(3, "0")}.md`, i % 2 ? undefined : "A loose topic file with a description of ordinary length.")),
+      ...["projects", "research", "notes", "health", "work"].flatMap((d) => files(d, 60 * scale)),
+      ...files("private/journal-like", 120 * scale),
+      ...Array.from({ length: 140 * scale }, (_, i) => entry(`private/p-${String(i).padStart(3, "0")}.md`)),
     ];
+    const entries = install(1);
     expect(entries.length).toBe(600);
-    const t0 = performance.now();
     const lines = renderMemoryFilesList(entries, { audience: "full" });
-    expect(performance.now() - t0).toBeLessThan(200);
     expect(Buffer.byteLength(lines.join("\n"))).toBeLessThanOrEqual(LIST_BUDGET_KB * 1024);
     expect(lines.at(-1)).toMatch(/^\(\d+ more files under private\/ not listed: memory_list shows them\)$/);
+    const large = install(64);
+    const started = performance.now();
+    renderMemoryFilesList(large, { audience: "full" });
+    // wait-ok: 3 s is three times the slowest linear run seen loaded, and under the cheapest quadratic.
+    expect(performance.now() - started).toBeLessThan(3_000);
   });
 });
 

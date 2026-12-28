@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { request, type IncomingMessage } from "node:http";
@@ -10,6 +10,11 @@ import { WebChannel } from "../src/channels/web.js";
 import { SessionStore } from "../src/sessions/store.js";
 import type { WebBootstrap } from "../src/web/protocol.js";
 import { API_HEADERS, channelRpc, startWebService, type WebService } from "./helpers/web-http.js";
+
+/** Whether a process of ours is still running: a killed child is reaped before its call returns. */
+function running(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
 
 /** `capture` counts real pictures taken; `shoot` is the source's one call (lock check, then picture if unlocked). */
 function fakeSource(state: ConsoleState = "unlocked") {
@@ -148,9 +153,15 @@ describe("lock state (fail closed)", () => {
       await expect(macScreenSource({ osascript: fake("exit 1") }).shoot()).rejects.toThrow("screen helper failed");
     });
     it("is killed and reads as unconfirmed when it hangs", async () => {
-      const started = Date.now();
-      await expect(macScreenSource({ osascript: fake("sleep 5"), timeoutMs: 200 }).shoot()).rejects.toThrow("screen helper failed");
-      expect(Date.now() - started).toBeLessThan(3_000);
+      // A helper that would outlast the test: the call returns only if it was killed, and then it is gone.
+      // What it left is read, not how long the call took, which a loaded runner stretches. The deadline is
+      // long enough for the helper to write its pid first (a spawn takes milliseconds, even loaded).
+      const pidFile = join(dir, "helper.pid");
+      const shot = macScreenSource({ osascript: fake(`echo $$ > ${pidFile}\nexec sleep 30`), timeoutMs: 1_000 }).shoot().then(() => undefined, (err: unknown) => err);
+      await vi.waitFor(() => expect(readFileSync(pidFile, "utf8")).toMatch(/^\d+\n$/), { timeout: 5_000 });
+      const pid = Number(readFileSync(pidFile, "utf8"));
+      expect(await shot).toEqual(new Error("screen helper failed"));
+      expect(running(pid), `helper ${pid} still running`).toBe(false);
     });
     it("passes the session it reports through the fail-closed parser", async () => {
       const out = JSON.stringify({ session: { kCGSSessionOnConsoleKey: true }, jpeg: "/9j/" });

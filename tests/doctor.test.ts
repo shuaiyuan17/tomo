@@ -34,6 +34,20 @@ describe("tomo doctor", () => {
     const checks = await runDoctorChecks(healthy({ privateOpencode: true, claudeAuth: async () => ({ kind: "logged-out" }) }));
     expect(checks.find((c) => c.name === "Claude")).toMatchObject({ status: "warn", detail: expect.stringContaining("OpenCode") });
   });
+  it.each<[string, Partial<DoctorEnv>, unknown]>([
+    ["no login", { claudeAuth: async () => ({ kind: "logged-out" }) },
+      { name: "Claude", status: "warn", detail: "Your private chat uses OpenCode. Claude is unavailable for other sessions.", fix: "Run `tomo login` to use Claude" }],
+    ["Claude Code missing", { claudeAuth: async () => ({ kind: "missing", detail: "ENOENT" }) },
+      { name: "Claude", status: "warn", detail: "Your private chat uses OpenCode. Claude is unavailable for other sessions.", fix: "Reinstall Tomo: npm install -g tomo-ai" }],
+    ["an API key, with Claude Code missing", { authMethod: "api-key", claudeAuth: async () => ({ kind: "missing", detail: "ENOENT" }) },
+      { name: "Claude", status: "warn", detail: "Your private chat uses OpenCode. Claude is unavailable for other sessions.", fix: "Reinstall Tomo: npm install -g tomo-ai" }],
+    ["an API key, with no login", { authMethod: "api-key", claudeAuth: async () => ({ kind: "logged-out" }) },
+      { name: "Claude", status: "ok", detail: "using an Anthropic API key" }],
+    ["a login", {}, { name: "Claude", status: "ok", detail: "a stored login was found (not checked with Anthropic)" }],
+  ])("a private chat on OpenCode, %s: the Claude line", async (_label, override, line) => {
+    const checks = await runDoctorChecks(healthy({ privateOpencode: true, ...override }));
+    expect(checks.find((c) => c.name === "Claude")).toEqual(line);
+  });
   // Every line, in order, for the setups each check branches on: what the checks say must not move when they are rearranged.
   it.each<[string, Partial<DoctorEnv>]>([
     ["a healthy setup", {}],
@@ -175,6 +189,34 @@ describe("tomo doctor", () => {
 
   it("reports a web UI the running Tomo could not serve", async () => {
     expect((await failures(healthy({ webState: { state: "backoff", lastError: "port in use" } })))[0]).toMatchObject({ name: "Web UI", status: "fail" });
+  });
+
+  it("words the web UI's failure for the owner, with the fix that fits it", async () => {
+    const port = (await failures(healthy({ web: { port: 9465, externalOrigin: null }, webState: { state: "backoff", lastError: "port in use" } })))[0];
+    expect(port).toMatchObject({ name: "Web UI", status: "fail", detail: expect.stringContaining("port (9465)") as unknown, fix: expect.stringContaining("web.port") as unknown });
+    const files = (await failures(healthy({ webState: { state: "backoff", lastError: "web UI files missing" } })))[0];
+    expect(files).toMatchObject({ name: "Web UI", status: "fail", detail: expect.stringContaining("no web UI files") as unknown, fix: expect.stringContaining("npm install -g tomo-ai") as unknown });
+    // Between two retries the process is starting again, and still not serving.
+    expect((await failures(healthy({ webState: { state: "starting", lastError: "web UI files missing" } })))[0]).toMatchObject({ name: "Web UI", status: "fail" });
+    expect((await failures(healthy({ webState: { state: "starting", lastError: null } }))).find((r) => r.name === "Web UI")).toBeUndefined();
+  });
+
+  it("says what this install lacks of the package: the web UI's files fail it when the web UI is on, the defaults warn", async () => {
+    const missing = (path: string) => ({ path, problem: "missing" as const });
+    const both = healthy({ packageFileProblems: () => [missing("defaults/"), missing("dist/web-assets/index.html")] });
+    expect((await failures(both)).find((r) => r.name === "Install")).toMatchObject({ status: "fail", detail: "missing from this install: defaults/, dist/web-assets/index.html" });
+    const defaultsOnly = healthy({ packageFileProblems: () => [missing("defaults/")] });
+    expect((await failures(defaultsOnly)).find((r) => r.name === "Install")).toMatchObject({ status: "warn", fix: expect.stringContaining("npm install -g tomo-ai") as unknown });
+    const webOff = healthy({ webEnabled: false, packageFileProblems: () => [missing("dist/web-assets/index.html")] });
+    expect((await failures(webOff)).find((r) => r.name === "Install")).toBeUndefined();
+    expect((await failures(healthy({ packageFileProblems: () => [] }))).find((r) => r.name === "Install")).toBeUndefined();
+  });
+
+  it("does not call a package file it cannot read missing", async () => {
+    const unreadable = healthy({ packageFileProblems: () => [{ path: "dist/web-assets/index.html", problem: "unreadable" }] });
+    expect((await failures(unreadable)).find((r) => r.name === "Install")).toMatchObject({
+      status: "fail", detail: "cannot be read: dist/web-assets/index.html", fix: expect.stringContaining("read access") as unknown,
+    });
   });
 
   it("warns about autostart that is off or out of date", async () => {

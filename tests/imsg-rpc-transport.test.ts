@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import type { ImsgChannelConfig } from "../src/channels/imsg-channel-config.js";
 import type { ImsgCapabilities } from "../src/channels/imsg-rpc.js";
@@ -17,6 +19,7 @@ import {
   leavingPending,
   sentTexts,
   waitFor,
+  withTempDir,
 } from "./helpers/fake-imsg.js";
 
 // ImsgChannel's JSON-RPC transport to the `imsg rpc` children: framing, child
@@ -171,6 +174,39 @@ describe("imsg rpc child lifecycle", () => {
     // it does not tear anything down on its own.
     await channel.send({ chatId: DM_GUID, text: "still here" });
     await channel.stop();
+  });
+
+  it("with no cursor, subscribes from chat.db's newest row as read at the first subscribe, and a restart before any row resubscribes from it", async () => {
+    vi.useFakeTimers();
+    // node:sqlite answers a bigint when a connection reads them so.
+    for (const [newest, big] of [[0, false], [600, false], [600, true]] as const) {
+      await withTempDir("tomo-imsg-floor-", async (dir) => {
+        const cursorStorePath = join(dir, "cursor.json");
+        // The newest row moves on after the first read: a restart must not read it again.
+        let maxRowId = newest;
+        const openChatDb = () => ({
+          prepare: (sql: string) => {
+            if (sql !== "SELECT MAX(ROWID) AS rowId FROM message") throw new Error(`not modelled: ${sql}`);
+            return { get: () => ({ rowId: maxRowId === 0 ? null : big ? BigInt(maxRowId) : maxRowId }) };
+          },
+          close: () => {},
+        });
+        const { channel, children, watchChildren } = makeChannel({ config: { cursorStorePath, restartDelaysMs: [1_000], openChatDb: openChatDb as never } });
+        await channel.start();
+        const first = JSON.parse(watchChildren()[0].stdin.lines[0]) as RpcRequest;
+        expect(first.params.since_rowid, `newest ${newest}`).toBe(newest);
+        // A row to start from is the cursor, so a daemon restart starts from it too; an empty table has none.
+        if (newest > 0) expect(JSON.parse(readFileSync(cursorStorePath, "utf-8")).lastRowId).toBe(newest);
+        else expect(existsSync(cursorStorePath)).toBe(false);
+
+        maxRowId = newest + 5;
+        children[0].emit("exit", 1, null);
+        await vi.advanceTimersByTimeAsync(1_000);
+        const again = JSON.parse(watchChildren()[1].stdin.lines[0]) as RpcRequest;
+        expect(again.params.since_rowid, `newest ${newest}`).toBe(newest);
+        await channel.stop();
+      });
+    }
   });
 
   it("restarts the child with backoff after a crash and resubscribes from the cursor", async () => {

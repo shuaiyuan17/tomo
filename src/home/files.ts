@@ -16,7 +16,7 @@ export const SCENE_FILE = "scene.json";
 /** Largest picture served or used. */
 export const MAX_ASSET_BYTES = 512 * 1024;
 /** Most entries of home/assets/ looked at. */
-const MAX_ASSET_ENTRIES = 256;
+export const MAX_ASSET_ENTRIES = 256;
 /** A file Tomo may name for home_check: a JSON file directly in home/ (never a dot file). */
 export const DRAFT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,58}(?:\.[A-Za-z0-9_-]{1,20})*\.json$/;
 

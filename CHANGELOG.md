@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Stop a group's turn from the web**: a group's conversation in the web UI shows when Tomo is working there, and offers Stop, as your own conversation does. Stop is yours alone: the group's members still have none. The group's conversation stays read-only otherwise. A stopped turn of a group with strict delivery no longer gets a reminder turn for the reply it left unsaid.
 - **The web app's manifest in Safari**: the web UI's security policy did not allow its own manifest (`manifest.webmanifest`, which gives the app its name, icons and full-screen look when added to the Home Screen or the Dock), and Safari, which reads it as the page opens, refused it. It is allowed now.
 - **New messages in the web chat on a busy page**: when the page was busy just as a message or a reply's next block came in (a long reply being drawn, a slow phone), its fade could stop short and jump to the end. It now plays to the end however late its first frame comes. And a message that came while the tab was in the background could still fade in when you came back at the very moment it was put on screen; it is now simply there, as any other that came meanwhile.
 - **A task's question after a restart**: when a restart cut short a task's first turn just after it called `task_finish`, and the task then took up a message, reopened itself and asked a question (`task_ask`), the next restart forgot the question: the task went back to work as if it had never asked, and was sent its brief again. A task waiting for an answer now still waits for it after a restart.

@@ -37,6 +37,7 @@ import { SteerDeclinedError } from "./sdk-result.js";
 import { strictDeliveryReminder, watchStrictTurn, type StrictDeliveryNudge } from "./strict-delivery.js";
 import { isSilentReply } from "./text-utils.js";
 import type { ShutdownTurnEnd, TurnRunner } from "./turn-runner.js";
+import type { TurnOutcome } from "./turn-outcome.js";
 import type { TurnScope } from "./turn-scope.js";
 import type { UsageLimitHit } from "./usage-limit-reset.js";
 import type { UsageLimitWakes } from "./usage-limit-wakes.js";
@@ -466,7 +467,10 @@ export class InboundTurns {
 
   private async runUserTurnInner(req: UserTurnRequest, turnId: number): Promise<void> {
     const strict = req.strictDelivery;
-    if (!strict) return this.runReplyTurn(req, turnId);
+    if (!strict) {
+      await this.runReplyTurn(req, turnId);
+      return;
+    }
     // A mention steered into a turn that began as overheard chatter makes that
     // turn addressed; taken back if the steer is declined and runs as its own.
     const running = req.steer ? this.strictTurns.get(req.key) : undefined;
@@ -476,21 +480,23 @@ export class InboundTurns {
     if (!this.strictTurns.has(req.key)) this.strictTurns.set(req.key, own);
     const watch = watchStrictTurn(req.key);
     let unsent: string | undefined;
+    let stopped = false;
     try {
-      await this.runReplyTurn(req, turnId, (text) => { unsent = text; });
+      stopped = (await this.runReplyTurn(req, turnId, (text) => { unsent = text; })).stopped;
     } catch (err) {
       if (raised && err instanceof SteerDeclinedError) running.addressed = false;
       throw err;
     } finally {
       if (this.strictTurns.get(req.key) === own) this.strictTurns.delete(req.key);
       const { leftUnsaid, sentEarlier } = watch.stop();
-      if (leftUnsaid && unsent !== undefined) this.deps.strictNudge.unsent(req.key, unsent, own.addressed, sentEarlier);
+      // The owner stopped it: what it left unsaid is not owed a reminder turn.
+      if (leftUnsaid && unsent !== undefined && !stopped) this.deps.strictNudge.unsent(req.key, unsent, own.addressed, sentEarlier);
     }
   }
 
   /** `onUnsent`: strict delivery. The turn's text is not delivered, and what it ended on is handed over. */
-  private async runReplyTurn(req: UserTurnRequest, turnId: number, onUnsent?: (text: string) => void): Promise<void> {
-    await this.deps.turnRunner.runTurn({
+  private async runReplyTurn(req: UserTurnRequest, turnId: number, onUnsent?: (text: string) => void): Promise<TurnOutcome> {
+    return this.deps.turnRunner.runTurn({
       requestId: req.webRequestId,
       key: req.key,
       source: "user",

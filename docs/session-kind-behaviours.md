@@ -36,7 +36,7 @@ A cell shows the file of the test that pins it. The data file has the exact test
 |---|---|---|---|---|---|---|
 | Reply target | agent-inbound-entry | agent-inbound-entry | agent-inbound-entry | subsessions-agent | web-spaces | agent-inbound-entry |
 | Steer | agent-inbound-entry | agent-prompt-variant | group-strict-delivery | subsessions-mid-turn-input | web-spaces | agent-inbound-entry |
-| Stop | web-turn-signals | undecided | undecided | subsessions-agent | web-spaces | undecided |
+| Stop | web-turn-signals | web-stop-agent | web-stop-agent | subsessions-agent | web-spaces | web-turn-signals |
 | `/new` | undecided | undecided (pinned) | agent-usage-limit-wake | n/a | n/a | agent-commands |
 | `/rewind` | rewind-command | undecided | rewind-command | n/a | n/a | n/a |
 | Commands allowed | agent-commands | agent-commands | agent-commands | n/a | n/a | undecided |
@@ -65,11 +65,6 @@ There are 17 undecided cells. Each is a question with a recommendation, and noth
 - *Effect:* an owner who types `/new` to start the summoned conversation over is told "New session", and the conversation carries on unchanged.
 - *Recommendation:* while a summon is active, have `/new` in that group reply that the conversation is the owner's DM and that `/new` belongs there. Resetting `dm:` from a group chat would surprise the other members as much as the owner.
 
-**`stop × summoned`: should a summoned group's turn be stoppable from the group?**
-
-- *Today:* only the web Stop can stop it, because the web Stop stops whatever runs on `dm:`. The group's members have no Stop.
-- *Recommendation:* keep it that way, since Stop is the owner's control. Pin the web Stop stopping a summoned turn.
-
 **`rewind × summoned`: may the owner `/rewind` from a summoned group?**
 
 - *Today:* `/rewind` is refused in any group. Sent from the DM, it rewinds `dm:`, including the summoned turns on it.
@@ -83,12 +78,6 @@ There are 17 undecided cells. Each is a question with a recommendation, and noth
 - *Recommendation:* allow it, since the summon is the owner's choice, and pin it.
 
 ### The group
-
-**`stop × group`: may the owner stop a group's running turn?**
-
-- *Today:* nothing stops it. The web Stop refuses a group's key (404; one assertion inside a space test, `web-spaces.test.ts`), and no chat command stops a turn.
-- *Recommendation:* let the owner stop it from the web, where the group's conversation is already shown read-only, and pin it with a test of its own. The other choice is to decide groups have no Stop and pin the 404 in a test named for it.
-
 
 **`attachments × group`: should a group's picture or document reach the group's turn?**
 
@@ -117,10 +106,6 @@ There are 17 undecided cells. Each is a question with a recommendation, and noth
 ### The legacy DM key
 
 These matter only while an owner's adoption of a legacy key is deferred.
-
-**`stop × legacyDm`**
-- *Today:* the web Stop stops a lone legacy key when there is no `dm:` key.
-- *Recommendation:* pin it.
 
 **`commands × legacyDm`**
 - *Today:* it gets the owner's DM treatment, gated by chat and sender.

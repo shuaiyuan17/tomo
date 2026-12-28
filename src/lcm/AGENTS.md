@@ -19,6 +19,8 @@ Nudges start at `lcm.nudgeAtPct` (default 70): prune → daily rollup → full c
 
 While a group is summoned into the owner's session, its rollups are deferred without arming their cooldown.
 
+A past day's rollup on the owner's DM carries that day's memory pass, and only the rollup runner's nudge does (`runner.ts`). Two things keep the pass from being lost to a rollup written without it. A context nudge that would ask for a rollup (daily or compact) first hands over to the runner (`ContextNudger.handOverToDueRollup` → `RollupRunner.rollUpDueDaily`): a past day still due is nudged at once, outside the daytime hours too, under every other rule of the hourly check, and the context nudge goes out only when that did not land. And when `lcm_rollup` writes a past day's daily block with no run on record for that day (the model rolled it up by itself), the day is recorded as skipped and the owner's next turn gets the pinned make-up note the forced compaction uses (`src/memory/missed-pass.ts`). The out-of-process `tomo lcm daily` fallback does neither.
+
 With `memory.verify.act` on, the owner DM's daily memory step carries ONE fixed sentence with the number of open findings of the nightly check (`dailyFindingsSentence`) and the weekly one a health line of counts (`src/memory/close.ts`). Never finding text, ids or paths: `processCronMessage` logs every nudge verbatim. The findings themselves come only from `memory_check_list` (`src/mcp/memory-check-tools.ts`), and it, not the nudge, counts a showing (`times_listed`, once a day; parked after three days). With it off every nudge is stage 2's byte for byte (`tests/memory-close-shadow.test.ts`).
 
 ## Forced compaction

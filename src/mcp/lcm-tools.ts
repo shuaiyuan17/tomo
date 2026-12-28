@@ -22,6 +22,8 @@ export interface LcmToolDeps {
   reserveCompact: (sdkSessionId: string) => CompactReservation;
   /** The approved rewrite is over, whatever its outcome; `untriggered` when it published without its trigger. */
   finishCompact: (reservation: CompactReservation, untriggered?: UntriggeredRewrite) => void;
+  /** A daily block was written for this local day (memory/missed-pass.ts). */
+  dailyRolledUp: (day: string) => void;
 }
 
 /** A published rewrite whose trigger append failed: `finishCompact` gets the session reloaded without it. */
@@ -98,6 +100,12 @@ export function buildLcmTools(deps: LcmToolDeps): RuntimeTool[] {
           deps.finishCompact(reservation, untriggered(result, sdkSessionId, "compact"));
         }
         if (!result.success) return fail(result.error ?? "compaction failed");
+        if (level === "daily") {
+          // The block is written: what follows from it never fails the call.
+          try { deps.dailyRolledUp(resolved.blockTag.slice("daily ".length)); } catch (err) {
+            log.warn({ err, key: deps.sessionKey }, "lcm_rollup: could not note the day's memory pass");
+          }
+        }
 
         log.info(
           { key: deps.sessionKey, blockTag: resolved.blockTag, eventsRemoved: result.eventsRemoved },

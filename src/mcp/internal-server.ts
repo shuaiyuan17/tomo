@@ -101,6 +101,7 @@ export function buildTomoInternalTools(ports: TomoToolPorts, callerSessionKey: s
       sessionKey: callerSessionKey,
       reserveCompact: (sdkSessionId) => ports.compact.reserveCompact(callerSessionKey, sdkSessionId),
       finishCompact: (reservation, untriggered) => ports.compact.finishCompact(reservation, untriggered),
+      dailyRolledUp: (day) => ports.dailyRolledUp(callerSessionKey, day),
     }),
     ...sessionPeopleTools(scope),
     ...sessionRecallTools(scope),

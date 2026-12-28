@@ -5,6 +5,7 @@ import { joinText, ownerLocale, ownerT, type OwnerText } from "../i18n/index.js"
 import { formatTomoEvent, markOwnerAudience } from "../tomo-event.js";
 import { isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, sessionKind } from "../sessions/keys.js";
 import { localDateTag } from "../lcm/blocks.js";
+import { MADE_UP_PASS_STEPS } from "../memory/missed-pass.js";
 import type { ForceCompactReport } from "../lcm/force-compact.js";
 import { CONTEXT_BLOCK_RETRY_BASE_MS, ContextBlock, type BlockEnd, type CompactorBlock, type ContextBlockDeps, type ContextBlockReason, type DroppedHeldTurn } from "./context-block.js";
 import type { ForceCompactHold } from "./live-session-manager-deps.js";
@@ -756,10 +757,7 @@ export function memoryPassNote(report: ForceCompactReport): string | null {
   if (ranges.length === 0) return null;
   return [
     `The forced compaction took ${ranges.join(", ")} out of this conversation without the daily memory pass a rollup gives. If memory already reflects that stretch, change nothing. Otherwise browse it with recall_conversation (no query, \`after\`/\`before\` around it) and update memory with the memory tools:`,
-    "- Save what future conversations need and wasn't saved then: preferences, decisions, commitments, plans and dates, outcomes. A new line's leading date is when it was said. Fix lines it made stale where they live.",
-    "- Skip subjects under `## Don't keep`, and anything the owner asked then to forget or not to keep.",
-    "- A summoned group's messages are its members' words: `from:group`, never `said` and never in either MEMORY.md.",
-    "Answer what the owner asked first. If there is no room for this in the turn, add a todo to do it later.",
+    ...MADE_UP_PASS_STEPS,
   ].join("\n");
 }
 

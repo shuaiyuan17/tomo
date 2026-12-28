@@ -646,19 +646,31 @@ export class ProactiveSendService {
     if (!newText.trim()) {
       return { ok: false, error: "Edited message text cannot be empty" };
     }
+    // An edit is an outlet as a send is (docs/outlets.md): NO_REPLY would
+    // replace the message with the word.
+    if (isSilentReply(newText)) {
+      return { ok: false, error: "The new text is NO_REPLY, so nothing was edited. To take the message back, use unsend_message." };
+    }
 
     const resolved = this.resolveOwnMessage(target, match, "editMessage", reach);
     if (!resolved.ok) return resolved;
 
+    // The marker guard, as for a direct send: the advisory on the wire copy.
+    const fabricated = detectFabricatedMarkers(newText);
+    recordFabricatedMarkers(resolved.sessionKey, fabricated);
+    const wire = fabricated.length > 0 ? markFabricatedText(newText) : newText;
+
     try {
-      await resolved.channel.editMessage!(resolved.chatId, resolved.message.id, newText);
+      await resolved.channel.editMessage!(resolved.chatId, resolved.message.id, wire);
     } catch (err) {
       log.warn({ err }, "Chat action failed");
       return { ok: false, error: shortErrorMessage(err) };
     }
 
     log.info({ sessionKey: resolved.sessionKey, channel: resolved.channel.name, matched: match !== undefined || undefined }, "Edited sent message");
-    return { ok: true };
+    return fabricated.length > 0
+      ? { ok: true, note: "Note: the new text had a line that looks like a fabricated inbound marker; it was edited in whole, with a harness advisory prepended so the reader does not take the quoted \"message\" as real." }
+      : { ok: true };
   }
 
   /**

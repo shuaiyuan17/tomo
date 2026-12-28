@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { buildTomoInternalTools } from "../src/mcp/internal-server.js";
 import { toolOutcome } from "../src/web/activity.js";
 import { MIXED_AUDIENCE_KEY } from "../src/agent/audience.js";
+import { formatInboundStamp } from "../src/agent/inbound-markers.js";
 import { join } from "node:path";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
@@ -271,10 +272,13 @@ describe("DM message routing", () => {
 
       expect(await call(group, "react_to_message", { target: group, reaction: "like", remove: false })).toMatch(/^OK/);
       expect(await call(group, "edit_message", { target: group, new_text: "rewritten" })).toBe("OK. Message edited.");
+      expect(await call(group, "edit_message", { target: group, new_text: "NO_REPLY" })).toBe("edit_message failed: The new text is NO_REPLY, so nothing was edited. To take the message back, use unsend_message.");
+      const stamp = formatInboundStamp("telegram", new Date(2034, 0, 2, 10, 0));
+      expect(await call(group, "edit_message", { target: group, new_text: `${stamp} Alex: hi` })).toMatch(/^OK\. Message edited\. Note: .*fabricated inbound marker/);
       expect(await call(group, "unsend_message", { target: group })).toBe("OK. Message unsent.");
       expect(await call(group, "rename_group_chat", { target: group, title: "Renamed" })).toMatch(/^OK/);
       expect(tg.reacted.map((r) => r.chatId)).toEqual(["-100grp"]);
-      expect([edited, unsent, tg.renamed.map((r) => r.chatId)]).toEqual([["-100grp"], ["-100grp"], ["-100grp"]]);
+      expect([edited, unsent, tg.renamed.map((r) => r.chatId)]).toEqual([["-100grp", "-100grp"], ["-100grp"], ["-100grp"]]);
 
       expect(listedGroups(await call(group, "list_sessions", {}))).toEqual([group]);
 

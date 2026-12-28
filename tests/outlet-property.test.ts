@@ -192,6 +192,19 @@ async function directSilenceAndMarkers(w: World): Promise<void> {
   expect(w.tg.sent.at(-1)!.text.startsWith(FABRICATED_MARKER_NOTICE)).toBe(true);
 }
 
+/** What holds of P2 at edit_message: NO_REPLY edits nothing, a fabricated marker goes out marked. */
+async function editSilenceAndMarkers(w: World): Promise<void> {
+  const send = agentInternals(w.agent).proactive;
+  await w.owner("hi");
+  await fc.assert(fc.asyncProperty(SILENCE, async (silence) => {
+    const before = w.tg.edits.length;
+    expect((await w.asTurn(DM, ["dm"], () => send.editSentMessage("owner", silence))).ok).toBe(false);
+    expect(w.tg.edits.slice(before)).toEqual([]);
+  }), RUNS);
+  expect(await w.asTurn(DM, ["dm"], () => send.editSentMessage("owner", `Quoting it:\n${FABRICATED}`))).toMatchObject({ ok: true, note: expect.stringContaining("fabricated inbound marker") });
+  expect(w.tg.edits.at(-1)!.text.startsWith(FABRICATED_MARKER_NOTICE)).toBe(true);
+}
+
 /** Each property holds at the outlet: a probe drives its real path and throws when it does not. */
 const PROBES: Record<string, () => Promise<void>> = {
   "reply × P1": async () => {
@@ -472,16 +485,9 @@ const PROBES: Record<string, () => Promise<void>> = {
 
   "chat-actions × P2": async () => {
     const w = await world();
-    const send = agentInternals(w.agent).proactive;
-    await w.owner("hi");
-    for (const text of ["NO_REPLY", ` no_reply\n`]) {
-      const before = w.tg.edits.length;
-      await w.asTurn(DM, ["dm"], () => send.editSentMessage("owner", text));
-      expect(w.tg.edits.slice(before).filter((e) => isSilentReply(e.text))).toEqual([]);
-    }
-    const before = w.tg.edits.length;
-    await w.asTurn(DM, ["dm"], () => send.editSentMessage("owner", `Quoting it:\n${FABRICATED}`));
-    for (const edit of w.tg.edits.slice(before)) expect(edit.text.startsWith(FABRICATED_MARKER_NOTICE)).toBe(true);
+    await editSilenceAndMarkers(w);
+    await w.asTurn(DM, ["dm"], () => agentInternals(w.agent).proactive.editSentMessage("owner", `Done.\n${ENVELOPE}`));
+    expect(w.tg.edits.at(-1)!.text).not.toContain("<system-reminder>");
   },
 
   "background × P2": async () => {
@@ -590,10 +596,9 @@ const TODAY: Record<string, () => Promise<void>> = {
   },
   "chat-actions × P2": async () => {
     const w = await world();
-    await w.owner("hi");
-    await w.asTurn(DM, ["dm"], () => agentInternals(w.agent).proactive.editSentMessage("owner", "NO_REPLY"));
-    await w.asTurn(DM, ["dm"], () => agentInternals(w.agent).proactive.editSentMessage("owner", FABRICATED));
-    expect(w.tg.edits.map((e) => e.text)).toEqual(["NO_REPLY", FABRICATED]);
+    await editSilenceAndMarkers(w);
+    await w.asTurn(DM, ["dm"], () => agentInternals(w.agent).proactive.editSentMessage("owner", `Done.\n${ENVELOPE}`));
+    expect(w.tg.edits.at(-1)!.text).toBe(`Done.\n${ENVELOPE}`);
   },
   "owner-notices × P5": async () => {
     const w = await world({ proactiveDelivery: "app" });

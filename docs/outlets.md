@@ -30,7 +30,7 @@ A cell is `checked` (a probe drives the outlet's real path with adversarial inpu
 | `history`: the record through the history and tools APIs | the record writers; `OutgoingMediaStore.rewrite`, `readSessionTools` | checked | checked | n/a | checked | checked | n/a |
 | `push`: a notification on the owner's phone | `Doorbell`, `PushBell` | checked | checked | n/a | n/a | n/a | n/a |
 | `send-direct`: `send_message` direct | `ProactiveSendService.sendToSession` | checked | OP2 | n/a | checked | checked | n/a |
-| `chat-actions`: edit, react, unsend, rename | `ProactiveSendService` | n/a | OP3 | n/a | n/a | n/a | n/a |
+| `chat-actions`: edit, react, unsend, rename | `ProactiveSendService` | n/a | OP2 | n/a | n/a | n/a | n/a |
 | `background`: cron, heartbeats, wakes, turns the CLI starts | `BackgroundTurns`, `DeliveryPipeline` | via reply | checked | n/a | checked | via reply | n/a |
 | `opencode`: the OpenCode runtime's blocks | `prepareReplyBlock` (opencode-wiring), the same sink | via reply | via reply | n/a | via reply | via reply | n/a |
 | `owner-notices`: notices to the owner | `OwnerNotices.deliver` | checked | n/a | checked | n/a | OP4 | n/a |
@@ -59,13 +59,9 @@ The meta tests read `src/` with the TypeScript checker (`tests/helpers/audience-
 
 ## Open findings
 
-### OP2: `send_message` direct does not run the scaffold filter
+### OP2: `send_message` direct and `edit_message` do not run the scaffold filter
 
-A reply block has a harness envelope line (`<system-reminder>`, a role marker, `_end_of_dialog_`) cut from it; a direct send goes out with it. The marker guard and the `NO_REPLY` drop do run there. Whether a tool argument the model wrote should be cut like a reply is a decision, so it is pinned, not fixed. `src/agent/AGENTS.md` ("Outbound text") says every model-text outlet runs both.
-
-### OP3: `edit_message` runs none of the outbound text rules
-
-An edit to `NO_REPLY` replaces the message with the word; an edit to a line shaped like an inbound message goes out without the marker advisory.
+A reply block has a harness envelope line (`<system-reminder>`, a role marker, `_end_of_dialog_`) cut from it; a direct send or an edit goes out with it. The marker guard and the `NO_REPLY` refusal do run there. Whether a tool argument the model wrote should be cut like a reply is a decision, so it is pinned, not fixed.
 
 ### OP4: a notice's tag-shaped line reads back as a missing file
 

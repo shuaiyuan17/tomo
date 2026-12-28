@@ -97,10 +97,10 @@ export const OUTLETS: OutletRow[] = [
   {
     id: "chat-actions",
     what: "edit_message, react_to_message, unsend_message, rename_chat on a message or chat Tomo is in",
-    finalised: "ProactiveSendService.editSentMessage / reactToMessage / unsendMessage / setChatTitle",
+    finalised: "ProactiveSendService.editSentMessage (isSilentReply, the marker guard) / reactToMessage / unsendMessage / setChatTitle",
     cells: {
       P1: "n/a: an edit goes out as text only; no channel reads tags in an edit",
-      P2: "pinned: OP3: an edit to NO_REPLY, or to a fabricated inbound marker, goes out as written",
+      P2: "pinned: OP2: a harness envelope line goes out uncut (no scaffold filter)",
       P3: NOT_ERROR, P4: NO_FILE, P5: "n/a: edits and reactions are not recorded", P6: "n/a: which chat a barred turn may act in is the audience matrix's chat-reach row",
     },
   },

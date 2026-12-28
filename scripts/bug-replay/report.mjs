@@ -19,7 +19,7 @@ import { caseId } from "./cases.mjs";
  * @property {number} ms
  */
 
-const cell = (text) => text.replace(/\s+/g, " ").trim().replace(/\|/g, "\\|").replace(/</g, "&lt;");
+const cell = (text) => text.replace(/\s+/g, " ").trim().replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/</g, "&lt;");
 const short = (text, n = 120) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 const seconds = (ms) => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`);
 const base = (file) => file.replace(/^tests\//, "");

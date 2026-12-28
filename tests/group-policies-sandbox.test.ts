@@ -405,6 +405,37 @@ describe("the web view's store", () => {
     });
   });
 
+  // What the owner's turn is still refused everything for: a credential path that cannot be told.
+  it("the owner's turn files nothing while a sign-in directory cannot be listed", () => {
+    const shelf = put(join(fx.ws, "shelf", "look.png"));
+    writeFileSync(shelf, PNG);
+    // A link to itself: listing it fails (ELOOP) for any user, root too, which a mode change would not.
+    const aws = join(fx.home, ".aws");
+    rmSync(aws, { recursive: true, force: true });
+    symlinkSync(aws, aws);
+    try {
+      expect(files(OWNER, shelf)).toBe(false);
+    } finally {
+      rmSync(aws, { force: true });
+    }
+    expect(files(OWNER, shelf)).toBe(true);
+  });
+
+  it("the owner's turn files nothing while Tomo's config is a link that leads nowhere", () => {
+    const shelf = put(join(fx.ws, "shelf", "look.png"));
+    writeFileSync(shelf, PNG);
+    const cfg = join(fx.tomoHome, "config.json");
+    rmSync(cfg, { force: true });
+    symlinkSync(join(fx.root, "nowhere", "config.json"), cfg);
+    try {
+      expect(files(OWNER, shelf)).toBe(false);
+    } finally {
+      rmSync(cfg, { force: true });
+    }
+    put(cfg, "{}");
+    expect(files(OWNER, shelf)).toBe(true);
+  });
+
   it("a group's turn keeps the Shelf and credentials closed", () => {
     const shelf = put(join(fx.ws, "shelf", "look.png"));
     expect(files(GROUP, shelf)).toBe(false);

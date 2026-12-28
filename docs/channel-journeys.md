@@ -149,7 +149,7 @@ What each journey asserts is its title in `JOURNEYS` and the comments in its bod
   - that turn uses the group prompt variant. This is seen only as a marker, because the workspace is mocked;
   - the owner's DM words are absent from the group's prompt text and transcript.
 
-  It does not prove that private memory stays out of the system prompt's content, the tools, the shell, or attachments. A leak along any of those paths would still pass this journey. Those paths are covered by the audience matrix (`docs/audience-matrix.md`, landing separately).
+  It does not prove that private memory stays out of the system prompt's content, the tools, the shell, or attachments. A leak along any of those paths would still pass this journey. Those paths are covered by the audience matrix (`docs/audience-matrix.md`).
 - **Stop** has no affordance in Telegram or iMessage: `agent.stopTurn` is reached only from the web. `/new` is the only way to end a running turn from a chat app (`new-mid-turn`).
 - **Attachments**: "cleaned up" means the bytes live only in the saved copy under the workspace. They are not in the inbox, a transcript, a half-written `.partial` file in the workspace, or any other file of Tomo's (`attachment-*-in`; only the saved copy and the message's source are set aside). Nothing deletes saved copies (`docs/channels.md`, Files). The temporary copy a Telegram voice message gets for transcription is not covered: transcription is off in the harness.
 - **A stated cost, end to end**: `queued-behind-media-crash` shows the loss window that `TelegramChannel.ingest` and `docs/ingress-recovery-invariants.md` describe. A slow video and a text queued behind it in the same chat are both confirmed to Telegram before either reaches the inbox, so a crash then loses both. It is not counted as a finding here because it is already documented.
@@ -200,8 +200,6 @@ Expected codes (anything else fails, and so does an expected code from a point i
 
 A kill after a send was carried out and before the turn recorded it gives no code: the wake is warned that a reply had been going out (CJ1).
 
-What the adapter points showed in today's code: no message lost, answered twice unwarned or ingested twice, no cursor or offset past an undurable message or moving back, outside the codes above.
-
 ## Restart sequences
 
 Up to three restarts, clean stops and kills mixed, with traffic before, between and after them, on the same world (iMessage's settle window set to 60 seconds, so a message can be waiting across a restart).
@@ -221,7 +219,7 @@ On every pull request: every sequence of one and two restarts with each kind of 
 
 Not in this world: the cron scheduler (the daemon starts it after `agent.start()`, outside the `Agent`), so cron next-run times are not compared; web; sub-sessions.
 
-Found and fixed: a turn a clean stop cut short before it said anything is recorded as the manager's `NO_REPLY`, and the next start's interrupted note read that line as "its record showed something sent in this conversation after it: check it before answering again". A recorded silence is not something sent (`sentAfter` in `inbound-replay.ts`).
+A recorded silence is not something sent: a turn a clean stop cut short before it said anything is recorded as the manager's `NO_REPLY`, and the next start's interrupted note does not read that line as a reply on record (`sentAfter` in `inbound-replay.ts`; `note-claims-sent:` above).
 
 ## Findings
 
@@ -241,51 +239,18 @@ Pinned with `pinnedJourney("<id>")`, so a fix fails the pin and says to update t
 - **Fix** for what stays open (M): record each delivered block when its send settles; that needs the superseded-block rule, the browser's merge of live blocks and every reader of the transcript to take per-block entries.
 - **Tests**: `kill-after-reply` (both channels: the transcript empty before the kill, pinned; the wake warned, and no `delivered-twice:`).
 
+### Fixed
+
+Each now holds as the journey says; the id stays because a journey's title names it.
+
+- **CJ2**: the imsg watch child dying before the first row was ever handled lost the rows that arrived while it restarted. A watch with no cursor now starts from the floor its first subscribe read (`firstSubscribeFloor`; "An imsg watch with no cursor" above). Held by `watch-dies-before-first-row`.
+- **CJ3**: a reply the provider refused twice left the owner in silence until they wrote again. The owner is now told on another of their chats ("A reply refused twice" above). Held by `send-fails-for-good`.
+- **CJ4**: a Telegram send answered with a 5xx was read as nothing sent and re-sent, so one carried out before the error landed twice. A 5xx is now ambiguous ("A Telegram 5xx is ambiguous" above). Held by `send-gateway-5xx`.
+
 ### Observed, not counted as defects
 
 - **`/summon` output** goes to the owner's DM on the channel they last used, which can be the other app than the group's (`replyPolicy: last-active`). The journey makes the owner write first so the DM is on the group's app.
 - **A Telegram reaction** to Tomo's reply runs an owner turn with a `[tapback: like]` marker. Whether to answer is the model's call; the scripted model always answers.
-
-## Mutation record
-
-Each mutant broke one production line in a scratch copy; the journeys then ran on both channels. A mutant is killed when at least one journey fails. When a new journey kills a mutant that no other journey catches, add it here.
-
-| Mutant (one line changed) | Killed by |
-|---|---|
-| Telegram: text chunk limit 4096 → 8192 | `dm-long-reply` |
-| Telegram: no plain-text resend on a Markdown parse error | `dm-special-characters` (and two restart journeys whose replies happen to hold unpaired Markdown characters) |
-| Telegram: `reply_parameters` never sent | `group-addressed` |
-| Telegram: a 4xx `GrammyError` not marked nothing-sent | `send-fails-once`, `send-fails-for-good`, `provider-busy` |
-| Telegram: `ingest` hands grammY back before custody | `restart-during-photo-download` |
-| Telegram: a long caption kept on the photo | `dm-media-long-words` |
-| Telegram: reactions not in `allowed_updates` | `reaction-in` |
-| iMessage: a non-iMessage DM row not dropped | `sms-dm-dropped` (the `any;-;` shape) |
-| iMessage: a non-iMessage group row keeps its sender | `sms-in-group-unverified` |
-| iMessage: cursor advanced before the hand-off | `restart-before-ack` |
-| iMessage: resubscribe without `since_rowid` | `inbound-breaks` |
-| iMessage: text chunk limit 4000 → 8000 | `dm-long-reply` |
-| iMessage: Tomo's own rows not skipped | every iMessage journey, within about 2 s each: `never went idle: imsg runaway: more than 50 sends … is Tomo answering its own messages?` |
-| iMessage: cursor never persisted | `restart-before-ack`, `restart-after-ack`, `sms-dm-dropped` |
-| Inbound storage: a `.part` file left in the workspace after the move | `attachment-video-in` |
-| Router: an unlisted group admitted | `unlisted-group-dropped` |
-| Owner handle compared with `===` | every iMessage owner journey |
-| Dispatcher: an inbox duplicate dispatched again | `restart-before-ack` |
-| Dispatcher: a paused group not dropped | `pause-resume` |
-| Router: summon ignored | `summon-dismiss` |
-| `/new` keeps the live session; `/new` keeps the SDK session id (two mutants) | `new-mid-turn` |
-| Group reply not threaded to its message | `group-addressed` |
-| Delivery: a nothing-sent failure not re-sent | `send-fails-once`, `send-fails-for-good`, `provider-busy` |
-| Delivery: every failure re-sent | `send-ambiguous` |
-| Delivery: Telegram's `retry_after` ignored | `provider-busy` |
-| Delivery: the undelivered-block note not queued | `send-fails-for-good` |
-
-Survivors, and why:
-
-- **Telegram: an `@username` mention found by text ignored.** Equivalent here: the entity check finds it too, and Telegram always sends a `mention` entity.
-- **Router: an `SMS;-;` DM GUID admitted.** A second layer: the channel's `rowOrigin` drops the row first.
-- **Delivery: a bare `NO_REPLY` block shipped by the turn runner.** A second layer: `deliverResponse` drops it.
-- **Notices: the persisted last-active chat ignored.** With `replyPolicy: last-active` the configured target is the same chat.
-- **Notices: a target that is not one of the owner's handles accepted.** No journey makes the owner's reply target a group, so the guard is not reached.
 
 ## Not covered, and why
 
@@ -293,3 +258,4 @@ Survivors, and why:
 - **Voice and video in** (transcription, detached ingest acked early), **stickers**, **forum topics**, **group renames**, **iMessage still-downloading attachments**, and **advanced imsg sends** (`send.rich` replies and effects, with `advancedFeatures`): each needs fake surface beyond what these journeys use. Existing unit tests (`telegram*.test.ts`, `imsg-*.test.ts`) hold them at the channel boundary.
 - **`/model`, `/restore`, `/tasks`, `/todo`**: owner commands without a channel-specific path. They are covered by `agent-commands.test.ts`, `tasks-command.test.ts` and `agent-todo-command.test.ts`.
 - **Multi-owner legacy identities** and **OpenCode sessions**: these are configuration paths, not channel paths.
+- **Guards no journey can break, each behind another that holds**: the router's refusal of an `SMS;-;` DM GUID (the channel's `rowOrigin` drops the row first); the turn runner's drop of a bare `NO_REPLY` block (`deliverResponse` drops it too); the text search for an `@username` mention (Telegram always sends a `mention` entity, which the entity check finds). And two no journey reaches: the owner notices' persisted last-active chat (with `replyPolicy: last-active` the configured target is the same chat), and their refusal of a target that is not one of the owner's handles (no journey makes the owner's reply target a group).

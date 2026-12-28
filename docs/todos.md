@@ -8,7 +8,7 @@ The rules are enforced by the tools (`todo_add` / `todo_list` / `todo_resolve`),
 
 - `todo_add` needs a one-line `title`, a `next` step and `waiting_on`; details go in the file, PR or issue that `ref` points to. There are no notes.
 - Every item has a review date (default 3 days when waiting on Tomo, 7 otherwise). Until then it is silent; once it passes, the item is due.
-- `todo_resolve` has four actions and no fifth: `done` (optional `evidence`), `drop` (a one-sentence `reason`), `snooze` (`until` and `reason`; may replace `next`) and `handoff` (it now waits on the owner). After 3 snoozes only done, drop and handoff remain.
+- `todo_resolve` has four actions and no fifth: `done` (optional `evidence`), `drop` (a one-sentence `reason`), `snooze` (`until` and `reason`; may replace `next`) and `handoff` (it then waits on the owner). After 3 snoozes only done, drop and handoff remain.
 - At 30 open items `todo_add` refuses and lists the five least recently touched, so one gets resolved first.
 
 ## Storage

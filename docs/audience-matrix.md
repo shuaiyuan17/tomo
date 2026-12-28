@@ -90,26 +90,11 @@ Each row names one mechanism. Each mechanism is one parametrised test, which wal
 
 ## Findings
 
-Ranked by severity × likelihood.
+Ranked by severity × likelihood. A cell pinned to today's behaviour (`pinned: …`) names its finding here, as `AMn`, until a fix flips the cell. None is open.
 
-### AM1 (fixed): a group could have Tomo message strangers in the owner's name (medium × low to medium)
+Who a turn a group has a part in may message is a rule of its own (`groupMayMessage`, `src/agent/AGENTS.md`; for the owner, [permissions-and-privacy.md](permissions-and-privacy.md#private-memory-and-group-turns)). The matrix checks it in its `send_message direct to …` outlet rows, one per kind of target; `tests/group-send-targets.test.ts` holds the full caller × target table, delegate mode, a lapsed summon, a stored reply target and a group-created scheduled job.
 
-**What happened.** `send_message` with `mode: "direct"` sent to any chat the target named, from a group's own turn (sandboxed or `unsandboxed`), from a summoned, mixed or unattributable turn on the owner's DM, and from a group's background turn: an unknown group, a person who is not the owner, a bare iMessage handle (which the iMessage channel sends to from the owner's Apple ID). Up to 4,000 characters of anything the turn could read, plus attachments not barred for it, at any member's request: over iMessage from the owner's own Apple ID (impersonation), over Telegram from Tomo's bot (spam in the owner's name).
-
-**The rule now** (`groupMayMessage` in `src/agent/proactive-send.ts`, [permissions-and-privacy.md](permissions-and-privacy.md#private-memory-and-group-turns)). A turn a group has a part in (judged as the private-memory bar is: `isPrivateMemoryBarred` of the caller, so a group's own and background turns, a summoned, mixed or unattributable turn, a group's task, and an `unsandboxed` group's turns; a direct send with no caller too) may send, in direct and delegate mode, only to the owner's `dm:` session or to a group chat admission lets in now (`OwnerRouter.isAllowed`, asked of where the send would land). Everything else gets one refusal, the same whatever was named. A full-access group's own turn in direct mode, and the owner's own turns, are unchanged.
-
-| Target | From a turn a group has a part in | The decision |
-|---|---|---|
-| The owner (`owner`, the owner's name, the owner's `dm:` key) | sent | allowed |
-| An allowlisted group | sent | allowed: relaying between the owner's groups is a thing a group may ask for |
-| An unknown group (`telegram:-100999`, never allowlisted) | refused | denied |
-| A person who is not the owner (`telegram:55555`) | refused | denied |
-| A bare iMessage handle (`imessage:+1555…`) | refused | denied |
-| Another person's `dm:` key (`dm:kim`) | refused | denied |
-
-The full caller × target table, the delegate mode table, a lapsed summon, a stored reply target and a group-created scheduled job are in `tests/group-send-targets.test.ts`. An `unsandboxed` group's shell can still send a message with a sign-in it reads: for such a group the rule stops a slip or a request in the chat, not a determined member.
-
-### What the shared and group variants drop from `MEMORY.md`
+## What the shared and group variants drop from `MEMORY.md`
 
 The shared and group prompt variants drop the `MEMORY.md` lines that link into `private/` with a Markdown link (`isPrivateIndexLine`, `src/workspace/private-memory.ts`). A line that names a private file in plain text (`see private/health.md`) stays. `MEMORY.md` is shared by design: it is loaded into every conversation, group chats included, and Tomo is told to keep what is private in `private/`, not in the shared files. `tests/audience-matrix-prompt.test.ts` pins both: the linking line is dropped, the plain-text line stays.
 
@@ -145,32 +130,4 @@ The unattributable column (`unknown`), the tasks, the space and a group's backgr
 - **The web feed's SSE content per session.** Every web route is checked as login-gated. That the owner is their only reader is the web's own model (`src/web/AGENTS.md`).
 - **Channel transport.** Delivery is checked down to the `Channel` call on a mock channel. The channel journey tests (`docs/channel-journeys.md`) cover the transport.
 - **A channel method reached without a property access** (see the robustness table above).
-
-## Mutants
-
-Each mechanism was seen to fail. A mutant breaks one production guard at a time in a scratch copy, then runs the four matrix files. The script is kept outside the repository.
-
-Two sets were run: 34 written with the matrix (33 killed) and 25 from an independent review (24 killed).
-
-| Area | Guard broken | Caught by |
-|---|---|---|
-| Bar | `privateMemoryBarFor` for a summoned turn; for a group session | tool, file-gate, tool-reach, chat-reach |
-| Shell | The sandbox profile's read deny on `memory/private/` | file-gate |
-| Shell | External MCP mounted for a group; its gate open for a group | file-gate (two layers, each checked) |
-| Tools | recall, credential, home, private people, memory tools, task tools, memory check, takeover: each opened to every audience | tool, tool-reach |
-| Tools | A space given every tool | tool |
-| Session options | A space's options unrestricted; claude.ai connectors, `CLAUDE.md`, plugins with hooks, skill shell, the owner's temp dir, each given to groups | builtin, file-gate, session-options |
-| Prompt | A summoned turn on the full prompt; a group on the owner's prompt; the shared variant keeping private lines | tool (the prompt variant also drives notes), prompt, audience-matrix-prompt |
-| Notes | Owner-audience and full-prompt holds removed; task and interrupted-agents notes unmarked | note-drain, event |
-| Attachments | A private picture in a reply not blocked; `send_message` sending a private file | delivery, tool-reach |
-| Delivery | Chat actions in any chat; a summoned turn's reply into the group | chat-reach, delivery |
-| Web feed | A read without the login cookie; the `stream` gate served before the login | web-route (every route) |
-| Sources | `memory_search` and `memory_list` returning private files to a group; a space's memory tools given the whole tree; private people records to a group's own turn | tool-reach |
-| Tasks, cron | A group's task given the owner's scope; the owner's jobs shown to a summoned turn | tool, tool-reach |
-| Notes | The owner's app actions and the memory-change note drained into a summoned turn | event (through the real producer) |
-| Attribution | A summoned group's message attributed as the owner's; a group's delegate run as the owner's; an unknown audience taken as the owner | attribution test, delivery, tool |
-| Shell | Every group, a summoned turn, or a partial policy left unsandboxed | file-gate |
-| Notices | `sendNotification`'s fallback with no owner configured going to a group | delivery (the no-owner test) |
-| **Survived** | `sendToOwnerDm` (command replies to the owner's DM) refusing a reply target that is a group | Not driven: the router never gives a group as the owner's DM target, so this guard is defence in depth |
-| **Survived** | The attachment guard's first private-memory check removed | Not a leak: the later checks in `attachmentBarredFor` (the group's hidden memory paths, the private-attachment check) still drop a private file for every barred column, so the check is redundant there |
-
+- **Two guards no check drives, each behind another that holds.** `sendToOwnerDm` refusing a group as the owner's DM target: the router never gives one. The attachment guard's first private-memory check: the later checks in `attachmentBarredFor` (the group's hidden memory paths, the private-attachment check) drop a private file for every barred column without it.

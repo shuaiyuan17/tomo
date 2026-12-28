@@ -142,7 +142,7 @@ Ranked by severity. Each one is pinned in a test (`pinnedIngress("F…")`); when
 | 1 | F1: a message sent while Tomo is down can be answered before older ones still in the inbox | Medium | Low to moderate | M |
 | 2 | F2: a message whose transcript entry cannot be written waits for the next start | Low | Low | S |
 
-Fixed findings keep their ids; each is a short record under "Fixed" below.
+Fixed findings keep their ids: each, under "Fixed" below, says what its fix guarantees and the test that holds it.
 
 ### F1: a message sent while Tomo is down can be answered before older ones still in the inbox
 
@@ -221,11 +221,10 @@ These are deliberate, or at least defensible. Each is pinned so that changing it
   - Pinned as `waiting:r1` in `ingress-ir1-crashes-restart` (a kill as the wake that took `r1`'s note hands it to the CLI), the `deep` codes of `ingress-ir1-crashes-*`, and `ingress-f3-wake` ("not run again", "not tried again").
   - *Recommended: keep.*
 
-## Gaps closed and not covered
+## Not covered
 
-- **Shutdown and deferred group turns.** `recordUnprocessedInbound` records a deferred group message that has no inbox row as not processed. A mutant that drops it survived every test until `deferred-group-turns` ("a stop while it waits, with no inbox row to keep it"). With an inbox row, the message stays `received` for replay instead.
-- **Not covered**:
-  - What a turn does once dispatched (retries, steers inside the CLI, delivery): `docs/turn-dispatch-invariants.md`.
-  - The channels' own code: imsg's watcher, cursor and GUID store; grammY's polling and offset. The harness models their custody, not their implementation (see the fidelity list).
-  - The web channel (its journal replaces the inbox, and an interrupted browser request is not woken), sub-session (`task:`) and space keys, `/summon` (the interrupted note's audience is held at unit level, and a summoned group's wake is refused at unit level), the deferred-group line (`keepWaiting`) beyond its replay, and self-restart (`markSelfRestart`) beyond one wake test that marks the row by hand.
-  - The next slices, in order: JSONL rewriters and compaction (`src/lcm/`), the session registry (`src/sessions/`), the cron store and scheduler (`src/cron/`), the sub-session store.
+- **Shutdown and deferred group turns** are held outside the enumeration: `recordUnprocessedInbound` records a deferred group message that has no inbox row as not processed, held by `deferred-group-turns` ("a stop while it waits, with no inbox row to keep it"). With an inbox row, the message stays `received` for replay instead.
+- What a turn does once dispatched (retries, steers inside the CLI, delivery): `docs/turn-dispatch-invariants.md`.
+- The channels' own code: imsg's watcher, cursor and GUID store; grammY's polling and offset. The harness models their custody, not their implementation (see the fidelity list); the channel journeys' adapter points run the real channel classes (`docs/channel-journeys.md`).
+- The web channel (its journal replaces the inbox, and an interrupted browser request is not woken), sub-session (`task:`) and space keys, `/summon` (the interrupted note's audience is held at unit level, and a summoned group's wake is refused at unit level), the deferred-group line (`keepWaiting`) beyond its replay, and self-restart (`markSelfRestart`) beyond one wake test that marks the row by hand.
+- The other stores have harnesses of their own: transcript rewrites (`docs/transcript-rewrite-invariants.md`), the session registry, the keyed files and cron (`docs/store-invariants.md`), and the sub-session store's model test (`docs/subsessions-invariants.md`).

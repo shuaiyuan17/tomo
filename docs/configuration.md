@@ -137,7 +137,7 @@ Pick iMessage in `tomo init` or `tomo config` → Channels, or edit the config. 
 }
 ```
 
-Only the bound handle's DMs are answered; iMessage groups need the group secret (or an explicit `allowlist` entry with the group's chat GUID).
+Who is answered, and how a group is let in (the group secret, or an `allowlist` entry with the group's chat GUID): [channels.md](channels.md#imessage).
 
 ## Environment variables
 
@@ -327,7 +327,7 @@ Once a day from 03:00 (or the first hourly check after, if Tomo was not running)
 
 - A file whose version is not accounted for gets one `outside` record: created, changed or deleted, versions before and after. A tool write whose version-before is not the known version also reveals an edit in between, even if the write has since hidden it.
 - No text is recorded (the pre-edit content is kept nowhere); these records are not checked; `tomo memory status` counts them. A record carries the time the scan found the edit, not when it was made.
-- The first scan on an install (or after updating to this version) only takes a baseline, silently.
+- The first scan only takes a baseline, silently.
 - An incomplete scan (out of time, a folder or entry unreadable) records nothing that night; status shows the last complete scan, flags it past two days, and says when attempts since were incomplete.
 - A file that cannot be read safely (a link, a hard link, changed while read), anything under a linked folder, and a file over 1 MB keep their last known version: never reported deleted. A file over 1 MB is not read, so its edits go unreported while that large, and it is not offered for the re-check (`tomo memory verify --dry-run` counts them). A file present but never readable (or over 1 MB when first seen) is remembered as present and its first readable version taken without a record. Known limit: such a file deleted by hand and recreated by a memory tool before the next scan is not reported.
 - Paths outside the scan (attachments, the people registry, hidden names) are not compared, recorded writes included.
@@ -416,7 +416,7 @@ With at least one phone registered:
 
 | Your last message to Tomo was sent from | The reply | A message Tomo sends on its own |
 |---|---|---|
-| Telegram or iMessage | In that chat, no push | As `proactiveDelivery` says, but the ring (`"app"`, and now also `"app-only"`) is a push |
+| Telegram or iMessage | In that chat, no push | As `proactiveDelivery` says, but the ring (`"app"` or `"app-only"`) is a push |
 | Tomo for iOS | In the app, and a push | In your conversation, and a push |
 | The web UI | In the web UI, no push | In your conversation, and a push; no push while the web UI is in use |
 

@@ -33,6 +33,7 @@ What sets things apart, in this order, and no further than it takes: **space** b
 - **A long history lets go of its oldest rows** (`letGo` in `src/use-history.ts`), only as something new comes and only when `idleAbove` (`src/chat-scroller.tsx`) says nobody is up there. What is derived from "is it in the history" must also ask `gone` (`src/pending.ts`), or a message recorded hours ago comes back as a pending one. `tests/e2e/chat-long.e2e.ts` holds this, in WebKit too.
 
 - **What a turn puts out is placed by when it was written** (`interleave`, `asSaid` in `src/inline-tools.ts`), live or recorded, never by what kind of thing it is. `LiveReply` and a recorded reply's `parts` leave the same gaps, so nothing moves when the turn is recorded; `tests/e2e/chat-order.e2e.ts` holds this.
+- **A new value a recorded row reads must be one of its props** (derived for that row; `RecordedMessage` is a `memo` on its own props), or it goes stale; never pass a fresh object or closure per render, or every row re-renders.
 - **A bubble's width is measured, never its height** (`src/snug.ts`): CSS cannot end a wrapped box at its longest line. One resize observer for all of them reads every width, then writes, before the paint; the lines wrap greedily (`text-wrap: wrap`), so the narrower box breaks them at the same places and no row changes height. What is put in a bubble must not depend on the bubble's width for its height.
 
 ## The Shelf's list

@@ -649,9 +649,11 @@ function killOrStopAfterReply(ending: "kill" | "stop"): JourneyRun {
       expect(h.check()).toEqual([]);
       return;
     }
-    // Killed: the record showed nothing sent, so the wake is told nothing went out, and (the scripted model answering whatever it is told) the owner gets the answer twice.
-    expect(wake, pinnedJourney("CJ1")).toMatch(/showed nothing sent/);
-    expect(h.check(), pinnedJourney("CJ1")).toEqual([`delivered-twice:${m.id}`]);
+    // Killed: the record shows nothing sent, but the inbox row was marked before the send, so the wake is told a reply
+    // had been going out and not to answer from the start; the checker counts the model warned.
+    expect(wake).not.toMatch(/showed nothing sent/);
+    expect(wake).toMatch(/a reply to it had been going out, before its record was written/);
+    expect(h.check()).toEqual([]);
   };
 }
 
@@ -1018,7 +1020,7 @@ export const JOURNEYS: Journey[] = [
   },
   {
     id: "kill-after-reply",
-    title: "the process dies after the reply landed, before the turn ended: answered again by the restart's wake (CJ1)",
+    title: "the process dies after the reply landed, before the turn ended: the restart's wake is told a reply had been going out (CJ1: not in the transcript)",
     telegram: killOrStopAfterReply("kill"),
     imessage: killOrStopAfterReply("kill"),
     web: { notCovered: "no browser test kills the daemon mid-turn" },

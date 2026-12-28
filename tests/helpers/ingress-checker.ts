@@ -103,10 +103,15 @@ const isReplyTo = (text: string, m: Pick<Msg, "text">): boolean => text.startsWi
 const answersNoteOf = (text: string, m: Pick<Msg, "text">): boolean =>
   /(^|\n)re:/.test(text) && (text.match(INTERRUPTED) ?? []).some((note) => note.includes(m.text));
 
-/** Every interrupted note quoting `m` in `text` warned that `m` may already be answered: the record showed something sent after it, or the note was read before (INTERRUPTED_NOTE_MARKER). */
+/**
+ * Every interrupted note quoting `m` in `text` warned that `m` may already be answered: the record showed something
+ * sent after it, a reply to it had been going out (its inbox row marked before the send, or a block recorded of
+ * unknown fate), or the note was read before (INTERRUPTED_NOTE_MARKER).
+ */
 const warnedAnswered = (text: string, m: Pick<Msg, "text">): boolean =>
   [...text.matchAll(INTERRUPTED)].filter((n) => n[0].includes(m.text))
-    .every((n) => n[0].includes("its record showed something sent") || text.slice(0, n.index).endsWith(`${INTERRUPTED_NOTE_MARKER}\n`));
+    .every((n) => n[0].includes("its record showed something sent") || n[0].includes("a reply to it had been going out")
+      || text.slice(0, n.index).endsWith(`${INTERRUPTED_NOTE_MARKER}\n`));
 
 /** Every interrupted-turn note quoting `m`: read by a turn that completed, or still on disk, with the session it is for. */
 export function interruptedNotesOf(f: Pick<RunFacts, "turns" | "disk">, m: Pick<Msg, "text">): Array<{ key: string; note: string; turn?: TurnRecord }> {

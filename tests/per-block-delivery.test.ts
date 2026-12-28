@@ -228,6 +228,8 @@ interface Rig {
   said: Array<Array<{ start: number; at: number }> | undefined>;
   /** DURABLE notes queued for the next turn (queueDeliveryFailureNote). */
   errorNotes: string[];
+  /** Each noteReplyGoingOut: the session, and how many messages the chat had then. */
+  goingOut: string[];
   /** The session under test — for state the hooks read (undelivered reply). */
   session: InstanceType<typeof LiveSession>;
   run: (events: AnyEvent[], overrides?: Partial<TurnSpec>) => Promise<boolean>;
@@ -247,6 +249,7 @@ function makeRig(settings: {
   const transcript: string[] = [];
   const said: Rig["said"] = [];
   const errorNotes: string[] = [];
+  const goingOut: string[] = [];
   const session = new LiveSession({} as never, "test:session", undefined, settings);
   const harness = harnessRef.current!;
 
@@ -257,6 +260,7 @@ function makeRig(settings: {
     appendAssistantTranscript: (_key, content, _channel, correlation) => { transcript.push(content); said.push(correlation?.said); },
     queuePendingErrorNote: () => {},
     queueDeliveryFailureNote: (_key, note) => { errorNotes.push(note); },
+    noteReplyGoingOut: (key) => { goingOut.push(`${key}@${channel.sent.length}`); },
     blockRetryDelayMs: 0,
     startTurnTyping: (): StopTyping => async () => {},
     isPrivateMemoryBarred: () => settings.attachmentBarred !== undefined,
@@ -298,7 +302,7 @@ function makeRig(settings: {
     return done;
   };
 
-  return { order, channel, transcript, said, errorNotes, session, run, close: () => session.close() };
+  return { order, channel, transcript, said, errorNotes, goingOut, session, run, close: () => session.close() };
 }
 
 let rigs: Rig[] = [];
@@ -316,6 +320,26 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const r of rigs) r.close();
+});
+
+describe("a reply going out", () => {
+  it("is told before each block's send, so a restart before the turn's record knows a reply had begun", async () => {
+    const r = rig();
+    await r.run([assistant([textBlock("A")]), assistant([toolUseBlock("Bash", "b1")]), toolResult("b1"), assistant([textBlock("B")]), result()]);
+    expect(r.order.filter((e) => e.startsWith("send"))).toEqual(["send:A", "send:B"]);
+    expect(r.goingOut).toEqual(["dm:owner@0", "dm:owner@1"]);
+  });
+
+  it("is told before a whole response the sink never sent goes out, and not for a silent turn", async () => {
+    const r = rig({ runWithRetry: async () => "from the fallback" });
+    await r.run([]);
+    expect(r.order.filter((e) => e.startsWith("send"))).toEqual(["send:from the fallback"]);
+    expect(r.goingOut).toEqual(["dm:owner@0"]);
+    const quiet = rig();
+    await quiet.run([assistant([textBlock("NO_REPLY")]), result()]);
+    expect(quiet.channel.sent).toEqual([]);
+    expect(quiet.goingOut).toEqual([]);
+  });
 });
 
 describe("when each block was written", () => {

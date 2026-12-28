@@ -522,6 +522,7 @@ export function buildAgentParts(state: AgentState) {
       const event = formatTomoEvent("errors", neutralizeTomoEventTags(note), { name: "delivery" });
       pendingNotesQueue.queueNote(sessionKey, ownerOnly && isDmSessionKey(sessionKey) ? markOwnerAudience(event) : event);
     },
+    noteReplyGoingOut: (sessionKey) => inboxCustody.inbox?.markReplyGoingOut(sessionKey),
     runWithRetry: (req) => liveSessionManager.runWithRetry(req),
     mirrorMedia: (sessionKey, ref, path, opts) => mirrorMediaToWeb(getChannel("web"), sessionKey, ref, path, opts),
     appendAssistantTranscript: (sessionKey, content, channelName, correlation) =>

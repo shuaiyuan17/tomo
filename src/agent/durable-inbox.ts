@@ -70,6 +70,8 @@ export interface InboxRecord {
   startedAt?: number;
   /** The started turn was cut short by a `tomo restart` it ran itself, with that restart's reason. */
   selfRestart?: { reason?: string };
+  /** A reply on its session was about to go out while it was started ({@link DurableInbox.markReplyGoingOut}). */
+  replyGoingOut?: true;
   /** In memory only: the `start` mark could not be written (see {@link DurableInbox.markStarted}). */
   unreplayable?: boolean;
 }
@@ -85,7 +87,7 @@ export type AcceptResult =
   | { status: "unpersisted"; reason: "closed" | "failed" };
 
 /** A write the inbox makes, as named to the test fault seam. */
-export type InboxWrite = "accept" | "recorded" | "waiting" | "replay" | "start" | "selfRestart" | "done" | "cleanStop" | "wake";
+export type InboxWrite = "accept" | "recorded" | "waiting" | "replay" | "start" | "selfRestart" | "replyGoingOut" | "done" | "cleanStop" | "wake";
 
 /**
  * A session owed a turn that reads the interrupted note just queued for it
@@ -660,6 +662,32 @@ export class DurableInbox {
       });
     } catch (err) {
       log.warn({ err, path: this.dbPath }, "Durable inbox: could not record a self-restart");
+    }
+  }
+
+  /**
+   * A reply is about to go out on `key`: every started row there not yet so
+   * marked says so, for the note a restart writes about it, since the turn's
+   * own transcript entry comes only when it ends. Called before each send and
+   * written only when a row is new to it, so once per turn, unless a message
+   * steered in since. A message the CLI holds but has not taken up yet (one
+   * queued behind the running turn) is marked too: the note then errs toward
+   * telling the model to check. Gone with the row's `done`. Best effort: a
+   * failed write is logged and the send goes on.
+   */
+  markReplyGoingOut(key: string): void {
+    if (this.closed) return;
+    this.flushHeld();
+    try {
+      const ids = this.db.all<{ id: string }>(
+        "SELECT id FROM inbox WHERE status = 'started' AND session_key = ? AND json_extract(record, '$.replyGoingOut') IS NULL", key,
+      ).map((row) => row.id);
+      if (ids.length === 0) return;
+      this.write("replyGoingOut", ids, () => {
+        for (const id of ids) this.db.run("UPDATE inbox SET record = json_set(record, '$.replyGoingOut', json('true')) WHERE id = ? AND status = 'started'", id);
+      });
+    } catch (err) {
+      log.warn({ err, path: this.dbPath, sessionKey: key }, "Durable inbox: could not record that a reply is going out; a restart now would not know it");
     }
   }
 

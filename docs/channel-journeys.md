@@ -120,7 +120,7 @@ It is installed as a grammY API transformer on the channel's own `Bot`, so `star
 | `attachment-document-in` | covered | covered | `chat-media.e2e.ts` |
 | `attachment-video-in` | covered | covered | not covered: no browser test sends a video |
 | `send-fails-once` | covered | covered | n/a: no provider send to fail |
-| `send-fails-for-good` | covered (pins CJ3) | covered (pins CJ3) | n/a: no provider send to fail |
+| `send-fails-for-good` | covered | covered | n/a: no provider send to fail |
 | `send-ambiguous` | covered | covered | n/a: no provider send to fail |
 | `send-gateway-5xx` | covered | n/a: an RPC error is assumed to mean nothing sent | n/a: no provider send to fail |
 | `provider-busy` | covered | covered | n/a: no provider to be busy |
@@ -153,6 +153,7 @@ What each journey asserts is its title in `JOURNEYS` and the comments in its bod
 - **A stated cost, end to end**: `queued-behind-media-crash` shows the loss window that `TelegramChannel.ingest` and `docs/ingress-recovery-invariants.md` describe. A slow video and a text queued behind it in the same chat are both confirmed to Telegram before either reaches the inbox, so a crash then loses both. It is not counted as a finding here because it is already documented.
 - **A Telegram 5xx is ambiguous** (`send-gateway-5xx`): Telegram can answer a send it carried out with a gateway or backend error, so only a 4xx `GrammyError` (429 included) is a refusal, marked nothing sent and definite (`isRefusal` in `telegram.ts`); a 5xx is handled as a timeout is. What that costs: the block is not sent again, so one that really failed on a 5xx stays undelivered; it is recorded `[delivery failed]`, and the session's next turn is told it may or may not have arrived; a photo whose send failed on a 5xx does not have its caption sent again as text (`provablyUndelivered`). An owner notice is the exception: any failed send, a 5xx or a timeout included, is handed to the owner's next chat (`sendOwnerNotice`), since a notice twice costs little and a missing one leaves the owner unaware.
 - **An imsg watch with no cursor** (`watch-dies-before-first-row`): with no row handled yet, or a cursor file that would not read, the first subscribe reads `SELECT MAX(ROWID) FROM message` (Tomo's own rows included) and passes it as `since_rowid`, and every later subscribe with no cursor reuses that value (`firstSubscribeFloor` in `imsg-rpc.ts`). A value above 0 is persisted as the cursor, so a daemon restart starts from it too; over an unreadable cursor file it is kept in memory only. While chat.db cannot be read the subscribe has no `since_rowid` (imsg's "now"), and a row that arrives during a restart before the first row is then not replayed.
+- **A reply refused twice** (`send-fails-for-good`): a block whose send is refused with nothing sent, re-sent once and refused again, is recorded `[delivery failed]` and the session's next turn is told. The owner hears of it at once on another of their chats that is up (`OwnerNotices.tellReplyUndelivered`): one short notice per reply, never its text, saying which app refused it and, with the web UI on, that the conversation there holds it. Never on the app that refused it, and nothing more when no other chat is up. A group's reply refused twice is told to the owner in private, naming the group, never in another chat. A notice that fails is only logged (CJ3, fixed).
 - **Ack points**: for Telegram, the next `getUpdates` offset past the update. For iMessage, the watch cursor file past the row. `restart-before-ack` kills between the agent's custody and that point (`JourneyHarness.killAfterCustody`).
 
 ## Findings
@@ -162,7 +163,6 @@ Pinned with `pinnedJourney("<id>")`, so a fix fails the pin and says to update t
 | Id | Finding | Severity | Likelihood |
 |---|---|---|---|
 | CJ1 | A reply that went out is recorded only when its turn ends, so a crash anywhere in the rest of the turn makes the restart's wake read "nothing sent" | Low to medium | Low |
-| CJ3 | A reply the provider refused twice leaves the owner in silence until they write again | Low | Low |
 
 ### CJ1: a delivered block is unrecorded until the turn ends
 
@@ -172,14 +172,6 @@ Pinned with `pinnedJourney("<id>")`, so a fix fails the pin and says to update t
 - **Reach**: an unclean exit during any turn that keeps working after its first delivered block.
 - **Fix** (S): write each delivered block's transcript entry when its send settles. `recordedAny` already stops the whole-response write from adding a second copy.
 - **Tests**: `kill-after-reply` (both channels).
-
-### CJ3: a reply refused twice leaves the owner in silence
-
-- **Sequence**: a block's send is refused (nothing sent), re-sent once, and refused again. It is recorded `[delivery failed]`, and a note for the model is queued for the session's next turn. Nothing else happens until the owner writes again.
-- **Owner sees**: no answer, and no notice, until they write again. Then the model is told and may send it again.
-- **Reach**: two definite refusals about a second apart, for example a Telegram bot blocked and unblocked, or Messages signed out.
-- **Fix** (S): send the owner a short notice on another of their channels, if one is up. The owner's other app could carry it.
-- **Tests**: `send-fails-for-good` (both channels).
 
 ### Observed, not counted as defects
 

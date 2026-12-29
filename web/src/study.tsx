@@ -81,7 +81,7 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
           {group.pages.map((value) => <Tip key={value} label={t(INTRO[value], { agent })} side="right">
             <span className="flex">
               <TabsTrigger value={value} data-press="row" className="pointer-coarse:h-9">
-                {value === page && <SelectionPill layoutId={pill} selected={value} radius={9} className="bg-track" />}
+                {value === page && <SelectionPill layoutId={pill} selected={value} radius={9} className="bg-selected" />}
                 <span className={cn(selectionContent, "truncate")}>{studyLabel(value)}</span>
                 {notes[value] && <span className={cn(selectionContent, "ml-auto pl-2 text-meta font-normal text-muted-foreground tabular-nums")}>{notes[value]}</span>}
               </TabsTrigger>

@@ -46,6 +46,11 @@ describe("tints", () => {
     }
     expect(css).toMatch(/@utility bg-hover \{[^}]*--hovered: color-mix\(in srgb, var\(--foreground\) var\(--tint-hover\), var\(--surface\)\);/);
   });
+  it("what is picked in a list is `selected`, never a meter's track, which is half as strong again", () => {
+    const pills = uses(/<SelectionPill[^>]*className="[^"]*"/g);
+    expect(pills.length).toBeGreaterThan(3);
+    expect(pills.filter((pill) => /bg-(?:track|pressed|well|hover)/.test(pill))).toEqual([]);
+  });
   it("a later tint replaces an earlier one", () => {
     expect(cn("bg-fill hover:bg-pressed", "bg-selected")).toBe("hover:bg-pressed bg-selected");
   });

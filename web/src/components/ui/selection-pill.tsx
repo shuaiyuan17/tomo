@@ -52,7 +52,7 @@ function SelectionPill({ layoutId, selected, radius, className }: {
   )
 }
 
-const thumb = "bg-card shadow-sm dark:bg-track"
+const thumb = "bg-card shadow-sm dark:bg-pressed"
 
 const selectionContent = "relative z-[2]"
 

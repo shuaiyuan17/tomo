@@ -57,7 +57,7 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
       {NAVIGATION.map(([target, label, Icon]) =>
         <Button key={label} variant="ghost" data-press="row" aria-current={currentPlace === target ? "page" : undefined} onClick={() => { onNavigate(target); if (drawer) closeDrawer(false); }}
           className="relative h-8 justify-start gap-2.5 rounded-lg px-2.5 text-ui font-normal text-muted-foreground hover:bg-hover hover:text-foreground aria-[current=page]:bg-transparent aria-[current=page]:font-medium aria-[current=page]:text-foreground max-phone:h-10 max-phone:text-body">
-          {currentPlace === target && <SelectionPill layoutId={navPill} selected={target} radius={12} className="bg-track" />}
+          {currentPlace === target && <SelectionPill layoutId={navPill} selected={target} radius={12} className="bg-selected" />}
           <Icon strokeWidth={1.75} className={selectionContent} /><span className={selectionContent}>{t(label)}</span></Button>)}
     </nav>
     {/* What was loaded (the conversations, the context window, plan usage): the entrance's last layer. */}

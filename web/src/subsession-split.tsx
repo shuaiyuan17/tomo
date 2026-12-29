@@ -73,7 +73,7 @@ function StatusBody({ id, task, detail, plan, asks, running, button, reports, sh
     {!plan && shown ? <section aria-label={t("subsession.split.reports")} data-testid="subsession-report" data-round={shown.round} data-report={reportKey(shown)}>
       {reports.length > 1 ? <div className="mb-1.5 flex flex-wrap items-center gap-1" role="group" aria-label={t("subsession.split.reports")}>
         {reports.map((each) => <button key={reportKey(each)} type="button" data-report-pill={each.round ?? ""} aria-pressed={each === shown} onClick={() => onShow(each)}
-          className={cn("flex h-6 cursor-pointer items-center gap-1 rounded-[8px] px-2 text-meta tabular-nums transition-colors", each === shown ? "bg-track font-medium text-foreground" : "text-muted-foreground hover:bg-hover hover:text-foreground")}>
+          className={cn("flex h-6 cursor-pointer items-center gap-1 rounded-[8px] px-2 text-meta tabular-nums transition-colors", each === shown ? "bg-selected font-medium text-foreground" : "text-muted-foreground hover:bg-hover hover:text-foreground")}>
           {numbered(each)}{fresh === reportKey(each) && each !== shown ? <><span aria-hidden="true" className="size-1.5 rounded-full bg-warn" /><span className="sr-only">{t("subsession.newReport")}</span></> : null}</button>)}
       </div> : null}
       <ReportCard id={id} report={shown} title={numbered(shown)} /></section> : null}

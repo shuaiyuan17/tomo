@@ -96,7 +96,7 @@ function SpaceRow({ store, space, current, pill, onOpen }: { store: WebStore; sp
           <div className="group/space relative">
             <ContextMenuTrigger asChild>
               <Button variant="ghost" data-press="row" className={cn(row, "pr-9")} aria-current={current ? "page" : undefined} onClick={() => onOpen(space.id)}>
-                {current && <SelectionPill layoutId={pill} selected={space.id} radius={12} className="bg-track" />}
+                {current && <SelectionPill layoutId={pill} selected={space.id} radius={12} className="bg-selected" />}
                 <span className={selectionContent}><SpaceIcon icon={space.icon} /></span><span className={cn("truncate", selectionContent)} title={space.title}>{space.title}</span>
               </Button>
             </ContextMenuTrigger>
@@ -161,7 +161,7 @@ function IconPicker({ value, onChange, onInvalid }: { value: string | null; onCh
 
 function IconChoice({ label, selected, onSelect, children }: { label: string; selected: boolean; onSelect: () => void; children: ReactNode }) {
   return <button type="button" role="radio" aria-checked={selected} aria-label={label} onClick={onSelect}
-    className={cn("flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-hidden hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-phone:size-8", selected && "bg-track text-foreground hover:bg-hover")}>{children}</button>;
+    className={cn("flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-hidden hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-phone:size-8", selected && "bg-selected text-foreground hover:bg-selected")}>{children}</button>;
 }
 
 function NewSpace({ store, onCreated }: { store: WebStore; onCreated: (id: string) => void }) {

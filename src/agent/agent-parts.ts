@@ -960,8 +960,8 @@ function makePorts() {
 }
 
 /** An attachment delivered on another channel, filed for the web view (Channel.mirrorMedia); best effort. */
-function mirrorMediaToWeb(web: Channel | undefined, sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): void {
-  try { web?.mirrorMedia?.(sessionKey, ref, path, opts); } catch (err) { log.info({ err }, "A delivered attachment was not filed for the web view"); }
+function mirrorMediaToWeb(web: Channel | undefined, sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): boolean {
+  try { return web?.mirrorMedia?.(sessionKey, ref, path, opts) === true; } catch (err) { log.info({ err }, "A delivered attachment was not filed for the web view"); return false; }
 }
 
 /** config.json's `mcpServers`, or those of them named in `names`. */

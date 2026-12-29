@@ -470,6 +470,8 @@ export class MemoryStore {
     }
     // A space's write, by its real place too: inside its own folder.
     if (access.spaceDir !== undefined && !isInsideExact(real, join(root, access.spaceDir))) throw new MemoryToolError(`${r.rel} leads outside this space's memory; memory tools don't follow links.`);
+    // A project's write, by its real place too: inside its own folder.
+    if (access.ownSpaceDir !== undefined && !isInsideExact(real, join(root, access.ownSpaceDir))) throw new MemoryToolError(PROJECT_WRITE_REFUSAL);
     // A sub-session's write, by its real place too.
     if (access.subsession !== undefined && !isInsideExact(real, join(root, SUBSESSION_WRITE_FOLDER))) throw new MemoryToolError(SUBSESSION_WRITE_REFUSAL);
     // The real place, not the spelled one, inside the turn's own group folder.

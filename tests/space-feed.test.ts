@@ -362,7 +362,7 @@ describe("a project's post", () => {
     const picture = join(agentEnv.tmpDir, "chart.png");
     writeFileSync(picture, "png");
     const mirrored: Array<[string, string, string]> = [];
-    (web as unknown as { mirrorMedia: (k: string, ref: string, path: string) => void }).mirrorMedia = (k, ref, path) => { mirrored.push([k, ref, path]); };
+    (web as unknown as { mirrorMedia: (k: string, ref: string, path: string) => boolean }).mirrorMedia = (k, ref, path) => { mirrored.push([k, ref, path]); return true; };
 
     await expect(post(agent, key, `Here is the chart\nMEDIA:${picture}`)).resolves.toEqual({ ok: true });
     await settle(agent);
@@ -371,6 +371,58 @@ describe("a project's post", () => {
     expect(record.content).toBe(`[proactive] Here is the chart\nMEDIA:${picture}`);
     expect(mirrored).toEqual([[key, record.mediaRef, picture]]);
     expect(pushes()).toEqual([{ kind: "message", body: "Here is the chart", space: webSessionId(key) }]);
+    await agent.stop();
+  });
+});
+
+describe("a project's post of files", () => {
+  const post = (agent: Agent, key: string, text: string) => agent.toolPorts.send.postToFeed(key, text);
+  /** The page takes `chart.png` and refuses everything else, as it refuses a private file. */
+  const filing = (web: unknown) => {
+    for (const name of ["chart.png", "secret.md"]) writeFileSync(join(agentEnv.tmpDir, name), "x");
+    (web as { mirrorMedia: (k: string, ref: string, path: string) => boolean }).mirrorMedia = (_k, _ref, path) => path.endsWith("chart.png");
+  };
+
+  it("with no words still tells the phone, by the file's name", async () => {
+    const { agent, web, key } = await setup();
+    filing(web);
+    const picture = join(agentEnv.tmpDir, "chart.png");
+
+    await expect(post(agent, key, `MEDIA:${picture}`)).resolves.toEqual({ ok: true });
+    await settle(agent);
+
+    expect(records(key)).toEqual([{ content: `[proactive] MEDIA:${picture}`, channel: "app" }]);
+    expect(pushes()).toEqual([{ kind: "message", body: "chart.png", space: webSessionId(key) }]);
+    await agent.stop();
+  });
+
+  it("tells the coordinator which file the owner cannot open, and posts the rest", async () => {
+    const { agent, web, key } = await setup();
+    filing(web);
+    const secret = join(agentEnv.tmpDir, "secret.md");
+
+    const result = await post(agent, key, `Here it is\nMEDIA:${secret}`);
+    await settle(agent);
+
+    expect(result).toMatchObject({ ok: true, note: expect.stringContaining("secret.md could not be attached") });
+    // The name, never the path, and why a file is refused.
+    expect((result as { note: string }).note).not.toContain(agentEnv.tmpDir);
+    expect((result as { note: string }).note).toContain("private memory");
+    expect(records(key).map((r) => r.content)).toEqual([`[proactive] Here it is\nMEDIA:${secret}`]);
+    expect(pushes()).toEqual([{ kind: "message", body: "Here it is", space: webSessionId(key) }]);
+    await agent.stop();
+  });
+
+  it("posts nothing when all it held was a file the page refused", async () => {
+    const { agent, web, key } = await setup();
+    filing(web);
+
+    const result = await post(agent, key, `MEDIA:${join(agentEnv.tmpDir, "secret.md")}`);
+    await settle(agent);
+
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("Nothing was posted") });
+    expect(records(key)).toEqual([]);
+    expect(relay.pushes).toEqual([]);
     await agent.stop();
   });
 });

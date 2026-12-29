@@ -135,6 +135,14 @@ describe("a project's memory", () => {
     expect(big.isError).toBe(true);
   });
 
+  it("is held to its folder by where a write really lands too, whatever the path spells", async () => {
+    const { MemoryStore } = await import("../src/memory/store.js");
+    const store = new MemoryStore({ memoryDir: MEM, historyDir: join(ROOT, "history") }) as unknown as { realPlaceOk(r: { rel: string }, access: object, root: string, real: string): void };
+    const lands = (real: string) => () => store.realPlaceOk({ rel: "private/spaces/c1/x.md" }, { privateBarred: false, canWrite: true, canWriteCore: false, ownSpaceDir: "private/spaces/c1" }, MEM, join(MEM, real));
+    expect(lands("private/spaces/c1/x.md")).not.toThrow();
+    for (const elsewhere of ["travel.md", "private/notes.md", "private/spaces/c3/x.md", "private/spaces/c10/x.md"]) expect(lands(elsewhere), elsewhere).toThrow(PROJECT_WRITE_REFUSAL);
+  });
+
   it("is the only memory it writes: not the owner's, not another project's, not through a link out of its folder", async () => {
     const s = server("space:c1");
     mkdirSync(join(SPACES, "c1"), { recursive: true });

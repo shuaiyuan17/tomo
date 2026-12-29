@@ -1272,13 +1272,13 @@ export class WebChannel implements Channel {
    * spaces: what its feed was handed went to no chat, so filing it here is the
    * send, and it is judged like a file the web chat itself sends.
    */
-  mirrorMedia(sessionKey: string, ref: string, path: string, opts: { harnessMade?: boolean } = {}): void {
-    if (this.tornDown || !this.outgoing || !ref) return;
+  mirrorMedia(sessionKey: string, ref: string, path: string, opts: { harnessMade?: boolean } = {}): boolean {
+    if (this.tornDown || !this.outgoing || !ref) return false;
     const feed = isSpaceSessionKey(sessionKey);
-    if (feed ? !this.isOwnersSpace(sessionKey) : sessionKey !== this.ownerKey()) return;
-    try { this.outgoing.file(sessionKey, [ref], path, feed ? opts : { ...opts, delivered: true }); }
+    if (feed ? !this.isOwnersSpace(sessionKey) : sessionKey !== this.ownerKey()) return false;
+    try { this.outgoing.file(sessionKey, [ref], path, feed ? opts : { ...opts, delivered: true }); return true; }
     // The reason, never the path: the web history will say this one is no longer available.
-    catch (err) { log.info({ reason: err instanceof OutgoingMediaError ? err.code : "error", ...(err instanceof OutgoingMediaError ? {} : { err }) }, "A delivered attachment was not filed for the web view"); }
+    catch (err) { log.info({ reason: err instanceof OutgoingMediaError ? err.code : "error", ...(err instanceof OutgoingMediaError ? {} : { err }) }, "A delivered attachment was not filed for the web view"); return false; }
   }
 
   /**

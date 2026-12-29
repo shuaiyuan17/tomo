@@ -36,10 +36,8 @@ export interface OwnerNoticesDeps {
   recordNotice?(text: string, channelName: string): void;
   /** A recorded notice was handed to the app (Doorbell.recorded). */
   noticeHandedOver?(outlet: Channel): void;
-  /** Record a notice in a space's own conversation, the feed its page shows. Throws when it could not be written. */
-  recordSpaceNotice(spaceKey: string, text: string): void;
-  /** A notice recorded in a space: rung on a registered phone, never in a chat (Doorbell.pushAlone). */
-  spaceNoticeRecorded(spaceKey: string, text: string): void;
+  /** Say a notice in a space's own feed (SpaceFeed.post). Throws when it could not be recorded. */
+  postToSpace(spaceKey: string, text: string): void;
 }
 
 /** How a channel is named to the owner: product names, never translated. */
@@ -283,22 +281,19 @@ export class OwnerNotices {
   }
 
   /**
-   * A space has no chat: its notice is recorded in its own conversation, as a
-   * notice routed to the app is in the owner's, so its page shows it, after a
-   * reload too, and waits there while the page is closed. A notice exists
-   * because something went wrong, so one the feed cannot take is not lost: it
-   * goes once to the owner's private chat, as `elsewhere` (or as it is,
-   * without one). Recording is not tried again.
+   * A space has no chat: its notice goes to its own feed (space-feed.ts). A
+   * notice exists because something went wrong, so one the feed cannot take
+   * is not lost: it goes once to the owner's private chat, as `elsewhere` (or
+   * as it is, without one). Recording is not tried again.
    */
   private async tellSpace(spaceKey: string, notice: OwnerText, elsewhere: OwnerText | undefined): Promise<boolean> {
     const text = defuseAttachmentTags(notice);
     try {
-      this.deps.recordSpaceNotice(spaceKey, text);
+      this.deps.postToSpace(spaceKey, text);
     } catch (err) {
       log.warn({ err, sessionKey: spaceKey }, "A notice about a space could not be recorded in its conversation; sending it to the owner's chat");
       return this.notifyOwner(elsewhere ?? notice);
     }
-    this.deps.spaceNoticeRecorded(spaceKey, text);
     return true;
   }
 

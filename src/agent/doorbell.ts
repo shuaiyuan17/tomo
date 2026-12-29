@@ -49,6 +49,8 @@ export interface DoorbellDeps {
   /** The fixed line a ring sends, in the owner's language. */
   pingText(): string;
   push?: PushBell;
+  /** The owner's session key: the conversation every routed message is said in (PushBell.waitingTask). */
+  ownerKey?(): string | undefined;
   now?(): number;
   setTimer?(fn: () => void, ms: number): unknown;
   clearTimer?(handle: unknown): void;
@@ -108,8 +110,9 @@ export class Doorbell {
     return target.channel instanceof DoorbellOutlet ? { channel: target.channel.chat, chatId: target.chatId } : target;
   }
 
+  /** Is the caller's transcript record this target's delivery (the app conversation, or a space's feed)? */
   static isRouted(channel: Channel): boolean {
-    return channel instanceof DoorbellOutlet;
+    return channel instanceof RecordedOutlet;
   }
 
   static pushes(channel: Channel): boolean {
@@ -124,12 +127,17 @@ export class Doorbell {
     }
     const same = this.held.find((held) => held.outlet === outlet);
     if (same) same.texts.push(text);
-    else this.held.push({ outlet, chatId, texts: [text], waiting: this.deps.push?.waitingTask() });
+    else this.held.push({ outlet, chatId, texts: [text], waiting: this.waitingTask() });
   }
 
   /** What `outlet` (without it, the owner's turn) handed to the app is in the conversation now: push it. */
   recorded(outlet?: Channel): void {
     this.release(this.takeHeld(outlet));
+  }
+
+  private waitingTask(): WaitingTask | undefined {
+    const key = this.deps.ownerKey?.();
+    return key === undefined ? undefined : this.deps.push?.waitingTask(key);
   }
 
   private takeHeld(outlet: Channel | undefined): HeldPush[] {
@@ -153,10 +161,10 @@ export class Doorbell {
       : { with: "nothing", send: () => {} });
   }
 
-  /** A notice recorded in a conversation with no chat (a space): pushed to a registered phone, never sent to a chat. */
-  pushAlone(text: string, space: string): void {
+  /** Something recorded in a conversation with no chat (a space): pushed to a registered phone, never sent to a chat. */
+  pushAlone(text: string, space: string, waiting?: WaitingTask): void {
     if (!this.deps.push?.ready()) return;
-    this.push({ text, space }, { with: "nothing", send: () => {} });
+    this.push({ text, space, ...(waiting ? { waiting } : {}) }, { with: "nothing", send: () => {} });
   }
 
   private push(message: Parameters<PushBell["ring"]>[0], fallback: ChatFallback): void {
@@ -251,23 +259,13 @@ function defaultClearTimer(handle: unknown): void {
 }
 
 /**
- * A target routed to the app: text is delivered by the caller's transcript
- * write and rings the chat, or the phone (`pushes`); a picture, sticker or file goes to the chat.
+ * A target whose text no channel carries: the caller's transcript record is
+ * the delivery, and the record's label is `DOORBELL_CHANNEL_NAME`.
  */
-class DoorbellOutlet implements Channel {
+export abstract class RecordedOutlet implements Channel {
   readonly name = DOORBELL_CHANNEL_NAME;
 
-  constructor(readonly chat: Channel, private readonly bell: Doorbell, readonly pushes: boolean, readonly alone: boolean) {}
-
-  async send(message: OutgoingMessage): Promise<void> {
-      // Ring first: a caption is the app's whatever becomes of its picture.
-      // The record still marks a failed picture as not known to have arrived:
-      // claiming it provably unsent could resend it.
-    if (message.text.trim()) this.bell.arrived(this, message.chatId, message.text);
-    if (message.photo !== undefined || message.sticker !== undefined) {
-      await this.chat.send({ chatId: message.chatId, text: "", ...(message.photo !== undefined ? { photo: message.photo } : {}), ...(message.sticker !== undefined ? { sticker: message.sticker } : {}) });
-    }
-  }
+  abstract send(message: OutgoingMessage): Promise<void>;
 
   startTyping(): StopTyping {
     return async () => {};
@@ -280,4 +278,22 @@ class DoorbellOutlet implements Channel {
   async quiesce(): Promise<void> {}
   async teardown(): Promise<void> {}
   async stop(): Promise<void> {}
+}
+
+/**
+ * A target routed to the app: text is delivered by the caller's transcript
+ * write and rings the chat, or the phone (`pushes`); a picture, sticker or file goes to the chat.
+ */
+class DoorbellOutlet extends RecordedOutlet {
+  constructor(readonly chat: Channel, private readonly bell: Doorbell, readonly pushes: boolean, readonly alone: boolean) { super(); }
+
+  async send(message: OutgoingMessage): Promise<void> {
+      // Ring first: a caption is the app's whatever becomes of its picture.
+      // The record still marks a failed picture as not known to have arrived:
+      // claiming it provably unsent could resend it.
+    if (message.text.trim()) this.bell.arrived(this, message.chatId, message.text);
+    if (message.photo !== undefined || message.sticker !== undefined) {
+      await this.chat.send({ chatId: message.chatId, text: "", ...(message.photo !== undefined ? { photo: message.photo } : {}), ...(message.sticker !== undefined ? { sticker: message.sticker } : {}) });
+    }
+  }
 }

@@ -1,0 +1,315 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const relayKey = vi.hoisted(() => ({ value: null as string | null }));
+vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
+vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
+vi.mock("@anthropic-ai/claude-agent-sdk", async () => (await import("./helpers/agent-mocks.js")).sdkModuleMock());
+vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js")).loggerModuleMock());
+vi.mock("../src/credentials/store.js", async (original) => ({
+  ...await original<typeof import("../src/credentials/store.js")>(),
+  KeychainBackend: class { async get() { return relayKey.value; } async put() {} },
+}));
+
+import {
+  Agent,
+  MockChannel,
+  SessionStore,
+  agentEnv,
+  agentInternals,
+  drainQueue,
+  installAgentTestHooks,
+  makeMsg,
+  mockConfig,
+  mockSdk,
+  ownerIdentity,
+  resetConfig,
+  seedSession,
+  waitFor,
+} from "./helpers/agent-harness.js";
+import { fakePhone, startFakeRelay } from "./helpers/push-relay.js";
+import { webSessionId } from "../src/web/owner.js";
+import { PushBell } from "../src/agent/push-bell.js";
+import { SpaceFeed } from "../src/agent/space-feed.js";
+import { OpencodeContextNudger } from "../src/agent/opencode-context-nudger.js";
+
+installAgentTestHooks();
+
+/**
+ * A space has no chat. What Tomo says there that no message asked for (a
+ * scheduled turn, a background agent's report) is recorded in the space's own
+ * conversation and told to a registered phone, and reaches no chat.
+ */
+class FakeWeb extends MockChannel {
+  constructor() { super("web"); }
+  ownerConversationServing(): boolean { return true; }
+}
+
+let relay: Awaited<ReturnType<typeof startFakeRelay>>;
+beforeEach(async () => { relay = await startFakeRelay(); relayKey.value = `${relay.address}#${relay.key}`; });
+afterEach(async () => { await relay.close(); });
+
+async function setup() {
+  resetConfig({ identities: [ownerIdentity("shuai", { telegram: "12345" })], push: { relay: relay.address } } as never);
+  const agent = new Agent();
+  const tg = new MockChannel("telegram");
+  const web = new FakeWeb();
+  agent.addChannel(tg);
+  agent.addChannel(web);
+  await seedSession(agent, tg);
+  const phone = fakePhone();
+  relay.phones.push(phone);
+  agent.push.register(phone);
+  tg.clearDelivered();
+  const space = agentInternals(agent).spaces.create("Kitchen");
+  return { agent, tg, web, key: `space:${space.id}`, spaceId: space.id };
+}
+
+const settle = (agent: Agent) => agentInternals(agent).doorbell.flush();
+const records = (key: string) => new SessionStore(mockConfig.sessionsDir, 50, mockConfig.sdkSessionsDir).get(key).messages
+  .filter((m) => m.role === "assistant").map((m) => ({ content: m.content, channel: m.channel }));
+const pushes = () => relay.pushes.map((p) => ({ kind: p.kind, body: p.note?.body, space: p.note?.space }));
+
+describe("a turn on a space that answers no message", () => {
+  it("is recorded in the space's conversation and told to the phone, naming the space; no chat hears it", async () => {
+    const { agent, tg, web, key } = await setup();
+    mockSdk.responseFn = () => "The oven is booked for Friday";
+
+    await expect(agent.handleCronMessage("check the booking", key)).resolves.toBe(true);
+    await settle(agent);
+
+    expect(records(key)).toEqual([{ content: "The oven is booked for Friday", channel: "app" }]);
+    expect(pushes()).toEqual([{ kind: "message", body: "The oven is booked for Friday", space: webSessionId(key) }]);
+    expect(tg.sent).toEqual([]);
+    expect(web.sent).toEqual([]);
+    await agent.stop();
+  });
+
+  it("does not run for a deleted space, nor for one that never was", async () => {
+    const { agent, key, spaceId } = await setup();
+    const asked = vi.fn(() => "should not be asked");
+    mockSdk.responseFn = asked;
+    agentInternals(agent).spaces.remove(spaceId);
+
+    await expect(agent.handleCronMessage("check the booking", key)).resolves.toBe(false);
+    await expect(agent.handleCronMessage("check the booking", "space:c999")).resolves.toBe(false);
+
+    expect(asked).not.toHaveBeenCalled();
+    expect(records(key)).toEqual([]);
+    await agent.stop();
+  });
+
+  it("does not run while the spaces cannot be read", async () => {
+    const { agent, tg, key } = await setup();
+    const asked = vi.fn(() => "should not be asked");
+    mockSdk.responseFn = asked;
+    vi.spyOn(agentInternals(agent).spaces, "get").mockImplementation(() => { throw new Error("unreadable"); });
+
+    await expect(agent.handleCronMessage("check the booking", key)).resolves.toBe(false);
+    await settle(agent);
+
+    // Not a turn that began and failed: nothing is said about it anywhere.
+    expect(asked).not.toHaveBeenCalled();
+    expect(records(key)).toEqual([]);
+    expect(relay.pushes).toEqual([]);
+    expect(tg.sent).toEqual([]);
+    await agent.stop();
+  });
+
+  it("records a turn the SDK started (a background agent's report) the same way", async () => {
+    const { agent, tg, key } = await setup();
+    const request = agentInternals(agent).backgroundTurns.createUnownedTurnRequest(key)!;
+
+    await request.onBlock!("the agent finished: two recipes found");
+    await request.resolve("the agent finished: two recipes found");
+    await settle(agent);
+
+    expect(records(key)).toEqual([{ content: "the agent finished: two recipes found", channel: "app" }]);
+    expect(pushes()).toEqual([{ kind: "message", body: "the agent finished: two recipes found", space: webSessionId(key) }]);
+    expect(tg.sent).toEqual([]);
+    await agent.stop();
+  });
+
+  it("records its error in the space too", async () => {
+    const { agent, tg, key } = await setup();
+    mockSdk.responseFn = () => "API Error: 529 overloaded";
+
+    await expect(agent.handleCronMessage("check the booking", key)).resolves.toBe(false);
+    await settle(agent);
+
+    expect(records(key)).toEqual([{ content: expect.stringContaining("[error]"), channel: "app" }]);
+    expect(tg.sent).toEqual([]);
+    await agent.stop();
+  });
+
+  it("tells the phone nothing of text that could not be recorded", async () => {
+    const { agent, tg, key } = await setup();
+    mockSdk.responseFn = () => "The oven is booked for Friday";
+    const append = SessionStore.prototype.append;
+    vi.spyOn(SessionStore.prototype, "append").mockImplementation(function (this: SessionStore, sessionKey, message) {
+      if (sessionKey === key && message.role === "assistant") throw new Error("disk full");
+      return append.call(this, sessionKey, message);
+    });
+
+    await agent.handleCronMessage("check the booking", key);
+    await settle(agent);
+    vi.mocked(SessionStore.prototype.append).mockRestore();
+
+    expect(relay.pushes).toEqual([]);
+    expect(tg.sent).toEqual([]);
+    // A later message's push carries its own text only.
+    mockSdk.responseFn = () => "And Saturday is free";
+    await agent.handleCronMessage("check again", key);
+    await settle(agent);
+    expect(pushes().map((p) => p.body)).toEqual(["And Saturday is free"]);
+    await agent.stop();
+  });
+
+  it("files its picture for the web view under the space, and the record names the ref", async () => {
+    const { agent, tg, web, key } = await setup();
+    const mirrored: Array<{ key: string; ref: string; path: string }> = [];
+    (web as unknown as { mirrorMedia: (k: string, r: string, p: string) => void }).mirrorMedia = (k, ref, path) => { mirrored.push({ key: k, ref, path }); };
+    const imagePath = join(agentEnv.tmpDir, "chart.png");
+    writeFileSync(imagePath, "fake image");
+    mockSdk.responseFn = () => `the chart\nMEDIA:"${imagePath}"`;
+
+    await agent.handleCronMessage("weekly chart", key);
+    await settle(agent);
+
+    expect(mirrored).toEqual([{ key, ref: expect.any(String), path: imagePath }]);
+    const record = new SessionStore(mockConfig.sessionsDir, 50, mockConfig.sdkSessionsDir).get(key).messages.find((m) => m.role === "assistant")!;
+    expect(record.mediaRef).toBe(mirrored[0]!.ref);
+    expect(tg.delivered).toEqual([]);
+    expect(pushes().map((p) => p.body)).toEqual(["the chart"]);
+    await agent.stop();
+  });
+
+  it("takes no steer: the owner's message in the space waits and is answered as its own request", async () => {
+    const { agent, web, key } = await setup();
+    const refuses = () => (agentInternals(agent).liveSessionManager as unknown as { deps: { refusesSteer(k: string): boolean } }).deps.refusesSteer(key);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let during: boolean | undefined;
+    mockSdk.responseFn = async (text) => {
+      if (text.includes("check the booking")) { during = refuses(); await gate; return "The oven is booked for Friday"; }
+      return "Yes, at six";
+    };
+
+    const job = agent.handleCronMessage("check the booking", key);
+    await waitFor(() => expect(during).toBe(true));
+    await web.simulateMessage(makeMsg({ id: "00000000-0000-4000-9000-000000000001", chatId: key, text: "is it on?" }));
+    release();
+    await job;
+    await drainQueue(agent);
+
+    expect(refuses()).toBe(false);
+    expect(web.sent.map((m) => m.text)).toEqual(["Yes, at six"]);
+    expect(records(key).map((r) => r.channel)).toEqual(["app", "web"]);
+    await agent.stop();
+  });
+
+  it("leaves a notice about the space where it was: in its feed, pushed with its name", async () => {
+    const { agent, tg, key } = await setup();
+
+    await expect(agentInternals(agent).ownerNotices.noticeAbout(key, "Tomo could not finish this turn." as never)).resolves.toBe(true);
+    await settle(agent);
+
+    expect(records(key)).toEqual([{ content: "[proactive] Tomo could not finish this turn.", channel: "app" }]);
+    expect(pushes()).toEqual([{ kind: "message", body: "Tomo could not finish this turn.", space: webSessionId(key) }]);
+    expect(tg.sent).toEqual([]);
+    await agent.stop();
+  });
+});
+
+describe("the task a push is about, per conversation", () => {
+  const bell = () => new PushBell({ service: { available: () => true, ready: () => true, push: async () => [], presence: { active: () => false } } as never, lastSource: () => undefined });
+
+  it("is the one whose relay runs on that conversation, whatever runs beside it", async () => {
+    const push = bell();
+    const seen: Array<Record<string, unknown>> = [];
+    let endA!: () => void;
+    const a = push.during("space:c1", { id: "s1", title: "Paint" }, () => new Promise<void>((resolve) => { endA = resolve; }));
+    await push.during("space:c2", { id: "s2", title: "Tiles" }, async () => {
+      seen.push({ c1: push.waitingTask("space:c1"), c2: push.waitingTask("space:c2"), owner: push.waitingTask("dm:shuai") });
+    });
+    seen.push({ c1: push.waitingTask("space:c1"), c2: push.waitingTask("space:c2") });
+    endA();
+    await a;
+    seen.push({ c1: push.waitingTask("space:c1") });
+
+    expect(seen).toEqual([
+      { c1: { id: "s1", title: "Paint" }, c2: { id: "s2", title: "Tiles" }, owner: undefined },
+      { c1: { id: "s1", title: "Paint" }, c2: undefined },
+      { c1: undefined },
+    ]);
+  });
+
+  /** A relay turn on `key` passing on a task that waits for the owner; `say` runs while it does. */
+  async function relayOn(agent: Agent, key: string, say: () => Promise<unknown>): Promise<void> {
+    const { subsessions, wakes } = agentInternals(agent);
+    vi.spyOn(subsessions!, "hasWakeNote").mockReturnValueOnce(true).mockReturnValue(false);
+    vi.spyOn(subsessions!, "waitingReport").mockImplementation((parentKey) => (parentKey === key ? { id: "s3", title: "Paint" } : undefined));
+    mockSdk.responseFn = async () => { await say(); return "NO_REPLY"; };
+    wakes.message(key);
+    await drainQueue(agent);
+    await settle(agent);
+  }
+
+  it("stays off the owner's push while a space's relay runs", async () => {
+    const { agent, web, key } = await setup();
+    // The owner last wrote from the app, so a notice to them is a push.
+    mockSdk.responseFn = () => "hello";
+    await web.simulateMessage(makeMsg({ id: "00000000-0000-4000-9000-000000000002", chatId: "owner", text: "hi", client: "ios" }));
+    await drainQueue(agent);
+    await settle(agent);
+    relay.pushes.length = 0;
+    await relayOn(agent, key, () => agent.notifyOwner("login expired" as never));
+
+    expect(relay.pushes.map((p) => [p.kind, p.note?.task, p.note?.body])).toEqual([["message", undefined, "login expired"]]);
+    await agent.stop();
+  });
+
+  it("goes on a space's push while that space's relay runs", async () => {
+    const { agent, key } = await setup();
+    await relayOn(agent, key, () => agentInternals(agent).ownerNotices.noticeAbout(key, "Pick a colour" as never));
+
+    expect(relay.pushes.map((p) => [p.kind, p.note?.task, p.note?.space, p.note?.body])).toEqual([["waiting", "s3", webSessionId(key), "Pick a colour"]]);
+    await agent.stop();
+  });
+
+  it("is read when a turn hands its text over, and goes out with it once recorded", () => {
+    const pushed: unknown[] = [];
+    let about: { id: string; title: string } | undefined = { id: "s3", title: "Paint" };
+    const feed = new SpaceFeed({
+      sessions: { append: () => {} },
+      doorbell: { pushAlone: (text, space, waiting) => { pushed.push([space, text, waiting]); } },
+      pushBell: { waitingTask: () => about },
+    });
+    const { channel, chatId } = feed.target("space:c1");
+
+    void channel.send({ chatId, text: "Pick a colour" });
+    void channel.send({ chatId, text: "" });
+    about = undefined;
+    void channel.send({ chatId, text: "Blue or green" });
+    expect(pushed).toEqual([]);
+    feed.recorded("space:c1");
+    feed.recorded("space:c1");
+
+    expect(pushed).toEqual([[webSessionId("space:c1"), "Pick a colour\n\nBlue or green", { id: "s3", title: "Paint" }]]);
+  });
+});
+
+describe("OpenCode housekeeping", () => {
+  it("is not asked of a space, which has none of the tools it names", async () => {
+    const context = vi.fn();
+    const handleCronMessage = vi.fn(async () => true);
+    const nudger = new OpencodeContextNudger({ context, handleCronMessage });
+
+    nudger.maybeNudge("space:c1", { contextUsed: 190_000, contextMax: 200_000 } as never);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(context).not.toHaveBeenCalled();
+    expect(handleCronMessage).not.toHaveBeenCalled();
+  });
+});

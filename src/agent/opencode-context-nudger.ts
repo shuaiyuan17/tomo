@@ -1,7 +1,7 @@
 import { config } from "../config.js";
 import { log } from "../logger.js";
 import type { OpencodeContext } from "../runtime/opencode/index.js";
-import { isTaskSessionKey } from "../sessions/keys.js";
+import { isSpaceSessionKey, isTaskSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent } from "../tomo-event.js";
 import type { CronTurnOptions } from "./agent-turn-types.js";
 import { COMPACT_NUDGE_PCT, decideContextNudge, PRUNE_NUDGE_MIN_FRAC, type ContextNudgeLatch } from "./context-nudge.js";
@@ -25,7 +25,8 @@ export class OpencodeContextNudger {
 
   /** After a turn of `key` on OpenCode. Never throws; the nudge itself runs later, on the session's queue. */
   maybeNudge(key: string, reading: QueryResult | null): void {
-    if (isTaskSessionKey(key)) return;
+    // A space has none of the tools a nudge asks for (usesLcmCompact says the same of Claude's).
+    if (isTaskSessionKey(key) || isSpaceSessionKey(key)) return;
     void this.decide(key, reading).catch((err) => log.warn({ err, key }, "OpenCode context nudge failed"));
   }
 

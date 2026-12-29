@@ -327,3 +327,45 @@ describe("end to end: a send_message whose first line is an attachment shows on 
     expect((await data.history(webSessionId("dm:owner"))).messages.at(-1)!.content).toBe(`[proactive] MEDIA:web:gone\nMEDIA:\u2060web:${"a".repeat(32)}`);
   });
 });
+
+describe("what a space's feed is handed is filed under the space", () => {
+  const SPACE = "space:c1";
+  function feedWeb() {
+    const store = new OutgoingMediaStore(outgoingImagesDir(workspace), { isPrivate: (_key, p) => p.includes("/memory/private/") });
+    const spaces = { list: () => [{ id: "c1", title: "Kitchen", createdAt: 1 }] } as never;
+    const web = new WebChannel({ name: "owner", telegram: [], imessage: ["+15550000000"] }, new WatchBus(), { outgoingMedia: store, spaces });
+    const shown = (key: string, ref: string, path: string) => store.rewrite(key, [ref], `MEDIA:${path}`).content;
+    return { web, shown };
+  }
+
+  it("the space's history shows the copy; the owner's conversation and another space do not", async () => {
+    const { web, shown } = feedWeb();
+    web.mirrorMedia(SPACE, "ref-1", picture);
+    await web.stop();
+
+    expect(shown(SPACE, "ref-1", picture)).toMatch(/^MEDIA:web:[a-f0-9]{32}$/);
+    expect(shown("dm:owner", "ref-1", picture)).toBe("MEDIA:web:gone");
+    expect(shown("space:c2", "ref-1", picture)).toBe("MEDIA:web:gone");
+  });
+
+  it("a deleted or unknown space files nothing", async () => {
+    const { web, shown } = feedWeb();
+    web.mirrorMedia("space:c2", "ref-1", picture);
+    await web.stop();
+
+    expect(shown("space:c2", "ref-1", picture)).toBe("MEDIA:web:gone");
+  });
+
+  it("filing is the send there, so a private file is refused, though the owner's chat copy of one is kept", async () => {
+    const secret = join(workspace, "memory", "private", "diary.png");
+    mkdirSync(join(secret, ".."), { recursive: true });
+    writeFileSync(secret, PNG);
+    const { web, shown } = feedWeb();
+    web.mirrorMedia(SPACE, "ref-1", secret);
+    web.mirrorMedia("dm:owner", "ref-1", secret);
+    await web.stop();
+
+    expect(shown(SPACE, "ref-1", secret)).toBe("MEDIA:web:gone");
+    expect(shown("dm:owner", "ref-1", secret)).toMatch(/^MEDIA:web:[a-f0-9]{32}$/);
+  });
+});

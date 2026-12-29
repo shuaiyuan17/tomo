@@ -9,6 +9,7 @@ import { log } from "../logger.js";
 import { shortErrorMessage } from "../error-text.js";
 import type { ReplyTarget, SessionEntry } from "../sessions/types.js";
 import { Doorbell } from "./doorbell.js";
+import type { DeliveryRouting } from "./delivery-routing.js";
 import {
   dmIdentityFromSessionKey,
   dmSessionKeyForIdentity,
@@ -127,6 +128,13 @@ export interface ProactiveSendDeps {
    * conversation. `named`: the caller named the channel explicitly.
    */
   routeOwnerSend?(sessionKey: string, callerSessionKey: string | undefined, target: { channel: Channel; chatId: string }, named: boolean): { channel: Channel; chatId: string };
+  /**
+   * A space's feed, for `postToFeed`: where a turn on it says something
+   * unasked (none when the space is gone), and the record of what that was
+   * handed. The record is the delivery, the phone is told after it, and it
+   * throws when nothing was written.
+   */
+  feed?: Pick<DeliveryRouting, "resolveDeliveryTargetForSession" | "appendAssistantRecord">;
   listActiveEntries(): SessionEntry[];
   queuePendingNote(sessionKey: string, note: string): void;
   /** The audience a turn the caller starts elsewhere carries (`TurnAudienceRegistry.originAudience`); undefined for a mixed caller. */
@@ -155,6 +163,38 @@ export class ProactiveSendService {
   private inboundRecords = new Map<string, ReactedMessage>();
 
   constructor(private readonly deps: ProactiveSendDeps) {}
+
+  /**
+   * A project's `post`: `rawText` into that project's own feed, the only
+   * place its coordinator writes. The record is the delivery (agent/space-feed.ts),
+   * so a record that cannot be written is a failed post. Under the outlet
+   * rules of a direct send; a MEDIA file is the page's copy of it.
+   */
+  async postToFeed(spaceKey: string, rawText: string): Promise<SendResult> {
+    const finalised = prepareToolText(rawText);
+    if (finalised.kind === "scaffold-only") return { ok: false, error: `Nothing was posted: the text was all ${HARNESS_FRAMING}. Write the message itself.` };
+    if (finalised.kind === "silent") return { ok: true, note: "Note: the message was NO_REPLY, so nothing was posted." };
+    const feed = this.deps.feed;
+    const target = feed?.resolveDeliveryTargetForSession(spaceKey, "post");
+    if (!feed || !target) return { ok: false, error: "Nothing was posted: this project's conversation is not there to write to." };
+    const fabricated = finalised.fabricatedMarkers;
+    recordFabricatedMarkers(spaceKey, fabricated);
+    const { cleanText, mediaPaths } = extractAttachments(finalised.text);
+    if (cleanText) await target.channel.send({ chatId: target.chatId, text: fabricated.length > 0 ? markFabricatedText(cleanText) : cleanText });
+    const mediaRef = randomUUID();
+    let mirrored = false;
+    for (const path of mediaPaths) {
+      try { this.deps.mirrorMedia?.(spaceKey, mediaRef, path); mirrored = true; } catch (err) { log.warn({ err, spaceKey }, "Post: an attachment could not be filed for the page"); }
+    }
+    try {
+      feed.appendAssistantRecord(spaceKey, `[proactive] ${finalised.text}`, target.channel.name, ...(mirrored ? [{ mediaRef }] : []));
+    } catch (err) {
+      log.warn({ err, spaceKey }, "Post: the message could not be recorded");
+      return { ok: false, error: `Nothing was posted: the message could not be recorded (${shortErrorMessage(err)}).` };
+    }
+    log.info({ spaceKey, chars: finalised.text.length, files: mediaPaths.length || undefined }, "Posted to a project's feed");
+    return { ok: true, ...(finalised.scaffoldCut ? { note: `Note: the message was posted shorter than written: it held a line of ${HARNESS_FRAMING}, so that line and everything after it were cut.` } : {}) };
+  }
 
   /**
    * Direct mode: post a verbatim message to a target session via Channel.send().

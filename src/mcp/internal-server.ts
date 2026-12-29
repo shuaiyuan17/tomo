@@ -27,13 +27,14 @@ import { contentFileRules } from "../memory/content-file.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "./subsession-tools.js";
 import { readTaskTranscript } from "../agent/subsessions/task-transcript.js";
 import { managedReady, managedRepo } from "../agent/managed/wiring.js";
-import { buildMessageTools } from "./message-tools.js";
+import { buildMessageTools, postTool } from "./message-tools.js";
 import { callerScope, type CallerScope, type TomoToolPorts } from "./caller-scope.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { homeService } from "../home/service.js";
 import { watchBus } from "../watch/bus.js";
 import { toClaudeMcpServer } from "./claude-server.js";
 import { textResult } from "./define-tool.js";
+import { isProjectSessionKey } from "../spaces/project.js";
 import { OWN_THREAD_CALL, type RuntimeTool } from "../runtime/types.js";
 
 export const TOMO_INTERNAL_MCP_NAME = "tomo-internal";
@@ -76,8 +77,8 @@ function callIdOf(extra: unknown): string | undefined {
  * audience at call time (`CallerScope`).
  */
 export function buildTomoInternalTools(ports: TomoToolPorts, callerSessionKey: string): RuntimeTool[] {
-  // A space has its own memory and nothing else (sdk-options.ts, opencode-wiring.ts).
-  if (isSpaceSessionKey(callerSessionKey)) return spaceMemoryTools(callerSessionKey);
+  // A space has its own memory and nothing else (sdk-options.ts, opencode-wiring.ts), unless it is a project.
+  if (isSpaceSessionKey(callerSessionKey)) return isProjectSessionKey(callerSessionKey) ? projectTools(ports, callerSessionKey) : spaceMemoryTools(callerSessionKey);
   const scope = callerScope(ports, callerSessionKey);
   if (isTaskSessionKey(callerSessionKey)) return withoutDenied(buildSubsessionTools(ports, callerSessionKey), ports.access.taskToolsDenied(callerSessionKey));
 
@@ -133,6 +134,28 @@ function spaceMemoryTools(callerSessionKey: string): RuntimeTool[] {
     access: () => ({ privateBarred: false, canWrite: true, canWriteCore: false, spaceDir, origin: callerSessionKey }),
     spaceDir,
   });
+}
+
+/**
+ * A project coordinator's tools. Memory: it reads what the owner's turn reads
+ * and writes its own folder only, in the ledger under its session key (so the
+ * nightly check judges those writes as it does a task's). Schedules: its own.
+ * `post`: its own feed. None of the message tools: a project writes to no
+ * chat, and names no other session.
+ */
+function projectTools(ports: TomoToolPorts, callerSessionKey: string): RuntimeTool[] {
+  const id = spaceIdFromSessionKey(callerSessionKey);
+  if (id === undefined) return [];
+  const ownSpaceDir = spaceMemoryDir(id);
+  return [
+    postTool(ports.send, callerSessionKey),
+    ...buildCronTools(undefined, callerSessionKey),
+    ...buildMemoryTools({
+      store: memoryStore,
+      access: () => ({ privateBarred: false, canWrite: true, canWriteCore: false, ownSpaceDir, origin: callerSessionKey }),
+      ownSpaceDir,
+    }),
+  ];
 }
 
 /** The owner's DM only, and refused on a turn a group is part of (a summoned group, full access or not). */

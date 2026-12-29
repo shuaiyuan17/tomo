@@ -10,7 +10,8 @@ const spaceTitleSchema = z.string().min(1).max(200);
 const spaceInstructionsSchema = z.string().max(64 * 1024);
 /** A line icon's name or one emoji (isSpaceIcon); null on an update puts the default icon back. */
 const spaceIconSchema = z.string().refine(isSpaceIcon);
-export const spaceCreateSchema = z.object({ title: spaceTitleSchema, icon: spaceIconSchema.optional() }).strict();
+/** `coordinator`: make it a project. Asked only here: the update schema has no such field, and never gets one (spaces/store.ts). */
+export const spaceCreateSchema = z.object({ title: spaceTitleSchema, icon: spaceIconSchema.optional(), coordinator: z.boolean().optional() }).strict();
 export const spaceUpdateSchema = z.object({ title: spaceTitleSchema.optional(), icon: spaceIconSchema.nullable().optional() }).strict()
   .refine((input) => input.title !== undefined || input.icon !== undefined, { message: "nothing to change" });
 /** `rev` always: an empty space's is the revision of "". */

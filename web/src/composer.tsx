@@ -182,10 +182,10 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const attachments = useAttachments(bootstrap, store.refreshBootstrap, trayOwner(session), { images: uploadsOn, files: filesOn });
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  /** Files pasted or dropped: attached where attachments are taken. A space takes none and says so (the plus button only greys out). */
+  /** Files pasted or dropped: attached where attachments are taken. A space that is no project takes none and says so (the plus button only greys out). */
   const offer = (files: File[]): boolean => {
     if (canAttach) attachments.add(files);
-    else if (session?.kind === "space" && session.writable) setFeedback(deferred.t("chat:composer.noAttachmentsInSpace"));
+    else if (session?.kind === "space" && !session.project && session.writable) setFeedback(deferred.t("chat:composer.noAttachmentsInSpace"));
     return canAttach;
   };
   /** The draft as the field holds it: an input method can commit text after the last change React saw. */
@@ -587,8 +587,8 @@ export const Composer = memo(function Composer({ handle, store, session, session
           if (!draft.trim() || !e.target.value.trim()) setUnsent(null);
           // Cleared: the resend ends, and so does any restore it still had running.
           if (resending && !resendAfterDraftChange(resending, e.target.value)) endResend(); }} onPaste={(e) => {
-          // In a space any file is refused aloud, whatever kinds are taken elsewhere.
-          const files = filesOn || session?.kind === "space" ? pastedFiles(e.clipboardData?.items) : imageFiles(e.clipboardData?.items);
+          // In a space that is no project any file is refused aloud, whatever kinds are taken elsewhere.
+          const files = filesOn || (session?.kind === "space" && !session.project) ? pastedFiles(e.clipboardData?.items) : imageFiles(e.clipboardData?.items);
           if (!files.length || !offer(files)) return;
           // A file on the clipboard is attached; text that came with it still pastes.
           if (!Array.from(e.clipboardData.types).includes("text/plain")) e.preventDefault();

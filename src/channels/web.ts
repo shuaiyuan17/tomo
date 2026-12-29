@@ -14,7 +14,8 @@ import type { VoiceSettingsAccess, VoiceSettingsChange } from "../voice/settings
 import type { SdkSignal } from "../agent/sdk-signals.js";
 import { isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, legacySessionKeysForBinding, spaceIdFromSessionKey, spaceSessionKey, taskIdFromSessionKey } from "../sessions/keys.js";
 import { SpaceError, type Space, type SpaceErrorCode } from "../spaces/store.js";
-import { webSessionId } from "../web/owner.js";
+import { webSessionId, webUploadKey } from "../web/owner.js";
+import { isProjectSessionKey } from "../spaces/project.js";
 import { WebEvents } from "../web/events.js";
 import { MAX_SNAPSHOT_TASK_BYTES, TaskBoard } from "../web/tasks.js";
 import { redactCommand } from "../web/redact-command.js";
@@ -118,7 +119,8 @@ export interface WebSubsessionScope { groups?: boolean }
 /** The owner's spaces (src/spaces/store.ts); each call may throw `SpaceError`. */
 export interface WebSpaceAccess {
   list(): Space[];
-  create(title: string, icon?: string): Space;
+  /** `coordinator`: a project (spaces/store.ts); set here or never. */
+  create(title: string, icon?: string, coordinator?: boolean): Space;
   /** `icon`: null puts the default back. */
   update(id: string, change: { title?: string; icon?: string | null }): Space;
   instructions(id: string): WebSpaceInstructions;
@@ -502,7 +504,7 @@ export class WebChannel implements Channel {
       const todo = input.todo ? this.openTodo(input.todo.id) : undefined;
       // Checked first: nothing is claimed or filed for a message that names a file it may not.
       const refiled = this.refiledFiles(input.refiled ?? []);
-      const uploads = input.images?.length || input.files?.length ? await this.fileUploads(input.images ?? [], input.files ?? [], input.requestId) : undefined;
+      const uploads = input.images?.length || input.files?.length ? await this.fileUploads(input.images ?? [], input.files ?? [], input.requestId, webUploadKey(space && spaceIdFromSessionKey(space))) : undefined;
       // An audio file (a recording from the iOS app, say) is transcribed on
       // this Mac while the id is still held, so a resend cannot race it.
       const audio = audioFiles(refiled, uploads?.notices ?? []);
@@ -565,7 +567,8 @@ export class WebChannel implements Channel {
     if (this.closed || this.tornDown || !this.handler) throw new WebError(503, "ingress_closed");
     if (!this.ownerId || !this.owner) throw new WebError(409, "owner_setup_required");
     const space = input.targetId !== undefined && input.targetId !== this.ownerId ? this.writableSpace(input.targetId) : undefined;
-    if (space && hasAttachments(input)) throw new WebError(400, "space_attachments");
+    // A space that is no project has no tool to read a file with.
+    if (space && hasAttachments(input) && !this.isProject(space)) throw new WebError(400, "space_attachments");
     if (this.journalUnavailable) throw new WebError(503, "journal_unavailable");
     return { space, ownerId: this.ownerId };
   }
@@ -613,7 +616,7 @@ export class WebChannel implements Channel {
    * id refuses the message with nothing written. Staged files stay until
    * receive() has a durable receipt; `undo` removes what this filed.
    */
-  private async fileUploads(imageIds: readonly string[], fileRefs: ReadonlyArray<{ id: string; name: string; type: string }>, requestId: string):
+  private async fileUploads(imageIds: readonly string[], fileRefs: ReadonlyArray<{ id: string; name: string; type: string }>, requestId: string, filedAs: string):
     Promise<FiledUploads> {
     if (!this.uploads) throw new WebError(400, "uploads_unavailable");
     // With nothing kept there is no durable copy to record with the receipt:
@@ -642,7 +645,7 @@ export class WebChannel implements Channel {
           // The browser's type, when it gave one; else the same fallback (flagged unknown) as iMessage's MIME-less files.
           const mimeUnknown = !ref.type.trim();
           const mimeType = mimeUnknown ? FALLBACK_MIME : ref.type.trim();
-          const stored = await storeLocalFile(upload.path, mimeType, { sessionKey: `web_${WEB_CHAT_ID}`, filename: ref.name, timestamp: new Date() }, fileDir!, { group: false, clone: linkStaged });
+          const stored = await storeLocalFile(upload.path, mimeType, { sessionKey: filedAs, filename: ref.name, timestamp: new Date() }, fileDir!, { group: false, clone: linkStaged });
           // Filing was asked for and failed: refuse, keep the uploads staged.
           if (stored.status === "no-space") throw new WebError(507, "no_space");
           if (stored.status !== "saved") throw new WebError(503, "persist_failed");
@@ -652,7 +655,7 @@ export class WebChannel implements Channel {
         const { id, bytes, type } = upload;
         // Still HEIC: the web process could not convert it at upload (see uploads.ts).
         if (type === "image/heic") unconverted++;
-        const image = await buildImageAttachment(bytes, type, { sessionKey: `web_${WEB_CHAT_ID}`, guid: id, timestamp: new Date() }, this.uploads.workspaceDir!);
+        const image = await buildImageAttachment(bytes, type, { sessionKey: filedAs, guid: id, timestamp: new Date() }, this.uploads.workspaceDir!);
         list.push(image);
         if (!image.savedPath) throw new WebError(503, "persist_failed");
       }
@@ -975,6 +978,11 @@ export class WebChannel implements Channel {
     return spaceSessionKey(space.id);
   }
 
+  /** `isProjectSessionKey`, by this channel's own view of the spaces. */
+  private isProject(spaceKey: string): boolean {
+    return isProjectSessionKey(spaceKey, { get: (id) => (this.spaces?.list() ?? []).find((space) => space.id === id) });
+  }
+
   /** Not deleted; an unreadable store answers for none. */
   private isOwnersSpace(spaceKey: string): boolean {
     try { return (this.spaces?.list() ?? []).some((space) => spaceSessionKey(space.id) === spaceKey); } catch { return false; }
@@ -993,9 +1001,9 @@ export class WebChannel implements Channel {
     return space;
   }
 
-  createSpace(title: string, icon?: string): WebSpaceCreated {
+  createSpace(title: string, icon?: string, coordinator?: boolean): WebSpaceCreated {
     if (!this.ownerId) throw new WebError(409, "owner_setup_required");
-    const space = spaceCall(() => this.requiredSpaces().create(title, icon));
+    const space = spaceCall(() => this.requiredSpaces().create(title, icon, coordinator));
     this.publishSessionsChanged();
     return { id: webSessionId(spaceSessionKey(space.id)) };
   }
@@ -1215,7 +1223,9 @@ export class WebChannel implements Channel {
    */
   private fileAttachment(picture: string, requestId: string, request: WebRequest, harnessMade: boolean): WebAttachment {
     const sessionId = request.sessionId ?? this.ownerId;
-    const sessionKey = sessionId === this.ownerId ? this.ownerKey() : undefined;
+    // The owner's conversation, or a project's: a space that is no project sends no file.
+    const space = sessionId === this.ownerId || !sessionId ? undefined : this.spaceFor(sessionId);
+    const sessionKey = sessionId === this.ownerId ? this.ownerKey() : space && this.isProject(spaceSessionKey(space.id)) ? spaceSessionKey(space.id) : undefined;
     if (!this.outgoing || !sessionKey) throw markDefiniteFailure(new Error("Web attachments are not supported"));
     try {
       const filed = this.outgoing.file(sessionKey, [requestId, request.responseTurnId ?? ""], picture, { harnessMade });

@@ -160,8 +160,11 @@ export interface SessionContext {
     /** Input sent to the task while its turn runs: see BuildHooksArgs.taskMidTurnInput. */
     midTurnInput?: TaskMidTurnInput;
   };
-  /** On a space only: its prompt (`spaces/prompt.ts`). A space key without it gets an empty space's prompt, never the owner's. */
-  space?: { staticPrompt: string };
+  /**
+   * On a space only: its prompt (`spaces/prompt.ts`). A space key without it gets an empty space's prompt, never the owner's.
+   * `project`: `isProjectSessionKey`, as `spaceContextFor` read it for this build. Absent, the space is a sandbox.
+   */
+  space?: { staticPrompt: string; project?: true };
 }
 
 /**
@@ -242,14 +245,16 @@ export function sdkOptions(
 
   // A session a group steers, on either prompt made for that.
   const groupSteered = sessionPrompt.sharedVariant || (isGroup && !fullAccessSession(sessionContext?.sessionKey));
-  const space = sessionContext !== undefined && isSpaceSessionKey(sessionContext.sessionKey);
+  // A project is a space with the owner's own session options; every other space key is a sandbox.
+  const project = sessionContext !== undefined && isSpaceSessionKey(sessionContext.sessionKey) && sessionContext.space?.project === true;
+  const space = sessionContext !== undefined && isSpaceSessionKey(sessionContext.sessionKey) && !project;
   const sdkEnv = buildSdkEnv({
     disableAutoCompact: shouldDisableAutoCompact,
     model: effectiveModel,
     subscriptionProfile: sessionContext?.subscriptionProfile,
     sessionKey: sessionContext?.sessionKey,
     unattended,
-    // A space loads nothing from the workspace, CLAUDE.md included.
+    // A sandbox space loads nothing from the workspace, CLAUDE.md included.
     groupSteered: groupSteered || space,
     ...(isGroup && groupSteered && sessionContext ? { cliTempDir: groupTempDir(subsession?.groupKey ?? sessionContext.sessionKey) ?? undefined } : {}),
   });
@@ -380,7 +385,8 @@ export function sdkOptions(
     ...(sessionContext && isDmSessionKey(sessionContext.sessionKey) && config.web?.enabled ? { promptSuggestions: true } : {}),
     // The web task view can stop one task, so the owner's Stop (interrupt) ends only the turn and
     // spares background agents. Without this declaration the CLI kills them on every interrupt.
-    ...(sessionContext && isDmSessionKey(sessionContext.sessionKey) && config.web?.enabled ? { perTaskStopAffordance: true } : {}),
+    // A project's coordinator runs background agents too, and its page has the same Stop.
+    ...(sessionContext && (isDmSessionKey(sessionContext.sessionKey) || project) && config.web?.enabled ? { perTaskStopAffordance: true } : {}),
     ...(thinking ? { thinking } : {}),
     // No maxTurns: a turn runs until the model ends it or goes silent past the
     // timeout; a task is stopped between turns. Plugin dirs go to the guard as
@@ -401,11 +407,12 @@ export function sdkOptions(
 }
 
 /**
- * A space's options: its memory tools on Tomo's own server (whose tools for a
- * space key are those alone, internal-server.ts) and nothing else: no
- * built-in tool, other MCP server, plugin, skill or setting source, and no
- * claude.ai connector. Keyed by the session key, so a space never gets more
- * whatever its context says. `dontAsk` allows only the named memory tools and
+ * A sandbox space's options: its memory tools on Tomo's own server (whose
+ * tools for such a key are those alone, internal-server.ts) and nothing else:
+ * no built-in tool, other MCP server, plugin, skill or setting source, and no
+ * claude.ai connector. Every space key gets these unless its context says it
+ * is a project (`isProjectSessionKey`, read once for the build), so a space
+ * whose mark cannot be read never gets more. `dontAsk` allows only the named memory tools and
  * refuses a tool that arrived anyway (a server mounted later), where
  * `bypassPermissions` would run it.
  */

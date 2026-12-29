@@ -29,6 +29,8 @@ export const common = {
     heading: "Spaces", new: "New space", empty: "Make a space for a kind of work you come back to.",
     nameLabel: "Name", namePlaceholder: "Rewrite", create: "Create", cancel: "Cancel", close: "Close", save: "Save",
     newNote: "A conversation of its own, with a memory of its own. Right-click it later for its instructions.",
+    project: "Make it a project",
+    projectNote: "A project works with tools, like your main conversation: it can read and change files, run commands and use your connected services. This is set now and cannot be changed later.",
     actions: "{{title}}: more", instructions: "Edit instructions…", instructionsLabel: "Instructions for {{title}}",
     instructionsPlaceholder: "What this space is for, and how to answer here.",
     instructionsNote: "The conversation goes on; replies follow the new instructions from your next message.",

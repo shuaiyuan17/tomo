@@ -4,6 +4,10 @@
  * directory, so a sandboxed group can read none of it. The daemon writes,
  * under one file lock; the web process only reads. Deleting marks the
  * entry `archivedAt` and moves nothing; its id is never handed out again.
+ *
+ * `coordinator` makes a space a project (`isProjectSessionKey`, project.ts):
+ * set when the space is made and never after, by any method here. A space
+ * that has held pasted text as a sandbox must not later get tools.
  */
 
 import { createHash } from "node:crypto";
@@ -21,6 +25,8 @@ export interface Space {
   /** As stored: set only to what `isSpaceIcon` takes, but one a later version wrote is kept too (shown as the default). Absent: the default icon. */
   icon?: string;
   createdAt: number;
+  /** A project: its conversation is a coordinator with tools. Only ever set by `create`. */
+  coordinator?: true;
   /** Deleted: gone from every list and refused everywhere; nothing of it moved or erased. */
   archivedAt?: number;
 }
@@ -69,10 +75,11 @@ function checkSpaceIcon(icon: unknown): string | null {
 /** An icon this version does not know never makes the list unreadable. `pinned`, from before every space was in the sidebar, is ignored and not written back. */
 function parseSpace(value: unknown): Space | undefined {
   if (!isRecord(value)) return undefined;
-  const { id, title, icon, createdAt, archivedAt } = value;
+  const { id, title, icon, createdAt, archivedAt, coordinator } = value;
   if (typeof id !== "string" || !isWellFormedSpaceId(id) || typeof title !== "string" || typeof createdAt !== "number") return undefined;
   if (archivedAt !== undefined && typeof archivedAt !== "number") return undefined;
-  return { id, title, ...(typeof icon === "string" ? { icon } : {}), createdAt, ...(archivedAt !== undefined ? { archivedAt } : {}) };
+  // Only `true` is a project: any other value reads as a sandbox, and is not written back.
+  return { id, title, ...(typeof icon === "string" ? { icon } : {}), createdAt, ...(coordinator === true ? { coordinator } : {}), ...(archivedAt !== undefined ? { archivedAt } : {}) };
 }
 
 const live = (space: Space): boolean => space.archivedAt === undefined;
@@ -93,14 +100,15 @@ export class SpaceStore {
     return this.list().find((s) => s.id === id);
   }
 
-  create(title: unknown, icon?: unknown, instructions = ""): Space {
+  /** `coordinator`: make it a project. Only `true` does; this is the one place the mark is set. */
+  create(title: unknown, icon?: unknown, instructions = "", coordinator: unknown = false): Space {
     const clean = normalizeSpaceTitle(title);
     const chosen = icon === undefined ? null : checkSpaceIcon(icon);
     checkInstructionsSize(instructions);
     return this.locked(() => {
       const index = this.readIndex();
       if (index.spaces.filter(live).length >= MAX_SPACES) throw new SpaceError("space_limit");
-      const space: Space = { id: `c${index.nextId}`, title: clean, ...(chosen !== null ? { icon: chosen } : {}), createdAt: this.now() };
+      const space: Space = { id: `c${index.nextId}`, title: clean, ...(chosen !== null ? { icon: chosen } : {}), createdAt: this.now(), ...(coordinator === true ? { coordinator } : {}) };
       mkdirSync(join(this.dir, space.id), { recursive: true, mode: 0o700 });
       writeFileAtomicSync(join(this.dir, space.id, INSTRUCTIONS_FILE), instructions, { mode: 0o600 });
       this.writeIndex({ nextId: index.nextId + 1, spaces: [...index.spaces, space] });

@@ -300,6 +300,95 @@ describe("the task a push is about, per conversation", () => {
   });
 });
 
+describe("a project's post", () => {
+  const post = (agent: Agent, key: string, text: string) => agent.toolPorts.send.postToFeed(key, text);
+
+  it("is recorded in the project's own conversation as said unasked, and told to the phone; no chat hears it", async () => {
+    const { agent, tg, web, key } = await setup();
+
+    await expect(post(agent, key, "The draft is ready")).resolves.toEqual({ ok: true });
+    await settle(agent);
+
+    expect(records(key)).toEqual([{ content: "[proactive] The draft is ready", channel: "app" }]);
+    expect(records("dm:shuai").map((r) => r.content)).toEqual(["seeded"]);
+    expect(pushes()).toEqual([{ kind: "message", body: "The draft is ready", space: webSessionId(key) }]);
+    expect(tg.sent).toEqual([]);
+    expect(web.sent).toEqual([]);
+    await agent.stop();
+  });
+
+  it("says nothing for NO_REPLY or for harness framing alone", async () => {
+    const { agent, key } = await setup();
+
+    expect(await post(agent, key, "NO_REPLY")).toMatchObject({ ok: true, note: expect.stringContaining("nothing was posted") });
+    expect(await post(agent, key, "<system-reminder>x</system-reminder>")).toMatchObject({ ok: false });
+    await settle(agent);
+
+    expect(records(key)).toEqual([]);
+    expect(relay.pushes).toEqual([]);
+    await agent.stop();
+  });
+
+  it("fails, with nothing recorded or told, for a deleted project", async () => {
+    const { agent, key, spaceId } = await setup();
+    agentInternals(agent).spaces.remove(spaceId);
+
+    expect(await post(agent, key, "The draft is ready")).toMatchObject({ ok: false });
+    await settle(agent);
+
+    expect(records(key)).toEqual([]);
+    expect(relay.pushes).toEqual([]);
+    await agent.stop();
+  });
+
+  it("fails, with nothing told, when the record cannot be written", async () => {
+    const { agent, key } = await setup();
+    const sessions = agentInternals(agent).sessions;
+    const append = sessions.append.bind(sessions);
+    vi.spyOn(sessions, "append").mockImplementation((k, m) => { if (k === key) throw new Error("disk full"); return append(k, m); });
+
+    expect(await post(agent, key, "The draft is ready")).toMatchObject({ ok: false, error: expect.stringContaining("could not be recorded") });
+    // Nothing held over for the next thing said there.
+    vi.mocked(sessions.append).mockRestore();
+    expect(await post(agent, key, "Second try")).toEqual({ ok: true });
+    await settle(agent);
+
+    expect(pushes()).toEqual([{ kind: "message", body: "Second try", space: webSessionId(key) }]);
+    await agent.stop();
+  });
+
+  it("files its picture for the page under the project, and the record names the ref", async () => {
+    const { agent, web, key } = await setup();
+    const picture = join(agentEnv.tmpDir, "chart.png");
+    writeFileSync(picture, "png");
+    const mirrored: Array<[string, string, string]> = [];
+    (web as unknown as { mirrorMedia: (k: string, ref: string, path: string) => void }).mirrorMedia = (k, ref, path) => { mirrored.push([k, ref, path]); };
+
+    await expect(post(agent, key, `Here is the chart\nMEDIA:${picture}`)).resolves.toEqual({ ok: true });
+    await settle(agent);
+
+    const record = new SessionStore(mockConfig.sessionsDir, 50, mockConfig.sdkSessionsDir).get(key).messages.at(-1)!;
+    expect(record.content).toBe(`[proactive] Here is the chart\nMEDIA:${picture}`);
+    expect(mirrored).toEqual([[key, record.mediaRef, picture]]);
+    expect(pushes()).toEqual([{ kind: "message", body: "Here is the chart", space: webSessionId(key) }]);
+    await agent.stop();
+  });
+});
+
+describe("a task's notice to a space it belongs to", () => {
+  it("is recorded in the space's conversation and told to the phone, not held for the next thing said there", async () => {
+    const { agent, key } = await setup();
+    const service = agentInternals(agent).subsessions as unknown as { deps: { noticeToScope(parentKey: string, text: string): Promise<void> } };
+
+    await service.deps.noticeToScope(key, "Task s3 needs a decision");
+    await settle(agent);
+
+    expect(records(key)).toEqual([{ content: "[proactive] Task s3 needs a decision", channel: "app" }]);
+    expect(pushes()).toEqual([{ kind: "message", body: "Task s3 needs a decision", space: webSessionId(key) }]);
+    await agent.stop();
+  });
+});
+
 describe("OpenCode housekeeping", () => {
   it("is not asked of a space, which has none of the tools it names", async () => {
     const context = vi.fn();

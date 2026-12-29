@@ -12,7 +12,7 @@ import { resolveModelName } from "../../models.js";
 import { resolveGroupPolicy } from "../../permissions/group-policy.js";
 import type { OwnerRouter } from "../../router.js";
 import type { SessionStore } from "../../sessions/index.js";
-import { isDmSessionKey, isGroupSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
+import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, taskIdFromSessionKey } from "../../sessions/keys.js";
 import { markOwnerAudience } from "../../tomo-event.js";
 import type { UsageLedger } from "../../usage/ledger.js";
 import type { QuotaGateReader } from "../../usage/limits-log.js";
@@ -59,6 +59,8 @@ export interface SubsessionWiringDeps {
   parentKeyOf: (taskKey: string) => string | undefined;
   enqueueForSession: <T>(key: string, task: () => Promise<T>) => Promise<T>;
   resolveDeliveryTargetForSession: (sessionKey: string, source: string) => { channel: Channel; chatId: string } | undefined;
+  /** Say `text` in a space's feed (SpaceFeed.post): recorded, then pushed. */
+  postToSpace: (spaceKey: string, text: string) => void;
   notifyOwner: (text: OwnerText) => Promise<boolean>;
   queuePendingNote: (key: string, note: string) => boolean;
   runRelayTurn: (body: string, parentKey: string, turnKind: OwnerText, taskId?: string) => Promise<void>;
@@ -287,7 +289,9 @@ export class SubsessionWiring {
         }
         const target = this.deps.resolveDeliveryTargetForSession(parentKey, "Sub-session notice");
         if (!target) throw new Error("no chat to send the notice to");
-        await target.channel.send({ chatId: target.chatId, text });
+        // A space's feed is its record: handing the text to its outlet alone would show it nowhere.
+        if (isSpaceSessionKey(parentKey)) this.deps.postToSpace(parentKey, text);
+        else await target.channel.send({ chatId: target.chatId, text });
       },
       noticeOwner: (text) => this.deps.notifyOwner(text),
       ownerKey: () => this.deps.router.ownerSessionKey(),

@@ -121,12 +121,16 @@ const CREDENTIAL_REQUEST: Cells = { ...OWNER_TURN_ONLY, bgOwner: D };
 /** The owner's own turn on their DM (and one nobody sent), and the owner's own tasks; never a group's. */
 const TAKEOVER: Cells = { ...OWNER_TURN_ONLY, taskOwner: A };
 
+/** A project's own tool. No column here is a project (docs/audience-matrix.md, "What is not covered"): it is offered to none of them, a space that is no project included. */
+const PROJECT_ONLY: Cells = { ...TASK_SELF, taskOwner: D, taskGroup: D };
+
 function tool(id: string, cells: Cells): MatrixRow {
   return { id: `tool:${id}`, section: "tool", mechanism: "tool", cells };
 }
 
 const TOOL_ROWS: MatrixRow[] = [
   ...["list_sessions", "send_message", "rename_group_chat", "react_to_message", "edit_message", "unsend_message"].map((name) => tool(name, CHAT_SESSIONS)),
+  tool("post", PROJECT_ONLY),
   ...["schedule_create", "schedule_list", "schedule_enable", "schedule_remove"].map((name) => tool(name, CHAT_AND_TASKS)),
   ...["todo_add", "todo_list", "todo_resolve"].map((name) => tool(name, CHAT_SESSIONS)),
   ...["memory_list", "memory_read", "memory_search"].map((name) => tool(name, EVERYWHERE)),

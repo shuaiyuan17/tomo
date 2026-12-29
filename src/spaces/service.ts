@@ -22,7 +22,7 @@ export function spaceService(deps: SpaceServiceDeps): WebSpaceAccess {
   const { store } = deps;
   return {
     list: () => store.list(),
-    create: (title, icon) => store.create(title, icon),
+    create: (title, icon, coordinator) => store.create(title, icon, "", coordinator === true),
     update: (id, change) => store.update(id, change),
     instructions: (id) => {
       if (!store.get(id)) throw new SpaceError("space_not_found");

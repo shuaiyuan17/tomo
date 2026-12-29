@@ -29,7 +29,7 @@ A cell is `checked` (a probe drives the outlet's real path with adversarial inpu
 | `web-live`: the web channel's live blocks | `WebChannel.deliver`, `OutgoingMediaStore.file` | checked | checked | n/a | checked | n/a | n/a |
 | `history`: the record through the history and tools APIs | the record writers; `OutgoingMediaStore.rewrite`, `readSessionTools` | checked | checked | n/a | checked | checked | n/a |
 | `push`: a notification on the owner's phone | `Doorbell`, `PushBell`, `SpaceFeed`; a reply's from the copy the chat was handed (`TurnRunner`) | checked | checked | n/a | n/a | n/a | n/a |
-| `send-direct`: `send_message` direct | `prepareToolText`, `ProactiveSendService.sendToSession` | checked | checked | n/a | checked | checked | n/a |
+| `send-direct`: `send_message` direct; a project's `post` to its own feed | `prepareToolText`, `ProactiveSendService.sendToSession`, `postToFeed` | checked | checked | n/a | checked | checked | n/a |
 | `chat-actions`: edit, react, unsend, rename | `prepareToolText`, `ProactiveSendService` | n/a | checked | n/a | n/a | n/a | n/a |
 | `background`: cron, heartbeats, wakes, turns the CLI starts; a space's to its own feed | `BackgroundTurns`, `DeliveryPipeline`, `SpaceFeed` | via reply | checked | n/a | checked | via reply | n/a |
 | `opencode`: the OpenCode runtime's blocks | `prepareReplyBlock` (opencode-wiring), the same sink | via reply | via reply | n/a | via reply | via reply | n/a |

@@ -28,7 +28,7 @@ export interface TomoToolPorts {
   memoryOriginFor: (key: string) => string | undefined;
   /** `lcm_rollup` wrote a session's daily block for this local day (memory/missed-pass.ts). */
   dailyRolledUp: (key: string, day: string) => void;
-  send: Pick<ProactiveSendService, "delegateToSession" | "editSentMessage" | "listSessionCatalog" | "reactToMessage" | "renameGroupChat" | "sendToSession" | "unsendMessage">;
+  send: Pick<ProactiveSendService, "delegateToSession" | "editSentMessage" | "listSessionCatalog" | "postToFeed" | "reactToMessage" | "renameGroupChat" | "sendToSession" | "unsendMessage">;
   sessions: Pick<SessionStore, "getSdkSessionId" | "listAllSessions" | "recallTranscript" | "searchTranscript">;
   /** The rollup gate's reservations (lcm_rollup). */
   compact: Pick<LiveSessionManager, "finishCompact" | "reserveCompact">;

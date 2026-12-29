@@ -79,6 +79,12 @@ export interface MemoryAccess {
    * or written. Absent: `private/spaces/` is read-only.
    */
   spaceDir?: string;
+  /**
+   * A project coordinator's turn: its space's folder (`spaceMemoryDir`). It
+   * reads what the owner's own turn reads, by the same paths, and writes only
+   * inside this folder, that folder's MEMORY.md included.
+   */
+  ownSpaceDir?: string;
 }
 
 /** The one folder a sub-session writes in. */
@@ -178,6 +184,8 @@ function needsDescription(rel: string): boolean {
   return isListedMemoryPath(rel) || (isSpaceMemoryPath(rel) && !isSpaceCoreMemoryPath(rel));
 }
 
+export const PROJECT_WRITE_REFUSAL =
+  "A project writes memory only in its own folder under private/spaces/ (its MEMORY.md and its other files there). The owner's memory and other projects' are read-only here; what belongs there, tell the owner.";
 export const SPACE_MEMORY_WRITE_REFUSAL =
   "private/spaces/ holds each space's own memory, which only that space writes. Read it here; to change it, ask in the space.";
 
@@ -258,7 +266,7 @@ function refuseForAudience(rel: string, abs: string, root: string, access: Memor
   if (mode === "write" && access.canWrite && access.privateBarred && access.groupDir === undefined) throw new MemoryToolError(MIXED_WRITE_REFUSAL);
   if (access.privateBarred && isOtherGroupMemoryPath(rel, access.groupDir)) throw new MemoryToolError(OTHER_GROUP_REFUSAL);
   if (access.privateBarred && access.view && !isMemoryPathVisible(rel, access.view, access.groupDir)) throw new MemoryToolError(HIDDEN_MEMORY_REFUSAL);
-  if (mode === "write" && access.spaceDir === undefined && isSpaceMemoryPath(rel)) throw new MemoryToolError(SPACE_MEMORY_WRITE_REFUSAL);
+  if (mode === "write" && access.spaceDir === undefined && access.ownSpaceDir === undefined && isSpaceMemoryPath(rel)) throw new MemoryToolError(SPACE_MEMORY_WRITE_REFUSAL);
 }
 
 /**
@@ -267,6 +275,7 @@ function refuseForAudience(rel: string, abs: string, root: string, access: Memor
  */
 function refuseWrite(rel: string, access: MemoryAccess): void {
   if (!access.canWrite) throw new MemoryToolError(READ_ONLY_REFUSAL);
+  if (access.ownSpaceDir !== undefined && !isInsideMemoryFolder(rel, access.ownSpaceDir)) throw new MemoryToolError(PROJECT_WRITE_REFUSAL);
   if (access.subsession !== undefined && (!isInsideMemoryFolder(rel, SUBSESSION_WRITE_FOLDER) || isCoreMemoryPath(rel))) throw new MemoryToolError(SUBSESSION_WRITE_REFUSAL);
   if (isCoreMemoryPath(rel) && !access.canWriteCore) throw new MemoryToolError(CORE_WRITE_REFUSAL);
   if (access.privateBarred) {
@@ -590,7 +599,13 @@ export class MemoryStore {
     const all = { ...collected, entries: this.visibleOnly(access, collected.entries) };
     // Without a folder: what the memory files list shows. With one: everything in it.
     const entries = folder ? all.entries : all.entries.filter((e) => e.listed);
-    return { entries, truncated: all.truncated, unlisted: all.entries.length - entries.length };
+    const own = folder ? undefined : this.ownNotes(access, {});
+    return { entries: own ? [...entries, ...own.entries] : entries, truncated: all.truncated || own?.truncated === true, unlisted: all.entries.length - entries.length };
+  }
+
+  /** A project's own notes, which it lists and searches unasked though no walk of memory/ shows a space's. */
+  private ownNotes(access: MemoryAccess, opts: { journal?: boolean; content?: boolean }): { entries: MemoryFileEntry[]; truncated: boolean } | undefined {
+    return access.ownSpaceDir === undefined ? undefined : this.spaceFiles(access.ownSpaceDir, opts);
   }
 
   /**
@@ -687,6 +702,12 @@ export class MemoryStore {
       now: this.now,
     });
     all.entries = this.visibleOnly(access, all.entries);
+    // Asked for the spaces' memory, the walk has them already.
+    const own = opts.spaces === true ? undefined : this.ownNotes(access, { journal: opts.journal === true, content: true });
+    if (own) {
+      all.entries.push(...own.entries);
+      all.truncated ||= own.truncated;
+    }
     // The cores first: they are what every conversation holds.
     const files = [...all.entries.filter((e) => isCoreMemoryPath(e.path)), ...all.entries.filter((e) => !isCoreMemoryPath(e.path))];
     const needle = phrase.toLocaleLowerCase();

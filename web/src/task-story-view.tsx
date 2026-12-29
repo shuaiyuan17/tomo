@@ -103,9 +103,8 @@ export function ReportCard({ id, report, title }: { id: string; report: StoryRep
     <Report id={id} report={report} /></section>;
 }
 
-export function EarlierReport({ id, report, plain = false }: { id: string; report: StoryReport; plain?: boolean }) {
-  const [open, setOpen] = useState(false);
-  return <FoldRow title={numbered(report)} {...(report.at !== undefined && showableTime(report.at) ? { summary: shortTime(report.at) } : {})} open={open} onToggle={() => setOpen((v) => !v)} testId="subsession-earlier-report" plain={plain}><Report id={id} report={report} /></FoldRow>;
+export function EarlierReport({ id, report, open, onToggle, plain = false }: { id: string; report: StoryReport; open: boolean; onToggle: () => void; plain?: boolean }) {
+  return <FoldRow title={numbered(report)} {...(report.at !== undefined && showableTime(report.at) ? { summary: shortTime(report.at) } : {})} open={open} onToggle={onToggle} testId="subsession-earlier-report" plain={plain}><Report id={id} report={report} /></FoldRow>;
 }
 
 /** What a report asks of the owner. Once it no longer does, it greys at the height it had: its button only stops showing, and a keyboard that was on it goes to what follows, the report. */

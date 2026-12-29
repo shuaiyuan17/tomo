@@ -54,6 +54,14 @@ describe("the conversation", () => {
     expect(marks(twice)).toEqual(["e1", "e2", "plan:plan5", "plan:plan5.1"]);
     expect(marks({ ...twice, conversation: more })).toEqual(["e1", "e2", "e3", "plan:plan5", "plan:plan5.1"]);
   });
+  it("a report whose place is not known (an older record) has its line first: nothing said reads as said before it, and the owner still wrote last", () => {
+    const unplaced = without(wrote, "reportAfter");
+    expect(talkLines(unplaced).map((line) => line.key)).toEqual(["r1", "e1", "e2", "e3"]);
+    expect(ownerWroteLast(unplaced)).toBe(true);
+    // Those before it with no place either lead with it, in their order; one with a place keeps it.
+    expect(talkLines(without({ ...again, pastReports: [{ round: 1, text: "Fixed." }] }, "reportAfter")).map((line) => line.key)).toEqual(["r1", "r2", "e1", "e2", "e3", "e4"]);
+    expect(talkLines({ ...again, pastReports: [{ round: 1, text: "Fixed." }] }).map((line) => line.key)).toEqual(["e1", "e2", "e3", "e4", "r1", "r2"]);
+  });
   it("says whether it ends on a question the owner is waited on for, and whether the owner wrote last", () => {
     const asking = detail({ status: "waiting", waitingOn: "owner", working: false, conversation: [...talk, said(3, "task", "Which one?", "ask")] });
     expect(endsWithQuestion(asking)).toBe(true);
@@ -88,7 +96,11 @@ describe("what the task is now", () => {
     expect(reportsOf(again).map((report) => [reportKey(report), report.text])).toEqual([["r2", "Rotation fixed."], ["r1", "Fixed."]]);
     expect(reportsOf(working)).toEqual([]);
   });
-  it("in one line: what it asks, else the step it is on, else its report's first line", () => {
+  it("in one line: the question it waits on its owner for, else what its report asks, else the step it is on, else its report's first line", () => {
+    const asks = { ...working, status: "waiting" as const, waitingOn: "owner" as const, conversation: [...talk, said(3, "task", "## A or B?\n\nA is smaller.", "ask")] };
+    expect(nowOf(asks, undefined)).toEqual({ kind: "question", text: "A or B?" });
+    // Waiting on its owner with no question said: the step it is on, as the header says why it waits.
+    expect(nowOf({ ...asks, conversation: talk }, undefined)).toMatchObject({ kind: "step" });
     expect(nowOf(again, "Merge #3")).toEqual({ kind: "ask", text: "Merge #3" });
     expect(nowOf(working, undefined)).toEqual({ kind: "step", at: 2, total: 3, text: "Test" });
     // No step marked in progress: the next one.

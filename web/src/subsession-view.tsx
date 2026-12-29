@@ -141,7 +141,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
       tail={<>{onTheirWay.map((message) => <li key={message.requestId} className="min-w-0"><PendingBubble message={message} onRetry={() => deliver(message)} /></li>)}
         {waits && <li role="status" data-testid="subsession-answering" className="flex items-center gap-1.5 text-[12px] leading-[19.5px] text-muted-foreground">{current.answering === true ? <><StatusMark status="running" />{t("subsession.looking")}</> : t("subsession.sent")}</li>}</>}>
       <div className="mb-3 px-2.5">
-        <h2 id="subsession-heading" className="m-0 text-[15px] leading-snug font-semibold text-wrap [overflow-wrap:anywhere]"><IdPill id={id} className="mr-1.5 align-[1.5px]" />{shown.title}</h2>
+        <h2 id="subsession-heading" className="m-0 text-[15px] leading-snug font-semibold text-wrap [overflow-wrap:anywhere] [@media(max-height:480px)]:truncate"><IdPill id={id} className="mr-1.5 align-[1.5px]" />{shown.title}</h2>
         <div className="mt-1 flex items-start gap-1.5">
           <StatusMark status={subsessionMark(state)} {...(running && shown.progress ? { progress: shown.progress } : {})} />
           <p className="m-0 min-w-0 text-[12px] leading-[19.5px] text-muted-foreground [overflow-wrap:anywhere]" data-testid="subsession-state">

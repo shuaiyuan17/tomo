@@ -51,7 +51,7 @@ export const tasks = {
       compacted: "压缩过：{{sizes}}", compactedNoSizes: "压缩过",
     },
     plan: { heading: "计划", inProgress: "进行中", pending: "未开始", done: "已完成", left: "没做", count: "已完成 {{done}}/{{total}} 步", doneSteps_other: "做完 {{count}} 步" },
-    split: { status: "现状", talk: "对话", reports: "报告", planChanged: "改了计划", pastSteps: "做过的步骤", stepOf: "第 {{at}} / {{total}} 步", empty: "还没有对话。" },
+    split: { status: "现状", talk: "对话", reports: "报告", planChanged: "改了计划", pastSteps: "做过的步骤", stepOf: "第 {{at}} / {{total}} 步", newPlan: "新计划", asksYou: "有问题等你回答", empty: "还没有对话。" },
     history: { someDone: "做完 {{done}}/{{total}} 步" },
     looking: "在看", newReport: "新报告",
     updates: {

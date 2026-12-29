@@ -146,7 +146,7 @@ describe("an opened task's page", () => {
   const status = () => [...q("subsession-status-scroll")!.querySelector("[data-status-parts]")!.children].map((el) => el.getAttribute("data-testid"));
   /** What was said: who said each thing, and the markers among them. */
   const talk = () => [...host.querySelectorAll("[data-testid=subsession-scroll] > ol > li")].map((li) => li.getAttribute("data-testid") ?? li.firstElementChild?.getAttribute("data-from") ?? li.firstElementChild?.getAttribute("data-marker") ?? "nothing");
-  const tab = () => host.querySelector("[role=tab][aria-selected=true]")!.textContent;
+  const tab = () => host.querySelector("[role=tab][aria-selected=true]")!.firstChild!.textContent;
   const last = () => host.querySelector("[data-testid=subsession-scroll] > ol > li:last-child")!;
   const report = () => q("subsession-report")!;
   const pill = (round: number) => report().querySelector<HTMLElement>(`[data-report-pill="${round}"]`)!;

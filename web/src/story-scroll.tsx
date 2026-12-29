@@ -54,6 +54,8 @@ export interface StoryScrollProps {
   sending: readonly string[];
   /** Opened at its end: a question, or a message on its way, is there. */
   opensAtEnd: boolean;
+  /** How the page is laid out around what scrolls (in tabs, or beside another part). When it changes, what scrolls begins elsewhere on the screen: a line keeps its place in it, not on the screen. */
+  frame?: unknown;
   children: ReactNode;
 }
 
@@ -161,7 +163,12 @@ export class StoryScroll extends Component<StoryScrollProps> {
   }
   override componentDidUpdate(prev: StoryScrollProps, _state: unknown, changed: boolean): void {
     const scroller = this.props.scroller.current;
-    if (!changed || !scroller) return;
+    if (!scroller) return;
+    if (prev.frame !== this.props.frame && this.#place && scroller.clientHeight > 0) {
+      this.#place.top = scroller.getBoundingClientRect().top;
+      if (!changed) this.#answer(scroller);
+    }
+    if (!changed) return;
     // Under one of its own tasks the page is hidden: there is nobody at its end.
     if (scroller.clientHeight === 0 && this.#place) this.#place.away = true;
     this.#answer(scroller, this.#due?.prev ?? prev);

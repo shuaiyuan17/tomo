@@ -48,7 +48,7 @@ export const tasks = {
       compacted: "Compacted: {{sizes}}", compactedNoSizes: "Compacted",
     },
     plan: { heading: "Plan", inProgress: "In progress", pending: "Not started", done: "Done", left: "Not done", count: "{{done}} of {{total}} steps done", doneSteps_one: "{{count}} step done", doneSteps_other: "{{count}} steps done" },
-    split: { status: "Now", talk: "Conversation", reports: "Reports", planChanged: "Plan changed", pastSteps: "Steps so far", stepOf: "Step {{at}} of {{total}}", empty: "Nothing said yet." },
+    split: { status: "Now", talk: "Conversation", reports: "Reports", planChanged: "Plan changed", pastSteps: "Steps so far", stepOf: "Step {{at}} of {{total}}", newPlan: "New plan", asksYou: "A question for you", empty: "Nothing said yet." },
     history: { someDone: "{{done}} of {{total}} steps done" },
     looking: "Looking at it", newReport: "New report",
     updates: {

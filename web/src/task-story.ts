@@ -50,6 +50,18 @@ export function storyLines(detail: WebSubsessionDetail): StoryLine[] {
   return lines;
 }
 
+/**
+ * The same as the page shows it. The latest report's place not known (an older record): the reports that
+ * stand at the end only for want of a place lead instead, so nothing said reads as said before them.
+ */
+function shownLines(detail: WebSubsessionDetail): StoryLine[] {
+  const lines = storyLines(detail);
+  if (!detail.report || detail.reportAfter !== undefined) return lines;
+  let from = lines.length;
+  while (from > 0 && lines[from - 1]!.kind === "report") from--;
+  return [...lines.slice(from), ...lines.slice(0, from)];
+}
+
 /** The task's reports, newest first. */
 export function reportsOf(detail: WebSubsessionDetail): StoryReport[] {
   return storyLines(detail).flatMap((line) => line.kind === "report" ? [line.report] : []).reverse();
@@ -60,7 +72,7 @@ export function reportsOf(detail: WebSubsessionDetail): StoryReport[] {
  * reopened. Those two have only a time: each stands before the first thing said after it.
  */
 export function talkLines(detail: WebSubsessionDetail): TalkLine[] {
-  const lines: TalkLine[] = storyLines(detail).map((line) => line.kind === "entry" ? line : { kind: "marker", key: line.key, marker: { kind: "report", report: line.report } });
+  const lines: TalkLine[] = shownLines(detail).map((line) => line.kind === "entry" ? line : { kind: "marker", key: line.key, marker: { kind: "report", report: line.report } });
   const timed = (detail.updates ?? []).flatMap((update): Extract<Marker, { at: number }>[] => update.kind === "update" ? (update.plan ? [{ kind: "plan", at: update.at, reason: update.text }] : [])
     : update.milestone === "reopened" ? [{ kind: "reopened", at: update.at }] : []).sort((a, b) => a.at - b.at);
   const when = (line: TalkLine) => line.kind === "entry" ? line.entry.at : line.marker.kind === "report" ? line.marker.report.at : line.marker.at;
@@ -89,18 +101,22 @@ export function pastSteps(detail: WebSubsessionDetail): { done: WebSubsessionDon
     left: (detail.plan ?? []).filter((step) => !live || step.status === "left").map((step) => step.text) };
 }
 
+const firstLine = (text: string) => text.split("\n").map((line) => line.replace(/^[#>\s*-]+/, "").trim()).find(Boolean);
 /**
- * The task in one line, for where the rest is out of sight: what it asks of the owner; else the step it
- * is on, as "step 4 of 5"; else its latest report's first line.
+ * The task in one line, for where the rest is out of sight: the question it waits on its owner for (the
+ * conversation ends on it); else what its report asks of them; else the step it is on, as "step 4 of 5";
+ * else its latest report's first line.
  */
-export type Now = { kind: "ask"; text: string } | { kind: "step"; at: number; total: number; text: string } | { kind: "report"; report: StoryReport; text: string };
+export type Now = { kind: "question"; text: string } | { kind: "ask"; text: string } | { kind: "step"; at: number; total: number; text: string } | { kind: "report"; report: StoryReport; text: string };
 export function nowOf(detail: WebSubsessionDetail, asks: string | undefined): Now | undefined {
+  const question = endsWithQuestion(detail) ? firstLine(detail.conversation.at(-1)!.text) : undefined;
+  if (question) return { kind: "question", text: question };
   if (asks !== undefined) return { kind: "ask", text: asks };
   const plan = livePlan(detail);
   const step = plan?.ahead.find((each) => each.status === "in_progress") ?? plan?.ahead[0];
   if (plan && step) return { kind: "step", at: plan.done.length + 1, total: plan.done.length + plan.ahead.length, text: step.text };
   const report = reportsOf(detail)[0];
-  const first = report?.text.split("\n").map((line) => line.replace(/^[#>\s*-]+/, "").trim()).find(Boolean);
+  const first = report && firstLine(report.text);
   return report && first ? { kind: "report", report, text: first } : undefined;
 }
 
@@ -112,6 +128,6 @@ export function endsWithQuestion(detail: WebSubsessionDetail): boolean {
 }
 /** The owner wrote last: nothing was said, and no report made, after their words. */
 export function ownerWroteLast(detail: WebSubsessionDetail): boolean {
-  const last = storyLines(detail).at(-1);
+  const last = shownLines(detail).at(-1);
   return last?.kind === "entry" && last.entry.from === "owner";
 }

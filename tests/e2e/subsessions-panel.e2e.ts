@@ -1250,6 +1250,57 @@ it("a part left by its tab, and come back to after the rail's width changed, is 
   await width("");
 });
 
+it("what the task is now, left read partway, is back from its top when another report or a plan took its top meanwhile, and where it was left when only a decision came", async () => {
+  const first = { status: "finished", conversation: long, report: paragraphs("First", 30), reportRound: 1, reportAfter: 2, reportSeq: 1 };
+  const many = [{ text: "Write", status: "in_progress" }, ...Array.from({ length: 40 }, (_, i) => ({ text: `Step ${i + 1}`, status: "pending" }))];
+  const view = await openTask({ conversation: long, plan: many });
+  const { status } = view;
+  const unseen = rail().getByTestId("subsession-unseen");
+  const top = () => status.evaluate((el) => el.scrollTop);
+  const under = async (line: string) => (await settledBox(status.getByText(line))).y - (await settledBox(status)).y;
+  const leftAt = async (line: string) => { await view.tab("Now"); await toView(status.getByText(line, { exact: true }), 40); expect(await top()).toBeGreaterThan(300); await view.tab("Conversation"); };
+
+  // Its first report, to someone who left the plan scrolled: read from its start, and the tab's dot goes only then.
+  await leftAt("Step 30");
+  await view.show(first);
+  await browserExpect(unseen).toBeVisible();
+  await view.tab("Now");
+  await browserExpect(unseen).toHaveCount(0);
+  await browserExpect(status.getByText("First paragraph 1,")).toBeInViewport();
+  expect(await top()).toBe(0);
+
+  // Only a decision came: the report is the one that was read, on the line it was left on.
+  await leftAt("First paragraph 12, long enough that all of them together are taller than the rail is.");
+  await view.show({ ...first, updates: updates(1) });
+  await view.tab("Now");
+  expect(Math.abs(await under("First paragraph 12,") - 40)).toBeLessThanOrEqual(1);
+
+  // Another report came.
+  await view.tab("Conversation");
+  const second = { ...first, updates: updates(1), report: paragraphs("Second", 30), reportRound: 2, pastReports: [{ round: 1, after: 2, text: first.report }] };
+  await view.show(second);
+  await view.tab("Now");
+  await browserExpect(status.getByText("Second paragraph 1,")).toBeInViewport();
+  expect(await top()).toBe(0);
+
+  // The task went back to work: its plan has the top, and is seen.
+  await leftAt("Second paragraph 12, long enough that all of them together are taller than the rail is.");
+  await view.show({ ...second, status: "active", plan: steps });
+  await view.tab("Now");
+  await browserExpect(status.getByTestId("subsession-plan")).toBeInViewport();
+  expect(await top()).toBe(0);
+
+  // A plan that waited over the report being read has the top once the part is left: from its top too.
+  await view.show(second);
+  await toView(status.getByText("Second paragraph 12, long enough that all of them together are taller than the rail is."), 40);
+  await view.show({ ...second, status: "active", plan: many });
+  await browserExpect(rail().getByTestId("subsession-offer")).toHaveText("New plan");
+  await view.tab("Conversation");
+  await view.tab("Now");
+  await browserExpect(status.getByTestId("subsession-plan")).toBeInViewport();
+  expect(await top()).toBe(0);
+});
+
 it("in a window a keyboard left short the header is two lines: the title on one, the state and the pull requests on the other", async () => {
   const view = await openTask({ title: "Write up everything that changed in the last three releases, with the numbers", conversation: long, plan: steps,
     pullRequests: [{ url: "https://github.com/acme/app/pull/1", provider: "github", number: 1, state: "open" }] });

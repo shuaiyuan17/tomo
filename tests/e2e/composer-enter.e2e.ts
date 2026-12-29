@@ -94,7 +94,7 @@ it("Enter while a pasted picture uploads says so, and sends once, by itself, whe
   await browserExpect(bubble("走这条路吗")).toHaveCount(1);
   await browserExpect(field()).toHaveValue("");
   await browserExpect(tray()).toHaveCount(0);
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(500); // wait-ok: a window in which no second bubble may come
   await browserExpect(bubble("走这条路吗")).toHaveCount(1);
 });
 
@@ -110,7 +110,7 @@ it("changing the message takes the held send back; Send is there to press, not S
   await browserExpect(status()).toContainText("Not sent: the message changed while it waited.");
   release("go");
   await browserExpect(tray().getByRole("listitem", { name: "map.png, attached" })).toBeVisible();
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: a window in which nothing may be sent
   await browserExpect(field()).toHaveValue("First idea, or");
   await browserExpect(bubble("First idea")).toHaveCount(0);
   // Sent again as it is now.
@@ -204,7 +204,7 @@ it.each([
   await browserExpect(status()).toContainText(CHANGED);
   release("go");
   await browserExpect(tray().getByRole("listitem", { name: /attached$/ })).toHaveCount(2);
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(500); // wait-ok: a window in which nothing may be sent
   await browserExpect(bubble("Just the map")).toHaveCount(0);
   await browserExpect(field()).toHaveValue("Just the map");
 });
@@ -220,7 +220,7 @@ it("a picture removed after Enter takes the held send back", async () => {
   await tray().getByRole("button", { name: "Remove second.png" }).click();
   await browserExpect(status()).toContainText(CHANGED);
   release("go");
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(500); // wait-ok: a window in which nothing may be sent
   await browserExpect(bubble("Both of these")).toHaveCount(0);
 });
 
@@ -233,7 +233,7 @@ it("Esc takes the held send back, and says so", async () => {
   await browserExpect(status()).toHaveText("Not sent. Your message is still here.");
   release("go");
   await browserExpect(tray().getByRole("listitem", { name: "map.png, attached" })).toBeVisible();
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(500); // wait-ok: a window in which nothing may be sent
   await browserExpect(bubble("Wait")).toHaveCount(0);
   await browserExpect(field()).toHaveValue("Wait");
 });
@@ -250,7 +250,7 @@ it("a send held for two minutes is given up: it does not go when it could, and t
   await browserExpect(status()).toContainText("Not sent: it waited 2 minutes.");
   release("go");
   await browserExpect(tray().getByRole("listitem", { name: "map.png, attached" })).toBeVisible();
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(500); // wait-ok: a window in which nothing may be sent
   await browserExpect(bubble("Is it still open?")).toHaveCount(0);
   await browserExpect(field()).toHaveValue("Is it still open?");
 });

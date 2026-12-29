@@ -10,19 +10,38 @@ export const MASK = "•••";
  * `<private>`.
  */
 export function redactCommand(command: string): string {
-  return maskAssignments(maskFlags(redactText(command), SECRET_FLAG));
+  return maskAssignments(maskFlags(redactText(command), false));
 }
 
 /** Words about a command (a Bash call's `description`), which can quote its flags. A flag begins a word here: "re-auth flow" is none. */
 export function redactDescription(text: string): string {
-  return maskAssignments(maskFlags(redactText(text), SECRET_FLAG_WORD));
+  return maskAssignments(maskFlags(redactText(text), true));
 }
 
-const FLAG = String.raw`(--?[A-Za-z0-9-]*(?:token|password|passwd|secret|api-?key|key|auth)[A-Za-z0-9-]*)(=|\s+)("[^"]*"|'[^']*'|[^\s'"]+)`;
-const SECRET_FLAG = new RegExp(FLAG, "gi");
-const SECRET_FLAG_WORD = new RegExp(`(?<![A-Za-z0-9-])${FLAG}`, "gi");
-function maskFlags(text: string, flags: RegExp): string {
-  return text.replace(flags, (_m, flag: string, sep: string) => `${flag}${sep}${MASK}`);
+const FLAG_RUN = /[A-Za-z0-9-]+/g;
+const FLAG_NAME = /token|password|passwd|secret|api-?key|key|auth/i;
+const FLAG_VALUE = /(=|\s+)("[^"]*"|'[^']*'|[^\s'"]+)/y;
+
+/**
+ * Masks the value after a secret-ish flag (`--token x`, `-api-key=x`). The
+ * flag is a run of letters, digits and dashes from a dash on, with one of the
+ * names after that dash; with `wordStart`, only a run that begins with the dash.
+ * Read run by run, each once: a pattern trying every dash of a long run as a
+ * start takes time that grows with the square of its length, or worse.
+ */
+function maskFlags(text: string, wordStart: boolean): string {
+  let out = "", copied = 0;
+  FLAG_RUN.lastIndex = 0;
+  for (let run = FLAG_RUN.exec(text); run; run = FLAG_RUN.exec(text)) {
+    const dash = wordStart ? (run[0].startsWith("-") ? 0 : -1) : run[0].indexOf("-");
+    if (dash < 0 || !FLAG_NAME.test(run[0].slice(dash + 1))) continue;
+    FLAG_VALUE.lastIndex = FLAG_RUN.lastIndex;
+    const value = FLAG_VALUE.exec(text);
+    if (!value) continue;
+    out += `${text.slice(copied, FLAG_RUN.lastIndex)}${value[1]}${MASK}`;
+    copied = FLAG_RUN.lastIndex = FLAG_VALUE.lastIndex;
+  }
+  return out + text.slice(copied);
 }
 
 function maskAssignments(text: string): string {
@@ -35,7 +54,8 @@ function maskAssignments(text: string): string {
 export function redactText(text: string): string {
   // The log scrubber masks with "***"; use one mask everywhere in the UI.
   let out = scrubSecretValues(text).replace(/\*\*\*/g, MASK);
-  out = out.replace(/(?:[^\s'"=]*\/)?memory\/private(?:\/[^\s'"]*)?/g, "<private>");
+  // The leading folders are tried only where their run begins: tried at every character, a long run costs the square of its length.
+  out = out.replace(/(?:(?<![^\s'"=])[^\s'"=]*\/)?memory\/private(?:\/[^\s'"]*)?/g, "<private>");
   out = out.replace(/(Authorization:\s*)(?:Bearer\s+|Basic\s+)?[^\s'"]+/gi, `$1${MASK}`);
   // Secret-ish URL query parameters: ?token=… &key=… access_token=… sig=…
   out = out.replace(/([?&](?:[A-Za-z0-9_]*?(?:token|key|secret|password|passwd|auth|sig|signature|code)))=([^&\s'"#]+)/gi, `$1=${MASK}`);

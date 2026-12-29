@@ -120,7 +120,7 @@ it("a page cannot navigate itself off this origin to carry data out (the app's f
   }));
   await frame("leak.html");
   expect(await violations).toContain("frame-src");
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: a window in which nothing may reach outside
   expect(outside).toEqual([]);
 });
 
@@ -165,7 +165,7 @@ it("a file named .pdf is never run as a page in the app's origin by the PDF rout
   const pdf = await polyglot;
   expect(pdf.status()).toBe(200);
   // Time for a script to run and post, had either frame been a page.
-  await page.waitForTimeout(1_000);
+  await page.waitForTimeout(1_000); // wait-ok: a window in which a script would have run and posted
   expect(await page.evaluate(() => (window as typeof window & { ran: unknown[] }).ran)).toEqual([]);
   const headers = await pdf.allHeaders();
   expect(headers["content-type"]).toBe("application/pdf");

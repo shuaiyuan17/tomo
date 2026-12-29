@@ -192,7 +192,7 @@ async function holdGlides(): Promise<void> {
   });
   await page.reload();
   await browserExpect(history()).toContainText("Good morning.");
-  await page.waitForTimeout(700); // What comes as a conversation opens is simply there (OPENING_MS).
+  await page.waitForTimeout(700); // wait-ok: what comes as a conversation opens is simply there, for a time the page sets (OPENING_MS)
 }
 const to = (ms: number) => page.evaluate((ms) => { for (const animation of (window as typeof window & { held$: Animation[] }).held$) if (animation.playState !== "idle") animation.currentTime = Math.min(ms, Number(animation.effect!.getComputedTiming().endTime)); }, ms);
 /** Every glide is over, also those that begin with the next frame: what has just come is laid out by then. */

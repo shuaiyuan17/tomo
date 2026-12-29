@@ -80,6 +80,9 @@ jobs:
     timeout-minutes: 20
 
     strategy:
+      # A part that fails does not stop the others: what they find is wanted
+      # too, and a part cancelled leaves no coverage to put together.
+      fail-fast: false
       matrix:
         node-version: [24, 26]
         shard: [1, 2, 3]
@@ -116,7 +119,10 @@ jobs:
         with:
           name: test-blob-${{ matrix.shard }}
           path: blob/
-          retention-days: 1
+          if-no-files-found: error
+          # Kept for the days in which only the failed jobs may be run again:
+          # the `coverage` job then still finds the parts that were not.
+          retention-days: 7
 
   # The coverage floor (vitest.config.ts), over the parts of `test` on
   # Node 24 put together: it runs no test, it merges what they recorded.
@@ -141,6 +147,12 @@ jobs:
           pattern: test-blob-*
           path: blob/
           merge-multiple: true
+      # A part missing would read as code not covered, not as a part missing.
+      - name: All three parts are here
+        run: |
+          for part in 1 2 3; do
+            [ -s "blob/$part.json" ] || { echo "::error::the results of part $part/3 are missing"; exit 1; }
+          done
       - name: Coverage of all parts, against the floor
         run: npx vitest run --merge-reports=blob --coverage
       - name: Upload coverage
@@ -351,8 +363,9 @@ jobs:
 
   # One check to require on main: it passes only when every job it needs
   # passed. The quarantine job is not among them: a known flake never blocks.
-  # Branch protection names this job alone, so a renamed or added shard never
-  # leaves the gate pointing at a check that no longer reports. `always()`
+  # It is the one for branch protection to name, alone: a renamed or added
+  # shard then never leaves the gate pointing at a check that no longer
+  # reports. `always()`
   # keeps it from being skipped when a job it needs fails: a skipped required
   # check counts as passed.
   required:

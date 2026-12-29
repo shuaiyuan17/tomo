@@ -46,16 +46,9 @@ runs:
         KEY: ${{ steps.packages.outputs.cache-primary-key }}
       run: |
         debs="$HOME/.cache/playwright-debs"
-        # What Playwright would have apt install, each asked of dpkg: kept
-        # packages count only when every one of them is then installed.
-        installed() {
-          local names
-          names=$(npx --no-install playwright install-deps --dry-run "$BROWSER" | sed -n 's/.*--no-install-recommends //p' | tr -d "\"'")
-          [ -n "$names" ] || { echo "no package list from Playwright"; return 1; }
-          for name in $names; do
-            dpkg-query -W -f='${db:Status-Status}\n' "$name" 2> /dev/null | grep -qx installed || { echo "not installed: $name"; return 1; }
-          done
-        }
+        # Playwright's own check, no network: it names what is missing and
+        # fails. Kept packages count only when it finds nothing missing.
+        installed() { npx --no-install playwright install-deps --dry-run "$BROWSER"; }
         if [ "$KEPT" = true ]; then
           if ls "$debs"/*.deb > /dev/null 2>&1; then sudo dpkg -i "$debs"/*.deb || true; fi
           if installed; then exit 0; fi

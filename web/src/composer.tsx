@@ -98,8 +98,8 @@ const missingNote = (missing: number) => deferred.t("chat:composer.missing", { c
 
 /** sessionStorage: the uncertain send's request id, and its text. */
 const PENDING_KEY = "tomo-pending-request", PENDING_TEXT_KEY = "tomo-pending-request-text";
-/** `done`: accepted and finished, by whichever answer came first. */
-interface Outgoing { requestId: string; text: string; sentKeys: string[]; sentAs: Resend | null; replyTo: { id: string; who: Message; text: string } | null; asking?: Ask | null; done?: boolean }
+/** `done`: accepted and finished, by whichever answer came first. `session`: the conversation it was written in (not known after a reload). */
+interface Outgoing { requestId: string; session?: string; text: string; sentKeys: string[]; sentAs: Resend | null; replyTo: { id: string; who: Message; text: string } | null; asking?: Ask | null; done?: boolean }
 
 /** What a send posts: its text, what it carries of the tray, and the reply or the ask it was written under. */
 function messageInput(mine: Outgoing, targetId: string, sent: Required<Pick<MessageInput, "images" | "files" | "refiled">>): MessageInput {
@@ -182,6 +182,12 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const attachments = useAttachments(bootstrap, store.refreshBootstrap, trayOwner(session), { images: uploadsOn, files: filesOn });
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  /** Files pasted or dropped: attached where attachments are taken. A space takes none and says so (the plus button only greys out). */
+  const offer = (files: File[]): boolean => {
+    if (canAttach) attachments.add(files);
+    else if (session?.kind === "space" && session.writable) setFeedback(deferred.t("chat:composer.noAttachmentsInSpace"));
+    return canAttach;
+  };
   /** The draft as the field holds it: an input method can commit text after the last change React saw. */
   const fieldValue = (state: string) => input.current?.value ?? state;
   const ime = useRef(createCompositionGuard());
@@ -304,7 +310,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
     if (sent.done) return;
     sent.done = true;
     if (outgoing.current === sent) outgoing.current = null;
-    const { requestId, text, sentKeys, sentAs, replyTo, asking: asked } = sent;
+    const { requestId, session: writtenIn, text, sentKeys, sentAs, replyTo, asking: asked } = sent;
     sentFrom.current = text && input.current?.value.trim() === text ? form.current?.offsetHeight ?? null : null;
     onSending(null); setSends((n) => n + 1);
     if (sentKeys.length) {
@@ -328,7 +334,10 @@ export const Composer = memo(function Composer({ handle, store, session, session
     // Only the resend this was sent as ends; one the owner started while it was sending stays.
     setResending((old) => resendAfterSend(old, sentAs));
     // What was sent leaves; anything typed since (an input method's late commit too) stays.
-    trimDraft(text);
+    // `drafts` holds every conversation but the one showing: written in one of those, the text leaves the draft kept for it.
+    const kept = writtenIn === undefined ? undefined : drafts.current.get(writtenIn);
+    if (kept === undefined) trimDraft(text);
+    else drafts.current.set(writtenIn!, draftAfterSend(kept, text));
     setReplyingTo((old) => old && old === replyTo ? null : old);
     setAsking((old) => old && old === asked ? null : old);
     setFeedback(null); remember(null); setSending(false);
@@ -361,7 +370,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
     const { keys: sentKeys, ids: images, files, refiled } = captureSend(attachments.items);
     const requestId = crypto.randomUUID();
     // The resend this send is and the reply it carries (captured now: the owner may start another while it is in flight).
-    const mine: Outgoing = { requestId, text, sentKeys, sentAs: resending, replyTo: replyingTo, asking };
+    const mine: Outgoing = { requestId, session: sessionId, text, sentKeys, sentAs: resending, replyTo: replyingTo, asking };
     outgoing.current = mine;
     setSending(true); setFeedback(null); remember(requestId, text);
     // Sending is the reader's own move: it takes them to the end, wherever they were reading.
@@ -523,7 +532,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
     react: (quote, reaction, replaces) => void react(quote, reaction, replaces),
     resend,
     dismiss: (requestId) => void dismiss(requestId),
-    attach: (files) => { attachments.add(files); input.current?.focus(); },
+    attach: (files) => { offer(files); input.current?.focus(); },
     focus: (options) => input.current?.focus(options),
   }));
 
@@ -578,9 +587,9 @@ export const Composer = memo(function Composer({ handle, store, session, session
           if (!draft.trim() || !e.target.value.trim()) setUnsent(null);
           // Cleared: the resend ends, and so does any restore it still had running.
           if (resending && !resendAfterDraftChange(resending, e.target.value)) endResend(); }} onPaste={(e) => {
-          const files = filesOn ? pastedFiles(e.clipboardData?.items) : imageFiles(e.clipboardData?.items);
-          if (!files.length || !canAttach) return;
-          attachments.add(files);
+          // In a space any file is refused aloud, whatever kinds are taken elsewhere.
+          const files = filesOn || session?.kind === "space" ? pastedFiles(e.clipboardData?.items) : imageFiles(e.clipboardData?.items);
+          if (!files.length || !offer(files)) return;
           // A file on the clipboard is attached; text that came with it still pastes.
           if (!Array.from(e.clipboardData.types).includes("text/plain")) e.preventDefault();
         }} onCompositionStart={() => { composing.current = true; if (held) cancelHeld(deferred.t("chat:composer.unsent.changed")); ime.current.start(); }}

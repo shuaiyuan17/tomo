@@ -1,4 +1,5 @@
 import type { WebSubsessionAttachment, WebSubsessionDetail, WebSubsessionDoneStep, WebSubsessionPlanStep } from "../../src/web/protocol.js";
+import { plainWords } from "./left-facts.js";
 
 /**
  * What an opened task's page is drawn from. The page has two parts. What the task is *now* (what it
@@ -101,7 +102,8 @@ export function pastSteps(detail: WebSubsessionDetail): { done: WebSubsessionDon
     left: (detail.plan ?? []).filter((step) => !live || step.status === "left").map((step) => step.text) };
 }
 
-const firstLine = (text: string) => text.split("\n").map((line) => line.replace(/^[#>\s*-]+/, "").trim()).find(Boolean);
+/** The first line with a word in it (a rule has none), as it reads. */
+const firstLine = (text: string) => { const line = text.split("\n").find((each) => /[\p{L}\p{N}]/u.test(each)); return line && plainWords(line); };
 /**
  * The task in one line, for where the rest is out of sight: the question it waits on its owner for (the
  * conversation ends on it); else what its report asks of them; else the step it is on, as "step 4 of 5";

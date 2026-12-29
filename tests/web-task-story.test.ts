@@ -106,6 +106,7 @@ describe("what the task is now", () => {
     // No step marked in progress: the next one.
     expect(nowOf({ ...working, plan: [{ text: "PR", status: "pending" }] }, undefined)).toEqual({ kind: "step", at: 2, total: 2, text: "PR" });
     expect(nowOf({ ...again, report: "## Rotation fixed\n\nTwo causes." }, undefined)).toMatchObject({ kind: "report", text: "Rotation fixed", report: { round: 2 } });
+    expect(nowOf({ ...again, report: "---\n**#12: merge it**\n\nTwo causes." }, undefined)).toMatchObject({ kind: "report", text: "#12: merge it" });
     // Every step done and nothing ahead: its last report, if it has one.
     expect(nowOf({ ...reopened, plan: [] }, undefined)).toMatchObject({ kind: "report", text: "Fixed." });
     expect(nowOf(detail(), undefined)).toBeUndefined();

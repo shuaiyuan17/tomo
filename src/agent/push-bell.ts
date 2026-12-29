@@ -90,7 +90,9 @@ export class PushBell {
     if (enough) return;
     try {
       await fallback.send();
-      this.missing = new Set(missed);
+      // Only a chat that was told: a push with no chat behind it (a space's) says nothing there,
+      // so the phone's next miss is still news to the chat.
+      if (fallback.with !== "nothing") this.missing = new Set(missed);
     } catch (err) {
       log.warn({ error: errorMessage(err) }, "Push: the chat could not be reached either (the message itself is in the conversation)");
     }

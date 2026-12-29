@@ -167,6 +167,22 @@ describe.each(UNASKED)("%s, by where the owner last wrote from", (_name, speak) 
     await agent.stop();
   });
 
+  it("one phone of two misses a space's reply, which no chat is told of → the chat still hears of the next message it misses", async () => {
+    const { agent, tg, web } = await setup({ source: "ios", phones: 2 });
+    const down = relay.phones[1]!.token;
+    relay.answer = ({ token }) => (token === down ? 400 : 200);
+    const space = agentInternals(agent).spaces.create("Rewrite");
+    mockSdk.responseFn = () => "in the space";
+    await web.simulateMessage(makeMsg({ id: "00000000-0000-4000-9000-000000000003", chatId: `space:${space.id}`, text: "hi", client: "ios" }));
+    await drainQueue(agent);
+    await settle(agent);
+    expect(texts(tg)).toEqual([]);
+    await agent.toolPorts.send.sendToSession("owner", "news");
+    await settle(agent);
+    expect(texts(tg)).toEqual(["news"]);
+    await agent.stop();
+  });
+
   it("the web UI is not served → the chat", async () => {
     const { agent, tg, web } = await setup({ source: "ios" });
     web.serving = false;

@@ -50,6 +50,15 @@ describe("ToolCallLog", () => {
     expect(calls.answered("a1")).toEqual({ name: "Agent", startedAt: expect.any(Number), issuer });
   });
 
+  it("an id used for a Bash call, then for another tool, answers the second without the first's command", () => {
+    const calls = new ToolCallLog();
+    calls.started({ id: "x1", name: "Bash", input: { command: "ls" } });
+    calls.answered("x1");
+    calls.started({ id: "x1", name: "Read", input: { file_path: "/tmp/x" } });
+    expect(calls.answered("x1")).toEqual({ name: "Read", startedAt: expect.any(Number) });
+    expect(calls.command("x1")).toBe("ls");
+  });
+
   it("a command dropped from the kept ones leaves its call answered without it", () => {
     const calls = new ToolCallLog();
     calls.started({ id: "old", name: "Bash", input: { command: "echo old" } });

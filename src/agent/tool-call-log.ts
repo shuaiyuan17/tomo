@@ -48,7 +48,7 @@ export class ToolCallLog {
     const call = this.open.get(id);
     if (!call) return undefined;
     this.open.delete(id);
-    const command = this.commands.get(id);
+    const command = call.name === "Bash" ? this.commands.get(id) : undefined;
     return { name: call.name, startedAt: call.startedAt, ...(call.issuer ? { issuer: call.issuer } : {}), ...(command !== undefined ? { shell: { command, startedAt: call.startedAt } } : {}) };
   }
 

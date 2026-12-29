@@ -94,7 +94,7 @@ async function seedPrivate(agent: AgentInstance): Promise<void> {
   expect(r.isError, text(r)).toBeFalsy();
 }
 
-const TASK_TOOLS = ["task_spawn", "task_status", "task_message", "task_cancel", "task_compact", "task_done", "task_needs_owner"];
+const TASK_TOOLS = ["task_spawn", "task_status", "task_transcript", "task_message", "task_cancel", "task_compact", "task_done", "task_needs_owner"];
 
 describe("the group's own chat", () => {
   it("has no sub-session tools without the switch, as before", async () => {
@@ -124,7 +124,7 @@ describe("the group's own chat", () => {
     expect(list).toContain("Fix it");
     expect(list).not.toMatch(/Owner's|Other's/);
     for (const other of ["s1", "s2"]) {
-      for (const [name, args] of [["task_status", { id: other }], ["task_message", { id: other, text: "stop" }], ["task_cancel", { id: other }], ["task_compact", { id: other }],
+      for (const [name, args] of [["task_status", { id: other }], ["task_transcript", { id: other }], ["task_message", { id: other, text: "stop" }], ["task_cancel", { id: other }], ["task_compact", { id: other }],
         ["task_done", { id: other, report: 1 }], ["task_needs_owner", { id: other, action: "merge it" }]] as const) {
         const r = await call(agent, GROUP, [[GROUP]], name, args);
         expect([r.isError, text(r).includes(`no task ${other}`)], `${name} ${other}`).toEqual([true, true]);

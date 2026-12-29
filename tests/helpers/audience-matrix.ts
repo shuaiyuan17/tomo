@@ -134,7 +134,7 @@ const TOOL_ROWS: MatrixRow[] = [
   tool("memory_str_replace", MEMORY_WRITE_SPACE),
   ...["memory_move", "memory_delete"].map((name) => tool(name, CHAT_SESSIONS)),
   ...["memory_check_list", "memory_check_resolve"].map((name) => tool(name, OWNER_TURN_ONLY)),
-  ...["task_spawn", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner"].map((name) => tool(name, OWNER_OR_FULL_ACCESS)),
+  ...["task_spawn", "task_transcript", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner"].map((name) => tool(name, OWNER_OR_FULL_ACCESS)),
   tool("task_status", TASK_STATUS),
   ...["task_reply", "task_ask", "task_plan", "task_update", "task_checkpoint", "task_finish", "task_reopen"].map((name) => tool(name, TASK_SELF)),
   ...["pet_status", "pet_hatch", "pet_feed", "pet_play", "pet_sleep"].map((name) => tool(name, CHAT_SESSIONS)),
@@ -251,7 +251,7 @@ export const PRIVATE_SOURCES: Record<string, PrivateSource> = {
     modules: ["mcp/subsession-tools.ts"],
     operations: {
       task_status: { row: ["source:the owner's sub-sessions by task_status", "source:the owner's sub-sessions by task_status id"] },
-      ...Object.fromEntries(["task_cancel", "task_message", "task_compact", "task_done"].map((op) => [op,
+      ...Object.fromEntries(["task_transcript", "task_cancel", "task_message", "task_compact", "task_done"].map((op) => [op,
         { via: "source:the owner's sub-sessions by task_status id", why: "looks the id up with `own(service, scope, id)`, the check the task_status id probe runs (subsession-tools.ts)" }])),
       task_needs_owner: { via: "source:the owner's sub-sessions by task_status id", why: "`putBackAsk(scope, id)` checks the task's parentKey against the same scope (subsessions/service.ts)" },
       task_spawn: { noContent: "starts a task in the caller's own scope; returns its id" },

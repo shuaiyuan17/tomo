@@ -1,4 +1,5 @@
-import { Check, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, X } from "lucide-react";
+import { Check, ChevronUp, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, X } from "lucide-react";
+import { useState } from "react";
 import type { WebPullRequest } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
 import { i18n, useTranslation } from "./i18n/index.js";
@@ -8,7 +9,7 @@ import { LINK_PROPS, safeHref } from "./links.js";
 /**
  * The pull requests (GitHub) and merge requests (GitLab) a sub-session
  * opened: a few characters at the end of its row's small line in the rail, and
- * chips, all of them, in one row under its opened view's header, each a link
+ * chips in one row under its opened view's header (PullRequestRow), each a link
  * to the request. Its state is a shape and a colour, and in words for a screen
  * reader and on hover (in the opened view with its title and the lines it
  * changes); while the host has not answered there is only the number. A
@@ -114,24 +115,39 @@ function pullRequestDetail(pr: WebPullRequest): string {
 }
 
 /**
- * An opened task's pull requests: one row of chips under its header, every one of them (a task
- * opens ten at most), going on to a second line where they do not fit. A chip is the request's
- * number, its state's shape and its checks; what it is called and the lines it changes are its
- * hover text and what a screen reader hears. On a touch screen, with no hover, the chip also
- * carries what it is called (its project when the title is not known), cut to one line.
+ * An opened task's pull requests: chips under its header. A chip is the request's number, its state's
+ * shape and its checks; what it is called and the lines it changes are its hover text and what a screen
+ * reader hears. On a touch screen, with no hover, the chip also carries what it is called (its project
+ * when the title is not known), cut to one line. The header does not scroll with the page under it, so
+ * more than CHIPS_MOST are one line: two of them (still going on first, then the newest) without their
+ * titles, which fit the narrowest rail, and a button for the rest. Opened, all of them are there in the order they were opened, in a
+ * box that scrolls once it is a third of the window.
  */
+const CHIPS_MOST = 3;
+const CHIPS_FOLDED = 2;
+/** The few that stand for all: those not merged or closed, then the newest (the list is oldest first). */
+function leading(rows: readonly WebPullRequest[]): WebPullRequest[] {
+  const settled = (pr: WebPullRequest) => pr.state === "merged" || pr.state === "closed";
+  const newest = [...rows].reverse();
+  return [...newest.filter((pr) => !settled(pr)), ...newest.filter(settled)].slice(0, CHIPS_FOLDED);
+}
 export function PullRequestRow({ list, className }: { list: readonly WebPullRequest[] | undefined; className?: string }) {
   const { t } = useTranslation("tasks");
+  const [open, setOpen] = useState(false);
   const rows = (list ?? []).filter((pr) => safeHref(pr.url));
   if (!rows.length) return null;
-  return <ul aria-label={t("subsession.pullRequest.heading")} data-testid="subsession-pull-requests" className={cn("m-0 mt-2 flex list-none flex-wrap gap-1 p-0", className)}>
-    {rows.map((pr) => { const { Icon, tone, state, ci } = lookOf(pr); const detail = pullRequestDetail(pr);
+  const many = rows.length > CHIPS_MOST, folded = many && !open;
+  return <ul aria-label={t("subsession.pullRequest.heading")} data-testid="subsession-pull-requests" className={cn("m-0 mt-2 flex list-none gap-1 p-0", folded ? "flex-nowrap" : "flex-wrap", many && open && "max-h-[33vh] overflow-y-auto", className)}>
+    {(folded ? leading(rows) : rows).map((pr) => { const { Icon, tone, state, ci } = lookOf(pr); const detail = pullRequestDetail(pr);
       return <li key={pr.url} className="flex shrink-0">
         <a href={pr.url} {...LINK_PROPS} aria-label={detail} title={detail} data-pull-request={pr.number} data-state={state ? pr.state : undefined}
           className={cn(CHIP, "transition-colors hover:bg-foreground/[0.12] hover:text-foreground")}>
           <Icon aria-hidden="true" className={cn("size-[11.5px] shrink-0", tone)} strokeWidth={2.2} /><span>{pullRequestNumber(pr)}</span>{ci ? <CiMark ci={pr.ci} /> : null}
           {/* Where there is no hover to say what it is called (a touch screen), the chip says it; not in a short window, where the chips share the state's line. */}
-          <span data-pull-request-title className="hidden max-w-[15em] truncate text-foreground/80 pointer-coarse:inline-block short:pointer-coarse:hidden">{pr.title ?? projectOf(pr.url)}</span></a></li>; })}
+          <span data-pull-request-title className={cn("hidden max-w-[15em] truncate text-foreground/80", !folded && "pointer-coarse:inline-block short:pointer-coarse:hidden")}>{pr.title ?? projectOf(pr.url)}</span></a></li>; })}
+    {many ? <li className="flex shrink-0"><button type="button" aria-expanded={open} aria-label={open ? t("subsession.updates.fewer") : t("subsession.updates.more", { count: rows.length })} onClick={() => setOpen((v) => !v)}
+      className={cn(CHIP, "cursor-pointer px-[7px] text-muted-foreground transition-colors hover:bg-foreground/[0.12] hover:text-foreground")}>
+      {open ? <ChevronUp aria-hidden="true" className="size-3" strokeWidth={2.2} /> : `+${formatNumber(rows.length - CHIPS_FOLDED)}`}</button></li> : null}
   </ul>;
 }
 

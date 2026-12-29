@@ -18,6 +18,7 @@ vi.mock("../web/src/api.js", async (importOriginal) => ({
 }));
 const { Composer } = await import("../web/src/composer.js");
 const { createWebStore } = await import("../web/src/use-web.js");
+const { keepDroppedFilesFromBrowser } = await import("../web/src/uploads.js");
 const { TooltipProvider } = await import("../web/src/components/ui/tooltip.js");
 type Handle = import("../web/src/composer.js").ComposerHandle;
 
@@ -31,10 +32,10 @@ let host: HTMLElement;
 let store: ReturnType<typeof createWebStore>;
 const handle = createRef<Handle>();
 /** The composer under the conversation on screen, as the conversation view passes it (attachments: the owner's own conversation only). */
-const show = (session: WebSession) => act(async () => {
+const show = (session: WebSession, filesOn = true) => act(async () => {
   root.render(createElement(TooltipProvider, null, createElement(Composer, {
     handle, store, session, sessionId: session.id, agent: "Tomo", turnActive: false,
-    canAttach: session.kind !== "space", uploadsOn: true, filesOn: true,
+    canAttach: session.kind !== "space", uploadsOn: true, filesOn,
     claim: () => undefined, onSending: () => undefined, onAccepted: () => undefined, onSent: () => undefined, onDismiss: () => undefined,
   })));
 });
@@ -102,6 +103,22 @@ describe("a message accepted while another conversation is on screen", () => {
   });
 });
 
+describe("a file dragged onto the page", () => {
+  const drag = (type: string, types: string[]) => {
+    const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { dataTransfer: { types } });
+    document.body.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  it("is kept from the browser wherever it enters, hovers or lands; a drag of anything else is left alone", () => {
+    expect(drag("drop", ["Files"])).toBe(false);
+    keepDroppedFilesFromBrowser();
+    // On entering too: a file let go right after it entered an element gets no dragover there.
+    expect(["dragenter", "dragover", "drop"].map((type) => drag(type, ["Files"]))).toEqual([true, true, true]);
+    expect(["dragenter", "dragover", "drop"].map((type) => drag(type, ["text/plain"]))).toEqual([false, false, false]);
+  });
+});
+
 describe("files offered where none are taken", () => {
   const picture = new File(["x"], "cat.png", { type: "image/png" });
 
@@ -114,6 +131,15 @@ describe("files offered where none are taken", () => {
     // The note belonged to the space.
     await show(owner);
     expect(said()).not.toContain("A space takes no attachments.");
+  });
+
+  it("a file pasted in a space gets the same answer, also where only pictures are taken elsewhere", async () => {
+    await show(space, false);
+    const paste = Object.assign(new Event("paste", { bubbles: true, cancelable: true }), {
+      clipboardData: { types: ["Files"], items: [{ kind: "file", type: "application/pdf", getAsFile: () => new File(["x"], "a.pdf", { type: "application/pdf" }) }] },
+    });
+    await act(async () => { field().dispatchEvent(paste); });
+    expect(said()).toContain("A space takes no attachments.");
   });
 
   it("the owner's own conversation attaches them and says nothing", async () => {

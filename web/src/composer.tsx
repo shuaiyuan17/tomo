@@ -587,7 +587,8 @@ export const Composer = memo(function Composer({ handle, store, session, session
           if (!draft.trim() || !e.target.value.trim()) setUnsent(null);
           // Cleared: the resend ends, and so does any restore it still had running.
           if (resending && !resendAfterDraftChange(resending, e.target.value)) endResend(); }} onPaste={(e) => {
-          const files = filesOn ? pastedFiles(e.clipboardData?.items) : imageFiles(e.clipboardData?.items);
+          // In a space any file is refused aloud, whatever kinds are taken elsewhere.
+          const files = filesOn || session?.kind === "space" ? pastedFiles(e.clipboardData?.items) : imageFiles(e.clipboardData?.items);
           if (!files.length || !offer(files)) return;
           // A file on the clipboard is attached; text that came with it still pastes.
           if (!Array.from(e.clipboardData.types).includes("text/plain")) e.preventDefault();

@@ -153,10 +153,11 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const [dragging, setDragging] = useState(false);
   const dragProps = useMemo(() => ({
     onDragEnter: (e: React.DragEvent) => { if (canAttach && dragHasFiles(e.dataTransfer.types)) { e.preventDefault(); setDragging(true); } },
-    onDragOver: (e: React.DragEvent) => { if (canAttach && dragHasFiles(e.dataTransfer.types)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } },
+    // Taken over also where nothing can be attached: left to the browser, a dropped file opens in place of the page.
+    onDragOver: (e: React.DragEvent) => { if (dragHasFiles(e.dataTransfer.types)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } },
     onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); },
     onDrop: (e: React.DragEvent) => {
-      if (!canAttach || !dragHasFiles(e.dataTransfer.types)) return;
+      if (!dragHasFiles(e.dataTransfer.types)) return;
       e.preventDefault(); setDragging(false);
       const images = imageFiles(e.dataTransfer.items);
       composer.current?.attach(filesOn ? Array.from(e.dataTransfer.files) : images.length ? images : Array.from(e.dataTransfer.files));

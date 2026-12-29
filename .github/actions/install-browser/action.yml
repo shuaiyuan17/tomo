@@ -1,0 +1,79 @@
+name: Install browser
+description: A Playwright browser and the system packages it needs, from the cache when it has them.
+
+# The browser was cached already; what took minutes now and then was apt,
+# fetching the browser's system packages (fonts, mostly) from a mirror that
+# sometimes serves at 70 kB/s. The packages are kept too, and put in with no
+# network when they are there.
+
+inputs:
+  browser:
+    description: chromium or webkit
+    default: chromium
+
+runs:
+  using: composite
+  steps:
+    # The packages apt has to add depend on what the runner image ships, so
+    # the image is part of their key; the browser's build only on Playwright's version.
+    - id: key
+      shell: bash
+      run: |
+        echo "playwright=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+        echo "image=${ImageOS:-none}-${ImageVersion:-none}" >> "$GITHUB_OUTPUT"
+
+    - id: browser
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ inputs.browser }}-${{ runner.os }}-${{ steps.key.outputs.playwright }}
+    - id: packages
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cache/playwright-debs/*.deb
+          ~/.cache/playwright-debs/complete
+        key: playwright-debs-${{ inputs.browser }}-${{ steps.key.outputs.image }}-${{ steps.key.outputs.playwright }}
+
+    - name: System packages
+      shell: bash
+      env:
+        BROWSER: ${{ inputs.browser }}
+        KEPT: ${{ steps.packages.outputs.cache-hit }}
+      run: |
+        debs="$HOME/.cache/playwright-debs"
+        if [ "$KEPT" = true ]; then
+          if ! ls "$debs"/*.deb > /dev/null 2>&1 || sudo dpkg -i "$debs"/*.deb; then exit 0; fi
+          echo "::warning::the kept packages did not install; fetching them"
+        fi
+        sudo mkdir -p "$debs/partial"
+        printf 'Dir::Cache::archives "%s";\nAPT::Keep-Downloaded-Packages "true";\n' "$debs" | sudo tee /etc/apt/apt.conf.d/99-playwright-debs > /dev/null
+        # As root, so that apt is this command's own child and the limit stops
+        # it too. A fetch takes 5 to 10 s; one that crawls is given up on and
+        # tried once more, on a new connection, with more time.
+        fetch() { sudo env "PATH=$PATH" timeout --kill-after=10 "$1" npx --no-install playwright install-deps "$BROWSER"; }
+        fetch 90 || { echo "::warning::the system packages took over 90 s; trying once more"; sudo dpkg --configure -a; fetch 300; }
+        touch "$debs/complete"
+
+    - name: Browser
+      shell: bash
+      env:
+        BROWSER: ${{ inputs.browser }}
+      run: |
+        fetch() { timeout --kill-after=10 "$1" npx --no-install playwright install "$BROWSER"; }
+        fetch 120 || { echo "::warning::the browser took over 120 s; trying once more"; fetch 300; }
+
+    # Only runs that are not a pull request's write the cache: main's entries
+    # are then never a pull request's work, and a pull request adds none of its own.
+    - if: steps.browser.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ steps.browser.outputs.cache-primary-key }}
+    - if: steps.packages.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cache/playwright-debs/*.deb
+          ~/.cache/playwright-debs/complete
+        key: ${{ steps.packages.outputs.cache-primary-key }}

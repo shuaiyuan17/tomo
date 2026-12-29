@@ -29,14 +29,14 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/ms-playwright
-        key: trial-playwright-${{ inputs.browser }}-${{ runner.os }}-${{ steps.key.outputs.playwright }}
+        key: playwright-${{ inputs.browser }}-${{ runner.os }}-${{ steps.key.outputs.playwright }}
     - id: packages
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.cache/playwright-debs/*.deb
           ~/.cache/playwright-debs/complete
-        key: trial-playwright-debs-${{ inputs.browser }}-${{ steps.key.outputs.image }}-${{ steps.key.outputs.playwright }}
+        key: playwright-debs-${{ inputs.browser }}-${{ steps.key.outputs.image }}-${{ steps.key.outputs.playwright }}
 
     - name: System packages
       shell: bash
@@ -90,12 +90,12 @@ runs:
 
     # Only runs that are not a pull request's write the cache: main's entries
     # are then never a pull request's work, and a pull request adds none of its own.
-    - if: steps.browser.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || true)
+    - if: steps.browser.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/ms-playwright
         key: ${{ steps.browser.outputs.cache-primary-key }}
-    - if: steps.packages.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || true)
+    - if: steps.packages.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |

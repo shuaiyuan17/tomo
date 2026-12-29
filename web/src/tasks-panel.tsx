@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { Switch } from "@/components/ui/switch";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { measureExit, useAppeared, useExiting } from "./motion.js";
@@ -20,7 +21,8 @@ import { asksOwner, isOpenSubsession, railSubsessionSplit, subsessionAsk, subses
 import { SubsessionView, type SubsessionDone, type SubsessionSend } from "./subsession-view.js";
 import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "./status-mark.js";
 import { PullRequestSummary } from "./pull-requests.js";
-import { AgentMark, CloudMark, agentModelLabel } from "./model-badge.js";
+import { RowCard, hasRoomBeside } from "./row-card.js";
+import { AgentMark, CloudMark } from "./model-badge.js";
 import { RAIL_HEADING, RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { useMinutesSince, useNow } from "./use-now.js";
 
@@ -240,14 +242,14 @@ function TaskElapsed({ task, childrenRunning, settledAt, running }: { task: WebT
 
 /**
  * How long ago a sub-session last did something ("now", "11m", "2w"), at the end of its title's line; the moment
- * itself on hover and for a screen reader. One at work is active now: its record is only written when its state
+ * itself for a screen reader and in the row's card. One at work is active now: its record is only written when its state
  * changes, so the time there can be as old as the turn. A subagent's or a command's time is instead how long it ran.
  */
 function LastActive({ at, working }: { at: number; working: boolean }) {
   const { t } = useTranslation("tasks");
   const minutes = useMinutesSince(at);
   const full = working ? t("subsession.activeNowTitle") : t("subsession.lastActive", { when: formatDate(at, { dateStyle: "medium", timeStyle: "short" }) });
-  return <time data-row-last-active dateTime={working ? undefined : new Date(at).toISOString()} title={full} aria-label={full} className="shrink-0 text-[11px] leading-normal whitespace-nowrap text-muted-foreground tabular-nums">
+  return <time data-row-last-active dateTime={working ? undefined : new Date(at).toISOString()} aria-label={full} className="shrink-0 text-[11px] leading-normal whitespace-nowrap text-muted-foreground tabular-nums">
     {working || minutes < 1 ? t("subsession.activeNow") : formatAge(minutes)}</time>;
 }
 
@@ -296,7 +298,7 @@ function useRowFocusKept(groups: string) {
  * the small line: its state in a word, where it runs when that is not here (a cloud, an agent CLI's
  * name), and the one thing to know (the plan step it is on; once it has ended, what came of it);
  * at the line's end its pull requests, in a few characters, and its id. The model is not in the
- * list: the row's hover text and the opened task have it.
+ * list: the row's card and the opened task have it.
  *
  * One that asks the owner something (waiting for them, or its report needs them) stands under
  * "Needs you", so its small line does not say that again: it is what is asked, in the warn colour
@@ -311,18 +313,20 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
   const open = isOpenSubsession(task);
   const asks = asksOwner(state);
   const label = subsessionStateLabel(task);
-  const model = task.agent ? agentModelLabel(task.agent, task.model) : task.model ? modelLabel(task.model) : undefined;
   const where = task.backend === "managed" ? <CloudMark {...cloudSpend(task)} />
     : task.agent ? <span data-row-agent className="inline-flex max-w-[8em] items-center gap-0.5 align-bottom"><AgentMark agent={task.agent} /><span className="truncate">{task.agent}</span></span> : null;
-  // A group's task names its group (its chat's name), cut short, and shorter before an ask, which needs the room; whole in the hover text.
+  // A group's task names its group (its chat's name), cut short, and shorter before an ask, which needs the room; whole in the row's card.
   const groupName = task.group ? subsessionGroupName(task.group) : undefined;
   const group = groupName !== undefined ? <span data-row-group className={cn("inline-block truncate align-bottom font-medium", asks ? "max-w-[5em]" : "max-w-[9em]")}>{groupName}</span> : null;
   // The long name of a state is the opened task's; the row has a word.
   const word = <span data-row-state className={cn("font-medium", WORD[subsessionMark(state)])}>
     {state === "background" ? <><span aria-hidden="true">{t("subsession.short.background")}</span><span className="sr-only">{label}</span></> : label}</span>;
   const about = open ? task.step : task.result;
+  // The card stands beside the row, its links there to press; in a window too narrow for that it is under the row and lets the pointer through to the rows it covers.
+  const button = useRef<HTMLButtonElement>(null);
+  const [beside, setBeside] = useState(true);
   return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} data-subsession-row={task.id} data-asks={asks || undefined} className={motion}>
-    <button type="button" data-press="row" onClick={onOpen} title={[task.title, groupName !== undefined ? t("subsession.inGroup", { group: groupName }) : undefined, model, t("subsession.openTitle", { id: task.id })].filter(Boolean).join("\n\n")} className={ROW}>
+    <HoverCard onOpenChange={(shown) => { if (shown && button.current) setBeside(hasRoomBeside(button.current)); }}><HoverCardTrigger asChild><button ref={button} type="button" data-press="row" onClick={onOpen} className={ROW}>
       <StatusMark status={subsessionMark(state)} progress={task.progress} />
       <span className="block min-w-0 flex-1">
         <span className="flex min-w-0 items-baseline gap-2">
@@ -335,7 +339,9 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
           {task.pullRequests?.length ? <PullRequestSummary list={task.pullRequests} /> : null}
           <span data-subsession-id className="shrink-0 font-mono text-[10.5px] leading-none">{task.id}</span></span>
       </span>
-    </button>
+    </button></HoverCardTrigger>
+      <HoverCardContent side={beside ? "left" : "bottom"} sideOffset={beside ? 14 : 4} align="start" collisionPadding={12} data-beside={beside}
+        className={beside ? undefined : "pointer-events-none w-(--radix-hover-card-trigger-width) max-w-80"}><RowCard task={task} tone={WORD[subsessionMark(state)]} /></HoverCardContent></HoverCard>
   </li>;
 });
 

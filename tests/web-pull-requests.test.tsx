@@ -42,11 +42,11 @@ describe("a row's requests", () => {
   const summary = () => host.querySelector<HTMLElement>("[data-testid=pull-request-summary]");
   const seen = (el: HTMLElement) => [...el.querySelectorAll("[aria-hidden=true]")].map((part) => part.textContent).join("");
 
-  it("one is its number, its state's shape and its checks, in the row's small line, and in words on hover and for a screen reader", () => {
+  it("one is its number, its state's shape and its checks, in the row's small line, and in words for a screen reader (the row's card has them for the eye)", () => {
     render(<SubsessionCard task={task([pr(7, { state: "open", ci: "running" })])} onOpen={() => {}} />);
     const one = summary()!;
     expect(seen(one)).toBe("#7");
-    expect(one.title).toBe("Pull request #7, open, CI running");
+    expect(one.hasAttribute("title")).toBe(false);
     expect(one.querySelector(".sr-only")!.textContent).toBe("Pull request #7, open, CI running");
     expect(one.querySelector("[data-ci]")!.getAttribute("data-ci")).toBe("running");
     // In the small line, between what the row says and its id: the row keeps its two lines.
@@ -70,7 +70,7 @@ describe("a row's requests", () => {
   ])("several are a count, with what their checks come to: %s", (_name, list, said, ci) => {
     render(<SubsessionCard task={task(list)} onOpen={() => {}} />);
     expect(seen(summary()!)).toBe(String(list.length));
-    expect(summary()!.title).toBe(said);
+    expect(summary()!.querySelector(".sr-only")!.textContent).toBe(said);
     expect(summary()!.querySelector("[data-ci]")?.getAttribute("data-ci") ?? null).toBe(ci);
   });
 
@@ -83,7 +83,7 @@ describe("a row's requests", () => {
   it("reads in Chinese too", async () => {
     await i18n.changeLanguage("zh-Hans");
     render(<SubsessionCard task={task([pr(1, { state: "open", ci: "failed" }), pr(2, { state: "merged" })])} onOpen={() => {}} />);
-    expect(summary()!.title).toBe("2 个 PR，CI 失败");
+    expect(summary()!.querySelector(".sr-only")!.textContent).toBe("2 个 PR，CI 失败");
   });
 
   it("a task with none has nothing there, and a link that is not one is not counted", () => {

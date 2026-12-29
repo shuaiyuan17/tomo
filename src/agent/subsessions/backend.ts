@@ -41,16 +41,18 @@ export interface BackendTraits {
   readonly localFiles: boolean;
   /** Input that arrives while a turn runs joins that turn after its next tool call (the SDK's PostToolBatch hook); otherwise it waits for the next turn. */
   readonly midTurnInput: boolean;
+  /** Its conversation is a Claude SDK session file on this machine, which task_transcript reads. */
+  readonly claudeSessionFile: boolean;
 }
 
 /** The Claude Agent SDK session in this process. */
-export const LOCAL_TRAITS: BackendTraits = Object.freeze({ claudeQuota: true, harnessCompact: true, localFiles: true, midTurnInput: true });
+export const LOCAL_TRAITS: BackendTraits = Object.freeze({ claudeQuota: true, harnessCompact: true, localFiles: true, midTurnInput: true, claudeSessionFile: true });
 /** A session that runs elsewhere and manages itself (Claude Managed Agents). */
-export const CLOUD_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: false, midTurnInput: false });
+export const CLOUD_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: false, midTurnInput: false, claudeSessionFile: false });
 /** A local task on OpenCode: another vendor's quota, compacting itself, with the same runner, tools and files. */
-export const OPENCODE_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: true, midTurnInput: false });
+export const OPENCODE_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: true, midTurnInput: false, claudeSessionFile: false });
 /** Another vendor's agent CLI on this machine (src/agent/acp/): its own quota and compaction, but local files. */
-export const ACP_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: true, midTurnInput: false });
+export const ACP_TRAITS: BackendTraits = Object.freeze({ claudeQuota: false, harnessCompact: false, localFiles: true, midTurnInput: false, claudeSessionFile: false });
 
 export interface TaskBackend {
   readonly kind: TaskBackendKind;

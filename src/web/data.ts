@@ -21,7 +21,7 @@ import { webSessionId } from "./owner.js";
 import { imageSessionSegment, isImageFiledFor } from "../channels/imageStore.js";
 import { MAX_STORED_FILE_BYTES } from "../channels/inbound-storage.js";
 import { IMAGE_HEAD_BYTES, imageSize, sniffImageType } from "./image-type.js";
-import { OutgoingMediaStore, outgoingImagesDir } from "./outgoing-media.js";
+import { OutgoingMediaStore, outgoingImagesDir, outgoingMediaDir } from "./outgoing-media.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 import type { OpenVideo } from "./api/video.js";
 export { sniffImageType };
@@ -260,7 +260,8 @@ export class WebData {
   private readonly ownerActions: OwnerActionLog;
   constructor(private readonly options: WebDataOptions) {
     this.ownerActions = new OwnerActionLog(options.cronDbPath);
-    this.outgoing = new OutgoingMediaStore(options.workspaceDir ? outgoingImagesDir(options.workspaceDir) : undefined);
+    this.outgoing = new OutgoingMediaStore(options.tomoHome ? outgoingMediaDir(options.tomoHome) : undefined,
+      options.workspaceDir ? { legacyDir: outgoingImagesDir(options.workspaceDir) } : {});
     this.toolImages = new ToolImages(options.tomoHome ? toolImagesDir(options.tomoHome) : undefined);
     this.agent = new AgentNameReader({ configured: options.agentName, workspaceDir: options.workspaceDir });
     if (options.workspaceDir) {

@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { forgetOwnerInstructions, importTokens, isOwnerInstructionPath, MAX_ENTRIES, MAX_FOLDERS, MEMO_MS, onOwnerInstructionsUntellable, ownerInstructions, ownerInstructionsNow, ownerInstructionsWalked, ownerInstructionWriteRefusal, type OwnerInstructions } from "../src/agent/owner-instructions.js";
-import { IMPORT_WRAPPERS } from "./helpers/markdown-imports.js";
+import { forgetOwnerInstructions, importTokens, isOwnerInstructionPath, MAX_ENTRIES, MAX_FOLDERS, MAX_NAMES, MAX_READ_FILES, MEMO_MS, onOwnerInstructionsUntellable, ownerInstructions, ownerInstructionsNow, ownerInstructionsWalked, ownerInstructionWriteRefusal, type OwnerInstructions } from "../src/agent/owner-instructions.js";
+import { IMPORT_WRAPPERS, INSIDE_A_WORD } from "./helpers/markdown-imports.js";
 import { groupToolsNotice } from "../src/agent/group-tools-notice.js";
 
 // What the CLI reads into an owner's session as instructions: the instruction
@@ -45,6 +45,15 @@ const imports = () => found().imports.map((p) => p.startsWith(`${ws}/`) ? p.slic
 describe("importTokens", () => {
   it.each(IMPORT_WRAPPERS)("finds x.md in %s", (text) => {
     expect(importTokens(text)).toContain("x.md");
+  });
+
+  it.each(INSIDE_A_WORD)("finds nothing in %s", (text) => {
+    expect(importTokens(text)).toEqual([]);
+  });
+
+  it("keeps an @ after a letter that may follow a link Markdown makes of an address, or a word too long to look through", () => {
+    expect(importTokens("a@b.com@x.md")).toEqual(["x.md"]);
+    expect(importTokens(`${"a".repeat(300)}@x.md`)).toContain("x.md");
   });
 
   it("keeps a token whole too, an escaped space in it, and drops what names nothing", () => {
@@ -123,11 +132,16 @@ describe("ownerInstructions", () => {
     expect(imports()).toEqual(["pipe"]);
   });
 
-  it("too many files to read: untellable, and a write refused", () => {
-    put(join(ws, "CLAUDE.md"), Array.from({ length: 2001 }, (_, i) => `@m/${i}.md`).join("\n"));
+  it("too many files to read: untellable, and a write refused; names of files not there are not read, and do not count", () => {
+    const names = Array.from({ length: MAX_READ_FILES }, (_, i) => `@m/${i}.md`);
+    put(join(ws, "CLAUDE.md"), names.join("\n"));
+    expect(found().unresolvable).toBeUndefined();
+    expect(found().imports).toHaveLength(MAX_READ_FILES);
     mkdirSync(join(ws, "m"));
-    for (let i = 0; i < 2001; i++) writeFileSync(join(ws, "m", `${i}.md`), "x\n");
-    expect(found().unresolvable).toContain("more than 2000");
+    // With the CLAUDE.md itself, one more than may be read.
+    for (let i = 0; i < MAX_READ_FILES; i++) writeFileSync(join(ws, "m", `${i}.md`), "x\n");
+    expect(found().unresolvable).toContain(`more than ${MAX_READ_FILES} files to read`);
+    expect(found().cause).toMatchObject({ kind: "readFiles", limit: MAX_READ_FILES });
     expect(ownerInstructionWriteRefusal(join(ws, "unrelated.md"), ws, home)).toContain("cannot be told");
   }, 60_000);
 
@@ -192,7 +206,7 @@ describe("ownerInstructions", () => {
   it("a notice that could not be sent is tried again at the next walk that finds the same cause", async () => {
     const sent: boolean[] = [];
     onOwnerInstructionsUntellable(async () => { sent.push(sent.length > 0); return sent.length > 1; });
-    put(join(ws, "CLAUDE.md"), Array.from({ length: 2001 }, (_, i) => `@m/${i}.md`).join("\n"));
+    put(join(ws, "CLAUDE.md"), Array.from({ length: MAX_NAMES + 1 }, (_, i) => `@m/${i}.md`).join("\n"));
     ownerInstructionsNow(ws, home, 1_000);
     await new Promise((r) => setTimeout(r, 0));
     ownerInstructionsNow(ws, home, 1_000 + MEMO_MS);
@@ -204,12 +218,18 @@ describe("ownerInstructions", () => {
   it("an untellable set is told once per cause, in words naming the limit and the way back", () => {
     const heard: unknown[] = [];
     onOwnerInstructionsUntellable(async (cause, at) => { heard.push([cause, at]); return true; });
-    put(join(ws, "CLAUDE.md"), Array.from({ length: 2001 }, (_, i) => `@m/${i}.md`).join("\n"));
-    for (let i = 0; i < 3; i++) expect(now(1_000 + i * MEMO_MS).cause).toEqual({ kind: "imports", limit: 2000 });
-    expect(heard).toEqual([[{ kind: "imports", limit: 2000 }, ws]]);
-    const notice = groupToolsNotice({ kind: "imports", limit: 2000 }, ws);
-    expect(notice).toContain("2,000");
-    expect(notice).toContain("no shell and no file tools");
+    // Two folders of clones, one with most of the names, and one file apart.
+    const names = (from: number, count: number) => Array.from({ length: count }, (_, i) => `@m/${from + i}`).join("\n");
+    for (let i = 0; i < 100; i++) put(join(ws, "tmp", "clones", `r${i}`, "CLAUDE.md"), names(0, 170));
+    for (let i = 0; i < 10; i++) put(join(ws, "old", `r${i}`, "CLAUDE.md"), names(0, 300));
+    put(join(ws, "CLAUDE.md"), "@one.md\n");
+    const cause = { kind: "names", limit: MAX_NAMES, files: 111, names: 20_001, largest: [{ path: join(ws, "tmp", "clones"), count: 17_000 }, { path: join(ws, "old"), count: 3000 }] } as const;
+    for (let i = 0; i < 3; i++) expect(now(1_000 + i * MEMO_MS)).toMatchObject({ cause: { kind: "names", limit: MAX_NAMES, largest: cause.largest } });
+    expect(heard).toEqual([[expect.objectContaining({ kind: "names" }), ws]]);
+    expect(now(1_000).unresolvable).toContain(`most of them in ${join(ws, "tmp", "clones")}`);
+    const notice = groupToolsNotice({ ...cause, largest: [...cause.largest] }, ws);
+    for (const part of ["more than 20,000", "20,001 in 111 instruction files", `${join(ws, "tmp", "clones")} (17,000)`, `${join(ws, "old")} (3,000)`, "no shell and no file tools"]) expect(notice).toContain(part);
+    expect(groupToolsNotice({ ...cause, kind: "readFiles", limit: MAX_READ_FILES, largest: [{ path: join(ws, "old"), count: 1800 }] }, ws)).toContain(`${join(ws, "old")} (1,800)`);
     expect(groupToolsNotice({ kind: "folders", limit: 1_000_000, largest: [{ path: join(ws, "junk"), count: 812_000 }] }, ws)).toContain(`${join(ws, "junk")} (812,000)`);
     expect(groupToolsNotice({ kind: "slow", seconds: 120, largest: [] }, ws)).toContain("120 seconds");
     expect(groupToolsNotice({ kind: "unreadable", code: "EIO" }, ws)).toContain("EIO");

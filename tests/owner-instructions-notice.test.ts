@@ -10,7 +10,7 @@ vi.mock("../src/logger.js", async () => (await import("./helpers/agent-mocks.js"
 
 import { Agent, MockChannel, installAgentTestHooks, mockConfig, resetConfig, waitFor, expectNoChangeFor } from "./helpers/agent-harness.js";
 import { OwnerNotices } from "../src/agent/owner-notices.js";
-import { forgetOwnerInstructions, ownerInstructionsNow, MEMO_MS } from "../src/agent/owner-instructions.js";
+import { forgetOwnerInstructions, MAX_NAMES, ownerInstructionsNow, MEMO_MS } from "../src/agent/owner-instructions.js";
 
 installAgentTestHooks();
 
@@ -28,12 +28,12 @@ describe("groups without tools because the owner's instruction files cannot be t
     await agent.start();
     const ws = mockConfig.workspaceDir;
     mkdirSync(ws, { recursive: true });
-    writeFileSync(join(ws, "CLAUDE.md"), Array.from({ length: 2001 }, (_, i) => `@m/${i}.md`).join("\n"));
+    writeFileSync(join(ws, "CLAUDE.md"), Array.from({ length: MAX_NAMES + 1 }, (_, i) => `@m/${i}.md`).join("\n"));
     for (let i = 0; i < 3; i++) ownerInstructionsNow(ws, homedir(), Date.now() + i * MEMO_MS);
     await waitFor(() => expect(notifyOwner).toHaveBeenCalledTimes(1));
     const text = String(notifyOwner.mock.calls[0]![0]);
     expect(text).toContain("no shell and no file tools");
-    expect(text).toContain("2,000");
+    expect(text).toContain("20,000");
     await expectNoChangeFor(() => expect(notifyOwner).toHaveBeenCalledTimes(1), 50);
     expect(sendNotification).not.toHaveBeenCalled();
     await agent.stop();
@@ -44,12 +44,12 @@ describe("groups without tools because the owner's instruction files cannot be t
     const notifyOwner = vi.spyOn(OwnerNotices.prototype, "notifyOwner").mockResolvedValue(true);
     resetConfig({ tomoHome: mockConfig.tomoHome, identities: [{ name: "alex", channels: { telegram: "12345" }, replyPolicy: "last-active" }] });
     mkdirSync(mockConfig.workspaceDir, { recursive: true });
-    writeFileSync(join(mockConfig.workspaceDir, "CLAUDE.md"), Array.from({ length: 2001 }, (_, i) => `@m/${i}.md`).join("\n"));
+    writeFileSync(join(mockConfig.workspaceDir, "CLAUDE.md"), Array.from({ length: MAX_NAMES + 1 }, (_, i) => `@m/${i}.md`).join("\n"));
     const agent = new Agent();
     agent.addChannel(new MockChannel("telegram"));
     await agent.start();
     await waitFor(() => expect(notifyOwner).toHaveBeenCalledTimes(1));
-    expect(String(notifyOwner.mock.calls[0]![0])).toContain("2,000");
+    expect(String(notifyOwner.mock.calls[0]![0])).toContain("20,000");
     await agent.stop();
   });
 });

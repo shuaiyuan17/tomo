@@ -5,7 +5,7 @@ The rule in `AGENTS.md`: private memory never reaches a group, on any path (prom
 - The data is in `tests/helpers/audience-matrix.ts`.
 - The checks are in `tests/audience-matrix.test.ts`, `tests/audience-matrix-web.test.ts` and `tests/audience-matrix-prompt.test.ts`.
 - The meta tests are in `tests/audience-matrix-meta.test.ts`.
-- The scans the meta tests use are in `tests/helpers/audience-registry.ts`.
+- The scans the meta tests use are in `tests/helpers/audience-registry.ts`, which asks the compiler on a thread of its own (`tests/helpers/source-index-thread.ts`).
 - The world the checks run in is in `tests/helpers/audience-world.ts`.
 
 The session-kind behaviour table (what each kind of session does for Stop, `/new`, recovery and the rest) is a separate document: [session-kind-behaviours.md](session-kind-behaviours.md).

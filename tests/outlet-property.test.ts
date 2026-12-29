@@ -100,7 +100,7 @@ async function world(extra: Record<string, unknown> = {}): Promise<World> {
   live.push(agent);
   const tg = new EditingChannel();
   agent.addChannel(tg);
-  const store = await webOutgoingMedia(agent, mockConfig.workspaceDir, log);
+  const store = await webOutgoingMedia(agent, mockConfig, log);
   const web = new WebChannel(mockConfig.owner, undefined, { outgoingMedia: store });
   web.attach({ start: async () => {}, stop: async () => {}, isServing: () => true });
   agent.addChannel(web);
@@ -113,7 +113,7 @@ async function world(extra: Record<string, unknown> = {}): Promise<World> {
   mockSdk.responseFn = () => "ok";
   await agent.start();
   let n = 0;
-  const data = () => new WebData({ sessionsDir: mockConfig.sessionsDir, sdkSessionsDir: mockConfig.sdkSessionsDir, owner: mockConfig.owner, workspaceDir: mockConfig.workspaceDir });
+  const data = () => new WebData({ sessionsDir: mockConfig.sessionsDir, sdkSessionsDir: mockConfig.sdkSessionsDir, owner: mockConfig.owner, workspaceDir: mockConfig.workspaceDir, tomoHome: mockConfig.tomoHome });
   const registry = () => agentInternals(agent).turnScope.turnAudiences;
   return {
     agent, tg, web, events, pushes,
@@ -795,6 +795,7 @@ if (Object.keys(QUESTIONS).length > 0) describe("questions for the owner (today'
 // --- meta: the table against the code ---
 
 const index = new SourceIndex();
+await index.built;
 const rowIds = new Set(OUTLETS.map((row) => row.id));
 const unknownRows = (map: Record<string, string | string[]>) => Object.entries(map).flatMap(([at, ids]) => [ids].flat().filter((id) => !rowIds.has(id)).map((id) => `${at} → ${id}`));
 /** Modules found and modules listed, in both directions. */
@@ -840,25 +841,25 @@ describe("every outlet has a row", { timeout: 30_000 }, () => {
     expect(undecidedCells([...OUTLETS, ...broken]).map((line) => line.split(":")[0])).toEqual(["fixture-missing × P3", "fixture-bare × P3", "fixture-via × P3", "fixture-stray × P9"]);
   });
 
-  it("each module that sends through a channel belongs to a row, and each listed module still sends", () => {
-    const found = index.channelOutletModules();
+  it("each module that sends through a channel belongs to a row, and each listed module still sends", async () => {
+    const found = await index.channelOutletModules();
     expect(found.size).toBeGreaterThan(10);
     expect(disagreement(found, CHANNEL_MODULES)).toEqual(NONE);
     expect(unknownRows(CHANNEL_MODULES)).toEqual([]);
     expect(CHANNEL_OUTBOUND.length).toBeGreaterThan(5);
   });
 
-  it("each module that writes the conversation record, pushes to a phone or prepares a reply block is listed", () => {
-    expect(disagreement(index.memberAccessModules("sessions/store.ts", "SessionStore", ["append"]), RECORD_WRITERS)).toEqual(NONE);
-    expect(disagreement(index.memberAccessModules("push/service.ts", "PushService", ["push"]), PUSH_SENDERS)).toEqual(NONE);
+  it("each module that writes the conversation record, pushes to a phone or prepares a reply block is listed", async () => {
+    expect(disagreement(await index.memberAccessModules("sessions/store.ts", "SessionStore", ["append"]), RECORD_WRITERS)).toEqual(NONE);
+    expect(disagreement(await index.memberAccessModules("push/service.ts", "PushService", ["push"]), PUSH_SENDERS)).toEqual(NONE);
     const preparers = new Map<string, number>();
-    for (const call of index.callsTo("prepareReplyBlock")) preparers.set(call.file, (preparers.get(call.file) ?? 0) + 1);
+    for (const call of await index.callsTo("prepareReplyBlock")) preparers.set(call.file, (preparers.get(call.file) ?? 0) + 1);
     expect(disagreement(preparers, BLOCK_PREPARERS)).toEqual(NONE);
     expect(unknownRows({ ...PUSH_SENDERS, ...BLOCK_PREPARERS })).toEqual([]);
   });
 
-  it("each web event type belongs to a row, and each listed type is still an event", () => {
-    const types = index.unionTags("web/protocol.ts", "WebEvent", "type");
+  it("each web event type belongs to a row, and each listed type is still an event", async () => {
+    const types = await index.unionTags("web/protocol.ts", "WebEvent", "type");
     expect(types.length).toBeGreaterThan(15);
     expect(types.filter((t) => !WEB_EVENTS[t]).sort()).toEqual([]);
     expect(Object.keys(WEB_EVENTS).filter((t) => !types.includes(t)).sort()).toEqual([]);

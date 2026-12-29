@@ -25,6 +25,7 @@ import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey,
 import { spaceMemoryDir } from "../workspace/memory-index.js";
 import { contentFileRules } from "../memory/content-file.js";
 import { buildTaskOwnerTools, buildTaskSelfTools } from "./subsession-tools.js";
+import { readTaskTranscript } from "../agent/subsessions/task-transcript.js";
 import { managedReady, managedRepo } from "../agent/managed/wiring.js";
 import { buildMessageTools } from "./message-tools.js";
 import { callerScope, type CallerScope, type TomoToolPorts } from "./caller-scope.js";
@@ -187,7 +188,7 @@ function memoryCheckTools({ ownerFullPromptTurn, key: callerSessionKey, ownerSes
  * scoped to the group.
  */
 function taskOwnerTools(scope: CallerScope): RuntimeTool[] {
-  const { access, subsessions, key: callerSessionKey, ownerSession, fullAccessSession, taskGroupSession, isOwnAudience, fullAccessTurn, askOwnerToSpawn, turns, notifyOwner } = scope;
+  const { access, subsessions, sessions, key: callerSessionKey, ownerSession, fullAccessSession, taskGroupSession, isOwnAudience, fullAccessTurn, askOwnerToSpawn, turns, notifyOwner } = scope;
   return (ownerSession || fullAccessSession || taskGroupSession) && subsessions ? buildTaskOwnerTools({
     service: () => subsessions,
     scope: () => (taskGroupSession ? access.groupTaskScope(callerSessionKey)
@@ -195,6 +196,7 @@ function taskOwnerTools(scope: CallerScope): RuntimeTool[] {
     ...(taskGroupSession ? { groupScope: true } : {}),
     managedReady,
     managedRepo,
+    transcript: (record, turns) => readTaskTranscript(config.sdkSessionsDir, sessions.getSdkSessionId(record.sessionKey), turns),
     acpAgents: () => (config.acp.enabled ? config.acp.agents : undefined),
     // Allowed, the call runs as the owner's own.
     // Not for a `subsessions` group: a turn it may not manage them on is refused.

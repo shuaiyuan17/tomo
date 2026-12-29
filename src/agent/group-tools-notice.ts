@@ -10,7 +10,8 @@ export function groupToolsNotice(cause: LastingCause, workspaceDir: string): Own
   switch (cause.kind) {
     case "folders": return t("groupTools.tooManyFolders", { workspace: workspaceDir, limit: formatNumber(cause.limit), largest: largestList(cause.largest) });
     case "slow": return t("groupTools.tooSlow", { workspace: workspaceDir, seconds: formatNumber(cause.seconds), largest: largestList(cause.largest) });
-    case "imports": return t("groupTools.tooManyImports", { limit: formatNumber(cause.limit) });
+    case "readFiles": return t("groupTools.tooManyImports", { limit: formatNumber(cause.limit), files: formatNumber(cause.files), names: formatNumber(cause.names), largest: largestList(cause.largest) });
+    case "names": return t("groupTools.tooManyNames", { limit: formatNumber(cause.limit), files: formatNumber(cause.files), names: formatNumber(cause.names), largest: largestList(cause.largest) });
     case "unreadable": return t("groupTools.unreadable", { workspace: workspaceDir, code: cause.code });
   }
 }

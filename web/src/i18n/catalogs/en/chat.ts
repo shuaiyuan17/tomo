@@ -39,7 +39,7 @@ export const chat = {
     proactive: "Sent proactively", sentFrom: "Sent from {{from}}",
     inGroup: "In {{title}}", inAGroup: "In a group",
   },
-  image: { alt: "Image", gone: "Image (no longer available)", open: "Open image", openSticker: "Open sticker", sticker: "Sticker", close: "Close image", previous: "Previous image", next: "Next image", position: "Image {{index}} of {{count}}" },
+  image: { alt: "Image", gone: "Attachment (no longer available)", open: "Open image", openSticker: "Open sticker", sticker: "Sticker", close: "Close image", previous: "Previous image", next: "Next image", position: "Image {{index}} of {{count}}" },
   file: {
     label: "File {{name}}", labelSize: "File {{name}}, {{size}}",
     download: "Download {{name}}", preview: "Preview {{name}}", previewTitle: "Preview", closePreview: "Close preview",

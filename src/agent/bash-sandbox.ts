@@ -5,7 +5,8 @@ import type { GroupPathPolicy, HiddenMemoryDeny, OtherGroupMemoryDeny } from "./
 import { errorMessage } from "../error-text.js";
 import { isEnoent } from "../fs-utils.js";
 import { groupTempEnv, TOOL_TEMP_FILES } from "./group-temp.js";
-import { hasLookupPrefix, kernelName, placesOnTheWay } from "./permission-paths.js";
+import { FolderPlaces, hasLookupPrefix, isInside, kernelName, placesOnTheWay } from "./permission-paths.js";
+import { anyCaseName, exactRegex, nameDenyRules, type DeniedName } from "./sandbox-names.js";
 
 /**
  * Kernel-level scoping for the shell on a private-memory-barred turn: the
@@ -66,8 +67,8 @@ export interface ResolvedSandboxPolicy {
   otherTemps?: { prefix: string; own?: string };
   /** Links on the way to a denied place, not to be removed or replaced: the deny names where they lead. */
   denyLinks?: readonly string[];
-  /** Files not to be made or changed, in any spelling a case-insensitive disk opens them by. */
-  writeDenyNames?: readonly string[];
+  /** Files not to be made or changed, in any spelling a case-insensitive disk opens them by, nor a folder on the way to one (sandbox-names.ts). */
+  writeDenyNames?: readonly DeniedName[];
   /** A folder name nothing may be written under, wherever it is, nor made or moved into place. */
   writeDenyFolder?: { name: string; within: readonly string[] };
   /** File names nothing may be made, changed or moved into place under, wherever, in any spelling a case-insensitive disk opens them by. */
@@ -127,7 +128,7 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
     ...policy.writeDenyDirs.map((dir) => `(deny file-write* ${sub(dir)})`),
     ...(policy.denyLinks ?? []).map((link) => `(deny file-write* (literal ${sandboxLiteral(link)}))`),
     ...(policy.writeDenyFolder ? namedFolderDeny(policy.writeDenyFolder) : []),
-    ...(policy.writeDenyNames ?? []).map((file) => `(deny file-write* (regex #"${anyCaseRegex(file)}"))`),
+    ...fileNameDenies(policy),
     ...(policy.writeDenyAnywhere ?? []).map((name) => `(deny file-write* (regex #"/${anyCaseName(name)}$"))`),
     // One rule over memory/groups/ with the own folder carved out inside it
     // (`require-not`): an allow would come after the denies and re-open them,
@@ -150,14 +151,11 @@ export function sandboxProfileText(policy: ResolvedSandboxPolicy): string {
   ].join("\n");
 }
 
-const exactRegex = (s: string) => s.replace(/[\\^$.|?*+()[\]{}"]/g, "\\$&");
-
-/** A file's name in any case, as a profile regex. APFS opens `.mcp.json` by `.mcp.jſon` too. */
-function anyCaseName(name: string): string {
-  return [...name].map((c) => {
-    const [lower, upper] = [c.toLowerCase(), c.toUpperCase()];
-    return lower === upper ? exactRegex(c) : `(${[lower, upper, ...(lower === "s" ? ["\u017f"] : []), ...(lower === "k" ? ["\u212a"] : [])].join("|")})`;
-  }).join("");
+/** The write denies of {@link ResolvedSandboxPolicy.writeDenyNames}. */
+function fileNameDenies(policy: ResolvedSandboxPolicy): string[] {
+  const rules = nameDenyRules(policy.writeDenyNames ?? [], policy.writeDirs, sandboxLiteral);
+  if (rules === null) throw new Withheld("the owner's instruction files name more files to import than a sandbox profile can hold");
+  return rules;
 }
 
 /** The write denies of {@link ResolvedSandboxPolicy.writeDenyFolder}. */
@@ -219,7 +217,7 @@ function otherTempsDeny({ prefix, own }: NonNullable<ResolvedSandboxPolicy["othe
 
 /** Every directory above a denied path (prefixes: above their directory, and
  *  that directory itself), deduplicated, `/` included. */
-export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "denyPrefixes" | "writeDenyDirs" | "otherGroups" | "otherTemps" | "denyLinks" | "writeDenyNames" | "hiddenMemory">): string[] {
+export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "denyPrefixes" | "writeDenyDirs" | "otherGroups" | "otherTemps" | "denyLinks" | "hiddenMemory">): string[] {
   const out = new Set<string>();
   const climb = (start: string) => {
     let cur = start;
@@ -230,7 +228,7 @@ export function denyAncestors(policy: Pick<ResolvedSandboxPolicy, "denyDirs" | "
       cur = parent;
     }
   };
-  for (const dir of [...policy.denyDirs, ...policy.writeDenyDirs, ...(policy.denyLinks ?? []), ...(policy.writeDenyNames ?? [])]) {
+  for (const dir of [...policy.denyDirs, ...policy.writeDenyDirs, ...(policy.denyLinks ?? [])]) {
     const parent = dirname(dir);
     if (parent !== dir) climb(parent);
   }
@@ -500,7 +498,7 @@ interface ResolvedDenies {
   denyPrefixes: string[];
   writeDenyDirs: string[];
   denyLinks: string[];
-  writeDenyNames: string[];
+  writeDenyNames: DeniedName[];
   otherGroups?: NonNullable<ResolvedSandboxPolicy["otherGroups"]>;
   hiddenMemory?: NonNullable<ResolvedSandboxPolicy["hiddenMemory"]>;
 }
@@ -525,12 +523,40 @@ function resolvedDenies(policy: GroupPathPolicy): ResolvedDenies {
   // `kernelRealPath` gave where each of them ends; the links on the way are held too.
   const denyLinks = [...new Set([...policy.denyDirs, ...policy.writeDenyDirs, ...policy.denyPrefixes.map((p) => dirname(p)), ...(og ? [og.groupsDir] : []), ...(hm ? [hm.memoryDir] : [])]
     .flatMap((dir) => placesOnTheWay(dir).slice(0, -1)).concat(policy.writeDenyLinks ?? []))];
-  const writeDenyNames = (policy.writeDenyFiles ?? []).map((file) => join(realOrWithhold(dirname(file), `writes of ${basename(file)} cannot be denied`), basename(file)));
+  const writeDenyNames = resolvedNames(policy);
   return {
     denyDirs, denyPrefixes, writeDenyDirs, denyLinks, writeDenyNames,
     ...(otherGroups ? { otherGroups: otherGroups.deny } : {}),
     ...(hiddenMemory ? { hiddenMemory: hiddenMemory.deny } : {}),
   };
+}
+
+/**
+ * {@link GroupPathPolicy.writeDenyFiles}, each by the deepest folder on its way
+ * that is there. Those the shell could not write anyway are left out: neither
+ * in a folder it may write nor on the way to one (`@/components/x` in the code
+ * of a cloned repository names a folder at the root of the disk).
+ */
+function resolvedNames(policy: GroupPathPolicy): DeniedName[] {
+  const places = new FolderPlaces();
+  // `/private/tmp` as well where the shell may make tool files in it.
+  const writable = [...policy.writeDirs.flatMap((dir) => kernelRealPath(dir) ?? []), ...(policy.tempDir ? ["/private/tmp"] : [])];
+  const byFolder = new Map<string, DeniedName | null>();
+  const folderOf = (folder: string, name: string): DeniedName | null => {
+    let at = byFolder.get(folder);
+    if (at === undefined) {
+      const real = places.of(folder) ? folder : realOrWithhold(folder, `writes of ${name} cannot be denied`);
+      const place = places.of(real) ?? { real, missing: "" };
+      at = writable.some((dir) => isInside(real, dir) || isInside(dir, real)) ? { dir: place.real, below: place.missing } : null;
+      byFolder.set(folder, at);
+    }
+    return at;
+  };
+  return (policy.writeDenyFiles ?? []).flatMap((file) => {
+    const name = basename(file);
+    const at = folderOf(dirname(file), name);
+    return at === null ? [] : [{ dir: at.dir, below: at.below === "" ? name : `${at.below}/${name}` }];
+  });
 }
 
 /** A part of the policy as the kernel sees it, and the real targets of the links in it, to be denied as well. */
@@ -622,6 +648,7 @@ export function sandboxedBashCommand(
       ...(policy.otherTemps ? { otherTemps: policy.otherTemps } : {}),
     }), policy.tempDir);
   } catch (err) {
+    if (err instanceof Withheld) return warnOnce(err.reason);
     return warnOnce(`could not build the sandboxed command: ${errorMessage(err)}`);
   }
 }

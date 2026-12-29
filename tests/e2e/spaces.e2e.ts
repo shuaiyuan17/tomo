@@ -61,7 +61,7 @@ async function longPress(target: Locator) {
   const box = (await target.boundingBox())!;
   const at = { pointerType: "touch", isPrimary: true, pointerId: 7, button: 0, buttons: 1, clientX: box.x + 20, clientY: box.y + box.height / 2 };
   await target.dispatchEvent("pointerdown", at);
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(900); // wait-ok: the gesture itself: a press held long enough to be a long press
   await target.dispatchEvent("pointerup", { ...at, buttons: 0 });
 }
 

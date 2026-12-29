@@ -144,7 +144,7 @@ it("a picture the agent sends (MEDIA:<path>) shows as a thumbnail by id, never a
     { role: "assistant", channel: "imessage", timestamp: Date.now() - 1_000, content: "From before:\nMEDIA:/tmp/long-gone.jpg" });
   mockSdk.responseFn = () => `Here is the gap.\nMEDIA:${file}`;
   await page.reload();
-  await browserExpect(page.getByText("Image (no longer available)")).toBeVisible();
+  await browserExpect(page.getByText("Attachment (no longer available)")).toBeVisible();
   await page.getByRole("textbox", { name: "Message Tomo" }).fill("Show me the gap");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   const image = page.locator("article.message.assistant").filter({ hasText: "Here is the gap." }).getByRole("img", { name: "Image" });
@@ -240,7 +240,7 @@ it("a picture the owner's conversation sent on another channel (a Telegram reply
   await page.reload();
   const image = page.locator("article.message.assistant").filter({ hasText: "Before and after:" }).getByRole("img", { name: "Image" });
   await browserExpect.poll(() => image.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth).catch(() => 0)).toBe(4);
-  await browserExpect(page.getByText("Image (no longer available)")).toHaveCount(0);
+  await browserExpect(page.getByText("Attachment (no longer available)")).toHaveCount(0);
   expect(await page.content()).not.toContain(dir);
 });
 

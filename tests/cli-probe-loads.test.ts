@@ -7,9 +7,11 @@ import { groupPolicy } from "../src/agent/private-memory-guard.js";
 import { closeProbes, fakeApi, toolResults, type ApiRequest } from "./helpers/cli-probe.js";
 import { openTomoSession } from "./helpers/cli-probe-tomo.js";
 import { CLI_CONTRACT, contractDiff } from "./helpers/cli-contract.js";
-import { IMPORT_WRAPPERS } from "./helpers/markdown-imports.js";
+import { IMPORT_WRAPPERS, INSIDE_A_WORD } from "./helpers/markdown-imports.js";
 import { forgetOwnerInstructions, isOwnerInstructionPath, ownerInstructions } from "../src/agent/owner-instructions.js";
 import { homedir } from "node:os";
+import { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } from "../src/agent/bash-sandbox.js";
+import { sandboxRunsHere } from "./helpers/sandbox-exec.js";
 
 // What the REAL CLI loads by itself for a session built by Tomo's own
 // options (sdkOptions), for the owner and for a group, and which tools it
@@ -118,6 +120,20 @@ describe("instruction files the real CLI loads with Tomo's options", { timeout: 
   });
 });
 
+describe.skipIf(!sandboxRunsHere(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH))("a group's shell where the owner's instruction files name thousands of files", { timeout: 60_000 }, () => {
+  it("runs in the real CLI, its long command line whole, and writes none of the names", async () => {
+    for (let i = 0; i < 380; i++) put(join(ws(), "clones", `r${i}`, "CLAUDE.md"), Array.from({ length: 6 }, (_, j) => `Use @scope-${i}/pkg-${j} and @person-${i}-${j}.`).join("\n"));
+    const api = await fakeApi();
+    const s = openTomoSession(api, GROUP);
+    s.send("[telegram] go");
+    await api.answer({ calls: [{ name: "Bash", input: { command: "echo made > clones/r5/other.md; echo x > clones/r5/person-5-2; cat clones/r5/other.md; ls clones/r5", description: "probe" } }] });
+    const result = toolResults(await api.answer({ text: "done" })).at(-1)!;
+    await s.frame("the result", (frame) => frame.type === "result");
+    expect(result.text).toContain("made\nCLAUDE.md\nother.md");
+    expect(existsSync(join(ws(), "clones", "r5", "person-5-2"))).toBe(false);
+  });
+});
+
 /** The owner's first request: which of `files` (relative, each holding its marker) it carried. */
 async function ownerLoaded(files: string[]): Promise<string[]> {
   const api = await fakeApi();
@@ -138,6 +154,18 @@ describe("what the real CLI takes as an import, against what Tomo finds (owner-i
     const found = ownerInstructions(ws(), homedir());
     expect(loaded.filter((file) => !isOwnerInstructionPath(join(ws(), file), found)), "loaded by the CLI, not found by Tomo").toEqual([]);
     expect(loaded.filter((file) => !groupsCannotWrite(file)), "loaded by the CLI, writable by a group").toEqual([]);
+  });
+
+  it("an @ inside a word is no import to the CLI, in any of these forms: Tomo leaves them out", async () => {
+    // A rules file each, so that no form's Markdown changes the next one's.
+    const files = INSIDE_A_WORD.map((_, i) => `in${i}.md`);
+    INSIDE_A_WORD.forEach((form, i) => put(join(ws(), ".claude", "rules", `w${i}.md`), `${form.replaceAll("@x.md", `@../../${files[i]!}`)}\n`));
+    // The same files, named so that the CLI does load them: the control.
+    put(join(ws(), "CLAUDE.md"), "@control.md\n");
+    for (const file of [...files, "control.md"]) put(join(ws(), file), `${marker(file)}\n`);
+    expect(await ownerLoaded([...files, "control.md"])).toEqual(["control.md"]);
+    const found = ownerInstructions(ws(), homedir());
+    expect(files.filter((file) => isOwnerInstructionPath(join(ws(), file), found)), "found by Tomo").toEqual([]);
   });
 
   it("a linked CLAUDE.md imports from its target's folder: Tomo finds that file, and the one beside the link", async () => {

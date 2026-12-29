@@ -7,9 +7,9 @@ import { LINK_PROPS, safeHref } from "./links.js";
 
 /**
  * The pull requests (GitHub) and merge requests (GitLab) a sub-session
- * opened: small chips under its title in the rail, and the same chips, all
- * of them, in one row under its opened view's header. Each is a link to the
- * request. Its state is a shape and a colour, and in words for a screen
+ * opened: a few characters at the end of its row's small line in the rail, and
+ * chips, all of them, in one row under its opened view's header, each a link
+ * to the request. Its state is a shape and a colour, and in words for a screen
  * reader and on hover (in the opened view with its title and the lines it
  * changes); while the host has not answered there is only the number. A
  * title is other people's text, shown as text.
@@ -54,15 +54,6 @@ export function pullRequestLabel(pr: WebPullRequest): string {
     : i18n.t("tasks:subsession.pullRequest.label", { request, state: i18n.t(state.label) });
 }
 
-/** At most this many chips on a row; the rest are a count. */
-export const CHIPS_SHOWN = 3;
-/** The ones a row shows, in the order they were opened: those still open before merged and closed ones, then the newest. */
-export function shownPullRequests(list: readonly WebPullRequest[]): { shown: WebPullRequest[]; more: number } {
-  const over = (pr: WebPullRequest) => pr.state === "merged" || pr.state === "closed";
-  const first = [...list].reverse().sort((a, b) => Number(over(a)) - Number(over(b))).slice(0, CHIPS_SHOWN);
-  return { shown: list.filter((pr) => first.includes(pr)), more: list.length - first.length };
-}
-
 function CiMark({ ci }: { ci: WebPullRequest["ci"] }) {
   const cls = "size-[9px] shrink-0";
   if (ci === "passed") return <Check aria-hidden="true" data-ci={ci} className={cn(cls, CI.passed.tone)} strokeWidth={3.4} />;
@@ -74,23 +65,31 @@ function CiMark({ ci }: { ci: WebPullRequest["ci"] }) {
 
 const CHIP = "inline-flex h-5 items-center gap-1 rounded-[6px] bg-foreground/[0.06] pr-[7px] pl-[5px] text-[11px] leading-none whitespace-nowrap text-foreground/82 tabular-nums";
 
+/** What several requests' checks come to: one failed, else one still running, else passed when every open one has. */
+function checksOf(list: readonly WebPullRequest[]): WebPullRequest["ci"] {
+  const open = list.filter((pr) => pr.state === "open" && pr.ci !== undefined && Object.hasOwn(CI, pr.ci));
+  if (open.some((pr) => pr.ci === "failed")) return "failed";
+  if (open.some((pr) => pr.ci === "running")) return "running";
+  return open.length > 0 && open.length === list.filter((pr) => pr.state === "open").length ? "passed" : undefined;
+}
+
 /**
- * A row's chips. They stand beside the row's button, not in it (a link in a
- * button is no link to a screen reader); around them a click still opens the
- * row, on one it opens the pull request only.
+ * A row's requests, in its small line: the one's number, its state's shape and its checks; of
+ * several, how many there are and what their checks come to. Text, not a link (it stands in the
+ * row's button, and a link in a button is no link to a screen reader): the links are in the opened task.
  */
-export function PullRequestChips({ list, onOpenRow }: { list: readonly WebPullRequest[]; onOpenRow: () => void }) {
+export function PullRequestSummary({ list }: { list: readonly WebPullRequest[] }) {
   const { t } = useTranslation("tasks");
-  const { shown, more } = shownPullRequests(list.filter((pr) => safeHref(pr.url)));
-  if (!shown.length) return null;
-  return <div data-testid="pull-request-chips" onClick={onOpenRow} className="flex cursor-pointer flex-wrap gap-1 pt-[5px] pr-2.5 pb-2 pl-8">
-    {shown.map((pr) => { const { Icon, tone, state, ci } = lookOf(pr); const label = pullRequestLabel(pr);
-      return <a key={pr.url} href={pr.url} {...LINK_PROPS} onClick={(event) => event.stopPropagation()} aria-label={label} title={label} data-pull-request={pr.number} data-state={state ? pr.state : undefined}
-        className={cn(CHIP, "transition-colors hover:bg-foreground/[0.12] hover:text-foreground")}>
-        <Icon aria-hidden="true" className={cn("size-[11.5px] shrink-0", tone)} strokeWidth={2.2} /><span>{pullRequestNumber(pr)}</span>{ci ? <CiMark ci={pr.ci} /> : null}</a>; })}
-    {more > 0 ? <span data-testid="pull-requests-more" title={t("subsession.pullRequest.more", { count: more })} className={cn(CHIP, "pl-[7px]")}>
-      <span aria-hidden="true">+{formatNumber(more)}</span><span className="sr-only">{t("subsession.pullRequest.more", { count: more })}</span></span> : null}
-  </div>;
+  const rows = list.filter((pr) => safeHref(pr.url));
+  if (!rows.length) return null;
+  const one = rows.length === 1 ? rows[0] : undefined;
+  const { Icon, tone } = one ? lookOf(one) : rows.every((pr) => pr.state === "merged") ? LOOKS.merged : { Icon: GitPullRequest, tone: "text-muted-foreground" };
+  const ci = one ? lookOf(one).ci && one.ci : checksOf(rows);
+  const said = one ? pullRequestLabel(one) : ci ? t("subsession.pullRequest.countWithCi", { count: rows.length, ci: i18n.t(CI[ci].label) }) : t("subsession.pullRequest.count", { count: rows.length });
+  return <span data-testid="pull-request-summary" title={said} data-count={rows.length} className="inline-flex h-[16.5px] shrink-0 items-center gap-[3px] self-start leading-none whitespace-nowrap tabular-nums">
+    <Icon aria-hidden="true" className={cn("size-[11px] shrink-0", tone)} strokeWidth={2.2} />
+    <span aria-hidden="true">{one ? pullRequestNumber(one) : formatNumber(rows.length)}</span>{ci ? <CiMark ci={ci} /> : null}
+    <span className="sr-only">{said}</span></span>;
 }
 
 /** A request as an opened task names it on hover and to a screen reader: its number and state, what it is called, how many lines it changes. */

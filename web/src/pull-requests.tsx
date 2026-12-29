@@ -86,7 +86,7 @@ export function PullRequestSummary({ list }: { list: readonly WebPullRequest[] }
   const { Icon, tone } = one ? lookOf(one) : rows.every((pr) => pr.state === "merged") ? LOOKS.merged : { Icon: GitPullRequest, tone: "text-muted-foreground" };
   const ci = one ? lookOf(one).ci && one.ci : checksOf(rows);
   const said = one ? pullRequestLabel(one) : ci ? t("subsession.pullRequest.countWithCi", { count: rows.length, ci: i18n.t(CI[ci].label) }) : t("subsession.pullRequest.count", { count: rows.length });
-  return <span data-testid="pull-request-summary" title={said} data-count={rows.length} className="inline-flex h-[16.5px] shrink-0 items-center gap-[3px] self-center leading-none whitespace-nowrap tabular-nums">
+  return <span data-testid="pull-request-summary" title={said} data-count={rows.length} className="inline-flex h-[16.5px] shrink-0 items-center gap-[3px] self-start leading-none whitespace-nowrap tabular-nums">
     <Icon aria-hidden="true" className={cn("size-[11px] shrink-0", tone)} strokeWidth={2.2} />
     <span aria-hidden="true">{one ? pullRequestNumber(one) : formatNumber(rows.length)}</span>{ci ? <CiMark ci={ci} /> : null}
     <span className="sr-only">{said}</span></span>;

@@ -957,10 +957,36 @@ it("a row says how long ago the task was active, whole at the end of its title's
   }
 });
 
+it("rows stay one height when the browser's text is set larger, and a group's long name leaves room for what its task asks", async () => {
+  expect(agent.subsessions!.spawn("dm:owner", { title: "Plain", brief: "x" }).ok).toBe(true);
+  const base = { status: "active", working: true, createdAt: 1, lastActivityAt: Date.now() - 60_000, activeMs: 0, revision: 1, writable: true, step: "Read the logs" };
+  const tasks = [{ ...base, id: "s1", title: "Plain" }, { ...base, id: "s2", title: "In the cloud", backend: "managed" }, { ...base, id: "s3", title: "Another CLI", backend: "acp", agent: "codex" },
+    { ...base, id: "s1002", title: "Asked in a group", status: "finished", working: false, step: undefined, ownerAction: "Look at the pull request, then say whether it goes in", reportSeq: 1,
+      group: { sessionId: "g1", title: "The neighbourhood garden planning committee" }, pullRequests: [{ url: "https://github.com/acme/app/pull/123456", provider: "github", number: 123456, state: "open", ci: "passing" }] }];
+  await page.route(subsessionsRoute(""), (route) => route.fulfill({ json: { available: true, tasks } }));
+  watchBus.publish({ type: "subsessions" } as never);
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  await page.locator("#tasks-rail").evaluate((el) => { (el as HTMLElement).style.width = "300px"; });
+  const asked = rail().locator('[data-subsession-row="s1002"]');
+  await browserExpect(asked.locator("[data-row-group]")).toBeVisible();
+  const room = await asked.evaluate((row) => {
+    const meta = row.querySelector("[data-row-meta]")!.getBoundingClientRect(), ask = row.querySelector("[data-row-detail]")!.getBoundingClientRect();
+    return meta.right - ask.left;
+  });
+  // Four of its characters or more, at 11px.
+  expect(room).toBeGreaterThanOrEqual(44);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "24px"; });
+  const heights = await rail().locator("[data-subsession-row] > button").evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
+  expect(heights).toHaveLength(4);
+  expect(new Set(heights).size).toBe(1);
+  expect(heights[0]).toBeGreaterThan(53);
+  await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+});
+
 it("where nothing can hover (a touch screen), what a task asks has two lines, and every other row its one", async () => {
   const ask = "Look at the merged table and check the six points in the notes: the duplicate charge in March, the two foreign fees that need receipts, and whether last year's numbers are worth another pass";
   const base = { status: "finished", working: false, createdAt: 1, lastActivityAt: Date.now() - 3_600_000, activeMs: 0, revision: 1, writable: true };
-  const tasks = [{ ...base, id: "s1", title: "Reconcile the statements", ownerAction: ask, reportSeq: 1 }, { ...base, id: "s2", title: "Renew the pass", ownerAction: "Pay it", reportSeq: 1 },
+  const tasks = [{ ...base, id: "s1", title: "Reconcile the statements", ownerAction: ask, reportSeq: 1, pullRequests: [{ url: "https://github.com/acme/app/pull/1356", provider: "github", number: 1356, state: "open", ci: "passing" }] }, { ...base, id: "s2", title: "Renew the pass", ownerAction: "Pay it", reportSeq: 1 },
     { ...base, id: "s3", title: "Compare three desks", result: "The middle one: it is the only one of the three that goes low enough, and it is the quietest of them by some way" }];
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const touch = await phone.newPage();
@@ -973,6 +999,14 @@ it("where nothing can hover (a touch screen), what a task asks has two lines, an
   });
   expect(await touch.evaluate(() => matchMedia("(hover: none)").matches)).toBe(true);
   expect(await lines("s1")).toEqual({ lines: 2, cut: true, faded: true });
+  // Its pull request and its id stay on the first of the two lines, level with each other.
+  const ends = await touch.locator('[data-subsession-row="s1"]').evaluate((row) => {
+    const box = (name: string) => row.querySelector(name)!.getBoundingClientRect(), middle = (r: DOMRect) => (r.top + r.bottom) / 2;
+    const meta = box("[data-row-meta]"), request = box('[data-testid="pull-request-summary"]'), id = box("[data-subsession-id]");
+    return { apart: Math.abs(middle(request) - middle(id)), fromFirstLine: Math.abs(middle(request) - (meta.top + meta.height / 4)) };
+  });
+  expect(ends.apart).toBeLessThanOrEqual(1.5);
+  expect(ends.fromFirstLine).toBeLessThanOrEqual(2);
   // A short ask keeps its one line, and so does a row that asks nothing, however much it has to say.
   expect(await lines("s2")).toEqual({ lines: 1, cut: false, faded: false });
   expect(await lines("s3")).toEqual({ lines: 1, cut: true, faded: true });

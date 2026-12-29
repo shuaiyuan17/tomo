@@ -314,9 +314,9 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
   const model = task.agent ? agentModelLabel(task.agent, task.model) : task.model ? modelLabel(task.model) : undefined;
   const where = task.backend === "managed" ? <CloudMark {...cloudSpend(task)} />
     : task.agent ? <span data-row-agent className="inline-flex max-w-[8em] items-center gap-0.5 align-bottom"><AgentMark agent={task.agent} /><span className="truncate">{task.agent}</span></span> : null;
-  // A group's task names its group (its chat's name), cut short; whole in the hover text.
+  // A group's task names its group (its chat's name), cut short, and shorter before an ask, which needs the room; whole in the hover text.
   const groupName = task.group ? subsessionGroupName(task.group) : undefined;
-  const group = groupName !== undefined ? <span data-row-group className="inline-block max-w-[9em] truncate align-bottom font-medium">{groupName}</span> : null;
+  const group = groupName !== undefined ? <span data-row-group className={cn("inline-block truncate align-bottom font-medium", asks ? "max-w-[5em]" : "max-w-[9em]")}>{groupName}</span> : null;
   // The long name of a state is the opened task's; the row has a word.
   const word = <span data-row-state className={cn("font-medium", WORD[subsessionMark(state)])}>
     {state === "background" ? <><span aria-hidden="true">{t("subsession.short.background")}</span><span className="sr-only">{label}</span></> : label}</span>;

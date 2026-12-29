@@ -523,6 +523,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .markdown pre, .markdown table { animation: md-edge linear both; animation-timeline: scroll(self inline); animation-range: calc(100% - 2.5rem) 100%; }
   .markdown pre, .markdown table { mask-image: linear-gradient(to left, rgb(0 0 0 / var(--md-edge)), #000 2.5rem); }
 }
+/* A row's card that stands under its row (a window with no room beside it) lets the pointer through to the rows it
+   covers, and so must the box Radix places it in. */
+[data-radix-popper-content-wrapper]:has(> [data-slot="hover-card-content"][data-beside="false"]) { pointer-events: none; }
 /* A line of a Tasks rail row that does not fit is cut by a fade at its end, not by "…". The same scroll timeline
    tells whether it is cut: a line that fits has an inactive one and keeps the initial value, no fade; one that
    overflows stands at the start of its scroll, where the alpha is 0. Without scroll timelines the end of the line

@@ -86,10 +86,23 @@ export function PullRequestSummary({ list }: { list: readonly WebPullRequest[] }
   const { Icon, tone } = one ? lookOf(one) : rows.every((pr) => pr.state === "merged") ? LOOKS.merged : { Icon: GitPullRequest, tone: "text-muted-foreground" };
   const ci = one ? lookOf(one).ci && one.ci : checksOf(rows);
   const said = one ? pullRequestLabel(one) : ci ? t("subsession.pullRequest.countWithCi", { count: rows.length, ci: i18n.t(CI[ci].label) }) : t("subsession.pullRequest.count", { count: rows.length });
-  return <span data-testid="pull-request-summary" title={said} data-count={rows.length} className="inline-flex h-[16.5px] shrink-0 items-center gap-[3px] self-start leading-none whitespace-nowrap tabular-nums">
+  return <span data-testid="pull-request-summary" data-count={rows.length} className="inline-flex h-[16.5px] shrink-0 items-center gap-[3px] self-start leading-none whitespace-nowrap tabular-nums">
     <Icon aria-hidden="true" className={cn("size-[11px] shrink-0", tone)} strokeWidth={2.2} />
     <span aria-hidden="true">{one ? pullRequestNumber(one) : formatNumber(rows.length)}</span>{ci ? <CiMark ci={ci} /> : null}
     <span className="sr-only">{said}</span></span>;
+}
+
+/** A row's card has each request on a line of its own, a link, with what it is called. */
+export function PullRequestLines({ list }: { list: readonly WebPullRequest[] }) {
+  const rows = list.filter((pr) => safeHref(pr.url));
+  if (!rows.length) return null;
+  return <ul data-testid="card-pull-requests" className="m-0 list-none space-y-px p-0">
+    {rows.map((pr) => { const { Icon, tone, ci } = lookOf(pr);
+      return <li key={pr.url}><a href={pr.url} {...LINK_PROPS} aria-label={pullRequestDetail(pr)} data-pull-request={pr.number}
+        className="-mx-1.5 flex items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-[12px] leading-snug text-foreground/85 transition-colors hover:bg-foreground/[0.06] hover:text-foreground">
+        <Icon aria-hidden="true" className={cn("size-3 shrink-0", tone)} strokeWidth={2.2} /><span className="shrink-0 tabular-nums">{pullRequestNumber(pr)}</span>
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">{pr.title ?? projectOf(pr.url)}</span>{ci ? <CiMark ci={pr.ci} /> : null}</a></li>; })}
+  </ul>;
 }
 
 /** A request as an opened task names it on hover and to a screen reader: its number and state, what it is called, how many lines it changes. */

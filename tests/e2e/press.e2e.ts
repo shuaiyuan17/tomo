@@ -131,7 +131,7 @@ it("a sidebar row never scales: its tint deepens instead; a disabled control doe
   const send = page.getByRole("button", { name: "Send" });
   await browserExpect(send).toBeDisabled();
   const releaseSend = await hold(page, send);
-  await page.waitForTimeout(150);
+  await page.waitForTimeout(150); // wait-ok: how long the press is held before the scale is read
   expect(await scaleOf(send)).toBe(1);
   await releaseSend();
 });
@@ -140,7 +140,7 @@ it("under reduced motion nothing scales (a control dims instead); the row tint s
   const page = await open("", { reducedMotion: "reduce" });
   const tasks = page.locator('button[aria-controls="tasks-rail"]');
   let release = await hold(page, tasks);
-  await page.waitForTimeout(150);
+  await page.waitForTimeout(150); // wait-ok: how long the press is held before the scale is read
   expect(await scaleOf(tasks)).toBe(1);
   // It dims a little instead, at once (the browser's own tap box is off).
   expect(Number(await tasks.evaluate((node) => getComputedStyle(node).opacity))).toBeLessThan(1);

@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import ts from "typescript";
 
 // The session-kind behaviour table (tests/helpers/audience-session-kinds.ts):
 // every cell decided, every pinned cell naming a test that exists, every
@@ -18,36 +17,17 @@ import { agentInternals, installAgentTestHooks, makeMsg } from "./helpers/agent-
 import { stopAll } from "./helpers/group-session.js";
 import { ownerT, raw } from "../src/i18n/index.js";
 import { DM, LEGACY_DM, OWNER_CHAT, SUMMONED, bootWorld } from "./helpers/audience-world.js";
-import { SourceIndex } from "./helpers/audience-registry.js";
+import { SourceIndex, testTitles } from "./helpers/audience-registry.js";
 import { KIND_COLUMNS, KIND_COLUMN_IDS, KIND_ROWS, emptyKindCells, undecidedKindCells, type KindRow } from "./helpers/audience-session-kinds.js";
 
 installAgentTestHooks();
 
 const TESTS = import.meta.dirname;
 
-/** The titles of a test file's it()/test() calls (`.skip`, `.only`, `.each(...)` included), read from its syntax tree. */
-function testTitles(text: string): string[] {
-  const out: string[] = [];
-  const root = (e: ts.Expression): ts.Expression => (ts.isCallExpression(e) ? root(e.expression) : ts.isPropertyAccessExpression(e) ? root(e.expression) : e);
-  const visit = (node: ts.Node) => {
-    if (ts.isCallExpression(node)) {
-      const callee = root(node.expression);
-      const first = node.arguments[0];
-      if (ts.isIdentifier(callee) && (callee.text === "it" || callee.text === "test") && first) {
-        if (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first)) out.push(first.text);
-        // A title built in a loop: its fixed text, each substitution shown as `${…}`.
-        else if (ts.isTemplateExpression(first)) out.push(first.head.text + first.templateSpans.map((span) => `\${…}${span.literal.text}`).join(""));
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(ts.createSourceFile("t.ts", text, ts.ScriptTarget.ES2022, true));
-  return out;
-}
-
 // Built while the file loads, not inside a test: the program over src/ takes
-// seconds on a loaded or instrumented runner, more than one test's timeout.
+// seconds on a loaded runner, more than one test's timeout.
 const index = new SourceIndex();
+await index.built;
 
 describe("the session-kind behaviour table", () => {
   it("every cell is pinned by a test, undecided with what the code does today, or n/a with a reason", () => {
@@ -66,27 +46,27 @@ describe("the session-kind behaviour table", () => {
     expect(emptyKindCells(broken)).toEqual(["fixture-empty × task", "fixture-bare × task", "fixture-no-title × task", "fixture-missing × space"]);
   });
 
-  it("each pinned cell names a test file that has a test with that title (a title, not a comment or a string elsewhere)", () => {
+  it("each pinned cell names a test file that has a test with that title (a title, not a comment or a string elsewhere)", async () => {
     const missing: string[] = [];
     // Each file parsed once: many cells name the same large test file.
-    const parsed = new Map<string, string[]>();
-    const titlesIn = (file: string): string[] => parsed.get(file) ?? parsed.set(file, existsSync(file) ? testTitles(readFileSync(file, "utf8")) : []).get(file)!;
+    const parsed = new Map<string, Promise<string[]>>();
+    const titlesIn = (file: string): Promise<string[]> => parsed.get(file) ?? parsed.set(file, existsSync(file) ? testTitles(readFileSync(file, "utf8")) : Promise.resolve([])).get(file)!;
     for (const row of KIND_ROWS) for (const column of KIND_COLUMN_IDS) {
       const m = /^pinned: (\S+) \| (.+)$/.exec(row.cells[column]);
       if (!m) continue;
-      const titles = titlesIn(join(TESTS, m[1]!));
+      const titles = await titlesIn(join(TESTS, m[1]!));
       if (!titles.some((title) => title.includes(m[2]!))) missing.push(`${row.id} × ${column}: ${m[1]} has no test "${m[2]}"`);
     }
     expect(missing).toEqual([]);
   });
 
-  it("reads titles from it()/test() calls only", () => {
+  it("reads titles from it()/test() calls only", async () => {
     const text = `// it("in a comment")\nconst s = "in a string";\nit("a real one", () => {});\ntest.each([1])(\`each %s\`, () => {});\ndescribe("a suite", () => { it.skip('skipped one', () => {}); });\nfor (const k of ks) it(\`\${k}: built\`, () => {});`;
-    expect(testTitles(text)).toEqual(["a real one", "each %s", "skipped one", "${…}: built"]);
+    expect(await testTitles(text)).toEqual(["a real one", "each %s", "skipped one", "${…}: built"]);
   });
 
-  it("every session kind is a column", () => {
-    const kinds = index.stringUnion("sessions/keys.ts", "SessionKind");
+  it("every session kind is a column", async () => {
+    const kinds = await index.stringUnion("sessions/keys.ts", "SessionKind");
     const columns = new Set<string>(Object.values(KIND_COLUMNS).map((c) => c.kind));
     expect(kinds.filter((kind) => !columns.has(kind))).toEqual([]);
   });

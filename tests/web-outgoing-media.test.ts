@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MAX_OUTGOING_BYTES, MAX_OUTGOING_FILE_BYTES, migrateOutgoingMedia, OUTGOING_FILE_TYPE, OutgoingMediaError, OutgoingMediaStore, outgoingImagesDir, outgoingMediaDir } from "../src/web/outgoing-media.js";
+import { MAX_OUTGOING_BYTES, MAX_OUTGOING_FILE_BYTES, migrateOutgoingMedia, OUTGOING_FILE_TYPE, OutgoingMediaError, OutgoingMediaStore, outgoingImagesDir, outgoingMediaDir, outgoingMediaStoreMoving } from "../src/web/outgoing-media.js";
 import { WebChannel } from "../src/channels/web.js";
 import { WatchBus } from "../src/watch/bus.js";
 import type { WebEvent } from "../src/web/protocol.js";
@@ -277,7 +277,13 @@ describe("the store's move out of the workspace", () => {
     const last = stored(old).filter((name) => name !== "index.jsonl").at(-1)!;
     return { old, now, src, ids, last };
   };
-  const tickUntil = async (ready: () => boolean) => { for (let i = 0; i < 200_000 && !ready(); i++) await new Promise((resolve) => setImmediate(resolve)); };
+  /** Looks once a turn of the event loop, so it sees a state the move is soon past. By time, not turns: the copies are synced to a disk that may be busy. */
+  const tickUntil = async (ready: () => boolean) => {
+    for (const end = Date.now() + 20_000; !ready();) {
+      if (Date.now() > end) throw new Error("the move never got there");
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
   const reset = () => { rmSync(join(root, "workspace"), { recursive: true, force: true }); rmSync(join(root, "home"), { recursive: true, force: true }); };
 
   it("a copy that leaves the new place once the index is merged keeps its old file, which is still read; the next run moves it", async () => {
@@ -297,7 +303,7 @@ describe("the store's move out of the workspace", () => {
       const after = new OutgoingMediaStore(now);
       expect(ids.filter((id) => !after.read("dm:owner", id))).toEqual([]);
     }
-  });
+  }, 60_000);
 
   it("a copy pruned for its age during the move takes its old file with it; every other copy stays", async () => {
     for (let round = 0; round < 3; round++) {
@@ -322,6 +328,18 @@ describe("the store's move out of the workspace", () => {
       expect(ids.filter((id) => !s.read("dm:owner", id)), `round ${round}`).toEqual([aged]);
       expect(s.has("dm:owner", fresh.id)).toBe(true);
     }
+  }, 60_000);
+
+  it("the daemon's store starts the move when there is an old place, and makes nothing when there is none", async () => {
+    const at = { tomoHome: join(root, "home"), workspaceDir: join(root, "workspace") };
+    const { old, now } = dirs();
+    outgoingMediaStoreMoving(at, { isPrivate: () => false });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(existsSync(now)).toBe(false);
+    const ids = before();
+    shows(outgoingMediaStoreMoving(at, { isPrivate: () => false }), ids);
+    await vi.waitFor(() => expect(existsSync(old)).toBe(false), 5_000);
+    shows(new OutgoingMediaStore(now), ids);
   });
 
   it("a copy that cannot be moved leaves the old place whole and read, for the next start", async () => {

@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { lstat, mkdir, open, readdir, rename, rmdir, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -474,7 +474,8 @@ export function outgoingMediaStoreMoving(
 ): OutgoingMediaStore {
   const legacyDir = outgoingImagesDir(dirs.workspaceDir);
   const dir = outgoingMediaDir(dirs.tomoHome);
-  void migrateOutgoingMedia(legacyDir, dir).catch((err: unknown) => {
+  // Looked at here, so that a start with nothing to move (every one after the first) leaves no file request behind it.
+  if (existsSync(legacyDir)) void migrateOutgoingMedia(legacyDir, dir).catch((err: unknown) => {
     log.warn({ err }, "The web view's store of sent pictures and files could not be moved out of the workspace; the old copies are kept and read");
   });
   return new OutgoingMediaStore(dir, { ...options, legacyDir });

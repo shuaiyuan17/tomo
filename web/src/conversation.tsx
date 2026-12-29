@@ -22,7 +22,7 @@ import { agentReactCalls, reactionState, sameReactCalls, type AgentReactCall, ty
 import { dropSentPreviews } from "./sent-pictures.js";
 import { useSettledHistory } from "./settled-history.js";
 import { ToolsUnreadableNote } from "./tool-calls.js";
-import { dragHasFiles, imageFiles } from "./uploads.js";
+import { dragHasFiles, imageFiles, trayOwner } from "./uploads.js";
 import type { useHistory } from "./use-history.js";
 import { useQuietWhileHidden } from "./video-player.js";
 import { useSessionTools } from "./use-session-tools.js";
@@ -87,8 +87,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const locked = connection === "locked";
   const uploadsOn = bootstrap?.capabilities?.uploads !== false; // Off with saveInboundImages: no durable copy to keep with the message.
   const filesOn = bootstrap?.capabilities?.files === true; // Any other file: on with saveInboundFiles (filed by path, as iMessage's are).
-  // A space has no tools to read a file with; the server refuses them too.
-  const canAttach = writable && live && (uploadsOn || filesOn) && session?.kind !== "space";
+  const canAttach = !!trayOwner(session) && live && (uploadsOn || filesOn);
 
   // Gated on `panel.open`, not mount, so closing never refocuses the composer.
   const panelOpen = !!panel?.open, panelModal = !!panel?.modal;

@@ -29,7 +29,7 @@ import { quoteWords } from "./quote-words.js";
 import { clearHandedDraft, handedDraft, keepDraft } from "./safe-reload.js";
 import { keepSentPictures } from "./sent-pictures.js";
 import { SuggestionChip } from "./suggestion-chip.js";
-import { canSendWith, hasContent, captureSend, imageFiles, noteText, pastedFiles } from "./uploads.js";
+import { canSendWith, hasContent, captureSend, imageFiles, noteText, pastedFiles, trayOwner } from "./uploads.js";
 import { useAttachments } from "./use-attachments.js";
 import { useNow } from "./use-now.js";
 import { useWebSelector, type WebStore } from "./use-web.js";
@@ -179,7 +179,7 @@ export const Composer = memo(function Composer({ handle, store, session, session
   const AskingIcon = asking && askIcon(asking);
   /** The last Always allow answered on a card, so its grant ID stays on screen after the card goes. */
   const [granted, setGranted] = useState<GrantedPermission | null>(null);
-  const attachments = useAttachments(bootstrap, store.refreshBootstrap, writable ? session!.id : undefined, { images: uploadsOn, files: filesOn });
+  const attachments = useAttachments(bootstrap, store.refreshBootstrap, trayOwner(session), { images: uploadsOn, files: filesOn });
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   /** The draft as the field holds it: an input method can commit text after the last change React saw. */

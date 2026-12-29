@@ -15,6 +15,9 @@ import { CHANNEL_OUTBOUND, SourceIndex, definedTools } from "./helpers/audience-
 
 /** One type-checked program over src/, shared by every scan here. */
 const index = new SourceIndex();
+const SESSION_KINDS = await index.stringUnion("sessions/keys.ts", "SessionKind");
+const EVENT_TYPES = await index.stringUnion("tomo-event.ts", "TomoEventType");
+const DEFINED_TOOLS = await definedTools(index);
 
 // A fixture tree is compiled inside its test, with the node types: seconds on a busy runner, where the default limit is five.
 const COMPILES = { timeout: 60_000 };
@@ -89,7 +92,7 @@ describe("every cell is decided", () => {
 });
 
 describe("every session kind has a column", () => {
-  const kinds = index.stringUnion("sessions/keys.ts", "SessionKind");
+  const kinds = SESSION_KINDS;
 
   it("each member of SessionKind is the kind of some column", () => {
     expect(kinds.length).toBeGreaterThanOrEqual(5);
@@ -103,7 +106,7 @@ describe("every session kind has a column", () => {
 });
 
 describe("every harness event type has a row", () => {
-  const types = index.stringUnion("tomo-event.ts", "TomoEventType");
+  const types = EVENT_TYPES;
 
   it("each TomoEventType has an event row, and each event row a type", () => {
     expect(types.length).toBeGreaterThan(40);
@@ -116,14 +119,14 @@ describe("every harness event type has a row", () => {
     expect(rowlessNames("event", [...types, "party-line"])).toEqual(["party-line"]);
   });
 
-  it("each call that marks a note for the owner (markOwnerAudience, markOwnerPrivate) is a producer with its own event row", () => {
-    expect(unmappedMarks(index.callsTo("markOwnerAudience", "markOwnerPrivate"))).toEqual([]);
+  it("each call that marks a note for the owner (markOwnerAudience, markOwnerPrivate) is a producer with its own event row", async () => {
+    expect(unmappedMarks(await index.callsTo("markOwnerAudience", "markOwnerPrivate"))).toEqual([]);
     const rows = new Set(MATRIX.map((row) => row.id));
     expect(Object.values(OWNER_MARK_SITES).flatMap((site) => site.rows).filter((id) => !rows.has(id))).toEqual([]);
   });
 
-  it("fails for a new place that marks a note, in a new module or a known one", () => {
-    const sites = index.callsTo("markOwnerAudience", "markOwnerPrivate");
+  it("fails for a new place that marks a note, in a new module or a known one", async () => {
+    const sites = await index.callsTo("markOwnerAudience", "markOwnerPrivate");
     expect(unmappedMarks([...sites, { at: "agent/new-notes.ts:3", file: "agent/new-notes.ts" }])).toEqual(["agent/new-notes.ts: 1 marking calls, 0 mapped"]);
     expect(unmappedMarks([...sites, { at: "agent.ts:999", file: "agent.ts" }])).toEqual([`agent.ts: ${OWNER_MARK_SITES["agent.ts"]!.sites + 1} marking calls, ${OWNER_MARK_SITES["agent.ts"]!.sites} mapped`]);
   });
@@ -158,7 +161,7 @@ function unmappedMarks(sites: Array<{ file: string }>): string[] {
 
 describe("every tool has a row", () => {
   it("each tool a defineTool call makes (and every name the group policy knows) has a tool row, and each tool row a tool", () => {
-    const { byFile, unresolved } = definedTools(index);
+    const { byFile, unresolved } = DEFINED_TOOLS;
     expect(unresolved.filter((site) => !RUNTIME_NAMED_TOOLS[site])).toEqual([]);
     expect(Object.keys(RUNTIME_NAMED_TOOLS).filter((site) => !unresolved.includes(site))).toEqual([]);
     const all = [...[...byFile.values()].flat(), ...Object.values(RUNTIME_NAMED_TOOLS).flat(), ...TOMO_TOOL_NAMES];
@@ -180,8 +183,8 @@ describe("every tool has a row", () => {
       ].join("\n"),
     });
 
-    it("finds a new tool in every string form, and reports a name with no literal type", COMPILES, () => {
-      const { byFile, unresolved } = definedTools(new SourceIndex(root));
+    it("finds a new tool in every string form, and reports a name with no literal type", COMPILES, async () => {
+      const { byFile, unresolved } = await definedTools(new SourceIndex(root));
       const names = byFile.get("mcp/fake-tools.ts");
       expect(names).toEqual(["fake_constant_tool", "fake_literal_tool", "fake_quoted_tool", "fake_single_tool", "fake_template_tool"]);
       expect(rowlessNames("tool", names!)).toEqual(names);
@@ -223,7 +226,7 @@ function unaccounted(sources: Record<string, PrivateSource>, byFile: Map<string,
 }
 
 describe("every way to reach a private source is checked", () => {
-  const { byFile } = definedTools(index);
+  const { byFile } = DEFINED_TOOLS;
 
   it("each source names an entry for every tool its modules define, every CLI reading tool and both attachment paths", () => {
     expect([...FILE_READ_OPERATIONS].sort()).toEqual(["Read", ...SEARCH_TOOLS, "Bash"].sort());
@@ -257,16 +260,16 @@ describe("every way to reach a private source is checked", () => {
 });
 
 describe("every outlet has a row", () => {
-  it("each Channel method is an outlet the scan watches, or named here as not one", () => {
-    const methods = index.channelMethods();
+  it("each Channel method is an outlet the scan watches, or named here as not one", async () => {
+    const methods = await index.channelMethods();
     expect(methods.length).toBeGreaterThan(15);
     const outbound: readonly string[] = CHANNEL_OUTBOUND;
     expect(methods.filter((m) => !outbound.includes(m) && !CHANNEL_NOT_OUTBOUND[m])).toEqual([]);
     expect(outbound.filter((m) => !methods.includes(m))).toEqual([]);
   });
 
-  it("each module that sends through a channel is covered by an outlet row, and each listed module still sends", () => {
-    const found = index.channelOutletModules();
+  it("each module that sends through a channel is covered by an outlet row, and each listed module still sends", async () => {
+    const found = await index.channelOutletModules();
     expect(found.size).toBeGreaterThan(10);
     expect([...found.keys()].filter((module) => !OUTLET_MODULES[module])).toEqual([]);
     expect(Object.keys(OUTLET_MODULES).filter((module) => !found.has(module))).toEqual([]);
@@ -296,8 +299,8 @@ describe("every outlet has a row", () => {
       ].join("\n"),
     });
 
-    it("finds a non-null call, an optional call, a call on getChannel(...)?. and a channel under any name; the channels themselves are not outlets of the agent", COMPILES, () => {
-      const found = new SourceIndex(root).channelOutletModules();
+    it("finds a non-null call, an optional call, a call on getChannel(...)?. and a channel under any name; the channels themselves are not outlets of the agent", COMPILES, async () => {
+      const found = await new SourceIndex(root).channelOutletModules();
       expect([...found]).toEqual([["agent/new-outlet.ts", 4]]);
       expect([...found.keys()].filter((module) => !OUTLET_MODULES[module])).toEqual(["agent/new-outlet.ts"]);
     });

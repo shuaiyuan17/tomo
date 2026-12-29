@@ -502,6 +502,18 @@ describe("data/opencode (the OpenCode runtime and its sign-in)", () => {
     expect(copied.some((file) => file.endsWith("requests.jsonl"))).toBe(true);
   });
 
+  it("create copies the web view's copies of what Tomo sent, from data/", async () => {
+    liveFixture();
+    const store = join(paths.tomoHome, "data", "web", "outgoing");
+    mkdirSync(store, { recursive: true });
+    writeFileSync(join(store, "index.jsonl"), "{}\n");
+    writeFileSync(join(store, `${"a".repeat(32)}.png`), "PNG");
+    await run(["create"]);
+    const copied = filesOf(paths.backups);
+    expect(copied.some((file) => file.endsWith(join("data", "web", "outgoing", "index.jsonl")))).toBe(true);
+    expect(copied.some((file) => file.endsWith(join("data", "web", "outgoing", `${"a".repeat(32)}.png`)))).toBe(true);
+  });
+
   it("an install without it is backed up and restored exactly as before, with nothing said about it", async () => {
     liveFixture();
     const created = await run(["create"]);

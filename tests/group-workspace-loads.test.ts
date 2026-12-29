@@ -28,7 +28,7 @@ const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
 const { groupPathDenial, groupPathPolicy } = await import("../src/agent/group-fs-policy.js");
 const { sandboxedBashCommand, SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
 const { sandboxRunsHere } = await import("./helpers/sandbox-exec.js");
-const { forgetOwnerInstructions, MEMO_MS, ownerInstructionsWalked } = await import("../src/agent/owner-instructions.js");
+const { forgetOwnerInstructions, MAX_NAMES, MEMO_MS, ownerInstructionsWalked } = await import("../src/agent/owner-instructions.js");
 const runs = sandboxRunsHere(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
 
 const put = (path: string, body: string) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, body); };
@@ -340,8 +340,8 @@ describe("a file an instruction file imports with @: the CLI reads it into the o
   it("when the set cannot be told, the shell and the file tools say why, and the shell's withholding is logged once", async () => {
     const { log } = await import("../src/logger.js");
     const warn = vi.mocked(log.warn);
-    put(join(fx.ws, "CLAUDE.md"), Array.from({ length: 2001 }, (_, i) => `@i/${i}.md`).join("\n"));
-    const why = "import more than 2000 files";
+    put(join(fx.ws, "CLAUDE.md"), Array.from({ length: MAX_NAMES + 1 }, (_, i) => `@i/${i}.md`).join("\n"));
+    const why = `more than ${MAX_NAMES} names after an @`;
     warn.mockClear();
     for (let i = 0; i < 2; i++) {
       const bash = gate("Bash", { command: "true" });

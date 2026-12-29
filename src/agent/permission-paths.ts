@@ -1,6 +1,6 @@
 // Path resolution and containment shared by the permission guards.
 import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve as pathResolve } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve as pathResolve } from "node:path";
 
 /**
  * Does a `path.relative` result climb out of its base? Only a `..` segment
@@ -65,6 +65,28 @@ export function isInside(child: string, parent: string): boolean {
   const rel = relative(p, c);
   return rel !== "" && !escapesUpward(rel) && !isAbsolute(rel);
 }
+
+/** `paths` (absolute, normalized) folded once, to be asked about many times: {@link isInside} for thousands of places. */
+export class FoldedPaths {
+  private readonly folded: string[];
+  constructor(paths: readonly string[]) {
+    this.folded = paths.map(foldedPath);
+  }
+  /** Is `path` one of them, or inside one? */
+  holds(path: string): boolean {
+    const p = foldedPath(path);
+    return this.folded.some((dir) => under(p, dir));
+  }
+  /** Is one of them `path`, or inside it? */
+  below(path: string): boolean {
+    const p = foldedPath(path);
+    return this.folded.some((at) => under(at, p));
+  }
+}
+
+/** Normalized again where folding can bring a `/` or a `..` (a full-width one). */
+const foldedPath = (path: string): string => /^[\x20-\x7e]*$/.test(path) ? path.toLowerCase() : pathResolve(foldPath(path));
+const under = (child: string, parent: string): boolean => child.startsWith(parent) && (child.length === parent.length || parent === "/" || child[parent.length] === "/");
 
 /** The data volume under its own mount point: macOS firmlinks it into `/`, so
  *  `/Users` and `/System/Volumes/Data/Users` are one directory. */
@@ -191,6 +213,53 @@ function linkFree(path: string): boolean {
   if (abs(path, "/") !== path || UNDER_SYSTEM.test(path)) return false;
   try {
     return realpathSync.native(path) === path;
+  } catch {
+    return false;
+  }
+}
+
+/** The deepest folder there on the way to a path, and what of the path lies below it, not there (empty: all of it is). */
+export interface FolderPlace { real: string; missing: string }
+
+/**
+ * Where folders lie, each looked at once: for the thousands of files, most not
+ * there, that the instruction files in a few hundred folders may import. Only
+ * what one look at each folder settles; anything else is null, for
+ * {@link realResolve} and {@link placesOnTheWay} to walk. Good for one
+ * decision: a folder can be made before the next.
+ */
+export class FolderPlaces {
+  private readonly seen = new Map<string, FolderPlace | null>();
+
+  /** `dir` (absolute, normalized) when no link is on its way and what is there is spelled as stored; so its real path is its own. */
+  of(dir: string): FolderPlace | null {
+    let place = this.seen.get(dir);
+    if (place === undefined) this.seen.set(dir, place = this.look(dir));
+    return place;
+  }
+
+  /** Is nothing at `path`, a dangling link included, on such a way? Then it lies where it is spelled, and is no link. */
+  absent(path: string): boolean {
+    const place = this.of(dirname(path));
+    return place !== null && (place.missing !== "" || nothingAt(path));
+  }
+
+  private look(dir: string): FolderPlace | null {
+    if (abs(dir, "/") !== dir || hasLookupPrefix(dir)) return null;
+    const parent = dirname(dir);
+    if (parent === dir) return { real: dir, missing: "" };
+    const above = this.of(parent);
+    if (above === null) return null;
+    if (above.missing !== "") return { real: above.real, missing: `${above.missing}/${basename(dir)}` };
+    if (nothingAt(dir)) return { real: parent, missing: basename(dir) };
+    return linkFree(dir) ? { real: dir, missing: "" } : null;
+  }
+}
+
+/** False when that cannot be told. */
+function nothingAt(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) === undefined;
   } catch {
     return false;
   }

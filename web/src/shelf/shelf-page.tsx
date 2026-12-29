@@ -203,7 +203,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded =
       <Button variant="quiet" size="icon-sm" aria-label={t("back")} onClick={leaveFolder} data-shelf-back=""
         className="motion-fade -ml-1.5 max-phone:size-9 pointer-coarse:size-9"><ArrowLeft strokeWidth={1.75} /></Button>
     </Tip>}
-    <h1 data-glide-title="" className={cn("m-0 flex min-w-0 flex-1 items-baseline gap-2 px-0.5 leading-9", query !== null && "sr-only")}>
+    <h1 data-glide-title="" className={cn("m-0 flex min-w-0 flex-1 items-baseline gap-2 px-0.5 *:leading-9", query !== null && "sr-only")}>
       <span className="truncate text-prose font-semibold text-foreground">{listFolder ?? t("label")}</span>
       {shownFolder && <span className="shrink-0 text-meta text-muted-foreground">{t("count", { count: shownFolder.count })}</span>}</h1>
     <ShelfSearch query={query} onQuery={onQuery} disabled={!listing} inert={inert} />
@@ -791,7 +791,7 @@ function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
         <Button variant="quiet" size="icon-sm" aria-label={t("back")} onClick={closeToList}
           className="max-phone:size-9"><ArrowLeft strokeWidth={1.75} /></Button>
       </Tip>
-      <div className="flex min-w-0 flex-1 flex-col leading-tight">
+      <div className="flex min-w-0 flex-1 flex-col *:leading-tight">
         <h1 className="m-0 truncate text-body font-medium">{item.title}</h1>
         <span className="truncate text-meta text-muted-foreground">{failed ? <span className="text-destructive">{t("failed")}</span> : <ShelfMeta item={item} sandboxed />}</span>
       </div>
@@ -942,7 +942,7 @@ function PaneContent({ ref, item, expanded, onExpanded, onClose }: { ref: Ref<HT
     role={expanded && present ? "dialog" : undefined} aria-modal={(expanded && present) || undefined}
     className={cn("flex min-h-0 min-w-0 flex-col gap-2", expanded ? "fixed inset-0 z-50 bg-background p-4" : "flex-1 px-6 pt-3 pb-4")}>
     <div className="flex min-w-0 items-center gap-2">
-      <div className="flex min-w-0 flex-1 flex-col leading-tight">
+      <div className="flex min-w-0 flex-1 flex-col *:leading-tight">
         <h2 className="m-0 truncate text-prose font-medium">{item.title}</h2>
         <span className="truncate text-meta text-muted-foreground">{file.failed ? <span className="text-destructive">{t("failed")}</span>
           : <ShelfMeta item={item} sandboxed={item.kind === "page"} />}</span>

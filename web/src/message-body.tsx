@@ -82,7 +82,7 @@ export function FileCard({ name, title, size, url, pdfUrl, expired = false, clas
   const icon = <FileIcon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />;
   // The name gives way when they do not fit, never the size.
   const last = expired ? i18n.t("chat:file.expired") : size;
-  const caption = <span className="flex min-w-0 flex-1 flex-col leading-tight">
+  const caption = <span className="flex min-w-0 flex-1 flex-col *:leading-tight">
     <span className={cn("truncate font-sans text-ui", expired ? "text-muted-foreground" : "text-foreground")}>{shown}</span>
     {file.failed ? <span className="font-sans text-micro text-destructive">{i18n.t("chat:file.failed")}</span>
       : (title || last) && <span className="flex min-w-0 font-sans text-micro text-muted-foreground tabular-nums">

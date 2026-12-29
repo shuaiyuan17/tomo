@@ -161,7 +161,7 @@ export function ShelfLink({ href, label }: { href: string; label: string }) {
 const ChipFailed = () => <span role="status" className={cn(CHIP_NOTE, "text-destructive")}>{i18n.t("chat:file.failed")}</span>;
 
 function Caption({ title, detail, failed }: { title: string; detail?: string; failed?: boolean }) {
-  return <span className="flex min-w-0 flex-1 flex-col leading-tight">
+  return <span className="flex min-w-0 flex-1 flex-col *:leading-tight">
     <span className="truncate font-sans text-ui text-foreground">{title}</span>
     {failed ? <span className="font-sans text-micro text-destructive">{i18n.t("chat:file.failed")}</span>
       : detail && <span className="truncate font-sans text-micro text-muted-foreground">{detail}</span>}</span>;

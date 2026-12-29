@@ -45,5 +45,5 @@ function Mark({ status, progress }: { status: MarkStatus; progress?: { done: num
 
 /** The mark, in a column as wide as the widest of them and as tall as the title's first line, so titles line up. */
 export function StatusMark({ status, progress }: { status: MarkStatus; progress?: { done: number; total: number } }) {
-  return <span aria-hidden="true" data-status-mark={status} className="flex h-[19.5px] w-3.5 shrink-0 items-center justify-center"><Mark status={status} progress={progress} /></span>;
+  return <span aria-hidden="true" data-status-mark={status} className="flex h-5 w-3.5 shrink-0 items-center justify-center"><Mark status={status} progress={progress} /></span>;
 }

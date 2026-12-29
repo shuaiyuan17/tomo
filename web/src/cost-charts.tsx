@@ -143,7 +143,7 @@ export const Heatmap = memo(function Heatmap({ days, today, selected, onSelect }
         const first = week.find(Boolean);
         const startsMonth = first && (Number(first.date.slice(8)) <= 7 || index === 0);
         return <div key={index} className="flex min-w-0 flex-1 flex-col gap-[3px]">
-          <span className="h-[15px] text-micro whitespace-nowrap text-muted-foreground" aria-hidden="true">{startsMonth ? monthOf(first.date) : ""}</span>
+          <span className="h-4 text-micro whitespace-nowrap text-muted-foreground" aria-hidden="true">{startsMonth ? monthOf(first.date) : ""}</span>
           {week.map((day, weekday) => !day ? <span key={weekday} className="aspect-square w-full" />
             : !day.recorded ? <span key={weekday} title={dayTitle(day)} data-day={day.date} className="aspect-square w-full rounded-[4px] bg-well" />
             : <button key={weekday} type="button" data-day={day.date} onClick={() => onSelect(day.date)} aria-pressed={selected === day.date}

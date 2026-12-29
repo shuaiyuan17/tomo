@@ -1281,13 +1281,13 @@ it("a row says how long ago the task was active, whole at the end of its title's
     const t = time.getBoundingClientRect(), n = name.getBoundingClientRect(), m = meta.getBoundingClientRect(), i = id.getBoundingClientRect(), b = button.getBoundingClientRect();
     const faded = (line: HTMLElement) => /rgba\(0, 0, 0, 0\)\)$/.test(getComputedStyle(line).maskImage);
     return { height: b.height, timeEnd: b.right - t.right, idEnd: b.right - i.right, timeTop: t.top - b.top, apart: Math.round(t.left - n.right), offLine: Math.abs((t.top + t.bottom) / 2 - (n.top + n.bottom) / 2), whole: time.scrollWidth <= Math.ceil(t.width) && id.scrollWidth <= Math.ceil(i.width),
-      titleLines: Math.round(n.height / 19.5), metaLines: Math.round(m.height / 16.5), titleCut: name.scrollWidth > name.clientWidth, metaCut: meta.scrollWidth > meta.clientWidth, titleFaded: faded(name), metaFaded: faded(meta), under: m.top >= n.bottom };
+      titleLines: Math.round(n.height / 20), metaLines: Math.round(m.height / 16), titleCut: name.scrollWidth > name.clientWidth, metaCut: meta.scrollWidth > meta.clientWidth, titleFaded: faded(name), metaFaded: faded(meta), under: m.top >= n.bottom };
   };
   for (const width of ["", "280px"]) {
     await page.locator("#tasks-rail").evaluate((el, w) => { if (w) (el as HTMLElement).style.width = w; }, width);
     const seen = await row.getByRole("button").evaluate(measure);
     // Each of its two lines is one line, cut by a fade (its title and its step are longer than the rail).
-    expect(seen).toEqual({ height: 53, timeEnd: 10, idEnd: 10, timeTop: 10, apart: 8, offLine: expect.any(Number), whole: true, titleLines: 1, metaLines: 1, titleCut: true, metaCut: true, titleFaded: true, metaFaded: true, under: true });
+    expect(seen).toEqual({ height: 53, timeEnd: 10, idEnd: 10, timeTop: 11, apart: 8, offLine: expect.any(Number), whole: true, titleLines: 1, metaLines: 1, titleCut: true, metaCut: true, titleFaded: true, metaFaded: true, under: true });
     expect(seen.offLine).toBeLessThanOrEqual(1.5);
     // A row with little to say is the same height, its time and its id in the same columns, and nothing of it fades.
     expect(await rail().locator('[data-subsession-row="s2"]').getByRole("button").evaluate(measure)).toEqual({ ...seen, apart: expect.any(Number), offLine: expect.any(Number), titleCut: false, metaCut: false, titleFaded: false, metaFaded: false });

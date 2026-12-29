@@ -45,7 +45,7 @@ describe("dark surfaces", () => {
 
 describe("small type", () => {
   it("nothing is set under 11px, chart ticks and key caps included: the smallest size of the scale, and no size beside it", () => {
-    const sizes = [...css.matchAll(/--text-[a-z]+: ([\d.]+)px;/g)].map(([, px]) => Number(px));
+    const sizes = [...css.matchAll(/--text-[a-z]+: ([\d.]+)rem;/g)].map(([, rem]) => Number(rem) * 16);
     expect(Math.min(...sizes)).toBe(11);
     const tiny = allTsx(web).filter((file) => /text-\[(?:\d|10)(?:\.\d+)?px\]/.test(readFileSync(file, "utf8")));
     expect(tiny).toEqual([]);

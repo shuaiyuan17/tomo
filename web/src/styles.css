@@ -250,33 +250,33 @@
   --breakpoint-beside-room: 1440px;
   /* Type: seven sizes and one for a page's hero number, each with its line height and tracking. Tailwind's own
      (`text-sm`, …) are off, and tests/web-tokens.test.ts refuses a size in px. `leading-*` on the element still
-     wins. In px, so what is measured against them (a row's height, a column) holds.
+     wins. In rem, as the spacing is, so a row and its text grow together with the browser's text size.
      micro: badges, key caps, chart ticks;  meta: captions, times, hints;  ui: controls, rows, menus;
      body: names of settings, a dialog's text;  prose: the conversation, a page's name;  title: a panel's or a
      dialog's name, a field on a phone;  heading: a day, a page's opening line;  figure: one number a page is about. */
   --text-*: initial;
-  --text-micro: 11px;
+  --text-micro: 0.6875rem;
   --text-micro--line-height: calc(16 / 11);
   --text-micro--letter-spacing: 0.02em;
-  --text-meta: 12px;
+  --text-meta: 0.75rem;
   --text-meta--line-height: calc(18 / 12);
   --text-meta--letter-spacing: 0em;
-  --text-ui: 13px;
+  --text-ui: 0.8125rem;
   --text-ui--line-height: calc(20 / 13);
   --text-ui--letter-spacing: 0em;
-  --text-body: 14px;
+  --text-body: 0.875rem;
   --text-body--line-height: calc(20 / 14);
   --text-body--letter-spacing: 0em;
-  --text-prose: 15px;
+  --text-prose: 0.9375rem;
   --text-prose--line-height: calc(24 / 15);
   --text-prose--letter-spacing: 0em;
-  --text-title: 16px;
+  --text-title: 1rem;
   --text-title--line-height: calc(24 / 16);
   --text-title--letter-spacing: 0em;
-  --text-heading: 22px;
+  --text-heading: 1.375rem;
   --text-heading--line-height: 1.3;
   --text-heading--letter-spacing: -0.01em;
-  --text-figure: 52px;
+  --text-figure: 3.25rem;
   --text-figure--line-height: 1;
   --text-figure--letter-spacing: -0.03em;
   --tracking-caps: 0.08em; /* small capitals (`eyebrow`) and shortcuts */
@@ -334,7 +334,7 @@
 }
 
 /* The two large sizes step down on a phone. */
-@media (width < --theme(--breakpoint-phone)) { :root { --text-heading: 20px; --text-figure: 44px; } }
+@media (width < --theme(--breakpoint-phone)) { :root { --text-heading: 1.25rem; --text-figure: 2.75rem; } }
 
 @layer base {
   * { @apply border-border; }

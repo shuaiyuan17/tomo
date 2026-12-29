@@ -11,7 +11,7 @@ const sources = readdirSync(web, { recursive: true, encoding: "utf8" }).filter((
 const uses = (pattern: RegExp) => sources.flatMap(({ path, text }) => (text.match(pattern) ?? []).map((name) => `${path}: ${name}`));
 
 describe("type", () => {
-  const scale = [...css.matchAll(/^ {2}--text-([a-z]+): \d+px;/gm)].map(([, name]) => name);
+  const scale = [...css.matchAll(/^ {2}--text-([a-z]+): [\d.]+rem;/gm)].map(([, name]) => name);
 
   it("every size has its line height and tracking, and tailwind-merge knows it by name", () => {
     expect(scale).toEqual([...TEXT_SIZES]);

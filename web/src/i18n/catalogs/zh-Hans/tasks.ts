@@ -34,6 +34,7 @@ export const tasks = {
     earlier_other: "更早的 {{n}} 个",
     groupUntitled: "群聊", inGroups_other: "群里的子会话 · {{n}}", inGroup: "在「{{group}}」里", groupSees: "群「{{group}}」那边会看到你在这里写的话。",
     state: { working: "工作中", background: "等后台任务", active: "进行中", queued: "排队中", waitingOwner: "等你回复", needsYou: "等你处理", waiting: "等待中", finished: "已完成", cancelled: "已取消", failed: "失败" },
+    short: { background: "后台" },
     conversation: "和 {{id}} 的对话",
     you: "你", tag: { ask: "提问", notify: "通知" }, report: "报告", numberedReport: "第 {{round}} 份报告",
     checkpoint: { heading: "检查点" },
@@ -42,7 +43,7 @@ export const tasks = {
       state: { open: "进行中", draft: "草稿", merged: "已合并", closed: "已关闭" },
       ci: { passed: "CI 通过", running: "CI 运行中", failed: "CI 失败" },
       label: "{{request}}，{{state}}", labelWithCi: "{{request}}，{{state}}，{{ci}}", titled: "{{label}}：{{title}}", changed: "{{request}}，+{{additions}} −{{deletions}}",
-      more_other: "还有 {{count}} 个 PR",
+      count_other: "{{count}} 个 PR", countWithCi_other: "{{count}} 个 PR，{{ci}}",
     },
     work: { heading: "后台在跑", running_other: "后台 {{count}} 个在跑" },
     context: {

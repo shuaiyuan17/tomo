@@ -39,7 +39,7 @@ function Mark({ status, progress }: { status: MarkStatus; progress?: { done: num
       {plan && plan.done > 0 ? <circle cx="8" cy="8" r="6.25" pathLength="100" strokeDasharray={`${(plan.done / plan.total) * 100} 100`} transform="rotate(-90 8 8)" className="transition-[stroke-dasharray] duration-500" /> : null}
       {status in INSIDE ? <path d={INSIDE[status as keyof typeof INSIDE]} /> : null}
     </svg>
-    {atWork ? <span className={`absolute top-1/2 left-1/2 block size-1.5 -translate-1/2 rounded-full bg-primary ${status === "running" ? "status-breathe [--halo:-1.8px] [--halo-swell:0.75]" : ""}`} /> : null}
+    {atWork ? <span className={`absolute top-1/2 left-1/2 block size-1.5 -translate-1/2 rounded-full bg-primary ${status === "running" ? "status-breathe [--halo:-1.3px] [--halo-swell:0.84]" : ""}`} /> : null}
   </span>;
 }
 

@@ -7,7 +7,7 @@ import { log } from "../logger.js";
 import { ownerBindings, ownerDisplayName, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "../owner.js";
 import { SessionStore } from "../sessions/store.js";
 import type { SessionEntry } from "../sessions/types.js";
-import { claudeSessionId } from "../sessions/store-support.js";
+import { claudeSessionId, replyAtOf } from "../sessions/store-support.js";
 import { readHistoryPage, HistoryReadError } from "../sessions/history-reader.js";
 import { mapSaid } from "../sessions/said-blocks.js";
 import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, isWellFormedTaskId, spaceSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
@@ -229,12 +229,14 @@ export function isAttachmentFiledFor(filename: string, sessionKeys: readonly str
 }
 
 /**
- * The last two fields of every catalog card: when the session was last active and how much context it
- * uses. A session the registry does not hold yet (a new space) reads as never active, nothing used.
+ * The last fields of every catalog card: when the session was last active, when Tomo last said something
+ * in it, and how much context it uses. A session the registry does not hold yet (a new space) reads as
+ * never active, nothing said, nothing used.
  */
-function sessionActivity(entry: SessionEntry | undefined): Pick<WebCatalog["sessions"][number], "lastActiveAt" | "stats"> {
+function sessionActivity(entry: SessionEntry | undefined): Pick<WebCatalog["sessions"][number], "lastActiveAt" | "lastReplyAt" | "stats"> {
   return {
     lastActiveAt: entry?.lastActiveAt ?? null,
+    lastReplyAt: (entry && replyAtOf(entry)) ?? null,
     stats: { contextUsed: entry?.stats?.contextUsed ?? 0, contextMax: entry?.stats?.contextMax ?? 0, contextEstimated: entry?.stats?.contextEstimated },
   };
 }
@@ -517,7 +519,7 @@ export class WebData {
       const id = stableOwnerId!;
       keys.set(id, ownerKey);
       sessions.unshift({ id, title: ownerTitle, kind: "dm", writable: true, linkPreviews: true,
-        lastActiveAt: null, stats: { contextUsed: 0, contextMax: 0 } });
+        ...sessionActivity(undefined) });
     }
     // Only with an owner: a space is the owner's alone. No link cards: a space's drafts stay on this Mac.
     const spaces = ownerKey ? this.spaces() : [];

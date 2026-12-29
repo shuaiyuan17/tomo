@@ -250,6 +250,8 @@ export function provablyNoPartSent(err: unknown): boolean {
 
 interface DeliveryPipelineDeps {
   queuePendingErrorNote(sessionKey: string, visibleError: string): void;
+  /** Moves the session's `lastReplyAt` (SessionStore.noteReply). Absent: nothing keeps it. */
+  noteReplyShown?(sessionKey: string, at: number): void;
 }
 
 export interface DeliverOptions {
@@ -305,6 +307,15 @@ export function isAgentErrorResponse(response: string): boolean {
  */
 export class DeliveryPipeline {
   constructor(private deps: DeliveryPipelineDeps) {}
+
+  /**
+   * A block this pipeline put on the web channel is on a client's screen, said at `at`. Told as it
+   * happens, not with the turn's record: a client that reads the catalog mid-turn must find the time of
+   * the last block it was shown. Never throws: the block is out, and the turn goes on.
+   */
+  replyShown(sessionKey: string, at: number): void {
+    try { this.deps.noteReplyShown?.(sessionKey, at); } catch (err) { log.warn({ err, sessionKey }, "Could not note when a reply was shown"); }
+  }
 
   /**
    * Deliver a whole response as one block, for responses that never had blocks

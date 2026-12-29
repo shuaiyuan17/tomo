@@ -184,13 +184,8 @@ jobs:
       - run: npm ci
       - run: npm run build
 
-      - name: Cache browser
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install browser
-        run: npx playwright install --with-deps chromium
+        uses: ./.github/actions/install-browser
 
       - name: Browser tests, slowed down
         run: npm run test:e2e:ci -- --shard=${{ matrix.shard }}/5
@@ -214,7 +209,7 @@ jobs:
     name: e2e on WebKit
     if: github.repository == 'shuaiyuan17/tomo'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -229,13 +224,11 @@ jobs:
       - run: npm ci
       - run: npm run build
 
-      - name: Cache browser
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install browser
-        run: npx playwright install --with-deps webkit
+        uses: ./.github/actions/install-browser
+        with:
+          browser: webkit
+          slow-limit: 2400
 
       - name: Browser tests on WebKit
         run: npm run test:e2e:ci -- tests/e2e/chat-glide.e2e.ts tests/e2e/chat-long.e2e.ts tests/e2e/chat-left-behind.e2e.ts tests/e2e/user-bubble.e2e.ts tests/e2e/message-menu.e2e.ts

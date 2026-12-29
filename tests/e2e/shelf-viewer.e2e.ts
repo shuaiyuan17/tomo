@@ -77,7 +77,7 @@ async function dragDown(box: { x: number; y: number; width: number; height: numb
   await page.mouse.move(x, y);
   await page.mouse.down();
   for (let step = 1; step <= 8; step++) await page.mouse.move(x + (dx * step) / 8, y + (dy * step) / 8);
-  // Still for longer than the pointer's rest time (web/src/motion.ts REST_MS): the gesture, not a wait for the page.
+  // wait-ok: still for longer than the pointer's rest time (web/src/motion.ts REST_MS): the gesture, not a wait for the page.
   if (hold) await page.waitForTimeout(150);
   await page.mouse.up();
 }

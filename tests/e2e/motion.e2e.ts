@@ -545,7 +545,7 @@ it("with reduced motion a flung window stops where it is let go", async () => {
   const box = (await win.boundingBox())!;
   await page.mouse.move(box.x + 60, box.y + 18);
   await page.mouse.down();
-  for (let i = 1; i <= 5; i++) { await page.mouse.move(box.x + 60 - i * 40, box.y + 18); await page.waitForTimeout(16); }
+  for (let i = 1; i <= 5; i++) { await page.mouse.move(box.x + 60 - i * 40, box.y + 18); await page.waitForTimeout(16); } // wait-ok: the gesture itself: one move a frame
   await page.mouse.up();
   await browserExpect.poll(() => win.evaluate((el) => parseFloat(el.style.left))).toBeCloseTo(left - 200, 0);
 });

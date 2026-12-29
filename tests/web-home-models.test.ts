@@ -9,7 +9,7 @@ import { ModelCache } from "../web/src/home/model-cache.js";
 import { buildNodes } from "../web/src/home/three/build.js";
 import { parseModel, type DecodeImage } from "../web/src/home/three/models.js";
 import { Resources, type LoadedModel } from "../web/src/home/three/resources.js";
-import { makeGlb, type GlbDoc } from "./helpers/glb.js";
+import { makeGlb, pngHeader, type GlbDoc } from "./helpers/glb.js";
 
 /**
  * 3D models in the home, on the page's side: that a room without one loads
@@ -59,7 +59,7 @@ describe("a room without models loads no model code", () => {
 
   it("the stage asks for a model only when the scene draws one, and once however often it is placed", async () => {
     const scene = (objects: HomeScene["objects"]): HomeScene => ({ version: 1, room: { size: [6, 3, 6], floor: "#a9825b", walls: "#d9cdb6" }, objects });
-    const served: Record<string, ServedModel> = { "fern.glb": { bytes: 10, triangles: 4, size: [2, 4, 1], min: [10, 0, 0], version: "v1" } };
+    const served: Record<string, ServedModel> = { "fern.glb": { bytes: 10, triangles: 4, pieces: 1, vertices: 3, pixels: 0, size: [2, 4, 1], min: [10, 0, 0], version: "v1" } };
     const source = vi.fn(async () => fake());
     const build = (home: HomeScene, models = served) => buildNodes(layoutScene(home, undefined, models).roots, new Resources(() => "", () => {}, source));
 
@@ -74,7 +74,7 @@ describe("a room without models loads no model code", () => {
 });
 
 describe("placing a model", () => {
-  const served: Record<string, ServedModel> = { "fern.glb": { bytes: 10, triangles: 4, size: [2, 4, 1], min: [10, 0, 0], version: "v1" } };
+  const served: Record<string, ServedModel> = { "fern.glb": { bytes: 10, triangles: 4, pieces: 1, vertices: 3, pixels: 0, size: [2, 4, 1], min: [10, 0, 0], version: "v1" } };
   const scene: HomeScene = { version: 1, room: { size: [6, 3, 6], floor: "#a9825b", walls: "#d9cdb6" },
     objects: [{ id: "fern", model: "fern.glb", at: [1, 0, 1], scale: 0.5 }, { id: "bird", shape: "box", size: [0.1, 0.1, 0.1], on: "fern" }, { id: "gone", model: "gone.glb" }, { id: "desk", shape: "box" }] };
 
@@ -176,12 +176,15 @@ describe("the model reader", () => {
     expect(material.color.getHexString()).toBe("ff0000");
     expect(material.side).toBe(2);
     // Held low: the room has nothing for metal to mirror.
-    expect(material.metalness).toBeLessThanOrEqual(0.4);
+    expect(material.metalness).toBe(0.4);
+    // With a metal map (not read), the factor left out means "as the map says": nothing is drawn as metal.
+    const mapped = await parseModel(bytesOf(makeGlb({ doc: (doc) => { doc.materials = [{ pbrMetallicRoughness: { metallicRoughnessTexture: { index: 0 } } }]; doc.meshes[0].primitives[0].material = 0; } })), noImages);
+    expect((find(mapped.instance()).material as MeshStandardMaterial).metalness).toBe(0);
     expect(material.flatShading).toBe(true);
   });
 
   it("an embedded image is decoded from the file's own bytes, once, and only if a material shows it", async () => {
-    const pixels = Buffer.from("not really a png, only bytes to hand over");
+    const pixels = pngHeader(256, 128);
     const withImage = (use: boolean) => makeGlb({ extra: pixels, doc: (doc) => {
       doc.images = [{ bufferView: 2, mimeType: "image/png" }];
       doc.textures = [{ source: 0 }, { source: 0 }];
@@ -202,6 +205,50 @@ describe("the model reader", () => {
     expect(decode).not.toHaveBeenCalled();
   });
 
+  it("an image is sized by its header before it is decoded: one too large, unsized or not the kind it says is never handed to the browser", async () => {
+    const shown = (image: Uint8Array, mimeType = "image/png", count = 1) => makeGlb({ extra: image, doc: (doc) => {
+      doc.images = Array.from({ length: count }, () => ({ bufferView: 2, mimeType }));
+      doc.textures = doc.images.map((_: unknown, source: number) => ({ source }));
+      doc.materials = doc.images.map((_: unknown, index: number) => ({ pbrMetallicRoughness: { baseColorTexture: { index } } }));
+      doc.meshes[0].primitives = doc.materials.map((_: unknown, material: number) => ({ attributes: { POSITION: 0 }, indices: 1, material }));
+    } });
+    const decode = vi.fn<DecodeImage>(async () => ({ width: 1, height: 1 }) as HTMLCanvasElement);
+    for (const file of [shown(pngHeader(16_000, 16_000)), shown(pngHeader(MODEL_LIMITS.imageSide + 1, 1)), shown(Buffer.from("no header here, only bytes")), shown(pngHeader(64, 64), "image/jpeg")]) {
+      await expect(parseModel(bytesOf(file), decode)).rejects.toThrow();
+    }
+    expect(decode).not.toHaveBeenCalled();
+    // Together over a model's pixels: the first two are within it, the third is not decoded.
+    await expect(parseModel(bytesOf(shown(pngHeader(2_048, 2_048), "image/png", 3)), decode)).rejects.toThrow();
+    expect(decode).toHaveBeenCalledTimes(2);
+    decode.mockClear();
+    await expect(parseModel(bytesOf(shown(pngHeader(MODEL_LIMITS.imageSide, 16))), decode)).resolves.toMatchObject({ triangles: 2 });
+    expect(decode).toHaveBeenCalledTimes(1);
+  });
+
+  it("the server's limits on pieces and points are held again, before the memory is set aside", async () => {
+    const pieces = (primitives: number, nodes: number) => makeGlb({ triangles: 1, doc: (doc) => {
+      doc.meshes[0].primitives = Array.from({ length: primitives }, () => ({ attributes: { POSITION: 0 }, indices: 1 }));
+      doc.nodes = Array.from({ length: nodes }, () => ({ mesh: 0 }));
+      doc.scenes[0].nodes = doc.nodes.map((_: unknown, i: number) => i);
+    } });
+    const points = (primitives: number, held: number) => makeGlb({ triangles: 1, extra: new Uint8Array(held * 12), doc: (doc) => {
+      doc.accessors.push({ bufferView: 2, componentType: 5126, count: held, type: "VEC3", min: [0, 0, 0], max: [1, 2, 0.5] });
+      doc.meshes[0].primitives = Array.from({ length: primitives }, () => ({ attributes: { POSITION: 2 }, indices: 1 }));
+    } });
+    // The reviewer's two files (20,000 pieces; 300 pieces of 60,000 points each), and each limit passed by one.
+    for (const file of [pieces(20, 1_000), pieces(1, MODEL_LIMITS.pieces + 1), points(300, 60_000), points(2, MODEL_LIMITS.vertices / 2 + 1)]) {
+      await expect(parseModel(bytesOf(file), noImages)).rejects.toThrow();
+    }
+    // The 300-piece file is given up at its second piece: 120,000 points would be over, and they are never copied.
+    const before = process.memoryUsage().arrayBuffers;
+    await expect(parseModel(bytesOf(points(300, 60_000)), noImages)).rejects.toThrow();
+    expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(8 * 1024 * 1024);
+    await expect(parseModel(bytesOf(pieces(10, 10)), noImages)).resolves.toMatchObject({ triangles: 100 });
+    await expect(parseModel(bytesOf(points(2, MODEL_LIMITS.vertices / 2)), noImages)).resolves.toMatchObject({ triangles: 2 });
+    // The other things a point has (normals, picture coordinates, colours) must be as many as the points.
+    await expect(parseModel(bytesOf(makeGlb({ doc: (doc) => { doc.accessors.push({ bufferView: 0, componentType: 5126, count: 2, type: "VEC3" }); doc.meshes[0].primitives[0].attributes.NORMAL = 2; } })), noImages)).rejects.toThrow();
+  });
+
   it("has no way out of the file: nothing is fetched, whatever the file names", async () => {
     const fetched = vi.fn(() => Promise.reject(new Error("no network in the reader")));
     vi.stubGlobal("fetch", fetched);
@@ -210,11 +257,11 @@ describe("the model reader", () => {
     try {
       const decode = vi.fn<DecodeImage>(async () => ({ width: 1, height: 1 }) as HTMLCanvasElement);
       const outside = [
-        (doc: GlbDoc) => { doc.images = [{ uri: "https://example.com/skin.png", bufferView: 0, mimeType: "image/png" }]; doc.textures = [{ source: 0 }]; doc.materials = [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }]; doc.meshes[0].primitives[0].material = 0; },
+        (doc: GlbDoc) => { doc.images = [{ uri: "https://example.com/skin.png", bufferView: 2, mimeType: "image/png" }]; doc.textures = [{ source: 0 }]; doc.materials = [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }]; doc.meshes[0].primitives[0].material = 0; },
         (doc: GlbDoc) => { doc.images = [{ uri: "data:image/png;base64,AAAA" }]; doc.textures = [{ source: 0 }]; doc.materials = [{ emissiveTexture: { index: 0 } }]; doc.meshes[0].primitives[0].material = 0; },
       ];
       // The server refuses these; were one to reach the page, the reader does not read it either.
-      for (const doc of outside) await expect(parseModel(bytesOf(makeGlb({ doc })), decode)).rejects.toThrow();
+      for (const doc of outside) await expect(parseModel(bytesOf(makeGlb({ doc, extra: pngHeader(8, 8) })), decode)).rejects.toThrow();
       expect(decode).not.toHaveBeenCalled();
       // Things the reader does not act on change nothing and open nothing.
       const ignored = makeGlb({ doc: (doc) => {

@@ -187,11 +187,11 @@ A room is built from shapes; that is its look, and it costs almost nothing to dr
 ```
 
 - **Placing it**: `at`, `turn`, `scale` and `on` work as on any part. The model stands with the base centre of its bounding box at `at`, wherever its file's own origin is. `size` and `color` do nothing: it has the size and colours of its file, and only `scale` ({{home:scale-range}}) changes its size. A model made in centimetres comes out a hundred times too big; `home_check` warns when one is larger than the room, and a group around it can scale it again.
-- **What you see of it**: `home_check` lists every model file with its name, file size, bounding size in metres and triangle count, and how much of the room's limits the scene uses. That is all you ever need of a model. Never open a `.glb` with a file tool or print it: it is binary, and would only fill your context.
+- **What you see of it**: `home_check` lists every model file with its name, file size, bounding size in metres, and its triangles, pieces and points, and how much of the room's limits the scene uses. That is all you ever need of a model. Never open a `.glb` with a file tool or print it: it is binary, and would only fill your context.
 - **The file**: the name must match {{home:model-name}}. One self-contained binary glTF 2 file with everything embedded: nothing in it may point to another file or an address, and the home never fetches anything for a model. Images inside it must be PNG, JPEG or WebP. No glTF extensions except {{home:model-extensions}}: export without compression (Draco, meshopt), without lights, with plain materials.
 - **Limits**, so the room stays light on a phone:
 {{home:model-limits}}
-- **When a model cannot be used** (missing, too big, too many triangles, damaged, an extension, a link out of the file), only that model is left out: the rest of the room is drawn as usual, and `home_check` warns with the exact reason and by how much it is over. Fix the file (simplify, re-export) or remove the part.
+- **When a model cannot be used** (missing, too big, too many triangles, pieces or points, an image too large, damaged, an extension, a link out of the file), only that model is left out: the rest of the room is drawn as usual, and `home_check` warns with the exact reason and by how much it is over. Fix the file (simplify, re-export) or remove the part.
 - **It stands still**: animations in the file are not played. `show`, `hide`, `bob`, `spin`, `swing` and `pulse` work on a model part; `glow` and `tint` do not change it.
 - A model is something to walk around, like a shape. It is not drawn in the app's embedded room yet (the room there is drawn without it).
 - Never copy anything from `memory/private/` into the home.

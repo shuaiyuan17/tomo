@@ -14,34 +14,14 @@
  * skins, morph targets and cameras are not read: the model stands still.
  */
 
-/**
- * Every limit on models, in one place. Starting values chosen to be small;
- * none was measured on a phone.
- */
-export const MODEL_LIMITS = {
-  /** One model file. */
-  fileBytes: 2 * 1024 * 1024,
-  /** One model, as it is drawn once. */
-  triangles: 20_000,
-  /** Every different model file a scene places, together. */
-  roomBytes: 6 * 1024 * 1024,
-  /** Every placed model together, each counted as often as it is placed. */
-  roomTriangles: 50_000,
-  /** The JSON chunk (what is read and parsed to judge a file). */
-  jsonBytes: 256 * 1024,
-  /** Images inside one model. */
-  images: 8,
-  /** Nodes followed in one model. */
-  nodes: 2_000,
-  /** The longest side of a model's own bounding box, in its own units. */
-  extent: 1_000,
-} as const;
+import { imageOver, imagePixelSize } from "./model-image.js";
+import { MODEL_EXTENSIONS, MODEL_LIMITS } from "./model-limits.js";
 
-/** The most of a file `inspectGlb` needs: the header, the JSON chunk, and the header of the chunk after it. */
+export { MODEL_EXTENSIONS, MODEL_LIMITS };
+
+/** The most of a file's start `inspectGlb` needs: the header, the JSON chunk, and the header of the chunk after it. */
 export const MODEL_HEAD_BYTES = 12 + 8 + MODEL_LIMITS.jsonBytes + 8;
 
-/** The one extension the page's reader acts on (web/src/home/three/models.ts): a single number, how strongly a material glows. */
-export const MODEL_EXTENSIONS: readonly string[] = ["KHR_materials_emissive_strength"];
 const IMAGE_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/webp"];
 
 type Vec3 = [number, number, number];
@@ -51,6 +31,12 @@ export interface HomeModelMeta {
   bytes: number;
   /** Triangles drawn when it is placed once. */
   triangles: number;
+  /** Pieces drawn on their own when it is placed once (MODEL_LIMITS.pieces). */
+  pieces: number;
+  /** Points read for it (MODEL_LIMITS.vertices). */
+  vertices: number;
+  /** Pixels of the images inside it, by their headers. */
+  pixels: number;
   /** Its bounding box [width, height, depth] in its own units (metres, by glTF's rule), before `scale`. */
   size: Vec3;
   /** That box's lowest corner, in the model's own frame: the page moves the model so its base centre is the part's `at`. */
@@ -59,6 +45,9 @@ export interface HomeModelMeta {
 /** A model the served scene draws, as the page gets it: the numbers, and a token that changes when the file does. */
 export interface ServedModel extends HomeModelMeta { version: string }
 export type ModelInspection = { ok: true; model: HomeModelMeta } | { ok: false; reason: string };
+
+/** Bytes of the file from `offset`, at most `length` of them (fewer at its end): how an embedded image's header is reached without reading the file whole. */
+export type ReadAt = (offset: number, length: number) => Uint8Array;
 
 const GLB_MAGIC = 0x46546c67, CHUNK_JSON = 0x4e4f534a, CHUNK_BIN = 0x004e4942;
 
@@ -75,7 +64,7 @@ const count = (value: unknown): number | undefined => typeof value === "number" 
  * it when it is shorter), and the file's size. A reason is one clause that
  * follows "it cannot be used:".
  */
-export function inspectGlb(head: Uint8Array, fileSize: number): ModelInspection {
+export function inspectGlb(head: Uint8Array, fileSize: number, read: ReadAt = (offset, length) => head.subarray(offset, offset + length)): ModelInspection {
   if (fileSize > MODEL_LIMITS.fileBytes) return refuse(`it is ${mib(fileSize)}, ${kib(fileSize - MODEL_LIMITS.fileBytes)} over the ${mib(MODEL_LIMITS.fileBytes)} a model file can be`);
   if (head.length < 20 || fileSize < 20) return refuse("it is too short to be a glb file (it may be cut off)");
   const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
@@ -100,7 +89,7 @@ export function inspectGlb(head: Uint8Array, fileSize: number): ModelInspection 
   try { json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(head.subarray(20, jsonEnd))); }
   catch { return refuse("its JSON chunk is not valid JSON; it is damaged"); }
   if (!isObject(json)) return refuse("its JSON chunk is not a glTF document; it is damaged");
-  return inspectDocument(json, binLength, fileSize);
+  return inspectDocument(json, binLength, fileSize, (offset, length) => read(jsonEnd + 8 + offset, length));
 }
 
 /**
@@ -162,6 +151,47 @@ function checkContained(json: Record<string, unknown>, binLength: number): strin
   return undefined;
 }
 
+/**
+ * The pixels of the model's images, each read from its own header and never
+ * decoded. A string is the reason one cannot be used: too large, not the
+ * kind it says, or a header that does not give its size.
+ */
+function imagePixels(json: Record<string, unknown>, readBin: ReadAt): number | string {
+  const views = list(json.bufferViews);
+  let pixels = 0;
+  for (const image of list(json.images)) {
+    const view = views[(image as { bufferView: number }).bufferView] as { byteOffset?: number; byteLength: number };
+    const size = imagePixelSize(readBin(view.byteOffset ?? 0, Math.min(view.byteLength, MODEL_LIMITS.imageHeadBytes)));
+    if (!size) return "an image in it does not give its size in its header (it is damaged, or not the PNG, JPEG or WebP it says); the home reads no image it cannot size first";
+    if (size.type !== (image as { mimeType: string }).mimeType) return "an image in it is not the kind it says it is (PNG, JPEG or WebP); export it again";
+    const over = imageOver(size, pixels);
+    if (over) return over;
+    pixels += size.width * size.height;
+  }
+  return pixels;
+}
+
+const COMPONENT_BYTES: Record<number, number> = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
+const TYPE_WIDTH: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16 };
+/** Every accessor's count against the bytes it really has: a count is what memory is set aside by, so one that says more than its view holds is refused. */
+function checkAccessors(json: Record<string, unknown>): string | undefined {
+  const views = list(json.bufferViews);
+  for (const accessor of list(json.accessors)) {
+    if (!isObject(accessor)) return "an accessor in it is not readable; it is damaged";
+    if (accessor.bufferView === undefined) continue;
+    const view = views[count(accessor.bufferView) ?? -1];
+    const item = (COMPONENT_BYTES[count(accessor.componentType) ?? -1] ?? 0) * (TYPE_WIDTH[String(accessor.type)] ?? 0);
+    const entries = count(accessor.count), offset = count(accessor.byteOffset ?? 0);
+    if (!isObject(view) || !item || entries === undefined || offset === undefined) return "an accessor in it is not readable; it is damaged";
+    const stride = count(view.byteStride ?? 0) || item, held = count(view.byteLength) ?? 0;
+    if (stride < item || (entries > 0 && offset + stride * (entries - 1) + item > held)) {
+      const fit = Math.max(0, Math.floor((held - offset - item) / stride) + 1);
+      return `an accessor in it says it holds ${entries} entries but its bytes hold ${fit}, ${entries - fit} fewer; it is cut off or damaged`;
+    }
+  }
+  return undefined;
+}
+
 /** Column-major 4×4, as glTF writes them. */
 type Mat4 = number[];
 const IDENTITY: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -193,11 +223,18 @@ function localMatrix(node: Record<string, unknown>): Mat4 | undefined {
   ];
 }
 
-interface MeshFacts { triangles: number; boxes: Array<{ min: Vec3; max: Vec3 }> }
+interface MeshFacts { triangles: number; vertices: number; boxes: Array<{ min: Vec3; max: Vec3 }> }
+
+/** A POSITION accessor's entries and declared reach, when it is plain three-number points that say both. */
+function pointsOf(position: unknown): { points: number; min: Vec3; max: Vec3 } | undefined {
+  if (!isObject(position) || position.type !== "VEC3" || position.componentType !== 5126) return undefined;
+  const points = count(position.count), min = numbers(position.min, 3), max = numbers(position.max, 3);
+  return points === undefined || !min || !max ? undefined : { points, min: min as Vec3, max: max as Vec3 };
+}
 
 /** One mesh: its triangles and the declared bounds of each primitive. A string is the reason it cannot be drawn. */
 function meshFacts(mesh: unknown, accessors: unknown[]): MeshFacts | string {
-  const facts: MeshFacts = { triangles: 0, boxes: [] };
+  const facts: MeshFacts = { triangles: 0, vertices: 0, boxes: [] };
   if (!isObject(mesh) || !Array.isArray(mesh.primitives)) return "a mesh in it is not readable; it is damaged";
   for (const primitive of mesh.primitives) {
     if (!isObject(primitive) || !isObject(primitive.attributes)) return "a mesh in it is not readable; it is damaged";
@@ -207,22 +244,25 @@ function meshFacts(mesh: unknown, accessors: unknown[]): MeshFacts | string {
     const drawn = primitive.indices === undefined ? position : accessors[count(primitive.indices) ?? -1];
     const vertices = isObject(drawn) ? count(drawn.count) : undefined;
     if ([position, drawn].some((accessor) => isObject(accessor) && accessor.sparse !== undefined)) return "a mesh in it stores its points sparsely (a sparse accessor), which the home does not read; export it again with plain geometry";
-    const min = isObject(position) ? numbers(position.min, 3) : undefined, max = isObject(position) ? numbers(position.max, 3) : undefined;
-    if (!isObject(position) || vertices === undefined || position.type !== "VEC3" || position.componentType !== 5126 || !min || !max) {
+    const held = pointsOf(position);
+    if (!held || vertices === undefined) {
       return "a mesh in it does not say where its points are or how far they reach (POSITION with min and max); it is damaged or not standard glTF";
     }
     facts.triangles += mode === 4 ? Math.floor(vertices / 3) : Math.max(0, vertices - 2);
-    facts.boxes.push({ min: min as Vec3, max: max as Vec3 });
+    facts.vertices = Math.min(1e12, facts.vertices + held.points);
+    facts.boxes.push({ min: held.min, max: held.max });
   }
   return facts;
 }
 
-/** A scene drawn once: its triangles and the box around them. */
-interface Measured { triangles: number; min: Vec3; max: Vec3 }
+/** A scene drawn once: its triangles, pieces and points, and the box around them. */
+interface Measured { triangles: number; pieces: number; vertices: number; min: Vec3; max: Vec3 }
 
 /** A mesh's triangles and corners where `world` puts it, added to `into`. */
 function addMesh(into: Measured, facts: MeshFacts, world: Mat4): void {
   into.triangles = Math.min(1e9, into.triangles + facts.triangles);
+  into.pieces = Math.min(1e9, into.pieces + facts.boxes.length);
+  into.vertices = Math.min(1e12, into.vertices + facts.vertices);
   for (const box of facts.boxes) for (let corner = 0; corner < 8; corner++) {
     const x = corner & 1 ? box.max[0] : box.min[0], y = corner & 2 ? box.max[1] : box.min[1], z = corner & 4 ? box.max[2] : box.min[2];
     for (const axis of [0, 1, 2] as const) {
@@ -239,7 +279,7 @@ function measure(json: Record<string, unknown>): Measured | string {
   if (!isObject(scene)) return "it has no scene to draw";
   const known = new Map<number, MeshFacts | string>();
   const seen = new Set<number>();
-  const measured: Measured = { triangles: 0, min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+  const measured: Measured = { triangles: 0, pieces: 0, vertices: 0, min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
   const stack: Array<{ index: unknown; parent: Mat4 }> = list(scene.nodes).map((index) => ({ index, parent: IDENTITY })).reverse();
   while (stack.length) {
     const { index, parent } = stack.pop()!;
@@ -265,25 +305,36 @@ function measure(json: Record<string, unknown>): Measured | string {
 }
 
 /** The document judged whole: what it names, what it holds, what it draws. */
-function inspectDocument(json: Record<string, unknown>, binLength: number, fileSize: number): ModelInspection {
+function inspectDocument(json: Record<string, unknown>, binLength: number, fileSize: number, readBin: ReadAt): ModelInspection {
   if (!isObject(json.asset) || typeof json.asset.version !== "string" || !json.asset.version.startsWith("2.")) return refuse("it does not say it is glTF 2; it is damaged or another version");
   const unknown = [...extensionsOf(json)].filter((name) => !MODEL_EXTENSIONS.includes(name)).sort();
   if (unknown.length) {
     return refuse(`it uses ${extensionWords(unknown)} that the home does not read (it reads only ${MODEL_EXTENSIONS.join(", ")}); export it again without ${unknown.length === 1 ? "it" : "them"} (no compression such as Draco or meshopt, no lights, plain materials)`);
   }
-  const contained = checkContained(json, binLength);
+  const contained = checkContained(json, binLength) ?? checkAccessors(json);
   if (contained) return refuse(contained);
   const measured = measure(json);
   if (typeof measured === "string") return refuse(measured);
-  const { triangles, min, max } = measured;
+  const { triangles, pieces, vertices, min, max } = measured;
   if (triangles === 0) return refuse("it has nothing to draw (no triangles in its scene)");
-  if (triangles > MODEL_LIMITS.triangles) return refuse(`it has ${triangles} triangles, ${triangles - MODEL_LIMITS.triangles} over the ${MODEL_LIMITS.triangles} a model can have; simplify it (decimate) before exporting`);
+  const over = overModel(measured);
+  if (over) return refuse(over);
+  const pixels = imagePixels(json, readBin);
+  if (typeof pixels === "string") return refuse(pixels);
   const size: Vec3 = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
   if (![...min, ...size].every((n) => Number.isFinite(n)) || Math.max(...size) <= 0) return refuse("its size cannot be worked out (its bounds are not numbers, or it is a single point); it is damaged");
   const longest = Math.max(...size, ...min.map(Math.abs));
   if (longest > MODEL_LIMITS.extent) return refuse(`it reaches ${Math.round(longest)} units from its origin, over the ${MODEL_LIMITS.extent} a model can; it was probably made in millimetres, so scale it to metres before exporting`);
   const round = (n: number): number => Math.round(n * 1e4) / 1e4;
-  return { ok: true, model: { bytes: fileSize, triangles, size: size.map(round) as Vec3, min: min.map(round) as Vec3 } };
+  return { ok: true, model: { bytes: fileSize, triangles, pieces, vertices, pixels, size: size.map(round) as Vec3, min: min.map(round) as Vec3 } };
+}
+
+/** Which of one model's limits what it draws is over, and by how much. */
+function overModel({ triangles, pieces, vertices }: Measured): string | undefined {
+  if (triangles > MODEL_LIMITS.triangles) return `it has ${triangles} triangles, ${triangles - MODEL_LIMITS.triangles} over the ${MODEL_LIMITS.triangles} a model can have; simplify it (decimate) before exporting`;
+  if (vertices > MODEL_LIMITS.vertices) return `its pieces hold ${vertices} points (vertices) together, ${vertices - MODEL_LIMITS.vertices} over the ${MODEL_LIMITS.vertices} a model can have (a piece counts every point its POSITION data holds, used or not); export each piece with only its own points`;
+  if (pieces > MODEL_LIMITS.pieces) return `it is drawn in ${pieces} separate pieces, ${pieces - MODEL_LIMITS.pieces} over the ${MODEL_LIMITS.pieces} a model can have (each mesh primitive counts, once for every node that shows it); join its meshes and materials before exporting`;
+  return undefined;
 }
 
 /** How often each model is placed, and what a scene's models cost together. */
@@ -294,28 +345,33 @@ export interface ModelBudget {
   over: Map<string, string>;
   bytes: number;
   triangles: number;
+  pieces: number;
+  vertices: number;
+  pixels: number;
 }
 
 /**
- * The room's totals, in the order models first appear: one whose file or
- * triangles (times its placements) would take the room over a limit is left
- * out, and later, smaller ones may still fit. A file counts once however
- * often it is placed; its triangles count each time.
+ * The room's totals, in the order models first appear: one that would take
+ * the room over a limit is left out, and later, smaller ones may still fit.
+ * A file and its images count once however often it is placed; its
+ * triangles, pieces and points count each time.
  */
 export function budgetModels(placed: ReadonlyMap<string, number>, models: ReadonlyMap<string, HomeModelMeta>): ModelBudget {
-  const budget: ModelBudget = { drawn: new Map(), over: new Map(), bytes: 0, triangles: 0 };
+  const budget: ModelBudget = { drawn: new Map(), over: new Map(), bytes: 0, triangles: 0, pieces: 0, vertices: 0, pixels: 0 };
   for (const [name, times] of placed) {
     const model = models.get(name);
     if (!model || times <= 0) continue;
-    const bytes = budget.bytes + model.bytes, triangles = budget.triangles + model.triangles * times;
-    const where = times === 1 ? "" : ` (placed ${times} times, ${model.triangles} each)`;
-    if (bytes > MODEL_LIMITS.roomBytes) {
-      budget.over.set(name, `with it the room's model files come to ${mib(bytes)}, ${kib(bytes - MODEL_LIMITS.roomBytes)} over the ${mib(MODEL_LIMITS.roomBytes)} all of a room's models can be`);
-    } else if (triangles > MODEL_LIMITS.roomTriangles) {
-      budget.over.set(name, `with it the room's models come to ${triangles} triangles${where}, ${triangles - MODEL_LIMITS.roomTriangles} over the ${MODEL_LIMITS.roomTriangles} all of a room's models can have`);
-    } else {
-      budget.drawn.set(name, model); budget.bytes = bytes; budget.triangles = triangles;
-    }
+    const next = { bytes: budget.bytes + model.bytes, triangles: budget.triangles + model.triangles * times, pieces: budget.pieces + model.pieces * times,
+      vertices: budget.vertices + model.vertices * times, pixels: budget.pixels + model.pixels };
+    const each = (n: number): string => times === 1 ? "" : ` (placed ${times} times, ${n} each)`;
+    const said = (what: string, total: number, limit: number, can: string): string => `with it the room's models come to ${total} ${what}, ${total - limit} over the ${limit} all of a room's models can ${can}`;
+    const over = next.bytes > MODEL_LIMITS.roomBytes ? `with it the room's model files come to ${mib(next.bytes)}, ${kib(next.bytes - MODEL_LIMITS.roomBytes)} over the ${mib(MODEL_LIMITS.roomBytes)} all of a room's models can be`
+      : next.triangles > MODEL_LIMITS.roomTriangles ? said(`triangles${each(model.triangles)}`, next.triangles, MODEL_LIMITS.roomTriangles, "have")
+      : next.pieces > MODEL_LIMITS.roomPieces ? said(`separate pieces${each(model.pieces)}`, next.pieces, MODEL_LIMITS.roomPieces, "have")
+      : next.vertices > MODEL_LIMITS.roomVertices ? said(`points (vertices)${each(model.vertices)}`, next.vertices, MODEL_LIMITS.roomVertices, "have")
+      : next.pixels > MODEL_LIMITS.roomImagePixels ? said("image pixels", next.pixels, MODEL_LIMITS.roomImagePixels, "have") : undefined;
+    if (over) budget.over.set(name, over);
+    else { budget.drawn.set(name, model); Object.assign(budget, next); }
   }
   return budget;
 }

@@ -127,8 +127,11 @@ describe("the tomo-home skill", () => {
   it("explains models: optional, how to place one, the limits from the constants, and that one that cannot be used costs only itself", () => {
     expect(TEMPLATE).toContain("{{home:model-limits}}");
     expect(RENDERED).toContain('"model": "fern.glb"');
-    expect(RENDERED).toContain(`at most ${MODEL_LIMITS.fileBytes / (1024 * 1024)} MiB and ${MODEL_LIMITS.triangles} triangles`);
-    expect(RENDERED).toContain(`at most ${MODEL_LIMITS.roomTriangles} triangles, counting a model each time it is placed`);
+    expect(RENDERED).toContain(`at most ${MODEL_LIMITS.fileBytes / (1024 * 1024)} MiB, ${MODEL_LIMITS.triangles} triangles, ${MODEL_LIMITS.pieces} separate pieces`);
+    expect(RENDERED).toContain(`and ${MODEL_LIMITS.vertices} points (vertices, summed over the pieces)`);
+    expect(RENDERED).toContain(`each at most ${MODEL_LIMITS.imageSide} pixels a side, ${MODEL_LIMITS.imagePixels} pixels together`);
+    expect(RENDERED).toContain(`at most ${MODEL_LIMITS.roomTriangles} triangles, ${MODEL_LIMITS.roomPieces} pieces and ${MODEL_LIMITS.roomVertices} points, counting a model each time it is placed`);
+    expect(RENDERED).toContain(`${MODEL_LIMITS.roomImagePixels} image pixels, each file once`);
     expect(RENDERED).toContain(`${MODEL_LIMITS.roomBytes / (1024 * 1024)} MiB of files`);
     for (const name of MODEL_EXTENSIONS) expect(RENDERED).toContain(`\`${name}\``);
     expect(RENDERED).toContain("the home never fetches anything for a model");

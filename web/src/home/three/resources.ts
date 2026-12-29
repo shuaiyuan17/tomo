@@ -1,7 +1,7 @@
 import { BoxGeometry, BufferGeometry, CanvasTexture, Color, ConeGeometry, CylinderGeometry, DataTexture, IcosahedronGeometry, MeshStandardMaterial, SRGBColorSpace, type Object3D, type Texture } from "three";
 import { edgeRadius } from "../../../../src/home/geometry.js";
 import type { HomeShape } from "../../../../src/home/scene.js";
-import { MODEL_LIMITS } from "../../../../src/home/model.js";
+import { MODEL_LIMITS } from "../../../../src/home/model-limits.js";
 import type { Vec3 } from "../evaluate.js";
 import { softBox } from "./soft-box.js";
 

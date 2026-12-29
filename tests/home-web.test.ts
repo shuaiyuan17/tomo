@@ -245,7 +245,7 @@ describe("GET /api/v1/home/models/<name>", () => {
     const value = JSON.parse((await call("/api/v1/home")).body.toString()) as WebHome;
     expect(value.scene).toEqual(scene);
     expect(value.problems).toBeUndefined();
-    expect(value.models).toEqual({ "fern.glb": { bytes: glb.length, triangles: 12, size: [2, 4, 1], min: [10, 0, 0], version: expect.stringMatching(/^[a-f0-9]{16}$/) } });
+    expect(value.models).toEqual({ "fern.glb": { bytes: glb.length, triangles: 12, pieces: 1, vertices: 3, pixels: 0, size: [2, 4, 1], min: [10, 0, 0], version: expect.stringMatching(/^[a-f0-9]{16}$/) } });
   });
 });
 

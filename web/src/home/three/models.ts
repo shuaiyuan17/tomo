@@ -1,5 +1,6 @@
 import { BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, Group, Mesh, MeshStandardMaterial, SRGBColorSpace, type Object3D } from "three";
-import { MODEL_LIMITS } from "../../../../src/home/model.js";
+import { imageOver, imagePixelSize } from "../../../../src/home/model-image.js";
+import { MODEL_LIMITS } from "../../../../src/home/model-limits.js";
 import type { LoadedModel } from "./resources.js";
 
 /**
@@ -14,12 +15,14 @@ import type { LoadedModel } from "./resources.js";
  * materials, embedded images are drawn to canvases. There is no code path
  * that opens an address, runs anything from the file, or acts on a glTF
  * extension (the server refuses a file that has one off its list, a `uri`,
- * or too many triangles: src/home/model.ts). Not read at all: animations,
+ * or more triangles, pieces, points or image pixels than MODEL_LIMITS:
+ * src/home/model.ts). The same limits are held here again, each before the
+ * memory it guards is set aside: a file that reads as more is not drawn. Not read at all: animations,
  * skins (a rigged model stands as its mesh is stored), morph targets,
  * cameras, normal and occlusion maps.
  */
 
-/** A model's images are drawn no larger than this, as pictures are. */
+/** A model's images are drawn no larger than this, as pictures are. One larger than MODEL_LIMITS allows is refused by its header, before it is decoded. */
 const TEXTURE_MAX_PX = 1024;
 /** The room has no surroundings to mirror, so a fully metallic surface would be drawn black: metal is held to this. */
 const METALNESS_MAX = 0.4;
@@ -62,6 +65,8 @@ const COMPONENTS: Record<number, { size: number; read: (view: DataView, at: numb
   5122: { size: 2, read: (v, at) => v.getInt16(at, true), max: 32767 }, 5123: { size: 2, read: (v, at) => v.getUint16(at, true), max: 65535 },
   5125: { size: 4, read: (v, at) => v.getUint32(at, true), max: 1 }, 5126: { size: 4, read: (v, at) => v.getFloat32(at, true), max: 1 },
 };
+/** What else a point may have; each must hold as many entries as there are points. */
+const POINT_ATTRIBUTES = ["NORMAL", "TEXCOORD_0", "COLOR_0"] as const;
 const WIDTH: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
 
 class Reader {
@@ -82,6 +87,8 @@ class Reader {
     return { offset, length, stride: view.byteStride === undefined ? 0 : index(view.byteStride) };
   }
   bytes(at: unknown): Uint8Array { const { offset, length } = this.view(at); return this.bin.subarray(offset, offset + length); }
+  /** How many entries an accessor says it has, before any of them is read. */
+  count(at: unknown): number { const accessor = this.accessors[index(at)]; return isObject(accessor) ? index(accessor.count) : -1; }
 
   /** An accessor's numbers, `width` of them for each of its `count` entries; whole-number types become 0–1 when `normalized`. */
   numbers(at: unknown, widths: readonly number[]): { values: number[]; width: number; count: number } {
@@ -147,6 +154,7 @@ async function build(json: Json, reader: Reader, decode: DecodeImage, owned: Arr
     for (const slot of [pbr.baseColorTexture, material.emissiveTexture]) if (textureOf(slot) >= 0) wanted.add(textureOf(slot));
   }
   const canvases = new Map<number, Promise<HTMLCanvasElement>>();
+  let pixels = 0;
   const textures = new Map<number, CanvasTexture>();
   for (const at of wanted) {
     const texture = textureDefs[at];
@@ -154,7 +162,13 @@ async function build(json: Json, reader: Reader, decode: DecodeImage, owned: Arr
     const image = imageDefs[source];
     if (!isObject(texture) || !isObject(image) || image.uri !== undefined || typeof image.mimeType !== "string") fail();
     let canvas = canvases.get(source);
-    if (!canvas) { canvas = decode(reader.bytes(image.bufferView), image.mimeType); canvases.set(source, canvas); }
+    if (!canvas) {
+      // Its size by its own header, before the browser decodes it: one too large, or that does not say, is never decoded.
+      const bytes = reader.bytes(image.bufferView), size = imagePixelSize(bytes);
+      if (!size || size.type !== image.mimeType || imageOver(size, pixels)) fail();
+      pixels += size.width * size.height;
+      canvas = decode(bytes, image.mimeType); canvases.set(source, canvas);
+    }
     const made = new CanvasTexture(await canvas);
     owned.push(made);
     const sampler = samplerDefs[index(texture.sampler)];
@@ -181,7 +195,8 @@ async function build(json: Json, reader: Reader, decode: DecodeImage, owned: Arr
     const made = new MeshStandardMaterial({
       color: new Color().setRGB(r, g, b), flatShading: flat, vertexColors: coloured,
       roughness: typeof pbr.roughnessFactor === "number" ? Math.min(1, Math.max(0, pbr.roughnessFactor)) : 1,
-      metalness: Math.min(METALNESS_MAX, typeof pbr.metallicFactor === "number" ? Math.max(0, pbr.metallicFactor) : 1),
+      // With a metal map the factor is left at 1 and the map says where the metal is; the map is not read, so nothing is metal.
+      metalness: pbr.metallicRoughnessTexture !== undefined ? 0 : Math.min(METALNESS_MAX, typeof pbr.metallicFactor === "number" ? Math.max(0, pbr.metallicFactor) : 1),
       emissive: new Color().setRGB(...emissive), emissiveIntensity: typeof strength === "number" && Number.isFinite(strength) ? Math.min(10, Math.max(0, strength)) : 1,
       ...(map ? { map } : {}), ...(glow ? { emissiveMap: glow } : {}),
     });
@@ -192,7 +207,7 @@ async function build(json: Json, reader: Reader, decode: DecodeImage, owned: Arr
     return made;
   };
 
-  let triangles = 0;
+  let triangles = 0, pieces = 0, vertices = 0, copied = 0;
   /** A mesh's primitives as geometry, made once however many nodes show it. */
   const meshes = new Map<number, Array<{ geometry: BufferGeometry; material: MeshStandardMaterial }>>();
   const meshParts = (at: number): Array<{ geometry: BufferGeometry; material: MeshStandardMaterial }> => {
@@ -205,7 +220,11 @@ async function build(json: Json, reader: Reader, decode: DecodeImage, owned: Arr
       const mode = primitive.mode === undefined ? 4 : index(primitive.mode);
       if (mode !== 4 && mode !== 5 && mode !== 6) fail();
       const attributes = primitive.attributes;
+      // Every point of the accessor is copied, used or not: counted before the copy is made.
+      copied += Math.max(0, reader.count(attributes.POSITION));
+      if (copied > MODEL_LIMITS.vertices) fail();
       const position = reader.numbers(attributes.POSITION, [3]);
+      for (const name of POINT_ATTRIBUTES) if (attributes[name] !== undefined && reader.count(attributes[name]) !== position.count) fail();
       const geometry = new BufferGeometry();
       owned.push(geometry);
       geometry.setAttribute("position", new Float32BufferAttribute(position.values, 3));
@@ -241,8 +260,10 @@ async function build(json: Json, reader: Reader, decode: DecodeImage, owned: Arr
     }
     if (node.mesh !== undefined) for (const part of meshParts(index(node.mesh))) {
       triangles += part.geometry.getIndex()!.count / 3;
+      pieces += 1;
+      vertices += part.geometry.getAttribute("position").count;
       // Never more than the server counted for a file it lets through; one that reads as more is not drawn.
-      if (triangles > MODEL_LIMITS.triangles) fail();
+      if (triangles > MODEL_LIMITS.triangles || pieces > MODEL_LIMITS.pieces || vertices > MODEL_LIMITS.vertices) fail();
       const mesh = new Mesh(part.geometry, part.material);
       mesh.castShadow = true; mesh.receiveShadow = true;
       group.add(mesh);

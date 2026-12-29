@@ -200,9 +200,9 @@ const MAX_JUDGED = MAX_ASSET_ENTRIES * 2;
 /** How many model files were read and parsed since the process started (tests). */
 export const modelReads = { count: 0 };
 
-function fill(fd: number, bytes: Buffer): number {
+function fill(fd: number, bytes: Buffer, from = 0): number {
   let length = 0;
-  while (length < bytes.length) { const n = readSync(fd, bytes, length, bytes.length - length, length); if (n === 0) break; length += n; }
+  while (length < bytes.length) { const n = readSync(fd, bytes, length, bytes.length - length, from + length); if (n === 0) break; length += n; }
   return length;
 }
 
@@ -226,7 +226,9 @@ function readModel(dir: string, name: string, withBytes: boolean): { model: Home
       const head = Buffer.alloc(stat.size > MODEL_LIMITS.fileBytes ? 0 : Math.min(stat.size, MODEL_HEAD_BYTES));
       const length = fill(fd, head);
       modelReads.count++;
-      known = { stamp, result: inspectGlb(head.subarray(0, length), stat.size) };
+      // An embedded image's first bytes, where its own header says how large it is: read from the file, not decoded.
+      const readAt = (offset: number, want: number): Buffer => { const part = Buffer.alloc(Math.max(0, Math.min(want, stat.size - offset))); return part.subarray(0, fill(fd, part, offset)); };
+      known = { stamp, result: inspectGlb(head.subarray(0, length), stat.size, readAt) };
       if (judged.size >= MAX_JUDGED) judged.clear();
       judged.set(path, known);
     }

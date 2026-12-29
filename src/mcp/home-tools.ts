@@ -100,7 +100,7 @@ function checkedLines(name: string, result: HomeCheckResult): string[] {
 
 /**
  * The model files there are, in numbers: name, file size, bounding size,
- * triangles. All Tomo ever gets of a model; the file's content is never put
+ * triangles, pieces, points. All Tomo ever gets of a model; the file's content is never put
  * in a result. Nothing when there is no model file.
  */
 function modelLines(assets: HomeAssets, result: HomeCheckResult): string[] {
@@ -108,16 +108,16 @@ function modelLines(assets: HomeAssets, result: HomeCheckResult): string[] {
   const placed = result.scene ? placedModels(result.scene) : undefined;
   const drawn = result.models ?? {};
   const lines = ["", `Models in ${HOME_DIR}/assets/ (numbers only; a part places one with "model": "<name>"):`];
-  let bytes = 0, triangles = 0;
+  let bytes = 0, triangles = 0, pieces = 0, vertices = 0;
   for (const { name, model } of assets.models) {
     const times = placed?.get(name) ?? 0;
     const [w, h, d] = model.size;
-    if (drawn[name]) { bytes += model.bytes; triangles += model.triangles * times; }
+    if (drawn[name]) { bytes += model.bytes; triangles += model.triangles * times; pieces += model.pieces * times; vertices += model.vertices * times; }
     const use = !placed ? "" : times === 0 ? "; not placed" : `; placed ${counted(times, "time")}${drawn[name] ? "" : ", not drawn (see the warnings)"}`;
-    lines.push(`- ${name}: ${Math.ceil(model.bytes / 1024)} KiB, ${w}×${h}×${d} m (width × height × depth, before scale), ${counted(model.triangles, "triangle")}${use}`);
+    lines.push(`- ${name}: ${Math.ceil(model.bytes / 1024)} KiB, ${w}×${h}×${d} m (width × height × depth, before scale), ${counted(model.triangles, "triangle")} in ${counted(model.pieces, "piece")}, ${counted(model.vertices, "point")}${use}`);
   }
   for (const [name, reason] of assets.refusedModels) lines.push(`- ${name}: cannot be used: ${reason}`);
-  if (placed) lines.push(`Drawn in this scene: ${counted(triangles, "triangle")} of ${MODEL_LIMITS.roomTriangles}, ${mib(bytes)} of ${mib(MODEL_LIMITS.roomBytes)} (one model: at most ${MODEL_LIMITS.triangles} triangles and ${mib(MODEL_LIMITS.fileBytes)}).`);
+  if (placed) lines.push(`Drawn in this scene: ${counted(triangles, "triangle")} of ${MODEL_LIMITS.roomTriangles}, ${counted(pieces, "piece")} of ${MODEL_LIMITS.roomPieces}, ${counted(vertices, "point")} of ${MODEL_LIMITS.roomVertices}, ${mib(bytes)} of ${mib(MODEL_LIMITS.roomBytes)} (one model: at most ${MODEL_LIMITS.triangles} triangles, ${MODEL_LIMITS.pieces} pieces, ${MODEL_LIMITS.vertices} points and ${mib(MODEL_LIMITS.fileBytes)}).`);
   return lines;
 }
 

@@ -12,7 +12,7 @@ import { HomeService } from "../src/home/service.js";
 import { checkOptionsFor, HomeSceneStore } from "../src/home/store.js";
 import { buildHomeTools } from "../src/mcp/home-tools.js";
 import { WatchBus } from "../src/watch/bus.js";
-import { makeGlb, packGlb, type GlbDoc } from "./helpers/glb.js";
+import { jpegHeader, makeGlb, packGlb, pngHeader, webpHeader, type GlbDoc } from "./helpers/glb.js";
 
 /**
  * 3D models in the home, on the daemon's side: what a .glb must be to be
@@ -24,12 +24,29 @@ import { makeGlb, packGlb, type GlbDoc } from "./helpers/glb.js";
 const inspect = (file: Buffer) => inspectGlb(file.subarray(0, MODEL_HEAD_BYTES), file.length);
 const reason = (file: Buffer): string => { const result = inspect(file); expect(result.ok).toBe(false); return result.ok ? "" : result.reason; };
 const changed = (doc: (doc: GlbDoc) => void) => makeGlb({ doc });
-const meta = (triangles: number, bytes = 1000): HomeModelMeta => ({ bytes, triangles, size: [1, 1, 1], min: [0, 0, 0] });
+const meta = (triangles: number, bytes = 1000, more: Partial<HomeModelMeta> = {}): HomeModelMeta => ({ bytes, triangles, pieces: 1, vertices: 3, pixels: 0, size: [1, 1, 1], min: [0, 0, 0], ...more });
+/** A model with one image, its bytes `image`, shown by its material. */
+const withImage = (image: Uint8Array, mimeType = "image/png", more?: (doc: GlbDoc) => void) => makeGlb({ extra: image, doc: (doc) => {
+  doc.images = [{ bufferView: 2, mimeType }]; doc.textures = [{ source: 0 }];
+  doc.materials = [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }]; doc.meshes[0].primitives[0].material = 0;
+  more?.(doc);
+} });
+/** The reviewer's first file: 20,000 triangles in 20 primitives shown by 1,000 nodes, 20,000 pieces in a small file. */
+const manyPieces = (primitives = 20, nodes = 1_000) => makeGlb({ triangles: 1, doc: (doc) => {
+  doc.meshes[0].primitives = Array.from({ length: primitives }, () => ({ attributes: { POSITION: 0 }, indices: 1 }));
+  doc.nodes = Array.from({ length: nodes }, () => ({ mesh: 0 }));
+  doc.scenes[0].nodes = doc.nodes.map((_: unknown, i: number) => i);
+} });
+/** The reviewer's second file: one-triangle primitives that all name one accessor of 60,000 points. */
+const manyPoints = (primitives = 300, points = 60_000) => makeGlb({ triangles: 1, extra: new Uint8Array(points * 12), doc: (doc) => {
+  doc.accessors.push({ bufferView: 2, componentType: 5126, count: points, type: "VEC3", min: [0, 0, 0], max: [1, 2, 0.5] });
+  doc.meshes[0].primitives = Array.from({ length: primitives }, () => ({ attributes: { POSITION: 2 }, indices: 1 }));
+} });
 
 describe("what a model file must be", () => {
   it("a small self-contained glb is accepted, with its size, triangles and bounding box as its node places it", () => {
     const file = makeGlb({ triangles: 5 });
-    expect(inspect(file)).toEqual({ ok: true, model: { bytes: file.length, triangles: 5, size: [2, 4, 1], min: [10, 0, 0] } });
+    expect(inspect(file)).toEqual({ ok: true, model: { bytes: file.length, triangles: 5, pieces: 1, vertices: 3, pixels: 0, size: [2, 4, 1], min: [10, 0, 0] } });
   });
 
   it("counts a mesh once for each node that shows it, and follows a node's matrix and its parents", () => {
@@ -116,7 +133,7 @@ describe("what a model file must be", () => {
     ["no bounds on its points", (doc) => { delete doc.accessors[0].max; }, /does not say where its points are or how far they reach/],
     ["points that are not plain numbers", (doc) => { doc.accessors[0].componentType = 5123; }, /does not say where its points are/],
     ["sparse points", (doc) => { doc.accessors[0].sparse = { count: 1 }; }, /stores its points sparsely/],
-    ["a count that is not a number", (doc) => { doc.accessors[1].count = "many"; }, /does not say where its points are/],
+    ["a count that is not a number", (doc) => { doc.accessors[1].count = "many"; }, /an accessor in it is not readable/],
     ["a transform that is not numbers", (doc) => { doc.nodes[0].scale = [1, "2", 3]; }, /a position, turn or scale that is not numbers/],
     ["bounds that are not finite", (doc) => { doc.nodes[0].scale = [1e308, 1e308, 1e308]; doc.accessors[0].max = [1e308, 1e308, 1e308]; }, /its size cannot be worked out|units from its origin/],
     ["made in millimetres", (doc) => { doc.nodes[0].scale = [1000, 1000, 1000]; }, /it reaches \d+ units from its origin, over the 1000 a model can/],
@@ -124,6 +141,68 @@ describe("what a model file must be", () => {
     ["more nodes than are followed", (doc) => { doc.nodes = Array.from({ length: MODEL_LIMITS.nodes + 2 }, (_, i) => (i ? {} : { children: Array.from({ length: MODEL_LIMITS.nodes + 1 }, (_n, k) => k + 1) })); }, /more than the 2000 nodes/],
   ])("a file the home cannot draw (%s) is refused", (_name, doc, expected) => {
     expect(reason(changed(doc))).toMatch(expected);
+  });
+
+  it("pieces: 20,000 triangles in 20,000 separate pieces is refused, saying the limit and by how much; the node limit does not see it", () => {
+    const file = manyPieces();
+    // A small file, under the node limit, exactly at the triangle limit: only the piece count is over.
+    expect(file.length).toBeLessThan(100 * 1024);
+    expect(reason(file)).toContain(`it is drawn in 20000 separate pieces, ${20_000 - MODEL_LIMITS.pieces} over the ${MODEL_LIMITS.pieces} a model can have (each mesh primitive counts, once for every node that shows it)`);
+    expect(inspect(manyPieces(10, 10))).toMatchObject({ ok: true, model: { pieces: MODEL_LIMITS.pieces, triangles: 100, vertices: 300 } });
+    expect(reason(manyPieces(1, MODEL_LIMITS.pieces + 1))).toContain(`${MODEL_LIMITS.pieces + 1} separate pieces, 1 over`);
+    expect(reason(manyPieces(MODEL_LIMITS.pieces + 1, 1))).toContain(`${MODEL_LIMITS.pieces + 1} separate pieces, 1 over`);
+  });
+
+  it("points: 300 triangles whose pieces each name one accessor of 60,000 points is refused, saying the limit and by how much", () => {
+    const file = manyPoints();
+    expect(file.length).toBeLessThan(800 * 1024);
+    expect(reason(file)).toContain(`its pieces hold 18000000 points (vertices) together, ${18_000_000 - MODEL_LIMITS.vertices} over the ${MODEL_LIMITS.vertices} a model can have`);
+    // Under the piece limit too: it is the points that are counted, not the pieces or the triangles.
+    expect(reason(manyPoints(2, MODEL_LIMITS.vertices / 2 + 1))).toContain(`${MODEL_LIMITS.vertices + 2} points (vertices) together, 2 over`);
+    expect(inspect(manyPoints(2, MODEL_LIMITS.vertices / 2))).toMatchObject({ ok: true, model: { vertices: MODEL_LIMITS.vertices, triangles: 2, pieces: 2 } });
+    // A mesh shown by two nodes holds its points twice.
+    expect(reason(makeGlb({ triangles: 1, extra: new Uint8Array(40_000 * 12), doc: (doc) => {
+      doc.accessors[0] = { bufferView: 2, componentType: 5126, count: 40_000, type: "VEC3", min: [0, 0, 0], max: [1, 2, 0.5] };
+      doc.nodes.push({ mesh: 0 }); doc.scenes[0].nodes.push(1);
+    } }))).toContain("80000 points (vertices) together, 20000 over");
+  });
+
+  it("a count is held against the bytes that are there: an accessor that says more than its view holds is refused", () => {
+    expect(reason(changed((doc) => { doc.accessors[0].count = 60_000; }))).toBe("an accessor in it says it holds 60000 entries but its bytes hold 3, 59997 fewer; it is cut off or damaged");
+    expect(reason(changed((doc) => { doc.accessors[1].count = 6_000; }))).toContain("says it holds 6000 entries but its bytes hold 6, 5994 fewer");
+    expect(reason(changed((doc) => { doc.accessors[0].byteOffset = 12; }))).toContain("says it holds 3 entries but its bytes hold 2, 1 fewer");
+    expect(reason(changed((doc) => { doc.bufferViews[0].byteStride = 16; }))).toContain("its bytes hold 2, 1 fewer");
+    expect(reason(changed((doc) => { doc.accessors.push({ bufferView: 0, componentType: 5126, count: 3, type: "MAT4" }); }))).toContain("says it holds 3 entries but its bytes hold 0");
+    expect(reason(changed((doc) => { doc.accessors[1].componentType = 1; }))).toContain("an accessor in it is not readable");
+    expect(reason(changed((doc) => { doc.accessors[1].bufferView = 9; }))).toContain("an accessor in it is not readable");
+  });
+
+  it("an image's pixels are read from its own header, not its file size: 16,000 by 16,000 is refused, saying the limit and by how much", () => {
+    // What the header says is all that is read: these few bytes stand for a file of any size.
+    expect(reason(withImage(pngHeader(16_000, 16_000)))).toContain(`an image in it is 16000×16000 pixels, ${16_000 - MODEL_LIMITS.imageSide} over the ${MODEL_LIMITS.imageSide} a side can be`);
+    expect(reason(withImage(pngHeader(MODEL_LIMITS.imageSide + 1, 4)))).toContain("pixels, 1 over the 2048 a side can be");
+    expect(reason(withImage(jpegHeader(4, 9_000), "image/jpeg"))).toContain("an image in it is 4×9000 pixels");
+    expect(reason(withImage(webpHeader(5_000, 5_000), "image/webp"))).toContain("an image in it is 5000×5000 pixels");
+    for (const [image, type] of [[pngHeader(2_048, 1_024), "image/png"], [jpegHeader(640, 480, 5_000), "image/jpeg"], [webpHeader(512, 512), "image/webp"]] as const) {
+      const result = inspect(withImage(image, type));
+      expect(result).toMatchObject({ ok: true });
+    }
+    expect(inspect(withImage(pngHeader(2_048, 1_024)))).toMatchObject({ ok: true, model: { pixels: 2_048 * 1_024 } });
+    // All of a model's images together.
+    const three = Buffer.concat([pngHeader(2_048, 2_048), Buffer.alloc(3)]);
+    const many = (n: number) => makeGlb({ extra: three, doc: (doc) => { doc.images = Array.from({ length: n }, () => ({ bufferView: 2, mimeType: "image/png" })); } });
+    expect(inspect(many(2))).toMatchObject({ ok: true, model: { pixels: MODEL_LIMITS.imagePixels } });
+    expect(reason(many(3))).toBe(`its images come to ${3 * 2_048 * 2_048} pixels together, ${2_048 * 2_048} over the ${MODEL_LIMITS.imagePixels} a model's images can have; use fewer or smaller images`);
+  });
+
+  it("an image whose header does not give its size, or is not the kind it says, is refused", () => {
+    const unsized = /an image in it does not give its size in its header/;
+    expect(reason(withImage(Buffer.from("not an image at all, only some bytes")))).toMatch(unsized);
+    expect(reason(withImage(pngHeader(64, 64).subarray(0, 20)))).toMatch(unsized);
+    expect(reason(withImage(pngHeader(0, 64)))).toMatch(unsized);
+    expect(reason(withImage(jpegHeader(64, 64).subarray(0, 12), "image/jpeg"))).toMatch(unsized);
+    expect(reason(withImage(Buffer.from("GIF89a\u0010\u0000\u0010\u0000", "latin1")))).toMatch(unsized);
+    expect(reason(withImage(pngHeader(64, 64), "image/jpeg"))).toContain("an image in it is not the kind it says it is");
   });
 
   it("a reason never carries text of the file's choosing", () => {
@@ -148,6 +227,7 @@ describe("the room's totals", () => {
     expect([...budget.drawn.keys()]).toEqual(["a.glb", "c.glb"]);
     expect(budget.over.get("b.glb")).toBe("with it the room's models come to 60000 triangles, 10000 over the 50000 all of a room's models can have");
     expect(budget.triangles).toBe(42_000);
+    expect([budget.pieces, budget.vertices, budget.pixels]).toEqual([6, 18, 0]);
     // Exactly at the limit is drawn.
     expect(budgetModels(new Map([["a.glb", 2], ["d.glb", 1]]), new Map([["a.glb", meta(20_000)], ["d.glb", meta(10_000)]])).over.size).toBe(0);
     expect(budgetModels(new Map([["a.glb", 3]]), models).over.get("a.glb")).toContain("60000 triangles (placed 3 times, 20000 each), 10000 over");
@@ -158,6 +238,26 @@ describe("the room's totals", () => {
     const budget = budgetModels(new Map([...models.keys()].map((name) => [name, 1])), models);
     expect([...budget.drawn.keys()]).toEqual(["a.glb", "b.glb", "c.glb"]);
     expect(budget.over.get("d.glb")).toBe("with it the room's model files come to 8 MiB, 2045 KiB over the 6 MiB all of a room's models can be");
+  });
+
+  it("pieces, points and image pixels: each has a room total, said with the numbers when a model takes the room over it", () => {
+    const one = new Map([["a.glb", 1]]);
+    const placed = (times: number) => new Map([["a.glb", times], ["b.glb", 1]]);
+    const pieces = new Map([["a.glb", meta(10, 1000, { pieces: 100 })], ["b.glb", meta(10, 1000, { pieces: 1 })]]);
+    expect(budgetModels(placed(2), pieces).over.size).toBe(0);
+    // Exactly at the limit is drawn.
+    expect(budgetModels(new Map([["a.glb", 3]]), pieces).over.size).toBe(0);
+    expect(budgetModels(placed(4), pieces).over.get("a.glb")).toBe("with it the room's models come to 400 separate pieces (placed 4 times, 100 each), 100 over the 300 all of a room's models can have");
+    expect([...budgetModels(placed(4), pieces).drawn.keys()]).toEqual(["b.glb"]);
+    const points = new Map([["a.glb", meta(10, 1000, { vertices: 60_000 })], ["b.glb", meta(10, 1000, { vertices: 30_001 })]]);
+    expect(budgetModels(placed(2), points).over.get("b.glb")).toBe("with it the room's models come to 150001 points (vertices), 1 over the 150000 all of a room's models can have");
+    expect(budgetModels(placed(3), points).over.get("a.glb")).toContain("180000 points (vertices) (placed 3 times, 60000 each), 30000 over the 150000");
+    // Images are held once for a file, however often it is placed.
+    const full = MODEL_LIMITS.imagePixels;
+    const pixels = new Map(["a.glb", "b.glb", "c.glb"].map((name) => [name, meta(10, 1000, { pixels: name === "c.glb" ? 1 : full })]));
+    expect(budgetModels(new Map([["a.glb", 5], ["b.glb", 5]]), pixels).over.size).toBe(0);
+    expect(budgetModels(new Map([["a.glb", 1], ["b.glb", 1], ["c.glb", 1]]), pixels).over.get("c.glb")).toBe(`with it the room's models come to ${2 * full + 1} image pixels, 1 over the ${MODEL_LIMITS.roomImagePixels} all of a room's models can have`);
+    expect(budgetModels(one, pixels)).toMatchObject({ pieces: 1, vertices: 3, pixels: full });
   });
 
   const scene = (): HomeScene => ({
@@ -183,7 +283,7 @@ describe("the room's totals", () => {
 
 describe("a scene that places models", () => {
   const room = (objects: HomeScene["objects"]): HomeScene => ({ version: 1, room: { size: [6, 3, 6], floor: "#a9825b", walls: "#d9cdb6" }, objects });
-  const fern: HomeModelMeta = { bytes: 2048, triangles: 300, size: [0.6, 1.2, 0.6], min: [-0.3, 0, -0.3] };
+  const fern: HomeModelMeta = { bytes: 2048, triangles: 300, pieces: 2, vertices: 400, pixels: 0, size: [0.6, 1.2, 0.6], min: [-0.3, 0, -0.3] };
 
   it("a model is one more thing a part can be, placed like a shape of its file's size, and it carries what is put on it", () => {
     const scene = room([{ id: "fern", model: "fern.glb", at: [1, 0, 1], scale: 2 }, { id: "bird", shape: "box", size: [0.1, 0.1, 0.1], on: "fern" }]);
@@ -262,8 +362,20 @@ describe("model files in home/assets/", () => {
     writeFileSync(join(assets, "outside.glb"), makeGlb({ doc: (doc) => { doc.buffers[0].uri = "https://example.com/a.bin"; } }));
     writeFileSync(join(assets, "Not-A-Name.GLB"), good);
     const listed = names();
-    expect(listed.models.map(({ name, model }) => [name, model])).toEqual([["fern.glb", { bytes: good.length, triangles: 12, size: [2, 4, 1], min: [10, 0, 0] }]]);
+    expect(listed.models.map(({ name, model }) => [name, model])).toEqual([["fern.glb", { bytes: good.length, triangles: 12, pieces: 1, vertices: 3, pixels: 0, size: [2, 4, 1], min: [10, 0, 0] }]]);
     expect([...listed.refusedModels.keys()]).toEqual(["cut.glb", "heavy.glb", "outside.glb"]);
+    // The reviewer's three files, on disk: each refused with its numbers. The image's header lies past the file's first read.
+    writeFileSync(join(assets, "pieces.glb"), manyPieces());
+    writeFileSync(join(assets, "points.glb"), manyPoints());
+    writeFileSync(join(assets, "pixels.glb"), withImage(pngHeader(16_000, 16_000), "image/png", (doc) => { doc.extras = "x".repeat(MODEL_LIMITS.jsonBytes - 2_000); }));
+    writeFileSync(join(assets, "skin.glb"), withImage(pngHeader(512, 256), "image/png", (doc) => { doc.extras = "x".repeat(MODEL_LIMITS.jsonBytes - 2_000); }));
+    const second = names();
+    expect(second.refusedModels.get("pieces.glb")).toContain("20000 separate pieces, 19900 over the 100");
+    expect(second.refusedModels.get("points.glb")).toContain("18000000 points (vertices) together, 17940000 over the 60000");
+    expect(second.refusedModels.get("pixels.glb")).toContain("16000×16000 pixels, 13952 over the 2048 a side can be");
+    expect(second.models.find(({ name }) => name === "skin.glb")!.model.pixels).toBe(512 * 256);
+    for (const name of ["pieces.glb", "points.glb", "pixels.glb"]) { expect(readHomeModel(workspace, name)).toBeUndefined(); rmSync(join(assets, name)); }
+    rmSync(join(assets, "skin.glb"));
     expect(listed.refusedModels.get("heavy.glb")).toContain("1 over the 20000");
     writeFileSync(join(assets, "big.glb"), makeGlb({ extra: new Uint8Array(MODEL_LIMITS.fileBytes) }));
     expect(names().refusedModels.get("big.glb")).toMatch(/^it is 2 MiB, \d+ KiB over the 2 MiB a model file can be$/);
@@ -336,7 +448,7 @@ describe("model files in home/assets/", () => {
     expect(view.problems).toBeUndefined();
     expect(view.starter).toBe(false);
     expect(view.warnings).toHaveLength(2);
-    expect(view.models).toEqual({ "fern.glb": { bytes: good.length, triangles: 12, size: [2, 4, 1], min: [10, 0, 0], version: expect.stringMatching(/^[a-f0-9]{16}$/) } });
+    expect(view.models).toEqual({ "fern.glb": { bytes: good.length, triangles: 12, pieces: 1, vertices: 3, pixels: 0, size: [2, 4, 1], min: [10, 0, 0], version: expect.stringMatching(/^[a-f0-9]{16}$/) } });
     // The file put right: a new revision, and both are drawn.
     const revision = view.revision;
     writeFileSync(join(assets, "cut.glb"), good);
@@ -366,10 +478,10 @@ describe("model files in home/assets/", () => {
         const out = result.content.flatMap((c) => c.type === "text" ? [c.text] : []).join("\n");
         expect(result.content.every((c) => c.type === "text")).toBe(true);
         expect(out).toContain("home_check: home/scene.json: no problems, 1 warning.");
-        expect(out).toContain(`- fern.glb: ${Math.ceil(good.length / 1024)} KiB, 2×4×1 m (width × height × depth, before scale), 12 triangles; placed 2 times`);
-        expect(out).toContain("- spare.glb: 1 KiB, 2×4×1 m (width × height × depth, before scale), 1 triangle; not placed");
+        expect(out).toContain(`- fern.glb: ${Math.ceil(good.length / 1024)} KiB, 2×4×1 m (width × height × depth, before scale), 12 triangles in 1 piece, 3 points; placed 2 times`);
+        expect(out).toContain("- spare.glb: 1 KiB, 2×4×1 m (width × height × depth, before scale), 1 triangle in 1 piece, 3 points; not placed");
         expect(out).toContain("- ext.glb: cannot be used: it uses 2 glTF extensions (KHR_draco_mesh_compression, and 1 the home has no name for)");
-        expect(out).toContain(`Drawn in this scene: 24 triangles of 50000, ${Math.ceil(good.length / 1024)} KiB of 6 MiB (one model: at most 20000 triangles and 2 MiB).`);
+        expect(out).toContain(`Drawn in this scene: 24 triangles of 50000, 2 pieces of 300, 6 points of 150000, ${Math.ceil(good.length / 1024)} KiB of 6 MiB (one model: at most 20000 triangles, 100 pieces, 60000 points and 2 MiB).`);
         expect(out).toContain('objects[2] "ext": model "ext.glb" is in home/assets/ but cannot be used');
         expect(out).not.toContain(marker);
         expect(out.length).toBeLessThan(6000);

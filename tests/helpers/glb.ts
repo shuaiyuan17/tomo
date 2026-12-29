@@ -85,3 +85,26 @@ export function makeCubeGlb(side: number, rgb: [number, number, number], doc?: (
   doc?.(made);
   return packGlb(made, Buffer.concat([points, order]));
 }
+
+/** The first bytes of a PNG that says it is `width` by `height`: its signature and IHDR, and no picture after them. */
+export function pngHeader(width: number, height: number): Buffer {
+  const head = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(head);
+  head.writeUInt32BE(13, 8); head.write("IHDR", 12, "latin1");
+  head.writeUInt32BE(width, 16); head.writeUInt32BE(height, 20);
+  head.writeUInt8(8, 24); head.writeUInt8(6, 25);
+  return head;
+}
+/** The first bytes of a JPEG that says it is `width` by `height`, after an application block of `before` bytes. */
+export function jpegHeader(width: number, height: number, before = 16): Buffer {
+  const app = Buffer.alloc(4 + before); app.writeUInt16BE(0xffe0, 0); app.writeUInt16BE(2 + before, 2);
+  const frame = Buffer.alloc(11); frame.writeUInt16BE(0xffc0, 0); frame.writeUInt16BE(9, 2); frame.writeUInt8(8, 4); frame.writeUInt16BE(height, 5); frame.writeUInt16BE(width, 7);
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), app, frame]);
+}
+/** The first bytes of a WebP (the extended form) that says it is `width` by `height`. */
+export function webpHeader(width: number, height: number): Buffer {
+  const head = Buffer.alloc(30);
+  head.write("RIFF", 0, "latin1"); head.writeUInt32LE(22, 4); head.write("WEBPVP8X", 8, "latin1"); head.writeUInt32LE(10, 16);
+  head.writeUIntLE(width - 1, 24, 3); head.writeUIntLE(height - 1, 27, 3);
+  return head;
+}

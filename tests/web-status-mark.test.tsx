@@ -81,9 +81,9 @@ describe("the Tasks rail's state marks", () => {
   it("only the running mark moves: a loop on its halo, which is still there when motion is off", () => {
     const css = readFileSync(new URL("../web/src/styles.css", import.meta.url), "utf8");
     expect(ALL.filter((status) => html(status).includes("status-breathe"))).toEqual(["running"]);
-    // The dot is 6 px in both states at work. The halo rests at the ring's inner edge (6 + 2 × 1.8 = 9.6 px) and breathes inwards, so it never covers the ring.
+    // The dot is 6 px in both states at work. The halo rests half a pixel inside the ring's inner edge (6 + 2 × 1.3 = 8.6 px, the edge at 9.6) and breathes inwards, so it never touches the ring.
     for (const status of ["running", "active"] as const) expect(html(status)).toContain("size-1.5");
-    expect(html("running")).toContain("[--halo:-1.8px] [--halo-swell:0.75]");
+    expect(html("running")).toContain("[--halo:-1.3px] [--halo-swell:0.84]");
     expect(css).toMatch(/50% \{ transform: scale\(var\(--halo-swell, 1\.35\)\);/);
     expect(/\.status-breathe::after \{([^}]*)\}/.exec(css)?.[1]).toMatch(/inset: var\(--halo, -3px\);/);
     expect(css).toMatch(/--animate-breathe: status-breathe 2s ease-in-out infinite;/);

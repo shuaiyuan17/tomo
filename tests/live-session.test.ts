@@ -2953,7 +2953,9 @@ describe("LiveSession tool calls, from the call to its result", () => {
     const seen: Array<Record<string, unknown>> = [];
     const unsubscribe = watchBus.subscribe((e) => {
       if ((e.type !== "tool.start" && e.type !== "tool.end") || e.sessionKey !== key) return;
-      const { sessionKey: _key, ts: _ts, ...rest } = e as unknown as Record<string, unknown>;
+      const rest: Record<string, unknown> = { ...e };
+      delete rest.sessionKey;
+      delete rest.ts;
       seen.push("durationMs" in rest ? { ...rest, durationMs: typeof rest.durationMs } : rest);
     });
     return { seen, unsubscribe };

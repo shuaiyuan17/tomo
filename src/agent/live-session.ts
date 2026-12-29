@@ -38,6 +38,7 @@ import { McpAuthRefresher, type McpAuthRefreshOutcome } from "./mcp-auth-refresh
 import { isAgentErrorResponse } from "./delivery-pipeline.js";
 import { prepareReplyBlock, renderResponseBlocks, type ResponseBlock } from "./block-render.js";
 import { summarizeToolInput, summarizeToolResult } from "./tool-summary.js";
+import { ToolCallLog, type ToolUse } from "./tool-call-log.js";
 import { ownerToolTitle } from "../web/session-tools.js";
 import { buildContentBlocks, isTextBlock, isThinkingBlock, isToolUseBlock } from "./content-blocks.js";
 import { isTaskSystemMessage, TaskTracker, type TaskChange, type TaskSystemMessage } from "./task-tracker.js";
@@ -62,6 +63,9 @@ interface CancelsQueuedMessages { cancelAsyncMessage(uuid: string): Promise<bool
 const STOP_ANSWER_TIMEOUT_MS = 5_000;
 /** Said once per process: Stop then interrupts a message it could have taken out of the CLI's queue. */
 let warnedNoCancel = false;
+
+/** A `tool_result` block of a user frame. */
+interface ToolResultBlock { tool_use_id?: string; content?: unknown; is_error?: boolean }
 
 /** The CLI's account of a queued command (untyped in the SDK; shape as observed on the CLI of SDK 0.3.357). */
 interface CommandLifecycleFrame { type: "command_lifecycle"; command_uuid?: string; state?: string }
@@ -295,15 +299,7 @@ export class LiveSession implements RuntimeSession {
   private onAgentStarted: LiveSessionSettings["onAgentStarted"];
   private onToolAnswered: LiveSessionSettings["onToolAnswered"];
   private onToolContent: LiveSessionSettings["onToolContent"];
-  // tool_use_id → tool name, to label tool_result log lines (the result event
-  // carries only the use id).
-  private pendingToolNames = new Map<string, string>();
-  /** Main-thread tool_use id → the reply context of the turn that issued it. */
-  private pendingToolTurns = new Map<string, ReplyContext>();
-  /** tool_use_id → start time, for tool.end durations on the watch bus. */
-  private pendingToolStarts = new Map<string, number>();
-  /** Agent tool_use id → subagent_type, so a subagent's tool logs can name which agent ran them. */
-  private subagentTypeById = new Map<string, string>();
+  private readonly toolLog = new ToolCallLog();
   private activityTimer: ReturnType<typeof setTimeout> | null = null;
   /**
    * Depth of in-flight `onBlock` delivery. While > 0 the inactivity timer is
@@ -903,7 +899,7 @@ export class LiveSession implements RuntimeSession {
     // agent folds the result into its reply.
     const parentToolUseId = (event as { parent_tool_use_id?: string | null }).parent_tool_use_id ?? null;
     if (parentToolUseId) {
-      this.logSubagentEvent(event, this.subagentTypeById.get(parentToolUseId) ?? "subagent");
+      this.logSubagentEvent(event, this.toolLog.agentOf(parentToolUseId));
       return;
     }
 
@@ -976,15 +972,7 @@ export class LiveSession implements RuntimeSession {
           await this.shipBlock(thinking, at, record?.shipped);
         } else if (isToolUseBlock(block)) {
           this.usage.noteToolUse();
-          if (block.id) this.pendingToolNames.set(block.id, block.name);
-          const issuer = this.currentRequest?.replyContext;
-          if (block.id && issuer) this.pendingToolTurns.set(block.id, issuer);
-          if (block.id && (block.name === "Agent" || block.name === "Task")) {
-            const subType = (block.input as { subagent_type?: string } | undefined)?.subagent_type;
-            if (subType) this.subagentTypeById.set(block.id, subType);
-          }
-          log.info({ tool: block.name }, summarizeToolInput(block.name, block.input));
-          this.publishToolStart(block);
+          this.toolStarted(block);
           this.currentRequest?.toolCalls?.started({ id: block.id, name: block.name, input: block.input });
         }
       }
@@ -1375,17 +1363,7 @@ export class LiveSession implements RuntimeSession {
   private logSubagentEvent(event: SDKMessage, agentName: string): void {
     if (event.type === "assistant" && event.message?.content) {
       for (const block of event.message.content) {
-        if (isToolUseBlock(block)) {
-          if (block.id) this.pendingToolNames.set(block.id, block.name);
-          // A subagent can spawn a subagent: track the nested Agent/Task id so
-          // its descendants log the right agent name too.
-          if (block.id && (block.name === "Agent" || block.name === "Task")) {
-            const subType = (block.input as { subagent_type?: string } | undefined)?.subagent_type;
-            if (subType) this.subagentTypeById.set(block.id, subType);
-          }
-          log.info({ tool: block.name, agent: agentName }, summarizeToolInput(block.name, block.input));
-          this.publishToolStart(block, agentName);
-        }
+        if (isToolUseBlock(block)) this.toolStarted(block, agentName);
       }
     }
     if (event.type === "user" && event.message?.content && Array.isArray(event.message.content)) {
@@ -1688,16 +1666,8 @@ export class LiveSession implements RuntimeSession {
     } catch (err) { log.warn({ err, session: this.sessionKey, toolUseId }, "Could not move the task to the background"); return false; }
   }
 
-  /** Recent Bash commands by tool_use id (bounded), for the web task view's full command. */
-  private toolCommands = new Map<string, string>();
-  private rememberCommand(block: { id?: string; name: string; input?: Record<string, unknown> }): void {
-    const command = block.input?.command;
-    if (!block.id || block.name !== "Bash" || typeof command !== "string") return;
-    this.toolCommands.set(block.id, command.slice(0, 64 * 1024));
-    if (this.toolCommands.size > 256) this.toolCommands.delete(this.toolCommands.keys().next().value!);
-  }
   /** The full command of a Bash tool call seen in this session, if remembered. */
-  getToolCommand(toolUseId: string): string | undefined { return this.toolCommands.get(toolUseId); }
+  getToolCommand(toolUseId: string): string | undefined { return this.toolLog.command(toolUseId); }
 
   private publishTasks(change: TaskChange | undefined): void {
     if (!change || !this.sessionKey) return;
@@ -1707,12 +1677,10 @@ export class LiveSession implements RuntimeSession {
     });
   }
 
-  private publishToolStart(
-    block: { id?: string; name: string; input?: Record<string, unknown> },
-    agent?: string,
-  ): void {
-    this.rememberCommand(block);
-    if (block.id) this.pendingToolStarts.set(block.id, Date.now());
+  /** A call was made, on the main thread or by the subagent `agent`: on record until its result, logged, and on the watch bus. */
+  private toolStarted(block: ToolUse, agent?: string): void {
+    this.toolLog.started(block, agent ? undefined : this.currentRequest?.replyContext);
+    log.info({ tool: block.name, ...(agent ? { agent } : {}) }, summarizeToolInput(block.name, block.input));
     const title = this.sessionKey && isDmSessionKey(this.sessionKey) ? ownerToolTitle(block.name, block.input) : undefined;
     watchBus.publish({
       type: "tool.start",
@@ -1728,42 +1696,47 @@ export class LiveSession implements RuntimeSession {
   private logToolResults(content: unknown[], agent?: string, structured?: unknown): void {
     for (const block of content) {
       if (block && typeof block === "object" && "type" in block && block.type === "tool_result") {
-        const tr = block as { tool_use_id?: string; content?: unknown; is_error?: boolean };
-        const name = tr.tool_use_id ? this.pendingToolNames.get(tr.tool_use_id) : undefined;
-        const startedAt = tr.tool_use_id ? this.pendingToolStarts.get(tr.tool_use_id) : undefined;
-        const issuer = tr.tool_use_id ? this.pendingToolTurns.get(tr.tool_use_id) : undefined;
-        if (tr.tool_use_id) {
-          this.pendingToolTurns.delete(tr.tool_use_id);
-          this.pendingToolNames.delete(tr.tool_use_id);
-          this.pendingToolStarts.delete(tr.tool_use_id);
-          this.subagentTypeById.delete(tr.tool_use_id);
-          try { this.onToolAnswered?.(tr.tool_use_id, tr.is_error === true); } catch (err) { log.warn({ err, session: this.sessionKey }, "Tool-answered callback threw"); }
-          if (!agent) this.onToolContent?.(tr.tool_use_id, tr.content, [content, structured]);
-          if (!agent) this.currentRequest?.toolCalls?.answered({ id: tr.tool_use_id, isError: tr.is_error === true, content: tr.content });
-        }
-        const summary = summarizeToolResult(tr.content, name);
-        log.info(
-          { tool: name ?? "?", ...(tr.is_error ? { is_error: true } : {}), ...(agent ? { agent } : {}) },
-          `${tr.is_error ? "[ERR] " : ""}${name ?? "?"} result: ${summary}`,
-        );
-        if (tr.is_error) this.mcpAuthRefresher.report(name, summary);
-        watchBus.publish({
-          type: "tool.end",
-          ...(this.sessionKey ? { sessionKey: this.sessionKey } : {}),
-          tool: name ?? "?",
-          ...(tr.tool_use_id ? { toolUseId: tr.tool_use_id } : {}),
-          ok: !tr.is_error,
-          ...(startedAt !== undefined ? { durationMs: Date.now() - startedAt } : {}),
-          ...(agent ? { agent } : {}),
-        });
-        // Attributed to a turn only when that turn's own Bash call produced
-        // it and the turn is still the one running.
-        const turn = !agent && name === "Bash" && issuer !== undefined && issuer === this.currentRequest?.replyContext
-          ? issuer : undefined;
-        const command = name === "Bash" && tr.tool_use_id ? this.toolCommands.get(tr.tool_use_id) : undefined;
-        this.onToolResult?.(name ?? "?", tr.content, tr.is_error === true, turn, ...(command !== undefined && startedAt !== undefined ? [{ command, startedAt }] : []));
+        this.toolAnswered(block as ToolResultBlock, agent, [content, structured]);
       }
     }
+  }
+
+  /** A call's result came, the main thread's or the subagent `agent`'s: its listeners hear, then the log, the watch bus and `onToolResult`. */
+  private toolAnswered(result: ToolResultBlock, agent: string | undefined, record: readonly unknown[]): void {
+    const id = result.tool_use_id;
+    const call = id ? this.toolLog.answered(id) : undefined;
+    if (id) this.tellToolAnswered(id, result, agent === undefined ? record : undefined);
+    const name = call?.name;
+    const label = name ?? "?";
+    const summary = summarizeToolResult(result.content, name);
+    log.info(
+      { tool: label, ...(result.is_error ? { is_error: true } : {}), ...(agent ? { agent } : {}) },
+      `${result.is_error ? "[ERR] " : ""}${label} result: ${summary}`,
+    );
+    if (result.is_error) this.mcpAuthRefresher.report(name, summary);
+    watchBus.publish({
+      type: "tool.end",
+      ...(this.sessionKey ? { sessionKey: this.sessionKey } : {}),
+      tool: label,
+      ...(id ? { toolUseId: id } : {}),
+      ok: !result.is_error,
+      ...(call ? { durationMs: Date.now() - call.startedAt } : {}),
+      ...(agent ? { agent } : {}),
+    });
+    // Attributed to a turn only when that turn's own Bash call produced
+    // it and the turn is still the one running.
+    const turn = !agent && name === "Bash" && call?.issuer !== undefined && call.issuer === this.currentRequest?.replyContext
+      ? call.issuer : undefined;
+    this.onToolResult?.(label, result.content, result.is_error === true, turn, ...(call?.shell ? [call.shell] : []));
+  }
+
+  /** Who hears that call `id` was answered. `mainThreadRecord`: what its transcript line holds, for a main-thread call. */
+  private tellToolAnswered(id: string, result: ToolResultBlock, mainThreadRecord: readonly unknown[] | undefined): void {
+    const failed = result.is_error === true;
+    try { this.onToolAnswered?.(id, failed); } catch (err) { log.warn({ err, session: this.sessionKey }, "Tool-answered callback threw"); }
+    if (!mainThreadRecord) return;
+    this.onToolContent?.(id, result.content, mainThreadRecord);
+    this.currentRequest?.toolCalls?.answered({ id, isError: failed, content: result.content });
   }
 
   private joinRequest(req: MessageRequest, echoed: boolean): void {

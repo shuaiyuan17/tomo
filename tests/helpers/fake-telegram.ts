@@ -277,14 +277,18 @@ export class FakeTelegramApi {
   async fetchFile(url: string, client?: number): Promise<Response> {
     const prefix = `https://api.telegram.org/file/bot${this.token}/`;
     if (!url.startsWith(prefix)) throw new Error(`no network in tests: ${url}`);
+    let hook: CallHook | undefined;
     if (client !== undefined) {
       if (this.dead.has(client)) return await new Promise(() => {});
-      this.onCall?.({ method: "download", payload: { url }, client });
+      hook = this.onCall?.({ method: "download", payload: { url }, client }) ?? undefined;
       if (this.dead.has(client)) return await new Promise(() => {});
     }
     if (this.held) await new Promise<void>((resolve) => { this.held!.push(resolve); });
     const filePath = url.slice(prefix.length);
     const file = [...this.files.values()].find((f) => f.path === filePath);
+    // Served: a kill now (`CallHook.after`) is a process that died with the file on its way, as for any call carried out.
+    hook?.after?.();
+    if (client !== undefined && this.dead.has(client)) return await new Promise(() => {});
     return file ? new Response(new Uint8Array(file.bytes)) : new Response("Not Found", { status: 404 });
   }
 

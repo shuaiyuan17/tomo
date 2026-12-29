@@ -3207,9 +3207,53 @@ describe("LiveSession: what a turn's reply holds", () => {
     session.close();
   });
 
+  describe("a steer that missed the turn, after that turn's result", () => {
+    /** A turn that ends on `frames` and its result, with a steer that missed it left to run its own. */
+    async function afterTurn(frames: AnyEvent[]) {
+      const made = makeSession();
+      const first = settled(made.session.send({ text: "one" }));
+      await flushMicrotasks();
+      const steered = settled(made.session.steer({ text: "two" }));
+      await flushMicrotasks();
+      for (const frame of frames) made.harness.pushEvent(frame);
+      made.harness.pushEvent(resultEvent());
+      return { ...made, first: await first, steered };
+    }
+
+    it("the turn's model frames do not count as work of the steer's turn", async () => {
+      const { session, harness, first, steered } = await afterTurn([assistantEvent("Answer one.")]);
+      expect(first).toEqual({ value: "Answer one." });
+      harness.pushEvent(apiError("API Error: 529", "overloaded"));
+      harness.pushEvent({ ...resultEvent(), is_error: true });
+      const { error } = await steered as { error: unknown };
+      expect((error as InstanceType<typeof SdkResultError>).apiError).toEqual({ kind: "overloaded", nothingRan: true });
+      session.close();
+    });
+
+    it("the turn's API error does not fail the steer's turn", async () => {
+      const { session, harness, first, steered } = await afterTurn([apiError("API Error: 500", "server_error")]);
+      expect(first).toHaveProperty("error");
+      harness.pushEvent({ ...resultEvent(), result: "Fine." });
+      await expect(steered).resolves.toEqual({ value: "Fine." });
+      session.close();
+    });
+
+    it("the turn's frames do not make an empty result the steer's own", async () => {
+      const { session, harness, first, steered } = await afterTurn([assistantEvent("Answer one.")]);
+      expect(first).toEqual({ value: "Answer one." });
+      harness.pushEvent({ ...resultEvent(), num_turns: 0, result: "" });
+      await flushMicrotasks(20);
+      expect(session.isBusy()).toBe(true);
+      harness.pushEvent(assistantEvent("Answer two."));
+      harness.pushEvent(resultEvent());
+      await expect(steered).resolves.toEqual({ value: "Answer two." });
+      session.close();
+    });
+  });
+
   describe("frames that reached no request, then a message", () => {
-    // A turn of the CLI's own with no target, whose result is not counted
-    // (a resume-time task notification), leaves its frames behind.
+    // Frames arrive while the session has no request, and no result of
+    // theirs comes before the next message is sent.
     it.each([
       ["its text is not in the message's reply", [assistantEvent("Nobody's words.")], [assistantEvent("Mine.")], { value: "Mine." }],
       ["its API error does not fail the message's turn", [apiError("API Error: 500", "server_error")], [{ ...resultEvent(), result: "Fine." }], { value: "Fine." }],
@@ -3253,6 +3297,9 @@ describe("LiveSession: what a turn's reply holds", () => {
       session.close();
     });
 
+    // Known wrong, recorded so a fix shows up here: the block was not this
+    // turn's, so the turn said nothing and should resolve EMPTY_REPLY. When
+    // the start of a turn clears the mark, change the expectation.
     it("a thinking block dropped there still makes the message's empty turn a silent one", async () => {
       const { session, harness } = makeSession();
       harness.pushEvent(hiddenThinking("a reply written in thinking"));

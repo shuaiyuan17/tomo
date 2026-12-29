@@ -23,6 +23,7 @@ import { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import { PushService } from "../push/service.js";
 import { KeychainBackend } from "../credentials/store.js";
 import type { ShellCall } from "../runtime/session.js";
+import { webSessionId } from "../web/owner.js";
 import { dmSessionKeyForIdentity, isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
 import { SpaceStore } from "../spaces/store.js";
 import { spaceContextFor } from "../spaces/context.js";
@@ -240,7 +241,7 @@ export function buildAgentParts(state: AgentState) {
     },
     noticeHandedOver: (outlet) => doorbell.recorded(outlet),
     recordSpaceNotice: (spaceKey, text) => sessions.append(spaceKey, { role: "assistant", content: `[proactive] ${text}`, channel: DOORBELL_CHANNEL_NAME, timestamp: Date.now() }),
-    spaceNoticeRecorded: (text) => doorbell.pushAlone(text),
+    spaceNoticeRecorded: (spaceKey, text) => doorbell.pushAlone(text, webSessionId(spaceKey)),
   });
   const sandboxReload = new GroupSandboxReload(CONFIG_PATH, config, (notice) => {
     const t = ownerT("permissions");
@@ -541,7 +542,7 @@ export function buildAgentParts(state: AgentState) {
     pushReply: (sessionKey, text) => {
       const target = router.dmReplyTarget(sessionKey);
       const channel = target && getChannel(target.channelName);
-      doorbell.pushReply(text, channel && { channel, chatId: target.chatId });
+      doorbell.pushReply(text, channel && { channel, chatId: target.chatId }, isSpaceSessionKey(sessionKey) ? webSessionId(sessionKey) : undefined);
     },
     recordTurnOutcome: (sessionKey, outcome, source) => {
       if (!turnRan(outcome)) return;

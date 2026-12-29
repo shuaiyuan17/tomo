@@ -17,6 +17,8 @@ interface PushedMessage {
   /** The answer to what the owner asked in the app, not something sent unasked. */
   reply?: boolean;
   waiting?: WaitingTask;
+  /** The space it was said in (its web session id), so the app opens that space. */
+  space?: string;
 }
 
 /** What the chat gets when a phone could not be reached: the text, the doorbell's line, or nothing. */
@@ -76,6 +78,7 @@ export class PushBell {
     const phones = await this.deps.service.push({
       kind, body: message.text,
       ...(message.waiting ? { title: message.waiting.title, task: message.waiting.id } : {}),
+      ...(message.space ? { space: message.space } : {}),
     }, giveUp);
     const sent = phones.some((phone) => phone.outcome === "sent");
     const missed = phones.filter((phone) => phone.outcome === "failed" || phone.outcome === "refused").map((phone) => phone.device);
@@ -87,7 +90,9 @@ export class PushBell {
     if (enough) return;
     try {
       await fallback.send();
-      this.missing = new Set(missed);
+      // Only a chat that was told: a push with no chat behind it (a space's) says nothing there,
+      // so the phone's next miss is still news to the chat.
+      if (fallback.with !== "nothing") this.missing = new Set(missed);
     } catch (err) {
       log.warn({ error: errorMessage(err) }, "Push: the chat could not be reached either (the message itself is in the conversation)");
     }

@@ -715,7 +715,7 @@ export interface WebBootstrap extends WebCatalog {
   /** Every visible session's tasks; replaces the client's whole task list. */
   tasks: WebTask[];
   /** Absent on older daemons. `homePage`: SHA-256 of the embedded room page, GET /home/page. */
-  capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number; shelfDelete?: boolean; shelfPin?: boolean; shelfAsk?: boolean; todoActions?: boolean; todoAsk?: boolean; takeover?: boolean };
+  capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number; shelfDelete?: boolean; shelfPin?: boolean; shelfAsk?: boolean; todoActions?: boolean; todoAsk?: boolean; takeover?: boolean; spaces?: boolean };
   /** The latest compact request, so a reload still shows it. */
   compact?: WebCompactState;
   /** `externalOrigin`: `web.externalOrigin` (the Tailscale Serve address) when set, where a copied link points; absent on older daemons. */

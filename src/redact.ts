@@ -336,7 +336,10 @@ const TEXT_SECRET_PATTERNS: Array<[RegExp, string]> = [
   // A credential in a URL's userinfo: `postgres://admin:S3cret@host`. Keeps
   // the scheme and username, drops the password. Connection strings reach the
   // log under ordinary field names (`dbUrl`) no name rule can catch.
-  [/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+):[^\s:/@]+@/gi, "$1:***@"],
+  // A scheme is looked for once per run of scheme characters, and only in a
+  // run that ends in `://`: tried from every word in a long dotted or dashed
+  // run, it costs the square of the run's length.
+  [/(?<![a-z0-9+.-])(?=[a-z0-9+.-]*:\/\/)([a-z0-9+.-]*?)\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+):[^\s:/@]+@/gi, "$1$2:***@"],
   // `Authorization: <scheme> <credential>` / `Cookie: <value>`, quoted form.
   // Inside quotes the key is unambiguous, so the whole value goes whatever it
   // looks like.

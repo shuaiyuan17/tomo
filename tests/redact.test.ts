@@ -10,6 +10,7 @@ import {
   redactSecrets,
   scrubSecretValues,
 } from "../src/redact.js";
+import { growthOverFourfold, LONG_RUN_UNITS, randomStrings } from "./helpers/long-input.js";
 
 // A token shaped like a real Telegram one. Long enough that `***` + last four
 // is meaningfully different from the whole thing.
@@ -541,5 +542,34 @@ describe("logger redaction", () => {
       vi.resetModules();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("scrubSecretValues on long unbroken text", () => {
+  it("a URL's password is cut as the pattern that tried every word as a scheme cut it", () => {
+    // Pieces no other rule reads, so the one rule is compared alone.
+    const pieces = ["a", "b", "1", ".", "-", "+", "_", ":", "/", "://", "@", " ", "\n", "x:y@", "A", "ab://u:pw@h", ","];
+    for (const seed of [1, 2, 3]) for (const text of randomStrings(pieces, 30_000, 16, seed)) {
+      expect(scrubSecretValues(text), JSON.stringify(text)).toBe(text.replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+):[^\s:/@]+@/gi, "$1:***@"));
+    }
+  });
+
+  const long = "x".repeat(5000);
+  it.each([
+    ["at the start", "postgres://admin:PASSW0RDx@host/db and more"],
+    ["at the end", "connect postgres://admin:PASSW0RDx@host"],
+    ["on a later line", "one\nurl=postgres://admin:PASSW0RDx@host\nthree"],
+    ["after a dotted run that is not its scheme", `1.2.${"a.".repeat(2500)}git+ssh://admin:PASSW0RDx@host`],
+    ["with a scheme that follows a digit and a dot", "1.http://admin:PASSW0RDx@host"],
+    ["after a long run of other text", `${long} https://admin:PASSW0RDx@host`],
+    ["twice in a row", "a://u:PASSW0RDx@h b://u:PASSW0RDx@h"],
+    ["twice with nothing between", "a://u:PASSW0RDx@b://u:PASSW0RDx@h"],
+    ["in upper case", "HTTPS://Admin:PASSW0RDx@HOST"],
+  ])("a URL's password is cut %s", (_where, text) => {
+    expect(scrubSecretValues(text)).not.toContain("PASSW0RDx");
+  });
+
+  it.each(LONG_RUN_UNITS)("takes time in step with the length of a run of %j", (unit) => {
+    expect(growthOverFourfold(scrubSecretValues, unit)).toBeLessThan(8);
   });
 });

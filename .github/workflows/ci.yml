@@ -9,10 +9,13 @@ on:
   workflow_call:
 
 # A new push to a PR cancels the run still going for its previous commit.
-# Runs on main are never cancelled or replaced: each gets its own group (run_id),
-# so every merge keeps its own result.
+# On main a run that has started always finishes, and of the merges that come
+# while it runs only the newest gets a run of its own: it has the ones between
+# in it, they were checked as pull requests, and their runs would only take
+# the runners from the pull requests waiting. A release's run
+# (workflow_call) shares no group and is never replaced.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && 'main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Read the code, nothing more: no job here writes to the repository.
@@ -70,13 +73,22 @@ jobs:
             node scripts/weakened-tests.mjs --base HEAD^1
           fi
 
+  # The unit tests, in three parts per Node version, each on a runner of its
+  # own: one runner took 400 s for them, and with coverage was the slowest job
+  # of the run. vitest splits the files by a hash of their paths, which is not
+  # by time: of two parts one took 274 s and the other 186 s.
   test:
+    name: test (${{ matrix.node-version }}, ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
     strategy:
+      # A part that fails does not stop the others: what they find is wanted
+      # too, and a part cancelled leaves no coverage to put together.
+      fail-fast: false
       matrix:
         node-version: [24, 26]
+        shard: [1, 2, 3]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,14 +103,62 @@ jobs:
 
       - run: npm ci
       - run: npm run build
-      # Coverage is uploaded from one version only, so only that one pays for
-      # the instrumentation.
-      - run: npm run test:coverage
+      # Coverage is taken on one version only, so only that one pays for the
+      # instrumentation. A part's coverage is not the suite's: the floor is
+      # held by the `coverage` job, over the parts put together, and switched
+      # off here.
+      - run: >-
+          npm run test:coverage -- --shard=${{ matrix.shard }}/3
+          --reporter=default --reporter=blob --outputFile.blob=blob/${{ matrix.shard }}.json
+          --coverage.reporter=text-summary
+          --coverage.thresholds.statements=0 --coverage.thresholds.branches=0
+          --coverage.thresholds.functions=0 --coverage.thresholds.lines=0
         if: matrix.node-version == 24
-      - run: npm test
+      - run: npm test -- --shard=${{ matrix.shard }}/3
         if: matrix.node-version != 24
-      - name: Upload coverage
+      - name: Upload this part's results and coverage
         if: matrix.node-version == 24
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-blob-${{ matrix.shard }}
+          path: blob/
+          if-no-files-found: error
+          # Kept for the days in which only the failed jobs may be run again:
+          # the `coverage` job then still finds the parts that were not.
+          retention-days: 7
+
+  # The coverage floor (vitest.config.ts), over the parts of `test` on
+  # Node 24 put together: it runs no test, it merges what they recorded.
+  coverage:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-blob-*
+          path: blob/
+          merge-multiple: true
+      # A part missing would read as code not covered, not as a part missing.
+      - name: All three parts are here
+        run: |
+          for part in 1 2 3; do
+            [ -s "blob/$part.json" ] || { echo "::error::the results of part $part/3 are missing"; exit 1; }
+          done
+      - name: Coverage of all parts, against the floor
+        run: npx vitest run --merge-reports=blob --coverage
+      - name: Upload coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
@@ -217,12 +277,12 @@ jobs:
       - run: npm run smoke:install
 
   # The browser tests run beside the unit tests, split over runners. Each
-  # runner runs its files one at a time (vitest.e2e.config.ts), and the Home
-  # files' software WebGL gets a runner of its own instead of starving the
-  # chat tests. Measured: the three chat files ≈210 s together (two runners),
-  # home + home-real ≈150 s, the rest ≈1450 s, which vitest shards by file
-  # over five runners (≈160 to 360 s each). "other" is everything not
-  # named elsewhere, so a new e2e file is never left out.
+  # runner runs its files one at a time (vitest.e2e.config.ts). The files of
+  # each group are in tests/e2e/ci-groups.json, put together by how long each
+  # takes (about 1800 s in all; shelf.e2e.ts alone is 240 s, and the other
+  # groups are filled to 200 to 240 s), so the runners end together. "rest" is
+  # every file no group names, so a new e2e file is never left out;
+  # tests/e2e-ci-groups.test.ts holds this list to that file.
   e2e:
     name: e2e (${{ matrix.group }})
     runs-on: ubuntu-latest
@@ -231,23 +291,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - group: chat-1
-            files: tests/e2e/chat.e2e.ts
-          - group: chat-2
-            files: tests/e2e/chat-media.e2e.ts tests/e2e/chat-history.e2e.ts
-          - group: home
-            files: tests/e2e/home.e2e.ts tests/e2e/home-real.e2e.ts
-          - group: other-1
-            files: --exclude tests/e2e/chat.e2e.ts --exclude tests/e2e/chat-media.e2e.ts --exclude tests/e2e/chat-history.e2e.ts --exclude tests/e2e/home.e2e.ts --exclude tests/e2e/home-real.e2e.ts --shard=1/5
-          - group: other-2
-            files: --exclude tests/e2e/chat.e2e.ts --exclude tests/e2e/chat-media.e2e.ts --exclude tests/e2e/chat-history.e2e.ts --exclude tests/e2e/home.e2e.ts --exclude tests/e2e/home-real.e2e.ts --shard=2/5
-          - group: other-3
-            files: --exclude tests/e2e/chat.e2e.ts --exclude tests/e2e/chat-media.e2e.ts --exclude tests/e2e/chat-history.e2e.ts --exclude tests/e2e/home.e2e.ts --exclude tests/e2e/home-real.e2e.ts --shard=3/5
-          - group: other-4
-            files: --exclude tests/e2e/chat.e2e.ts --exclude tests/e2e/chat-media.e2e.ts --exclude tests/e2e/chat-history.e2e.ts --exclude tests/e2e/home.e2e.ts --exclude tests/e2e/home-real.e2e.ts --shard=4/5
-          - group: other-5
-            files: --exclude tests/e2e/chat.e2e.ts --exclude tests/e2e/chat-media.e2e.ts --exclude tests/e2e/chat-history.e2e.ts --exclude tests/e2e/home.e2e.ts --exclude tests/e2e/home-real.e2e.ts --shard=5/5
+        group: [shelf, chat, home, panel, media, motion, views, rest]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -262,18 +306,14 @@ jobs:
       - run: npm ci
       - run: npm run build
 
-      - name: Cache browser
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install browser
-        run: npx playwright install --with-deps chromium
+        uses: ./.github/actions/install-browser
 
       - name: Browser tests (${{ matrix.group }})
-        run: npm run test:e2e:ci -- ${{ matrix.files }}
+        run: npm run test:e2e:ci -- $(node scripts/e2e-group.mjs "$GROUP")
         # Quarantined tests (tests/e2e/quarantine.json) run in e2e (quarantine), which blocks nothing.
         env:
+          GROUP: ${{ matrix.group }}
           TOMO_E2E_QUARANTINE: skip
       - name: Upload browser evidence
         if: always()
@@ -304,15 +344,9 @@ jobs:
         run: npm ci
       - if: steps.list.outputs.files != ''
         run: npm run build
-      - name: Cache browser
-        if: steps.list.outputs.files != ''
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install browser
         if: steps.list.outputs.files != ''
-        run: npx playwright install --with-deps chromium
+        uses: ./.github/actions/install-browser
       - name: Quarantined browser tests
         if: steps.list.outputs.files != ''
         run: npm run test:e2e:ci -- ${{ steps.list.outputs.files }}
@@ -321,14 +355,15 @@ jobs:
 
   # One check to require on main: it passes only when every job it needs
   # passed. The quarantine job is not among them: a known flake never blocks.
-  # Branch protection names this job alone, so a renamed or added shard never
-  # leaves the gate pointing at a check that no longer reports. `always()`
+  # It is the one for branch protection to name, alone: a renamed or added
+  # shard then never leaves the gate pointing at a check that no longer
+  # reports. `always()`
   # keeps it from being skipped when a job it needs fails: a skipped required
   # check counts as passed.
   required:
     name: ci passed
     if: always()
-    needs: [static, test, opencode-contract, install-smoke, e2e]
+    needs: [static, test, coverage, opencode-contract, install-smoke, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 2
 

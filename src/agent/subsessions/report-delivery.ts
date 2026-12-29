@@ -37,7 +37,7 @@ function attachmentLines(files: readonly SubsessionAttachment[] = []): string[] 
 
 /** What to do with a report, in its own note, so it holds for whichever turn reads it; said once per report. */
 function reportCheck(id: string): string {
-  return `Before you pass it on, check it: compare the report and what the task produced with what was asked (task_status ${id} shows its brief and the full report). If it falls short, send it back with task_message ${id} saying what is missing, and tell the owner only once it is done. Otherwise tell the owner (for a group's task, that group) the result in a few lines, in your own words: in your reply if you are answering them now, else with send_message. Decide what, if anything, belongs in memory.`;
+  return `Before you pass it on, check it: compare the report and what the task produced with what was asked (task_status ${id} shows its brief and the full report; task_transcript ${id}, its last turns, when a claim needs checking). If it falls short, send it back with task_message ${id} saying what is missing, and tell the owner only once it is done. Otherwise tell the owner (for a group's task, that group) the result in a few lines, in your own words: in your reply if you are answering them now, else with send_message. Decide what, if anything, belongs in memory.`;
 }
 
 export class ReportDelivery {

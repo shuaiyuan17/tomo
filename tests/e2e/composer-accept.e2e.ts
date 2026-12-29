@@ -190,7 +190,7 @@ it("an answer that comes mid-composition waits for the input method to finish be
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Input.imeSetComposition", { text: "di", selectionStart: 2, selectionEnd: 2 });
   await releaseSend();
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: a window in which the late answer must not touch the field
   // Still composing: the field is left alone.
   await browserExpect(field()).toHaveValue("first 第一di");
   await cdp.send("Input.imeSetComposition", { text: "dier", selectionStart: 4, selectionEnd: 4 });
@@ -210,7 +210,7 @@ it("a POST that never answers does not hold the composer once the stream shows t
   await browserExpect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
   // The late answer changes nothing: what was sent already left once.
   await releaseSend();
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: a window in which the late answer must not touch the field
   await browserExpect(field()).toHaveValue("stuck? no");
 });
 
@@ -218,7 +218,7 @@ it("two submits in one task send once", async () => {
   await field().fill("only once");
   await page.locator("form.composer").evaluate((form: HTMLFormElement) => { form.requestSubmit(); form.requestSubmit(); });
   await browserExpect(page.getByText("Got it.", { exact: true })).toBeVisible();
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(500); // wait-ok: a window in which no second send may go
   expect(mockSdk.promptsBySession).toHaveLength(1);
   await browserExpect(sentTexts()).toHaveText(["only once"]);
 });

@@ -417,6 +417,11 @@ export class SubsessionService {
     this.midTurnNonces.set(key, nonce);
   }
 
+  /** Its conversation is a Claude session file on this machine (task_transcript); false when the backend can't be told. */
+  hasClaudeSessionFile(record: SubsessionRecord): boolean {
+    try { return this.traitsOf(record).claudeSessionFile; } catch { return false; }
+  }
+
   /** The task's turn in flight takes new input at its next tool call (see takeMidTurnInput). */
   takesMidTurnInput(id: string): boolean {
     const record = this.safeGet(id);

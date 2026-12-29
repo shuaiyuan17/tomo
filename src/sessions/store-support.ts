@@ -65,6 +65,15 @@ export function warnOnce(seen: Set<string>, token: string, body: () => void): vo
   body();
 }
 
+/**
+ * Is an assistant record one the conversation's history shows as words of Tomo's? Not an empty one, nor
+ * one that ends on a bare `NO_REPLY` line: the turn chose silence and nothing of it went to the chat.
+ */
+export function showsAsReply(content: string): boolean {
+  const lines = content.split("\n").map((line) => line.trim()).filter((line) => line !== "");
+  return lines.length > 0 && !/^NO_REPLY$/i.test(lines.at(-1)!);
+}
+
 /** The routing metadata a metadata-only stub carries into an adopted entry. */
 export function stubMetadata(stub: SessionEntry): Partial<SessionEntry> {
   return {
@@ -117,6 +126,12 @@ function finite(value: unknown): value is number {
 export function startSeqOf(entry: SessionEntry): number | undefined {
   const seq: unknown = entry.startSeq;
   return finite(seq) ? seq : undefined;
+}
+
+/** The entry's `lastReplyAt` (see SessionEntry.lastReplyAt), when it is a usable time. */
+export function replyAtOf(entry: SessionEntry): number | undefined {
+  const at: unknown = entry.lastReplyAt;
+  return finite(at) && at > 0 ? at : undefined;
 }
 
 /** Whether the entry holds anything under `parked`, a runtime this build does

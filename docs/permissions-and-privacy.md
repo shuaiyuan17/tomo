@@ -147,7 +147,7 @@ An install that comes from a version where groups had your servers gets one priv
 { "groupPolicies": { "telegram:-1001234567890": { "preset": "unsandboxed", "subsessions": true } } }
 ```
 
-The group's own chat gets the sub-session tools (`task_spawn`, `task_status`, `task_message`, `task_cancel`, `task_compact`, `task_done`, `task_needs_owner`): a task started there belongs to the group, reports back to it, and the group sees and steers only its own tasks. Off by default; preset `owner` has them already and takes no `subsessions` beside it. Such a task:
+The group's own chat gets the sub-session tools (`task_spawn`, `task_status`, `task_transcript`, `task_message`, `task_cancel`, `task_compact`, `task_done`, `task_needs_owner`): a task started there belongs to the group, reports back to it, and the group sees and steers only its own tasks. Off by default; preset `owner` has them already and takes no `subsessions` beside it. Such a task:
 
 - **Has the group's own limits, never more.** File tools, shell and attachments are judged by the group's policy: an `unsandboxed` group's task has an unsandboxed shell and reaches every folder; a `sandboxed` or `work` group's keeps that sandbox, folders and denies. No MCP server or claude.ai connector (no task has); never the owner's equal.
 - **Reaches private memory as far as the group does.** The sub-session prompt holds no memory; the memory tools refuse `memory/private/` and private people records; attachments are filtered. With `privateMemory: "not-loaded"` (preset `unsandboxed`) that is all: its unsandboxed shell could still read the files, so do not turn this on for a group you would not trust with that shell. With `"blocked"` its sandbox keeps them out too.

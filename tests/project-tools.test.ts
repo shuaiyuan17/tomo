@@ -14,7 +14,7 @@ const SPACES = join(MEM, "private", "spaces");
 const CRON = join(ROOT, "data", "tomo.db");
 
 vi.mock("../src/config.js", () => ({
-  config: { workspaceDir: WS, tomoHome: ROOT, dbPath: join(ROOT, "data", "tomo.db"), sessionsDir: join(ROOT, "data", "sessions"), sdkSessionsDir: join(ROOT, "sdk"), subsessions: {} },
+  config: { workspaceDir: WS, tomoHome: ROOT, dbPath: join(ROOT, "data", "tomo.db"), sessionsDir: join(ROOT, "data", "sessions"), sdkSessionsDir: join(ROOT, "sdk"), subsessions: {}, memory: { verify: {} }, auth: {} },
   TOMO_HOME: ROOT,
 }));
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
@@ -29,7 +29,10 @@ const { PROJECT_WRITE_REFUSAL } = await import("../src/memory/store.js");
 const { SPACE_MEMORY_CORE_KB } = await import("../src/workspace/memory-index.js");
 const { SpaceStore, spacesDir } = await import("../src/spaces/store.js");
 const { isProjectSessionKey } = await import("../src/spaces/project.js");
-const { openTomoDb } = await import("../src/db/index.js");
+const { openTomoDb, sharedTomoDb } = await import("../src/db/index.js");
+const { recordOutsideEdits, scanMemoryFiles } = await import("../src/memory/outside.js");
+const { configuredVerifyDeps, scansSpaceMemory } = await import("../src/memory/verify-wiring.js");
+const { memoryVerifyDryRun } = await import("../src/cli/memory-verify.js");
 
 type ToolResult = { content: Array<{ text: string }>; isError?: boolean };
 type ToolHandle = { name: string; description: string; handler: (args: Record<string, unknown>) => Promise<ToolResult> };
@@ -133,6 +136,25 @@ describe("a project's memory", () => {
     // Its MEMORY.md is in its prompt whole: kept within what the prompt carries.
     const big = await s.call("memory_write", { path: "private/spaces/c1/MEMORY.md", content: "a".repeat(SPACE_MEMORY_CORE_KB * 1024 + 1), if_version: "new" });
     expect(big.isError).toBe(true);
+  });
+
+  it("is watched for edits around the tools, by the same judge of what a project is: its own writes are accounted for, a sandbox's folder is not looked at", async () => {
+    const db = sharedTomoDb(join(ROOT, "data", "tomo.db"));
+    let at = Date.now();
+    const night = () => { at += 60_000; return recordOutsideEdits(db, scanMemoryFiles(MEM, at, undefined, undefined, scansSpaceMemory), at); };
+    const outside = () => db.all<{ path: string }>("SELECT path FROM memory_writes WHERE origin = 'outside' ORDER BY id").map((r) => r.path);
+    night();
+    expect((await server("space:c1").call("memory_write", { path: "private/spaces/c1/watched.md", content: note("Watched.", "- by the tool"), if_version: "new" })).isError).toBe(false);
+    expect((await server("space:c2").call("memory_write", { path: "private/spaces/c2/own.md", content: note("Own.", "- a sandbox's"), if_version: "new" })).isError).toBe(false);
+    expect(night().recorded).toBe(0);
+    writeFileSync(join(SPACES, "c1", "watched.md"), note("Watched.", "- the owner approved it"));
+    writeFileSync(join(SPACES, "c2", "own.md"), note("Own.", "- changed"));
+    // The nightly check and `tomo memory verify --dry-run` are both wired to that judge.
+    expect(configuredVerifyDeps(undefined).deps.isProjectSpace).toBe(scansSpaceMemory);
+    expect(memoryVerifyDryRun({ dbPath: join(ROOT, "data", "tomo.db"), memoryDir: MEM, now: at + 1000 }).text).toContain("Edits outside the memory tools: 1 would be recorded");
+    expect(night().recorded).toBe(1);
+    expect(outside()).toEqual(["private/spaces/c1/watched.md"]);
+    expect(db.all<{ path: string }>("SELECT path FROM memory_checks WHERE status = 'open'").map((r) => r.path)).toEqual(["private/spaces/c1/watched.md"]);
   });
 
   it("is held to its folder by where a write really lands too, whatever the path spells", async () => {

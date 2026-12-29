@@ -54,7 +54,7 @@ export interface StoryScrollProps {
   sending: readonly string[];
   /** Opened at its end: a question, or a message on its way, is there. */
   opensAtEnd: boolean;
-  /** How the page is laid out around what scrolls (in tabs, or beside another part). When it changes, what scrolls begins elsewhere on the screen: a line keeps its place in it, not on the screen. */
+  /** How the page is laid out around what scrolls (in tabs and which one is shown, or beside another part). When it changes, what scrolls begins elsewhere on the screen, or is back in sight: a line keeps its place in it, not on the screen. */
   frame?: unknown;
   children: ReactNode;
 }

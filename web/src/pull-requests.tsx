@@ -120,11 +120,11 @@ function pullRequestDetail(pr: WebPullRequest): string {
  * hover text and what a screen reader hears. On a touch screen, with no hover, the chip also
  * carries what it is called (its project when the title is not known), cut to one line.
  */
-export function PullRequestRow({ list }: { list: readonly WebPullRequest[] | undefined }) {
+export function PullRequestRow({ list, className }: { list: readonly WebPullRequest[] | undefined; className?: string }) {
   const { t } = useTranslation("tasks");
   const rows = (list ?? []).filter((pr) => safeHref(pr.url));
   if (!rows.length) return null;
-  return <ul aria-label={t("subsession.pullRequest.heading")} data-testid="subsession-pull-requests" className="m-0 mt-2 flex list-none flex-wrap gap-1 p-0">
+  return <ul aria-label={t("subsession.pullRequest.heading")} data-testid="subsession-pull-requests" className={cn("m-0 mt-2 flex list-none flex-wrap gap-1 p-0", className)}>
     {rows.map((pr) => { const { Icon, tone, state, ci } = lookOf(pr); const detail = pullRequestDetail(pr);
       return <li key={pr.url} className="flex">
         <a href={pr.url} {...LINK_PROPS} aria-label={detail} title={detail} data-pull-request={pr.number} data-state={state ? pr.state : undefined}

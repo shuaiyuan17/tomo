@@ -24,7 +24,7 @@ A cell is `checked` (a probe drives the outlet's real path with adversarial inpu
 
 | Outlet | Finalised in | P1 | P2 | P3 | P4 | P5 | P6 |
 |---|---|---|---|---|---|---|---|
-| `reply`: a turn's reply blocks in a chat | `prepareReplyBlock`, `DeliveryPipeline` | checked | checked | n/a | checked | checked | n/a |
+| `reply`: a turn's reply blocks in a chat | `prepareReplyBlock` (each block, and a whole response the sink sent none of: `TurnRunner`), `DeliveryPipeline` | checked | checked | n/a | checked | checked | n/a |
 | `reply-error`: a failed turn's error, alone or under the cut-off reply | `formatVisibleError` (tags defused), `TurnRunner` | checked | n/a | n/a | n/a | checked | n/a |
 | `web-live`: the web channel's live blocks | `WebChannel.deliver`, `OutgoingMediaStore.file` | checked | checked | n/a | checked | n/a | n/a |
 | `history`: the record through the history and tools APIs | the record writers; `OutgoingMediaStore.rewrite`, `readSessionTools` | checked | checked | n/a | checked | checked | n/a |
@@ -43,7 +43,7 @@ A cell is `checked` (a probe drives the outlet's real path with adversarial inpu
 
 In all, 16 outlets × 6 properties: 27 checked, 0 pinned, 6 via another row, 63 n/a.
 
-The probes use generated inputs where a parser decides: a tag at a line's start (zero to three spaces, quoted or bare, after words or a list) against ten shapes that are not a tag (mid-line, lower and title case, four spaces in, fenced, a code span, quoted, a full-width colon, a zero-width space before it, a relative path); a tag placed in a reply block (first line or after blank lines, words, a list or a quote; zero to six spaces or a tab in; fenced or not), where a file must go exactly when the syntax's own statement (`tests/helpers/tag-placements.ts`: a line's start, at most three spaces in, outside a fence) says it is a tag; `NO_REPLY` in three cases with odd spacing, alone, after a reply, after a tool call; each kind of line the scaffold filter cuts, after words, in a direct send, an edit, a group's title and a reply's push; a line shaped like an inbound message's stamp in a reply's push, the reply closed on `NO_REPLY` or not; the CLI's interruption note in both forms, as a string or a block, padded.
+The probes use generated inputs where a parser decides: a tag at a line's start (zero to three spaces, quoted or bare, after words or a list) against ten shapes that are not a tag (mid-line, lower and title case, four spaces in, fenced, a code span, quoted, a full-width colon, a zero-width space before it, a relative path); a tag placed in a reply block (first line or after blank lines, words, a list or a quote; zero to six spaces or a tab in; fenced or not), where a file must go exactly when the syntax's own statement (`tests/helpers/tag-placements.ts`: a line's start, at most three spaces in, outside a fence) says it is a tag; `NO_REPLY` in three cases with odd spacing, alone, after a reply, after a tool call; each kind of line the scaffold filter cuts, after words, in a direct send, an edit, a group's title and a reply's push; a line shaped like an inbound message's stamp in a reply's push, the reply closed on `NO_REPLY` or not; a reply sent whole (its blocks each shaped like the CLI's error line, or a response that never had blocks) with a stamp-shaped line, harness framing or `NO_REPLY`, in the chat and in its push; the CLI's interruption note in both forms, as a string or a block, padded.
 
 ## How the rows are held to the code
 

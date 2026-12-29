@@ -39,7 +39,7 @@ export const chat = {
     proactive: "Sent proactively", sentFrom: "Sent from {{from}}",
     inGroup: "In {{title}}", inAGroup: "In a group",
   },
-  image: { alt: "Image", gone: "Image (no longer available)", open: "Open image", openSticker: "Open sticker", sticker: "Sticker", close: "Close image", previous: "Previous image", next: "Next image", position: "Image {{index}} of {{count}}" },
+  image: { alt: "Image", gone: "Attachment (no longer available)", open: "Open image", openSticker: "Open sticker", sticker: "Sticker", close: "Close image", previous: "Previous image", next: "Next image", position: "Image {{index}} of {{count}}" },
   file: {
     label: "File {{name}}", labelSize: "File {{name}}, {{size}}",
     download: "Download {{name}}", preview: "Preview {{name}}", previewTitle: "Preview", closePreview: "Close preview",
@@ -98,7 +98,7 @@ export const chat = {
     replying: "Replying", replyingTo: "Replying to {{who}}", cancelReply: "Cancel reply", cancelReplyTitle: "Cancel reply (Esc)",
     askingAbout: "Chatting about a Shelf file", askingTodo: "Chatting about a todo", cancelTodo: "Don't chat about this todo", cancelAsk: "Don't chat about this file",
     attachFiles: "Attach files", attachImages: "Attach images", attachFilesTitle: "Attach photos or files (or drop / paste them)",
-    attachImagesTitle: "Attach images (or drop / paste them)", uploadsOff: "Uploads are off (saveInboundImages and saveInboundFiles are false in config)",
+    attachImagesTitle: "Attach images (or drop / paste them)", uploadsOff: "Uploads are off (saveInboundImages and saveInboundFiles are false in config)", noAttachmentsInSpace: "A space takes no attachments.",
     label: "Message {{agent}}", groupPlaceholder: "This group is read-only", spacePlaceholder: "Write in {{title}}", placeholder: "What's on your mind?",
     stopLabel: "Stop {{agent}}", stop: "Stop", send: "Send", check: "Check message status",
     keptNote: "Draft kept. Review the conversation before sending it again.", keep: "Keep draft for review", drop: "Drop to attach",

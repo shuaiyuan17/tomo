@@ -147,7 +147,7 @@ An install that comes from a version where groups had your servers gets one priv
 { "groupPolicies": { "telegram:-1001234567890": { "preset": "unsandboxed", "subsessions": true } } }
 ```
 
-The group's own chat gets the sub-session tools (`task_spawn`, `task_status`, `task_message`, `task_cancel`, `task_compact`, `task_done`, `task_needs_owner`): a task started there belongs to the group, reports back to it, and the group sees and steers only its own tasks. Off by default; preset `owner` has them already and takes no `subsessions` beside it. Such a task:
+The group's own chat gets the sub-session tools (`task_spawn`, `task_status`, `task_transcript`, `task_message`, `task_cancel`, `task_compact`, `task_done`, `task_needs_owner`): a task started there belongs to the group, reports back to it, and the group sees and steers only its own tasks. Off by default; preset `owner` has them already and takes no `subsessions` beside it. Such a task:
 
 - **Has the group's own limits, never more.** File tools, shell and attachments are judged by the group's policy: an `unsandboxed` group's task has an unsandboxed shell and reaches every folder; a `sandboxed` or `work` group's keeps that sandbox, folders and denies. No MCP server or claude.ai connector (no task has); never the owner's equal.
 - **Reaches private memory as far as the group does.** The sub-session prompt holds no memory; the memory tools refuse `memory/private/` and private people records; attachments are filtered. With `privateMemory: "not-loaded"` (preset `unsandboxed`) that is all: its unsandboxed shell could still read the files, so do not turn this on for a group you would not trust with that shell. With `"blocked"` its sandbox keeps them out too.
@@ -557,7 +557,7 @@ Shapes: *one value* (resolved once, the judged value opened), *descriptor* (open
 | `memory-tools` | descriptor | covered | The memory tools' `path` argument |
 | `content-file` | descriptor | covered | `memory_write`'s `content_file`, on the owner's turn |
 | `web-session-media` | one value | covered | `/api/v1/sessions/:id/{media,file,pdf,video}?path=`: a file a served history page named |
-| `web-outgoing-media` | one value | covered | The web view's copy of a sent file (web delivery, `mirrorMedia`, a task's report attachments) |
+| `web-outgoing-media` | one value | covered | The web view's copy of a file the web chat sends or a task's report attaches. A copy of what another channel delivered (`mirrorMedia`) is not judged again: the delivery rows judged that send |
 | `shelf` | descriptor | covered | The Shelf: `shelf://` links in replies, `/api/v1/shelf/*?name=`, trash and restore |
 | `home-assets` | descriptor | covered | Home assets and drafts: `/api/v1/home/assets/:name`, `home_check`'s `file` |
 | `memory-reader` | descriptor | covered | The web Study's `/api/v1/memory/file?path=` |

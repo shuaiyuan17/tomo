@@ -282,15 +282,37 @@ export const LOG_REDACT_PATHS: string[] = ["Authorization", "authorization", "Co
  * bare random-looking string is not matched, or arbitrary output would be
  * mangled.
  */
-export function scrubSecretValues(text: string): string {
+export function scrubSecretValues(text: string, rules: "all" | "first" = "all"): string {
   if (!text) return text;
   // Values the credential broker holds, which have no recognisable shape.
   let out = scrubKnownSecrets(text);
   for (const [pattern, replacement] of TEXT_SECRET_PATTERNS) {
     out = out.replace(pattern, replacement);
   }
+  if (rules === "first") return out;
+  for (const [pattern, replacement] of LATER_SECRET_PATTERNS) {
+    out = out.replace(pattern, replacement);
+  }
   return out;
 }
+
+/**
+ * Wider forms of rules above, run on what those left. Last, and never in their
+ * place: a rule that masks more also changes the text the rules after it
+ * read, and one of those can then miss what it used to mask. Run last, they
+ * can only mask more. (`rules: "first"` leaves them out, for a caller that
+ * joins the two readings itself.)
+ */
+const LATER_SECRET_PATTERNS: Array<[RegExp, string]> = [
+  // A JWT tight against a word before it (`id_eyJ…`), and the segments left of
+  // one that ran into another. Once per run, as the JWT rule above.
+  [/(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})([A-Za-z0-9_-]*?)eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)*/g, "$1***"],
+  [/\*\*\*(?:\.[A-Za-z0-9_-]{8,}){2,}/g, "***"],
+  // A URL's password with no username before it (`redis://:pw@host`) or with a
+  // slash in it. Digits up to a slash are a port (`http://host:8080/a@b`).
+  // Once per run of scheme characters, as the URL rule above.
+  [/(?<![a-z0-9+.-])(?=[a-z0-9+.-]*:\/\/[^\s:/@]*:(?!\d+\/)[^\s:@]+@)([a-z0-9+.-]*?)\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]*):[^\s:@]+@/gi, "$1$2:***@"],
+];
 
 /**
  * 8+ characters with a digit or 16+ of anything, not ending in punctuation:
@@ -331,12 +353,17 @@ const TEXT_SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, "***"],
   // Google API key.
   [/\bAIza[A-Za-z0-9_-]{35}\b/g, "***"],
-  // JWTs (three base64url segments).
-  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "***"],
+  // JWTs (three base64url segments). Looked for once per run of segment
+  // characters, and only in a run two more segments follow: tried from every
+  // `eyJ` in a long run of them, it costs the square of the run's length.
+  [/(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})([A-Za-z0-9_-]*?)\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "$1***"],
   // A credential in a URL's userinfo: `postgres://admin:S3cret@host`. Keeps
   // the scheme and username, drops the password. Connection strings reach the
   // log under ordinary field names (`dbUrl`) no name rule can catch.
-  [/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+):[^\s:/@]+@/gi, "$1:***@"],
+  // A scheme is looked for once per run of scheme characters, and only in a
+  // run a `://user:password@` follows: tried from every word in a long dotted
+  // or dashed run, it costs the square of the run's length.
+  [/(?<![a-z0-9+.-])(?=[a-z0-9+.-]*:\/\/[^\s:/@]+:[^\s:/@]+@)([a-z0-9+.-]*?)\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+):[^\s:/@]+@/gi, "$1$2:***@"],
   // `Authorization: <scheme> <credential>` / `Cookie: <value>`, quoted form.
   // Inside quotes the key is unambiguous, so the whole value goes whatever it
   // looks like.

@@ -36,7 +36,7 @@ function lastRun(job: WebCronJob): { label: string; tone: "ok" | "warn" | "error
 /**
  * The mark a row starts with, each state a shape of its own (status-mark.tsx): a last run that failed (a cross)
  * or was interrupted or said nothing (the "!" badge) comes before the schedule's own state, which is a dot for
- * a job with a run ahead, a pause for a paused one, a ring for one with none.
+ * a job with a run ahead, two bars for a paused one, the dashed ring for one with none.
  */
 function jobMark(job: WebCronJob, last: ReturnType<typeof lastRun>): MarkStatus {
   if (last?.tone === "error") return "failed";

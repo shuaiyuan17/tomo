@@ -33,6 +33,7 @@ import { useHistory } from "./use-history.js";
 import { BESIDE_ROOM_QUERY, OVERLAY_QUERY, PHONE_QUERY, useMediaQuery, useModalLayer, useStoredFlag } from "./layers.js";
 import { useTheme } from "./theme.js";
 import { useOpenTakeover } from "./takeover-open.js";
+import { keepDroppedFilesFromBrowser } from "./uploads.js";
 
 // Secondary views stay off the chat's first paint: their own chunks, through chunk() (web/AGENTS.md).
 const loadStudy = chunk(() => import("./study.js"));
@@ -418,4 +419,5 @@ export function App() {
 startIntro();
 // Focus rings and focus-opened tooltips follow the keyboard, not a click or a tap (input-modality.ts).
 trackInputModality();
+keepDroppedFilesFromBrowser();
 createRoot(document.getElementById("root")!).render(<MotionProvider><App /></MotionProvider>);

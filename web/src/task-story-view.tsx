@@ -49,7 +49,7 @@ function Section({ title, testId, children }: { title: string; testId?: string; 
 // i18n-dynamic: tasks:subsession.plan.*
 type StepLook = "done" | ReturnType<typeof planStepLook>;
 const STEP_WORDS = { done: "tasks:subsession.plan.done", running: "tasks:subsession.plan.inProgress", paused: "tasks:subsession.plan.inProgress", pending: "tasks:subsession.plan.pending", left: "tasks:subsession.plan.left" } as const satisfies Record<StepLook, string>;
-function Step({ look, text, result }: { look: StepLook; text: string; result?: string | undefined }) {
+export function Step({ look, text, result }: { look: StepLook; text: string; result?: string | undefined }) {
   const mark = "mt-[2.5px] size-3 shrink-0";
   return <li data-line="" data-look={look} className="flex items-start gap-2 text-[12.5px] leading-snug">
     {look === "done" ? <Check aria-hidden="true" className={cn(mark, "text-foreground/60")} />

@@ -7,6 +7,14 @@ import { deferred, say, type Message } from "./i18n/message.js";
  * the finished ids. Images go to the model; other files are filed for the agent by path. Limits come from bootstrap.
  */
 export const MAX_ATTACHMENTS = 6;
+/**
+ * The conversation on screen, when the tray is its own: one the owner can
+ * write in that takes attachments. A space takes none (it has no tools to read
+ * a file with, and the server refuses them), nor does a group that is only read.
+ */
+export function trayOwner(session: { id: string; kind: string; writable?: boolean } | undefined): string | undefined {
+  return session?.writable && session.kind !== "space" ? session.id : undefined;
+}
 /** The largest upload the server takes as an image, and as any other file. */
 export interface UploadLimits { image: number; file: number }
 /** An older server that does not say. */
@@ -65,6 +73,18 @@ export function imageFiles(items: ArrayLike<{ kind: string; type: string; getAsF
 
 export function dragHasFiles(types: ArrayLike<string> | null | undefined): boolean {
   return Array.from(types ?? []).includes("Files");
+}
+
+/**
+ * A file dragged onto the page is never left to the browser, which opens it.
+ * Where files are taken (the conversation) its own handlers attach them;
+ * anywhere else the drop does nothing. On entering too: a file let go right
+ * after it entered an element gets no `dragover` there. Other drags (text
+ * into a field) are the browser's as before.
+ */
+export function keepDroppedFilesFromBrowser(target: Pick<Window, "addEventListener"> = window): void {
+  const keep = (event: DragEvent) => { if (dragHasFiles(event.dataTransfer?.types)) event.preventDefault(); };
+  for (const type of ["dragenter", "dragover", "drop"] as const) target.addEventListener(type, keep);
 }
 
 export function addFiles(current: readonly Attachment[], files: readonly File[], make: (file: File, image: boolean) => Attachment,

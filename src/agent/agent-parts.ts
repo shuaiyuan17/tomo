@@ -94,7 +94,7 @@ import { turnRan } from "./turn-outcome.js";
 import { TurnRunner, type TurnRunnerDeps } from "./turn-runner.js";
 import { TurnScope, type TurnScopeDeps } from "./turn-scope.js";
 import { ToolImages, toolImagesDir } from "../web/tool-images.js";
-import { OutgoingMediaStore, outgoingImagesDir } from "../web/outgoing-media.js";
+import { outgoingMediaStoreMoving } from "../web/outgoing-media.js";
 import { webAttachmentRefused } from "./private-memory-guard.js";
 import { fileAttachment } from "./subsessions/attachments.js";
 import { openInbox, openRouter, openRunningAgents, openSessionStore, quarantineNotice } from "./store-wiring.js";
@@ -182,6 +182,7 @@ export function buildAgentParts(state: AgentState) {
   const ownerActions = new OwnerActionLog(config.dbPath);
   const delivery = new DeliveryPipeline({
     queuePendingErrorNote: (sessionKey, visibleError) => pendingNotesQueue.queueError(sessionKey, visibleError),
+    noteReplyShown: (sessionKey, at) => sessions.noteReply(sessionKey, at),
   });
   /** The owner's spaces (src/spaces/): their titles and instructions. */
   const spaces = new SpaceStore(config.tomoHome);
@@ -710,7 +711,7 @@ export function buildAgentParts(state: AgentState) {
    * task's key. Judged as a file the task's turn sends: a group's task only
    * what it may read, and never private memory, Tomo's data or a sign-in.
    */
-  const reportFiles = new OutgoingMediaStore(outgoingImagesDir(config.workspaceDir), {
+  const reportFiles = outgoingMediaStoreMoving(config, {
     isPrivate: (key, path) => sessionAccess.isAttachmentBarred(key, path) || webAttachmentRefused(path, sessionAccess.isPrivateMemoryBarred(key)),
   });
   /** Sub-sessions: the service, its backends and the web Tasks rail (agent/subsessions/wiring.ts). */
@@ -957,7 +958,7 @@ function makePorts() {
 
 /** An attachment delivered on another channel, filed for the web view (Channel.mirrorMedia); best effort. */
 function mirrorMediaToWeb(web: Channel | undefined, sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): void {
-  try { web?.mirrorMedia?.(sessionKey, ref, path, opts); } catch (err) { log.debug({ err }, "Attachment not mirrored to the web view"); }
+  try { web?.mirrorMedia?.(sessionKey, ref, path, opts); } catch (err) { log.info({ err }, "A delivered attachment was not filed for the web view"); }
 }
 
 /** config.json's `mcpServers`, or those of them named in `names`. */

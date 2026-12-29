@@ -124,6 +124,7 @@ function stableRegistryView(entries: SessionEntry[]): unknown[] {
   return entries.map((e) => {
     const copy: Record<string, unknown> = { ...e };
     delete copy.lastActiveAt;
+    delete copy.lastReplyAt;
     delete copy.replyTarget;
     delete copy.stats;
     delete copy.usageBaseline;
@@ -215,7 +216,7 @@ describe("golden: upgrading a single-identity install to `owner`", () => {
     expect(changed).toEqual(["sessions/_sessions.json", "sessions/dm_alex.jsonl"]);
     // The transcript only grew (append-only).
     expect(readFileSync(join(mockConfig.sessionsDir, "dm_alex.jsonl"), "utf-8").startsWith(transcriptBefore)).toBe(true);
-    // The registry only changed in lastActiveAt / replyTarget / stats: same
+    // The registry only changed in lastActiveAt / lastReplyAt / replyTarget / stats: same
     // entries, same keys, same SDK session ids, nothing migrated or added.
     expect(stableRegistryView(registry())).toEqual(stableRegistryView(registryBefore));
     // New files are only advisory lock files, the record of which session each

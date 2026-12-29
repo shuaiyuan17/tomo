@@ -7,7 +7,7 @@ import { log } from "../logger.js";
 import { ownerBindings, ownerDisplayName, ownerSessionKey, OWNER_CHANNELS, type OwnerConfig } from "../owner.js";
 import { SessionStore } from "../sessions/store.js";
 import type { SessionEntry } from "../sessions/types.js";
-import { claudeSessionId } from "../sessions/store-support.js";
+import { claudeSessionId, replyAtOf } from "../sessions/store-support.js";
 import { readHistoryPage, HistoryReadError } from "../sessions/history-reader.js";
 import { mapSaid } from "../sessions/said-blocks.js";
 import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, isWellFormedTaskId, spaceSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
@@ -21,7 +21,7 @@ import { webSessionId } from "./owner.js";
 import { imageSessionSegment, isImageFiledFor } from "../channels/imageStore.js";
 import { MAX_STORED_FILE_BYTES } from "../channels/inbound-storage.js";
 import { IMAGE_HEAD_BYTES, imageSize, sniffImageType } from "./image-type.js";
-import { OutgoingMediaStore, outgoingImagesDir } from "./outgoing-media.js";
+import { OutgoingMediaStore, outgoingImagesDir, outgoingMediaDir } from "./outgoing-media.js";
 import { MAX_UPLOAD_BYTES } from "./uploads.js";
 import type { OpenVideo } from "./api/video.js";
 export { sniffImageType };
@@ -229,12 +229,14 @@ export function isAttachmentFiledFor(filename: string, sessionKeys: readonly str
 }
 
 /**
- * The last two fields of every catalog card: when the session was last active and how much context it
- * uses. A session the registry does not hold yet (a new space) reads as never active, nothing used.
+ * The last fields of every catalog card: when the session was last active, when Tomo last said something
+ * in it, and how much context it uses. A session the registry does not hold yet (a new space) reads as
+ * never active, nothing said, nothing used.
  */
-function sessionActivity(entry: SessionEntry | undefined): Pick<WebCatalog["sessions"][number], "lastActiveAt" | "stats"> {
+function sessionActivity(entry: SessionEntry | undefined): Pick<WebCatalog["sessions"][number], "lastActiveAt" | "lastReplyAt" | "stats"> {
   return {
     lastActiveAt: entry?.lastActiveAt ?? null,
+    lastReplyAt: (entry && replyAtOf(entry)) ?? null,
     stats: { contextUsed: entry?.stats?.contextUsed ?? 0, contextMax: entry?.stats?.contextMax ?? 0, contextEstimated: entry?.stats?.contextEstimated },
   };
 }
@@ -260,7 +262,8 @@ export class WebData {
   private readonly ownerActions: OwnerActionLog;
   constructor(private readonly options: WebDataOptions) {
     this.ownerActions = new OwnerActionLog(options.cronDbPath);
-    this.outgoing = new OutgoingMediaStore(options.workspaceDir ? outgoingImagesDir(options.workspaceDir) : undefined);
+    this.outgoing = new OutgoingMediaStore(options.tomoHome ? outgoingMediaDir(options.tomoHome) : undefined,
+      options.workspaceDir ? { legacyDir: outgoingImagesDir(options.workspaceDir) } : {});
     this.toolImages = new ToolImages(options.tomoHome ? toolImagesDir(options.tomoHome) : undefined);
     this.agent = new AgentNameReader({ configured: options.agentName, workspaceDir: options.workspaceDir });
     if (options.workspaceDir) {
@@ -516,7 +519,7 @@ export class WebData {
       const id = stableOwnerId!;
       keys.set(id, ownerKey);
       sessions.unshift({ id, title: ownerTitle, kind: "dm", writable: true, linkPreviews: true,
-        lastActiveAt: null, stats: { contextUsed: 0, contextMax: 0 } });
+        ...sessionActivity(undefined) });
     }
     // Only with an owner: a space is the owner's alone. No link cards: a space's drafts stay on this Mac.
     const spaces = ownerKey ? this.spaces() : [];

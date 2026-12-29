@@ -456,7 +456,7 @@ Each session's running subagents and background commands are mirrored to `~/.tom
 
 ## Sub-sessions
 
-On by default (`"subsessions": { "enabled": false }` turns them off). The owner's conversation gets `task_spawn`, `task_status`, `task_cancel`, `task_message`, `task_done`, `task_needs_owner` and `task_compact`: Tomo can hand a long task (a PR to see through review, a long investigation) to a separate background session that survives restarts and reports back. Each runs under `task:<id>` (`s1`, `s2`, …).
+On by default (`"subsessions": { "enabled": false }` turns them off). The owner's conversation gets `task_spawn`, `task_status`, `task_transcript`, `task_cancel`, `task_message`, `task_done`, `task_needs_owner` and `task_compact`: Tomo can hand a long task (a PR to see through review, a long investigation) to a separate background session that survives restarts and reports back. Each runs under `task:<id>` (`s1`, `s2`, …).
 
 - What a task has to say to you (answers, news, questions) and its report go to the main conversation first, which decides whether, when and how to tell you (`ownerMessages`) and what to remember.
 - Sub-sessions write memory only under `memory/projects/`, through the memory tools ([Memory writes](#memory-writes)); everything else goes in their report.

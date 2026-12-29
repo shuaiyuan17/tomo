@@ -1431,6 +1431,36 @@ it("a row's card stays inside the window: it scrolls in one too short for it, st
   await phone.close();
 });
 
+it("on a phone with its keyboard up, a task's pull requests share the state's line without their titles: the state's word stays whole, and they never reach past the page", async () => {
+  const request = (number: number) => ({ url: `https://github.com/acme/app/pull/${number}`, provider: "github", number, state: "open", ci: "passing", title: "Resume an offline map download where it stopped" });
+  const base = { status: "finished", working: false, createdAt: 1, lastActivityAt: Date.now() - 3_600_000, activeMs: 0, revision: 1, writable: true, ownerAction: "Merge it", reportSeq: 1, report: "Done.", reportRound: 1, brief: "b", conversation: [] };
+  const tasks = [{ ...base, id: "s1", title: "Resume a download", pullRequests: [request(1350)] }, { ...base, id: "s2", title: "Resume it in three parts", pullRequests: [request(135001), request(135002), request(135003)] }];
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const touch = await phone.newPage();
+  await touch.route(subsessionsRoute(""), (route) => route.fulfill({ json: { available: true, tasks } }));
+  for (const task of tasks) await touch.route(subsessionsRoute(`/${task.id}`), (route) => route.fulfill({ json: task }));
+  await touch.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  await touch.getByRole("button", { name: /^Tasks/ }).click();
+  for (const task of tasks) {
+    await touch.setViewportSize({ width: 390, height: 844 });
+    await touch.locator(`[data-subsession-row="${task.id}"] > button`).click();
+    const open = touch.locator(`[data-subsession="${task.id}"]`), requests = open.getByTestId("subsession-pull-requests");
+    // With room, each chip says what it is called.
+    await browserExpect(requests.locator("[data-pull-request-title]").first()).toBeVisible();
+    await touch.setViewportSize({ width: 390, height: 400 });
+    await browserExpect(requests.locator("[data-pull-request-title]").first()).toBeHidden();
+    const header = await open.evaluate((page) => {
+      const box = (name: string) => page.querySelector(name)!.getBoundingClientRect();
+      const state = box("[data-testid=subsession-state]"), word = box("[data-testid=subsession-state] > span"), list = box("[data-testid=subsession-pull-requests]"), heading = box("h2");
+      return { word: word.width > 20 && word.right <= state.right + 0.5, level: Math.abs((state.top + state.bottom) / 2 - (list.top + list.bottom) / 2) < 6, after: list.left >= state.right, inside: list.right <= heading.right + 0.5 && list.right <= innerWidth };
+    });
+    expect(header).toEqual({ word: true, level: true, after: true, inside: true });
+    await browserExpect(open.getByTestId("subsession-state")).toContainText("Needs you");
+    await open.getByRole("button", { name: "Back to tasks" }).click();
+  }
+  await phone.close();
+});
+
 it("where nothing can hover (a touch screen), what a task asks has two lines, and every other row its one", async () => {
   const ask = "Look at the merged table and check the six points in the notes: the duplicate charge in March, the two foreign fees that need receipts, and whether last year's numbers are worth another pass";
   const base = { status: "finished", working: false, createdAt: 1, lastActivityAt: Date.now() - 3_600_000, activeMs: 0, revision: 1, writable: true };

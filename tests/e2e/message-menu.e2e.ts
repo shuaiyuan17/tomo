@@ -64,7 +64,7 @@ async function finger(target: Locator, at?: { x: number; y: number }): Promise<T
 }
 async function hold(page: Page, target: Locator, at?: { x: number; y: number }): Promise<void> {
   const touch = await finger(target, at);
-  await touch.send("pointerdown"); await page.waitForTimeout(520); await touch.send("pointerup");
+  await touch.send("pointerdown"); await page.waitForTimeout(520); await touch.send("pointerup"); // wait-ok: the gesture itself: a press held long enough to be a long press
 }
 /** Whole within the part of the page that shows. */
 async function fits(page: Page): Promise<{ x: number; y: number; width: number; height: number }> {
@@ -112,10 +112,10 @@ it("a tap, a finger that moves, a second finger and one that stops a gliding lis
   say(["assistant", "Yes. Leave at nine."]);
   const page = await open();
   const words = page.locator("article.message.assistant p");
-  const none = async () => { await page.waitForTimeout(600); await browserExpect(menu(page)).toHaveCount(0); expect(await page.locator("article[data-held]").count()).toBe(0); };
+  const none = async () => { await page.waitForTimeout(600); await browserExpect(menu(page)).toHaveCount(0); expect(await page.locator("article[data-held]").count()).toBe(0); }; // wait-ok: a window in which no menu may open
   const touch = await finger(words);
-  await touch.send("pointerdown"); await page.waitForTimeout(150); await touch.send("pointerup"); await none();
-  await touch.send("pointerdown"); await page.waitForTimeout(100); await touch.send("pointermove", 0, 14); await none();
+  await touch.send("pointerdown"); await page.waitForTimeout(150); await touch.send("pointerup"); await none(); // wait-ok: the gesture itself: a press too short to be a long press
+  await touch.send("pointerdown"); await page.waitForTimeout(100); await touch.send("pointermove", 0, 14); await none(); // wait-ok: the gesture itself: the finger rests, then moves
   await touch.send("pointerdown"); await words.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: false, pointerId: 8 }); await none();
   // The browser takes the touch to scroll, the list glides on, and a finger stops it.
   await words.evaluate(async (el) => {
@@ -138,7 +138,7 @@ it("a second finger on another message, or anywhere else, is a pinch: no menu", 
     await browserExpect(page.locator('article[data-held="press"]')).toHaveCount(1);
     await other.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: false, pointerId: 8 });
     await browserExpect(page.locator("article[data-held]")).toHaveCount(0);
-    await page.waitForTimeout(600);
+    await page.waitForTimeout(600); // wait-ok: a window in which no menu may open
     await browserExpect(menu(page)).toHaveCount(0);
     await touch.send("pointerup");
   }
@@ -154,7 +154,7 @@ it("the touch that closes a menu opens no other, however long it is held; the ne
   const at = (await words.boundingBox())!;
   const press = (type: string) => words.dispatchEvent(type, { pointerType: "touch", isPrimary: true, pointerId: 9, clientX: at.x + 10, clientY: at.y + 10 });
   await press("pointerdown"); await browserExpect(menu(page)).toHaveCount(0);
-  await page.waitForTimeout(700);
+  await page.waitForTimeout(700); // wait-ok: a window in which no menu may open
   await browserExpect(menu(page)).toHaveCount(0);
   await press("pointerup");
   await hold(page, words);
@@ -446,9 +446,9 @@ it.skipIf(safari)("a real touch: held, it opens the menu and selects nothing, an
   // The list is still filling and scrolling to its end when the page connects: a finger down then is on a row that moves away.
   await browserExpect(page.getByText("Line 39")).toBeVisible();
   await browserExpect.poll(() => list.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
-  await touch("touchStart", 300); await page.waitForTimeout(900);
+  await touch("touchStart", 300); await page.waitForTimeout(900); // wait-ok: the gesture itself: a touch held past the long press
   await browserExpect(menu(page)).toBeVisible();
-  await touch("touchEnd"); await page.waitForTimeout(300);
+  await touch("touchEnd"); await page.waitForTimeout(300); // wait-ok: a window in which the menu must stay
   await browserExpect(menu(page)).toBeVisible();
   expect(await page.evaluate(() => getSelection()!.toString())).toBe("");
   // A drag closes it and scrolls the list.
@@ -457,12 +457,12 @@ it.skipIf(safari)("a real touch: held, it opens the menu and selects nothing, an
   await browserExpect(menu(page)).toHaveCount(0);
   await touch("touchEnd"); await page.waitForTimeout(500);
   await touch("touchStart", 200);
-  for (let y = 210; y <= 420; y += 15) { await touch("touchMove", y); await page.waitForTimeout(8); }
+  for (let y = 210; y <= 420; y += 15) { await touch("touchMove", y); await page.waitForTimeout(8); } // wait-ok: the gesture itself: the pace of a finger moving
   await touch("touchEnd");
   expect(await top()).toBeLessThan(before - 100);
-  await touch("touchStart", 300); await page.waitForTimeout(700); await touch("touchEnd");
+  await touch("touchStart", 300); await page.waitForTimeout(700); await touch("touchEnd"); // wait-ok: the gesture itself: a touch held past the long press
   await browserExpect(menu(page)).toHaveCount(0);
   await page.waitForTimeout(300);
-  await touch("touchStart", 300); await page.waitForTimeout(700); await touch("touchEnd");
+  await touch("touchStart", 300); await page.waitForTimeout(700); await touch("touchEnd"); // wait-ok: the gesture itself: a touch held past the long press
   await browserExpect(menu(page)).toBeVisible();
 });

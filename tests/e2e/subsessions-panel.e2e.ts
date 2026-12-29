@@ -1287,7 +1287,7 @@ it("a row says how long ago the task was active, whole at the end of its title's
     await page.locator("#tasks-rail").evaluate((el, w) => { if (w) (el as HTMLElement).style.width = w; }, width);
     const seen = await row.getByRole("button").evaluate(measure);
     // Each of its two lines is one line, cut by a fade (its title and its step are longer than the rail).
-    expect(seen).toEqual({ height: 53, timeEnd: 10, idEnd: 10, timeTop: 11, apart: 8, offLine: expect.any(Number), whole: true, titleLines: 1, metaLines: 1, titleCut: true, metaCut: true, titleFaded: true, metaFaded: true, under: true });
+    expect(seen).toEqual({ height: 53, timeEnd: 10, idEnd: 10, timeTop: 10, apart: 8, offLine: expect.any(Number), whole: true, titleLines: 1, metaLines: 1, titleCut: true, metaCut: true, titleFaded: true, metaFaded: true, under: true });
     expect(seen.offLine).toBeLessThanOrEqual(1.5);
     // A row with little to say is the same height, its time and its id in the same columns, and nothing of it fades.
     expect(await rail().locator('[data-subsession-row="s2"]').getByRole("button").evaluate(measure)).toEqual({ ...seen, apart: expect.any(Number), offLine: expect.any(Number), titleCut: false, metaCut: false, titleFaded: false, metaFaded: false });

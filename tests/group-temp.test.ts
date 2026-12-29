@@ -9,6 +9,11 @@ import type { GroupPolicyEntry } from "../src/permissions/policy-config.js";
 // the gate rewrites the command and it is executed under the real sandbox-exec
 // (macOS only), in the machine's real temp directories, with the tools that
 // use them. The real CLI's own files: tests/e2e/group-temp.e2e.ts.
+//
+// A test here waits on the sandboxed shell it starts, a call that blocks and
+// has 60 s of its own: 0.06 to 0.8 s as a rule, and seconds when the machine
+// is busy starting other processes. A test's limit is twice one shell's.
+vi.setConfig({ testTimeout: 120_000 });
 
 const fx = await vi.hoisted(async () => {
   const { realpathSync, mkdirSync, mkdtempSync } = await import("node:fs");

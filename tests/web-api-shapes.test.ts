@@ -280,7 +280,10 @@ function frames(text: string): Array<{ event: string; data: unknown }> {
 
 // ---------------------------------------------------------------- the test
 
-it("the web API's responses keep the shapes pinned in tests/fixtures/web-api-shapes.json", async () => {
+// One test drives a seeded home through every pinned route: 1.5 s on CI, 2.1 s here, with waits
+// of up to 10 s each on a turn's end and a stream's frames. The limit is over those waits, so a
+// slow turn fails on the wait that names it.
+it("the web API's responses keep the shapes pinned in tests/fixtures/web-api-shapes.json", { timeout: 60_000 }, async () => {
   const now = Date.now();
   resetConfig({ subsessions: { ...mockConfig.subsessions, enabled: true, maxRunning: 3 }, tomoHome: mockConfig.tomoHome });
   (mockConfig as unknown as { push: { relay: string } }).push = { relay: "https://relay.example.test" };

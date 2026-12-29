@@ -11,6 +11,7 @@ import {
   scrubSecretValues,
 } from "../src/redact.js";
 import { growthOverFourfold, LONG_RUN_TAILS, LONG_RUN_UNITS, randomStrings } from "./helpers/long-input.js";
+import { showsNoMore } from "./helpers/masked.js";
 
 // A token shaped like a real Telegram one. Long enough that `***` + last four
 // is meaningfully different from the whole thing.
@@ -546,12 +547,19 @@ describe("logger redaction", () => {
 });
 
 describe("scrubSecretValues on long unbroken text", () => {
-  it("a URL's password is cut as the pattern that tried every word as a scheme cut it", () => {
+  it("a URL's password is cut wherever the pattern that tried every word as a scheme cut it, and where it missed one", () => {
     // Pieces no other rule reads, so the one rule is compared alone.
-    const pieces = ["a", "b", "1", ".", "-", "+", "_", ":", "/", "://", "@", " ", "\n", "x:y@", "A", "ab://u:pw@h", ","];
+    const pieces = ["a", "b", "1", ".", "-", "+", "_", ":", "/", "://", "@", " ", "\n", "x:y@", "A", "ab://u:pw@h", ",", "://:", "8080/", "2024#", "7?"];
+    let differ = 0;
     for (const seed of [1, 2, 3]) for (const text of randomStrings(pieces, 30_000, 16, seed)) {
-      expect(scrubSecretValues(text), JSON.stringify(text)).toBe(text.replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+):[^\s:/@]+@/gi, "$1:***@"));
+      const [now, before] = [scrubSecretValues(text), text.replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+):[^\s:/@]+@/gi, "$1:***@")];
+      if (now === before) continue;
+      differ++;
+      // Only where the user name is empty or the password holds a slash.
+      expect(text, JSON.stringify(text)).toMatch(/:\/\/:|:\/\/[^\s:/@]*:[^\s:@]*\/[^\s:@]*@/);
+      if (!showsNoMore(now, before, "\\*\\*\\*")) expect.fail(`${JSON.stringify(text)}\n  hid:   ${JSON.stringify(before)}\n  shows: ${JSON.stringify(now)}`);
     }
+    expect(differ).toBeGreaterThan(300);
   });
 
   const long = "x".repeat(5000);
@@ -565,15 +573,24 @@ describe("scrubSecretValues on long unbroken text", () => {
     ["twice in a row", "a://u:PASSW0RDx@h b://u:PASSW0RDx@h"],
     ["twice with nothing between", "a://u:PASSW0RDx@b://u:PASSW0RDx@h"],
     ["in upper case", "HTTPS://Admin:PASSW0RDx@HOST"],
+    ["with no user name", "redis://:PASSW0RDx@cache:6379/0"],
+    ["with a slash in it", "postgres://admin:abc/PASSW0RDx@host/db"],
+    ["with a slash in it and no user name", "amqp://:PASSW0RDx/vhost@host"],
+    ["that begins with digits before a # or a ?", "postgres://admin:2024#PASSW0RDx@db/x amqp://u:7?PASSW0RDx@h"],
   ])("a URL's password is cut %s", (_where, text) => {
     expect(scrubSecretValues(text)).not.toContain("PASSW0RDx");
   });
 
-  it("a JWT is cut as the pattern that tried every eyJ in a run cut it", () => {
+  it("a JWT is cut wherever the pattern that tried every eyJ in a run cut it, and where a word stood tight before it", () => {
     const pieces = ["eyJ", "aaaaaaaa", "abc", "-", "_", ".", "9", " ", "\n", "eyJaaaaaaaa.bbbbbbbb.cccccccc", "eyJaaaaaaaa-", ".bbbbbbbb", "/", "="];
+    let differ = 0;
     for (const seed of [1, 2, 3]) for (const text of randomStrings(pieces, 30_000, 16, seed)) {
-      expect(scrubSecretValues(text), JSON.stringify(text)).toBe(text.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "***"));
+      const [now, before] = [scrubSecretValues(text), text.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "***")];
+      if (now === before) continue;
+      differ++;
+      if (!showsNoMore(now, before, "\\*\\*\\*")) expect.fail(`${JSON.stringify(text)}\n  hid:   ${JSON.stringify(before)}\n  shows: ${JSON.stringify(now)}`);
     }
+    expect(differ).toBeGreaterThan(300);
   });
 
   const JWT = "eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK";
@@ -582,10 +599,14 @@ describe("scrubSecretValues on long unbroken text", () => {
     ["at the end", `token ${JWT}`],
     ["on a later line", `one\nauth=${JWT}\nthree`],
     ["tight against a dash before it", `id-${JWT}`],
+    ["tight against an underscore before it", `id_${JWT}`],
+    ["tight against a letter or a digit before it", `x9${JWT}`],
     ["after a long run of eyJ pieces that are no token", `${"eyJaaaaaaaa-".repeat(400)}${JWT}`],
     ["after a long run of other text", `${long} ${JWT}`],
     ["twice in a row", `${JWT} ${JWT}`],
     ["twice with a dot between", `${JWT}.${JWT}`],
+    ["twice with a dash between", `${JWT}-${JWT}`],
+    ["after a token-like word that takes its first segment", `_eyJaaaaaaaa-.${JWT}`],
   ])("a JWT is cut %s", (_where, text) => {
     const out = scrubSecretValues(text);
     expect(out).not.toContain("eyJhbGciOiJI");

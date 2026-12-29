@@ -22,7 +22,7 @@ import { agentReactCalls, reactionState, sameReactCalls, type AgentReactCall, ty
 import { dropSentPreviews } from "./sent-pictures.js";
 import { useSettledHistory } from "./settled-history.js";
 import { ToolsUnreadableNote } from "./tool-calls.js";
-import { dragHasFiles, imageFiles } from "./uploads.js";
+import { dragHasFiles, imageFiles, trayOwner } from "./uploads.js";
 import type { useHistory } from "./use-history.js";
 import { useQuietWhileHidden } from "./video-player.js";
 import { useSessionTools } from "./use-session-tools.js";
@@ -87,8 +87,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const locked = connection === "locked";
   const uploadsOn = bootstrap?.capabilities?.uploads !== false; // Off with saveInboundImages: no durable copy to keep with the message.
   const filesOn = bootstrap?.capabilities?.files === true; // Any other file: on with saveInboundFiles (filed by path, as iMessage's are).
-  // A space has no tools to read a file with; the server refuses them too.
-  const canAttach = writable && live && (uploadsOn || filesOn) && session?.kind !== "space";
+  const canAttach = !!trayOwner(session) && live && (uploadsOn || filesOn);
 
   // Gated on `panel.open`, not mount, so closing never refocuses the composer.
   const panelOpen = !!panel?.open, panelModal = !!panel?.modal;
@@ -153,12 +152,13 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
 
   const [dragging, setDragging] = useState(false);
   const dragProps = useMemo(() => ({
-    onDragEnter: (e: React.DragEvent) => { if (canAttach && dragHasFiles(e.dataTransfer.types)) { e.preventDefault(); setDragging(true); } },
-    onDragOver: (e: React.DragEvent) => { if (canAttach && dragHasFiles(e.dataTransfer.types)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } },
+    // The page keeps a dragged file from the browser (keepDroppedFilesFromBrowser); here it is shown where it lands, and taken.
+    onDragEnter: (e: React.DragEvent) => { if (canAttach && dragHasFiles(e.dataTransfer.types)) setDragging(true); },
+    onDragOver: (e: React.DragEvent) => { if (canAttach && dragHasFiles(e.dataTransfer.types)) e.dataTransfer.dropEffect = "copy"; },
     onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); },
     onDrop: (e: React.DragEvent) => {
-      if (!canAttach || !dragHasFiles(e.dataTransfer.types)) return;
-      e.preventDefault(); setDragging(false);
+      if (!dragHasFiles(e.dataTransfer.types)) return;
+      setDragging(false);
       const images = imageFiles(e.dataTransfer.items);
       composer.current?.attach(filesOn ? Array.from(e.dataTransfer.files) : images.length ? images : Array.from(e.dataTransfer.files));
     },

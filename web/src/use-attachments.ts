@@ -18,9 +18,15 @@ const failure = (error: unknown) => {
   }
 };
 
+const NONE: readonly Attachment[] = [];
+const NO_NOTE: Message[] = [];
+
 /**
  * The composer's attachment tray: each file uploads as soon as it is added;
  * failed ones can be retried. `allow`: which kinds the daemon keeps (bootstrap capabilities).
+ * `targetId`: the conversation on screen when the tray is its own (trayOwner).
+ * On any other the tray is kept but not shown, so nothing attached in one
+ * conversation is sent from another.
  */
 export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () => Promise<WebBootstrap>, targetId: string | undefined,
   allow: { images: boolean; files: boolean } = { images: true, files: false }) {
@@ -37,7 +43,7 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
   /** Where this tab keeps its finished uploads across a reload (see KeptUpload). */
   const storageKey = targetId ? `tomo-tray:${targetId}` : undefined;
   const kept = useRef(storageKey);
-  // A read-only conversation on screen has no tray of its own: this one's uploads are still kept for where they belong.
+  // A conversation with no tray of its own on screen: this one's uploads are still kept for where they belong.
   if (storageKey) kept.current = storageKey;
   /** Whether the last write of the kept uploads went through. */
   const stored = useRef(true);
@@ -190,5 +196,5 @@ export function useAttachments(bootstrap: WebBootstrap | undefined, refresh: () 
   }, []);
   /** Whether a reload now would bring the whole tray back. */
   const survivesReload = useCallback(() => !list.current.length || (stored.current && !!kept.current && keptUploads(list.current).length === list.current.length), []);
-  return { items, survivesReload, note, add, replaceAll, remove, retry, take };
+  return { items: targetId ? items : NONE, survivesReload, note: targetId ? note : NO_NOTE, add, replaceAll, remove, retry, take };
 }

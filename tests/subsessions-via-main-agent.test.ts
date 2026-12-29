@@ -331,7 +331,8 @@ describe("a usage limit through the Agent", () => {
     await agent.stop();
   });
 
-  it("API trouble that lasts a day (a 529 on every try): 31 tries, not one every 5 minutes; each note once in the conversation; a turn that works starts the short backoff again", async () => {
+  // 31 turns, each behind a wait of up to 2 s: 0.6 s on CI and 2.3 s on a busy machine.
+  it("API trouble that lasts a day (a 529 on every try): 31 tries, not one every 5 minutes; each note once in the conversation; a turn that works starts the short backoff again", { timeout: 30_000 }, async () => {
     const { agent, channel, internals, timers } = await limitedAgent();
     const busy = "API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment.";
     let down = true;

@@ -602,7 +602,7 @@ it("Done on a task that needs the owner clears what its report asked, as `/s <id
   await browserExpect(rail().getByTestId("subsession-state")).not.toContainText("Needs you");
 });
 
-it("shows the pull requests a task opened: a count in its row's small line, and the opened task has them all in one row of links", async () => {
+it("shows the pull requests a task opened: a count in its row's small line, and the opened task has them all, unfolded, in one row of links", async () => {
   const asked: number[] = [];
   const status = vi.spyOn(PullRequestClient.prototype, "status").mockImplementation(async (ref) => {
     asked.push(ref.number);
@@ -627,6 +627,9 @@ it("shows the pull requests a task opened: a count in its row's small line, and 
 
   await row.getByRole("button").click();
   const card = rail().locator('[data-subsession="s1"]').getByTestId("subsession-pull-requests");
+  // Two of the four and a button for the rest.
+  await browserExpect(card.getByRole("link")).toHaveCount(2);
+  await card.getByRole("button", { name: "Show all (4)" }).click();
   // One row of chips, every one of them: what each is called and changes is its name, not a line of its own.
   await browserExpect(card.getByRole("link")).toHaveText(["#1", "#2", "#3", "#4"], { useInnerText: true });
   await browserExpect(card.getByRole("link").nth(1)).toHaveAccessibleName(/^Pull request #2, open, CI running: Change number 2/);
@@ -1299,6 +1302,22 @@ it("what the task is now, left read partway, is back from its top when another r
   await view.tab("Now");
   await browserExpect(status.getByTestId("subsession-plan")).toBeInViewport();
   expect(await top()).toBe(0);
+});
+
+it("ten pull requests take the header one line, in the narrowest rail too; opened they are all there, in a third of the window at most", async () => {
+  await page.evaluate(() => localStorage.setItem("tomo.tasksRailWidth", "280"));
+  await page.reload();
+  await openTask({ title: "Ship it", conversation: long, plan: steps,
+    pullRequests: Array.from({ length: 10 }, (_, i) => ({ url: `https://github.com/acme/app/pull/${13500 + i}`, provider: "github", number: 13500 + i, state: "open", ci: "passed" })) });
+  const requests = rail().getByTestId("subsession-pull-requests");
+  const folded = await settledBox(requests);
+  expect(folded.height).toBeLessThan(24);
+  expect(await requests.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await requests.getByRole("button", { name: "Show all (10)" }).click();
+  await browserExpect(requests.getByRole("link")).toHaveCount(10);
+  expect((await settledBox(requests)).height).toBeLessThanOrEqual(page.viewportSize()!.height / 3 + 1);
+  await requests.getByRole("button", { name: "Show fewer" }).click();
+  expect((await settledBox(requests)).height).toBe(folded.height);
 });
 
 it("in a window a keyboard left short the header is two lines: the title on one, the state and the pull requests on the other", async () => {

@@ -51,13 +51,13 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
   const currentSpace = view === "conversation" && session?.kind === "space" ? session.id : undefined;
   const currentPlace = currentSpace === undefined ? view : undefined;
   return <aside ref={sidebarRef} id="sidebar" data-intro="shell" data-state={(drawerShown ?? drawer) ? "open" : "closed"} {...(drawer ? { role: "dialog", "aria-modal": true } : {})}
-    className={`flex w-(--sidebar-w) shrink-0 flex-col gap-1 overflow-y-auto bg-sidebar-surface px-4 pt-4 pb-4 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin] max-overlay:px-3.5 max-[800px]:px-3 max-phone:fixed max-phone:top-(--app-header) max-phone:bottom-0 max-phone:left-0 max-phone:z-30 max-phone:w-[min(320px,86vw)] max-phone:bg-background max-phone:px-4 max-phone:pt-4 max-phone:pb-[max(1.25rem,env(safe-area-inset-bottom))] max-phone:shadow-2xl max-phone:data-[state=closed]:-translate-x-full max-phone:data-[state=closed]:shadow-none${drawerMounted ? " max-phone:transition-[translate,box-shadow] max-phone:duration-[220ms]" : ""}`}
+    className={`flex w-(--sidebar-w) shrink-0 flex-col gap-1 overflow-y-auto bg-sidebar-surface px-4 pt-4 pb-4 [scrollbar-color:var(--scrollbar)_transparent] [scrollbar-width:thin] max-overlay:px-3.5 max-compact:px-3 max-phone:fixed max-phone:top-(--app-header) max-phone:bottom-0 max-phone:left-0 max-phone:z-30 max-phone:w-[min(320px,86vw)] max-phone:bg-background max-phone:px-4 max-phone:pt-4 max-phone:pb-[max(1.25rem,env(safe-area-inset-bottom))] max-phone:shadow-2xl max-phone:data-[state=closed]:-translate-x-full max-phone:data-[state=closed]:shadow-none${drawerMounted ? " max-phone:transition-[translate,box-shadow] max-phone:duration-(--motion-move)" : ""}`}
     aria-label={t("sidebar.label")} inert={inert || (phone && !drawer)} aria-hidden={phone && !drawer ? true : undefined}>
     <nav aria-label={t("sidebar.workspace")} data-intro="title" className="isolate mb-6 flex shrink-0 flex-col gap-0.5">
       {NAVIGATION.map(([target, label, Icon]) =>
         <Button key={label} variant="ghost" data-press="row" aria-current={currentPlace === target ? "page" : undefined} onClick={() => { onNavigate(target); if (drawer) closeDrawer(false); }}
-          className="relative h-8 justify-start gap-2.5 rounded-lg px-2.5 text-[13px] font-normal text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground aria-[current=page]:bg-transparent aria-[current=page]:font-medium aria-[current=page]:text-foreground max-phone:h-10 max-phone:text-[14px]">
-          {currentPlace === target && <SelectionPill layoutId={navPill} selected={target} radius={12} className="bg-foreground/[0.08]" />}
+          className="relative h-8 justify-start gap-2.5 rounded-lg px-2.5 text-ui font-normal text-muted-foreground hover:bg-hover hover:text-foreground aria-[current=page]:bg-transparent aria-[current=page]:font-medium aria-[current=page]:text-foreground max-phone:h-10 max-phone:text-body">
+          {currentPlace === target && <SelectionPill layoutId={navPill} selected={target} radius={12} className="bg-track" />}
           <Icon strokeWidth={1.75} className={selectionContent} /><span className={selectionContent}>{t(label)}</span></Button>)}
     </nav>
     {/* What was loaded (the conversations, the context window, plan usage): the entrance's last layer. */}
@@ -67,18 +67,18 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
         <div className="relative mb-2 flex h-5 shrink-0 items-center gap-2 px-0.5">
           <p className="eyebrow mr-auto truncate">{t("sidebar.conversations")}</p>
           <span id="session-label" className="sr-only">{t("sidebar.session")}</span>
-          {session?.kind === "group" && <Badge variant="outline" className="rounded-md tracking-[0.02em] text-[11px] font-normal text-muted-foreground">{t("sidebar.readOnly")}</Badge>}
+          {session?.kind === "group" && <Badge variant="label">{t("sidebar.readOnly")}</Badge>}
           {session && <ConnectedContextDial session={session} store={store} />}
         </div>
         <SessionPicker sessions={sessions} ownerId={ownerId} session={session} onSelect={onSelect} drawer={drawer} closeDrawer={closeDrawer} />
-        {session?.kind === "group" && <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{t("sidebar.groupNote")}</p>}
+        {session?.kind === "group" && <p className="mt-3 text-ui leading-relaxed text-muted-foreground">{t("sidebar.groupNote")}</p>}
         <SpacesSection store={store} sessions={sessions} current={currentSpace} pill={navPill} onOpen={(id) => { onOpenSpace(id); if (drawer) closeDrawer(false); }} />
       </div>
       <ConnectedPlanUsage store={store} />
       <div className="mt-auto flex shrink-0 items-center justify-between gap-3 px-0.5 pt-4">
         <span className="eyebrow">{t("theme.heading")}</span>
         <ToggleGroup type="single" data-theme-toggle aria-label={t("theme.label")} value={theme} onValueChange={(value) => { if (value) onTheme(value as Theme); }}
-          className="isolate rounded-xl bg-foreground/[0.05] p-0.5 max-phone:rounded-[13px]">
+          className="isolate rounded-xl bg-fill p-0.5 max-phone:rounded-[13px]">
           {THEMES.map(([value, label, Icon]) =>
             <Tip key={value} label={t(label)} side="top">
               <span className="inline-flex">
@@ -94,7 +94,7 @@ export const Sidebar = memo(function Sidebar({ sidebarRef, view, onNavigate, dra
   </aside>;
 });
 
-const mainTag = "ml-auto flex shrink-0 items-center gap-1 pl-3 tracking-[0.02em] text-[11px] whitespace-nowrap text-muted-foreground";
+const mainTag = "ml-auto flex shrink-0 items-center gap-1 pl-3 text-micro whitespace-nowrap text-muted-foreground";
 
 /** The conversation picker: the main (owner) session first, set apart; the rest keep the catalog's order. Spaces are not in it: they have their own section. */
 function SessionPicker({ sessions, ownerId, session, onSelect, drawer, closeDrawer }: {
@@ -113,7 +113,7 @@ function SessionPicker({ sessions, ownerId, session, onSelect, drawer, closeDraw
   return <DropdownMenu modal={false}>
     <DropdownMenuTrigger asChild disabled={!pickerSessions.length}>
       <Button ref={trigger} variant="outline" data-press="row" aria-labelledby="session-label session-value"
-        className="h-9 w-full min-w-0 justify-between rounded-lg bg-card px-3 text-[13px] max-phone:h-10 font-normal shadow-xs hover:bg-accent">
+        className="h-9 w-full min-w-0 justify-between rounded-lg bg-card px-3 text-ui max-phone:h-10 font-normal shadow-xs hover:bg-accent">
         <span id="session-value" className="flex min-w-0 flex-1 items-center gap-2">
           <span className={cn("truncate", !picked && session && "text-muted-foreground")} title={picked?.title}>{picked ? picked.kind === "group" ? t("sidebar.groupTitle", { title: picked.title }) : picked.title : session ? t("sidebar.choose") : t("sidebar.noSession")}</span>
           {picked && picked.id === ownerId && <Tip label={t("sidebar.mainSession")}><span data-testid="session-main" role="img" aria-label={t("sidebar.mainSession")} className="ml-auto flex shrink-0 pl-1"><Pin aria-hidden="true" className="size-3.5 text-primary" strokeWidth={2} /></span></Tip>}
@@ -128,10 +128,10 @@ function SessionPicker({ sessions, ownerId, session, onSelect, drawer, closeDraw
         if (pickedInDrawer.current) event.preventDefault();
         else if (pickedByPointer.current) { event.preventDefault(); trigger.current?.focus({ focusVisible: false } as FocusOptions); }
         pickedByPointer.current = false; pickedInDrawer.current = false; }}>
-      <DropdownMenuLabel className="px-2 py-1.5 text-[10.5px] font-medium tracking-[0.08em] text-muted-foreground uppercase">{t("sidebar.picker")}</DropdownMenuLabel>
+      <DropdownMenuLabel className="px-2 py-1.5 text-micro font-medium tracking-caps text-muted-foreground uppercase">{t("sidebar.picker")}</DropdownMenuLabel>
       <DropdownMenuRadioGroup value={picked?.id ?? ""} onValueChange={(value) => { onSelect(value); if (drawer) { pickedInDrawer.current = true; closeDrawer(!pickedByPointer.current); } }}>
         {pickerSessions.map((s, i) => <Fragment key={s.id}>
-          <DropdownMenuRadioItem value={s.id} className="rounded-lg py-2 text-[13px]">
+          <DropdownMenuRadioItem value={s.id} className="rounded-lg py-2 text-ui">
             <span className="min-w-0 truncate" title={s.title}>{s.title}</span>
             {s.id === ownerId ? <span className={mainTag}><Pin aria-hidden="true" className="size-3 text-primary" strokeWidth={2} />{t("sidebar.mainTag")}</span>
               : s.kind === "group" && <span className={mainTag}>{t("sidebar.readOnlyTag")}</span>}

@@ -141,33 +141,33 @@ export function Groups({ reload, mutator, focus }: { reload: number; mutator: Mu
   const pill = useId();
   return <Status resource={resource} empty={value?.readable && !groups.length ? <Empty icon={<Users strokeWidth={1.75} />}>{t("empty")}</Empty> : undefined}>
     {value && !value.readable ? <Alert variant="destructive" className="mx-3 w-auto"><AlertCircle aria-hidden="true" /><AlertDescription>{t("problem.config")}</AlertDescription></Alert> : value && <>
-    {!value.inForce && <Alert variant="destructive" className="mx-3 mb-5 w-auto"><AlertCircle aria-hidden="true" /><AlertDescription className="text-[13px]">{t("problem.notInForce")}
-      <span className="mt-0.5 block font-mono text-[11px] leading-[17px] [overflow-wrap:anywhere]">{value.problems[0]}</span></AlertDescription></Alert>}
+    {!value.inForce && <Alert variant="destructive" className="mx-3 mb-5 w-auto"><AlertCircle aria-hidden="true" /><AlertDescription className="text-ui">{t("problem.notInForce")}
+      <span className="mt-0.5 block font-mono text-micro [overflow-wrap:anywhere]">{value.problems[0]}</span></AlertDescription></Alert>}
     {/* Side by side only where the column holds both; else the list is the menu above the settings. */}
     <div className="grid grid-cols-1 gap-3 @min-[760px]/study:grid-cols-[236px_minmax(0,1fr)] @min-[760px]/study:gap-7">
       <nav aria-label={t("list")} className="sticky top-0 hidden max-h-[calc(100dvh-10rem)] self-start overflow-y-auto @min-[760px]/study:block"><ul className="isolate m-0 list-none space-y-px p-0">{groups.map((g) => <li key={g.id}>
         <button type="button" data-press="row" aria-current={g.id === picked?.id ? "true" : undefined} onClick={() => goTo(g.id)}
-          className="relative flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-3 py-2 text-left text-foreground outline-none transition-colors hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset aria-[current=true]:hover:bg-transparent">
+          className="relative flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-3 py-2 text-left text-foreground outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset aria-[current=true]:hover:bg-transparent">
           {/* A step lighter than the Study's index beside it: this list is inside the page that one picked. */}
-          {g.id === picked?.id && <SelectionPill layoutId={pill} selected={g.id} radius={10} className="bg-foreground/[0.055]" />}
+          {g.id === picked?.id && <SelectionPill layoutId={pill} selected={g.id} radius={10} className="bg-fill" />}
           <Avatar name={g.title ?? ""} size="list" className={selectionContent}>{g.title === null ? <Users className="size-3.5" strokeWidth={1.75} /> : undefined}</Avatar>
-          <span className={cn(selectionContent, "min-w-0 flex-1")}><span className="block truncate text-[13.5px] leading-5 font-medium">{named(g)}</span><span className="block truncate text-[12px] leading-[17px] text-muted-foreground">{summary(g)}</span></span>
+          <span className={cn(selectionContent, "min-w-0 flex-1")}><span className="block truncate text-ui font-medium">{named(g)}</span><span className="block truncate text-meta text-muted-foreground">{summary(g)}</span></span>
           {tags(g).length > 0 && <span className={cn(selectionContent, "flex shrink-0 flex-col items-end gap-0.5")}>{chips(g)}</span>}</button></li>)}</ul></nav>
       <div className={cn(gutter, "min-w-0 @min-[760px]/study:hidden")}>
         <DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button variant="outline" aria-label={`${t("choose")}: ${picked ? named(picked) : ""}`} className={cn(selectField, "w-full max-w-full @min-[480px]/study:w-auto @min-[480px]/study:min-w-64")}>
           <span className="flex min-w-0 items-center gap-2"><span className="truncate font-medium">{picked ? named(picked) : t("choose")}</span>{picked && chips(picked)}</span>
           <ChevronsUpDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" /></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="max-h-[60vh] w-(--radix-dropdown-menu-trigger-width) max-w-[calc(100vw-2rem)] min-w-64 overflow-y-auto rounded-xl p-1"><DropdownMenuRadioGroup value={picked?.id} onValueChange={goTo}>
-            {groups.map((g) => <DropdownMenuRadioItem key={g.id} value={g.id} className="rounded-lg py-2"><span className="min-w-0"><span className="block truncate text-[13.5px]">{named(g)}</span>
-              <span className="block truncate text-[12px] text-muted-foreground">{[summary(g), ...tags(g).map((tag) => tag.text)].join(" · ")}</span></span></DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>
+            {groups.map((g) => <DropdownMenuRadioItem key={g.id} value={g.id} className="rounded-lg py-2"><span className="min-w-0"><span className="block truncate text-ui">{named(g)}</span>
+              <span className="block truncate text-meta text-muted-foreground">{[summary(g), ...tags(g).map((tag) => tag.text)].join(" · ")}</span></span></DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>
       </div>
       {picked ? <section ref={section} aria-label={named(picked)} className="min-w-0">
-        <h2 className={cn(gutter, "m-0 mb-3 hidden truncate text-[15px] leading-6 font-medium @min-[760px]/study:block")}>{named(picked)}</h2>
+        <h2 className={cn(gutter, "m-0 mb-3 hidden truncate text-prose font-medium @min-[760px]/study:block")}>{named(picked)}</h2>
         {(picked.restart || restarting) && <McpRestartNotice className="mb-3" mutator={mutator} started={restarting} onRestarted={onRestarted} notice={picked.restart ? t(`restart.${picked.restart === "access" && picked.entry.preset !== "owner" ? "stillOwner" : picked.restart}`) : undefined} />}
-        {picked.unreadable ? <p role="alert" className={cn(gutter, "m-0 text-[13px] leading-5 text-destructive")}>{t("problem.unreadable")}<span className="mt-1 block font-mono text-[11px] leading-[17px] [overflow-wrap:anywhere]">{picked.problems[0]?.message}</span></p>
+        {picked.unreadable ? <p role="alert" className={cn(gutter, "m-0 text-ui text-destructive")}>{t("problem.unreadable")}<span className="mt-1 block font-mono text-micro [overflow-wrap:anywhere]">{picked.problems[0]?.message}</span></p>
           : <GroupEditor key={picked.id} group={picked} title={named(picked)} servers={value.servers} draft={draftOf(picked)} onDraft={(draft) => onDraft(picked.id, draft)} typed={typed.get(picked.id)} onTyped={(next) => onTyped(picked.id, next)}
             writable={writable} save={(draft, accepted) => save(picked, draft, accepted)} move={() => move(picked)} />}
-      </section> : <p className={cn(gutter, "m-0 text-[13px] text-muted-foreground")}>{t("missing")}</p>}
+      </section> : <p className={cn(gutter, "m-0 text-ui text-muted-foreground")}>{t("missing")}</p>}
     </div></>}
   </Status>;
 }

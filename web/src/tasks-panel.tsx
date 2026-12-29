@@ -86,8 +86,8 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const handleBackFromTask = useCallback(() => { setCameBack(true); setBackToSub(overNow.current); setOpened(undefined); }, []);
   const handleBackFromSub = useCallback(() => { setCameBack(true); setBackToSub(undefined); setOpenedSub(undefined); }, [setOpenedSub]);
   const handleOpenTask = useCallback((task: WebTask) => setOpened({ sessionId: task.sessionId, taskId: task.taskId }), []);
-  const close = onClose && <Tip label={t("closeTitle")} side="bottom"><Button data-tasks-close variant="ghost" size="icon" aria-label={t("close")} onClick={onClose}
-    className="size-8 rounded-lg max-phone:size-10 hover:bg-foreground/[0.07] active:bg-foreground/[0.11] [&_svg:not([class*='size-'])]:size-5"><X strokeWidth={1.75} /></Button></Tip>;
+  const close = onClose && <Tip label={t("closeTitle")} side="bottom"><Button data-tasks-close variant="ghost" size="icon-sm" aria-label={t("close")} onClick={onClose}
+    className="max-phone:size-10 active:bg-pressed [&_svg:not([class*='size-'])]:size-5"><X strokeWidth={1.75} /></Button></Tip>;
   // Above the view: its slide-in leaves it a layer of its own, which would cover the button.
   // A sub-session's own tasks are read-only here (Stop and "to background" are the owner conversation's).
   const taskView = openTask && <div className="motion-from-right relative flex min-h-0 flex-1 flex-col">
@@ -111,10 +111,10 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   if (taskView) return taskView;
   return <section className={cn("flex min-h-0 flex-1 flex-col", cameBack && "motion-from-left")} aria-labelledby="tasks-heading">
     <div className="mb-1.5 flex items-center justify-between gap-3 pr-1 pl-2.5">
-      <h2 id="tasks-heading" className="m-0 text-base font-semibold tracking-[-0.1px]">{t("heading")}</h2>
+      <h2 id="tasks-heading" className="m-0 text-title font-semibold">{t("heading")}</h2>
       {close}
     </div>
-    {ambient && <label className="mb-2.5 flex cursor-pointer items-center justify-between gap-2 px-2.5 text-[11.5px] text-muted-foreground">
+    {ambient && <label className="mb-2.5 flex cursor-pointer items-center justify-between gap-2 px-2.5 text-meta text-muted-foreground">
       <span>{view.hiddenAmbient ? t("watchersCount", { count: view.hiddenAmbient }) : t("watchers")}</span>
       <Switch size="sm" checked={showAmbient} onCheckedChange={setShowAmbient} /></label>}
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -122,7 +122,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
         {sections.length === 0 ? <Empty className="mx-1 my-2 border-0 bg-transparent px-4 py-6 shadow-none">
           <EmptyHeader>
             <EmptyMedia variant="icon" className="size-8 rounded-lg [&_svg:not([class*='size-'])]:size-4"><ListChecks strokeWidth={1.75} /></EmptyMedia>
-            <EmptyDescription className="text-[12.5px]">{t("empty")}</EmptyDescription>
+            <EmptyDescription className="text-meta">{t("empty")}</EmptyDescription>
           </EmptyHeader>
         </Empty>
           : <>
@@ -182,16 +182,16 @@ function GroupHeading({ children, tag }: { children: ReactNode; tag?: string }) 
 }
 
 /** A row that opens or closes a fold ("N earlier", "N shell commands done"): its chevron sits in the marks' column. */
-const FOLD_ROW = "flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-offset-0";
-const ROW = "flex w-full cursor-pointer gap-2 rounded-md px-2.5 py-2 text-left transition-[background-color,opacity] duration-200 hover:bg-foreground/[0.06] focus-visible:outline-offset-0";
+const FOLD_ROW = "flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-meta text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-offset-0";
+const ROW = "flex w-full cursor-pointer gap-2 rounded-md px-2.5 py-2 text-left transition-[background-color,opacity] duration-(--motion-move) hover:bg-hover focus-visible:outline-offset-0";
 
 /**
  * Every row of the rail is two lines, each one line: a title with a time at its end, and under it a
  * small line that starts with the state in a word. What does not fit a line fades out at its end
  * (`fade-end`, styles.css), so rows are one height and their times one column.
  */
-const TITLE = "fade-end min-w-0 flex-1 text-[13px] leading-normal font-medium";
-const SMALL = "text-[11px] leading-normal text-muted-foreground tabular-nums";
+const TITLE = "fade-end min-w-0 flex-1 text-ui font-medium";
+const SMALL = "text-micro text-muted-foreground tabular-nums";
 /** The state's word has its mark's colour where the mark has one: at work, failed. */
 const WORD: Record<MarkStatus, string> = { running: "text-primary", active: "text-primary", queued: "", waiting: "", needsYou: "text-warn", done: "", failed: "text-failed", stopped: "" };
 /** Between the parts of a row's small line. The dot is decoration; the spaces around it are what a screen reader has between the parts. */
@@ -250,7 +250,7 @@ function LastActive({ at, working }: { at: number; working: boolean }) {
   const { t } = useTranslation("tasks");
   const minutes = useMinutesSince(at);
   const full = working ? t("subsession.activeNowTitle") : t("subsession.lastActive", { when: formatDate(at, { dateStyle: "medium", timeStyle: "short" }) });
-  return <time data-row-last-active dateTime={working ? undefined : new Date(at).toISOString()} aria-label={full} className="shrink-0 text-[11px] leading-normal whitespace-nowrap text-muted-foreground tabular-nums">
+  return <time data-row-last-active dateTime={working ? undefined : new Date(at).toISOString()} aria-label={full} className="shrink-0 text-micro whitespace-nowrap text-muted-foreground tabular-nums">
     {working || minutes < 1 ? t("subsession.activeNow") : formatAge(minutes)}</time>;
 }
 
@@ -262,7 +262,7 @@ const TaskCard = memo(function TaskCard({ task, depth, guide, onOpen, motion, ch
   const shell = isShellTask(task.taskType);
   // A command line is named by its short form, in mono; one described in words reads as any other title.
   const title = !shell ? task.description || t("untitled")
-    : <span data-shell-label className={isProseDescription(task.description) ? undefined : "font-mono text-[12px] font-normal"}>{shellLabel(task.description)}</span>;
+    : <span data-shell-label className={isProseDescription(task.description) ? undefined : "font-mono text-meta font-normal"}>{shellLabel(task.description)}</span>;
   return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} style={{ marginLeft: depth * INDENT }} className={cn("relative", motion)}>
     <button type="button" data-press="row" data-task-row={task.taskId} title={shell ? t("shellTitle", { label: shellLabel(task.description), command: task.description }) : [task.description, taskKind(task)].filter(Boolean).join("\n\n")} onClick={() => onOpen(task)} className={ROW}>
       <RowText mark={taskMark(task.state, childrenRunning)} title={title} dim={!running}
@@ -339,7 +339,7 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
             {asks ? <>{group}{group ? DOT : null}<Asked task={task} /></>
               : <>{word}{group ? <>{DOT}{group}</> : null}{where ? <>{DOT}{where}</> : null}{about !== undefined ? <>{DOT}<span data-row-detail>{about}</span></> : null}</>}</span>
           {task.pullRequests?.length ? <PullRequestSummary list={task.pullRequests} /> : null}
-          <span data-subsession-id className="shrink-0 font-mono text-[10.5px] leading-none">{task.id}</span></span>
+          <span data-subsession-id className="shrink-0 font-mono text-micro leading-none">{task.id}</span></span>
       </span>
     </button></HoverCardTrigger>
       <HoverCardContent side={beside ? "left" : "bottom"} sideOffset={beside ? 14 : 4} align="start" collisionPadding={12} hideWhenDetached data-beside={beside}

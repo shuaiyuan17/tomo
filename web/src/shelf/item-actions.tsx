@@ -73,7 +73,7 @@ export function DeleteDialog({ target, onClose, onDelete, onGone }: {
     <AlertDialogContent data-shelf-delete-dialog="">
       <AlertDialogHeader>
         <AlertDialogTitle>{title}</AlertDialogTitle>
-        {names && <p data-shelf-delete-names="" className="m-0 text-[13px] break-words text-foreground">{names}</p>}
+        {names && <p data-shelf-delete-names="" className="m-0 text-ui break-words text-foreground">{names}</p>}
         <AlertDialogDescription>{body}</AlertDialogDescription>
       </AlertDialogHeader>
       {(error !== null || tooBig) && <Alert variant="destructive"><AlertCircle aria-hidden="true" /><AlertDescription>{tooBig ? t("deleteDialog.folderTooBig", { agent }) : error?.text}</AlertDescription></Alert>}
@@ -130,11 +130,11 @@ export function ShelfItemMenu({ item, open, onOpen, onDownload, className }: { i
     try { await navigator.clipboard.writeText(url); copied = true; } catch { copied = copyBySelection(url); }
     actions.notify(copied ? t("toast.copied") : t("toast.copyFailed"));
   };
-  const row = "rounded-lg py-1.5 text-[13px]";
+  const row = "rounded-lg py-1.5 text-ui";
   return <DropdownMenu modal={false} open={open} onOpenChange={onOpen}>
     <DropdownMenuTrigger asChild>
       <button type="button" data-press="icon" aria-label={t("actions.more", { title: item.title })} data-shelf-more=""
-        className={cn("absolute grid size-7 place-items-center rounded-md text-muted-foreground fade-0 transition-[--fade,scale] group-hover:fade-100 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:fade-100 data-[state=open]:fade-100 pointer-coarse:pointer-events-none pointer-coarse:fade-0 pointer-coarse:focus-visible:fade-100 pointer-coarse:data-[state=open]:fade-100",
+        className={cn("absolute grid size-7 place-items-center rounded-md text-muted-foreground fade-0 transition-[--fade,scale] group-hover:fade-100 hover:bg-hover hover:text-foreground focus-visible:fade-100 data-[state=open]:fade-100 pointer-coarse:pointer-events-none pointer-coarse:fade-0 pointer-coarse:focus-visible:fade-100 pointer-coarse:data-[state=open]:fade-100",
           className)}>
         <Ellipsis className="size-4" strokeWidth={1.75} /></button>
     </DropdownMenuTrigger>

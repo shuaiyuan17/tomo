@@ -63,7 +63,7 @@ function CiMark({ ci }: { ci: WebPullRequest["ci"] }) {
     <circle cx="12" cy="12" r="9" strokeOpacity="0.28" /><path d="M12 3a9 9 0 0 1 9 9" strokeLinecap="round" /></svg>;
 }
 
-const CHIP = "inline-flex h-5 items-center gap-1 rounded-[6px] bg-foreground/[0.06] pr-[7px] pl-[5px] text-[11px] leading-none whitespace-nowrap text-foreground/82 tabular-nums";
+const CHIP = "inline-flex h-5 items-center gap-1 rounded-[6px] bg-fill pr-[7px] pl-[5px] text-micro leading-none whitespace-nowrap text-foreground/82 tabular-nums";
 
 /** What several requests' checks come to: one failed, else one still running, else passed when every open one has. */
 function checksOf(list: readonly WebPullRequest[]): WebPullRequest["ci"] {
@@ -99,7 +99,7 @@ export function PullRequestLines({ list }: { list: readonly WebPullRequest[] }) 
   return <ul data-testid="card-pull-requests" className="m-0 list-none space-y-px p-0">
     {rows.map((pr) => { const { Icon, tone, ci } = lookOf(pr);
       return <li key={pr.url}><a href={pr.url} {...LINK_PROPS} aria-label={pullRequestDetail(pr)} data-pull-request={pr.number}
-        className="-mx-1.5 flex items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-[12px] leading-snug text-foreground/85 transition-colors hover:bg-foreground/[0.06] hover:text-foreground">
+        className="-mx-1.5 flex items-center gap-1.5 rounded-[6px] px-1.5 py-1 text-meta leading-snug text-foreground/85 transition-colors hover:bg-hover hover:text-foreground">
         <Icon aria-hidden="true" className={cn("size-3 shrink-0", tone)} strokeWidth={2.2} /><span className="shrink-0 tabular-nums">{pullRequestNumber(pr)}</span>
         <span className="min-w-0 flex-1 truncate text-muted-foreground">{pr.title ?? projectOf(pr.url)}</span>{ci ? <CiMark ci={pr.ci} /> : null}</a></li>; })}
   </ul>;
@@ -128,7 +128,7 @@ export function PullRequestRow({ list, className }: { list: readonly WebPullRequ
     {rows.map((pr) => { const { Icon, tone, state, ci } = lookOf(pr); const detail = pullRequestDetail(pr);
       return <li key={pr.url} className="flex shrink-0">
         <a href={pr.url} {...LINK_PROPS} aria-label={detail} title={detail} data-pull-request={pr.number} data-state={state ? pr.state : undefined}
-          className={cn(CHIP, "transition-colors hover:bg-foreground/[0.12] hover:text-foreground")}>
+          className={cn(CHIP, "transition-colors hover:bg-pressed hover:text-foreground")}>
           <Icon aria-hidden="true" className={cn("size-[11.5px] shrink-0", tone)} strokeWidth={2.2} /><span>{pullRequestNumber(pr)}</span>{ci ? <CiMark ci={pr.ci} /> : null}
           {/* Where there is no hover to say what it is called (a touch screen), the chip says it; not in a short window, where the chips share the state's line. */}
           <span data-pull-request-title className="hidden max-w-[15em] truncate text-foreground/80 pointer-coarse:inline-block short:pointer-coarse:hidden">{pr.title ?? projectOf(pr.url)}</span></a></li>; })}

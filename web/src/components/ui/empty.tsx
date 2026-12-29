@@ -63,7 +63,7 @@ function EmptyTitle({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="empty-title"
-      className={cn("text-sm font-medium text-foreground", className)}
+      className={cn("text-body font-medium text-foreground", className)}
       {...props}
     />
   )
@@ -74,7 +74,7 @@ function EmptyDescription({ className, ...props }: React.ComponentProps<"p">) {
     <p
       data-slot="empty-description"
       className={cn(
-        "m-0 text-[13px] leading-relaxed text-muted-foreground",
+        "m-0 text-ui leading-relaxed text-muted-foreground",
         className
       )}
       {...props}
@@ -87,7 +87,7 @@ function EmptyContent({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="empty-content"
       className={cn(
-        "flex w-full max-w-sm min-w-0 flex-col items-center gap-2 text-sm text-balance",
+        "flex w-full max-w-sm min-w-0 flex-col items-center gap-2 text-body text-balance",
         className
       )}
       {...props}

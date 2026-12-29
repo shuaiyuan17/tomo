@@ -39,17 +39,17 @@ const MODEL_NAMES: Record<string, string> = { opus: "Opus", sonnet: "Sonnet", ha
 
 
 /** A quiet action of a row: it ends where the row's controls end. */
-const quietButton = "h-7 gap-1 rounded-lg px-2 text-[12.5px] font-normal text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground dark:hover:bg-foreground/[0.07] max-phone:h-9 max-phone:text-[13px] pointer-coarse:h-9";
+const quietButton = "px-2 font-normal max-phone:h-9 max-phone:text-ui pointer-coarse:h-9";
 const addButton = cn(quietButton, "-mr-2");
 /** The rows of one list of settings, inset by the page's gutter, a hairline between them. */
 const settingRows = "mx-3 divide-y";
 /** What a setting lists under its name: folders, servers, tools. */
 const itemList = "m-0 mt-1.5 list-none p-0";
-const removeButton = "-mr-1.5 size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground dark:hover:bg-foreground/[0.07] max-phone:size-9 pointer-coarse:size-9 [&_svg:not([class*='size-'])]:size-3.5";
+const removeButton = "-mr-1.5 max-phone:size-9 pointer-coarse:size-9 [&_svg:not([class*='size-'])]:size-3.5";
 
 function NoteLine({ note, edit }: { note: Note; edit: (change: (entry: GroupPolicyEntry) => GroupPolicyEntry) => void }) {
   const { t } = useTranslation("groups");
-  return <p role="alert" data-note={note.kind} className="m-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] leading-[18px] text-destructive">
+  return <p role="alert" data-note={note.kind} className="m-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-meta text-destructive">
     <span className="inline-flex min-w-0 items-start gap-1.5"><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} />
       <span className="[overflow-wrap:anywhere]">{t(`note.${note.kind}`, { other: note.other ?? "" })}</span></span>
     {note.fix && <button type="button" className={lineAction} onClick={() => edit(note.fix!.apply)}>{t(`fix.${note.fix.kind}`)}</button>}
@@ -77,13 +77,13 @@ function Pick<T extends string>({ value, options, label, onPick, quiet }: { quie
   const text = options.find(([v]) => v === value)?.[1];
   return <DropdownMenu modal={false}>
     <DropdownMenuTrigger asChild>
-      {quiet ? <Button variant="ghost" aria-label={`${label}: ${text ?? ""}`} className={quietButton}>{text}<ChevronDown className="size-3" aria-hidden="true" /></Button>
+      {quiet ? <Button variant="quiet" size="xs" aria-label={`${label}: ${text ?? ""}`} className={quietButton}>{text}<ChevronDown className="size-3" aria-hidden="true" /></Button>
         : <Button variant="outline" aria-label={`${label}: ${text ?? ""}`} className={cn(selectField, "max-w-56 min-w-32")}>
           <span className="truncate">{text}</span><ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /></Button>}
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" className="rounded-xl p-1">
       <DropdownMenuRadioGroup value={value} onValueChange={(next) => onPick(next as T)}>
-        {options.map(([v, text]) => <DropdownMenuRadioItem key={v} value={v} className="rounded-lg py-2 text-[13px]">{text}</DropdownMenuRadioItem>)}
+        {options.map(([v, text]) => <DropdownMenuRadioItem key={v} value={v} className="rounded-lg py-2 text-ui">{text}</DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup>
     </DropdownMenuContent>
   </DropdownMenu>;
@@ -94,9 +94,9 @@ function Item({ icon, name, mono, aside, removeLabel, onRemove, notes, edit }: {
   return <li>
     <div className="flex min-h-8 items-center gap-2 max-phone:min-h-9">
       <span aria-hidden="true" className={cn("shrink-0 [&_svg]:size-[15px]", bad ? "text-destructive" : "text-muted-foreground")}>{icon}</span>
-      <span className={cn("min-w-0 flex-1 text-[13px] leading-[18px] [overflow-wrap:anywhere]", mono && "font-mono text-[12.5px]", bad && "text-destructive")}>{name}</span>
+      <span className={cn("min-w-0 flex-1 text-ui leading-snug [overflow-wrap:anywhere]", mono && "font-mono text-meta", bad && "text-destructive")}>{name}</span>
       {aside}
-      <Button variant="ghost" size="icon" className={removeButton} aria-label={removeLabel} onClick={onRemove}><X strokeWidth={1.75} /></Button>
+      <Button variant="quiet" size="icon-xs" className={removeButton} aria-label={removeLabel} onClick={onRemove}><X strokeWidth={1.75} /></Button>
     </div>
     {bad && <div className="space-y-1 pb-1.5 pl-[23px]">{notes.map((note) => <NoteLine key={note.kind} note={note} edit={edit} />)}</div>}
   </li>;
@@ -112,9 +112,9 @@ function AddFolder({ label, path, onPath, onAdd, onClose, example = EXAMPLE_PATH
   const submit = (event: FormEvent) => { event.preventDefault(); const value = path.trim().replace(/(.)\/+$/, "$1"); if (!value) return; onAdd(value); onClose(); };
   return <form onSubmit={submit} className="flex items-center gap-2 pt-1.5" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); } }}>
     <Input ref={input} value={path} onChange={(e) => onPath(e.target.value)} aria-label={`${label}: ${t("add.path")}`} placeholder={example} maxLength={1024} autoComplete="off" autoCapitalize="off" spellCheck={false}
-      className={cn(textField, "flex-1 font-mono text-[12.5px] md:text-[12.5px]")} />
-    <Button type="submit" size="sm" variant="outline" className={cn(selectField, "justify-center px-3")} disabled={!path.trim()}>{t("add.submit")}</Button>
-    <Button type="button" variant="ghost" size="icon" className={removeButton} aria-label={t("save.cancel")} onClick={onClose}><X strokeWidth={1.75} /></Button>
+      className={cn(textField, "flex-1 font-mono text-meta md:text-meta")} />
+    <Button type="submit" size="sm" variant="outline" className={cn(selectField, "justify-center")} disabled={!path.trim()}>{t("add.submit")}</Button>
+    <Button type="button" variant="quiet" size="icon-xs" className={removeButton} aria-label={t("save.cancel")} onClick={onClose}><X strokeWidth={1.75} /></Button>
   </form>;
 }
 
@@ -125,15 +125,15 @@ function AddServer({ servers, taken, onAdd }: { servers: WebPolicyServer[]; take
   const left = servers.filter((s) => !taken.includes(s.name));
   const add = (value: string) => { onAdd(value); setName(""); setOpen(false); };
   return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger asChild><Button variant="ghost" className={addButton}><Plus className="size-3.5" />{t("add.server")}</Button></PopoverTrigger>
+    <PopoverTrigger asChild><Button variant="quiet" size="xs" className={addButton}><Plus className="size-3.5" />{t("add.server")}</Button></PopoverTrigger>
     <PopoverContent align="end" className="w-72 rounded-xl p-1.5" aria-label={t("add.server")}>
-      {left.length === 0 ? <p className="m-0 px-2.5 py-2 text-[12px] text-muted-foreground">{t("add.none")}</p>
+      {left.length === 0 ? <p className="m-0 px-2.5 py-2 text-meta text-muted-foreground">{t("add.none")}</p>
         : <ul className="m-0 max-h-60 list-none overflow-y-auto p-0">{left.map((server) => <li key={server.name}>
-          <button type="button" data-press="row" onClick={() => add(server.name)} className="flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-2.5 text-left text-[13px] text-foreground hover:bg-foreground/[0.06]">
-            <span className="min-w-0 flex-1 truncate">{serverLabel(server.name)}</span><span className="shrink-0 text-[11.5px] text-muted-foreground">{t(`from.${server.from}`)}</span></button></li>)}</ul>}
+          <button type="button" data-press="row" onClick={() => add(server.name)} className="flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-2.5 text-left text-ui text-foreground hover:bg-hover">
+            <span className="min-w-0 flex-1 truncate">{serverLabel(server.name)}</span><span className="shrink-0 text-meta text-muted-foreground">{t(`from.${server.from}`)}</span></button></li>)}</ul>}
       <form className="mt-1 flex gap-1.5 border-t px-1 pt-2 pb-0.5" onSubmit={(e) => { e.preventDefault(); if (name.trim()) add(name.trim()); }}>
         <Input value={name} onChange={(e) => setName(e.target.value)} aria-label={t("add.name")} placeholder={t("add.name")} maxLength={160} autoComplete="off" autoCapitalize="off" spellCheck={false} className={cn(textField, "flex-1")} />
-        <Button type="submit" size="sm" variant="outline" className={cn(selectField, "justify-center px-3")} disabled={!name.trim()}>{t("add.submit")}</Button>
+        <Button type="submit" size="sm" variant="outline" className={cn(selectField, "justify-center")} disabled={!name.trim()}>{t("add.submit")}</Button>
       </form>
     </PopoverContent>
   </Popover>;
@@ -145,10 +145,10 @@ function AddTool({ taken, onAdd }: { taken: readonly string[]; onAdd: (name: str
   const [open, setOpen] = useState(false);
   const left = TOMO_TOOL_NAMES.filter((name) => !taken.includes(name));
   return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger asChild><Button variant="ghost" className={addButton} disabled={left.length === 0}><Plus className="size-3.5" />{t("add.tool")}</Button></PopoverTrigger>
+    <PopoverTrigger asChild><Button variant="quiet" size="xs" className={addButton} disabled={left.length === 0}><Plus className="size-3.5" />{t("add.tool")}</Button></PopoverTrigger>
     <PopoverContent align="end" className="w-64 rounded-xl p-1.5" aria-label={t("add.tool")}>
       <ul className="m-0 max-h-60 list-none overflow-y-auto p-0">{left.map((name) => <li key={name}>
-        <button type="button" data-press="row" onClick={() => { onAdd(name); setOpen(false); }} className="flex min-h-9 w-full cursor-pointer items-center rounded-lg border-0 bg-transparent px-2.5 text-left font-mono text-[12.5px] text-foreground hover:bg-foreground/[0.06]">
+        <button type="button" data-press="row" onClick={() => { onAdd(name); setOpen(false); }} className="flex min-h-9 w-full cursor-pointer items-center rounded-lg border-0 bg-transparent px-2.5 text-left font-mono text-meta text-foreground hover:bg-hover">
           <span className="min-w-0 flex-1 truncate">{name}</span></button></li>)}</ul>
     </PopoverContent>
   </Popover>;
@@ -161,7 +161,7 @@ function Budget({ value, label, describedBy, onAmount }: { value: number | undef
   // Changed from outside (Cancel, another group's save): show that.
   useEffect(() => { setText((typed) => (Number(typed) === value || (typed === "" && value === undefined) ? typed : value === undefined ? "" : String(value))); }, [value]);
   // No stepper: beside "No limit" the browser's own reads as the mark of a list to pick from. The unit shows once there is an amount.
-  return <label className="relative flex items-center text-[13px] text-muted-foreground">
+  return <label className="relative flex items-center text-ui text-muted-foreground">
     <Input type="number" inputMode="decimal" min={0} step="any" value={text} placeholder={t("budget.none")} aria-label={label} aria-describedby={describedBy}
       onChange={(e) => { const typed = e.target.value; setText(typed); if (typed.trim() === "") onAmount(null); else if (Number.isFinite(Number(typed))) onAmount(Number(typed)); }}
       className={cn(textField, "peer w-24 pl-6 tabular-nums placeholder-shown:pl-2.5 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none")} />
@@ -185,12 +185,12 @@ function Levels({ level, onLevel, notes, edit }: { level: PolicyLevel | null; on
   const { t } = useTranslation("groups");
   const pill = useId();
   return <div className={cn(gutter, "pb-2")}>
-    <ToggleGroup type="single" value={level ?? ""} onValueChange={(v) => { if (v) onLevel(v as PolicyLevel); }} aria-label={t("level.heading")} className="isolate w-full max-w-[420px] rounded-xl bg-foreground/[0.05] p-0.5">
+    <ToggleGroup type="single" value={level ?? ""} onValueChange={(v) => { if (v) onLevel(v as PolicyLevel); }} aria-label={t("level.heading")} className="isolate w-full max-w-[420px] rounded-xl bg-fill p-0.5">
       {POLICY_LEVELS.map((value) => <ToggleGroupItem key={value} value={value}
-        className="relative h-8 flex-1 rounded-[10px]! px-2 text-[13px] font-normal text-muted-foreground focus:z-auto focus-visible:z-auto hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:font-medium data-[state=on]:text-foreground max-phone:h-10">
+        className="relative h-8 flex-1 rounded-[10px]! px-2 text-ui font-normal text-muted-foreground focus:z-auto focus-visible:z-auto hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:font-medium data-[state=on]:text-foreground max-phone:h-10">
         {value === level && <SelectionPill layoutId={pill} selected={level} radius={10} className={thumb} />}<span className={selectionContent}>{t(`level.${value}`)}</span></ToggleGroupItem>)}
     </ToggleGroup>
-    {level && <p data-testid="level-about" className="m-0 mt-2.5 text-[13px] leading-5 text-foreground" aria-live="polite">{t(`about.${level}`)}</p>}
+    {level && <p data-testid="level-about" className="m-0 mt-2.5 text-ui text-foreground" aria-live="polite">{t(`about.${level}`)}</p>}
     {notes.length > 0 && <div className="pt-2">{[...new Map(notes.map((note) => [note.kind, note])).values()].map((note) => <NoteLine key={note.kind} note={note} edit={edit} />)}</div>}
   </div>;
 }
@@ -293,7 +293,7 @@ export function GroupEditor({ group, title, servers, draft, onDraft, typed, onTy
 
   const listed = <div className={settingRows}>
     <Setting id={id("folders")} title={t("row.folders")} notes={at("folders")} edit={edit}
-      control={<Button variant="ghost" className={addButton} onClick={() => setAdding("folders")}><Plus className="size-3.5" />{t("add.folder")}</Button>}>
+      control={<Button variant="quiet" size="xs" className={addButton} onClick={() => setAdding("folders")}><Plus className="size-3.5" />{t("add.folder")}</Button>}>
       {folders.length > 0 && <ul className={itemList}>{folders.map((f) => <Item key={`${f.access}:${f.path}`} icon={<FolderIcon strokeWidth={1.75} />} mono name={f.path} removeLabel={t("remove", { name: f.path })} edit={edit}
         notes={at("folders").filter((n) => n.item === f.path)} onRemove={() => edit((e) => withFolder(e, f.path, null))}
         aside={<Pick quiet value={f.access} label={t("access.label", { path: f.path })} options={[["read", t("access.read")], ["write", t("access.write")]]} onPick={(access) => edit((e) => withFolder(e, f.path, access))} />} />)}</ul>}
@@ -316,7 +316,7 @@ export function GroupEditor({ group, title, servers, draft, onDraft, typed, onTy
 
   // The fold is a row of the list itself: a hairline above it, and above what it opens.
   const folded = <Collapsible open={more || moreNotes} onOpenChange={setMore} className="mx-3 border-t">
-    <CollapsibleTrigger data-press="control" className={cn(foldTrigger, "w-fit py-3 text-[13px] leading-5")}>
+    <CollapsibleTrigger data-press="control" className={cn(foldTrigger, "w-fit py-3 text-ui")}>
       <ChevronRight aria-hidden="true" className={foldChevron} />{t("more")}
       {/* Closed, it says what it holds; open, the rows do. */}
       <span className={cn(meta, "group-data-[state=open]:hidden")}>{t("moreHolds")}</span></CollapsibleTrigger>
@@ -329,7 +329,7 @@ export function GroupEditor({ group, title, servers, draft, onDraft, typed, onTy
         control={<Pick value={settings.privateMemory} label={t("row.memory")} options={[["blocked", t("memory.blocked")], ["not-loaded", t("memory.notLoaded")], ...(settings.privateMemory === "open" ? [["open", t("memory.open")] as const] : [])]}
           onPick={(v) => edit(without("privateMemory", v === "blocked" ? undefined : v))} />} />
       <Setting id={id("blocked")} title={t("row.blocked")} hint={t("hint.blocked")} notes={at("blocked")} edit={edit}
-        control={<Button variant="ghost" className={addButton} aria-label={`${t("add.folder")}: ${t("row.blocked")}`} onClick={() => setAdding("blocked")}><Plus className="size-3.5" />{t("add.folder")}</Button>}>
+        control={<Button variant="quiet" size="xs" className={addButton} aria-label={`${t("add.folder")}: ${t("row.blocked")}`} onClick={() => setAdding("blocked")}><Plus className="size-3.5" />{t("add.folder")}</Button>}>
         {settings.files.deny.length > 0 && <ul className={itemList}>{settings.files.deny.map((path) => <Item key={path} icon={<FolderLock strokeWidth={1.75} />} mono name={path} removeLabel={t("remove", { name: path })} edit={edit}
           notes={at("blocked").filter((n) => n.item === path)} onRemove={() => edit((e) => withList(e, "deny", (e.files?.deny ?? []).filter((p) => p !== path)))} />)}</ul>}
         <Reveal open={adding === "blocked"}><AddFolder {...field("blocked")} label={t("row.blocked")} onAdd={(path) => edit((e) => withList(e, "deny", [...(e.files?.deny ?? []).filter((p) => p !== path), path]))} /></Reveal>
@@ -351,7 +351,7 @@ export function GroupEditor({ group, title, servers, draft, onDraft, typed, onTy
           {visible.length > 0 && <ul className={itemList}>{(entry.memory?.visible ?? []).map((folder) => <Item key={folder} icon={<FolderIcon strokeWidth={1.75} />} mono name={folder} removeLabel={t("remove", { name: folder })} edit={edit}
             notes={at("shared").filter((n) => n.item === folder)} onRemove={() => edit((e) => withMemory(e, (e.memory?.visible ?? []).filter((f) => f !== folder), policySettings(e).memory.core))} />)}</ul>}
           {visible.length === 0 && <p className={cn(meta, "m-0 mt-1.5")}>{t("shared.none")}</p>}
-          {adding !== "shared" && <div className="flex justify-end pt-1"><Button variant="ghost" className={addButton} aria-label={`${t("add.folder")}: ${t("row.shared")}`} onClick={() => setAdding("shared")}><Plus className="size-3.5" />{t("add.folder")}</Button></div>}
+          {adding !== "shared" && <div className="flex justify-end pt-1"><Button variant="quiet" size="xs" className={addButton} aria-label={`${t("add.folder")}: ${t("row.shared")}`} onClick={() => setAdding("shared")}><Plus className="size-3.5" />{t("add.folder")}</Button></div>}
           <Reveal open={adding === "shared"}><AddFolder {...field("shared")} label={t("row.shared")} example={EXAMPLE_MEMORY}
             onAdd={(folder) => edit((e) => withMemory(e, [...(e.memory?.visible ?? []).filter((f) => memoryFolderName(f) !== memoryFolderName(folder)), folder], policySettings(e).memory.core))} /></Reveal>
         </>}
@@ -363,10 +363,10 @@ export function GroupEditor({ group, title, servers, draft, onDraft, typed, onTy
 
   return <div ref={root} tabIndex={-1} data-testid="group-editor" className="flex min-w-0 flex-col outline-none"
     onClickCapture={(event) => { last.current = (event.target as Element).closest("[data-setting]") ?? root.current; }}>
-    {older && <div className={cn(panel, "mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5 pr-2.5 pl-3 text-[13px] leading-5")}>
-      <span className="min-w-0 flex-1 basis-48">{t("older.title")}{message && <span role="alert" className="mt-0.5 block text-[12px] leading-[17px] text-destructive">{say(message)}</span>}</span>
+    {older && <div className={cn(panel, "mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5 pr-2.5 pl-3 text-ui")}>
+      <span className="min-w-0 flex-1 basis-48">{t("older.title")}{message && <span role="alert" className="mt-0.5 block text-meta text-destructive">{say(message)}</span>}</span>
       <Button size="sm" className={smallButton} disabled={!writable || busy || !group.move} onClick={() => setConfirm("move")}>{t("older.action")}</Button></div>}
-    {twice && <p className={cn(gutter, "m-0 mb-3 flex items-start gap-1.5 text-[12.5px] leading-[18px] text-warn")}><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} />{t("problem.twice")}</p>}
+    {twice && <p className={cn(gutter, "m-0 mb-3 flex items-start gap-1.5 text-meta text-warn")}><CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} />{t("problem.twice")}</p>}
     {/* An older group is shown as it is (disabled, so still read out), and changed here once it has moved. While a save runs nothing is: the answer is about what was sent. */}
     <fieldset disabled={older || saved} inert={busy} aria-label={title} className="m-0 flex min-w-0 flex-col border-0 p-0">
       <Levels level={mixed ? null : level} notes={at("level")} edit={edit} onLevel={(next) => {
@@ -387,10 +387,10 @@ export function GroupEditor({ group, title, servers, draft, onDraft, typed, onTy
     {saved && <p role="status" className={cn(meta, "mx-3 mt-0 mb-0 border-t py-3")}>{t("save.unread")}</p>}
     {/* While the bar shows it reaches down over the Study panel's own bottom padding (pb-12), so nothing scrolls by under it. */}
     <div className={cn("sticky bottom-0 z-10 bg-background", dirty && !older && "-bottom-12 -mb-12 pb-12")}><Reveal open={dirty && !older}><div data-testid="save-bar" className="mx-3 flex flex-wrap items-center justify-end gap-2 border-t py-3">
-      <span role="status" className={cn("mr-auto min-w-0 text-[12.5px] leading-[18px]", problems.length || stale || message ? "text-destructive" : "text-muted-foreground")}>
+      <span role="status" className={cn("mr-auto min-w-0 text-meta", problems.length || stale || message ? "text-destructive" : "text-muted-foreground")}>
         {stale ? <>{t("save.changed")} <button type="button" className={lineAction} onClick={() => { setMessage(undefined); onDraft(undefined); }}>{t("save.reload")}</button></>
           : message ? say(message) : problems.length ? t("save.toFix", { count: problems.length }) : writable ? t("save.unsaved") : t("save.offline")}</span>
-      {draft && <Button variant="ghost" size="sm" className={cn(smallButton, "font-normal text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground dark:hover:bg-foreground/[0.07]")} disabled={busy} onClick={() => { setAdding(null); setMessage(undefined); onDraft(undefined); }}>{t("save.cancel")}</Button>}
+      {draft && <Button variant="quiet" size="sm" className={cn(smallButton, "font-normal")} disabled={busy} onClick={() => { setAdding(null); setMessage(undefined); onDraft(undefined); }}>{t("save.cancel")}</Button>}
       <Button size="sm" className={cn(smallButton, "px-4")} disabled={count > 0 || busy || stale || !writable} onClick={() => { if (opened.length) setConfirm("save"); else void run([]); }}>{busy && confirm === null ? t("save.running") : t("save.action")}</Button>
     </div></Reveal></div>
     <AlertDialog open={confirm !== null} busy={busy} onOpenChange={(open) => { if (!open) setConfirm(null); }}>
@@ -425,7 +425,7 @@ function differs(row: Row, entry: GroupPolicyEntry): boolean {
 function Lines({ lead, items }: { lead?: string; items: string[] }) {
   return <AlertDialogDescription className="max-h-[50vh] overflow-y-auto">
     {lead && <span className="mb-3 block">{lead}</span>}
-    {items.length > 0 && <span className={cn(panel, "block space-y-1.5 px-3.5 py-3 text-[13px] leading-snug text-foreground")}>{items.map((item) => <span key={item} data-line className="block [overflow-wrap:anywhere]">{item} </span>)}</span>}
+    {items.length > 0 && <span className={cn(panel, "block space-y-1.5 px-3.5 py-3 text-ui leading-snug text-foreground")}>{items.map((item) => <span key={item} data-line className="block [overflow-wrap:anywhere]">{item} </span>)}</span>}
   </AlertDialogDescription>;
 }
 function OpensBody({ title, opened, clears }: { title: string; opened: PolicyOpening[]; /** A wider level leaves no list behind. */ clears: boolean }) {

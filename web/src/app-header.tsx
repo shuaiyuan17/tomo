@@ -27,7 +27,7 @@ interface Toggle { ref: Ref<HTMLButtonElement>; pressed: boolean; onToggle: () =
 
 /** On touch a 4px ::after margin gives each button a 44px target; 8px apart, the targets meet without overlapping. */
 const touchTarget = "max-phone:after:absolute max-phone:after:-inset-1 max-phone:after:content-[''] pointer-coarse:after:absolute pointer-coarse:after:-inset-1 pointer-coarse:after:content-['']";
-const toggleClass = "relative size-8 shrink-0 rounded-lg text-foreground max-phone:size-9 pointer-coarse:size-9 " + touchTarget + " hover:bg-foreground/[0.07] aria-pressed:bg-foreground/[0.11] aria-pressed:hover:bg-foreground/[0.14] [&_svg:not([class*='size-'])]:size-[18px]";
+const toggleClass = "relative text-foreground max-phone:size-9 pointer-coarse:size-9 " + touchTarget + " aria-pressed:bg-pressed [&_svg:not([class*='size-'])]:size-[18px]";
 
 const CONNECTION_LABELS = {
   live: "connection.live", locked: "connection.locked", connecting: "connection.connecting", reconnecting: "connection.reconnecting",
@@ -58,18 +58,18 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
     <Tip label={t("header.menu")} side="bottom">
       <Button ref={menu.ref} variant="ghost" size="icon" aria-expanded={menu.pressed} aria-controls="sidebar" aria-label={t("header.menuLabel")}
         onClick={menu.onToggle}
-        className={cn(touchTarget, "relative hidden size-9 shrink-0 rounded-lg text-foreground hover:bg-foreground/[0.07] aria-expanded:bg-foreground/[0.11] max-phone:inline-flex [&_svg:not([class*='size-'])]:size-[18px]")}><PanelLeft strokeWidth={1.75} /></Button>
+        className={cn(touchTarget, "relative hidden size-9 rounded-lg text-foreground aria-expanded:bg-pressed max-phone:inline-flex [&_svg:not([class*='size-'])]:size-[18px]")}><PanelLeft strokeWidth={1.75} /></Button>
     </Tip>
     <a className="flex shrink-0 items-center gap-1.5 font-serif text-[21px] leading-none tracking-[-0.8px] text-foreground no-underline" href="/" aria-label={t("header.homeLink")}>
       <Mark className="size-6" /><span className="max-phone:sr-only">tomo<span className="text-primary">.</span></span></a>
     {/* The sidebar marks the page where it is pinned; on a phone it is a drawer. */}
-    <span data-testid="header-title" data-intro="title" className="min-w-0 truncate text-[13px] text-muted-foreground phone:hidden" title={title}>{title}</span>
+    <span data-testid="header-title" data-intro="title" className="min-w-0 truncate text-ui text-muted-foreground phone:hidden" title={title}>{title}</span>
     <div className="ml-auto flex shrink-0 items-center gap-0.5 max-phone:gap-2 pointer-coarse:gap-2">
-      {onCommand && <Tip label={<span className="inline-flex items-center gap-1.5">{t("command.trigger")}<Kbd className="h-4 border-background/25 bg-background/15 px-1 text-[10px] text-background">{COMMAND_SHORTCUT}</Kbd></span>} side="bottom">
-        <Button type="button" variant="ghost" size="sm" aria-label={t("command.trigger")} onClick={onCommand}
-          className={cn(touchTarget, "relative mr-1 h-7 gap-1.5 rounded-lg border border-border/60 bg-transparent px-2 text-xs text-muted-foreground hover:border-border hover:bg-foreground/[0.05] hover:text-foreground max-phone:mr-0 max-phone:size-9 max-phone:border-transparent max-phone:px-0 pointer-coarse:size-9 pointer-coarse:border-transparent pointer-coarse:px-0")}>
+      {onCommand && <Tip label={<span className="inline-flex items-center gap-1.5">{t("command.trigger")}<Kbd className="h-4 border-background/25 bg-background/15 px-1 text-micro text-background">{COMMAND_SHORTCUT}</Kbd></span>} side="bottom">
+        <Button type="button" variant="ghost" size="xs" aria-label={t("command.trigger")} onClick={onCommand}
+          className={cn(touchTarget, "relative mr-1 gap-1.5 border border-border/60 bg-transparent px-2 text-muted-foreground hover:border-border hover:bg-hover hover:text-foreground max-phone:mr-0 max-phone:size-9 max-phone:border-transparent max-phone:px-0 pointer-coarse:size-9 pointer-coarse:border-transparent pointer-coarse:px-0")}>
           <Search className="size-3.5 max-phone:size-[18px] pointer-coarse:size-[18px]" strokeWidth={1.75} />
-          <Kbd className="h-auto min-w-0 border-0 bg-transparent p-0 text-[11px] font-normal text-muted-foreground/80 shadow-none max-phone:hidden pointer-coarse:hidden">{COMMAND_SHORTCUT}</Kbd>
+          <Kbd className="h-auto min-w-0 border-0 bg-transparent p-0 text-micro font-normal text-muted-foreground/80 shadow-none max-phone:hidden pointer-coarse:hidden">{COMMAND_SHORTCUT}</Kbd>
         </Button>
       </Tip>}
       {chat && <ToggleButton toggle={chat} controls="conversation" title={t("nav.conversation")} label={chat.shelf ? (chat.unread ? t("header.chatShelfUnread") : t("header.chatShelf")) : chat.unread ? t("header.chatUnread") : t("header.chat")}>
@@ -77,7 +77,7 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
         {chat.unread && <span aria-hidden="true" data-testid="chat-unread" className="absolute top-1 right-1 size-2 rounded-full bg-primary ring-2 ring-background" />}
       </ToggleButton>}
       {permissions && <Tip label={t("header.permissions")} side="bottom">
-        <Button asChild variant="ghost" size="icon" className={toggleClass}><a href={permissions} aria-label={t("header.permissions")}><ShieldCheck strokeWidth={1.75} /></a></Button>
+        <Button asChild variant="ghost" size="icon-sm" className={toggleClass}><a href={permissions} aria-label={t("header.permissions")}><ShieldCheck strokeWidth={1.75} /></a></Button>
       </Tip>}
       <ToggleButton toggle={tasks} controls="tasks-rail" title={t("header.tasks")}
         label={tasks.asking ? (tasks.running ? t("header.tasksAskingRunning", { count: tasks.asking, running: tasks.running }) : t("header.tasksAsking", { count: tasks.asking }))
@@ -85,20 +85,20 @@ export const AppHeader = memo(function AppHeader({ headerRef, title, menu, chat,
         <ListChecks strokeWidth={1.75} />
         <AnimatePresence initial={false}>{badge && <m.span key="badge" aria-hidden="true" data-testid="tasks-badge" data-badge={badge.kind}
           {...badgeMotion()} {...(settled ? undefined : { initial: false, exit: INSTANT_EXIT })}
-          className={cn("absolute -top-0.5 -right-0.5 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-semibold ring-2 ring-background transition-colors duration-200",
+          className={cn("absolute -top-0.5 -right-0.5 min-w-4 rounded-full px-1 text-center text-micro font-semibold ring-2 ring-background transition-colors duration-(--motion-move)",
             badge.kind === "asking" ? "bg-warn text-background" : "bg-primary text-primary-foreground")}><RollingCount key={badge.kind} value={badge.count} quiet={!settled} /></m.span>}</AnimatePresence>
       </ToggleButton>
       {screen && <ToggleButton toggle={screen} controls="screen-window" title={t("header.screen")} label={t("header.screenLabel")}><Monitor strokeWidth={1.75} /></ToggleButton>}
       {/* Connected says nothing on screen (read out only); trouble shows as words. On a phone they hang under the bar, and taps go through them. */}
       <span role="status" data-connection={connection} data-testid="connection-words" className={connection === "live" ? "sr-only"
-        : "ml-1.5 whitespace-nowrap text-xs tracking-[0.02em] text-muted-foreground max-phone:pointer-events-none max-phone:absolute max-phone:top-full max-phone:right-2.5 max-phone:mt-1.5 max-phone:ml-0 max-phone:rounded-full max-phone:border max-phone:bg-card max-phone:px-2.5 max-phone:py-1 max-phone:shadow-xs"}>{t(CONNECTION_LABELS[connection])}</span>
+        : "ml-1.5 whitespace-nowrap text-meta text-muted-foreground max-phone:pointer-events-none max-phone:absolute max-phone:top-full max-phone:right-2.5 max-phone:mt-1.5 max-phone:ml-0 max-phone:rounded-full max-phone:border max-phone:bg-card max-phone:px-2.5 max-phone:py-1 max-phone:shadow-xs"}>{t(CONNECTION_LABELS[connection])}</span>
     </div>
   </header>;
 });
 
 function ToggleButton({ toggle, controls, title, label, children }: { toggle: Toggle; controls: string; title: string; label: string; children: ReactNode }) {
   return <Tip label={title} side="bottom">
-    <Button ref={toggle.ref} variant="ghost" size="icon" aria-pressed={toggle.pressed} aria-controls={controls}
+    <Button ref={toggle.ref} variant="ghost" size="icon-sm" aria-pressed={toggle.pressed} aria-controls={controls}
       aria-label={label} onClick={toggle.onToggle} className={toggleClass}>{children}</Button>
   </Tip>;
 }

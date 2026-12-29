@@ -7,7 +7,7 @@ function Skeleton({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="skeleton"
       className={cn(
-        "rounded-md bg-foreground/[0.06]",
+        "rounded-md bg-fill",
         className
       )}
       {...props}

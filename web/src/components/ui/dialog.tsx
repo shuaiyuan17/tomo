@@ -93,9 +93,9 @@ function DialogLayer({ dialogRef, title, closeLabel, className, onClose, childre
         )}
       >
         <div className="flex shrink-0 items-start gap-3 pt-5 pr-4 pb-1 pl-6">
-          <h2 id={titleId} data-slot="dialog-title" className="m-0 min-w-0 flex-1 text-[16px] leading-7 font-semibold [overflow-wrap:anywhere]">{title}</h2>
+          <h2 id={titleId} data-slot="dialog-title" className="m-0 min-w-0 flex-1 text-title leading-7 font-semibold [overflow-wrap:anywhere]">{title}</h2>
           <button type="button" data-press="icon" aria-label={closeLabel} onClick={onClose}
-            className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground outline-none transition-[background-color,color,scale] hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:size-10">
+            className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground outline-none transition-[background-color,color,scale] hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:size-10">
             <X className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
           </button>
         </div>

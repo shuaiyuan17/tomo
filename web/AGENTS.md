@@ -9,7 +9,16 @@ Strict React/TypeScript, Tailwind v4, shadcn/ui components (`src/components/ui`,
 
 ## Edges
 
-What sets things apart, in this order, and no further than it takes: **space** between siblings; **one step of fill** for a region or a block to read (code, a link: `bg-block`; a chip: `bg-foreground/[0.07]`), with no edge; **a shadow** only on what floats over the page and goes away (a menu, a dialog), with no edge; **a 1px line** only between the rows of one list or table, and round a field to type in. Never two of them on one thing. The bar at the side is markdown's block quote alone. Corners: 6px small parts, 10px controls, 12px blocks, 16–18px bubbles and panels. Older surfaces (activity cards) are not there yet. A Study page is built from `src/study-ui.tsx` (its header says how): rows on the paper, never a card. At a row's end: the row's own control (done, pause, on / off), then one `RowMenu` ("…") for the rest; what removes the row is in that menu, never a button of its own.
+What sets things apart, in this order, and no further than it takes: **space** between siblings; **one step of fill** for a region or a block to read (code, a link: `bg-block`; a chip: `bg-fill`), with no edge; **a shadow** only on what floats over the page and goes away (a menu, a dialog), with no edge; **a 1px line** only between the rows of one list or table, and round a field to type in. Never two of them on one thing. The bar at the side is markdown's block quote alone. Corners: 6px small parts, 10px controls, 12px blocks, 16–18px bubbles and panels. Older surfaces (activity cards) are not there yet. A Study page is built from `src/study-ui.tsx` (its header says how): rows on the paper, never a card. At a row's end: the row's own control (done, pause, on / off), then one `RowMenu` ("…") for the rest; what removes the row is in that menu, never a button of its own.
+
+## Type, tints, widths
+
+Named once in `src/styles.css`; `tests/web-tokens.test.ts` and `tests/web-breakpoints.test.ts` refuse a number written out.
+
+- **Type**: `text-micro` 11, `text-meta` 12, `text-ui` 13, `text-body` 14, `text-prose` 15, `text-title` 16, `text-heading` 24, and `text-figure` 52 for the one number a page is about (the last two are smaller on a phone). Each brings its line height and tracking, so add `leading-*` only for what differs (`leading-none` in a pill, `leading-snug` or `leading-relaxed` for a paragraph). Tailwind's `text-sm` and the like are off. A new size also goes in `TEXT_SIZES` (`src/lib/utils.ts`), or `cn` takes it for a colour.
+- **Tints** of the ink: `bg-well` (a quiet region), `bg-hover` (under the pointer, or its menu open), `bg-fill` (a chip, a quiet filled button), `bg-selected` (the one picked), `bg-pressed` (held or toggled on; a filled thing under the pointer), `bg-track` (what a meter runs in).
+- **Widths**: `max-phone:`, `max-compact:`, `max-overlay:` / `min-overlay:`, `max-wide:`; the same numbers for script are `BREAKPOINTS` in `src/layers.ts`. A part that answers to its own width uses a container query.
+- **A button's look is its `variant` and `size`**: `quiet` (an action beside what it is about), `soft` (a page's own action), `inverse` (Stop, a filter that is on), `icon-xs` 28px, `icon-sm` 32px, `xs`, `sm`. A badge's: `soft` (a fact, no edge), `label` (small, with an edge). `className` is for its place and its size on touch.
 
 ## Motion
 

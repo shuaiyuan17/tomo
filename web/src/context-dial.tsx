@@ -42,7 +42,7 @@ export const ContextDial = memo(function ContextDial({ session, bootstrap, refre
         {/* The target is 44px under a finger; the ring and its chip stay the size they are. */}
         <button type="button" aria-label={name} title={share === undefined ? undefined : figures(usage)}
           className="group/dial -my-0.5 -mr-1.5 flex h-6 shrink-0 items-center justify-end outline-hidden max-phone:-my-3 max-phone:h-11 max-phone:min-w-11 pointer-coarse:-my-3 pointer-coarse:h-11 pointer-coarse:min-w-11">
-          <span className={cn("inline-flex h-6 items-center gap-1.5 rounded-md px-1.5 text-[12px] tabular-nums text-muted-foreground transition-colors group-hover/dial:bg-foreground/[0.06] group-hover/dial:text-foreground group-focus-visible/dial:ring-2 group-focus-visible/dial:ring-ring group-aria-expanded/dial:bg-foreground/[0.06]",
+          <span className={cn("inline-flex h-6 items-center gap-1.5 rounded-md px-1.5 text-meta tabular-nums text-muted-foreground transition-colors group-hover/dial:bg-hover group-hover/dial:text-foreground group-focus-visible/dial:ring-2 group-focus-visible/dial:ring-ring group-aria-expanded/dial:bg-hover",
             tone === "warn" && "font-medium text-warn group-hover/dial:text-warn", tone === "destructive" && "font-medium text-destructive group-hover/dial:text-destructive")}>
             {share !== undefined && share >= SAY_FROM && <span>{percent}</span>}
             {requested ? <FoldVertical aria-hidden="true" data-compacting="" strokeWidth={1.75} className="size-3.5 animate-pulse" /> : <Ring share={share ?? 0} tone={tone} />}
@@ -50,19 +50,19 @@ export const ContextDial = memo(function ContextDial({ session, bootstrap, refre
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" collisionPadding={8} aria-label={t("context.heading")}
-        className="max-h-(--radix-popover-content-available-height) w-60 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl p-3 text-[13px]">
+        className="max-h-(--radix-popover-content-available-height) w-60 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl p-3 text-ui">
         <Figures usage={usage} share={share} tone={tone} />
         {button.state !== "hidden" && <Compact button={button} notice={notice} strong={!!tone} onAsk={() => void ask()} />}
       </PopoverContent>
     </Popover>
     {/* The popover closed: what came of the request still says itself, under the ring. */}
-    {!open && notice && <span role="status" className="absolute top-full right-0 z-10 mt-1 w-max max-w-52 rounded-lg border bg-popover px-2 py-1.5 text-[11.5px] text-muted-foreground shadow-sm max-[800px]:max-w-44">{notice}</span>}
+    {!open && notice && <span role="status" className="absolute top-full right-0 z-10 mt-1 w-max max-w-52 rounded-lg border bg-popover px-2 py-1.5 text-meta text-muted-foreground shadow-sm max-compact:max-w-44">{notice}</span>}
   </>;
 });
 
 function Figures({ usage, share, tone }: { usage: WebSession["stats"]; share: number | undefined; tone: Tone }) {
   const { t } = useTranslation();
-  if (share === undefined) return <p className="m-0 text-[12px] leading-snug text-muted-foreground">{t("context.empty")}</p>;
+  if (share === undefined) return <p className="m-0 text-meta leading-snug text-muted-foreground">{t("context.empty")}</p>;
   return <MeterRow name={t("context.name")} label={t("context.progress")} detail={figures(usage)} value={formatNumber(share, { style: "percent" })} percent={share * 100} tone={tone}
     title={`${formatNumber(usage.contextUsed)} / ${formatNumber(usage.contextMax)}${t("format.separator")}${usage.contextEstimated ? t("context.estimated") : t("context.reported")}`} />;
 }
@@ -71,11 +71,11 @@ function Compact({ button, notice, strong, onAsk }: { button: CompactButton; not
   const { t } = useTranslation();
   const requested = button.state === "requested";
   return <>
-    <p role="status" className="m-0 mt-3 text-[12px] leading-snug text-muted-foreground">{notice ?? (button.state === "busy" ? button.label : t("compact.hint"))}</p>
+    <p role="status" className="m-0 mt-3 text-meta leading-snug text-muted-foreground">{notice ?? (button.state === "busy" ? button.label : t("compact.hint"))}</p>
     <div className="mt-2.5 flex justify-end">
       {/* aria-disabled, not disabled: it keeps the focus it was pressed with. */}
-      <Button size="sm" variant={strong ? "default" : "outline"} aria-label={requested ? button.label : t("compact.label")} aria-disabled={requested || button.state === "busy" || undefined} onClick={onAsk}
-        className="h-7 rounded-lg text-[12px] aria-disabled:cursor-default aria-disabled:opacity-50 max-phone:h-9">
+      <Button size="xs" variant={strong ? "default" : "outline"} aria-label={requested ? button.label : t("compact.label")} aria-disabled={requested || button.state === "busy" || undefined} onClick={onAsk}
+        className="aria-disabled:cursor-default aria-disabled:opacity-50 max-phone:h-9">
         {requested ? t("compact.requested") : t("compact.action")}</Button>
     </div>
   </>;

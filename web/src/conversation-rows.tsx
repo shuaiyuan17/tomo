@@ -65,25 +65,24 @@ export function rowHidden(role: HistoryMessage["role"], parsed: ParsedMessage, p
 
 /** A day opens with its name, as a title. Smaller on a phone, where it takes no more height than a line of a reply. */
 export const DayDivider = memo(function DayDivider({ label }: { label: string }) {
-  return <div role="separator" data-slot="day-divider" aria-label={label} className="mx-auto mt-10 mb-5 max-w-[740px] font-day text-[24px] leading-[1.3] tracking-[-0.01em] text-foreground max-phone:mt-7 max-phone:mb-3 max-phone:text-[20px]">
+  return <div role="separator" data-slot="day-divider" aria-label={label} className="mx-auto mt-10 mb-5 max-w-[740px] font-day text-heading text-foreground max-phone:mt-7 max-phone:mb-3 max-phone:text-heading">
     <span aria-hidden="true">{label}</span></div>;
 });
 
 /** Cut short rather than widen the row: a summoned message's names a whole session key. */
-const metaBadge = "min-w-0 shrink self-center rounded-[6px] border-transparent bg-foreground/[0.07] tracking-[0.02em] text-[11px] font-normal text-muted-foreground";
+const metaBadge = "min-w-0 shrink self-center";
 /** Over the agent's words: what has no bubble and stands on the left is the agent's, so its name is only for a screen reader. Live and recorded alike. */
 const AGENT_HEADER = "mb-1";
-const smallButton = "h-7 rounded-lg text-xs";
 
 function InterruptedActions({ request, agent, writable, confirming, actions }: { request?: WebRequest; agent: string; writable: boolean; confirming: boolean; actions: RowActions }) {
   if (!request) return null;
-  return <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+  return <div className="mt-2 flex flex-wrap items-center gap-2 text-meta text-muted-foreground">
     <span className="min-w-0 wrap-anywhere">{i18n.t("chat:interrupted.note", { agent })}</span>
-    <Button variant="outline" size="sm" className={smallButton} onClick={() => actions.resend(request)} disabled={!writable}>{i18n.t("chat:interrupted.resend")}</Button>
+    <Button variant="outline" size="xs" onClick={() => actions.resend(request)} disabled={!writable}>{i18n.t("chat:interrupted.resend")}</Button>
     {confirming
-      ? <><Button variant="outline" size="sm" className={smallButton} onClick={() => actions.dismiss(request.requestId)}>{i18n.t("chat:interrupted.dismissConfirm")}</Button>
-        <Button variant="ghost" size="sm" className={smallButton} onClick={() => actions.confirmDismiss(null)}>{i18n.t("chat:interrupted.keep")}</Button></>
-      : <Button variant="ghost" size="sm" className={smallButton} onClick={() => actions.confirmDismiss(request.requestId)}>{i18n.t("chat:interrupted.dismiss")}</Button>}
+      ? <><Button variant="outline" size="xs" onClick={() => actions.dismiss(request.requestId)}>{i18n.t("chat:interrupted.dismissConfirm")}</Button>
+        <Button variant="ghost" size="xs" onClick={() => actions.confirmDismiss(null)}>{i18n.t("chat:interrupted.keep")}</Button></>
+      : <Button variant="ghost" size="xs" onClick={() => actions.confirmDismiss(request.requestId)}>{i18n.t("chat:interrupted.dismiss")}</Button>}
   </div>;
 }
 
@@ -102,7 +101,7 @@ function OwnerColumn({ above, bubble, meta, after }: { above: ReactNode; bubble:
     <span className="sr-only">{i18n.t("chat:reaction.who.you")}</span>
     {above}
     {bubble}
-    <div data-slot="owner-meta" className="mt-1 flex min-h-4 items-center justify-end gap-2 tracking-[0.02em] text-[11px] text-muted-foreground [&>[data-slot=badge]]:-my-[3px]">{meta}</div>
+    <div data-slot="owner-meta" className="mt-1 flex min-h-4 items-center justify-end gap-2 text-micro text-muted-foreground [&>[data-slot=badge]]:-my-[3px]">{meta}</div>
     {after}</div>;
 }
 
@@ -160,10 +159,10 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
   // side, anyone else's (another agent's too) are theirs; both say which group.
   const groupLine = message.role === "user" && !group ? message.group : undefined;
   const fromOther = !!groupLine && !groupLine.owner;
-  const groupBadge = groupLine && <Badge variant="outline" className={metaBadge} title={groupWhere(groupLine)}><span className="truncate">{groupWhere(groupLine)}</span></Badge>;
+  const groupBadge = groupLine && <Badge variant="soft" className={metaBadge} title={groupWhere(groupLine)}><span className="truncate">{groupWhere(groupLine)}</span></Badge>;
   if (tapback) {
     const line = <TapbackLine who={group ? i18n.t("chat:reaction.who.participant") : fromOther ? groupLine.sender : i18n.t("chat:reaction.who.you")} reaction={tapback.reaction} quote={tapback.reply?.excerpt}
-      meta={<span className="flex shrink-0 items-baseline gap-3 text-[11px] tracking-[0.02em]">{when}{groupBadge}</span>} onQuote={onQuote} />;
+      meta={<span className="flex shrink-0 items-baseline gap-3 text-micro">{when}{groupBadge}</span>} onQuote={onQuote} />;
     return <article id={`msg-${message.id}`} tabIndex={-1} className={articleClass("mb-5")}>
       {message.role === "user" && !group && !fromOther ? <OwnerTapback>{line}</OwnerTapback> : line}
       {interruptedActions}</article>;
@@ -182,9 +181,9 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
   const ownerSide = user && !group && !fromOther;
   const badges = <>
     {/* A message Tomo sent on its own needs no label (it reads like any other); one relayed from another conversation says where from. */}
-    {sent?.kind === "summoned" && <Badge variant="outline" className={metaBadge} title={sendMarkerLabel(sent)}><span className="truncate">{sendMarkerLabel(sent)}</span></Badge>}
+    {sent?.kind === "summoned" && <Badge variant="soft" className={metaBadge} title={sendMarkerLabel(sent)}><span className="truncate">{sendMarkerLabel(sent)}</span></Badge>}
     {groupBadge}
-    {badge && <Badge variant="outline" className={metaBadge}>{badge}</Badge>}</>;
+    {badge && <Badge variant="soft" className={metaBadge}>{badge}</Badge>}</>;
   const text = messageText(message.role, groupLine?.text ?? message.content);
   const canAnswer = actionable && writable && live;
   const startReply = () => actions.startReply(message), react = (kind: WebReaction) => actions.react(quoteFor(message), kind);
@@ -197,8 +196,8 @@ export const RecordedMessage = memo(function RecordedMessage(props: RecordedMess
     <UserMessage side="right" {...userProps}>{(above, last) => <OwnerColumn above={above} bubble={<LastPiece piece={last} reactions={reactions} agent={agent} side="right" />}
       meta={<>{messageActions}{badges}{receipts && <ReadReceiptMark receipt={readReceipt(message.requestId, own)} agent={agent} resting={showTime || showChannel} />}{!showChannel ? [channel, time] : [time, channel]}</>} after={interruptedActions} />}</UserMessage></HoldableMessage>;
   return <HoldableMessage offer={offer} id={`msg-${message.id}`} className={articleClass("mb-7")}>
-    <div className={cn("relative flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground", ofAgent ? AGENT_HEADER : "mb-2")}>
-      <span className={ofAgent ? "sr-only" : cn("min-w-0 truncate font-sans text-[13px] font-semibold text-foreground", fromOther && "max-w-[50%] shrink-0")}>{message.role === "assistant" ? agent : fromOther ? groupLine.sender : user ? i18n.t("chat:message.participant") : i18n.t("chat:message.system")}</span>{when}
+    <div className={cn("relative flex items-baseline gap-3 text-micro text-muted-foreground", ofAgent ? AGENT_HEADER : "mb-2")}>
+      <span className={ofAgent ? "sr-only" : cn("min-w-0 truncate font-sans text-ui font-semibold text-foreground", fromOther && "max-w-[50%] shrink-0")}>{message.role === "assistant" ? agent : fromOther ? groupLine.sender : user ? i18n.t("chat:message.participant") : i18n.t("chat:message.system")}</span>{when}
       {badges}
       {messageActions}</div>
     {user ? <UserMessage side="left" {...userProps}>{(above, last) => <div className="flex max-w-[85%] flex-col items-start">{above}<LastPiece piece={last} reactions={reactions} agent={agent} side="left" /></div>}</UserMessage>
@@ -242,7 +241,7 @@ export const PendingMessage = memo(function PendingMessage({ request, sent, reac
   const quote = request.reply?.text.replace(/\s+/g, " ").trim() || null;
   if (request.reply?.reaction) return <article className="message user tapback mx-auto mb-5 max-w-[740px]" data-request-id={request.requestId}>
     <OwnerTapback><TapbackLine who={i18n.t("chat:reaction.who.you")} reaction={reactionKind(request.reply.reaction)} quote={quote}
-      meta={<Badge variant="outline" className={cn(metaBadge, "shrink-0")}>{pendingLabel(request)}</Badge>} /></OwnerTapback>
+      meta={<Badge variant="soft" className={cn(metaBadge, "shrink-0")}>{pendingLabel(request)}</Badge>} /></OwnerTapback>
     {interruptedActions}</article>;
   const files = sent?.files ?? (request.files ?? []).map((file): { name: string; size?: number } => ({ name: file.name, size: file.size }));
   // Another tab's send (or a reload): the images by where they were filed.
@@ -254,7 +253,7 @@ export const PendingMessage = memo(function PendingMessage({ request, sent, reac
       reply={request.reply && { verb: "replying", excerpt: quote, truncated: false }}
       local={{ images: sent?.images, files, ask: askOf(request) }}>
       {(above, last) => <OwnerColumn above={above} bubble={last && <LastPiece piece={last} reactions={reactions} agent={agent} side="right" />}
-        meta={<><ReadReceiptMark receipt={receipts ? readReceipt(request.requestId, [request]) : undefined} agent={agent} resting /><Badge variant="outline" className={metaBadge}>{pendingLabel(request)}</Badge><span>{channelLabel("web")}</span></>}
+        meta={<><ReadReceiptMark receipt={receipts ? readReceipt(request.requestId, [request]) : undefined} agent={agent} resting /><Badge variant="soft" className={metaBadge}>{pendingLabel(request)}</Badge><span>{channelLabel("web")}</span></>}
         after={interruptedActions} />}</UserMessage></article>;
 });
 
@@ -267,7 +266,7 @@ export const LiveReply = memo(function LiveReply({ block, enter, continued = fal
 }) {
   const { t } = useTranslation("chat");
   return <article className={cn("message assistant mx-auto mb-7 max-w-[740px]", continued && !afterStep && "-mt-7", enter && "motion-enter")}>
-    {!continued && <div className={cn("relative flex items-baseline gap-3 tracking-[0.02em] text-[11px] text-muted-foreground", AGENT_HEADER)}><span className="sr-only">{agent}</span><span>{t("message.inProgress")}</span></div>}
+    {!continued && <div className={cn("relative flex items-baseline gap-3 text-micro text-muted-foreground", AGENT_HEADER)}><span className="sr-only">{agent}</span><span>{t("message.inProgress")}</span></div>}
     <div className="markdown reading"><MessageBody body={[block.text, ...(block.images ?? []).map((id) => `MEDIA:web:${id}`),
       ...(block.files ?? []).map((file) => `MEDIA:web:file:${file.id}:${file.size}:${file.name}`)].filter(Boolean).join("\n")} sessionId={sessionId} thinking="block" /></div></article>;
 });
@@ -290,14 +289,14 @@ export function ThinkingDots({ afterTapback = false }: { afterTapback?: boolean 
  * at once shows no placeholder at all.
  */
 export function HistorySkeleton({ label }: { label: string }) {
-  const bar = "h-3 rounded-full bg-foreground/[0.07]";
+  const bar = "h-3 rounded-full bg-fill";
   const lines = (widths: string[]) => <div className="mb-8">
     {widths.map((width, i) => <div key={i} className={cn(bar, "mb-3", width)} />)}</div>;
   return <div role="status" data-slot="history-skeleton" className="motion-wait mx-auto w-full max-w-[740px] pt-1">
     <span className="sr-only">{label}</span>
     <div aria-hidden="true" className="animate-pulse">
       {lines(["w-[92%]", "w-[84%]", "w-[58%]"])}
-      <div className="mb-8"><div className="ml-auto h-12 w-[46%] rounded-2xl rounded-br-md bg-foreground/[0.07]" /></div>
+      <div className="mb-8"><div className="ml-auto h-12 w-[46%] rounded-2xl rounded-br-md bg-fill" /></div>
       {lines(["w-[88%]", "w-[66%]"])}
     </div></div>;
 }

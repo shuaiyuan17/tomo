@@ -10,7 +10,7 @@ import { formatSize } from "./uploads.js";
 import { dragDismisses, placeDrag, releaseDrag, useDragDismiss } from "./drag-dismiss.js";
 import { focusOrigin } from "./input-modality.js";
 import { trapTab } from "./layers.js";
-import { entrance, FADE, pointerVelocity, SPRING, useMountedFor } from "./motion.js";
+import { entrance, FADE, MOTION_MS, pointerVelocity, SPRING, useMountedFor } from "./motion.js";
 import { quoteWords } from "./quote-words.js";
 import type { ReplyContext } from "./reply.js";
 import type { SentPicture } from "./sent-pictures.js";
@@ -58,11 +58,11 @@ function ReplyParts({ body, sessionId, onView, sent }: { body: string; sessionId
       if (part.kind === "images") return <div key={index} className="my-1.5 flex flex-wrap gap-2">
         {part.paths.map((path, i) => <Thumbnail key={path} src={mediaUrl(sessionId, path)} sent={part.paths.length === sent?.length ? sent[i] : undefined} sticker={part.sticker} onOpen={() => setViewing(mediaUrl(sessionId, path))} />)}
         {Array.from({ length: part.missing }, (_, i) => <Placeholder key={`m${i}`} />)}
-        {part.more > 0 && <span className="inline-flex h-16 items-center rounded-lg bg-block px-3 text-[12px] text-muted-foreground">{i18n.t("chat:trace.more", { count: part.more })}</span>}
+        {part.more > 0 && <span className="inline-flex h-16 items-center rounded-lg bg-block px-3 text-meta text-muted-foreground">{i18n.t("chat:trace.more", { count: part.more })}</span>}
       </div>;
       if (part.files) return <div key={index} className="my-1.5 flex flex-wrap items-start gap-2">
         {part.files.map((file, i) => <OwnFileCard key={`${file.name}:${i}`} file={file} sessionId={sessionId} />)}</div>;
-      return <span key={index} className="my-1 mr-1.5 inline-flex items-center gap-1.5 rounded-md bg-block px-2 py-1 text-[12px] text-muted-foreground">
+      return <span key={index} className="my-1 mr-1.5 inline-flex items-center gap-1.5 rounded-md bg-block px-2 py-1 text-meta text-muted-foreground">
         <FileIcon className="size-3.5" aria-hidden="true" />{part.names.length ? part.names.join(", ") : part.label}</span>;
     })}
     <LinkCards text={body} />
@@ -83,20 +83,20 @@ export function FileCard({ name, title, size, url, pdfUrl, expired = false, clas
   // The name gives way when they do not fit, never the size.
   const last = expired ? i18n.t("chat:file.expired") : size;
   const caption = <span className="flex min-w-0 flex-1 flex-col leading-tight">
-    <span className={cn("truncate font-sans text-[13px]", expired ? "text-muted-foreground" : "text-foreground")}>{shown}</span>
-    {file.failed ? <span className="font-sans text-[11px] text-destructive">{i18n.t("chat:file.failed")}</span>
-      : (title || last) && <span className="flex min-w-0 font-sans text-[11px] text-muted-foreground tabular-nums">
+    <span className={cn("truncate font-sans text-ui", expired ? "text-muted-foreground" : "text-foreground")}>{shown}</span>
+    {file.failed ? <span className="font-sans text-micro text-destructive">{i18n.t("chat:file.failed")}</span>
+      : (title || last) && <span className="flex min-w-0 font-sans text-micro text-muted-foreground tabular-nums">
         {title && <span className="truncate">{name}</span>}{last && <span className="shrink-0 whitespace-pre">{title ? ` · ${last}` : last}</span>}</span>}</span>;
   if (!url) return <span role="group" aria-label={label} data-file-card=""
     className={cn("inline-flex min-w-0 max-w-[min(280px,100%)] items-center gap-2.5 rounded-lg bg-block px-3 py-2", className)}>{icon}{caption}</span>;
   const { kind } = file;
-  const iconButton = "grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-[color,background-color,scale] hover:bg-foreground/[0.06] hover:text-foreground";
+  const iconButton = "grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-[color,background-color,scale] hover:bg-hover hover:text-foreground";
   // The press settles the open button, not the card: the card holds the (fixed) preview, which a scaled ancestor would trap.
   return <span role="group" aria-label={label} data-file-card="" data-openable=""
     className={cn("inline-flex min-w-0 max-w-[min(320px,100%)] items-center gap-1 rounded-lg bg-block py-1 pr-1.5 pl-1", className)}>
     <button type="button" onClick={() => void file.open()} aria-label={kind ? i18n.t("chat:file.preview", { name }) : i18n.t("chat:file.download", { name })}
       title={kind ? i18n.t("chat:file.previewTitle") : i18n.t("chat:file.download", { name })}
-      data-press="card" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left transition-[background-color,scale] hover:bg-foreground/[0.04]">{icon}{caption}</button>
+      data-press="card" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left transition-[background-color,scale] hover:bg-hover">{icon}{caption}</button>
     <button type="button" data-press="icon" onClick={() => void file.download()} aria-label={i18n.t("chat:file.download", { name })} title={i18n.t("chat:file.download", { name })}
       className={iconButton}><Download className="size-4" strokeWidth={1.75} /></button>
     {file.overlay}
@@ -250,11 +250,11 @@ function MessageVideo({ name, size, url, videoUrl, onFailed }: { name: string; s
   return <div role="group" aria-label={size ? i18n.t("chat:file.labelSize", { name, size }) : i18n.t("chat:file.label", { name })} data-message-video="" className="w-[420px] max-w-full min-w-0">
     <div ref={box} className="aspect-video w-full overflow-hidden rounded-xl bg-black">
       {near && videoUrl && <VideoPlayer src={`${videoUrl}#t=0.001`} title={name} onFailed={onFailed} playsOnAs={videoUrl} className="size-full" />}</div>
-    <div className="flex h-8 items-center gap-2 pl-1 font-sans text-[12px] text-muted-foreground">
+    <div className="flex h-8 items-center gap-2 pl-1 font-sans text-meta text-muted-foreground">
       <span className="min-w-0 truncate">{name}</span>
       {file.failed ? <span className="shrink-0 text-destructive">{i18n.t("chat:file.failed")}</span> : size && <span className="shrink-0 tabular-nums">{size}</span>}
       {url && <button type="button" data-press="icon" onClick={() => void file.download()} aria-label={download} title={download}
-        className="ml-auto grid size-8 shrink-0 place-items-center rounded-lg transition-[color,background-color,scale] hover:bg-foreground/[0.06] hover:text-foreground"><Download className="size-4" strokeWidth={1.75} /></button>}</div>
+        className="ml-auto grid size-8 shrink-0 place-items-center rounded-lg transition-[color,background-color,scale] hover:bg-hover hover:text-foreground"><Download className="size-4" strokeWidth={1.75} /></button>}</div>
   </div>;
 }
 
@@ -293,16 +293,16 @@ function useOverlayFocus(open: boolean, mounted: boolean, onClose: () => void) {
 
 /** What a preview shows of its file: why not, the player, the page or PDF in its frame, that it is loading, or the text. */
 function previewBody(shown: FilePreviewState | null, pdf: boolean, name: string, onVideoFailed: () => void): ReactNode {
-  if (shown?.failed) return <p className="m-0 p-4 text-[13px] text-destructive">{i18n.t("chat:file.failed")}</p>;
-  if (shown?.noPreview) return <p className="m-0 p-4 text-[13px] text-muted-foreground" data-preview-none="">{i18n.t("chat:file.noPreview")}</p>;
+  if (shown?.failed) return <p className="m-0 p-4 text-ui text-destructive">{i18n.t("chat:file.failed")}</p>;
+  if (shown?.noPreview) return <p className="m-0 p-4 text-ui text-muted-foreground" data-preview-none="">{i18n.t("chat:file.noPreview")}</p>;
   if (shown?.video) return <div className="grid size-full place-items-center bg-black"><VideoPlayer src={shown.video} title={name} onFailed={onVideoFailed} data-preview-video=""
     className="max-h-[calc(88vh-3rem)] max-w-full" /></div>;
   // A page brings its own colours: white behind it, as a browser tab would be.
   if (shown?.page) return <iframe src={shown.page} title={name} sandbox={SHELF_FRAME_SANDBOX} referrerPolicy="no-referrer" data-preview-page="" className="block size-full border-0 bg-white" />;
   if (pdf && shown?.frame) return <iframe src={shown.frame} title={name} referrerPolicy="no-referrer" data-preview-pdf="" className="block size-full border-0 bg-muted/30" />;
-  if (pdf || shown?.text === undefined) return <p className="m-0 p-4 text-[13px] text-muted-foreground">{i18n.t("chat:file.loading")}</p>;
+  if (pdf || shown?.text === undefined) return <p className="m-0 p-4 text-ui text-muted-foreground">{i18n.t("chat:file.loading")}</p>;
   if (shown.kind === "markdown") return <div className="markdown px-6 py-5 max-phone:px-4" data-preview-markdown=""><Text>{shown.text}</Text></div>;
-  return <pre className="!m-0 !rounded-none !bg-transparent !p-4 font-mono !text-[12.5px] !leading-relaxed break-words whitespace-pre-wrap text-foreground" data-preview-text="">{shown.text}</pre>;
+  return <pre className="!m-0 !rounded-none !bg-transparent !p-4 font-mono !text-meta !leading-relaxed break-words whitespace-pre-wrap text-foreground" data-preview-text="">{shown.text}</pre>;
 }
 
 /**
@@ -330,21 +330,21 @@ function FilePreview({ name, preview, onClose, onDownload, onVideoFailed }:
   const pdf = shown?.kind === "pdf";
   const tall = pdf || !!shown?.page;
   const body = previewBody(shown, pdf, name, onVideoFailed);
-  const iconButton = "grid size-8 place-items-center rounded-lg text-muted-foreground transition-[color,background-color,scale] hover:bg-foreground/[0.06] hover:text-foreground";
+  const iconButton = "grid size-8 place-items-center rounded-lg text-muted-foreground transition-[color,background-color,scale] hover:bg-hover hover:text-foreground";
   // On <body>: a card can sit in a panel whose own transform would hold a fixed overlay inside it (the Tasks rail).
   return createPortal(<div ref={dialog} role="dialog" aria-modal="true" aria-label={i18n.t("chat:file.preview", { name })} onClick={onClose} data-file-preview=""
     data-state={motion.shown ? "open" : "closed"}
-    className="group/dialog fixed inset-0 z-50 flex items-center justify-center overscroll-contain select-text bg-black/60 p-4 transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0 sm:p-8">
+    className="group/dialog fixed inset-0 z-50 flex items-center justify-center overscroll-contain select-text bg-black/60 p-4 transition-opacity duration-(--motion-enter) data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0 sm:p-8">
     <div ref={panel} onClick={(e) => e.stopPropagation()} data-preview-panel=""
-      className={cn("flex max-h-[88vh] w-full max-w-[860px] flex-col overflow-hidden rounded-xl border bg-background shadow-2xl transition-[opacity,scale] duration-[180ms] group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0",
+      className={cn("flex max-h-[88vh] w-full max-w-[860px] flex-col overflow-hidden rounded-xl border bg-background shadow-2xl transition-[opacity,scale] duration-(--motion-enter) group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0",
         tall && "h-[88vh] max-w-[1100px]")}>
       <div {...drag} data-preview-header="" className="flex shrink-0 touch-none items-center gap-2 border-b py-2 pr-2 pl-4">
         <FileIcon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{name}</span>
+        <span className="min-w-0 flex-1 truncate text-ui font-medium">{name}</span>
         <button ref={close} type="button" data-press="icon" aria-label={i18n.t("chat:file.closePreview")} onClick={onClose} className={cn(iconButton, "order-last")}><X className="size-4" /></button>
         <button type="button" data-press="icon" aria-label={i18n.t("chat:file.download", { name })} title={i18n.t("chat:file.download", { name })} onClick={() => onDownload(shown?.blob)}
           className={iconButton}><Download className="size-4" strokeWidth={1.75} /></button></div>
-      {shown?.truncated && <p className="m-0 shrink-0 border-b bg-muted/40 px-4 py-1.5 text-[12px] text-muted-foreground" data-preview-truncated="">
+      {shown?.truncated && <p className="m-0 shrink-0 border-b bg-muted/40 px-4 py-1.5 text-meta text-muted-foreground" data-preview-truncated="">
         {i18n.t("chat:file.truncated", { shown: formatSize(PREVIEW_LIMIT), size: formatSize(shown.blob?.size ?? 0) })}</p>}
       <div className={cn("min-h-24 flex-1", (pdf && shown.frame) || shown?.video || shown?.page ? "overflow-hidden" : "overflow-auto")}>{body}</div>
     </div>
@@ -385,7 +385,7 @@ export function Thumbnail({ src, sticker, sent, local = false, look = "framed", 
       style={sent?.width && !tile ? { aspectRatio: `${sent.width} / ${sent.height}` } : undefined} alt={sticker ? i18n.t("chat:image.sticker") : i18n.t("chat:image.alt")} loading={preview || local ? undefined : "lazy"}
       onLoad={() => setLoaded(true)} onError={() => setFailed(true)}
       className={cn("block max-h-[280px] max-w-full", fit, tile && "size-full",
-        !preview && "transition-opacity duration-[var(--motion-enter)] ease-out",
+        !preview && "transition-opacity duration-(--motion-enter) ease-out",
         !loaded && "opacity-0", sticker && "max-h-[140px]")} /></>;
   if (!onOpen) return <span className={className}>{picture}</span>;
   return <button type="button" onClick={onOpen} aria-label={sticker ? i18n.t("chat:image.openSticker") : i18n.t("chat:image.open")}
@@ -393,7 +393,7 @@ export function Thumbnail({ src, sticker, sent, local = false, look = "framed", 
 }
 
 export function Placeholder({ label, className }: { label?: string; className?: string }) {
-  return <span className={cn("inline-flex h-16 flex-col items-center justify-center gap-1 rounded-lg bg-block px-3 text-[11px] text-muted-foreground", !label && "w-24", className)}>
+  return <span className={cn("inline-flex h-16 flex-col items-center justify-center gap-1 rounded-lg bg-block px-3 text-micro text-muted-foreground", !label && "w-24", className)}>
     <ImageIcon className="size-4" aria-hidden="true" />{label ?? i18n.t("chat:image.alt")}</span>;
 }
 
@@ -486,7 +486,7 @@ function usePictureZoom(dialog: React.RefObject<HTMLDivElement | null>, open: bo
     zoom.current = clampZoom(next, plain);
     setZoomed(zoom.current.scale > 1);
     if (!el) return;
-    el.style.transition = settle && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "transform 200ms cubic-bezier(0.2, 0.9, 0.3, 1)" : "none";
+    el.style.transition = settle && !matchMedia("(prefers-reduced-motion: reduce)").matches ? `transform ${MOTION_MS.move}ms cubic-bezier(0.2, 0.9, 0.3, 1)` : "none";
     el.style.transform = zoom.current.scale === 1 ? "" : `translate(${zoom.current.x}px, ${zoom.current.y}px) scale(${zoom.current.scale})`;
   };
   useEffect(() => { zoom.current = FIT; setZoomed(false); if (stage.current) stage.current.style.transform = ""; }, [shown, open]);
@@ -678,13 +678,13 @@ export function Lightbox({ src, pictures, onShow, onClose, resolve, download }: 
       down.current = null; settle();
     }}
     data-state={motion.shown ? "open" : "closed"}
-    className="group/dialog fixed inset-0 z-50 flex touch-none items-center justify-center overscroll-contain p-6 select-none transition-opacity duration-[180ms] data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0">
+    className="group/dialog fixed inset-0 z-50 flex touch-none items-center justify-center overscroll-contain p-6 select-none transition-opacity duration-(--motion-enter) data-[state=closed]:pointer-events-none data-[state=closed]:opacity-0">
     <div aria-hidden="true" data-lightbox-backdrop="" className="absolute inset-0 bg-black/70" />
     <button ref={close} type="button" data-press="icon" aria-label={i18n.t("chat:image.close")} onClick={onClose}
       className="absolute top-[max(1rem,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] z-10 grid size-10 place-items-center rounded-xl bg-black/40 text-white transition-[background-color,scale] hover:bg-black/60"><X className="size-5" /></button>
     {download && <LightboxDownload {...download} />}
     {paged && <span aria-live="polite" aria-label={i18n.t("chat:image.position", { index: at + 1, count: pictures.length })} data-lightbox-position=""
-      className="absolute top-[max(1.25rem,calc(env(safe-area-inset-top)+0.25rem))] left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/40 px-3 py-1 font-sans text-[13px] text-white tabular-nums">
+      className="absolute top-[max(1.25rem,calc(env(safe-area-inset-top)+0.25rem))] left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/40 px-3 py-1 font-sans text-ui text-white tabular-nums">
       {at + 1} / {pictures.length}</span>}
     {paged && at > 0 && <button type="button" data-press="icon" aria-label={i18n.t("chat:image.previous")} onClick={(e) => { e.stopPropagation(); go(-1); }}
       className={cn(sideButton, "left-[max(1rem,env(safe-area-inset-left))] z-10 max-phone:left-[max(0.5rem,env(safe-area-inset-left))]")}><ChevronLeft className="size-6" /></button>}
@@ -692,7 +692,7 @@ export function Lightbox({ src, pictures, onShow, onClose, resolve, download }: 
       className={cn(sideButton, "right-[max(1rem,env(safe-area-inset-right))] z-10 max-phone:right-[max(0.5rem,env(safe-area-inset-right))]")}><ChevronRight className="size-6" /></button>}
     {/* The pictures share one grid cell: the leaving one and the arriving one cross there. Opening and closing scale this (CSS);
         a drag down moves it (`translate`); the stage inside holds the zoom (`transform`). */}
-    <div data-lightbox-drag="" className="relative grid place-items-center transition-[opacity,scale] duration-[180ms] group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0">
+    <div data-lightbox-drag="" className="relative grid place-items-center transition-[opacity,scale] duration-(--motion-enter) group-data-[state=closed]/dialog:scale-95 group-data-[state=closed]/dialog:opacity-0">
       <div ref={stage} data-lightbox-stage="" className="grid place-items-center">
         <AnimatePresence initial={false} custom={turn}>
           <Slide key={shown} src={resolve ? resolve(shown) : shown} alt={alt} turn={turn} onCurrent={onCurrent} onTap={onTap} onZoom={onZoom} />
@@ -713,7 +713,7 @@ export function ReplyQuote({ reply, onClick }: { reply: ReplyContext; onClick?: 
   const label = reply.verb === "reacting" ? i18n.t("chat:reply.reacting") : i18n.t("chat:reply.replying");
   const content = <>
     <span className="sr-only">{label} </span>
-    <span data-snug-pad="" className="line-clamp-2 text-[12.5px] leading-snug whitespace-pre-line">{reply.excerpt ? quoteWords(reply.excerpt) : i18n.t("chat:reaction.earlier")}</span>
+    <span data-snug-pad="" className="line-clamp-2 text-meta leading-snug whitespace-pre-line">{reply.excerpt ? quoteWords(reply.excerpt) : i18n.t("chat:reaction.earlier")}</span>
   </>;
   const className = "mb-1.5 block w-full border-b border-foreground/10 pb-1.5 text-left text-muted-foreground last:border-b-0 last:pb-0 [&+*]:mt-1.5";
   return onClick

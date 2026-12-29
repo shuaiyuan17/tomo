@@ -65,16 +65,16 @@ export function CredentialCard({ request, bootstrap, refresh }: { request: WebCr
     className="motion-enter mb-2 rounded-2xl border bg-card px-4 py-3 shadow-sm">
     <div className="flex items-center gap-2">
       <KeyRound className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-      <h2 id="credential-title" className="m-0 text-[13px] font-medium"><Trans t={t} ns="chat" i18nKey="credential.title" values={{ agent, name: request.name }} components={{ code: <code /> }} /></h2>
-      <span className="ml-auto text-[11px] text-muted-foreground tabular-nums" aria-label={t("card.timeLeft")}>{timeLeft(request.expiresAt, now)}</span>
+      <h2 id="credential-title" className="m-0 text-ui font-medium"><Trans t={t} ns="chat" i18nKey="credential.title" values={{ agent, name: request.name }} components={{ code: <code /> }} /></h2>
+      <span className="ml-auto text-micro text-muted-foreground tabular-nums" aria-label={t("card.timeLeft")}>{timeLeft(request.expiresAt, now)}</span>
     </div>
-    <p className="mt-1 mb-2.5 text-[12.5px] leading-snug text-muted-foreground">
+    <p className="mt-1 mb-2.5 text-meta leading-snug text-muted-foreground">
       <span className="text-foreground/80">{request.purpose}</span> <span className="whitespace-nowrap">{t("credential.unverified", { agent })}</span>{t("credential.note", { agent })}</p>
     <div className="flex items-center gap-2">
       <InputGroup className="h-9 flex-1 rounded-lg bg-transparent shadow-none">
         <InputGroupInput ref={field} type={visible ? "text" : "password"} name="credential-value" autoComplete="off" spellCheck={false} autoCapitalize="off" autoCorrect="off"
           aria-label={t("credential.value", { name: request.name })} disabled={busy}
-          className="px-3 text-sm md:text-sm" />
+          className="px-3 text-body md:text-body" />
         <InputGroupAddon align="inline-end" className="pr-1">
           <Tip label={toggleLabel}>
             <InputGroupButton aria-label={toggleLabel} aria-pressed={visible} disabled={busy} onClick={() => setVisible((v) => !v)}>
@@ -83,9 +83,9 @@ export function CredentialCard({ request, bootstrap, refresh }: { request: WebCr
           </Tip>
         </InputGroupAddon>
       </InputGroup>
-      <Button type="submit" size="sm" className="h-9 rounded-lg" disabled={busy}>{t("credential.store")}</Button>
-      <Button type="button" variant="ghost" size="sm" className="h-9 rounded-lg" disabled={busy} onClick={() => { if (field.current) field.current.value = ""; void answer({ cancel: true }); }}>{t("credential.refuse")}</Button>
+      <Button type="submit" size="sm" className="h-9" disabled={busy}>{t("credential.store")}</Button>
+      <Button type="button" variant="ghost" size="sm" className="h-9" disabled={busy} onClick={() => { if (field.current) field.current.value = ""; void answer({ cancel: true }); }}>{t("credential.refuse")}</Button>
     </div>
-    {error !== null && <p role="status" className="m-0 mt-2 text-[12px] text-destructive">{credentialError(error)}</p>}
+    {error !== null && <p role="status" className="m-0 mt-2 text-meta text-destructive">{credentialError(error)}</p>}
   </form>;
 }

@@ -56,7 +56,7 @@ const card = "rounded-xl border bg-card shadow-(--shadow-card)";
 // i18n-dynamic: shelf:sort.*
 
 /** A soft tint per kind, from the palette's syntax tokens (set for both themes): kinds apart at a glance, without shouting. Literal classes: Tailwind finds them by reading this file. */
-const NEUTRAL = "bg-foreground/[0.06] text-muted-foreground";
+const NEUTRAL = "bg-fill text-muted-foreground";
 const TINTS: Record<ShelfKind, string> = {
   page: "bg-[color-mix(in_oklab,var(--tok-fn)_14%,transparent)] text-(--tok-fn)",
   markdown: "bg-[color-mix(in_oklab,var(--tok-str)_14%,transparent)] text-(--tok-str)",
@@ -200,12 +200,12 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded =
   // Its title line is the Study's (36 px, at the same height): the page's name stays put between the two.
   const header = <div className="flex items-center gap-2 border-b border-transparent pb-1">
     {listFolder && <Tip label={t("back")} side="bottom">
-      <Button variant="ghost" size="icon" aria-label={t("back")} onClick={leaveFolder} data-shelf-back=""
-        className="motion-fade -ml-1.5 size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground"><ArrowLeft strokeWidth={1.75} /></Button>
+      <Button variant="quiet" size="icon-sm" aria-label={t("back")} onClick={leaveFolder} data-shelf-back=""
+        className="motion-fade -ml-1.5 max-phone:size-9 pointer-coarse:size-9"><ArrowLeft strokeWidth={1.75} /></Button>
     </Tip>}
     <h1 data-glide-title="" className={cn("m-0 flex min-w-0 flex-1 items-baseline gap-2 px-0.5 leading-9", query !== null && "sr-only")}>
-      <span className="truncate text-[15px] font-semibold text-foreground">{listFolder ?? t("label")}</span>
-      {shownFolder && <span className="shrink-0 text-[12px] text-muted-foreground">{t("count", { count: shownFolder.count })}</span>}</h1>
+      <span className="truncate text-prose font-semibold text-foreground">{listFolder ?? t("label")}</span>
+      {shownFolder && <span className="shrink-0 text-meta text-muted-foreground">{t("count", { count: shownFolder.count })}</span>}</h1>
     <ShelfSearch query={query} onQuery={onQuery} disabled={!listing} inert={inert} />
     <ShelfMenu view={view} onView={setView} category={picked} categories={list?.categories ?? []} onCategory={setCategory} sort={sort} onSort={setSort} onRefresh={refresh} />
   </div>;
@@ -215,15 +215,15 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded =
     {resource.state === "loading" && <ShelfSkeleton />}
     {resource.state === "error" && <Alert variant="destructive" className={cn(waited && "motion-fade")}><AlertCircle aria-hidden="true" />
       <AlertDescription>{resource.code === "shelf_unreadable" ? t("error.unreadable") : t("error.other")}</AlertDescription></Alert>}
-    {(listFolder ? shownFolder?.truncated : listing?.truncated) && <p data-shelf-truncated="" className="m-0 mb-3 px-0.5 text-[12px] text-muted-foreground">{t("truncated")}</p>}
-    {folderGone && <p role="status" className="m-0 mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-[13px] text-muted-foreground">{t("folder.missing", { name: folder })}</p>}
+    {(listFolder ? shownFolder?.truncated : listing?.truncated) && <p data-shelf-truncated="" className="m-0 mb-3 px-0.5 text-meta text-muted-foreground">{t("truncated")}</p>}
+    {folderGone && <p role="status" className="m-0 mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-ui text-muted-foreground">{t("folder.missing", { name: folder })}</p>}
     {!wide && items && name && !item && !folderGone && <Missing name={name} />}
     {listing && !listFolder && !listing.items.length && !folders.length && <Empty className={cn(card, waited && "motion-fade")}><EmptyHeader><EmptyMedia variant="icon"><Library strokeWidth={1.75} /></EmptyMedia><EmptyDescription><EmptyText /></EmptyDescription></EmptyHeader></Empty>}
-    {shownFolder && !shownFolder.count && <p role="status" className={cn("m-0 px-0.5 text-[13px] text-muted-foreground", waited && "motion-fade")}>{t("folder.nothing")}</p>}
+    {shownFolder && !shownFolder.count && <p role="status" className={cn("m-0 px-0.5 text-ui text-muted-foreground", waited && "motion-fade")}>{t("folder.nothing")}</p>}
     {searching && list && list.categories.length > 0 && <div role="group" aria-label={t("menu.type")} className="group/chips isolate mb-4 flex flex-wrap gap-1.5">
       {(["all", ...list.categories] as const).map((value) => <button key={value} type="button" data-press="control" data-shelf-chip={value} aria-pressed={picked === value} onClick={() => setCategory(value)}
-        className={cn("group/chip relative h-7 rounded-full bg-card px-3 text-[12.5px] transition-[background-color,scale] outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8",
-          picked !== value && "hover:bg-foreground/[0.09]",
+        className={cn("group/chip relative h-7 rounded-full bg-card px-3 text-meta transition-[background-color,scale] outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8",
+          picked !== value && "hover:bg-pressed",
           // No hover tint, fading or not, under the labels' midtone (below).
           "group-has-[[data-gliding]]/chips:bg-card! group-has-[[data-gliding]]/chips:transition-[scale]")}>
         {picked === value && <SelectionPill layoutId={chipPill} selected={value} radius={999} className="inset-0 bg-foreground" />}
@@ -235,9 +235,9 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded =
     {searching && list && list.sections.length > 0 && <p role="status" className="sr-only">{t("search.results", { count: list.sections[0]?.items.length ?? 0 })}</p>}
     {searching && list && !list.sections.length && <div role="status" data-shelf-no-results="" className={cn(card, "flex flex-col items-center gap-2 px-6 py-10 text-center")}>
       <SearchX className="size-6 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
-      <p className="m-0 max-w-full text-[13px] break-words text-muted-foreground">{t("search.none", { query: query?.trim() ?? "" })}</p></div>}
+      <p className="m-0 max-w-full text-ui break-words text-muted-foreground">{t("search.none", { query: query?.trim() ?? "" })}</p></div>}
     {!searching && picked !== "all" && <button type="button" data-press="control" data-shelf-filter={picked} aria-label={t("filter.clear", { type: t(`filter.${picked}`) })} onClick={() => setCategory("all")}
-      className="mb-4 inline-flex h-7 items-center gap-1 rounded-full bg-foreground pr-2 pl-3 text-[12.5px] text-background transition-[scale] outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8">
+      className="mb-4 inline-flex h-7 items-center gap-1 rounded-full bg-foreground pr-2 pl-3 text-meta text-background transition-[scale] outline-none focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-8">
       {t(`filter.${picked}`)}<X className="size-3.5 opacity-70" strokeWidth={2} aria-hidden="true" /></button>}
     {list && (list.sections.length > 0 || (list.folders ?? (picked === "all" && !listFolder ? folders : [])).length > 0) && <ShelfList key={`${listFolder ?? ""}:${searching}`} sections={list.sections}
       folders={list.folders ?? (listFolder || picked !== "all" ? [] : folders)} marks={list.marks} listFolder={listFolder} view={view} sort={sort} folder={folder} name={name} select={wide || crowded} enter={waited && !searching} />}
@@ -250,7 +250,7 @@ export function ShelfPage({ folder, name, inert, mutator, onAsk, side, crowded =
   // The pane stays where it is in the tree whether the list is beside it or not: a panel opening beside the
   // Shelf rebuilds nothing in it (a video plays on, focus stays).
   const main = !pageView && <main id="shelf" tabIndex={-1} inert={inert} data-testid="shelf" data-layout={alone ? "item" : wide ? "split" : "list"} data-pane={split && name ? "open" : undefined} data-view={view}
-    className={cn("flex min-h-0 min-w-0 flex-1 outline-none", !split && "mx-auto w-full max-w-[1040px] pt-2 max-phone:pt-1", !split && (side ? "px-4" : "px-10 max-overlay:px-6 max-[800px]:px-5 max-phone:px-4"))}>
+    className={cn("flex min-h-0 min-w-0 flex-1 outline-none", !split && "mx-auto w-full max-w-[1040px] pt-2 max-phone:pt-1", !split && (side ? "px-4" : "px-10 max-overlay:px-6 max-compact:px-5 max-phone:px-4"))}>
     {alone ? null : <section data-glide-section="" aria-label={wide ? t("label") : undefined}
       className={cn("flex min-h-0 flex-col", !wide ? "min-w-0 flex-1" : name ? "w-[min(440px,40%)] shrink-0 border-r px-6 pt-2" : "mx-auto w-full max-w-[1040px] min-w-0 flex-1 px-10 pt-2")}>{header}{body}</section>}
     <AnimatePresence initial={false} custom={!!name}>
@@ -437,8 +437,8 @@ function ShelfSearch({ query, onQuery, disabled, inert }: { query: string | null
   }, [open, disabled, inert, onQuery]);
   const close = () => { onQuery(null); requestAnimationFrame(() => button.current?.focus()); };
   if (!open) return <Tip label={t("search.label")} side="bottom">
-    <Button ref={button} variant="ghost" size="icon" aria-label={t("search.label")} aria-keyshortcuts="/" disabled={disabled} onClick={() => onQuery("")} data-shelf-search-open="" data-glide-tool="search"
-      className="size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 pointer-coarse:size-9 hover:bg-foreground/[0.07] hover:text-foreground [&_svg:not([class*='size-'])]:size-4">
+    <Button ref={button} variant="quiet" size="icon-sm" aria-label={t("search.label")} aria-keyshortcuts="/" disabled={disabled} onClick={() => onQuery("")} data-shelf-search-open="" data-glide-tool="search"
+      className="max-phone:size-9 pointer-coarse:size-9 [&_svg:not([class*='size-'])]:size-4">
       <Search strokeWidth={1.75} /></Button>
   </Tip>;
   return <div role="search" className="motion-fade flex min-w-0 flex-1 items-center gap-1.5">
@@ -447,9 +447,9 @@ function ShelfSearch({ query, onQuery, disabled, inert }: { query: string | null
       <Input ref={field} type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={t("search.placeholder")} aria-label={t("search.label")} data-shelf-search=""
         enterKeyHint="search" autoComplete="off" spellCheck={false}
         onKeyDown={(e) => { if (e.key !== "Escape" || e.nativeEvent.isComposing || e.keyCode === 229) return; e.preventDefault(); e.stopPropagation(); if (query) onQuery(""); else close(); }}
-        className="h-8 rounded-lg bg-card pl-8 text-[14px] shadow-none max-phone:h-9 pointer-coarse:h-9 [&::-webkit-search-cancel-button]:hidden" />
+        className="h-8 rounded-lg bg-card pl-8 text-body shadow-none max-phone:h-9 pointer-coarse:h-9 [&::-webkit-search-cancel-button]:hidden" />
     </div>
-    <Button variant="ghost" size="sm" onClick={close} data-shelf-search-close="" className="h-8 shrink-0 rounded-lg px-2 text-[13px] text-muted-foreground hover:text-foreground max-phone:h-9">{t("search.cancel")}</Button>
+    <Button variant="quiet" size="sm" onClick={close} data-shelf-search-close="" className="px-2 max-phone:h-9">{t("search.cancel")}</Button>
   </div>;
 }
 
@@ -460,14 +460,13 @@ function ShelfMenu({ view, onView, category, categories, onCategory, sort, onSor
 }) {
   const { t } = useTranslation("shelf");
   const filtered = category !== "all";
-  const label = "px-2 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground";
-  const row = "rounded-lg py-1.5 text-[13px]";
+  const label = "px-2 pt-1.5 pb-1 text-micro font-medium text-muted-foreground";
+  const row = "rounded-lg py-1.5 text-ui";
   return <DropdownMenu modal={false}>
     <Tip label={t("menu.label")} side="bottom">
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label={filtered ? t("menu.labelFiltered", { type: t(`filter.${category}`) }) : t("menu.label")} data-shelf-menu="" data-glide-tool="menu" data-filtered={filtered || undefined}
-          className={cn("size-8 shrink-0 rounded-lg max-phone:size-9 pointer-coarse:size-9 [&_svg:not([class*='size-'])]:size-4",
-            filtered ? "bg-foreground text-background hover:bg-foreground/85 hover:text-background" : "text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground")}>
+        <Button variant={filtered ? "inverse" : "quiet"} size="icon-sm" aria-label={filtered ? t("menu.labelFiltered", { type: t(`filter.${category}`) }) : t("menu.label")} data-shelf-menu="" data-glide-tool="menu" data-filtered={filtered || undefined}
+          className="max-phone:size-9 pointer-coarse:size-9">
           <ListFilter strokeWidth={1.75} /></Button>
       </DropdownMenuTrigger>
     </Tip>
@@ -534,7 +533,7 @@ function useWiderThan(px: number): [(node: HTMLElement | null) => void, boolean]
 
 function Missing({ name }: { name: string }) {
   const { t } = useTranslation("shelf");
-  return <p role="status" className="m-0 mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-[13px] text-muted-foreground">{t("missing", { name })}</p>;
+  return <p role="status" className="m-0 mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-ui text-muted-foreground">{t("missing", { name })}</p>;
 }
 
 /**
@@ -570,7 +569,7 @@ function ShelfList({ sections, folders, marks, listFolder, view, sort, folder, n
     <div data-glide="start" />
     {sections.map(({ key, items }) => <section key={key} aria-labelledby={key === "all" || key === "results" ? undefined : `shelf-${key}`}
       aria-label={key === "all" ? (sort === "size" ? t("section.bySize") : t("section.byName")) : key === "results" ? t("search.results", { count: items.length }) : undefined} data-shelf-section={key} className="@container mb-6 last:mb-0">
-      {key !== "all" && key !== "results" && <h2 data-glide={`${key}|`} id={`shelf-${key}`} className="m-0 mb-1.5 px-3 text-[12px] font-medium text-muted-foreground">{t(`week.${key}`)}</h2>}
+      {key !== "all" && key !== "results" && <h2 data-glide={`${key}|`} id={`shelf-${key}`} className="m-0 mb-1.5 px-3 text-meta font-medium text-muted-foreground">{t(`week.${key}`)}</h2>}
       <ul className={cn("m-0 list-none p-0", grid ? "grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-3 max-phone:grid-cols-2 max-phone:gap-2" : "grid grid-cols-1 gap-px @min-[720px]:grid-cols-2 @min-[720px]:gap-x-3")}>
         {items.map((item) => row(key, item))}
       </ul>
@@ -642,18 +641,18 @@ const FolderTag = memo(function FolderTag({ folder }: { folder: WebShelfFolder }
       aria-haspopup={hasMenu ? "menu" : undefined} aria-keyshortcuts={hasMenu ? "Shift+F10" : undefined}
       onKeyDown={(e) => { if (hasMenu && e.key === "F10" && e.shiftKey) { e.preventDefault(); setMenu(true); } }}
       aria-label={pinned ? t("folder.openPinned", { name: folder.name, count: folder.count }) : t("folder.open", { name: folder.name, count: folder.count })}
-      className="flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-full bg-foreground/[0.05] px-2.5 text-[12.5px] text-foreground transition-[background-color,scale] outline-none select-none hover:bg-foreground/[0.09] focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-9 [-webkit-touch-callout:none]">
+      className="flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-full bg-fill px-2.5 text-meta text-foreground transition-[background-color,scale] outline-none select-none hover:bg-pressed focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:h-9 [-webkit-touch-callout:none]">
       <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
       <span className="truncate">{folder.name}</span>
-      <span className="shrink-0 text-[11px] text-muted-foreground/70 tabular-nums">{folder.count}</span>
+      <span className="shrink-0 text-micro text-muted-foreground/70 tabular-nums">{folder.count}</span>
     </button>
     {hasMenu && <DropdownMenu modal={false} open={menu} onOpenChange={setMenu}>
       <DropdownMenuTrigger asChild><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-0" /></DropdownMenuTrigger>
       {/* Its trigger only places it and takes no focus: closed, focus left nowhere goes back to the tag. */}
       <DropdownMenuContent align="start" className="w-44 rounded-xl p-1" onCloseAutoFocus={() => { if (!document.activeElement || document.activeElement === document.body) tag.current?.focus(); }}>
-        {actions.canPin && <PinItem path={`${folder.name}/`} className="rounded-lg py-1.5 text-[13px]" />}
+        {actions.canPin && <PinItem path={`${folder.name}/`} className="rounded-lg py-1.5 text-ui" />}
         {actions.canDelete && <>{actions.canPin && <DropdownMenuSeparator />}
-          <DropdownMenuItem className="rounded-lg py-1.5 text-[13px]" variant="destructive" data-shelf-delete-folder="" onSelect={() => actions.askDelete({ items: folder.items, folder })}>
+          <DropdownMenuItem className="rounded-lg py-1.5 text-ui" variant="destructive" data-shelf-delete-folder="" onSelect={() => actions.askDelete({ items: folder.items, folder })}>
             <Trash2 strokeWidth={1.75} />{t("actions.deleteFolder")}</DropdownMenuItem></>}
       </DropdownMenuContent>
     </DropdownMenu>}
@@ -725,8 +724,8 @@ const ShelfCard = memo(function ShelfCard({ item, view, inFolder, mark, autoOpen
   const chosen = selection.selected.has(shelfPath(item));
   return <div data-shelf-item={item.name} data-shelf-path={shelfPath(item)} data-kind={item.kind} data-press={grid ? "card" : "row"} data-chosen={chosen || undefined} {...press}
     className={cn("group relative flex min-w-0 flex-1 items-stretch select-none [-webkit-touch-callout:none]",
-      grid ? "overflow-hidden rounded-xl bg-foreground/[0.03] lifts transition-[--lift,scale,background-color] duration-(--motion-quick) ease-(--ease-soft) hover:[--lift:-1px] hover:bg-foreground/[0.055]"
-        : "rounded-lg transition-colors hover:bg-foreground/[0.04]",
+      grid ? "overflow-hidden rounded-xl bg-well lifts transition-[--lift,scale,background-color] duration-(--motion-quick) ease-(--ease-soft) hover:[--lift:-1px] hover:bg-hover"
+        : "rounded-lg transition-colors hover:bg-hover",
       selected && "bg-accent hover:bg-accent", chosen && "bg-primary/[0.09] hover:bg-primary/[0.12]")}>
     <button type="button" onClick={(e) => { if (!selection.click(shelfPath(item), e)) open(); }} aria-current={selected || undefined}
       {...selection.selecting ? { role: "checkbox", "aria-checked": chosen, "aria-label": item.title } : { "aria-label": t("open", { title: item.title }) }}
@@ -737,12 +736,12 @@ const ShelfCard = memo(function ShelfCard({ item, view, inFolder, mark, autoOpen
         grid && "absolute top-2 left-2 z-10 bg-card", chosen ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50")}>
         <Check className={cn("size-3 transition-[opacity,scale]", !chosen && "scale-50 opacity-0")} strokeWidth={3} /></span>}
       {grid
-        ? <span className="grid aspect-[4/3] w-full place-items-center bg-foreground/[0.025]" aria-hidden="true">
+        ? <span className="grid aspect-[4/3] w-full place-items-center bg-well" aria-hidden="true">
           <span className={cn("grid size-11 place-items-center rounded-xl", TINTS[item.kind])}><Icon className="size-5" strokeWidth={1.75} /></span></span>
         : <span data-glide-face="" className={cn("grid size-9 shrink-0 place-items-center rounded-lg", TINTS[item.kind])} aria-hidden="true"><Icon className="size-[18px]" strokeWidth={1.75} /></span>}
       <span data-glide-face="" className={cn("flex min-w-0 flex-1 flex-col gap-0.5", grid ? "px-3 pt-2 pb-2.5" : "pr-7")}>
-        <span className="truncate text-[14px] leading-snug font-medium text-foreground">{mark?.title.length ? <Marked text={item.title} at={mark.title} /> : item.title}</span>
-        <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground">
+        <span className="truncate text-body leading-snug font-medium text-foreground">{mark?.title.length ? <Marked text={item.title} at={mark.title} /> : item.title}</span>
+        <span className="flex min-w-0 items-center gap-1.5 text-meta text-muted-foreground">
           {grid && <Icon className={cn("size-3.5 shrink-0", tintText(item.kind))} strokeWidth={1.75} aria-hidden="true" />}
           <span className="truncate">{mark?.name.length && !file.failed ? <><span data-shelf-file-name=""><Marked text={item.name} at={mark.name} /></span>{!inFolder && item.folder ? ` · ${item.folder}` : ""}</> : meta}</span></span>
       </span>
@@ -789,16 +788,16 @@ function PageView({ item, inert }: { item: WebShelfItem; inert: boolean }) {
     className={cn("flex min-h-0 min-w-0 flex-col gap-2 px-4 pt-2 pb-4 outline-none max-phone:px-2 max-phone:pb-2", present ? "w-full flex-1" : "absolute inset-0 bg-background")}>
     <div className="flex min-w-0 items-center gap-1.5">
       <Tip label={t("back")} side="bottom">
-        <Button variant="ghost" size="icon" aria-label={t("back")} onClick={closeToList}
-          className="size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 hover:bg-foreground/[0.07] hover:text-foreground"><ArrowLeft strokeWidth={1.75} /></Button>
+        <Button variant="quiet" size="icon-sm" aria-label={t("back")} onClick={closeToList}
+          className="max-phone:size-9"><ArrowLeft strokeWidth={1.75} /></Button>
       </Tip>
       <div className="flex min-w-0 flex-1 flex-col leading-tight">
-        <h1 className="m-0 truncate text-[14px] font-medium">{item.title}</h1>
-        <span className="truncate text-[11.5px] text-muted-foreground">{failed ? <span className="text-destructive">{t("failed")}</span> : <ShelfMeta item={item} sandboxed />}</span>
+        <h1 className="m-0 truncate text-body font-medium">{item.title}</h1>
+        <span className="truncate text-meta text-muted-foreground">{failed ? <span className="text-destructive">{t("failed")}</span> : <ShelfMeta item={item} sandboxed />}</span>
       </div>
       <Tip label={t("download", { name: item.name })} side="bottom">
-        <Button variant="ghost" size="icon" aria-label={t("download", { name: item.name })} onClick={() => void download()}
-          className="size-8 shrink-0 rounded-lg text-muted-foreground max-phone:size-9 hover:bg-foreground/[0.07] hover:text-foreground"><Download strokeWidth={1.75} /></Button>
+        <Button variant="quiet" size="icon-sm" aria-label={t("download", { name: item.name })} onClick={() => void download()}
+          className="max-phone:size-9"><Download strokeWidth={1.75} /></Button>
       </Tip>
     </div>
     {/* A page brings its own colours; white behind it, as a browser tab would be. */}
@@ -920,20 +919,20 @@ function PaneContent({ ref, item, expanded, onExpanded, onClose }: { ref: Ref<HT
         className="max-h-full max-w-full rounded-xl shadow-xs" /></div>;
   } else if ((reads && read.state !== "ready") || (item.kind === "pdf" && framesPdf && pdf !== "other")) {
     const failed = reads ? read.state === "failed" : pdf === "failed";
-    content = <p className={cn("m-0 p-4 text-[13px]", failed ? "text-destructive" : "text-muted-foreground")}>{failed ? t("failed") : t("pane.loading")}</p>;
+    content = <p className={cn("m-0 p-4 text-ui", failed ? "text-destructive" : "text-muted-foreground")}>{failed ? t("failed") : t("pane.loading")}</p>;
   } else if (read.state === "ready" && read.picture) {
     content = <PanePicture key={version} item={item} src={read.picture} />;
   } else if (read.state === "ready") {
     content = <div className={cn(card, "size-full overflow-auto")}>
-      {read.truncated && <p className="m-0 border-b bg-muted/40 px-4 py-1.5 text-[12px] text-muted-foreground">{t("pane.truncated", { shown: formatSize(PREVIEW_LIMIT) })}</p>}
+      {read.truncated && <p className="m-0 border-b bg-muted/40 px-4 py-1.5 text-meta text-muted-foreground">{t("pane.truncated", { shown: formatSize(PREVIEW_LIMIT) })}</p>}
       {item.kind === "markdown" ? <div className="markdown px-6 py-5" data-preview-markdown=""><Text>{read.text ?? ""}</Text></div>
-        : <pre className="!m-0 !rounded-none !bg-transparent !p-4 font-mono !text-[12.5px] !leading-relaxed break-words whitespace-pre-wrap text-foreground" data-preview-text="">{read.text}</pre>}
+        : <pre className="!m-0 !rounded-none !bg-transparent !p-4 font-mono !text-meta !leading-relaxed break-words whitespace-pre-wrap text-foreground" data-preview-text="">{read.text}</pre>}
     </div>;
   } else {
     const Icon = SHELF_ICONS[item.kind];
     content = <div className={cn(card, "flex size-full flex-col items-center justify-center gap-3 p-6 text-center")}>
       <span className={cn("grid size-12 place-items-center rounded-xl", TINTS[item.kind])} aria-hidden="true"><Icon className="size-6" strokeWidth={1.75} /></span>
-      <p className="m-0 text-[13px] text-muted-foreground">{item.kind === "pdf" && !framesPdf ? item.name : t("pane.noPreview")}</p>
+      <p className="m-0 text-ui text-muted-foreground">{item.kind === "pdf" && !framesPdf ? item.name : t("pane.noPreview")}</p>
       {item.kind === "pdf" && !framesPdf
         ? <Button variant="outline" size="sm" aria-label={t("pane.newTabLabel", { name: item.name })} onClick={() => void file.open()}><ExternalLink strokeWidth={1.75} />{t("pane.newTab")}</Button>
         : <Button variant="outline" size="sm" onClick={() => void file.download()}><Download strokeWidth={1.75} />{t("download", { name: item.name })}</Button>}
@@ -944,29 +943,28 @@ function PaneContent({ ref, item, expanded, onExpanded, onClose }: { ref: Ref<HT
     className={cn("flex min-h-0 min-w-0 flex-col gap-2", expanded ? "fixed inset-0 z-50 bg-background p-4" : "flex-1 px-6 pt-3 pb-4")}>
     <div className="flex min-w-0 items-center gap-2">
       <div className="flex min-w-0 flex-1 flex-col leading-tight">
-        <h2 className="m-0 truncate text-[15px] font-medium">{item.title}</h2>
-        <span className="truncate text-[11.5px] text-muted-foreground">{file.failed ? <span className="text-destructive">{t("failed")}</span>
+        <h2 className="m-0 truncate text-prose font-medium">{item.title}</h2>
+        <span className="truncate text-meta text-muted-foreground">{file.failed ? <span className="text-destructive">{t("failed")}</span>
           : <ShelfMeta item={item} sandboxed={item.kind === "page"} />}</span>
       </div>
       <div className="flex shrink-0 items-center gap-0.5">
         <Tip label={iconLabel} side="bottom">
-          <Button ref={toggle} variant="ghost" size="icon" aria-label={iconLabel} aria-pressed={expanded} onClick={() => onExpanded(!expanded)} data-shelf-pane-expand="" className={paneIcon}>
+          <Button ref={toggle} variant="quiet" size="icon-sm" aria-label={iconLabel} aria-pressed={expanded} onClick={() => onExpanded(!expanded)} data-shelf-pane-expand="">
             {expanded ? <Minimize2 strokeWidth={1.75} /> : <Maximize2 strokeWidth={1.75} />}</Button></Tip>
         {item.kind === "pdf" && framesPdf && pdf === "pdf" && <Tip label={t("pane.newTab")} side="bottom">
-          <Button variant="ghost" size="icon" aria-label={t("pane.newTabLabel", { name: item.name })} onClick={() => void file.openPdfTab()} className={paneIcon}>
+          <Button variant="quiet" size="icon-sm" aria-label={t("pane.newTabLabel", { name: item.name })} onClick={() => void file.openPdfTab()}>
             <ExternalLink strokeWidth={1.75} /></Button></Tip>}
         <Tip label={t("pane.download")} side="bottom">
-          <Button variant="ghost" size="icon" aria-label={t("download", { name: item.name })} onClick={() => void file.download()} className={paneIcon}>
+          <Button variant="quiet" size="icon-sm" aria-label={t("download", { name: item.name })} onClick={() => void file.download()}>
             <Download strokeWidth={1.75} /></Button></Tip>
         <Tip label={t("pane.close")} side="bottom">
-          <Button variant="ghost" size="icon" aria-label={t("pane.close")} aria-keyshortcuts="Escape" onClick={onClose} data-shelf-pane-close="" className={paneIcon}>
+          <Button variant="quiet" size="icon-sm" aria-label={t("pane.close")} aria-keyshortcuts="Escape" onClick={onClose} data-shelf-pane-close="">
             <X strokeWidth={1.75} /></Button></Tip>
       </div>
     </div>
     <div className="min-h-0 flex-1">{content}</div>
-    {!expanded && <p className="m-0 truncate text-[11.5px] text-muted-foreground">shelf/{shelfPath(item)} · {formatSize(item.size)}</p>}
+    {!expanded && <p className="m-0 truncate text-meta text-muted-foreground">shelf/{shelfPath(item)} · {formatSize(item.size)}</p>}
   </section>;
 }
 
-const paneIcon = "size-8 rounded-lg text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground aria-pressed:text-foreground";
 

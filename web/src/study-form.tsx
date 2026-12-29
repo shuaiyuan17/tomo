@@ -10,20 +10,20 @@ import { meta } from "./study-ui.js";
 
 /** A list of settings, inset by the page's gutter: its hairlines run from where the words start to where the controls end. */
 export const settingList = "mx-3 my-0 list-none divide-y p-0";
-export const settingName = "m-0 text-[14px] leading-5";
+export const settingName = "m-0 text-body";
 export const settingHint = cn(meta, "m-0 mt-0.5");
 /** A field that opens a list to pick from: on a `Button variant="outline"`. */
-export const selectField = "h-8 justify-between gap-2 rounded-lg bg-card px-2.5 text-[13px] font-normal shadow-none hover:bg-accent max-phone:h-10 pointer-coarse:h-9 dark:bg-card dark:hover:bg-accent";
+export const selectField = "h-8 justify-between gap-2 rounded-lg bg-card px-2.5 text-ui font-normal shadow-none hover:bg-accent max-phone:h-10 pointer-coarse:h-9 dark:bg-card dark:hover:bg-accent";
 /** A field to type in: on an `Input`. */
-export const textField = "h-8 rounded-lg bg-card px-2.5 text-[13px] shadow-none md:text-[13px] max-phone:h-10 max-phone:text-[16px] pointer-coarse:h-9 dark:bg-card";
-/** A small filled button beside a field or in a strip. */
-export const smallButton = "h-8 rounded-lg px-3 text-[13px] max-phone:h-10 pointer-coarse:h-9";
+export const textField = "h-8 rounded-lg bg-card px-2.5 text-ui shadow-none md:text-ui max-phone:h-10 max-phone:text-title pointer-coarse:h-9 dark:bg-card";
+/** A small filled button beside a field or in a strip (a `Button size="sm"`), at a finger's height on touch. */
+export const smallButton = "max-phone:h-10 pointer-coarse:h-9";
 
-const CHIP = { quiet: "bg-foreground/[0.07] text-muted-foreground", wide: "bg-foreground/[0.07] text-foreground", warn: "bg-warn/[0.13] text-warn", bad: "bg-destructive/[0.1] text-destructive" } as const;
+const CHIP = { quiet: "bg-fill text-muted-foreground", wide: "bg-fill text-foreground", warn: "bg-warn/[0.13] text-warn", bad: "bg-destructive/[0.1] text-destructive" } as const;
 export type ChipTone = keyof typeof CHIP;
 /** A state in a word or two. */
 export function Chip({ tone = "quiet", className, ...props }: { tone?: ChipTone } & ComponentProps<"span">) {
-  return <span {...props} className={cn("inline-block shrink-0 rounded-md px-1.5 text-[11.5px] leading-5 font-medium whitespace-nowrap", CHIP[tone], className)} />;
+  return <span {...props} className={cn("inline-block shrink-0 rounded-md px-1.5 text-meta leading-5 font-medium whitespace-nowrap", CHIP[tone], className)} />;
 }
 
 /** An action said within a line of text (a way out of a problem): in the line's own colour. */

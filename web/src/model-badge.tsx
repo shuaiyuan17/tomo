@@ -37,8 +37,8 @@ export function agentModelLabel(agent: string, model?: string): string {
  */
 export function ModelBadge({ model, className, cloud, agent }: { model?: string; className?: string; cloud?: { spentUsd?: number; budgetUsd?: number }; agent?: string }) {
   if (!model && !cloud && !agent) return null;
-  return <Badge variant="outline" title={model}
-    className={cn("ml-1 h-4 gap-0.5 rounded-[6px] border-transparent bg-foreground/[0.06] px-1 align-[1px] text-[10.5px] leading-none font-normal text-muted-foreground", className)}>
+  return <Badge variant="soft" title={model}
+    className={cn("ml-1 h-4 gap-0.5 px-1 align-[1px] leading-none", className)}>
     {cloud && <CloudMark {...cloud} className="size-[10px]" />}{agent && <AgentMark agent={agent} className="size-[10px]" />}
     {agent ? agentModelLabel(agent, model) : model ? modelLabel(model) : null}</Badge>;
 }

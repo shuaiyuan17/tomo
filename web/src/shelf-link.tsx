@@ -76,7 +76,7 @@ const box = "inline-flex min-w-0 max-w-[min(320px,100%)] items-center gap-1 roun
 export const ShelfLinksInline = createContext(false);
 /** Sized in em, no taller than the line it stands in: a line with one is as high as its neighbours. */
 const CHIP = "relative inline-flex h-[1.55em] max-w-full items-center gap-[0.35em] rounded-[6px] bg-block pr-[0.55em] pl-[0.4em] align-[-0.22em] font-sans text-[0.92em] leading-none font-normal text-foreground/82";
-const CHIP_BUTTON = "text-left transition-[color,background-color,scale] hover:bg-foreground/[0.09] hover:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-y-1 pointer-coarse:after:inset-x-0";
+const CHIP_BUTTON = "text-left transition-[color,background-color,scale] hover:bg-pressed hover:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-y-1 pointer-coarse:after:inset-x-0";
 const CHIP_ICON = "size-[1.05em] shrink-0 text-muted-foreground";
 const CHIP_NOTE = "shrink-0 whitespace-nowrap";
 
@@ -153,7 +153,7 @@ export function ShelfLink({ href, label }: { href: string; label: string }) {
     className={`${box} px-3 py-2 opacity-70`}>{icon}<Caption title={title} detail={i18n.t("chat:shelfLink.missing")} /></span>;
   return <span data-shelf-link={found.state} className={`${box} py-1 pr-1.5 pl-1`}>
     <button type="button" onClick={() => void retry()} disabled={found.state === "checking"} aria-label={i18n.t("chat:shelfLink.open", { name: title })}
-      data-press="card" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left transition-[background-color,scale] hover:bg-foreground/[0.04]">
+      data-press="card" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left transition-[background-color,scale] hover:bg-hover">
       {icon}<Caption title={title} detail={found.state === "failed" ? undefined : extensionOf(fallback).toUpperCase()} failed={found.state === "failed"} /></button>
   </span>;
 }
@@ -162,9 +162,9 @@ const ChipFailed = () => <span role="status" className={cn(CHIP_NOTE, "text-dest
 
 function Caption({ title, detail, failed }: { title: string; detail?: string; failed?: boolean }) {
   return <span className="flex min-w-0 flex-1 flex-col leading-tight">
-    <span className="truncate font-sans text-[13px] text-foreground">{title}</span>
-    {failed ? <span className="font-sans text-[11px] text-destructive">{i18n.t("chat:file.failed")}</span>
-      : detail && <span className="truncate font-sans text-[11px] text-muted-foreground">{detail}</span>}</span>;
+    <span className="truncate font-sans text-ui text-foreground">{title}</span>
+    {failed ? <span className="font-sans text-micro text-destructive">{i18n.t("chat:file.failed")}</span>
+      : detail && <span className="truncate font-sans text-micro text-muted-foreground">{detail}</span>}</span>;
 }
 
 function FoundLink({ inline, item, title, targets, onMissing }: { inline: boolean; item: WebShelfItem; title: string; targets: readonly ShelfTarget[]; onMissing: () => void }) {
@@ -206,10 +206,10 @@ function FoundLink({ inline, item, title, targets, onMissing }: { inline: boolea
     <Icon className={CHIP_ICON} strokeWidth={2} aria-hidden="true" /><ChipName name={title} />{file.failed && <ChipFailed />}</button>{overlays}</>;
   const ext = extensionOf(item.name).toUpperCase();
   const detail = title === item.name ? ext : [ext, item.name].filter(Boolean).join(" · ");
-  const iconButton = "grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-[color,background-color,scale] hover:bg-foreground/[0.06] hover:text-foreground";
+  const iconButton = "grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-[color,background-color,scale] hover:bg-hover hover:text-foreground";
   return <span role="group" aria-label={i18n.t("chat:file.label", { name: item.name })} data-shelf-link="found" data-kind={item.kind} className={`${box} py-1 pr-1.5 pl-1`}>
     <button type="button" onClick={() => void open()} aria-label={i18n.t("chat:shelfLink.open", { name: title })} title={path}
-      data-press="card" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left transition-[background-color,scale] hover:bg-foreground/[0.04]">
+      data-press="card" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left transition-[background-color,scale] hover:bg-hover">
       <Icon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
       <Caption title={title} detail={detail} failed={file.failed} /></button>
     <button type="button" data-press="icon" onClick={() => void file.download()} aria-label={i18n.t("chat:file.download", { name: item.name })} title={i18n.t("chat:file.download", { name: item.name })}

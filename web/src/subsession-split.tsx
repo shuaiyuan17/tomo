@@ -28,14 +28,30 @@ const NOTHING = { items: [] } as const;
 const scrollTo = (el: HTMLElement, top: number) => { if (Math.abs(el.scrollTop - top) >= 1) el.scrollTop = top; };
 /** A report with this little above it (what it asks, the other reports' numbers) is shown with that: from the top. */
 const NEAR_TOP = 120;
+/** The line at the top of a part, and how far under the part's top it begins. */
+interface Line { line: Element; by: number; width: number }
+const LINES = "p, h1, h2, h3, h4, pre, tr, button, [data-line]";
+/** How a part is found again once its width has changed while it was out of sight, when pixels mean other lines: by its end if it was there, else by the line at its top. */
+function leftAt(part: HTMLElement): Line | "end" | undefined {
+  if (part.clientHeight === 0 || part.scrollTop <= 0) return undefined;
+  if (part.scrollHeight - part.scrollTop - part.clientHeight < 2) return "end";
+  // The first line that begins in view: one cut by the top edge is another height at another width.
+  const top = part.getBoundingClientRect().top;
+  for (const line of part.querySelectorAll(LINES)) {
+    const box = line.getBoundingClientRect();
+    if (box.height > 0 && box.top >= top - 1) return { line, by: box.top - top, width: part.clientWidth };
+  }
+  return undefined;
+}
 /** Puts `part` where it is asked to stand, and says what a keyboard is to be on there. */
-function place(part: HTMLElement, where: Where | number): HTMLElement {
+function place(part: HTMLElement, where: Where | Line | number): HTMLElement {
   if (typeof where === "number") { scrollTo(part, where); return part; }
+  if (typeof where === "object" && "line" in where) { scrollTo(part, part.scrollTop + where.line.getBoundingClientRect().top - part.getBoundingClientRect().top - where.by); return part; }
   if (where === "end") { scrollTo(part, part.scrollHeight - part.clientHeight); return part; }
   const report = where === "top" ? undefined : [...part.querySelectorAll<HTMLElement>("[data-report]")].find((each) => each.dataset.report === where.report);
   const top = report ? part.scrollTop + report.getBoundingClientRect().top - part.getBoundingClientRect().top - 4 : 0;
   scrollTo(part, top < NEAR_TOP ? 0 : top);
-  return report?.querySelector<HTMLElement>("[tabindex='-1'], button") ?? part;
+  return report?.querySelector<HTMLElement>("[tabindex='-1']") ?? report?.querySelector("button") ?? part;
 }
 
 /**
@@ -188,7 +204,8 @@ function useReports(detail: WebSubsessionDetail | undefined, reports: readonly S
 
 /**
  * Which part is shown, and where each stands: the one place that decides it. A part that comes into sight
- * stands where it is asked to (`go`: its top, its end, one of its reports), else where it was last seen;
+ * stands where it is asked to (`go`: its top, its end, one of its reports), else where it was last seen
+ * (on the same line, when its width changed meanwhile);
  * the conversation, seen for the first time, at its end. A part in sight moves only when asked to. Opened
  * on what its reader wants first: a task never talked to, one that has ended or asks something, on what it
  * is now; one being talked to, on the conversation.
@@ -197,11 +214,15 @@ function useParts(first: Tab | undefined, wide: boolean, status: React.RefObject
   const [chosen, setChosen] = useState<Tab>();
   if (first && !chosen) setChosen(first);
   const tab = chosen ?? "status";
-  const state = useRef<{ at: { status?: number; talk?: number }; asked: { status?: Where; talk?: Where }; focus?: Tab; inSight: { status: boolean; talk: boolean } }>({ at: {}, asked: {}, inSight: { status: false, talk: false } });
+  const state = useRef<{ at: { status?: number; talk?: number }; left: { status?: Line | "end" | undefined; talk?: Line | "end" | undefined }; asked: { status?: Where; talk?: Where }; focus?: Tab; inSight: { status: boolean; talk: boolean } }>({ at: {}, left: {}, asked: {}, inSight: { status: false, talk: false } });
   const [asked, setAsked] = useState(0);
   /** Shows `part`; with `where`, standing there, and with `focus` a keyboard goes with it (what was pressed is out of sight by then). */
   const go = (part: Tab, where?: Where, focus = false) => {
-    if (part !== tab) setChosen(part);
+    if (part !== tab) {
+      const leaves = (tab === "status" ? status : talk).current;
+      if (leaves) state.current.left[tab] = leftAt(leaves);
+      setChosen(part);
+    }
     if (!where) return;
     state.current.asked[part] = where;
     if (focus) state.current.focus = part;
@@ -220,20 +241,24 @@ function useParts(first: Tab | undefined, wide: boolean, status: React.RefObject
   const loaded = first !== undefined;
   useLayoutEffect(() => {
     if (!loaded) return;
-    const { at, asked: wanted, inSight } = state.current;
+    const { at, left, asked: wanted, inSight } = state.current;
     for (const part of PARTS) {
       const el = (part === "status" ? status : talk).current;
       const was = inSight[part];
       inSight[part] = !!el && (wide || tab === part) && el.clientHeight > 0;
       if (!el || !inSight[part]) continue;
-      const where = wanted[part] ?? (was ? undefined : part === "talk" && at.talk === undefined ? "end" : at[part]);
+      // Left at another width: the pixels it was at are other lines now.
+      const found = left[part], moved = found === "end" || (!!found && found.line.isConnected && found.width !== el.clientWidth);
+      const where = wanted[part] ?? (was ? undefined : part === "talk" && at.talk === undefined ? "end" : moved ? found : at[part]);
       delete wanted[part];
+      delete left[part];
       const target = where === undefined ? undefined : place(el, where);
       at[part] = el.scrollTop;
       if (state.current.focus === part) { delete state.current.focus; (target ?? el).focus({ preventScroll: true }); }
     }
   }, [tab, wide, loaded, asked, status, talk]);
-  return { tab, go };
+  // Tabs or columns, and which tab: a part that comes back into sight is measured again before anything is held in it.
+  return { tab, go, frame: wide ? "wide" : tab };
 }
 
 /** Where a press leads: a marker of the conversation, the line over it, and what is offered over a report being read (shown from the top when taken). */
@@ -291,8 +316,8 @@ export function SplitPage({ id, task, detail, note, asks, running, button, tail,
   const now = detail ? nowOf(detail, asks) : undefined;
   const question = now?.kind === "question";
   const { openMarker, onNow, offer } = leads(report, go, { report: t("subsession.newReport"), plan: t("subsession.split.newPlan") });
-  return <StoryScroll scroller={status} drawn={[task, detail, report.shown, report.top, asks]} story={NOTHING} sending={NONE} opensAtEnd={false} frame={wide}>
-    <StoryScroll scroller={talk} drawn={[task, detail, lines, pending]} story={{ items: lines }} sending={sending} opensAtEnd frame={wide}>
+  return <StoryScroll scroller={status} drawn={[task, detail, report.shown, report.top, asks]} story={NOTHING} sending={NONE} opensAtEnd={false} frame={parts.frame}>
+    <StoryScroll scroller={talk} drawn={[task, detail, lines, pending]} story={{ items: lines }} sending={sending} opensAtEnd frame={parts.frame}>
       <div ref={root} className="flex min-h-0 flex-1 flex-col" data-testid="subsession-split" data-wide={wide || undefined}>
         {children}
         {detail && !wide && <PartTabs uid={uid} tab={tab} onTab={go} said={detail.conversation.length} unseen={report.unseen} asked={question && tab !== "talk"} />}

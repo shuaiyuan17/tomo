@@ -1218,6 +1218,53 @@ it("dragged wide and narrow again, the conversation stays on what was being read
   await width("");
 });
 
+it("a report's line pressed by keyboard puts the keyboard on that report, not on another's number", async () => {
+  const said = [entry(1, "owner", "Go on"), entry(2, "owner", "Again"), entry(3, "owner", "Once more")];
+  const view = await openTask({ status: "finished", conversation: said, report: paragraphs("Third", 4), reportRound: 3, reportAfter: 3, reportSeq: 3,
+    pastReports: [{ round: 1, after: 1, text: paragraphs("First", 4) }, { round: 2, after: 2, text: paragraphs("Second", 4) }] });
+  await view.tab("Conversation");
+  const marker = view.scroll.locator("[data-marker=report][data-round='1']");
+  await marker.focus();
+  await page.keyboard.press("Enter");
+  await selected("Now");
+  await browserExpect(view.status.getByText("First paragraph 1,")).toBeInViewport();
+  await browserExpect(view.status.getByRole("region", { name: "Report 1" })).toBeFocused();
+});
+
+it("a part left by its tab, and come back to after the rail's width changed, is on the line it was left on", async () => {
+  const view = await openTask({ status: "finished", conversation: long, report: paragraphs("First", 30), reportRound: 1, reportAfter: 2, reportSeq: 1 });
+  const { scroll, status } = view;
+  const width = (px: string) => page.locator("#tasks-rail").evaluate((el, w) => { (el as HTMLElement).style.width = w; }, px);
+  const under = async (line: Locator, part: Locator) => Math.round((await settledBox(line)).y - (await settledBox(part)).y);
+  await width("300px");
+  const report = status.getByText("First paragraph 12,"), answer = scroll.getByText("Answer paragraph 12,");
+  await toView(report, 40);
+  await view.tab("Conversation");
+  await toView(answer, 40);
+  await width("460px");
+  await view.tab("Now");
+  expect(Math.abs(await under(report, status) - 40)).toBeLessThanOrEqual(2);
+  await width("300px");
+  await view.tab("Conversation");
+  expect(Math.abs(await under(answer, scroll) - 40)).toBeLessThanOrEqual(2);
+  await width("");
+});
+
+it("in a window a keyboard left short the header is two lines: the title on one, the state and the pull requests on the other", async () => {
+  const view = await openTask({ title: "Write up everything that changed in the last three releases, with the numbers", conversation: long, plan: steps,
+    pullRequests: [{ url: "https://github.com/acme/app/pull/1", provider: "github", number: 1, state: "open" }] });
+  const state = rail().getByTestId("subsession-state"), requests = rail().getByTestId("subsession-pull-requests");
+  const size = page.viewportSize()!;
+  expect((await settledBox(requests)).y).toBeGreaterThan((await settledBox(state)).y + 15);
+  const tall = (await settledBox(view.scroll)).y;
+  await page.setViewportSize({ width: size.width, height: 400 });
+  const [line, chips] = [await settledBox(state), await settledBox(requests)];
+  expect(Math.abs(line.y + line.height / 2 - (chips.y + chips.height / 2))).toBeLessThan(6);
+  expect(chips.x).toBeGreaterThanOrEqual(line.x + line.width);
+  expect(tall - (await settledBox(view.scroll)).y).toBeGreaterThan(40);
+  await page.setViewportSize(size);
+});
+
 it("a row says how long ago the task was active, whole at the end of its title's line, with its id whole under it, in the narrowest rail too", async () => {
   const title = "Audit every place a live transcript could be clobbered by a second writer during a restart, and again after it";
   expect(agent.subsessions!.spawn("dm:owner", { title, brief: "x" }).ok).toBe(true);
@@ -1381,6 +1428,36 @@ it("a row's card stays inside the window: it scrolls in one too short for it, st
   await touch.locator('[data-subsession-row="s1"] > button').hover();
   await touch.waitForTimeout(600); // wait-ok: longer than the card waits before it opens
   await browserExpect(touch.getByTestId("row-card")).toBeHidden();
+  await phone.close();
+});
+
+it("on a phone with its keyboard up, a task's pull requests share the state's line without their titles: the state's word stays whole, and they never reach past the page", async () => {
+  const request = (number: number) => ({ url: `https://github.com/acme/app/pull/${number}`, provider: "github", number, state: "open", ci: "passing", title: "Resume an offline map download where it stopped" });
+  const base = { status: "finished", working: false, createdAt: 1, lastActivityAt: Date.now() - 3_600_000, activeMs: 0, revision: 1, writable: true, ownerAction: "Merge it", reportSeq: 1, report: "Done.", reportRound: 1, brief: "b", conversation: [] };
+  const tasks = [{ ...base, id: "s1", title: "Resume a download", pullRequests: [request(1350)] }, { ...base, id: "s2", title: "Resume it in three parts", pullRequests: [request(135001), request(135002), request(135003)] }];
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const touch = await phone.newPage();
+  await touch.route(subsessionsRoute(""), (route) => route.fulfill({ json: { available: true, tasks } }));
+  for (const task of tasks) await touch.route(subsessionsRoute(`/${task.id}`), (route) => route.fulfill({ json: task }));
+  await touch.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  await touch.getByRole("button", { name: /^Tasks/ }).click();
+  for (const task of tasks) {
+    await touch.setViewportSize({ width: 390, height: 844 });
+    await touch.locator(`[data-subsession-row="${task.id}"] > button`).click();
+    const open = touch.locator(`[data-subsession="${task.id}"]`), requests = open.getByTestId("subsession-pull-requests");
+    // With room, each chip says what it is called.
+    await browserExpect(requests.locator("[data-pull-request-title]").first()).toBeVisible();
+    await touch.setViewportSize({ width: 390, height: 400 });
+    await browserExpect(requests.locator("[data-pull-request-title]").first()).toBeHidden();
+    const header = await open.evaluate((page) => {
+      const box = (name: string) => page.querySelector(name)!.getBoundingClientRect();
+      const state = box("[data-testid=subsession-state]"), word = box("[data-testid=subsession-state] > span"), list = box("[data-testid=subsession-pull-requests]"), heading = box("h2");
+      return { word: word.width > 20 && word.right <= state.right + 0.5, level: Math.abs((state.top + state.bottom) / 2 - (list.top + list.bottom) / 2) < 6, after: list.left >= state.right, inside: list.right <= heading.right + 0.5 && list.right <= innerWidth };
+    });
+    expect(header).toEqual({ word: true, level: true, after: true, inside: true });
+    await browserExpect(open.getByTestId("subsession-state")).toContainText("Needs you");
+    await open.getByRole("button", { name: "Back to tasks" }).click();
+  }
   await phone.close();
 });
 

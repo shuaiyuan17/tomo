@@ -120,18 +120,18 @@ function pullRequestDetail(pr: WebPullRequest): string {
  * hover text and what a screen reader hears. On a touch screen, with no hover, the chip also
  * carries what it is called (its project when the title is not known), cut to one line.
  */
-export function PullRequestRow({ list }: { list: readonly WebPullRequest[] | undefined }) {
+export function PullRequestRow({ list, className }: { list: readonly WebPullRequest[] | undefined; className?: string }) {
   const { t } = useTranslation("tasks");
   const rows = (list ?? []).filter((pr) => safeHref(pr.url));
   if (!rows.length) return null;
-  return <ul aria-label={t("subsession.pullRequest.heading")} data-testid="subsession-pull-requests" className="m-0 mt-2 flex list-none flex-wrap gap-1 p-0">
+  return <ul aria-label={t("subsession.pullRequest.heading")} data-testid="subsession-pull-requests" className={cn("m-0 mt-2 flex list-none flex-wrap gap-1 p-0", className)}>
     {rows.map((pr) => { const { Icon, tone, state, ci } = lookOf(pr); const detail = pullRequestDetail(pr);
-      return <li key={pr.url} className="flex">
+      return <li key={pr.url} className="flex shrink-0">
         <a href={pr.url} {...LINK_PROPS} aria-label={detail} title={detail} data-pull-request={pr.number} data-state={state ? pr.state : undefined}
           className={cn(CHIP, "transition-colors hover:bg-foreground/[0.12] hover:text-foreground")}>
           <Icon aria-hidden="true" className={cn("size-[11.5px] shrink-0", tone)} strokeWidth={2.2} /><span>{pullRequestNumber(pr)}</span>{ci ? <CiMark ci={pr.ci} /> : null}
-          {/* Where there is no hover to say what it is called (a touch screen), the chip says it. */}
-          <span data-pull-request-title className="hidden max-w-[15em] truncate text-foreground/80 pointer-coarse:inline-block">{pr.title ?? projectOf(pr.url)}</span></a></li>; })}
+          {/* Where there is no hover to say what it is called (a touch screen), the chip says it; not in a short window, where the chips share the state's line. */}
+          <span data-pull-request-title className="hidden max-w-[15em] truncate text-foreground/80 pointer-coarse:inline-block short:pointer-coarse:hidden">{pr.title ?? projectOf(pr.url)}</span></a></li>; })}
   </ul>;
 }
 

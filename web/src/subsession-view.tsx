@@ -141,10 +141,11 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
       tail={<>{onTheirWay.map((message) => <li key={message.requestId} className="min-w-0"><PendingBubble message={message} onRetry={() => deliver(message)} /></li>)}
         {waits && <li role="status" data-testid="subsession-answering" className="flex items-center gap-1.5 text-[12px] leading-[19.5px] text-muted-foreground">{current.answering === true ? <><StatusMark status="running" />{t("subsession.looking")}</> : t("subsession.sent")}</li>}</>}>
       <div className="mb-3 px-2.5">
-        <h2 id="subsession-heading" className="m-0 text-[15px] leading-snug font-semibold text-wrap [overflow-wrap:anywhere] [@media(max-height:480px)]:truncate"><IdPill id={id} className="mr-1.5 align-[1.5px]" />{shown.title}</h2>
-        <div className="mt-1 flex items-start gap-1.5">
+        <h2 id="subsession-heading" className="m-0 text-[15px] leading-snug font-semibold text-wrap [overflow-wrap:anywhere] short:truncate"><IdPill id={id} className="mr-1.5 align-[1.5px]" />{shown.title}</h2>
+        {/* In a short window the state and the pull requests share a line: the state keeps its word, and the pull requests scroll sideways in what is left. */}
+        <div className="short:flex short:items-center short:gap-2"><div className="mt-1 flex min-w-0 items-start gap-1.5 short:max-w-[65%] short:shrink-0">
           <StatusMark status={subsessionMark(state)} {...(running && shown.progress ? { progress: shown.progress } : {})} />
-          <p className="m-0 min-w-0 text-[12px] leading-[19.5px] text-muted-foreground [overflow-wrap:anywhere]" data-testid="subsession-state">
+          <p className="m-0 min-w-0 text-[12px] leading-[19.5px] text-muted-foreground [overflow-wrap:anywhere] short:truncate" data-testid="subsession-state">
             <span className={cn("font-medium", asksOwner(state) ? "text-warn" : running && "text-primary")}>{subsessionStateLabel(shown)}</span>
             {/* A group's task: which group started it (its words and report go back there). */}
             {shown.group ? <> · <span data-testid="subsession-group">{t("subsession.inGroup", { group: subsessionGroupName(shown.group) })}</span></> : null}
@@ -153,7 +154,7 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
             {/* Only when it is filling up: what the task is now has it always. */}
             {context && contextIsHigh(context) ? <> · <span data-testid="subsession-context" className="font-medium tabular-nums text-warn">{t("subsession.context.reading", { reading: context.text })}</span></> : null}</p>
         </div>
-        <PullRequestRow list={(detail ?? current).pullRequests} />
+        <PullRequestRow list={(detail ?? current).pullRequests} className="short:mt-1 short:ml-auto short:min-w-0 short:flex-nowrap short:overflow-x-auto short:[scrollbar-width:none]" /></div>
       </div>
     </SplitPage>
     {work && <WorkDock {...work} />}

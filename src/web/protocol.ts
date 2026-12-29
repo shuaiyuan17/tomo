@@ -84,7 +84,9 @@ export interface WebSession {
   lastActiveAt: number | null;
 }
 /** `setupRequired`: `owner`, none configured; `ambiguous`, several older conversations match and none is picked yet. */
-export interface WebCatalog { sessions: WebSession[]; ownerId: string | null; setupRequired: false | "owner" | "ambiguous" }
+export interface WebCatalog { sessions: WebSession[]; ownerId: string | null; setupRequired: false | "owner" | "ambiguous";
+  /** The spaces' list could not be read: `sessions` has none of them, which says nothing of whether there are any. */
+  spacesUnreadable?: true }
 /** `unknown`: may or may not have run (handed to the SDK, then the turn
  *  failed). `interrupted`: accepted, then the daemon restarted before it
  *  settled; never re-run automatically. Neither is retried. */

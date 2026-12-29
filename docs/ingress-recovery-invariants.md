@@ -47,6 +47,8 @@ The channels' custody outlives every world (`Source`): which messages the provid
 
 Every point is run, none sampled. `INGRESS_CRASH_DEPTH=2` also kills the recovery process at each of its own points. Each run then recovers (restart if dead, clean stop and start, each settled), and `tests/helpers/ingress-checker.ts` checks the whole trace. It names each violation with a stable code.
 
+Settled means `quiesce()`: nothing moved in two rounds and no file request of the process is out (`tests/helpers/settle-idle.ts`, shared with the channel journeys' `idle()`). A run that never gets there fails, naming what still moved and the I/O still out: after 4000 rounds in which something moved, or shortly before the test's own timeout. A round in which only a file request is out costs nothing, so a slow disk is waited for, never counted out (`tests/ingress-quiesce-idle.test.ts`).
+
 The enumerated cases and their pinned codes are in `tests/helpers/ingress-cases.ts`. They run from `ingress-ir1-crashes-*`, `ingress-faults-*` and `ingress-interleavings-*`, split by scenario so the files run side by side.
 
 | Code | Meaning |

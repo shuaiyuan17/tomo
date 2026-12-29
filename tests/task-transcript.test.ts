@@ -88,6 +88,50 @@ describe("readTaskTranscript", () => {
     expect(text.match(/^--- turn at /gm)).toHaveLength(2);
   });
 
+  it("a /compact between turns is no turn: its command and output are left out, and the last turn is the task's own", async () => {
+    dir = mkdtempSync(join(tmpdir(), "tomo-task-transcript-"));
+    writeFileSync(join(dir, "k.jsonl"), [
+      user("Brief: first", 0),
+      assistant([{ type: "text", text: "Fixed it." }], 1),
+      user("Summary of the work so far", 2, { isCompactSummary: true }),
+      user("<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>", 3),
+      user("<local-command-stdout>Compacted </local-command-stdout>", 4),
+    ].join("\n") + "\n");
+    const read = await readTaskTranscript(dir, "k", 1);
+    expect(read.ok && read.turns).toBe(1);
+    const text = read.ok ? read.text : "";
+    expect(text).toContain("[task] Fixed it.");
+    expect(text).toContain("[compacted: its earlier conversation was summarized here]");
+    expect(text).not.toMatch(/command-name|local-command|Compacted /);
+  });
+
+  it("shows a message Tomo handed the running turn, without the envelope's nonce; another hook's context stays out", async () => {
+    dir = mkdtempSync(join(tmpdir(), "tomo-task-transcript-"));
+    const hook = (content: unknown, s: number) => JSON.stringify({ type: "attachment", timestamp: ts(s), attachment: { type: "hook_additional_context", hookEvent: "PostToolBatch", content } });
+    writeFileSync(join(dir, "m.jsonl"), [
+      user("Brief: first", 0),
+      hook([`<tomo-event type="subsession-mid-turn" ts="x" nonce="n0nce">\nThis message was sent to you while this turn was running.\n</tomo-event>\n<tomo-event type="subsession-relay" nonce="n0nce">\n| Leave the docs alone\n</tomo-event>`], 1),
+      hook(["some other hook's words"], 2),
+      assistant([{ type: "text", text: "Leaving them." }], 3),
+    ].join("\n") + "\n");
+    const read = await readTaskTranscript(dir, "m", 1);
+    const text = read.ok ? read.text : "";
+    expect(read.ok && read.turns).toBe(1);
+    expect(text).toMatch(/^\[input, joined mid-turn\] .*\| Leave the docs alone/m);
+    expect(text).not.toMatch(/n0nce|sent to you while|other hook/);
+  });
+
+  it("is never longer than its limit: the oldest lines go, and it says so", async () => {
+    dir = mkdtempSync(join(tmpdir(), "tomo-task-transcript-"));
+    writeFileSync(join(dir, "w.jsonl"), [user("Brief", 0), ...Array.from({ length: 40 }, (_, i) => assistant([{ type: "text", text: `${i} ${"x".repeat(1_400)}` }], i + 1))].join("\n") + "\n");
+    const read = await readTaskTranscript(dir, "w", 1);
+    expect(read.ok && read.cut).toBe(true);
+    const text = read.ok ? read.text : "";
+    expect(text.length).toBeLessThanOrEqual(24_100);
+    expect(text).toMatch(/^\(earlier lines left out\)\n/);
+    expect(text).toContain("[task] 39 ");
+  });
+
   it("reads only the tail of a long file: a turn begun before it shows as the end of an earlier one, and a too large last record is said", async () => {
     dir = mkdtempSync(join(tmpdir(), "tomo-task-transcript-"));
     const padding = assistant([{ type: "text", text: "é".repeat(1_200_000) }], 1);

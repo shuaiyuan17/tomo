@@ -1408,7 +1408,7 @@
         "handler",
         "searchHint"
       ],
-      "description": "Read a sub-session's last turns from its own conversation: what it was sent, what it wrote, the tools it called and the start of what each returned, every part cut short; a message that joined a turn already running may not show. For checking what it actually did before you rely on its report or a message of its; task_status has its record. Read-only: the task is not woken. Only a task running on Claude on this machine has a conversation Tomo can read; for a cloud, agent CLI or OpenCode task it says so.",
+      "description": "Read a sub-session's last turns from its own conversation: what it was sent, what it wrote, the tools it called and the start of what each returned, every part cut short. task_status, with its record and report, is enough as a rule: use this when a claim you are about to rely on needs checking, starting with turns: 1 (three turns can run to 24,000 characters). Read-only: the task is not woken. Only a task running on Claude on this machine has a conversation Tomo can read; for a cloud, agent CLI or OpenCode task it says so.",
       "alwaysLoad": "[unset]",
       "searchHint": "sub-session task transcript conversation turns tool calls check verify what it did",
       "annotations": "[unset]",

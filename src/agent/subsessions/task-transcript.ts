@@ -72,6 +72,10 @@ function splitTurns(tail: string): { before: string[]; turns: string[][] } {
   const current = () => turns.at(-1) ?? before;
   for (const line of tail.split("\n")) {
     if (!line.trim()) continue;
+    const joined = midTurnInput(line);
+    if (joined) { current().push(`[input, joined mid-turn] ${clip(joined, INPUT_MAX)}`); continue; }
+    // A /compact of Tomo's own leaves its command and its output as prompts nobody wrote: no turns, or the last one asked for is a receipt.
+    if (isCommandRecord(line)) continue;
     const start = turnStart(line);
     if (start) turns.push([`--- turn at ${new Date(start.at).toISOString()} ---`]);
     const { entry } = parseEntry(line);
@@ -88,6 +92,26 @@ function splitTurns(tail: string): { before: string[]; turns: string[][] } {
     current().push(...entryLines(entry.role, entry.content));
   }
   return { before, turns };
+}
+
+/** A CLI command's record or what it printed (`/compact`), kept by the CLI as a user message without `isMeta`. */
+function isCommandRecord(line: string): boolean {
+  const { entry } = parseEntry(line);
+  return entry.kind === "message" && entry.role === "user" && typeof entry.content === "string"
+    && /^\s*<(?:command-name|command-message|local-command-(?:stdout|stderr))>/.test(entry.content);
+}
+
+/** A message Tomo handed a running turn (mid-turn-hook.ts), without its opening note and the envelope nonce; undefined for any other record. */
+function midTurnInput(line: string): string | undefined {
+  if (!line.includes("subsession-mid-turn")) return undefined;
+  let record: { type?: unknown; attachment?: { type?: unknown; content?: unknown } };
+  try { record = JSON.parse(line) as typeof record; } catch { return undefined; }
+  if (record.type !== "attachment" || record.attachment?.type !== "hook_additional_context") return undefined;
+  const content = record.attachment.content;
+  const text = (Array.isArray(content) ? content : [content]).filter((part): part is string => typeof part === "string").join("\n");
+  const note = /^\s*<tomo-event type="subsession-mid-turn"[^>]*>[\s\S]*?<\/tomo-event>\s*/;
+  if (!note.test(text)) return undefined;
+  return text.replace(note, "").replace(/ nonce="[^"]*"/g, "") || undefined;
 }
 
 function recordFlags(line: string): { meta: boolean; compactSummary: boolean } {

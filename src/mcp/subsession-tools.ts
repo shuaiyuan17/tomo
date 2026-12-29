@@ -603,7 +603,7 @@ function taskStatusTool({ context }: OwnerToolKit): RuntimeTool {
 function taskTranscriptTool(deps: Pick<TaskOwnerDeps, "transcript">, { context }: OwnerToolKit): RuntimeTool {
   return defineTool(
     "task_transcript",
-    `Read a sub-session's last turns from its own conversation: what it was sent, what it wrote, the tools it called and the start of what each returned, every part cut short; a message that joined a turn already running may not show. For checking what it actually did before you rely on its report or a message of its; task_status has its record. Read-only: the task is not woken. Only a task running on Claude on this machine has a conversation Tomo can read; for a cloud, agent CLI or OpenCode task it says so.`,
+    `Read a sub-session's last turns from its own conversation: what it was sent, what it wrote, the tools it called and the start of what each returned, every part cut short. task_status, with its record and report, is enough as a rule: use this when a claim you are about to rely on needs checking, starting with turns: 1 (three turns can run to 24,000 characters). Read-only: the task is not woken. Only a task running on Claude on this machine has a conversation Tomo can read; for a cloud, agent CLI or OpenCode task it says so.`,
     {
       id: z.string().min(1),
       turns: z.number().int().positive().max(TRANSCRIPT_TURNS_MAX).optional().describe(`How many of its last turns (default ${TRANSCRIPT_TURNS_DEFAULT}).`),

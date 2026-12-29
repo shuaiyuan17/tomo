@@ -14,7 +14,7 @@ vi.mock("../src/lcm/force-compact.js", async (original) => ({
   })),
 }));
 
-import { Agent, MockChannel, SessionStore, agentEnv, drainQueue, installAgentTestHooks, mockConfig, mockSdk, mockWorkspace, useRealAdmission, waitFor, agentInternals } from "./helpers/agent-harness.js";
+import { Agent, MockChannel, SessionStore, agentEnv, drainQueue, installAgentTestHooks, makeMsg, mockConfig, mockSdk, mockWorkspace, useRealAdmission, waitFor, agentInternals } from "./helpers/agent-harness.js";
 import { keepListedOverrides, parseModelSettings } from "../src/config/models.js";
 import { ContinuityRunner } from "../src/continuity.js";
 import { formatTomoEvent } from "../src/tomo-event.js";
@@ -89,6 +89,49 @@ describe("a space", () => {
     expect(catalog.sessions.find((s) => s.id === spaceId)).not.toHaveProperty("pinned");
     expect(catalog.keys.get(spaceId)).toBe(SPACE);
     expect(catalog).not.toHaveProperty("spacesUnreadable");
+  });
+
+  it("moves its card's lastReplyAt as each block is shown, and only its own; a turn that says nothing and the owner's messages move lastActiveAt alone", async () => {
+    web.createSpace("Rewrite");
+    const card = (id: string) => new WebData({ ...mockConfig, owner: mockConfig.owner }).catalog().sessions.find((s) => s.id === id)!;
+    const ownerId = web.ownerId!;
+    // A new conversation's first block comes before the registry holds it: counted once it does.
+    mockSdk.responseFn = () => ["Opening."];
+    await web.receive({ requestId: randomUUID(), text: "hello", targetId: spaceId }); await drainQueue(agent);
+    const opening = events.flatMap((e) => e.type === "block" ? [e] : [])[0]!;
+    expect(card(spaceId).lastReplyAt).toBe(opening.at);
+    // What the catalog says as each block arrives: the block before it is already counted, mid-turn.
+    const atBlock: Array<number | null> = [];
+    web.events.subscribe(({ event }) => { if (event.type === "block") atBlock.push(card(spaceId).lastReplyAt); });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    mockSdk.responseFn = () => ["First.", "Second."];
+    await web.receive({ requestId: randomUUID(), text: "make this nicer", targetId: spaceId }); await drainQueue(agent);
+    const blocks = events.flatMap((e) => e.type === "block" ? [e] : []).slice(1);
+    expect(blocks.map((b) => b.text)).toEqual(["First.", "Second."]);
+    expect(atBlock).toEqual([opening.at, blocks[0]!.at]);
+    expect(blocks[0]!.at).toBeGreaterThan(opening.at!);
+    // The time of the last block the client saw, not of the turn's end or its record.
+    expect(card(spaceId).lastReplyAt).toBe(blocks[1]!.at);
+    expect(card(ownerId).lastReplyAt).toBeNull();
+
+    const before = card(spaceId);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    mockSdk.responseFn = () => ["NO_REPLY"];
+    await web.receive({ requestId: randomUUID(), text: "nothing to say to this", targetId: spaceId }); await drainQueue(agent);
+    expect(store().get(SPACE).messages.at(-1)).toMatchObject({ role: "assistant", content: "NO_REPLY" });
+    expect(card(spaceId).lastReplyAt).toBe(before.lastReplyAt);
+    expect(card(spaceId).lastActiveAt).toBeGreaterThan(before.lastActiveAt!);
+
+    // A reply on another channel lands in the owner's conversation: its card moves, the space's does not.
+    mockSdk.responseFn = () => ["From the chat."];
+    await telegram.simulateMessage(makeMsg({ chatId: "test-owner", senderName: "Owner", text: "hello from the chat" })); await drainQueue(agent);
+    expect(telegram.delivered.map((d) => d.text)).toEqual(["From the chat."]);
+    const record = store().get("dm:owner").messages.at(-1)!;
+    expect(record).toMatchObject({ role: "assistant", content: "From the chat." });
+    expect(card(ownerId).lastReplyAt).toBe(record.said?.at(-1)?.at ?? record.timestamp);
+    expect(card(ownerId).lastReplyAt).toBeGreaterThan(blocks[1]!.at!);
+    expect(card(spaceId).lastReplyAt).toBe(blocks[1]!.at);
+    for (const shown of new WebData({ ...mockConfig, owner: mockConfig.owner }).catalog().sessions) expect(shown).toHaveProperty("lastReplyAt");
   });
 
   it("says so when the spaces' list cannot be read, instead of listing none as if there were none", () => {

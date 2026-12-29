@@ -3,7 +3,7 @@ import { buildTaskView, subsessionWork, modelLabel, runningCount, elapsed, rowEl
 import type { WebSession, WebTask } from "../src/web/protocol.js";
 
 const session = (id: string, title: string, kind: "dm" | "group"): WebSession =>
-  ({ id, title, kind, writable: kind === "dm", lastActiveAt: null, stats: { contextUsed: 0, contextMax: 0 } });
+  ({ id, title, kind, writable: kind === "dm", lastActiveAt: null, lastReplyAt: null, stats: { contextUsed: 0, contextMax: 0 } });
 const sessions = [session("g2", "Zebra group", "group"), session("dm", "Owner conversation", "dm"), session("g1", "Alpha group", "group")];
 const task = (taskId: string, extra: Partial<WebTask> = {}): WebTask => ({
   sessionId: "dm", taskId, taskType: "local_agent", description: taskId, ambient: false, startedAt: 0, state: "running", ...extra });

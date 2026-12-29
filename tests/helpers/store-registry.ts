@@ -257,7 +257,7 @@ const SWITCH = registryScenario({
   landed: (l) => activeId(l, OWNER) === "oc-0001",
 });
 
-/** Per-message bookkeeping: four mutators, each its own save, none a link change. */
+/** Per-message bookkeeping: five mutators, each its own save, none a link change. */
 const BOOKKEEPING = registryScenario({
   name: "bookkeeping",
   key: OWNER,
@@ -266,6 +266,7 @@ const BOOKKEEPING = registryScenario({
     s!.setChatTitle(GROUP, "Renamed");
     s!.addParticipant(GROUP, "Cy", "u-cy");
     s!.setLastSource(OWNER, "web");
+    s!.noteReply(OWNER, 1_700_000_000_000);
   },
   // On the entry the group had when the title landed: a clear from elsewhere may retire it after.
   landed: (l) => l.some((e) => e.channelKey === GROUP && e.chatTitle === "Renamed")

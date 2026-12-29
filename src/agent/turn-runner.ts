@@ -16,6 +16,7 @@ import { EMPTY_REPLY, STEER_MERGED, SdkResultError, SharedPromptUnavailableError
 import type { SuppressedErrorFacts } from "./owner-error-notice.js";
 import { defuseAttachmentTags, endsWithTrailingNoReply, extractAttachments, hasAttachmentTag, judgeResponse, type JoinedResponse } from "./text-utils.js";
 import { replyPushText, type BlockSink } from "./block-sink.js";
+import { prepareReplyBlock } from "./block-render.js";
 import { type BlockSender, DeliveryPipeline, PartialDeliveryError, isAgentErrorResponse, deliveredEntry, failedDeliveryEntry } from "./delivery-pipeline.js";
 import { DEFAULT_BLOCK_RETRY_DELAY_MS, blockRetryDelay, retryableBlockFailure } from "./block-resend.js";
 import { saidBlocks } from "../sessions/said-blocks.js";
@@ -651,19 +652,32 @@ export class TurnRunner {
 
     if (joined.silent) return this.endSilent(spec, joined, sink, stopTyping);
 
-    // Blocks already shipped; what lands here the sink never sent (no target
-    // when they arrived, retried below, or never handed to onBlock).
+    return this.endSaid(spec, reply, joined, sink, stopTyping);
+  }
+
+  /**
+   * A turn with something to say. Its blocks already shipped, or the sink
+   * sent none of them (no target when they arrived, every block shaped like
+   * the CLI's error line while the whole is not, or never handed to onBlock):
+   * then the whole response goes out in one send, prepared as a block is (the
+   * scaffold cut, the marker advisory; docs/outlets.md, the reply row).
+   */
+  private async endSaid(spec: TurnSpec, reply: ReplyTurnDelivery | undefined, joined: JoinedResponse, sink: BlockSink, stopTyping: StopTyping): Promise<TurnEndKind> {
+    const delivery = spec.delivery;
     const target = sink.handledAny() ? undefined : this.resolveSendTarget(delivery);
+    const whole = target ? prepareReplyBlock({ type: "text", text: joined.deliverText }, { showThinking: false, sessionKey: spec.key }) : undefined;
+    // The cut left nothing to send: silent, as such a block is.
+    if (whole === null) return this.endSilent(spec, joined, sink, stopTyping);
     // True when the whole response went out in the one send below.
-    const wholeDelivered = target ? await this.deliverWholeResponse(spec, reply, target, joined.deliverText) : false;
+    const wholeDelivered = target && whole ? await this.deliverWholeResponse(spec, reply, target, whole) : false;
     await stopTyping({ clear: true });
-    this.pushReply(spec, replyPushText(sink, joined));
+    this.pushReply(spec, replyPushText(sink, joined, whole?.outgoing));
     // The spoken reply follows the text, made from what the chat shows (not
     // raw model text). Inside the turn, holding the queue: detached, the voice
     // and its record could land after the next turn's.
     const speak = reply ? this.voiceAfterText(spec, reply, sink) : undefined;
     if (speak) {
-      const spoken = sink.handledAny() ? sink.shownText() : (wholeDelivered ? joined.deliverText : null);
+      const spoken = sink.handledAny() ? sink.shownText() : (wholeDelivered && whole ? whole.outgoing : null);
       const audio = spoken ? await speak(spoken) : null;
       if (audio) this.recordSpokenBlocks(spec, [audio]);
     }
@@ -796,7 +810,7 @@ export class TurnRunner {
     // Closed on NO_REPLY after blocks went out: the owner was told something
     // all the same, and the phone rings with it. Not a turn shutdown cut
     // short: its response is the manager's NO_REPLY, which carries no text.
-    if (sink.deliveredAny() && !spec.shutdownInterrupted) this.pushReply(spec, replyPushText(sink, joined));
+    if (sink.deliveredAny() && !spec.shutdownInterrupted) this.pushReply(spec, replyPushText(sink, joined, undefined));
     // A turn whose only content was a dropped thinking block resolves as a
     // bare NO_REPLY (live-session.ts) and exits here, so this is the path
     // the turn-end repair most often runs from.
@@ -813,25 +827,30 @@ export class TurnRunner {
     return "suppressed";
   }
 
-  /** Send the whole response as one message, for a turn the sink sent nothing for; true when every piece went out. */
-  private async deliverWholeResponse(spec: TurnSpec, reply: ReplyTurnDelivery | undefined, target: { channel: Channel; chatId: string }, deliverText: string): Promise<boolean> {
+  /**
+   * Send the whole response as one message, for a turn the sink sent nothing
+   * for; true when every piece went out. `whole` is it as prepareReplyBlock
+   * left it: `outgoing` goes on the wire, `text` (the model's words, the cut
+   * made) is the record.
+   */
+  private async deliverWholeResponse(spec: TurnSpec, reply: ReplyTurnDelivery | undefined, target: { channel: Channel; chatId: string }, whole: { text: string; outgoing: string }): Promise<boolean> {
     // Recorded after the send, never before (the per-block sink's rule):
     // recorded first, a channel throw would leave a clean transcript entry
     // for a message that never arrived, which recall would read back as
     // something the owner was told. The error still propagates.
     try {
       this.deps.noteReplyGoingOut?.(spec.key);
-      const receipt = await this.deps.delivery.deliverResponse(spec.key, target.channel, target.chatId, deliverText, spec.silentMatcher, {
+      const receipt = await this.deps.delivery.deliverResponse(spec.key, target.channel, target.chatId, whole.outgoing, spec.silentMatcher, {
         ...(reply?.replyToMessageId ? { replyTo: reply.replyToMessageId } : {}),
         blockPrivateMedia: () => this.deps.isPrivateMemoryBarred(spec.key),
         attachmentBarred: (p: string) => this.deps.isAttachmentBarred(spec.key, p),
       });
       if (spec.transcript === "on-delivery") {
-        this.appendTranscript(spec, deliveredEntry(deliverText, receipt), target.channel.name);
+        this.appendTranscript(spec, deliveredEntry(whole.text, receipt), target.channel.name);
       }
       return !receipt;
     } catch (err) {
-      if (spec.transcript === "on-delivery") this.appendTranscript(spec, `${DELIVERY_FAILED_MARKER}${deliverText}`, target.channel.name);
+      if (spec.transcript === "on-delivery") this.appendTranscript(spec, `${DELIVERY_FAILED_MARKER}${whole.text}`, target.channel.name);
       throw err;
     }
   }
@@ -851,9 +870,9 @@ export class TurnRunner {
   }
 
   /** Once per turn, by the turn that owns the reply; not one the owner stopped. */
-  private pushReply(spec: TurnSpec, text: string): void {
+  private pushReply(spec: TurnSpec, text: string | null): void {
     const answered = spec.replyContext;
-    if (!answered?.fromApp || answered.channel !== "web" || answered.stopped || spec.joined) return;
+    if (text === null || !answered?.fromApp || answered.channel !== "web" || answered.stopped || spec.joined) return;
     this.deps.pushReply?.(spec.key, extractAttachments(text, () => true).cleanText);
   }
 

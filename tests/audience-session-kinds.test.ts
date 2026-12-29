@@ -68,11 +68,13 @@ describe("the session-kind behaviour table", () => {
 
   it("each pinned cell names a test file that has a test with that title (a title, not a comment or a string elsewhere)", () => {
     const missing: string[] = [];
+    // Each file parsed once: many cells name the same large test file.
+    const parsed = new Map<string, string[]>();
+    const titlesIn = (file: string): string[] => parsed.get(file) ?? parsed.set(file, existsSync(file) ? testTitles(readFileSync(file, "utf8")) : []).get(file)!;
     for (const row of KIND_ROWS) for (const column of KIND_COLUMN_IDS) {
       const m = /^pinned: (\S+) \| (.+)$/.exec(row.cells[column]);
       if (!m) continue;
-      const file = join(TESTS, m[1]!);
-      const titles = existsSync(file) ? testTitles(readFileSync(file, "utf8")) : [];
+      const titles = titlesIn(join(TESTS, m[1]!));
       if (!titles.some((title) => title.includes(m[2]!))) missing.push(`${row.id} × ${column}: ${m[1]} has no test "${m[2]}"`);
     }
     expect(missing).toEqual([]);

@@ -22,11 +22,13 @@ export interface BlockSink {
 
 /**
  * The push for a reply: what the chat was handed (the outgoing copy, with the
- * advisory a block gets for a line shaped like an inbound marker), else the
- * whole response, which went out in one send as written. The advisory leads
- * the block it warns about, so a body shortened from its end never keeps the
- * line without it.
+ * advisory a block gets for a line shaped like an inbound marker). With no
+ * block handled, that is the whole response's outgoing copy (`whole`, as
+ * prepareReplyBlock left it), or null when nothing was sent. The advisory
+ * leads the block it warns about, so a body shortened from its end never
+ * keeps the line without it.
  */
-export function replyPushText(sink: BlockSink, joined: JoinedResponse): string {
-  return (sink.handledAny() ? sink.handedText() : null) ?? joined.deliverText;
+export function replyPushText(sink: BlockSink, joined: JoinedResponse, whole: string | undefined): string | null {
+  if (!sink.handledAny()) return whole ?? null;
+  return sink.handedText() ?? joined.deliverText;
 }

@@ -11,6 +11,7 @@ import { closeSharedTomoDbs, openTomoDb, relaxDurabilityForTests, sharedTomoDb }
 import { agentEnv, mockConfig } from "./agent-mocks.js";
 import { agentInternals, resetConfig } from "./agent-harness.js";
 import { scriptedSdk } from "./scripted-sdk.js";
+import { IoBaseline, settleUntilIdle } from "./settle-idle.js";
 
 /**
  * Crash and fault injection for the ingress and recovery path
@@ -665,30 +666,20 @@ export class IngressHarness {
    * Settle until nothing more happens: no point, trace event or SDK event in
    * two rounds, and no file system request of the process still out (an
    * async fs call outlasts a few event-loop turns on a loaded machine, and a
-   * run that stopped waiting for it would not be deterministic).
+   * run that stopped waiting for it would not be deterministic). Throws,
+   * naming what still moved and the I/O still out, when that never comes
+   * (`settleUntilIdle`).
    */
   async quiesce(): Promise<void> {
-    let last = "";
-    let still = 0;
-    for (let i = 0; i < 4000 && still < 2; i++) {
-      await this.settle(3);
-      const sig = `${this.points.length}/${this.trace.length}/${scriptedSdk.events.length}`;
-      const busy = this.ioOutstanding();
-      still = sig === last && !busy ? still + 1 : 0;
-      last = sig;
-    }
+    await settleUntilIdle({
+      settle: () => this.settle(3),
+      activity: () => `${this.points.length} points, ${this.trace.length} trace events, ${scriptedSdk.events.length} CLI events`,
+      io: this.io,
+    });
   }
 
   /** Kinds of libuv request or handle open when the run began, by count: more of any now is I/O of the run's still out. */
-  private readonly baseline = countResources();
-
-  private ioOutstanding(): boolean {
-    for (const [kind, n] of countResources()) {
-      if (kind === "Immediate" || kind === "Timeout") continue;
-      if (n > (this.baseline.get(kind) ?? 0)) return true;
-    }
-    return false;
-  }
+  private readonly io = new IoBaseline();
 
   /** Unhandled rejections that were not a dead process's. */
   liveRejections(): unknown[] {
@@ -793,12 +784,6 @@ export function closeDb(w: Pick<World, "dbPath">): void {
       Object.defineProperty(db, name, { value: () => { throw new ProcessDied(`db.${name}`); }, configurable: true, writable: true });
     }
   }
-}
-
-export function countResources(): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const r of process.getActiveResourcesInfo()) out.set(r, (out.get(r) ?? 0) + 1);
-  return out;
 }
 
 /** The provider message id inside an inbox row id (`DurableInbox.idFor`). */

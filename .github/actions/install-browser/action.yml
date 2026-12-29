@@ -46,13 +46,14 @@ runs:
           if ! ls "$debs"/*.deb > /dev/null 2>&1 || sudo dpkg -i "$debs"/*.deb; then exit 0; fi
           echo "::warning::the kept packages did not install; fetching them"
         fi
-        sudo mkdir -p "$debs/partial"
+        mkdir -p "$debs/partial"
         printf 'Dir::Cache::archives "%s";\nAPT::Keep-Downloaded-Packages "true";\n' "$debs" | sudo tee /etc/apt/apt.conf.d/99-playwright-debs > /dev/null
         # As root, so that apt is this command's own child and the limit stops
         # it too. A fetch takes 5 to 10 s; one that crawls is given up on and
         # tried once more, on a new connection, with more time.
         fetch() { sudo env "PATH=$PATH" timeout --kill-after=10 "$1" npx --no-install playwright install-deps "$BROWSER"; }
         fetch 90 || { echo "::warning::the system packages took over 90 s; trying once more"; sudo dpkg --configure -a; fetch 300; }
+        sudo chown -R "$(id -u)" "$debs"
         touch "$debs/complete"
 
     - name: Browser

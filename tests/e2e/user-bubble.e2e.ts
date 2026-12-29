@@ -101,7 +101,7 @@ it("a reply on a phone zoomed far in is as wide as its longest line shown, not a
 
 it("a history's bubbles are painted at one width from the first frame", async () => {
   const page = await open({ viewport: { width: 1280, height: 900 } });
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(500); // wait-ok: the time over which the widths are sampled
   const widths = await page.evaluate(() => [...(window as typeof window & { widths$: Map<Element, Set<number>> }).widths$.values()].map((seen) => seen.size));
   expect(widths).toHaveLength(TEXTS.length);
   expect(Math.max(...widths)).toBe(1);

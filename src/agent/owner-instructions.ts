@@ -1,7 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readFileSync, statSync, type Dirent } from "node:fs";
 import { opendir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { abs, foldPath, hasLookupPrefix, realResolve } from "./permission-paths.js";
+import { abs, FolderPlaces, foldPath, hasLookupPrefix, realResolve } from "./permission-paths.js";
 import { CLAUDE_FOLDER, CLI_INSTRUCTION_FILES } from "../permissions/policy-config.js";
 import { log } from "../logger.js";
 
@@ -27,9 +27,19 @@ import { log } from "../logger.js";
  *   owner's CLI config loads it.
  *
  * The set found is wider on purpose, since a deny that over-matches only
- * refuses more: `@` after any character and in code, each token cut at every
- * Markdown punctuation mark as well as whole, both the link's and the target's
- * folder, `CLAUDE.local.md`, imports outside the workspace, more hops.
+ * refuses more: `@` after any character but inside a word ({@link insideWord}:
+ * an address, a version) and in code, each token cut at every Markdown
+ * punctuation mark as well as whole, both the link's and the target's folder,
+ * `CLAUDE.local.md`, imports outside the workspace, more hops. So most names in
+ * it are no file: a package (`@types/node`), a person, a decorator. They stay,
+ * there or not: a group could make the file, and the CLI would load it.
+ *
+ * Two bounds, each on what it costs. {@link MAX_READ_FILES} counts the files
+ * whose text is read: the instruction files and the imports that are there. A
+ * name with nothing there costs one look, and {@link MAX_NAMES} bounds those by
+ * what every guarded call then takes. A few hundred cloned repositories are far
+ * within both; past either, the owner is told which folders hold most. The
+ * shell's profile has bounds of its own, met by joining names (sandbox-names.ts).
  *
  * What cannot be read here cannot be read by the CLI either (the same user),
  * so an unreadable folder or file adds nothing; any other failure makes the
@@ -66,7 +76,10 @@ import { log } from "../logger.js";
  * read a `CLAUDE.md` and would see an import the moment it is added, before
  * any walk. That pass lists no folder; it stats each file it reads and reads
  * again only one that changed (about 0.13 ms for 5 instruction files and 60
- * imports, against about 6 ms to read them all).
+ * imports, against about 6 ms to read them all; about 8 ms for 381 instruction
+ * files and 8,700 names). With those 8,700 names a whole file tool call is
+ * judged in 35 ms for a read and 65 ms for a write, against 1 to 2 ms in a small
+ * workspace.
  *
  * The synchronous walk and every call stay synchronous: the shell profile, the
  * file tools' guard, the memory store and the attachment checks all build the
@@ -92,7 +105,7 @@ export interface OwnerInstructions {
   cause?: UntellableCause;
 }
 
-/** Where a walk listed most: the folders right under the workspace, with what was listed in each (folders and files). */
+/** Where there is most of what is counted: folders, the one with most first (for a walk, those right under the workspace, with the folders and files listed in each). */
 export interface Largest { path: string; count: number }
 
 /** Why the set cannot be told. `walking`: the walk outgrew one synchronous pass and goes on in the background, none finished yet. */
@@ -100,7 +113,8 @@ type UntellableCause =
   | { kind: "walking" }
   | { kind: "folders"; limit: number; largest: Largest[] }
   | { kind: "slow"; seconds: number; largest: Largest[] }
-  | { kind: "imports"; limit: number }
+  /** `files` instruction files; `names`: what they may import, as far as counted. `largest`: where, by instruction files for `readFiles`, by names for `names`. */
+  | { kind: "readFiles" | "names"; limit: number; files: number; names: number; largest: Largest[] }
   | { kind: "unreadable"; code: string };
 /** A cause that lasts until the owner acts: told to the owner. */
 export type LastingCause = Exclude<UntellableCause, { kind: "walking" }>;
@@ -123,8 +137,10 @@ const MAX_FOLDERS_IN_BACKGROUND = 1_000_000;
 export const MAX_BACKGROUND_MS = 120_000;
 /** The CLI follows four; more only refuses more. */
 const MAX_HOPS = 10;
-/** Past this many files read for imports, the set is not told. Only an owner's instruction files can reach it. */
-const MAX_READ_FILES = 2000;
+/** Files read for imports (instruction files, and imports that are there), past which the set is not told. Only what the owner has there can reach it. */
+export const MAX_READ_FILES = 2000;
+/** Names those may import, there or not, past which the same: each costs every call a look or two (see the header). */
+export const MAX_NAMES = 20_000;
 /** How long {@link ownerInstructionsNow} keeps a walk. */
 export const MEMO_MS = 10_000;
 
@@ -140,11 +156,32 @@ const nothingThere = (err: unknown) => NOTHING_THERE.includes((err as NodeJS.Err
 const TRAILING_PUNCTUATION = /[.,;:!?)\]}>'"`*_~\\]+$/;
 const TOKEN = /(?:\\ |\S)+/y;
 
-/** The `@` targets written in `text`: after any character, up to the next space, whole and cut at each Markdown mark. */
+const LETTER_OR_DIGIT = /[A-Za-z0-9]/;
+/** How far back {@link insideWord} looks for a space: past it, the `@` counts. */
+const LONGEST_WORD = 200;
+
+/**
+ * Is the `@` at `at` inside a word, as in `someone@example.com`? The CLI takes
+ * one only at the start of a piece of rendered text or after a space, and no
+ * piece starts right after an ASCII letter or digit (tests/cli-probe-loads.test.ts).
+ * Only when it is the first `@` since the last space: Markdown makes a link of
+ * an address, and a piece could start where that ends (`a@b.com@x.md`).
+ */
+function insideWord(text: string, at: number): boolean {
+  if (at === 0 || !LETTER_OR_DIGIT.test(text[at - 1]!)) return false;
+  for (let i = at - 1; i >= at - LONGEST_WORD; i--) {
+    if (i < 0 || /\s/.test(text[i]!)) return true;
+    if (text[i] === "@") return false;
+  }
+  return false;
+}
+
+/** The `@` targets written in `text`: after any character but inside a word, up to the next space, whole and cut at each Markdown mark. */
 export function importTokens(text: string): string[] {
   const out = new Set<string>();
-  // Every `@`, one inside another's token too (`a@b@c.md`).
+  // Every `@`, one inside another's token too (`@a@c.md`).
   for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
+    if (insideWord(text, at)) continue;
     TOKEN.lastIndex = at + 1;
     const raw = TOKEN.exec(text)?.[0];
     if (raw === undefined) continue;
@@ -192,7 +229,7 @@ function present(path: string): boolean {
 
 function isDirectory(path: string): boolean {
   try {
-    return statSync(path).isDirectory();
+    return statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
   } catch (err) {
     if (nothingThere(err)) return false;
     throw err;
@@ -390,12 +427,17 @@ function workspaceAndAbove(workspaceDir: string): string[] {
 interface FileImports {
   sig: string;
   real: string | null;
+  /** Was there text to read? Not in a folder, or a file closed to us. */
+  text: boolean;
   /** Files, followed in turn. */
   targets: string[];
   dirs: string[];
 }
 /** By path as spelled: `was` read from, `now` filled with what this pass read, so a file read no more is forgotten. */
 interface ImportCache { was: Map<string, FileImports>; now: Map<string, FileImports> }
+
+/** The {@link signature} of what cannot be opened: nothing there, or nothing the CLI could read either. */
+const NOT_THERE = "none";
 
 /**
  * Which file is at `path`, and as written when: any write changes the ctime,
@@ -404,20 +446,21 @@ interface ImportCache { was: Map<string, FileImports>; now: Map<string, FileImpo
  */
 function signature(path: string): string {
   try {
-    const s = statSync(path, { bigint: true });
+    const s = statSync(path, { bigint: true, throwIfNoEntry: false });
+    if (s === undefined) return NOT_THERE;
     return `${s.dev}:${s.ino}:${s.mode}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
   } catch (err) {
-    if (nothingThere(err)) return `none:${(err as NodeJS.ErrnoException).code}`;
+    if (nothingThere(err)) return NOT_THERE;
     throw err;
   }
 }
 
 /** What `file` (really at `real`) imports, read now. */
-function importsIn(file: string, real: string | null, home: string, tooWide: () => Set<string>): Pick<FileImports, "targets" | "dirs"> {
+function importsIn(file: string, real: string | null, home: string, tooWide: () => Set<string>): Pick<FileImports, "text" | "targets" | "dirs"> {
   const targets: string[] = [];
   const dirs: string[] = [];
   const text = readText(file);
-  if (text === null) return { targets, dirs };
+  if (text === null) return { text: false, targets, dirs };
   // The CLI resolves from where the file really lies; from the link's folder too, which only refuses more.
   const bases = [...new Set([dirname(file), ...(real === null ? [] : [dirname(real)])])];
   for (const token of importTokens(text)) {
@@ -428,7 +471,7 @@ function importsIn(file: string, real: string | null, home: string, tooWide: () 
       (isDirectory(target) ? dirs : targets).push(target);
     }
   }
-  return { targets, dirs };
+  return { text: true, targets, dirs };
 }
 
 /**
@@ -446,27 +489,36 @@ function withImports(found: string[], workspaceDir: string, home: string, cache?
     let wide: Set<string> | undefined;
     const tooWide = () => wide ??= new Set(workspaceAndAbove(workspaceDir).map(foldPath));
     // By where each really lies: one file under two spellings of a linked workspace is read once.
-    const read = new Set<string>();
+    const seen = new Set<string>();
+    let read = 0;
+    const named = new Map<string, number>();
+    const tooMany = (kind: "readFiles" | "names", limit: number, counts: Iterable<readonly [string, number]>) =>
+      result({ kind, limit, files: files.size, names: imports.size, largest: largestFolders(counts, workspaceDir) });
     let frontier = [...files];
     for (let hop = 0; hop <= MAX_HOPS && frontier.length > 0; hop++) {
       const next: string[] = [];
       for (const file of frontier) {
-        const sig = cache ? signature(file) : "";
+        const sig = signature(file);
+        // Most names are not there: a look each, nothing read, nothing counted as read.
+        if (sig === NOT_THERE) continue;
         const kept = cache?.was.get(file);
         const same = kept?.sig === sig ? kept : undefined;
         const real = same ? same.real : realResolve(file, "/", true);
         const key = real ?? file;
-        if (read.has(key)) continue;
-        read.add(key);
-        if (read.size > MAX_READ_FILES) return result({ kind: "imports", limit: MAX_READ_FILES });
+        if (seen.has(key)) continue;
+        seen.add(key);
         const got = same ?? { sig, real, ...importsIn(file, real, home, tooWide) };
+        if (got.text && ++read > MAX_READ_FILES) return tooMany("readFiles", MAX_READ_FILES, [...files].map((path) => [path, 1] as const));
         cache?.now.set(file, got);
+        named.set(file, got.targets.length);
         for (const dir of got.dirs) importedDirs.add(dir);
         for (const target of got.targets) {
           if (!imports.has(target)) next.push(target);
           imports.add(target);
         }
       }
+      // After a whole round, so that the count and the folders told are of all the instruction files.
+      if (imports.size > MAX_NAMES) return tooMany("names", MAX_NAMES, named);
       frontier = next;
     }
   } catch (err) {
@@ -475,7 +527,34 @@ function withImports(found: string[], workspaceDir: string, home: string, cache?
   return result();
 }
 
+/**
+ * The folders of the workspace that hold most of `counts` (by file): the three
+ * right under it with most, each followed down for as long as one folder in it
+ * holds nearly all, so that `tmp/clones` is named rather than `tmp`, or one of
+ * the hundreds of clones.
+ */
+function largestFolders(counts: Iterable<readonly [string, number]>, workspaceDir: string): Largest[] {
+  const totals = new Map<string, number>();
+  const below = new Map<string, Set<string>>();
+  for (const [file, count] of counts) {
+    if (count === 0) continue;
+    for (let at = dirname(file); at.startsWith(`${workspaceDir}/`); at = dirname(at)) {
+      totals.set(at, (totals.get(at) ?? 0) + count);
+      const up = dirname(at);
+      below.set(up, (below.get(up) ?? new Set()).add(at));
+    }
+  }
+  const byCount = (dir: string) => [...below.get(dir) ?? []].map((path) => ({ path, count: totals.get(path)! })).sort((a, b) => b.count - a.count);
+  return byCount(workspaceDir).slice(0, 3).map((top) => {
+    let at = top;
+    for (let next = byCount(at.path)[0]; next && next.count >= at.count * 0.9; next = byCount(at.path)[0]) at = next;
+    return at;
+  });
+}
+
 const unreadable = (err: unknown): UntellableCause => ({ kind: "unreadable", code: (err as NodeJS.ErrnoException).code ?? String(err) });
+
+const most = (cause: UntellableCause) => "largest" in cause && cause.largest.length > 0 ? `, most of them in ${cause.largest[0]!.path}` : "";
 
 /** The words the model and the log get for a cause. Not translated. */
 function untellable(cause: UntellableCause): Pick<OwnerInstructions, "unresolvable" | "cause"> {
@@ -483,7 +562,8 @@ function untellable(cause: UntellableCause): Pick<OwnerInstructions, "unresolvab
     walking: () => `the workspace has more than ${MAX_FOLDERS} folders or ${MAX_ENTRIES} entries, and the look through them for the owner's instruction files has not finished yet`,
     folders: () => `the workspace has more than ${MAX_FOLDERS_IN_BACKGROUND} folders to look through for the owner's instruction files`,
     slow: () => `the look through the workspace for the owner's instruction files took longer than ${MAX_BACKGROUND_MS / 1000} s`,
-    imports: () => `the owner's instruction files import more than ${MAX_READ_FILES} files`,
+    readFiles: () => `there are more than ${MAX_READ_FILES} files to read for what the owner's instruction files import${most(cause)}`,
+    names: () => `the owner's instruction files hold more than ${MAX_NAMES} names after an @ that could each be an import${most(cause)}`,
     unreadable: () => `the owner's instruction files cannot be read (${(cause as { code: string }).code})`,
   }[cause.kind];
   return { unresolvable: words(), cause };
@@ -562,8 +642,8 @@ const importCaches = new Map<string, Map<string, FileImports>>();
  * that fails otherwise is untellable, and the set kept stays as it was.
  *
  * On every call that asks what a group may not write, so it is one stat per
- * file a pass reads (those files and what they import, at most
- * {@link MAX_READ_FILES}), and a read only of a file that changed. Never a walk:
+ * file and name (at most {@link MAX_READ_FILES} files and about
+ * {@link MAX_NAMES} names), and a read only of a file that changed. Never a walk:
  * a new instruction file waits for one.
  */
 function withImportsNow(key: string, kept: Kept, workspaceDir: string, home: string): OwnerInstructions {
@@ -637,7 +717,9 @@ function tellOnce(cause: LastingCause, words: string, workspaceDir: string): voi
 
 /** Is `path` (absolute) one of `found`'s files or imports? Compared as spelled and where each really lies, folded. */
 export function isOwnerInstructionPath(path: string, found: OwnerInstructions): boolean {
+  const places = new FolderPlaces();
   const both = (p: string) => {
+    if (places.absent(p)) return [foldPath(p)];
     const real = realResolve(p, "/", true);
     return real === null ? [foldPath(p)] : [foldPath(p), foldPath(real)];
   };

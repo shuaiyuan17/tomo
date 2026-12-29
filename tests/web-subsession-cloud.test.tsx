@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { History } from "../web/src/task-story-view.js";
-import { readStory } from "../web/src/task-story.js";
+import { RunsOn } from "../web/src/task-story-view.js";
 import { SubsessionCard } from "../web/src/tasks-panel.js";
 import { RowCard } from "../web/src/row-card.js";
 import { i18n } from "../web/src/i18n/index.js";
@@ -11,10 +10,9 @@ import type { SubsessionRecord } from "../src/agent/subsessions/types.js";
 import { taskRecord } from "./helpers/subsession-record.js";
 
 // A cloud task (Claude Managed Agents) shows a cloud next to its model name, in the rail and in its opened view.
-/** "So far" of a task nothing has been said to: it is open. */
-function OpenedHistory({ task }: { task: WebSubsession }) {
-  const detail = { ...task, brief: "Do it.", conversation: [] };
-  return <History id={task.id} task={task} detail={detail} story={readStory(undefined, detail)} />;
+/** What an opened task runs on, at the foot of what it is now. */
+function OpenedRunsOn({ task }: { task: WebSubsession }) {
+  return <RunsOn task={task} detail={{ ...task, brief: "Do it.", conversation: [] }} />;
 }
 
 describe("cloud tasks in the web UI", () => {
@@ -34,12 +32,12 @@ describe("cloud tasks in the web UI", () => {
     expect(noCap).toContain("Runs in the cloud (Claude Managed Agents) · $0.37 spent");
   });
 
-  it("marks it under the opened task's So far too", async () => {
+  it("marks it in the opened task too, where it says what it runs on", async () => {
     await i18n.changeLanguage("zh-Hans");
-    const view = renderToStaticMarkup(<OpenedHistory task={cloud} />);
+    const view = renderToStaticMarkup(<OpenedRunsOn task={cloud} />);
     expect(view).toContain("data-cloud");
     expect(view).toContain("在云端运行");
-    expect(renderToStaticMarkup(<OpenedHistory task={task()} />)).not.toContain("data-cloud");
+    expect(renderToStaticMarkup(<OpenedRunsOn task={task()} />)).not.toContain("data-cloud");
     await i18n.changeLanguage("en");
   });
 

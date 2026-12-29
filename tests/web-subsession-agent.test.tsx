@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { History } from "../web/src/task-story-view.js";
-import { readStory } from "../web/src/task-story.js";
+import { RunsOn } from "../web/src/task-story-view.js";
 import { SubsessionCard } from "../web/src/tasks-panel.js";
 import { RowCard } from "../web/src/row-card.js";
 import { i18n } from "../web/src/i18n/index.js";
@@ -10,10 +9,9 @@ import type { WebSubsession } from "../src/web/protocol.js";
 import { taskRecord } from "./helpers/subsession-record.js";
 
 // An agent CLI task (backend acp) shows its agent's label with a terminal, and that its quota is unknown, in the rail and in its opened view.
-/** "So far" of a task nothing has been said to: it is open. */
-function OpenedHistory({ task }: { task: WebSubsession }) {
-  const detail = { ...task, brief: "Do it.", conversation: [] };
-  return <History id={task.id} task={task} detail={detail} story={readStory(undefined, detail)} />;
+/** What an opened task runs on, at the foot of what it is now. */
+function OpenedRunsOn({ task }: { task: WebSubsession }) {
+  return <RunsOn task={task} detail={{ ...task, brief: "Do it.", conversation: [] }} />;
 }
 
 describe("agent CLI tasks in the web UI", () => {
@@ -33,12 +31,12 @@ describe("agent CLI tasks in the web UI", () => {
     expect(renderToStaticMarkup(<SubsessionCard task={task({ model: "claude-opus-5-5" })} onOpen={() => {}} />)).not.toContain("data-agent-cli");
   });
 
-  it("marks it under the opened task's So far too", async () => {
+  it("marks it in the opened task too, where it says what it runs on", async () => {
     await i18n.changeLanguage("zh-Hans");
-    const view = renderToStaticMarkup(<OpenedHistory task={codex} />);
+    const view = renderToStaticMarkup(<OpenedRunsOn task={codex} />);
     expect(view).toContain("data-agent-cli");
     expect(view).toContain("额度未知（计在你的 Codex 订阅里）");
-    expect(renderToStaticMarkup(<OpenedHistory task={task()} />)).not.toContain("data-agent-cli");
+    expect(renderToStaticMarkup(<OpenedRunsOn task={task()} />)).not.toContain("data-agent-cli");
     await i18n.changeLanguage("en");
   });
 

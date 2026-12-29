@@ -11,10 +11,10 @@ import { formatSize } from "./uploads.js";
 import { useToggleHeight } from "./motion.js";
 import { differentDay, messageDateTime, messageTime } from "./message-meta.js";
 import { compactionText, contextReading, planStepLook, showableTime, updateText } from "./subsessions.js";
-import { otherSteps, type PlanItem, type StoryItem, type StoryLine, type StoryReport, type TaskStory } from "./task-story.js";
+import { pastSteps, type Plan, type StoryLine, type StoryReport } from "./task-story.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 
-/** The parts of an opened task's page (subsession-view.tsx puts them together). */
+/** The parts of an opened task's page (subsession-split.tsx puts them together). */
 
 const CARD = "rounded-lg bg-card/70";
 const heading = "m-0 text-[10.5px] font-medium tracking-[0.08em] text-muted-foreground uppercase";
@@ -42,7 +42,7 @@ function FoldRow({ title, summary, open, onToggle, testId, plain = false, childr
   </div>;
 }
 
-function Section({ title, testId, children }: { title: string; testId?: string; children: ReactNode }) {
+export function Section({ title, testId, children }: { title: string; testId?: string; children: ReactNode }) {
   return <section aria-label={title} data-testid={testId}><p className={cn(heading, "mb-1.5")}>{title}</p>{children}</section>;
 }
 
@@ -61,8 +61,8 @@ export function Step({ look, text, result }: { look: StepLook; text: string; res
 }
 const DoneSteps = ({ steps }: { steps: readonly WebSubsessionDoneStep[] }) => <>{steps.map((step) => <Step key={`${step.at}\n${step.text}`} look="done" text={step.text} result={step.result} />)}</>;
 
-/** A round's plan: the steps done in one line, the current one, those ahead (greyed once the round is over). */
-const PlanCard = memo(function PlanCard({ plan, running }: { plan: PlanItem; running: boolean }) {
+/** The plan of the round under way: the steps done in one line, the current one, those ahead. */
+export const PlanCard = memo(function PlanCard({ plan, running }: { plan: Plan; running: boolean }) {
   const { t } = useTranslation("tasks");
   const [open, setOpen] = useState(false);
   const count = { done: plan.done.length, total: plan.done.length + plan.ahead.length };
@@ -74,7 +74,7 @@ const PlanCard = memo(function PlanCard({ plan, running }: { plan: PlanItem; run
       <Check aria-hidden="true" className="size-3 shrink-0" /><span className="min-w-0 flex-1">{t("subsession.plan.doneSteps", { count: plan.done.length })}</span>
       <ChevronDown aria-hidden="true" className={cn(chevron, !open && "-rotate-90")} /></button>
       <Reveal open={open}><ol className={cn(list, "mb-1.5")}><DoneSteps steps={plan.done} /></ol></Reveal></>}
-    {plan.ahead.length > 0 && <ol className={list}>{plan.ahead.map((step, i) => <Step key={`${step.text}\n${plan.ahead.slice(0, i).filter((other) => other.text === step.text).length}`} look={plan.live ? planStepLook(step.status, running) : "left"} text={step.text} />)}</ol>}
+    {plan.ahead.length > 0 && <ol className={list}>{plan.ahead.map((step, i) => <Step key={`${step.text}\n${plan.ahead.slice(0, i).filter((other) => other.text === step.text).length}`} look={planStepLook(step.status, running)} text={step.text} />)}</ol>}
   </section>;
 });
 
@@ -95,17 +95,16 @@ function ReportFiles({ id, files }: { id: string; files: readonly WebSubsessionA
     {pictures.length > 0 && <Lightbox src={viewing} pictures={pictures} onShow={setViewing} onClose={() => setViewing(undefined)} />}
   </div>;
 }
-const numbered = (report: StoryReport) => report.round === undefined ? i18n.t("tasks:subsession.report") : i18n.t("tasks:subsession.numberedReport", { round: report.round });
+export const numbered = (report: StoryReport) => report.round === undefined ? i18n.t("tasks:subsession.report") : i18n.t("tasks:subsession.numberedReport", { round: report.round });
 
-function ReportCard({ id, report, title }: { id: string; report: StoryReport; title: string }) {
+export function ReportCard({ id, report, title }: { id: string; report: StoryReport; title: string }) {
   return <section aria-label={title} tabIndex={-1} className={cn(CARD, "px-3 py-2.5")}>
     <div data-line="" className="mb-1.5 flex justify-between gap-2"><p className={heading}>{title}</p>{report.at !== undefined && <When at={report.at} />}</div>
     <Report id={id} report={report} /></section>;
 }
 
-function EarlierReport({ id, report, plain = false }: { id: string; report: StoryReport; plain?: boolean }) {
-  const [open, setOpen] = useState(false);
-  return <FoldRow title={numbered(report)} {...(report.at !== undefined && showableTime(report.at) ? { summary: shortTime(report.at) } : {})} open={open} onToggle={() => setOpen((v) => !v)} testId="subsession-earlier-report" plain={plain}><Report id={id} report={report} /></FoldRow>;
+export function EarlierReport({ id, report, open, onToggle, plain = false }: { id: string; report: StoryReport; open: boolean; onToggle: () => void; plain?: boolean }) {
+  return <FoldRow title={numbered(report)} {...(report.at !== undefined && showableTime(report.at) ? { summary: shortTime(report.at) } : {})} open={open} onToggle={onToggle} testId="subsession-earlier-report" plain={plain}><Report id={id} report={report} /></FoldRow>;
 }
 
 /** What a report asks of the owner. Once it no longer does, it greys at the height it had: its button only stops showing, and a keyboard that was on it goes to what follows, the report. */
@@ -119,7 +118,8 @@ export function Ask({ text, asks, button }: { text: string; asks: boolean; butto
       if (moved.current && at === moved.current.to) moved.current.from.focus({ preventScroll: true });
       moved.current = undefined;
     } else if (at instanceof HTMLElement && box.current?.contains(at) && at.matches(":focus-visible")) {
-      const to = box.current.nextElementSibling ?? box.current.closest("[tabindex]");
+      const next = box.current.nextElementSibling;
+      const to = (next?.matches("[tabindex]") ? next : next?.querySelector("[tabindex]")) ?? box.current.closest("[tabindex]");
       if (!(to instanceof HTMLElement)) return;
       moved.current = { from: at, to };
       to.focus({ preventScroll: true });
@@ -134,7 +134,7 @@ const meta = "mb-1 flex items-baseline gap-1.5 tracking-[0.02em] text-[10.5px] t
 export const OWNER_BUBBLE = "markdown ml-auto w-fit max-w-[92%] rounded-2xl rounded-tr-md bg-secondary px-3 py-2 text-[13px]! leading-relaxed!";
 const Time = ({ at }: { at: number }) => !showableTime(at) ? null : <time dateTime={new Date(at).toISOString()} title={messageDateTime(at)} className="tabular-nums">{messageTime(at)}</time>;
 
-function Entry({ id, entry }: { id: string; entry: Extract<StoryLine, { kind: "entry" }>["entry"] }) {
+export function Entry({ id, entry }: { id: string; entry: Extract<StoryLine, { kind: "entry" }>["entry"] }) {
   const { t } = useTranslation("tasks");
   if (entry.from === "owner") return <div data-from="owner" className="flex flex-col items-end">
     <div className={meta}><span className="font-medium text-foreground/80">{t("subsession.you")}</span><Time at={entry.at} /></div>
@@ -147,16 +147,6 @@ function Entry({ id, entry }: { id: string; entry: Extract<StoryLine, { kind: "e
     <div className={prose}><Text>{entry.text}</Text></div>
   </div>;
 }
-
-/** One item of the page. `asks`: the report still asks its question of the owner. `button`: the Done of a report, by its number. */
-export const StoryRow = memo(function StoryRow({ id, item, running, asks, button }: { id: string; item: StoryItem; running: boolean; asks: boolean; button: (report: number) => ReactNode }) {
-  useTranslation();
-  if (item.kind === "plan") return <PlanCard plan={item} running={running} />;
-  if (item.kind === "entry") return <Entry id={id} entry={item.entry} />;
-  if (item.folded) return <EarlierReport id={id} report={item.report} />;
-  return <div className="flex flex-col gap-3">{item.action !== undefined && <Ask text={item.action} asks={asks} button={item.asked !== undefined && button(item.asked)} />}
-    <ReportCard id={id} report={item.report} title={i18n.t("tasks:subsession.report")} /></div>;
-});
 
 /** Updates shown before "show all". */
 const UPDATES_SHOWN = 3;
@@ -190,10 +180,11 @@ export function Updates({ updates, compactions }: { updates?: WebSubsessionUpdat
   if (lines.length === 0) return null;
   const at = lines.findIndex((line) => line.key === last);
   const keep = at < 0 ? UPDATES_SHOWN : Math.max(UPDATES_SHOWN, at + 1);
-  const row = ({ key, kind, at: when, text }: UpdateLine) => { const quiet = kind === "milestone" || kind === "compaction"; return <li key={key} data-line="" data-kind={kind} className="flex items-start gap-2 text-[12.5px] leading-snug">
+  const row = ({ key, kind, at: when, text }: UpdateLine) => { const quiet = kind === "milestone" || kind === "compaction"; return <li key={key} data-line="" data-kind={kind} className="flex flex-wrap items-start gap-x-2 text-[12.5px] leading-snug">
     <span aria-hidden="true" className={cn("mx-[4px] mt-[6px] size-1 shrink-0 rounded-full", quiet ? "bg-muted-foreground/50" : "bg-primary/70")} />
-    <span className={cn("min-w-0 flex-1 [overflow-wrap:anywhere]", quiet ? "text-muted-foreground" : "text-foreground/85", kind === "compaction" && "tabular-nums")}>{text}</span>
-    <When at={when} />
+    <span className={cn("min-w-[min(11em,100%)] flex-1 [overflow-wrap:anywhere]", quiet ? "text-muted-foreground" : "text-foreground/85", kind === "compaction" && "tabular-nums")}>{text}</span>
+    {/* A long date (another day's) that leaves the text no room goes under it, at the line's end. */}
+    <When at={when} className="ml-auto" />
   </li>; };
   return <Section title={t("subsession.updates.heading")} testId="subsession-updates">
     <ol className={list}>{lines.slice(0, keep).map(row)}</ol>
@@ -226,38 +217,36 @@ function Clamped({ title, testId, clamp, text, children }: { title: string; test
   </Section>;
 }
 
-/** "Brief, 3 decisions, 1 message", or of a task that had ended "All 5 steps done, 2 messages". */
-function historySummary(story: TaskStory, detail: Pick<WebSubsessionDetail, "updates" | "doneSteps" | "plan">): string {
-  const t = i18n.getFixedT(null, "tasks");
-  const reports = story.before.flatMap((line) => line.kind === "report" ? [line.report] : []);
-  const messages = story.before.length - reports.length;
-  const steps = otherSteps(story, detail), total = steps.done.length + steps.left.length;
-  const decisions = (detail.updates ?? []).filter((update) => update.kind === "update").length;
-  const parts: string[] = [];
-  if (story.openedEnded && reports.length > 0) parts.push(reports.length === 1 ? numbered(reports[0]!) : t("subsession.history.reports", { count: reports.length }));
-  if (story.openedEnded && total > 0) parts.push(steps.left.length > 0 ? t("subsession.history.someDone", { done: steps.done.length, total }) : reports.length > 0 ? t("subsession.history.steps", { count: total }) : t("subsession.history.allDone", { count: total }));
-  else if (parts.length === 0) { parts.push(t("subsession.history.brief")); if (decisions > 0) parts.push(t("subsession.history.decisions", { count: decisions })); }
-  if (messages > 0) parts.push(t("subsession.history.messages", { count: messages }));
-  return parts.join(t("subsession.history.separator"));
+/** The steps behind it (earlier rounds', all of an ended task's, with those left undone), in one line that opens in place. */
+export function PastSteps({ detail }: { detail: WebSubsessionDetail }) {
+  const { t } = useTranslation("tasks");
+  const [open, setOpen] = useState(false);
+  const steps = pastSteps(detail), total = steps.done.length + steps.left.length;
+  if (total === 0) return null;
+  return <FoldRow title={t("subsession.split.pastSteps")} summary={steps.left.length > 0 ? t("subsession.history.someDone", { done: steps.done.length, total }) : t("subsession.plan.doneSteps", { count: total })}
+    open={open} onToggle={() => setOpen((v) => !v)} testId="subsession-steps" plain>
+    <ol className={list}><DoneSteps steps={steps.done} />{steps.left.map((text, i) => <Step key={`left ${i}`} look="left" text={text} />)}</ol></FoldRow>;
 }
 
-/** What came before what the page is about, in one line that opens in place: the brief, the steps, the decisions, what was said, what it runs on. */
-export const History = memo(function History({ id, story, detail, task }: { id: string; story: TaskStory; detail: WebSubsessionDetail; task: WebSubsession }) {
+/** What the task was asked to do, with the owner's words it came from: its first lines, the rest on Show more. */
+export function Brief({ detail }: { detail: WebSubsessionDetail }) {
   const { t } = useTranslation("tasks");
-  const [open, setOpen] = useState(story.bare);
-  const steps = otherSteps(story, detail);
+  return <Clamped title={t("brief.heading")} testId="subsession-brief" clamp="line-clamp-3" text={`${detail.quote?.join("\n") ?? ""}${detail.brief}`}>
+    {detail.quote && <blockquote className="m-0 mb-2 text-muted-foreground"><Text breaks>{`“${detail.quote.join("\n")}”`}</Text></blockquote>}
+    <div className="markdown text-[12.5px]! leading-relaxed!"><Text>{detail.briefTruncated ? t("brief.truncated", { text: detail.brief }) : detail.brief}</Text></div></Clamped>;
+}
+
+export function Checkpoint({ detail }: { detail: WebSubsessionDetail }) {
+  const { t } = useTranslation("tasks");
+  return detail.checkpoint ? <Clamped title={t("subsession.checkpoint.heading")} testId="subsession-checkpoint" clamp="line-clamp-3" text={detail.checkpoint}><Text breaks>{detail.checkpoint}</Text></Clamped> : null;
+}
+
+/** What it runs on: its model, where (a cloud, another agent), and how full its context is. */
+export function RunsOn({ task, detail }: { task: WebSubsession; detail: WebSubsessionDetail }) {
+  const { t } = useTranslation("tasks");
   const context = contextReading(detail.context);
-  return <FoldRow title={t("subsession.history.heading")} summary={historySummary(story, detail)} open={open} onToggle={() => setOpen((v) => !v)} testId="subsession-history">
-    <Clamped title={t("brief.heading")} clamp="line-clamp-8" text={`${detail.quote?.join("\n") ?? ""}${detail.brief}`}>
-      {detail.quote && <blockquote className="m-0 mb-2 text-muted-foreground"><Text breaks>{`“${detail.quote.join("\n")}”`}</Text></blockquote>}
-      <div className="markdown text-[12.5px]! leading-relaxed!"><Text>{detail.briefTruncated ? t("brief.truncated", { text: detail.brief }) : detail.brief}</Text></div></Clamped>
-    {steps.done.length + steps.left.length > 0 && <Section title={t("subsession.history.steps")} testId="subsession-steps"><ol className={list}><DoneSteps steps={steps.done} />{steps.left.map((text, i) => <Step key={`left ${i}`} look="left" text={text} />)}</ol></Section>}
-    <Updates updates={detail.updates} compactions={detail.compactions} />
-    {detail.checkpoint && <Clamped title={t("subsession.checkpoint.heading")} testId="subsession-checkpoint" clamp="line-clamp-3" text={detail.checkpoint}><Text breaks>{detail.checkpoint}</Text></Clamped>}
-    {story.before.length > 0 && <Section title={t("subsession.history.said")} testId="subsession-said"><ol className="m-0 flex list-none flex-col gap-3 p-0">
-      {story.before.map((line) => <li key={line.key} className="min-w-0">{line.kind === "report" ? <EarlierReport id={id} report={line.report} plain /> : <Entry id={id} entry={line.entry} />}</li>)}</ol></Section>}
-    {(task.model || task.backend || context) && <p className="m-0 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground" data-testid="subsession-runs-on"><ModelBadge model={task.model} className="ml-0"
-      {...(task.backend === "managed" ? { cloud: { ...(task.spentUsd !== undefined ? { spentUsd: task.spentUsd } : {}), ...(task.budgetUsd !== undefined ? { budgetUsd: task.budgetUsd } : {}) } } : {})}
-      {...(task.agent ? { agent: task.agent } : {})} />{context && <span className="tabular-nums">{t("subsession.context.reading", { reading: context.text })}</span>}</p>}
-  </FoldRow>;
-});
+  if (!task.model && !task.backend && !context) return null;
+  return <p className="m-0 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground" data-testid="subsession-runs-on"><ModelBadge model={task.model} className="ml-0"
+    {...(task.backend === "managed" ? { cloud: { ...(task.spentUsd !== undefined ? { spentUsd: task.spentUsd } : {}), ...(task.budgetUsd !== undefined ? { budgetUsd: task.budgetUsd } : {}) } } : {})}
+    {...(task.agent ? { agent: task.agent } : {})} />{context && <span className="tabular-nums">{t("subsession.context.reading", { reading: context.text })}</span>}</p>;
+}

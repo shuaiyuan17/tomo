@@ -36,14 +36,15 @@ const open = async (summary: WebSubsession, over: Partial<WebSubsessionDetail> =
 const q = (testid: string) => host.querySelector<HTMLElement>(`[data-testid=${testid}]`);
 
 const press = (el: Element | null | undefined) => act(async () => { (el as HTMLElement).click(); });
-const openHistory = () => press(q("subsession-history")!.querySelector("button"));
+/** A tab is chosen as the pointer goes down on it. */
+const choose = (tab: "status" | "talk") => act(async () => { q(`subsession-tab-${tab}`)!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })); });
 
-// How full an opened task's context window is: under "So far", and on its state line once it is filling up.
+// How full an opened task's context window is: at the foot of what the task is now, and on its state line once it is filling up.
 describe("a task's context usage in its opened view", () => {
-  it("is under So far with what the task runs on, not on the state line", async () => {
+  it("is with what the task runs on, at the foot of what it is now, not on the state line", async () => {
     await open(task({ context: { used: 222_000, max: 1_000_000 } }), { conversation: [{ seq: 1, at: 5, from: "owner", kind: "message", text: "Go on" }] });
     expect(q("subsession-context")).toBeNull();
-    await openHistory();
+    expect(q("subsession-status-scroll")!.querySelector("[data-status-parts]")!.lastElementChild).toBe(q("subsession-runs-on"));
     expect(q("subsession-runs-on")!.textContent).toContain("Context: 222k / 1M");
     expect(q("subsession-runs-on")!.textContent).toContain("Opus 5.5");
   });
@@ -66,7 +67,7 @@ describe("a task's context usage in its opened view", () => {
 
 // Each compaction is a line of "Decisions and updates", where it happened among them.
 describe("a task's compactions among its decisions and updates", () => {
-  const texts = (html: string) => [...html.matchAll(/<li[^>]*data-kind="([a-z]+)"[^>]*>.*?<span class="min-w-0[^"]*">(.*?)<\/span>/g)].map((m) => [m[1], m[2]]);
+  const texts = (html: string) => [...html.matchAll(/<li[^>]*data-kind="([a-z]+)"[^>]*>.*?<span class="min-w-[^"]*">(.*?)<\/span>/g)].map((m) => [m[1], m[2]]);
   it("stand in time order, newest first, each with its sizes", async () => {
     await act(async () => root.render(<Updates updates={[{ at: 30, kind: "update", text: "Chose B" }, { at: 10, kind: "update", text: "Read the code" }]}
       compactions={[{ at: 5, by: "auto", before: 368_000, after: 40_000 }, { at: 20, by: "main", before: 222_000 }, { at: 40, by: "limit" }]} />));
@@ -97,7 +98,9 @@ describe("what an opened task asks", () => {
     expect(ask.querySelector("p")!.textContent).toBe("Review PR #3 and merge it");
     expect(ask.querySelector("p")!.className).toContain("text-[13px]");
     expect(q("subsession-state")!.textContent).toMatch(/^Needs you/);
-    expect(ask.nextElementSibling!.getAttribute("aria-label")).toBe("Report");
+    // The report follows it, under its number.
+    expect(ask.nextElementSibling).toBe(q("subsession-report"));
+    expect(q("subsession-report")!.querySelector("section")!.getAttribute("aria-label")).toBe("Report 2");
     expect(ask.querySelector("[data-testid=subsession-done]")!.textContent).toBe("Done");
   });
   it("once done, it stays, greyed: its button can be neither seen nor pressed, and keeps its room", async () => {
@@ -137,13 +140,16 @@ describe("what an opened task asks", () => {
   });
 });
 
-// The page, top to bottom: "So far", then what it is about, in the order it was said.
+// The page under its header, in two parts: what the task is now, and what was said.
 describe("an opened task's page", () => {
-  const rows = () => [...host.querySelectorAll("[data-testid=subsession-scroll] > ol > li")].map((li) => {
-    const el = li.hasAttribute("data-testid") ? li : li.firstElementChild!, inner = el.querySelector("section[aria-label]");
-    return el.getAttribute("data-testid") ?? el.getAttribute("data-from") ?? (el.getAttribute("aria-label") ?? inner?.getAttribute("aria-label"));
-  });
+  /** What the task is now, top to bottom. */
+  const status = () => [...q("subsession-status-scroll")!.querySelector("[data-status-parts]")!.children].map((el) => el.getAttribute("data-testid"));
+  /** What was said: who said each thing, and the markers among them. */
+  const talk = () => [...host.querySelectorAll("[data-testid=subsession-scroll] > ol > li")].map((li) => li.getAttribute("data-testid") ?? li.firstElementChild?.getAttribute("data-from") ?? li.firstElementChild?.getAttribute("data-marker") ?? "nothing");
+  const tab = () => host.querySelector("[role=tab][aria-selected=true]")!.firstChild!.textContent;
   const last = () => host.querySelector("[data-testid=subsession-scroll] > ol > li:last-child")!;
+  const report = () => q("subsession-report")!;
+  const pill = (round: number) => report().querySelector<HTMLElement>(`[data-report-pill="${round}"]`)!;
   const said = [{ seq: 1, at: 5, from: "owner" as const, kind: "message" as const, text: "Go on" }];
   const done = task({ status: "finished", working: false });
   const first = { report: "All done.", reportRound: 1, reportAfter: 1, conversation: said };
@@ -153,65 +159,134 @@ describe("an opened task's page", () => {
     await act(async () => { box.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
   };
 
-  it("of a finished task: its report; the brief, the steps and what was said before are in one line that opens", async () => {
+  it("of a finished task opens on what it is now: its report first, the steps behind it in one line, its brief; the conversation has a marker where the report was made, not its text", async () => {
     await open(done, { ...first, doneSteps: [{ at: 2, text: "Read the README", result: "It is a CLI" }] });
-    expect(rows()).toEqual(["subsession-history", "Report"]);
-    expect(q("subsession-history")!.textContent).toBe("So farIts step done, 1 message");
-    await openHistory();
-    const history = q("subsession-history")!;
-    expect(history.querySelector("section[aria-label=Brief]")!.textContent).toContain("Read it and say what it is for.");
+    expect(tab()).toBe("Now");
+    expect(status()).toEqual(["subsession-report", "subsession-steps", "subsession-brief", "subsession-runs-on"]);
+    expect(report().textContent).toContain("All done.");
+    // One report: nothing to choose between.
+    expect(report().querySelector("[data-report-pill]")).toBeNull();
+    expect(q("subsession-steps")!.textContent).toBe("Steps so far1 step done");
+    await press(q("subsession-steps")!.querySelector("button"));
     expect(q("subsession-steps")!.textContent).toContain("Read the README · It is a CLI");
-    expect(q("subsession-said")!.textContent).toContain("Go on");
+    expect(q("subsession-brief")!.textContent).toContain("Read it and say what it is for.");
+    expect(talk()).toEqual(["owner", "report"]);
+    expect(last().textContent).toContain("Report 1");
+    expect(q("subsession-scroll")!.textContent).not.toContain("All done.");
+    // Both parts are there, one of them shown.
+    expect([q("subsession-status")!.className.includes("hidden"), q("subsession-talk")!.className.includes("hidden")]).toEqual([false, true]);
+    await choose("talk");
+    expect(tab()).toBe("Conversation");
+    expect([q("subsession-status")!.className.includes("hidden"), q("subsession-talk")!.className.includes("hidden")]).toEqual([true, false]);
+    // The marker leads to the report.
+    await press(last().querySelector("button"));
+    expect(tab()).toBe("Now");
   });
-  it("of a working one: the owner's last words, then its plan, the steps done in one line", async () => {
+  it("of a working one that was talked to opens on the conversation, with one line over it that says the step it is on and opens the plan in place", async () => {
     await open(task(), { conversation: said, doneSteps: [{ at: 2, text: "Read the README" }], plan: [{ text: "Write it up", status: "in_progress" }, { text: "Send it", status: "pending" }] });
-    expect(rows()).toEqual(["subsession-history", "owner", "subsession-plan"]);
-    const plan = q("subsession-plan")!;
+    expect(tab()).toBe("Conversation");
+    expect(talk()).toEqual(["owner"]);
+    const now = q("subsession-now")!;
+    expect(now.dataset.now).toBe("step");
+    expect(now.textContent).toBe("Step 2 of 3Write it up");
+    // Closed until it is pressed; open, the plan is under the line and the conversation is not moved.
+    expect(now.querySelector("button")!.getAttribute("aria-expanded")).toBe("false");
+    expect(q("subsession-now-plan")).toBeNull();
+    await press(now.querySelector("button"));
+    expect(now.querySelector("button")!.getAttribute("aria-expanded")).toBe("true");
+    expect(q("subsession-now-plan")!.className).toContain("absolute");
+    expect(q("subsession-now-plan")!.textContent).toContain("Send it");
+    expect(tab()).toBe("Conversation");
+    // A press elsewhere, Escape, or a second press closes it.
+    await act(async () => { host.querySelector("textarea")!.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    expect(q("subsession-now-plan")).toBeNull();
+    await press(now.querySelector("button"));
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(q("subsession-now-plan")).toBeNull();
+    await press(now.querySelector("button"));
+    await press(now.querySelector("button"));
+    expect(q("subsession-now-plan")).toBeNull();
+    // What it is now starts with the plan: the steps done in one line.
+    expect(status()).toEqual(["subsession-plan", "subsession-brief", "subsession-runs-on"]);
+    const plan = q("subsession-status")!.querySelector<HTMLElement>("[data-testid=subsession-plan]")!;
     expect(plan.textContent).toContain("1 step done");
     expect(plan.textContent).not.toContain("Read the README");
     expect(plan.textContent).toContain("1 of 3 steps done");
     await press(plan.querySelector("button"));
     expect(plan.textContent).toContain("Read the README");
   });
-  it("with nothing said yet, opens So far: the brief is all there is", async () => {
+  it("with nothing said yet, opens on what it is now: the brief is all there is, and the conversation says it is empty", async () => {
     await open(task());
-    expect(rows()).toEqual(["subsession-history"]);
-    expect(q("subsession-history")!.textContent).toContain("Read it and say what it is for.");
+    expect(tab()).toBe("Now");
+    expect(status()).toEqual(["subsession-brief", "subsession-runs-on"]);
+    expect(talk()).toEqual(["nothing"]);
+    expect(q("subsession-now")).toBeNull();
   });
-  it("says a sent message is with the task, and that it looks at it, until it answers", async () => {
+  it("over the conversation, what the task asks comes before its step, and leads to where its button is", async () => {
+    await open(task({ status: "finished", working: false, ownerAction: "Merge #3", reportSeq: 1 }), first);
+    await choose("talk");
+    expect(q("subsession-now")!.dataset.now).toBe("ask");
+    expect(q("subsession-now")!.textContent).toBe("Merge #3");
+    expect(q("subsession-now")!.querySelector("button")!.hasAttribute("aria-expanded")).toBe(false);
+    await press(q("subsession-now")!.querySelector("button"));
+    expect(tab()).toBe("Now");
+    expect(status().slice(0, 2)).toEqual(["subsession-ask", "subsession-report"]);
+  });
+  it("a message sent is shown at the end of the conversation; a report that comes is a marker there, and never takes the one being read from under its reader", async () => {
     read.detail = detailOf(done, first);
     let sent: (task: WebSubsession) => void = () => {};
     const view = (summary: WebSubsession, revision: number) => <SubsessionView key="write" summary={summary} revision={revision} onBack={() => {}} send={() => new Promise<WebSubsession>((resolve) => { sent = resolve; })} />;
+    const reads = async (summary: WebSubsession, over: Partial<WebSubsessionDetail>) => { read.detail = detailOf(summary, over); await act(async () => { root.render(view(summary, summary.revision)); }); await act(async () => {}); };
     await act(async () => { root.render(view(done, 1)); });
+    expect(tab()).toBe("Now");
     await write("One more thing");
-    expect(rows()).toHaveLength(3);
+    // Sent from what it is now: the conversation is shown, the message at its end.
+    expect(tab()).toBe("Conversation");
+    expect(talk()).toEqual(["owner", "report", "owner"]);
     expect(last().textContent).toContain("One more thing");
     const conversation = [...said, { seq: 2, at: 6, from: "owner" as const, kind: "message" as const, text: "One more thing" }];
     read.detail = detailOf({ ...done, revision: 2 }, { ...first, conversation });
     await act(async () => { sent({ ...done, revision: 2 }); });
     // The send, the bubble marked sent, then the read it asks for.
     for (let i = 0; i < 5; i++) await act(async () => {});
-    expect(rows()).toEqual(["subsession-history", "Report", "owner", "subsession-answering"]);
+    expect(talk()).toEqual(["owner", "report", "owner", "subsession-answering"]);
     expect(last().textContent).toBe(i18n.t("tasks:subsession.sent"));
-    read.detail = detailOf({ ...done, answering: true, revision: 3 }, { ...first, conversation });
-    await act(async () => { root.render(view({ ...done, answering: true, revision: 3 }, 3)); });
-    await act(async () => {});
+    await reads({ ...done, answering: true, revision: 3 }, { ...first, conversation });
     expect(last().textContent).toBe("Looking at it");
-    // It reports again while the page is open: the new report is last, and the old one stays where it was, open.
-    read.detail = detailOf({ ...done, revision: 4 }, { conversation, report: "Done again.", reportRound: 2, reportAfter: 2, pastReports: [{ round: 1, after: 1, text: "All done." }] });
-    await act(async () => { root.render(view({ ...done, revision: 4 }, 4)); });
-    await act(async () => {});
-    expect(rows()).toEqual(["subsession-history", "Report", "owner", "Report"]);
-    expect(last().textContent).toContain("Done again.");
-    expect(host.textContent).toContain("All done.");
-    // Opened again: it is about the new one, and the old one is a line under So far.
-    await open({ ...done, revision: 4 }, { conversation, report: "Done again.", reportRound: 2, reportAfter: 2, pastReports: [{ round: 1, after: 1, text: "All done." }] });
-    expect(rows()).toEqual(["subsession-history", "Report"]);
-    expect(q("subsession-history")!.textContent).toBe("So farReport 1, 2 messages");
-    await openHistory();
-    expect([...q("subsession-said")!.querySelectorAll("ol > li")].map((li) => li.textContent)).toEqual([expect.stringContaining("Go on"), "Report 1", expect.stringContaining("One more thing")]);
-    await press(q("subsession-earlier-report")!.querySelector("button"));
-    expect(q("subsession-earlier-report")!.textContent).toContain("All done.");
+    // It reports again while the conversation is shown: a marker at its end, and the tab of the other part says so.
+    const two = { conversation, report: "Done again.", reportRound: 2, reportAfter: 2, pastReports: [{ round: 1, after: 1, text: "All done." }] };
+    await reads({ ...done, revision: 4 }, two);
+    expect(talk()).toEqual(["owner", "report", "owner", "report"]);
+    expect(last().textContent).toContain("Report 2");
+    expect(q("subsession-scroll")!.textContent).not.toContain("Done again.");
+    expect(q("subsession-unseen")).not.toBeNull();
+    expect(q("subsession-tab-status")!.textContent).toBe("NowNew report");
+    // Nobody was reading the old one: the new one is what is shown, the old one a press away.
+    await choose("status");
+    expect(q("subsession-unseen")).toBeNull();
+    expect(report().dataset.round).toBe("2");
+    expect(report().textContent).toContain("Done again.");
+    expect([...report().querySelectorAll("[data-report-pill]")].map((el) => [el.textContent, el.getAttribute("aria-pressed")])).toEqual([["Report 2", "true"], ["Report 1", "false"]]);
+    // A third comes while the second is being read: the second stays, and the third is offered beside it.
+    const three = { conversation, report: "Third time.", reportRound: 3, reportAfter: 2, pastReports: [...two.pastReports, { round: 2, after: 2, text: "Done again." }] };
+    await reads({ ...done, revision: 5 }, three);
+    expect(report().dataset.round).toBe("2");
+    expect(report().textContent).toContain("Done again.");
+    expect(report().textContent).not.toContain("Third time.");
+    expect(pill(3).textContent).toBe("Report 3New report");
+    expect(q("subsession-unseen")).toBeNull();
+    // An older one chosen by hand stays as well, through a fourth.
+    await press(pill(1));
+    expect(report().textContent).toContain("All done.");
+    await reads({ ...done, revision: 6 }, { conversation, report: "Fourth.", reportRound: 4, reportAfter: 2, pastReports: [...three.pastReports, { round: 3, after: 2, text: "Third time." }] });
+    expect(report().dataset.round).toBe("1");
+    expect(pill(4).textContent).toBe("Report 4New report");
+    await press(pill(4));
+    expect(report().textContent).toContain("Fourth.");
+    expect(pill(4).textContent).toBe("Report 4");
+    // Opened again: the latest.
+    await open({ ...done, revision: 6 }, { conversation, report: "Fourth.", reportRound: 4, reportAfter: 2, pastReports: [...three.pastReports, { round: 3, after: 2, text: "Third time." }] });
+    expect(report().dataset.round).toBe("4");
   });
   it("draws none of its rows again when only the list was read again", async () => {
     read.detail = detailOf(done, first);

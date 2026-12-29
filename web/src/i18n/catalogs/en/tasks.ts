@@ -48,11 +48,8 @@ export const tasks = {
       compacted: "Compacted: {{sizes}}", compactedNoSizes: "Compacted",
     },
     plan: { heading: "Plan", inProgress: "In progress", pending: "Not started", done: "Done", left: "Not done", count: "{{done}} of {{total}} steps done", doneSteps_one: "{{count}} step done", doneSteps_other: "{{count}} steps done" },
-    history: {
-      heading: "So far", steps: "Steps", said: "Conversation", separator: ", ", brief: "Brief", decisions_one: "{{count}} decision", decisions_other: "{{count}} decisions",
-      messages_one: "{{count}} message", messages_other: "{{count}} messages", reports_one: "{{count}} report", reports_other: "{{count}} reports", steps_one: "{{count}} step", steps_other: "{{count}} steps",
-      allDone_one: "Its step done", allDone_other: "All {{count}} steps done", someDone: "{{done}} of {{total}} steps done",
-    },
+    split: { status: "Now", talk: "Conversation", reports: "Reports", planChanged: "Plan changed", pastSteps: "Steps so far", stepOf: "Step {{at}} of {{total}}", newPlan: "New plan", asksYou: "A question for you", empty: "Nothing said yet." },
+    history: { someDone: "{{done}} of {{total}} steps done" },
     looking: "Looking at it", newReport: "New report",
     updates: {
       planChanged: "Plan changed: {{reason}}", withReason: "{{label}}: {{reason}}", heading: "Decisions and updates", more: "Show all ({{count}})", fewer: "Show fewer",

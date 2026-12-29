@@ -70,7 +70,7 @@ it("opens a report's files: a picture in the viewer, text and a PDF in the previ
 
   await page.getByRole("button", { name: /^Tasks/ }).click();
   await rail().locator('[data-subsession-row="s1"]').getByRole("button").click();
-  const shown = rail().getByRole("region", { name: "Report" }).getByTestId("subsession-attachments");
+  const shown = rail().getByRole("region", { name: "Report 2", exact: true }).getByTestId("subsession-attachments");
   await browserExpect(shown.locator("[data-file-card]")).toHaveCount(3);
 
   await shown.getByRole("button", { name: "Open image" }).click();
@@ -100,11 +100,9 @@ it("opens a report's files: a picture in the viewer, text and a PDF in the previ
   await shown.locator("[data-file-card]").filter({ hasText: "数据.zip" }).getByRole("button", { name: "Download 数据.zip" }).last().click();
   expect(readFileSync((await (await download).path())!, "utf8")).toBe("zipped");
 
-  // The report it replaced keeps its own file, under "So far" on a fresh visit.
-  const past = rail().getByTestId("subsession-earlier-report");
-  await rail().getByRole("button", { name: /^So far/ }).click();
-  await past.getByRole("button").first().click();
-  await past.getByRole("button", { name: "Preview first.md" }).click();
+  // The report it replaced keeps its own file: a press on its number shows it in the latest one's place.
+  await rail().getByRole("button", { name: "Report 1", exact: true }).click();
+  await rail().getByRole("region", { name: "Report 1", exact: true }).getByRole("button", { name: "Preview first.md" }).click();
   await browserExpect(preview.locator("[data-preview-markdown] h1")).toHaveText("First");
 });
 

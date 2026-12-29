@@ -35,10 +35,11 @@ export interface Space {
 const INDEX_FILE = "spaces.json";
 const INSTRUCTIONS_FILE = "INSTRUCTIONS.md";
 
-export type SpaceErrorCode = "space_not_found" | "space_title_invalid" | "space_icon_invalid" | "space_limit" | "space_instructions_too_large" | "space_changed" | "space_store_unreadable";
+export type SpaceErrorCode = "space_not_found" | "space_title_invalid" | "space_icon_invalid" | "space_limit" | "space_instructions_too_large" | "space_changed" | "space_store_unreadable" | "space_has_tasks";
 
 export class SpaceError extends Error {
-  constructor(readonly code: SpaceErrorCode) {
+  /** `detail`: what the refusal counts, for the page to say. */
+  constructor(readonly code: SpaceErrorCode, readonly detail?: Readonly<Record<string, string>>) {
     super(code);
     this.name = "SpaceError";
   }

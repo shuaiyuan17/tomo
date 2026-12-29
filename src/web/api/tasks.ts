@@ -27,12 +27,13 @@ export async function taskAction({ req, res, params, rpc, requireOwner, namedEpo
 }
 
 /**
- * `?groups=1`: the client knows a group's task (`WebSubsession.group`) and asks for them too. A
- * client that does not say so is shown, and may write to, the owner's own tasks only: an older one
- * would take a group's task for the owner's.
+ * `?groups=1`: the client knows a group's task (`WebSubsession.group`) and asks for them too;
+ * `?projects=1`, the same for a project's (`WebSubsession.parent`). A client that does not say so
+ * is shown, and may write to, the owner's own tasks only: an older one would take another
+ * session's task for the owner's.
  */
-function withGroups(url: URL): { groups?: true } {
-  return url.searchParams.get("groups") === "1" ? { groups: true } : {};
+function withGroups(url: URL): { groups?: true; projects?: true } {
+  return { ...(url.searchParams.get("groups") === "1" ? { groups: true as const } : {}), ...(url.searchParams.get("projects") === "1" ? { projects: true as const } : {}) };
 }
 
 /** `?q=`: the tasks matching it, older ones included (a client's search). Cut, not refused: a search field is typed into. */

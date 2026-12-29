@@ -60,10 +60,11 @@ beforeEach(async () => {
       if (input.method === "usage") return channel.usage(input.refresh);
       if (input.method === "voice") return channel.voiceSettings();
       if (input.method === "voice-language") return channel.setVoiceLanguage(input.language);
-      if (input.method === "subsessions") return channel.subsessionList(input.query, input.groups ? { groups: true } : {});
-      if (input.method === "subsession") return channel.subsession(input.id, input.groups ? { groups: true } : {});
-      if (input.method === "subsession-message") return channel.messageSubsession(input.id, input.input, input.groups ? { groups: true } : {});
-      if (input.method === "subsession-done") return channel.markSubsessionDone(input.id, input.input, input.groups ? { groups: true } : {});
+      const asked = (of: { groups?: true; projects?: true }) => ({ ...(of.groups ? { groups: true } : {}), ...(of.projects ? { projects: true } : {}) });
+      if (input.method === "subsessions") return channel.subsessionList(input.query, asked(input));
+      if (input.method === "subsession") return channel.subsession(input.id, asked(input));
+      if (input.method === "subsession-message") return channel.messageSubsession(input.id, input.input, asked(input));
+      if (input.method === "subsession-done") return channel.markSubsessionDone(input.id, input.input, asked(input));
       snapshots++;
       return { snapshot: channel.snapshot(), replay: input.method === "snapshot" && input.cursor ? channel.events.after(input.cursor) : null };
     } });
@@ -488,6 +489,13 @@ describe("local HTTP boundary", () => {
     expect(get.mock.calls.map(([, scope]) => scope)).toEqual([{}, {}]);
     await call("/api/v1/subsessions/s1?groups=1");
     expect(get).toHaveBeenLastCalledWith("s1", { groups: true });
+    // The projects' tasks likewise (`?projects=1`), on their own or with the groups'.
+    await call("/api/v1/subsessions?projects=1");
+    await call("/api/v1/subsessions?groups=1&projects=1");
+    await call("/api/v1/subsessions?projects=yes");
+    expect(list.mock.calls.slice(7)).toEqual([[undefined, { projects: true }], [undefined, { groups: true, projects: true }], [undefined, {}]]);
+    await call("/api/v1/subsessions/s1?projects=1");
+    expect(get).toHaveBeenLastCalledWith("s1", { projects: true });
     for (const bad of ["dm:owner", "task:s1", "s0", "..%2Fs1"]) expect((await call(`/api/v1/subsessions/${bad}`)).status).toBe(404);
     const post = (path: string, body: unknown) => web.send("POST", `/api/v1/subsessions/${path}/messages`, body);
     const requestId = randomUUID();
@@ -555,6 +563,8 @@ describe("local HTTP boundary", () => {
     const img = { "x-tomo-request": undefined, "sec-fetch-dest": "image" };
     const shown = await call(`/api/v1/subsessions/s1/attachments/${picture}?groups=1`, { headers: img });
     expect(shown.status).toBe(200);
+    for (const asking of ["projects=1", "groups=1&projects=1"]) expect((await call(`/api/v1/subsessions/s1/attachments/${picture}?${asking}`, { headers: img })).status, asking).toBe(200);
+    expect((await call(`/api/v1/subsessions/s1/attachments/${picture}?projects=1&x=1`, { headers: img })).status).toBe(403);
     expect(shown.headers["content-type"]).toBe("image/png");
     expect(shown.headers["content-disposition"]).toBeUndefined();
     expect((await call(`/api/v1/subsessions/s1/attachments/${picture}`, { headers: { ...img, "sec-fetch-dest": "document" } })).status).toBe(403);

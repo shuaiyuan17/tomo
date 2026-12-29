@@ -20,7 +20,7 @@ interface Init { type: "init"; options: WebDataOptions & { port: number; assetsD
   /** Test-only seam: the command run in place of `ego-browser nodejs` for a takeover's bridge. */
   takeoverBridge?: string[] } }
 type Message = Init | { type: "ping" } | { type: "event"; value: EventEnvelope }
-  | { type: "result"; id: number; value?: unknown; error?: { status: number; code: string } };
+  | { type: "result"; id: number; value?: unknown; error?: { status: number; code: string; detail?: Record<string, string> } };
 const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
 const subscribers = new Set<(event: EventEnvelope) => void>();
 let sequence = 0;
@@ -64,7 +64,7 @@ process.on("message", (value: Message) => {
     if (!item) return;
     pending.delete(value.id);
     clearTimeout(item.timer);
-    if (value.error) item.reject(new WebError(value.error.status, value.error.code));
+    if (value.error) item.reject(new WebError(value.error.status, value.error.code, value.error.detail));
     else item.resolve(value.value);
     return;
   }

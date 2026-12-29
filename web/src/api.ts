@@ -119,8 +119,8 @@ export function taskAction(sessionId: string, taskId: string, action: TaskAction
   return mutate<WebTaskActionResult>(`/sessions/${sessionId}/tasks/${encodeURIComponent(taskId)}/${action}`, "POST", {}, bootstrap, refresh);
 }
 
-/** Asks for the groups' sub-sessions too: this page shows which group each is in (`WebSubsession.group`). */
-export const SUBSESSION_GROUPS = "groups=1";
+/** Asks for the groups' and the projects' sub-sessions too: this page shows where each belongs (`WebSubsession.group`, `.parent`). */
+export const SUBSESSION_GROUPS = "groups=1&projects=1";
 
 /** The owner writes to one of their sub-sessions (the same as `/s <id> <text>`). */
 export function messageSubsession(id: string, input: SubsessionMessageInput, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebSubsessionMessageResult> {

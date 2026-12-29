@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { Cpu, Ellipsis, FilePenLine, PencilLine, Plus, SmilePlus, Trash2 } from "lucide-react";
 import type { WebModelView, WebSession } from "../../src/web/protocol.js";
 import { isSpaceEmoji, MAX_SPACE_TITLE_CHARS, SPACE_ICON_NAMES } from "../../src/spaces/limits.js";
+import { formatNumber } from "./i18n/format.js";
 import { ApiError, createSpace, deleteSpace, saveSpaceInstructions, spaceInstructions, updateSpace } from "./api.js";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -300,12 +301,16 @@ function DeleteSpace({ store, space, open, onOpenChange }: { store: WebStore; sp
   const { t } = useTranslation();
   const bootstrap = useWebSelector(store, (s) => s.bootstrap);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  /** A number: the tasks that keep it (409 space_has_tasks). */
+  const [error, setError] = useState<boolean | number>(false);
   const confirm = async () => {
     if (!bootstrap || busy) return;
     setBusy(true); setError(false);
     try { await deleteSpace(space.id, bootstrap, store.refreshBootstrap); onOpenChange(false); }
-    catch { setError(true); } finally { setBusy(false); }
+    catch (err) {
+      const held = err instanceof ApiError && err.code === "space_has_tasks" ? Number(err.detail.open) + Number(err.detail.needsOwner) : NaN;
+      setError(Number.isFinite(held) && held > 0 ? held : true);
+    } finally { setBusy(false); }
   };
   return <AlertDialog open={open} busy={busy} onOpenChange={(next) => { if (!busy) { onOpenChange(next); setError(false); } }}>
     <AlertDialogContent>
@@ -313,7 +318,7 @@ function DeleteSpace({ store, space, open, onOpenChange }: { store: WebStore; sp
         <AlertDialogTitle>{t("spaces.deleteTitle", { title: space.title })}</AlertDialogTitle>
         <AlertDialogDescription>{t("spaces.deleteBody")}</AlertDialogDescription>
       </AlertDialogHeader>
-      {error && <p role="alert" className="m-0 text-[13px] text-destructive">{t("spaces.deleteFailed")}</p>}
+      {error !== false && <p role="alert" className="m-0 text-[13px] text-destructive">{typeof error === "number" ? t("spaces.deleteHasTasks", { count: error, n: formatNumber(error) }) : t("spaces.deleteFailed")}</p>}
       <AlertDialogFooter>
         <AlertDialogCancel>{t("spaces.cancel")}</AlertDialogCancel>
         <AlertDialogAction disabled={busy} onClick={() => void confirm()} className="bg-destructive text-primary-foreground hover:bg-destructive/90">{t("spaces.deleteConfirm")}</AlertDialogAction>

@@ -23,7 +23,7 @@ for (const [name, start] of Object.entries(SCENES)) {
   const browser = await launch();
   const { page } = await open(browser);
   // The tasks' own state, as if each were in a turn.
-  await page.route(/\/api\/v1\/subsessions\?groups=1$/, async (route) => {
+  await page.route(/\/api\/v1\/subsessions\?groups=1&projects=1$/, async (route) => {
     const response = await route.fetch({ headers: { ...await route.request().allHeaders(), "sec-fetch-site": "same-origin" } });
     const body = await response.json();
     for (const task of body.tasks ?? []) if (task.status === "active") task.working = true;

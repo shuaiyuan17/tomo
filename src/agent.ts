@@ -29,6 +29,7 @@ import { buildAgentParts, type AgentParts, type AgentState } from "./agent/agent
 import { channelFaultText, logOwnerNotices, warnIfChannelHasNoOwner } from "./agent/startup-notices.js";
 import { interruptedWebRequestsNote, recordedWebRequests } from "./agent/web-requests.js";
 import { spaceService } from "./spaces/service.js";
+import { createTaskCronLink } from "./agent/subsessions/cron-link.js";
 import type { SubsessionService } from "./agent/subsessions/service.js";
 import {
   ACP_SHUTDOWN_TIMEOUT_MS, CHANNEL_QUIESCE_TIMEOUT_MS, CHANNEL_TEARDOWN_TIMEOUT_MS, MCP_SWEEP_SHUTDOWN_TIMEOUT_MS,
@@ -38,6 +39,9 @@ import { isSilentReply } from "./agent/text-utils.js";
 import { onOwnerInstructionsUntellable, ownerInstructionsNow } from "./agent/owner-instructions.js";
 import { homedir } from "node:os";
 import { groupToolsNotice } from "./agent/group-tools-notice.js";
+
+/** How long a deleted space's running turn has to end at the soft stop before its session is closed under it. */
+const SPACE_STOP_TIMEOUT_MS = 10_000;
 
 export class Agent {
   private readonly state: AgentState = { channels: [], stopping: false, voiceReplier: undefined, taskSource: undefined };
@@ -194,7 +198,10 @@ export class Agent {
   /** The owner's spaces for the web (src/spaces/service.ts). */
   webSpaces(): WebSpaceAccess {
     return spaceService({ store: this.spaces, retireSession: (key) => this.parts.liveSessionManager.retirePrompt(key),
-      forgetSettings: (key) => forgetSessionSettings(this.parts.modelOverrides, key) });
+      stopSession: (key) => { void this.parts.liveSessionManager.stopTurnsForGood(key, SPACE_STOP_TIMEOUT_MS).catch((err: unknown) => log.warn({ err, key }, "Could not stop a deleted space's turn")); },
+      forgetSettings: (key) => forgetSessionSettings(this.parts.modelOverrides, key),
+      tasksHeld: (key) => this.parts.subsessions?.heldBy(key) ?? { open: 0, needsOwner: 0 },
+      removeSchedules: (key) => createTaskCronLink(config.dbPath).removeAll(key) });
   }
 
   /** How replies are spoken (src/voice/reply.ts); unset: no voice replies. */

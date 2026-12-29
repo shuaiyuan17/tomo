@@ -17,7 +17,7 @@ import { ChunkBoundary } from "./chunk-boundary.js";
 import { type TaskRow, type TreeGuide, buildTaskView, subsessionWork, formatElapsed, lastStep, modelLabel, railSections, rowElapsed, stateLabel, taskKind, treeGuides } from "./tasks.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { formatAge, formatDate, formatNumber } from "./i18n/format.js";
-import { asksOwner, isOpenSubsession, railSubsessionSplit, subsessionAsk, subsessionGroupName, subsessionState, subsessionStateLabel, useToday } from "./subsessions.js";
+import { asksOwner, isOpenSubsession, railSubsessionSplit, subsessionAsk, subsessionPlace, subsessionState, subsessionStateLabel, useToday } from "./subsessions.js";
 import { SubsessionView, type SubsessionDone, type SubsessionSend } from "./subsession-view.js";
 import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "./status-mark.js";
 import { PullRequestSummary } from "./pull-requests.js";
@@ -34,7 +34,9 @@ const SubagentView = lazyView(loadSubagentView, (m) => m.SubagentView);
 export interface RailSubsessions { tasks: WebSubsession[]; revision: number; send?: SubsessionSend; done?: SubsessionDone }
 
 /** The list offers nothing to act on; an opened task of the owner conversation can be stopped or backgrounded (`control`). */
-export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessions, openedSub: openedFromOutside, openSubRequest, onOpenSub }: { tasks: WebTask[]; sessions: WebSession[]; onClose?: () => void; footer?: ReactNode; control?: TaskControl; subsessions?: RailSubsessions;
+export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessions, openedSub: openedFromOutside, openSubRequest, onOpenSub, project }: { tasks: WebTask[]; sessions: WebSession[]; onClose?: () => void; footer?: ReactNode; control?: TaskControl; subsessions?: RailSubsessions;
+  /** The project whose conversation is open (its session id): the sub-sessions listed are its own, the owner's others folded under them. */
+  project?: string;
   /** When the page keeps it (a card's "Open task"); otherwise the rail keeps its own. */
   openedSub?: string; onOpenSub?: (id: string | undefined) => void;
   /** Asking again for the one already open still brings it to the front. */
@@ -56,6 +58,8 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const [showEarlier, setShowEarlier] = useState(false);
   /** The groups' own tasks start folded each time the rail opens: they are the groups' work, not the owner's. */
   const [showGroups, setShowGroups] = useState(false);
+  const [showElsewhere, setShowElsewhere] = useState(false);
+  const projectTitle = project !== undefined ? sessions.find((s) => s.id === project)?.title : undefined;
   const today = useToday();
   // As for a task: a sub-session that leaves the list (archived) keeps its last copy while open.
   const lastSub = useRef<WebSubsession | undefined>(undefined);
@@ -69,7 +73,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a conversation without a title is named in the active language
   const view = useMemo(() => buildTaskView(tasks, sessions, showAmbient), [tasks, sessions, showAmbient, language]);
   const ambient = useMemo(() => tasks.some((task) => task.ambient), [tasks]);
-  const { own: subs, asking, rest, inGroups } = useMemo(() => railSubsessionSplit(subsessions?.tasks ?? [], today), [subsessions?.tasks, today]);
+  const { own: subs, asking, rest, elsewhere, inGroups } = useMemo(() => railSubsessionSplit(subsessions?.tasks ?? [], today, project), [subsessions?.tasks, today, project]);
   const sections = useMemo(() => railSections(view.groups, !!subsessions?.tasks.length), [view.groups, subsessions?.tasks.length]);
   const askingIds = useMemo(() => asking.map((task) => task.id), [asking]);
   // Only a row that moves while the rail is looked at animates, not the list as it first comes.
@@ -133,7 +137,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
               </ul>
             </div>}
             {sections.map((group) => group === "subsessions" ? <Fragment key="subsessions">{(leaving.length > 0 || subs.earlier.length > 0) && <div className="[&+&]:mt-4" data-testid="subsessions">
-            <GroupHeading>{t("subsession.group")}</GroupHeading>
+            <GroupHeading>{projectTitle !== undefined ? t("subsession.groupOf", { project: projectTitle }) : t("subsession.group")}</GroupHeading>
             <ul className="m-0 list-none space-y-0.5 p-0">
               {leaving.map(({ item: task, exiting }) => <SubsessionCard key={task.id} task={task} motion={subMotion(task.id, exiting, settled)} onOpen={() => setOpenedSub(task.id)} />)}
               {subs.earlier.length > 0 && <li><button type="button" data-press="row" data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
@@ -145,6 +149,16 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
                   </ul>
                 </CollapsibleContent></Collapsible></li>}
             </ul>
+          </div>}
+          {elsewhere.length > 0 && <div className="[&+&]:mt-4" data-testid="subsessions-elsewhere">
+            <button type="button" data-press="row" data-testid="subsessions-elsewhere-toggle" aria-expanded={showElsewhere} onClick={() => setShowElsewhere((old) => !old)}
+              className={cn(RAIL_HEADING, "flex w-full cursor-pointer items-center gap-1 rounded-md px-2.5 text-left transition-colors hover:text-foreground focus-visible:outline-offset-0")}>
+              <ChevronRight aria-hidden="true" className={cn("-ml-0.5 size-3 shrink-0 transition-transform", showElsewhere && "rotate-90")} />{t("subsession.elsewhere", { count: elsewhere.length, n: formatNumber(elsewhere.length) })}</button>
+            <Collapsible open={showElsewhere}><CollapsibleContent>
+              <ul className="m-0 list-none space-y-0.5 p-0">
+                {elsewhere.map((task) => <SubsessionCard key={task.id} task={task} onOpen={() => setOpenedSub(task.id)} />)}
+              </ul>
+            </CollapsibleContent></Collapsible>
           </div>}
           {inGroups.length > 0 && <div className="[&+&]:mt-4" data-testid="subsessions-groups">
             <button type="button" data-press="row" data-testid="subsessions-groups-toggle" aria-expanded={showGroups} onClick={() => setShowGroups((old) => !old)}
@@ -316,8 +330,8 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
   const label = subsessionStateLabel(task);
   const where = task.backend === "managed" ? <CloudMark {...cloudSpend(task)} />
     : task.agent ? <span data-row-agent className="inline-flex max-w-[8em] items-center gap-0.5 align-bottom"><AgentMark agent={task.agent} /><span className="truncate">{task.agent}</span></span> : null;
-  // A group's task names its group (its chat's name), cut short, and shorter before an ask, which needs the room; whole in the row's card.
-  const groupName = task.group ? subsessionGroupName(task.group) : undefined;
+  // A group's task names its group (its chat's name), a project's its project, cut short, and shorter before an ask, which needs the room; whole in the row's card.
+  const groupName = subsessionPlace(task)?.name;
   const group = groupName !== undefined ? <span data-row-group className={cn("inline-block truncate align-bottom font-medium", asks ? "max-w-[5em]" : "max-w-[9em]")}>{groupName}</span> : null;
   // The long name of a state is the opened task's; the row has a word.
   const word = <span data-row-state className={cn("font-medium", WORD[subsessionMark(state)])}>

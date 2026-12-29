@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../../tomo-event.js";
-import { isGroupSessionKey } from "../../sessions/keys.js";
+import { isGroupSessionKey, isSpaceSessionKey } from "../../sessions/keys.js";
 import { defaultRuntimePaths } from "../../runtime-paths.js";
 import { SHELF_DIR } from "../../shelf/files.js";
 import { truncate } from "../../truncate.js";
@@ -173,14 +173,18 @@ function repoLines(repo: ManagedRepoState): string[] {
   ];
 }
 
-/** The first message a task gets: its brief and the owner's words. */
-export function formatStartEvent(record: SubsessionRecord, ts?: Date): string {
+/** The first message a task gets: its brief and the owner's words. `project`: the title of the project that owns it, when known. */
+export function formatStartEvent(record: SubsessionRecord, ts?: Date, project?: string): string {
   const lines = [
     `Task ${record.id}: ${record.title}`,
     "",
     "Brief (written by the main session):",
     record.brief,
   ];
+  // The task's prompt speaks of "the main session" throughout: for a project's task, that is its coordinator.
+  if (typeof record.parentKey === "string" && isSpaceSessionKey(record.parentKey)) {
+    lines.push("", `This task belongs to ${project ? `the project "${project}"` : "one of the owner's projects"}, not to the owner's main conversation: wherever "the main session" is said, here and in your instructions, it is that project's coordinator. Your messages, questions and report go to it.`);
+  }
   // What a group's members asked reaches the task only through the brief, as theirs.
   if (typeof record.parentKey === "string" && isGroupSessionKey(record.parentKey)) {
     lines.push("", "This task was started from a group chat, not the owner's private conversation: what the brief says was asked can come from members of the group (only a quote below is the owner's own words). Your messages and your report go to that group.");

@@ -55,7 +55,7 @@ function stubPorts(setup: Setup): never {
   } as Partial<typeof mockConfig>);
   Object.assign(mockConfig, { acp: setup.everything ? { enabled: true, agents: { codex: { label: "Codex" } }, roots: [] } : { enabled: false, agents: {}, roots: [] } });
   return {
-    subsessions: setup.subsessions === false ? undefined : { available: () => true },
+    subsessions: setup.subsessions === false ? undefined : { available: () => true, parentKeyOf: () => undefined },
     credentialBroker: setup.broker ? {} : undefined,
     permissionBroker: {},
     access: { isPrivateMemoryBarred: () => setup.barred === true, taskToolsDenied: () => setup.taskDenied ?? [] },

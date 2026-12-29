@@ -17,7 +17,7 @@ import { groupSpending, groupStrictDelivery } from "../permissions/group-policy.
 import type { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import type { OwnerRouter, SessionResolution } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
-import { isDmSessionKey, isGroupSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
+import { isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../tomo-event.js";
 import { voiceReplyNote, type VoiceReplier } from "../voice/reply.js";
 import { groupMemoryDir } from "../workspace/memory-index.js";
@@ -421,7 +421,7 @@ export class InboundTurns {
         passiveListen: isPassiveGroup,
         ...(strict ? { strictDelivery: { addressed } } : {}),
         ...(ownItem ? { voiceReply: { group: isGroup && !isDm, spoken: spokenTurn } } : {}),
-        ...(isDm && last.message.client === "ios" ? { fromApp: true } : {}),
+        ...((isDm || isSpaceSessionKey(key)) && last.message.client === "ios" ? { fromApp: true } : {}),
         ...(inboxHooks ? { inboxHooks } : {}),
         ...(turn.webRequestId ? { webRequestId: turn.webRequestId } : {}),
       });

@@ -140,6 +140,14 @@ export const KIND_ROWS: KindRow[] = [
     space: p("web-spaces.test.ts", "goes to that space's own feed, read back after a reload, and to no chat"),
     legacyDm: p("audience-session-kinds.test.ts", "a legacy DM key's held-back failure is labelled as a private chat's and goes only to the owner's own handles, with no /rewind"),
   } },
+  { id: "unasked", behaviour: "Where a turn no message started delivers (a scheduled job, a background agent's report)", cells: {
+    ownerDm: p("agent-doorbell.test.ts", "delivers a scheduled job's reply to the chat in full, as before, and never pings"),
+    summoned: p("agent-cron.test.ts", "runs group background work on the summoned dm session without reviving the group session"),
+    group: p("agent-doorbell.test.ts", "leaves a group's scheduled job in the group"),
+    task: na("a task's turns deliver nowhere: what it says goes through its report (the reply-target row)"),
+    space: p("space-feed.test.ts", "is recorded in the space's conversation and told to the phone, naming the space; no chat hears it"),
+    legacyDm: p("owner-migration-golden.test.ts", "while an adoption is still pending, a raw-key cron job keeps running on the raw (legacy) session"),
+  } },
   { id: "attachments", behaviour: "Pictures and files the person sends", cells: {
     ownerDm: p("agent-inbound-entry.test.ts", "the owner's DM with an image and a document"),
     summoned: p("agent-inbound-entry.test.ts", "a summoned group member's image and document reach the turn on the owner's session, and the model sees them"),

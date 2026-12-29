@@ -4,22 +4,29 @@ import { log } from "../logger.js";
 import { isOwnerHandle } from "../owner.js";
 import type { OwnerRouter } from "../router.js";
 import type { SessionStore } from "../sessions/index.js";
+import type { SpaceStore } from "../spaces/store.js";
 import {
   dmIdentityFromSessionKey,
   isGroupSessionKey,
+  isSpaceSessionKey,
   privateReplyTargetFromSessionKey,
   rawSessionKey,
   replyTargetFromRawSessionKey,
+  spaceIdFromSessionKey,
 } from "../sessions/keys.js";
 import type { ReplyTarget, SaidBlock } from "../sessions/types.js";
 import { DELIVERY_FAILED_MARKER } from "./block-transcript.js";
 import { DOORBELL_CHANNEL_NAME, type DeliveryTarget, type Doorbell } from "./doorbell.js";
+import type { SpaceFeed } from "./space-feed.js";
 import { extractAttachments } from "./text-utils.js";
 
 export interface DeliveryRoutingDeps {
   router: Pick<OwnerRouter, "ownerSessionKey" | "dmReplyTarget">;
   sessions: Pick<SessionStore, "append" | "listSdkSessionIds">;
   doorbell: Doorbell;
+  /** The owner's spaces: only one that is there has a feed to deliver to. */
+  spaces: Pick<SpaceStore, "get">;
+  spaceFeed: Pick<SpaceFeed, "target" | "recorded" | "unrecorded">;
   getChannel: (name: string) => Channel | undefined;
   ownerPrivateChat: () => { channel: Channel; chatId: string } | undefined;
   hasUserTurnInFlight: (key: string, answeredOn?: string) => boolean;
@@ -83,7 +90,7 @@ export class DeliveryRouting {
    * Append an assistant record. One routed to the app is the delivery itself:
    * a push waits for it, and if it cannot be written the text goes to the
    * owner's chat in full, the ping is taken back, and nothing throws. Other
-   * write errors throw.
+   * write errors throw, a space's feed's too: its push is taken back.
    */
   appendAssistantRecord(
     sessionKey: string,
@@ -93,8 +100,11 @@ export class DeliveryRouting {
   ): void {
     try {
       this.deps.sessions.append(sessionKey, { role: "assistant", ...correlation, content, channel: channelName, timestamp: Date.now() });
-      if (channelName === DOORBELL_CHANNEL_NAME) this.deps.doorbell.recorded();
+      if (channelName !== DOORBELL_CHANNEL_NAME) return;
+      if (isSpaceSessionKey(sessionKey)) this.deps.spaceFeed.recorded(sessionKey);
+      else this.deps.doorbell.recorded();
     } catch (err) {
+      if (channelName === DOORBELL_CHANNEL_NAME && isSpaceSessionKey(sessionKey)) this.deps.spaceFeed.unrecorded(sessionKey);
       const chat = channelName === DOORBELL_CHANNEL_NAME && sessionKey === this.deps.router.ownerSessionKey()
         ? this.deps.ownerPrivateChat()
         : undefined;
@@ -119,11 +129,20 @@ export class DeliveryRouting {
     }
   }
 
+  /** Where a turn on `sessionKey` that answers no message delivers: its chat, or for a space, its own feed. */
   resolveDeliveryTargetForSession(
     sessionKey: string,
     source: string,
   ): { channel: Channel; chatId: string } | undefined {
     let target: ReplyTarget | undefined;
+
+    if (isSpaceSessionKey(sessionKey)) {
+      if (!this.spaceIsThere(sessionKey)) {
+        log.warn({ sessionKey }, "%s: no such space", source);
+        return undefined;
+      }
+      return this.deps.spaceFeed.target(sessionKey);
+    }
 
     if (dmIdentityFromSessionKey(sessionKey) !== undefined) {
       target = this.deps.router.dmReplyTarget(sessionKey);
@@ -140,6 +159,18 @@ export class DeliveryRouting {
     }
 
     return this.channelDeliveryTarget(target, sessionKey, source);
+  }
+
+  /** Not deleted, and readable: a space the store cannot answer for has no feed. */
+  private spaceIsThere(spaceKey: string): boolean {
+    const id = spaceIdFromSessionKey(spaceKey);
+    if (id === undefined) return false;
+    try {
+      return this.deps.spaces.get(id) !== undefined;
+    } catch (err) {
+      log.warn({ err, sessionKey: spaceKey }, "Could not read the spaces; nothing is delivered to this one");
+      return false;
+    }
   }
 
   channelDeliveryTarget(

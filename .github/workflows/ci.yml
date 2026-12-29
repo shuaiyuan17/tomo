@@ -9,10 +9,13 @@ on:
   workflow_call:
 
 # A new push to a PR cancels the run still going for its previous commit.
-# Runs on main are never cancelled or replaced: each gets its own group (run_id),
-# so every merge keeps its own result.
+# On main a run that has started always finishes, and of the merges that come
+# while it runs only the newest gets a run of its own: it has the ones between
+# in it, they were checked as pull requests, and their runs would only take
+# the runners from the pull requests waiting. A release's run
+# (workflow_call) shares no group and is never replaced.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && 'main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Read the code, nothing more: no job here writes to the repository.
@@ -303,13 +306,8 @@ jobs:
       - run: npm ci
       - run: npm run build
 
-      - name: Cache browser
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install browser
-        run: npx playwright install --with-deps chromium
+        uses: ./.github/actions/install-browser
 
       - name: Browser tests (${{ matrix.group }})
         run: npm run test:e2e:ci -- $(node scripts/e2e-group.mjs "$GROUP")
@@ -346,15 +344,9 @@ jobs:
         run: npm ci
       - if: steps.list.outputs.files != ''
         run: npm run build
-      - name: Cache browser
-        if: steps.list.outputs.files != ''
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install browser
         if: steps.list.outputs.files != ''
-        run: npx playwright install --with-deps chromium
+        uses: ./.github/actions/install-browser
       - name: Quarantined browser tests
         if: steps.list.outputs.files != ''
         run: npm run test:e2e:ci -- ${{ steps.list.outputs.files }}

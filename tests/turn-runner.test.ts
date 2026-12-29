@@ -14,6 +14,7 @@ import {
   TurnRunner,
   injectTimestamp,
   originForSource,
+  type MirrorTicket,
   type OwnerNoticeTarget,
   type RunWithRetryRequest,
   type TurnRunnerDeps,
@@ -936,6 +937,55 @@ describe("TurnRunner: the memory change note", () => {
     const declined = contextHarness(async () => { throw new SteerDeclinedError(); });
     await expect(declined.h.runner.runTurn(replySpec(declined.h))).rejects.toBeInstanceOf(SteerDeclinedError);
     expect(declined.settled).toEqual([false]);
+  });
+});
+
+describe("TurnRunner: a sub-session's rounds mirrored into the turn", () => {
+  // Taken once per turn and held until settled: a ticket that is never
+  // settled keeps the session from taking another.
+  function mirrorHarness(respond: (req: RunWithRetryRequest) => Promise<string>, overrides: Partial<TurnRunnerDeps> = {}) {
+    const ticket: MirrorTicket = { key: "telegram:123", prefix: "[rounds]\n\n", upTo: { "task-1": 3 } };
+    const settled: Array<[MirrorTicket, boolean]> = [];
+    const handed: string[] = [];
+    const h = makeHarness(respond, {
+      takeMirrorNote: () => ticket,
+      settleMirrorNote: (t, told) => { settled.push([t, told]); },
+      messageWordsHandedTo: (key) => { handed.push(key); },
+      ...overrides,
+    });
+    return { h, ticket, settled, handed };
+  }
+
+  it("goes after the memory note and before the pending notes, and is told once the turn ran to its result", async () => {
+    const { h, ticket, settled, handed } = mirrorHarness(async (req) => { req.onPromptHandedOff?.(); return "ok"; },
+      { takePromptContextNote: () => ({ prefix: "[memory]\n\n" }) as unknown as PromptContextTicket });
+    await h.runner.runTurn(replySpec(h));
+    expect(h.prompts[0].prompt.startsWith("[memory]\n\n[rounds]\n\n[note]\n\n")).toBe(true);
+    expect(settled).toEqual([[ticket, true]]);
+    // The rounds quote the owner's own words: the turn is marked as handed them.
+    expect(handed).toEqual(["telegram:123"]);
+  });
+
+  it.each([
+    { name: "failed", respond: async (req: RunWithRetryRequest) => { req.onPromptHandedOff?.(); throw new Error("boom"); } },
+    { name: "never reached the model", respond: async () => "NO_REPLY" },
+    { name: "was stopped by the owner", respond: async (req: RunWithRetryRequest) => { req.onPromptHandedOff?.(); req.replyContext!.stopped = true; return "NO_REPLY"; } },
+    { name: "was cut by shutdown", respond: async (req: RunWithRetryRequest) => { req.onPromptHandedOff?.(); req.onShutdownInterrupted?.(); return "NO_REPLY"; } },
+    { name: "was declined as a steer", respond: async (): Promise<string> => { throw new SteerDeclinedError(); } },
+  ])("is given back, once, when the turn $name", async ({ respond }) => {
+    const { h, ticket, settled } = mirrorHarness(respond);
+    await h.runner.runTurn(replySpec(h)).catch(() => undefined);
+    expect(settled).toEqual([[ticket, false]]);
+  });
+
+  it("is not taken for a bare turn, and nothing is settled", async () => {
+    const taken: string[] = [];
+    const { h, settled, handed } = mirrorHarness(async () => "ok", { takeMirrorNote: (key) => { taken.push(key); return undefined; } });
+    await h.runner.runTurn(sendSpec(h, { prompt: "/compact", bare: true }));
+    expect(taken).toEqual([]);
+    expect(h.prompts[0].prompt).toBe("/compact");
+    expect(settled).toEqual([]);
+    expect(handed).toEqual([]);
   });
 });
 

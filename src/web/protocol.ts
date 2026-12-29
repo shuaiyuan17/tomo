@@ -82,6 +82,13 @@ export interface WebSession {
   linkPreviews?: boolean;
   stats: Pick<SessionStats, "contextUsed" | "contextMax" | "contextEstimated">;
   lastActiveAt: number | null;
+  /**
+   * When Tomo last said something this conversation shows (ms, the server's clock): the `at` of the last `block`
+   * event, or of the last recorded message of Tomo's (a reply on any channel, a notice). Not moved by the owner's
+   * messages, a turn that says nothing (`NO_REPLY`), tools, typing or compaction, all of which move `lastActiveAt`.
+   * `null`: nothing said yet, or not known (no registry entry, or said before the server kept it). Absent from an older server.
+   */
+  lastReplyAt: number | null;
 }
 /** `setupRequired`: `owner`, none configured; `ambiguous`, several older conversations match and none is picked yet. */
 export interface WebCatalog { sessions: WebSession[]; ownerId: string | null; setupRequired: false | "owner" | "ambiguous";

@@ -152,12 +152,13 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
 
   const [dragging, setDragging] = useState(false);
   const dragProps = useMemo(() => ({
-    onDragEnter: (e: React.DragEvent) => { if (canAttach && dragHasFiles(e.dataTransfer.types)) { e.preventDefault(); setDragging(true); } },
-    onDragOver: (e: React.DragEvent) => { if (canAttach && dragHasFiles(e.dataTransfer.types)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } },
+    // The page keeps a dragged file from the browser (keepDroppedFilesFromBrowser); here it is shown where it lands, and taken.
+    onDragEnter: (e: React.DragEvent) => { if (canAttach && dragHasFiles(e.dataTransfer.types)) setDragging(true); },
+    onDragOver: (e: React.DragEvent) => { if (canAttach && dragHasFiles(e.dataTransfer.types)) e.dataTransfer.dropEffect = "copy"; },
     onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); },
     onDrop: (e: React.DragEvent) => {
-      if (!canAttach || !dragHasFiles(e.dataTransfer.types)) return;
-      e.preventDefault(); setDragging(false);
+      if (!dragHasFiles(e.dataTransfer.types)) return;
+      setDragging(false);
       const images = imageFiles(e.dataTransfer.items);
       composer.current?.attach(filesOn ? Array.from(e.dataTransfer.files) : images.length ? images : Array.from(e.dataTransfer.files));
     },

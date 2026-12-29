@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { History } from "../web/src/task-story-view.js";
 import { readStory } from "../web/src/task-story.js";
 import { SubsessionCard } from "../web/src/tasks-panel.js";
+import { RowCard } from "../web/src/row-card.js";
 import { i18n } from "../web/src/i18n/index.js";
 import { subsessionView } from "../src/web/subsessions-view.js";
 import type { WebSubsession } from "../src/web/protocol.js";
@@ -27,8 +28,8 @@ describe("agent CLI tasks in the web UI", () => {
     expect(row).toContain("Codex");
     expect(row).toContain("Runs in Codex on this machine · quota unknown (counts against your Codex subscription)");
     expect(row).not.toContain("data-cloud");
-    // The model it was given follows the agent's name.
-    expect(renderToStaticMarkup(<SubsessionCard task={task({ backend: "acp", agent: "Codex", model: "gpt-6-luna" })} onOpen={() => {}} />)).toContain("Codex gpt-6-luna");
+    // The model it was given follows the agent's name, in the row's card.
+    expect(renderToStaticMarkup(<RowCard task={task({ backend: "acp", agent: "Codex", model: "gpt-6-luna" })} tone="" />)).toContain("Codex gpt-6-luna");
     expect(renderToStaticMarkup(<SubsessionCard task={task({ model: "claude-opus-5-5" })} onOpen={() => {}} />)).not.toContain("data-agent-cli");
   });
 

@@ -26,11 +26,12 @@ export const tasks = {
   note: { loading: "Opening…", missing: "Nothing recorded for this task yet.", gone: "This task has left the panel, so nothing more can be loaded.", error: "This task can't be shown right now." },
   command: { heading: "Command", truncated: "\n… (truncated)" },
   subsession: {
-    group: "Sub-sessions", asking: "Needs you", asks: "{{state}}: {{ask}}", openTitle: "Open {{id}} to talk to it", activeNow: "now", activeNowTitle: "Active now", lastActive: "Last active {{when}}",
+    group: "Sub-sessions", asking: "Needs you", asks: "{{state}}: {{ask}}", activeNow: "now", activeNowTitle: "Active now", lastActive: "Last active {{when}}",
     cloud: "Runs in the cloud (Claude Managed Agents)", agentCli: "Runs in {{agent}} on this machine", agentQuota: "quota unknown (counts against your {{agent}} subscription)", cloudSpend: "{{spent}} of {{budget}} spent", cloudSpent: "{{spent}} spent",
     earlier_one: "{{n}} earlier", earlier_other: "{{n}} earlier",
     groupUntitled: "Group conversation", inGroups_one: "Sub-sessions in groups · {{n}}", inGroups_other: "Sub-sessions in groups · {{n}}", inGroup: "In {{group}}", groupSees: "{{group}} will see what you write here.",
     state: { working: "Working", background: "Waiting on background work", active: "Active", queued: "Queued", waitingOwner: "Waiting for you", needsYou: "Needs you", waiting: "Waiting", finished: "Done", cancelled: "Cancelled", failed: "Failed" },
+    short: { background: "Background" }, card: { asks: "Yours to do", ago: "{{age}} ago", justNow: "just now", more_one: "{{count}} more step after these", more_other: "{{count}} more steps after these" },
     conversation: "Conversation with {{id}}",
     you: "You", tag: { ask: "Question", notify: "Update" }, report: "Report", numberedReport: "Report {{round}}",
     checkpoint: { heading: "Checkpoint" },
@@ -39,7 +40,7 @@ export const tasks = {
       state: { open: "open", draft: "draft", merged: "merged", closed: "closed" },
       ci: { passed: "CI passed", running: "CI running", failed: "CI failed" },
       label: "{{request}}, {{state}}", labelWithCi: "{{request}}, {{state}}, {{ci}}", titled: "{{label}}: {{title}}", changed: "{{request}}, +{{additions}} −{{deletions}}",
-      more_one: "{{count}} more pull request", more_other: "{{count}} more pull requests",
+      count_one: "{{count}} pull request", count_other: "{{count}} pull requests", countWithCi_one: "{{count}} pull request, {{ci}}", countWithCi_other: "{{count}} pull requests, {{ci}}",
     },
     work: { heading: "Running in the background", running_one: "{{count}} running in the background", running_other: "{{count}} running in the background" },
     context: {

@@ -114,29 +114,32 @@ it("rows that left do not linger as invisible gaps when the rail re-renders mid-
   await browserExpect(rail().locator("li.motion-exit")).toHaveCount(0);
 });
 
-it("a title has a line of its own, two at most; the time and the background tag sit under it, never beside it", async () => {
+it("a row is two lines however long its title and its step: the time ends the title's line, and what does not fit fades out", async () => {
   const long = "Audit the rename paths and find every place a live transcript could be clobbered by a second writer during a restart";
-  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("p1", "local_agent", long, { subagentType: "Explore", summary: "Reading src/sessions/store.ts" })] });
+  watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: [task("p1", "local_agent", long, { subagentType: "Explore", summary: "Reading src/sessions/store.ts, then every caller of rename() under src/, one directory at a time" }),
+    task("p2", "local_bash", "npm test", { status: "completed" })] });
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const button = row(/Audit the rename/).getByRole("button");
-  const box = await button.evaluate((el) => {
-    const title = el.querySelector<HTMLElement>("[data-row-title]")!, meta = el.querySelector<HTMLElement>("[data-row-meta]")!;
-    const t = title.getBoundingClientRect(), m = meta.getBoundingClientRect(), b = el.getBoundingClientRect();
-    return { lines: Math.round(t.height / parseFloat(getComputedStyle(title).lineHeight)), cut: title.scrollHeight > title.clientHeight, titleRight: t.right, buttonRight: b.right,
-      metaTop: m.top, titleBottom: t.bottom, metaSize: parseFloat(getComputedStyle(meta).fontSize), titleSize: parseFloat(getComputedStyle(title).fontSize) };
-  });
-  expect(box.lines).toBe(2);
-  expect(box.cut).toBe(true);
-  // Nothing shares the title's line: it runs to the row's right padding.
-  expect(box.buttonRight - box.titleRight).toBeLessThanOrEqual(12);
-  expect(box.metaTop).toBeGreaterThanOrEqual(box.titleBottom);
-  expect(box.metaSize).toBeLessThan(box.titleSize);
-  // The small line is one line: what the task is, its state and time. The step it is on has the next.
-  // (Its "·" separators are drawn before each part: see the test of a wrapped small line.)
-  expect(await button.locator("[data-row-part]").allTextContents()).toEqual(["Explore", "Working", expect.stringMatching(/^\d+s$/), "background"]);
-  await browserExpect(button.locator("[data-row-detail]")).toHaveText("Reading src/sessions/store.ts");
-  expect(await button.evaluate((el) => { const meta = el.querySelector("[data-row-meta]")!.getBoundingClientRect(), detail = el.querySelector("[data-row-detail]")!.getBoundingClientRect();
-    return meta.height < 20 && detail.top >= meta.bottom; })).toBe(true);
+  const measure = (el: HTMLElement) => {
+    const title = el.querySelector<HTMLElement>("[data-row-title]")!, meta = el.querySelector<HTMLElement>("[data-row-meta]")!, time = el.querySelector<HTMLElement>("[data-row-time]")!;
+    const t = title.getBoundingClientRect(), m = meta.getBoundingClientRect(), c = time.getBoundingClientRect(), b = el.getBoundingClientRect();
+    // Faded: the mask's last stop is transparent (it is opaque on a line that fits).
+    const faded = (line: HTMLElement) => /rgba\(0, 0, 0, 0\)\)$/.test(getComputedStyle(line).maskImage);
+    return { height: b.height, titleLines: Math.round(t.height / parseFloat(getComputedStyle(title).lineHeight)), metaLines: Math.round(m.height / parseFloat(getComputedStyle(meta).lineHeight)),
+      titleCut: title.scrollWidth > title.clientWidth, metaCut: meta.scrollWidth > meta.clientWidth, titleFaded: faded(title), metaFaded: faded(meta), ellipsis: [title, meta].some((line) => getComputedStyle(line).textOverflow === "ellipsis"),
+      timeAfterTitle: c.left >= t.right, timeOnTitleLine: Math.abs((c.top + c.bottom) / 2 - (t.top + t.bottom) / 2) <= 1.5, timeEnd: b.right - c.right, timeWhole: time.scrollWidth <= Math.ceil(c.width),
+      metaUnder: m.top >= t.bottom, metaSize: parseFloat(getComputedStyle(meta).fontSize), titleSize: parseFloat(getComputedStyle(title).fontSize) };
+  };
+  const box = await button.evaluate(measure);
+  expect(box).toEqual({ height: 53, titleLines: 1, metaLines: 1, titleCut: true, metaCut: true, titleFaded: true, metaFaded: true, ellipsis: false,
+    timeAfterTitle: true, timeOnTitleLine: true, timeEnd: 10, timeWhole: true, metaUnder: true, metaSize: 11, titleSize: 13 });
+  // A short row is the same height, its time in the same column, and nothing of it fades.
+  const short = await row(/npm test/).getByRole("button").evaluate(measure);
+  expect(short).toEqual({ ...box, titleCut: false, metaCut: false, titleFaded: false, metaFaded: false });
+  // The small line: the state first, then what the task is, then the step it is on.
+  await browserExpect(button.locator("[data-row-meta]")).toHaveText(/^Working · Explore · background · Reading src\/sessions\/store\.ts/);
+  expect(await button.locator("[data-row-meta]").evaluate((meta) => meta.firstElementChild!.matches("[data-row-state]"))).toBe(true);
+  await browserExpect(button.locator("[data-row-time]")).toHaveText(/^\d+s$/);
   // The cut title is whole in the tooltip.
   await browserExpect(button).toHaveAttribute("title", `${long}\n\nExplore`);
   // A conversation's label is one line however long its name: the name is cut, its "group" tag never.
@@ -147,7 +150,7 @@ it("a title has a line of its own, two at most; the time and the background tag 
     return [style.whiteSpace, style.textOverflow, getComputedStyle(el.lastElementChild!).flexShrink, getComputedStyle(el).textTransform]; })).toEqual(["nowrap", "ellipsis", "0", "none"]);
 });
 
-it("a small line that wraps never leaves a \"·\" at a line's end or start; an opened task's model badge never takes the title's last word to its line", async () => {
+it("an opened task's model badge never takes the title's last word to its line", async () => {
   taskModel = "claude-sonnet-5";
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: ["t0", "t1", "t2", "t3", "t4"].map((id, i) =>
     task(id, "local_agent", i === 4 ? "Draft the release notes" : `Level ${i}`, { subagentType: "Explore", startedAt: Date.now() - 3_900_000, ...(i ? { parentTaskId: `t${i - 1}` } : {}) })) });
@@ -155,19 +158,8 @@ it("a small line that wraps never leaves a \"·\" at a line's end or start; an o
   await page.locator("#tasks-rail").evaluate((el) => { (el as HTMLElement).style.width = "280px"; });
   const deepest = row(/Draft the release notes/);
   await browserExpect(deepest.locator("[data-row-model]")).toBeVisible();
-  const lines = await deepest.evaluate((li) => {
-    const meta = li.querySelector<HTMLElement>("[data-row-meta]")!;
-    const clip = meta.getBoundingClientRect();
-    const parts = [...meta.querySelectorAll<HTMLElement>("[data-row-part]")];
-    return parts.map((part, i) => {
-      const box = part.getBoundingClientRect(), sep = parseFloat(getComputedStyle(part, "::before").width) || 0;
-      const first = i === 0 || box.top > parts[i - 1].getBoundingClientRect().top + 1;
-      // A separator shows only where it is inside the clip: it must not at a line's start, and must between parts.
-      return { first, separatorShown: box.left + sep > clip.left + 1, trailingDot: part.textContent!.trim().endsWith("·") };
-    });
-  });
-  expect(lines.some((line, i) => i > 0 && line.first)).toBe(true); // it does wrap at this width
-  for (const line of lines) expect(line).toEqual({ first: line.first, separatorShown: !line.first, trailingDot: false });
+  // Nested as deep as rows go, in the narrowest rail, every row is still the two lines of any other.
+  expect(new Set(await rail().locator("[data-task-row]").evaluateAll((rows) => rows.map((el) => el.getBoundingClientRect().height)))).toEqual(new Set([53]));
 
   await deepest.getByRole("button").click();
   const heading = page.locator("#subagent-heading");
@@ -206,7 +198,7 @@ it("every state says its state in words; the mark is hidden from screen readers"
   }
 });
 
-it("a long kind and a long model, nested as deep as rows go in the narrowest rail, are cut; the state, the time, the background tag and the step are whole", async () => {
+it("a long kind and a long model, nested as deep as rows go in the narrowest rail, are cut; the state and the time are whole, and the row keeps its two lines", async () => {
   const kind = "a-subagent-type-with-a-name-of-forty-chr";
   taskModel = "a-custom-model-with-a-very-long-identifier";
   watchBus.publish({ type: "tasks", sessionKey: "dm:owner", tasks: ["t0", "t1", "t2", "t3", "t4"].map((id, i) =>
@@ -219,17 +211,16 @@ it("a long kind and a long model, nested as deep as rows go in the narrowest rai
   await page.locator("#tasks-rail").evaluate((el) => { (el as HTMLElement).style.width = "280px"; });
   expect(await page.locator("#tasks-rail").evaluate((el) => el.getBoundingClientRect().width)).toBe(280);
   const seen = await deepest.evaluate((li) => {
-    const box = li.querySelector("[data-row-meta]")!.getBoundingClientRect();
-    // Whole: drawn, inside the small line's box, and none of its own text cut.
+    const box = li.querySelector("[data-row-meta]")!.getBoundingClientRect(), row = li.querySelector("button")!.getBoundingClientRect();
+    // Whole: drawn, inside the row, and none of its own text cut.
     const text = (el: Element) => { const range = document.createRange(); range.selectNodeContents(el); return range.getBoundingClientRect().width; };
     const whole = (selector: string) => { const el = li.querySelector<HTMLElement>(selector)!; const r = el.getBoundingClientRect();
-      return r.width > 0 && r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && text(el) <= r.width + 1; };
+      return r.width > 0 && r.left >= row.left - 1 && r.right <= row.right + 1 && text(el) <= r.width + 1; };
     const cut = (selector: string) => { const el = li.querySelector<HTMLElement>(selector)!; return el.scrollWidth > el.clientWidth; };
-    return { state: whole("[data-row-state]"), time: whole("[data-row-time]"), timeText: li.querySelector("[data-row-time]")!.textContent, background: whole("[data-testid=task-background]"),
-      kindCut: cut("[data-task-kind]"), modelCut: cut("[data-row-model]"), step: li.querySelector("[data-row-detail]")!.getBoundingClientRect().height > 0,
-      inRow: box.right <= li.getBoundingClientRect().right };
+    return { state: whole("[data-row-state]"), time: whole("[data-row-time]"), timeText: li.querySelector("[data-row-time]")!.textContent,
+      kindCut: cut("[data-task-kind]"), modelCut: cut("[data-row-model]"), height: row.height, inRow: box.right <= li.getBoundingClientRect().right };
   });
-  expect(seen).toEqual({ state: true, time: true, timeText: "1h 05m", background: true, kindCut: true, modelCut: true, step: true, inRow: true });
+  expect(seen).toEqual({ state: true, time: true, timeText: "1h 05m", kindCut: true, modelCut: true, height: 53, inRow: true });
 });
 
 it("the small watchers switch sits its thumb the same 1px in from either end, on and off", async () => {

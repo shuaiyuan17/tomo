@@ -8,6 +8,7 @@
 - **"No longer available" in the web UI**: the placeholder for a sent picture or file the web UI no longer has said "Image (no longer available)" even for a PDF or another file. It now says "Attachment (no longer available)".
 - **No connection dot in the web UI's top bar** (#1349): the dot at the right end of the bar is gone. While connected nothing is shown there; while connecting, reconnecting or locked out the words are, as before. Screen readers still hear "Connected".
 - **A reply sent in one piece gets the same checks as one sent block by block**: when Tomo could send none of a reply's blocks on their own (each read like an error line from Claude) and sent the whole reply at the end instead, a line in it shaped like an incoming message now gets the usual warning above it, and internal framing is cut, in the chat and in the phone notification.
+- **Many pull requests on an opened task** (#1385): more than three take one line in the web UI, two of them and a `+N` that opens the rest, so the page under them keeps its room.
 
 ## 0.20.0 (2026-12-28)
 

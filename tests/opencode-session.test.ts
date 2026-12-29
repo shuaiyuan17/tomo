@@ -514,6 +514,82 @@ describe("a turn", () => {
     expect(shipped).toEqual(["FULL"]);
   });
 
+  describe("what a turn knows of the model call that is running starts over with each call", () => {
+    const nextCall = async () => { await o.modelCall(); o.emit("session.step.started", { model: MODEL }); };
+    const toolsCounted = async (t: { done: Promise<string> }) => { o.emit("session.execution.succeeded"); await t.done; return o.rows.at(-1)!.tools; };
+
+    it("a tool seen running does not hand on the text of a call whose stream has not ended, though the call before it ended", async () => {
+      const shipped: string[] = [];
+      const t = await turn(o, { text: "hi", onBlock: (block) => { shipped.push(block); } });
+      o.emit("session.text.ended", { text: "FIRST" });
+      o.emit("session.step.streamed");
+      o.emit("session.step.ended", step(1, 1));
+      await nextCall();
+      o.emit("session.text.ended", { text: "SECOND" });
+      o.emit("session.tool.progress", { id: "call_2" });
+      await tick();
+      expect(shipped).toEqual(["FIRST"]);
+      o.emit("session.step.streamed");
+      o.emit("session.tool.progress", { id: "call_2" });
+      await tick();
+      expect(shipped).toEqual(["FIRST", "SECOND"]);
+      o.emit("session.step.ended", step(1, 1));
+      await toolsCounted(t);
+    });
+
+    it("the call made again after a failed one hands on its text once its tool is seen running", async () => {
+      const shipped: string[] = [];
+      const t = await turn(o, { text: "hi", onBlock: (block) => { shipped.push(block); } });
+      o.emit("session.text.ended", { text: "PARTIAL" });
+      o.emit("session.step.failed", step(0, 0));
+      await nextCall();
+      o.emit("session.text.ended", { text: "FULL" });
+      o.emit("session.step.streamed");
+      o.emit("session.tool.progress", { id: "call_1" });
+      await tick();
+      expect(shipped).toEqual(["FULL"]);
+      o.emit("session.step.ended", step(1, 1));
+      await toolsCounted(t);
+    });
+
+    it("a call's tool that was only seen, in a call that neither ended nor failed, is not counted with the next call", async () => {
+      const t = await turn(o);
+      o.emit("session.tool.called", { id: "call_1" });
+      await nextCall();
+      o.emit("session.step.ended", step(1, 1));
+      expect(await toolsCounted(t)).toBe(0);
+    });
+
+    it("a failed call's tool is not counted when the execution then succeeds with no further call", async () => {
+      const t = await turn(o);
+      o.emit("session.tool.called", { id: "call_1" });
+      o.emit("session.step.failed", step(0, 0));
+      expect(await toolsCounted(t)).toBe(0);
+    });
+
+    it("a tool event that arrives after its call is set to be made again does not count the call's tools", async () => {
+      const t = await turn(o);
+      o.emit("session.tool.called", { id: "call_1" });
+      o.emit("session.step.streamed");
+      o.emit("session.retry.scheduled", { attempt: 2 });
+      o.emit("session.tool.progress", { id: "call_1" });
+      await nextCall();
+      o.emit("session.step.ended", step(1, 1));
+      expect(await toolsCounted(t)).toBe(0);
+    });
+
+    it("a call that stood and is then made again: a tool seen late counts no more than the one that ran", async () => {
+      const t = await turn(o);
+      o.emit("session.step.streamed");
+      o.emit("session.tool.progress", { id: "call_1" });
+      o.emit("session.retry.scheduled", { attempt: 2 });
+      o.emit("session.tool.called", { id: "call_2" });
+      await nextCall();
+      o.emit("session.step.ended", step(1, 1));
+      expect(await toolsCounted(t)).toBe(1);
+    });
+  });
+
   it("the owner's Stop during a tool: what the step said is delivered once, though the step then fails", async () => {
     const shipped: string[] = [];
     const t = await turn(o, { text: "hi", onBlock: (block) => { shipped.push(block); } });

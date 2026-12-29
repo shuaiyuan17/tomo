@@ -72,7 +72,10 @@ async function started(target: typeof P1 = P1) {
   return { bridge, out };
 }
 
-describe("the takeover bridge", () => {
+// Each test starts the bridge as a process of its own and waits up to 10 s for its socket and
+// for each message; three wait out the bridge's own 1 s poll (2.1 to 3.4 s on a quiet machine
+// and on CI alike). The limit is over those waits, so a slow start fails on what did not arrive.
+describe("the takeover bridge", { timeout: 30_000 }, () => {
   it("binds the one tab: frames only after start, input to that tab, a popup followed, never the whole browser", async () => {
     bridge = await launch();
     // Once connected, the socket's directory is gone: nothing else can connect, nothing is left behind.

@@ -14,6 +14,12 @@ import type { GateDecision } from "../src/runtime/tool-gate.js";
 // looks at the profile's text.
 //
 // The home directory is a made-up one, on the boot disk like a real one.
+//
+// A test here waits on the sandboxed shell it starts, a call that blocks and
+// has 20 s of its own: 0.05 to 0.8 s as a rule, and seconds when the machine
+// is busy starting other processes. A test's limit is twice one shell's, so a
+// slow shell fails as the shell (its output empty), not as the test's timeout.
+vi.setConfig({ testTimeout: 40_000 });
 
 const fx = await vi.hoisted(async () => {
   const fs = await import("node:fs");

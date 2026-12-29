@@ -54,7 +54,7 @@ it("a folded group asks for no picture; open, each stands under its line, its ro
   await page.reload();
   const group = page.locator("[data-kind=group]"), steps = group.locator("[data-kind=tool]");
   await browserExpect(group).toBeVisible();
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(500); // wait-ok: a window in which no picture may be asked for
   expect(asked).toEqual([]);
   await browserExpect(page.locator("[data-slot=tool-pictures]")).toHaveCount(0);
 

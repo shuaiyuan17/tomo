@@ -67,7 +67,7 @@ async function open(motion = false, count = 150): Promise<Page> {
 async function more(page: Page): Promise<void> {
   append(40); publish();
   await browserExpect.poll(async () => (await lines(page)).at(-1)).toBe(last);
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(400); // wait-ok: the window in which the list lets old rows go, or must not: callers read which rows are left after it
 }
 
 /** `count` tool calls after the last message. */
@@ -108,7 +108,7 @@ it("at the end: the old rows go, what is on screen never moves down nor away fro
   await more(page);
   await browserExpect.poll(() => lines(page)).toEqual(run(last - 99, last));
   // And again, one message at a time: the list still follows its end.
-  for (let i = 0; i < 12; i++) { append(i % 3 ? 1 : 30); publish(); await browserExpect.poll(async () => (await lines(page)).at(-1)).toBe(last); await page.waitForTimeout(i % 2 ? 0 : 150); }
+  for (let i = 0; i < 12; i++) { append(i % 3 ? 1 : 30); publish(); await browserExpect.poll(async () => (await lines(page)).at(-1)).toBe(last); await page.waitForTimeout(i % 2 ? 0 : 150); } // wait-ok: the pace the messages come at, some at once and some apart
   await browserExpect.poll(() => toEnd(page)).toBeLessThan(2);
   const seen = await page.evaluate(() => (window as typeof window & { seen$: { off: number; down: number; most: number } }).seen$);
   expect(seen.down).toBeLessThanOrEqual(1);
@@ -118,12 +118,12 @@ it("at the end: the old rows go, what is on screen never moves down nor away fro
   // Asked for without leaving the end (the keyboard, a screen reader): more than two pages, and they stay until something new comes.
   append(20); publish();
   await browserExpect.poll(async () => (await lines(page)).at(-1)).toBe(last);
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(400); // wait-ok: the window in which the list lets old rows go; `from` is the first one left
   const from = (await lines(page))[0]!;
   expect(last - from + 1 + 100).toBeGreaterThan(200);
   await page.getByRole("button", { name: "Load earlier messages" }).evaluate((el: HTMLButtonElement) => el.click());
   await browserExpect.poll(() => lines(page)).toEqual(run(from - 100, last));
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(400); // wait-ok: a window in which nothing must go: the rows asked for stay
   expect(await lines(page)).toEqual(run(from - 100, last));
 });
 
@@ -156,12 +156,12 @@ it("a day of tool calls, messages close on each other: the calls of what stays a
   let most = 0, cut = false;
   for (let i = 0; i < 110 && !cut; i++) {
     withCalls(1); publish();
-    await page.waitForTimeout(120);
+    await page.waitForTimeout(120); // wait-ok: the pace the turns come at; the loop ends on the cut, not on a count of sleeps
     const now = (await lines(page)).length;
     cut = now < most - 50; most = Math.max(most, now);
   }
   expect(cut).toBe(true);
-  for (let i = 0; i < 8; i++) { withCalls(1); publish(); await page.waitForTimeout(120); }
+  for (let i = 0; i < 8; i++) { withCalls(1); publish(); await page.waitForTimeout(120); } // wait-ok: the pace the turns come at; the polls below wait for the last
   await browserExpect.poll(async () => (await lines(page)).at(-1)).toBe(last);
   await browserExpect.poll(() => toEnd(page)).toBeLessThan(2);
   expect(await page.evaluate(() => (window as typeof window & { bare$: number }).bare$)).toBe(0);
@@ -183,7 +183,7 @@ it("more tool calls than are kept: as the oldest go in the frame the latest come
     const was = await without();
     calls(100); used();
     await browserExpect.poll(without).toBeGreaterThan(was + 2);
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(300); // wait-ok: a window in which the list must not move from where it is: callers read its place after it
   };
   for (let i = 0; i < 3; i++) {
     await work();
@@ -208,7 +208,7 @@ it("Load earlier reads the tool calls anew, the latest ones only: none that is s
   await page.getByRole("button", { name: "Load earlier messages" }).click();
   await read;
   await browserExpect.poll(() => lines(page)).toEqual(run(0, last));
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: a window in which no call shown must go
   expect(await bare(page, 90)).toBe(0);
 });
 
@@ -233,7 +233,7 @@ it("a reader anywhere above the end keeps every row and their place; once back a
   await more(page);
   expect(await lines(page)).toEqual(run(50, last));
   await browserExpect.poll(async () => { await page.mouse.wheel(0, 9_000); return toEnd(page); }).toBeLessThan(2);
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(200); // wait-ok: a window in which nothing must go: coming back to the end lets no row go, the next message does
   expect(await lines(page)).toEqual(run(50, last));
   await more(page);
   await browserExpect.poll(() => lines(page)).toEqual(run(last - 99, last));
@@ -269,7 +269,7 @@ it("pulled past the end (Safari's bounce): nothing goes and nothing is scrolled 
   });
   append(40); publish();
   await browserExpect.poll(async () => (await lines(page)).at(-1)).toBe(last);
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: a window in which nothing must go
   expect(await lines(page)).toEqual(run(50, last));
   await page.evaluate(() => { (window as typeof window & { pulled$: boolean }).pulled$ = false; });
   await browserExpect.poll(async () => { await page.mouse.wheel(0, 9_000); return toEnd(page); }).toBeLessThan(2);
@@ -296,7 +296,7 @@ it("while a reply comes: it goes on at the end, once; a message sent hours ago d
     for (let k = 0; k < 40; k++) { last++; store.append("dm:owner", { role: "user", channel: "telegram", timestamp: Date.now(), content: `Line ${last}` }); }
     publish();
     await browserExpect.poll(async () => (await lines(page)).at(-1)).toBe(last);
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(250); // wait-ok: the pace the batches come at; the poll below waits for what is kept
   }
   await browserExpect.poll(async () => (await lines(page)).length).toBeLessThanOrEqual(200);
   await browserExpect(history(page).getByText("The first question", { exact: true })).toHaveCount(0);

@@ -401,7 +401,7 @@ it("preserves a draft after an oversized or an uncertain response and does not a
   expect(interceptedStatus).toBe(202);
   await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveValue("");
   await browserExpect(page.getByRole("button", { name: "Check message status" })).toHaveCount(0);
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(500); // wait-ok: a window in which no second prompt may go
   expect(mockSdk.promptsBySession).toHaveLength(1);
 });
 
@@ -587,7 +587,7 @@ it("an Enter that confirms an IME candidate (Safari order) does not send", async
     el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "hello" }));
     el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   });
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(300); // wait-ok: a window in which nothing may be sent
   expect(mockSdk.promptsBySession).toHaveLength(0);
   await browserExpect(input).toHaveValue("ni hao");
   // A later, ordinary Enter sends.
@@ -617,7 +617,7 @@ it("a tooltip opens on keyboard focus and on hover, never on focus handed back a
   await browserExpect(page.locator("#tasks-rail")).toHaveCount(0);
   // Focus goes back to the button that opened the rail (for the keyboard), with no tooltip on it.
   await browserExpect(tasks).toBeFocused();
-  await page.waitForTimeout(800);
+  await page.waitForTimeout(800); // wait-ok: a window in which no tooltip may show
   await browserExpect(page.getByRole("tooltip")).toHaveCount(0);
   // Focus from the keyboard shows it.
   await page.keyboard.press("Shift+Tab");

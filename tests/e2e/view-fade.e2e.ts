@@ -186,7 +186,7 @@ it("the page's first render plays no view fade, whichever view it opens on; movi
     await page.reload();
     await browserExpect(page.getByText("Connected", { exact: true })).toBeAttached();
     await browserExpect.poll(() => page.evaluate(() => document.documentElement.hasAttribute("data-intro"))).toBe(false);
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(200); // wait-ok: a window in which no fade may start
     expect(Object.keys(await fades(page)).filter((key) => key.startsWith("view-fade")), hash).toEqual([]);
     expect(await page.locator("[data-arrive]").count()).toBe(0);
   }
@@ -256,7 +256,7 @@ it("content that kept its skeleton on screen fades in when it comes; content tha
   // A refresh in the background (no skeleton) fades nothing.
   const before = await fades(page);
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
-  await page.waitForTimeout(delay + 400);
+  await page.waitForTimeout(delay + 400); // wait-ok: a window in which the refresh may start no fade
   expect(await fades(page)).toEqual(before);
 
   // At once: no fade on the content. "At once" is before the skeleton's wait (300 ms of the page's clock) runs out, so

@@ -73,7 +73,10 @@ describe("the inventory in docs/cli-contract.md", () => {
     expect(inventory.match(/`[\w./-]+\.(?:ts|mjs|js):\d+/g) ?? []).toEqual([]);
   });
 
-  it("each named file exists, once, and declares what the row names", () => {
+  // Parses each file the inventory names, about forty of src/: 0.7 s on a CI runner, and under
+  // coverage, which counts the compiler's blocks too, 1.2 s at the median and 2.1 s at worst of
+  // eight runs, with one seen past the default 5 s.
+  it("each named file exists, once, and declares what the row names", { timeout: 30_000 }, () => {
     const wrong: string[] = [];
     const parsed = new Map<string, Set<string>>();
     const namesIn = (path: string): Set<string> => parsed.get(path) ?? parsed.set(path, declaredNames(path)).get(path)!;

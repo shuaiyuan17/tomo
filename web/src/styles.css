@@ -281,7 +281,7 @@
   @keyframes mark-draw { to { transform: translateY(-100%); } }
   /* A running row's mark (status-mark.tsx): its halo swells and fades, a loop like the shimmer. */
   --animate-breathe: status-breathe 2s ease-in-out infinite;
-  @keyframes status-breathe { 0%, 100% { transform: scale(1); opacity: 0.3; } 50% { transform: scale(1.35); opacity: 0.12; } }
+  @keyframes status-breathe { 0%, 100% { transform: scale(1); opacity: 0.3; } 50% { transform: scale(var(--halo-swell, 1.35)); opacity: 0.12; } }
 }
 
 @layer base {
@@ -359,8 +359,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   }
 
   /* The halo round a running row's dot (status-mark.tsx). Under reduced motion it stays, still:
-     running still differs in shape from the bare dot of a task between turns. */
-  .status-breathe::after { content: ""; position: absolute; inset: -3px; border-radius: 9999px; background: var(--primary); opacity: 0.3; animation: var(--animate-breathe); }
+     running still differs in shape from the bare dot of a task between turns. Inside a ring it rests
+     at the ring's inner edge (`--halo`) and breathes inwards (`--halo-swell` below 1), never over the ring. */
+  .status-breathe::after { content: ""; position: absolute; inset: var(--halo, -3px); border-radius: 9999px; background: var(--primary); opacity: 0.3; animation: var(--animate-breathe); }
 
   /* Rendered markdown (model output): typography only, no executable HTML. */
   .markdown { @apply text-[15px] leading-[1.75]; overflow-wrap: anywhere; }

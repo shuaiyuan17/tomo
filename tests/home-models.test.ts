@@ -31,6 +31,30 @@ const withImage = (image: Uint8Array, mimeType = "image/png", more?: (doc: GlbDo
   doc.materials = [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }]; doc.meshes[0].primitives[0].material = 0;
   more?.(doc);
 } });
+/**
+ * A model with one image for each use named, in one material: `colour`
+ * (base colour) and `glow` (emissive) are drawn by the page; `normal`,
+ * `metal` (metallic-roughness) and `unused` are in the file and never
+ * decoded. Each is a 2048×2048 PNG's header unless `bytes` gives its own.
+ */
+type MapUse = "colour" | "glow" | "normal" | "metal" | "unused";
+const maps = (uses: MapUse[], more?: (doc: GlbDoc) => void, bytes: Partial<Record<MapUse, Uint8Array>> = {}) => {
+  const parts = uses.map((use) => { const image = Buffer.from(bytes[use] ?? pngHeader(2_048, 2_048)); return Buffer.concat([image, Buffer.alloc((4 - image.length % 4) % 4)]); });
+  return makeGlb({ extra: Buffer.concat(parts), doc: (doc) => {
+    let offset = doc.bufferViews[2].byteOffset;
+    doc.bufferViews.splice(2, 1, ...parts.map((part) => { const view = { buffer: 0, byteOffset: offset, byteLength: part.length }; offset += part.length; return view; }));
+    doc.images = uses.map((_use, i) => ({ bufferView: 2 + i, mimeType: "image/png" }));
+    doc.textures = uses.map((_use, source) => ({ source }));
+    const slot: Record<MapUse, (index: number) => unknown> = {
+      colour: (index) => ({ pbrMetallicRoughness: { baseColorTexture: { index } } }), glow: (index) => ({ emissiveTexture: { index } }),
+      normal: (index) => ({ normalTexture: { index } }), metal: (index) => ({ pbrMetallicRoughness: { metallicRoughnessTexture: { index } } }), unused: () => ({}),
+    };
+    // One material for each, so the same use can come twice; the mesh shows the first.
+    doc.materials = uses.map((use, index) => slot[use](index));
+    doc.meshes[0].primitives[0].material = 0;
+    more?.(doc);
+  } });
+};
 /** The reviewer's first file: 20,000 triangles in 20 primitives shown by 1,000 nodes, 20,000 pieces in a small file. */
 const manyPieces = (primitives = 20, nodes = 1_000) => makeGlb({ triangles: 1, doc: (doc) => {
   doc.meshes[0].primitives = Array.from({ length: primitives }, () => ({ attributes: { POSITION: 0 }, indices: 1 }));
@@ -188,11 +212,37 @@ describe("what a model file must be", () => {
       expect(result).toMatchObject({ ok: true });
     }
     expect(inspect(withImage(pngHeader(2_048, 1_024)))).toMatchObject({ ok: true, model: { pixels: 2_048 * 1_024 } });
-    // All of a model's images together.
-    const three = Buffer.concat([pngHeader(2_048, 2_048), Buffer.alloc(3)]);
-    const many = (n: number) => makeGlb({ extra: three, doc: (doc) => { doc.images = Array.from({ length: n }, () => ({ bufferView: 2, mimeType: "image/png" })); } });
-    expect(inspect(many(2))).toMatchObject({ ok: true, model: { pixels: MODEL_LIMITS.imagePixels } });
-    expect(reason(many(3))).toBe(`its images come to ${3 * 2_048 * 2_048} pixels together, ${2_048 * 2_048} over the ${MODEL_LIMITS.imagePixels} a model's images can have; use fewer or smaller images`);
+    // All the images a model is drawn with, together.
+    expect(inspect(maps(["colour", "glow"]))).toMatchObject({ ok: true, model: { pixels: MODEL_LIMITS.imagePixels } });
+    expect(reason(maps(["colour", "glow", "colour"]))).toBe(`its images come to ${3 * 2_048 * 2_048} pixels together, ${2_048 * 2_048} over the ${MODEL_LIMITS.imagePixels} a model's images can have; use fewer or smaller images`);
+  });
+
+  it("only the images the page decodes are counted: colour, normal and metal maps at 2048 each, the usual set, is accepted", () => {
+    // Three 2048×2048 images, 12.6 million pixels in the file; one of them is drawn.
+    const usual = inspect(maps(["colour", "normal", "metal"]));
+    expect(usual).toMatchObject({ ok: true, model: { pixels: 2_048 * 2_048 } });
+    // The same three all drawn as colour: over, and refused.
+    expect(reason(maps(["colour", "colour", "colour"]))).toContain(`its images come to ${3 * 2_048 * 2_048} pixels together, ${2_048 * 2_048} over`);
+    // One image behind two textures, or shown by two materials, is one image.
+    expect(inspect(maps(["colour", "normal", "metal"], (doc) => { doc.textures.push({ source: 0 }); doc.materials.push({ emissiveTexture: { index: 3 } }, { pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }); }))).toMatchObject({ ok: true, model: { pixels: 2_048 * 2_048 } });
+    // An image nothing names, and no images drawn at all.
+    expect(inspect(maps(["unused", "normal"]))).toMatchObject({ ok: true, model: { pixels: 0 } });
+  });
+
+  it("an image the page never decodes is not looked at: whatever its header says, it is only bytes under the file's size limit", () => {
+    const huge = pngHeader(16_000, 16_000), junk = Buffer.from("no image header in these bytes at all");
+    for (const image of [huge, junk]) {
+      expect(inspect(maps(["colour", "normal", "metal"], undefined, { normal: image, metal: image }))).toMatchObject({ ok: true, model: { pixels: 2_048 * 2_048 } });
+      // The same bytes behind a colour or a glow are read, and refused.
+      expect(inspect(maps(["normal", "colour"], undefined, { colour: image })).ok).toBe(false);
+      expect(inspect(maps(["normal", "glow"], undefined, { glow: image })).ok).toBe(false);
+    }
+    // What holds for every image, drawn or not: inside the file, of a listed kind, at most eight.
+    expect(reason(maps(["colour", "normal"], (doc) => { doc.images[1].uri = "https://example.com/normal.png"; }))).toContain("an image in it points to another file or address");
+    expect(reason(maps(["colour", "normal"], (doc) => { doc.images[1].mimeType = "image/svg+xml"; }))).toContain("an image in it is not a PNG, JPEG or WebP");
+    // A material that shows a texture or an image the file does not have.
+    expect(reason(maps(["colour"], (doc) => { doc.materials[0].pbrMetallicRoughness.baseColorTexture.index = 5; }))).toContain("a material in it shows an image the file does not have");
+    expect(reason(maps(["colour"], (doc) => { doc.textures[0].source = 5; }))).toContain("a material in it shows an image the file does not have");
   });
 
   it("an image whose header does not give its size, or is not the kind it says, is refused", () => {

@@ -225,6 +225,34 @@ describe("the model reader", () => {
     expect(decode).toHaveBeenCalledTimes(1);
   });
 
+  it("decodes exactly the images the server counted: colour and glow, never a normal or metal map, whatever those hold", async () => {
+    const colour = pngHeader(2_048, 2_048), other = pngHeader(16_000, 16_000);
+    const bin = Buffer.concat([colour, Buffer.alloc(3), other, Buffer.alloc(3)]);
+    const file = (materials: unknown[]) => makeGlb({ extra: bin, doc: (doc) => {
+      const start = doc.bufferViews[2].byteOffset;
+      doc.bufferViews.splice(2, 1, { buffer: 0, byteOffset: start, byteLength: 33 }, { buffer: 0, byteOffset: start + 36, byteLength: 33 });
+      doc.images = [{ bufferView: 2, mimeType: "image/png" }, { bufferView: 3, mimeType: "image/png" }, { bufferView: 3, mimeType: "image/png" }];
+      doc.textures = [{ source: 0 }, { source: 1 }, { source: 2 }];
+      doc.materials = materials;
+      doc.meshes[0].primitives[0].material = 0;
+    } });
+    const decode = vi.fn<DecodeImage>(async () => ({ width: 1, height: 1 }) as HTMLCanvasElement);
+    // The usual set: the colour is decoded; the 16,000-pixel normal and metal maps are never handed over.
+    const usual = file([{ pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicRoughnessTexture: { index: 2 } }, normalTexture: { index: 1 }, occlusionTexture: { index: 2 } }]);
+    const judged = inspectGlb(usual, usual.length);
+    expect(judged).toMatchObject({ ok: true, model: { pixels: 2_048 * 2_048 } });
+    await expect(parseModel(bytesOf(usual), decode)).resolves.toMatchObject({ triangles: 2 });
+    expect(decode.mock.calls.map(([bytes]) => Buffer.from(bytes).equals(colour))).toEqual([true]);
+    // What the page decodes is what the server sized, file for file: the shared list.
+    for (const materials of [[{ emissiveTexture: { index: 1 } }], [{ pbrMetallicRoughness: { baseColorTexture: { index: 2 } } }], [{}, { emissiveTexture: { index: 0 } }, { normalTexture: { index: 1 } }]]) {
+      decode.mockClear();
+      const made = file(materials), server = inspectGlb(made, made.length);
+      const page = await parseModel(bytesOf(made), decode).then(() => true, () => false);
+      expect([materials, page]).toEqual([materials, server.ok]);
+      expect(decode.mock.calls.length).toBe(server.ok ? 1 : 0);
+    }
+  });
+
   it("the server's limits on pieces and points are held again, before the memory is set aside", async () => {
     const pieces = (primitives: number, nodes: number) => makeGlb({ triangles: 1, doc: (doc) => {
       doc.meshes[0].primitives = Array.from({ length: primitives }, () => ({ attributes: { POSITION: 0 }, indices: 1 }));

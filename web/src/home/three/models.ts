@@ -1,5 +1,5 @@
 import { BufferGeometry, CanvasTexture, Color, Float32BufferAttribute, Group, Mesh, MeshStandardMaterial, SRGBColorSpace, type Object3D } from "three";
-import { imageOver, imagePixelSize } from "../../../../src/home/model-image.js";
+import { drawnTextures, imageOver, imagePixelSize } from "../../../../src/home/model-image.js";
 import { MODEL_LIMITS } from "../../../../src/home/model-limits.js";
 import type { LoadedModel } from "./resources.js";
 
@@ -145,20 +145,13 @@ export async function parseModel(bytes: ArrayBuffer, decode: DecodeImage = decod
 async function build(json: Json, reader: Reader, decode: DecodeImage, owned: Array<{ dispose(): void }>): Promise<LoadedModel> {
   const materialDefs = list(json.materials), textureDefs = list(json.textures), imageDefs = list(json.images), samplerDefs = list(json.samplers);
 
-  // Only the images a material shows (its colour and its glow) are decoded, each once.
   const textureOf = (slot: unknown): number => isObject(slot) ? index(slot.index) : -1;
-  const wanted = new Set<number>();
-  for (const material of materialDefs) {
-    if (!isObject(material)) continue;
-    const pbr = isObject(material.pbrMetallicRoughness) ? material.pbrMetallicRoughness : {};
-    for (const slot of [pbr.baseColorTexture, material.emissiveTexture]) if (textureOf(slot) >= 0) wanted.add(textureOf(slot));
-  }
   const canvases = new Map<number, Promise<HTMLCanvasElement>>();
   let pixels = 0;
   const textures = new Map<number, CanvasTexture>();
-  for (const at of wanted) {
+  // The images the server counted and sized, and no others (drawnTextures is its list too): each decoded once.
+  for (const { texture: at, image: source } of drawnTextures(json)) {
     const texture = textureDefs[at];
-    const source = isObject(texture) ? index(texture.source) : -1;
     const image = imageDefs[source];
     if (!isObject(texture) || !isObject(image) || image.uri !== undefined || typeof image.mimeType !== "string") fail();
     let canvas = canvases.get(source);

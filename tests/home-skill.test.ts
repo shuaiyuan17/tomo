@@ -130,6 +130,7 @@ describe("the tomo-home skill", () => {
     expect(RENDERED).toContain(`at most ${MODEL_LIMITS.fileBytes / (1024 * 1024)} MiB, ${MODEL_LIMITS.triangles} triangles, ${MODEL_LIMITS.pieces} separate pieces`);
     expect(RENDERED).toContain(`and ${MODEL_LIMITS.vertices} points (vertices, summed over the pieces)`);
     expect(RENDERED).toContain(`each at most ${MODEL_LIMITS.imageSide} pixels a side, ${MODEL_LIMITS.imagePixels} pixels together`);
+    expect(RENDERED).toContain("Normal, metal and other maps are not drawn and count only toward the file's size");
     expect(RENDERED).toContain(`at most ${MODEL_LIMITS.roomTriangles} triangles, ${MODEL_LIMITS.roomPieces} pieces and ${MODEL_LIMITS.roomVertices} points, counting a model each time it is placed`);
     expect(RENDERED).toContain(`${MODEL_LIMITS.roomImagePixels} image pixels, each file once`);
     expect(RENDERED).toContain(`${MODEL_LIMITS.roomBytes / (1024 * 1024)} MiB of files`);

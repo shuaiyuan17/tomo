@@ -14,7 +14,7 @@
  * skins, morph targets and cameras are not read: the model stands still.
  */
 
-import { imageOver, imagePixelSize } from "./model-image.js";
+import { drawnTextures, imageOver, imagePixelSize } from "./model-image.js";
 import { MODEL_EXTENSIONS, MODEL_LIMITS } from "./model-limits.js";
 
 export { MODEL_EXTENSIONS, MODEL_LIMITS };
@@ -152,14 +152,17 @@ function checkContained(json: Record<string, unknown>, binLength: number): strin
 }
 
 /**
- * The pixels of the model's images, each read from its own header and never
- * decoded. A string is the reason one cannot be used: too large, not the
- * kind it says, or a header that does not give its size.
+ * The pixels of the images the model is drawn with, each read from its own
+ * header and never decoded. A string is the reason one cannot be used: too
+ * large, not the kind it says, or a header that does not give its size.
  */
 function imagePixels(json: Record<string, unknown>, readBin: ReadAt): number | string {
-  const views = list(json.bufferViews);
+  const views = list(json.bufferViews), images = list(json.images);
   let pixels = 0;
-  for (const image of list(json.images)) {
+  // Only the images the page decodes (model-image.ts drawnTextures), each once: the others are never looked at, here or there.
+  for (const at of new Set(drawnTextures(json).map(({ image }) => image))) {
+    const image = images[at];
+    if (!isObject(image)) return "a material in it shows an image the file does not have; it is damaged";
     const view = views[(image as { bufferView: number }).bufferView] as { byteOffset?: number; byteLength: number };
     const size = imagePixelSize(readBin(view.byteOffset ?? 0, Math.min(view.byteLength, MODEL_LIMITS.imageHeadBytes)));
     if (!size) return "an image in it does not give its size in its header (it is damaged, or not the PNG, JPEG or WebP it says); the home reads no image it cannot size first";

@@ -88,7 +88,7 @@ const list = (entries: Array<[string, string]>) => entries.map(([name, words]) =
 
 const MODEL_LIMIT_WORDS: Array<[string, string]> = [
   ["a model file", `at most ${mib(MODEL_LIMITS.fileBytes)}, ${MODEL_LIMITS.triangles} triangles, ${MODEL_LIMITS.pieces} separate pieces (every mesh primitive, once for each node that shows it: join meshes and materials before exporting) and ${MODEL_LIMITS.vertices} points (vertices, summed over the pieces)`],
-  ["images inside a model", `at most ${MODEL_LIMITS.images}, each at most ${MODEL_LIMITS.imageSide} pixels a side, ${MODEL_LIMITS.imagePixels} pixels together (two at ${MODEL_LIMITS.imageSide}×${MODEL_LIMITS.imageSide}, or eight at 1024×1024)`],
+  ["images inside a model", `at most ${MODEL_LIMITS.images}. The ones it is drawn with (a material's colour and glow images): each at most ${MODEL_LIMITS.imageSide} pixels a side, ${MODEL_LIMITS.imagePixels} pixels together (two at ${MODEL_LIMITS.imageSide}×${MODEL_LIMITS.imageSide}, or eight at 1024×1024). Normal, metal and other maps are not drawn and count only toward the file's size`],
   ["all models in the room", `at most ${MODEL_LIMITS.roomTriangles} triangles, ${MODEL_LIMITS.roomPieces} pieces and ${MODEL_LIMITS.roomVertices} points, counting a model each time it is placed (a visitor's body: once per seat); and ${mib(MODEL_LIMITS.roomBytes)} of files and ${MODEL_LIMITS.roomImagePixels} image pixels, each file once`],
 ];
 

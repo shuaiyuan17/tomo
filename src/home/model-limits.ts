@@ -36,9 +36,9 @@ export const MODEL_LIMITS = {
   vertices: 60_000,
   /** The points of every placed model together, each placement counted. */
   roomVertices: 150_000,
-  /** The longer side of an image inside a model, in pixels, read from the image's own header. */
+  /** The longer side of an image a model is drawn with (model-image.ts drawnTextures), in pixels, read from the image's own header. */
   imageSide: 2_048,
-  /** The pixels of all images inside one model (two at the full side, or eight at 1024). Decoded, each pixel is four bytes. */
+  /** The pixels of all the images one model is drawn with (two at the full side, or eight at 1024). Decoded, each pixel is four bytes. An image that is not drawn is never decoded and counts only as bytes of the file. */
   imagePixels: 2 * 2_048 * 2_048,
   /** The image pixels of every different model file a scene places, together. */
   roomImagePixels: 4 * 2_048 * 2_048,

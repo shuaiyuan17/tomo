@@ -209,7 +209,7 @@ jobs:
     name: e2e on WebKit
     if: github.repository == 'shuaiyuan17/tomo'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -228,6 +228,7 @@ jobs:
         uses: ./.github/actions/install-browser
         with:
           browser: webkit
+          slow-limit: 2400
 
       - name: Browser tests on WebKit
         run: npm run test:e2e:ci -- tests/e2e/chat-glide.e2e.ts tests/e2e/chat-long.e2e.ts tests/e2e/chat-left-behind.e2e.ts tests/e2e/user-bubble.e2e.ts tests/e2e/message-menu.e2e.ts

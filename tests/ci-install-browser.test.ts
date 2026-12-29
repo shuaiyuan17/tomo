@@ -22,7 +22,7 @@ describe("CI's browser install", () => {
   });
 
   it("every fetch from the network has a limit", () => {
-    const fetches = action.split("\n").filter((line) => /npx .*playwright install/.test(line));
+    const fetches = action.split("\n").filter((line) => /npx .*playwright install/.test(line) && !line.includes("--dry-run"));
     expect(fetches).toHaveLength(2);
     for (const line of fetches) expect(line).toMatch(/timeout --kill-after=\d+ "\$1" npx/);
   });
@@ -32,6 +32,21 @@ describe("CI's browser install", () => {
     const saves = steps.filter((step) => step.includes("actions/cache/save@"));
     expect(saves).toHaveLength(2);
     for (const step of saves) expect(step).toMatch(/if: .*github\.event_name != 'pull_request'/);
+  });
+
+  it("kept packages count only when dpkg has every package Playwright asks for, after a fetch too", () => {
+    const packages = steps.find((step) => step.includes("name: System packages"))!;
+    expect(packages).toMatch(/if installed; then exit 0; fi/);
+    expect(packages).toMatch(/\n +installed\n +sudo chown/);
+    expect(packages).not.toMatch(/\|\| sudo dpkg -i/);
+  });
+
+  it("a slow WebKit download fits inside its job's limit", () => {
+    const nightly = workflows.find((w) => w.name === "nightly.yml")!.text;
+    const job = nightly.slice(nightly.indexOf("  e2e-webkit:"));
+    const limit = Number(/timeout-minutes: (\d+)/.exec(job)![1]) * 60, slow = Number(/slow-limit: (\d+)/.exec(job)![1]);
+    expect(slow).toBeGreaterThanOrEqual(33 * 60);
+    expect(limit - slow).toBeGreaterThanOrEqual(30 * 60);
   });
 
   it("the keys change with Playwright's version, and the packages' with the runner image too", () => {

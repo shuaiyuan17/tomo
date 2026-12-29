@@ -6,7 +6,7 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    - cron: '0 6 * * 1' # Monday 6am UTC
+    - cron: '0 6 * * *' # daily, 6am UTC
 
 jobs:
   analyze:
@@ -18,7 +18,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A pull request is analysed as an overlay on a database of main that the
+      # action keeps in the cache, about 600 MB each. Every merge used to save
+      # one, 9 GB of the repository's 10 GB, which pushed other entries out.
+      # The daily run saves it now; a merge's run analyses main in full and
+      # saves nothing. A pull request overlays the newest one kept: a day's
+      # changed files more to analyse, the same findings.
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: javascript-typescript
+        env:
+          CODEQL_ACTION_OVERLAY_ANALYSIS: ${{ github.event_name == 'push' && 'false' || '' }}
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7

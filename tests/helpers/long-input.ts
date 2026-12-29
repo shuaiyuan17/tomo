@@ -22,11 +22,12 @@ export function randomStrings(pieces: readonly string[], count: number, maxPiece
  * `unit` repeated (the best of seven runs each, so one pause does not decide).
  * About 4 when the time grows with the length, 16 with its square, 64 with its
  * cube. Short inputs: `run` cannot be interrupted, so one that has gone wrong
- * must still finish.
+ * must still finish. `tail` ends each input, for a pattern that reads a run
+ * only when something follows it.
  */
-export function growthOverFourfold(run: (input: string) => unknown, unit: string, length = 1024): number {
+export function growthOverFourfold(run: (input: string) => unknown, unit: string, length = 1024, tail = ""): number {
   const best = (size: number): number => {
-    const input = unit.repeat(Math.ceil(size / unit.length));
+    const input = unit.repeat(Math.ceil(size / unit.length)) + tail;
     let least = Infinity;
     for (let i = 0; i < 7; i++) {
       const started = performance.now();
@@ -40,4 +41,10 @@ export function growthOverFourfold(run: (input: string) => unknown, unit: string
 }
 
 /** Runs of one piece that made a pattern try every character as a start. */
-export const LONG_RUN_UNITS = ["x", "-", "a/", "a-", "a.", "a+", "--a", "token-", "key", "A_", "9", "a=", "?a", "a:"] as const;
+export const LONG_RUN_UNITS = ["x", "-", "a/", "a-", "a.", "a+", "--a", "token-", "key", "A_", "9", "a=", "?a", "a:", "eyJaaaaaaaa-", "eyJaaaaaaaa.", "a://"] as const;
+
+/** Runs that end in what makes a pattern read them: [the piece repeated, what follows the run]. */
+export const LONG_RUN_TAILS = [
+  ["a.", "://host"], ["a-", "://host/path"], ["a.", "://user@host"], ["a.", "://user:pw"],
+  ["eyJaaaaaaaa-", ".short"], ["eyJaaaaaaaa-", ".aaaaaaaaaa.short"], ["eyJaaaaaaaa-", ".aaaaaaaaaa"], ["a-", ".aaaaaaaaaa.aaaaaaaaaa"],
+] as const;

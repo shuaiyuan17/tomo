@@ -331,15 +331,17 @@ const TEXT_SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, "***"],
   // Google API key.
   [/\bAIza[A-Za-z0-9_-]{35}\b/g, "***"],
-  // JWTs (three base64url segments).
-  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "***"],
+  // JWTs (three base64url segments). Looked for once per run of segment
+  // characters, and only in a run two more segments follow: tried from every
+  // `eyJ` in a long run of them, it costs the square of the run's length.
+  [/(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})([A-Za-z0-9_-]*?)\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "$1***"],
   // A credential in a URL's userinfo: `postgres://admin:S3cret@host`. Keeps
   // the scheme and username, drops the password. Connection strings reach the
   // log under ordinary field names (`dbUrl`) no name rule can catch.
   // A scheme is looked for once per run of scheme characters, and only in a
-  // run that ends in `://`: tried from every word in a long dotted or dashed
-  // run, it costs the square of the run's length.
-  [/(?<![a-z0-9+.-])(?=[a-z0-9+.-]*:\/\/)([a-z0-9+.-]*?)\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+):[^\s:/@]+@/gi, "$1$2:***@"],
+  // run a `://user:password@` follows: tried from every word in a long dotted
+  // or dashed run, it costs the square of the run's length.
+  [/(?<![a-z0-9+.-])(?=[a-z0-9+.-]*:\/\/[^\s:/@]+:[^\s:/@]+@)([a-z0-9+.-]*?)\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+):[^\s:/@]+@/gi, "$1$2:***@"],
   // `Authorization: <scheme> <credential>` / `Cookie: <value>`, quoted form.
   // Inside quotes the key is unambiguous, so the whole value goes whatever it
   // looks like.

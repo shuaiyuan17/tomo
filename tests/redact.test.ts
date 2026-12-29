@@ -10,7 +10,7 @@ import {
   redactSecrets,
   scrubSecretValues,
 } from "../src/redact.js";
-import { growthOverFourfold, LONG_RUN_UNITS, randomStrings } from "./helpers/long-input.js";
+import { growthOverFourfold, LONG_RUN_TAILS, LONG_RUN_UNITS, randomStrings } from "./helpers/long-input.js";
 
 // A token shaped like a real Telegram one. Long enough that `***` + last four
 // is meaningfully different from the whole thing.
@@ -569,7 +569,34 @@ describe("scrubSecretValues on long unbroken text", () => {
     expect(scrubSecretValues(text)).not.toContain("PASSW0RDx");
   });
 
+  it("a JWT is cut as the pattern that tried every eyJ in a run cut it", () => {
+    const pieces = ["eyJ", "aaaaaaaa", "abc", "-", "_", ".", "9", " ", "\n", "eyJaaaaaaaa.bbbbbbbb.cccccccc", "eyJaaaaaaaa-", ".bbbbbbbb", "/", "="];
+    for (const seed of [1, 2, 3]) for (const text of randomStrings(pieces, 30_000, 16, seed)) {
+      expect(scrubSecretValues(text), JSON.stringify(text)).toBe(text.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "***"));
+    }
+  });
+
+  const JWT = "eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSMeK";
+  it.each([
+    ["at the start", `${JWT} and more`],
+    ["at the end", `token ${JWT}`],
+    ["on a later line", `one\nauth=${JWT}\nthree`],
+    ["tight against a dash before it", `id-${JWT}`],
+    ["after a long run of eyJ pieces that are no token", `${"eyJaaaaaaaa-".repeat(400)}${JWT}`],
+    ["after a long run of other text", `${long} ${JWT}`],
+    ["twice in a row", `${JWT} ${JWT}`],
+    ["twice with a dot between", `${JWT}.${JWT}`],
+  ])("a JWT is cut %s", (_where, text) => {
+    const out = scrubSecretValues(text);
+    expect(out).not.toContain("eyJhbGciOiJI");
+    expect(out).not.toContain("SflKxwRJSMeK");
+  });
+
   it.each(LONG_RUN_UNITS)("takes time in step with the length of a run of %j", (unit) => {
     expect(growthOverFourfold(scrubSecretValues, unit)).toBeLessThan(8);
+  });
+
+  it.each(LONG_RUN_TAILS)("takes time in step with the length of a run of %j that ends in %j", (unit, tail) => {
+    expect(growthOverFourfold(scrubSecretValues, unit, 1024, tail)).toBeLessThan(8);
   });
 });

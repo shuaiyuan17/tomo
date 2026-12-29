@@ -261,6 +261,8 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-warn: var(--warn);
+  /* "Failed" as a word in a row of the Tasks rail: the destructive red a step darker, ≥ 4.5:1 as small text on a hovered row too. */
+  --color-failed: color-mix(in srgb, var(--destructive) 85%, var(--foreground));
   --color-pr-open: var(--pr-open);
   --color-pr-merged: var(--pr-merged);
   /* The memory loop's "changed lately": the palette's green in both themes (the code strings' tone). */
@@ -521,6 +523,21 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .markdown pre, .markdown table { animation: md-edge linear both; animation-timeline: scroll(self inline); animation-range: calc(100% - 2.5rem) 100%; }
   .markdown pre, .markdown table { mask-image: linear-gradient(to left, rgb(0 0 0 / var(--md-edge)), #000 2.5rem); }
 }
+/* A line of a Tasks rail row that does not fit is cut by a fade at its end, not by "…". The same scroll timeline
+   tells whether it is cut: a line that fits has an inactive one and keeps the initial value, no fade; one that
+   overflows stands at the start of its scroll, where the alpha is 0. Without scroll timelines the end of the line
+   always fades, which shows only on text that reaches it. On a touch screen, where nothing can hover for the rest,
+   `data-lines="2"` gives the line a second one, and the fade is the end of that. */
+.fade-end { overflow: hidden; white-space: nowrap; mask-image: linear-gradient(to right, #000 calc(100% - 1.75rem), var(--fade-end-to, transparent)); }
+@media (hover: none) {
+  .fade-end[data-lines="2"] { white-space: normal; overflow-wrap: anywhere; max-height: 2lh;
+    mask-image: linear-gradient(#000, #000), linear-gradient(to right, #000 calc(100% - 1.75rem), var(--fade-end-to, transparent));
+    mask-size: 100% calc(100% - 1lh), 100% 1lh; mask-position: top, bottom; mask-repeat: no-repeat; }
+}
+@supports (animation-timeline: scroll()) {
+  .fade-end { --fade-end-to: rgb(0 0 0 / var(--md-edge)); animation: md-edge linear both; animation-timeline: scroll(self inline); }
+  @media (hover: none) { .fade-end[data-lines="2"] { animation-timeline: scroll(self block); } }
+}
 
 @keyframes viz-grow { from { transform: scaleY(0); } }
 @keyframes viz-growx { from { transform: scaleX(0); } }
@@ -592,10 +609,12 @@ html[data-theme-switch="fade"]::view-transition-new(theme-toggle) { animation: n
   .flash-message { background-color: color-mix(in srgb, var(--primary) 10%, transparent); outline: 8px solid color-mix(in srgb, var(--primary) 10%, transparent); }
   .flash-row { background-color: color-mix(in srgb, var(--primary) 13%, transparent); }
 }
-/* The wide-content fade follows the reader's own scroll, not a clock: it stays under reduced motion. */
+/* The wide-content fade follows the reader's own scroll, not a clock: it stays under reduced motion. So does a cut line's, which never moves. */
 @media (prefers-reduced-motion: reduce) {
   @supports (animation-timeline: scroll()) {
     .markdown pre, .markdown table { animation: md-edge linear both !important; animation-timeline: scroll(self inline) !important; animation-range: calc(100% - 2.5rem) 100% !important; }
+    .fade-end { animation: md-edge linear both !important; animation-timeline: scroll(self inline) !important; }
+    @media (hover: none) { .fade-end[data-lines="2"] { animation-timeline: scroll(self block) !important; } }
   }
 }
 

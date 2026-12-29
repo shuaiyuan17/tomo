@@ -13,7 +13,7 @@ import { taskRecord } from "./helpers/subsession-record.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// A sub-session's row in the Tasks rail: its title, then one small line; one that asks the owner something says it there and leads the rail.
+// A sub-session's row in the Tasks rail: two lines, its title and one small line; one that asks the owner something says it there and leads the rail.
 let host: HTMLElement;
 let root: Root;
 beforeEach(async () => { await i18n.changeLanguage("en"); host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
@@ -33,33 +33,47 @@ const drawn = (el: HTMLElement) => { const copy = el.cloneNode(true) as HTMLElem
 const heard = (el: HTMLElement) => { const copy = el.cloneNode(true) as HTMLElement; for (const hidden of copy.querySelectorAll("[aria-hidden=true]")) hidden.remove(); return (copy.textContent ?? "").replace(/\s+/g, " ").trim(); };
 
 describe("a sub-session's row", () => {
-  it("is its title on a line of its own, then one small line: its id and the step it is on, the time at the end", () => {
-    const { one } = row({ step: "Run the whole suite, wait for CI" });
+  it("is two lines: its title with the time at its end, then a small line that starts with its state and ends with its id", () => {
+    const { one, button } = row({ step: "Run the whole suite, wait for CI" });
     const title = one("[data-row-title]")!;
     const time = one("[data-row-last-active]")!;
     const meta = one("[data-row-meta]")!;
+    const id = one("[data-subsession-id]")!;
     expect(title.textContent).toBe("Retry offline pack downloads");
-    // The time is not beside the title: it ends the small line.
-    expect(time.parentElement).not.toBe(title.parentElement);
-    expect(time.parentElement).toBe(meta.parentElement);
-    expect(time.previousElementSibling).toBe(meta);
-    expect(drawn(meta)).toBe("s7 · Run the whole suite, wait for CI");
-    expect(heard(meta)).toBe("s7 Working Run the whole suite, wait for CI");
-    // One line, cut where it does not fit; the time beside it is never cut.
-    expect(meta.className).toContain("truncate");
+    // The time ends the title's line, the id the small one: both whole, whatever is cut beside them.
+    expect(title.nextElementSibling).toBe(time);
+    expect(meta.parentElement!.lastElementChild).toBe(id);
+    expect(id.textContent).toBe("s7");
     expect(time.className).toContain("shrink-0");
+    expect(id.className).toContain("shrink-0");
+    expect(drawn(meta)).toBe("Working · Run the whole suite, wait for CI");
+    expect(heard(meta)).toBe("Working Run the whole suite, wait for CI");
+    // Each of the two is one line, and what does not fit fades out: no row is taller than another.
+    for (const line of [title, meta]) { expect(line.className).toContain("fade-end"); expect(line.className).not.toMatch(/truncate|line-clamp/); }
+    expect(meta.dataset.lines).toBeUndefined();
+    expect(button.lastElementChild!.children).toHaveLength(2);
   });
 
-  it("says a state in words unless the mark and the step already do, and always to a screen reader", () => {
-    const working = row({ step: "Run the whole suite" });
-    expect(working.one("[data-row-state]")!.className).toContain("sr-only");
-    expect(working.one("[data-row-state]")!.textContent).toContain("Working");
-    // No step to show: the state is what the line says.
-    expect(drawn(row().one("[data-row-meta]")!)).toBe("s7 · Working");
-    expect(drawn(row({ status: "queued", working: false }).one("[data-row-meta]")!)).toBe("s7 · Queued");
-    expect(drawn(row({ status: "waiting", waitingOn: "external", working: false, step: "Check back when the run ends" }).one("[data-row-meta]")!)).toBe("s7 · Waiting · Check back when the run ends");
-    // An ended task shows no step.
-    expect(drawn(row({ status: "finished", working: false, step: "Left over" }).one("[data-row-meta]")!)).toBe("s7 · Done");
+  it("starts the small line with its state in a word, in its mark's colour where the mark has one", () => {
+    const word = (over: Partial<WebSubsession>) => row(over).one("[data-row-state]")!;
+    expect(word({}).className).toContain("text-primary");
+    expect(word({ status: "failed", working: false }).className).toContain("text-failed");
+    for (const quiet of [{ status: "queued" }, { status: "waiting", waitingOn: "external" }, { status: "finished" }, { status: "cancelled" }] as const)
+      expect(word({ ...quiet, working: false }).className).not.toMatch(/text-(primary|failed|warn)/);
+    expect(drawn(row().one("[data-row-meta]")!)).toBe("Working");
+    expect(drawn(row({ status: "queued", working: false }).one("[data-row-meta]")!)).toBe("Queued");
+    expect(drawn(row({ status: "waiting", waitingOn: "external", working: false, step: "Check back when the run ends" }).one("[data-row-meta]")!)).toBe("Waiting · Check back when the run ends");
+    // The long name of a state is too long for a row: a word there, the whole of it to a screen reader.
+    const background = row({ status: "waiting", waitingOn: "external", working: false, background: true, step: "Wait for CI" }).one("[data-row-meta]")!;
+    expect(drawn(background)).toBe("Background · Wait for CI");
+    expect(heard(background)).toBe("Waiting on background work Wait for CI");
+  });
+
+  it("an ended task says what came of it, not the step it was on", () => {
+    expect(drawn(row({ status: "finished", working: false, step: "Left over" }).one("[data-row-meta]")!)).toBe("Done");
+    expect(drawn(row({ status: "finished", working: false, step: "Left over", result: "Two fixes, both merged" }).one("[data-row-meta]")!)).toBe("Done · Two fixes, both merged");
+    // An open one's result (an earlier round's) is not what it is doing.
+    expect(drawn(row({ step: "Round two", result: "Round one" }).one("[data-row-meta]")!)).toBe("Working · Round two");
   });
 
   it("leaves the model out of the list: it is in the row's hover text", () => {
@@ -74,7 +88,7 @@ describe("a sub-session's row", () => {
     expect(codex.button.title).toContain("Codex gpt-6-luna");
   });
 
-  it("keeps its title first when it asks the owner something: what it asks is under it, the one thing in the warn colour", () => {
+  it("under \"Needs you\" the small line does not say so again: it is what is asked, the one thing in the warn colour", () => {
     const ask = "PR #412 is green: look at the screenshots, then merge it";
     const { item, one } = row({ status: "finished", working: false, ownerAction: ask, reportSeq: 1 });
     expect(item.dataset.asks).toBe("true");
@@ -83,28 +97,38 @@ describe("a sub-session's row", () => {
     // Over or not, it is still the owner's to deal with: the title is not dimmed.
     expect(title.className).not.toContain("text-muted-foreground");
     const meta = one("[data-row-meta]")!;
-    expect(title.compareDocumentPosition(meta) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(drawn(meta)).toBe(`s7 · ${ask}`);
-    expect(meta.className).toContain("line-clamp-4");
+    expect(drawn(meta)).toBe(ask);
+    expect(drawn(item)).not.toContain("Needs you");
     expect(one("[data-row-detail]")!.className).toContain("text-warn");
-    expect(meta.querySelectorAll(".text-warn")).toHaveLength(1);
+    expect(meta.parentElement!.querySelectorAll(".text-warn")).toHaveLength(1);
     // To a screen reader: the state, then what it asks, said once, as one sentence of the catalog.
-    expect(heard(one("[data-row-detail]")!)).toBe(`Needs you: ${ask}`);
-    expect(heard(meta)).toBe(`s7 Needs you: ${ask}`);
-    expect(meta.nextElementSibling).toBe(one("[data-row-last-active]"));
+    expect(heard(meta)).toBe(`Needs you: ${ask}`);
+    // One line like any row's; where nothing can hover for the rest, the stylesheet gives it a second (`data-lines`).
+    expect(meta.className).toContain("fade-end");
+    expect(meta.dataset.lines).toBe("2");
+    expect(one("[data-subsession-id]")!.textContent).toBe("s7");
     // No button of its own in the row: only the row itself, which opens it.
     expect(item.querySelectorAll("button")).toHaveLength(1);
+  });
+
+  it("a group's task names its group first, asking or not", () => {
+    const group = { sessionId: "g1", title: "Trail crew" };
+    expect(drawn(row({ group, step: "Ask who can drive" }).one("[data-row-meta]")!)).toBe("Working · Trail crew · Ask who can drive");
+    const asking = row({ group, status: "finished", working: false, ownerAction: "Pick a day", reportSeq: 1 }).one("[data-row-meta]")!;
+    expect(drawn(asking)).toBe("Trail crew · Pick a day");
+    expect(heard(asking)).toBe("Trail crew Needs you: Pick a day");
   });
 
   it("a waiting task's row says its state; only a report's ask is shown as text", () => {
     const paused = { status: "waiting", waitingOn: "owner", working: false, step: "Compare the two decoders" } as const;
     expect(row(paused).one("[data-row-detail]")!.textContent).toBe("Waiting for you");
+    expect(drawn(row(paused).one("[data-row-meta]")!)).toBe("Waiting for you");
     // A question from an older daemon's list is the main conversation's to answer: not shown.
     expect(row({ ...paused, ask: "Which one?" }).one("[data-row-detail]")!.textContent).toBe("Waiting for you");
     expect(subsessionAsk(task({ ...paused, ask: "Which one?" }))).toBeUndefined();
     // A task waiting on its question comes with no waitingOn: plain waiting, not asking the owner.
     const asked = row({ status: "waiting", working: false });
-    expect(heard(asked.one("[data-row-meta]")!)).toBe("s7 Waiting");
+    expect(heard(asked.one("[data-row-meta]")!)).toBe("Waiting");
     expect(asked.item.dataset.asks).toBeUndefined();
     expect(row({ status: "waiting", waitingOn: "external", working: false }).item.dataset.asks).toBeUndefined();
     expect(subsessionAsk(task({ status: "finished", working: false, ownerAction: "Merge #4", reportSeq: 1 }))).toBe("Merge #4");
@@ -112,7 +136,8 @@ describe("a sub-session's row", () => {
 
   it("reads in Chinese too", async () => {
     await i18n.changeLanguage("zh-Hans");
-    expect(drawn(row({ status: "queued", working: false }).one("[data-row-meta]")!)).toBe("s7 · 排队中");
+    expect(drawn(row({ status: "queued", working: false }).one("[data-row-meta]")!)).toBe("排队中");
+    expect(drawn(row({ status: "waiting", waitingOn: "external", working: false, background: true }).one("[data-row-meta]")!)).toBe("后台");
     expect(row({ status: "finished", working: false, ownerAction: "合并 #3", reportSeq: 1 }).one("[data-row-detail]")!).toSatisfy((el: HTMLElement) => heard(el) === "等你处理：合并 #3" && drawn(el) === "合并 #3");
   });
 });

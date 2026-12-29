@@ -16,10 +16,10 @@ import { ChunkBoundary } from "./chunk-boundary.js";
 import { type TaskRow, type TreeGuide, buildTaskView, subsessionWork, formatElapsed, lastStep, modelLabel, railSections, rowElapsed, stateLabel, taskKind, treeGuides } from "./tasks.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { formatAge, formatDate, formatNumber } from "./i18n/format.js";
-import { asksOwner, isOpenSubsession, isWorkingState, railSubsessionSplit, subsessionAsk, subsessionGroupName, subsessionState, subsessionStateLabel, useToday } from "./subsessions.js";
+import { asksOwner, isOpenSubsession, railSubsessionSplit, subsessionAsk, subsessionGroupName, subsessionState, subsessionStateLabel, useToday } from "./subsessions.js";
 import { SubsessionView, type SubsessionDone, type SubsessionSend } from "./subsession-view.js";
 import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "./status-mark.js";
-import { PullRequestChips } from "./pull-requests.js";
+import { PullRequestSummary } from "./pull-requests.js";
 import { AgentMark, CloudMark, agentModelLabel } from "./model-badge.js";
 import { RAIL_HEADING, RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { useMinutesSince, useNow } from "./use-now.js";
@@ -183,32 +183,37 @@ const FOLD_ROW = "flex w-full cursor-pointer items-center gap-2 rounded-md px-2.
 const ROW = "flex w-full cursor-pointer gap-2 rounded-md px-2.5 py-2 text-left transition-[background-color,opacity] duration-200 hover:bg-foreground/[0.06] focus-visible:outline-offset-0";
 
 /**
- * A subagent's or a command's row: its state's mark, its title on a line of its own (two at most,
- * then cut), under it one small line of what it is (`meta`: kind, model, state in words, time, each
- * a part), and, when there is one, the step it is on (`detail`, two lines at most).
- *
- * The small line is one line wherever its parts fit. Where they do not (the narrowest rail, a row
- * nested as deep as rows go) it goes on to a second rather than cut a part: only a kind and a
- * model's name are ever cut (NAME, MODEL_NAME), each to a length of its own.
+ * Every row of the rail is two lines, each one line: a title with a time at its end, and under it a
+ * small line that starts with the state in a word. What does not fit a line fades out at its end
+ * (`fade-end`, styles.css), so rows are one height and their times one column.
  */
-function RowText({ mark, title, dim, meta, detail }: { mark: MarkStatus; title: ReactNode; dim: boolean; meta: ReactNode[]; detail?: ReactNode }) {
+const TITLE = "fade-end min-w-0 flex-1 text-[13px] leading-normal font-medium";
+const SMALL = "text-[11px] leading-normal text-muted-foreground tabular-nums";
+/** The state's word has its mark's colour where the mark has one: at work, failed. */
+const WORD: Record<MarkStatus, string> = { running: "text-primary", active: "text-primary", queued: "", waiting: "", needsYou: "text-warn", done: "", failed: "text-failed", stopped: "" };
+/** Between the parts of a row's small line. The dot is decoration; the spaces around it are what a screen reader has between the parts. */
+const DOT = <> <span aria-hidden="true">·</span> </>;
+
+/**
+ * A subagent's or a command's row: its state's mark, its title with how long it ran at the end of
+ * the line, and the small line: its state, what it is (`meta`: kind, model), and the step it is on
+ * (`detail`). A kind and a model's name are cut to a length of their own (NAME, MODEL_NAME).
+ */
+function RowText({ mark, title, dim, state, time, meta, detail }: { mark: MarkStatus; title: ReactNode; dim: boolean; state: ReactNode; time: ReactNode; meta: ReactNode[]; detail?: ReactNode }) {
   const parts = meta.filter((part) => part !== null && part !== undefined && part !== false);
   return <><StatusMark status={mark} />
     <span className="block min-w-0 flex-1">
-      <span data-row-title className={cn("line-clamp-2 min-w-0 text-[13px] leading-normal font-medium [overflow-wrap:anywhere]", dim && "text-muted-foreground")}>{title}</span>
-      {/* Each part carries its "·" before it, and the line is drawn one separator's width to the left of its
-          box, which clips: the first part of every line (the first of all, and one that wrapped) has its
-          separator cut off, so a line never ends on a "·" and never starts with one. */}
-      <span data-row-meta className="mt-px block min-w-0 overflow-hidden text-[11px] leading-normal text-muted-foreground tabular-nums">
-        <span className="-ml-[1em] flex min-w-0 flex-wrap">
-          {parts.map((part, i) => <span key={i} data-row-part className={META_PART}>{part}</span>)}</span></span>
-      {detail ? <span data-row-detail className="line-clamp-2 text-[11px] leading-normal text-muted-foreground [overflow-wrap:anywhere]">{detail}</span> : null}
+      <span className="flex min-w-0 items-baseline gap-2">
+        <span data-row-title className={cn(TITLE, dim && "text-muted-foreground")}>{title}</span>
+        {time}</span>
+      <span data-row-meta className={cn(SMALL, "fade-end mt-px block min-w-0")}>
+        <span data-row-state className={cn("font-medium", WORD[mark])}>{state}</span>
+        {parts.map((part, i) => <Fragment key={i}>{DOT}{part}</Fragment>)}
+        {detail ? <>{DOT}<span data-row-detail>{detail}</span></> : null}</span>
     </span></>;
 }
-/** A part of a row's small line, after its separator (a fixed-width "·", see RowText). */
-const META_PART = "flex max-w-full min-w-0 whitespace-pre before:w-[1em] before:shrink-0 before:text-center before:content-['·']";
-const NAME = "max-w-[10em] truncate";
-const MODEL_NAME = "max-w-[6em] truncate";
+const NAME = "inline-block max-w-[10em] truncate align-bottom";
+const MODEL_NAME = "inline-block max-w-[6em] truncate align-bottom";
 
 /**
  * A nested row's tree lines, drawn in CSS: the line of each shallower level that passes it on the
@@ -230,11 +235,11 @@ function TreeLines({ depth, guide, elbowY }: { depth: number; guide: TreeGuide; 
 /** Only the elapsed clock ticks at 1 Hz (and only while the task or its children are running). */
 function TaskElapsed({ task, childrenRunning, settledAt, running }: { task: WebTask; childrenRunning?: boolean; settledAt?: number; running: boolean }) {
   const now = useNow(running);
-  return <span data-row-time>{formatElapsed(rowElapsed({ task, ...(childrenRunning ? { childrenRunning: true as const } : {}), ...(settledAt !== undefined ? { settledAt } : {}) }, now))}</span>;
+  return <span data-row-time className={cn(SMALL, "shrink-0 whitespace-nowrap")}>{formatElapsed(rowElapsed({ task, ...(childrenRunning ? { childrenRunning: true as const } : {}), ...(settledAt !== undefined ? { settledAt } : {}) }, now))}</span>;
 }
 
 /**
- * How long ago a sub-session last did something ("now", "11m", "2w"), at the end of its small line; the moment
+ * How long ago a sub-session last did something ("now", "11m", "2w"), at the end of its title's line; the moment
  * itself on hover and for a screen reader. One at work is active now: its record is only written when its state
  * changes, so the time there can be as old as the turn. A subagent's or a command's time is instead how long it ran.
  */
@@ -258,18 +263,15 @@ const TaskCard = memo(function TaskCard({ task, depth, guide, onOpen, motion, ch
   return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} style={{ marginLeft: depth * INDENT }} className={cn("relative", motion)}>
     <button type="button" data-press="row" data-task-row={task.taskId} title={shell ? t("shellTitle", { label: shellLabel(task.description), command: task.description }) : [task.description, taskKind(task)].filter(Boolean).join("\n\n")} onClick={() => onOpen(task)} className={ROW}>
       <RowText mark={taskMark(task.state, childrenRunning)} title={title} dim={!running}
+        state={running ? t("working") : stateLabel(task.state)} time={<TaskElapsed task={task} childrenRunning={childrenRunning} settledAt={settledAt} running={running} />}
         meta={[<span data-task-kind className={NAME}>{taskKind(task)}</span>,
           task.model && <span data-row-model title={task.model} className={MODEL_NAME}>{modelLabel(task.model)}</span>,
-          <span data-row-state className={cn(running && "shimmer")}>{running ? t("working") : stateLabel(task.state)}</span>, <TaskElapsed task={task} childrenRunning={childrenRunning} settledAt={settledAt} running={running} />,
           running && task.background && <span data-testid="task-background" title={t("backgroundTitle")}>{t("backgroundTag")}</span>]}
         detail={childrenRunning && task.state !== "running" ? <span data-testid="task-children-running">{t("childrenRunning")}</span> : running ? step : undefined} />
     </button>
     {guide && <TreeLines depth={depth} guide={guide} elbowY={18} />}
   </li>;
 });
-
-/** Between the parts of a row's small line. The dot is decoration; the spaces around it are what a screen reader has between the parts. */
-const DOT = <> <span aria-hidden="true">·</span> </>;
 
 /**
  * A sub-session's row is drawn in another list once it asks the owner something (and back once
@@ -290,17 +292,17 @@ function useRowFocusKept(groups: string) {
 }
 
 /**
- * A sub-session's row, two lines: its title (two lines at most, then cut), and under it one small
- * line, cut where it does not fit: its id, where it runs when that is not here (a cloud, an agent
- * CLI's name), and the one thing to know, which is the plan step it is on, with its state in words
- * before it unless the mark alone says it (at work on a step); how long ago it was last active
- * stands at the end of that line, whole. The model is not in the list: the row's hover text and the
- * opened task have it. The state is always in the row's text, for a screen reader even where it is
- * not drawn.
+ * A sub-session's row: its title with how long ago it was last active at the end of the line, and
+ * the small line: its state in a word, where it runs when that is not here (a cloud, an agent CLI's
+ * name), and the one thing to know (the plan step it is on; once it has ended, what came of it);
+ * at the line's end its pull requests, in a few characters, and its id. The model is not in the
+ * list: the row's hover text and the opened task have it.
  *
- * One that asks the owner something (waiting for them, or its report needs them) reads the same way:
- * what it asks stands where the step would, in the warn colour (nothing else in the rail's text has
- * it), a size up and four lines at most. Opens as a chat.
+ * One that asks the owner something (waiting for them, or its report needs them) stands under
+ * "Needs you", so its small line does not say that again: it is what is asked, in the warn colour
+ * (nothing else in the rail's text has it), and to a screen reader the state and the ask as one
+ * sentence. Where no pointer can hover for the rest (a touch screen) the ask has two lines.
+ * A group's task names its group before all else. Opens as a chat.
  */
 export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motion }: { task: WebSubsession; onOpen: () => void;
   /** The entrance or exit it plays (the rail's lists set it). */ motion?: string }) {
@@ -309,44 +311,40 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
   const open = isOpenSubsession(task);
   const asks = asksOwner(state);
   const label = subsessionStateLabel(task);
-  // With chips under its button, the row's tint is the whole item's.
-  const chips = !!task.pullRequests?.length;
   const model = task.agent ? agentModelLabel(task.agent, task.model) : task.model ? modelLabel(task.model) : undefined;
   const where = task.backend === "managed" ? <CloudMark {...cloudSpend(task)} />
     : task.agent ? <span data-row-agent className="inline-flex max-w-[8em] items-center gap-0.5 align-bottom"><AgentMark agent={task.agent} /><span className="truncate">{task.agent}</span></span> : null;
-  const time = <LastActive at={task.lastActivityAt} working={state === "working"} />;
-  const id = <span data-subsession-id className="font-mono text-[10.5px]">{task.id}</span>;
-  const step = open ? task.step : undefined;
-  // At work on a step, the mark and the step say it; any other state is said in words.
-  const quiet = (state === "working" || state === "active") && step !== undefined;
   // A group's task names its group (its chat's name), cut short; whole in the hover text.
   const groupName = task.group ? subsessionGroupName(task.group) : undefined;
-  const group = groupName !== undefined ? <><span data-row-group className="inline-block max-w-[9em] truncate align-bottom font-medium">{groupName}</span>{DOT}</> : null;
-  return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} data-subsession-row={task.id} data-asks={asks || undefined}
-    className={cn(chips && "rounded-md transition-[background-color] duration-200 hover:bg-foreground/[0.06]", motion)}>
-    <button type="button" data-press="row" onClick={onOpen} title={[task.title, groupName !== undefined ? t("subsession.inGroup", { group: groupName }) : undefined, model, t("subsession.openTitle", { id: task.id })].filter(Boolean).join("\n\n")} className={cn(ROW, chips && "pb-0 hover:bg-transparent")}>
+  const group = groupName !== undefined ? <span data-row-group className="inline-block max-w-[9em] truncate align-bottom font-medium">{groupName}</span> : null;
+  // The long name of a state is the opened task's; the row has a word.
+  const word = <span data-row-state className={cn("font-medium", WORD[subsessionMark(state)])}>
+    {state === "background" ? <><span aria-hidden="true">{t("subsession.short.background")}</span><span className="sr-only">{label}</span></> : label}</span>;
+  const about = open ? task.step : task.result;
+  return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} data-subsession-row={task.id} data-asks={asks || undefined} className={motion}>
+    <button type="button" data-press="row" onClick={onOpen} title={[task.title, groupName !== undefined ? t("subsession.inGroup", { group: groupName }) : undefined, model, t("subsession.openTitle", { id: task.id })].filter(Boolean).join("\n\n")} className={ROW}>
       <StatusMark status={subsessionMark(state)} progress={task.progress} />
       <span className="block min-w-0 flex-1">
-        <span data-row-title className={cn("line-clamp-2 min-w-0 text-[13px] leading-normal font-medium [overflow-wrap:anywhere]", !open && !asks && "text-muted-foreground")}>{task.title}</span>
-        <span className="mt-px flex min-w-0 items-baseline gap-2 text-[11px] leading-normal text-muted-foreground tabular-nums">
-          {asks ? <span data-row-meta className="line-clamp-4 min-w-0 flex-1 [overflow-wrap:anywhere]">{group}{id}{DOT}<Asked task={task} /></span>
-            : <span data-row-meta className="block min-w-0 flex-1 truncate">
-              {group}{id}{where ? <>{DOT}{where}</> : null}
-              {quiet ? <span data-row-state className="sr-only"> {label}</span> : <>{DOT}<span data-row-state className={cn(isWorkingState(state) && "shimmer")}>{label}</span></>}
-              {step !== undefined ? <>{DOT}<span data-row-detail>{step}</span></> : null}</span>}
-          {time}</span>
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span data-row-title className={cn(TITLE, !open && !asks && "text-muted-foreground")}>{task.title}</span>
+          <LastActive at={task.lastActivityAt} working={state === "working"} /></span>
+        <span className={cn(SMALL, "mt-px flex min-w-0 items-baseline gap-2")}>
+          <span data-row-meta data-lines={asks ? 2 : undefined} className="fade-end min-w-0 flex-1">
+            {asks ? <>{group}{group ? DOT : null}<Asked task={task} /></>
+              : <>{word}{group ? <>{DOT}{group}</> : null}{where ? <>{DOT}{where}</> : null}{about !== undefined ? <>{DOT}<span data-row-detail>{about}</span></> : null}</>}</span>
+          {task.pullRequests?.length ? <PullRequestSummary list={task.pullRequests} /> : null}
+          <span data-subsession-id className="shrink-0 font-mono text-[10.5px] leading-none">{task.id}</span></span>
       </span>
     </button>
-    {chips ? <PullRequestChips list={task.pullRequests!} onOpenRow={onOpen} /> : null}
   </li>;
 });
 
-/** What a row asks, in the warn colour; to a screen reader the state and the ask are one sentence. */
+/** What a row asks, in the warn colour; to a screen reader the state and the ask are one sentence. A task that only waits for the owner has its state to say. */
 function Asked({ task }: { task: WebSubsession }) {
   const { t } = useTranslation("tasks");
   const label = subsessionStateLabel(task);
   const ask = subsessionAsk(task);
-  return <span data-row-detail className="text-[12px] text-warn">
+  return <span data-row-detail className="text-warn">
     {ask === undefined ? <span data-row-state>{label}</span>
       : <><span data-row-state className="sr-only">{t("subsession.asks", { state: label, ask })}</span><span aria-hidden="true">{ask}</span></>}</span>;
 }

@@ -79,7 +79,7 @@ it("lists the owner's sub-sessions in their own group and opens one as a chat in
   await row.getByRole("button").click();
   const chat = rail().locator('[data-subsession="s1"]');
   await browserExpect(chat.getByRole("heading")).toContainText("Draft the release notes");
-  // Nothing said yet: "So far" is open, with the brief and what it runs on.
+  // Nothing said yet: the page opens on what the task is now, with the brief and what it runs on.
   await browserExpect(chat.getByTestId("subsession-runs-on")).toContainText("Sonnet 5");
   await browserExpect(chat.getByLabel("Brief")).toContainText("start the 1.9 notes");
   // The DM stays on screen and usable beside it.
@@ -264,7 +264,7 @@ it("a failed read of the list or of a chat is tried again, and a table that is b
   await expect.poll(() => detailFails, { timeout: 12_000 }).toBeLessThan(0);
 });
 
-it("shows the plan of a task at work under what was said, and folds away what came before the page", async () => {
+it("a task at work that was talked to opens on the conversation, its step in one line over it; the plan opens under that line, over the conversation, and is first in what the task is now", async () => {
   expect(agent.subsessions!.spawn("dm:owner", { title: "Fix the flaky test", brief: "Find why signals.e2e flakes and fix it." }).ok).toBe(true);
   expect(agent.subsessions!.setPlan("task:s1", [{ step: "Run it in a loop", status: "in_progress" }, { step: "Fix the wait" }, { step: "Open a PR" }],
     [{ step: "Read the test", result: "it races the first paint" }]).ok).toBe(true);
@@ -273,54 +273,107 @@ it("shows the plan of a task at work under what was said, and folds away what ca
   await page.getByRole("button", { name: /^Tasks/ }).click();
   await rail().locator('[data-subsession-row="s1"]').getByRole("button").click();
   const chat = rail().locator('[data-subsession="s1"]');
-  const plan = chat.getByTestId("subsession-plan");
+  await browserExpect(chat.getByRole("tab", { name: "Conversation" })).toHaveAttribute("aria-selected", "true");
+  await browserExpect(chat.getByRole("tabpanel", { name: "Conversation" })).toBeVisible();
+  // The conversation is what was said and nothing else: no plan, no brief.
+  const said = chat.getByTestId("subsession-scroll");
+  await browserExpect(said.locator('[data-from="task"]')).toContainText("It races the first paint.");
+  await browserExpect(said.getByTestId("subsession-plan")).toHaveCount(0);
+  // Over it, one line: the step it is on.
+  const now = chat.getByTestId("subsession-now");
+  await browserExpect(now).toHaveAttribute("data-now", "step");
+  await browserExpect(now).toContainText("Step 2 of 4");
+  await browserExpect(now).toContainText("Run it in a loop");
+  const line = now.getByRole("button").first();
+  await browserExpect(line).toHaveAttribute("aria-expanded", "false");
+  const before = { said: await settledBox(said), entry: await settledBox(said.locator('[data-from="task"]')), input: await settledBox(chat.getByTestId("subsession-input")) };
+  // By keyboard: the plan opens under the line, over the conversation, which does not move; the tab stays.
+  await line.focus();
+  await page.keyboard.press("Enter");
+  const over = chat.getByTestId("subsession-now-plan");
+  await browserExpect(over.locator("[data-look]")).toHaveText([/Run it in a loop/, /Fix the wait/, /Open a PR/]);
+  await browserExpect(over).toContainText("1/4");
+  const box = await settledBox(over);
+  expect(box.y).toBeGreaterThanOrEqual((await settledBox(line)).y + (await settledBox(line)).height);
+  expect(box.y + box.height).toBeGreaterThan(before.said.y);
+  expect({ said: await settledBox(said), entry: await settledBox(said.locator('[data-from="task"]')), input: await settledBox(chat.getByTestId("subsession-input")) }).toEqual(before);
+  await browserExpect(chat.getByRole("tab", { name: "Conversation" })).toHaveAttribute("aria-selected", "true");
+  // Escape closes it and the keyboard is back on the line; so does a press elsewhere, and typing never opens it.
+  await page.keyboard.press("Escape");
+  await browserExpect(over).toHaveCount(0);
+  await browserExpect(line).toBeFocused();
+  await line.click();
+  await browserExpect(over).toBeVisible();
+  await chat.getByTestId("subsession-input").click();
+  await browserExpect(over).toHaveCount(0);
+  await page.keyboard.type("A draft");
+  await browserExpect(over).toHaveCount(0);
+
+  // What the task is now: its plan first, then what it decided and its brief, with no fold to open.
+  await chat.getByRole("tab", { name: "Now" }).click();
+  const status = chat.getByRole("tabpanel", { name: "Now" });
+  await browserExpect(status).toBeVisible();
+  await browserExpect(chat.getByRole("tabpanel", { name: "Conversation" })).toHaveCount(0);
+  const plan = status.getByTestId("subsession-plan");
   await browserExpect(plan).toContainText("1/4");
   await browserExpect(plan.locator("[data-look]")).toHaveText([/Run it in a loop/, /Fix the wait/, /Open a PR/]);
-  expect((await settledBox(chat.locator('[data-from="task"]'))).y).toBeLessThan((await settledBox(plan)).y);
+  expect(await status.getByTestId("subsession-status-scroll").evaluate((el) => el.querySelector("[data-status-parts]")!.firstElementChild!.getAttribute("data-testid"))).toBe("subsession-plan");
   // The steps done open in place, by keyboard too.
   await plan.getByRole("button", { name: "1 step done" }).focus();
   await page.keyboard.press("Enter");
   await browserExpect(plan.locator("[data-look=done]")).toContainText("Read the test · it races the first paint");
   // In line with the steps ahead, not set in under the line that opens them.
   expect((await settledBox(plan.locator("[data-look=done] svg"))).x).toBe((await settledBox(plan.locator("[data-look=running] svg"))).x);
-
-  const history = chat.getByTestId("subsession-history");
-  const toggle = history.getByRole("button").first();
-  await browserExpect(toggle).toHaveAttribute("aria-expanded", "false");
-  await browserExpect(toggle).toContainText("Brief, 1 decision");
-  await toggle.click();
-  await browserExpect(history.getByLabel("Brief")).toContainText("Find why signals.e2e flakes");
-  await browserExpect(history.getByTestId("subsession-updates")).toContainText("Chose to wait on the response");
-  await toggle.click();
-  await browserExpect(history.getByLabel("Brief")).toHaveCount(0);
+  await browserExpect(status.getByTestId("subsession-updates")).toContainText("Chose to wait on the response");
+  await browserExpect(status.getByLabel("Brief")).toContainText("Find why signals.e2e flakes");
+  // The draft is the page's, not a tab's: it is still there, on either.
+  await browserExpect(chat.getByTestId("subsession-input")).toHaveValue("A draft");
+  await chat.getByRole("tab", { name: "Conversation" }).click();
+  await browserExpect(chat.getByTestId("subsession-input")).toHaveValue("A draft");
 });
 
-it("greys the plan's steps not ticked once the task finishes, and a reopened task's new plan is a new one", async () => {
+it("once the task finishes its plan gives way to its report, the steps in one line under it; a reopened task's new plan counts only its own steps", async () => {
   const service = agent.subsessions!;
   expect(service.spawn("dm:owner", { title: "Fix the flaky test", brief: "Find why signals.e2e flakes and fix it." }).ok).toBe(true);
   service.setPlan("task:s1", [{ step: "Fix the wait", status: "in_progress" }, { step: "Open a PR" }], [{ step: "Read the test" }]);
-  await service.reply("task:s1", "It races the first paint.");
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const row = rail().locator('[data-subsession-row="s1"]');
   await browserExpect(row.locator("[data-progress]")).toHaveAttribute("data-progress", "1/3");
   await row.getByRole("button").click();
   const chat = rail().locator('[data-subsession="s1"]');
-  const plans = chat.getByTestId("subsession-plan");
-  const looks = () => plans.locator("[data-look]").evaluateAll((els) => els.map((el) => `${el.getAttribute("data-look")}: ${el.querySelector(":scope > span:last-child")!.textContent}`));
-  await expect.poll(looks).toEqual(["running: Fix the wait", "pending: Open a PR"]);
+  // Never talked to: it opens on what it is now.
+  await browserExpect(chat.getByRole("tab", { name: "Now" })).toHaveAttribute("aria-selected", "true");
+  const status = chat.getByTestId("subsession-status");
+  const plans = status.getByTestId("subsession-plan");
+  const looks = (within = plans) => within.locator("[data-look]").evaluateAll((els) => els.map((el) => `${el.getAttribute("data-look")}: ${el.querySelector(":scope > span:last-child")!.textContent}`));
+  const parts = () => status.getByTestId("subsession-status-scroll").evaluate((el) => [...el.querySelector("[data-status-parts]")!.children].map((part) => part.getAttribute("data-testid")));
+  await expect.poll(() => looks()).toEqual(["running: Fix the wait", "pending: Open a PR"]);
+  expect((await parts())[0]).toBe("subsession-plan");
 
   service.finish("task:s1", "Fixed.");
-  await browserExpect(chat.getByLabel("Report", { exact: true })).toContainText("Fixed.");
-  expect(await looks()).toEqual(["left: Fix the wait", "left: Open a PR"]);
+  await browserExpect(status.getByTestId("subsession-report")).toContainText("Fixed.");
+  // The report stands where the plan did; the steps are one line, which opens: those done, and those not ticked as left.
+  await browserExpect(plans).toHaveCount(0);
+  expect((await parts()).slice(0, 2)).toEqual(["subsession-report", "subsession-updates"]);
+  const steps = status.getByTestId("subsession-steps");
+  await browserExpect(steps).toContainText("1 of 3 steps done");
+  await steps.getByRole("button").click();
+  expect(await looks(steps)).toEqual(["done: Read the test", "left: Fix the wait", "left: Open a PR"]);
   service.reopen("task:s1");
   await browserExpect(chat.getByTestId("subsession-state")).toContainText("Working");
-  expect(await looks()).toEqual(["left: Fix the wait", "left: Open a PR"]);
+  expect(await looks(steps)).toEqual(["done: Read the test", "left: Fix the wait", "left: Open a PR"]);
 
   service.setPlan("task:s1", [{ step: "Answer the review", status: "in_progress" }, { step: "Push" }]);
-  await browserExpect(plans).toHaveCount(2);
-  // A step was done before the reopen: neither the new plan nor the row counts it.
-  await browserExpect(plans.last()).toContainText("0/2");
-  expect(await looks()).toEqual(["left: Fix the wait", "left: Open a PR", "running: Answer the review", "pending: Push"]);
+  await browserExpect(plans).toHaveCount(1);
+  // A step was done before the reopen: neither the new plan nor the row counts it. The report is now one line under the plan.
+  await browserExpect(plans).toContainText("0/2");
+  expect(await looks()).toEqual(["running: Answer the review", "pending: Push"]);
+  expect((await parts()).slice(0, 3)).toEqual(["subsession-plan", "subsession-updates", "subsession-reports"]);
+  await browserExpect(status.getByTestId("subsession-reports")).not.toContainText("Fixed.");
+  await status.getByTestId("subsession-reports").getByRole("button").click();
+  await browserExpect(status.getByTestId("subsession-reports")).toContainText("Fixed.");
+  // The steps the old plan left undone went with it; the one done stays behind.
+  expect(await looks(steps)).toEqual(["done: Read the test"]);
   await rail().getByRole("button", { name: "Back to tasks" }).click();
   await browserExpect(row.locator("[data-progress]")).toHaveAttribute("data-progress", "0/2");
 });
@@ -377,20 +430,30 @@ it("keeps the rail's content centred, gap for gap, and both input bars' placehol
     const chat = panel().locator('[data-subsession="s1"]');
     await browserExpect(panel().locator('[data-subsession="s1"], [data-subsession-row="s1"]').first()).toBeVisible();
     if (!(await chat.isVisible())) await panel().locator('[data-subsession-row="s1"]').getByRole("button").click();
-    const plan = chat.getByTestId("subsession-plan");
-    await browserExpect(plan).toBeVisible();
+    // Talked to and at work: it opens on the conversation.
+    await browserExpect(chat.getByTestId("subsession-talk")).toBeVisible();
     await chat.getByTestId("subsession-scroll").evaluate((el) => { el.scrollTop = 0; });
     await browserExpect.poll(() => chat.getByTestId("subsession-scroll").evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     // A scrollbar that takes room (Linux, Windows) sits in the rail's padding, not in the content.
     const bar = await chat.getByTestId("subsession-scroll").evaluate((el: HTMLElement) => ({ width: el.offsetWidth - el.clientWidth, margin: getComputedStyle(el).marginRight }));
     if (bar.width > 0) expect(bar.margin).toBe(`-${bar.width}px`);
-    for (const sel of ["[data-testid=subsession-history]", "[data-testid=subsession-plan]", '[data-subsession="s1"] [data-from="task"]', '[data-subsession="s1"] form'])
+    for (const sel of ["[data-testid=subsession-now] > button", '[data-subsession="s1"] [data-from="task"]', '[data-subsession="s1"] form'])
+      await centred(sel);
+    // The plan opened over the conversation is centred too.
+    await chat.getByTestId("subsession-now").getByRole("button").first().click();
+    await centred("[data-testid=subsession-now-plan]");
+    await chat.getByTestId("subsession-now").getByRole("button").first().click();
+    // What the task is now: the same column.
+    await chat.getByRole("tab", { name: "Now" }).click();
+    const plan = chat.getByTestId("subsession-status").getByTestId("subsession-plan");
+    await browserExpect(plan).toBeVisible();
+    for (const sel of ["[data-testid=subsession-status] [data-testid=subsession-plan]", "[data-testid=subsession-brief]", '[data-subsession="s1"] form'])
       await centred(sel);
     // Opened, the steps done keep it centred.
     const trigger = plan.getByRole("button").first();
     await trigger.click();
     await browserExpect(plan.locator("[data-look=done]")).toBeVisible();
-    await centred("[data-testid=subsession-plan]");
+    await centred("[data-testid=subsession-status] [data-testid=subsession-plan]");
     await trigger.click();
     await browserExpect(plan.locator("[data-look=done]")).toHaveCount(0);
     // The rail's own bar, empty then focused.
@@ -576,9 +639,9 @@ it("shows the pull requests a task opened: a count in its row's small line, and 
 
 /** What was just changed has been laid out, and the page has answered it. */
 const frames = () => page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
-/** Scrolls the task's page alone (`scrollIntoView` scrolls what holds it too) until `line` is `down` from its top. */
+/** Scrolls the part of the task's page `line` is in, alone (`scrollIntoView` scrolls what holds it too), until `line` is `down` from its top. */
 const toView = async (line: Locator, down: number) => {
-  await line.evaluate((el, d) => { const scroller = el.closest("[data-testid=subsession-scroll]")!; scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - d; }, down);
+  await line.evaluate((el, d) => { const scroller = el.closest("[data-testid=subsession-scroll], [data-testid=subsession-status-scroll]")!; scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - d; }, down);
   await frames();
 };
 /** The task's page over answers of the test's own: `show` has the page read `next`. */
@@ -595,11 +658,13 @@ async function openTask(first: object) {
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const row = rail().locator('[data-subsession-row="s1"]').getByRole("button");
   await row.click();
-  const scroll = rail().getByTestId("subsession-scroll");
-  await browserExpect(scroll.getByTestId("subsession-history")).toBeVisible();
-  await settledBox(scroll);
+  // The page's two parts: what was said (`scroll`), and what the task is now (`status`). `tab` shows one.
+  const scroll = rail().getByTestId("subsession-scroll"), status = rail().getByTestId("subsession-status-scroll");
+  const drawn = async () => { await browserExpect(rail().getByRole("tab", { selected: true })).toBeVisible(); await settledBox(rail().getByTestId("subsession-split")); };
+  await drawn();
   return {
-    scroll,
+    scroll, status,
+    tab: async (name: "Now" | "Conversation") => { await rail().getByRole("tab", { name }).click(); await browserExpect(rail().getByRole("tabpanel", { name })).toBeVisible(); await frames(); },
     /** Returns once the page has drawn it. */
     show: async (next: object) => {
       set(next);
@@ -609,7 +674,7 @@ async function openTask(first: object) {
       await frames();
     },
     answerSend: (next: object) => { onSend = next; },
-    reopen: async () => { await rail().getByRole("button", { name: "Back to tasks" }).click(); await row.click(); await browserExpect(scroll.getByTestId("subsession-history")).toBeVisible(); await settledBox(scroll); },
+    reopen: async () => { await rail().getByRole("button", { name: "Back to tasks" }).click(); await row.click(); await drawn(); },
     /** Every row's text, from the top. */
     rows: () => scroll.locator(":scope > ol > li").allInnerTexts(),
     fromEnd: () => scroll.evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight)),
@@ -621,9 +686,11 @@ const updates = (n: number) => Array.from({ length: n }, (_, i) => ({ at: (n - i
 
 it("keeps what is read in its place when anything above it changes: a decision, a done step, the header, a plan", async () => {
   const said = [entry(1, "owner", "Go on")];
-  const base = { conversation: said, updates: updates(3), checkpoint: paragraphs("Checkpoint", 2), plan: [{ text: "Write", status: "in_progress" }, ...Array.from({ length: 30 }, (_, i) => ({ text: `Step ${i + 1}`, status: "pending" }))], doneSteps: [{ at: 1, text: "Read" }] };
+  const base = { conversation: said, updates: updates(3), brief: paragraphs("Brief"), plan: [{ text: "Write", status: "in_progress" }, ...Array.from({ length: 30 }, (_, i) => ({ text: `Step ${i + 1}`, status: "pending" }))], doneSteps: [{ at: 1, text: "Read" }] };
   const view = await openTask(base);
-  const { scroll } = view;
+  // What is read here is what the task is now: its plan, its decisions, its checkpoint.
+  await view.tab("Now");
+  const scroll = view.status;
   const still = async (line: ReturnType<typeof scroll.getByText>, change: () => Promise<void>, changed: () => Promise<void>) => {
     const box = await settledBox(line);
     expect(box.y).toBeGreaterThan((await scroll.boundingBox())!.y);
@@ -632,13 +699,15 @@ it("keeps what is read in its place when anything above it changes: a decision, 
     // Under a pixel is a scroll position's own rounding.
     expect(Math.abs((await settledBox(line)).y - box.y)).toBeLessThan(1);
   };
-  // Inside the opened line, below the decisions: a new one comes in above.
-  await scroll.getByTestId("subsession-history").getByRole("button").first().click();
-  const checkpoint = scroll.getByText("Checkpoint paragraph 1");
-  // (Its lines stand still while it opens: its own box does not.)
-  await settledBox(scroll.getByTestId("subsession-history"));
-  await scroll.evaluate((el) => { el.scrollTop += el.querySelector("[data-testid=subsession-checkpoint]")!.getBoundingClientRect().top - el.getBoundingClientRect().top - 20; });
-  await still(checkpoint, () => view.show({ ...base, updates: updates(5) }), () => browserExpect(scroll.getByText("Decision 5")).toBeAttached());
+  // In the brief, opened whole, below the decisions: a new one comes in above.
+  await scroll.getByTestId("subsession-brief").getByRole("button", { name: "Show more" }).click();
+  const brief = scroll.getByText("Brief paragraph 3,");
+  // Opened to its whole height: it opens over a moment, and the page under it is not that tall before.
+  await browserExpect(scroll.getByTestId("subsession-brief").getByRole("button", { name: "Show less" })).toBeVisible();
+  await browserExpect.poll(() => scroll.getByTestId("subsession-brief").evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+  await toView(brief, 20);
+  expect(Math.round((await settledBox(brief)).y - (await scroll.boundingBox())!.y)).toBe(20);
+  await still(brief, () => view.show({ ...base, updates: updates(5) }), () => browserExpect(scroll.getByText("Decision 5")).toBeAttached());
   // Inside the plan: the header above grows by a pull request, and by the reason it waits.
   const step = scroll.getByText("Step 20", { exact: true });
   await toView(step, 300);
@@ -647,11 +716,11 @@ it("keeps what is read in its place when anything above it changes: a decision, 
   await still(step, () => view.show(waits), () => browserExpect(rail().getByTestId("subsession-state")).toContainText("the nightly run"));
   // Inside the plan: a step above it is done, and joins the line of those that are.
   await still(step, () => view.show({ ...waits, doneSteps: [...base.doneSteps, { at: 2, text: "Write" }, { at: 3, text: "Step 1" }], plan: base.plan.slice(2) }), () => browserExpect(scroll.getByRole("button", { name: "3 steps done" })).toBeAttached());
-  // The task answers, at the end: nothing at all moves.
+  // The task answers, in the other part: nothing at all moves here.
   const top = await scroll.evaluate((el) => el.scrollTop);
-  await view.show({ ...waits, conversation: [...said, entry(2, "task", "On it.")] });
-  await browserExpect(scroll.getByText("On it.")).toBeAttached();
-  expect(await scroll.evaluate((el) => el.scrollTop)).not.toBe(0);
+  await view.show({ ...waits, doneSteps: [...base.doneSteps, { at: 2, text: "Write" }, { at: 3, text: "Step 1" }], plan: base.plan.slice(2), conversation: [...said, entry(2, "task", "On it.")] });
+  await browserExpect(view.scroll.getByText("On it.")).toBeAttached();
+  expect(await scroll.evaluate((el) => el.scrollTop)).toBe(top);
   expect(top).not.toBe(0);
 });
 
@@ -680,11 +749,12 @@ it("keeps what is read in its place when only sizes change: the rail made narrow
   await still(y);
   await width("600px");
   // As a picture that has just loaded does.
-  await scroll.getByTestId("subsession-history").evaluate((el: HTMLElement) => { el.style.height = "340px"; });
+  const above = scroll.locator('[data-from="owner"]').first();
+  await above.evaluate((el: HTMLElement) => { el.style.height = "340px"; });
   await still(y);
   // And while it is being scrolled: the frame after.
   y = (await settledBox(line)).y - 200;
-  await scroll.getByTestId("subsession-history").evaluate(async (el: HTMLElement) => {
+  await above.evaluate(async (el: HTMLElement) => {
     el.closest("[data-testid=subsession-scroll]")!.scrollTop += 200;
     await new Promise((next) => { requestAnimationFrame(next); });
     el.style.height = "80px";
@@ -707,8 +777,6 @@ it("writes no scroll position when nothing moved, and none while the page bounce
   const base = { conversation: [entry(1, "owner", "Go on"), entry(2, "task", paragraphs("Answer", 40))], updates: updates(3) };
   const view = await openTask(base);
   const { scroll } = view;
-  await scroll.getByTestId("subsession-history").getByRole("button").first().click();
-  await settledBox(scroll.getByTestId("subsession-history"));
   const line = scroll.getByText("Answer paragraph 20,");
   // `past`: how far past its end the page says it is, as Safari does while it bounces.
   await scroll.evaluate((el) => {
@@ -731,7 +799,9 @@ it("writes no scroll position when nothing moved, and none while the page bounce
   const y = (await settledBox(last)).y;
   await spy({ writes: 0, past: 4000 });
   await scroll.evaluate((el) => { el.dispatchEvent(new Event("scroll")); });
-  await view.show({ ...more, updates: updates(5) });
+  // A marker comes in above what is read (the plan changed between the two things said), and then grows.
+  const changed = [...updates(3), { at: 90_000, kind: "update", text: "Decision 5", plan: true }];
+  await view.show({ ...more, updates: changed });
   await browserExpect(scroll.getByText("Decision 5")).toBeAttached();
   await scroll.getByText("Decision 5").evaluate((el) => { el.style.display = "block"; el.style.height = "90px"; });
   await frames();
@@ -743,7 +813,7 @@ it("writes no scroll position when nothing moved, and none while the page bounce
   expect(await spy()).toBe(1);
   // Said while it bounces: followed once it is back.
   await spy({ past: 4000 });
-  await view.show({ ...more, updates: updates(5), conversation: [...more.conversation, entry(4, "task", "The last word.")] });
+  await view.show({ ...more, updates: changed, conversation: [...more.conversation, entry(4, "task", "The last word.")] });
   expect(await spy()).toBe(1);
   await spy({ past: 0 });
   await scroll.evaluate((el) => { el.dispatchEvent(new Event("scroll")); });
@@ -752,8 +822,10 @@ it("writes no scroll position when nothing moved, and none while the page bounce
 });
 
 it("measures nothing while it is scrolled, and what is opened by hand opens where it is, at the end too", async () => {
-  const view = await openTask({ conversation: [entry(1, "owner", "Go on"), entry(2, "task", paragraphs("Answer", 40))], doneSteps: Array.from({ length: 12 }, (_, i) => ({ at: i + 1, text: `Did ${i + 1}` })), plan: [{ text: "Write", status: "in_progress" }] });
-  const { scroll } = view;
+  const view = await openTask({ conversation: [entry(1, "owner", "Go on")], doneSteps: Array.from({ length: 12 }, (_, i) => ({ at: i + 1, text: `Did ${i + 1}`, earlier: true })),
+    plan: [{ text: "Write", status: "in_progress" }, ...Array.from({ length: 40 }, (_, i) => ({ text: `Step ${i + 1}`, status: "pending" }))] });
+  await view.tab("Now");
+  const scroll = view.status;
   const measured = await scroll.evaluate(async (el) => {
     const own = Element.prototype.getBoundingClientRect;
     let count = 0;
@@ -765,7 +837,9 @@ it("measures nothing while it is scrolled, and what is opened by hand opens wher
   expect(measured).toBe(0);
   await scroll.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await frames();
-  const toggle = scroll.getByRole("button", { name: "12 steps done" });
+  // The steps behind it, one line near the end of the page.
+  const toggle = scroll.getByTestId("subsession-steps").getByRole("button");
+  await browserExpect(toggle).toContainText("12 steps done");
   const y = (await settledBox(toggle)).y;
   await toggle.click();
   await browserExpect(scroll.getByText("Did 12")).toBeVisible();
@@ -775,7 +849,8 @@ it("measures nothing while it is scrolled, and what is opened by hand opens wher
 it("what a report asks greys as soon as it is answered, by Done or by a message, and is back as it was when that fails", async () => {
   const asks = { status: "finished", conversation: [entry(1, "owner", "Go on")], report: paragraphs("First", 3), reportRound: 1, reportAfter: 1, reportSeq: 1, ownerAction: "Look at the two screenshots, then merge the pull request if they are what you had in mind" };
   const view = await openTask(asks);
-  const { scroll } = view;
+  // What it asks leads what the task is now, the part a task that asks opens on.
+  const scroll = view.status;
   let answer: (route: { status: number; json: object }) => void = () => {};
   let calls = 0;
   const held = async (route: { fulfill: (with_: object) => Promise<void> }) => { calls++; await route.fulfill(await new Promise<{ status: number; json: object }>((resolve) => { answer = resolve; })); };
@@ -793,7 +868,7 @@ it("what a report asks greys as soon as it is answered, by Done or by a message,
   await browserExpect(rail().getByTestId("subsession-state")).not.toContainText("Needs you");
   await sameHeight();
   // A click takes no focus anywhere.
-  await browserExpect(scroll.getByLabel("Report", { exact: true })).not.toBeFocused();
+  await browserExpect(scroll.getByLabel("Report 1", { exact: true })).not.toBeFocused();
   answer(refused);
   await browserExpect(done).toBeEnabled();
   await browserExpect(rail().getByTestId("subsession-state")).toContainText("Needs you");
@@ -803,12 +878,15 @@ it("what a report asks greys as soon as it is answered, by Done or by a message,
 
   await rail().getByRole("textbox").fill("Merged");
   await rail().getByRole("textbox").press("Enter");
+  // The message is shown where it goes, in the conversation; back here, what was asked has greyed.
+  await browserExpect(rail().getByRole("tab", { name: "Conversation" })).toHaveAttribute("aria-selected", "true");
+  await view.tab("Now");
   await browserExpect(done).toHaveCount(0);
   await browserExpect(error).toHaveCount(0);
   await sameHeight();
   answer(refused);
   await browserExpect(done).toBeEnabled();
-  await browserExpect(scroll.getByText("Not sent: sub-sessions can't be reached right now.")).toBeAttached();
+  await browserExpect(view.scroll.getByText("Not sent: sub-sessions can't be reached right now.")).toBeAttached();
   await sameHeight();
   expect(calls).toBe(2);
 });
@@ -821,7 +899,7 @@ it("the same report asking again is shown at once, while an answer to what it as
   await page.route(subsessionsRoute("/s1/done"), held);
   await page.unroute(subsessionsRoute("/s1/messages"));
   await page.route(subsessionsRoute("/s1/messages"), held);
-  const ask = view.scroll.getByTestId("subsession-ask"), done = ask.getByRole("button", { name: "Done", exact: true });
+  const ask = view.status.getByTestId("subsession-ask"), done = ask.getByRole("button", { name: "Done", exact: true });
   await done.click();
   await browserExpect(done).toHaveCount(0);
   // Read again with the same ask: still on its way.
@@ -832,6 +910,7 @@ it("the same report asking again is shown at once, while an answer to what it as
   await browserExpect(done).toBeEnabled();
   await rail().getByRole("textbox").fill("On it");
   await rail().getByRole("textbox").press("Enter");
+  await view.tab("Now");
   await browserExpect(done).toHaveCount(0);
   await view.show({ ...asks, ownerAction: "Merge it tonight" });
   await browserExpect(done).toBeEnabled();
@@ -841,13 +920,13 @@ it("the same report asking again is shown at once, while an answer to what it as
 
 it("Done by keyboard leaves the focus on the report, back on the button if it fails", async () => {
   const asks = { status: "finished", conversation: [entry(1, "owner", "Go on")], report: "All done.", reportRound: 1, reportAfter: 1, reportSeq: 1, ownerAction: "Merge it" };
-  const { scroll } = await openTask(asks);
+  const { status: scroll } = await openTask(asks);
   let fails = true;
   await page.route(subsessionsRoute("/s1/done"), async (route) => {
     await new Promise((next) => { setTimeout(next, 200); });
     await route.fulfill(fails ? { status: 503, json: { error: "subsessions_unavailable" } } : { json: { task: { id: "s1", title: "Write it up", status: "finished", working: false, createdAt: 1, lastActivityAt: Date.now() + 1000, activeMs: 0, writable: true, revision: 9 } } });
   });
-  const done = scroll.getByRole("button", { name: "Done", exact: true }), report = scroll.getByLabel("Report", { exact: true });
+  const done = scroll.getByRole("button", { name: "Done", exact: true }), report = scroll.getByLabel("Report 1", { exact: true });
   await done.focus();
   await page.keyboard.press("Enter");
   await browserExpect(report).toBeFocused();
@@ -861,75 +940,140 @@ it("Done by keyboard leaves the focus on the report, back on the button if it fa
   await browserExpect(done).toHaveCount(0);
 });
 
-it("a new report is shown from its start to whoever is at the end; to one who reads elsewhere it is offered, and nothing moves", async () => {
+it("a new report waits in what the task is now, said on that tab, and the conversation does not move; a report being read is not taken away: the new one is offered over it", async () => {
   // Twice the rail's height in any font: reading its start is nowhere near its end.
   const said = [entry(1, "owner", "Go on"), entry(2, "task", paragraphs("Answer", 40))];
   const view = await openTask({ conversation: said });
-  const { scroll } = view;
-  const offer = rail().getByTestId("subsession-new-report");
-  const top = async (text: string) => Math.round((await settledBox(scroll.getByText(text, { exact: false }).first())).y - (await scroll.boundingBox())!.y);
+  const { scroll, status } = view;
+  const unseen = rail().getByTestId("subsession-unseen"), offer = rail().getByTestId("subsession-new-report");
   await scroll.evaluate((el) => { el.scrollTop = 200; });
   const line = scroll.getByText("Answer paragraph 6");
   const before = (await settledBox(line)).y;
   const done = { status: "finished", conversation: said, report: paragraphs("First"), reportRound: 1, reportAfter: 2 };
   await view.show(done);
+  // The conversation has one line for it, after what was said, and stays where it is read.
+  await browserExpect(unseen).toBeVisible();
+  await browserExpect(scroll.locator('[data-marker="report"]')).toHaveText(/Report 1/);
+  // Under a pixel is a scroll position's own rounding.
+  expect(Math.abs((await settledBox(line)).y - before)).toBeLessThan(1);
+  // The tab, by keyboard: the report from its start, and the tab says nothing more.
+  await rail().getByRole("tab", { name: "Conversation" }).focus();
+  await page.keyboard.press("ArrowLeft");
+  await browserExpect(rail().getByRole("tab", { name: "Now" })).toHaveAttribute("aria-selected", "true");
+  await browserExpect(unseen).toHaveCount(0);
+  await browserExpect(status.getByText("First paragraph 1,")).toBeInViewport();
+  expect(await status.evaluate((el) => el.scrollTop)).toBe(0);
+
+  // Read further down as the task reports again: the one being read stays, where it is, and the new one is offered.
+  const reading = status.getByText("First paragraph 9,");
+  await toView(reading, 40);
+  const at = (await settledBox(reading)).y;
+  const second = { ...done, report: paragraphs("Second"), reportRound: 2, pastReports: [{ round: 1, after: 2, text: done.report }] };
+  await view.show(second);
   await browserExpect(offer).toBeVisible();
-  expect((await settledBox(line)).y).toBe(before);
-  // Taken, by keyboard: the report from its start; the offer is gone and the keyboard is on the page.
+  expect(Math.abs((await settledBox(reading)).y - at)).toBeLessThan(1);
+  await browserExpect(status.getByText("Second paragraph 1,")).toHaveCount(0);
+  await browserExpect(status.locator('[data-report-pill="1"]')).toHaveAttribute("aria-pressed", "true");
+  await browserExpect(status.locator('[data-report-pill="2"]')).toHaveAttribute("aria-pressed", "false");
+  // Taken, by keyboard: the new report from its start, the keyboard on the page, the offer gone.
   await offer.focus();
   await page.keyboard.press("Enter");
   await browserExpect(offer).toHaveCount(0);
-  expect(await top("First paragraph 1,")).toBeLessThan(60);
-  await browserExpect(scroll).toBeFocused();
-  // It works on, and reports again while its reader is at the end.
-  await scroll.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await view.show({ ...done, report: paragraphs("Second"), reportRound: 2, pastReports: [{ round: 1, after: 2, text: done.report }] });
-  await browserExpect(scroll.getByText("Second paragraph 1,")).toBeInViewport();
-  expect(await top("Second paragraph 1,")).toBeLessThan(60);
-  await browserExpect(offer).toHaveCount(0);
-  // Scrolled to by hand, the offer goes too.
-  await scroll.evaluate((el) => { el.scrollTop = 0; });
-  await view.show({ ...done, report: paragraphs("Third"), reportRound: 3, pastReports: [{ round: 1, after: 2, text: done.report }, { round: 2, after: 2, text: paragraphs("Second") }] });
-  await browserExpect(offer).toBeVisible();
-  await scroll.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await browserExpect(offer).toHaveCount(0);
+  await browserExpect(status.getByText("Second paragraph 1,")).toBeInViewport();
+  await browserExpect(status.getByText("First paragraph 1,")).toHaveCount(0);
+  expect(await status.evaluate((el) => el.scrollTop)).toBe(0);
+  await browserExpect(status).toBeFocused();
+  // The earlier one is a press away, and the conversation is where it was left.
+  await status.locator('[data-report-pill="1"]').click();
+  await browserExpect(status.getByText("First paragraph 1,")).toBeVisible();
+  await view.tab("Conversation");
+  expect(Math.abs((await settledBox(line)).y - before)).toBeLessThan(1);
 });
 
-it("a message sent goes to its place at the end and the answer follows it; the old report stays where it was until the page is opened again", async () => {
+it("a message sent is shown at the end of the conversation and the answer follows it; what the task is now keeps its place, and so does the box's draft", async () => {
   const said = [entry(1, "owner", "Go on")];
   const answered = { status: "finished", conversation: said, report: paragraphs("First"), reportRound: 1, reportAfter: 1, reportSeq: 1 };
   const view = await openTask({ ...answered, ownerAction: "Merge it" });
-  const { scroll } = view;
-  const ask = scroll.getByTestId("subsession-ask");
+  const { scroll, status } = view;
+  const ask = status.getByTestId("subsession-ask"), box = rail().getByRole("textbox");
   const height = (await settledBox(ask)).height;
-  expect(await scroll.evaluate((el) => el.scrollTop)).toBe(0);
+  // Reading the report, some way down, with a draft begun; a look at the conversation and back changes neither.
+  const reading = status.getByText("First paragraph 6,");
+  await toView(reading, 40);
+  const at = (await settledBox(reading)).y;
+  await box.fill("One more");
+  await view.tab("Conversation");
+  await browserExpect(box).toHaveValue("One more");
+  await view.tab("Now");
+  await browserExpect(box).toHaveValue("One more");
+  expect(Math.abs((await settledBox(reading)).y - at)).toBeLessThan(1);
+
   const asked = [...said, entry(2, "owner", "One more thing")];
   view.answerSend({ ...answered, ownerAction: undefined, conversation: asked });
-  await rail().getByRole("textbox").fill("One more thing");
-  await rail().getByRole("textbox").press("Enter");
+  await box.fill("One more thing");
+  await box.press("Enter");
+  // Sent: the conversation is shown, at its end, where the message is.
+  await browserExpect(rail().getByRole("tab", { name: "Conversation" })).toHaveAttribute("aria-selected", "true");
   await browserExpect(scroll.locator("[data-from=owner]", { hasText: "One more thing" })).toBeInViewport();
   await browserExpect.poll(view.fromEnd).toBe(0);
-  // What it asked greys in place, at its height, with nothing left to press.
-  await browserExpect(ask.getByRole("button")).toHaveCount(0);
-  expect((await settledBox(ask)).height).toBe(height);
   const again = { ...answered, status: "active", conversation: [...asked, entry(3, "task", "On it: a second pass, with the numbers checked again.")], plan: [{ text: "Check the numbers", status: "in_progress" }] };
   await view.show(again);
   await browserExpect(scroll.getByText("On it: a second pass")).toBeInViewport();
   await browserExpect.poll(view.fromEnd).toBe(0);
-  const now = await view.rows();
-  expect(now.map((text) => /So far|First paragraph 1,|One more|On it|Check the numbers/.exec(text)?.[0])).toEqual(["So far", "First paragraph 1,", "One more", "On it", "Check the numbers"]);
-  // Opened again: the report is one line, before what was said since.
-  await view.reopen();
+  // The conversation is what was said, with one line where the report came; the plan and the report are not in it.
+  expect((await view.rows()).map((text) => /Go on|Report 1|One more thing|On it/.exec(text)?.[0])).toEqual(["Go on", "Report 1", "One more thing", "On it"]);
   await browserExpect(scroll.getByText("First paragraph 1,")).toHaveCount(0);
-  expect((await view.rows()).map((text) => text.split("\n")[0])).toEqual(["So far", "Report 1", "You", "s1", "Plan"].map((word) => expect.stringMatching(new RegExp(word, "i"))));
-  await scroll.getByTestId("subsession-earlier-report").getByRole("button").click();
-  await browserExpect(scroll.getByText("First paragraph 1,")).toBeVisible();
-  // It reports again: the one its reader opened stays open, and the new one is after everything.
-  await view.show({ ...again, status: "finished", plan: undefined, pastReports: [{ round: 1, after: 1, text: answered.report }], report: "The second report.", reportRound: 2, reportAfter: 3 });
-  await browserExpect(scroll.locator(":scope > ol > li").last()).toContainText("The second report.");
-  await browserExpect(scroll.getByText("First paragraph 1,")).toBeAttached();
-  await view.reopen();
-  expect(await view.rows()).toEqual([expect.stringContaining("Report 1"), expect.stringContaining("The second report.")]);
+  await browserExpect(scroll.getByText("Check the numbers")).toHaveCount(0);
+  // Over it, one line says the step the task is on.
+  await browserExpect(rail().getByTestId("subsession-now")).toContainText("Check the numbers");
+  // What the task is now: its plan first, the earlier report a line to open; what it asked is gone with the answer.
+  await view.tab("Now");
+  await browserExpect(status.getByText("Check the numbers")).toBeVisible();
+  await browserExpect(ask).toHaveCount(0);
+  await browserExpect(status.getByText("First paragraph 1,")).toHaveCount(0);
+  await status.getByTestId("subsession-earlier-report").getByRole("button").click();
+  await browserExpect(status.getByText("First paragraph 1,")).toBeVisible();
+  expect(height).toBeGreaterThan(0);
+  // The report's line in the conversation leads here too.
+  await view.tab("Conversation");
+  await scroll.locator('[data-marker="report"]').click();
+  await browserExpect(rail().getByRole("tab", { name: "Now" })).toHaveAttribute("aria-selected", "true");
+  expect(await status.evaluate((el) => el.scrollTop)).toBe(0);
+});
+
+it("the two parts are tabs in a rail and stand side by side where there is room, each where it was left; a decision's long date never squeezes its words", async () => {
+  const decision = "Chose the second way over the first, for a reason that takes this line well onto a second one in a rail";
+  const view = await openTask({ conversation: [entry(1, "owner", "Go on"), entry(2, "task", paragraphs("Answer", 30))], plan: [{ text: "Write", status: "in_progress" }],
+    updates: [{ at: Date.UTC(2021, 2, 9, 9, 30), kind: "update", text: decision }] });
+  const { scroll, status } = view;
+  const split = rail().getByTestId("subsession-split"), tabs = rail().getByRole("tab");
+  const width = (px: string) => page.locator("#tasks-rail").evaluate((el, w) => { (el as HTMLElement).style.width = w; }, px);
+  // The narrowest rail: the decision's date is another year's, and long; its words keep a readable width.
+  await width("280px");
+  await view.tab("Now");
+  const words = status.getByText(decision);
+  expect((await settledBox(words)).width).toBeGreaterThan(120);
+  await browserExpect(tabs).toHaveCount(2);
+  await browserExpect(scroll).toBeHidden();
+
+  // Room for both: no tabs, no line over the conversation; what the task is now on the left, the conversation at its end.
+  await width("760px");
+  await browserExpect(split).toHaveAttribute("data-wide", "true");
+  await browserExpect(tabs).toHaveCount(0);
+  await browserExpect(rail().getByTestId("subsession-now")).toHaveCount(0);
+  await browserExpect(status).toBeVisible();
+  await browserExpect(scroll).toBeVisible();
+  expect((await settledBox(status)).x).toBeLessThan((await settledBox(scroll)).x);
+  await browserExpect.poll(view.fromEnd).toBeLessThanOrEqual(1);
+  await browserExpect(rail().getByRole("group", { name: "Now" })).toBeVisible();
+  await browserExpect(rail().getByRole("group", { name: "Conversation" })).toBeVisible();
+
+  // A rail again: the tab that was chosen is still the one shown.
+  await width("300px");
+  await browserExpect(split).not.toHaveAttribute("data-wide", "true");
+  await browserExpect(rail().getByRole("tab", { name: "Now" })).toHaveAttribute("aria-selected", "true");
+  await browserExpect(scroll).toBeHidden();
+  await width("");
 });
 
 it("a row says how long ago the task was active, whole at the end of its title's line, with its id whole under it, in the narrowest rail too", async () => {

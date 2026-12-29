@@ -22,7 +22,7 @@ describe("sub-session Done", () => {
     await act(async () => { root.render(<SubsessionView summary={summary} revision={1} onBack={() => {}} {...(done ? { done } : {})} />); });
     const html = host.innerHTML;
     act(() => root.unmount());
-    expect(html).toContain("subsession-history");
+    expect(html).toContain("subsession-report");
     return html;
   };
   const done = async () => task();

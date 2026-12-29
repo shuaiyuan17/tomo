@@ -1,10 +1,7 @@
 import { Component, type ReactNode, type RefObject } from "react";
-import type { TaskStory } from "./task-story.js";
 
 /** How near its end (px) a page still follows what is said there. */
 const NEAR_END = 48;
-/** Marks one item of the page (its key), for the page to be brought to. */
-const ITEM = "data-story-item";
 /** Read as one piece: what is inside is not looked into. */
 const LEAF = "p, h1, h2, h3, h4, h5, h6, pre, tr, button, [data-line]";
 
@@ -51,13 +48,12 @@ export interface StoryScrollProps {
   scroller: RefObject<HTMLElement | null>;
   /** What the page is drawn from: a commit that changes none of these is not looked at. */
   drawn: readonly unknown[];
-  story: TaskStory | undefined;
+  /** The items of what scrolls, by key: one that was not there before has come. */
+  story: { readonly items: readonly { readonly key: string }[] } | undefined;
   /** The messages on their way, by request id. */
   sending: readonly string[];
   /** Opened at its end: a question, or a message on its way, is there. */
   opensAtEnd: boolean;
-  /** A report came while its reader was elsewhere on the page. */
-  onReportMissed: () => void;
   children: ReactNode;
 }
 
@@ -76,20 +72,12 @@ const lastTop = (scroller: HTMLElement): number => scroller.scrollHeight - scrol
 const bounces = (scroller: HTMLElement, place: Place | undefined): boolean => scroller.scrollTop < 0
   || (scroller.scrollTop > lastTop(scroller) + 1 && !!place && place.scrollTop > place.height - place.room + 1);
 
-/** Brings an item of the page to the top of its view. */
-export function showItem(scroller: HTMLElement, key: string): HTMLElement | undefined {
-  const item = [...scroller.querySelectorAll<HTMLElement>(`[${ITEM}]`)].find((element) => element.dataset.storyItem === key);
-  if (item) scrollBy(scroller, item.getBoundingClientRect().top - scroller.getBoundingClientRect().top);
-  return item;
-}
-
 /**
  * Keeps an opened task's page still under its reader: what is at the top of the view is put back where it
  * was after a commit that changes the page (the header growing above included), and after a change of
  * size no commit makes (the rail's width, a picture that loads, the message box). Where things are is
  * measured after each of those, and never while it is scrolled. The end is followed only by a reader who
- * is there, a new report is shown from its start, and a message sent from here goes to its own place at
- * the end.
+ * is there, and a message sent from here goes to its own place at the end.
  */
 export class StoryScroll extends Component<StoryScrollProps> {
   #place: Place | undefined;
@@ -152,6 +140,8 @@ export class StoryScroll extends Component<StoryScrollProps> {
     this.#putBack(scroller, place);
   }
   #putBack(scroller: HTMLElement, place: Place): void {
+    // At its top its reader has read nothing yet: what comes in there is seen, not scrolled past.
+    if (place.scrollTop <= 0 && !place.pressed) return;
     for (const { element, offset } of inView(place)) {
       if (!element.isConnected) continue;
       const box = element.getBoundingClientRect();
@@ -177,20 +167,14 @@ export class StoryScroll extends Component<StoryScrollProps> {
     this.#answer(scroller, this.#due?.prev ?? prev);
   }
   #follow(prev: StoryScrollProps, scroller: HTMLElement): void {
-    const { story, sending, opensAtEnd, onReportMissed } = this.props;
+    const { story, sending, opensAtEnd } = this.props;
     const place = this.#place, hidden = scroller.clientHeight === 0;
     const toEnd = () => { scrollBy(scroller, lastTop(scroller) - scroller.scrollTop); };
     if (sending.some((id) => !prev.sending.includes(id))) { toEnd(); return; }
     if (!prev.story) { if (story && opensAtEnd) toEnd(); return; }
     const nearEnd = !hidden && !!place && place.height - place.scrollTop - place.room < NEAR_END;
     const known = new Set(prev.story.items.map((item) => item.key));
-    const came = story?.items.filter((item) => !known.has(item.key)) ?? [];
-    const report = came.find((item) => item.kind === "report" && item.key === story?.latestReport);
-    if (report && !nearEnd) onReportMissed();
-    if (nearEnd && came.length > 0) {
-      if (report) showItem(scroller, report.key); else toEnd();
-      return;
-    }
+    if (nearEnd && story?.items.some((item) => !known.has(item.key))) { toEnd(); return; }
     if (place && !hidden) this.#putBack(scroller, place);
   }
   override render(): ReactNode { return this.props.children; }

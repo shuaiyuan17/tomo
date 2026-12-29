@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WebSubsessionDetail } from "../src/web/protocol.js";
-import { otherSteps, readStory, storyLines, type TaskStory } from "../web/src/task-story.js";
+import { endsWithQuestion, livePlan, nowOf, ownerWroteLast, pastSteps, reportKey, reportsOf, storyLines, talkLines } from "../web/src/task-story.js";
 
 const detail = (over: Partial<WebSubsessionDetail> = {}): WebSubsessionDetail => ({ id: "s1", title: "Album", status: "active", working: true, createdAt: 1, lastActivityAt: 1,
   activeMs: 0, revision: 1, writable: true, brief: "b", conversation: [], ...over });
@@ -18,8 +18,6 @@ const reopened = detail({ conversation: answered, report: "Fixed.", reportRound:
   doneSteps: [step(1, "Reproduce", true), step(2, "Test", true), step(3, "PR", true), step(5, "Reproduce rotation")], plan: [{ text: "Keep cells", status: "in_progress" }] });
 const again = detail({ status: "finished", working: false, conversation: answered, pastReports: [{ round: 1, after: 2, text: "Fixed." }], report: "Rotation fixed.", reportRound: 2, reportAfter: 4,
   doneSteps: [step(1, "Reproduce", true), step(2, "Test", true), step(3, "PR", true), step(5, "Reproduce rotation"), step(6, "Keep cells")] });
-const keys = (story: TaskStory) => story.items.map((item) => item.key + (item.kind === "report" && item.folded ? " folded" : ""));
-const before = (story: TaskStory) => story.before.map((line) => line.key);
 
 describe("where each report was said", () => {
   it("is after the entry the server names, first when that is none", () => {
@@ -36,82 +34,68 @@ describe("where each report was said", () => {
   });
 });
 
-describe("a task's page as it is opened", () => {
-  it("at work: from the owner's last message on, the plan last", () => {
-    const story = readStory(undefined, working);
-    expect(before(story)).toEqual(["e1"]);
-    expect(keys(story)).toEqual(["e2", "plan1"]);
+describe("the conversation", () => {
+  const marks = (value: WebSubsessionDetail) => talkLines(value).map((line) => line.kind === "entry" ? line.key : `${line.marker.kind}:${line.key}`);
+  it("has every entry, and one marker where each report was made: no report's text, no plan", () => {
+    expect(marks(again)).toEqual(["e1", "e2", "report:r1", "e3", "e4", "report:r2"]);
+    expect(marks(working)).toEqual(["e1", "e2"]);
+    const report = talkLines(again).flatMap((line) => line.kind === "marker" && line.marker.kind === "report" ? [line.marker.report] : []);
+    expect(report.map((each) => [each.round, each.text])).toEqual([[1, "Fixed."], [2, "Rotation fixed."]]);
   });
-  it("finished: its report, then what was said since; the steps are folded away", () => {
-    const story = readStory(undefined, wrote);
-    expect(before(story)).toEqual(["e1", "e2"]);
-    expect(keys(story)).toEqual(["r1", "e3"]);
-    expect(otherSteps(story, wrote).done.map((s) => s.text)).toEqual(["Reproduce", "Test", "PR"]);
+  it("marks where the plan changed and where the task was reopened, by their time: before the first thing said after", () => {
+    const value = { ...again, updates: [{ at: 3.5, kind: "update" as const, text: "Rotation is its own step", plan: true as const }, { at: 3.2, kind: "milestone" as const, milestone: "reopened" as const },
+      { at: 2.5, kind: "update" as const, text: "A decision, not a plan change" }, { at: 0.5, kind: "milestone" as const, milestone: "started" as const }, { at: 9, kind: "update" as const, text: "Last", plan: true as const }] };
+    expect(marks(value)).toEqual(["e1", "e2", "report:r1", "e3", "reopened:reopened3.2", "plan:plan3.5", "e4", "report:r2", "plan:plan9"]);
+    const plan = talkLines(value).find((line) => line.key === "plan3.5");
+    expect(plan).toMatchObject({ marker: { kind: "plan", at: 3.5, reason: "Rotation is its own step" } });
   });
-  it("at work again: the last report is one line, then the owner's words, the answer and this round's plan", () => {
-    const story = readStory(undefined, reopened);
-    expect(before(story)).toEqual(["e1", "e2"]);
-    expect(keys(story)).toEqual(["r1 folded", "e3", "e4", "plan1"]);
-    expect(otherSteps(story, reopened).done.map((s) => s.text)).toEqual(["Reproduce", "Test", "PR"]);
+  it("keeps a key for each line across readings, two markers of one moment included", () => {
+    const twice = { ...working, updates: [{ at: 5, kind: "update" as const, text: "One", plan: true as const }, { at: 5, kind: "update" as const, text: "Two", plan: true as const }] };
+    expect(marks(twice)).toEqual(["e1", "e2", "plan:plan5", "plan:plan5.1"]);
+    expect(marks({ ...twice, conversation: more })).toEqual(["e1", "e2", "e3", "plan:plan5", "plan:plan5.1"]);
   });
-  it("finished again: the earlier report is folded away with the rest", () => {
-    const story = readStory(undefined, again);
-    expect(before(story)).toEqual(["e1", "e2", "r1", "e3", "e4"]);
-    expect(keys(story)).toEqual(["r2"]);
-  });
-  it("finished, its report's place unknown: the report leads and nothing said is hidden", () => {
-    const unplaced = without(wrote, "reportAfter");
-    const story = readStory(undefined, unplaced);
-    expect(before(story)).toEqual([]);
-    expect(keys(story)).toEqual(["r1", "e1", "e2", "e3"]);
-  });
-  it("asking the owner: the question is last, under the plan", () => {
-    const asks = { ...working, status: "waiting" as const, waitingOn: "owner" as const, conversation: [...talk, said(3, "task", "A or B?", "ask")] };
-    expect(keys(readStory(undefined, asks))).toEqual(["e2", "plan1", "e3"]);
-  });
-  it("with nothing said and no plan, it is bare, and stays marked so", () => {
-    const story = readStory(undefined, detail());
-    expect(story.bare).toBe(true);
-    expect(readStory(story, working).bare).toBe(true);
-    expect(readStory(undefined, working).bare).toBe(false);
+  it("says whether it ends on a question the owner is waited on for, and whether the owner wrote last", () => {
+    const asking = detail({ status: "waiting", waitingOn: "owner", working: false, conversation: [...talk, said(3, "task", "Which one?", "ask")] });
+    expect(endsWithQuestion(asking)).toBe(true);
+    expect(endsWithQuestion({ ...asking, waitingOn: "external" })).toBe(false);
+    expect(endsWithQuestion(working)).toBe(false);
+    expect(ownerWroteLast(wrote)).toBe(true);
+    expect(ownerWroteLast(again)).toBe(false);
+    // A report made after their words answers them.
+    expect(ownerWroteLast({ ...wrote, reportAfter: 3 })).toBe(false);
+    expect(ownerWroteLast(detail())).toBe(false);
   });
 });
 
-describe("a page kept open", () => {
-  it("only gains at its end: report, the owner's words, the answer, a new round, a second report", () => {
-    let story = readStory(undefined, working);
-    const steps: [WebSubsessionDetail, string[]][] = [
-      [finished, ["e2", "plan1", "r1"]], [wrote, ["e2", "plan1", "r1", "e3"]], [reopened, ["e2", "plan1", "r1", "e3", "e4", "plan2"]], [again, ["e2", "plan1", "r1", "e3", "e4", "plan2", "r2"]]];
-    for (const [read, shown] of steps) {
-      story = readStory(story, read);
-      expect(keys(story)).toEqual(shown);
-      expect(before(story)).toEqual(["e1"]);
-    }
-    expect(story.items.filter((item) => item.kind === "plan").map((plan) => [plan.live, plan.done.map((s) => s.text)])).toEqual([[false, ["Reproduce", "Test", "PR"]], [false, ["Reproduce rotation", "Keep cells"]]]);
-    expect(otherSteps(story, again).done).toEqual([]);
+describe("what the task is now", () => {
+  it("at work: the plan of the round under way, without the earlier rounds' steps", () => {
+    expect(livePlan(working)).toEqual({ done: [step(1, "Reproduce")], ahead: [{ text: "Test", status: "in_progress" }, { text: "PR", status: "pending" }] });
+    expect(livePlan(reopened)).toEqual({ done: [step(5, "Reproduce rotation")], ahead: [{ text: "Keep cells", status: "in_progress" }] });
+    expect(pastSteps(reopened)).toEqual({ done: [step(1, "Reproduce", true), step(2, "Test", true), step(3, "PR", true)], left: [] });
+    // A step a round left undone is behind it, not ahead.
+    const left = { ...reopened, plan: [{ text: "Old", status: "left" as const }, { text: "Keep cells", status: "in_progress" as const }] };
+    expect(livePlan(left)!.ahead).toEqual([{ text: "Keep cells", status: "in_progress" }]);
+    expect(pastSteps(left).left).toEqual(["Old"]);
   });
-  it("a round missed between two readings is still another plan", () => {
-    const next = { ...reopened, reportRound: 2, pastReports: [{ round: 1, after: 2, text: "Fixed." }], report: "Second.", reportAfter: 3 };
-    const story = readStory(readStory(undefined, reopened), next);
-    expect(story.items.filter((item) => item.kind === "plan").map((plan) => plan.live)).toEqual([false, true]);
+  it("ended, or with no step: no plan; every step is behind it, those not ticked as left", () => {
+    expect(livePlan(finished)).toBeUndefined();
+    expect(livePlan(detail())).toBeUndefined();
+    expect(pastSteps(finished)).toEqual({ done: [step(1, "Reproduce"), step(2, "Test"), step(3, "PR")], left: [] });
+    expect(pastSteps({ ...finished, status: "cancelled", plan: [{ text: "PR", status: "pending" }] }).left).toEqual(["PR"]);
+    expect(pastSteps(detail())).toEqual({ done: [], left: [] });
   });
-  it("what the report asks stays with it once it is no longer asked", () => {
-    const asked = readStory(undefined, finished, { text: "Merge it", round: 1 });
-    const story = readStory(asked, wrote);
-    expect(story.items[0]).toMatchObject({ key: "r1", action: "Merge it" });
-    expect(readStory(undefined, finished, { text: "Merge it", round: 2 }).items[0]).not.toHaveProperty("action");
+  it("has its reports newest first", () => {
+    expect(reportsOf(again).map((report) => [reportKey(report), report.text])).toEqual([["r2", "Rotation fixed."], ["r1", "Fixed."]]);
+    expect(reportsOf(working)).toEqual([]);
   });
-  it("a folded report stays folded, its number arriving late", () => {
-    const older = without(reopened, "reportRound", "reportAfter");
-    const opened = readStory(undefined, older);
-    expect(keys(opened)[0]).toBe("r:Fixed. folded");
-    const story = readStory(opened, { ...older, status: "finished", report: "Second.", earlierReports: [{ seq: 1, text: "Fixed." }] });
-    expect(keys(story)[0]).toBe("r1 folded");
-    expect(keys(story).filter((key) => key.startsWith("r"))).toEqual(["r1 folded", "r:Second."]);
-  });
-  it("what did not change is the same object, so its row is not drawn again", () => {
-    const story = readStory(undefined, reopened);
-    const next = readStory(story, structuredClone(reopened));
-    expect(next.items.every((item, i) => item === story.items[i])).toBe(true);
+  it("in one line: what it asks, else the step it is on, else its report's first line", () => {
+    expect(nowOf(again, "Merge #3")).toEqual({ kind: "ask", text: "Merge #3" });
+    expect(nowOf(working, undefined)).toEqual({ kind: "step", at: 2, total: 3, text: "Test" });
+    // No step marked in progress: the next one.
+    expect(nowOf({ ...working, plan: [{ text: "PR", status: "pending" }] }, undefined)).toEqual({ kind: "step", at: 2, total: 2, text: "PR" });
+    expect(nowOf({ ...again, report: "## Rotation fixed\n\nTwo causes." }, undefined)).toMatchObject({ kind: "report", text: "Rotation fixed", report: { round: 2 } });
+    // Every step done and nothing ahead: its last report, if it has one.
+    expect(nowOf({ ...reopened, plan: [] }, undefined)).toMatchObject({ kind: "report", text: "Fixed." });
+    expect(nowOf(detail(), undefined)).toBeUndefined();
   });
 });

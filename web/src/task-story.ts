@@ -1,35 +1,25 @@
 import type { WebSubsessionAttachment, WebSubsessionDetail, WebSubsessionDoneStep, WebSubsessionPlanStep } from "../../src/web/protocol.js";
 
 /**
- * What one visit to a task's page shows of its conversation, reports and plans, top to bottom. What is
- * folded away is decided once, by the first reading of the visit; after that a reading only adds at the
- * end and brings what is there up to date, so nothing on the page changes place under its reader.
+ * What an opened task's page is drawn from. The page has two parts. What the task is *now* (what it
+ * asks, its reports, its plan, what it decided, its brief) is brought up to date in place. What was
+ * *said* is the conversation alone, in order, with one small line (a marker) where a report was made,
+ * the plan changed or the task was reopened; the report and the plan themselves are in the first part.
  */
 
 type StoryEntry = WebSubsessionDetail["conversation"][number];
 export interface StoryReport { round?: number; at?: number; text: string; truncated: boolean; attachments?: WebSubsessionAttachment[] }
 export type StoryLine = { kind: "entry"; key: string; entry: StoryEntry } | { kind: "report"; key: string; report: StoryReport };
-/** `action`: what it asked of the owner, as report `asked`; it stays once done. `folded`: an earlier round's when the page was opened. */
-type ReportItem = Extract<StoryLine, { kind: "report" }> & { action?: string; asked?: number; folded?: true };
-/** One round's plan. `live`: the round is under way; else it ended while the page was open. `since`: the report the task had when the round began. */
-export interface PlanItem { kind: "plan"; key: string; done: WebSubsessionDoneStep[]; ahead: WebSubsessionPlanStep[]; live: boolean; since: number | undefined }
-export type StoryItem = Extract<StoryLine, { kind: "entry" }> | ReportItem | PlanItem;
-export interface TaskStory {
-  /** Said before what the page is about when it was opened: folded away. */
-  before: StoryLine[];
-  items: StoryItem[];
-  /** The task had ended when the page was opened. */
-  openedEnded: boolean;
-  /** Nothing but the folded line when it was opened: that line is open, or the page would say nothing. */
-  bare: boolean;
-  /** The latest report's key, when it is on the page. */
-  latestReport?: string;
-}
+/** A place in the conversation where something of the other part happened. */
+export type Marker = { kind: "report"; report: StoryReport } | { kind: "plan"; at: number; reason: string } | { kind: "reopened"; at: number };
+export type TalkLine = Extract<StoryLine, { kind: "entry" }> | { kind: "marker"; key: string; marker: Marker };
+/** The plan of the round under way: the steps done in it and those ahead. */
+export interface Plan { done: WebSubsessionDoneStep[]; ahead: WebSubsessionPlanStep[] }
 
 const ENDED = new Set<string>(["finished", "failed", "cancelled"]);
-const storyEnded = (detail: Pick<WebSubsessionDetail, "status">): boolean => ENDED.has(detail.status);
+export const storyEnded = (detail: Pick<WebSubsessionDetail, "status">): boolean => ENDED.has(detail.status);
 
-const reportKey = (report: StoryReport) => report.round !== undefined ? `r${report.round}` : `r:${report.text}`;
+export const reportKey = (report: StoryReport) => report.round !== undefined ? `r${report.round}` : `r:${report.text}`;
 const reportLine = (report: StoryReport) => ({ kind: "report" as const, key: reportKey(report), report });
 function latestLine(detail: WebSubsessionDetail) {
   return detail.report ? reportLine({ text: detail.report, truncated: !!detail.reportTruncated,
@@ -60,102 +50,68 @@ export function storyLines(detail: WebSubsessionDetail): StoryLine[] {
   return lines;
 }
 
-function lastIndex<T>(items: readonly T[], test: (item: T) => boolean): number {
-  let i = items.length - 1;
-  while (i >= 0 && !test(items[i]!)) i--;
-  return i;
-}
-const entryOf = (line: StoryItem | StoryLine | undefined) => line?.kind === "entry" ? line.entry : undefined;
-const isAsk = (line: StoryItem | StoryLine) => { const entry = entryOf(line); return entry?.from === "task" && entry.kind === "ask"; };
-const waitsOnOwner = (detail: WebSubsessionDetail) => detail.status === "waiting" && detail.waitingOn === "owner";
-/** The page ends on a question the owner is waited on for. */
-export const endsWithQuestion = (detail: WebSubsessionDetail, story: TaskStory): boolean => waitsOnOwner(detail) && !!story.items.at(-1) && isAsk(story.items.at(-1)!);
-/** The owner wrote last. */
-export const ownerWroteLast = (story: TaskStory): boolean => entryOf(story.items.at(-1))?.from === "owner";
-
-/** An ended task's page is about its report and what follows it; an open one's, about the owner's last message and what follows that, or the question it asks. */
-function open(detail: WebSubsessionDetail, lines: StoryLine[]): Pick<TaskStory, "before" | "items"> {
-  const latest = latestLine(detail);
-  const at = latest ? lines.findIndex((line) => line.key === latest.key) : -1;
-  if (storyEnded(detail) && latest && at >= 0) {
-    if (detail.reportAfter !== undefined) return { before: lines.slice(0, at), items: lines.slice(at) };
-    // Not known where it was said: it comes first, and everything said stays in sight under it.
-    return { before: lines.filter((line) => line.kind === "report" && line !== lines[at]), items: [lines[at]!, ...lines.filter((line) => line.kind === "entry")] };
-  }
-  let start = lastIndex(lines, (line) => entryOf(line)?.from === "owner");
-  if (start < 0) start = Math.max(0, lastIndex(lines, (line) => line.kind === "entry"));
-  if (waitsOnOwner(detail)) { const ask = lastIndex(lines, isAsk); if (ask >= 0) start = Math.min(start, ask); }
-  if (!latest || at < 0) return { before: lines.slice(0, start), items: lines.slice(start) };
-  // Reported, and at work again: where the report was said is where this round began.
-  if (detail.reportAfter !== undefined) start = Math.max(start, at);
-  const shown = lines.filter((line, i) => i >= start && line.kind === "entry");
-  return { before: lines.filter((line) => line !== lines[at] && !shown.includes(line)), items: [{ ...latest, folded: true }, ...shown] };
+/** The task's reports, newest first. */
+export function reportsOf(detail: WebSubsessionDetail): StoryReport[] {
+  return storyLines(detail).flatMap((line) => line.kind === "report" ? [line.report] : []).reverse();
 }
 
-function add(story: TaskStory, lines: StoryLine[]): StoryItem[] {
-  const folded = new Set(story.before.map((line) => line.key));
-  const items = [...story.items];
-  for (const line of lines) {
-    if (folded.has(line.key)) continue;
-    let at = items.findIndex((item) => item.key === line.key);
-    // An older tomo numbers a report only once a later one has replaced it.
-    if (at < 0 && line.kind === "report") at = items.findIndex((item) => item.kind === "report" && item.report.round === undefined && item.report.text === line.report.text);
-    const known = items[at];
-    if (!known) items.push(line);
-    else if (known.kind === "report" && line.kind === "report") {
-      if (known.key !== line.key || known.report.text !== line.report.text || known.report.truncated !== line.report.truncated) items[at] = { ...known, key: line.key, report: line.report };
-    } else if (known.kind === "entry" && line.kind === "entry" && known.entry.text !== line.entry.text) items[at] = line;
+/**
+ * The conversation, with a marker where each report was made, and where the plan changed or the task was
+ * reopened. Those two have only a time: each stands before the first thing said after it.
+ */
+export function talkLines(detail: WebSubsessionDetail): TalkLine[] {
+  const lines: TalkLine[] = storyLines(detail).map((line) => line.kind === "entry" ? line : { kind: "marker", key: line.key, marker: { kind: "report", report: line.report } });
+  const timed = (detail.updates ?? []).flatMap((update): Extract<Marker, { at: number }>[] => update.kind === "update" ? (update.plan ? [{ kind: "plan", at: update.at, reason: update.text }] : [])
+    : update.milestone === "reopened" ? [{ kind: "reopened", at: update.at }] : []).sort((a, b) => a.at - b.at);
+  const when = (line: TalkLine) => line.kind === "entry" ? line.entry.at : line.marker.kind === "report" ? line.marker.report.at : line.marker.at;
+  const seen = new Map<string, number>();
+  for (const marker of timed) {
+    const at = lines.findIndex((line) => (when(line) ?? 0) > marker.at);
+    const name = `${marker.kind}${marker.at}`, n = seen.get(name) ?? 0;
+    seen.set(name, n + 1);
+    lines.splice(at < 0 ? lines.length : at, 0, { kind: "marker", key: n ? `${name}.${n}` : name, marker });
   }
-  return items;
+  return lines;
 }
 
-const sameStep = (a: WebSubsessionDoneStep, b: WebSubsessionDoneStep) => a.at === b.at && a.text === b.text;
-const plansOf = (items: readonly StoryItem[]) => items.filter((item): item is PlanItem => item.kind === "plan");
-const onPlan = (plans: readonly PlanItem[], step: WebSubsessionDoneStep) => plans.some((plan) => plan.done.some((done) => sameStep(done, step)));
-const sameSteps = (a: PlanItem, b: PlanItem) => a.live === b.live && JSON.stringify([a.done, a.ahead]) === JSON.stringify([b.done, b.ahead]);
-
-/** The round's plan is brought up to date where it stands; a round that begins while the page is open adds its own at the end. */
-function readPlan(items: StoryItem[], detail: WebSubsessionDetail, known: number): StoryItem[] {
-  const plans = plansOf(items);
-  const last = plans.at(-1);
-  const put = (plan: PlanItem) => items.map((item) => item === last ? (sameSteps(last, plan) ? last : plan) : item);
-  const steps = (others: PlanItem[]) => (detail.doneSteps ?? []).filter((step) => !step.earlier && !onPlan(others, step));
-  if (storyEnded(detail)) {
-    if (!last?.live) return items;
-    const done = steps(plans.slice(0, -1));
-    return put({ ...last, live: false, done: done.length ? done : last.done, ahead: detail.plan ?? last.ahead });
-  }
+/** The plan of the round under way; none once the task has ended, or with no step done or ahead. */
+export function livePlan(detail: WebSubsessionDetail): Plan | undefined {
+  if (storyEnded(detail)) return undefined;
+  const done = (detail.doneSteps ?? []).filter((step) => !step.earlier);
   const ahead = (detail.plan ?? []).filter((step) => step.status !== "left");
-  if (last?.live) {
-    if (last.since === detail.reportRound) {
-      const done = steps(plans.slice(0, -1));
-      return done.length || ahead.length ? put({ ...last, done, ahead }) : items.filter((item) => item !== last);
-    }
-    items = put({ ...last, live: false });
-  }
-  const done = steps(plans);
-  if (!done.length && !ahead.length) return items;
-  const plan: PlanItem = { kind: "plan", key: `plan${plans.length ? Number(last!.key.slice(4)) + 1 : 1}`, done, ahead, live: true, since: detail.reportRound };
-  // A question is the last thing on the page, but one already there stays where it is.
-  const ask = waitsOnOwner(detail) ? lastIndex(items, isAsk) : -1;
-  return ask >= known ? [...items.slice(0, ask), plan, ...items.slice(ask)] : [...items, plan];
+  return done.length + ahead.length > 0 ? { done, ahead } : undefined;
 }
 
-/** The story with `detail` read as well. `ask`: what report `ask.round` asks of the owner now. */
-export function readStory(story: TaskStory | undefined, detail: WebSubsessionDetail, ask?: { text: string; round?: number }): TaskStory {
-  const lines = storyLines(detail);
-  const opened = story ? { before: story.before, items: add(story, lines) } : open(detail, lines);
-  let items = readPlan(opened.items, detail, story?.items.length ?? 0);
-  const latest = latestLine(detail);
-  const latestReport = latest && items.some((item) => item.key === latest.key) ? latest.key : undefined;
-  if (ask && latestReport && (ask.round === undefined || detail.reportRound === undefined || ask.round === detail.reportRound))
-    items = items.map((item) => item.kind === "report" && item.key === latestReport && (item.action !== ask.text || item.asked !== ask.round) ? { ...item, action: ask.text, ...(ask.round !== undefined ? { asked: ask.round } : {}) } : item);
-  return { before: opened.before, items, openedEnded: story?.openedEnded ?? storyEnded(detail), bare: story?.bare ?? items.length === 0, ...(latestReport ? { latestReport } : {}) };
+/** The steps the live plan does not show: earlier rounds', and all of an ended task's, with those it left undone. */
+export function pastSteps(detail: WebSubsessionDetail): { done: WebSubsessionDoneStep[]; left: string[] } {
+  const live = livePlan(detail);
+  return { done: (detail.doneSteps ?? []).filter((step) => !live || step.earlier),
+    left: (detail.plan ?? []).filter((step) => !live || step.status === "left").map((step) => step.text) };
 }
 
-/** The steps no plan on the page shows: earlier rounds', and those of a task that had ended, or was reopened with no new plan, when the page was opened. */
-export function otherSteps(story: TaskStory, detail: Pick<WebSubsessionDetail, "doneSteps" | "plan">): { done: WebSubsessionDoneStep[]; left: string[] } {
-  const plans = plansOf(story.items);
-  return { done: (detail.doneSteps ?? []).filter((step) => !onPlan(plans, step)),
-    left: (detail.plan ?? []).filter((step) => step.status === "left" && !plans.some((plan) => plan.ahead.some((ahead) => ahead.text === step.text))).map((step) => step.text) };
+/**
+ * The task in one line, for where the rest is out of sight: what it asks of the owner; else the step it
+ * is on, as "step 4 of 5"; else its latest report's first line.
+ */
+export type Now = { kind: "ask"; text: string } | { kind: "step"; at: number; total: number; text: string } | { kind: "report"; report: StoryReport; text: string };
+export function nowOf(detail: WebSubsessionDetail, asks: string | undefined): Now | undefined {
+  if (asks !== undefined) return { kind: "ask", text: asks };
+  const plan = livePlan(detail);
+  const step = plan?.ahead.find((each) => each.status === "in_progress") ?? plan?.ahead[0];
+  if (plan && step) return { kind: "step", at: plan.done.length + 1, total: plan.done.length + plan.ahead.length, text: step.text };
+  const report = reportsOf(detail)[0];
+  const first = report?.text.split("\n").map((line) => line.replace(/^[#>\s*-]+/, "").trim()).find(Boolean);
+  return report && first ? { kind: "report", report, text: first } : undefined;
+}
+
+const waitsOnOwner = (detail: WebSubsessionDetail) => detail.status === "waiting" && detail.waitingOn === "owner";
+/** The conversation ends on a question the owner is waited on for. */
+export function endsWithQuestion(detail: WebSubsessionDetail): boolean {
+  const last = detail.conversation.at(-1);
+  return waitsOnOwner(detail) && last?.from === "task" && last.kind === "ask";
+}
+/** The owner wrote last: nothing was said, and no report made, after their words. */
+export function ownerWroteLast(detail: WebSubsessionDetail): boolean {
+  const last = storyLines(detail).at(-1);
+  return last?.kind === "entry" && last.entry.from === "owner";
 }

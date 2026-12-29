@@ -448,6 +448,16 @@ describe("while the owner has the browser (browser takeover)", () => {
     expect(await second).toEqual({ ok: false, stopped: true });
     expect(h.log()).toEqual([]);
   });
+
+  it("the daemon's shutdown lets a waiting turn go as cut by shutdown, so the task resumes it after the restart", async () => {
+    const h = harness();
+    setTakeoverHold("shop");
+    const waiting = h.backend.runTurn(h.record, turn("x"));
+    await flush();
+    await h.backend.shutdown();
+    expect(await Promise.race([waiting, new Promise((resolve) => setTimeout(() => resolve("still waiting"), 300))])).toEqual({ ok: false, shutdown: true });
+    expect(h.log()).toEqual([]);
+  });
 });
 
 describe("ACP driver lifecycle", () => {

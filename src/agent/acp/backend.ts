@@ -276,9 +276,10 @@ export class AcpBackend implements TaskBackend {
     return usage ? { used: usage.used, estimated: false, ...(usage.size > 0 ? { max: usage.size } : {}) } : undefined;
   }
 
-  /** Daemon shutdown: end every agent. */
+  /** Daemon shutdown: end every agent, and every turn still waiting to start one. */
   async shutdown(): Promise<void> {
-    await Promise.all([...new Set([...this.live.keys(), ...this.opening.keys(), ...this.ending.keys()])].map((id) => this.end(id, KILL_GRACE_MS, "shutdown")));
+    const ids = new Set([...this.live.keys(), ...this.opening.keys(), ...this.ending.keys(), ...this.afterTakeover.keys()]);
+    await Promise.all([...ids].map((id) => this.end(id, KILL_GRACE_MS, "shutdown")));
   }
 
   private async ensureReady(record: SubsessionRecord, state: AcpTaskState, agent: AcpAgentConfig, turn: BackendTurn): Promise<Live> {

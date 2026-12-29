@@ -82,7 +82,7 @@ it("a task at work again before it has a new plan shows the last one's steps as 
 });
 
 it("says what came of a task that is over, and has each pull request as a link with its title", async () => {
-  const { one, text } = await card({ status: "finished", working: false, result: "Both retries land; the third was not needed.", step: "An old step",
+  const { one, text } = await card({ status: "finished", working: false, result: "**Both retries land;** the third was not needed.", step: "An old step",
     pullRequests: [{ url: "https://github.com/acme/app/pull/12", provider: "github", number: 12, state: "merged", title: "Retry a stalled download" },
       { url: "https://github.com/acme/app/pull/14", provider: "github", number: 14, state: "open", ci: "failed" }, { url: "javascript:alert(1)", provider: "github", number: 15 }] });
   expect(one("[data-card-result]")!.textContent).toBe("Both retries land; the third was not needed.");

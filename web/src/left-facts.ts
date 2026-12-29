@@ -22,8 +22,18 @@ export const stateOf = (row: ToolRow, running: boolean): CallState => row.result
 const WAITING = { me: "activity:card.todoWaiting.me", owner: "activity:card.todoWaiting.owner", external: "activity:card.todoWaiting.external" } as const;
 const RESOLVED = { done: "activity:row.todo.done", drop: "activity:row.todo.drop", snooze: "activity:row.todo.snooze", handoff: "activity:row.todo.handoff" } as const;
 
+/** What was read lately, by the text: the task list is drawn anew at every update, and a cut text with links and code takes some ms. */
+const read = new Map<string, string>();
+const READ_KEPT = 200;
 /** Markdown as the words it reads as, on one line; the marks that begin a line go before the lines do. */
-export const plainWords = (text: string) => quoteWords(text.replace(/^[ \t]*(?:[-*+]|#{1,6}|>)[ \t]+/gm, "").replace(/\s+/g, " ").trim());
+export function plainWords(text: string): string {
+  const known = read.get(text);
+  if (known !== undefined) return known;
+  const words = quoteWords(text.replace(/^[ \t]*(?:[-*+]|#{1,6}|>)[ \t]+/gm, "").replace(/\s+/g, " ").trim());
+  if (read.size >= READ_KEPT) read.clear();
+  read.set(text, words);
+  return words;
+}
 export const joined = (t: T, ...list: Array<string | false | undefined>) => list.filter(Boolean).join(t("common:format.separator"));
 
 /** What a task asks reaches the owner through the main session already: no second alert in the chat. */

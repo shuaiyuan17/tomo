@@ -76,6 +76,11 @@ describe("a sub-session's row", () => {
     expect(drawn(row({ step: "Round two", result: "Round one" }).one("[data-row-meta]")!)).toBe("Working · Round two");
   });
 
+  it("a result written in markdown reads as words", () => {
+    const { one } = row({ status: "finished", working: false, result: "**#12: merge it.** The `retry` test is new; see [the notes](https://example.com)." });
+    expect(one("[data-row-detail]")!.textContent).toBe("#12: merge it. The retry test is new; see the notes.");
+  });
+
   it("leaves the model out of the list (the row's card has it), and has no hover text of the browser's to come up beside the card", () => {
     const { item, button } = row({ step: "Run the whole suite" });
     expect(item.textContent).not.toContain("Opus 5.5");

@@ -21,6 +21,7 @@ import { asksOwner, isOpenSubsession, railSubsessionSplit, subsessionAsk, subses
 import { SubsessionView, type SubsessionDone, type SubsessionSend } from "./subsession-view.js";
 import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "./status-mark.js";
 import { PullRequestSummary } from "./pull-requests.js";
+import { plainWords } from "./left-facts.js";
 import { RowCard, hasRoomBeside, useCardOpen } from "./row-card.js";
 import { AgentMark, CloudMark } from "./model-badge.js";
 import { RAIL_HEADING, RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
@@ -321,7 +322,7 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
   // The long name of a state is the opened task's; the row has a word.
   const word = <span data-row-state className={cn("font-medium", WORD[subsessionMark(state)])}>
     {state === "background" ? <><span aria-hidden="true">{t("subsession.short.background")}</span><span className="sr-only">{label}</span></> : label}</span>;
-  const about = open ? task.step : task.result;
+  const about = rowDetail(task);
   // The card stands beside the row, its links there to press; in a window too narrow for that it is under the row and lets the pointer through to the rows it covers (so what does not fit the window is cut, not scrolled).
   const button = useRef<HTMLButtonElement>(null);
   const [beside, setBeside] = useState(true);
@@ -345,6 +346,9 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
         className={beside ? undefined : "pointer-events-none w-(--radix-hover-card-trigger-width) max-w-80 overflow-y-hidden"}><RowCard task={task} tone={WORD[subsessionMark(state)]} /></HoverCardContent></HoverCard>
   </li>;
 });
+
+/** What a row says after its state: the step an open task is on, else what came of it, a report's first words without their markdown marks. */
+const rowDetail = (task: WebSubsession): string | undefined => isOpenSubsession(task) ? task.step : task.result && plainWords(task.result);
 
 /** What a row asks, in the warn colour; to a screen reader the state and the ask are one sentence. A task that only waits for the owner has its state to say. */
 function Asked({ task }: { task: WebSubsession }) {

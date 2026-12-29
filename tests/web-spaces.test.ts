@@ -88,6 +88,18 @@ describe("a space", () => {
     expect(catalog.sessions.find((s) => s.id === spaceId)).not.toHaveProperty("icon");
     expect(catalog.sessions.find((s) => s.id === spaceId)).not.toHaveProperty("pinned");
     expect(catalog.keys.get(spaceId)).toBe(SPACE);
+    expect(catalog).not.toHaveProperty("spacesUnreadable");
+  });
+
+  it("says so when the spaces' list cannot be read, instead of listing none as if there were none", () => {
+    new SpaceStore(mockConfig.tomoHome).create("Rewrite");
+    const data = () => new WebData({ ...mockConfig, owner: mockConfig.owner }).catalog();
+    expect(data().sessions.filter((s) => s.kind === "space")).toHaveLength(1);
+    writeFileSync(join(spacesDir(mockConfig.tomoHome), "spaces.json"), "{ not json");
+    const broken = data();
+    expect(broken.sessions.filter((s) => s.kind === "space")).toEqual([]);
+    expect(broken.spacesUnreadable).toBe(true);
+    expect(broken.sessions.some((s) => s.kind === "dm")).toBe(true);
   });
 
   it.each([["a space", SPACE, spaceId], ["the owner's DM", "dm:owner", undefined]])("a message written there counts as the owner's: %s", async (_name, key, targetId) => {
@@ -588,10 +600,13 @@ describe("a notice about a space's own turn", () => {
     vi.spyOn(agent.push, "available").mockReturnValue(true);
     vi.spyOn(agent.push, "ready").mockReturnValue(true);
     const pushed: string[] = [];
-    vi.spyOn(agent.push, "push").mockImplementation(async (note) => { pushed.push(note.body); return [{ outcome: "failed", device: "phone-1" }] as never; });
+    const spaces: (string | undefined)[] = [];
+    vi.spyOn(agent.push, "push").mockImplementation(async (note) => { pushed.push(note.body); spaces.push(note.space); return [{ outcome: "failed", device: "phone-1" }] as never; });
     await expect(notices().noticeAbout(SPACE, ownerT("notices")("forceCompact.gaveUp", { session: ownerT("notices")("forceCompact.sessionSpace"), count: 3 }))).resolves.toBe(true);
     await waitFor(() => expect(pushed).toHaveLength(1));
     expect(pushed[0]).toContain("this space");
+    // The app opens the space the notice is in.
+    expect(spaces).toEqual([webSessionId(SPACE)]);
     await agentInternals(agent).doorbell.flush();
     expect(telegram.sent).toEqual([]);
     expect(store().get(OWNER).messages).toEqual([]);

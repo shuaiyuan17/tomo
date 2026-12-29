@@ -12,6 +12,8 @@ export interface PushNote {
   title?: string;
   /** The task a `waiting` note is about (`s12`). */
   task?: string;
+  /** The space a `message` note was said in, as its web session id; absent: the owner's own conversation. */
+  space?: string;
 }
 
 const BODY_MAX_BYTES = 1200;
@@ -65,6 +67,7 @@ function plaintext(note: PushNote, at: number, bodyBytes: number): Buffer {
     v: 1, ts: Math.floor(at / 1000), body: clip(note.body, bodyBytes),
     ...(note.title ? { title: clip(note.title, TITLE_MAX_BYTES) } : {}),
     ...(note.task ? { task: note.task } : {}),
+    ...(note.space ? { space: note.space } : {}),
   }));
 }
 

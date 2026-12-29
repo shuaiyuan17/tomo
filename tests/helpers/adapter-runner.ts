@@ -131,9 +131,25 @@ async function runAdapterScenario(s: AdapterScenario, plans: PointPlan[] = [], d
     }
     await h.stop();
     return { codes: [...codes].sort(), points };
+  } catch (err) {
+    throw inRun(s, plans, [...(dryPoints ?? []), ...h.points], err);
   } finally {
     h.dispose();
   }
+}
+
+/** The plans as their runs are labelled in the tally (`w1#5:tg.download(download)+landed then w2#3:…`), from the points seen. */
+function plansLabel(plans: readonly PointPlan[], seen: readonly AdapterPoint[]): string {
+  return plans.map((plan) => {
+    const p = seen.find((q) => q.world === plan.world && q.index === plan.index);
+    return p ? planLabel(p, plan.action) : `w${plan.world}#${plan.index}${plan.action === "kill" ? "" : plan.action === "landed" ? "+landed" : "!fault"}`;
+  }).join(" then ");
+}
+
+/** An error from inside one run, naming the scenario and the run's points, so a red night says which run without a rerun. */
+function inRun(s: AdapterScenario, plans: readonly PointPlan[], seen: readonly AdapterPoint[], err: unknown, during = ""): Error {
+  const where = plans.length === 0 ? "the dry run" : `the run ${plansLabel(plans, seen)}`;
+  return new Error(`${s.name}, ${where}${during}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
 }
 
 /** Codes seen across runs, each with the runs that produced it. */
@@ -198,6 +214,8 @@ async function recoveryPoints(s: AdapterScenario, plan: PointPlan): Promise<Adap
     const recovery = (h.worlds.at(-1)?.n ?? 0) + 1;
     await recover(h, failures);
     return h.points.filter((p) => p.world === recovery);
+  } catch (err) {
+    throw inRun(s, [plan], h.points, err, ", finding its recovery's points");
   } finally {
     h.dispose();
   }

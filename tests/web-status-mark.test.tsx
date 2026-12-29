@@ -17,9 +17,22 @@ describe("the Tasks rail's state marks", () => {
     expect(new Set(ALL.map(shape)).size).toBe(ALL.length);
   });
 
-  it("at work with a plan, the dot is a disc filled as far as the plan has got; no other state shows it", () => {
+  it("the marks are one family: a ring of one size and one stroke, only the one that asks the owner filled", () => {
+    for (const status of ALL.filter((s) => s !== "needsYou")) {
+      const drawn = html(status);
+      expect(drawn, status).toContain('class="relative block size-3.5');
+      expect([...drawn.matchAll(/<svg viewBox="([^"]*)"[^>]*stroke-width="([^"]*)"/g)].map(([, box, stroke]) => `${box} ${stroke}`), status).toEqual(["0 0 16 16 1.5"]);
+      expect(drawn, status).toContain('<circle cx="8" cy="8" r="6.25"');
+      expect(drawn, status).not.toContain('fill="currentColor"');
+    }
+    expect(html("needsYou")).toContain('fill="currentColor"');
+    expect(html("needsYou")).toContain('class="size-3.5');
+  });
+
+  it("at work with a plan, the ring is drawn as far round as the plan has got; no other state shows it", () => {
     const withPlan = (status: MarkStatus, done: number) => renderToStaticMarkup(createElement(StatusMark, { status, progress: { done, total: 5 } }));
     expect(withPlan("running", 3)).toContain('stroke-dasharray="60 100"');
+    expect(withPlan("running", 3)).toContain('data-progress="3/5"');
     expect(withPlan("active", 0)).toContain('stroke-dasharray="0 100"');
     for (const status of ALL.filter((s) => s !== "running" && s !== "active")) expect(withPlan(status, 3)).toBe(html(status));
   });

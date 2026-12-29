@@ -360,7 +360,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
   /* The halo round a running row's dot (status-mark.tsx). Under reduced motion it stays, still:
      running still differs in shape from the bare dot of a task between turns. */
-  .status-breathe::after { content: ""; position: absolute; inset: -3px; border-radius: 9999px; background: var(--primary); opacity: 0.3; animation: var(--animate-breathe); }
+  .status-breathe::after { content: ""; position: absolute; inset: var(--halo, -3px); border-radius: 9999px; background: var(--primary); opacity: 0.3; animation: var(--animate-breathe); }
 
   /* Rendered markdown (model output): typography only, no executable HTML. */
   .markdown { @apply text-[15px] leading-[1.75]; overflow-wrap: anywhere; }

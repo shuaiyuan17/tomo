@@ -1250,11 +1250,16 @@ export class WebChannel implements Channel {
     return true;
   }
 
-  /** Delivered on another channel, filed so the web history shows it too. The owner's DM only. */
+  /**
+   * Delivered on another channel, filed so the web history shows it too. The
+   * owner's DM only. Not judged again: whether it might be sent was decided
+   * before that send, and the copy is of what went out.
+   */
   mirrorMedia(sessionKey: string, ref: string, path: string, opts: { harnessMade?: boolean } = {}): void {
     if (this.tornDown || !this.outgoing || !ref || sessionKey !== this.ownerKey()) return;
-    try { this.outgoing.file(sessionKey, [ref], path, opts); }
-    catch (err) { log.debug({ err: err instanceof OutgoingMediaError ? err.code : err }, "Attachment not mirrored to the web view"); }
+    try { this.outgoing.file(sessionKey, [ref], path, { ...opts, delivered: true }); }
+    // The reason, never the path: the web history will say this one is no longer available.
+    catch (err) { log.info({ reason: err instanceof OutgoingMediaError ? err.code : "error", ...(err instanceof OutgoingMediaError ? {} : { err }) }, "A delivered attachment was not filed for the web view"); }
   }
 
   /**

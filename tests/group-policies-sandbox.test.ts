@@ -44,7 +44,7 @@ vi.mock("../src/workspace/index.js", () => ({
 vi.mock("../src/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
 const { attachmentBarredFor, attachmentRefusalReason, privateMemoryGate, SHELL_OFF_DENIAL, tomoListenerPorts, webAttachmentRefused } = await import("../src/agent/private-memory-guard.js");
-const { OutgoingMediaStore } = await import("../src/web/outgoing-media.js");
+const { OutgoingMediaStore, outgoingImagesDir, outgoingMediaDir } = await import("../src/web/outgoing-media.js");
 const { claudeToolCall } = await import("../src/agent/claude-tool-call.js");
 const { SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH } = await import("../src/agent/bash-sandbox.js");
 const { sandboxRunsHere } = await import("./helpers/sandbox-exec.js");
@@ -52,7 +52,7 @@ const { resolveGroupPolicy } = await import("../src/permissions/group-policy.js"
 const { parseGroupPolicies } = await import("../src/config-group-policies.js");
 const { configuredPrograms, placesFor, policyPlaces } = await import("../src/permissions/policy-places.js");
 const { groupPathPolicy } = await import("../src/agent/group-fs-policy.js");
-const { forgetOwnerInstructions } = await import("../src/agent/owner-instructions.js");
+const { forgetOwnerInstructions, MAX_FOLDERS, ownerInstructionsWalked } = await import("../src/agent/owner-instructions.js");
 
 const runs = sandboxRunsHere(SANDBOX_EXEC_PATH, SANDBOX_SHELL_PATH);
 const GROUP = "telegram:-100555";
@@ -403,6 +403,56 @@ describe("the web view's store", () => {
       const everywhere = accessOf({ preset: "unsandboxed" });
       expect(attachmentBarredFor(shelf, "group-session", GROUP, () => undefined, () => everywhere)).toBe(true);
     });
+  });
+
+  // A workspace with more folders than one look through it takes: what a group may not write is not
+  // told yet, so groups have no tools. The owner's attachment is still stored, and can be opened.
+  describe("in a workspace too large to look through at once", () => {
+    const many = join(fx.ws, "many");
+    const home = () => new OutgoingMediaStore(outgoingMediaDir(fx.tomoHome), { isPrivate: (key, path) => webAttachmentRefused(path, key !== OWNER), legacyDir: outgoingImagesDir(fx.ws) });
+    beforeEach(() => {
+      for (let i = 0; i <= MAX_FOLDERS; i++) mkdirSync(join(many, String(i)), { recursive: true });
+      forgetOwnerInstructions();
+    });
+    afterEach(async () => {
+      await ownerInstructionsWalked();
+      rmSync(many, { recursive: true, force: true });
+      rmSync(outgoingMediaDir(fx.tomoHome), { recursive: true, force: true });
+      forgetOwnerInstructions();
+    });
+
+    it("the owner's attachment, sent in the web chat or delivered on another channel, is stored and can be opened", () => {
+      const undecided = () => groupPathPolicy({ workspaceDir: fx.ws, privateDir: dirname(PRIVATE), homeSceneDir: join(fx.ws, "home"), tomoHome: fx.tomoHome, dataDirs: [] }).unresolvable;
+      expect(undecided()).toContain("has not finished yet");
+      const pdf = put(join(fx.ws, "shelf", "reports", "summary.pdf"), "%PDF-1.4 summary\n");
+      const store = home();
+      // Sent in the web chat (filing it is the send, so it is judged), and delivered on another channel (not judged again).
+      const sent = store.file(OWNER, ["request"], pdf);
+      const delivered = store.file(OWNER, ["ref"], pdf, { delivered: true });
+      for (const [filed, turn] of [[sent, "request"], [delivered, "ref"]] as const) {
+        expect(store.rewrite(OWNER, [turn], `MEDIA:${pdf}`).content).toBe(`MEDIA:web:file:${filed.id}:17:summary.pdf`);
+        expect(store.read(OWNER, filed.id)?.bytes.toString()).toBe("%PDF-1.4 summary\n");
+      }
+      // In Tomo's data, which no group reads; nothing in the workspace.
+      expect(existsSync(join(outgoingMediaDir(fx.tomoHome), `${delivered.id}.bin`))).toBe(true);
+      expect(existsSync(outgoingImagesDir(fx.ws))).toBe(false);
+      // The web chat's own send still refuses what it always did, and a group's turn everything.
+      for (const path of [PRIVATE, join(fx.tomoHome, "config.json"), join(fx.home, ".ssh", "id")]) expect(() => store.file(OWNER, ["request"], path), path).toThrow(expect.objectContaining({ code: "private" }));
+      expect(() => store.file(GROUP, ["request"], pdf)).toThrow(expect.objectContaining({ code: "private" }));
+      // Still undecided when all of that was asked.
+      expect(undecided()).toContain("has not finished yet");
+    });
+  });
+
+  it("no group's file tools read the store, nor may a group attach a copy from it", () => {
+    const copy = put(join(outgoingMediaDir(fx.tomoHome), `${"a".repeat(32)}.bin`), "COPY\n");
+    for (const entry of [{ preset: "sandboxed" }, WORK, { preset: "unsandboxed" }] as GroupPolicyEntry[]) {
+      expect(may(entry, "Read", copy), entry.preset).toBe(false);
+      expect(attachmentBarredFor(copy, "group-session", GROUP, () => undefined, () => accessOf(entry)), entry.preset).toBe(true);
+    }
+    // The workspace, where the store was, a group reads.
+    expect(may({ preset: "sandboxed" }, "Read", put(join(fx.ws, "out", "report.md"), "# r\n"))).toBe(true);
+    rmSync(outgoingMediaDir(fx.tomoHome), { recursive: true, force: true });
   });
 
   // What the owner's turn is still refused everything for: a credential path that cannot be told.

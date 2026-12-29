@@ -41,7 +41,7 @@ export const chat = {
     proactive: "主动发送", sentFrom: "从 {{from}} 发送",
     inGroup: "来自群「{{title}}」", inAGroup: "来自群聊",
   },
-  image: { alt: "图片", gone: "图片（已失效）", open: "打开图片", openSticker: "打开贴纸", sticker: "贴纸", close: "关闭图片", previous: "上一张", next: "下一张", position: "第 {{index}} 张，共 {{count}} 张" },
+  image: { alt: "图片", gone: "附件（已失效）", open: "打开图片", openSticker: "打开贴纸", sticker: "贴纸", close: "关闭图片", previous: "上一张", next: "下一张", position: "第 {{index}} 张，共 {{count}} 张" },
   file: {
     label: "文件 {{name}}", labelSize: "文件 {{name}}，{{size}}",
     download: "下载 {{name}}", preview: "预览 {{name}}", previewTitle: "预览", closePreview: "关闭预览",

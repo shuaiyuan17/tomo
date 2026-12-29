@@ -100,7 +100,7 @@ async function world(extra: Record<string, unknown> = {}): Promise<World> {
   live.push(agent);
   const tg = new EditingChannel();
   agent.addChannel(tg);
-  const store = await webOutgoingMedia(agent, mockConfig.workspaceDir, log);
+  const store = await webOutgoingMedia(agent, mockConfig, log);
   const web = new WebChannel(mockConfig.owner, undefined, { outgoingMedia: store });
   web.attach({ start: async () => {}, stop: async () => {}, isServing: () => true });
   agent.addChannel(web);
@@ -113,7 +113,7 @@ async function world(extra: Record<string, unknown> = {}): Promise<World> {
   mockSdk.responseFn = () => "ok";
   await agent.start();
   let n = 0;
-  const data = () => new WebData({ sessionsDir: mockConfig.sessionsDir, sdkSessionsDir: mockConfig.sdkSessionsDir, owner: mockConfig.owner, workspaceDir: mockConfig.workspaceDir });
+  const data = () => new WebData({ sessionsDir: mockConfig.sessionsDir, sdkSessionsDir: mockConfig.sdkSessionsDir, owner: mockConfig.owner, workspaceDir: mockConfig.workspaceDir, tomoHome: mockConfig.tomoHome });
   const registry = () => agentInternals(agent).turnScope.turnAudiences;
   return {
     agent, tg, web, events, pushes,

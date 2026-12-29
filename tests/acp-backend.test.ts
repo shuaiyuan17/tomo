@@ -456,6 +456,29 @@ describe("while the owner has the browser (browser takeover)", () => {
     await flush();
     await h.backend.shutdown();
     expect(await Promise.race([waiting, new Promise((resolve) => setTimeout(() => resolve("still waiting"), 300))])).toEqual({ ok: false, shutdown: true });
+    // Shutdown releases the browser next: the turn must not wake then and run the task while the daemon goes down.
+    setTakeoverHold(undefined);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(h.log()).toEqual([]);
+  });
+
+  // The takeover ends as the daemon shuts down: wherever the released turn has got to on its way to starting an agent, shutdown stops it there.
+  it.each([0, 1, 2, 3, 4, 5, 6])("a turn the takeover released %i steps before shutdown starts no agent", async (steps) => {
+    const h = harness();
+    setTakeoverHold("shop");
+    const waiting = h.backend.runTurn(h.record, turn("x"));
+    await flush();
+    setTakeoverHold(undefined);
+    for (let i = 0; i < steps; i++) await Promise.resolve();
+    await h.backend.shutdown();
+    expect(await waiting).toEqual({ ok: false, shutdown: true });
+    expect(h.log()).toEqual([]);
+  });
+
+  it("a turn that asks after shutdown starts no agent either", async () => {
+    const h = harness();
+    await h.backend.shutdown();
+    expect(await h.backend.runTurn(h.record, turn("x"))).toEqual({ ok: false, shutdown: true });
     expect(h.log()).toEqual([]);
   });
 });

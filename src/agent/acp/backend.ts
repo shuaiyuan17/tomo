@@ -120,6 +120,8 @@ export class AcpBackend implements TaskBackend {
   private readonly ending = new Map<string, Set<Promise<void>>>();
   /** Turns waiting for a browser takeover to end, by task: a stop or an interrupt lets them go. */
   private readonly afterTakeover = new Map<string, (reason: EndReason) => void>();
+  /** Set by shutdown: no agent starts after it, whenever its turn got here. */
+  private closed = false;
 
   constructor(private readonly deps: AcpBackendDeps) {}
 
@@ -278,6 +280,7 @@ export class AcpBackend implements TaskBackend {
 
   /** Daemon shutdown: end every agent, and every turn still waiting to start one. */
   async shutdown(): Promise<void> {
+    this.closed = true;
     const ids = new Set([...this.live.keys(), ...this.opening.keys(), ...this.ending.keys(), ...this.afterTakeover.keys()]);
     await Promise.all([...ids].map((id) => this.end(id, KILL_GRACE_MS, "shutdown")));
   }
@@ -297,6 +300,7 @@ export class AcpBackend implements TaskBackend {
       // A setup that failed earlier: start over.
       await this.end(record.id, KILL_GRACE_MS);
     }
+    if (this.closed) throw new StoppedError("shutdown");
     // From here a stop or an interrupt cancels this start (end, interruptTurn).
     const token: Opening = {};
     this.opening.set(record.id, token);

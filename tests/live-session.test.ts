@@ -2940,3 +2940,194 @@ describe("LiveSession cut-off (aborted) and superseded replies", () => {
     expect(retracted).toEqual([]);
   });
 });
+
+describe("LiveSession tool calls, from the call to its result", () => {
+  const use = (id: string, name: string, parent: string | null, input: Record<string, unknown> = {}) => ({
+    type: "assistant", parent_tool_use_id: parent, message: { content: [{ type: "tool_use", id, name, input }] } });
+  const answer = (id: string | undefined, parent: string | null, extra: Record<string, unknown> = {}) => ({
+    type: "user", parent_tool_use_id: parent, message: { content: [{ type: "tool_result", ...(id ? { tool_use_id: id } : {}), content: "out", ...extra }] } });
+  const infoLines = () => vi.mocked(log.info).mock.calls.filter(([fields]) => typeof fields === "object" && fields !== null && "tool" in fields).map(([fields, line]) => [fields, line]);
+
+  async function watching(key: string) {
+    const { watchBus } = await import("../src/watch/bus.js");
+    const seen: Array<Record<string, unknown>> = [];
+    const unsubscribe = watchBus.subscribe((e) => {
+      if ((e.type !== "tool.start" && e.type !== "tool.end") || e.sessionKey !== key) return;
+      const { sessionKey: _key, ts: _ts, ...rest } = e as unknown as Record<string, unknown>;
+      seen.push("durationMs" in rest ? { ...rest, durationMs: typeof rest.durationMs } : rest);
+    });
+    return { seen, unsubscribe };
+  }
+
+  it("names a subagent's calls by the agent that made them, nested ones too, in the log and on the bus", async () => {
+    const key = "telegram:-100777";
+    const { seen, unsubscribe } = await watching(key);
+    const session = new LiveSession({} as never, key);
+    const harness = harnessRef.current!;
+    const turn = session.send({ text: "go" });
+    await flushMicrotasks();
+    vi.mocked(log.info).mockClear();
+    harness.pushEvent(use("a1", "Agent", null, { subagent_type: "Explore" }));
+    harness.pushEvent(use("t2", "Read", "a1", { file_path: "/tmp/x" }));
+    harness.pushEvent(use("a2", "Task", "a1", { subagent_type: "Plan" }));
+    harness.pushEvent(use("t3", "Grep", "a2", { pattern: "x" }));
+    harness.pushEvent(use("t4", "Read", "unknown-parent", { file_path: "/tmp/y" }));
+    harness.pushEvent(answer("t3", "a2"));
+    harness.pushEvent(answer("a2", "a1"));
+    harness.pushEvent(answer("t2", "a1", { is_error: true }));
+    harness.pushEvent(answer("a1", null));
+    // Its Agent call answered: a late frame of that agent's is no longer named by its type.
+    harness.pushEvent(use("t5", "Read", "a1", { file_path: "/tmp/z" }));
+    harness.pushEvent(assistantEvent("done"));
+    harness.pushEvent(resultEvent());
+    await turn;
+    unsubscribe();
+    expect(seen.map((e) => [e.type, e.tool, e.toolUseId, e.agent, e.ok, e.durationMs])).toEqual([
+      ["tool.start", "Agent", "a1", undefined, undefined, undefined],
+      ["tool.start", "Read", "t2", "Explore", undefined, undefined],
+      ["tool.start", "Task", "a2", "Explore", undefined, undefined],
+      ["tool.start", "Grep", "t3", "Plan", undefined, undefined],
+      ["tool.start", "Read", "t4", "subagent", undefined, undefined],
+      ["tool.end", "Grep", "t3", "Plan", true, "number"],
+      ["tool.end", "Task", "a2", "Explore", true, "number"],
+      ["tool.end", "Read", "t2", "Explore", false, "number"],
+      ["tool.end", "Agent", "a1", undefined, true, "number"],
+      ["tool.start", "Read", "t5", "subagent", undefined, undefined],
+    ]);
+    expect(infoLines().map(([fields]) => fields)).toEqual([
+      { tool: "Agent" }, { tool: "Read", agent: "Explore" }, { tool: "Task", agent: "Explore" }, { tool: "Grep", agent: "Plan" }, { tool: "Read", agent: "subagent" },
+      { tool: "Grep", agent: "Plan" }, { tool: "Task", agent: "Explore" }, { tool: "Read", is_error: true, agent: "Explore" }, { tool: "Agent" },
+      { tool: "Read", agent: "subagent" },
+    ]);
+    session.close();
+  });
+
+  it("a result is reported once under its call's name; one with no call on record, or no id, is unnamed and untimed", async () => {
+    const key = "telegram:-100778";
+    const { seen, unsubscribe } = await watching(key);
+    const onToolResult = vi.fn();
+    const onToolAnswered = vi.fn();
+    const session = new LiveSession({} as never, key, undefined, { onToolResult, onToolAnswered });
+    const harness = harnessRef.current!;
+    const turn = session.send({ text: "go" });
+    await flushMicrotasks();
+    harness.pushEvent(use("t1", "Read", null));
+    harness.pushEvent(answer("t1", null));
+    harness.pushEvent(answer("t1", null, { is_error: true }));
+    harness.pushEvent(answer("never-called", null));
+    harness.pushEvent(answer(undefined, null));
+    harness.pushEvent(assistantEvent("done"));
+    harness.pushEvent(resultEvent());
+    await turn;
+    unsubscribe();
+    expect(seen.filter((e) => e.type === "tool.end")).toEqual([
+      { type: "tool.end", tool: "Read", toolUseId: "t1", ok: true, durationMs: "number" },
+      { type: "tool.end", tool: "?", toolUseId: "t1", ok: false },
+      { type: "tool.end", tool: "?", toolUseId: "never-called", ok: true },
+      { type: "tool.end", tool: "?", ok: true },
+    ]);
+    expect(onToolResult.mock.calls).toEqual([["Read", "out", false, undefined], ["?", "out", true, undefined], ["?", "out", false, undefined], ["?", "out", false, undefined]]);
+    expect(onToolAnswered.mock.calls).toEqual([["t1", false], ["t1", true], ["never-called", false]]);
+    session.close();
+  });
+
+  it("tells each listener of a main-thread result in one order, and a subagent's result only the ones that hear of every call", async () => {
+    const order: string[] = [];
+    const { watchBus } = await import("../src/watch/bus.js");
+    const unsubscribe = watchBus.subscribe((e) => { if (e.type === "tool.end" && e.sessionKey === "dm:order") order.push(`bus:${e.toolUseId}`); });
+    const session = new LiveSession({} as never, "dm:order", undefined, {
+      onToolAnswered: (id) => { order.push(`answered:${id}`); },
+      onToolContent: (id) => { order.push(`content:${id}`); },
+      onToolResult: (name) => { order.push(`result:${name}`); },
+    });
+    const harness = harnessRef.current!;
+    const toolCalls = { started: (call: { id: string | undefined }) => { order.push(`turn-started:${call.id}`); }, answered: (result: { id: string }) => { order.push(`turn-answered:${result.id}`); } };
+    const turn = session.send({ text: "go", toolCalls });
+    await flushMicrotasks();
+    harness.pushEvent(use("t1", "Read", null));
+    harness.pushEvent(use("t2", "Read", "agent-1"));
+    harness.pushEvent(answer("t1", null));
+    harness.pushEvent(answer("t2", "agent-1"));
+    harness.pushEvent(assistantEvent("done"));
+    harness.pushEvent(resultEvent());
+    await turn;
+    unsubscribe();
+    expect(order).toEqual([
+      "turn-started:t1",
+      "answered:t1", "content:t1", "turn-answered:t1", "bus:t1", "result:Read",
+      "answered:t2", "bus:t2", "result:Read",
+    ]);
+    session.close();
+  });
+
+  it("a throwing answered-listener does not keep the rest from hearing of the result", async () => {
+    const onToolResult = vi.fn();
+    const session = new LiveSession({} as never, "dm:owner", undefined, { onToolAnswered: () => { throw new Error("listener blew up"); }, onToolResult });
+    const harness = harnessRef.current!;
+    const turn = session.send({ text: "go" });
+    await flushMicrotasks();
+    harness.pushEvent(use("t1", "Read", null));
+    harness.pushEvent(answer("t1", null));
+    harness.pushEvent(assistantEvent("done"));
+    harness.pushEvent(resultEvent());
+    await expect(turn).resolves.toBe("done");
+    expect(onToolResult.mock.calls).toEqual([["Read", "out", false, undefined]]);
+    session.close();
+  });
+
+  it("a Bash result belongs to the turn that issued the call only while that turn runs", async () => {
+    const onToolResult = vi.fn();
+    const session = new LiveSession({} as never, "dm:owner", undefined, { onToolResult });
+    const harness = harnessRef.current!;
+    const first: ReplyContext = { turnId: "turn-1", channel: "telegram" };
+    const second: ReplyContext = { turnId: "turn-2", channel: "telegram" };
+    const one = session.send({ text: "one", replyContext: first });
+    await flushMicrotasks();
+    harness.pushEvent(use("b1", "Bash", null, { command: "sleep 1" }));
+    harness.pushEvent(use("b2", "Bash", null, { command: "sleep 2", run_in_background: true }));
+    harness.pushEvent(use("r1", "Read", null));
+    harness.pushEvent(use("b3", "Bash", "agent-1", { command: "sleep 3" }));
+    harness.pushEvent(answer("b1", null));
+    harness.pushEvent(answer("r1", null));
+    harness.pushEvent(answer("b3", "agent-1"));
+    harness.pushEvent(assistantEvent("done"));
+    harness.pushEvent(resultEvent());
+    await one;
+    const two = session.send({ text: "two", replyContext: second });
+    await flushMicrotasks();
+    harness.pushEvent(answer("b2", null));
+    harness.pushEvent(assistantEvent("done"));
+    harness.pushEvent(resultEvent());
+    await two;
+    expect(onToolResult.mock.calls.map(([name, , , turn, call]) => [name, turn, (call as { command?: string } | undefined)?.command])).toEqual([
+      ["Bash", first, "sleep 1"], ["Read", undefined, undefined], ["Bash", undefined, "sleep 3"], ["Bash", undefined, "sleep 2"]]);
+    session.close();
+  });
+
+  it("keeps a Bash call's command after its result, a subagent's too, the most recent 256, cut at 64 KiB", async () => {
+    const session = new LiveSession({} as never, "telegram:-100779");
+    const harness = harnessRef.current!;
+    const turn = session.send({ text: "go" });
+    await flushMicrotasks();
+    harness.pushEvent(use("first", "Bash", null, { command: "echo first" }));
+    harness.pushEvent(answer("first", null));
+    harness.pushEvent(use("inner", "Bash", "agent-1", { command: "echo inner" }));
+    harness.pushEvent(use("read", "Read", null, { command: "not a shell" }));
+    harness.pushEvent(use("odd", "Bash", null, { command: 7 }));
+    harness.pushEvent(use("long", "Bash", null, { command: "x".repeat(70 * 1024) }));
+    await waitFor(() => session.getToolCommand("long") !== undefined);
+    expect(session.getToolCommand("first")).toBe("echo first");
+    expect(session.getToolCommand("inner")).toBe("echo inner");
+    expect(session.getToolCommand("read")).toBeUndefined();
+    expect(session.getToolCommand("odd")).toBeUndefined();
+    expect(session.getToolCommand("long")).toHaveLength(64 * 1024);
+    for (let i = 0; i < 254; i++) harness.pushEvent(use(`fill-${i}`, "Bash", null, { command: `echo ${i}` }));
+    await waitFor(() => session.getToolCommand("fill-253") !== undefined);
+    expect(session.getToolCommand("first")).toBeUndefined();
+    expect(session.getToolCommand("inner")).toBe("echo inner");
+    harness.pushEvent(assistantEvent("done"));
+    harness.pushEvent(resultEvent());
+    await turn;
+    session.close();
+  });
+});

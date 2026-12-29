@@ -45,7 +45,7 @@ describe("the web mailbox's byte totals", () => {
     const said = new Map<string, string[]>();
     const any = () => (ids.length ? pick(ids) : "none");
     /** How often each kind of event did something, so a run that exercises nothing fails. */
-    const did = { taken: 0, turnedAway: 0, said: 0, tookBack: 0, settledEarly: 0 };
+    const did = { taken: 0, quoted: 0, turnedAway: 0, said: 0, tookBack: 0, settledEarly: 0 };
     for (let step = 0; step < 400; step++) {
       const roll = random();
       if (roll < 0.3) {
@@ -54,8 +54,13 @@ describe("the web mailbox's byte totals", () => {
         // The agent takes it, refuses it, or fails while taking it.
         if (how < 0.15) handler.mockResolvedValueOnce(false);
         else if (how < 0.3) handler.mockRejectedValueOnce(new Error("no"));
-        const reply = random() < 0.3 ? { reply: { id: `m${step}`, role: "assistant" as const, text: "q".repeat(Math.floor(random() * 400)) } } : {};
-        await channel.receive({ requestId, text: "t".repeat(1 + Math.floor(random() * 2000)), ...reply }).then(() => did.taken++, () => did.turnedAway++);
+        const reply = random() < 0.3 ? { reply: { text: "q".repeat(Math.floor(random() * 400)) } } : {};
+        if (reply.reply) did.quoted++;
+        await channel.receive({ requestId, text: "t".repeat(1 + Math.floor(random() * 2000)), ...reply }).then(() => did.taken++, (error: unknown) => {
+          did.turnedAway++;
+          // Only the agent turns one away here: a message the channel itself would not read tests nothing.
+          expect((error as { code?: string }).code, `step ${step}`).not.toBe("invalid_message");
+        });
         ids.push(requestId);
         // Turned away, it is settled at once and holds nothing.
         if (how < 0.3) expect(channel.request(requestId).text).toBeUndefined();

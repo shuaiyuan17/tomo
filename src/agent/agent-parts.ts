@@ -182,6 +182,7 @@ export function buildAgentParts(state: AgentState) {
   const ownerActions = new OwnerActionLog(config.dbPath);
   const delivery = new DeliveryPipeline({
     queuePendingErrorNote: (sessionKey, visibleError) => pendingNotesQueue.queueError(sessionKey, visibleError),
+    noteReplyShown: (sessionKey, at) => sessions.noteReply(sessionKey, at),
   });
   /** The owner's spaces (src/spaces/): their titles and instructions. */
   const spaces = new SpaceStore(config.tomoHome);

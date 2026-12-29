@@ -18,11 +18,12 @@ import { LegacyTranscriptMigration, type LegacyTranscriptHost } from "./legacy-t
 import { defaultRuntimePaths } from "../runtime-paths.js";
 import { DEFAULT_RUNTIME, SESSION_RUNTIMES, type RuntimeId } from "../runtime/ids.js";
 import { usableSeq, usableTimestamp, sortByRecordTime } from "./transcript-order.js";
+import { readSaid } from "./said-blocks.js";
 import * as transcriptSearch from "./transcript-search.js";
 import type { RecallScanBudget, TranscriptRecall } from "./transcript-search.js";
 import {
   claudeSessionId, claudeSessionIdsOf, emptyStats, entryRuntime, hasParkedLinks, holdsUnrunnableLink,
-  owedHandoffOf, parkedLink, startSeqOf, setEntryRuntime, stubMetadata, warnOnce, type TranscriptReadFile,
+  owedHandoffOf, parkedLink, replyAtOf, showsAsReply, startSeqOf, setEntryRuntime, stubMetadata, warnOnce, type TranscriptReadFile,
 } from "./store-support.js";
 
 const UNLINKED_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -226,6 +227,13 @@ export class SessionStore {
       });
     }
 
+    // Every record of Tomo's passes through here, on any channel: the one
+    // point that knows a reply, a notice or an error became part of the
+    // history. The time is the one a history page gives the record's last block.
+    if (message.role === "assistant" && showsAsReply(message.content)) {
+      this.noteReply(key, readSaid(message.content, message.timestamp, message.said)?.at(-1)?.at ?? message.timestamp);
+    }
+
     // Keep the in-memory cache bounded to the tail, and take the amortized
     // chance to rotate old months out of the active file.
     if (session.messages.length > this.tailLimit * 2) {
@@ -400,10 +408,52 @@ export class SessionStore {
     return latest;
   }
 
-  /** A new active entry for `key` carries the key's `startSeq` on: see SessionEntry.startSeq. Nothing for a key that has none. */
-  private carryStartSeq(entry: SessionEntry, key: string): void {
+  /**
+   * A new active entry for `key` carries on what belongs to the key, not to the link: its `startSeq`
+   * (see SessionEntry.startSeq) and its `lastReplyAt` (the history a new link shows is the same one).
+   * Nothing for a key that has neither.
+   */
+  private carryKeyState(entry: SessionEntry, key: string): void {
     const seq = this.latestStartSeq(key);
     if (seq !== undefined) entry.startSeq = seq;
+    const saidAt = this.latestReplyAt(key);
+    if (saidAt !== undefined) entry.lastReplyAt = saidAt;
+    this.pendingReplyAt.delete(key);
+  }
+
+  /** Times noted for a key that had no active entry yet (a new conversation's first blocks come before its link), until an entry carries them. In memory only. */
+  private readonly pendingReplyAt = new Map<string, number>();
+
+  /** The latest `lastReplyAt` any of the key's entries holds, retired ones included, or that waits for an entry. */
+  private latestReplyAt(key: string): number | undefined {
+    let latest = this.pendingReplyAt.get(key);
+    for (const e of this.registry) {
+      const at = e.channelKey === key ? replyAtOf(e) : undefined;
+      if (at !== undefined && (latest === undefined || at > latest)) latest = at;
+    }
+    return latest;
+  }
+
+  /**
+   * Tomo said something the conversation of `key` shows, at `at` (ms): a web block as it is emitted, or
+   * a record as it is written (`append`). Forward only. Bookkeeping: skipped when the registry cannot be
+   * written. For a key with no active entry none is made (an entry decides what the catalog lists): the
+   * time waits for the key's next one.
+   */
+  noteReply(key: string, at: number): void {
+    if (this.readOnly || !Number.isFinite(at) || at <= 0) return;
+    const cached = this.cachedActiveEntry(key);
+    if (cached && (replyAtOf(cached) ?? 0) >= at) return;
+    this.mutateRegistry("noteReply", "bookkeeping", () => {
+      const entry = this.registry.find((e) => e.channelKey === key && e.unlinkedAt === null);
+      if (!entry) {
+        if ((this.pendingReplyAt.get(key) ?? 0) < at) this.pendingReplyAt.set(key, at);
+        return;
+      }
+      if ((replyAtOf(entry) ?? 0) >= at) return;
+      entry.lastReplyAt = at;
+      this.saveRegistryBestEffort("noteReply");
+    });
   }
 
   /**
@@ -501,7 +551,7 @@ export class SessionStore {
           ...(superseded.handoff ? { handoff: superseded.handoff } : {}),
         };
         // The same conversation goes on: so does where it began.
-        this.carryStartSeq(relinked, key);
+        this.carryKeyState(relinked, key);
         setEntryRuntime(relinked, runtime);
         const retired: SessionEntry = { ...superseded, unlinkedAt: now, expiresAt: now + UNLINKED_TTL_MS };
         delete retired.parked;
@@ -531,7 +581,7 @@ export class SessionStore {
       };
       setEntryRuntime(linked, runtime);
       // A replaced link is not a new conversation (only /new marks one).
-      this.carryStartSeq(linked, key);
+      this.carryKeyState(linked, key);
       const retiredIds: string[] = [];
       const next = this.registry.map((e) => {
         if (e.channelKey !== key || e.unlinkedAt !== null) return e;
@@ -872,6 +922,7 @@ export class SessionStore {
         ...(entry.migratedFrom ? { migratedFrom: entry.migratedFrom } : {}),
         ...(parked ? { parked } : {}),
         ...(startSeqOf(entry) !== undefined ? { startSeq: startSeqOf(entry) } : {}),
+        ...(replyAtOf(entry) !== undefined ? { lastReplyAt: replyAtOf(entry) } : {}),
       });
 
       this.saveRegistry();
@@ -1077,7 +1128,7 @@ export class SessionStore {
       expiresAt: null,
       stats: emptyStats(),
     };
-    this.carryStartSeq(entry, key);
+    this.carryKeyState(entry, key);
     this.registry.push(entry);
     return entry;
   }
@@ -1127,6 +1178,8 @@ export class SessionStore {
     // Re-key in place, leaving no unlinked copy under oldKey to clutter
     // `sessions list`.
     const now = Date.now();
+    const lastSaid = [replyAtOf(entry), existing ? replyAtOf(existing) : undefined]
+      .reduce<number | undefined>((a, b) => (b !== undefined && (a === undefined || b > a) ? b : a), undefined);
     this.registry[idx] = {
       // The stub's metadata (reply target, title) fills in only what the
       // adopted entry lacks; the adopted session's own state wins.
@@ -1139,6 +1192,8 @@ export class SessionStore {
       ...(isDmSessionKey(newKey) && !isDmSessionKey(oldKey)
         ? { migratedFrom: entry.migratedFrom ?? oldKey }
         : {}),
+      // Both histories are read under the new key from here on.
+      ...(lastSaid !== undefined ? { lastReplyAt: lastSaid } : {}),
     };
 
     // A taken destination makes the old file a read-only sidecar (`carryOntoBase`).

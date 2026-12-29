@@ -76,16 +76,16 @@ describe("a sub-session's row", () => {
     expect(drawn(row({ step: "Round two", result: "Round one" }).one("[data-row-meta]")!)).toBe("Working · Round two");
   });
 
-  it("leaves the model out of the list: it is in the row's hover text", () => {
+  it("leaves the model out of the list (the row's card has it), and has no hover text of the browser's to come up beside the card", () => {
     const { item, button } = row({ step: "Run the whole suite" });
     expect(item.textContent).not.toContain("Opus 5.5");
-    expect(button.title).toBe("Retry offline pack downloads\n\nOpus 5.5\n\nOpen s7 to talk to it");
+    expect(item.querySelectorAll("[title]")).toHaveLength(0);
+    expect(button.getAttribute("data-slot")).toBe("hover-card-trigger");
     // Where it runs is not the model: a cloud task keeps its cloud, an agent CLI task its agent's name.
     expect(row({ backend: "managed", spentUsd: 0.37 }).one("[data-row-meta] [data-cloud]")).not.toBeNull();
     const codex = row({ backend: "acp", agent: "Codex", model: "gpt-6-luna" });
     expect(drawn(codex.one("[data-row-meta]")!)).toContain("Codex");
     expect(codex.item.textContent).not.toContain("gpt-6-luna");
-    expect(codex.button.title).toContain("Codex gpt-6-luna");
   });
 
   it("under \"Needs you\" the small line does not say so again: it is what is asked, the one thing in the warn colour", () => {

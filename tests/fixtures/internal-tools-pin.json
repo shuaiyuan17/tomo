@@ -26,6 +26,7 @@
       "memory_check_resolve",
       "task_spawn",
       "task_status",
+      "task_transcript",
       "task_cancel",
       "task_message",
       "task_compact",
@@ -208,6 +209,7 @@
       "memory_delete",
       "task_spawn #2",
       "task_status",
+      "task_transcript",
       "task_cancel",
       "task_message",
       "task_compact",
@@ -249,6 +251,7 @@
       "memory_delete",
       "task_spawn",
       "task_status",
+      "task_transcript",
       "task_cancel",
       "task_message",
       "task_compact",
@@ -388,6 +391,7 @@
       "memory_check_resolve",
       "task_spawn",
       "task_status",
+      "task_transcript",
       "task_cancel",
       "task_message",
       "task_compact",
@@ -1393,6 +1397,39 @@
             "type": "string"
           }
         }
+      }
+    },
+    "task_transcript": {
+      "name": "task_transcript",
+      "keys": [
+        "name",
+        "description",
+        "inputSchema",
+        "handler",
+        "searchHint"
+      ],
+      "description": "Read a sub-session's last turns from its own conversation: what it was sent, what it wrote, the tools it called and the start of what each returned, every part cut short; a message that joined a turn already running may not show. For checking what it actually did before you rely on its report or a message of its; task_status has its record. Read-only: the task is not woken. Only a task running on Claude on this machine has a conversation Tomo can read; for a cloud, agent CLI or OpenCode task it says so.",
+      "alwaysLoad": "[unset]",
+      "searchHint": "sub-session task transcript conversation turns tool calls check verify what it did",
+      "annotations": "[unset]",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "turns": {
+            "description": "How many of its last turns (default 3).",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 10
+          }
+        },
+        "required": [
+          "id"
+        ]
       }
     },
     "task_cancel": {

@@ -3133,3 +3133,196 @@ describe("LiveSession tool calls, from the call to its result", () => {
     session.close();
   });
 });
+
+// Where one turn's reply starts and where it is cleared: what a request
+// resolves with holds what was said for it, and nothing said before or after.
+describe("LiveSession: what a turn's reply holds", () => {
+  const init = (uuids: string[] = []) => ({ type: "system", subtype: "init", session_id: "s", ...(uuids.length ? { user_message_uuids: uuids } : {}) });
+  const named = (uuid: string | undefined) => ({ ...resultEvent(), user_message_uuids: [uuid] });
+  const hiddenThinking = (text: string) => ({ type: "assistant", message: { content: [thinkingBlock(text)] } });
+  const apiError = (text: string, error: string) => ({ ...assistantEvent(text), error });
+  const settled = (p: Promise<string>) => p.then((value) => ({ value }), (error: unknown) => ({ error }));
+
+  it("a result that is not the turn's own clears nothing: the reply keeps what was said before it", async () => {
+    const { session, harness } = makeSession();
+    const shipped: string[] = [];
+    const turn = session.send({ text: "hello", onBlock: (block) => { shipped.push(block); } });
+    await flushMicrotasks();
+    harness.pushEvent(assistantEvent("First."));
+    harness.pushEvent({ ...resultEvent(), num_turns: 0, result: "", origin: { kind: "task-notification" } });
+    harness.pushEvent(assistantEvent("Second."));
+    harness.pushEvent(named(harness.uuids[0]));
+    await expect(turn).resolves.toBe("First.\nSecond.");
+    expect(shipped).toEqual(["First.", "Second."]);
+    session.close();
+  });
+
+  it("a compaction in the middle of a turn clears nothing", async () => {
+    const { session, harness } = makeSession();
+    const turn = session.send({ text: "hello" });
+    await flushMicrotasks();
+    harness.pushEvent(assistantEvent("Before."));
+    harness.pushEvent({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto", pre_tokens: 9, post_tokens: 1 } });
+    harness.pushEvent(assistantEvent("After."));
+    harness.pushEvent(resultEvent());
+    await expect(turn).resolves.toBe("Before.\nAfter.");
+    session.close();
+  });
+
+  it("a stopped turn's words, a reply it left cut off included, are not in the next turn's reply", async () => {
+    const { session, harness } = makeSession();
+    const shipped: string[] = [];
+    const first = session.send({ text: "one", onBlock: (block) => { shipped.push(block); } });
+    await flushMicrotasks();
+    harness.pushEvent(assistantEvent("Working."));
+    harness.pushEvent({ ...assistantEvent("Half a sen"), uuid: "a2", aborted: true });
+    await flushMicrotasks(20);
+    await session.stop();
+    harness.pushEvent({ ...resultEvent(), subtype: "error_during_execution", is_error: true, user_message_uuids: [harness.uuids[0]] });
+    const firstReply = await first;
+    expect(firstReply).toBe("Working.\nHalf a sen\n…(reply cut off)");
+    const shippedByFirst = shipped.length;
+    const second = session.send({ text: "two", onBlock: (block) => { shipped.push(block); } });
+    await flushMicrotasks();
+    harness.pushEvent(assistantEvent("Fresh."));
+    harness.pushEvent(named(harness.uuids[1]));
+    await expect(second).resolves.toBe("Fresh.");
+    expect(shipped.slice(shippedByFirst)).toEqual(["Fresh."]);
+    session.close();
+  });
+
+  it("a steer that missed the turn starts its own with nothing of the turn before it", async () => {
+    const { session, harness } = makeSession();
+    const first = session.send({ text: "one" });
+    await flushMicrotasks();
+    const steered = session.steer({ text: "two" });
+    await flushMicrotasks();
+    harness.pushEvent(hiddenThinking("a reply written in thinking"));
+    harness.pushEvent(assistantEvent("Answer one."));
+    harness.pushEvent(resultEvent());
+    await expect(first).resolves.toBe("Answer one.");
+    // Its own turn said nothing: an empty reply, not the silence of the thinking block dropped a turn earlier.
+    harness.pushEvent(resultEvent());
+    await expect(steered).resolves.toBe(EMPTY_REPLY);
+    session.close();
+  });
+
+  describe("frames that reached no request, then a message", () => {
+    // A turn of the CLI's own with no target, whose result is not counted
+    // (a resume-time task notification), leaves its frames behind.
+    it.each([
+      ["its text is not in the message's reply", [assistantEvent("Nobody's words.")], [assistantEvent("Mine.")], { value: "Mine." }],
+      ["its API error does not fail the message's turn", [apiError("API Error: 500", "server_error")], [{ ...resultEvent(), result: "Fine." }], { value: "Fine." }],
+    ])("%s", async (_what, stray, own, outcome) => {
+      const { session, harness } = makeSession();
+      for (const event of stray) harness.pushEvent(event);
+      await flushMicrotasks(20);
+      const turn = settled(session.send({ text: "hello" }));
+      await flushMicrotasks();
+      for (const event of own) harness.pushEvent(event);
+      if (!own.some((event) => event.type === "result")) harness.pushEvent(resultEvent());
+      await expect(turn).resolves.toEqual(outcome);
+      session.close();
+    });
+
+    it("its frame does not make an empty result the message's own", async () => {
+      const { session, harness } = makeSession();
+      harness.pushEvent(assistantEvent("Nobody's words."));
+      await flushMicrotasks(20);
+      const turn = session.send({ text: "hello" });
+      await flushMicrotasks();
+      harness.pushEvent({ ...resultEvent(), num_turns: 0, result: "" });
+      await flushMicrotasks(20);
+      expect(session.isBusy()).toBe(true);
+      harness.pushEvent(assistantEvent("Mine."));
+      harness.pushEvent(resultEvent());
+      await expect(turn).resolves.toBe("Mine.");
+      session.close();
+    });
+
+    it("its model frame does not count as work of the message's turn", async () => {
+      const { session, harness } = makeSession();
+      harness.pushEvent(assistantEvent("Nobody's words."));
+      await flushMicrotasks(20);
+      const turn = settled(session.send({ text: "hello" }));
+      await flushMicrotasks();
+      harness.pushEvent(apiError("API Error: 529", "overloaded"));
+      harness.pushEvent({ ...resultEvent(), is_error: true });
+      const { error } = await turn as { error: unknown };
+      expect((error as InstanceType<typeof SdkResultError>).apiError).toEqual({ kind: "overloaded", nothingRan: true });
+      session.close();
+    });
+
+    it("a thinking block dropped there still makes the message's empty turn a silent one", async () => {
+      const { session, harness } = makeSession();
+      harness.pushEvent(hiddenThinking("a reply written in thinking"));
+      await flushMicrotasks(20);
+      const turn = session.send({ text: "hello" });
+      await flushMicrotasks();
+      harness.pushEvent(resultEvent());
+      await expect(turn).resolves.toBe("NO_REPLY");
+      session.close();
+    });
+  });
+
+  describe("a message the CLI folds into a turn it started itself", () => {
+    /** A CLI that names messages at init, a turn of its own under way, and `send`'s message waiting behind it. */
+    async function parkedBehindCliTurn(before: AnyEvent[]) {
+      const unowned: Array<Promise<string>> = [];
+      const factory = () => {
+        let resolve!: (response: string) => void, reject!: (err: Error) => void;
+        unowned.push(new Promise<string>((res, rej) => { resolve = res; reject = rej; }));
+        return { resolve, reject };
+      };
+      const session = new LiveSession({} as never, "dm:owner", factory);
+      const harness = harnessRef.current!;
+      const opening = session.send({ text: "opening" });
+      await flushMicrotasks();
+      for (const event of [init([harness.uuids[0]!]), assistantEvent("Hello."), named(harness.uuids[0])]) harness.pushEvent(event);
+      await opening;
+      harness.pushEvent(init());
+      await flushMicrotasks(20);
+      const waiting = settled(session.send({ text: "waiting" }));
+      await flushMicrotasks();
+      for (const event of before) harness.pushEvent(event);
+      await flushMicrotasks(20);
+      const uuid = harness.uuids[1]!;
+      harness.pushEvent({ type: "user", isReplay: true, uuid, message: { content: [textBlock("waiting")] } });
+      return { session, harness, waiting, unowned, uuid };
+    }
+
+    it("what the turn said before goes to the CLI's own turn, the rest to the message", async () => {
+      const { session, harness, waiting, unowned, uuid } = await parkedBehindCliTurn([assistantEvent("The report.")]);
+      harness.pushEvent(assistantEvent("Your answer."));
+      harness.pushEvent(named(uuid));
+      await expect(waiting).resolves.toEqual({ value: "Your answer." });
+      await expect(unowned[0]).resolves.toBe("The report.");
+      session.close();
+    });
+
+    it("a thinking block dropped before the fold does not make the message's empty reply a silent one", async () => {
+      const { session, harness, waiting, unowned, uuid } = await parkedBehindCliTurn([hiddenThinking("the report, written in thinking")]);
+      harness.pushEvent(named(uuid));
+      await expect(waiting).resolves.toEqual({ value: EMPTY_REPLY });
+      await expect(unowned[0]).resolves.toBe("NO_REPLY");
+      session.close();
+    });
+
+    it("the model's frames before the fold still count as work of the turn the message ends with", async () => {
+      const { session, harness, waiting, uuid } = await parkedBehindCliTurn([assistantEvent("The report.")]);
+      harness.pushEvent(apiError("API Error: 529", "overloaded"));
+      harness.pushEvent({ ...named(uuid), is_error: true });
+      const { error } = await waiting as { error: unknown };
+      expect((error as InstanceType<typeof SdkResultError>).apiError).toEqual({ kind: "overloaded", nothingRan: false });
+      session.close();
+    });
+
+    it("an API error before the fold still fails the turn the message ends with", async () => {
+      const { session, harness, waiting, uuid } = await parkedBehindCliTurn([apiError("API Error: 529", "overloaded")]);
+      harness.pushEvent(named(uuid));
+      const { error } = await waiting as { error: unknown };
+      expect((error as InstanceType<typeof SdkResultError>).apiError).toEqual({ kind: "overloaded", nothingRan: true });
+      session.close();
+    });
+  });
+});

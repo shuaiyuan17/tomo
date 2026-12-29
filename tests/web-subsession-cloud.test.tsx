@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { History } from "../web/src/task-story-view.js";
 import { readStory } from "../web/src/task-story.js";
 import { SubsessionCard } from "../web/src/tasks-panel.js";
+import { RowCard } from "../web/src/row-card.js";
 import { i18n } from "../web/src/i18n/index.js";
 import { subsessionView } from "../src/web/subsessions-view.js";
 import type { WebSubsession } from "../src/web/protocol.js";
@@ -26,7 +27,7 @@ describe("cloud tasks in the web UI", () => {
     const row = renderToStaticMarkup(<SubsessionCard task={cloud} onOpen={() => {}} />);
     expect(row).toContain("data-cloud");
     expect(row).toContain("Runs in the cloud (Claude Managed Agents) · $0.37 of $5.00 spent");
-    expect(row).toContain("Opus 5.5");
+    expect(renderToStaticMarkup(<RowCard task={cloud} tone="" />)).toContain("Opus 5.5");
     expect(renderToStaticMarkup(<SubsessionCard task={task()} onOpen={() => {}} />)).not.toContain("data-cloud");
     // A cap that isn't known still leaves the spend said.
     const noCap = renderToStaticMarkup(<SubsessionCard task={task({ backend: "managed", spentUsd: 0.37 })} onOpen={() => {}} />);

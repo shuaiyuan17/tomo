@@ -68,10 +68,12 @@ it("lists the owner's sub-sessions in their own group and opens one as a chat in
   await browserExpect(row).toContainText("s1");
   await browserExpect(row).toContainText("Draft the release notes");
   await browserExpect(row).toContainText("Working");
-  // The model its turns run on is not in the list: it is in the row's hover text (here the configured default),
-  // under the title (whole there, when cut to two lines) and above what a click does.
+  // The model its turns run on is not in the list: it is in the row's card (here the configured default), under the title.
   await browserExpect(row).not.toContainText("Sonnet 5");
-  await browserExpect(row.getByRole("button")).toHaveAttribute("title", "Draft the release notes\n\nSonnet 5\n\nOpen s1 to talk to it");
+  await row.getByRole("button").hover();
+  await browserExpect(page.getByTestId("row-card")).toContainText(/^Draft the release notes.*s1 · Sonnet 5 · /);
+  await page.mouse.move(5, 5);
+  await browserExpect(page.getByTestId("row-card")).toHaveCount(0);
   await browserExpect(rail()).not.toContainText("A group's task");
 
   await row.getByRole("button").click();
@@ -212,8 +214,11 @@ it("shows a task's own model, and a task waiting on a check-back with background
   expect(agent.subsessions!.spawn("dm:owner", { title: "Long build", brief: "b", model: "fable" }).ok).toBe(true);
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const row = rail().locator('[data-subsession-row="s1"]');
-  // Its own model, in the row's hover text (the list itself names no model).
-  await browserExpect(row.getByRole("button")).toHaveAttribute("title", /\n\nFable 5\.2\n\n/);
+  // Its own model, in the row's card (the list itself names no model).
+  await row.getByRole("button").hover();
+  await browserExpect(page.getByTestId("row-card")).toContainText(" · Fable 5.2 · ");
+  await page.mouse.move(5, 5);
+  await browserExpect(page.getByTestId("row-card")).toHaveCount(0);
   // As a turn that ends with a check-back scheduled and a background command still running leaves it.
   const moved = (agent.subsessions as unknown as { store: { transition: (id: string, e: string, o: object) => { ok: boolean } } })
     .store.transition("s1", "wait_external", { reason: "waiting for its scheduled check-back", expectFrom: ["active"] });
@@ -447,13 +452,15 @@ it("a task whose report asks the owner something leads the rail with what it ask
   // Each is listed once (its old row closes up and goes), and "Sub-sessions" has nobody left to show.
   await browserExpect(rail().locator('[data-subsession-row="s1"]')).toHaveCount(1);
   await browserExpect(rail().getByTestId("subsessions")).toHaveCount(0);
-  // Its title is first, at the size of every row's; what it asks is under it, smaller, and not cut.
+  // Its title is first, at the size of every row's; what it asks is under it, at the size of every small line: one line, and what does not fit fades out.
   const sizes = await asking.locator('[data-subsession-row="s2"]').evaluate((li) => {
     const title = li.querySelector<HTMLElement>("[data-row-title]")!, meta = li.querySelector<HTMLElement>("[data-row-meta]")!, ask = li.querySelector<HTMLElement>("[data-row-detail]")!;
-    return { title: getComputedStyle(title).fontSize, ask: getComputedStyle(ask).fontSize,
-      above: title.getBoundingClientRect().bottom <= meta.getBoundingClientRect().top + 1, cut: meta.scrollHeight - meta.clientHeight > 1 };
+    return { title: getComputedStyle(title).fontSize, ask: getComputedStyle(ask).fontSize, height: li.getBoundingClientRect().height,
+      above: title.getBoundingClientRect().bottom <= meta.getBoundingClientRect().top + 1, cut: meta.scrollWidth > meta.clientWidth, faded: /rgba\(0, 0, 0, 0\)\)$/.test(getComputedStyle(meta).maskImage) };
   });
-  expect(sizes).toEqual({ title: "13px", ask: "12px", above: true, cut: false });
+  expect(sizes).toEqual({ title: "13px", ask: "11px", height: 53, above: true, cut: true, faded: true });
+  // Under "Needs you" the row does not say so again.
+  expect(await asking.locator('[data-subsession-row="s2"] button').evaluate((el) => { const copy = el.cloneNode(true) as HTMLElement; for (const heard of copy.querySelectorAll(".sr-only")) heard.remove(); return copy.textContent; })).not.toContain("Needs you");
   // The button now counts those that ask, in the warn colour, and says so to a screen reader.
   await browserExpect(badge).toHaveAttribute("data-badge", "asking");
   await browserExpect(badge).toHaveText("2");
@@ -530,7 +537,7 @@ it("Done on a task that needs the owner clears what its report asked, as `/s <id
   await browserExpect(rail().getByTestId("subsession-state")).not.toContainText("Needs you");
 });
 
-it("shows the pull requests a task opened: a chip opens the request only, and the opened task has them all in one row", async () => {
+it("shows the pull requests a task opened: a count in its row's small line, and the opened task has them all in one row of links", async () => {
   const asked: number[] = [];
   const status = vi.spyOn(PullRequestClient.prototype, "status").mockImplementation(async (ref) => {
     asked.push(ref.number);
@@ -546,24 +553,12 @@ it("shows the pull requests a task opened: a chip opens the request only, and th
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const row = rail().locator('[data-subsession-row="s1"]');
   // The page's own reads of the list are what had the daemon ask.
-  const chip = row.getByRole("link", { name: "Pull request #2, open, CI running" });
-  await browserExpect(chip).toBeVisible();
-  await browserExpect(row.getByRole("link")).toHaveText(["#1", "#2", "#4"]);
-  await browserExpect(row.getByTestId("pull-requests-more")).toContainText("+1");
-  expect((await settledBox(chip)).height).toBe(20);
-
-  const [opened] = await Promise.all([page.waitForEvent("popup"), chip.click()]);
-  expect(opened.url()).toBe("https://github.com/acme/app/pull/2");
-  await opened.close();
-  await browserExpect(rail().locator('[data-subsession="s1"]')).toHaveCount(0);
-  // By keyboard: the row, then each chip.
-  await row.getByRole("button").focus();
-  await page.keyboard.press("Tab");
-  await browserExpect(row.getByRole("link").first()).toBeFocused();
-  const [typed] = await Promise.all([page.waitForEvent("popup"), page.keyboard.press("Enter")]);
-  expect(typed.url()).toBe("https://github.com/acme/app/pull/1");
-  await typed.close();
-  await browserExpect(rail().locator('[data-subsession="s1"]')).toHaveCount(0);
+  const summary = row.getByTestId("pull-request-summary");
+  await browserExpect(summary).toHaveText("44 pull requests, CI running");
+  // In the small line, before the id: the row is the two lines of any other, and nothing in it is a link.
+  expect(await row.evaluate((li) => { const s = li.querySelector("[data-testid=pull-request-summary]")!.getBoundingClientRect(), id = li.querySelector("[data-subsession-id]")!.getBoundingClientRect(), meta = li.querySelector("[data-row-meta]")!.getBoundingClientRect();
+    return { height: li.getBoundingClientRect().height, order: meta.right <= s.left && s.right <= id.left, line: Math.abs((s.top + s.bottom) / 2 - (meta.top + meta.bottom) / 2) <= 1.5 }; })).toEqual({ height: 53, order: true, line: true });
+  await browserExpect(row.getByRole("link")).toHaveCount(0);
 
   await row.getByRole("button").click();
   const card = rail().locator('[data-subsession="s1"]').getByTestId("subsession-pull-requests");
@@ -937,27 +932,200 @@ it("a message sent goes to its place at the end and the answer follows it; the o
   expect(await view.rows()).toEqual([expect.stringContaining("Report 1"), expect.stringContaining("The second report.")]);
 });
 
-it("a row says how long ago the task was active, whole at the end of its small line, and the title has the row's whole width, in the narrowest rail too", async () => {
+it("a row says how long ago the task was active, whole at the end of its title's line, with its id whole under it, in the narrowest rail too", async () => {
   const title = "Audit every place a live transcript could be clobbered by a second writer during a restart, and again after it";
   expect(agent.subsessions!.spawn("dm:owner", { title, brief: "x" }).ok).toBe(true);
   const task = { id: "s1", title, status: "waiting", waitingOn: "external", step: "Check back when the nightly run ends and read every failure it left behind", working: false, createdAt: 1, lastActivityAt: Date.now() - 26 * 3_600_000, activeMs: 0, revision: 1, writable: true };
-  await page.route(subsessionsRoute(""), (route) => route.fulfill({ json: { available: true, tasks: [task] } }));
+  const short = { ...task, id: "s2", title: "Short", step: undefined, status: "queued", waitingOn: undefined, lastActivityAt: Date.now() - 5 * 60_000 };
+  await page.route(subsessionsRoute(""), (route) => route.fulfill({ json: { available: true, tasks: [task, short] } }));
   watchBus.publish({ type: "subsessions" } as never);
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const row = rail().locator('[data-subsession-row="s1"]');
   await browserExpect(row.locator("[data-row-last-active]")).toHaveText("1d");
+  await browserExpect(rail().locator('[data-subsession-row="s2"] [data-row-last-active]')).toHaveText("5m");
+  const measure = (button: HTMLElement) => {
+    const time = button.querySelector<HTMLElement>("[data-row-last-active]")!, name = button.querySelector<HTMLElement>("[data-row-title]")!, meta = button.querySelector<HTMLElement>("[data-row-meta]")!, id = button.querySelector<HTMLElement>("[data-subsession-id]")!;
+    const t = time.getBoundingClientRect(), n = name.getBoundingClientRect(), m = meta.getBoundingClientRect(), i = id.getBoundingClientRect(), b = button.getBoundingClientRect();
+    const faded = (line: HTMLElement) => /rgba\(0, 0, 0, 0\)\)$/.test(getComputedStyle(line).maskImage);
+    return { height: b.height, timeEnd: b.right - t.right, idEnd: b.right - i.right, timeTop: t.top - b.top, apart: Math.round(t.left - n.right), offLine: Math.abs((t.top + t.bottom) / 2 - (n.top + n.bottom) / 2), whole: time.scrollWidth <= Math.ceil(t.width) && id.scrollWidth <= Math.ceil(i.width),
+      titleLines: Math.round(n.height / 19.5), metaLines: Math.round(m.height / 16.5), titleCut: name.scrollWidth > name.clientWidth, metaCut: meta.scrollWidth > meta.clientWidth, titleFaded: faded(name), metaFaded: faded(meta), under: m.top >= n.bottom };
+  };
   for (const width of ["", "280px"]) {
     await page.locator("#tasks-rail").evaluate((el, w) => { if (w) (el as HTMLElement).style.width = w; }, width);
-    const seen = await row.getByRole("button").evaluate((button) => {
-      const time = button.querySelector<HTMLElement>("[data-row-last-active]")!, name = button.querySelector<HTMLElement>("[data-row-title]")!, meta = button.querySelector<HTMLElement>("[data-row-meta]")!;
-      const t = time.getBoundingClientRect(), n = name.getBoundingClientRect(), m = meta.getBoundingClientRect(), b = button.getBoundingClientRect();
-      return { apart: Math.round(t.left - m.right), end: b.right - t.right, titleEnd: b.right - n.right, offLine: Math.abs((t.top + t.bottom) / 2 - (m.top + m.bottom) / 2), whole: time.scrollWidth <= Math.ceil(t.width) && t.height < 21,
-        // The small line is one line, cut (its step is longer than the rail); the title above it has two.
-        titleLines: Math.round(n.height / 19.5), metaLines: Math.round(m.height / 16.5), metaCut: meta.scrollWidth > meta.clientWidth, under: m.top >= n.bottom };
-    });
-    expect(seen).toEqual({ apart: 8, end: 10, titleEnd: 10, offLine: expect.any(Number), whole: true, titleLines: 2, metaLines: 1, metaCut: true, under: true });
-    expect(seen.offLine).toBeLessThanOrEqual(1);
+    const seen = await row.getByRole("button").evaluate(measure);
+    // Each of its two lines is one line, cut by a fade (its title and its step are longer than the rail).
+    expect(seen).toEqual({ height: 53, timeEnd: 10, idEnd: 10, timeTop: 10, apart: 8, offLine: expect.any(Number), whole: true, titleLines: 1, metaLines: 1, titleCut: true, metaCut: true, titleFaded: true, metaFaded: true, under: true });
+    expect(seen.offLine).toBeLessThanOrEqual(1.5);
+    // A row with little to say is the same height, its time and its id in the same columns, and nothing of it fades.
+    expect(await rail().locator('[data-subsession-row="s2"]').getByRole("button").evaluate(measure)).toEqual({ ...seen, apart: expect.any(Number), offLine: expect.any(Number), titleCut: false, metaCut: false, titleFaded: false, metaFaded: false });
   }
+});
+
+it("rows stay one height when the browser's text is set larger, and a group's long name leaves room for what its task asks", async () => {
+  expect(agent.subsessions!.spawn("dm:owner", { title: "Plain", brief: "x" }).ok).toBe(true);
+  const base = { status: "active", working: true, createdAt: 1, lastActivityAt: Date.now() - 60_000, activeMs: 0, revision: 1, writable: true, step: "Read the logs" };
+  const tasks = [{ ...base, id: "s1", title: "Plain" }, { ...base, id: "s2", title: "In the cloud", backend: "managed" }, { ...base, id: "s3", title: "Another CLI", backend: "acp", agent: "codex" },
+    { ...base, id: "s1002", title: "Asked in a group", status: "finished", working: false, step: undefined, ownerAction: "Look at the pull request, then say whether it goes in", reportSeq: 1,
+      group: { sessionId: "g1", title: "The neighbourhood garden planning committee" }, pullRequests: [{ url: "https://github.com/acme/app/pull/123456", provider: "github", number: 123456, state: "open", ci: "passing" }] }];
+  await page.route(subsessionsRoute(""), (route) => route.fulfill({ json: { available: true, tasks } }));
+  watchBus.publish({ type: "subsessions" } as never);
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  await page.locator("#tasks-rail").evaluate((el) => { (el as HTMLElement).style.width = "300px"; });
+  const asked = rail().locator('[data-subsession-row="s1002"]');
+  await browserExpect(asked.locator("[data-row-group]")).toBeVisible();
+  const room = await asked.evaluate((row) => {
+    const meta = row.querySelector("[data-row-meta]")!.getBoundingClientRect(), ask = row.querySelector("[data-row-detail]")!.getBoundingClientRect();
+    return meta.right - ask.left;
+  });
+  // Four of its characters or more, at 11px.
+  expect(room).toBeGreaterThanOrEqual(44);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "24px"; });
+  const heights = await rail().locator("[data-subsession-row] > button").evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
+  expect(heights).toHaveLength(4);
+  expect(new Set(heights).size).toBe(1);
+  expect(heights[0]).toBeGreaterThan(53);
+  await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+});
+
+/** Two rows for the card: one that asks at length and has a pull request, one at work with a plan to read. */
+async function cardRows() {
+  const ask = "Look at the merged table and check the six points in the notes: the duplicate charge in March, the two foreign fees that need receipts, and whether last year's numbers are worth another pass. Then say which of the three cards to close";
+  const base = { status: "finished", working: false, createdAt: 1, lastActivityAt: Date.now() - 3_600_000, activeMs: 0, revision: 1, writable: true };
+  const request = { url: "https://github.com/acme/app/pull/1356", provider: "github", number: 1356, state: "open", ci: "passing", title: "One clock for the slow suites" };
+  const tasks = [{ ...base, id: "s1", title: "Reconcile the statements of all three cards into one table, with every fee explained", ownerAction: ask, reportSeq: 1, pullRequests: [request] },
+    { ...base, id: "s2", title: "Tidy the tests", status: "active", working: true, step: "Run the suite", progress: { done: 1, total: 4 } }];
+  expect(agent.subsessions!.spawn("dm:owner", { title: "Reconcile", brief: "x" }).ok).toBe(true);
+  await page.route(subsessionsRoute(""), (route) => route.fulfill({ json: { available: true, tasks } }));
+  await page.route(subsessionsRoute("/s2"), (route) => route.fulfill({ json: { ...tasks[1], brief: "x", conversation: [], plan: [{ text: "Run the suite", status: "in_progress" }, { text: "Read the failures", status: "pending" }] } }));
+  watchBus.publish({ type: "subsessions" } as never);
+  await page.getByRole("button", { name: /^Tasks/ }).click();
+  const asking = rail().locator('[data-subsession-row="s1"] > button'), working = rail().locator('[data-subsession-row="s2"] > button');
+  const card = page.getByTestId("row-card");
+  const away = async () => { await page.mouse.move(5, 5); await browserExpect(card).toHaveCount(0); };
+  await browserExpect(asking).toBeVisible();
+  await browserExpect(card).toHaveCount(0);
+  return { asking, working, card, away, tasks, ask, request };
+}
+
+it("a row's card comes up beside it under the pointer and under the keyboard, with what the row cuts short, one card at a time; not after a click", async () => {
+  const { asking, working, card, away, ask, request } = await cardRows();
+
+  // The row cuts what it asks; the card has all of it, and the title whole, beside the row and level with its top.
+  expect(await asking.locator("[data-row-meta]").evaluate((meta) => meta.scrollWidth > meta.clientWidth)).toBe(true);
+  await asking.hover();
+  await browserExpect(card).toBeVisible();
+  await browserExpect(card.locator("[data-card-ask]")).toContainText(ask);
+  await browserExpect(card.locator("[data-card-title]")).toHaveText((await asking.locator("[data-row-title]").textContent())!);
+  expect(await card.evaluate((el) => [...el.querySelectorAll("[data-card-ask] p, [data-card-title]")].every((p) => p.scrollHeight <= p.clientHeight + 1 && p.scrollWidth <= p.clientWidth + 1))).toBe(true);
+  await browserExpect.poll(async () => {
+    const surface = (await card.locator("xpath=..").boundingBox())!, row = (await asking.boundingBox())!;
+    return surface.x + surface.width <= row.x && Math.abs(surface.y - row.y) <= 1;
+  }).toBe(true);
+  // It stays while the pointer is on it: its pull request is a link to press there.
+  const link = card.getByRole("link", { name: /Pull request #1356/ });
+  await link.hover();
+  await page.waitForTimeout(400); // wait-ok: longer than the card waits before it closes
+  await browserExpect(link).toHaveAttribute("href", request.url);
+  await browserExpect(link).toContainText("One clock for the slow suites");
+  await away();
+
+  // A task at work: its plan, read when the card opens.
+  await working.hover();
+  await browserExpect(card.locator("[data-card-plan]")).toContainText("1 step done");
+  await browserExpect(card.locator("[data-card-plan] li")).toHaveText([/Run the suite$/, /Read the failures$/]);
+  await away();
+
+  // The keyboard brings it too, and Escape puts it away without closing the rail.
+  await page.keyboard.press("Tab");
+  for (let i = 0; i < 40 && !(await asking.evaluate((button) => button === document.activeElement)); i++) await page.keyboard.press("Tab");
+  await browserExpect(asking).toBeFocused();
+  await browserExpect(card).toHaveAttribute("data-row-card", "s1");
+  await page.keyboard.press("Escape");
+  await browserExpect(card).toHaveCount(0);
+  await browserExpect(asking).toBeVisible();
+
+  // One card at a time: the keyboard on one row, the pointer on another, whose card takes over.
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await browserExpect(card).toHaveAttribute("data-row-card", "s1");
+  await working.hover();
+  await browserExpect(page.locator('[data-row-card="s2"]')).toBeVisible();
+  await browserExpect(page.locator("[data-row-card]")).toHaveCount(1);
+  await away();
+
+  // Focus handed back to the row after a click is not the keyboard's: no card.
+  await rail().getByText("Needs you", { exact: true }).first().click();
+  await asking.evaluate((button: HTMLElement) => button.focus());
+  await browserExpect(asking).toBeFocused();
+  await page.waitForTimeout(600); // wait-ok: longer than the card waits before it opens
+  await browserExpect(card).toHaveCount(0);
+});
+
+it("a row's card stays inside the window: it scrolls in one too short for it, stands under its row in one too narrow, and is never shown where nothing hovers", async () => {
+  const { asking, card, away, tasks } = await cardRows();
+  // A window with no room beside the row: the card is under it, inside the window, and lets the pointer through to the row it covers, whose card comes next.
+  const size = page.viewportSize()!;
+  // A window too short for the card: it ends inside the window, and what is past that is scrolled to.
+  await page.setViewportSize({ width: size.width, height: 260 });
+  await asking.hover();
+  await browserExpect.poll(() => card.locator("xpath=..").evaluate((surface) => ({ inside: surface.getBoundingClientRect().bottom <= window.innerHeight && surface.getBoundingClientRect().top >= 0, scrolls: surface.scrollHeight > surface.clientHeight + 1 && getComputedStyle(surface).overflowY === "auto" }))).toEqual({ inside: true, scrolls: true });
+  await away();
+  await page.setViewportSize({ width: 620, height: size.height });
+  // The rail is over the page at this width, no longer a part of it beside the chat.
+  const narrow = (id: string) => page.locator(`[data-subsession-row="${id}"] > button`);
+  await narrow("s1").hover();
+  await browserExpect(card).toHaveAttribute("data-row-card", "s1");
+  await browserExpect(card.locator("xpath=..")).toHaveAttribute("data-beside", "false");
+  await browserExpect.poll(async () => {
+    const surface = (await card.locator("xpath=..").boundingBox())!, row = (await narrow("s1").boundingBox())!;
+    return surface.y >= row.y + row.height && surface.x >= 0 && surface.x + surface.width <= 620;
+  }).toBe(true);
+  await narrow("s2").hover();
+  await browserExpect(page.locator('[data-row-card="s2"]')).toBeVisible();
+  await browserExpect(page.locator('[data-row-card="s1"]')).toHaveCount(0);
+  await away();
+  await page.setViewportSize(size);
+
+  // A touch screen has no hover: the card is never shown there (the ask has two lines instead).
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const touch = await phone.newPage();
+  await touch.route(subsessionsRoute(""), (route) => route.fulfill({ json: { available: true, tasks } }));
+  await touch.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  await touch.getByRole("button", { name: /^Tasks/ }).click();
+  await touch.locator('[data-subsession-row="s1"] > button').hover();
+  await touch.waitForTimeout(600); // wait-ok: longer than the card waits before it opens
+  await browserExpect(touch.getByTestId("row-card")).toBeHidden();
+  await phone.close();
+});
+
+it("where nothing can hover (a touch screen), what a task asks has two lines, and every other row its one", async () => {
+  const ask = "Look at the merged table and check the six points in the notes: the duplicate charge in March, the two foreign fees that need receipts, and whether last year's numbers are worth another pass";
+  const base = { status: "finished", working: false, createdAt: 1, lastActivityAt: Date.now() - 3_600_000, activeMs: 0, revision: 1, writable: true };
+  const tasks = [{ ...base, id: "s1", title: "Reconcile the statements", ownerAction: ask, reportSeq: 1, pullRequests: [{ url: "https://github.com/acme/app/pull/1356", provider: "github", number: 1356, state: "open", ci: "passing" }] }, { ...base, id: "s2", title: "Renew the pass", ownerAction: "Pay it", reportSeq: 1 },
+    { ...base, id: "s3", title: "Compare three desks", result: "The middle one: it is the only one of the three that goes low enough, and it is the quietest of them by some way" }];
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const touch = await phone.newPage();
+  await touch.route(subsessionsRoute(""), (route) => route.fulfill({ json: { available: true, tasks } }));
+  await touch.goto(`http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`);
+  await touch.getByRole("button", { name: /^Tasks/ }).click();
+  const lines = (id: string) => touch.locator(`[data-subsession-row="${id}"] [data-row-meta]`).evaluate((meta) => {
+    const style = getComputedStyle(meta);
+    return { lines: Math.round(meta.getBoundingClientRect().height / parseFloat(style.lineHeight)), cut: meta.scrollHeight > meta.clientHeight + 1 || meta.scrollWidth > meta.clientWidth + 1, faded: /rgba\(0, 0, 0, 0\)\)$/.test(style.maskImage) };
+  });
+  expect(await touch.evaluate(() => matchMedia("(hover: none)").matches)).toBe(true);
+  expect(await lines("s1")).toEqual({ lines: 2, cut: true, faded: true });
+  // Its pull request and its id stay on the first of the two lines, level with each other.
+  const ends = await touch.locator('[data-subsession-row="s1"]').evaluate((row) => {
+    const box = (name: string) => row.querySelector(name)!.getBoundingClientRect(), middle = (r: DOMRect) => (r.top + r.bottom) / 2;
+    const meta = box("[data-row-meta]"), request = box('[data-testid="pull-request-summary"]'), id = box("[data-subsession-id]");
+    return { apart: Math.abs(middle(request) - middle(id)), fromFirstLine: Math.abs(middle(request) - (meta.top + meta.height / 4)) };
+  });
+  expect(ends.apart).toBeLessThanOrEqual(1.5);
+  expect(ends.fromFirstLine).toBeLessThanOrEqual(2);
+  // A short ask keeps its one line, and so does a row that asks nothing, however much it has to say.
+  expect(await lines("s2")).toEqual({ lines: 1, cut: false, faded: false });
+  expect(await lines("s3")).toEqual({ lines: 1, cut: true, faded: true });
+  await phone.close();
 });
 
 it("a Shelf file in an opened task is a chip in its line: no taller than the lines around it, and never wider than the rail", async () => {

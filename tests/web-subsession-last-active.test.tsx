@@ -25,12 +25,12 @@ const show = (minutesAgo: number, over: Partial<WebSubsession> = {}) => {
   return { text: time.textContent, label: time.getAttribute("aria-label"), title: time.hasAttribute("title"), at, when: formatDate(at, { dateStyle: "medium", timeStyle: "short" }) };
 };
 
-it("is short on the row, and the whole date and time for a screen reader and in the row's card", () => {
+it("is short on the row, and the whole date and time for a screen reader, and on the time in the row's card", () => {
   expect([0, 11, 3 * 60, 26 * 60, 15 * 24 * 60].map((ago) => show(ago).text)).toEqual(["now", "11m", "3h", "1d", "2w"]);
   const shown = show(26 * 60);
   expect(shown.label).toBe(`Last active ${shown.when}`);
   expect(shown.title).toBe(false);
-  expect(renderToStaticMarkup(<RowCard tone="" task={{ id: "s3", title: "Ship it", status: "finished", working: false, createdAt: 1, lastActivityAt: shown.at, activeMs: 0, revision: 1, writable: true }} />)).toContain(shown.label);
+  expect(renderToStaticMarkup(<RowCard tone="" task={{ id: "s3", title: "Ship it", status: "finished", working: false, createdAt: 1, lastActivityAt: shown.at, activeMs: 0, revision: 1, writable: true }} />)).toContain(`title="${shown.when}"`);
   // A clock behind the daemon's is no time ahead.
   expect(show(-5).text).toBe("now");
 });

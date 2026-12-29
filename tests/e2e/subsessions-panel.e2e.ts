@@ -987,7 +987,8 @@ it("rows stay one height when the browser's text is set larger, and a group's lo
   await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
 });
 
-it("a row's card comes up beside it under the pointer and under the keyboard, with what the row cuts short; not after a click, and not where nothing hovers", async () => {
+/** Two rows for the card: one that asks at length and has a pull request, one at work with a plan to read. */
+async function cardRows() {
   const ask = "Look at the merged table and check the six points in the notes: the duplicate charge in March, the two foreign fees that need receipts, and whether last year's numbers are worth another pass. Then say which of the three cards to close";
   const base = { status: "finished", working: false, createdAt: 1, lastActivityAt: Date.now() - 3_600_000, activeMs: 0, revision: 1, writable: true };
   const request = { url: "https://github.com/acme/app/pull/1356", provider: "github", number: 1356, state: "open", ci: "passing", title: "One clock for the slow suites" };
@@ -1003,13 +1004,18 @@ it("a row's card comes up beside it under the pointer and under the keyboard, wi
   const away = async () => { await page.mouse.move(5, 5); await browserExpect(card).toHaveCount(0); };
   await browserExpect(asking).toBeVisible();
   await browserExpect(card).toHaveCount(0);
+  return { asking, working, card, away, tasks, ask, request };
+}
+
+it("a row's card comes up beside it under the pointer and under the keyboard, with what the row cuts short, one card at a time; not after a click", async () => {
+  const { asking, working, card, away, ask, request } = await cardRows();
 
   // The row cuts what it asks; the card has all of it, and the title whole, beside the row and level with its top.
   expect(await asking.locator("[data-row-meta]").evaluate((meta) => meta.scrollWidth > meta.clientWidth)).toBe(true);
   await asking.hover();
   await browserExpect(card).toBeVisible();
   await browserExpect(card.locator("[data-card-ask]")).toContainText(ask);
-  await browserExpect(card.locator("[data-card-title]")).toHaveText(tasks[0]!.title);
+  await browserExpect(card.locator("[data-card-title]")).toHaveText((await asking.locator("[data-row-title]").textContent())!);
   expect(await card.evaluate((el) => [...el.querySelectorAll("[data-card-ask] p, [data-card-title]")].every((p) => p.scrollHeight <= p.clientHeight + 1 && p.scrollWidth <= p.clientWidth + 1))).toBe(true);
   await browserExpect.poll(async () => {
     const surface = (await card.locator("xpath=..").boundingBox())!, row = (await asking.boundingBox())!;
@@ -1038,15 +1044,32 @@ it("a row's card comes up beside it under the pointer and under the keyboard, wi
   await browserExpect(card).toHaveCount(0);
   await browserExpect(asking).toBeVisible();
 
+  // One card at a time: the keyboard on one row, the pointer on another, whose card takes over.
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await browserExpect(card).toHaveAttribute("data-row-card", "s1");
+  await working.hover();
+  await browserExpect(page.locator('[data-row-card="s2"]')).toBeVisible();
+  await browserExpect(page.locator("[data-row-card]")).toHaveCount(1);
+  await away();
+
   // Focus handed back to the row after a click is not the keyboard's: no card.
   await rail().getByText("Needs you", { exact: true }).first().click();
   await asking.evaluate((button: HTMLElement) => button.focus());
   await browserExpect(asking).toBeFocused();
   await page.waitForTimeout(600); // wait-ok: longer than the card waits before it opens
   await browserExpect(card).toHaveCount(0);
+});
 
+it("a row's card stays inside the window: it scrolls in one too short for it, stands under its row in one too narrow, and is never shown where nothing hovers", async () => {
+  const { asking, card, away, tasks } = await cardRows();
   // A window with no room beside the row: the card is under it, inside the window, and lets the pointer through to the row it covers, whose card comes next.
   const size = page.viewportSize()!;
+  // A window too short for the card: it ends inside the window, and what is past that is scrolled to.
+  await page.setViewportSize({ width: size.width, height: 260 });
+  await asking.hover();
+  await browserExpect.poll(() => card.locator("xpath=..").evaluate((surface) => ({ inside: surface.getBoundingClientRect().bottom <= window.innerHeight && surface.getBoundingClientRect().top >= 0, scrolls: surface.scrollHeight > surface.clientHeight + 1 && getComputedStyle(surface).overflowY === "auto" }))).toEqual({ inside: true, scrolls: true });
+  await away();
   await page.setViewportSize({ width: 620, height: size.height });
   // The rail is over the page at this width, no longer a part of it beside the chat.
   const narrow = (id: string) => page.locator(`[data-subsession-row="${id}"] > button`);

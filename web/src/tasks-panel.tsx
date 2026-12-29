@@ -21,7 +21,7 @@ import { asksOwner, isOpenSubsession, railSubsessionSplit, subsessionAsk, subses
 import { SubsessionView, type SubsessionDone, type SubsessionSend } from "./subsession-view.js";
 import { StatusMark, subsessionMark, taskMark, type MarkStatus } from "./status-mark.js";
 import { PullRequestSummary } from "./pull-requests.js";
-import { RowCard, hasRoomBeside } from "./row-card.js";
+import { RowCard, hasRoomBeside, useCardOpen } from "./row-card.js";
 import { AgentMark, CloudMark } from "./model-badge.js";
 import { RAIL_HEADING, RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { useMinutesSince, useNow } from "./use-now.js";
@@ -322,11 +322,12 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
   const word = <span data-row-state className={cn("font-medium", WORD[subsessionMark(state)])}>
     {state === "background" ? <><span aria-hidden="true">{t("subsession.short.background")}</span><span className="sr-only">{label}</span></> : label}</span>;
   const about = open ? task.step : task.result;
-  // The card stands beside the row, its links there to press; in a window too narrow for that it is under the row and lets the pointer through to the rows it covers.
+  // The card stands beside the row, its links there to press; in a window too narrow for that it is under the row and lets the pointer through to the rows it covers (so what does not fit the window is cut, not scrolled).
   const button = useRef<HTMLButtonElement>(null);
   const [beside, setBeside] = useState(true);
+  const [shown, setShown] = useCardOpen(task.id);
   return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} data-subsession-row={task.id} data-asks={asks || undefined} className={motion}>
-    <HoverCard onOpenChange={(shown) => { if (shown && button.current) setBeside(hasRoomBeside(button.current)); }}><HoverCardTrigger asChild><button ref={button} type="button" data-press="row" onClick={onOpen} className={ROW}>
+    <HoverCard open={shown} onOpenChange={(next) => { if (next && button.current) setBeside(hasRoomBeside(button.current)); setShown(next); }}><HoverCardTrigger asChild><button ref={button} type="button" data-press="row" onClick={onOpen} className={ROW}>
       <StatusMark status={subsessionMark(state)} progress={task.progress} />
       <span className="block min-w-0 flex-1">
         <span className="flex min-w-0 items-baseline gap-2">
@@ -340,8 +341,8 @@ export const SubsessionCard = memo(function SubsessionCard({ task, onOpen, motio
           <span data-subsession-id className="shrink-0 font-mono text-[10.5px] leading-none">{task.id}</span></span>
       </span>
     </button></HoverCardTrigger>
-      <HoverCardContent side={beside ? "left" : "bottom"} sideOffset={beside ? 14 : 4} align="start" collisionPadding={12} data-beside={beside}
-        className={beside ? undefined : "pointer-events-none w-(--radix-hover-card-trigger-width) max-w-80"}><RowCard task={task} tone={WORD[subsessionMark(state)]} /></HoverCardContent></HoverCard>
+      <HoverCardContent side={beside ? "left" : "bottom"} sideOffset={beside ? 14 : 4} align="start" collisionPadding={12} hideWhenDetached data-beside={beside}
+        className={beside ? undefined : "pointer-events-none w-(--radix-hover-card-trigger-width) max-w-80 overflow-y-hidden"}><RowCard task={task} tone={WORD[subsessionMark(state)]} /></HoverCardContent></HoverCard>
   </li>;
 });
 

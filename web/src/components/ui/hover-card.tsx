@@ -15,7 +15,7 @@ function HoverCard({
   defaultOpen,
   onOpenChange,
   openDelay = 350,
-  closeDelay = 150,
+  closeDelay = 300,
   ...props
 }: React.ComponentProps<typeof HoverCardPrimitive.Root>) {
   const [isOpen, setOpen] = useOpenState(open, defaultOpen, onOpenChange)
@@ -40,7 +40,7 @@ function HoverCardTrigger({ onFocus, ...props }: React.ComponentProps<typeof Hov
   )
 }
 
-/** A tooltip's motion (a short ease, no spring); a floating surface, so a shadow and no edge. Not shown where there is no hover. */
+/** A tooltip's motion (a short ease, no spring); a floating surface, so a shadow and no edge. No taller than the room the window leaves it: past that it scrolls. Not shown where there is no hover. */
 function HoverCardContent({
   className,
   sideOffset = 14,
@@ -57,7 +57,7 @@ function HoverCardContent({
               {...tipMotion()}
               hideOnExit
               className={cn(
-                "z-50 w-80 rounded-2xl bg-popover p-4 text-popover-foreground shadow-lg outline-hidden data-[side=top]:translate-y-(--tip-shift) data-[side=bottom]:-translate-y-(--tip-shift) data-[side=left]:translate-x-(--tip-shift) data-[side=right]:-translate-x-(--tip-shift) data-exiting:pointer-events-none [@media(hover:none)]:hidden",
+                "z-50 max-h-(--radix-hover-card-content-available-height) w-80 overflow-y-auto overscroll-contain rounded-2xl bg-popover p-4 text-popover-foreground shadow-lg outline-hidden data-[side=top]:translate-y-(--tip-shift) data-[side=bottom]:-translate-y-(--tip-shift) data-[side=left]:translate-x-(--tip-shift) data-[side=right]:-translate-x-(--tip-shift) data-exiting:pointer-events-none [@media(hover:none)]:hidden",
                 className
               )}
             >

@@ -18,9 +18,10 @@ import { scriptedSdk } from "./scripted-sdk.js";
 import { CAPS_FULL, GROUP_GUID } from "./fake-imsg.js";
 import { BOT_INFO, FakeTelegramApi, TelegramUpdates, type TelegramChat, type TelegramUser } from "./fake-telegram.js";
 import { FakeChatDb, FakeImsgCli } from "./fake-chat-db.js";
-import { POISONED_PARTS, ProcessDied, closeDb, countResources, diskStateOf, poison, type DiskState, type Msg, type TraceEvent, type TurnRecord } from "./ingress-harness.js";
+import { POISONED_PARTS, ProcessDied, closeDb, diskStateOf, poison, type DiskState, type Msg, type TraceEvent, type TurnRecord } from "./ingress-harness.js";
 import { checkIngress, type RunFacts } from "./ingress-checker.js";
 import { INGRESS_FAKE_TIMERS } from "./ingress-runner.js";
+import { IoBaseline, giveUpAt, settleUntilIdle } from "./settle-idle.js";
 
 /**
  * Channel journeys (docs/channel-journeys.md): the REAL Telegram and iMessage
@@ -51,11 +52,6 @@ import { INGRESS_FAKE_TIMERS } from "./ingress-runner.js";
  * new process on the same home, against the same transports (Telegram's
  * unconfirmed updates, chat.db and imsg's cursor file are what survive).
  */
-
-/** Rounds of `settle` before `idle` gives up: far more than any journey needs to settle. */
-const IDLE_ROUNDS = 4000;
-/** Real time `idle` may take, inside vitest's 5 s test timeout so its own message is the one reported (`performance` is not faked). */
-const IDLE_BUDGET_MS = 4_000;
 
 /** Harnesses not yet disposed: `disposeJourneys` (each test file's `afterEach`) ends them even when a timed-out test never reached its own clean-up. */
 const live = new Set<JourneyHarness>();
@@ -196,7 +192,7 @@ export class JourneyHarness {
   private readonly onRejection = (reason: unknown) => { this.rejections.push(reason); };
   private readonly callsFrom = vi.mocked(sdkModule.query).mock.calls.length;
   private readonly clientWorld = new Map<number, number>();
-  private readonly baseline = countResources();
+  private readonly io = new IoBaseline();
   private readonly imsgCaps: ImsgCapabilities;
   /**
    * One shot: the process dies right after the agent took custody of the
@@ -525,37 +521,32 @@ export class JourneyHarness {
   }
 
   /**
-   * Settle until nothing more happens: no transport call, CLI event or trace event in two rounds, and no file system request out. Throws, naming what still moved, when that never comes.
-   * Blind spot: "no request out" is what `process.getActiveResourcesInfo()` lists, an experimental API that does not list every `fs/promises` request on every Node version. Work that is only file I/O, with nothing else moving (a channel reading and saving an attachment before it hands the message on), can look idle: wait for its outcome with `until`.
+   * Settle until nothing more happens: no transport call, CLI event or trace event in two rounds, and no file system request out (`settleUntilIdle`, which throws, naming what still moved, when that never comes).
+   * Blind spot: work that is neither a file request nor something counted here (a gap between two requests with nothing else moving) looks idle. A step that is only file I/O (a channel reading and saving an attachment before it hands the message on): wait for its outcome with `until`.
    */
   async idle(): Promise<void> {
-    let last = "";
-    let still = 0;
-    const deadline = performance.now() + IDLE_BUDGET_MS;
-    for (let i = 0; i < IDLE_ROUNDS && performance.now() < deadline; i++) {
-      if (this.disposed) throw new Error("journey harness disposed while the journey still ran (it timed out or failed earlier)");
-      await this.settle();
-      const runaway = this.telegram.runaway ?? this.imsg.runaway;
-      if (runaway) throw new Error(`never went idle: ${runaway} (${this.activity()})`);
-      const sig = this.activity();
-      const busy = this.ioOutstanding();
-      still = sig === last && !busy ? still + 1 : 0;
-      if (still >= 2) return;
-      last = sig;
-    }
-    // A run that never settles (Tomo answering its own messages, a retry loop) fails here, with what it was doing, instead of hanging the test run.
-    const io = [...countResources()].filter(([kind, n]) => kind !== "Immediate" && kind !== "Timeout" && n > (this.baseline.get(kind) ?? 0));
-    throw new Error(`never went idle (${IDLE_ROUNDS} rounds or ${IDLE_BUDGET_MS} ms of real time): ${last}${io.length > 0 ? `; I/O still out: ${io.map(([k, n]) => `${k}×${n}`).join(", ")}` : ""}`);
+    if (this.disposed) throw new Error("journey harness disposed while the journey still ran (it timed out or failed earlier)");
+    await settleUntilIdle({
+      settle: () => this.settle(),
+      activity: () => this.activity(),
+      io: this.io,
+      check: () => {
+        if (this.disposed) throw new Error("journey harness disposed while the journey still ran (it timed out or failed earlier)");
+        const runaway = this.telegram.runaway ?? this.imsg.runaway;
+        if (runaway) throw new Error(`never went idle: ${runaway} (${this.activity()})`);
+      },
+    });
   }
 
-  /** Settle until `ready()` holds, then until idle. Throws, naming `what`, when it does not hold within the real-time budget. */
+  /** Settle until `ready()` holds, then until idle. Throws, naming `what`, when it does not hold shortly before the test's own timeout. */
   async until(what: string, ready: () => boolean): Promise<void> {
-    const deadline = performance.now() + IDLE_BUDGET_MS;
+    const began = performance.now();
+    const end = giveUpAt();
     while (!ready()) {
       if (this.disposed) throw new Error("journey harness disposed while the journey still ran (it timed out or failed earlier)");
       const runaway = this.telegram.runaway ?? this.imsg.runaway;
       if (runaway) throw new Error(`never saw ${what}: ${runaway} (${this.activity()})`);
-      if (performance.now() > deadline) throw new Error(`never saw ${what} in ${IDLE_BUDGET_MS} ms of real time (${this.activity()})`);
+      if (performance.now() >= end) throw new Error(`never saw ${what} in ${Math.round(performance.now() - began)} ms of real time, the test's time nearly up (${this.activity()})`);
       await this.settle(1);
     }
     await this.idle();
@@ -566,14 +557,6 @@ export class JourneyHarness {
       `${this.telegram.calls.length} Telegram calls`, `${this.imsg.calls.length} imsg calls`, `${scriptedSdk.events.length} CLI events`,
       `${scriptedSdk.queries.length} CLIs`, `${this.telegram.delivered.length + this.imsg.delivered.length} deliveries`, `${this.trace.length} trace events`,
     ].join(", ");
-  }
-
-  private ioOutstanding(): boolean {
-    for (const [kind, n] of countResources()) {
-      if (kind === "Immediate" || kind === "Timeout") continue;
-      if (n > (this.baseline.get(kind) ?? 0)) return true;
-    }
-    return false;
   }
 
   /* ---------------- People write ---------------- */

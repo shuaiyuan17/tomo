@@ -550,12 +550,18 @@ describe("the `auto` origin: only a scheduled job's or a heartbeat's turn, marke
     const mirror = vi.spyOn(agentInternals(agent).wakes, "takeMirrorNote").mockReturnValueOnce({ key: OWNER, prefix: "MIRROR\n\n", upTo: {} });
     await agent.handleCronMessage("scheduled job", OWNER, { memoryOrigin: "auto" });
     mirror.mockRestore();
+    // The make-up memory pass: what it saves is what the owner said that day. Queued as the tool path does it.
+    agent.toolPorts.dailyRolledUp(OWNER, "2020-01-02");
+    await agent.handleCronMessage("scheduled job", OWNER, { memoryOrigin: "auto" });
+    agent.toolPorts.dailyRolledUp(OWNER, "2020-01-03");
+    await agent.handleContinuity("System: Free time.");
+    await drainQueue(agent);
     // Any other note leaves it a scheduled turn's, and so is the next one with none.
     queue(formatTomoEvent("inbox", "A build finished.", { name: "notice" }));
     await agent.handleCronMessage("scheduled job", OWNER, { memoryOrigin: "auto" });
     await agent.handleContinuity("System: Free time.");
     await drainQueue(agent);
-    expect(seen).toEqual([undefined, undefined, undefined, undefined, "auto", "auto"]);
+    expect(seen).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, "auto", "auto"]);
     await agent.stop();
   });
 

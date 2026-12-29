@@ -13,7 +13,7 @@ import type { TomoToolPorts } from "../mcp/caller-scope.js";
 import { buildTomoInternalTools, createTomoInternalMcpServer, ownerToolCatalog } from "../mcp/internal-server.js";
 import { McpOAuthManager } from "../mcp/oauth.js";
 import { clearUrgentMemoryChecksNotified } from "../memory/checks.js";
-import { MemoryRuns, SKIP_FORCED_COMPACTION } from "../memory/runs.js";
+import { noteDailyRollupWithoutPass, passSkippedByForcedCompaction } from "../memory/missed-pass.js";
 import { ownerSessionKey } from "../owner.js";
 import { OwnerActionLog } from "../owner-actions/log.js";
 import { groupPolicyChanged } from "../owner-actions/recorders.js";
@@ -23,6 +23,7 @@ import { GroupSandboxReload } from "../permissions/sandbox-reload.js";
 import { PushService } from "../push/service.js";
 import { KeychainBackend } from "../credentials/store.js";
 import type { ShellCall } from "../runtime/session.js";
+import { webSessionId } from "../web/owner.js";
 import { dmSessionKeyForIdentity, isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
 import { SpaceStore } from "../spaces/store.js";
 import { spaceContextFor } from "../spaces/context.js";
@@ -240,7 +241,7 @@ export function buildAgentParts(state: AgentState) {
     },
     noticeHandedOver: (outlet) => doorbell.recorded(outlet),
     recordSpaceNotice: (spaceKey, text) => sessions.append(spaceKey, { role: "assistant", content: `[proactive] ${text}`, channel: DOORBELL_CHANNEL_NAME, timestamp: Date.now() }),
-    spaceNoticeRecorded: (text) => doorbell.pushAlone(text),
+    spaceNoticeRecorded: (spaceKey, text) => doorbell.pushAlone(text, webSessionId(spaceKey)),
   });
   const sandboxReload = new GroupSandboxReload(CONFIG_PATH, config, (notice) => {
     const t = ownerT("permissions");
@@ -541,7 +542,7 @@ export function buildAgentParts(state: AgentState) {
     pushReply: (sessionKey, text) => {
       const target = router.dmReplyTarget(sessionKey);
       const channel = target && getChannel(target.channelName);
-      doorbell.pushReply(text, channel && { channel, chatId: target.chatId });
+      doorbell.pushReply(text, channel && { channel, chatId: target.chatId }, isSpaceSessionKey(sessionKey) ? webSessionId(sessionKey) : undefined);
     },
     recordTurnOutcome: (sessionKey, outcome, source) => {
       if (!turnRan(outcome)) return;
@@ -659,10 +660,7 @@ export function buildAgentParts(state: AgentState) {
     spaceName: (key) => ownerNotices.spaceName(key),
     groupTitle: (key) => sessions.getEntry(key)?.chatTitle,
     reportInterrupted: (key, records) => interruptedNotices.reportForceInterrupted(key, records),
-    memoryPassSkipped: (days) => {
-      const runs = new MemoryRuns({ dbPath: config.dbPath });
-      for (const day of days) runs.skipped("pass", day, SKIP_FORCED_COMPACTION);
-    },
+    memoryPassSkipped: (days) => passSkippedByForcedCompaction(days),
     gate: contextBlock,
   } satisfies AllDeps<ForceCompactorDeps, "now">);
   ports.forceCompactor.set(forceCompactor);
@@ -894,6 +892,7 @@ export function buildAgentParts(state: AgentState) {
     // The owner's own private turn on their DM, by promptVariantFor's reading, on a live session known to have the full prompt.
     ownerFullPromptTurn: (key) => !!config.owner && key === ownerSessionKey(config.owner) && !promptVariantFor(key).shared && liveSessionManager.hasSharedPrompt(key) === false,
     memoryOriginFor: (key) => turnScope.memoryOriginFor(key, liveSessionManager.hasBackgroundWork(key)),
+    dailyRolledUp: (key, day) => noteDailyRollupWithoutPass(pendingNotesQueue, key, day),
   } satisfies AllDeps<TomoToolPorts>;
   ports.tools.set(toolPorts);
   /** The web's group permissions page (agent/group-policy-web.ts). */

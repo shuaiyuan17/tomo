@@ -1,3 +1,4 @@
+import type { DueRollupOutcome } from "./agent/context-nudge.js";
 import { ownerT, type OwnerText } from "./i18n/index.js";
 import type { Channel } from "./channels/types.js";
 import type { CompactReservation } from "./lcm/background-gate.js";
@@ -172,6 +173,11 @@ export class Agent {
   requestOwnerCompact(sessionKey: string, onSettled?: (outcome: "done" | "unverified" | "failed") => void): "queued" | "already_requested" | "no_owner" {
     if (!config.owner) return "no_owner";
     return this.parts.contextNudger.requestCompact(sessionKey, onSettled);
+  }
+
+  /** What a context nudge on the owner's DM tries first (ContextNudger.dueDailyRollup). */
+  setDueDailyRollup(run: (sessionKey: string) => Promise<DueRollupOutcome>): void {
+    this.parts.contextNudger.dueDailyRollup = run;
   }
 
   /** A browser just read the sub-sessions. */

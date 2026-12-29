@@ -490,10 +490,10 @@ export class WebData {
     return readSessionContext(entry, this.options.sdkSessionsDir);
   }
 
-  /** The owner's spaces as the store has them; none when it cannot be read (the daemon refuses writes to them then too). */
-  private spaces(): Space[] {
+  /** The owner's spaces as the store has them; null when it cannot be read (the daemon refuses writes to them then too). */
+  private spaces(): Space[] | null {
     if (!this.options.tomoHome) return [];
-    try { return new SpaceStore(this.options.tomoHome).list(); } catch { return []; }
+    try { return new SpaceStore(this.options.tomoHome).list(); } catch { return null; }
   }
 
   catalog(): WebCatalog & { keys: Map<string, string> } {
@@ -520,7 +520,8 @@ export class WebData {
         lastActiveAt: null, stats: { contextUsed: 0, contextMax: 0 } });
     }
     // Only with an owner: a space is the owner's alone. No link cards: a space's drafts stay on this Mac.
-    if (ownerKey) for (const space of this.spaces()) {
+    const spaces = ownerKey ? this.spaces() : [];
+    for (const space of spaces ?? []) {
       const key = spaceSessionKey(space.id);
       const id = webSessionId(key);
       const entry = entries.find((e) => e.channelKey === key);
@@ -528,7 +529,8 @@ export class WebData {
       sessions.push({ id, title: space.title, kind: "space", writable: true, ...(isSpaceIcon(space.icon) ? { icon: space.icon } : {}),
         ...sessionActivity(entry) });
     }
-    return { sessions, keys, ownerId: ownerKey ? stableOwnerId : null, setupRequired: ownerKey ? false : owner ? "ambiguous" : "owner" };
+    return { sessions, keys, ownerId: ownerKey ? stableOwnerId : null, setupRequired: ownerKey ? false : owner ? "ambiguous" : "owner",
+      ...(spaces === null ? { spacesUnreadable: true as const } : {}) };
   }
 
   /** A group as the catalog lists it: read-only, link cards only where the owner turned them on. */

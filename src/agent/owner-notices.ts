@@ -39,7 +39,7 @@ export interface OwnerNoticesDeps {
   /** Record a notice in a space's own conversation, the feed its page shows. Throws when it could not be written. */
   recordSpaceNotice(spaceKey: string, text: string): void;
   /** A notice recorded in a space: rung on a registered phone, never in a chat (Doorbell.pushAlone). */
-  spaceNoticeRecorded(text: string): void;
+  spaceNoticeRecorded(spaceKey: string, text: string): void;
 }
 
 /** How a channel is named to the owner: product names, never translated. */
@@ -298,7 +298,7 @@ export class OwnerNotices {
       log.warn({ err, sessionKey: spaceKey }, "A notice about a space could not be recorded in its conversation; sending it to the owner's chat");
       return this.notifyOwner(elsewhere ?? notice);
     }
-    this.deps.spaceNoticeRecorded(text);
+    this.deps.spaceNoticeRecorded(spaceKey, text);
     return true;
   }
 

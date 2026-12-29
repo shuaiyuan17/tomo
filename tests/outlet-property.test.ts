@@ -208,6 +208,17 @@ async function editSilenceAndMarkers(w: World): Promise<void> {
   expect(w.tg.edits.at(-1)!.text.startsWith(FABRICATED_MARKER_NOTICE)).toBe(true);
 }
 
+/**
+ * The shapes of a reply the sink sent none of, which goes out in one send
+ * after the turn (`TurnRunner`): every block the model wrote read as the CLI's
+ * error line (a plan-limit line is one only alone), the whole does not; and a
+ * response that never had blocks, as a runtime with none would hand over.
+ */
+const WHOLE_ERROR_SHAPED = ["You've hit your limit", `API Error: 500 upstream\nQuoting it:\n${FABRICATED}`];
+function noBlocksOnce(w: World, response: string): void {
+  vi.spyOn(agentInternals(w.agent).liveSessionManager, "runWithRetry").mockResolvedValueOnce(response);
+}
+
 /** Each property holds at the outlet: a probe drives its real path and throws when it does not. */
 const PROBES: Record<string, () => Promise<void>> = {
   "reply × P1": async () => {
@@ -257,6 +268,30 @@ const PROBES: Record<string, () => Promise<void>> = {
     expect(texts).toHaveLength(2);
     expect(texts.join("\n")).not.toContain("<system-reminder>");
     expect(texts[1]!.startsWith(FABRICATED_MARKER_NOTICE)).toBe(true);
+    // Sent whole, it is prepared as a block is: marked, cut, silent on the token.
+    let at = w.tg.sent.length;
+    mockSdk.responseFn = () => WHOLE_ERROR_SHAPED;
+    await w.owner("go");
+    expect(w.sentSince(at).map((m) => m.text)).toEqual([`${FABRICATED_MARKER_NOTICE}\n${WHOLE_ERROR_SHAPED.join("\n")}`]);
+    await fc.assert(fc.asyncProperty(fc.constantFrom(...SCAFFOLD), async (scaffold) => {
+      at = w.tg.sent.length;
+      noBlocksOnce(w, `Done.\n\n${scaffold}`);
+      await w.owner("go");
+      expect(w.sentSince(at).map((m) => m.text)).toEqual(["Done."]);
+    }), { numRuns: SCAFFOLD.length * 2 });
+    at = w.tg.sent.length;
+    noBlocksOnce(w, `Quoting it:\n${FABRICATED}`);
+    await w.owner("go");
+    expect(w.sentSince(at).map((m) => m.text)).toEqual([`${FABRICATED_MARKER_NOTICE}\nQuoting it:\n${FABRICATED}`]);
+    await fc.assert(fc.asyncProperty(SILENCE, fc.constantFrom<(s: string) => string>((s) => s, (s) => `The answer.\n${s}`), async (silence, shape) => {
+      at = w.tg.sent.length;
+      noBlocksOnce(w, shape(silence));
+      await w.owner("anything?");
+      for (const m of w.sentSince(at)) {
+        expect(isSilentReply(m.text)).toBe(false);
+        expect(endsWithTrailingNoReply(m.text)).toBe(false);
+      }
+    }), RUNS);
   },
 
   "reply × P4": async () => {
@@ -468,6 +503,21 @@ const PROBES: Record<string, () => Promise<void>> = {
       await w.webTurn("go", "ios");
       await waitFor(() => expect(w.pushes.slice(before)).toEqual(["Done."]));
     }), { numRuns: SCAFFOLD.length * 2 });
+    // A reply sent whole rings with what the conversation got: marked, cut.
+    const sentWhole: Array<[() => void, string]> = [
+      [() => { mockSdk.responseFn = () => WHOLE_ERROR_SHAPED; }, `${FABRICATED_MARKER_NOTICE}\n${WHOLE_ERROR_SHAPED.join("\n")}`],
+      [() => noBlocksOnce(w, `Quoting it:\n${FABRICATED}`), `${FABRICATED_MARKER_NOTICE}\nQuoting it:\n${FABRICATED}`],
+      [() => noBlocksOnce(w, `Done.\n\n${ENVELOPE}`), "Done."],
+    ];
+    for (const [drive, wire] of sentWhole) {
+      const seen = w.events.length;
+      const before = w.pushes.length;
+      drive();
+      await w.webTurn("go", "ios");
+      expect(blocks(w.events.slice(seen)).map((b) => b.text)).toEqual([wire]);
+      await waitFor(() => expect(w.pushes.slice(before)).toHaveLength(1));
+      expect(w.pushes.at(-1)).toBe(wire);
+    }
   },
 
   "send-direct × P1": async () => {
@@ -754,7 +804,8 @@ const disagreement = (found: Map<string, number>, listed: Record<string, unknown
 });
 const NONE = { unlisted: [], stale: [] };
 
-describe("every outlet has a row", () => {
+// The type checker answers these: about 1 s alone, over the default 5 s on a CI runner under coverage.
+describe("every outlet has a row", { timeout: 30_000 }, () => {
   it("every cell is decided: checked or pinned with a probe, via a checked cell, or n/a with why", () => {
     expect(undecidedCells()).toEqual([]);
     expect(new Set(OUTLETS.map((row) => row.id)).size).toBe(OUTLETS.length);

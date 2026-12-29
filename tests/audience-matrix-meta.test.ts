@@ -138,6 +138,8 @@ const OWNER_MARK_SITES: Record<string, { sites: number; rows: string[] }> = {
   "agent.ts": { sites: 3, rows: ["event:skipped-message", "event:web", "event:memory-check"] },
   "agent/interrupted-agent-notices.ts": { sites: 1, rows: ["event:interrupted-agents"] },
   "agent/force-compactor.ts": { sites: 1, rows: ["event:force-compacted/memory-pass"] },
+  // The same note, for a day the model rolled up before its pass.
+  "memory/missed-pass.ts": { sites: 1, rows: ["event:force-compacted/memory-pass"] },
   "agent/inbound-replay.ts": { sites: 2, rows: ["event:inbox", "event:inbox/interrupted"] },
   "agent/deferred-group-turns.ts": { sites: 1, rows: ["event:summon-busy"] },
   "agent/agent-parts.ts": { sites: 1, rows: ["event:errors/delivery"] },

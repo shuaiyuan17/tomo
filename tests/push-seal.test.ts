@@ -13,6 +13,15 @@ describe("seal", () => {
     expect(openSealed(enc, "waiting", DEVICE)).toEqual({ v: 1, ts: 1_766_400_000, title: "整理照片", body: "三本相册排好了，选一本 📷", task: "s12" });
   });
 
+  it("names the space a message was said in (the app's tests hold the same vector)", () => {
+    const nonce = Buffer.from("b0b1b2b3b4b5b6b7b8b9babb", "hex");
+    const space = "Zm9yLWEtdGVzdC12ZWN0b3Itb2YtYS1zcGFjZS1pZDAx";
+    const enc = seal({ kind: "message", body: "Chapter two reads better now", space }, DEVICE, AT, nonce);
+    expect(enc).toBe("sLGys7S1tre4ubq74ncsidb8l30zi7WY/Gq+9LAMeeIlHqMXPKHmiH640FVtKlNOBqyGzNI0gDhZ2ObGDQ9ys29eMNAj5RsSKLlTj9OLW5Ywnjy3IKXuCdtyhnYQ6q3xmUovirvLGqNiLW2NOtQnCP+tVVEYJECPo6qaxEzOlerddNry/Qz7ywpH24AqR62H");
+    expect(openSealed(enc, "message", DEVICE)).toEqual({ v: 1, ts: 1_766_400_000, body: "Chapter two reads better now", space });
+    expect(openSealed(seal({ kind: "message", body: "hi" }, DEVICE, AT), "message", DEVICE)).not.toHaveProperty("space");
+  });
+
   it("does not open as another kind or under another key id, and never repeats itself", () => {
     const enc = seal({ kind: "message", body: "hi" }, DEVICE, AT);
     expect(() => openSealed(enc, "waiting", DEVICE)).toThrow();

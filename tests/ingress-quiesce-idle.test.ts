@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readFile } from "node:fs/promises";
+import { appendFile, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
 vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
@@ -38,18 +39,23 @@ describe("ingress harness: quiesce and file requests", () => {
     }
   }, 3_000);
 
-  it("waits for a file request that outlasts every round quiesce allows the process to move", async () => {
-    // Held before the harness takes its baseline: only the read is the process's request.
+  // Each one request for the whole file, which Node 26 does not list in `getActiveResourcesInfo` while it waits for a pool thread.
+  it.each<[string, (home: string) => Promise<unknown>]>([
+    ["readFile", () => readFile(import.meta.filename)],
+    ["writeFile", (home) => writeFile(join(home, "held-write"), "x")],
+    ["appendFile", (home) => appendFile(join(home, "held-append"), "x")],
+  ])("waits for a %s that outlasts every round quiesce allows the process to move", async (_call, request) => {
+    // Held before the harness takes its baseline: only the request is the process's.
     const pool = holdFifos(POOL_THREADS);
     const h = new IngressHarness();
     try {
       await h.boot();
-      // The read waits behind the held pool for more turns than IDLE_ROUNDS rounds (three turns each) take; what it read starts a turn.
-      void readFile(import.meta.filename).then(() => { h.cron(OWNER_KEY, "CRON after the read"); });
+      // The request waits behind the held pool for more turns than IDLE_ROUNDS rounds (three turns each) take; once done it starts a turn.
+      void request(h.home).then(() => { h.cron(OWNER_KEY, "CRON after the request"); });
       afterTurns(3 * IDLE_ROUNDS + 300, pool.release);
       await h.quiesce();
-      expect(pool.released(), "quiesce returned only once the held read could finish").toBe(true);
-      expect(h.turns().flatMap((t) => t.prompts).join("\n")).toContain("CRON after the read");
+      expect(pool.released(), "quiesce returned only once the held request could finish").toBe(true);
+      expect(h.turns().flatMap((t) => t.prompts).join("\n")).toContain("CRON after the request");
       await h.stop();
     } finally {
       await pool.close();

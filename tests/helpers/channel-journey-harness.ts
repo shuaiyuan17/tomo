@@ -522,7 +522,7 @@ export class JourneyHarness {
 
   /**
    * Settle until nothing more happens: no transport call, CLI event or trace event in two rounds, and no file system request out (`settleUntilIdle`, which throws, naming what still moved, when that never comes).
-   * Blind spot: "no request out" is what `process.getActiveResourcesInfo()` lists, an experimental API that does not list every `fs/promises` request on every Node version. Work that is only file I/O, with nothing else moving (a channel reading and saving an attachment before it hands the message on), can look idle: wait for its outcome with `until`.
+   * Blind spot: work that is neither a file request nor something counted here (a gap between two requests with nothing else moving) looks idle. A step that is only file I/O (a channel reading and saving an attachment before it hands the message on): wait for its outcome with `until`.
    */
   async idle(): Promise<void> {
     if (this.disposed) throw new Error("journey harness disposed while the journey still ran (it timed out or failed earlier)");

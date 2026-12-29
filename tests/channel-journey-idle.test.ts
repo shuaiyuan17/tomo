@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { appendFile, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 vi.mock("../src/config.js", async () => (await import("./helpers/agent-mocks.js")).configModuleMock());
 vi.mock("../src/workspace/index.js", async () => (await import("./helpers/agent-mocks.js")).workspaceModuleMock());
@@ -53,6 +55,29 @@ describe("journey harness: idle and file requests", () => {
       await h.idle();
       expect(pool.released(), "idle returned only once the held save could finish").toBe(true);
       await h.until("the photo's turn", () => h.prompts(OWNER_KEY).some((p) => p.includes("papa caption")));
+    } finally {
+      await pool.close();
+      h.dispose();
+    }
+  }, 30_000);
+
+  // Each one request for the whole file, which Node 26 does not list in `getActiveResourcesInfo` while it waits for a pool thread.
+  it.each<[string, (home: string) => Promise<unknown>]>([
+    ["readFile", () => readFile(import.meta.filename)],
+    ["writeFile", (home) => writeFile(join(home, "held-write"), "x")],
+    ["appendFile", (home) => appendFile(join(home, "held-append"), "x")],
+  ])("waits for a %s that outlasts every round idle allows the world to move", async (_call, request) => {
+    // Held before the harness takes its baseline: only the request is the world's.
+    const pool = holdFifos(POOL_THREADS);
+    const h = new JourneyHarness();
+    try {
+      await h.boot();
+      // The request waits behind the held pool for more turns than IDLE_ROUNDS rounds (three turns each) take; once done the owner writes.
+      void request(h.home).then(() => { h.telegramOwner("written after the request"); });
+      afterTurns(3 * IDLE_ROUNDS + 300, pool.release);
+      await h.idle();
+      expect(pool.released(), "idle returned only once the held request could finish").toBe(true);
+      expect(h.prompts(OWNER_KEY).some((p) => p.includes("written after the request"))).toBe(true);
     } finally {
       await pool.close();
       h.dispose();

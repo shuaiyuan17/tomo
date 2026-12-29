@@ -1,3 +1,4 @@
+import { createHook } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
@@ -52,22 +53,40 @@ function countResources(): Map<string, number> {
 }
 
 /**
- * The requests and handles open when a harness was made: more of a kind than
- * that is I/O of the world's still out.
- *
- * Blind spot: what `process.getActiveResourcesInfo()` lists, an experimental
- * API that does not list every `fs/promises` request on every Node version.
- * Work that is only file I/O, with nothing else moving, can look idle.
+ * File system requests, by async id, from creation to destruction, named as
+ * `getActiveResourcesInfo` names them. Seen through async_hooks because that
+ * list misses requests still queued for libuv's pool: on Node 26 a
+ * `readFile`, `writeFile` or `appendFile` (one FSREQCALLBACK for the whole
+ * file) is not in it until a pool thread takes it, so a busy pool looked
+ * idle. A FileHandle is not a request (its destroy waits for the collector).
+ */
+const FS_REQUESTS: Record<string, string> = { FSREQCALLBACK: "FSReqCallback", FSREQPROMISE: "FSReqPromise", FILEHANDLECLOSEREQ: "FileHandleCloseReq" };
+const fsRequests = new Map<number, string>();
+createHook({
+  trackPromises: false,
+  init(id, type) { const name = FS_REQUESTS[type]; if (name) fsRequests.set(id, name); },
+  destroy(id) { fsRequests.delete(id); },
+}).enable();
+
+/**
+ * The I/O out when a harness was made: a file request out now and not then,
+ * or more of another kind of request or handle than then, is the world's.
  */
 export class IoBaseline {
   private readonly base = countResources();
+  private readonly baseRequests = new Set(fsRequests.keys());
 
   /** Requests and handles out beyond the baseline (timers and immediates aside), by kind, as counts over it. */
   over(): Array<[string, number]> {
-    return [...countResources()]
-      .filter(([kind]) => kind !== "Immediate" && kind !== "Timeout")
-      .map(([kind, n]): [string, number] => [kind, n - (this.base.get(kind) ?? 0)])
-      .filter(([, over]) => over > 0);
+    const out = new Map<string, number>();
+    for (const [id, name] of fsRequests) if (!this.baseRequests.has(id)) out.set(name, (out.get(name) ?? 0) + 1);
+    for (const [kind, n] of countResources()) {
+      // The file requests are counted above, by identity.
+      if (kind === "Immediate" || kind === "Timeout" || kind === "FSReqCallback" || kind === "FSReqPromise" || kind === "FileHandleCloseReq") continue;
+      const over = n - (this.base.get(kind) ?? 0);
+      if (over > 0) out.set(kind, over);
+    }
+    return [...out];
   }
 }
 

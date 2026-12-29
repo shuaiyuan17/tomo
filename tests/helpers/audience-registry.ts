@@ -1,6 +1,6 @@
-import { readdirSync } from "node:fs";
-import { join, relative } from "node:path";
-import ts from "typescript";
+import { join } from "node:path";
+import { Worker } from "node:worker_threads";
+import { CHANNEL_OUTBOUND, type IndexReply, type IndexRequest, type Queries, type QueryName } from "./source-index-thread.js";
 
 // The registries the audience matrix's meta tests hold the rows to, read from
 // the source with the TypeScript type-checker where the code has no runtime
@@ -9,146 +9,85 @@ import ts from "typescript";
 // src/channels/ that calls a channel's outbound method, and every call that
 // puts an owner mark on a note. Each says what it would miss.
 
-const SRC = join(import.meta.dirname, "..", "..", "src");
+export { CHANNEL_OUTBOUND };
 
-function sourceFiles(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) return sourceFiles(path);
-    return /\.tsx?$/.test(entry.name) && !entry.name.endsWith(".d.ts") ? [path] : [];
+// One compiler thread per test file, started with the first index and shared
+// by the rest (a fixture tree's too): source-index-thread.ts says why a thread.
+let thread: Worker | undefined;
+let lastId = 0;
+const waiting = new Map<number, { resolve: (value: unknown) => void; reject: (err: Error) => void }>();
+
+function compilerThread(): Worker {
+  if (thread) return thread;
+  const worker = new Worker(new URL("./source-index-thread.ts", import.meta.url));
+  const failAll = (err: Error) => {
+    if (thread === worker) thread = undefined;
+    for (const { reject } of waiting.values()) reject(err);
+    waiting.clear();
+  };
+  worker.on("message", (reply: IndexReply) => {
+    const asked = waiting.get(reply.id);
+    waiting.delete(reply.id);
+    if ("error" in reply) asked?.reject(new Error(reply.error)); else asked?.resolve(reply.result);
+  });
+  worker.on("error", failAll);
+  worker.on("exit", (code) => failAll(new Error(`the compiler thread ended (code ${code}) with questions open`)));
+  // The test file's process ends when its tests have, thread or no thread.
+  worker.unref();
+  return (thread = worker);
+}
+
+function ask(root: string | undefined, method: IndexRequest["method"], args: unknown[]): Promise<unknown> {
+  const worker = compilerThread();
+  const id = ++lastId;
+  return new Promise((resolve, reject) => {
+    waiting.set(id, { resolve, reject });
+    worker.postMessage({ id, root, method, args } satisfies IndexRequest);
   });
 }
 
-/** The `Channel` methods that put something in front of people. */
-export const CHANNEL_OUTBOUND = ["send", "sendGroup", "sendVoice", "setChatTitle", "reactToMessage", "editMessage", "unsendMessage", "retractBlock"] as const;
-
-/** A call site: `file:line` relative to the root, and its first argument's string literal type, if it has one. */
-export interface CallSite { at: string; file: string; literal?: string }
-
 /**
  * One type-checked program over a source tree (src/, or a fixture tree with
- * its own `channels/types.ts`). Building it takes about 1.5 s for src/.
+ * its own `channels/types.ts`), on the compiler thread. Making the index
+ * starts the build: a test file makes its index as it loads, so the program
+ * is built, or well on its way, when the first test asks. What each question
+ * finds and misses is said at its method in source-index-thread.ts.
  */
-export class SourceIndex {
-  private readonly program: ts.Program;
-  private readonly checker: ts.TypeChecker;
-  private readonly files: ts.SourceFile[];
+export class SourceIndex implements Asked {
+  private readonly root: string | undefined;
+  /** Settles when the program is built. A build that fails fails the next question the same way, where a test sees it. */
+  readonly built: Promise<void>;
 
-  constructor(readonly root = SRC) {
-    this.program = ts.createProgram({
-      rootNames: sourceFiles(root),
-      options: { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, target: ts.ScriptTarget.ES2022, strict: true, skipLibCheck: true, noEmit: true, types: ["node"] },
-    });
-    this.checker = this.program.getTypeChecker();
-    this.files = this.program.getSourceFiles().filter((f) => !f.isDeclarationFile && f.fileName.startsWith(root + "/"));
+  constructor(root?: string) {
+    this.root = root;
+    this.built = ask(root, "build", []).then(() => {}, () => {});
   }
 
-  private rel(file: ts.SourceFile): string { return relative(this.root, file.fileName); }
-
-  private site(file: ts.SourceFile, node: ts.Node, arg?: ts.Expression): CallSite {
-    const line = file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
-    const type = arg && this.checker.getTypeAtLocation(arg);
-    return { at: `${this.rel(file)}:${line}`, file: this.rel(file), ...(type?.isStringLiteral() ? { literal: type.value } : {}) };
+  private query<K extends QueryName>(method: K, args: Parameters<Queries[K]>): Promise<ReturnType<Queries[K]>> {
+    return ask(this.root, method, args) as Promise<ReturnType<Queries[K]>>;
   }
 
-  private each(visit: (node: ts.Node, file: ts.SourceFile) => void, files = this.files): void {
-    for (const file of files) {
-      const walk = (node: ts.Node) => { visit(node, file); ts.forEachChild(node, walk); };
-      walk(file);
-    }
-  }
-
-  private declared(file: string, name: string): ts.InterfaceDeclaration | ts.TypeAliasDeclaration | ts.ClassDeclaration {
-    const source = this.files.find((f) => this.rel(f) === file);
-    let found: ts.InterfaceDeclaration | ts.TypeAliasDeclaration | ts.ClassDeclaration | undefined;
-    if (source) ts.forEachChild(source, (n) => { if ((ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n) || ts.isClassDeclaration(n)) && n.name?.text === name) found = n; });
-    if (!found) throw new Error(`no type ${name} in ${file}`);
-    return found;
-  }
-
-  /** The type a declaration names: a class's instance type, an interface's or an alias's type. */
-  private typeNamed(file: string, name: string): ts.Type {
-    const declaration = this.declared(file, name);
-    if (ts.isClassDeclaration(declaration)) return this.checker.getDeclaredTypeOfSymbol(this.checker.getSymbolAtLocation(declaration.name!)!);
-    return this.checker.getTypeAtLocation(declaration);
-  }
-
-  /** The members of a union of string literals, `export type <name> = "a" | "b"`, as the checker sees it. */
-  stringUnion(file: string, name: string): string[] {
-    const type = this.checker.getTypeAtLocation(this.declared(file, name));
-    const members = type.isUnion() ? type.types : [type];
-    return members.flatMap((t) => (t.isStringLiteral() ? [t.value] : []));
-  }
-
-  /**
-   * Calls to a function named `name` (by its identifier), with the first
-   * argument's literal type: a string in any quoting, a template without
-   * substitutions, or a constant holding one. A call whose first argument has
-   * no literal type comes back without `literal`.
-   */
-  callsTo(...names: string[]): CallSite[] {
-    const out: CallSite[] = [];
-    this.each((node, file) => {
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && names.includes(node.expression.text)) out.push(this.site(file, node, node.arguments[0]));
-    });
-    return out;
-  }
-
-  /** The methods of the `Channel` interface in channels/types.ts (its members that can be called). */
-  channelMethods(): string[] {
-    const declaration = this.declared("channels/types.ts", "Channel");
-    return this.checker.getTypeAtLocation(declaration).getProperties()
-      .filter((p) => this.checker.getNonNullableType(this.checker.getTypeOfSymbolAtLocation(p, declaration)).getCallSignatures().length > 0)
-      .map((p) => p.name);
-  }
-
-  /**
-   * Every access to an outbound method outside channels/, on a receiver a
-   * `Channel` could be passed as: `x.send(`, `x.editMessage!(`,
-   * `x.reactToMessage?.(`, `getChannel(k)?.send(`, a structural slice
-   * (`{ sendVoice?(…) }`), any variable name. Misses only a method reached
-   * without a property access (`x["send"]`, a destructured method).
-   */
-  channelOutletModules(): Map<string, number> {
-    return this.memberAccessModules("channels/types.ts", "Channel", CHANNEL_OUTBOUND, (file) => file.startsWith("channels/"));
-  }
-
-  /**
-   * Every access to one of `methods`, outside the files `skip` names, on a
-   * receiver an instance of the class, interface or alias `name` (declared in
-   * `file`) could be passed as, by module. The same reach and misses as
-   * {@link channelOutletModules}.
-   */
-  memberAccessModules(file: string, name: string, methods: readonly string[], skip: (file: string) => boolean = () => false): Map<string, number> {
-    const target = this.typeNamed(file, name);
-    const out = new Map<string, number>();
-    const files = this.files.filter((f) => !skip(this.rel(f)));
-    this.each((node, source) => {
-      if (!ts.isPropertyAccessExpression(node) || !methods.includes(node.name.text)) return;
-      const receiver = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node.expression));
-      if (receiver.flags & ts.TypeFlags.Any || !this.checker.isTypeAssignableTo(target, receiver)) return;
-      out.set(this.rel(source), (out.get(this.rel(source)) ?? 0) + 1);
-    }, files);
-    return out;
-  }
-
-  /** The string literal values of property `prop` across the members of the union `name` in `file` (a tagged union's tags). */
-  unionTags(file: string, name: string, prop: string): string[] {
-    const type = this.typeNamed(file, name);
-    const members = type.isUnion() ? type.types : [type];
-    return members.flatMap((member) => {
-      const symbol = member.getProperty(prop);
-      const value = symbol && this.checker.getTypeOfSymbol(symbol);
-      return value?.isStringLiteral() ? [value.value] : [];
-    });
-  }
+  stringUnion(...args: Parameters<Queries["stringUnion"]>) { return this.query("stringUnion", args); }
+  callsTo(...args: Parameters<Queries["callsTo"]>) { return this.query("callsTo", args); }
+  channelMethods() { return this.query("channelMethods", []); }
+  channelOutletModules() { return this.query("channelOutletModules", []); }
+  /** As the thread's, without `skip`: a function does not cross to a thread. */
+  memberAccessModules(file: string, name: string, methods: readonly string[]) { return this.query("memberAccessModules", [file, name, methods]); }
+  unionTags(...args: Parameters<Queries["unionTags"]>) { return this.query("unionTags", args); }
 }
 
+/** The titles of a test file's it()/test() calls (`.skip`, `.only`, `.each(...)` included), read from its syntax tree. */
+export function testTitles(text: string): Promise<string[]> {
+  return ask(undefined, "testTitles", [text]) as Promise<string[]>;
+}
+
+type Asked = { [K in QueryName]: (...args: never[]) => Promise<ReturnType<Queries[K]>> };
+
 /** The names `defineTool` calls make, by file, and the calls whose name has no literal type (`file:line`). */
-export function definedTools(index: SourceIndex): { byFile: Map<string, string[]>; unresolved: string[] } {
+export async function definedTools(index: SourceIndex): Promise<{ byFile: Map<string, string[]>; unresolved: string[] }> {
   const byFile = new Map<string, string[]>();
   const unresolved: string[] = [];
-  for (const call of index.callsTo("defineTool")) {
+  for (const call of await index.callsTo("defineTool")) {
     if (call.file === join("mcp", "define-tool.ts")) continue;
     if (call.literal === undefined) { unresolved.push(call.at); continue; }
     byFile.set(call.file, [...new Set([...(byFile.get(call.file) ?? []), call.literal])].sort());

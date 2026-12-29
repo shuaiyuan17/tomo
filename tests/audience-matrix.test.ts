@@ -89,7 +89,7 @@ const TOOL_PROBES: Record<string, { args: Record<string, unknown>; refused: RegE
   memory_check_resolve: { args: { id: 1, outcome: "fixed" }, refused: escape(MEMORY_CHECK_TOOL_REFUSAL) },
   browser_takeover: { args: { space: "probe", tab: "p1", reason: "a probe" }, refused: escape(TAKEOVER_NOT_OWN) },
   request_permission: { args: { path: "/opt/probe", access: "read", reason: "a probe" }, refused: anyOf(PERMISSION_NOT_SANDBOXED, PERMISSION_NO_GROUP, PERMISSION_NOT_ASKED) },
-  ...Object.fromEntries(["task_spawn", "task_status", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner"].map((name) => [name, {
+  ...Object.fromEntries(["task_spawn", "task_status", "task_transcript", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner"].map((name) => [name, {
     args: name === "task_spawn" ? { title: "Probe", brief: "a probe" } : name === "task_status" ? {} : { id: "s99", text: "a probe", reason: "a probe" },
     refused: /cannot manage sub-sessions|a group has a part in this turn|"pending_owner"|was not run/,
   }])),

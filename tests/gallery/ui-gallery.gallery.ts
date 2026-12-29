@@ -38,7 +38,7 @@ import { editJobs } from "../helpers/cron.js";
 import { TodoStore } from "../../src/todos/store.js";
 import { DEFAULT_TODOS } from "../../src/todos/limits.js";
 import { HomeService } from "../../src/home/service.js";
-import { OutgoingMediaStore, outgoingImagesDir } from "../../src/web/outgoing-media.js";
+import { OutgoingMediaStore, outgoingMediaDir } from "../../src/web/outgoing-media.js";
 import { buildFilePath, formatFileMarker } from "../../src/channels/fileStore.js";
 import { buildDocumentPath, formatDocumentMarker } from "../../src/channels/documentStore.js";
 import { uploadsDir } from "../../src/web/uploads.js";
@@ -520,7 +520,7 @@ async function boot(options: { conversation: boolean }): Promise<void> {
         channel.publishPermissionRequests(permissionRequests);
         return decision === "always" ? { ok: true, outcome: "allowed_always", grantId: "G-7KQ4MT" } : { ok: true, outcome: decision === "once" ? "allowed_once" : "denied" };
       } },
-    outgoingMedia: new OutgoingMediaStore(outgoingImagesDir(mockConfig.workspaceDir), { isPrivate: (path) => path.includes("/memory/private/") }),
+    outgoingMedia: new OutgoingMediaStore(outgoingMediaDir(mockConfig.tomoHome), { isPrivate: (path) => path.includes("/memory/private/") }),
     uploads: { dir: uploadsDir(mockConfig.tomoHome), workspaceDir: mockConfig.workspaceDir },
     subsessions: theAgent.webSubsessions(),
   });

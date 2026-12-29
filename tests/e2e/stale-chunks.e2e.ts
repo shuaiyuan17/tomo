@@ -179,7 +179,7 @@ it("a chunk the new build cannot serve either: reloaded once, then the note with
   await openStudy();
   await browserExpect(notice()).toBeVisible({ timeout: 15_000 });
   expect(loads).toBe(2);
-  await page.waitForTimeout(2_500);
+  await page.waitForTimeout(2_500); // wait-ok: a window in which no further load may start
   expect(loads).toBe(2);
 });
 
@@ -192,7 +192,7 @@ it("an upload still going holds the reload back until it is done", async () => {
   upgrade(); forgetKept();
   await openStudy();
   await browserExpect(notice()).toBeVisible();
-  await page.waitForTimeout(1_200);
+  await page.waitForTimeout(1_200); // wait-ok: a window in which no second load may start
   expect(loads).toBe(1);
   release();
   await browserExpect(study()).toBeVisible();
@@ -206,7 +206,7 @@ it("the server away for a few seconds: the Study opens by itself once it is back
   await draft().fill("half a thought");
   await page.context().setOffline(true);
   await openStudy();
-  await page.waitForTimeout(3_000);
+  await page.waitForTimeout(3_000); // wait-ok: a window in which no notice may show
   await browserExpect(notice()).toHaveCount(0);
   await page.context().setOffline(false);
   await browserExpect(study()).toBeVisible({ timeout: 10_000 });
@@ -222,7 +222,7 @@ it("text written anywhere else is never reloaded away; the note's own button sti
   upgrade(); forgetKept();
   await openStudy();
   await browserExpect(notice()).toBeVisible();
-  await page.waitForTimeout(1_200);
+  await page.waitForTimeout(1_200); // wait-ok: a window in which no second load may start
   expect(loads).toBe(1);
   await page.getByRole("button", { name: "Reload", exact: true }).click();
   await browserExpect(study()).toBeVisible();
@@ -238,7 +238,7 @@ it("the server away when views would be fetched ahead: asked once, nothing fetch
   page.on("request", (request) => { if (/\/assets\/(study|shelf-page|home-page|tasks-panel|command-palette)-/.test(request.url())) fetched.push(request.url()); });
   await page.reload();
   await browserExpect.poll(() => asked).toBe(1);
-  await page.waitForTimeout(1_500);
+  await page.waitForTimeout(1_500); // wait-ok: a window in which nothing more may be asked for
   expect(asked).toBe(1);
   expect(fetched).toEqual([]);
   await page.unroute(probe);

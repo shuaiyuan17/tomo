@@ -234,7 +234,7 @@ export const GATES: GateRow[] = [
   },
   {
     id: "web-outgoing-media",
-    what: "The web view's copy of a sent file (web delivery, `mirrorMedia`, a task's report attachments)",
+    what: "The web view's copy of a file the web chat sends or a task's report attaches. A copy of what another channel delivered (`mirrorMedia`) is not judged again: the delivery rows judged that send",
     judge: "OutgoingMediaStore.file: isPrivate on the spelling and on realpathSync.native of it",
     opens: "openSync(real, O_NOFOLLOW)",
     shape: "one value",

@@ -39,7 +39,7 @@
   },
   "src/agent/live-session.ts": {
     "complexity": {
-      "count": 4
+      "count": 3
     },
     "max-lines": {
       "count": 1
@@ -183,12 +183,12 @@
   },
   "tests/e2e/chat-left-behind.e2e.ts": {
     "e2e-waits/no-bare-wait": {
-      "count": 4
+      "count": 3
     }
   },
   "tests/e2e/chat-long.e2e.ts": {
     "e2e-waits/no-bare-wait": {
-      "count": 16
+      "count": 5
     }
   },
   "tests/e2e/chat-order.e2e.ts": {
@@ -203,22 +203,12 @@
   },
   "tests/e2e/chat-tool-pictures.e2e.ts": {
     "e2e-waits/no-bare-wait": {
-      "count": 3
+      "count": 2
     }
   },
   "tests/e2e/chat.e2e.ts": {
     "e2e-waits/no-bare-wait": {
-      "count": 5
-    }
-  },
-  "tests/e2e/composer-accept.e2e.ts": {
-    "e2e-waits/no-bare-wait": {
-      "count": 3
-    }
-  },
-  "tests/e2e/composer-enter.e2e.ts": {
-    "e2e-waits/no-bare-wait": {
-      "count": 6
+      "count": 2
     }
   },
   "tests/e2e/home.e2e.ts": {
@@ -228,37 +218,22 @@
   },
   "tests/e2e/message-menu.e2e.ts": {
     "e2e-waits/no-bare-wait": {
-      "count": 22
+      "count": 11
     }
   },
   "tests/e2e/motion.e2e.ts": {
-    "e2e-waits/no-bare-wait": {
-      "count": 2
-    }
-  },
-  "tests/e2e/press.e2e.ts": {
-    "e2e-waits/no-bare-wait": {
-      "count": 2
-    }
-  },
-  "tests/e2e/shelf-sandbox.e2e.ts": {
-    "e2e-waits/no-bare-wait": {
-      "count": 2
-    }
-  },
-  "tests/e2e/shelf-viewer.e2e.ts": {
     "e2e-waits/no-bare-wait": {
       "count": 1
     }
   },
   "tests/e2e/spaces.e2e.ts": {
     "e2e-waits/no-bare-wait": {
-      "count": 4
+      "count": 3
     }
   },
   "tests/e2e/stale-chunks.e2e.ts": {
     "e2e-waits/no-bare-wait": {
-      "count": 6
+      "count": 1
     }
   },
   "tests/e2e/study-settings.e2e.ts": {
@@ -271,14 +246,9 @@
       "count": 1
     }
   },
-  "tests/e2e/user-bubble.e2e.ts": {
-    "e2e-waits/no-bare-wait": {
-      "count": 1
-    }
-  },
   "tests/e2e/view-fade.e2e.ts": {
     "e2e-waits/no-bare-wait": {
-      "count": 9
+      "count": 7
     }
   },
   "web/src/chat-glide.ts": {

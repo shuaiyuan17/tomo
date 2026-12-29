@@ -25,7 +25,7 @@ describe("the daemon's web store judges by the turn in flight", () => {
     const agent = new Agent();
     const tg = new MockChannel("telegram");
     agent.addChannel(tg);
-    const store = await webOutgoingMedia(agent, mockConfig.workspaceDir, log);
+    const store = await webOutgoingMedia(agent, mockConfig, log);
     expect(store).toBeDefined();
     const shelf = join(mockConfig.workspaceDir, "shelf", "look.png");
     mkdirSync(join(shelf, ".."), { recursive: true });

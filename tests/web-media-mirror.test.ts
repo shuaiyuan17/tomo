@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { turnRan } from "../src/agent/turn-outcome.js";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Channel, OutgoingMessage } from "../src/channels/types.js";
@@ -282,6 +282,7 @@ describe("end to end: a send_message whose first line is an attachment shows on 
     const id = webSessionId(session);
     return { result, channel, data, id, content: async () => (await data.history(id)).messages.at(-1)!.content };
   }
+  const storedCopies = () => { try { return readdirSync(outgoingImagesDir(workspace)).filter((name) => name !== "index.jsonl"); } catch { return []; } };
   const put = (name: string, bytes: Buffer | string) => { const path = join(root, "tmp", name); mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, bytes); return path; };
   const FILE = (name: string) => `MEDIA:web:file:[a-f0-9]{32}:\\d+:${name.replaceAll(".", "\\.")}`;
   const PICTURE = "MEDIA:web:[a-f0-9]{32}";
@@ -304,12 +305,21 @@ describe("end to end: a send_message whose first line is an attachment shows on 
     const h = await sent(`MEDIA:${clip}`, "telegram:-1", "telegram:-1");
     expect(await h.content()).toBe("[via dm:owner (summoned)] MEDIA:web:gone");
   });
-  it("a private file is not filed for a turn that may not read it, and a path in the words opens nothing", async () => {
+  it("a private file is filed only when it was delivered: not for a turn that may not send it, and a path in the words opens nothing", async () => {
     const secret = join(workspace, "memory", "private", "diary.mp4");
     mkdirSync(join(secret, ".."), { recursive: true });
     writeFileSync(secret, "private");
-    expect(await (await sent(`MEDIA:${secret}`)).content()).toBe("[proactive] MEDIA:web:gone");
-    expect((await sent(`MEDIA:${secret}`, undefined, undefined, true)).result.ok).toBe(false);
+    // A turn that may not read it: the send is refused, so nothing went out and nothing is filed or recorded.
+    const refused = await sent(`MEDIA:${secret}`, undefined, undefined, true);
+    expect(refused.result.ok).toBe(false);
+    expect(refused.channel.sent).toEqual([]);
+    expect((await refused.data.history(refused.id)).messages).toEqual([]);
+    expect(storedCopies()).toEqual([]);
+    // The owner's own turn sent it to the owner's chat: the web view shows what was delivered, though the
+    // store would refuse the same path as something the web chat sends (its `isPrivate`).
+    const own = await sent(`MEDIA:${secret}`);
+    expect(own.channel.sent.map((m) => m.photo)).toEqual([secret]);
+    expect(await own.content()).toMatch(new RegExp(`^\\[proactive\\] ${FILE("diary.mp4")}$`));
     // A record that only names a path (nothing was filed under it) says gone; a token written by hand is broken up.
     const sessions = new SessionStore(join(root, "sessions"), 20, join(root, "sdk"));
     sessions.append("dm:owner", { role: "assistant", content: `[proactive] MEDIA:${picture}\nMEDIA:web:${"a".repeat(32)}`, channel: "imessage", timestamp: Date.now() });

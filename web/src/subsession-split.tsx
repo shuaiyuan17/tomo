@@ -20,7 +20,7 @@ import { useTranslation } from "./i18n/index.js";
 
 type Tab = "status" | "talk";
 /** From this width (px) both parts are shown, side by side. */
-export const SPLIT_WIDE = 620;
+const SPLIT_WIDE = 620;
 const NOTHING = { items: [] } as const;
 const scrollTo = (el: HTMLElement | null, top: number) => { if (el && Math.abs(el.scrollTop - top) >= 1) el.scrollTop = top; };
 
@@ -101,11 +101,11 @@ function MarkerLine({ marker, onOpen }: { marker: Marker; onOpen: (marker: Marke
   const Icon = marker.kind === "report" ? FileText : marker.kind === "plan" ? ListChecks : RotateCcw;
   const at = marker.kind === "report" ? marker.report.at : marker.at;
   return <button type="button" data-marker={marker.kind} {...(marker.kind === "report" && marker.report.round !== undefined ? { "data-round": marker.report.round } : {})} onClick={() => onOpen(marker)}
-    className="mx-auto flex max-w-full cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] leading-[19.5px] text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground">
+    className="mx-auto flex max-w-full cursor-pointer flex-wrap items-center justify-center gap-x-1.5 rounded-xl px-2.5 py-0.5 text-[11.5px] leading-[19.5px] text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground">
     <Icon aria-hidden="true" className="size-3 shrink-0" strokeWidth={1.9} />
     <span className="shrink-0 font-medium">{marker.kind === "report" ? numbered(marker.report) : marker.kind === "plan" ? t("subsession.split.planChanged") : t("subsession.updates.milestone.reopened")}</span>
     {marker.kind === "plan" && marker.reason ? <span className="min-w-0 truncate">{marker.reason}</span> : null}
-    {at !== undefined ? <When at={at} /> : null}<ChevronRight aria-hidden="true" className="size-3 shrink-0 opacity-60" /></button>;
+    <span className="flex min-w-0 items-center gap-1.5">{at !== undefined ? <When at={at} className="min-w-0 shrink" /> : null}<ChevronRight aria-hidden="true" className="size-3 shrink-0 opacity-60" /></span></button>;
 }
 
 /** A report that came while another was being read, offered over what is read. */

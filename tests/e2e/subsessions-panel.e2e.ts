@@ -803,6 +803,8 @@ it("writes no scroll position when nothing moved, and none while the page bounce
   const changed = [...updates(3), { at: 90_000, kind: "update", text: "Decision 5", plan: true }];
   await view.show({ ...more, updates: changed });
   await browserExpect(scroll.getByText("Decision 5")).toBeAttached();
+  // Its date is a long one, and the conversation a narrow one: the line folds, and nothing scrolls sideways.
+  expect(await scroll.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   await scroll.getByText("Decision 5").evaluate((el) => { el.style.display = "block"; el.style.height = "90px"; });
   await frames();
   expect(await spy()).toBe(0);

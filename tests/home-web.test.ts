@@ -11,6 +11,8 @@ import { WebData } from "../src/web/data.js";
 import { WebChannel } from "../src/channels/web.js";
 import { HomeService } from "../src/home/service.js";
 import { WatchBus } from "../src/watch/bus.js";
+import { MODEL_LIMITS } from "../src/home/model.js";
+import { makeGlb } from "./helpers/glb.js";
 import { HOME_SNAPSHOT_MAX_BYTES, rpcSchema, type WebBootstrap, type WebEvent, type WebHome } from "../src/web/protocol.js";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -192,6 +194,58 @@ describe("GET /api/v1/home/assets/<name>", () => {
     writeFileSync(join(root, "elsewhere", "assets", "a.png"), PNG);
     symlinkSync(join(root, "elsewhere"), join(workspace, "home"));
     expect((await call("/api/v1/home/assets/a.png", { headers: image })).status).toBe(404);
+  });
+});
+
+describe("GET /api/v1/home/models/<name>", () => {
+  it("serves a usable model to the page's own read, with an ETag: asked again, it is not sent again", async () => {
+    const glb = makeGlb({ triangles: 12 });
+    writeFileSync(join(assets, "fern.glb"), glb);
+    const response = await call("/api/v1/home/models/fern.glb?v=0123456789abcdef");
+    expect(response.status).toBe(200);
+    expect(response.body.equals(glb)).toBe(true);
+    expect(response.headers).toMatchObject({ "content-type": "model/gltf-binary", "cache-control": "private, no-cache", "x-content-type-options": "nosniff", "content-security-policy": HOME_ASSET_CSP });
+    const again = await call("/api/v1/home/models/fern.glb", { headers: { ...base, "if-none-match": response.headers.etag } });
+    expect([again.status, again.body.length]).toEqual([304, 0]);
+    writeFileSync(join(assets, "fern.glb"), makeGlb({ triangles: 13 }));
+    expect((await call("/api/v1/home/models/fern.glb", { headers: { ...base, "if-none-match": response.headers.etag } })).status).toBe(200);
+  });
+  it("needs the cookie and the API header: no element or other site can read it", async () => {
+    writeFileSync(join(assets, "fern.glb"), makeGlb());
+    expect((await call("/api/v1/home/models/fern.glb", { headers: { ...base, cookie: undefined } })).status).toBe(401);
+    expect((await call("/api/v1/home/models/fern.glb", { headers: image })).status).toBe(403);
+    expect((await call("/api/v1/home/models/fern.glb", { headers: { "x-tomo-request": "1", "sec-fetch-site": "cross-site" } })).status).toBe(403);
+  });
+  it("refuses traversal, links, private memory, a refused file and a picture: all the same 404, and the picture route serves no model", async () => {
+    const secret = join(workspace, "memory", "private", "secret.glb");
+    const glb = makeGlb();
+    writeFileSync(secret, glb);
+    symlinkSync(secret, join(assets, "link.glb"));
+    linkSync(secret, join(assets, "hard.glb"));
+    writeFileSync(join(assets, "heavy.glb"), makeGlb({ triangles: MODEL_LIMITS.triangles + 1 }));
+    writeFileSync(join(assets, "outside.glb"), makeGlb({ doc: (doc) => { doc.images = [{ uri: "https://example.com/a.png" }]; } }));
+    writeFileSync(join(assets, "cut.glb"), glb.subarray(0, 40));
+    writeFileSync(join(assets, "art.png"), PNG);
+    writeFileSync(join(assets, "fern.glb"), glb);
+    for (const name of ["link.glb", "hard.glb", "heavy.glb", "outside.glb", "cut.glb", "art.png", "missing.glb", "..%2F..%2Fmemory%2Fprivate%2Fsecret.glb", "Fern.GLB", "%00.glb", "%E0%A4%A.glb"]) {
+      const response = await call(`/api/v1/home/models/${name}`);
+      expect([response.status, name]).toEqual([404, name]);
+      expect(response.body.includes(glb.subarray(0, 12))).toBe(false);
+    }
+    expect((await call("/api/v1/home/models/../../memory/private/secret.glb")).status).toBe(400);
+    expect((await call("/api/v1/home/assets/fern.glb", { headers: image })).status).toBe(404);
+  });
+  it("GET /home lists the models the scene draws, in numbers, and leaves the bad one out with the room still served", async () => {
+    const glb = makeGlb({ triangles: 12 });
+    writeFileSync(join(assets, "fern.glb"), glb);
+    writeFileSync(join(assets, "cut.glb"), glb.subarray(0, 40));
+    const scene = { version: 1, room: { size: [6, 3, 6], floor: "#333333", walls: "#eeeeee" }, objects: [{ id: "cube", shape: "box" }, { model: "fern.glb", at: [1, 0, 1], scale: 0.2 }, { model: "cut.glb", at: [-1, 0, 1] }] };
+    writeFileSync(join(workspace, "home", "scene.json"), JSON.stringify(scene));
+    home.store.refresh();
+    const value = JSON.parse((await call("/api/v1/home")).body.toString()) as WebHome;
+    expect(value.scene).toEqual(scene);
+    expect(value.problems).toBeUndefined();
+    expect(value.models).toEqual({ "fern.glb": { bytes: glb.length, triangles: 12, size: [2, 4, 1], min: [10, 0, 0], version: expect.stringMatching(/^[a-f0-9]{16}$/) } });
   });
 });
 

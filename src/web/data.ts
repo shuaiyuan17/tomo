@@ -41,7 +41,7 @@ import { AgentNameReader } from "../workspace/agent-name.js";
 import { readSubagentBrief, readSubagentModel, readSubagentPage, SubagentReadError } from "./subagent-reader.js";
 import { readSessionTools, SessionToolsError } from "./session-tools.js";
 import { ToolImages, toolImagesDir } from "./tool-images.js";
-import { readHomeAsset } from "../home/files.js";
+import { readHomeAsset, readHomeModel } from "../home/files.js";
 import { makeShelfFolder, purgeShelfTrash, removeEmptyShelfFolder, restoreShelfFile, trashShelfFile } from "../shelf/trash.js";
 import { livePins, readShelfPins, setShelfPin } from "../shelf/pins.js";
 import { OwnerActionLog } from "../owner-actions/log.js";
@@ -632,6 +632,15 @@ export class WebData {
     let decoded: string;
     try { decoded = decodeURIComponent(name); } catch { throw new WebError(404, "asset_not_found"); }
     const file = this.options.workspaceDir ? readHomeAsset(this.options.workspaceDir, decoded) : undefined;
+    if (!file) throw new WebError(404, "asset_not_found");
+    return file;
+  }
+
+  /** A home model's bytes, by the same checks; the same 404. */
+  homeModel(name: string): { type: string; bytes: Buffer } {
+    let decoded: string;
+    try { decoded = decodeURIComponent(name); } catch { throw new WebError(404, "asset_not_found"); }
+    const file = this.options.workspaceDir ? readHomeModel(this.options.workspaceDir, decoded) : undefined;
     if (!file) throw new WebError(404, "asset_not_found");
     return file;
   }

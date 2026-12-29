@@ -2,13 +2,14 @@ import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool, RuntimeToolResult } from "../runtime/types.js";
 import { z } from "zod";
 import { isAbsolute, normalize } from "node:path";
-import { checkHomeSceneText, type HomeCheckResult } from "../home/check.js";
-import { describeHomeReadError, DRAFT_NAME, HOME_DIR, listHomeAssets, readHomeJson, SCENE_FILE } from "../home/files.js";
+import { checkHomeSceneText, placedModels, type HomeCheckResult } from "../home/check.js";
+import { describeHomeReadError, DRAFT_NAME, HOME_DIR, listHomeAssets, readHomeJson, SCENE_FILE, type HomeAssets } from "../home/files.js";
+import { mib, MODEL_LIMITS } from "../home/model.js";
 import { renderFloorPlan } from "../home/floor-plan.js";
 import { homeSceneSchema, type HomeScene } from "../home/scene.js";
 import type { HomeService } from "../home/service.js";
 import type { HomeSky } from "../home/status.js";
-import { ensureStarterScene, type HomeView } from "../home/store.js";
+import { checkOptionsFor, ensureStarterScene, type HomeView } from "../home/store.js";
 
 /**
  * `home_check`: the scene's (or a draft's) problems, warnings and floor plan,
@@ -75,8 +76,8 @@ async function homeCheck(deps: HomeToolDeps, file: string | undefined, brief: bo
   const read = readHomeJson(deps.workspaceDir, target.name);
   if (!read.ok) return textResult(`home_check: ${describeHomeReadError(target.name, read.error)}`, true);
   const assets = listHomeAssets(deps.workspaceDir);
-  const result = checkHomeSceneText(read.text, { assets: new Set(assets.usable.map((a) => a.name)), refusedAssets: assets.refused }, target.name);
-  const lines = checkedLines(target.name, result);
+  const result = checkHomeSceneText(read.text, checkOptionsFor(assets), target.name);
+  const lines = [...checkedLines(target.name, result), ...modelLines(assets, result)];
   if (brief) {
     // The store decides what the home shows (it reads the file itself), so ask it rather than assume.
     const shown = live ? deps.service()?.store.refresh() : undefined;
@@ -97,6 +98,29 @@ function checkedLines(name: string, result: HomeCheckResult): string[] {
   return lines;
 }
 
+/**
+ * The model files there are, in numbers: name, file size, bounding size,
+ * triangles. All Tomo ever gets of a model; the file's content is never put
+ * in a result. Nothing when there is no model file.
+ */
+function modelLines(assets: HomeAssets, result: HomeCheckResult): string[] {
+  if (!assets.models.length && !assets.refusedModels.size) return [];
+  const placed = result.scene ? placedModels(result.scene) : undefined;
+  const drawn = result.models ?? {};
+  const lines = ["", `Models in ${HOME_DIR}/assets/ (numbers only; a part places one with "model": "<name>"):`];
+  let bytes = 0, triangles = 0;
+  for (const { name, model } of assets.models) {
+    const times = placed?.get(name) ?? 0;
+    const [w, h, d] = model.size;
+    if (drawn[name]) { bytes += model.bytes; triangles += model.triangles * times; }
+    const use = !placed ? "" : times === 0 ? "; not placed" : `; placed ${counted(times, "time")}${drawn[name] ? "" : ", not drawn (see the warnings)"}`;
+    lines.push(`- ${name}: ${Math.ceil(model.bytes / 1024)} KiB, ${w}×${h}×${d} m (width × height × depth, before scale), ${counted(model.triangles, "triangle")}${use}`);
+  }
+  for (const [name, reason] of assets.refusedModels) lines.push(`- ${name}: cannot be used: ${reason}`);
+  if (placed) lines.push(`Drawn in this scene: ${counted(triangles, "triangle")} of ${MODEL_LIMITS.roomTriangles}, ${mib(bytes)} of ${mib(MODEL_LIMITS.roomBytes)} (one model: at most ${MODEL_LIMITS.triangles} triangles and ${mib(MODEL_LIMITS.fileBytes)}).`);
+  return lines;
+}
+
 /** Whether the home shows what was checked; `shown` is what the store shows now (the live scene only, and only with the home running). */
 function shownLine(live: boolean, ok: boolean, shown: HomeView | undefined): string {
   if (!live) return `This is a draft, so the home does not show it${ok ? `; copy it over ${HOME_DIR}/scene.json for that` : ""}.`;
@@ -108,7 +132,7 @@ function shownLine(live: boolean, ok: boolean, shown: HomeView | undefined): str
 /** The plan of what was checked, even with problems, as long as its shape is readable. */
 function floorPlanText(result: HomeCheckResult, text: string): string {
   const shape = result.scene ?? readableShape(text);
-  return shape ? renderFloorPlan(shape) : "No floor plan: the file is not yet in the scene format.";
+  return shape ? renderFloorPlan(shape, new Map(Object.entries(result.models ?? {}))) : "No floor plan: the file is not yet in the scene format.";
 }
 
 function readableShape(text: string): HomeScene | undefined {

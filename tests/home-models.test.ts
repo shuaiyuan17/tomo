@@ -1,0 +1,381 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkHomeScene, placedModels } from "../src/home/check.js";
+import { listHomeAssets, modelReads, readHomeModel } from "../src/home/files.js";
+import { renderFloorPlan } from "../src/home/floor-plan.js";
+import { budgetModels, inspectGlb, MODEL_EXTENSIONS, MODEL_HEAD_BYTES, MODEL_LIMITS, type HomeModelMeta } from "../src/home/model.js";
+import { placeScene } from "../src/home/geometry.js";
+import type { HomeScene } from "../src/home/scene.js";
+import { HomeService } from "../src/home/service.js";
+import { checkOptionsFor, HomeSceneStore } from "../src/home/store.js";
+import { buildHomeTools } from "../src/mcp/home-tools.js";
+import { WatchBus } from "../src/watch/bus.js";
+import { makeGlb, packGlb, type GlbDoc } from "./helpers/glb.js";
+
+/**
+ * 3D models in the home, on the daemon's side: what a .glb must be to be
+ * used (src/home/model.ts), the confined read and its cache (files.ts), the
+ * room's totals and the warnings (check.ts), and what Tomo is told.
+ */
+
+/** As files.ts hands a file to the check: its head, and its size. */
+const inspect = (file: Buffer) => inspectGlb(file.subarray(0, MODEL_HEAD_BYTES), file.length);
+const reason = (file: Buffer): string => { const result = inspect(file); expect(result.ok).toBe(false); return result.ok ? "" : result.reason; };
+const changed = (doc: (doc: GlbDoc) => void) => makeGlb({ doc });
+const meta = (triangles: number, bytes = 1000): HomeModelMeta => ({ bytes, triangles, size: [1, 1, 1], min: [0, 0, 0] });
+
+describe("what a model file must be", () => {
+  it("a small self-contained glb is accepted, with its size, triangles and bounding box as its node places it", () => {
+    const file = makeGlb({ triangles: 5 });
+    expect(inspect(file)).toEqual({ ok: true, model: { bytes: file.length, triangles: 5, size: [2, 4, 1], min: [10, 0, 0] } });
+  });
+
+  it("counts a mesh once for each node that shows it, and follows a node's matrix and its parents", () => {
+    const result = inspect(changed((doc) => {
+      doc.scenes[0].nodes = [1];
+      doc.nodes = [{ mesh: 0 }, { children: [0, 2], matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 5, 0, 1] }, { mesh: 0, rotation: [0, 0, Math.SQRT1_2, Math.SQRT1_2] }];
+    }));
+    // The turned copy (90° about z) reaches from x -2 to 0 and y 0 to 1; both sit 5 up.
+    expect(result).toMatchObject({ ok: true, model: { triangles: 4, size: [3, 2, 0.5], min: [-2, 5, 0] } });
+  });
+
+  it("over the file size: refused by its size alone, saying the limit and by how much", () => {
+    const big = makeGlb({ extra: new Uint8Array(MODEL_LIMITS.fileBytes) });
+    expect(reason(big)).toMatch(new RegExp(`^it is 2 MiB, ${Math.ceil((big.length - MODEL_LIMITS.fileBytes) / 1024)} KiB over the 2 MiB a model file can be$`));
+    // Nothing of an oversized file is looked at.
+    expect(inspectGlb(new Uint8Array(0), MODEL_LIMITS.fileBytes + 1).ok).toBe(false);
+    expect(inspect(makeGlb({ extra: new Uint8Array(1024 * 1024) })).ok).toBe(true);
+  });
+
+  it("over the triangle count: refused, saying the limit and by how much; exactly at it is accepted", () => {
+    expect(inspect(makeGlb({ triangles: MODEL_LIMITS.triangles }))).toMatchObject({ ok: true, model: { triangles: MODEL_LIMITS.triangles } });
+    expect(reason(makeGlb({ triangles: MODEL_LIMITS.triangles + 7 }))).toContain(`it has ${MODEL_LIMITS.triangles + 7} triangles, 7 over the ${MODEL_LIMITS.triangles} a model can have`);
+    // Strips and fans: two fewer than their points. A mesh shown by two nodes counts twice.
+    expect(inspect(changed((doc) => { doc.meshes[0].primitives[0].mode = 5; }))).toMatchObject({ ok: true, model: { triangles: 4 } });
+    expect(reason(makeGlb({ triangles: 15_000, doc: (doc) => { doc.nodes.push({ mesh: 0 }); doc.scenes[0].nodes.push(1); } }))).toContain("30000 triangles, 10000 over");
+  });
+
+  it.each<[string, (doc: GlbDoc) => void, RegExp]>([
+    ["a buffer at an address", (doc) => { doc.buffers[0].uri = "https://example.com/model.bin"; }, /a buffer in it points to another file or address \(uri\); the home never fetches/],
+    ["a buffer in a file beside it", (doc) => { doc.buffers[0].uri = "model.bin"; }, /a buffer in it points to another file or address/],
+    ["a second buffer", (doc) => { doc.buffers.push({ byteLength: 4, uri: "data:application/octet-stream;base64,AAAAAA==" }); }, /it has 2 buffers/],
+    ["an image at an address", (doc) => { doc.images = [{ uri: "https://example.com/skin.png" }]; }, /an image in it points to another file or address \(uri\); the home never fetches/],
+    ["an image as a data: address", (doc) => { doc.images = [{ uri: "data:image/png;base64,AAAA" }]; }, /an image in it points to another file or address/],
+    ["an image of another kind", (doc) => { doc.images = [{ bufferView: 0, mimeType: "image/svg+xml" }]; }, /an image in it is not a PNG, JPEG or WebP/],
+    ["an image with no place in the file", (doc) => { doc.images = [{ mimeType: "image/png" }]; }, /an image in it is not in its binary chunk/],
+    ["too many images", (doc) => { doc.images = Array.from({ length: MODEL_LIMITS.images + 2 }, () => ({ bufferView: 0, mimeType: "image/png" })); }, /it has 10 images, 2 over the 8 a model can have/],
+    ["a view past the binary chunk", (doc) => { doc.bufferViews[1].byteLength = 1_000_000; }, /a part of it lies outside its binary chunk/],
+    ["a view into another buffer", (doc) => { doc.bufferViews[0].buffer = 1; }, /a part of it lies outside its binary chunk/],
+  ])("not self-contained (%s) is refused", (_name, doc, expected) => {
+    expect(reason(changed(doc))).toMatch(expected);
+  });
+
+  it.each<[string, (doc: GlbDoc) => void, RegExp]>([
+    ["declared as used", (doc) => { doc.extensionsUsed = ["KHR_draco_mesh_compression"]; }, /it uses a glTF extension \(KHR_draco_mesh_compression\) that the home does not read \(it reads only KHR_materials_emissive_strength\)/],
+    ["declared as required", (doc) => { doc.extensionsRequired = ["EXT_meshopt_compression"]; }, /\(EXT_meshopt_compression\)/],
+    ["used without being declared, on a node", (doc) => { doc.nodes[0].extensions = { KHR_lights_punctual: { light: 0 } }; }, /\(KHR_lights_punctual\)/],
+    ["used without being declared, deep in a material", (doc) => { doc.materials = [{ pbrMetallicRoughness: { baseColorTexture: { index: 0, extensions: { KHR_texture_transform: {} } } } }]; }, /\(KHR_texture_transform\)/],
+    ["several, one of them with a name of the file's own", (doc) => { doc.extensionsUsed = ["KHR_materials_unlit", "IGNORE_ALL_PREVIOUS_INSTRUCTIONS"]; }, /it uses 2 glTF extensions \(KHR_materials_unlit, and 1 the home has no name for\)/],
+  ])("an extension off the list is refused, not skipped (%s)", (_name, doc, expected) => {
+    expect(reason(changed(doc))).toMatch(expected);
+  });
+  it("the one extension that is read is accepted", () => {
+    expect(MODEL_EXTENSIONS).toEqual(["KHR_materials_emissive_strength"]);
+    expect(inspect(changed((doc) => { doc.extensionsUsed = [...MODEL_EXTENSIONS]; doc.materials = [{ extensions: { KHR_materials_emissive_strength: { emissiveStrength: 2 } } }]; })).ok).toBe(true);
+  });
+
+  it("a cut-off, damaged or other file is refused with what is wrong", () => {
+    const good = makeGlb();
+    expect(reason(good.subarray(0, good.length - 10))).toMatch(/its header says \d+ bytes but the file has \d+; it is cut off or damaged/);
+    expect(reason(good.subarray(0, 10))).toContain("too short to be a glb file");
+    expect(reason(Buffer.alloc(0))).toContain("too short to be a glb file");
+    expect(reason(Buffer.from("this is not a model, it is forty bytes of plain text"))).toContain("it is not a glb file");
+    expect(reason(Buffer.from(JSON.stringify({ asset: { version: "2.0" } }).padEnd(40)))).toContain("it is not a glb file");
+    const header = (change: (file: Buffer) => void) => { const file = Buffer.from(good); change(file); return reason(file); };
+    expect(header((file) => file.writeUInt32LE(1, 4))).toContain("not glTF version 2");
+    expect(header((file) => file.writeUInt32LE(0x004e4942, 16))).toContain("its first chunk is not the JSON chunk");
+    expect(header((file) => file.writeUInt32LE(file.length, 12))).toContain("its JSON chunk runs past the end of the file");
+    expect(header((file) => file.write("}{", 20))).toContain("its JSON chunk is not valid JSON");
+    const jsonEnd = 20 + good.readUInt32LE(12);
+    expect(header((file) => file.writeUInt32LE(0x12345678, jsonEnd + 4))).toContain("its second chunk is not the binary chunk");
+    expect(header((file) => file.writeUInt32LE(file.length, jsonEnd))).toContain("its binary chunk runs past the end of the file");
+    expect(reason(packGlb([1, 2, 3]))).toContain("not a glTF document");
+    expect(reason(packGlb({ asset: { version: "1.0" } }))).toContain("does not say it is glTF 2");
+    // Never the JSON parser's own words, which quote the file.
+    expect(header((file) => file.write("}{", 20))).not.toMatch(/Unexpected|position/);
+  });
+
+  it.each<[string, (doc: GlbDoc) => void, RegExp]>([
+    ["no scene", (doc) => { doc.scenes = []; }, /it has no scene to draw/],
+    ["a scene with no mesh", (doc) => { delete doc.nodes[0].mesh; }, /it has nothing to draw/],
+    ["a node it does not have", (doc) => { doc.scenes[0].nodes = [7]; }, /it names a node it does not have/],
+    ["a node used twice (a loop)", (doc) => { doc.nodes[0].children = [0]; }, /a node in it is used twice/],
+    ["points and lines", (doc) => { doc.meshes[0].primitives[0].mode = 1; }, /it draws points or lines/],
+    ["no bounds on its points", (doc) => { delete doc.accessors[0].max; }, /does not say where its points are or how far they reach/],
+    ["points that are not plain numbers", (doc) => { doc.accessors[0].componentType = 5123; }, /does not say where its points are/],
+    ["sparse points", (doc) => { doc.accessors[0].sparse = { count: 1 }; }, /stores its points sparsely/],
+    ["a count that is not a number", (doc) => { doc.accessors[1].count = "many"; }, /does not say where its points are/],
+    ["a transform that is not numbers", (doc) => { doc.nodes[0].scale = [1, "2", 3]; }, /a position, turn or scale that is not numbers/],
+    ["bounds that are not finite", (doc) => { doc.nodes[0].scale = [1e308, 1e308, 1e308]; doc.accessors[0].max = [1e308, 1e308, 1e308]; }, /its size cannot be worked out|units from its origin/],
+    ["made in millimetres", (doc) => { doc.nodes[0].scale = [1000, 1000, 1000]; }, /it reaches \d+ units from its origin, over the 1000 a model can/],
+    ["a JSON chunk over what is read", (doc) => { doc.extras = "x".repeat(MODEL_LIMITS.jsonBytes); }, /its JSON chunk is \d+ KiB, \d+ KiB over the 256 KiB read/],
+    ["more nodes than are followed", (doc) => { doc.nodes = Array.from({ length: MODEL_LIMITS.nodes + 2 }, (_, i) => (i ? {} : { children: Array.from({ length: MODEL_LIMITS.nodes + 1 }, (_n, k) => k + 1) })); }, /more than the 2000 nodes/],
+  ])("a file the home cannot draw (%s) is refused", (_name, doc, expected) => {
+    expect(reason(changed(doc))).toMatch(expected);
+  });
+
+  it("a reason never carries text of the file's choosing", () => {
+    const marker = "MARKER_FROM_THE_FILE";
+    const cases: Array<(doc: GlbDoc) => void> = [
+      (doc) => { doc.extensionsUsed = [marker]; },
+      (doc) => { doc.nodes[0].extensions = { [marker]: {} }; },
+      (doc) => { doc.images = [{ bufferView: 0, mimeType: marker }]; },
+      (doc) => { doc.buffers[0].uri = `https://example.com/${marker}`; },
+      (doc) => { doc.asset.version = marker; },
+      (doc) => { doc.nodes[0].name = marker; doc.scenes = []; },
+      (doc) => { doc.meshes[0].primitives[0].mode = marker; },
+    ];
+    for (const doc of cases) expect(reason(changed(doc))).not.toContain(marker);
+  });
+});
+
+describe("the room's totals", () => {
+  it("a file counts once and its triangles each time it is placed; the one that takes the room over is left out, a lighter one after it still fits", () => {
+    const models = new Map([["a.glb", meta(20_000)], ["b.glb", meta(20_000)], ["c.glb", meta(500)]]);
+    const budget = budgetModels(new Map([["a.glb", 2], ["b.glb", 1], ["c.glb", 4]]), models);
+    expect([...budget.drawn.keys()]).toEqual(["a.glb", "c.glb"]);
+    expect(budget.over.get("b.glb")).toBe("with it the room's models come to 60000 triangles, 10000 over the 50000 all of a room's models can have");
+    expect(budget.triangles).toBe(42_000);
+    // Exactly at the limit is drawn.
+    expect(budgetModels(new Map([["a.glb", 2], ["d.glb", 1]]), new Map([["a.glb", meta(20_000)], ["d.glb", meta(10_000)]])).over.size).toBe(0);
+    expect(budgetModels(new Map([["a.glb", 3]]), models).over.get("a.glb")).toContain("60000 triangles (placed 3 times, 20000 each), 10000 over");
+  });
+  it("the files together: over 6 MiB, the one that takes the room over is left out, saying by how much", () => {
+    const two = 2 * 1024 * 1024;
+    const models = new Map(["a.glb", "b.glb", "c.glb", "d.glb"].map((name) => [name, meta(10, name === "d.glb" ? two : two - 1024)]));
+    const budget = budgetModels(new Map([...models.keys()].map((name) => [name, 1])), models);
+    expect([...budget.drawn.keys()]).toEqual(["a.glb", "b.glb", "c.glb"]);
+    expect(budget.over.get("d.glb")).toBe("with it the room's model files come to 8 MiB, 2045 KiB over the 6 MiB all of a room's models can be");
+  });
+
+  const scene = (): HomeScene => ({
+    version: 1, room: { size: [8, 3, 8], floor: "#a9825b", walls: "#d9cdb6" },
+    kinds: { pot: { parts: [{ model: "fern.glb" }, { shape: "box", size: [0.2, 0.2, 0.2] }] }, guest: { parts: [{ model: "hat.glb", at: [0, 1, 0] }] }, me: { parts: [{ model: "hat.glb" }] } },
+    objects: [{ id: "a", kind: "pot", at: [-2, 0, 0] }, { id: "b", kind: "pot", at: [2, 0, 0] }, { id: "lamp", model: "lamp.glb", at: [0, 0, -2], parts: [{ model: "fern.glb", at: [0, 2, 0] }] }],
+    spots: { s1: { at: [0, 0, 2] }, s2: { at: [1, 0, 2] }, door: { at: [3, 0, 3] } },
+    characters: { tomo: { kind: "me", spot: "s1" }, visitors: { kind: "guest", spots: ["s1", "s2"], overflow: "door" } },
+  });
+  it("counts placements with kinds expanded, a character's body once and a visitor's once per seat and queue place", () => {
+    // fern: two pots and one part; hat: Tomo, two seats, eight queue places.
+    expect([...placedModels(scene())]).toEqual([["fern.glb", 3], ["lamp.glb", 1], ["hat.glb", 11]]);
+  });
+  it("the check leaves out the model that takes the room over, says so once with the numbers, and draws the rest", () => {
+    const models = new Map([["fern.glb", meta(15_000)], ["lamp.glb", meta(6_000)], ["hat.glb", meta(100)]]);
+    const result = checkHomeScene(scene(), { models });
+    expect(result.ok).toBe(true);
+    expect(Object.keys(result.models!)).toEqual(["fern.glb", "hat.glb"]);
+    expect(result.warnings.filter((w) => w.includes("lamp.glb"))).toEqual([
+      'model "lamp.glb" is not drawn (the rest of the room is): with it the room\'s models come to 51000 triangles, 1000 over the 50000 all of a room\'s models can have. Place fewer models, or lighter ones.']);
+  });
+});
+
+describe("a scene that places models", () => {
+  const room = (objects: HomeScene["objects"]): HomeScene => ({ version: 1, room: { size: [6, 3, 6], floor: "#a9825b", walls: "#d9cdb6" }, objects });
+  const fern: HomeModelMeta = { bytes: 2048, triangles: 300, size: [0.6, 1.2, 0.6], min: [-0.3, 0, -0.3] };
+
+  it("a model is one more thing a part can be, placed like a shape of its file's size, and it carries what is put on it", () => {
+    const scene = room([{ id: "fern", model: "fern.glb", at: [1, 0, 1], scale: 2 }, { id: "bird", shape: "box", size: [0.1, 0.1, 0.1], on: "fern" }]);
+    const result = checkHomeScene(scene, { models: new Map([["fern.glb", fern]]) });
+    expect(result).toMatchObject({ ok: true, problems: [], warnings: [], models: { "fern.glb": fern } });
+    const placed = placeScene(scene, new Map([["fern.glb", fern]]));
+    expect(placed.objects[0]!.leaves[0]).toMatchObject({ solid: true, box: { min: [0.4, 0, 0.4], max: [1.6, 2.4, 1.6] } });
+    expect(placed.objects[1]!.frame.t[1]).toBeCloseTo(2.4);
+    // Not drawn: it takes up no room, and what is on it stands at its base.
+    expect(placeScene(scene).objects[0]!.leaves).toEqual([]);
+    expect(renderFloorPlan(scene, new Map([["fern.glb", fern]]))).toContain("model fern.glb 0.6×1.2×0.6 m before scale, 300 triangles");
+    expect(renderFloorPlan(scene)).toContain("model fern.glb (not drawn)");
+  });
+
+  it("one bad model costs only itself: the scene is still good, the rest is drawn, and each warning says why", () => {
+    const scene = room([
+      { id: "desk", shape: "box", size: [1.5, 0.8, 0.8], at: [-1.5, 0, -2] },
+      { id: "fern", model: "fern.glb", at: [1, 0, 1] },
+      { id: "gone", model: "gone.glb", at: [2, 0, 2] },
+      { id: "heavy", model: "heavy.glb", at: [-2, 0, 2] },
+    ]);
+    const result = checkHomeScene(scene, { models: new Map([["fern.glb", fern]]), refusedModels: new Map([["heavy.glb", "it has 20007 triangles, 7 over the 20000 a model can have"]]) });
+    expect(result.ok).toBe(true);
+    expect(result.scene).toEqual(scene);
+    expect(result.problems).toEqual([]);
+    expect(result.models).toEqual({ "fern.glb": fern });
+    expect(result.warnings).toEqual([
+      'objects[2] "gone": model "gone.glb" is not in home/assets/, so it is not drawn (the rest of the room is); put the .glb file there under exactly that name, or remove this part.',
+      'objects[3] "heavy": model "heavy.glb" is in home/assets/ but cannot be used: it has 20007 triangles, 7 over the 20000 a model can have. It is not drawn (the rest of the room is); replace the file, or remove this part.',
+    ]);
+  });
+
+  it("the format: a name, never a folder or an address; one thing at a time; what does nothing is said", () => {
+    const problems = (objects: unknown[]) => checkHomeScene({ ...room([]), objects }).problems.join("\n");
+    for (const name of ["https://example.com/fern.glb", "../fern.glb", "assets/fern.glb", "fern.gltf", "Fern.glb", "fern.glb?x=1", "/etc/fern.glb"]) {
+      expect(problems([{ model: name }])).toContain("is not a model name; it must be a file name in home/assets/");
+    }
+    expect(problems([{ model: "fern.glb", shape: "box" }])).toContain("it is a shape and a model at once");
+    const warnings = checkHomeScene(room([{ id: "fern", model: "fern.glb", size: [1, 1, 1], color: "#ffffff", reactions: [{ when: "working", do: "glow" }, { when: "idle", do: "spin" }] }]),
+      { models: new Map([["fern.glb", fern]]) }).warnings;
+    expect(warnings).toEqual([
+      'objects[0] "fern": size and color do nothing on a model: it has the size and colours of its file; to make it bigger or smaller use "scale" (like "scale": 0.5). Remove them here.',
+      'objects[0] "fern": glow does not change a model (it keeps its file\'s own materials); show, hide, bob, spin, swing and pulse do. Remove it, or put a shape beside the model to glow.',
+    ]);
+  });
+
+  it("a model larger than the room as placed is a warning with its size (one made in other units)", () => {
+    const warnings = checkHomeScene(room([{ id: "huge", model: "fern.glb", at: [0, 0, 0], scale: 10 }]), { models: new Map([["fern.glb", fern]]) }).warnings;
+    expect(warnings).toEqual(['objects[0] "huge": model "fern.glb" is 6 m wide, 12 m high and 6 m deep as placed, larger than the room; the room is 6 m wide (x from -3 to 3), 3 m high and 6 m deep (z from -3 to 3). Make it smaller with "scale" (0.1 to 10; a group around it can scale again).']);
+  });
+
+  it("without the folder's models (a scene checked on its own) nothing about models is said", () => {
+    const result = checkHomeScene(room([{ model: "fern.glb" }]));
+    expect(result).toMatchObject({ ok: true, warnings: [] });
+    expect(result.models).toBeUndefined();
+  });
+});
+
+describe("model files in home/assets/", () => {
+  let root: string, workspace: string, assets: string;
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), "tomo-home-models-")));
+    workspace = join(root, "workspace");
+    assets = join(workspace, "home", "assets");
+    mkdirSync(assets, { recursive: true });
+    mkdirSync(join(workspace, "memory", "private"), { recursive: true });
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  const names = (workspaceDir = workspace) => listHomeAssets(workspaceDir);
+
+  it("lists what can be used with its numbers, and what cannot with the reason", () => {
+    const good = makeGlb({ triangles: 12 });
+    writeFileSync(join(assets, "fern.glb"), good);
+    writeFileSync(join(assets, "heavy.glb"), makeGlb({ triangles: MODEL_LIMITS.triangles + 1 }));
+    writeFileSync(join(assets, "cut.glb"), good.subarray(0, 50));
+    writeFileSync(join(assets, "outside.glb"), makeGlb({ doc: (doc) => { doc.buffers[0].uri = "https://example.com/a.bin"; } }));
+    writeFileSync(join(assets, "Not-A-Name.GLB"), good);
+    const listed = names();
+    expect(listed.models.map(({ name, model }) => [name, model])).toEqual([["fern.glb", { bytes: good.length, triangles: 12, size: [2, 4, 1], min: [10, 0, 0] }]]);
+    expect([...listed.refusedModels.keys()]).toEqual(["cut.glb", "heavy.glb", "outside.glb"]);
+    expect(listed.refusedModels.get("heavy.glb")).toContain("1 over the 20000");
+    writeFileSync(join(assets, "big.glb"), makeGlb({ extra: new Uint8Array(MODEL_LIMITS.fileBytes) }));
+    expect(names().refusedModels.get("big.glb")).toMatch(/^it is 2 MiB, \d+ KiB over the 2 MiB a model file can be$/);
+    rmSync(join(assets, "big.glb"));
+    expect(listed.usable).toEqual([]);
+    expect(readHomeModel(workspace, "fern.glb")).toEqual({ bytes: good, type: "model/gltf-binary" });
+    for (const name of ["heavy.glb", "cut.glb", "outside.glb", "Not-A-Name.GLB", "missing.glb"]) expect(readHomeModel(workspace, name)).toBeUndefined();
+  });
+
+  it("stays inside home/assets/: no path out of it, no link out of it, no hard link", () => {
+    const secret = join(workspace, "memory", "private", "secret.glb");
+    const outside = join(root, "outside.glb");
+    writeFileSync(secret, makeGlb());
+    writeFileSync(outside, makeGlb());
+    symlinkSync(outside, join(assets, "link.glb"));
+    symlinkSync(secret, join(assets, "private.glb"));
+    linkSync(outside, join(assets, "hard.glb"));
+    writeFileSync(join(workspace, "home", "beside.glb"), makeGlb());
+    const listed = names();
+    expect(listed.models).toEqual([]);
+    expect(Object.fromEntries(listed.refusedModels)).toEqual({
+      "hard.glb": "it is a hard link; copy the model in as its own file",
+      "link.glb": "it is a symbolic link; models must be ordinary files",
+      "private.glb": "it is a symbolic link; models must be ordinary files",
+    });
+    for (const name of ["link.glb", "private.glb", "hard.glb", "../beside.glb", "../../memory/private/secret.glb", "..%2Fbeside.glb", "assets/../../beside.glb", outside, "/etc/passwd", "sub/fern.glb", ""]) {
+      expect([name, readHomeModel(workspace, name)]).toEqual([name, undefined]);
+    }
+  });
+
+  it("a linked assets folder, or home folder, has no models", () => {
+    mkdirSync(join(root, "elsewhere", "assets"), { recursive: true });
+    writeFileSync(join(root, "elsewhere", "assets", "fern.glb"), makeGlb());
+    rmSync(assets, { recursive: true });
+    symlinkSync(join(root, "elsewhere", "assets"), assets);
+    expect(names().models).toEqual([]);
+    expect(readHomeModel(workspace, "fern.glb")).toBeUndefined();
+    rmSync(join(workspace, "home"), { recursive: true });
+    symlinkSync(join(root, "elsewhere"), join(workspace, "home"));
+    expect(names().models).toEqual([]);
+    expect(readHomeModel(workspace, "fern.glb")).toBeUndefined();
+  });
+
+  it("a file is read and parsed once, then again only when it changed; serving it parses nothing", () => {
+    const path = join(assets, "fern.glb");
+    writeFileSync(path, makeGlb({ triangles: 3 }));
+    writeFileSync(join(assets, "cut.glb"), Buffer.from("glTF"));
+    const before = modelReads.count;
+    names();
+    expect(modelReads.count - before).toBe(2);
+    for (let i = 0; i < 5; i++) { names(); readHomeModel(workspace, "fern.glb"); readHomeModel(workspace, "cut.glb"); }
+    expect(modelReads.count - before).toBe(2);
+    // The same size and name, other content and time: read again, and the new numbers are served.
+    writeFileSync(path, makeGlb({ triangles: 3, doc: (doc) => { doc.nodes[0].scale = [4, 4, 4]; } }));
+    utimesSync(path, new Date(2_000_000_000_000), new Date(2_000_000_000_000));
+    expect(names().models[0]!.model.size).toEqual([4, 8, 2]);
+    expect(modelReads.count - before).toBe(3);
+  });
+
+  it("the store serves the scene with one bad model: the room as written, the good model listed, nothing fallen back", () => {
+    const good = makeGlb({ triangles: 12 });
+    writeFileSync(join(assets, "fern.glb"), good);
+    writeFileSync(join(assets, "cut.glb"), good.subarray(0, good.length - 1));
+    const scene: HomeScene = { version: 1, name: "With models", room: { size: [6, 3, 6], floor: "#333333", walls: "#eeeeee" },
+      objects: [{ id: "cube", shape: "box" }, { id: "fern", model: "fern.glb", at: [1, 0, 1], scale: 0.2 }, { id: "cut", model: "cut.glb", at: [-1, 0, 1] }, { id: "gone", model: "gone.glb" }] };
+    writeFileSync(join(workspace, "home", "scene.json"), JSON.stringify(scene));
+    const store = new HomeSceneStore({ workspaceDir: workspace, lastGoodPath: join(root, "last-good.json"), pollMs: 60_000 });
+    const view = store.refresh();
+    expect(view.scene).toEqual(scene);
+    expect(view.problems).toBeUndefined();
+    expect(view.starter).toBe(false);
+    expect(view.warnings).toHaveLength(2);
+    expect(view.models).toEqual({ "fern.glb": { bytes: good.length, triangles: 12, size: [2, 4, 1], min: [10, 0, 0], version: expect.stringMatching(/^[a-f0-9]{16}$/) } });
+    // The file put right: a new revision, and both are drawn.
+    const revision = view.revision;
+    writeFileSync(join(assets, "cut.glb"), good);
+    const next = store.refresh();
+    expect(next.revision).not.toBe(revision);
+    expect(Object.keys(next.models!)).toEqual(["fern.glb", "cut.glb"]);
+    // A room without models says nothing of them.
+    writeFileSync(join(workspace, "home", "scene.json"), JSON.stringify({ ...scene, objects: [{ id: "cube", shape: "box" }] }));
+    expect(store.refresh().models).toBeUndefined();
+  });
+
+  it("home_check tells Tomo a model's name and numbers, the room's totals and each refusal, and nothing of what is in the file", async () => {
+    const marker = "SECRET-TEXT-INSIDE-THE-MODEL";
+    const good = makeGlb({ triangles: 12, doc: (doc) => { doc.asset.generator = marker; doc.nodes[0].name = marker; doc.extras = { note: marker }; }, extra: Buffer.from(marker) });
+    writeFileSync(join(assets, "fern.glb"), good);
+    writeFileSync(join(assets, "spare.glb"), makeGlb({ triangles: 1 }));
+    writeFileSync(join(assets, "ext.glb"), makeGlb({ doc: (doc) => { doc.extensionsUsed = [marker, "KHR_draco_mesh_compression"]; doc.asset.copyright = marker; } }));
+    const scene = { version: 1, room: { size: [6, 3, 6], floor: "#333333", walls: "#eeeeee" },
+      objects: [{ id: "fern", model: "fern.glb", scale: 0.2 }, { id: "twin", model: "fern.glb", at: [2, 0, 0], scale: 0.2 }, { id: "ext", model: "ext.glb", at: [-2, 0, 0] }] };
+    writeFileSync(join(workspace, "home", "scene.json"), JSON.stringify(scene));
+    const service = new HomeService({ workspaceDir: workspace, lastGoodPath: join(root, "last.json"), bus: new WatchBus(), pollMs: 60_000 });
+    service.start();
+    try {
+      const tool = buildHomeTools({ workspaceDir: workspace, allowed: () => true, service: () => service }).find((t) => t.name === "home_check")!;
+      for (const brief of [false, true]) {
+        const result = await tool.handler({ brief }, {});
+        const out = result.content.flatMap((c) => c.type === "text" ? [c.text] : []).join("\n");
+        expect(result.content.every((c) => c.type === "text")).toBe(true);
+        expect(out).toContain("home_check: home/scene.json: no problems, 1 warning.");
+        expect(out).toContain(`- fern.glb: ${Math.ceil(good.length / 1024)} KiB, 2×4×1 m (width × height × depth, before scale), 12 triangles; placed 2 times`);
+        expect(out).toContain("- spare.glb: 1 KiB, 2×4×1 m (width × height × depth, before scale), 1 triangle; not placed");
+        expect(out).toContain("- ext.glb: cannot be used: it uses 2 glTF extensions (KHR_draco_mesh_compression, and 1 the home has no name for)");
+        expect(out).toContain(`Drawn in this scene: 24 triangles of 50000, ${Math.ceil(good.length / 1024)} KiB of 6 MiB (one model: at most 20000 triangles and 2 MiB).`);
+        expect(out).toContain('objects[2] "ext": model "ext.glb" is in home/assets/ but cannot be used');
+        expect(out).not.toContain(marker);
+        expect(out.length).toBeLessThan(6000);
+        if (brief) expect(out).toContain("The home shows this scene.");
+      }
+    } finally { service.stop(); }
+    expect(JSON.stringify(checkOptionsFor(names()))).not.toContain(marker);
+  });
+});

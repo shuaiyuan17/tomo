@@ -8,11 +8,11 @@ description: Your home — a small low-poly 3D room the owner opens in the web U
 Your home is one room, drawn in the owner's browser from a file you write:
 
 - `~/.tomo/workspace/home/scene.json` — the scene (the live room).
-- `~/.tomo/workspace/home/assets/` — pictures the scene can hang.
+- `~/.tomo/workspace/home/assets/` — pictures the scene can hang, and 3D model files (`.glb`) it can place.
 
 The room shows what you are doing: who your turn is for, what kind of tool you use, your subagents (as visitors), background tasks, scheduled jobs, trouble, your pet. You do not report any of that; the home reads it by itself. You decide what the room looks like and how it reacts.
 
-**The scene is data, nothing in it runs.** It is shapes, colours, positions, and "when <condition>, do <reaction>" pairs picked from the two closed lists below. There is no code, no script, no URL, no HTML. A sign is drawn as plain text; a picture is only ever an image. Anything outside the format is refused.
+**The scene is data, nothing in it runs.** It is shapes, colours, positions, and "when <condition>, do <reaction>" pairs picked from the two closed lists below. There is no code, no script, no URL, no HTML. A sign is drawn as plain text; a picture is only ever an image; a model file is only ever read as points, colours and images. Anything outside the format is refused.
 
 **A broken file never takes the room down.** The browser keeps showing the last good scene (or the starter room) and lists the problems until you fix them. So you can edit freely, but always check.
 
@@ -46,6 +46,7 @@ Every object, and every part inside one, is exactly one of these (or none of the
 - `shape`: one of {{home:shapes}}. See Shapes below.
 - `kind`: a reusable group you define under `kinds` (a chair, a plant), placed wherever you use it. A kind may use other kinds, but never itself, directly or in a circle.
 - `picture`: a flat panel showing `home/assets/<name>`. `size` is [width, height, thickness].
+- `model`: a ready-made 3D model, `home/assets/<name>.glb`. Optional, for the few things shapes cannot make look right; see Models below.
 - `sign`: a flat panel showing a short line of text. `color` is the text, `background` the panel.
 - `window`: `"window": true` — a flat panel showing the sky outside. You place and size it (`size` is [width, height, thickness], `color` is the frame); the app draws what is in it: the configured city's time of day and weather, or a clear sky by the viewer's clock when no city is set. You cannot paint into a window.
 
@@ -176,6 +177,24 @@ To hang a picture: put an image file in `home/assets/` and name it in a part's `
 - The name must match {{home:asset-name}}: lowercase, no folders, ending `.png`, `.jpg`, `.jpeg`, `.webp` or `.svg`.
 - An ordinary file (not a link), at most {{home:asset-kib}} KiB, and its content must really be that kind of image.
 - Never copy anything from `memory/private/` into the home: the home is shown in the browser.
+
+## Models
+
+A room is built from shapes; that is its look, and it costs almost nothing to draw. When one thing needs to look real (a plant, a lamp, an instrument), you may place a ready-made 3D model instead: put a `.glb` file in `home/assets/` and name it in a part's `model`.
+
+```json
+{ "id": "plant", "model": "fern.glb", "at": [2, 0, -2], "turn": [0, 30, 0], "scale": 0.5 }
+```
+
+- **Placing it**: `at`, `turn`, `scale` and `on` work as on any part. The model stands with the base centre of its bounding box at `at`, wherever its file's own origin is. `size` and `color` do nothing: it has the size and colours of its file, and only `scale` ({{home:scale-range}}) changes its size. A model made in centimetres comes out a hundred times too big; `home_check` warns when one is larger than the room, and a group around it can scale it again.
+- **What you see of it**: `home_check` lists every model file with its name, file size, bounding size in metres and triangle count, and how much of the room's limits the scene uses. That is all you ever need of a model. Never open a `.glb` with a file tool or print it: it is binary, and would only fill your context.
+- **The file**: the name must match {{home:model-name}}. One self-contained binary glTF 2 file with everything embedded: nothing in it may point to another file or an address, and the home never fetches anything for a model. Images inside it must be PNG, JPEG or WebP. No glTF extensions except {{home:model-extensions}}: export without compression (Draco, meshopt), without lights, with plain materials.
+- **Limits**, so the room stays light on a phone:
+{{home:model-limits}}
+- **When a model cannot be used** (missing, too big, too many triangles, damaged, an extension, a link out of the file), only that model is left out: the rest of the room is drawn as usual, and `home_check` warns with the exact reason and by how much it is over. Fix the file (simplify, re-export) or remove the part.
+- **It stands still**: animations in the file are not played. `show`, `hide`, `bob`, `spin`, `swing` and `pulse` work on a model part; `glow` and `tint` do not change it.
+- A model is something to walk around, like a shape. It is not drawn in the app's embedded room yet (the room there is drawn without it).
+- Never copy anything from `memory/private/` into the home.
 
 ## Limits
 

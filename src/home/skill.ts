@@ -1,12 +1,13 @@
 import {
   ASSET_NAME, CONDITIONS, HOME_SCENE_VERSION, MAX_DEPTH, MAX_KINDS, MAX_OBJECTS, MAX_PARTS_PER_NODE, MAX_REACTIONS, MAX_SCENE_BYTES,
-  MAX_SIGN_CHARS, MAX_SPOTS, REACTION_DEFAULTS, REACTIONS, ROOM_MAX, ROOM_MIN, SHAPES, SIGN_VALUES, SIZE_MAX, SMOOTHABLE,
+  MAX_SIGN_CHARS, MAX_SPOTS, MODEL_NAME, REACTION_DEFAULTS, REACTIONS, ROOM_MAX, ROOM_MIN, SHAPES, SIGN_VALUES, SIZE_MAX, SMOOTHABLE,
   MAX_OTHERS, WALK_HEIGHT_LIMITS, WALK_RADIUS_LIMITS, WALK_RULE_FACTOR, WALK_SPEED_LIMITS, WANDER_EVERY_LIMITS, WANDER_SPOT_LIMITS,
 } from "./scene.js";
 import { NAV_PET, NAV_WALKER } from "./nav.js";
 import { ROUNDED_BOX_EDGE } from "./geometry.js";
 import { PET_MOODS } from "./check.js";
 import { MAX_ASSET_BYTES } from "./files.js";
+import { mib, MODEL_EXTENSIONS, MODEL_LIMITS } from "./model.js";
 import { STARTER_SCENE } from "./starter.js";
 
 /**
@@ -85,6 +86,11 @@ function defaultsOf(reaction: typeof REACTIONS[number]): string {
 
 const list = (entries: Array<[string, string]>) => entries.map(([name, words]) => `- \`${name}\`: ${words}`).join("\n");
 
+const MODEL_LIMIT_WORDS: Array<[string, string]> = [
+  ["a model file", `at most ${mib(MODEL_LIMITS.fileBytes)} and ${MODEL_LIMITS.triangles} triangles, with at most ${MODEL_LIMITS.images} images inside`],
+  ["all models in the room", `at most ${MODEL_LIMITS.roomTriangles} triangles, counting a model each time it is placed (a visitor's body: once per seat), and ${mib(MODEL_LIMITS.roomBytes)} of files, each file once`],
+];
+
 export const HOME_SKILL_VALUES: Record<string, () => string> = {
   version: () => String(HOME_SCENE_VERSION),
   shapes: () => SHAPES.map((s) => `\`${s}\``).join(", "),
@@ -98,6 +104,9 @@ export const HOME_SKILL_VALUES: Record<string, () => string> = {
   "pet-moods": () => PET_MOODS.map((m) => `\`${m}\``).join(", "),
   "asset-name": () => `\`${ASSET_NAME.source}\``,
   "asset-kib": () => String(MAX_ASSET_BYTES / 1024),
+  "model-name": () => `\`${MODEL_NAME.source}\`: lowercase, no folders, ending \`.glb\``,
+  "model-extensions": () => MODEL_EXTENSIONS.map((name) => `\`${name}\``).join(", "),
+  "model-limits": () => list(MODEL_LIMIT_WORDS).replace(/^/gm, "  "),
   "limits-depth": () => `${MAX_DEPTH} levels: object → part → part → part`,
   limits: () => list([
     ["scene file", `at most ${MAX_SCENE_BYTES / 1024} KiB`],
@@ -112,6 +121,7 @@ export const HOME_SKILL_VALUES: Record<string, () => string> = {
     ["reactions on one part", `at most ${MAX_REACTIONS}`],
     ["sign text", `at most ${MAX_SIGN_CHARS} characters`],
     ["a picture file", `at most ${MAX_ASSET_BYTES / 1024} KiB`],
+    ...MODEL_LIMIT_WORDS,
   ]),
   "walk-wander": () => list([
     ["walk.speed", `metres a second when it wanders, ${WALK_SPEED_LIMITS.min}–${WALK_SPEED_LIMITS.max}, default ${WALK_SPEED_LIMITS.default}; a move a rule makes goes ${WALK_RULE_FACTOR} times as fast, and takes a few seconds at most however far`],

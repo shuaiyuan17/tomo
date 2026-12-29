@@ -6,7 +6,8 @@ import { bodyConditions, fillSign, girth, holds, partEffects, seatVisitors, visi
 import { MAX_WAITING_DRAWN, waitingPosition } from "../../../../src/home/waiting.js";
 import { layoutKind, layoutScene } from "../layout.js";
 import { buildNodes, redrawSigns, retarget, signPixels, signScaleFor, stepPart, updateSigns, type Built } from "./build.js";
-import { Resources, SIGN_FONT } from "./resources.js";
+import { Resources, SIGN_FONT, type LoadedModel } from "./resources.js";
+import type { SceneModels } from "../layout.js";
 import { drawSky } from "./sky-canvas.js";
 import { skyLight, skyMoves, type Sky } from "../sky.js";
 import { base64Bytes } from "../snapshot.js";
@@ -124,6 +125,8 @@ export class HomeStage {
   private fastUntil = 0;
   private paused = false;
   private disposed = false;
+  /** The models the scene draws (none without a `modelSource`). */
+  private models: SceneModels = {};
   private distance = 12;
   private elevation = 0.5;
   private center = new Vector3();
@@ -155,8 +158,12 @@ export class HomeStage {
     if (changed && this.state && this.home && this.built) { this.placeCharacters(this.state, false); this.invalidate(); }
   }
 
-  /** `assetUrl`: the embedded page is handed its pictures, so one may arrive later. */
-  constructor(canvas: HTMLCanvasElement, private readonly assetUrl: (name: string, revision: string) => string | Promise<string>) {
+  /**
+   * `assetUrl`: the embedded page is handed its pictures, so one may arrive later.
+   * `modelSource`: where a model's objects come from; without one (the embedded page) models are left out.
+   */
+  constructor(canvas: HTMLCanvasElement, private readonly assetUrl: (name: string, revision: string) => string | Promise<string>,
+    private readonly modelSource?: (name: string, version: string) => Promise<LoadedModel>) {
     // Throws without WebGL: the caller says so in words.
     // alpha: the light theme shows the page's own backdrop through a clear canvas (setBackdrop).
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "low-power", alpha: true });
@@ -181,12 +188,14 @@ export class HomeStage {
   }
 
   /** A new scene: everything is built again (characters start where they belong, without walking there). */
-  setScene(home: HomeScene, revision: string): void {
+  setScene(home: HomeScene, revision: string, models: SceneModels = {}): void {
     this.clearWorld();
     this.home = home;
+    this.models = this.modelSource ? models : {};
     this.grids.clear(); this.placement = null; this.walkable.clear();
-    this.resources = new Resources((name) => this.assetUrl(name, revision), () => this.invalidate());
-    const layout = layoutScene(home);
+    const source = this.modelSource, drawn = this.models;
+    this.resources = new Resources((name) => this.assetUrl(name, revision), () => this.invalidate(), source ? (name) => source(name, drawn[name]?.version ?? "") : undefined);
+    const layout = layoutScene(home, undefined, this.models);
     const [w, h, d] = home.room.size;
     this.world = new Group();
     this.world.add(this.roomShell(w, h, d));
@@ -339,7 +348,7 @@ export class HomeStage {
     const character: Character = { key, kind: want.kind, anchor: new Group(), body: null, walker: want.walker, to, toYaw: yaw, plan: null, start: now,
       spot: want.spot, by: want.by, wander: want.wander ?? null, walking: false, appear: immediate ? 1 : 0, leaving: false, task: want.task,
       girth: want.girth ?? 1, toGirth: want.girth ?? 1 };
-    const node = layoutKind(this.home!, want.kind, key);
+    const node = layoutKind(this.home!, want.kind, key, undefined, this.models);
     if (node) {
       character.body = buildNodes([node], this.resources!, this.signScale);
       character.anchor.add(character.body.root);
@@ -431,7 +440,7 @@ export class HomeStage {
     if (!this.home) return null;
     if (!this.grids.has(walker)) {
       try {
-        this.placement ??= placeScene(this.home);
+        this.placement ??= placeScene(this.home, new Map(Object.entries(this.models)));
         this.grids.set(walker, buildNavGrid(this.home, { walker, placement: this.placement }));
       } catch { this.grids.set(walker, null); }
     }

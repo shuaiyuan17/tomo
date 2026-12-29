@@ -31,7 +31,7 @@ function makeBootstrap(cursor = "epoch-1:10", epoch = "epoch-1"): WebBootstrap {
     csrfToken: "csrf-1",
     ownerId: "owner-id",
     setupRequired: false,
-    sessions: [{ id: "owner-id", title: "Owner", kind: "dm", writable: true, lastActiveAt: 1, stats: { contextUsed: 0, contextMax: 0 } }],
+    sessions: [{ id: "owner-id", title: "Owner", kind: "dm", writable: true, lastActiveAt: 1, lastReplyAt: null, stats: { contextUsed: 0, contextMax: 0 } }],
     blocks: [],
     requests: [],
     reactions: {},

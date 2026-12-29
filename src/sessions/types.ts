@@ -173,6 +173,12 @@ export interface SessionEntry {
   channelKey: string;
   createdAt: number;
   lastActiveAt: number;
+  /**
+   * When Tomo last said something this conversation's history shows (ms): a web block's `at`, else its
+   * record's last `said` time or timestamp. Of the key, not the link: a new active entry carries it on.
+   * Only `noteReply` moves it, and only forward. Absent: nothing said yet, or said before this was kept.
+   */
+  lastReplyAt?: number;
   /** Null while active. */
   unlinkedAt: number | null;
   /** When the entry is deleted (unlinkedAt + TTL). Null while active. */

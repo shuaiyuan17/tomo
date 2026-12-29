@@ -1097,6 +1097,9 @@ export class TurnRunner {
       const entry: Handed = { block, at, outgoing, shown: false };
       handed.push(entry);
       entry.shown = await deliverBlock(block, outgoing, (slot, outcome) => { entry.slot = slot; entry.outcome = outcome; }, true, at);
+      // A web client has the words now (its `block` event went out) and the turn's record comes only at
+      // its end. Another channel's block shows in the conversation with its record, which says so itself.
+      if (entry.shown && channelName === "web") this.deps.delivery.replyShown(spec.key, at);
     };
     // Only the web view takes a message back quietly; others keep it. The copy
     // is named by how many shown copies precede it. In an `always` transcript

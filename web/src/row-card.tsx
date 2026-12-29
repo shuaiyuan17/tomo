@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { api, SUBSESSION_GROUPS } from "./api.js";
 import { useTranslation } from "./i18n/index.js";
 import { formatAge, formatDate } from "./i18n/format.js";
+import { plainWords } from "./left-facts.js";
 import { agentModelLabel } from "./model-badge.js";
 import { PullRequestLines } from "./pull-requests.js";
 import { isWorkingState, planStepLook, subsessionAsk, subsessionGroupName, subsessionState, subsessionStateLabel } from "./subsessions.js";
@@ -110,7 +111,7 @@ export function RowCard({ task, tone }: { task: WebSubsession; tone: string }) {
     {ask !== undefined ? <div data-card-ask className="rounded-[12px] bg-warn/[0.1] px-3 py-2.5">
       <p className="m-0 text-[11px] leading-normal font-medium text-warn">{t("subsession.card.asks")}</p>
       <p className="m-0 mt-0.5 text-[13px] leading-relaxed whitespace-pre-line [overflow-wrap:anywhere]">{ask}</p></div>
-      : isOver(task) && task.result ? <p data-card-result className="m-0 text-[13px] leading-relaxed text-foreground/85 [overflow-wrap:anywhere]">{task.result}</p> : null}
+      : isOver(task) && task.result ? <p data-card-result className="m-0 text-[13px] leading-relaxed text-foreground/85 [overflow-wrap:anywhere]">{plainWords(task.result)}</p> : null}
     <CardPlan task={task} />
     {task.pullRequests?.length ? <PullRequestLines list={task.pullRequests} /> : null}
   </div>;

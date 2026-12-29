@@ -108,7 +108,10 @@ describe("operators", () => {
     expect(shown(text, new Set([2]))).toEqual([]);
   });
 
-  it("each mutant applied still parses, and names its site", () => {
+  // One transpile of the file per mutant, on the test's own thread: the tool under test takes the
+  // compiler as it is given. 0.9 s on a CI runner, and under coverage, which counts the compiler's
+  // blocks too, 2.2 s at the median and 4.9 s at worst of eight runs.
+  it("each mutant applied still parses, and names its site", { timeout: 30_000 }, () => {
     const text = readFileSync(join(import.meta.dirname, "../src/tomo-event.ts"), "utf8");
     const mutants = mutantsOf(text);
     expect(mutants.length).toBeGreaterThan(50);

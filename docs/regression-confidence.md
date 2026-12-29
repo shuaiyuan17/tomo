@@ -107,6 +107,7 @@ Extend it when a change:
 - **The macOS workflow and the quarantine job are never required.** The macOS workflow starts only for some paths, and a required check that never starts leaves a PR waiting for good.
 - **"Up to date" is kept on.** A PR that was green on a stale base can turn `main` red, and every PR after it. The cost is that each merge makes the other open PRs stale: update the branch, wait for a run, merge.
 - **When `main` is red, the next merge is its fix** and nothing else merges first.
+- **Not every commit on `main` has a CI run of its own.** A run on `main` that has started finishes; of the merges that land while it runs, only the newest gets a run, and the ones between show as cancelled. Whether a commit is green on `main`, before a release or when looking for what broke it, is read from the newest finished run that contains it. A release does not rest on that reading: `publish.yml` runs the whole of CI on the commit the release names.
 
 ## The nightly deep run
 

@@ -1,0 +1,104 @@
+name: Install browser
+description: A Playwright browser and the system packages it needs, from the cache when it has them.
+
+# The browser was cached already; what took minutes now and then was apt,
+# fetching the browser's system packages (fonts, mostly) from a mirror that
+# sometimes serves at 70 kB/s. The packages are kept too, and put in with no
+# network when they are there.
+
+inputs:
+  browser:
+    description: chromium or webkit
+    default: chromium
+  slow-limit:
+    description: Seconds the browser's download may take on its second try. WebKit's 140 MB took 33 minutes once.
+    default: "900"
+
+runs:
+  using: composite
+  steps:
+    # The packages apt has to add depend on what the runner image ships, so
+    # the image is part of their key; the browser's build only on Playwright's version.
+    - id: key
+      shell: bash
+      run: |
+        echo "playwright=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+        echo "image=${ImageOS:-none}-${ImageVersion:-none}" >> "$GITHUB_OUTPUT"
+
+    - id: browser
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ inputs.browser }}-${{ runner.os }}-${{ steps.key.outputs.playwright }}
+    - id: packages
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cache/playwright-debs/*.deb
+          ~/.cache/playwright-debs/complete
+        key: playwright-debs-${{ inputs.browser }}-${{ steps.key.outputs.image }}-${{ steps.key.outputs.playwright }}
+
+    - name: System packages
+      shell: bash
+      env:
+        BROWSER: ${{ inputs.browser }}
+        KEPT: ${{ steps.packages.outputs.cache-hit }}
+        KEY: ${{ steps.packages.outputs.cache-primary-key }}
+      run: |
+        debs="$HOME/.cache/playwright-debs"
+        # Playwright's own check, no network: it names what is missing and
+        # fails. Kept packages count only when it finds nothing missing.
+        installed() { npx --no-install playwright install-deps --dry-run "$BROWSER"; }
+        if [ "$KEPT" = true ]; then
+          if ls "$debs"/*.deb > /dev/null 2>&1; then sudo dpkg -i "$debs"/*.deb || true; fi
+          if installed; then exit 0; fi
+          echo "::warning::the kept system packages do not cover what the browser needs; fetching them (delete the cache entry $KEY if this repeats)"
+        fi
+        mkdir -p "$debs/partial"
+        printf 'Dir::Cache::archives "%s";\nAPT::Keep-Downloaded-Packages "true";\n' "$debs" | sudo tee /etc/apt/apt.conf.d/99-playwright-debs > /dev/null
+        # As root, so that apt is this command's own child and the limit stops it too.
+        fetch() { sudo env "PATH=$PATH" timeout --kill-after=10 "$1" npx --no-install playwright install-deps "$BROWSER"; }
+        # 5 to 10 s as a rule. The runner's mirror is slow from some
+        # datacentres for minutes on end (616 s at worst for these 22 MB), and
+        # a second connection to it is no faster: the second try asks
+        # Ubuntu's own archive, and has longer than the slowest fetch seen.
+        status=0; fetch 120 || status=$?
+        if [ "$status" != 0 ]; then
+          echo "::warning::the system packages' fetch ended with status $status (124: over its 120 s); trying Ubuntu's own archive"
+          sudo dpkg --configure -a
+          if [ -f /etc/apt/apt-mirrors.txt ]; then sudo sed -i 's|^http://azure\.archive\.ubuntu\.com/ubuntu/|http://archive.ubuntu.com/ubuntu/|' /etc/apt/apt-mirrors.txt; fi
+          fetch 900
+        fi
+        installed
+        sudo chown -R "$(id -u)" "$debs"
+        touch "$debs/complete"
+
+    - name: Browser
+      shell: bash
+      env:
+        BROWSER: ${{ inputs.browser }}
+        SLOW: ${{ inputs.slow-limit }}
+      run: |
+        fetch() { timeout --kill-after=10 "$1" npx --no-install playwright install "$BROWSER"; }
+        # Nothing to fetch when the cache had it. Otherwise seconds as a rule;
+        # the second try has as long as the slowest download seen needs.
+        status=0; fetch 180 || status=$?
+        if [ "$status" != 0 ]; then
+          echo "::warning::the browser's download ended with status $status (124: over its 180 s); trying once more, with up to $SLOW s"
+          fetch "$SLOW"
+        fi
+
+    # Only runs that are not a pull request's write the cache: main's entries
+    # are then never a pull request's work, and a pull request adds none of its own.
+    - if: steps.browser.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ steps.browser.outputs.cache-primary-key }}
+    - if: steps.packages.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cache/playwright-debs/*.deb
+          ~/.cache/playwright-debs/complete
+        key: ${{ steps.packages.outputs.cache-primary-key }}

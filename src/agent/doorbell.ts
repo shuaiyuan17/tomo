@@ -145,18 +145,18 @@ export class Doorbell {
     }
   }
 
-  /** The answer to a message from the app is written: push it. `chat`: where the line goes when a phone missed it. */
-  pushReply(text: string, chat: DeliveryTarget | undefined): void {
+  /** The answer to a message from the app is written: push it. `chat`: where the line goes when a phone missed it. `space`: the space it was asked in. */
+  pushReply(text: string, chat: DeliveryTarget | undefined, space?: string): void {
     if (!this.deps.push?.ready()) return;
-    this.push({ text, reply: true }, chat && this.deps.mode() !== "app-only"
+    this.push({ text, reply: true, ...(space ? { space } : {}) }, chat && this.deps.mode() !== "app-only"
       ? { with: "line", send: () => this.schedule(chat.channel, chat.chatId) }
       : { with: "nothing", send: () => {} });
   }
 
   /** A notice recorded in a conversation with no chat (a space): pushed to a registered phone, never sent to a chat. */
-  pushAlone(text: string): void {
+  pushAlone(text: string, space: string): void {
     if (!this.deps.push?.ready()) return;
-    this.push({ text }, { with: "nothing", send: () => {} });
+    this.push({ text, space }, { with: "nothing", send: () => {} });
   }
 
   private push(message: Parameters<PushBell["ring"]>[0], fallback: ChatFallback): void {

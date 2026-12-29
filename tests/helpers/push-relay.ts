@@ -16,7 +16,7 @@ export interface ReceivedPush {
   /** The request's body as it came, for what must not be in it. */
   raw: string;
   /** What the phone shows; undefined: nothing was sealed, or it did not open. */
-  note?: { v: number; ts: number; body: string; title?: string; task?: string };
+  note?: { v: number; ts: number; body: string; title?: string; task?: string; space?: string };
 }
 
 export function fakePhone(): FakePhone {

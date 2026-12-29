@@ -30,6 +30,7 @@ import {
 } from "./helpers/agent-harness.js";
 import { log } from "../src/logger.js";
 import { fakePhone, startFakeRelay } from "./helpers/push-relay.js";
+import { webSessionId } from "../src/web/owner.js";
 import { FABRICATED_MARKER_NOTICE, formatInboundStamp } from "../src/agent/inbound-markers.js";
 
 installAgentTestHooks();
@@ -334,17 +335,43 @@ describe("the reply to the owner's message", () => {
     await agent.stop();
   });
 
-  it("in a space of the owner's: no push, and the space is not where the owner last wrote from", async () => {
+  it("to a message from the app in a space: a push that names the space, and the space is not where the owner last wrote from", async () => {
     const { agent, tg, web } = await setup();
     const space = agentInternals(agent).spaces.create("Rewrite");
     mockSdk.responseFn = () => "in the space";
     await web.simulateMessage(makeMsg({ id: "00000000-0000-4000-9000-000000000001", chatId: `space:${space.id}`, text: "hi", client: "ios" }));
     await drainQueue(agent);
+    await settle(agent);
+    expect(texts(web)).toEqual(["in the space"]);
+    expect(relay.pushes.map((push) => push.note)).toEqual([expect.objectContaining({ body: "in the space", space: webSessionId(`space:${space.id}`) })]);
+    // A phone that missed it gets no line in a chat: a space has none.
+    expect(texts(tg)).toEqual([]);
     await agent.toolPorts.send.sendToSession("owner", "news");
+    await settle(agent);
+    expect(relay.pushes).toHaveLength(1);
+    expect(texts(tg)).toEqual(["news"]);
+    await agent.stop();
+  });
+
+  it("to a message from the web UI in a space: no push", async () => {
+    const { agent, web } = await setup();
+    const space = agentInternals(agent).spaces.create("Rewrite");
+    mockSdk.responseFn = () => "in the space";
+    await web.simulateMessage(makeMsg({ id: "00000000-0000-4000-9000-000000000002", chatId: `space:${space.id}`, text: "hi" }));
+    await drainQueue(agent);
     await settle(agent);
     expect(texts(web)).toEqual(["in the space"]);
     expect(relay.pushes).toEqual([]);
-    expect(texts(tg)).toEqual(["news"]);
+    await agent.stop();
+  });
+
+  it("to a message in the owner's own conversation: the push names no space", async () => {
+    const { agent, web } = await setup();
+    mockSdk.responseFn = () => "at seven";
+    await write(agent, web, "ios");
+    await settle(agent);
+    expect(relay.pushes).toHaveLength(1);
+    expect(relay.pushes[0]!.note).not.toHaveProperty("space");
     await agent.stop();
   });
 });

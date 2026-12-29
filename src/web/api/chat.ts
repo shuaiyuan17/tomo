@@ -18,8 +18,8 @@ function isStoppable(deps: RequestContext["deps"], sessionId: string): boolean {
 }
 
 export function sessions({ deps, res }: RequestContext): void {
-  const { sessions, ownerId, setupRequired } = deps.data.catalog();
-  json(res, 200, { sessions, ownerId, setupRequired });
+  const { sessions, ownerId, setupRequired, spacesUnreadable } = deps.data.catalog();
+  json(res, 200, { sessions, ownerId, setupRequired, ...(spacesUnreadable ? { spacesUnreadable } : {}) });
 }
 
 export async function history({ deps, res, url, params }: RequestContext): Promise<void> {

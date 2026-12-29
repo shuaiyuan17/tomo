@@ -88,6 +88,18 @@ describe("a space", () => {
     expect(catalog.sessions.find((s) => s.id === spaceId)).not.toHaveProperty("icon");
     expect(catalog.sessions.find((s) => s.id === spaceId)).not.toHaveProperty("pinned");
     expect(catalog.keys.get(spaceId)).toBe(SPACE);
+    expect(catalog).not.toHaveProperty("spacesUnreadable");
+  });
+
+  it("says so when the spaces' list cannot be read, instead of listing none as if there were none", () => {
+    new SpaceStore(mockConfig.tomoHome).create("Rewrite");
+    const data = () => new WebData({ ...mockConfig, owner: mockConfig.owner }).catalog();
+    expect(data().sessions.filter((s) => s.kind === "space")).toHaveLength(1);
+    writeFileSync(join(spacesDir(mockConfig.tomoHome), "spaces.json"), "{ not json");
+    const broken = data();
+    expect(broken.sessions.filter((s) => s.kind === "space")).toEqual([]);
+    expect(broken.spacesUnreadable).toBe(true);
+    expect(broken.sessions.some((s) => s.kind === "dm")).toBe(true);
   });
 
   it.each([["a space", SPACE, spaceId], ["the owner's DM", "dm:owner", undefined]])("a message written there counts as the owner's: %s", async (_name, key, targetId) => {

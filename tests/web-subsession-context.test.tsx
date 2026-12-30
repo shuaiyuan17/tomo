@@ -41,12 +41,15 @@ const choose = (tab: "status" | "talk") => act(async () => { q(`subsession-tab-$
 
 // How full an opened task's context window is: at the foot of what the task is now, and on its state line once it is filling up.
 describe("a task's context usage in its opened view", () => {
-  it("is with what the task runs on, at the foot of what it is now, not on the state line", async () => {
-    await open(task({ context: { used: 222_000, max: 1_000_000 } }), { conversation: [{ seq: 1, at: 5, from: "owner", kind: "message", text: "Go on" }] });
+  it("is at the foot of what the task is now, not on the state line; the model is in the header", async () => {
+    await open(task({ context: { used: 222_000, max: 1_000_000 } }), { checkpoint: "Branch pushed", conversation: [{ seq: 1, at: 5, from: "owner", kind: "message", text: "Go on" }] });
     expect(q("subsession-context")).toBeNull();
-    expect(q("subsession-status-scroll")!.querySelector("[data-status-parts]")!.lastElementChild).toBe(q("subsession-runs-on"));
-    expect(q("subsession-runs-on")!.textContent).toContain("Context: 222k / 1M");
-    expect(q("subsession-runs-on")!.textContent).toContain("Opus 5.5");
+    expect(q("subsession-status-scroll")!.querySelector("[data-status-parts]")!.lastElementChild).toBe(q("subsession-foot"));
+    expect(q("subsession-foot")!.textContent).toBe("BriefContext: 222k / 1M");
+    expect(q("subsession-model")!.textContent).toBe("Opus 5.5");
+    expect(q("subsession-model")!.closest("[data-testid=subsession-status-scroll], [data-testid=subsession-scroll]")).toBeNull();
+    // What a task noted for itself is not its reader's.
+    expect(host.textContent).not.toContain("Branch pushed");
   });
 
   it("is said nowhere when the server sends no reading (an older one, a task that has not run)", async () => {
@@ -149,7 +152,8 @@ describe("an opened task's page", () => {
   const tab = () => host.querySelector("[role=tab][aria-selected=true]")!.firstChild!.textContent;
   const last = () => host.querySelector("[data-testid=subsession-scroll] > ol > li:last-child")!;
   const report = () => q("subsession-report")!;
-  const pill = (round: number) => report().querySelector<HTMLElement>(`[data-report-pill="${round}"]`)!;
+  const foot = (label: RegExp) => [...q("subsession-foot")!.querySelectorAll("button")].find((el) => label.test(el.textContent ?? ""));
+  const earlier = () => [...host.querySelectorAll<HTMLElement>("[data-testid=subsession-earlier-report]")];
   const said = [{ seq: 1, at: 5, from: "owner" as const, kind: "message" as const, text: "Go on" }];
   const done = task({ status: "finished", working: false });
   const first = { report: "All done.", reportRound: 1, reportAfter: 1, conversation: said };
@@ -159,16 +163,19 @@ describe("an opened task's page", () => {
     await act(async () => { box.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
   };
 
-  it("of a finished task opens on what it is now: its report first, the steps behind it in one line, its brief; the conversation has a marker where the report was made, not its text", async () => {
+  it("of a finished task opens on what it is now: its report first, the steps behind it in one line, its foot; the conversation has a marker where the report was made, not its text", async () => {
     await open(done, { ...first, doneSteps: [{ at: 2, text: "Read the README", result: "It is a CLI" }] });
     expect(tab()).toBe("Now");
-    expect(status()).toEqual(["subsession-report", "subsession-steps", "subsession-brief", "subsession-runs-on"]);
+    expect(status()).toEqual(["subsession-report", "subsession-plan", "subsession-foot"]);
     expect(report().textContent).toContain("All done.");
-    // One report: nothing to choose between.
-    expect(report().querySelector("[data-report-pill]")).toBeNull();
-    expect(q("subsession-steps")!.textContent).toBe("Steps so far1 step done");
-    await press(q("subsession-steps")!.querySelector("button"));
-    expect(q("subsession-steps")!.textContent).toContain("Read the README · It is a CLI");
+    const steps = q("subsession-status")!.querySelector("[data-testid=subsession-plan]")!;
+    expect(steps.textContent).toBe("1 step done");
+    await press(steps.querySelector("button"));
+    expect(steps.textContent).toContain("Read the README");
+    // One report, on top: the foot has the brief alone.
+    expect(q("subsession-brief")).toBeNull();
+    expect(q("subsession-foot")!.querySelectorAll("button")).toHaveLength(1);
+    await press(q("subsession-foot")!.querySelector("button"));
     expect(q("subsession-brief")!.textContent).toContain("Read it and say what it is for.");
     expect(talk()).toEqual(["owner", "report"]);
     expect(last().textContent).toContain("Report 1");
@@ -207,7 +214,7 @@ describe("an opened task's page", () => {
     await press(now.querySelector("button"));
     expect(q("subsession-now-plan")).toBeNull();
     // What it is now starts with the plan: the steps done in one line.
-    expect(status()).toEqual(["subsession-plan", "subsession-brief", "subsession-runs-on"]);
+    expect(status()).toEqual(["subsession-plan", "subsession-foot"]);
     const plan = q("subsession-status")!.querySelector<HTMLElement>("[data-testid=subsession-plan]")!;
     expect(plan.textContent).toContain("1 step done");
     expect(plan.textContent).not.toContain("Read the README");
@@ -222,12 +229,28 @@ describe("an opened task's page", () => {
     expect(plan.textContent).toContain("27/28");
     expect(plan.textContent).not.toContain("Latest");
     await press(plan.querySelector("button"));
-    expect(plan.textContent).toContain("Latest 1");
+    expect(plan.textContent).toContain("Latest 1 step");
   });
-  it("with nothing said yet, opens on what it is now: the brief is all there is, and the conversation says it is empty", async () => {
+  it("the steps done are a line each, which opens to what came of it; one with nothing more to say does not open; earlier rounds' stand apart, in the same fold", async () => {
+    await open(task({ progress: { done: 2, total: 3 } }), { doneSteps: [{ at: 1, text: "Read the README", earlier: true }, { at: 2, text: "Measure", result: "61 minutes" }, { at: 3, text: "Tidy" }], plan: [{ text: "Send it", status: "in_progress" }] });
+    const plan = q("subsession-status")!.querySelector<HTMLElement>("[data-testid=subsession-plan]")!;
+    const fold = plan.querySelector("button")!;
+    expect(fold.textContent).toBe("2 steps done · earlier rounds");
+    await press(fold);
+    const round = (name: string) => plan.querySelector(`[data-round=${name}]`)!;
+    expect(round("earlier").textContent).toBe("Earlier roundsDone: Read the README");
+    expect(round("this").textContent).toBe("This roundDone: MeasureDone: Tidy");
+    expect(plan.querySelectorAll("ol button")).toHaveLength(1);
+    const step = round("this").querySelector("button")!;
+    expect(step.getAttribute("aria-expanded")).toBe("false");
+    await press(step);
+    expect(round("this").querySelector("button")!.getAttribute("aria-expanded")).toBe("true");
+    expect(round("this").textContent).toContain("61 minutes");
+  });
+  it("with nothing said yet, opens on what it is now: its foot is all there is, and the conversation says it is empty", async () => {
     await open(task());
     expect(tab()).toBe("Now");
-    expect(status()).toEqual(["subsession-brief", "subsession-runs-on"]);
+    expect(status()).toEqual(["subsession-foot"]);
     expect(talk()).toEqual(["nothing"]);
     expect(q("subsession-now")).toBeNull();
   });
@@ -275,24 +298,26 @@ describe("an opened task's page", () => {
     expect(q("subsession-unseen")).toBeNull();
     expect(report().dataset.round).toBe("2");
     expect(report().textContent).toContain("Done again.");
-    expect([...report().querySelectorAll("[data-report-pill]")].map((el) => [el.textContent, el.getAttribute("aria-pressed")])).toEqual([["Report 2", "true"], ["Report 1", "false"]]);
-    // A third comes while the second is being read: the second stays, and the third is offered beside it.
+    await press(foot(/^1 earlier report$/));
+    expect(earlier().map((el) => el.dataset.report)).toEqual(["r1"]);
+    // A third comes while the second is being read: the second stays, and the third is offered over it.
     const three = { conversation, report: "Third time.", reportRound: 3, reportAfter: 2, pastReports: [...two.pastReports, { round: 2, after: 2, text: "Done again." }] };
     await reads({ ...done, revision: 5 }, three);
     expect(report().dataset.round).toBe("2");
     expect(report().textContent).toContain("Done again.");
     expect(report().textContent).not.toContain("Third time.");
-    expect(pill(3).textContent).toBe("Report 3New report");
+    expect(q("subsession-offer")!.textContent).toBe("New report");
     expect(q("subsession-unseen")).toBeNull();
-    // An older one chosen by hand stays as well, through a fourth.
-    await press(pill(1));
-    expect(report().textContent).toContain("All done.");
+    // A fourth: the second stays, and the fourth is the one offered; the third is among the earlier ones.
     await reads({ ...done, revision: 6 }, { conversation, report: "Fourth.", reportRound: 4, reportAfter: 2, pastReports: [...three.pastReports, { round: 3, after: 2, text: "Third time." }] });
-    expect(report().dataset.round).toBe("1");
-    expect(pill(4).textContent).toBe("Report 4New report");
-    await press(pill(4));
+    expect(report().dataset.round).toBe("2");
+    expect(earlier().map((el) => el.dataset.report)).toEqual(["r3", "r1"]);
+    await press(earlier()[1]!.querySelector("button"));
+    expect(earlier()[1]!.textContent).toContain("All done.");
+    await press(q("subsession-offer"));
     expect(report().textContent).toContain("Fourth.");
-    expect(pill(4).textContent).toBe("Report 4");
+    expect(q("subsession-offer")).toBeNull();
+    expect(earlier().map((el) => el.dataset.report)).toEqual(["r3", "r2", "r1"]);
     // Opened again: the latest.
     await open({ ...done, revision: 6 }, { conversation, report: "Fourth.", reportRound: 4, reportAfter: 2, pastReports: [...three.pastReports, { round: 3, after: 2, text: "Third time." }] });
     expect(report().dataset.round).toBe("4");

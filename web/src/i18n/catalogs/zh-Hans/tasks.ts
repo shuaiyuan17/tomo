@@ -38,7 +38,6 @@ export const tasks = {
     short: { background: "后台" }, card: { asks: "要你做的", ago: "{{age}}前", justNow: "刚刚", more_other: "后面还有 {{count}} 步" },
     conversation: "和 {{id}} 的对话",
     you: "你", tag: { ask: "提问", notify: "通知" }, report: "报告", numberedReport: "第 {{round}} 份报告",
-    checkpoint: { heading: "检查点" },
     pullRequest: {
       heading: "Pull request", kind: { github: "Pull request {{number}}", gitlab: "Merge request {{number}}" },
       state: { open: "进行中", draft: "草稿", merged: "已合并", closed: "已关闭" },
@@ -51,9 +50,8 @@ export const tasks = {
       reading: "上下文：{{reading}}",
       compacted: "压缩过：{{sizes}}", compactedNoSizes: "压缩过",
     },
-    plan: { heading: "计划", inProgress: "进行中", pending: "未开始", done: "已完成", left: "没做", count: "已完成 {{done}}/{{total}} 步", doneSteps_other: "做完 {{count}} 步", latest: "最近 {{count}} 步" },
-    split: { status: "现状", talk: "对话", reports: "报告", planChanged: "改了计划", pastSteps: "做过的步骤", stepOf: "第 {{at}} / {{total}} 步", newPlan: "新计划", asksYou: "有问题等你回答", empty: "还没有对话。" },
-    history: { someDone: "做完 {{done}}/{{total}} 步" },
+    plan: { heading: "计划", inProgress: "进行中", pending: "未开始", done: "已完成", left: "没做", count: "已完成 {{done}}/{{total}} 步", doneSteps_other: "做完 {{count}} 步", latest_other: "最近 {{count}} 步", earlier: "前几轮", andEarlier: "{{steps}} · 前几轮", thisRound: "这一轮" },
+    split: { status: "现状", talk: "对话", planChanged: "改了计划", earlierReports_other: "更早的 {{count}} 份报告", stepOf: "第 {{at}} / {{total}} 步", newPlan: "新计划", asksYou: "有问题等你回答", empty: "还没有对话。" },
     looking: "在看", newReport: "新报告",
     updates: {
       planChanged: "计划调整：{{reason}}", withReason: "{{label}}：{{reason}}", heading: "决定与进展", more: "全部显示（{{count}}）", fewer: "收起",

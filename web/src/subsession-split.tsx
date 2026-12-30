@@ -8,8 +8,8 @@ import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 import { StatusMark, subsessionMark } from "./status-mark.js";
 import { StoryScroll } from "./story-scroll.js";
 import { isWorkingState, subsessionState } from "./subsessions.js";
-import { Ask, Brief, Checkpoint, EarlierReport, Entry, PastSteps, PlanCard, ReportCard, RunsOn, Section, Updates, When, numbered } from "./task-story-view.js";
-import { livePlan, nowOf, reportKey, reportsOf, storyEnded, talkLines, type Marker, type Now, type Plan, type StoryReport } from "./task-story.js";
+import { Ask, Entry, Foot, PlanCard, ReportCard, Updates, When, numbered, type FootPanel } from "./task-story-view.js";
+import { nowOf, planOf, reportKey, reportsOf, storyEnded, talkLines, type Marker, type Now, type Plan, type StoryReport } from "./task-story.js";
 import { useTranslation } from "./i18n/index.js";
 
 /**
@@ -26,7 +26,7 @@ type Where = "top" | "end" | { report: string };
 const SPLIT_WIDE = 620;
 const NOTHING = { items: [] } as const;
 const scrollTo = (el: HTMLElement, top: number) => { if (Math.abs(el.scrollTop - top) >= 1) el.scrollTop = top; };
-/** A report with this little above it (what it asks, the other reports' numbers) is shown with that: from the top. */
+/** A report with this little above it (what it asks) is shown with that: from the top. */
 const NEAR_TOP = 120;
 /** The line at the top of a part, and how far under the part's top it begins. */
 interface Line { line: Element; by: number; width: number }
@@ -55,34 +55,22 @@ function place(part: HTMLElement, where: Where | Line | number): HTMLElement {
 }
 
 /**
- * What the task is now, top to bottom by what its reader wants first. Ended: what it asks of the owner
- * and its report (the latest; earlier ones a press away, in place). At work: its plan, then its reports
- * each in a line. Under either: what it decided, the steps behind it in one line, its brief.
+ * What the task is now, top to bottom by what its reader wants first: what it asks of the owner; its report
+ * (the latest) unless a plan is under way; its plan, once; what it decided; and in one small line its brief,
+ * its earlier reports and its context.
  */
-function StatusBody({ id, task, detail, plan, asks, running, button, reports, shown, fresh, onShow }: { id: string; task: WebSubsession; detail: WebSubsessionDetail; /** None while a report it would take the place of is being read. */ plan: Plan | undefined; asks: string | undefined; running: boolean; button: ReactNode;
-  reports: readonly StoryReport[]; /** The report shown whole: under a plan, the opened one of their lines. */ shown: StoryReport | undefined; /** One that came while another was being read (its key). */ fresh: string | undefined; onShow: (report: StoryReport) => void }) {
-  const { t } = useTranslation("tasks");
+function StatusBody({ id, detail, plan, asks, running, button, report }: { id: string; detail: WebSubsessionDetail; plan: Plan | undefined; asks: string | undefined; running: boolean; button: ReactNode; report: ReturnType<typeof useReports> }) {
   /** What was asked stays, greyed, once it is answered: its reader's place does not jump. */
   const [asked, setAsked] = useState<{ text: string; of: string | undefined }>();
-  const latest = reports[0] ? reportKey(reports[0]) : undefined;
+  const { latest, lead } = report;
   if (asks !== undefined && (asked?.text !== asks || asked.of !== latest)) setAsked({ text: asks, of: latest });
   const ask = asks !== undefined ? asks : asked && asked.of === latest && storyEnded(detail) ? asked.text : undefined;
   return <div data-status-parts className="flex flex-col gap-4">
     {ask !== undefined ? <Ask text={ask} asks={asks !== undefined} button={button} /> : null}
+    {lead ? <div data-testid="subsession-report" data-round={lead.round} data-report={reportKey(lead)}><ReportCard id={id} report={lead} title={numbered(lead)} /></div> : null}
     {plan ? <PlanCard plan={plan} running={running} /> : null}
-    {!plan && shown ? <section aria-label={t("subsession.split.reports")} data-testid="subsession-report" data-round={shown.round} data-report={reportKey(shown)}>
-      {reports.length > 1 ? <div className="mb-1.5 flex flex-wrap items-center gap-1" role="group" aria-label={t("subsession.split.reports")}>
-        {reports.map((each) => <button key={reportKey(each)} type="button" data-report-pill={each.round ?? ""} aria-pressed={each === shown} onClick={() => onShow(each)}
-          className={cn("flex h-6 cursor-pointer items-center gap-1 rounded-[8px] px-2 text-meta tabular-nums transition-colors", each === shown ? "bg-selected font-medium text-foreground" : "text-muted-foreground hover:bg-hover hover:text-foreground")}>
-          {numbered(each)}{fresh === reportKey(each) && each !== shown ? <><span aria-hidden="true" className="size-1.5 rounded-full bg-warn" /><span className="sr-only">{t("subsession.newReport")}</span></> : null}</button>)}
-      </div> : null}
-      <ReportCard id={id} report={shown} title={numbered(shown)} /></section> : null}
     <Updates updates={detail.updates} compactions={detail.compactions} />
-    {plan && reports.length > 0 ? <Section title={t("subsession.split.reports")} testId="subsession-reports"><div className="flex flex-col gap-1">{reports.map((each) => <div key={reportKey(each)} data-report={reportKey(each)}><EarlierReport id={id} report={each} open={each === shown} onToggle={() => onShow(each)} plain /></div>)}</div></Section> : null}
-    <PastSteps detail={detail} />
-    <Brief detail={detail} />
-    <Checkpoint detail={detail} />
-    <RunsOn task={task} detail={detail} />
+    <Foot id={id} detail={detail} reports={report.earlier} panel={report.panel} opened={report.opened} led={report.led} onPanel={report.toggle} onReport={report.show} />
   </div>;
 }
 
@@ -169,37 +157,50 @@ function useWide(): [React.RefObject<HTMLDivElement | null>, boolean] {
 }
 
 /**
- * Which report is shown whole, and whether the reports or the plan have the top of the first part. With
- * no plan: the latest, unless its reader chose another. Under a plan each is a line, and the one chosen is
- * open. A report is never taken from under its reader (`seen`: the first part is in sight): a newer one
- * is offered beside the one being read (`fresh`), and a plan that comes as the task goes back to work
- * waits (`held`) until it is taken or the part is left. What comes while the part is out of sight is
- * shown there, and said on its tab (`unseen`).
+ * Which report has the top of the first part, and what is open at its foot. With no plan under way: the
+ * latest. A report is never taken from under its reader (`seen`: the first part is in sight): the one on top
+ * stays there (`pinned`) as a newer one comes, which is offered over it (`fresh`), as it is over an earlier one
+ * read at the foot; and a plan that comes as the task goes back to work waits under it (`held`) until it is
+ * taken or the part is left. What comes while the part is out of sight is shown there, and said on its tab (`unseen`).
  */
-interface Reports { detail: WebSubsessionDetail | undefined; latest: string | undefined; plan: boolean; chosen: string | undefined; fresh: string | undefined; unseen: boolean; held: boolean }
-const NO_REPORTS: Reports = { detail: undefined, latest: undefined, plan: false, chosen: undefined, fresh: undefined, unseen: false, held: false };
+interface Reports { detail: WebSubsessionDetail | undefined; latest: string | undefined; live: boolean; pinned: string | undefined; fresh: string | undefined; unseen: boolean; held: boolean;
+  /** At the foot: what is open, the report open there, and how often one was led to from elsewhere. */ panel: FootPanel | undefined; opened: string | undefined; led: number }
+const NO_REPORTS: Reports = { detail: undefined, latest: undefined, live: false, pinned: undefined, fresh: undefined, unseen: false, held: false, panel: undefined, opened: undefined, led: 0 };
 /** What a new reading changes, by what its reader had before them when it came. */
-function reread(old: Reports, detail: WebSubsessionDetail, latest: string | undefined, plan: boolean, seen: boolean): Reports {
-  const reading = seen && !!old.detail && ((old.latest !== undefined && (!old.plan || old.held)) || old.chosen !== undefined);
-  const held = plan && seen && (old.held || (!old.plan && reading));
-  if (!old.detail || latest === undefined || latest === old.latest) return { ...old, detail, latest, plan, held };
-  return reading && old.latest !== undefined ? { ...old, detail, latest, plan, held, chosen: old.chosen ?? old.latest, fresh: latest }
-    : { ...old, detail, latest, plan, held, chosen: undefined, unseen: !seen };
+function reread(old: Reports, detail: WebSubsessionDetail, latest: string | undefined, live: boolean, seen: boolean): Reports {
+  const onTop = seen && !!old.detail && old.latest !== undefined && (!old.live || old.held);
+  const next = { ...old, detail, latest, live, held: live && onTop };
+  if (!old.detail || latest === undefined || latest === old.latest) return next;
+  if (onTop) return { ...next, pinned: old.pinned ?? old.latest, fresh: latest };
+  return { ...next, pinned: undefined, fresh: seen && old.panel === "reports" && old.opened !== undefined ? latest : undefined, unseen: !seen };
 }
-function useReports(detail: WebSubsessionDetail | undefined, reports: readonly StoryReport[], plan: boolean, seen: boolean) {
+const released = (old: Reports): Reports => ({ ...old, held: false, pinned: undefined, fresh: undefined });
+function useReports(detail: WebSubsessionDetail | undefined, reports: readonly StoryReport[], plan: Plan | undefined, seen: boolean) {
+  const live = !!plan?.live;
   const [state, setState] = useState(NO_REPORTS);
   const latest = reports[0] ? reportKey(reports[0]) : undefined;
-  const now = detail && state.detail !== detail ? reread(state, detail, latest, plan, seen) : state.held && !seen ? { ...state, held: false } : state;
+  const now = detail && state.detail !== detail ? reread(state, detail, latest, live, seen) : state.held && !seen ? released(state) : state;
   if (now !== state) setState(now);
-  const { chosen, fresh } = now;
-  const top = reports.length > 0 && (!plan || now.held);
-  const shown = reports.find((each) => reportKey(each) === chosen) ?? (top ? reports[0] : undefined);
-  const choose = (key: string | undefined, taken: string) => setState((old) => ({ ...old, chosen: key, fresh: old.fresh === taken ? undefined : old.fresh }));
-  /** Shows `report`; under a plan a second press closes its line. */
-  const show = (report: StoryReport) => { const key = reportKey(report); choose(top ? (key === latest ? undefined : key) : key === chosen ? undefined : key, key); };
-  const open = (report: StoryReport) => { const key = reportKey(report); choose(top && key === latest ? undefined : key, key); };
-  const offered = top ? reports.find((each) => reportKey(each) === fresh && each !== shown) : undefined;
-  return { top, shown, fresh, offered, unseen: now.unseen, held: now.held, show, open, seen: () => setState((old) => old.unseen ? { ...old, unseen: false } : old), release: () => setState((old) => ({ ...old, held: false })) };
+  const { pinned, fresh, panel, opened, held, unseen, led } = now;
+  const top = !live || held;
+  const kept = reports.find((each) => reportKey(each) === pinned);
+  const lead = top ? kept ?? reports[0] : undefined;
+  const offered = top && fresh !== undefined && fresh === latest && (pinned === undefined || !!kept);
+  const taken = () => setState((old) => ({ ...old, pinned: undefined, fresh: undefined }));
+  return { latest, lead, /** What the first part begins with, by name: its report, else the plan under way. */ first: lead ? reportKey(lead) : live ? "plan" : "", offered, held, unseen, panel, opened, led, taken,
+    /** Those not on top, newest first; one that is offered is not among them yet. */
+    earlier: reports.filter((each) => each !== lead && !(offered && reportKey(each) === fresh)),
+    toggle: (name: FootPanel) => setState((old) => ({ ...old, panel: old.panel === name ? undefined : name })),
+    show: (report: StoryReport) => { const key = reportKey(report); setState((old) => ({ ...old, opened: old.opened === key ? undefined : key })); },
+    /** Led to from elsewhere: on top when it can be there, else open at the foot. */
+    open: (report: StoryReport) => {
+      const key = reportKey(report);
+      if (top && key === latest) taken();
+      else if (report !== lead) setState((old) => ({ ...old, panel: "reports", opened: key, led: old.led + 1 }));
+    },
+    /** Its reader is at the top, where the one offered over an earlier report is. */
+    atTop: () => { if (fresh !== undefined && pinned === undefined) taken(); },
+    seen: () => setState((old) => old.unseen ? { ...old, unseen: false } : old), release: () => setState(released) };
 }
 
 /**
@@ -264,11 +265,10 @@ function useParts(first: Tab | undefined, [tab, setChosen]: readonly [Tab, (tab:
 /** Where a press leads: a marker of the conversation, the line over it, and what is offered over a report being read (shown from the top when taken). */
 function leads(report: ReturnType<typeof useReports>, go: (part: Tab, where?: Where, focus?: boolean) => void, says: { report: string; plan: string }) {
   const toReport = (shown: StoryReport) => { report.open(shown); go("status", { report: reportKey(shown) }, true); };
-  const { offered } = report;
   return {
     openMarker: (marker: Marker) => { if (marker.kind === "report") toReport(marker.report); else go("status", "top", true); },
     onNow: (line: Now) => { if (line.kind === "question") go("talk", "end", true); else if (line.kind === "report") toReport(line.report); else go("status", "top", true); },
-    offer: offered ? { label: says.report, take: () => { report.show(offered); go("status", "top", true); } }
+    offer: report.offered ? { label: says.report, take: () => { report.taken(); go("status", "top", true); } }
       : report.held ? { label: says.plan, take: () => { report.release(); go("status", "top", true); } } : undefined,
   };
 }
@@ -279,8 +279,6 @@ function useTab(first: Tab | undefined): readonly [Tab, (tab: Tab) => void] {
   if (first && !chosen) setChosen(first);
   return [chosen ?? "status", setChosen];
 }
-/** What leads the first part: the plan, else the report shown whole. */
-const leadOf = (report: ReturnType<typeof useReports>, plan: boolean): string => plan && !report.held ? "plan" : report.shown ? reportKey(report.shown) : "";
 const firstPart = (detail: WebSubsessionDetail, asks: string | undefined, sending: readonly string[]): Tab => storyEnded(detail) || asks !== undefined || (detail.conversation.length === 0 && sending.length === 0) ? "status" : "talk";
 
 /** The two parts as tabs. On each, what waits there unseen: a report that came, a question the task asks. */
@@ -310,12 +308,12 @@ export function SplitPage({ id, task, detail, note, asks, running, button, tail,
   const talkRef = useCallback((el: HTMLDivElement | null) => { talk.current = el; talkGutter(el); }, [talkGutter]);
   const lines = useMemo(() => detail ? talkLines(detail) : [], [detail]);
   const reports = useMemo(() => detail ? reportsOf(detail) : [], [detail]);
-  const plan = useMemo(() => detail ? livePlan(detail) : undefined, [detail]);
+  const plan = useMemo(() => detail ? planOf(detail) : undefined, [detail]);
   const first = detail && firstPart(detail, asks, sending);
   const shown = useTab(first);
   const [tab] = shown;
-  const report = useReports(detail, reports, !!plan, wide || tab === "status");
-  const parts = useParts(first, shown, wide, status, talk, leadOf(report, !!plan));
+  const report = useReports(detail, reports, plan, wide || tab === "status");
+  const parts = useParts(first, shown, wide, status, talk, report.first);
   const go = (part: Tab, where?: Where, focus = false) => { parts.go(part, where, focus); if (part === "status") report.seen(); };
   // A message sent from here is shown where it goes: at the end of the conversation.
   const [sent, setSent] = useState(sending);
@@ -326,7 +324,7 @@ export function SplitPage({ id, task, detail, note, asks, running, button, tail,
   const now = detail ? nowOf(detail, asks) : undefined;
   const question = now?.kind === "question";
   const { openMarker, onNow, offer } = leads(report, go, { report: t("subsession.newReport"), plan: t("subsession.split.newPlan") });
-  return <StoryScroll scroller={status} drawn={[task, detail, report.shown, report.top, asks]} story={NOTHING} sending={NONE} opensAtEnd={false} frame={parts.frame}>
+  return <StoryScroll scroller={status} drawn={[task, detail, report.lead, asks]} story={NOTHING} sending={NONE} opensAtEnd={false} frame={parts.frame}>
     <StoryScroll scroller={talk} drawn={[task, detail, lines, pending]} story={{ items: lines }} sending={sending} opensAtEnd frame={parts.frame}>
       <div ref={root} className="flex min-h-0 flex-1 flex-col" data-testid="subsession-split" data-wide={wide || undefined}>
         {children}
@@ -334,9 +332,9 @@ export function SplitPage({ id, task, detail, note, asks, running, button, tail,
         {now && (question || (!wide && tab === "talk")) ? <NowLine task={task} now={now} plan={plan} running={running} onGo={onNow} /> : null}
         <div className="flex min-h-0 min-w-0 flex-1 gap-2">
           <div {...panelProps(uid, "status", wide, t("subsession.split.status"))} data-testid="subsession-status" className={cn("relative min-h-0 min-w-0 flex-col", wide ? "flex w-[46%] max-w-[26rem] shrink-0" : tab === "status" ? "flex flex-1" : "hidden")}>
-            <div ref={statusRef} className={SCROLL} data-testid="subsession-status-scroll" tabIndex={0} aria-label={t("subsession.split.status")}>
+            <div ref={statusRef} className={SCROLL} data-testid="subsession-status-scroll" onScroll={(event) => { if (event.currentTarget.clientHeight > 0 && event.currentTarget.scrollTop <= 0) report.atTop(); }} tabIndex={0} aria-label={t("subsession.split.status")}>
               {/* One element from the first render on: the scroll keeper watches its size, and would be left watching a note that is gone. */}
-              <div>{detail ? <StatusBody id={id} task={task} detail={detail} plan={report.held ? undefined : plan} asks={asks} running={running} button={button} reports={reports} shown={report.shown} fresh={report.fresh} onShow={report.show} />
+              <div>{detail ? <StatusBody id={id} detail={detail} plan={plan} asks={asks} running={running} button={button} report={report} />
                 : <div className="px-1.5">{note}</div>}</div>
             </div>
             <Offer label={offer?.label} onTake={() => offer?.take()} />

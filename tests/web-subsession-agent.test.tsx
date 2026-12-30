@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { RunsOn } from "../web/src/task-story-view.js";
+import { SubsessionView } from "../web/src/subsession-view.js";
 import { SubsessionCard } from "../web/src/tasks-panel.js";
 import { RowCard } from "../web/src/row-card.js";
 import { i18n } from "../web/src/i18n/index.js";
@@ -9,10 +9,8 @@ import type { WebSubsession } from "../src/web/protocol.js";
 import { taskRecord } from "./helpers/subsession-record.js";
 
 // An agent CLI task (backend acp) shows its agent's label with a terminal, and that its quota is unknown, in the rail and in its opened view.
-/** What an opened task runs on, at the foot of what it is now. */
-function OpenedRunsOn({ task }: { task: WebSubsession }) {
-  return <RunsOn task={task} detail={{ ...task, brief: "Do it.", conversation: [] }} />;
-}
+/** An opened task's page before its detail is read: its header, which says what it runs on. */
+const opened = (task: WebSubsession) => renderToStaticMarkup(<SubsessionView summary={task} revision={1} onBack={() => {}} />);
 
 describe("agent CLI tasks in the web UI", () => {
   const task = (over: Partial<WebSubsession> = {}): WebSubsession => ({ id: "s4", title: "Port the parser", status: "active", working: true,
@@ -33,10 +31,10 @@ describe("agent CLI tasks in the web UI", () => {
 
   it("marks it in the opened task too, where it says what it runs on", async () => {
     await i18n.changeLanguage("zh-Hans");
-    const view = renderToStaticMarkup(<OpenedRunsOn task={codex} />);
+    const view = opened(codex);
     expect(view).toContain("data-agent-cli");
     expect(view).toContain("额度未知（计在你的 Codex 订阅里）");
-    expect(renderToStaticMarkup(<OpenedRunsOn task={task()} />)).not.toContain("data-agent-cli");
+    expect(opened(task())).not.toContain("data-agent-cli");
     await i18n.changeLanguage("en");
   });
 

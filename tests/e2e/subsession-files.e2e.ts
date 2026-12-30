@@ -100,9 +100,10 @@ it("opens a report's files: a picture in the viewer, text and a PDF in the previ
   await shown.locator("[data-file-card]").filter({ hasText: "数据.zip" }).getByRole("button", { name: "Download 数据.zip" }).last().click();
   expect(readFileSync((await (await download).path())!, "utf8")).toBe("zipped");
 
-  // The report it replaced keeps its own file: a press on its number shows it in the latest one's place.
-  await rail().getByRole("button", { name: "Report 1", exact: true }).click();
-  await rail().getByRole("region", { name: "Report 1", exact: true }).getByRole("button", { name: "Preview first.md" }).click();
+  // The report it replaced keeps its own file: it opens at the foot of the page.
+  await rail().getByRole("button", { name: "1 earlier report" }).click();
+  await rail().getByRole("button", { name: /^Report 1/ }).click();
+  await rail().getByTestId("subsession-earlier-report").getByRole("button", { name: "Preview first.md" }).click();
   await browserExpect(preview.locator("[data-preview-markdown] h1")).toHaveText("First");
 });
 

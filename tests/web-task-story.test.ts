@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WebSubsessionDetail } from "../src/web/protocol.js";
-import { endsWithQuestion, livePlan, nowOf, ownerWroteLast, pastSteps, reportKey, reportsOf, storyLines, talkLines } from "../web/src/task-story.js";
+import { endsWithQuestion, nowOf, ownerWroteLast, planOf, reportKey, reportsOf, storyLines, talkLines } from "../web/src/task-story.js";
 
 const detail = (over: Partial<WebSubsessionDetail> = {}): WebSubsessionDetail => ({ id: "s1", title: "Album", status: "active", working: true, createdAt: 1, lastActivityAt: 1,
   activeMs: 0, revision: 1, writable: true, brief: "b", conversation: [], ...over });
@@ -76,26 +76,30 @@ describe("the conversation", () => {
 });
 
 describe("what the task is now", () => {
-  it("at work: the plan of the round under way, without the earlier rounds' steps", () => {
-    expect(livePlan(working)).toEqual({ done: [step(1, "Reproduce")], doneCount: 1, ahead: [{ text: "Test", status: "in_progress" }, { text: "PR", status: "pending" }] });
-    expect(livePlan(reopened)).toEqual({ done: [step(5, "Reproduce rotation")], doneCount: 1, ahead: [{ text: "Keep cells", status: "in_progress" }] });
-    expect(pastSteps(reopened)).toEqual({ done: [step(1, "Reproduce", true), step(2, "Test", true), step(3, "PR", true)], left: [] });
+  const none = { done: [], left: [] };
+  it("at work: the plan of the round under way, the earlier rounds' steps apart from it", () => {
+    expect(planOf(working)).toEqual({ live: true, done: [step(1, "Reproduce")], doneCount: 1, ahead: [{ text: "Test", status: "in_progress" }, { text: "PR", status: "pending" }], left: [], earlier: none });
+    const before = [step(1, "Reproduce", true), step(2, "Test", true), step(3, "PR", true)];
+    expect(planOf(reopened)).toEqual({ live: true, done: [step(5, "Reproduce rotation")], doneCount: 1, ahead: [{ text: "Keep cells", status: "in_progress" }], left: [], earlier: { done: before, left: [] } });
     // A step a round left undone is behind it, not ahead.
-    const left = { ...reopened, plan: [{ text: "Old", status: "left" as const }, { text: "Keep cells", status: "in_progress" as const }] };
-    expect(livePlan(left)!.ahead).toEqual([{ text: "Keep cells", status: "in_progress" }]);
-    expect(pastSteps(left).left).toEqual(["Old"]);
+    const left = planOf({ ...reopened, plan: [{ text: "Old", status: "left" as const }, { text: "Keep cells", status: "in_progress" as const }] })!;
+    expect(left.ahead).toEqual([{ text: "Keep cells", status: "in_progress" }]);
+    expect(left.earlier).toEqual({ done: before, left: ["Old"] });
   });
   it("counts every step done, also those the server no longer lists", () => {
     const long = { ...working, doneSteps: Array.from({ length: 20 }, (_, i) => step(i + 8, `Step ${i + 8}`)), progress: { done: 27, total: 29 } };
-    expect(livePlan(long)).toMatchObject({ doneCount: 27, done: { length: 20 } });
+    expect(planOf(long)).toMatchObject({ doneCount: 27, done: { length: 20 } });
     expect(nowOf(long, undefined)).toEqual({ kind: "step", at: 28, total: 29, text: "Test" });
+    // Ended, the server sends no count: a full list may not be all of them, one with an earlier round's step in it is.
+    const ended = { ...without(long, "progress", "plan"), status: "finished" as const, doneSteps: long.doneSteps };
+    expect(planOf(ended)!.doneCount).toBeUndefined();
+    expect(planOf({ ...ended, doneSteps: [step(7, "Before", true), ...ended.doneSteps.slice(1)] })!.doneCount).toBe(19);
   });
-  it("ended, or with no step: no plan; every step is behind it, those not ticked as left", () => {
-    expect(livePlan(finished)).toBeUndefined();
-    expect(livePlan(detail())).toBeUndefined();
-    expect(pastSteps(finished)).toEqual({ done: [step(1, "Reproduce"), step(2, "Test"), step(3, "PR")], left: [] });
-    expect(pastSteps({ ...finished, status: "cancelled", plan: [{ text: "PR", status: "pending" }] }).left).toEqual(["PR"]);
-    expect(pastSteps(detail())).toEqual({ done: [], left: [] });
+  it("ended, or back at work with no new plan: nothing is under way, and every step is behind it, those not ticked as left", () => {
+    expect(planOf(detail())).toBeUndefined();
+    expect(planOf(finished)).toEqual({ live: false, done: finished.doneSteps, doneCount: 3, ahead: [], left: [], earlier: none });
+    expect(planOf({ ...finished, status: "cancelled", plan: [{ text: "PR", status: "pending" }] })).toMatchObject({ live: false, ahead: [], left: ["PR"] });
+    expect(planOf({ ...reopened, plan: [{ text: "Old", status: "left" }], doneSteps: [step(1, "Reproduce", true)] })).toEqual({ live: false, done: [], doneCount: 0, ahead: [], left: [], earlier: { done: [step(1, "Reproduce", true)], left: ["Old"] } });
   });
   it("has its reports newest first", () => {
     expect(reportsOf(again).map((report) => [reportKey(report), report.text])).toEqual([["r2", "Rotation fixed."], ["r1", "Fixed."]]);

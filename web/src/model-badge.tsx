@@ -40,5 +40,5 @@ export function ModelBadge({ model, className, cloud, agent }: { model?: string;
   return <Badge variant="soft" title={model}
     className={cn("ml-1 h-4 gap-0.5 px-1 align-[1px] leading-none", className)}>
     {cloud && <CloudMark {...cloud} className="size-[10px]" />}{agent && <AgentMark agent={agent} className="size-[10px]" />}
-    {agent ? agentModelLabel(agent, model) : model ? modelLabel(model) : null}</Badge>;
+    <span className="truncate leading-4">{agent ? agentModelLabel(agent, model) : model ? modelLabel(model) : null}</span></Badge>;
 }

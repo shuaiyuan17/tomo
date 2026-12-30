@@ -6,7 +6,7 @@ import { formatDateTime, joinText, ownerT } from "../i18n/index.js";
 import { log } from "../logger.js";
 import type { McpOAuthManager } from "../mcp/oauth.js";
 import type { PermissionBroker } from "../permissions/broker.js";
-import type { OwnerRouter } from "../router.js";
+import type { OwnerRouter, SessionResolution } from "../router.js";
 import type { LastSource } from "../sessions/types.js";
 import { isDmSessionKey, isSpaceSessionKey, rawSessionKey } from "../sessions/keys.js";
 import type { PauseStore } from "../sessions/pause-store.js";
@@ -38,7 +38,7 @@ export interface InboundDispatcherDeps {
   mcpOAuthManager: Pick<McpOAuthManager, "completeAuthorizationFromChat">;
   taskRouting: Pick<TaskOwnerRouting, "enabled" | "routeOwnerToTask">;
   /** Questions with options the owner may be answering. */
-  questions: Pick<OwnerQuestions, "receive">;
+  questions: Pick<OwnerQuestions, "receive" | "choose">;
   custody: InboxCustody;
   queue: Pick<InboundQueue, "dispatchInbound" | "queueGroupSecret">;
   isStopping: () => boolean;
@@ -100,12 +100,7 @@ export class InboundDispatcher {
       if (routed) ({ message, taskKey } = routed);
     }
 
-    let resolution = this.deps.router.resolve(channel.name, message.chatId, isGroup);
-    if (channel.name === "web") {
-      resolution.replyTarget = { channelName: "web", chatId: message.id };
-      // Not a space, nor a legacy key whose adoption is deferred (router.resolve).
-      if (isDmSessionKey(resolution.sessionKey)) this.deps.noteSource(resolution.sessionKey, message.client === "ios" ? "ios" : "web");
-    }
+    let resolution = channel.name === "web" ? this.resolveWeb(message) : this.deps.router.resolve(channel.name, message.chatId, isGroup);
     if (taskKey) resolution = { ...resolution, sessionKey: taskKey };
 
     // One the owner addressed to a sub-session answers that one, not the question in the chat.
@@ -138,6 +133,27 @@ export class InboundDispatcher {
 
     const accepted = this.deps.queue.dispatchInbound(channel, message, resolution, inboxId);
     return accepted || inboxId !== undefined;
+  }
+
+  private resolveWeb(message: IncomingMessage): SessionResolution {
+    const resolution = this.deps.router.resolve("web", message.chatId, false);
+    resolution.replyTarget = { channelName: "web", chatId: message.id };
+    // Not a space, nor a legacy key whose adoption is deferred (router.resolve).
+    if (isDmSessionKey(resolution.sessionKey)) this.deps.noteSource(resolution.sessionKey, message.client === "ios" ? "ios" : "web");
+    return resolution;
+  }
+
+  /**
+   * The owner chose an option in the app. Picked and queued in one go, past
+   * the gates a typed message goes through: none of them asked for this.
+   * `over`: the question was settled before, and nothing is queued.
+   */
+  chooseOption(channel: Channel, message: IncomingMessage, question: number, option: number): "taken" | "over" | "refused" {
+    if (this.deps.isStopping() || this.deps.isRestoring() || !this.deps.router.isAllowed("web", message.chatId)) return "refused";
+    const resolution = this.resolveWeb(message);
+    const picked = this.deps.questions.choose(question, option, message, resolution.sessionKey);
+    if (!picked) return "over";
+    return this.deps.queue.dispatchInbound(channel, picked, resolution, undefined) ? "taken" : "refused";
   }
 
   private async handlePastedMcpCallback(channel: Channel, message: IncomingMessage): Promise<boolean> {

@@ -41,7 +41,7 @@ describe("pilledTapbacks", () => {
 });
 
 describe("a recorded tapback", () => {
-  const actions: RowActions = { startReply() {}, react() {}, resend() {}, dismiss() {}, confirmDismiss() {}, showMessage() {} };
+  const actions: RowActions = { startReply() {}, react() {}, resend() {}, dismiss() {}, confirmDismiss() {}, showMessage() {}, choose: async () => {} };
   const parsed = parseHistory(history);
   const render = (index: number, pilled: boolean) => renderToStaticMarkup(createElement(RecordedMessage, {
     message: history[index], parsed: parsed[index].parsed, quotedId: parsed[index].quotedId, reactions: [], pilled,

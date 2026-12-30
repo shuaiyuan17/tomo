@@ -13,7 +13,7 @@ const METHODS = rpcSchema.options.map((option) => {
 });
 /** The config writes, and what speaks for the owner's devices: refused until an owner is set up. */
 const OWNER_ONLY = ["mcp-reconnect", "mcp-login", "mcp-login-complete", "mcp-edit", "group-policies", "group-policy-save", "group-policy-move",
-  "settings", "setting-save", "restart", "push-register", "push-unregister", "presence", "takeover-accept", "takeover-finish"];
+  "settings", "setting-save", "restart", "push-register", "push-unregister", "presence", "takeover-accept", "takeover-finish", "decision-answer"];
 
 /** A channel that answers every call with the name of what was called. */
 function channel(ownerId: string | null, called: string[] = []): WebChannel {

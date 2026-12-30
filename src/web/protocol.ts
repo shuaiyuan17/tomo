@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { TAKEOVER_ENDINGS, type WebTakeover } from "./takeover-protocol.js";
 import { SPACE_RPCS, type WebAttachmentKinds } from "./space-protocol.js";
+import { DECISION_RPCS, type WebDecision, type WebPickedAnswer } from "./decision-protocol.js";
+export type { WebDecision, WebDecisionResult } from "./decision-protocol.js";
 import type { WebSubsessionCompaction, WebSubsessionPlanStep, WebSubsessionDoneStep, WebSubsessionUpdate, WebSubsessionEarlierReport, WebSubsessionAttachment, WebSubsessionPastReport } from "./subsession-protocol.js";
 export type { WebSubsessionCompaction, WebSubsessionPlanStep, WebSubsessionDoneStep, WebSubsessionMilestone, WebSubsessionUpdate, WebSubsessionEarlierReport, WebSubsessionAttachment, WebSubsessionPastReport } from "./subsession-protocol.js";
 import type { ContextCategory, SessionMessage, SessionStats } from "../sessions/types.js";
@@ -110,7 +112,9 @@ export interface WebRequest { requestId: string; state: RequestState; sessionId?
   /** The Shelf file it asked about (ShelfRef: its title and kind as they were, for its card). Kept while `text` is. */
   reply?: WebReply; shelf?: ShelfRef;
   /** The todo it asked about, its title as it was. Kept while `text` is. */
-  todo?: WebTodoRef }
+  todo?: WebTodoRef;
+  /** It picked an option of a question: the question shows it (`WebDecision.picked`), so it has no bubble of its own. A click has no `text` either. */
+  picked?: true }
 export interface WebTodoRef { id: string; title: string }
 /** Code points of a reply's quoted text a request keeps for its pending bubble. */
 export const WEB_REQUEST_QUOTE_LIMIT = 200;
@@ -119,10 +123,14 @@ export const WEB_REQUEST_QUOTE_LIMIT = 200;
  * (absent when unknown), who said it, `owner` when the channel verified the owner did (absent: someone
  * else, or a record too old to say), and its words without the `[group …] <name>: ` head `content` keeps.
  * Absent on everything else, and from an older Tomo.
+ * `decision`: Tomo's message puts this question to the owner. A client that shows the options shows
+ * `decision.question` in place of `content`, which is the question and its options as numbered text.
+ * Absent on everything else, for a question no longer kept, and from an older Tomo.
+ * `picked`: the owner's message picked an option; `content` is the line Tomo reads about it.
  * `pictureSizes`: the natural width and height of the pictures its markers name, by path, so the page can
  * keep their room before they load. Without those whose size could not be read, and from an older Tomo.
  */
-export interface HistoryMessage extends Omit<SessionMessage, "groupOrigin" | "inboxId" | "picked"> { id: string; group?: WebGroupLine; pictureSizes?: Record<string, [width: number, height: number]> }
+export interface HistoryMessage extends Omit<SessionMessage, "groupOrigin" | "inboxId" | "picked" | "asks"> { id: string; group?: WebGroupLine; decision?: WebDecision; picked?: WebPickedAnswer; pictureSizes?: Record<string, [width: number, height: number]> }
 interface WebGroupLine { title?: string; sender: string; owner?: true; text: string }
 /** `previous`: the message before this page's first, without its words, to tell its turn's tool calls from the next one's (`saidAt`: when a reply's last words were written). Set exactly with `nextCursor`; absent from an older daemon. */
 export interface HistoryPage { messages: HistoryMessage[]; nextCursor: string | null; previous?: { id: string; role: HistoryMessage["role"]; at: number; saidAt?: number }; revision?: string }
@@ -722,6 +730,8 @@ export type WebEvent =
   | { type: "credential-request"; request: WebCredentialRequest | null }
   /** Every open permission request; empty: none. Replaces the page's copy. */
   | { type: "permission-requests"; requests: WebPermissionRequest[] }
+  /** A question was put to the owner, or changed. Replaces the page's copy of that question, on its message too. */
+  | { type: "decision"; decision: WebDecision }
   /** The open browser takeover (at most one); empty: none. Replaces the page's copy. */
   | { type: "takeovers"; takeovers: WebTakeover[] }
   /** All tasks of one session, live and recently ended. Replaces the page's copy for that session. */
@@ -738,7 +748,7 @@ export interface WebBootstrap extends WebCatalog {
   /** Every visible session's tasks; replaces the client's whole task list. */
   tasks: WebTask[];
   /** Absent on older daemons. `homePage`: SHA-256 of the embedded room page, GET /home/page. */
-  capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number; shelfDelete?: boolean; shelfPin?: boolean; shelfAsk?: boolean; todoActions?: boolean; todoAsk?: boolean; takeover?: boolean; spaces?: boolean };
+  capabilities?: { streamBootstrap?: boolean; homePage?: string; screen: boolean; uploads?: boolean; files?: boolean; maxImageBytes?: number; maxFileBytes?: number; shelfDelete?: boolean; shelfPin?: boolean; shelfAsk?: boolean; todoActions?: boolean; todoAsk?: boolean; takeover?: boolean; spaces?: boolean; decisions?: boolean };
   /** The latest compact request, so a reload still shows it. */
   compact?: WebCompactState;
   /** `externalOrigin`: `web.externalOrigin` (the Tailscale Serve address) when set, where a copied link points; absent on older daemons. */
@@ -755,6 +765,11 @@ export interface WebBootstrap extends WebCatalog {
   credentialRequest?: WebCredentialRequest | null;
   /** The open permission requests, so a reload still shows their cards (absent: none, or an older daemon). */
   permissionRequests?: WebPermissionRequest[];
+  /**
+   * The questions put to the owner that are open or lately were, oldest first (absent: an older daemon,
+   * or they cannot be read now). Newer than what a history page says of the same question.
+   */
+  decisions?: WebDecision[];
   /** The open browser takeover's card, so a reload still shows it (absent: none, or an older daemon). */
   takeovers?: WebTakeover[];
   /** Can this Tomo push to Tomo for iOS (`push.relay` and its key are set)? Absent: no relay, or an older daemon. */
@@ -1226,6 +1241,7 @@ export const rpcSchema = z.discriminatedUnion("method", [
   z.object({ method: z.literal("subsession-message"), epoch: z.uuid(), id: z.string().regex(SUBSESSION_ID), input: subsessionMessageSchema, groups: z.literal(true).optional(), projects: z.literal(true).optional() }).strict(),
   z.object({ method: z.literal("subsession-done"), epoch: z.uuid(), id: z.string().regex(SUBSESSION_ID), input: subsessionDoneSchema, groups: z.literal(true).optional(), projects: z.literal(true).optional() }).strict(),
   ...SPACE_RPCS,
+  ...DECISION_RPCS,
   /** A phone's notifications on (or renewed), and off (src/push/). */
   z.object({ method: z.literal("push-register"), epoch: z.uuid(), device: pushDeviceSchema }).strict(),
   z.object({ method: z.literal("push-unregister"), epoch: z.uuid(), token: pushDeviceSchema.shape.token }).strict(),
@@ -1251,7 +1267,7 @@ export function rpcTimeoutMs(method: Rpc["method"]): number {
   return method === "usage" ? USAGE_RPC_TIMEOUT_MS
     : method === "mcp-reconnect" || method === "mcp-login" || method === "mcp-login-complete" ? MCP_RECONNECT_RPC_TIMEOUT_MS : RPC_TIMEOUT_MS;
 }
-export type WebSnapshot = Pick<WebBootstrap, "epoch" | "cursor" | "requests" | "blocks" | "tasks" | "compact" | "rateLimit" | "suggestions" | "reactions" | "credentialRequest" | "permissionRequests" | "takeovers" | "push">;
+export type WebSnapshot = Pick<WebBootstrap, "epoch" | "cursor" | "requests" | "blocks" | "tasks" | "compact" | "rateLimit" | "suggestions" | "reactions" | "credentialRequest" | "permissionRequests" | "decisions" | "takeovers" | "push">;
 export type WebStreamSnapshot = WebSnapshot & { resync: boolean };
 export interface WebSync { snapshot: WebSnapshot; replay: EventEnvelope[] | null }
 /** Daemon answer to the `task` RPC. `sessionKey` stays inside the web process. */
@@ -1266,16 +1282,3 @@ export interface WebStopResult { stopped: boolean; outcome: "stopped" | "nothing
 export interface WebCompactResult { status: "queued" | "already_requested"; requestId: string }
 /** `unverified`: the turn finished but no context drop is visible. `declined`: tasks were running. */
 export interface WebCompactState { requestId: string; state: "accepted" | "declined" | "done" | "unverified" | "failed"; at: number }
-
-/**
- * Fetched by the server, which also serves every picture and sound, so the
- * page never connects to the site. Text fields are the site's, shown as text.
- * `null`: nothing to show.
- */
-export type WebLinkPreview =
-  | { kind: "page"; url: string; title: string; description?: string; site?: string; image?: string }
-  | { kind: "music"; type: "song" | "album" | "playlist"; url: string; title: string; artist?: string; album?: string;
-    /** Release year. */ year?: number; trackCount?: number; durationMs?: number; image?: string;
-    /** A 30-second preview of a song. */ audio?: string }
-  | { kind: "place"; provider: "apple" | "google"; url: string; name?: string; address?: string;
-    /** Its point: the card draws a map (OpenStreetMap tiles through `/api/v1/link-tiles/<z>/<x>/<y>`). */ lat?: number; lng?: number };

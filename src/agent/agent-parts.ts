@@ -707,7 +707,7 @@ export function buildAgentParts(state: AgentState) {
       }),
   } satisfies AllDeps<ProactiveSendDeps>);
 
-  const ownerQuestions = createOwnerQuestions(proactive, (id) => subsessionsNow()?.get(id));
+  const ownerQuestions = createOwnerQuestions(proactive, (id) => subsessionsNow()?.get(id), sessions);
   // Sub-sessions and chat commands.
   /**
    * Where a report's attached files are copied: the web view's store, under the

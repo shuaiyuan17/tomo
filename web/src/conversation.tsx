@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { answerDecision } from "./api.js";
 import { ArrowLeftRight, ImagePlus, KeyRound, X } from "lucide-react";
-import type { WebRequest, WebSession } from "../../src/web/protocol.js";
+import type { HistoryMessage, WebRequest, WebSession } from "../../src/web/protocol.js";
 import { Button } from "@/components/ui/button";
 import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -66,6 +67,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   const connection = useWebSelector(store, (s) => s.connection);
   const allBlocks = useWebSelector(store, (s) => s.blocks);
   const requests = useWebSelector(store, (s) => s.requests);
+  const decisions = useWebSelector(store, (s) => s.decisions);
   const webReactions = useWebSelector(store, (s) => s.reactions);
   const sessionActivity = useWebSelector(store, (s) => s.activity[sessionId] ?? "");
   const revision = useWebSelector(store, (s) => s.revision);
@@ -142,6 +144,11 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
     resend: (request) => composer.current?.resend(request),
     dismiss: (requestId) => composer.current?.dismiss(requestId),
     confirmDismiss: setConfirmDismiss,
+    choose: async (decision, option) => {
+      const { bootstrap: now } = store.getState();
+      if (!now) throw new Error("not connected");
+      store.applyDecision(await answerDecision(decision.id, option, now, () => store.refreshBootstrap()));
+    },
     showMessage: (id) => {
       const message = messages.current.find((m) => m.id === id);
       if (message) scroller.current?.scrollToRow(rowId(message));
@@ -149,7 +156,7 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
       const timer = setTimeout(() => { flashTimers.current.delete(timer); setFlashId((current) => (current === id ? undefined : current)); }, 1_600);
       flashTimers.current.add(timer);
     },
-  }), []);
+  }), [store]);
 
   const [dragging, setDragging] = useState(false);
   const dragProps = useMemo(() => ({
@@ -222,10 +229,13 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   }, [tools.items]);
   const { pilled, reactions } = useMemo(() => reactionState(said, pendingWithoutSent, webReactions, group, complete, reactCalls),
     [said, pendingWithoutSent, webReactions, group, complete, reactCalls]);
+  // A pick shows on its question; it has a bubble only where the question is not on the page.
+  const asked = useMemo(() => new Set(said.flatMap((m) => m.decision?.id ?? [])), [said]);
+  const onItsQuestion = useCallback((message: HistoryMessage) => !!message.picked && asked.has(message.picked.id), [asked]);
   const hiddenRows = useMemo(() => parsed.map(({ message, parsed: own }) => {
     const request = message.requestId ? requestById.get(message.requestId) : undefined;
-    return rowHidden(message.role, own, pilled.has(message.id), !!request && awaitingOwner(request));
-  }), [parsed, pilled, requestById]);
+    return rowHidden(message.role, own, pilled.has(message.id) || onItsQuestion(message), !!request && awaitingOwner(request));
+  }), [parsed, pilled, onItsQuestion, requestById]);
   // What a row's meta line is compared with: the last row above it that shows.
   const shownBefore = useMemo(() => previousShown(said, (i) => hiddenRows[i] === true), [said, hiddenRows]);
   // The running turn's calls and reply ride in the last row.
@@ -269,8 +279,8 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
   );
   // A silence is no message: it never counts as a new one below the view ("1 new message" over nothing).
   const scrollerKeys = useMemo(
-    () => [...said.filter((m, i) => !(m.role === "assistant" && hiddenRows[i])).map(messageKey), ...pendingUsers.map(pendingKey), ...blocks.map(blockKey)],
-    [said, hiddenRows, pendingUsers, blocks],
+    () => [...said.filter((m, i) => !((m.role === "assistant" || onItsQuestion(m)) && hiddenRows[i])).map(messageKey), ...pendingUsers.map(pendingKey), ...blocks.map(blockKey)],
+    [said, hiddenRows, onItsQuestion, pendingUsers, blocks],
   );
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
@@ -370,7 +380,8 @@ export const Conversation = memo(function Conversation({ store, agent, session, 
             if (!entry) return null;
             const request = message.requestId ? requestById.get(message.requestId) : undefined;
             return <RecordedMessage message={message} parsed={entry.parsed} parts={row.parts} steps={row.parts && steps} quotedId={entry.quotedId} request={request}
-              reactions={reactions.get(message.id) ?? NO_REACTIONS} pilled={pilled.has(message.id)}
+              reactions={reactions.get(message.id) ?? NO_REACTIONS} pilled={pilled.has(message.id) || onItsQuestion(message)}
+              decision={message.decision && (decisions[message.decision.id] ?? message.decision)}
               {...metaProps(shownBefore[index], message)}
               flash={flashId === message.id}
               confirming={!!message.requestId && confirmDismiss === message.requestId} {...rowProps} />;

@@ -21,7 +21,7 @@ beforeEach(async () => {
   await i18n.changeLanguage("en"); host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
 afterEach(async () => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); await i18n.changeLanguage("en"); });
 
-const actions: RowActions = { startReply() {}, react() {}, resend() {}, dismiss() {}, confirmDismiss() {}, showMessage() {} };
+const actions: RowActions = { startReply() {}, react() {}, resend() {}, dismiss() {}, confirmDismiss() {}, showMessage() {}, choose: async () => {} };
 const LONG = ["Compare the three venues and say which is cheapest.", "Count the deposit, the cleaning fee and the parking.", "Leave out the one by the river.", "Say what you could not find out."].join("\n");
 async function shown(message: HistoryMessage): Promise<HTMLElement> {
   const [entry] = parseHistory([message]);

@@ -1,7 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { credentialSubmitSchema, messageInputSchema, modelChangeSchema, permissionDecisionSchema, permissionRevokeSchema, WebError,
-  type WebCompaction, type WebRequest } from "../protocol.js";
+  type WebCompaction, type WebDecision, type WebRequest } from "../protocol.js";
 import { LINK_URL_MAX } from "../link-kind.js";
+import { decisionAnswerSchema } from "../decision-protocol.js";
 import { stopSchema } from "../space-protocol.js";
 import type { ServedAsset } from "../link-preview/service.js";
 import { byteRange, rangeHeaders } from "./byte-range.js";
@@ -23,9 +24,10 @@ export function sessions({ server, res }: RequestContext): void {
   json(res, 200, { sessions, ownerId, setupRequired, ...(spacesUnreadable ? { spacesUnreadable } : {}) });
 }
 
-export async function history({ deps, res, url, params }: RequestContext): Promise<void> {
+export async function history({ deps, res, url, params, rpc }: RequestContext): Promise<void> {
   const sessionId = capture(params, 0);
-  json(res, 200, await deps.data.history(sessionId, url.searchParams.get("cursor") ?? undefined));
+  json(res, 200, await deps.data.history(sessionId, url.searchParams.get("cursor") ?? undefined,
+    (ids) => rpc({ method: "decisions", ids }) as Promise<WebDecision[]>));
 }
 
 export async function tools({ deps, res, url, params }: RequestContext): Promise<void> {
@@ -128,6 +130,15 @@ export async function answerPermission({ req, res, params, rpc }: RequestContext
   const parsed = permissionDecisionSchema.safeParse(await body(req));
   if (!parsed.success) throw new WebError(400, "invalid_decision");
   json(res, 200, await rpc({ method: "permission-decide", epoch, id, decision: parsed.data.decision }));
+}
+
+/** The owner's pick of an option: which one, never its words. What settled the question first stands, and is the answer to a late pick. */
+export async function answerDecision({ req, res, params, rpc }: RequestContext, epoch: string): Promise<void> {
+  const id = Number(capture(params, 0));
+  const parsed = decisionAnswerSchema.omit({ client: true }).safeParse(await body(req));
+  if (!parsed.success) throw new WebError(400, "invalid_answer");
+  const client = webClient(req.headers["x-tomo-client"]);
+  json(res, 200, await rpc({ method: "decision-answer", epoch, id, input: { ...parsed.data, ...(client ? { client } : {}) } }));
 }
 
 export async function linkPreview({ deps, res, url, params: [sessionId] }: RequestContext): Promise<void> {

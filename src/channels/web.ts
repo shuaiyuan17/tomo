@@ -120,7 +120,7 @@ export interface WebSubsessionScope { groups?: boolean; projects?: boolean }
 export interface WebSpaceAccess {
   list(): Space[];
   /** `coordinator`: a project (spaces/store.ts); set here or never. */
-  create(title: string, icon?: string, coordinator?: boolean): Space;
+  create(title: unknown, icon?: unknown, coordinator?: boolean, instructions?: string): Space;
   /** `icon`: null puts the default back. */
   update(id: string, change: { title?: string; icon?: string | null }): Space;
   instructions(id: string): WebSpaceInstructions;
@@ -1002,10 +1002,20 @@ export class WebChannel implements Channel {
   }
 
   createSpace(title: string, icon?: string, coordinator?: boolean): WebSpaceCreated {
+    return { id: webSessionId(spaceSessionKey(this.makeSpace(title, icon, coordinator).id)) };
+  }
+
+  /**
+   * A new space, in the sidebar of every open page at once. The page's own
+   * "New space" and Tomo's `project_create` both come through here: one set
+   * of checks, one limit, one refusal when the spaces cannot be read.
+   * `instructions`: what the space starts with, held to the same size.
+   */
+  makeSpace(title: unknown, icon?: unknown, coordinator?: boolean, instructions?: string): Space {
     if (!this.ownerId) throw new WebError(409, "owner_setup_required");
-    const space = spaceCall(() => this.requiredSpaces().create(title, icon, coordinator));
+    const space = spaceCall(() => this.requiredSpaces().create(title, icon, coordinator, instructions));
     this.publishSessionsChanged();
-    return { id: webSessionId(spaceSessionKey(space.id)) };
+    return space;
   }
 
   updateSpace(sessionId: string, change: { title?: string; icon?: string | null }): { ok: true } {

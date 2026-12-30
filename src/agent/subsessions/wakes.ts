@@ -51,7 +51,9 @@ export interface SubsessionWakesDeps {
    * before the promise settles, when the turn failed on a usage limit or
    * transient trouble.
    */
-  runRelayTurn(prompt: string, key: string, turnKind: OwnerText, opts?: { waiting?: WaitingTask | undefined; onUsageLimit?: UsageLimitHook }): Promise<void>;
+  runRelayTurn(prompt: string, key: string, turnKind: OwnerText, opts?: { waiting?: WaitingTask | undefined; onUsageLimit?: UsageLimitHook; quiet?: boolean }): Promise<void>;
+  /** The owner's projects' keys: a message left for one is woken for at start though it never had a turn. Absent: none. */
+  projectKeys?(): string[];
   /**
    * The session's context is full and could not be compacted: its automated
    * turns are held (agent/context-block.ts). A wake there runs no turn and
@@ -173,7 +175,7 @@ export class SubsessionWakes {
           return "task";
         };
         await this.deps.runRelayTurn(prompt, parentKey, ownerT("notices")("suppressed.turn.subsessionMessage"),
-          { waiting: this.subsessions.waitingReport(parentKey), onUsageLimit });
+          { waiting: this.subsessions.waitingReport(parentKey), onUsageLimit, quiet: this.subsessions.wakeIsQuiet(parentKey) });
       } finally {
         this.retryMessage(parentKey, hit);
       }
@@ -188,8 +190,9 @@ export class SubsessionWakes {
   wakeUnread(): void {
     if (!this.subsessions) return;
     try {
-      for (const entry of this.deps.listActiveEntries()) {
-        if (!isTaskSessionKey(entry.channelKey) && this.subsessions.hasWakeNote(entry.channelKey)) this.message(entry.channelKey);
+      const keys = new Set([...this.deps.listActiveEntries().map((entry) => entry.channelKey), ...(this.deps.projectKeys?.() ?? [])]);
+      for (const key of keys) {
+        if (!isTaskSessionKey(key) && this.subsessions.hasWakeNote(key)) this.message(key);
       }
     } catch (err) {
       log.warn({ err }, "Could not wake sessions for unread sub-session notes");

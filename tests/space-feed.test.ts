@@ -298,6 +298,25 @@ describe("the task a push is about, per conversation", () => {
 
     expect(pushed).toEqual([[webSessionId("space:c1"), "Pick a colour\n\nBlue or green", { id: "s3", title: "Paint" }]]);
   });
+
+  it("rings for the harness's own notice during a quiet turn, though not for what that turn says, nor for a line only noted", async () => {
+    const pushed: string[] = [];
+    const recorded: string[] = [];
+    const feed = new SpaceFeed({
+      sessions: { append: (_key, m) => { recorded.push(m.content); return 0 as never; } },
+      doorbell: { pushAlone: (text) => { pushed.push(text); } },
+      pushBell: { waitingTask: () => undefined },
+    });
+    const { channel, chatId } = feed.target("space:c1");
+    await feed.quietly("space:c1", async () => {
+      void channel.send({ chatId, text: "The venues are compared." });
+      feed.recorded("space:c1");
+      feed.post("space:c1", "This turn failed: the model refused.");
+      feed.note("space:c1", "From the main conversation: compare the venues.");
+    });
+    expect(pushed).toEqual(["This turn failed: the model refused."]);
+    expect(recorded).toEqual(["[proactive] This turn failed: the model refused.", "[proactive] From the main conversation: compare the venues."]);
+  });
 });
 
 describe("a project's post", () => {

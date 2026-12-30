@@ -33,6 +33,28 @@ export function messageNoteNameOf(note: string): string | undefined {
   return /\bname="([^"]*)"/.exec(tag)?.[1] ?? "";
 }
 
+/** A note's own text, past the mark a cut-short turn left on it. */
+function noteHead(note: string): string {
+  return note.startsWith(INTERRUPTED_NOTE_MARKER) ? note.slice(INTERRUPTED_NOTE_MARKER.length).replace(/^\n/, "") : note;
+}
+
+/** A message the owner's main conversation left a project (`send_message` to it). */
+export function isProjectMessageNote(note: string): boolean {
+  return noteHead(note).startsWith('<tomo-event type="project-message"');
+}
+
+/** The main conversation's word that a task a project started for it has ended. */
+export function isTaskEndedNote(note: string): boolean {
+  return noteHead(note).startsWith('<tomo-event type="project-task-ended"');
+}
+
+/** A report note's name (`s3#1`), or undefined for any other note. */
+export function reportNoteNameOf(note: string): string | undefined {
+  if (!isReportNote(note)) return undefined;
+  const tag = /^<tomo-event\b[^>]*>/.exec(noteHead(note))?.[0];
+  return tag === undefined ? undefined : /\bname="([^"]*)"/.exec(tag)?.[1];
+}
+
 /** Every `subsession-message` note starts its opening tag with this. */
 export const MESSAGE_NOTE_MARKER = '<tomo-event type="subsession-message"';
 /** Is this a `subsession-report` note, by its outer envelope only (as messageNoteNameOf: the body may quote a tag)? */

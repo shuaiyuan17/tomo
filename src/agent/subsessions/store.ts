@@ -69,6 +69,8 @@ export interface CreateTaskInput {
   title: string;
   brief: string;
   quote?: string[];
+  /** `SubsessionRecord.origin`. */
+  origin?: string;
   model?: string;
   effort?: string;
   /**
@@ -174,6 +176,7 @@ export class SubsessionStore {
         title: input.title,
         brief: input.brief,
         ...(input.quote && input.quote.length > 0 ? { quote: input.quote } : {}),
+        ...(input.origin ? { origin: input.origin } : {}),
         status: "queued",
         ...(input.model ? { model: input.model } : {}),
         ...(input.effort ? { effort: input.effort } : {}),

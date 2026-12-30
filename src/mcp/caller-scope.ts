@@ -1,4 +1,5 @@
 import { config } from "../config.js";
+import { isRecord } from "../is-record.js";
 import { groupKeyFor, privateMemoryBarFor, type PrivateMemoryBar } from "../agent/private-memory-guard.js";
 import type { LiveSessionManager } from "../agent/live-session-manager.js";
 import type { ProactiveSendService } from "../agent/proactive-send.js";
@@ -14,6 +15,8 @@ import { isGroupSessionKey } from "../sessions/keys.js";
 import { ownerSessionKey } from "../owner.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { textResult } from "./define-tool.js";
+import { OWN_THREAD_CALL } from "../runtime/types.js";
+import type { ProjectMessages } from "../agent/project-messages.js";
 import type { AskOwner } from "./subsession-tools.js";
 
 /** What Tomo's own tools are built from: the daemon's collaborators, each narrowed to what the tools call (`toolPorts` in agent/agent-parts.ts). */
@@ -33,12 +36,21 @@ export interface TomoToolPorts {
   /** The rollup gate's reservations (lcm_rollup). */
   compact: Pick<LiveSessionManager, "finishCompact" | "reserveCompact">;
   subsessions: SubsessionService | undefined;
+  /** The owner's projects, as their main conversation reaches them (agent/project-messages.ts). */
+  projects: Pick<ProjectMessages, "create" | "list" | "read" | "send">;
   permissionBroker: PermissionBroker;
   /** The owner's private chat only, never a group; false when nothing was sent. */
   notifyOwner: (text: OwnerText) => Promise<boolean>;
   credentialBroker: CredentialBroker | null;
   /** `browser_takeover`; absent where there is no web UI to take over in. */
   takeover?: TakeoverService;
+}
+
+/** The CLI's id of the call, which it puts into an MCP request's `_meta`. */
+export function callIdOf(extra: unknown): string | undefined {
+  const meta = isRecord(extra) ? extra._meta : undefined;
+  const id = isRecord(meta) ? meta["claudecode/toolUseId"] : undefined;
+  return typeof id === "string" ? id : undefined;
 }
 
 /**
@@ -66,6 +78,8 @@ export interface CallerScope extends TomoToolPorts {
   barFor: () => PrivateMemoryBar | null;
   /** Undefined for a batch spanning several chats. */
   groupOf: (bar: PrivateMemoryBar) => string | undefined;
+  /** The owner's own DM, this call made by the session's own thread on a turn a message of the owner's is part of, no group in it. Asked once per call (`extra`: the tool handler's). */
+  onOwnersMessage: (extra: unknown) => boolean;
   /** Judged by the turn's group, also on the owner's session; undefined when no single group can be asked. */
   askOwner: AskOwner;
   /** `askOwner` for task_spawn, which can also be asked about for a turn several chats share, when each group in it may ask. */
@@ -97,10 +111,11 @@ export function callerScope(ports: TomoToolPorts, key: string): CallerScope {
       note: `A group turn cannot make this call by itself, so it was put to the owner as a permission request${pending?.note ? ` (${pending.note})` : ""}. ${otherGroups.length > 0 ? "Several groups have a part in this turn, so their permissions apply, even if it runs in the owner's private session. The owner sees the whole call privately; the groups were told nothing." : `This turn belongs to a group, so the group's permissions apply, even if it runs in the owner's private session. The owner sees the whole call privately; the group sees only that something of this kind waits for them (request ${pending?.code}).`} Nothing has been done yet. If they allow it, the harness makes the call exactly as you asked and a <tomo-event type="permission"> brings you the result; if not, that event says so. Do not call it again or wait: say you asked the owner, without repeating what the call contains in the group, and end the turn.`,
     }));
   };
+  const ownerSession = !!config.owner && key === ownerSessionKey(config.owner);
   return {
     ...ports,
     key,
-    ownerSession: !!config.owner && key === ownerSessionKey(config.owner),
+    ownerSession,
     fullAccessSession,
     taskGroupSession: !fullAccessSession && resolveGroupPolicy(key, config).tasks,
     fullAccessTurn,
@@ -108,6 +123,9 @@ export function callerScope(ports: TomoToolPorts, key: string): CallerScope {
     scheduleScope: () => (fullAccessTurn() ? key : turns.scopedCallerKey(key)),
     barFor,
     groupOf,
+    // A subagent may have been started by a turn the owner had no part in: a call not known to be the thread's own counts as one.
+    onOwnersMessage: (extra) => ownerSession && turns.isOwnAudienceTurn(key)
+      && (extra === OWN_THREAD_CALL || turns.takeMainThreadCall(key, callIdOf(extra))) && turns.hasOwnerMessage(key),
     askOwner: askingAs(askingGroup),
     askOwnerToSpawn: askingAs(() => askingGroup() ?? (barFor() ? turns.liveGroups(key) : undefined)),
   };

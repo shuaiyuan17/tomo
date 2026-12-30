@@ -25,6 +25,7 @@ import { KeychainBackend } from "../credentials/store.js";
 import type { ShellCall } from "../runtime/session.js";
 import { webSessionId } from "../web/owner.js";
 import { dmSessionKeyForIdentity, isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
+import { createProjectParts, wakePorts } from "./project-wiring.js";
 import { SpaceStore } from "../spaces/store.js";
 import { spaceContextFor } from "../spaces/context.js";
 import { isProjectSessionKey } from "../spaces/project.js";
@@ -378,12 +379,10 @@ export function buildAgentParts(state: AgentState) {
     listActiveEntries: () => sessions.listActiveEntries(),
     onClaude: (key) => sessions.getSessionLink(key)?.runtime === "claude",
     modelOverrides,
-    runRelayTurn: (prompt, key, turnKind, { waiting, onUsageLimit } = {}) => pushBell.during(
-      key, waiting,
-      () => ports.harnessTurns.get().runTaskRelay(prompt, key, turnKind, onUsageLimit).then(() => {}),
-    ),
+    ...wakePorts(spaceFeed, pushBell, spaces, (prompt, key, turnKind, onUsageLimit) => ports.harnessTurns.get().runTaskRelay(prompt, key, turnKind, onUsageLimit)),
     contextBlocked: (key) => contextBlock.wouldHold(key),
   });
+  const { turnOrigins, projectMessages } = createProjectParts({ spaces, sessions, pendingNotesQueue, getChannel, spaceFeed, ownerKey: () => router.ownerSessionKey(), wake: (key) => wakes.message(key), heldBy: (key) => subsessionsNow()?.heldBy(key) });
   /** Restart handshake on a Bash result (see RestartCoordinator). */
   const handleToolResult = (sessionKey: string, toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall): void => {
     restarts.handleToolResult(sessionKey, toolName, content, isError, turn);
@@ -482,7 +481,7 @@ export function buildAgentParts(state: AgentState) {
     return liveSessionManager.hasSharedPrompt(sessionKey) !== true;
   };
   /** Drain notes queued for this session and return them as a prefix. */
-  const drainPendingNotes = (sessionKey: string): string => pendingNotesQueue.drain(sessionKey, {
+  const drainPendingNotes = (sessionKey: string): string => turnOrigins.read(sessionKey, pendingNotesQueue.drain(sessionKey, {
     holdOwnerAudience: !turnScope.isOwnAudienceTurn(sessionKey),
     live: () => sessionKey === router.ownerSessionKey() && turnScope.isOwnAudienceTurn(sessionKey) ? ownerActions.take() : undefined,
     holdFullPrompt: !turnRunsOnFullPrompt(sessionKey),
@@ -490,7 +489,7 @@ export function buildAgentParts(state: AgentState) {
     // delivered, and its findings are un-noted in the same write, so turning
     // act back on queues a new note at the next tick.
     ...(config.memory?.verify?.act === true ? {} : { drop: isMemoryCheckNote, onDrop: () => { clearUrgentMemoryChecksNotified(sharedTomoDb(config.dbPath)); } }),
-  });
+  }));
   const turnRunner: TurnRunner = new TurnRunner({
     voiceReply: (target, response, options) => {
       const replier = state.voiceReplier;
@@ -730,6 +729,7 @@ export function buildAgentParts(state: AgentState) {
     taskScopeIsGroup: (key) => sessionAccess.taskScopeIsGroup(key),
     // Undefined until this wiring is built: its port is set right after.
     parentKeyOf: (taskKey) => subsessionsNow()?.parentKeyOf(taskKey),
+    turnOrigin: (key) => turnOrigins.of(key),
     enqueueForSession: (key, task) => sessionQueue.enqueue(key, task),
     resolveDeliveryTargetForSession: (sessionKey, source) => deliveryRouting.resolveDeliveryTargetForSession(sessionKey, source),
     postToSpace: (spaceKey, text) => spaceFeed.post(spaceKey, text),
@@ -890,7 +890,7 @@ export function buildAgentParts(state: AgentState) {
   /** What Tomo's own tools are built from (mcp/internal-server.ts). */
   const toolPorts: TomoToolPorts = {
     access: sessionAccess, turns: turnScope, send: proactive, sessions, compact: liveSessionManager,
-    subsessions, permissionBroker, credentialBroker,
+    subsessions, permissionBroker, credentialBroker, projects: projectMessages,
     notifyOwner: (text) => ownerNotices.notifyOwner(text),
     takeover: config.web?.enabled ? browserTakeover : undefined,
     // The owner's own private turn on their DM, by promptVariantFor's reading, on a live session known to have the full prompt.

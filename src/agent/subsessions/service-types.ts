@@ -146,6 +146,8 @@ export interface SubsessionServiceDeps {
   projectOf?(parentKey: string): { title: string } | undefined;
   /** What the owner themselves wrote in the conversation `key` (their messages there, as recorded). Throws when it cannot be read. */
   ownerSaid?(key: string): string[];
+  /** The conversation whose message the turn now running on `parentKey` was woken by (a project's turn that read a note from the owner's main conversation), or undefined. */
+  turnOrigin?(parentKey: string): string | undefined;
   /**
    * Where a new acp task works: a given cwd must resolve inside acp.roots;
    * none, its own scratch directory. `readOnly`: asked for or always; an agent

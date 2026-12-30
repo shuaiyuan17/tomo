@@ -154,7 +154,7 @@ describe("meta compares with the row above that shows", () => {
 
 describe("Tomo's silence shows nothing", () => {
   const noop = () => {};
-  const actions = { startReply: noop, react: noop, resend: noop, dismiss: noop, confirmDismiss: noop, showMessage: noop };
+  const actions = { startReply: noop, react: noop, resend: noop, dismiss: noop, confirmDismiss: noop, showMessage: noop, choose: async () => {} };
   const render = (content: string, role: HistoryMessage["role"] = "assistant") => {
     const message: HistoryMessage = { id: "1", role, content, channel: "imessage", timestamp: 0 };
     return renderToStaticMarkup(createElement(RecordedMessage, { message, parsed: parseHistory([message])[0].parsed, reactions: [], showTime: true, showChannel: true,
@@ -172,7 +172,7 @@ describe("Tomo's silence shows nothing", () => {
   });
   it("a silence never counts as a new message for the jump pill", () => {
     const source = readFileSync(resolve(import.meta.dirname, "../web/src/conversation.tsx"), "utf8");
-    expect(source).toMatch(/said\.filter\(\(m, i\) => !\(m\.role === "assistant" && hiddenRows\[i\]\)\)\.map\(messageKey\)/);
+    expect(source).toMatch(/said\.filter\(\(m, i\) => !\(\(m\.role === "assistant" \|\| onItsQuestion\(m\)\) && hiddenRows\[i\]\)\)\.map\(messageKey\)/);
   });
 });
 

@@ -12,6 +12,8 @@ export interface SessionMessage {
   inboxId?: string;
   /** The owner answered a question by picking an option: `content` is the harness's line about it. Of the pick, only the label counts as said by them (owner-said.ts). */
   picked?: PickedAnswer;
+  /** An assistant record that put a question with options to the owner: which (owner-questions/store.ts). `content` is it as a chat shows it. */
+  asks?: number;
   /** Canonical reply shared by web messages that joined the same SDK turn. */
   turnId?: string;
   /** A non-web reply's attachments, filed for the web view under this id (Channel.mirrorMedia). */

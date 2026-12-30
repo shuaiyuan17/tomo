@@ -57,7 +57,7 @@ async function boot(name: ChannelName = "imessage", over: Record<string, unknown
   chat = new MockChannel(name);
   chat.sendIds = true;
   agent.addChannel(chat);
-  web = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces(), subsessions: agent.webSubsessions() });
+  web = new WebChannel(mockConfig.owner, undefined, { spaces: agent.webSpaces(), subsessions: agent.webSubsessions(), questions: agent.webQuestions() });
   vi.spyOn(web, "ownerConversationServing").mockReturnValue(true);
   agent.addChannel(web);
   await agent.start();

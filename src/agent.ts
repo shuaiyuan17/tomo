@@ -8,6 +8,7 @@ import { isDmSessionKey, isSpaceSessionKey } from "./sessions/keys.js";
 import type { SessionMessage } from "./sessions/types.js";
 import type { StopOutcome } from "./runtime/session.js";
 import type { WebSpaceAccess, WebSubsessionAccess } from "./channels/web.js";
+import type { WebQuestionAccess } from "./channels/web-decisions.js";
 import type { VoiceReplier } from "./voice/reply.js";
 import { DOORBELL_SHUTDOWN_TIMEOUT_MS } from "./agent/doorbell.js";
 import { mcpConnectionStatusPath, seenMcpServerNames } from "./mcp/connection-status-file.js";
@@ -195,6 +196,19 @@ export class Agent {
 
   webSubsessions(): WebSubsessionAccess | undefined {
     return this.parts.subsessionWiring.webSubsessions();
+  }
+
+  /** The owner's questions with options for the web (agent/owner-questions.ts). */
+  webQuestions(): WebQuestionAccess {
+    const { ownerQuestions, inboundDispatcher } = this.parts;
+    return {
+      views: (ids) => ownerQuestions.views(ids),
+      choose: (channel, message, id, option) => inboundDispatcher.chooseOption(channel, message, id, option),
+      pickedBy: (requestId) => ownerQuestions.pickedBy(requestId),
+      notArrived: (request) => ownerQuestions.notArrived(request),
+      reopenUnread: (requests) => ownerQuestions.reopenUnread(requests),
+      onChange: (listener) => ownerQuestions.onChange(listener),
+    };
   }
 
   /** The owner's spaces for the web (src/spaces/service.ts). */

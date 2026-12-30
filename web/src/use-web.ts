@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { ApiError, readBootstrap, reportPresence, type WebBootstrap } from "./api.js";
-import type { WebCompactState, WebCredentialRequest, WebPermissionRequest, WebRateLimit, WebReaction, WebRequest, WebSnapshot, WebTask } from "../../src/web/protocol.js";
+import type { WebCompactState, WebCredentialRequest, WebDecision, WebPermissionRequest, WebRateLimit, WebReaction, WebRequest, WebSnapshot, WebTask } from "../../src/web/protocol.js";
 import type { WebTakeover } from "../../src/web/takeover-protocol.js";
 import { putRequest } from "./pending.js";
 import type { TurnStatus } from "./composer-status.js";
@@ -26,6 +26,8 @@ export interface WebState {
   /** Never carries the secret value. */
   credentialRequest: WebCredentialRequest | null;
   permissionRequests: WebPermissionRequest[];
+  /** The owner's questions as last told, by id: newer than what the history says of the same one. */
+  decisions: Record<number, WebDecision>;
   /** The open browser takeover (at most one). */
   takeovers: WebTakeover[];
   turns: Record<string, TurnStatus>;
@@ -57,6 +59,7 @@ export interface WebStore {
   /** The bubble shows before the request event or the transcript catches up. */
   acceptRequest(request: WebRequest): void;
   applyRequest(request: WebRequest): void;
+  applyDecision(decision: WebDecision): void;
 }
 
 function initialState(): WebState {
@@ -71,6 +74,7 @@ function initialState(): WebState {
     compact: undefined,
     credentialRequest: null,
     permissionRequests: [],
+    decisions: {},
     takeovers: [],
     turns: {},
     rateLimit: undefined,
@@ -134,6 +138,9 @@ export function createWebStore(): WebStore & {
     },
     applyRequest: (request) => {
       setState((old) => ({ ...old, requests: putRequest(old.requests, request) }));
+    },
+    applyDecision: (decision) => {
+      setState((old) => ({ ...old, decisions: { ...old.decisions, [decision.id]: decision } }));
     },
   };
 }

@@ -59,7 +59,7 @@ describe("web fonts", () => {
 
   it("Tomo's replies use the serif reading style; user messages do not", () => {
     const noop = () => {};
-    const actions = { startReply: noop, react: noop, resend: noop, dismiss: noop, confirmDismiss: noop, showMessage: noop };
+    const actions = { startReply: noop, react: noop, resend: noop, dismiss: noop, confirmDismiss: noop, showMessage: noop, choose: async () => {} };
     const row = (role: "user" | "assistant") => {
       const message: HistoryMessage = { id: role, role, content: "hello", channel: "web", timestamp: 0 };
       const html = renderToStaticMarkup(createElement(RecordedMessage, { message, parsed: { body: "hello" }, reactions: [], showTime: true, showChannel: true,

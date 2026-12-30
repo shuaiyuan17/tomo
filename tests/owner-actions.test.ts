@@ -285,7 +285,7 @@ describe("the app's writes", () => {
     // On the task's own record.
     "markSubsessionDone",
     // Tomo hears of these by themselves: a message, a card's answer, a turn or task stopped, a restart.
-    "sendMessage", "messageSubsession", "answerCredential", "answerPermission", "revokePermission", "stop", "taskAction", "restart", "compact",
+    "sendMessage", "messageSubsession", "answerCredential", "answerPermission", "revokePermission", "answerDecision", "stop", "taskAction", "restart", "compact",
     "acceptTakeover", "takeoverTicket", "takeoverInput", "finishTakeover",
     // Nothing of the owner's changes.
     "dismiss", "upload", "discardStagedUpload", "reconnectMcp", "mcpLogin", "completeMcpLogin",

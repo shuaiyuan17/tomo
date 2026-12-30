@@ -105,6 +105,8 @@ const HANDLERS: { [M in Method]: { owner?: true; run(input: RpcOf<M>, channel: W
   "credential-submit": { run: (input, channel) => channel.submitCredential(input.id, input.input) },
   "permission-revoke": { run: (input, channel) => channel.revokePermission(input.grantId) },
   "permission-decide": { run: (input, channel) => channel.decidePermission(input.id, input.decision) },
+  decisions: { run: (input, channel) => channel.decisionsFor(input.ids) },
+  "decision-answer": { owner: true, run: (input, channel) => channel.answerDecision(input.id, input.input) },
   "takeover-accept": { owner: true, run: (input, channel) => channel.acceptTakeover(input.id, input.force === true) },
   "takeover-finish": { owner: true, run: (input, channel) => channel.finishTakeover(input.id, input.result, input.url, input.label) },
   "voice-language": { run: (input, channel) => channel.setVoiceLanguage(input.language) },

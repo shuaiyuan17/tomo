@@ -152,6 +152,14 @@ describe("scheduled jobs, spaces, settings, MCP servers and persona files", () =
     expect(told()).toEqual([]);
   });
 
+  it("makes a project a project, with the instructions it was given", () => {
+    const store = new SpaceStore(root);
+    const spaces = recordedSpaces(spaceService({ store, retireSession: () => {}, stopSession: () => {}, forgetSettings: () => {}, tasksHeld: () => ({ open: 0, needsOwner: 0 }), removeSchedules: () => {} }), actionLog());
+    const { id } = spaces.create("App", "📱", true, "Be brief.");
+    expect(store.get(id)).toMatchObject({ title: "App", icon: "📱", coordinator: true });
+    expect(store.readInstructions(id)).toBe("Be brief.");
+  });
+
   it("names a space renamed and then deleted as Tomo knew it", () => {
     const spaces = recordedSpaces(spaceService({ store: new SpaceStore(root), retireSession: () => {}, stopSession: () => {}, forgetSettings: () => {}, tasksHeld: () => ({ open: 0, needsOwner: 0 }), removeSchedules: () => {} }), actionLog());
     const space = spaces.create("Drafts");

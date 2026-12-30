@@ -294,7 +294,7 @@ it("a jump-to-latest pill: shown a screen up, counts new messages without pullin
   watchBus.publish({ type: "transcript", ts: Date.now(), sessionKey: "dm:owner", role: "assistant", channel: "telegram", text: "x" });
   await browserExpect(page.getByRole("button", { name: "1 new message, jump to latest" })).toBeVisible();
   expect(await history.evaluate((el) => el.scrollTop)).toBe(top);
-  // A new turn from another channel (a user message: a scroll anchor) does not pull the reader to it either.
+  // A new turn from another channel does not pull the reader to it either.
   store.append("dm:owner", { role: "user", channel: "telegram", content: "Asked from the phone.", timestamp: Date.now() + 1 });
   watchBus.publish({ type: "transcript", ts: Date.now(), sessionKey: "dm:owner", role: "user", channel: "telegram", text: "x" });
   await browserExpect(page.getByRole("button", { name: "2 new messages, jump to latest" })).toBeVisible();

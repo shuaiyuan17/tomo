@@ -32,14 +32,14 @@ import { channelLabel, dayLabel, differentDay, messageDateTime, messageTime } fr
  */
 export function MessageActions({ className, children, ...props }: ComponentProps<"div">) {
   return <div role="toolbar" aria-orientation="horizontal" data-slot="message-actions"
-    className={cn("flex items-center gap-0.5 fade-0 transition-[--fade] duration-150 group-hover/message:fade-100 group-focus-within/message:fade-100 has-[[data-state=open]]:fade-100",
+    className={cn("flex items-center gap-0.5 fade-0 transition-[--fade] duration-(--motion-quick) group-hover/message:fade-100 group-focus-within/message:fade-100 has-[[data-state=open]]:fade-100",
       className)} {...props}>{children}</div>;
 }
 
 function MessageAction({ label, className, children, ...props }: ComponentProps<typeof Button> & { label: string }) {
   return <Tip label={label}>
-    <Button type="button" variant="ghost" size="icon" aria-label={label}
-      className={cn("size-7 rounded-lg text-muted-foreground hover:text-foreground [&_svg:not([class*='size-'])]:size-[15px]", className)} {...props}>{children}</Button>
+    <Button type="button" variant="quiet" size="icon-xs" aria-label={label}
+      className={cn("[&_svg:not([class*='size-'])]:size-[15px]", className)} {...props}>{children}</Button>
   </Tip>;
 }
 
@@ -73,8 +73,8 @@ export function ReactAction({ current, onReact }: { current?: WebReaction; onRea
     <Tip label={t("actions.react")}>
       <span className="inline-flex">
         <PopoverTrigger asChild>
-          <Button type="button" variant="ghost" size="icon" aria-label={t("actions.react")}
-            className="size-7 rounded-lg text-muted-foreground hover:text-foreground [&_svg:not([class*='size-'])]:size-[15px]">
+          <Button type="button" variant="quiet" size="icon-xs" aria-label={t("actions.react")}
+            className="[&_svg:not([class*='size-'])]:size-[15px]">
             <SmilePlus strokeWidth={1.75} />
           </Button>
         </PopoverTrigger>
@@ -86,7 +86,7 @@ export function ReactAction({ current, onReact }: { current?: WebReaction; onRea
         <button type="button" aria-label={reaction.label}
           aria-pressed={current === reaction.kind}
           onClick={() => { setOpen(false); if (current !== reaction.kind) onReact(reaction.kind); }}
-          className={cn("grid size-9 place-items-center rounded-full text-[19px] leading-none transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:scale-[1.18] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-95",
+          className={cn("grid size-9 place-items-center rounded-full text-[19px] leading-none transition-[background-color,scale] duration-(--motion-quick) ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:scale-[1.18] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-95",
             current === reaction.kind && "bg-primary/15 hover:bg-primary/20")}>
           <span aria-hidden="true">{reaction.emoji}</span></button>
       </Tip>)}
@@ -131,12 +131,12 @@ export function ReactionPills({ reactions, agent, className }: { reactions: read
       const label = shown.pending ? t("reaction.sending", { sentence: said }) : said;
       const reactionKey = `${shown.from}:${shown.reaction.kind}`;
       return <span key={pill} role={exiting ? undefined : "img"} aria-label={exiting ? undefined : label} aria-hidden={exiting || undefined} title={label}
-        className={cn(exiting ? "motion-pop-out" : fresh.has(reactionKey) && "motion-enter", "inline-flex h-6 min-w-6 max-w-full items-center justify-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--foreground)_8%,var(--background))] px-1.5 text-[13px] leading-none ring-2 ring-background",
+        className={cn(exiting ? "motion-pop-out" : fresh.has(reactionKey) && "motion-enter", "inline-flex h-6 min-w-6 max-w-full items-center justify-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--foreground)_8%,var(--background))] px-1.5 text-ui leading-none ring-2 ring-background",
           shown.from === "agent" && "bg-[color-mix(in_srgb,var(--primary)_12%,var(--background))]", shown.pending && "opacity-60")}>
         <span aria-hidden="true" className="shrink-0">{shown.reaction.emoji}</span>
-        {shown.from === "agent" && <span aria-hidden="true" className="min-w-0 truncate font-sans text-[11px] font-medium text-muted-foreground">{agent}</span>}
+        {shown.from === "agent" && <span aria-hidden="true" className="min-w-0 truncate font-sans text-micro font-medium text-muted-foreground">{agent}</span>}
         {when && <time aria-hidden="true" data-slot="reaction-when" dateTime={new Date(shown.at!).toISOString()} title={messageDateTime(shown.at!)}
-          className="hidden min-w-0 truncate font-sans text-[11px] text-muted-foreground tabular-nums group-hover/message:inline group-focus-within/message:inline">{when}</time>}
+          className="hidden min-w-0 truncate font-sans text-micro text-muted-foreground tabular-nums group-hover/message:inline group-focus-within/message:inline">{when}</time>}
       </span>;
     })}
   </div>;
@@ -147,9 +147,9 @@ export function TapbackLine({ who, reaction, quote, meta, onQuote }:
   { who: string; reaction: ShownReaction["reaction"]; quote?: string | null; meta?: ReactNode; onQuote?: () => void }) {
   const { t } = useTranslation("chat");
   const quoted = quote ? t("reaction.quote", { quote: quoteWords(quote) }) : t("reaction.earlier");
-  const text = <><span aria-hidden="true" className="mr-1.5 text-[14px]">{reaction.emoji}</span>
+  const text = <><span aria-hidden="true" className="mr-1.5 text-body">{reaction.emoji}</span>
     <Trans t={t} ns="chat" i18nKey="reaction.sentence" values={{ who, verb: reaction.verb, target: quoted }} components={{ who: <span className="font-medium text-foreground/80" /> }} /></>;
-  return <div className="flex min-w-0 items-baseline gap-3 text-[12px] text-muted-foreground">
+  return <div className="flex min-w-0 items-baseline gap-3 text-meta text-muted-foreground">
     {onQuote
       ? <button type="button" onClick={onQuote} title={t("reaction.showOriginal")} className="min-w-0 truncate rounded-md text-left transition-colors hover:text-foreground">{text}</button>
       : <span className="min-w-0 truncate">{text}</span>}

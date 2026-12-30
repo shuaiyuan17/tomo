@@ -27,11 +27,11 @@ const STALE_MS = 20_000;
 
 const clock = (at: number) => formatDate(at, { hour: "numeric", minute: "2-digit" });
 /** A state or a role in a word, on one step of fill. */
-const chip = "rounded-md px-1.5 text-[11.5px] leading-[18px] whitespace-nowrap";
-const QUIET = cn(chip, "bg-foreground/[0.07] text-muted-foreground");
+const chip = "rounded-md px-1.5 text-meta whitespace-nowrap";
+const QUIET = cn(chip, "bg-fill text-muted-foreground");
 const WARN = cn(chip, "bg-warn/[0.13] font-medium text-warn");
-const figure = "m-0 text-[24px] leading-8 font-semibold tracking-[-0.02em] tabular-nums";
-const thin = "h-[3px] bg-foreground/[0.09]";
+const figure = "m-0 text-heading font-semibold tabular-nums";
+const thin = "h-[3px] bg-track";
 const warnBar = "[&>[data-slot=progress-indicator]]:bg-warn";
 const alarmBar = "[&>[data-slot=progress-indicator]]:bg-destructive";
 
@@ -51,7 +51,7 @@ export function Machine({ reload }: { reload: number }) {
   }, [refetch]);
   const value = resource.state === "ready" ? resource.value : undefined;
   return <Status resource={resource}>{value && <div className="viz space-y-[22px]">
-    <p className={cn(gutter, "mt-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] leading-5 text-muted-foreground")}>
+    <p className={cn(gutter, "mt-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-ui text-muted-foreground")}>
       <span>{value.uptimeSeconds === null ? t("uptimeUnknown") : t("uptime", { duration: duration(value.uptimeSeconds) })}</span>
       <Freshness value={value} />
     </p>
@@ -115,7 +115,7 @@ function Memory({ value }: { value: WebMachine }) {
   const known = memory.usedBytes !== null && memory.totalBytes !== null && memory.totalBytes > 0;
   return <Gauge title={t("memory.title")} note={<span className={cn("shrink-0", level === "critical" ? "text-destructive" : level === "warning" && "text-warn")}>{t(`memory.pressure.${level}`)}</span>}>
     <p className={figure} data-testid="machine-memory">{memory.usedBytes === null || memory.totalBytes === null ? <Missing />
-      : <>{bytes(memory.usedBytes, 1024)} <span className="text-[13px] leading-none font-normal tracking-normal text-muted-foreground">/ {bytes(memory.totalBytes, 1024)}</span></>}</p>
+      : <>{bytes(memory.usedBytes, 1024)} <span className="text-ui leading-none font-normal tracking-normal text-muted-foreground">/ {bytes(memory.totalBytes, 1024)}</span></>}</p>
     {!known ? <NoMeter /> : <Progress value={Math.min(100, memory.usedBytes! / memory.totalBytes! * 100)} aria-label={t("memory.meter")}
       className={cn(thin, "mt-1.5 [&>[data-slot=progress-indicator]]:bg-(--series-3)", level === "warning" && warnBar, level === "critical" && alarmBar)} />}
     <p className={cn(meta, "mt-2 mb-0 tabular-nums")}>{!swap ? t("memory.swapUnknown") : swap.totalBytes === 0 ? t("memory.noSwap")
@@ -131,7 +131,7 @@ function NoMeter() {
 
 function Missing() {
   const { t } = useTranslation("machine");
-  return <span className="text-[15px] leading-none font-normal tracking-normal text-muted-foreground">{t("unavailable")}</span>;
+  return <span className="text-prose leading-none font-normal tracking-normal text-muted-foreground">{t("unavailable")}</span>;
 }
 
 /** The last hour of one figure, on a fixed 0–100% scale so the two curves read alike. Pointer, touch or arrow keys pick a reading. */
@@ -174,7 +174,7 @@ function Hour({ view, field, color, label }: { view: WebMachine; field: "cpuPerc
       </svg>
       {active && <span aria-hidden="true" className="absolute inset-y-0 w-px bg-foreground/25" style={{ left: `${x(active.at)}%` }} />}
       {dot && <span aria-hidden="true" className="absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-background" style={{ left: `${x(dot.at)}%`, top: `${y(dot.value)}%`, background: color }} />}
-      {active && <span role="tooltip" className="pointer-events-none absolute bottom-full z-10 mb-1 rounded-md bg-popover px-2 py-1 text-[11.5px] whitespace-nowrap tabular-nums shadow-md"
+      {active && <span role="tooltip" className="pointer-events-none absolute bottom-full z-10 mb-1 rounded-md bg-popover px-2 py-1 text-meta whitespace-nowrap tabular-nums shadow-md"
         style={x(active.at) > 50 ? { right: `${100 - x(active.at)}%` } : { left: `${x(active.at)}%` }}>{say(active)}</span>}
     </div>
     <div className={cn(meta, "mt-1.5 flex justify-between")} aria-hidden="true"><span>{t("history.start")}</span><span>{t("history.now")}</span></div>
@@ -192,7 +192,7 @@ function Disks({ volumes }: { volumes: WebMachineVolume[] }) {
       const nearlyFull = full !== null && full >= FULL_PERCENT;
       return <li key={`${volume.name}-${volume.roles.join()}-${index}`} className="px-3 py-2">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="text-[13px] leading-5 font-medium [overflow-wrap:anywhere]">{name}</span>
+          <span className="text-ui font-medium [overflow-wrap:anywhere]">{name}</span>
           {volume.roles.map((role) => role !== "system" && <span key={role} className={QUIET}>{t(`disks.role.${role}`)}</span>)}
           {nearlyFull && <span className={WARN}>{t("disks.nearlyFull")}</span>}
           <span className={cn(meta, "ml-auto tabular-nums")}>{full === null ? t("unavailable")
@@ -218,21 +218,21 @@ function Processes({ value }: { value: WebMachine }) {
   const pill = useId();
   const { processes, tomo, cpu } = value;
   const shown = useMemo(() => sortProcesses(processes ?? [], by), [processes, by]);
-  const cell = (column: typeof by) => cn("text-right text-[13px] tabular-nums", column !== by && "text-muted-foreground");
+  const cell = (column: typeof by) => cn("text-right text-ui tabular-nums", column !== by && "text-muted-foreground");
   return <section aria-label={t("processes.title")} className="min-w-0">
     <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1 pr-3">
       <SectionHeading className="mb-0">{t("processes.title")}</SectionHeading>
-      {processes && <ToggleGroup type="single" value={by} onValueChange={(next) => next && setBy(next as typeof by)} aria-label={t("processes.sortLabel")} className="isolate rounded-lg bg-foreground/[0.05] p-0.5">
+      {processes && <ToggleGroup type="single" value={by} onValueChange={(next) => next && setBy(next as typeof by)} aria-label={t("processes.sortLabel")} className="isolate rounded-lg bg-fill p-0.5">
         {SORTS.map((sort) => <ToggleGroupItem key={sort} value={sort}
-          className="relative h-6 rounded-[6px]! px-2.5 text-[12px] font-normal text-muted-foreground focus:z-auto focus-visible:z-auto hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:font-medium data-[state=on]:text-foreground pointer-coarse:h-8">
+          className="relative h-6 rounded-[6px]! px-2.5 text-meta font-normal text-muted-foreground focus:z-auto focus-visible:z-auto hover:bg-transparent hover:text-foreground data-[state=on]:bg-transparent data-[state=on]:font-medium data-[state=on]:text-foreground pointer-coarse:h-8">
           {by === sort && <SelectionPill layoutId={pill} selected={sort} radius={6} className={thumb} />}
           <span className={selectionContent}>{sort === "cpu" ? t("processes.byCpu") : t("processes.byMemory")}</span></ToggleGroupItem>)}
       </ToggleGroup>}
     </div>
-    {!processes ? <p className={cn(gutter, "m-0 mt-1 text-[13px] leading-5 text-muted-foreground")}>{t("processes.unavailable")}</p> : <div role="table" aria-label={t("processes.title")} className="mx-3 mt-1 divide-y divide-foreground/[0.08]">
+    {!processes ? <p className={cn(gutter, "m-0 mt-1 text-ui text-muted-foreground")}>{t("processes.unavailable")}</p> : <div role="table" aria-label={t("processes.title")} className="mx-3 mt-1 divide-y divide-foreground/[0.08]">
       <div role="row" className={cn(line, meta, "pb-1.5")}><span role="columnheader">{t("processes.name")}</span><span role="columnheader" className="text-right">{t("processes.byCpu")}</span><span role="columnheader" className="text-right">{t("processes.byMemory")}</span></div>
       {tomo && <div role="row" data-testid="machine-tomo" className={cn(line, "py-2")}>
-        <span role="cell" className="text-[13px] leading-5 font-medium">{t("processes.tomo", { agent })} <span className={cn(meta, "font-normal")}>{t("processes.tomoCount", { count: tomo.count })}</span></span>
+        <span role="cell" className="text-ui font-medium">{t("processes.tomo", { agent })} <span className={cn(meta, "font-normal")}>{t("processes.tomoCount", { count: tomo.count })}</span></span>
         <span role="cell" className={cn(cell("cpu"), "font-medium")}>{percent(tomo.cpuPercent)}</span><span role="cell" className={cn(cell("memory"), "font-medium")}>{bytes(tomo.memoryBytes, 1024)}</span>
       </div>}
       {shown.map((process) => <div key={process.pid} role="row" data-pid={process.pid} className={cn(line, "py-2")}>
@@ -250,7 +250,7 @@ function ProcessName({ process: { name, kind, session } }: { process: WebMachine
     : session.kind === "task" ? session.title ? t("processes.task", { id: session.taskId ?? "", title: session.title }) : session.taskId
     : session.title ?? (session.kind === "group" ? t("processes.group") : t("processes.otherSession"));
   return <div role="cell" className="min-w-0">
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5"><span className="min-w-0 truncate font-mono text-[12.5px] leading-5">{name}</span>
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5"><span className="min-w-0 truncate font-mono text-meta leading-5">{name}</span>
       {kind && <span className={kind === "helper" ? QUIET : cn(chip, "bg-primary/[0.12] text-primary")}>{t(`processes.kind.${kind}`)}</span>}</div>
     {whose && <p className={cn(meta, "m-0 truncate")} title={whose}>{whose}</p>}
   </div>;

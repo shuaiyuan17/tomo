@@ -17,24 +17,24 @@ import { i18n, useTranslation } from "./i18n/index.js";
 /** The parts of an opened task's page (subsession-split.tsx puts them together). */
 
 const CARD = "rounded-lg bg-card/70";
-const heading = "m-0 text-[10.5px] font-medium tracking-[0.08em] text-muted-foreground uppercase";
-const chevron = "size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 group-hover:text-foreground";
-const foldButton = "rounded px-0 text-[11px] text-muted-foreground transition-colors hover:text-foreground";
-const prose = "markdown text-[13px]! leading-relaxed!";
+const heading = "m-0 text-micro font-medium tracking-caps text-muted-foreground uppercase";
+const chevron = "size-3.5 shrink-0 text-muted-foreground transition-transform duration-(--motion-move) group-hover:text-foreground";
+const foldButton = "rounded px-0 text-micro text-muted-foreground transition-colors hover:text-foreground";
+const prose = "markdown text-ui! leading-relaxed!";
 const list = "m-0 flex list-none flex-col gap-1.5 p-0";
 
 /** Older than today: the date says when, as the time alone would not. */
 function shortTime(at: number): string { return differentDay(at, Date.now()) ? messageDateTime(at) : messageTime(at); }
 export function When({ at, className }: { at: number; className?: string }) {
   if (!showableTime(at)) return null;
-  return <time dateTime={new Date(at).toISOString()} title={messageDateTime(at)} className={cn("shrink-0 text-[11px] tabular-nums text-muted-foreground", className)}>{shortTime(at)}</time>;
+  return <time dateTime={new Date(at).toISOString()} title={messageDateTime(at)} className={cn("shrink-0 text-micro tabular-nums text-muted-foreground", className)}>{shortTime(at)}</time>;
 }
 
 /** One line that opens in place. `summary`: what is in it. `plain`: inside a card already, so not one of its own. */
 function FoldRow({ title, summary, open, onToggle, testId, plain = false, children }: { title: string; summary?: string; open: boolean; onToggle: () => void; testId: string; plain?: boolean; children: ReactNode }) {
   return <div className={cn(!plain && CARD, "overflow-hidden")} data-testid={testId}>
     <button type="button" data-press="row" aria-expanded={open} onClick={onToggle}
-      className={cn("group flex w-full cursor-pointer items-center gap-2 text-left text-[12.5px] leading-snug transition-colors focus-visible:outline-offset-[-2px]", plain ? "rounded py-0.5" : "px-3 py-2 hover:bg-foreground/[0.04]")}>
+      className={cn("group flex w-full cursor-pointer items-center gap-2 text-left text-meta leading-snug transition-colors focus-visible:outline-offset-[-2px]", plain ? "rounded py-0.5" : "px-3 py-2 hover:bg-hover")}>
       <span className="shrink-0 font-medium text-foreground/90">{title}</span>
       <span className="min-w-0 flex-1 truncate tabular-nums text-muted-foreground">{summary}</span>
       <ChevronDown aria-hidden="true" className={cn(chevron, !open && "-rotate-90")} /></button>
@@ -51,7 +51,7 @@ type StepLook = "done" | ReturnType<typeof planStepLook>;
 const STEP_WORDS = { done: "tasks:subsession.plan.done", running: "tasks:subsession.plan.inProgress", paused: "tasks:subsession.plan.inProgress", pending: "tasks:subsession.plan.pending", left: "tasks:subsession.plan.left" } as const satisfies Record<StepLook, string>;
 export function Step({ look, text, result }: { look: StepLook; text: string; result?: string | undefined }) {
   const mark = "mt-[2.5px] size-3 shrink-0";
-  return <li data-line="" data-look={look} className="flex items-start gap-2 text-[12.5px] leading-snug">
+  return <li data-line="" data-look={look} className="flex items-start gap-2 text-meta leading-snug">
     {look === "done" ? <Check aria-hidden="true" className={cn(mark, "text-foreground/60")} />
       : look === "running" || look === "paused" ? <CircleDot aria-hidden="true" className={cn(mark, look === "running" ? "text-primary" : "text-muted-foreground")} />
       : <Circle aria-hidden="true" className={cn(mark, "text-muted-foreground/60")} />}
@@ -68,9 +68,9 @@ export const PlanCard = memo(function PlanCard({ plan, running }: { plan: Plan; 
   const count = { done: plan.done.length, total: plan.done.length + plan.ahead.length };
   return <section aria-label={t("subsession.plan.heading")} data-testid="subsession-plan" className={cn(CARD, "px-3 py-2.5")}>
     <div data-line="" className="mb-2 flex justify-between gap-2"><p className={heading}>{t("subsession.plan.heading")}</p>
-      <span className="text-[11px] tabular-nums text-muted-foreground"><span aria-hidden="true">{count.done}/{count.total}</span><span className="sr-only">{t("subsession.plan.count", count)}</span></span></div>
+      <span className="text-micro tabular-nums text-muted-foreground"><span aria-hidden="true">{count.done}/{count.total}</span><span className="sr-only">{t("subsession.plan.count", count)}</span></span></div>
     {plan.done.length > 0 && <><button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
-      className="group mb-1.5 flex w-full cursor-pointer items-center gap-2 rounded text-left text-[12.5px] leading-snug text-muted-foreground transition-colors last:mb-0 hover:text-foreground">
+      className="group mb-1.5 flex w-full cursor-pointer items-center gap-2 rounded text-left text-meta leading-snug text-muted-foreground transition-colors last:mb-0 hover:text-foreground">
       <Check aria-hidden="true" className="size-3 shrink-0" /><span className="min-w-0 flex-1">{t("subsession.plan.doneSteps", { count: plan.done.length })}</span>
       <ChevronDown aria-hidden="true" className={cn(chevron, !open && "-rotate-90")} /></button>
       <Reveal open={open}><ol className={cn(list, "mb-1.5")}><DoneSteps steps={plan.done} /></ol></Reveal></>}
@@ -125,13 +125,13 @@ export function Ask({ text, asks, button }: { text: string; asks: boolean; butto
       to.focus({ preventScroll: true });
     }
   }, [asks]);
-  return <div ref={box} data-testid="subsession-ask" data-line="" className={cn("flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 transition-colors", asks ? "bg-warn/[0.1]" : "bg-foreground/[0.05]")}>
-    <p className={cn("m-0 min-w-0 flex-1 text-[13px] leading-snug [overflow-wrap:anywhere]", asks ? "text-foreground" : "text-muted-foreground")}>{text}</p>
+  return <div ref={box} data-testid="subsession-ask" data-line="" className={cn("flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 transition-colors", asks ? "bg-warn/[0.1]" : "bg-fill")}>
+    <p className={cn("m-0 min-w-0 flex-1 text-ui leading-snug [overflow-wrap:anywhere]", asks ? "text-foreground" : "text-muted-foreground")}>{text}</p>
     {button && <div className={cn("shrink-0", !asks && "invisible")} inert={!asks}>{button}</div>}</div>;
 }
 
-const meta = "mb-1 flex items-baseline gap-1.5 tracking-[0.02em] text-[10.5px] text-muted-foreground";
-export const OWNER_BUBBLE = "markdown ml-auto w-fit max-w-[92%] rounded-2xl rounded-tr-md bg-secondary px-3 py-2 text-[13px]! leading-relaxed!";
+const meta = "mb-1 flex items-baseline gap-1.5 text-micro text-muted-foreground";
+export const OWNER_BUBBLE = "markdown ml-auto w-fit max-w-[92%] rounded-2xl rounded-tr-md bg-secondary px-3 py-2 text-ui! leading-relaxed!";
 const Time = ({ at }: { at: number }) => !showableTime(at) ? null : <time dateTime={new Date(at).toISOString()} title={messageDateTime(at)} className="tabular-nums">{messageTime(at)}</time>;
 
 export function Entry({ id, entry }: { id: string; entry: Extract<StoryLine, { kind: "entry" }>["entry"] }) {
@@ -139,7 +139,7 @@ export function Entry({ id, entry }: { id: string; entry: Extract<StoryLine, { k
   if (entry.from === "owner") return <div data-from="owner" className="flex flex-col items-end">
     <div className={meta}><span className="font-medium text-foreground/80">{t("subsession.you")}</span><Time at={entry.at} /></div>
     <div className={OWNER_BUBBLE}><Text breaks>{entry.text}</Text></div>
-    {entry.files ? <p className="m-0 mt-1 flex items-center gap-1 text-[10.5px] text-muted-foreground"><Paperclip className="size-3" aria-hidden="true" />{t("subsession.files", { count: entry.files })}</p> : null}
+    {entry.files ? <p className="m-0 mt-1 flex items-center gap-1 text-micro text-muted-foreground"><Paperclip className="size-3" aria-hidden="true" />{t("subsession.files", { count: entry.files })}</p> : null}
   </div>;
   return <div data-from="task">
     <div className={meta}><span className="font-medium text-foreground/80">{id}</span>{entry.kind === "ask" ? <span className="rounded-[5px] bg-primary/10 px-1 text-primary">{t("subsession.tag.ask")}</span>
@@ -180,7 +180,7 @@ export function Updates({ updates, compactions }: { updates?: WebSubsessionUpdat
   if (lines.length === 0) return null;
   const at = lines.findIndex((line) => line.key === last);
   const keep = at < 0 ? UPDATES_SHOWN : Math.max(UPDATES_SHOWN, at + 1);
-  const row = ({ key, kind, at: when, text }: UpdateLine) => { const quiet = kind === "milestone" || kind === "compaction"; return <li key={key} data-line="" data-kind={kind} className="flex flex-wrap items-start gap-x-2 text-[12.5px] leading-snug">
+  const row = ({ key, kind, at: when, text }: UpdateLine) => { const quiet = kind === "milestone" || kind === "compaction"; return <li key={key} data-line="" data-kind={kind} className="flex flex-wrap items-start gap-x-2 text-meta leading-snug">
     <span aria-hidden="true" className={cn("mx-[4px] mt-[6px] size-1 shrink-0 rounded-full", quiet ? "bg-muted-foreground/50" : "bg-primary/70")} />
     <span className={cn("min-w-[min(11em,100%)] flex-1 [overflow-wrap:anywhere]", quiet ? "text-muted-foreground" : "text-foreground/85", kind === "compaction" && "tabular-nums")}>{text}</span>
     {/* A long date (another day's) that leaves the text no room goes under it, at the line's end. */}
@@ -212,7 +212,7 @@ function Clamped({ title, testId, clamp, text, children }: { title: string; test
   }, [text, open]);
   useToggleHeight(ref, open, { clamp: true });
   return <Section title={title} {...(testId ? { testId } : {})}>
-    <div ref={ref} className={cn("text-[12.5px] leading-relaxed", !open && clamp)}>{children}</div>
+    <div ref={ref} className={cn("text-meta leading-relaxed", !open && clamp)}>{children}</div>
     {(long || open) && <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={cn(foldButton, "mt-1")}>{open ? t("brief.less") : t("brief.more")}</button>}
   </Section>;
 }
@@ -233,7 +233,7 @@ export function Brief({ detail }: { detail: WebSubsessionDetail }) {
   const { t } = useTranslation("tasks");
   return <Clamped title={t("brief.heading")} testId="subsession-brief" clamp="line-clamp-3" text={`${detail.quote?.join("\n") ?? ""}${detail.brief}`}>
     {detail.quote && <blockquote className="m-0 mb-2 text-muted-foreground"><Text breaks>{`“${detail.quote.join("\n")}”`}</Text></blockquote>}
-    <div className="markdown text-[12.5px]! leading-relaxed!"><Text>{detail.briefTruncated ? t("brief.truncated", { text: detail.brief }) : detail.brief}</Text></div></Clamped>;
+    <div className="markdown text-meta! leading-relaxed!"><Text>{detail.briefTruncated ? t("brief.truncated", { text: detail.brief }) : detail.brief}</Text></div></Clamped>;
 }
 
 export function Checkpoint({ detail }: { detail: WebSubsessionDetail }) {
@@ -246,7 +246,7 @@ export function RunsOn({ task, detail }: { task: WebSubsession; detail: WebSubse
   const { t } = useTranslation("tasks");
   const context = contextReading(detail.context);
   if (!task.model && !task.backend && !context) return null;
-  return <p className="m-0 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground" data-testid="subsession-runs-on"><ModelBadge model={task.model} className="ml-0"
+  return <p className="m-0 flex flex-wrap items-center gap-2 text-micro text-muted-foreground" data-testid="subsession-runs-on"><ModelBadge model={task.model} className="ml-0"
     {...(task.backend === "managed" ? { cloud: { ...(task.spentUsd !== undefined ? { spentUsd: task.spentUsd } : {}), ...(task.budgetUsd !== undefined ? { budgetUsd: task.budgetUsd } : {}) } } : {})}
     {...(task.agent ? { agent: task.agent } : {})} />{context && <span className="tabular-nums">{t("subsession.context.reading", { reading: context.text })}</span>}</p>;
 }

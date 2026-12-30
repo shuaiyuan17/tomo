@@ -1,4 +1,5 @@
 import { i18n } from "./i18n/index.js";
+import { BREAKPOINTS } from "./layers.js";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from "react";
 
 export const RAIL_WIDTH_KEY = "tomo.tasksRailWidth";
@@ -13,7 +14,7 @@ export interface RailBounds { min: number; max: number }
 
 /** The stylesheet's pinned width (main.tsx, from OVERLAY_QUERY up; below it the rail is an overlay and 280 is a floor). */
 export function railDefaultWidth(viewport: number): number {
-  return viewport < 1024 ? 280 : 300;
+  return viewport < BREAKPOINTS.overlay ? 280 : 300;
 }
 
 /** Null when even RAIL_MIN would squeeze the chat: no resizing there. */

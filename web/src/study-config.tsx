@@ -14,13 +14,13 @@ import { VoiceSetting } from "./voice-setting.js";
 function formatValue(field: WebConfigField): ReactNode {
   const t = i18n.getFixedT(null, "study");
   if (field.secret) return <span className="flex items-center gap-1.5 text-muted-foreground"><Lock className="size-3 shrink-0" aria-hidden="true" />
-    {!field.set ? t("config.notSet") : field.length !== undefined ? <><span aria-hidden="true" className="font-mono tracking-widest">•••</span><span className="sr-only">{t("config.hidden")}</span><span className="font-mono text-[11px]">{t("config.chars", { count: field.length })}</span></> : t("config.set")}</span>;
+    {!field.set ? t("config.notSet") : field.length !== undefined ? <><span aria-hidden="true" className="font-mono tracking-widest">•••</span><span className="sr-only">{t("config.hidden")}</span><span className="font-mono text-micro">{t("config.chars", { count: field.length })}</span></> : t("config.set")}</span>;
   const value = field.value;
   if (value === undefined || value === null || value === "") return <span className="text-muted-foreground">—</span>;
-  if (Array.isArray(value)) return value.length ? <span className="font-mono text-xs [overflow-wrap:anywhere]">{value.map(String).join(", ")}</span> : <span className="text-muted-foreground">{t("config.empty")}</span>;
-  if (typeof value === "boolean") return <Chip className={cn("font-mono text-[11px] font-normal", value && "text-foreground")}>{String(value)}</Chip>;
+  if (Array.isArray(value)) return value.length ? <span className="font-mono text-meta [overflow-wrap:anywhere]">{value.map(String).join(", ")}</span> : <span className="text-muted-foreground">{t("config.empty")}</span>;
+  if (typeof value === "boolean") return <Chip className={cn("font-mono text-micro font-normal", value && "text-foreground")}>{String(value)}</Chip>;
   if (typeof value === "object") return <span className="text-muted-foreground">{t("config.empty")}</span>;
-  return <span className="font-mono text-xs [overflow-wrap:anywhere]">{String(value)}</span>;
+  return <span className="font-mono text-meta [overflow-wrap:anywhere]">{String(value)}</span>;
 }
 
 /**
@@ -58,15 +58,15 @@ export function Config({ reload, mutator }: { reload: number; mutator: Mutator }
         {value && <>
           <p className={cn(meta, gutter, "mt-0 mb-2")}>{t("config.note", { when: formatWhen(value.modifiedAt) })}</p>
           {groups.map(([group, fields], index) => <Collapsible key={group} defaultOpen={index < 3} data-config-group={group}>
-            <CollapsibleTrigger data-press="row" className={cn(foldTrigger, "w-full rounded-[10px] px-3 py-[7px] hover:bg-foreground/[0.05]")}>
+            <CollapsibleTrigger data-press="row" className={cn(foldTrigger, "w-full rounded-[10px] px-3 py-[7px] hover:bg-hover")}>
               <ChevronRight className={foldChevron} aria-hidden="true" />
-              <span className={cn("min-w-0 truncate text-[13px] leading-5 font-medium text-foreground", group !== "general" && "font-mono text-[12.5px]")}>{group === "general" ? t("config.general") : group}</span>
-              <span className="shrink-0 text-[12px] tabular-nums">{fields.length}</span>
+              <span className={cn("min-w-0 truncate text-ui font-medium text-foreground", group !== "general" && "font-mono text-meta")}>{group === "general" ? t("config.general") : group}</span>
+              <span className="shrink-0 text-meta tabular-nums">{fields.length}</span>
             </CollapsibleTrigger>
             <CollapsibleContent className="pb-2.5">
               <dl className="mt-0 mr-3 mb-0 ml-[30px] divide-y">{fields.map((field) =>
-                <div key={field.path.join(".")} className="grid grid-cols-1 gap-x-4 gap-y-0.5 py-2 text-[13px] leading-[18px] @min-[520px]/study:grid-cols-[minmax(0,15.5rem)_minmax(0,1fr)]">
-                  <dt className="font-mono text-xs leading-[18px] text-muted-foreground [overflow-wrap:anywhere]">{(group === "general" ? field.path : field.path.slice(1)).join(".")}</dt>
+                <div key={field.path.join(".")} className="grid grid-cols-1 gap-x-4 gap-y-0.5 py-2 text-ui leading-snug @min-[520px]/study:grid-cols-[minmax(0,15.5rem)_minmax(0,1fr)]">
+                  <dt className="font-mono text-meta text-muted-foreground [overflow-wrap:anywhere]">{(group === "general" ? field.path : field.path.slice(1)).join(".")}</dt>
                   <dd className="m-0 min-w-0">{formatValue(field)}</dd></div>)}</dl>
             </CollapsibleContent>
           </Collapsible>)}

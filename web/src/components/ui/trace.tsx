@@ -22,7 +22,7 @@ function Trace({ className, ...props }: React.ComponentProps<"div">) {
 /** One line: TraceIcon, TraceTitle, optional TraceDescription. `status` colours it (error), dims it (pending) or shimmers its title (running). */
 function TraceLine({ className, status, ...props }: React.ComponentProps<"span"> & { status?: TraceStatus }) {
   return <span data-slot="trace-line" data-status={status}
-    className={cn("flex w-fit max-w-full min-w-0 items-center gap-1.5 text-[12px] leading-normal text-muted-foreground transition-colors",
+    className={cn("flex w-fit max-w-full min-w-0 items-center gap-1.5 text-meta text-muted-foreground transition-colors",
       "in-[a:hover,button:hover]:text-foreground data-[status=error]:text-destructive data-[status=error]:in-[a:hover,button:hover]:text-destructive data-[status=pending]:opacity-60",
       className)} {...props} />;
 }
@@ -48,8 +48,8 @@ function TraceCollapsible({ className, ...props }: React.ComponentProps<typeof C
 /** The line that opens a step; the chevron follows it and turns when open. */
 function TraceCollapsibleTrigger({ className, children, ...props }: Omit<React.ComponentProps<typeof CollapsibleTrigger>, "asChild">) {
   return <CollapsibleTrigger data-slot="trace-collapsible-trigger" data-press="row"
-    className={cn("group/trace-trigger flex w-fit max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-lg px-1.5 py-1 text-left text-[12px] leading-normal text-muted-foreground transition-colors outline-none",
-      "hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30", className)} {...props}>
+    className={cn("group/trace-trigger flex w-fit max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-lg px-1.5 py-1 text-left text-meta text-muted-foreground transition-colors outline-none",
+      "hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30", className)} {...props}>
     {children}
     <TraceIcon className="text-muted-foreground/70 transition-transform group-aria-expanded/trace-trigger:rotate-90"><ChevronRightIcon /></TraceIcon>
   </CollapsibleTrigger>;

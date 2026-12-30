@@ -28,7 +28,7 @@ const PLUGINS_WITH_BREAKS = [remarkGfm, remarkBreaks];
 const markdownComponents: Components = {
   // Remote images would disclose local reading activity. Links require a
   // deliberate click and cannot take control of the local window.
-  img: ({ alt }) => <span className="text-[13px] text-muted-foreground">{alt ? i18n.t("chat:markdown.image", { alt }) : i18n.t("chat:markdown.imageNotLoaded")}</span>,
+  img: ({ alt }) => <span className="text-ui text-muted-foreground">{alt ? i18n.t("chat:markdown.image", { alt }) : i18n.t("chat:markdown.imageNotLoaded")}</span>,
   a: ({ href, children, node }) => isShelfHref(href) ? <ShelfLink key={href} href={href} label={textOf(node ?? {})} />
     : safeHref(href) ? <a href={href} {...LINK_PROPS}>{children}</a> : <span>{children}</span>,
   input: ({ checked }) => <input type="checkbox" checked={checked ?? false} disabled aria-label={checked ? i18n.t("chat:markdown.done") : i18n.t("chat:markdown.open")} />,

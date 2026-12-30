@@ -48,7 +48,7 @@ function Pictures({ shots, missing = 0, more = 0, sticker = false }: { shots: re
   const items = <>
     {shots.map((shot, i) => <Thumbnail key={`${shot.src}:${i}`} {...shot} sticker={sticker} look={look} className={span(i)} />)}
     {Array.from({ length: missing }, (_, i) => <Placeholder key={`m${i}`} className={gone(shots.length + i)} />)}
-    {more > 0 && <span className={cn("inline-flex h-16 items-center justify-center bg-muted/50 px-3 text-[12px] text-muted-foreground", gone(count - 1))}>{i18n.t("chat:trace.more", { count: more })}</span>}</>;
+    {more > 0 && <span className={cn("inline-flex h-16 items-center justify-center bg-muted/50 px-3 text-meta text-muted-foreground", gone(count - 1))}>{i18n.t("chat:trace.more", { count: more })}</span>}</>;
   if (look === "bare") return <div data-slot="user-pictures" className="flex max-w-full flex-wrap justify-end gap-1.5">{items}</div>;
   return <div data-slot="user-pictures" className={cn("grid max-w-full grid-cols-6 gap-1.5", count === large ? "w-[286px]" : "w-[366px]")}>{items}</div>;
 }
@@ -94,7 +94,7 @@ export function UserMessage({ side, body, reply, sessionId, onQuote, sent, sizes
       })} />;
       case "attachment": return part.files
         ? <Files>{part.files.map((file, i) => <OwnFileCard key={`${file.name}:${i}`} file={file} sessionId={sessionId} className={CARD} />)}</Files>
-        : <span className={cn("inline-flex max-w-full items-center gap-2 bg-bubble px-4 py-2.5 text-[13px] text-muted-foreground", CORNER)}>
+        : <span className={cn("inline-flex max-w-full items-center gap-2 bg-bubble px-4 py-2.5 text-ui text-muted-foreground", CORNER)}>
           <FileIcon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" /><span className="min-w-0 wrap-anywhere">{part.names.length ? part.names.join(", ") : part.label}</span></span>;
       // What Tomo sent is in Tomo's own messages only.
       case "sent": case "sentFiles": return null;

@@ -20,7 +20,7 @@ function InputGroup({ className, ...props }: React.ComponentProps<"div">) {
 }
 
 const inputGroupAddonVariants = cva(
-  "flex h-auto shrink-0 items-center justify-center gap-1.5 text-sm text-muted-foreground select-none [&_svg:not([class*='size-'])]:size-4",
+  "flex h-auto shrink-0 items-center justify-center gap-1.5 text-body text-muted-foreground select-none [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       align: {

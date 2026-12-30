@@ -59,10 +59,10 @@ export function AskCard({ ask, className }: { ask: Ask; className?: string }) {
   const Icon = askIcon(ask);
   return <a href={todo ? "#study/todos" : shelfAddress(ask.path)} {...todo ? { "data-todo-ask-card": ask.todo } : { "data-shelf-ask-card": ask.path }} data-press="card"
     aria-label={todo ? i18n.t("chat:todoAsk.open", { title: ask.title }) : i18n.t("chat:shelfAsk.open", { title: ask.title })}
-    className={cn("my-1.5 inline-flex max-w-[min(320px,100%)] min-w-0 items-center gap-2.5 rounded-xl border bg-card/70 px-3 py-2 text-foreground no-underline transition-[background-color,scale] hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none", className)}>
+    className={cn("my-1.5 inline-flex max-w-[min(320px,100%)] min-w-0 items-center gap-2.5 rounded-xl border bg-card/70 px-3 py-2 text-foreground no-underline transition-[background-color,scale] hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none", className)}>
     <Icon className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-    <span className="flex min-w-0 flex-1 flex-col leading-tight">
-      <span className="truncate font-sans text-[13px]">{ask.title}</span>
-      <span className="font-sans text-[11px] text-muted-foreground">{todo ? i18n.t("chat:todoAsk.where") : i18n.t("chat:shelfAsk.where")}</span></span>
+    <span className="flex min-w-0 flex-1 flex-col *:leading-tight">
+      <span className="truncate font-sans text-ui">{ask.title}</span>
+      <span className="font-sans text-micro text-muted-foreground">{todo ? i18n.t("chat:todoAsk.where") : i18n.t("chat:shelfAsk.where")}</span></span>
   </a>;
 }

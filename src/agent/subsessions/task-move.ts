@@ -54,11 +54,8 @@ export class TaskMove {
     const from = record?.parentKey;
     // A group's task is not named apart from one that does not exist: it never reaches the owner's own conversation.
     if (!record || from === undefined || !(from === ownerKey || this.deps.projectOf?.(from))) return { ok: false, error: `no sub-session ${id} in the owner's main conversation or a project.` };
-    if (to !== ownerKey && !this.deps.projectOf?.(to)) return { ok: false, error: `${to} is not the owner's main conversation or a project of theirs.` };
-    if (to === from) return { ok: false, error: `${record.id} is already in ${this.named(to, ownerKey)}.` };
-    if (record.status === "archived") return { ok: false, error: `${record.id} is archived; there is nothing to move.` };
-    if (record.backend !== undefined) return { ok: false, error: `${record.id} runs ${record.backend === "managed" ? "in the cloud" : "in an agent CLI"}; only a task in one of this machine's own sessions is moved. A project holds no such task.` };
-    if (this.host.busy(record)) return { ok: false, error: `${record.id} is in the middle of a turn. Try again when it is done, or stop the turn first.` };
+    const refused = this.refusal(record, from, to, ownerKey);
+    if (refused) return { ok: false, error: refused };
     const open = OPEN_STATUSES.has(record.status);
     const full = open ? this.host.slotProblem(to, record.id) : undefined;
     if (full) return { ok: false, error: full };
@@ -105,6 +102,16 @@ export class TaskMove {
     if (from !== ownerKey) this.host.wakeForMessages(from);
     if (to !== ownerKey || moved.length > 0 || told.ask !== undefined) this.host.wakeForMessages(to);
     return { ok: true, record: done, from, notes: moved.length, ...told };
+  }
+
+  /** Why this task does not move to `to`, when it does not. */
+  private refusal(record: SubsessionRecord, from: string, to: string, ownerKey: string): string | undefined {
+    if (to !== ownerKey && !this.deps.projectOf?.(to)) return `${to} is not the owner's main conversation or a project of theirs.`;
+    if (to === from) return `${record.id} is already in ${this.named(to, ownerKey)}.`;
+    if (record.status === "archived") return `${record.id} is archived; there is nothing to move.`;
+    if (record.backend !== undefined) return `${record.id} runs ${record.backend === "managed" ? "in the cloud" : "in an agent CLI"}; only a task in one of this machine's own sessions is moved. A project holds no such task.`;
+    if (this.host.busy(record)) return `${record.id} is in the middle of a turn. Try again when it is done, or stop the turn first.`;
+    return undefined;
   }
 
   private arrivedNote(record: SubsessionRecord, from: string, ownerKey: string, at: number, reportRead: boolean): string {

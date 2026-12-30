@@ -217,7 +217,7 @@ describe("moving a task back to the main conversation", () => {
     expect(task("s2")).toMatchObject({ parentKey: DM, reportDelivered: true });
 
     // In the main conversation's queue, marked as the owner's alone; gone from the project's, which has a line that it left.
-    const all = (key: string, id: string) => [...peekPendingNotes(agent, key), ...promptsOf(key)].join("\n");
+    const all = (key: string, _id: string) => [...peekPendingNotes(agent, key), ...promptsOf(key)].join("\n");
     await waitFor(() => expect(all(DM, "s1")).toContain(`name="${askNote}"`));
     expect(all(DM, "s1").match(new RegExp(`name="${askNote}"`, "g"))!.length).toBe(1);
     expect(all(DM, "s2").match(/type="subsession-report" name="s2#1"/g)!.length).toBe(1);

@@ -122,8 +122,9 @@ export function recordedSpaces(access: WebSpaceAccess, log: Recorder): WebSpaceA
 const VALUES_TOLD: Readonly<Record<WebSettingKey, boolean>> = {
   proactiveDelivery: true, model: true, effort: true, locale: true, showThinking: true, steering: true,
   notifyOwnerOnSuppressedErrors: true, continuity: true, city: true,
+  tasksRunning: true, tasksOpen: true, tasksRunningPerProject: true, tasksOpenPerProject: true,
 };
-const valueText = (value: WebSettingValue) => value === null ? "not set" : typeof value === "boolean" ? (value ? "on" : "off") : value;
+const valueText = (value: WebSettingValue) => value === null ? "not set" : typeof value === "boolean" ? (value ? "on" : "off") : String(value);
 
 export function recordedSettings(access: WebSettingsAccess, log: Recorder): WebSettingsAccess {
   return {

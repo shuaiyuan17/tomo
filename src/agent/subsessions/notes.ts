@@ -74,8 +74,8 @@ export function isReportNote(note: string): boolean {
   return head.startsWith('<tomo-event type="subsession-report"');
 }
 
-/** A task's words (or fallback answer) for the owning session: labeled, quoted in full, with what is expected. */
-export function formatMessageNote(record: SubsessionRecord, kind: SpeakKind, body: string, name: string, retry = false, localFiles = true): string {
+/** A task's words (or fallback answer) for the owning session: labeled, quoted in full, with what is expected. `askableAsIs`: a question whose options ask_owner can show. */
+export function formatMessageNote(record: SubsessionRecord, kind: SpeakKind, body: string, name: string, retry = false, localFiles = true, askableAsIs = false): string {
   const who = `Sub-session ${record.id} ("${record.title}")`;
   const head = kind === "ask"
     ? `${who} asks you (task_ask):`
@@ -84,7 +84,9 @@ export function formatMessageNote(record: SubsessionRecord, kind: SpeakKind, bod
       : `${who} answers the owner's message to it${kind === "fallback" ? " (its turn's text; it sent no task_reply)" : ""}:`;
   // A task whose files are not on this machine (a cloud task) has none to send (its words hold no MEDIA: lines, see speak()).
   const files = localFiles;
-  const tail = kind === "ask"
+  const tail = askableAsIs
+    ? `Answer it with task_message ${record.id}. If the call is the owner's, put it to them first (ask_owner with task "${record.id}" asks it as it stands), then pass on what they decided.`
+    : kind === "ask"
     ? `Answer it with task_message ${record.id}. If the call is the owner's, ask them first (keep its options; send_message${files ? ", and its MEDIA: lines if any" : ""}), then pass on what they decided.`
     : `Decide whether, when and how the owner hears it (send_message, in your own words or as is${files ? "; its MEDIA: lines if a file should go with it" : ""}). Nothing else delivers it.`;
   // The harness never hands the same words over twice while a note is

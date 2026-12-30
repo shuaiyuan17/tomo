@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { QUOTE_REACH, ownerSaidLately, unsaidQuote } from "../src/sessions/owner-said.js";
+import { QUOTE_REACH, ownerSaidLately, unsaidQuote, markPicks } from "../src/sessions/owner-said.js";
 import { LEGACY_LINES_BEFORE } from "../src/sessions/summoned-group-line.js";
 import type { SessionMessage } from "../src/sessions/types.js";
 
@@ -44,11 +44,40 @@ describe("what the owner said lately", () => {
 });
 
 describe("a quote", () => {
+  const typed = (...texts: string[]) => ownerSaidLately(texts.map((t) => owner(t)));
+
   it("is in a message whatever its spacing, and an empty one is in none", () => {
-    const messages = ["please  make\nthe garden project", "ok"];
+    const messages = typed("please  make\nthe garden project", "ok");
     expect(unsaidQuote(messages, ["make the garden project", "ok"])).toBeUndefined();
     expect(unsaidQuote(messages, ["ok", "make the roof project"])).toBe("make the roof project");
     expect(unsaidQuote(messages, ["  "])).toBe("  ");
     expect(unsaidQuote([], ["ok"])).toBe("ok");
+  });
+
+  const QUESTION = 'Which "plan" should it follow?';
+  /** An answered question: its first option was picked, the second was recommended. */
+  const pick = (label: string) => owner(`[The owner picked option 1, "${label}", as their answer to the question "${QUESTION}".]`, {
+    picked: { id: 1, question: QUESTION, options: [0], labels: [label] },
+  });
+
+  it("is the whole label of an option the owner picked, and nothing else of that question", () => {
+    const messages = ownerSaidLately([pick('Don\'t send "today"')]);
+    expect(unsaidQuote(messages, ['Don\'t send "today"'])).toBeUndefined();
+    expect(unsaidQuote(messages, ["Don't  send 'today'"])).toBeUndefined();
+    for (const quote of ["send", "Don't send", QUESTION, "option 1", "The owner picked option 1", ""]) expect(unsaidQuote(messages, [quote]), quote).toBe(quote);
+  });
+
+  it("of a pick reads as one, with its question; typed words stay as they are, and the later of the two counts", () => {
+    const picked = ownerSaidLately([pick("Yes")]);
+    const marked = `Yes (an option the owner picked, not typed, as the answer to: "Which 'plan' should it follow?")`;
+    expect(markPicks(picked, ["Yes"])).toEqual({ quotes: [marked], picks: [marked] });
+    expect(markPicks([...typed("Yes, and make a project"), ...picked], ["Yes", "make a project"])).toEqual({ quotes: [marked, "make a project"], picks: [marked] });
+    expect(markPicks([...picked, ...typed("Yes, and make a project")], ["Yes"])).toEqual({ quotes: ["Yes"], picks: [] });
+  });
+
+  it("reaches a pick no further back than a typed message", () => {
+    const later = ["a", "b", "c"].flatMap((t) => [owner(t), tomo("ok")]);
+    expect(unsaidQuote(ownerSaidLately([pick("Yes"), tomo("ok"), ...later.slice(0, 4)]), ["Yes"])).toBeUndefined();
+    expect(unsaidQuote(ownerSaidLately([pick("Yes"), tomo("ok"), ...later]), ["Yes"])).toBe("Yes");
   });
 });

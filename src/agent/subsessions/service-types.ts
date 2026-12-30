@@ -6,6 +6,8 @@ import type { SubsessionConfig } from "../../config/subsessions.js";
 import type { OwnerText } from "../../i18n/index.js";
 import type { QuotaGateReading } from "../../usage/limits-log.js";
 import type { StopOutcome } from "../../runtime/session.js";
+import type { OwnerWords } from "../../sessions/owner-said.js";
+import type { OwnerQuestions } from "../owner-questions.js";
 import type { TaskBackend } from "./backend.js";
 import type { TurnFailure } from "./failure.js";
 import type { SubsessionStore, TransitionOutcome } from "./store.js";
@@ -77,6 +79,8 @@ export interface SubsessionServiceDeps {
   queuePendingNoteWith(key: string, note: string, also: () => void): boolean;
   /** Take back a just-queued note whose write failed, so it cannot reach a turn from memory. */
   withdrawPendingNote?(key: string, match: (note: string) => boolean): boolean;
+  /** The options of a task's question, kept for the owner (agent/owner-questions.ts). */
+  questions?: Pick<OwnerQuestions, "taskAsked" | "taskWentOn" | "withdrawEnded">;
   hasPendingNote(key: string, predicate: (note: string) => boolean): boolean;
   /** Write the session's pending notes again (one whose first write failed is only in memory). False on failure. */
   persistPendingNotes?(key: string): boolean;
@@ -144,8 +148,8 @@ export interface SubsessionServiceDeps {
   ownerEquivalentScope?(parentKey: string): boolean;
   /** The project `parentKey` names (spaces/project.ts), by its title; undefined for any other key. Absent: none is one. */
   projectOf?(parentKey: string): { title: string } | undefined;
-  /** What the owner themselves wrote in the conversation `key` (their messages there, as recorded). Throws when it cannot be read. */
-  ownerSaid?(key: string): string[];
+  /** What the owner themselves said lately in the conversation `key` (sessions/owner-said.ts). Throws when it cannot be read. */
+  ownerSaid?(key: string): OwnerWords[];
   /** The conversation whose message the turn now running on `parentKey` was woken by (a project's turn that read a note from the owner's main conversation), or undefined. */
   turnOrigin?(parentKey: string): string | undefined;
   /**

@@ -2,6 +2,7 @@ import { config } from "../config.js";
 import { isRecord } from "../is-record.js";
 import { groupKeyFor, privateMemoryBarFor, type PrivateMemoryBar } from "../agent/private-memory-guard.js";
 import type { LiveSessionManager } from "../agent/live-session-manager.js";
+import type { OwnerQuestions } from "../agent/owner-questions.js";
 import type { ProactiveSendService } from "../agent/proactive-send.js";
 import type { SessionAccess } from "../agent/session-access.js";
 import type { SubsessionService } from "../agent/subsessions/service.js";
@@ -41,6 +42,8 @@ export interface TomoToolPorts {
   projects: Pick<ProjectMessages, "create" | "list" | "read" | "send">;
   /** A project's notes for the main conversation, and its one answer to each (agent/project-notes.ts). */
   projectNotes: Pick<ProjectNotes, "reply" | "toMain">;
+  /** ask_owner (agent/owner-questions.ts). */
+  questions: Pick<OwnerQuestions, "ask">;
   permissionBroker: PermissionBroker;
   /** The owner's private chat only, never a group; false when nothing was sent. */
   notifyOwner: (text: OwnerText) => Promise<boolean>;

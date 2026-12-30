@@ -14,7 +14,8 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "tomo-web-settings-"));
   configPath = join(dir, "config.json");
   running = { proactiveDelivery: "chat", model: "claude-opus-5-6", effort: null, locale: null, showThinking: false, steering: true,
-    notifyOwnerOnSuppressedErrors: true, continuity: false, city: null } as unknown as TomoConfig;
+    notifyOwnerOnSuppressedErrors: true, continuity: false, city: null,
+    subsessions: { maxRunning: 2, maxRunningPerProject: 2, maxOpen: 5, maxOpenPerProject: 5 } } as unknown as TomoConfig;
 });
 afterEach(() => { chmodSync(dir, 0o755); rmSync(dir, { recursive: true, force: true }); });
 
@@ -134,5 +135,98 @@ describe("save", () => {
     writeFileSync(configPath, "{ not json");
     expect(make().save("steering", false, true)).toEqual({ ok: false, error: "persist_failed" });
     expect(readFileSync(configPath, "utf-8")).toBe("{ not json");
+  });
+});
+
+describe("the limits on background tasks", () => {
+  const limits = () => (running as unknown as { subsessions: Record<string, number> }).subsessions;
+
+  it("are shown from their section of the file, with the daemon's defaults where it says nothing", () => {
+    writeFileSync(configPath, JSON.stringify({ subsessions: { maxRunning: 4, enabled: true } }));
+    limits().maxRunning = 4;
+    const view = make().view();
+    expect(setting(view, "tasksRunning")).toMatchObject({ value: 4, running: 4, apply: "live", pending: false });
+    expect(setting(view, "tasksOpen")).toMatchObject({ value: 5 });
+    expect(setting(view, "tasksRunningPerProject")).toMatchObject({ value: 2 });
+    expect(setting(view, "tasksOpenPerProject")).toMatchObject({ value: 5 });
+  });
+
+  it("a save writes the one key in its section, keeps the section's other keys, takes effect at once and says so to whoever schedules", () => {
+    writeFileSync(configPath, JSON.stringify({ model: "sonnet", subsessions: { defaultModel: "sonnet" } }));
+    const applied = vi.fn();
+    const settings = createWebSettings({ config: running, configPath, env: {}, backup: vi.fn(), applied });
+    expect(settings.save("tasksOpen", 12, 5)).toMatchObject({ ok: true, setting: { value: 12, running: 12, pending: false } });
+    expect(saved()).toEqual({ model: "sonnet", subsessions: { defaultModel: "sonnet", maxOpen: 12 } });
+    expect(limits().maxOpen).toBe(12);
+    expect(applied).toHaveBeenCalledExactlyOnceWith("tasksOpen");
+  });
+
+  it("makes the section when the file has none", () => {
+    writeFileSync(configPath, "{}");
+    expect(make().save("tasksRunning", 3, 2).ok).toBe(true);
+    expect(saved()).toEqual({ subsessions: { maxRunning: 3 } });
+  });
+
+  it.each([["zero", 0], ["a negative number", -2], ["a fraction under one", 0.5], ["a fraction over one, which is not cut to a whole number for the sender", 1.5],
+    ["a number in words", "3"], ["words", "many"], ["nothing", null], ["a hundred", 100]] as const)("refuses %s, writing nothing", (_name, value) => {
+    writeFileSync(configPath, "{}");
+    expect(make().save("tasksRunning", value, 2)).toEqual({ ok: false, error: "invalid" });
+    expect(saved()).toEqual({});
+    expect(limits().maxRunning).toBe(2);
+  });
+
+  it("reads the file as the start does: a number over what the page takes, or a fraction, is shown as the daemon uses it", () => {
+    writeFileSync(configPath, JSON.stringify({ subsessions: { maxOpen: 150, maxRunning: "3.7" } }));
+    Object.assign(limits(), { maxOpen: 150, maxRunning: 3 });
+    const settings = make();
+    expect(setting(settings.view(), "tasksOpen")).toMatchObject({ value: 150, running: 150, pending: false });
+    expect(setting(settings.view(), "tasksRunning")).toMatchObject({ value: 3, pending: false });
+    // And the other limits are judged beside it, not beside a default it was mistaken for.
+    expect(settings.save("tasksOpenPerProject", 40, 5).ok).toBe(true);
+    // Changing it from here is held to what the page takes.
+    expect(settings.save("tasksOpen", 99, 150).ok).toBe(true);
+  });
+
+  it("refuses a project's limit over the limit for all tasks, and says which way it is wrong", () => {
+    writeFileSync(configPath, "{}");
+    limits().maxRunning = 3;
+    const settings = make();
+    expect(settings.save("tasksRunningPerProject", 4, 2)).toEqual({ ok: false, error: "above_total" });
+    expect(settings.save("tasksRunningPerProject", 3, 2).ok).toBe(true);
+    expect(settings.save("tasksOpenPerProject", 6, 5)).toEqual({ ok: false, error: "above_total" });
+    expect(saved()).toEqual({ subsessions: { maxRunningPerProject: 3 } });
+    expect(limits().maxOpenPerProject).toBe(5);
+  });
+
+  it("refuses a limit for all tasks under a project's, until that one is lowered", () => {
+    writeFileSync(configPath, "{}");
+    const settings = make();
+    expect(settings.save("tasksOpen", 4, 5)).toEqual({ ok: false, error: "below_project" });
+    expect(settings.save("tasksOpenPerProject", 3, 5).ok).toBe(true);
+    expect(settings.save("tasksOpen", 4, 5).ok).toBe(true);
+    expect(settings.save("tasksRunning", 1, 2)).toEqual({ ok: false, error: "below_project" });
+    expect(saved()).toEqual({ subsessions: { maxOpenPerProject: 3, maxOpen: 4 } });
+  });
+
+  it("a file edited by hand since the start: its number is marked as waiting, and a save is judged beside what the daemon runs with", () => {
+    // The file says 10 for all; the daemon still schedules by 2.
+    writeFileSync(configPath, JSON.stringify({ subsessions: { maxRunning: 10 } }));
+    const settings = make();
+    expect(setting(settings.view(), "tasksRunning")).toMatchObject({ value: 10, running: 2, apply: "live", pending: true });
+    expect(setting(settings.view(), "tasksRunningPerProject")).toMatchObject({ value: 2, pending: false });
+    expect(settings.save("tasksRunningPerProject", 8, 2)).toEqual({ ok: false, error: "above_total" });
+    expect(limits().maxRunningPerProject).toBe(2);
+    // Saved from here it is in force, and waits for nothing.
+    expect(settings.save("tasksRunning", 9, 10)).toMatchObject({ ok: true, setting: { value: 9, running: 9, pending: false } });
+    expect(settings.save("tasksRunningPerProject", 8, 2).ok).toBe(true);
+  });
+
+  it("a restart key or a refused save tells nobody", () => {
+    writeFileSync(configPath, "{}");
+    const applied = vi.fn();
+    const settings = createWebSettings({ config: running, configPath, env: {}, backup: vi.fn(), applied });
+    expect(settings.save("steering", false, true).ok).toBe(true);
+    expect(settings.save("tasksRunning", 0, 2).ok).toBe(false);
+    expect(applied).not.toHaveBeenCalled();
   });
 });

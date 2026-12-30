@@ -201,6 +201,7 @@ const NO_PRIVATE_SOURCE: Record<string, string> = {
   "mcp/permission-tools.ts": "asks the owner for a permission; returns the owner's answer",
   "mcp/takeover-tools.ts": "hands the owner's browser to the owner; the tool row checks who may ask",
   "mcp/project-tools.ts": "the owner's projects (titles, task counts, one's conversation as data), for the owner's own turn on their DM; the tool rows check who may call",
+  "mcp/question-tools.ts": "puts a question to the owner in their own chat and returns whether it went out; the tool row checks who may ask",
   "mcp/home-tools.ts": "the 3D room's state, shared with the owner's web UI; the tool row checks who may read it",
   "mcp/pet-tools.ts": "the pet's state, shown in every chat",
 };

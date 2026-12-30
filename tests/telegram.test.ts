@@ -15,6 +15,7 @@ import {
   mentionRegex,
   nextPollingBackoff,
   TELEGRAM_ALLOWED_UPDATES,
+  TELEGRAM_CLIENT_TIMEOUT_S,
 } from "../src/channels/telegram.js";
 import { ALICE, BOT_INFO, offlineTelegram, messageUpdate, receivedBy, startOffline } from "./helpers/fake-telegram.js";
 
@@ -762,6 +763,13 @@ describe("TelegramChannel Markdown fallback", () => {
     const { channel, calls } = makeChannel(() => new Error("Request to 'sendMessage' timed out after 500 seconds"));
     await expect(channel.send({ chatId: "1", text: "hello" })).rejects.toThrow(/timed out/);
     expect(calls).toHaveLength(1);
+  });
+
+  it("gives up on a call that is never answered: what waits for a send, waits that long at most", () => {
+    const { channel } = offlineTelegram();
+    const { api } = (channel as unknown as { bot: { api: { options?: { timeoutSeconds?: number } } } }).bot;
+    expect(api.options?.timeoutSeconds).toBe(TELEGRAM_CLIENT_TIMEOUT_S);
+    expect(TELEGRAM_CLIENT_TIMEOUT_S).toBeLessThanOrEqual(120);
   });
 
   it("propagates other Bot API errors without a second send", async () => {

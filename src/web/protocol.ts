@@ -122,7 +122,7 @@ export const WEB_REQUEST_QUOTE_LIMIT = 200;
  * `pictureSizes`: the natural width and height of the pictures its markers name, by path, so the page can
  * keep their room before they load. Without those whose size could not be read, and from an older Tomo.
  */
-export interface HistoryMessage extends Omit<SessionMessage, "groupOrigin" | "inboxId"> { id: string; group?: WebGroupLine; pictureSizes?: Record<string, [width: number, height: number]> }
+export interface HistoryMessage extends Omit<SessionMessage, "groupOrigin" | "inboxId" | "picked"> { id: string; group?: WebGroupLine; pictureSizes?: Record<string, [width: number, height: number]> }
 interface WebGroupLine { title?: string; sender: string; owner?: true; text: string }
 /** `previous`: the message before this page's first, without its words, to tell its turn's tool calls from the next one's (`saidAt`: when a reply's last words were written). Set exactly with `nextCursor`; absent from an older daemon. */
 export interface HistoryPage { messages: HistoryMessage[]; nextCursor: string | null; previous?: { id: string; role: HistoryMessage["role"]; at: number; saidAt?: number }; revision?: string }
@@ -1081,10 +1081,10 @@ export const voiceLanguageChangeSchema = z.object({ language: z.string().trim().
 /** A persona file saved whole: `rev` is the version the page loaded, null when the file was missing. */
 export const personaWriteSchema = z.object({ content: z.string(), rev: z.string().regex(/^[a-f0-9]{16}$/).nullable(), confirm: z.literal(true) }).strict();
 /** A config.json key the Study's Settings may change (src/settings/web-settings.ts). */
-export const WEB_SETTING_KEYS = ["proactiveDelivery", "model", "effort", "locale", "showThinking", "steering", "notifyOwnerOnSuppressedErrors", "continuity", "city"] as const;
+export const WEB_SETTING_KEYS = ["proactiveDelivery", "model", "effort", "locale", "showThinking", "steering", "notifyOwnerOnSuppressedErrors", "continuity", "city", "tasksRunning", "tasksOpen", "tasksRunningPerProject", "tasksOpenPerProject"] as const;
 export type WebSettingKey = (typeof WEB_SETTING_KEYS)[number];
 /** null: not set (the daemon's own default applies). */
-export type WebSettingValue = string | boolean | null;
+export type WebSettingValue = string | number | boolean | null;
 export interface WebSetting {
   key: WebSettingKey;
   /** In config.json now (its default when the file does not say). */
@@ -1105,8 +1105,8 @@ export type WebSettingSaveResult =
   /** `changed`: not the value the page showed any more (`setting` is what is there now). */
   | { ok: false; error: "changed"; setting: WebSetting }
   | { ok: false; error: "env_override"; env?: string }
-  | { ok: false; error: "invalid" | "persist_failed" };
-const settingValueSchema = z.union([z.string().max(200), z.boolean(), z.null()]);
+  | { ok: false; error: "invalid" | "persist_failed" | /** A project's limit over the limit for all tasks. */ "above_total" | /** The reverse. */ "below_project" };
+const settingValueSchema = z.union([z.string().max(200), z.number().int().min(0).max(100_000), z.boolean(), z.null()]);
 /** One setting saved (PATCH /settings/<key>): `from` is the value the page showed. */
 export const settingSaveSchema = z.object({ value: settingValueSchema, from: settingValueSchema, confirm: z.literal(true) }).strict();
 /** A confirmed cron change: PATCH sets `enabled`, DELETE removes. */

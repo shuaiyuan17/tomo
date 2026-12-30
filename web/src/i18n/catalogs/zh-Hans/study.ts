@@ -199,6 +199,7 @@ export const study = {
     key: {
       proactiveDelivery: "Tomo 主动发的消息", model: "默认模型", effort: "推理强度", locale: "Tomo 的语言", city: "城市",
       showThinking: "显示思考过程", steering: "新消息并入正在进行的回复", notifyOwnerOnSuppressedErrors: "告诉我被隐藏的错误", continuity: "空闲时间",
+      tasksRunning: "同时工作的任务", tasksRunningPerProject: "每个项目同时工作的任务", tasksOpen: "未结束的任务", tasksOpenPerProject: "每个项目未结束的任务",
     },
     option: {
       chat: "你的聊天", app: "应用里，聊天里提醒一下", appOnly: "只在应用里", unset: "默认",
@@ -211,6 +212,8 @@ export const study = {
       showThinking: "除了回复，思考过程也发到聊天里", steering: "回复途中发的消息马上送到。关掉后要等这次回复结束",
       notifyOwnerOnSuppressedErrors: "群里或定时任务里出的错不显示在聊天里，会单独告诉你",
       continuity: "隔一阵给它一段自己的时间，用来回顾、整理记忆或提前准备",
+      tasksRunning: "超出的排队等", tasksRunningPerProject: "一个项目超出的排队等",
+      tasksOpen: "已开始还没做完的。到了这个数就不再开新任务", tasksOpenPerProject: "一个项目到了这个数就不再开新任务",
     },
     afterRestart: "重启后生效", setBy: "由 {{env}} 设定",
     cityPlaceholder: "未设置", save: "保存",
@@ -220,6 +223,7 @@ export const study = {
       changed: "别处改过了，这里显示的是现在保存的值。", invalid: "这个值没被接受。", env_override: "这项由环境变量设定。",
       persist_failed: "写不进 config.json，没有改动。", config_unreadable: "读不了 config.json。", epoch_changed: "Tomo 重启过了，再试一次。",
       other: "没保存，再试一次。",
+      above_total: "不能超过全部任务的上限。", below_project: "不能低于每个项目的上限，先把那一项调小。",
     },
   },
 } satisfies Translation<typeof en>;

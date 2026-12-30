@@ -29,6 +29,7 @@ import { managedReady, managedRepo } from "../agent/managed/wiring.js";
 import { buildMessageTools, postTool } from "./message-tools.js";
 import { callIdOf, callerScope, type CallerScope, type TomoToolPorts } from "./caller-scope.js";
 import { buildProjectTools, mainNotifyTool } from "./project-tools.js";
+import { buildQuestionTools } from "./question-tools.js";
 import { resolveGroupPolicy } from "../permissions/group-policy.js";
 import { homeService } from "../home/service.js";
 import { watchBus } from "../watch/bus.js";
@@ -80,6 +81,7 @@ export function buildTomoInternalTools(ports: TomoToolPorts, callerSessionKey: s
 
   return withoutDenied([
     ...buildMessageTools(scope),
+    ...buildQuestionTools(scope),
     // A getter, not the key: a summoned group runs on the owner's session. A
     // `groupFullAccess` group summoned in gets the owner's jobs and todos.
     ...buildCronTools(undefined, () => scope.scheduleScope()),

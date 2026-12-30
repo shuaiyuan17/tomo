@@ -57,15 +57,16 @@ const rail = () => page.getByRole("complementary", { name: "Tasks" });
 
 it("lists the owner's sub-sessions in their own group and opens one as a chat in the rail, beside the DM", async () => {
   expect(agent.subsessions!.spawn("dm:owner", { title: "Draft the release notes", brief: "Draft the 1.9 notes.", quote: ["start the 1.9 notes"] }).ok).toBe(true);
-  // A group's task is the group's work: folded away below (see the next test), not counted here.
+  // A group's task is listed with the owner's (see the next test), and counted with it.
   expect(agent.subsessions!.spawn("telegram:-1", { title: "A group's task", brief: "x" }).ok).toBe(true);
-  // The Tasks button counts the owner's running task.
-  await browserExpect(page.getByRole("button", { name: /^Tasks/ })).toContainText("1");
+  // The Tasks button counts what the list has at work: the owner's and the group's.
+  await browserExpect(page.getByRole("button", { name: /^Tasks/ })).toContainText("2");
   await page.getByRole("button", { name: /^Tasks/ }).click();
   const group = rail().getByTestId("subsessions");
   await browserExpect(group).toContainText("Sub-sessions");
   const row = group.locator('[data-subsession-row="s1"]');
-  await browserExpect(row).toContainText("s1");
+  // Its id is the opened task's to say, not the row's.
+  await browserExpect(row).not.toContainText("s1");
   await browserExpect(row).toContainText("Draft the release notes");
   await browserExpect(row).toContainText("Working");
   // The model its turns run on is not in the list: it is in the row's card (here the configured default), under the title.
@@ -74,7 +75,9 @@ it("lists the owner's sub-sessions in their own group and opens one as a chat in
   await browserExpect(page.getByTestId("row-card")).toContainText(/^Draft the release notes.*s1 · Sonnet 5 · /);
   await page.mouse.move(5, 5);
   await browserExpect(page.getByTestId("row-card")).toHaveCount(0);
-  await browserExpect(rail()).not.toContainText("A group's task");
+  // The group's is in the same list, after the owner's older one, named by its group (one with no name known: by what it is).
+  await browserExpect(group.locator("[data-subsession-row]")).toHaveCount(2);
+  await browserExpect(group.locator('[data-subsession-row="s2"] [data-row-group]')).toHaveText("Group conversation");
 
   await row.getByRole("button").click();
   const chat = rail().locator('[data-subsession="s1"]');
@@ -104,7 +107,7 @@ it("lists the owner's sub-sessions in their own group and opens one as a chat in
   await browserExpect(rail().getByTestId("subsessions")).toBeVisible();
 });
 
-it("lists the groups' sub-sessions folded under the owner's, named by group; a group's question is its chat's to answer, yet the owner can answer it from the rail", async () => {
+it("lists the groups' sub-sessions with the owner's, each ending with its group's name; a group's question is its chat's to answer, yet the owner can answer it from the rail", async () => {
   const service = agent.subsessions!;
   mockConfig.subsessions = { ...mockConfig.subsessions, maxRunning: 5 };
   const sessions = agentInternals(agent).sessions;
@@ -123,15 +126,11 @@ it("lists the groups' sub-sessions folded under the owner's, named by group; a g
   await page.getByRole("button", { name: /^Tasks/ }).click();
   await browserExpect(rail().getByTestId("subsessions-asking")).toHaveCount(0);
   await browserExpect(rail().getByTestId("subsessions").locator('[data-subsession-row="s1"]')).toBeVisible();
-  await browserExpect(rail().getByTestId("subsessions")).not.toContainText("Pick the next book");
-  // The rest of the groups' work starts folded, below the owner's own.
-  const groups = rail().getByTestId("subsessions-groups");
-  const toggle = groups.getByTestId("subsessions-groups-toggle");
-  await browserExpect(toggle).toHaveAttribute("aria-expanded", "false");
-  await browserExpect(toggle).toContainText(/Sub-sessions in groups · 2/i);
-  await browserExpect(groups.locator("[data-subsession-row]")).toHaveCount(0);
-  expect((await settledBox(rail().getByTestId("subsessions"))).y).toBeLessThan((await settledBox(groups)).y);
-  await toggle.click();
+  // The groups' work is in the same list, in sight, nothing folded.
+  const groups = rail().getByTestId("subsessions");
+  await browserExpect(groups.locator("[aria-expanded]")).toHaveCount(0);
+  await browserExpect(groups.locator("[data-subsession-row]")).toHaveCount(3);
+  await browserExpect(rail().locator('[data-subsession-row="s1"] [data-row-group]')).toHaveCount(0);
   const other = groups.locator('[data-subsession-row="s2"]');
   await browserExpect(other).toContainText("Pick the next book");
   await browserExpect(other.locator("[data-row-group]")).toHaveText("Book club");
@@ -620,9 +619,9 @@ it("shows the pull requests a task opened: a count in its row's small line, and 
   // The page's own reads of the list are what had the daemon ask.
   const summary = row.getByTestId("pull-request-summary");
   await browserExpect(summary).toHaveText("44 pull requests, CI running");
-  // In the small line, before the id: the row is the two lines of any other, and nothing in it is a link.
-  expect(await row.evaluate((li) => { const s = li.querySelector("[data-testid=pull-request-summary]")!.getBoundingClientRect(), id = li.querySelector("[data-subsession-id]")!.getBoundingClientRect(), meta = li.querySelector("[data-row-meta]")!.getBoundingClientRect();
-    return { height: li.getBoundingClientRect().height, order: meta.right <= s.left && s.right <= id.left, line: Math.abs((s.top + s.bottom) / 2 - (meta.top + meta.bottom) / 2) <= 1.5 }; })).toEqual({ height: 53, order: true, line: true });
+  // At the small line's end: the row is the two lines of any other, and nothing in it is a link.
+  expect(await row.evaluate((li) => { const s = li.querySelector("[data-testid=pull-request-summary]")!.getBoundingClientRect(), end = li.querySelector("button")!.getBoundingClientRect().right - 10, meta = li.querySelector("[data-row-meta]")!.getBoundingClientRect();
+    return { height: li.getBoundingClientRect().height, order: meta.right <= s.left && Math.abs(s.right - end) <= 0.5, line: Math.abs((s.top + s.bottom) / 2 - (meta.top + meta.bottom) / 2) <= 1.5 }; })).toEqual({ height: 53, order: true, line: true });
   await browserExpect(row.getByRole("link")).toHaveCount(0);
 
   await row.getByRole("button").click();
@@ -1335,7 +1334,7 @@ it("in a window a keyboard left short the header is two lines: the title on one,
   await page.setViewportSize(size);
 });
 
-it("a row says how long ago the task was active, whole at the end of its title's line, with its id whole under it, in the narrowest rail too", async () => {
+it("a row says how long ago the task was active, whole at the end of its title's line, and its words under it reach the row's end, in the narrowest rail too", async () => {
   const title = "Audit every place a live transcript could be clobbered by a second writer during a restart, and again after it";
   expect(agent.subsessions!.spawn("dm:owner", { title, brief: "x" }).ok).toBe(true);
   const task = { id: "s1", title, status: "waiting", waitingOn: "external", step: "Check back when the nightly run ends and read every failure it left behind", working: false, createdAt: 1, lastActivityAt: Date.now() - 26 * 3_600_000, activeMs: 0, revision: 1, writable: true };
@@ -1347,19 +1346,19 @@ it("a row says how long ago the task was active, whole at the end of its title's
   await browserExpect(row.locator("[data-row-last-active]")).toHaveText("1d");
   await browserExpect(rail().locator('[data-subsession-row="s2"] [data-row-last-active]')).toHaveText("5m");
   const measure = (button: HTMLElement) => {
-    const time = button.querySelector<HTMLElement>("[data-row-last-active]")!, name = button.querySelector<HTMLElement>("[data-row-title]")!, meta = button.querySelector<HTMLElement>("[data-row-meta]")!, id = button.querySelector<HTMLElement>("[data-subsession-id]")!;
-    const t = time.getBoundingClientRect(), n = name.getBoundingClientRect(), m = meta.getBoundingClientRect(), i = id.getBoundingClientRect(), b = button.getBoundingClientRect();
+    const time = button.querySelector<HTMLElement>("[data-row-last-active]")!, name = button.querySelector<HTMLElement>("[data-row-title]")!, meta = button.querySelector<HTMLElement>("[data-row-meta]")!;
+    const t = time.getBoundingClientRect(), n = name.getBoundingClientRect(), m = meta.getBoundingClientRect(), b = button.getBoundingClientRect();
     const faded = (line: HTMLElement) => /rgba\(0, 0, 0, 0\)\)$/.test(getComputedStyle(line).maskImage);
-    return { height: b.height, timeEnd: b.right - t.right, idEnd: b.right - i.right, timeTop: t.top - b.top, apart: Math.round(t.left - n.right), offLine: Math.abs((t.top + t.bottom) / 2 - (n.top + n.bottom) / 2), whole: time.scrollWidth <= Math.ceil(t.width) && id.scrollWidth <= Math.ceil(i.width),
+    return { height: b.height, timeEnd: b.right - t.right, metaEnd: Math.round(b.right - m.right), timeTop: t.top - b.top, apart: Math.round(t.left - n.right), offLine: Math.abs((t.top + t.bottom) / 2 - (n.top + n.bottom) / 2), whole: time.scrollWidth <= Math.ceil(t.width),
       titleLines: Math.round(n.height / 20), metaLines: Math.round(m.height / 16), titleCut: name.scrollWidth > name.clientWidth, metaCut: meta.scrollWidth > meta.clientWidth, titleFaded: faded(name), metaFaded: faded(meta), under: m.top >= n.bottom };
   };
   for (const width of ["", "280px"]) {
     await page.locator("#tasks-rail").evaluate((el, w) => { if (w) (el as HTMLElement).style.width = w; }, width);
     const seen = await row.getByRole("button").evaluate(measure);
     // Each of its two lines is one line, cut by a fade (its title and its step are longer than the rail).
-    expect(seen).toEqual({ height: 53, timeEnd: 10, idEnd: 10, timeTop: 10, apart: 8, offLine: expect.any(Number), whole: true, titleLines: 1, metaLines: 1, titleCut: true, metaCut: true, titleFaded: true, metaFaded: true, under: true });
+    expect(seen).toEqual({ height: 53, timeEnd: 10, metaEnd: 10, timeTop: 10, apart: 8, offLine: expect.any(Number), whole: true, titleLines: 1, metaLines: 1, titleCut: true, metaCut: true, titleFaded: true, metaFaded: true, under: true });
     expect(seen.offLine).toBeLessThanOrEqual(1.5);
-    // A row with little to say is the same height, its time and its id in the same columns, and nothing of it fades.
+    // A row with little to say is the same height, its time in the same column, and nothing of it fades. The main conversation's task has no name after its words: they have the line to its end.
     expect(await rail().locator('[data-subsession-row="s2"]').getByRole("button").evaluate(measure)).toEqual({ ...seen, apart: expect.any(Number), offLine: expect.any(Number), titleCut: false, metaCut: false, titleFaded: false, metaFaded: false });
   }
 });
@@ -1548,13 +1547,12 @@ it("where nothing can hover (a touch screen), what a task asks has two lines, an
   });
   expect(await touch.evaluate(() => matchMedia("(hover: none)").matches)).toBe(true);
   expect(await lines("s1")).toEqual({ lines: 2, cut: true, faded: true });
-  // Its pull request and its id stay on the first of the two lines, level with each other.
+  // Its pull request stays on the first of the two lines.
   const ends = await touch.locator('[data-subsession-row="s1"]').evaluate((row) => {
     const box = (name: string) => row.querySelector(name)!.getBoundingClientRect(), middle = (r: DOMRect) => (r.top + r.bottom) / 2;
-    const meta = box("[data-row-meta]"), request = box('[data-testid="pull-request-summary"]'), id = box("[data-subsession-id]");
-    return { apart: Math.abs(middle(request) - middle(id)), fromFirstLine: Math.abs(middle(request) - (meta.top + meta.height / 4)) };
+    const meta = box("[data-row-meta]"), request = box('[data-testid="pull-request-summary"]');
+    return { fromFirstLine: Math.abs(middle(request) - (meta.top + meta.height / 4)) };
   });
-  expect(ends.apart).toBeLessThanOrEqual(1.5);
   expect(ends.fromFirstLine).toBeLessThanOrEqual(2);
   // A short ask keeps its one line, and so does a row that asks nothing, however much it has to say.
   expect(await lines("s2")).toEqual({ lines: 1, cut: false, faded: false });

@@ -87,6 +87,13 @@ function buildNode(node: LayoutNode, resources: Resources, built: Built, collect
     const { geometry, scale: meshScale } = resources.shape(node.shape!, node.size, node.smooth, scale);
     addMesh(new Mesh(geometry, material(node.color, undefined, isSmooth(node.shape!, node.smooth))), meshScale);
   }
+  else if (node.type === "model") {
+    // The file's own frame is moved so the base centre of its bounding box is the part's `at`.
+    const holder = new Group();
+    holder.position.set(...node.modelAt!);
+    content.add(holder);
+    resources.model(node.model!, (model) => { holder.add(model.instance()); });
+  }
   else if (node.type === "window") buildWindow(node, content, resources, built, material);
   else if (node.type === "sign" || node.type === "picture") {
     const side = material(node.type === "sign" ? node.background! : node.color);

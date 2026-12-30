@@ -6,11 +6,12 @@
 import { log } from "../../logger.js";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../../tomo-event.js";
 import { truncate } from "../../truncate.js";
-import { askNoteName, formatMessageNote, messageNoteNameOf, reportNoteNameOf } from "./notes.js";
+import { isDmSessionKey } from "../../sessions/keys.js";
+import { askNoteName, formatMessageNote, messageNoteName, messageNoteNameOf, reportNoteNameOf } from "./notes.js";
 import { holdInput, inputQueueFull } from "./record-helpers.js";
 import { REPORT_NOTE_EXCERPT } from "./report-delivery.js";
 import type { ServiceHost } from "./service-host.js";
-import { OPEN_STATUSES, TERMINAL_STATUSES, appendInput, HARNESS, reportNumber, type SubsessionRecord } from "./types.js";
+import { OPEN_STATUSES, TERMINAL_STATUSES, appendInput, HARNESS, lastInputSeq, reportNumber, type SubsessionRecord } from "./types.js";
 
 export type TaskMoveResult =
   | { ok: true; record: SubsessionRecord; from: string; notes: number; report?: number; ask?: string }
@@ -60,30 +61,43 @@ export class TaskMove {
     const full = open ? this.host.slotProblem(to, record.id) : undefined;
     if (full) return { ok: false, error: full };
 
-    const askName = record.askViaMain?.note;
+    const ask = record.askViaMain;
+    // A record from before questions were named has none: its question is taken as read, and put again under a name of its own.
+    const askName = ask && (ask.note ?? messageNoteName(record.id, "ask", ask.text, lastInputSeq(record)));
+    // ask_owner is the main conversation's: only there can the options kept with the question be shown as they stand.
+    const askable = ask !== undefined && isDmSessionKey(to) && this.deps.questions?.taskHasOptions(record.id, ask.at) === true;
+    const askNote = (): string => formatMessageNote(record, "ask", ask!.text, askName!, false, this.host.localFiles(record), askable);
     const mine = (note: string): boolean => {
       const name = reportNoteNameOf(note) ?? messageNoteNameOf(note);
       return name !== undefined && (name.startsWith(`${record.id}:`) || name.startsWith(`${record.id}#`));
     };
     let told: { report?: number; ask?: string } = {};
     let updated: SubsessionRecord | undefined;
+    let answered = false;
     const at = this.host.now();
-    const moved = this.deps.movePendingNotes?.(from, to, mine, (notes) => {
+    // The question reads as it should where it goes: what it says of asking the owner differs between the two.
+    const moved = this.deps.movePendingNotes?.(from, to, mine, (note) => (ask && askNoteName(note) === askName ? askNote() : note), (notes) => {
       // What the conversation it leaves had already read does not come along as a note: the new one is told of it here.
       const reportRead = record.status === "finished" && record.reportDelivered === true && !notes.some((n) => reportNoteNameOf(n) === `${record.id}#${reportNumber(record)}`);
-      const askRead = record.askViaMain !== undefined && askName !== undefined && !notes.some((n) => askNoteName(n) === askName);
-      told = { ...(reportRead ? { report: reportNumber(record) } : {}), ...(askRead ? { ask: record.askViaMain!.text } : {}) };
+      const askRead = ask !== undefined && !notes.some((n) => askNoteName(n) === askName);
+      told = { ...(reportRead ? { report: reportNumber(record) } : {}), ...(askRead ? { ask: ask.text } : {}) };
       return {
         from: from === ownerKey ? [] : [this.leftNote(record, to, ownerKey, at, askRead)],
         to: [
           ...(to === ownerKey ? [] : [this.arrivedNote(record, from, ownerKey, at, reportRead)]),
-          ...(askRead ? [formatMessageNote(record, "ask", record.askViaMain!.text, askName, false, this.host.localFiles(record))] : []),
+          ...(askRead ? [askNote()] : []),
         ],
       };
     }, () => {
+      // The options it put to the owner are taken back where it was, in this write: an answer that came first stands, one that comes after finds nothing to pick.
+      if (ask && this.deps.questions?.taskMoved(record.id, ask.at) === "picked") {
+        answered = true;
+        throw new Error("the owner picked an option that is not passed on yet");
+      }
       updated = this.deps.store.update(record.id, (r) => {
         if (r.parentKey !== from) throw new Error("the task moved meanwhile");
         r.parentKey = to;
+        if (r.askViaMain && r.askViaMain.at === ask?.at) r.askViaMain.note = askName!;
         // Whoever asked for the move hears of its end once; back under them, their own report says it.
         if (to === ownerKey || !open) delete r.origin;
         else r.origin = ownerKey;
@@ -94,6 +108,7 @@ export class TaskMove {
       });
       if (!updated) throw new Error("the task is gone");
     });
+    if (answered) return { ok: false, error: `the owner picked an option as their answer to ${record.id}'s question, and it still waits for it. Pass the answer on first (task_message ${record.id}), then move it. Nothing changed.` };
     if (moved === undefined || !updated) return { ok: false, error: "the move could not be saved; nothing changed. Try again later." };
     log.info({ id: record.id, from, to, notes: moved.length }, "Sub-session moved");
     const done = updated;

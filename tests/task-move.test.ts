@@ -72,7 +72,12 @@ const call = async (key: string, name: string, args: Record<string, unknown>, ex
 const promptsOf = (key: string) => mockSdk.promptsBySession.filter((p) => p.sessionKey === key).map((p) => p.text);
 const task = (id: string) => agent.subsessions!.get(id)!;
 const notes = (key: string, id = "s1") => peekPendingNotes(agent, key).filter((n) => new RegExp(`name="${id}[:#]`).test(n));
-const move = (id: string, to: string) => call(DM, "task_move", { id, to });
+/** task_move as the main conversation calls it on a turn the owner's message started (who may call it at all: "is the owner's to ask for…" below). */
+const move = async (id: string, to: string): Promise<Said> => {
+  const owners = vi.spyOn(agentInternals(agent).turnScope.turnAudiences, "hasOwnerMessage").mockReturnValue(true);
+  try { return await call(DM, "task_move", { id, to }); } finally { owners.mockRestore(); }
+};
+const ownerSays = (text: string) => telegram.simulateMessage(makeMsg({ chatId: "12345", senderId: "12345", text, rawText: text }));
 const spawnIn = (key: string, title = "Compare venues") => agent.subsessions!.spawn(key, { title, brief: "b" });
 
 /** A task of `key` whose first turn did `during` (a call of its own tools) and ended: it runs no turn now. */
@@ -168,7 +173,7 @@ describe("moving a task into a project", () => {
     agentInternals(agent).router.summonGroup("telegram", "-100271");
     await telegram.simulateMessage(makeMsg({ chatId: "-100271", isGroup: true, senderId: "777", senderName: "Sam", text: "move it for me" }));
     await waitFor(() => expect(summoned).toBeDefined());
-    expect(summoned).toMatchObject({ isError: true, text: expect.stringContaining("a group has a part in this one") });
+    expect(summoned).toMatchObject({ isError: true, text: expect.stringContaining("no group has a part in. Nothing was moved.") });
     expect(summoned!.text).not.toContain("Launch");
 
     // A project holds three open tasks: a fourth does not move in.
@@ -184,6 +189,36 @@ describe("moving a task into a project", () => {
     const service = agent.subsessions as unknown as { move(ownerKey: string, id: string, to: string): { ok: boolean; error?: string } };
     expect(service.move(PROJECT, "s1", PROJECT)).toEqual({ ok: false, error: expect.stringContaining("only the owner's main conversation moves a sub-session") });
     expect(task("s1").parentKey).toBe(OTHER);
+  });
+
+  it("is the owner's to ask for: moved on a turn their own message started, by the conversation itself; not on a turn nobody sent, outside a turn, or by a subagent", async () => {
+    const said: Record<string, Said> = {};
+    const raw = (extra?: unknown) => call(DM, "task_move", { id: "s1", to: PROJECT }, extra);
+    answer = (prompt, key) => {
+      if (key !== DM) return undefined;
+      // The turn the task's question woke: nobody sent it.
+      if (prompt.includes("Mill or barn?") && !prompt.includes("move s1")) return raw().then((r) => { said.woken = r; return "NO_REPLY"; });
+      if (!prompt.includes("move s1 to the launch project")) return "NO_REPLY";
+      return (async () => {
+        // A subagent's call is not known to be the thread's own.
+        said.subagent = await raw({ _meta: { "claudecode/toolUseId": "toolu_unknown" } });
+        said.owner = await raw();
+        return "NO_REPLY";
+      })();
+    };
+    await idleTask(DM, asks, "waiting");
+    await waitFor(() => expect(said.woken).toBeDefined());
+    expect(said.woken).toMatchObject({ isError: true, text: expect.stringContaining("on a turn the owner's own message started") });
+    // No turn runs: a call left over from one.
+    await waitFor(() => expect(agentInternals(agent).liveSessionManager.hasTurnInFlight?.(DM) ?? false).toBe(false));
+    expect(await raw()).toMatchObject({ isError: true, text: expect.stringContaining("Nothing was moved.") });
+    expect(task("s1").parentKey).toBe(DM);
+
+    await ownerSays("move s1 to the launch project");
+    await waitFor(() => expect(said.owner).toBeDefined());
+    expect(said.subagent).toMatchObject({ isError: true, text: expect.stringContaining("by that conversation itself (no subagent)") });
+    expect(said.owner, said.owner!.text).toMatchObject({ isError: false });
+    expect(task("s1").parentKey).toBe(PROJECT);
   });
 
   it("takes no new slot of the whole: a task already open moves though every slot is taken", async () => {
@@ -249,6 +284,31 @@ describe("moving a task back to the main conversation", () => {
     expect(asked.text).toContain("Its open question comes to you in a note on your next turn.");
     await waitFor(() => expect(promptsOf(DM).join("\n")).toContain('Sub-session s1 ("Compare venues") asks you (task_ask):\nMill or barn?'));
     await waitFor(() => expect(promptsOf(PROJECT).join("\n")).toContain("Its question is not yours to put to the owner any more:\nMill or barn?"));
+  });
+
+  it("puts a question again whose record names no note (one from before questions were named), once, and names it from then on", async () => {
+    // Read by the project: nothing of it is in a queue.
+    answer = (prompt, key) => (key === PROJECT ? "NO_REPLY" : undefined);
+    await idleTask(PROJECT, asks, "waiting");
+    await waitFor(() => expect(promptsOf(PROJECT).join("\n")).toContain("Mill or barn?"));
+    await waitFor(() => expect(peekPendingNotes(agent, PROJECT)).toEqual([]));
+    store().update("s1", (r) => { delete (r.askViaMain as { note?: string }).note; });
+    expect(task("s1").askViaMain!.note).toBeUndefined();
+    const asked = await move("s1", "main");
+    expect(asked, asked.text).toMatchObject({ isError: false, text: expect.stringContaining("Its open question comes to you in a note on your next turn.") });
+    const seen = () => [...peekPendingNotes(agent, DM), ...promptsOf(DM)].join("\n");
+    await waitFor(() => expect(seen()).toContain('Sub-session s1 ("Compare venues") asks you (task_ask):\nMill or barn?'));
+    expect(task("s1").askViaMain!.note).toMatch(/^s1:ask:/);
+    await waitFor(() => expect(promptsOf(PROJECT).join("\n")).toContain("Its question is not yours to put to the owner any more:\nMill or barn?"));
+
+    // Still unread where it is: it goes along as the one note, not a second time.
+    await busy(OTHER);
+    await idleTask(OTHER, asks, "waiting", "s2");
+    expect(notes(OTHER, "s2").length).toBe(1);
+    store().update("s2", (r) => { delete (r.askViaMain as { note?: string }).note; });
+    expect((await move("s2", "main")).isError).toBe(false);
+    await waitFor(() => expect(seen().match(/Sub-session s2 \("Compare venues"\) asks you \(task_ask\)/g)?.length).toBe(1));
+    expect(notes(OTHER, "s2").join("\n")).not.toContain("asks you");
   });
 
   it("clears who else hears of its end: back under the main conversation, its report is all that is said", async () => {

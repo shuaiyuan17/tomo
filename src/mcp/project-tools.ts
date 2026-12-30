@@ -6,7 +6,7 @@ import type { CallerScope } from "./caller-scope.js";
 import { defineTool, textResult } from "./define-tool.js";
 
 export const PROJECT_CREATE_REFUSAL = "A project is made only from the owner's main conversation, on a turn the owner's own message started and no group has a part in. Nothing was made.";
-export const TASK_MOVE_REFUSAL = "A sub-session is moved only from the owner's main conversation, on a turn that is the owner's own: a group has a part in this one. Nothing was moved.";
+export const TASK_MOVE_REFUSAL = "A sub-session is moved only from the owner's main conversation, by that conversation itself (no subagent), on a turn the owner's own message started and no group has a part in. Nothing was moved.";
 export const PROJECT_TOOL_REFUSAL = "The owner's projects are looked at only from the owner's main conversation, on a turn that is the owner's own: a group has a part in this one. Nothing was read.";
 
 /**
@@ -77,16 +77,17 @@ export function buildProjectTools(scope: CallerScope): RuntimeTool[] {
     defineTool(
       "task_move",
       [
-        "Move a sub-session between this conversation and one of the owner's projects (or from one project to another), when the owner wants its work to go on there. From then on it answers to that conversation: its messages, questions and report go there, it reads and writes memory as that conversation's tasks do, and what it had handed over unread goes with it.",
+        "Move a sub-session between this conversation and one of the owner's projects (or from one project to another), when the owner asks for it in their own message on this turn: never on a heartbeat, a scheduled job or a report. From then on it answers to that conversation: its messages, questions and report go there, it reads and writes memory as that conversation's tasks do, and what it had handed over unread goes with it.",
         "",
-        "Moved into a project, its end is told to you once, in one line, as for a task the project started on your message. Refused while the task is in the middle of a turn (try again when it is done), for a cloud or agent CLI task, and when the project has no slot for it. A group's sub-session is never moved.",
+        "Moved into a project, its end is told to you once, in one line, as for a task the project started on your message. A question it had put to the owner with options is taken back where it was (the conversation it goes to asks again). Refused while the task is in the middle of a turn (try again when it is done), while an option the owner picked for it is not passed on yet, for a cloud or agent CLI task, and when the project has no slot for it. A group's sub-session is never moved.",
       ].join("\n"),
       {
         id: z.string().min(1).describe("The sub-session, e.g. `s3`: one of this conversation's, or one of a project's (project_list counts them; the owner's task list names them)."),
         to: z.string().min(1).describe("Where it goes: a project's key from project_list (`space:c2`), or `main` for this conversation."),
       },
-      async ({ id, to }) => {
-        if (!scope.turns.isOwnAudienceTurn(scope.key)) return textResult(TASK_MOVE_REFUSAL, true);
+      async ({ id, to }, extra) => {
+        // A move back here widens what the task reads and writes in memory: never on a heartbeat, a scheduled turn or a subagent's call.
+        if (!scope.turns.isOwnAudienceTurn(scope.key) || !scope.onOwnersMessage(extra)) return textResult(TASK_MOVE_REFUSAL, true);
         const service = scope.subsessions;
         if (!service?.available()) return textResult("task_move failed: sub-sessions are not enabled.", true);
         const target = to.trim() === "main" ? scope.key : to.trim();

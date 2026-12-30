@@ -293,9 +293,9 @@ export class OwnerQuestions {
     }
   }
 
-  /** The task went on, and the process died before its question was withdrawn: it is now. */
-  private taskMovedOn({ id, task }: OwnerQuestion): boolean {
-    if (!task || this.deps.taskQuestion(task.id)?.askedAt === task.askedAt) return false;
+  /** The task went on or answers to another conversation, and its question was not withdrawn with that: it is now. */
+  private taskMovedOn({ id, task, conversation }: OwnerQuestion): boolean {
+    if (!task || this.deps.taskQuestion(task.id, conversation)?.askedAt === task.askedAt) return false;
     this.store.withdraw(id, "ended");
     return true;
   }
@@ -334,6 +334,24 @@ export class OwnerQuestions {
     } catch (err) {
       log.warn({ err, id }, "Could not withdraw a sub-session's question");
     }
+  }
+
+  /** Were options kept with the question the task asked at `askedAt`? Then ask_owner can put it as it stands. */
+  taskHasOptions(id: string, askedAt: number): boolean {
+    try { return this.store.ofTask(id, askedAt) !== undefined; } catch { return false; }
+  }
+
+  /**
+   * The task answers to another conversation from now on (task_move), in the
+   * write that moves it: the question it asked at `askedAt` is over where it
+   * was, shown or not, and the conversation it goes to puts it again. Returns
+   * how it stood before; `picked`: the owner chose, and the task still waits
+   * for that answer. Throws when it cannot be read or written.
+   */
+  taskMoved(id: string, askedAt: number): QuestionState | undefined {
+    const question = this.store.ofTask(id, askedAt);
+    if (question?.state === "open") this.store.withdraw(question.id, "ended");
+    return question?.state;
   }
 
   /** At start, before any channel ingests: no digit may pick an option of a question the last run did not get to send. */

@@ -9,7 +9,7 @@ const SETTLED_KEEP = 1_000;
  * wrote something else; `withdrawn`: it needs no answer any more.
  */
 export type QuestionState = "open" | "picked" | "typed" | "withdrawn";
-/** Why a question was withdrawn: its asker asked another, Tomo answered the task itself, the task went on or ended, or it never went out. */
+/** Why a question was withdrawn: its asker asked another, Tomo answered the task itself, the task went on, ended or moved to another conversation, or it never went out. */
 export type WithdrawReason = "replaced" | "tomo_answered" | "ended" | "unsent";
 
 export interface OwnerQuestion {

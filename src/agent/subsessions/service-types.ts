@@ -80,14 +80,15 @@ export interface SubsessionServiceDeps {
   /** Take back a just-queued note whose write failed, so it cannot reach a turn from memory. */
   withdrawPendingNote?(key: string, match: (note: string) => boolean): boolean;
   /** The options of a task's question, kept for the owner (agent/owner-questions.ts). */
-  questions?: Pick<OwnerQuestions, "taskAsked" | "taskWentOn" | "withdrawEnded">;
+  questions?: Pick<OwnerQuestions, "taskAsked" | "taskWentOn" | "taskHasOptions" | "taskMoved" | "withdrawEnded">;
   hasPendingNote(key: string, predicate: (note: string) => boolean): boolean;
   /**
-   * `from`'s unread notes that `match` go to `to`'s queue, with the notes `add`
-   * makes of them on each queue, and `also` in the same write: all or nothing.
+   * `from`'s unread notes that `match` go to `to`'s queue, each as `rewrite`
+   * gives it, with the notes `add` makes of them on each queue, and `also` in
+   * the same write: all or nothing.
    * The notes moved; undefined when nothing committed. Absent: no task moves.
    */
-  movePendingNotes?(from: string, to: string, match: (note: string) => boolean,
+  movePendingNotes?(from: string, to: string, match: (note: string) => boolean, rewrite: (note: string) => string,
     add: (moved: readonly string[]) => { from: readonly string[]; to: readonly string[] }, also: () => void): string[] | undefined;
   /** Write the session's pending notes again (one whose first write failed is only in memory). False on failure. */
   persistPendingNotes?(key: string): boolean;

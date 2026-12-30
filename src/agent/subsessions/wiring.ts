@@ -339,8 +339,8 @@ export class SubsessionWiring {
       withdrawPendingNote: (key, match) => this.deps.pendingNotesQueue.withdrawNote(key, match),
       questions: this.deps.questions,
       hasPendingNote: (key, predicate) => this.deps.pendingNotesQueue.hasNote(key, predicate),
-      movePendingNotes: (from, to, match, add, also) => {
-        return this.deps.pendingNotesQueue.moveNotesWith(from, to, match, (note) => forKey(to, note), (moved) => {
+      movePendingNotes: (from, to, match, rewrite, add, also) => {
+        return this.deps.pendingNotesQueue.moveNotesWith(from, to, match, (note) => forKey(to, rewrite(note)), (moved) => {
           const added = add(moved);
           return { from: added.from.map((n) => forKey(from, n)), to: added.to.map((n) => forKey(to, n)) };
         }, also);

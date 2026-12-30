@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { log } from "../logger.js";
 import { spaceIdFromSessionKey } from "../sessions/keys.js";
 import { readMemoryFile, SPACE_MEMORY_CORE_KB, spaceMemoryDir } from "../workspace/memory-index.js";
+import { ensureProjectFiles, projectFilesPath } from "./files.js";
 import { isProjectSessionKey } from "./project.js";
 import { buildProjectPrompt, buildSpacePrompt } from "./prompt.js";
 
@@ -23,7 +24,11 @@ export function spaceContextFor(store: SpaceStore, workspaceDir: string, key: st
   const id = spaceIdFromSessionKey(key);
   if (id === undefined) return undefined;
   if (!store.get(id)) return { staticPrompt: buildSpacePrompt("") };
-  if (isProjectSessionKey(key, store)) return { staticPrompt: buildProjectPrompt(store.readInstructions(id), spaceMemory(workspaceDir, id), spaceMemoryDir(id)), project: true };
+  if (isProjectSessionKey(key, store)) {
+    // Made when the project's session is first built; left out of the prompt when it cannot be used.
+    const files = ensureProjectFiles(workspaceDir, id) ? projectFilesPath(id) : undefined;
+    return { staticPrompt: buildProjectPrompt(store.readInstructions(id), spaceMemory(workspaceDir, id), spaceMemoryDir(id), files), project: true };
+  }
   return { staticPrompt: buildSpacePrompt(store.readInstructions(id), spaceMemory(workspaceDir, id)) };
 }
 

@@ -11,6 +11,7 @@ import { Text } from "./markdown.js";
 import { ShelfLinksInline } from "./shelf-link.js";
 import { PullRequestRow } from "./pull-requests.js";
 import { IdPill } from "./id-pill.js";
+import { ModelBadge } from "./model-badge.js";
 import { isShellTask, shellLabel } from "./shell.js";
 import { StatusMark, subsessionMark } from "./status-mark.js";
 import { SplitPage } from "./subsession-split.js";
@@ -152,8 +153,11 @@ export function SubsessionView({ summary, revision, onBack, send, done, work }: 
             {place ? <> · <span data-testid="subsession-group">{place.label}</span></> : null}
             {reason ? <> · <span data-testid="subsession-reason">{reason}</span></> : null}
             {showableTime(shown.lastActivityAt) ? <> · <When at={shown.lastActivityAt} className="text-meta" /></> : null}
-            {/* Only when it is filling up: what the task is now has it always. */}
+            {/* Only when it is filling up: the foot of what the task is now has it always. */}
             {context && contextIsHigh(context) ? <> · <span data-testid="subsession-context" className="font-medium tabular-nums text-warn">{t("subsession.context.reading", { reading: context.text })}</span></> : null}</p>
+          <span data-testid="subsession-model" className="ml-auto flex shrink-0 pl-1"><ModelBadge model={shown.model} className="ml-0"
+            {...(shown.backend === "managed" ? { cloud: { ...(shown.spentUsd !== undefined ? { spentUsd: shown.spentUsd } : {}), ...(shown.budgetUsd !== undefined ? { budgetUsd: shown.budgetUsd } : {}) } } : {})}
+            {...(shown.agent ? { agent: shown.agent } : {})} /></span>
         </div>
         <PullRequestRow list={(detail ?? current).pullRequests} className="short:mt-1 short:ml-auto short:min-w-0 short:flex-nowrap short:overflow-x-auto short:[scrollbar-width:none]" /></div>
       </div>

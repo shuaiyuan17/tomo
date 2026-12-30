@@ -21,6 +21,7 @@ import { SlotWaitLog, unreadMessages, type InputWait, type SlotHolders, type Unr
 import type { ServiceHost, TaskRef } from "./service-host.js";
 import { SETTLE_RETRY_MS, joinsMidTurn, planNextTurn, takeMidTurnInput, type PlannedTurn, type TurnInFlight, type TurnTally } from "./turn-plan.js";
 import { TaskBackends } from "./task-backends.js";
+import { TaskMove, type TaskMoveResult } from "./task-move.js";
 import { SpawnAdmission, validateAgentModel, validateTaskModel, type SpawnInput } from "./spawn-admission.js";
 import { TaskInput } from "./task-input.js";
 import { OwnerAsk } from "./owner-ask.js";
@@ -114,6 +115,16 @@ export class SubsessionService {
   });
   /** Telling the conversation a project's task was started for that it ended (origin-report.ts). */
   private readonly origins = new OriginReport({ deps: () => this.deps, outward: (effect) => this.outward(effect) });
+  /** `task_move`: a task changes the conversation it answers to (task-move.ts). */
+  private readonly moves = new TaskMove({
+    ...this.host,
+    busy: (record) => this.backendFor(record).hasTurnInFlight?.(record) === true || this.runtimes.driving.has(record.id),
+    slotProblem: (parentKey, except) => this.admission.slotProblem(parentKey, except),
+    close: (record) => this.backendFor(record).close?.(record),
+    moveHeldWake: (id, to) => this.speech.notifyWakes.moved(id, to),
+    wakeForMessages: (parentKey) => this.speech.wakeForMessages(parentKey),
+    localFiles: (record) => this.traitsOf(record).localFiles,
+  });
   /** What a task says: task_reply, task_ask, the fallback send (task-speech.ts). */
   private readonly speech = new TaskSpeech({
     ...this.host,
@@ -405,6 +416,18 @@ export class SubsessionService {
 
   /** The owner wrote to a task (`/s <id> …`, or the web task panel): TaskInput.ownerMessage. */
   ownerMessage(scope: string, id: string, text: string, opts: Parameters<TaskInput["ownerMessage"]>[3] = {}): OwnerMessageResult { return this.input.ownerMessage(scope, id, text, opts); }
+
+  /** `task_move`, from the owner's main conversation `ownerKey`: TaskMove.move. */
+  move(ownerKey: string, id: string, to: string): TaskMoveResult {
+    try {
+      const moved = this.moves.move(ownerKey, id, to);
+      if (moved.ok) this.safely(() => this.schedule(), "schedule after a move");
+      return moved;
+    } catch (err) {
+      log.error({ err, id }, "Could not move a sub-session");
+      return { ok: false, error: "the task table can't be read right now; try again later." };
+    }
+  }
 
   /** `/s <id> model <name>`: refused mid-turn; else the idle session closes so the next turn uses the model. */
   setModel(scope: string, id: string, model: string): { ok: true; record: SubsessionRecord } | { ok: false; error: "unknown" | "ended" | "busy" | "invalid"; detail?: string } {

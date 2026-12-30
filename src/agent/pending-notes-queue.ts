@@ -8,6 +8,8 @@ export interface DurablePendingNotesStore {
   setPendingNotes(key: string, notes: string[]): void;
   /** setPendingNotes with `also` in the same transaction: both commit, or neither. */
   setPendingNotesWith?(key: string, notes: string[], also: () => void): void;
+  /** Two sessions' notes and `also` in one transaction: all commit, or none. */
+  setPendingNotesBothWith?(a: string, aNotes: string[], b: string, bNotes: string[], also: () => void): void;
 }
 
 /** Cap on queued pending notes per session. */
@@ -257,6 +259,40 @@ export class PendingNotesQueue {
     }
     if (dropped > 0) log.debug({ sessionKey, dropped }, "Pending notes capped at limit; dropped oldest");
     return true;
+  }
+
+  /**
+   * The unread (queued, not drained) notes of `from` that `match` go to the
+   * end of `to`'s queue as `rewrite` gives them, the notes `add` makes of them
+   * go on each queue, and `also` runs: one write, or none of it. A note a turn
+   * of `from` already took stays with that turn. The notes moved; undefined
+   * when nothing committed.
+   */
+  moveNotesWith(from: string, to: string, match: (note: string) => boolean, rewrite: (note: string) => string,
+    add: (moved: readonly string[]) => { from: readonly string[]; to: readonly string[] }, also: () => void): string[] | undefined {
+    if (!this.store.setPendingNotesBothWith || from === to) return undefined;
+    this.queued(from);
+    this.queued(to);
+    if ((this.unloaded.has(from) && !this.retryLoad(from)) || (this.unloaded.has(to) && !this.retryLoad(to))) return undefined;
+    const before = { from: this.notes.get(from) ?? [], to: this.notes.get(to) ?? [] };
+    const moved = before.from.filter((n) => match(n.text)).map((n) => n.text);
+    const added = add(moved);
+    const kept = [...before.from.filter((n) => !match(n.text)), ...added.from.map((text) => ({ text }))];
+    const next = [...before.to, ...moved.map((text) => ({ text: rewrite(text) })), ...added.to.map((text) => ({ text }))];
+    capNotes(kept);
+    capNotes(next);
+    // In memory before the write, as queueNotesWith: a commit listener's own note goes on top.
+    this.notes.set(from, kept);
+    this.notes.set(to, next);
+    try {
+      this.store.setPendingNotesBothWith(from, this.storedTexts(from, kept), to, this.storedTexts(to, next), also);
+    } catch (err) {
+      this.notes.set(from, before.from);
+      this.notes.set(to, before.to);
+      log.warn({ err, from, to }, "Could not move pending notes with their companion write; nothing was moved");
+      return undefined;
+    }
+    return moved;
   }
 
   /** Take back the newest queued (not drained) matching note, e.g. one whose write failed. True when found. */

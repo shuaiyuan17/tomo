@@ -38,7 +38,7 @@ export const chat = {
   },
   message: {
     participant: "群成员", system: "系统", actions: "消息操作", inProgress: "正在回复",
-    proactive: "主动发送", sentFrom: "从 {{from}} 发送",
+    proactive: "主动发送", fromMain: "来自主会话", sentFrom: "从 {{from}} 发送",
     inGroup: "来自群「{{title}}」", inAGroup: "来自群聊",
   },
   image: { alt: "图片", gone: "附件（已失效）", open: "打开图片", openSticker: "打开贴纸", sticker: "贴纸", close: "关闭图片", previous: "上一张", next: "下一张", position: "第 {{index}} 张，共 {{count}} 张" },
@@ -99,7 +99,7 @@ export const chat = {
     replying: "回复中", replyingTo: "回复 {{who}}", cancelReply: "取消回复", cancelReplyTitle: "取消回复（Esc）",
     askingAbout: "聊书架上的文件", askingTodo: "聊这条待办", cancelTodo: "不聊这条待办了", cancelAsk: "不聊这个文件了",
     attachFiles: "添加文件", attachImages: "添加图片", attachFilesTitle: "添加照片或文件（也可以拖入或粘贴）",
-    attachImagesTitle: "添加图片（也可以拖入或粘贴）", uploadsOff: "上传已关闭（配置里 saveInboundImages 和 saveInboundFiles 都是 false）", noAttachmentsInSpace: "空间里不能加附件。",
+    attachImagesTitle: "添加图片（也可以拖入或粘贴）", uploadsOff: "上传已关闭（配置里 saveInboundImages 和 saveInboundFiles 都是 false）", imagesOffInSpace: "空间里只能加图片，而图片已关闭（配置里 saveInboundImages 是 false）",
     label: "给 {{agent}} 发消息", groupPlaceholder: "这个群是只读的", spacePlaceholder: "在 {{title}} 里写", placeholder: "在想什么？",
     stopLabel: "让 {{agent}} 停下", stop: "停止", send: "发送", check: "查看消息状态",
     keptNote: "草稿已保留。再发之前先看一下对话。", keep: "保留草稿稍后看", drop: "松开即可添加",

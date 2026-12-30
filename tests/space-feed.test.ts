@@ -282,7 +282,7 @@ describe("the task a push is about, per conversation", () => {
     const pushed: unknown[] = [];
     let about: { id: string; title: string } | undefined = { id: "s3", title: "Paint" };
     const feed = new SpaceFeed({
-      sessions: { append: () => {} },
+      sessions: { append: () => {}, get: () => { throw new Error("unread"); } },
       doorbell: { pushAlone: (text, space, waiting) => { pushed.push([space, text, waiting]); } },
       pushBell: { waitingTask: () => about },
     });
@@ -299,23 +299,53 @@ describe("the task a push is about, per conversation", () => {
     expect(pushed).toEqual([[webSessionId("space:c1"), "Pick a colour\n\nBlue or green", { id: "s3", title: "Paint" }]]);
   });
 
-  it("rings for the harness's own notice during a quiet turn, though not for what that turn says, nor for a line only noted", async () => {
-    const pushed: string[] = [];
-    const recorded: string[] = [];
+  it("counts words as said on the page only when Tomo said them there, at or after the given time", () => {
+    const records = [
+      { role: "assistant", content: "[proactive] Old   words.", channel: "app", timestamp: 100 },
+      { role: "assistant", content: "Left by the main conversation.", channel: "app", timestamp: 200, fromMain: true },
+      { role: "user", content: "The owner's words.", channel: "web", timestamp: 200 },
+      { role: "assistant", content: "[proactive] New\nwords.", channel: "app", timestamp: 200 },
+      { role: "assistant", content: "The turn's own reply.", channel: "app", timestamp: 200 },
+    ];
     const feed = new SpaceFeed({
-      sessions: { append: (_key, m) => { recorded.push(m.content); return 0 as never; } },
+      sessions: { append: () => {}, get: () => ({ messages: records }) as never },
+      doorbell: { pushAlone: () => {} }, pushBell: { waitingTask: () => undefined },
+    });
+    expect(feed.saidSince("space:c1", "New words.", 200)).toBe(true);
+    // Said before the turn began: the turn's own words are new.
+    expect(feed.saidSince("space:c1", "Old words.", 200)).toBe(false);
+    expect(feed.saidSince("space:c1", "Old words.", 100)).toBe(true);
+    // What the main conversation left, and what the owner wrote, are not Tomo's words there.
+    expect(feed.saidSince("space:c1", "Left by the main conversation.", 0)).toBe(false);
+    expect(feed.saidSince("space:c1", "The owner's words.", 0)).toBe(false);
+    // The turn's own reply, recorded as it was written, is not a tool's line: it is not compared with itself.
+    expect(feed.saidSince("space:c1", "The turn's own reply.", 0)).toBe(false);
+    expect(feed.saidSince("space:c1", "  ", 0)).toBe(false);
+  });
+
+  it("rings for the harness's own notice during a quiet turn, though not for what that turn says, nor for what the main conversation left; each new record is announced to an open page", async () => {
+    const pushed: string[] = [];
+    const recorded: Array<Record<string, unknown>> = [];
+    const changed: string[] = [];
+    const feed = new SpaceFeed({
+      sessions: { append: (_key, m) => { recorded.push({ content: m.content, ...(m.fromMain ? { fromMain: true } : {}) }); return 0 as never; }, get: () => { throw new Error("unread"); } },
       doorbell: { pushAlone: (text) => { pushed.push(text); } },
       pushBell: { waitingTask: () => undefined },
+      changed: (key) => { changed.push(key); },
     });
     const { channel, chatId } = feed.target("space:c1");
     await feed.quietly("space:c1", async () => {
       void channel.send({ chatId, text: "The venues are compared." });
       feed.recorded("space:c1");
       feed.post("space:c1", "This turn failed: the model refused.");
-      feed.note("space:c1", "From the main conversation: compare the venues.");
+      feed.fromMain("space:c1", "Compare the venues.");
     });
     expect(pushed).toEqual(["This turn failed: the model refused."]);
-    expect(recorded).toEqual(["[proactive] This turn failed: the model refused.", "[proactive] From the main conversation: compare the venues."]);
+    // What the main conversation left is its text alone, marked as that on the record.
+    expect(recorded).toEqual([{ content: "[proactive] This turn failed: the model refused." }, { content: "Compare the venues.", fromMain: true }]);
+    expect(changed).toEqual(["space:c1", "space:c1"]);
+    // Unreadable, nothing counts as said already.
+    expect(feed.saidSince("space:c1", "Compare the venues.", 0)).toBe(false);
   });
 });
 

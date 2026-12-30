@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { chromium, expect as browserExpect, type Browser, type Page } from "@playwright/test";
+import { chromium, expect as browserExpect, type Browser, type Locator, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -15,6 +15,8 @@ import { WebSupervisor } from "../../src/web/supervisor.js";
 import { watchBus } from "../../src/watch/bus.js";
 import { common as en } from "../../web/src/i18n/catalogs/en/common.js";
 import { common as zh } from "../../web/src/i18n/catalogs/zh-Hans/common.js";
+import { tasks as enTasks } from "../../web/src/i18n/catalogs/en/tasks.js";
+import { tasks as zhTasks } from "../../web/src/i18n/catalogs/zh-Hans/tasks.js";
 
 /**
  * A project's tasks in the browser, through the real web process, Agent and stores, in English and in Chinese:
@@ -43,11 +45,11 @@ beforeEach(async () => {
 afterEach(async () => { await browser?.close(); await agent.stop(); });
 
 const CASES = [
-  { tag: "en", locale: "en-US", c: en, name: "Autumn launch", tasks: ["Compare three venues", "Draft the invitation"], own: "Renew the passport" },
-  { tag: "zh", locale: "zh-CN", c: zh, name: "秋季发布", tasks: ["比较三个场地", "起草邀请函"], own: "续签护照" },
+  { tag: "en", locale: "en-US", c: en, words: enTasks, name: "Autumn launch", tasks: ["Compare three venues", "Draft the invitation"], own: "Renew the passport" },
+  { tag: "zh", locale: "zh-CN", c: zh, words: zhTasks, name: "秋季发布", tasks: ["比较三个场地", "起草邀请函"], own: "续签护照" },
 ] as const;
 
-it.each(CASES)("makes a project, lists its tasks on its page and under its name in the owner's list, and refuses to delete it while it has them ($tag)", async ({ tag, locale, c, name, tasks, own }) => {
+it.each(CASES)("makes a project, lists its tasks under its name in the one task list, the same on its page and on the main conversation's, and refuses to delete it while it has them ($tag)", async ({ tag, locale, c, words, name, tasks, own }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale, deviceScaleFactor: 2, reducedMotion: "reduce" });
   page = await context.newPage();
   const url = `http://127.0.0.1:${(await webPort(supervisor))}/?t=${readFileSync(resolve(mockConfig.tomoHome, "web-token"), "utf8").trim()}`;
@@ -67,25 +69,30 @@ it.each(CASES)("makes a project, lists its tasks on its page and under its name 
   for (const title of tasks) expect(agent.subsessions!.spawn("space:c1", { title, brief: "b" }).ok).toBe(true);
   expect(agent.subsessions!.spawn("dm:owner", { title: own, brief: "b" }).ok).toBe(true);
 
-  // 2. The project's page lists its own tasks.
+  // 2. On the project's page the list is everybody's: its tasks end with its name, the main conversation's with nothing, and none says its id.
   const tasksButton = page.getByRole("button", { name: new RegExp(`^${c.header.tasks}`) });
   await tasksButton.click();
   const rail = page.getByRole("complementary", { name: c.header.tasks });
-  for (const title of tasks) await browserExpect(rail.getByText(title)).toBeVisible();
-  // The owner's own task is folded away on a project's page.
-  await browserExpect(rail.getByText(own)).toHaveCount(0);
-  // The heading names the project; its rows do not say it again.
-  await browserExpect(rail.getByRole("button", { name: new RegExp(tasks[0]) }).first()).not.toContainText(name);
+  /** Each row as it is listed: its title, and whose it says it is. */
+  const rows = (within: Locator) => within.locator("[data-subsession-row]").evaluateAll((list) => list.map((row) => ({ title: row.querySelector("[data-row-title]")!.textContent, place: row.querySelector("[data-row-group]")?.textContent ?? null, words: row.textContent ?? "" })));
+  const listed = [...tasks.map((title) => ({ title, place: name })), { title: own, place: null }];
+  await browserExpect.poll(async () => (await rows(rail)).map(({ title, place }) => ({ title, place }))).toEqual(listed);
+  for (const row of await rows(rail)) expect(row.words).not.toMatch(/s[123]\b/);
+  // One list under one heading: nothing is named after the conversation that is open, and nothing folds by whose it is.
+  await browserExpect(rail.locator("[data-rail-group]").first()).toHaveText(words.subsession.group);
+  await browserExpect(rail.getByTestId("subsessions").locator("[aria-expanded]")).toHaveCount(0);
+  // The name ends the small line, whole, inside the row.
+  expect(await rail.locator("[data-subsession-row]").first().evaluate((row) => { const place = row.querySelector("[data-row-group]")!, p = place.getBoundingClientRect(), r = row.getBoundingClientRect(), meta = row.querySelector("[data-row-meta]")!.getBoundingClientRect();
+    return { whole: place.scrollWidth <= place.clientWidth, end: Math.round(r.right - p.right), after: meta.right <= p.left + 0.5 }; })).toEqual({ whole: true, end: 10, after: true });
   await shot("2-project-page-tasks");
 
-  // 3. The main conversation's task list names the project on each.
+  // 3. The main conversation's page has the same list, in the same order.
   await page.goto(url);
   await browserExpect(page.getByText(c.connection.live, { exact: true })).toBeVisible();
   const list = page.getByRole("complementary", { name: c.header.tasks });
   // The panel stays open across a reload once the page has settled; open it when it did not.
   if (!(await list.waitFor({ state: "visible", timeout: 3_000 }).then(() => true, () => false))) await page.getByRole("button", { name: new RegExp(`^${c.header.tasks}`) }).click();
-  await browserExpect(list.getByText(own)).toBeVisible();
-  for (const title of tasks) await browserExpect(list.getByRole("button", { name: new RegExp(title) }).first()).toContainText(name);
+  await browserExpect.poll(async () => (await rows(list)).map(({ title, place }) => ({ title, place }))).toEqual(listed);
   await shot("3-task-list-project-label");
 
   // 4. Delete is refused while it has tasks.

@@ -51,7 +51,7 @@ import { DeferredGroupTurns, DeferredTurnStore, GroupWaitNotices, type GroupWait
 import { DeliveryPipeline } from "./delivery-pipeline.js";
 import { DeliveryRouting, type DeliveryRoutingDeps } from "./delivery-routing.js";
 import { Doorbell } from "./doorbell.js";
-import { SpaceFeed, type SpaceFeedDeps } from "./space-feed.js";
+import { SpaceFeed, tellOpenPage, type SpaceFeedDeps } from "./space-feed.js";
 import { compactorAsks, ForceCompactor, type ForceCompactorDeps } from "./force-compactor.js";
 import { ContextBlock, type ContextBlockDeps } from "./context-block.js";
 import { pendingTriggerIsCompact } from "../lcm/compact.js";
@@ -214,7 +214,7 @@ export function buildAgentParts(state: AgentState) {
     push: pushBell, ownerKey: () => (config.owner ? ownerSessionKey(config.owner) : undefined),
   });
   /** What Tomo says in a space unasked (agent/space-feed.ts). */
-  const spaceFeed = new SpaceFeed({ sessions, doorbell, pushBell } satisfies AllDeps<SpaceFeedDeps>);
+  const spaceFeed = new SpaceFeed({ sessions, doorbell, pushBell, changed: (spaceKey) => tellOpenPage(getChannel("web"), spaceKey) } satisfies AllDeps<SpaceFeedDeps>);
   const maintenance = new AgentMaintenance();
   /** The durable inbox (agent/durable-inbox.ts); `inboxCustody` below holds it. */
   const inbox = openInbox();

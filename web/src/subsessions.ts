@@ -121,8 +121,9 @@ export function subsessionStateLabel(task: ShownTask): string {
   return stateLabel(subsessionState(task));
 }
 export type SubsessionShownState = ReturnType<typeof subsessionState>;
+/** A state this page does not know is said as the daemon named it. */
 export function stateLabel(state: SubsessionShownState): string {
-  return i18n.t(STATE_LABELS[state]);
+  return Object.hasOwn(STATE_LABELS, state) ? i18n.t(STATE_LABELS[state]) : state;
 }
 
 /** The list is newer than the last detail read. `background` and `ownerAction` are left out (not emptied) once they stop holding, so they come from the list alone. */
@@ -159,9 +160,10 @@ function whenVisible(fn: () => void): () => void {
   return () => document.removeEventListener("visibilitychange", look);
 }
 
-/** A finished task that still needs the owner counts as open. */
+const ENDED: ReadonlySet<string> = new Set(["finished", "cancelled", "failed"]);
+/** Not ended, or finished and still needing the owner. A status this page does not know (a newer daemon's) is open: its task stays in sight, among those still going. */
 export function isOpenSubsession(task: Pick<WebSubsession, "status" | "ownerAction">): boolean {
-  return task.status === "queued" || task.status === "active" || task.status === "waiting" || (task.status === "finished" && !!task.ownerAction);
+  return !ENDED.has(task.status) || (task.status === "finished" && !!task.ownerAction);
 }
 
 function lastActive(task: Pick<WebSubsession, "lastActivityAt" | "endedAt">): number {

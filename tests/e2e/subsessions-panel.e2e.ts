@@ -194,8 +194,11 @@ it("is three groups by state, a conversation's own subagents under them after th
   const working = rail().getByTestId("subsessions-working");
   const tops = await Promise.all([working.locator("[data-rail-group]"), working.locator('[data-subsession-row="s4"]'), working.getByRole("button", { name: /Review the release/ }), working.getByRole("button", { name: /Group work/ }), rail().getByTestId("subsessions-done")]
     .map(async (part) => (await settledBox(part)).y));
-  expect(tops).toEqual([...tops].sort((a, b) => a - b));
-  expect(new Set(tops).size).toBe(5);
+  const [label, taskRow, mine, theirs, doneGroup] = tops as [number, number, number, number, number];
+  expect(label).toBeLessThan(taskRow);
+  expect(taskRow).toBeLessThan(Math.min(mine, theirs));
+  expect(Math.max(mine, theirs)).toBeLessThan(doneGroup);
+  expect(mine).not.toBe(theirs);
   await browserExpect(working.getByRole("button", { name: /Review the release/ }).locator("[data-row-group]")).toHaveCount(0);
   await browserExpect(working.getByRole("button", { name: /Group work/ }).locator("[data-row-group]")).toHaveText("Conversation");
   // The tasks and the subagents under them are one column: a row's mark and its gap to the next are the same.

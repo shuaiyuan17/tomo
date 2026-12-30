@@ -8,25 +8,23 @@ import { formatUnit, formatUnitPair } from "./i18n/format.js";
 /** Render logic for the Tasks panel, kept pure so it is testable. */
 
 /**
- * A task row, or, for two or more finished shell commands under the same
- * parent, one folded row ("3 shell commands done") listing them in `folded`.
+ * A row of a list of tasks: a task, or, for two or more finished shell commands started by the same
+ * task, one folded row ("3 shell commands done") listing them in `folded`. A list is one level: what a
+ * task started is not in it (it is in that task's own view, `startedRows`).
  */
-export interface TaskRow { task: WebTask; depth: number; folded?: WebTask[];
-  /** Stable key of a folded row: its parent's id (listed or not), or "root". */
+export interface TaskRow { task: WebTask; folded?: WebTask[];
+  /** Stable key of a folded row: the id of the task that started its commands (listed or not), or "root". */
   foldKey?: string;
   /**
    * Set on a task that itself ended while work it started (a background
-   * command, a subagent: any listed descendant) still runs: the row reads as
+   * command, a subagent: anything under it, however deep) still runs: the row reads as
    * working until the last of it ends.
    */
   childrenRunning?: true;
   /** A task that ended before work it started: when the last of that ended (its row's time runs until then). */
   settledAt?: number }
 export interface TaskGroup { sessionId: string; title: string; kind: WebSession["kind"]; rows: TaskRow[] }
-export interface TaskView { groups: TaskGroup[]; running: number; hiddenAmbient: number }
-
-/** Nesting deeper than this is drawn at this depth (narrow screens). */
-export const MAX_TASK_DEPTH = 4;
+export interface TaskView { groups: TaskGroup[]; hiddenAmbient: number }
 
 /** A `tasks` event replaces one session's list and leaves the others. */
 export function replaceSessionTasks(old: WebTask[], sessionId: string, tasks: WebTask[]): WebTask[] {
@@ -76,77 +74,77 @@ export function lastStep(task: WebTask): string | undefined {
   return undefined;
 }
 
+/** A row is at work while its task runs, or anything its task started does. */
+const atWork = (row: TaskRow): boolean => !row.folded && (row.task.state === "running" || !!row.childrenRunning);
+
 /**
- * Group by session (the owner's DM first, then groups by title), and within a
- * session order tasks as a tree by `parentTaskId`. A parent that is not in the
- * visible list (unknown, pruned, or a hidden ambient task) makes its child a
- * top-level row. Ambient tasks are hidden unless `showAmbient`. A
+ * Group by session (the owner's DM first, then groups by title): each session's top-level tasks, those
+ * no listed task started. A task whose parent is not in the visible list (unknown, pruned, or a hidden
+ * ambient task) is top-level. Ambient tasks are hidden unless `showAmbient`. A
  * sub-session's own tasks (`subsessionId`) are no conversation's: they are
  * left out here and shown in that sub-session's view (`subsessionWork`).
  */
 export function buildTaskView(all: WebTask[], sessions: WebSession[], showAmbient: boolean): TaskView {
   const tasks = all.filter((task) => task.subsessionId === undefined);
-  const visible = tasks.filter((task) => showAmbient || !task.ambient);
-  const bySession = new Map<string, WebTask[]>();
-  for (const task of visible) {
-    let bucket = bySession.get(task.sessionId);
-    if (!bucket) { bucket = []; bySession.set(task.sessionId, bucket); }
-    bucket.push(task);
-  }
   const catalog = new Map(sessions.map((session) => [session.id, session]));
-  const groups: TaskGroup[] = [...bySession].map(([sessionId, list]) => {
+  const groups: TaskGroup[] = [...bySession(tasks.filter((task) => showAmbient || !task.ambient))].map(([sessionId, list]) => {
     const session = catalog.get(sessionId);
-    return { sessionId, title: session?.title ?? i18n.t("common:nav.conversation"), kind: session?.kind ?? "group", rows: tree(list) };
+    return { sessionId, title: session?.title ?? i18n.t("common:nav.conversation"), kind: session?.kind ?? "group", rows: rowsOf(list) };
   });
   groups.sort((a, b) => (a.kind === b.kind ? a.title.localeCompare(b.title) : a.kind === "dm" ? -1 : 1));
-  return {
-    groups,
-    running: visible.filter((task) => task.state === "running").length,
-    hiddenAmbient: showAmbient ? 0 : tasks.filter((task) => task.ambient).length,
-  };
+  return { groups, hiddenAmbient: showAmbient ? 0 : tasks.filter((task) => task.ambient).length };
+}
+function bySession(tasks: readonly WebTask[]): Map<string, WebTask[]> {
+  const out = new Map<string, WebTask[]>();
+  for (const task of tasks) {
+    let bucket = out.get(task.sessionId);
+    if (!bucket) { bucket = []; out.set(task.sessionId, bucket); }
+    bucket.push(task);
+  }
+  return out;
 }
 
 /**
  * The work one sub-session has going by itself (its subagents and background
- * commands, and those that ended in the last minute), as rows in the same
- * tree a conversation's tasks make. Watchers (ambient) are left out.
- * `running`: how many of them still run; `latest`: the newest of those, a subagent before a command (its line says more).
+ * commands, and those that ended in the last minute), as rows: its top-level ones. Watchers (ambient) are left out.
+ * `running`: how many of the rows are at work; `latest`: the newest task still running, a subagent before a command (its line says more).
  */
 export function subsessionWork(tasks: readonly WebTask[], subsessionId: string): { rows: TaskRow[]; running: number; latest?: WebTask } {
   const own = tasks.filter((task) => task.subsessionId === subsessionId && !task.ambient);
-  const running = own.filter((task) => task.state === "running");
-  const latest = running.reduce<WebTask | undefined>((newest, task) => !newest || (isShellTask(task.taskType) === isShellTask(newest.taskType) ? task.startedAt > newest.startedAt : isShellTask(newest.taskType)) ? task : newest, undefined);
-  return { rows: tree(own), running: running.length, ...(latest ? { latest } : {}) };
+  const latest = own.filter((task) => task.state === "running").reduce<WebTask | undefined>((newest, task) => !newest || (isShellTask(task.taskType) === isShellTask(newest.taskType) ? task.startedAt > newest.startedAt : isShellTask(newest.taskType)) ? task : newest, undefined);
+  const rows = rowsOf(own);
+  return { rows, running: rows.filter(atWork).length, ...(latest ? { latest } : {}) };
 }
 
-/** A top-level row with all that is nested under it, and the conversation it belongs to (`place`: named for any but the owner's own). */
-export interface TaskTree { key: string; rows: TaskRow[]; place?: string }
+/** What one task started itself (not what those started in turn), as rows, for its own view. Watchers only with `showAmbient`. */
+export function startedRows(tasks: readonly WebTask[], parent: WebTask, showAmbient: boolean): TaskRow[] {
+  return rowsOf(tasks.filter((task) => task.sessionId === parent.sessionId && task.subsessionId === parent.subsessionId && (showAmbient || !task.ambient || task.taskId === parent.taskId)), parent.taskId);
+}
+
+/** A row of the rail with the conversation it belongs to (`place`: named for any but the owner's own). */
+export interface PlacedRow extends TaskRow { key: string; place?: string }
 /**
- * Every conversation's subagents and commands by state, for the rail's groups: a top-level row and what
- * is nested under it stay together, under `working` while any of it runs (oldest first), else under `done`
- * (the latest to end first).
+ * Every conversation's subagents and commands by state, for the rail's groups: under `working` while
+ * the task or anything it started runs (oldest first), else under `done` (the latest to end first).
  */
-export function railTaskTrees(groups: readonly TaskGroup[]): { working: TaskTree[]; done: TaskTree[] } {
-  const trees = groups.flatMap((group) => {
-    const out: TaskTree[] = [];
-    for (const row of group.rows) {
-      if (row.depth === 0) out.push({ key: `${group.sessionId}/${rowKey(row)}`, rows: [], ...(group.kind !== "dm" ? { place: group.title } : {}) });
-      out.at(-1)?.rows.push(row);
-    }
-    return out;
-  });
-  const runs = (tree: TaskTree) => tree.rows.some((row) => !row.folded && (row.task.state === "running" || row.childrenRunning));
-  const started = (tree: TaskTree) => tree.rows[0]!.task.startedAt;
-  const ended = (tree: TaskTree) => Math.max(...tree.rows.flatMap((row) => [...(row.folded ?? [row.task]).map((task) => task.endedAt ?? task.startedAt), row.settledAt ?? 0]));
+export function railTaskRows(groups: readonly TaskGroup[]): { working: PlacedRow[]; done: PlacedRow[] } {
+  const rows = groups.flatMap((group) => group.rows.map((row): PlacedRow => ({ ...row, key: `${group.sessionId}/${rowKey(row)}`, ...(group.kind !== "dm" ? { place: group.title } : {}) })));
+  const ended = (row: PlacedRow) => Math.max(row.settledAt ?? 0, ...(row.folded ?? [row.task]).map((task) => task.endedAt ?? task.startedAt));
   return {
-    working: trees.filter(runs).sort((a, b) => started(a) - started(b) || a.key.localeCompare(b.key)),
-    done: trees.filter((tree) => !runs(tree)).sort((a, b) => ended(b) - ended(a) || a.key.localeCompare(b.key)),
+    working: rows.filter(atWork).sort((a, b) => a.task.startedAt - b.task.startedAt || a.key.localeCompare(b.key)),
+    done: rows.filter((row) => !atWork(row)).sort((a, b) => ended(b) - ended(a) || a.key.localeCompare(b.key)),
   };
 }
 /** A row's key in its conversation's list: a task's id, or its fold's. */
 export const rowKey = (row: TaskRow): string => (row.folded ? `folded:${row.foldKey}` : row.task.taskId);
 
-function tree(list: WebTask[]): TaskRow[] {
+/**
+ * One level of `list` as rows: the tasks `under` started, or with none given the top-level ones (no
+ * listed task started them; the members of a parent cycle too, rather than drop them). Finished shell
+ * commands started by one task fold into a single row after the others; running ones always show.
+ * Top-level commands whose parent left the list fold by that parent, never with another parent's.
+ */
+function rowsOf(list: readonly WebTask[], under?: string): TaskRow[] {
   const ids = new Set(list.map((task) => task.taskId));
   const children = new Map<string, WebTask[]>();
   const roots: WebTask[] = [];
@@ -183,77 +181,48 @@ function tree(list: WebTask[]): TaskRow[] {
     settled.set(task.taskId, result);
     return result;
   };
+  const shown = under !== undefined ? children.get(under) ?? [] : [...roots, ...unreached(list, roots, children)];
+  const foldable = shown.filter((task) => isShellTask(task.taskType) && task.state !== "running" && !children.has(task.taskId));
+  const folds = new Map<string, WebTask[]>();
+  for (const task of foldable) {
+    // Keyed by the parent's id whether or not it is still listed, so the key does not change when a parent leaves (or comes back).
+    const key = under ?? task.parentTaskId ?? "root";
+    let bucket = folds.get(key);
+    if (!bucket) { bucket = []; folds.set(key, bucket); }
+    bucket.push(task);
+  }
+  const folded = new Set([...folds.values()].filter((bucket) => bucket.length >= 2).flat().map((task) => task.taskId));
   const rows: TaskRow[] = [];
-  const placed = new Set<string>();
-  const visit = (task: WebTask, depth: number) => {
-    if (placed.has(task.taskId)) return;
-    placed.add(task.taskId);
-    const row: TaskRow = { task, depth: Math.min(depth, MAX_TASK_DEPTH) };
+  for (const task of shown) {
+    if (folded.has(task.taskId)) continue;
+    const row: TaskRow = { task };
     if (task.state !== "running" && children.has(task.taskId)) {
       const after = settle(task, new Set());
       if (after.running) row.childrenRunning = true;
       else if (after.end !== undefined && after.end !== task.endedAt) row.settledAt = after.end;
     }
     rows.push(row);
-    visitAll(children.get(task.taskId) ?? [], depth + 1, task.taskId);
-  };
-  // Finished shell commands under one parent fold into a single row after
-  // their running siblings; running ones always show. Top-level tasks whose
-  // parent left the list are grouped by that parent, never merged with another
-  // parent's or with true roots.
-  const visitAll = (siblings: WebTask[], depth: number, parentKey: string) => {
-    const done = siblings.filter((t) => isShellTask(t.taskType) && t.state !== "running" && !children.has(t.taskId));
-    const byParent = new Map<string, WebTask[]>();
-    for (const t of done) {
-      // Keyed by the parent's id whether or not it is still listed, so the
-      // key does not change when a parent leaves (or comes back).
-      const key = parentKey || t.parentTaskId || "root";
-      let bucket = byParent.get(key);
-      if (!bucket) { bucket = []; byParent.set(key, bucket); }
-      bucket.push(t);
-    }
-    const folded = new Set<string>();
-    for (const list of byParent.values()) if (list.length >= 2) for (const t of list) folded.add(t.taskId);
-    for (const sibling of siblings) if (!folded.has(sibling.taskId)) visit(sibling, depth);
-    for (const [key, list] of byParent) {
-      const [first] = list;
-      if (!first || list.length < 2) continue;
-      for (const t of list) placed.add(t.taskId);
-      rows.push({ task: first, depth: Math.min(depth, MAX_TASK_DEPTH), folded: list, foldKey: key });
-    }
-  };
-  visitAll(roots, 0, "");
-  // A parent cycle has no root; show its members rather than drop them.
-  for (const task of list) visit(task, 0);
+  }
+  for (const [key, bucket] of folds) if (bucket.length >= 2) rows.push({ task: bucket[0]!, folded: bucket, foldKey: key });
   return rows;
 }
-
-/**
- * The tree lines of a list of rows drawn top to bottom, given each row's depth. For each row,
- * `last`: no later sibling, so its own line stops at its elbow; `through`: the shallower
- * levels (1 … depth-1) whose line passes this row on its way to a later sibling.
- */
-export interface TreeGuide { last: boolean; through: number[] }
-export function treeGuides(depths: readonly number[]): TreeGuide[] {
-  const out: TreeGuide[] = [];
-  // Active depths that still have a sibling below the current row (before climbing shallower).
-  const active = new Set<number>();
-  for (const depth of [...depths].reverse()) {
-    for (const level of active) if (level > depth) active.delete(level);
-    const through: number[] = [];
-    for (let level = 1; level < depth; level++) if (active.has(level)) through.push(level);
-    out.push({ last: !active.has(depth), through });
-    active.add(depth);
-  }
-  return out.reverse();
+/** Tasks no root leads to: the members of a parent cycle. */
+function unreached(list: readonly WebTask[], roots: readonly WebTask[], children: ReadonlyMap<string, WebTask[]>): WebTask[] {
+  const seen = new Set<string>();
+  const walk = (task: WebTask) => { if (seen.has(task.taskId)) return; seen.add(task.taskId); for (const child of children.get(task.taskId) ?? []) walk(child); };
+  for (const root of roots) walk(root);
+  return list.filter((task) => !seen.has(task.taskId)).sort((a, b) => a.startedAt - b.startedAt || a.taskId.localeCompare(b.taskId));
 }
 
 /**
- * The topbar badge: running tasks that count as activity (not watchers).
+ * The topbar badge: the rows of the rail that are at work, so the number is what the list shows. A task
+ * with something it started still running is one, however many it started; watchers are none.
  * Not a sub-session's own: the sub-session is counted once, as itself.
  */
 export function runningCount(tasks: WebTask[]): number {
-  return tasks.filter((task) => task.state === "running" && !task.ambient && task.subsessionId === undefined).length;
+  let count = 0;
+  for (const list of bySession(tasks.filter((task) => !task.ambient && task.subsessionId === undefined)).values()) count += rowsOf(list).filter(atWork).length;
+  return count;
 }
 
 /**

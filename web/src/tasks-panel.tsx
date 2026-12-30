@@ -14,7 +14,7 @@ import { isProseDescription, isShellTask, shellLabel } from "./shell.js";
 import { chunk } from "./chunk.js";
 import { lazyView } from "./lazy-view.js";
 import { ChunkBoundary } from "./chunk-boundary.js";
-import { type TaskRow, type TreeGuide, buildTaskView, subsessionWork, formatElapsed, lastStep, modelLabel, railTaskTrees, rowElapsed, rowKey, stateLabel, taskKind, treeGuides } from "./tasks.js";
+import { type PlacedRow, type TaskRow, buildTaskView, subsessionWork, formatElapsed, lastStep, modelLabel, railTaskRows, rowElapsed, rowKey, startedRows, stateLabel, taskKind } from "./tasks.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { formatAge, formatDate, formatNumber } from "./i18n/format.js";
 import { asksOwner, isOpenSubsession, PlaceTitlesContext, railSubsessionSplit, rowPlace, subsessionAsk, subsessionState, subsessionStateLabel, useToday } from "./subsessions.js";
@@ -70,7 +70,6 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const { asking, working, done, earlier } = useMemo(() => railSubsessionSplit(subsessions?.tasks ?? [], today), [subsessions?.tasks, today]);
   const titles = useMemo(() => new Map(sessions.map((session) => [session.id, session.title])), [sessions]);
   const card = (task: WebSubsession, motion?: string) => <SubsessionCard key={task.id} task={task} place={rowPlace(task, titles)} motion={motion} onOpen={() => setOpenedSub(task.id)} />;
-  const trees = useMemo(() => railTaskTrees(view.groups), [view.groups]);
   // Only a row that moves while the rail is looked at animates, not the list as it first comes.
   const listed = (subsessions?.tasks.length ?? 0) > 0;
   const askingIds = useMemo(() => asking.map(subsessionKey), [asking]);
@@ -82,12 +81,10 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const grouped = useMemo(() => new Set([...askingIds, ...workingIds, ...doneIds]), [askingIds, workingIds, doneIds]);
   const kept = (rows: Array<{ item: WebSubsession; exiting: boolean }>) => rows.filter(({ item, exiting }) => !(exiting && grouped.has(item.id)));
   const shown = { asking: kept(useExiting(asking, subsessionKey)), working: kept(useExiting(working, subsessionKey)), done: kept(useExiting(done, subsessionKey)) };
-  const workingRows = useMemo(() => trees.working.flatMap((tree) => tree.rows), [trees.working]);
-  const doneRows = useMemo(() => trees.done.flatMap((tree) => tree.rows), [trees.done]);
-  const places = useMemo(() => new Map([...trees.working, ...trees.done].flatMap((tree) => tree.place === undefined ? [] : [[tree.key, tree.place] as const])), [trees]);
+  const { working: workingRows, done: doneRows } = useMemo(() => railTaskRows(view.groups), [view.groups]);
   const workingLines = useShownRows(workingRows, "rail-working", doneRows);
   const doneLines = useShownRows(doneRows, "rail-done", workingRows);
-  useRowFocusKept(`${membership}|${trees.working.map((tree) => tree.key).join(" ")}|${trees.done.map((tree) => tree.key).join(" ")}`);
+  useRowFocusKept(`${membership}|${workingRows.map((row) => row.key).join(" ")}|${doneRows.map((row) => row.key).join(" ")}`);
   const subMotion = (id: string, exiting: boolean, fresh: Set<string>) => exiting ? "motion-exit pointer-events-none" : fresh.has(id) ? "motion-drop" : undefined;
   const cards = (rows: Array<{ item: WebSubsession; exiting: boolean }>, appeared: Set<string>) => rows.map(({ item: task, exiting }) => card(task, subMotion(task.id, exiting, appeared)));
   const nothing = shown.asking.length + shown.working.length + shown.done.length + workingLines.length + doneLines.length + earlier.length === 0;
@@ -99,9 +96,12 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
     className="max-phone:size-10 active:bg-pressed [&_svg:not([class*='size-'])]:size-5"><X strokeWidth={1.75} /></Button></Tip>;
   // Above the view: its slide-in leaves it a layer of its own, which would cover the button.
   // A sub-session's own tasks are read-only here (Stop and "to background" are the owner conversation's).
+  // What the opened task started is not in the list: it is here, one level, each of them opened the same way.
+  const started = openTask ? startedRows(tasks, openTask, showAmbient) : [];
   const taskView = openTask && <div className="motion-from-right relative flex min-h-0 flex-1 flex-col">
     <div className="absolute top-0 right-1 z-10">{close}</div>
-    <ChunkBoundary what={t("view")} className="min-h-0 flex-1"><SubagentView key={`${openTask.sessionId}/${openTask.taskId}`} task={openTask} control={openTask.subsessionId === undefined ? control : undefined} onBack={handleBackFromTask} /></ChunkBoundary>
+    <ChunkBoundary what={t("view")} className="min-h-0 flex-1"><SubagentView key={`${openTask.sessionId}/${openTask.taskId}`} task={openTask} control={openTask.subsessionId === undefined ? control : undefined} onBack={handleBackFromTask}
+      started={started.length > 0 ? <GroupRows scope={`started/${openTask.sessionId}/${openTask.taskId}`} rows={started} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} /> : undefined} /></ChunkBoundary>
   </div>;
   const openSubId = openSub?.id;
   const work = useMemo(() => (openSubId ? subsessionWork(tasks, openSubId) : undefined), [tasks, openSubId]);
@@ -137,9 +137,9 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
           : <>
             <RailGroup id="asking" label={t("subsession.asking")} shown={shown.asking.length > 0}>{cards(shown.asking, fresh.asking)}</RailGroup>
             <RailGroup id="working" label={t("subsession.working")} shown={shown.working.length + workingLines.length > 0}
-              after={<TaskRows lines={workingLines} places={places} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} />}>{cards(shown.working, fresh.working)}</RailGroup>
+              after={<TaskRows lines={workingLines} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} />}>{cards(shown.working, fresh.working)}</RailGroup>
             <RailGroup id="done" label={t("subsession.done")} shown={shown.done.length + doneLines.length + earlier.length > 0}
-              after={<><TaskRows lines={doneLines} places={places} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} />
+              after={<><TaskRows lines={doneLines} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} />
                 {earlier.length > 0 && <div className="mt-0.5"><button type="button" data-press="row" data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
                   className={FOLD_ROW}>
                   <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", showEarlier && "rotate-90")} />{t("subsession.earlier", { count: earlier.length, n: formatNumber(earlier.length) })}</button>
@@ -153,11 +153,6 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
     </div>
   </section></PlaceTitlesContext.Provider>;
 }
-
-/** Each level of nesting steps in this far. */
-const INDENT = 16;
-/** Where the line of `level` runs, measured from the left edge of a row at `depth`: under the middle of its parent's mark. */
-const lineX = (level: number, depth: number) => (level - depth) * INDENT + 1;
 
 /**
  * One of the rail's three groups, by state: "Needs you", "Working", "Done". Under its label the tasks in it,
@@ -214,23 +209,6 @@ const PLACE = "max-w-[min(9em,40%)] shrink-0 truncate";
 const NAME = "inline-block max-w-[10em] truncate align-bottom";
 const MODEL_NAME = "inline-block max-w-[6em] truncate align-bottom";
 
-/**
- * A nested row's tree lines, drawn in CSS: the line of each shallower level that passes it on the
- * way to a later sibling (`through`), its own line going on to its next sibling (`stem`), and the
- * rounded elbow into it, at the height of its mark (`elbowY`). The last child's line stops at its
- * elbow. Lines reach up over the 2px gap between rows, and the first child's into its parent's
- * bottom padding, so they join up.
- */
-function TreeLines({ depth, guide, elbowY }: { depth: number; guide: TreeGuide; elbowY: number }) {
-  if (depth === 0) return null;
-  const x = lineX(depth, depth);
-  return <span aria-hidden="true" data-tree-lines className="pointer-events-none absolute inset-y-0 left-0 text-[color-mix(in_oklab,var(--border)_70%,var(--muted-foreground))]">
-    {guide.through.map((level) => <span key={level} data-tree-line="through" className="absolute -top-0.5 bottom-0 w-px bg-current" style={{ left: lineX(level, depth) }} />)}
-    {!guide.last && <span data-tree-line="stem" className="absolute -top-2 bottom-0 w-px bg-current" style={{ left: x }} />}
-    <span data-tree-line="elbow" className="absolute -top-2 w-2.5 rounded-bl-[6px] border-b border-l border-current" style={{ left: x, height: elbowY + 8 }} />
-  </span>;
-}
-
 /** Only the elapsed clock ticks at 1 Hz (and only while the task or its children are running). */
 function TaskElapsed({ task, childrenRunning, settledAt, running }: { task: WebTask; childrenRunning?: boolean; settledAt?: number; running: boolean }) {
   const now = useNow(running);
@@ -250,7 +228,7 @@ function LastActive({ at, working }: { at: number; working: boolean }) {
     {working || minutes < 1 ? t("subsession.activeNow") : formatAge(minutes)}</time>;
 }
 
-const TaskCard = memo(function TaskCard({ task, depth, guide, onOpen, motion, childrenRunning, settledAt, place }: { task: WebTask; depth: number; guide?: TreeGuide; onOpen: (task: WebTask) => void; motion?: string;
+const TaskCard = memo(function TaskCard({ task, onOpen, motion, childrenRunning, settledAt, place }: { task: WebTask; onOpen: (task: WebTask) => void; motion?: string;
   /** The conversation it belongs to, by name; none for the owner's own. */ place?: string;
   childrenRunning?: boolean; settledAt?: number }) {
   const { t } = useTranslation("tasks");
@@ -260,7 +238,7 @@ const TaskCard = memo(function TaskCard({ task, depth, guide, onOpen, motion, ch
   // A command line is named by its short form, in mono; one described in words reads as any other title.
   const title = !shell ? task.description || t("untitled")
     : <span data-shell-label className={isProseDescription(task.description) ? undefined : "font-mono text-meta font-normal"}>{shellLabel(task.description)}</span>;
-  return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} style={{ marginLeft: depth * INDENT }} className={cn("relative", motion)}>
+  return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} className={motion}>
     <button type="button" data-press="row" data-rail-row={railKey(task)} data-task-row={task.taskId} title={shell ? t("shellTitle", { label: shellLabel(task.description), command: task.description }) : [task.description, taskKind(task)].filter(Boolean).join("\n\n")} onClick={() => onOpen(task)} className={ROW}>
       <RowText mark={taskMark(task.state, childrenRunning)} title={title} dim={!running}
         state={running ? t("working") : stateLabel(task.state)} time={<TaskElapsed task={task} childrenRunning={childrenRunning} settledAt={settledAt} running={running} />}
@@ -269,7 +247,6 @@ const TaskCard = memo(function TaskCard({ task, depth, guide, onOpen, motion, ch
           running && task.background && <span data-testid="task-background" title={t("backgroundTitle")}>{t("backgroundTag")}</span>]}
         detail={childrenRunning && task.state !== "running" ? <span data-testid="task-children-running">{t("childrenRunning")}</span> : running ? step : undefined} place={place} />
     </button>
-    {guide && <TreeLines depth={depth} guide={guide} elbowY={18} />}
   </li>;
 });
 
@@ -361,31 +338,31 @@ function cloudSpend(task: WebSubsession): { spentUsd?: number; budgetUsd?: numbe
   return { ...(task.spentUsd !== undefined ? { spentUsd: task.spentUsd } : {}), ...(task.budgetUsd !== undefined ? { budgetUsd: task.budgetUsd } : {}) };
 }
 
-/** Two or more finished shell commands under one parent, folded into one row. */
-function FoldedShells({ count, depth, guide, open, onToggle, motion }:
-  { count: number; depth: number; guide?: TreeGuide; open: boolean; onToggle: () => void; motion?: string }) {
-  return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} style={{ marginLeft: depth * INDENT }} className={cn("relative", motion)}>
+/** Two or more finished shell commands one task started, folded into one row; its end says whose they are when not the owner's own. Opened, the commands follow it. */
+function FoldedShells({ count, open, onToggle, motion, place }: { count: number; open: boolean; onToggle: () => void; motion?: string; place?: string }) {
+  return <li ref={motion?.includes("motion-exit") ? measureExit : undefined} className={motion}>
     <button type="button" data-press="row" aria-expanded={open} onClick={onToggle} className={FOLD_ROW}>
-      <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />{i18n.t("tasks:foldedShells", { count })}</button>
-    {guide && <TreeLines depth={depth} guide={guide} elbowY={15} />}
+      <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} /><span className="min-w-0 flex-1 truncate">{i18n.t("tasks:foldedShells", { count })}</span>
+      {place !== undefined ? <>{" "}<span data-row-group className={cn(PLACE, "text-micro")}>{place}</span></> : null}</button>
   </li>;
 }
 
-/** A row as laid out on screen: a task card, or a fold of finished commands. */
-interface Line { key: string; depth: number; motion?: string; task?: WebTask; place?: string; fold?: { count: number; open: boolean; id: string };
+/** A row as laid out on screen: a task's, or a fold of finished commands. */
+interface Line { key: string; motion?: string; task?: WebTask; place?: string; fold?: { count: number; open: boolean; id: string };
   childrenRunning?: boolean; settledAt?: number }
 
 const subsessionKey = (task: WebSubsession) => task.id;
 /** A subagent or a command among every conversation's: ids are only unique within one. */
 const railKey = (task: WebTask) => `${task.sessionId}/${task.subsessionId ?? ""}/${task.taskId}`;
 const lineKey = (row: TaskRow) => `${row.task.sessionId}/${rowKey(row)}`;
-type ShownRow = { item: TaskRow; exiting: boolean; motion?: string };
+type ListedRow = TaskRow & { place?: string };
+type ShownRow = { item: ListedRow; exiting: boolean; motion?: string };
 
 /**
  * A list's rows as drawn: new ones drop in, leaving ones stay to fade and collapse. Not those that
  * went to `elsewhere` (the rail's other group): they are drawn there.
  */
-function useShownRows(rows: TaskRow[], scope: string, elsewhere?: TaskRow[]): ShownRow[] {
+function useShownRows(rows: ListedRow[], scope: string, elsewhere?: PlacedRow[]): ShownRow[] {
   const appeared = useAppeared(rows.map(lineKey), scope, true, { anywhere: elsewhere !== undefined });
   const shown = useExiting(rows, lineKey);
   const moved = new Set(elsewhere?.map(lineKey));
@@ -393,30 +370,26 @@ function useShownRows(rows: TaskRow[], scope: string, elsewhere?: TaskRow[]): Sh
     .map((row) => ({ ...row, motion: row.exiting ? "motion-exit pointer-events-none" : appeared.has(lineKey(row.item)) ? "motion-drop" : undefined }));
 }
 
-/** One sub-session's own rows. */
+/** The rows of one list that is not the rail's: a sub-session's own work, what an opened task started. */
 function GroupRows({ scope, rows, ...rest }: { scope: string; rows: TaskRow[] } & Omit<Parameters<typeof TaskRows>[0], "lines">) {
   return <TaskRows lines={useShownRows(rows, scope)} {...rest} />;
 }
 
-/** Rows of subagents and commands, as trees. `places`: the conversation a top-level row belongs to, by the row's key. */
-function TaskRows({ lines: shown, places, openFolds, setOpenFolds, onOpen }: {
-  lines: ShownRow[]; places?: ReadonlyMap<string, string>; openFolds: Record<string, boolean>;
+/** Rows of subagents and commands, one level. A row of another conversation than the owner's ends with that conversation's name (`place`), a fold and the commands in it too. */
+function TaskRows({ lines: shown, openFolds, setOpenFolds, onOpen }: {
+  lines: ShownRow[]; openFolds: Record<string, boolean>;
   setOpenFolds: (update: (old: Record<string, boolean>) => Record<string, boolean>) => void; onOpen: (task: WebTask) => void }) {
-  // Lines are drawn per row, so first lay out every row on screen (an open fold's commands
-  // included, one level in) and work out which lines pass each one.
   const lines = shown.flatMap(({ item: row, motion }): Line[] => {
     const key = lineKey(row);
-    const place = row.depth === 0 ? places?.get(key) : undefined;
-    if (!row.folded) return [{ key, depth: row.depth, task: row.task, motion, childrenRunning: row.childrenRunning, settledAt: row.settledAt, place }];
+    if (!row.folded) return [{ key, task: row.task, motion, childrenRunning: row.childrenRunning, settledAt: row.settledAt, place: row.place }];
     const foldId = `${row.task.sessionId}/${row.task.subsessionId ?? ""}/${row.foldKey}`;
     const open = !!openFolds[foldId];
-    return [{ key, depth: row.depth, fold: { count: row.folded.length, open, id: foldId }, motion },
-      ...(open ? row.folded.map((task) => ({ key: railKey(task), depth: row.depth + 1, task })) : [])];
+    return [{ key, fold: { count: row.folded.length, open, id: foldId }, motion, place: row.place },
+      ...(open ? row.folded.map((task) => ({ key: railKey(task), task, place: row.place })) : [])];
   });
   if (!lines.length) return null;
-  const guides = treeGuides(lines.map((line) => line.depth));
-  return <ul className="m-0 list-none space-y-0.5 p-0 [ul+&]:mt-0.5">{lines.map((line, i) => line.fold
-    ? <FoldedShells key={line.key} motion={line.motion} count={line.fold.count} depth={line.depth} guide={guides[i]} open={line.fold.open}
+  return <ul className="m-0 list-none space-y-0.5 p-0 [ul+&]:mt-0.5">{lines.map((line) => line.fold
+    ? <FoldedShells key={line.key} motion={line.motion} count={line.fold.count} open={line.fold.open} place={line.place}
         onToggle={() => { const id = line.fold!.id; setOpenFolds((old) => ({ ...old, [id]: !old[id] })); }} />
-    : <TaskCard key={line.key} motion={line.motion} task={line.task!} depth={line.depth} guide={guides[i]} childrenRunning={line.childrenRunning} settledAt={line.settledAt} place={line.place} onOpen={onOpen} />)}</ul>;
+    : <TaskCard key={line.key} motion={line.motion} task={line.task!} childrenRunning={line.childrenRunning} settledAt={line.settledAt} place={line.place} onOpen={onOpen} />)}</ul>;
 }

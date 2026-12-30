@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowDownToLine, Square } from "lucide-react";
 import type { SubagentBrief, SubagentPage, TaskAction, TaskOutput, WebTask } from "../../src/web/protocol.js";
 import { cn } from "@/lib/utils";
@@ -16,7 +16,7 @@ import { stateLabel, taskKind } from "./tasks.js";
 import { useToggleHeight } from "./motion.js";
 import { i18n, useTranslation } from "./i18n/index.js";
 import { useAgentName } from "./agent-name.js";
-import { RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
+import { RAIL_HEADING, RAIL_SCROLL, useScrollbarInPadding } from "./rail-scroll.js";
 
 // i18n-dynamic: tasks:control.*
 
@@ -64,7 +64,8 @@ function TaskControls({ task, control }: { task: WebTask; control: TaskControl }
 }
 
 /** One task: a subagent's transcript, or a shell's output tail; a running owner task can be stopped or moved to the background. */
-export const SubagentView = memo(function SubagentView({ task, onBack, control }: { task: WebTask; onBack: () => void; control?: TaskControl }) {
+export const SubagentView = memo(function SubagentView({ task, onBack, control, started }: { task: WebTask; onBack: () => void; control?: TaskControl;
+  /** The rows of what it started (the list has none of them), when it started anything. */ started?: ReactNode }) {
   const base = `/sessions/${task.sessionId}/tasks/${encodeURIComponent(task.taskId)}`;
   const running = task.state === "running";
   const { t } = useTranslation("tasks");
@@ -82,6 +83,8 @@ export const SubagentView = memo(function SubagentView({ task, onBack, control }
       <p className="m-0 mt-0.5 text-micro text-muted-foreground">{taskKind(task)} · {running ? <><span className="shimmer">{t("working")}</span>{task.background && t("backgroundSuffix")}</> : stateLabel(task.state)}</p>
     </div>
     {running && control && task.sessionId === control.ownerId && <TaskControls task={task} control={control} />}
+    {started && <section aria-label={t("started")} data-testid="task-started" className="mb-2 max-h-[32vh] shrink-0 overflow-y-auto">
+      <p className={cn(RAIL_HEADING, "px-2.5")}>{t("started")}</p>{started}</section>}
     {isShellTask(task.taskType) && <CommandBrief base={base} fallback={task.description} />}
     {!isOutputTask(task.taskType) && <Brief base={base} />}
     {task.summary && running && <p className="m-0 mx-2.5 mb-2 text-meta leading-snug text-muted-foreground [overflow-wrap:anywhere]"><span className="font-medium text-foreground/80">{t("now")}</span> {task.summary}</p>}

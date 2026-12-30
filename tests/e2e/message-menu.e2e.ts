@@ -246,7 +246,13 @@ it("the menu goes with its message as a new one moves the list, and closes once 
   expect(await top()).toBeLessThan(from - 20);
   await browserExpect(menu(page)).toBeVisible();
   await browserExpect.poll(gap).toBe(apart);
-  await page.locator('[data-slot="message-scroller-viewport"]').evaluate((el) => { el.scrollTop = 0; });
+  // A message taller than the view comes, and the list, following its end, carries this one off the top. (Not a write to
+  // the scroll position: the scroller hears that only at the next frame, and a row that comes in before then has it,
+  // still following, take the list back to the end before any frame shows the message gone.)
+  store.append("dm:owner", { role: "assistant", channel: "telegram", content: Array.from({ length: 24 }, (_, i) => `Later ${i}.`).join("\n\n"), timestamp: Date.now() });
+  watchBus.publish({ type: "transcript", ts: Date.now(), sessionKey: "dm:owner", role: "assistant", channel: "telegram", text: "x" });
+  await browserExpect(page.getByText("Later 23.")).toBeVisible();
+  await browserExpect.poll(() => bubble.evaluate((el) => el.getBoundingClientRect().bottom <= el.closest("[data-slot=message-scroller-viewport]")!.getBoundingClientRect().top)).toBe(true);
   await browserExpect(menu(page)).toHaveCount(0);
 });
 

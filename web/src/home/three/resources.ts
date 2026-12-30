@@ -4,7 +4,7 @@ import type { HomeShape } from "../../../../src/home/scene.js";
 import { MODEL_LIMITS } from "../../../../src/home/model-limits.js";
 import type { Vec3 } from "../evaluate.js";
 import { softBox } from "./soft-box.js";
-import { checkedPicture } from "../picture-source.js";
+import { loadPicture } from "../picture-source.js";
 
 /**
  * Geometry, materials and textures shared across a scene: one unit geometry
@@ -31,8 +31,6 @@ export function isSmooth(shape: HomeShape, smooth = false): boolean {
  */
 export function roundSteps(radius: number): number { return radius < 0.015 ? 1 : radius < 0.06 ? 2 : radius < 0.3 ? 3 : 4; }
 
-const PICTURE_MAX_PX = 1024;
-
 /** A model file as three.js objects (three/models.ts makes them, in a chunk of its own). */
 export interface LoadedModel {
   /** Triangles in one copy, as loaded. */
@@ -56,7 +54,8 @@ export class Resources {
   /** A 1×1 stand-in, so a panel's material never changes shape when its texture arrives. */
   readonly blank: DataTexture;
 
-  constructor(private readonly assetUrl: (name: string) => string | Promise<string>, private readonly onChange: () => void, private readonly modelSource?: ModelSource) {
+  constructor(private readonly assetUrl: (name: string) => string | Promise<string>, private readonly onChange: () => void, private readonly modelSource?: ModelSource,
+    private readonly pictureCanvas?: (name: string) => Promise<HTMLCanvasElement>) {
     this.blank = new DataTexture(new Uint8Array([233, 225, 208, 255]), 1, 1);
     this.blank.colorSpace = SRGBColorSpace; this.blank.needsUpdate = true;
     this.owned.add(this.blank);
@@ -118,9 +117,10 @@ export class Resources {
   }
 
   /**
-   * `home/assets/<name>`, only ever loaded as an image, and only once its
-   * own header has said it is no larger than PICTURE_LIMITS; drawn to a canvas
-   * no larger than PICTURE_MAX_PX. `use` runs once it is there (now, if it is).
+   * `home/assets/<name>` on a panel: as a small canvas from `pictureCanvas`
+   * (the room's kept pictures), or else loaded here from its address
+   * (picture-source.ts: its header checked, only ever decoded as an image).
+   * `use` runs once it is there (now, if it is).
    */
   picture(name: string, use: (texture: Texture) => void): void {
     const known = this.pictures.get(name);
@@ -128,29 +128,14 @@ export class Resources {
     if (known) { if (known.texture) use(known.texture); else known.waiting.push(use); return; }
     const entry = { texture: null as Texture | null, waiting: [use] };
     this.pictures.set(name, entry);
-    const image = new Image();
-    image.decoding = "async";
-    image.onload = () => {
-      release();
+    // A picture that is missing, refused or not listed for this scene keeps its empty panel; nothing else is touched.
+    let asked: Promise<HTMLCanvasElement>;
+    try { asked = this.pictureCanvas ? this.pictureCanvas(name) : Promise.resolve(this.assetUrl(name)).then(loadPicture); } catch { entry.waiting = []; return; }
+    asked.then((canvas) => {
       if (this.disposed) return;
-      const natural = Math.max(image.naturalWidth, image.naturalHeight);
-      const scale = natural ? Math.min(1, PICTURE_MAX_PX / natural) : 1;
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round((image.naturalWidth || 512) * scale));
-      canvas.height = Math.max(1, Math.round((image.naturalHeight || 512) * scale));
-      canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height);
       entry.texture = this.canvasTexture(canvas);
-      for (const waiting of entry.waiting.splice(0)) waiting(entry.texture);
+      for (const waiting of entry.waiting.splice(0)) { try { waiting(entry.texture); } catch { /* one panel, not the room */ } }
       this.onChange();
-    };
-    // A missing, unreadable or refused picture keeps its blank panel.
-    let release = (): void => {};
-    image.onerror = () => { release(); entry.waiting = []; };
-    // Its header is read first (picture-source.ts): one too large in pixels, or that does not say, is never handed to the browser to decode.
-    Promise.resolve(this.assetUrl(name)).then(checkedPicture).then((source) => {
-      release = source.release;
-      if (this.disposed) { release(); return; }
-      image.src = source.src;
     }, () => { entry.waiting = []; });
   }
 

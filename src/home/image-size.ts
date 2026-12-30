@@ -43,13 +43,13 @@ function webpSize(view: DataView, form: string): { type: string; width: number; 
   return form === "VP8 " ? { type: "image/webp", width: view.getUint16(26, true) & 0x3fff, height: view.getUint16(28, true) & 0x3fff } : undefined;
 }
 /**
- * Why a hung picture (a PNG, JPEG or WebP whose first bytes are `head`) cannot
+ * Why a hung picture (a PNG, JPEG or WebP, all of its bytes in `file`) cannot
  * be used, by its own header and without decoding it; undefined when it can.
  * A clause that follows "it cannot be used:". The server says it to Tomo; the
  * page asks the same question before it hands a picture to the browser.
  */
-export function pictureRefusal(head: Uint8Array): string | undefined {
-  const size = imagePixelSize(head);
+export function pictureRefusal(file: Uint8Array): string | undefined {
+  const size = imagePixelSize(file);
   if (!size) return "its header does not give its size in pixels (it is cut off or damaged); save it again as a plain PNG, JPEG or WebP";
   const side = Math.max(size.width, size.height);
   if (side > PICTURE_LIMITS.side) return `it is ${size.width}×${size.height} pixels, ${side - PICTURE_LIMITS.side} over the ${PICTURE_LIMITS.side} a side of a picture can be; make it smaller (the room draws it at 1024 at most)`;

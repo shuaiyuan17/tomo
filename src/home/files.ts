@@ -2,7 +2,6 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, read
 import { join } from "node:path";
 import { ASSET_NAME, MAX_SCENE_BYTES, MODEL_NAME } from "./scene.js";
 import { pictureRefusal } from "./image-size.js";
-import { PICTURE_LIMITS } from "./model-limits.js";
 import { inspectGlb, MODEL_HEAD_BYTES, MODEL_LIMITS, type HomeModelMeta, type ModelInspection } from "./model.js";
 import { sniffImageType } from "../web/image-type.js";
 
@@ -115,6 +114,8 @@ export interface HomeAssets {
   models: HomeModelFile[];
   /** Model files that cannot be used, and why. */
   refusedModels: Map<string, string>;
+  /** `home/assets/` is there but could not be listed: what is in it is not known. */
+  unlistable?: true;
 }
 /** No file at all. */
 export function noHomeAssets(): HomeAssets { return { usable: [], refused: new Map(), models: [], refusedModels: new Map() }; }
@@ -142,7 +143,8 @@ export function listHomeAssets(workspaceDir: string): HomeAssets {
   const dir = homeDirectory(workspaceDir, ASSETS_DIR);
   if (!dir) return result;
   let names: string[];
-  try { names = readdirSync(dir).sort().slice(0, MAX_ASSET_ENTRIES); } catch { return result; }
+  // A folder that is there and cannot be listed is not an empty one: said, so nothing is judged missing on its account.
+  try { names = readdirSync(dir).sort().slice(0, MAX_ASSET_ENTRIES); } catch { result.unlistable = true; return result; }
   for (const name of names) {
     if (MODEL_NAME.test(name)) {
       const read = readModel(dir, name, false);
@@ -187,8 +189,8 @@ function readAsset(dir: string, name: string, headOnly?: number): { bytes: Buffe
 
 /**
  * What a picture's own header says of its size in pixels, kept like a
- * model's verdict for as long as the file is the same one: the header (which
- * in a JPEG may lie a long way in) is read once per change. Per process.
+ * model's verdict for as long as the file is the same one: the file is read
+ * for it once per change. Per process.
  */
 const sized = new Map<string, { stamp: string; refusal: string | undefined }>();
 /** How many pictures' headers were sized since the process started (tests). */
@@ -199,11 +201,11 @@ function pictureSized(fd: number, path: string, stat: Stats, had: Buffer): strin
   const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
   const known = sized.get(path);
   if (known?.stamp === stamp) return known.refusal;
-  const want = Math.min(stat.size, PICTURE_LIMITS.headBytes);
-  let head = had;
-  if (had.length < want) { head = Buffer.alloc(want); head = head.subarray(0, fill(fd, head)); }
+  // The whole file (it is at most MAX_ASSET_BYTES): a JPEG says its size after its metadata, however much of that there is.
+  let whole = had;
+  if (had.length < stat.size) { whole = Buffer.alloc(stat.size); whole = whole.subarray(0, fill(fd, whole)); }
   pictureReads.count++;
-  const refusal = pictureRefusal(head);
+  const refusal = pictureRefusal(whole);
   if (sized.size >= MAX_JUDGED) sized.clear();
   sized.set(path, { stamp, refusal });
   return refusal;

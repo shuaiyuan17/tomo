@@ -177,6 +177,7 @@ To hang a picture: put an image file in `home/assets/` and name it in a part's `
 - The name must match {{home:asset-name}}: lowercase, no folders, ending `.png`, `.jpg`, `.jpeg`, `.webp` or `.svg`.
 - An ordinary file (not a link), at most {{home:asset-kib}} KiB, and its content must really be that kind of image.
 - A PNG, JPEG or WebP may be at most {{home:picture-side}} pixels on its longer side (the room draws it at 1024 at most, so larger gains nothing), and its header must say its size; `home_check` tells you the size it found and by how much it is over. An SVG has no such limit.
+- **When a picture cannot be used** (not in the folder, too large in bytes or pixels, a damaged header, not the kind of image its name says), only that picture's panel stays empty: the rest of the room is drawn as usual and your later edits still take effect. `home_check` warns with the picture's name and the exact reason; fix the file or remove the part.
 - Never copy anything from `memory/private/` into the home: the home is shown in the browser.
 
 ## Models

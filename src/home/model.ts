@@ -165,7 +165,8 @@ function imagePixels(json: Record<string, unknown>, readBin: ReadAt): number | s
     const image = images[at];
     if (!isObject(image)) return "a material in it shows an image the file does not have; it is damaged";
     const view = views[(image as { bufferView: number }).bufferView] as { byteOffset?: number; byteLength: number };
-    const size = imagePixelSize(readBin(view.byteOffset ?? 0, Math.min(view.byteLength, MODEL_LIMITS.imageHeadBytes)));
+    // The whole image, not its start: a JPEG says its size after its metadata, however much of that there is.
+    const size = imagePixelSize(readBin(view.byteOffset ?? 0, view.byteLength));
     if (!size) return "an image in it does not give its size in its header (it is damaged, or not the PNG, JPEG or WebP it says); the home reads no image it cannot size first";
     if (size.type !== (image as { mimeType: string }).mimeType) return "an image in it is not the kind it says it is (PNG, JPEG or WebP); export it again";
     const over = imageOver(size, pixels);

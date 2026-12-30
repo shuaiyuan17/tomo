@@ -432,12 +432,12 @@ exports[`home check: every problem in words > whole scene: on misuse 1`] = `
 
 exports[`home check: every problem in words > whole scene: pictures 1`] = `
 {
-  "ok": false,
-  "problems": [
-    "objects[3] "p2": picture "gone.png" is not in home/assets/; put the image file there under exactly that name, or remove the picture.",
-    "objects[4] "p3": picture "bad.png" is in home/assets/ but cannot be used: it is not an image. Replace the file, or remove the picture.",
+  "ok": true,
+  "problems": [],
+  "warnings": [
+    "objects[3] "p2": picture "gone.png" is not in home/assets/, so its panel stays empty (the rest of the room is drawn); put the image file there under exactly that name, or remove the picture.",
+    "objects[4] "p3": picture "bad.png" is in home/assets/ but cannot be used: it is not an image. Its panel stays empty (the rest of the room is drawn); replace the file, or remove the picture.",
   ],
-  "warnings": [],
 }
 `;
 

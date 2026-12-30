@@ -43,8 +43,6 @@ export const MODEL_LIMITS = {
   imagePixels: 2 * 2_048 * 2_048,
   /** The image pixels of every different model file a scene places, together. */
   roomImagePixels: 4 * 2_048 * 2_048,
-  /** The most of an embedded image read to find its size. */
-  imageHeadBytes: 256 * 1024,
   /** The JSON chunk (what is read and parsed to judge a file). */
   jsonBytes: 256 * 1024,
   /** Images inside one model. */
@@ -72,6 +70,4 @@ export const PICTURE_LIMITS = {
    * enough to be a picture at all (files.ts MAX_ASSET_BYTES) still passes.
    */
   side: 4_096,
-  /** The most of a picture read to find its size (a JPEG's comes after its EXIF block and preview). */
-  headBytes: 256 * 1024,
 } as const;

@@ -35,6 +35,8 @@ export interface HomeCheckOptions {
   models?: ReadonlyMap<string, HomeModelMeta>;
   /** Model files there that cannot be used, with the reason. */
   refusedModels?: ReadonlyMap<string, string>;
+  /** `home/assets/` could not be listed. Not knowing what is there is a problem of its own for a scene that names a file in it: no picture or model is called missing for it. */
+  assetsUnlistable?: boolean;
 }
 
 /** At most this many problems (and warnings) are listed; the rest are counted. */
@@ -269,7 +271,12 @@ interface PartRules {
   readonly drawn: ModelSizes | undefined;
 }
 
-function checkWhole(scene: HomeScene, options: HomeCheckOptions, report: Report): void {
+function checkWhole(scene: HomeScene, given: HomeCheckOptions, report: Report): void {
+  let options = given;
+  if (given.assetsUnlistable && (namedPictures(scene).size > 0 || placedModels(scene).size > 0)) {
+    report.problem("home/assets/ could not be listed, so the pictures and models this scene names cannot be looked at; make the folder readable (it must be an ordinary folder Tomo can open).");
+    options = {};
+  }
   const kinds = new Map(Object.entries(scene.kinds ?? {}));
   const kindNames = [...kinds.keys()];
   const spots = scene.spots ?? {};
@@ -409,10 +416,30 @@ function checkOn(part: HomePart, place: string, top: boolean, firstId: ReadonlyM
   else if (!firstId.has(part.on!)) report.problem(`${place}: on ${JSON.stringify(part.on)} names no top-level object${didYouMean(part.on!, [...firstId.keys()])}; use the id of the object it rests on.`);
 }
 
+/**
+ * What a picture that cannot be used is to the check. "warn": it costs only
+ * itself, like a model: its panel stays empty, the scene is served and later
+ * edits take effect. ("problem" would hold the whole scene back at the last
+ * good one until the picture is put right.) The one place that decides.
+ */
+const PICTURE_TROUBLE: "warn" | "problem" = "warn";
+
 function checkPicture(picture: string, place: string, options: HomeCheckOptions, report: Report): void {
   const refused = options.refusedAssets?.get(picture);
-  if (refused) report.problem(`${place}: picture ${JSON.stringify(picture)} is in home/assets/ but cannot be used: ${refused}. Replace the file, or remove the picture.`);
-  else if (options.assets && !options.assets.has(picture)) report.problem(`${place}: picture ${JSON.stringify(picture)} is not in home/assets/; put the image file there under exactly that name, or remove the picture.`);
+  if (refused) report[PICTURE_TROUBLE](`${place}: picture ${JSON.stringify(picture)} is in home/assets/ but cannot be used: ${refused}. Its panel stays empty (the rest of the room is drawn); replace the file, or remove the picture.`);
+  else if (options.assets && !options.assets.has(picture)) report[PICTURE_TROUBLE](`${place}: picture ${JSON.stringify(picture)} is not in home/assets/, so its panel stays empty (the rest of the room is drawn); put the image file there under exactly that name, or remove the picture.`);
+}
+
+/** Every picture a scene names, in its objects and its kinds. */
+export function namedPictures(scene: HomeScene): Set<string> {
+  const found = new Set<string>();
+  const walk = (parts: readonly HomePart[] | undefined, depth: number): void => {
+    if (depth > 16) return;
+    for (const part of parts ?? []) { if (part.picture !== undefined) found.add(part.picture); walk(part.parts, depth + 1); }
+  };
+  walk(scene.objects, 0);
+  for (const kind of Object.values(scene.kinds ?? {})) walk(kind.parts, 0);
+  return found;
 }
 
 /** A model that is missing or refused costs only itself: a warning, never a problem. */

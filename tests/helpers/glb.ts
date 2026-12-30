@@ -97,11 +97,11 @@ export function pngHeader(width: number, height: number): Buffer {
   head.writeUInt8(8, 24); head.writeUInt8(6, 25);
   return head;
 }
-/** The first bytes of a JPEG that says it is `width` by `height`, after an application block of `before` bytes. */
-export function jpegHeader(width: number, height: number, before = 16): Buffer {
-  const app = Buffer.alloc(4 + before); app.writeUInt16BE(0xffe0, 0); app.writeUInt16BE(2 + before, 2);
+/** The first bytes of a JPEG that says it is `width` by `height`, after `blocks` application blocks of `before` bytes each (metadata, as a camera writes it). */
+export function jpegHeader(width: number, height: number, before = 16, blocks = 1): Buffer {
+  const app = Buffer.alloc(4 + before); app.writeUInt16BE(0xffe2, 0); app.writeUInt16BE(2 + before, 2);
   const frame = Buffer.alloc(11); frame.writeUInt16BE(0xffc0, 0); frame.writeUInt16BE(9, 2); frame.writeUInt8(8, 4); frame.writeUInt16BE(height, 5); frame.writeUInt16BE(width, 7);
-  return Buffer.concat([Buffer.from([0xff, 0xd8]), app, frame]);
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), ...Array.from({ length: blocks }, () => app), frame]);
 }
 /** The first bytes of a WebP (the extended form) that says it is `width` by `height`. */
 export function webpHeader(width: number, height: number): Buffer {

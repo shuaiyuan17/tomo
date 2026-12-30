@@ -87,11 +87,12 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const { working: workingRows, done: doneRows } = useMemo(() => railTaskRows(view.groups), [view.groups]);
   const workingLines = useShownRows(workingRows, "rail-working", doneRows);
   const doneLines = useShownRows(doneRows, "rail-done", workingRows);
-  /** Where a row is drawn now: its own button, or the fold it went into. */
+  /** Where a row is drawn now: its own button, or the fold it is in ("N earlier" too). */
   const findRow = (id: string) => {
-    const button = (attribute: string, value: string) => document.querySelector<HTMLElement>(`li:not(.motion-exit) > button[${attribute}="${CSS.escape(value)}"]`);
-    const fold = doneRows.find((row) => row.folded?.some((task) => railKey(task) === id));
-    return button("data-rail-row", id) ?? (fold ? button("data-rail-fold", foldIdOf(fold)) : null);
+    const button = (attribute: string, value: string) => document.querySelector<HTMLElement>(`:not(.motion-exit) > button[${attribute}="${CSS.escape(value)}"]`);
+    const commands = doneRows.find((row) => row.folded?.some((task) => railKey(task) === id));
+    const fold = commands ? foldIdOf(commands) : earlier.some((task) => subRailKey(task) === id) ? EARLIER : undefined;
+    return button("data-rail-row", id) ?? (fold === undefined ? null : button("data-rail-fold", fold));
   };
   useRowFocusKept(`${membership}|${workingRows.map((row) => row.key).join(" ")}|${doneRows.map((row) => row.key).join(" ")}`, findRow);
   const subMotion = (id: string, exiting: boolean, fresh: Set<string>) => exiting ? "motion-exit pointer-events-none" : fresh.has(id) ? "motion-drop" : undefined;
@@ -102,7 +103,8 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
   const backTo = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     if (backTo.current === undefined) return;
-    const row = findRow(backTo.current) ?? document.querySelector<HTMLElement>("[data-rail-list]");
+    // Back on a sub-session's page there is no list: the page's own Back, its first button.
+    const row = findRow(backTo.current) ?? document.querySelector<HTMLElement>("[data-rail-list], [data-subsession] button");
     backTo.current = undefined;
     // Not from anywhere else it is: only from the page, or a box round the list (Safari focuses no button it clicks).
     if (row && (!document.activeElement || document.activeElement.contains(row))) row.focus();
@@ -158,7 +160,7 @@ export function TasksPanel({ tasks, sessions, onClose, footer, control, subsessi
               after={<TaskRows lines={workingLines} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} />}>{cards(shown.working, fresh.working)}</RailGroup>
             <RailGroup id="done" label={t("subsession.done")} shown={shown.done.length + doneLines.length + earlier.length > 0}
               after={<><TaskRows lines={doneLines} openFolds={openFolds} setOpenFolds={setOpenFolds} onOpen={handleOpenTask} />
-                {earlier.length > 0 && <div className="mt-0.5"><button type="button" data-press="row" data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
+                {earlier.length > 0 && <div className="mt-0.5"><button type="button" data-press="row" data-rail-fold={EARLIER} data-testid="subsessions-earlier" aria-expanded={showEarlier} onClick={() => setShowEarlier((old) => !old)}
                   className={FOLD_ROW}>
                   <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", showEarlier && "rotate-90")} />{t("subsession.earlier", { count: earlier.length, n: formatNumber(earlier.length) })}</button>
                   <Collapsible open={showEarlier}><CollapsibleContent>
@@ -277,6 +279,7 @@ function useRowFocusKept(groups: string, find: (id: string) => HTMLElement | nul
   // The row the keyboard is on as this render begins, before its element is taken away: read anew each
   // time, so a row that had focus once and lost it since (to the page, or anywhere else) is never called back.
   const focused = useRef<string | undefined>(undefined);
+  const findNow = useRef(find); findNow.current = find;
   const active = typeof document === "undefined" ? undefined : document.activeElement as HTMLElement | null;
   focused.current = active?.dataset?.railRow;
   useLayoutEffect(() => {
@@ -284,8 +287,7 @@ function useRowFocusKept(groups: string, find: (id: string) => HTMLElement | nul
     const now = document.activeElement;
     // A row that is closing up still has it, for the moment that takes.
     if (id === undefined || (now && now !== document.body && !now.closest(".motion-exit"))) return;
-    find(id)?.focus();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `find` is of this render; only a change of group moves focus
+    findNow.current(id)?.focus();
   }, [groups]);
 }
 
@@ -376,6 +378,8 @@ const subsessionKey = (task: WebSubsession) => task.id;
 /** A subagent or a command among every conversation's: ids are only unique within one. */
 const railKey = (task: WebTask) => `${task.sessionId}/${task.subsessionId ?? ""}/${task.taskId}`;
 const subRailKey = (task: WebSubsession) => `task/${task.id}`;
+/** The fold of earlier days, among the folds (`foldIdOf`, which always has a "/"). */
+const EARLIER = "earlier";
 /** A fold among every conversation's. */
 const foldIdOf = (row: TaskRow) => `${row.task.sessionId}/${row.task.subsessionId ?? ""}/${row.foldKey}`;
 const lineKey = (row: TaskRow) => `${row.task.sessionId}/${rowKey(row)}`;

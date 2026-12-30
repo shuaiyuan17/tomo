@@ -79,6 +79,32 @@ describe("Back to the list", () => {
     expect(document.activeElement).toBe(taskRow("o1"));
   });
 
+  it("from a sub-session's own task that is no longer a row of that view leads to the view's own Back: its line is gone, or it went into a fold", async () => {
+    const own = (id: string, more: Partial<WebTask> = {}) => command(id, { sessionId: "sub-1", subsessionId: "s1", ...more });
+    for (const after of [[], [own("o1", over), own("o2", over), own("o3")]]) {
+      await draw([own("o1", over), own("o2"), own("o3")], [sub("s1")]);
+      await open(subRow("s1")!);
+      await act(async () => host.querySelector<HTMLElement>('[data-testid="subsession-work"] button[aria-expanded="false"]')!.click());
+      await act(async () => { taskRow("o2")!.focus(); taskRow("o2")!.click(); });
+      await vi.waitFor(async () => { await act(async () => {}); expect(host.querySelector("#subagent-heading")).not.toBeNull(); });
+      await draw(after, [sub("s1")]);
+      await back();
+      expect(host.querySelector("#subagent-heading")).toBeNull();
+      expect(backButton()!.closest("[data-subsession]")).not.toBeNull();
+      expect(document.activeElement).toBe(backButton());
+      await act(async () => root.render(null));
+    }
+  });
+
+  it("from a task of an earlier day, opened from a card, leads to the closed \"N earlier\"", async () => {
+    const old = sub("s1", { status: "finished", working: false, lastActivityAt: 1, endedAt: 1 });
+    const page = (openedSub?: string) => act(async () => root.render(<TasksPanel tasks={[]} sessions={sessions} subsessions={{ tasks: [old, sub("s2")], revision: 1 }} openedSub={openedSub} onOpenSub={(id) => void page(id)} />));
+    await page("s1");
+    await back();
+    expect(subRow("s1")).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector('[data-testid="subsessions-earlier"]'));
+  });
+
   it("leaves a keyboard that is somewhere else where it is", async () => {
     const elsewhere = document.createElement("input");
     document.body.append(elsewhere);
@@ -112,6 +138,16 @@ describe("a command that joins the fold", () => {
     await draw([command("x1", over), command("x2", over), command("x3", over), agentTask("a1")]);
     expect(document.activeElement).toBe(document.body);
   });
+});
+
+it("at midnight the keyboard on a task that folds into a closed \"N earlier\" goes to that fold", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 4, 5, 23, 59) });
+  const at = new Date(2026, 4, 5, 20).getTime();
+  await draw([], [sub("s1", { status: "finished", working: false, lastActivityAt: at, endedAt: at })]);
+  subRow("s1")!.focus();
+  vi.setSystemTime(new Date(2026, 4, 6, 0, 1));
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(document.activeElement).toBe(host.querySelector('[data-testid="subsessions-earlier"]'));
 });
 
 it("at midnight a task that folds into an open \"N earlier\" is one row, with the keyboard that was on it", async () => {

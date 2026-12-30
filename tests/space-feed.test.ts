@@ -299,6 +299,27 @@ describe("the task a push is about, per conversation", () => {
     expect(pushed).toEqual([[webSessionId("space:c1"), "Pick a colour\n\nBlue or green", { id: "s3", title: "Paint" }]]);
   });
 
+  it("counts words as said on the page only when Tomo said them there, at or after the given time", () => {
+    const records = [
+      { role: "assistant", content: "[proactive] Old   words.", channel: "app", timestamp: 100 },
+      { role: "assistant", content: "Left by the main conversation.", channel: "app", timestamp: 200, fromMain: true },
+      { role: "user", content: "The owner's words.", channel: "web", timestamp: 200 },
+      { role: "assistant", content: "[proactive] New\nwords.", channel: "app", timestamp: 200 },
+    ];
+    const feed = new SpaceFeed({
+      sessions: { append: () => {}, get: () => ({ messages: records }) as never },
+      doorbell: { pushAlone: () => {} }, pushBell: { waitingTask: () => undefined },
+    });
+    expect(feed.saidSince("space:c1", "New words.", 200)).toBe(true);
+    // Said before the turn began: the turn's own words are new.
+    expect(feed.saidSince("space:c1", "Old words.", 200)).toBe(false);
+    expect(feed.saidSince("space:c1", "Old words.", 100)).toBe(true);
+    // What the main conversation left, and what the owner wrote, are not Tomo's words there.
+    expect(feed.saidSince("space:c1", "Left by the main conversation.", 0)).toBe(false);
+    expect(feed.saidSince("space:c1", "The owner's words.", 0)).toBe(false);
+    expect(feed.saidSince("space:c1", "  ", 0)).toBe(false);
+  });
+
   it("rings for the harness's own notice during a quiet turn, though not for what that turn says, nor for what the main conversation left; each new record is announced to an open page", async () => {
     const pushed: string[] = [];
     const recorded: Array<Record<string, unknown>> = [];

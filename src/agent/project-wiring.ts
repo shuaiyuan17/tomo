@@ -81,7 +81,7 @@ export function createProjectParts(parts: {
     // A project's words are the owner's business alone: no turn a group has a part in reads them.
     queueForMain: (key, note) => pendingNotesQueue.queueNote(key, markOwnerAudience(note)),
     wake: parts.wake,
-    record: (key, text) => parts.spaceFeed.note(key, `From the main conversation, written by Tomo there for this project's coordinator:\n\n${text}`),
+    record: (key, text) => parts.spaceFeed.fromMain(key, text),
     now: Date.now,
   } satisfies AllDeps<ProjectNotesDeps>);
   return { turnOrigins: new TurnOrigins(parts.ownerKey), projectMessages, projectNotes };

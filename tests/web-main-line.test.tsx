@@ -60,3 +60,15 @@ it("is told by the record's mark alone: the same words without it are the agent'
   const row = (await shown(record({ fromMain: true, content: "Book the hall." }))).querySelector('[data-slot="main-line"]')!;
   expect(row.querySelector("button")).toBeNull();
 });
+
+it("renders the markdown the main conversation wrote, in the line's own muted type, and no raw HTML", async () => {
+  const content = "Merge `release/2.1` **after** the tests pass:\n- tag it\n- tell the owner\n<img src=x onerror=alert(1)>";
+  const text = (await shown(record({ fromMain: true, content }))).querySelector<HTMLElement>('[data-slot="main-line-text"]')!;
+  expect(text.querySelector("code")!.textContent).toBe("release/2.1");
+  expect(text.querySelector("strong")!.textContent).toBe("after");
+  expect([...text.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["tag it", "tell the owner"]);
+  expect(text.textContent).not.toMatch(/[`*]/);
+  expect(text.querySelector("img")).toBeNull();
+  expect(text.className).toMatch(/\bmain-line-text\b/);
+  expect(text.className).toMatch(/\btext-muted-foreground\b/);
+});

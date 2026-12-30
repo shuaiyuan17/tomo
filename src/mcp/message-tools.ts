@@ -6,7 +6,7 @@ import { normalizeSendTarget } from "../agent/send-target.js";
 import { groupStrictDelivery } from "../permissions/group-policy.js";
 import { defineTool, textResult } from "./define-tool.js";
 import type { RuntimeTool } from "../runtime/types.js";
-import type { ChatReach } from "../agent/proactive-send.js";
+import type { ChatReach, ProactiveSendService } from "../agent/proactive-send.js";
 import type { CallerScope } from "./caller-scope.js";
 
 /**
@@ -292,6 +292,29 @@ function unsendMessageTool(scope: CallerScope): RuntimeTool {
     },
     {
       searchHint: "unsend delete retract undo sent message telegram imessage imsg",
+    },
+  );
+}
+
+/**
+ * A project's one outlet of its own: its feed (`ProactiveSendService.postToFeed`).
+ * Not one of `buildMessageTools`, which a project never gets: this names no
+ * session and reaches no chat.
+ */
+export function postTool(send: Pick<ProactiveSendService, "postToFeed">, projectKey: string): RuntimeTool {
+  return defineTool(
+    "post",
+    [
+      "Say something in this project's conversation: the owner sees it on the project's page, and their phone is told.",
+      "",
+      "Your reply to the owner's message is shown there already, and so is what you write in a turn no message started (a scheduled job, a background agent's report): do not post those again. Use this when what you write would otherwise not be shown, such as while passing on a task's report, or to tell the owner something in the middle of long work.",
+      "",
+      "A line `MEDIA:/absolute/path` attaches that file. This is the only place you can write: there is no tool to message a chat, a group or the owner's main conversation.",
+    ].join("\n"),
+    { text: z.string().min(1).describe("The message, as the owner should read it.") },
+    async ({ text }) => {
+      const result = await send.postToFeed(projectKey, text);
+      return result.ok ? textResult(["Posted.", result.note].filter(Boolean).join(" ")) : textResult(result.error, true);
     },
   );
 }

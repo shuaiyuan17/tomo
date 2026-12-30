@@ -3,7 +3,7 @@ import type { RuntimeTool } from "../runtime/types.js";
 import { z } from "zod";
 import { CONTENT_FILE_REFUSAL, LIST_MAX_ENTRIES, MemoryStore, MemoryToolError, SUBSESSION_WRITE_FOLDER, type MemoryAccess } from "../memory/store.js";
 import { CONTENT_FILE_MAX_BYTES } from "../memory/content-file.js";
-import { isSpaceCoreMemoryPath, isSpaceMemoryPath, SPACE_MEMORY_CORE_KB } from "../workspace/memory-index.js";
+import { isInsideMemoryFolder, isSpaceCoreMemoryPath, isSpaceMemoryPath as isAnySpaceMemoryPath, SPACE_MEMORY_CORE_KB } from "../workspace/memory-index.js";
 import { fenceFor } from "../memory/fence.js";
 import { permissionActionSummary } from "../permissions/broker.js";
 import type { AskOwner } from "./subsession-tools.js";
@@ -54,6 +54,8 @@ interface MemoryToolDeps {
   askOwner?: AskOwner;
   /** A space's folder (its access names the same one): the tools of SPACE_MEMORY_TOOL_NAMES, their paths relative to it. */
   spaceDir?: string;
+  /** A project coordinator's own folder (its access names the same one): read plain, where every other space's memory comes fenced. */
+  ownSpaceDir?: string;
 }
 
 /**
@@ -193,6 +195,9 @@ function fencedFromSpace(lead: string, text: string): string {
 function memoryReadTools(deps: MemoryToolDeps): RuntimeTool[] {
   // A space reading its own folder gets it plain: these marks are for everyone else.
   const markSpaces = deps.spaceDir === undefined;
+  const own = deps.ownSpaceDir;
+  /** Another space's memory, as this caller sees it. */
+  const isSpaceMemoryPath = (path: string): boolean => isAnySpaceMemoryPath(path) && !(own !== undefined && isInsideMemoryFolder(path, own));
   return [
     tool(
       "memory_list",

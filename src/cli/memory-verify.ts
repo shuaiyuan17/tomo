@@ -9,7 +9,7 @@ import { memoryVerifyRunning, runMemoryVerify } from "../memory/verify.js";
 import { storeRecallSource } from "../mcp/recall-tools.js";
 import { chunkVerifyRows, countAgingOut, countUnverified, hasVerifySchema, selectVerifyRows, VERIFY_NIGHT_MAX_BYTES, verifyRowCounts, verifyRowFile } from "../memory/verify-input.js";
 import { VERIFY_SYSTEM_PROMPT, verifyChunkPrompt } from "../memory/verify-prompt.js";
-import { configuredVerifyDeps, verifyOwnerKey } from "../memory/verify-wiring.js";
+import { configuredVerifyDeps, scansSpaceMemory, verifyOwnerKey } from "../memory/verify-wiring.js";
 import { hasOutsideSchema, OUTSIDE_SCAN_MAX_FILE_BYTES, planOutsideEdits, scanMemoryFiles } from "../memory/outside.js";
 import { dueRecheckFiles, pickRecheckFiles, RECHECK_MAX_BYTES, VERIFY_RECHECK_NOTE } from "../memory/recheck.js";
 import { SessionStore } from "../sessions/store.js";
@@ -81,7 +81,7 @@ export function memoryVerifyDryRun(opts: { dbPath?: string; now?: number; memory
 function gapDryRunLines(db: ReturnType<typeof openTomoDb>, memoryDir: string, now: number, left: number, usedBytes: number, changed: ReadonlySet<string>): string[] {
   if (!hasOutsideSchema(db)) return [NOT_MIGRATED];
   let scan: ReturnType<typeof scanMemoryFiles>;
-  try { scan = scanMemoryFiles(memoryDir, now); } catch (err) {
+  try { scan = scanMemoryFiles(memoryDir, now, undefined, undefined, scansSpaceMemory); } catch (err) {
     return [`Memory folder: could not be scanned (${(err as Error).message}): no outside-edit scan, no re-check`];
   }
   const plan = planOutsideEdits(db, scan);

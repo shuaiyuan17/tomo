@@ -10,6 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SelectionPill, selectionContent } from "@/components/ui/selection-pill";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Tip } from "@/components/ui/tooltip";
 import { chunk } from "./chunk.js";
@@ -171,6 +172,7 @@ function NewSpace({ store, onCreated }: { store: WebStore; onCreated: (id: strin
   const [title, setTitle] = useState("");
   const [icon, setIcon] = useState<string | null>(null);
   const [iconInvalid, setIconInvalid] = useState(false);
+  const [project, setProject] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<SpaceErrorKey | null>(null);
   const submit = async (event: FormEvent) => {
@@ -178,8 +180,8 @@ function NewSpace({ store, onCreated }: { store: WebStore; onCreated: (id: strin
     if (!bootstrap || busy || !title.trim() || iconInvalid) return;
     setBusy(true); setError(null);
     try {
-      const { id } = await createSpace(title.trim(), icon, bootstrap, store.refreshBootstrap);
-      setOpen(false); setTitle(""); setIcon(null); setIconInvalid(false);
+      const { id } = await createSpace(title.trim(), icon, project, bootstrap, store.refreshBootstrap);
+      setOpen(false); setTitle(""); setIcon(null); setIconInvalid(false); setProject(false);
       // The new space is in the next catalog; until it arrives the picker keeps the current one.
       await store.refreshBootstrap().catch(() => undefined);
       onCreated(id);
@@ -197,7 +199,8 @@ function NewSpace({ store, onCreated }: { store: WebStore; onCreated: (id: strin
           onChange={(e) => setTitle(e.target.value)} className="h-9 text-[16px] md:text-[13px]" />
         <p className="m-0 font-medium">{t("spaces.iconLabel")}</p>
         <IconPicker value={icon} onChange={setIcon} onInvalid={setIconInvalid} />
-        <p className="m-0 text-[12px] leading-relaxed text-muted-foreground">{t("spaces.newNote")}</p>
+        <label className="flex items-center gap-2 font-medium"><Switch size="sm" checked={project} onCheckedChange={setProject} />{t("spaces.project")}</label>
+        <p className="m-0 text-[12px] leading-relaxed text-muted-foreground">{project ? t("spaces.projectNote") : t("spaces.newNote")}</p>
         {error && <p role="alert" className="m-0 text-[12px] text-destructive">{t(`spaces.error.${error}`)}</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" size="sm" className={formButton} onClick={() => setOpen(false)}>{t("spaces.cancel")}</Button>

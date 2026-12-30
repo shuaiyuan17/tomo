@@ -77,6 +77,8 @@ export interface WebSession {
   title: string;
   /** `icon`: a space's line icon by name, or one emoji (`isSpaceIcon`), if the owner chose one. A client shows its default for one it does not know. */
   kind: "dm" | "group" | "space"; icon?: string;
+  /** A space made as a project: its conversation is a coordinator with tools. Absent: not one. Fixed when the space is made. */
+  project?: true;
   writable: boolean;
   /** Links in it get cards (GET …/link-preview). Absent: they stay links. */
   linkPreviews?: boolean;

@@ -8,6 +8,8 @@ A conversation the owner creates and names, beside the main DM: in effect a grou
 
 A first space might be "Rewrite": paste a draft, get it back in the owner's voice (`docs/examples/space-rewrite.example.md` is an example; nobody's real instructions ship in the repository).
 
+A space made as a project is the exception to most of this page: it works with tools, and is described under [Projects](#projects). The rest of the page is about a space that is no project.
+
 A space has no link to the main DM (no forwarding, no hand-offs). A space reads and writes only its own memory; the owner's conversation can read that memory when asked, and nothing else moves between them.
 
 ## How it follows groups
@@ -44,7 +46,7 @@ A space has no link to the main DM (no forwarding, no hand-offs). A space reads 
 - **Where.** `memory/private/spaces/<id>/`: a `MEMORY.md` and any topic files. Under `private/`, so the private-memory guard and the group sandbox keep groups, summoned turns, guests and a group's sub-sessions out, as for the rest of private memory; backups and the kept old versions (`data/memory-history`) cover it like any memory file.
 - **The space.** Its prompt carries its own `MEMORY.md` (at most `SPACE_MEMORY_CORE_KB`, 8 KB; the tools refuse to grow it past that) as it was when the conversation began. Its tools are `memory_list`, `memory_read`, `memory_search`, `memory_write`, `memory_str_replace` and `memory_append`, with `MemoryAccess.spaceDir`: every path is relative to its folder and resolved inside it (`MemoryStore.resolve`), listing and search walk from its folder (never from `memory/`) and keep only files whose real path is inside it, compared exactly (no case folding), and the answers name paths as the space gave them. No move or delete. Topic files need a description; its `MEMORY.md` does not.
 - **The owner's conversation: nothing unasked.** The memory files list, the change notes, the memory status, the weekly `said` scan and every other walk of memory skip `private/spaces/` without reading it (`collectMemoryFiles`, `isListedMemoryPath`), so the prompt, the tool schemas and each turn are the same with or without space memory (tests: `workspace.test.ts`, `space-memory.test.ts`). It reads on request: `memory_read` with the path, `memory_list` with the folder, `memory_search` with `include_spaces` (the one parameter this adds to the owner's tools; `include_journal` is unchanged). It writes none of it: the memory tools refuse (`SPACE_MEMORY_WRITE_REFUSAL`), and the memory-store guard refuses a direct write or removal there in every `storeGuard` mode.
-- **Not checked, not shown.** A space's writes are not in the memory ledger and the outside-edit scan skips the folder, so the nightly check never covers them; the web Memory page shows no private memory. Its conversation is compacted by the runtime, not rolled up with the owner's.
+- **Not checked, not shown.** A space's writes are not in the memory ledger and the outside-edit scan skips its folder (a project's is the exception, below), so the nightly check never covers them; the web Memory page shows no private memory. Its conversation is compacted by the runtime, not rolled up with the owner's.
 
 ### Trust model
 
@@ -55,6 +57,40 @@ A space has no link to the main DM (no forwarding, no hand-offs). A space reads 
 
 - **Link-swap race.** Paths are checked, then opened (`placeOk` and the check right before the rename on write; the real-path check after opening on read). Another process on the machine could swap a folder for a link between the two. That needs a process that can already read the whole machine, so no directory-handle-based operations are used.
 - The memory-store guard matches literal paths in tool calls and shell commands; a script that builds the path at run time is not caught (see the trust model).
+
+## Projects
+
+A space made with **Make it a project** (`Space.coordinator`, `src/spaces/store.ts`) is a project: the same key, page, model setting, feed and push as any space, but its conversation is a coordinator that works with tools, as the owner's own conversation does. Everything above this section describes a space that is no project, which is unchanged.
+
+- **Set when the space is made, or never.** `POST /api/v1/spaces` takes `coordinator: true`; no update names it (`SpaceStore.update` and `spaceUpdateSchema` take a title and an icon), and `parseSpace` keeps the mark only when it is exactly `true`. So a space that has had outside text pasted into it cannot be given a shell afterwards, and a project cannot be quietly turned back.
+- **One judge.** `isProjectSessionKey` (`src/spaces/project.ts`) reads the store; not a space key, an unknown or deleted space, a mark that is not `true` and a store that cannot be read are all a sandbox. Every place that gives a space more than its six memory tools asks it: the session options and prompt (through `spaceContextFor`, read once when the session is built), Tomo's own tool list (`buildTomoInternalTools`), the external MCP servers (built at session start, and mounted on a live session), the runtime choice, `schedule_create`, and the web channel's attachments. Where two of them could disagree (the store became unreadable between two reads), the smaller answer wins: sandbox options refuse every tool but the six by name (`dontAsk`), and a project's options with a sandbox's tool list simply have fewer tools.
+- **Claude only.** `chooseRuntime` refuses a provider model for a project, and its model menu lists none. The OpenCode request for any space key stays the sandbox's.
+
+| | A space | A project | The owner's conversation | A group (default policy) |
+|---|---|---|---|---|
+| Built-in tools (shell, files, web, subagents) | none | all, as the owner's | all | by its policy: sandboxed shell, file tools in the workspace |
+| Tomo's tools | the six memory tools | `post`, `schedule_*` (its own jobs), the memory tools | all | by its policy, never the owner-only ones |
+| Messaging tools (`send_message`, `list_sessions`, rename, react, edit, unsend) | no | no | yes | yes, to the owner or an allowlisted group |
+| External MCP servers, claude.ai connectors, plugins, skills | no | yes, as the owner's | yes | only the servers its policy names |
+| Workspace settings and instruction files (`CLAUDE.md`, `.claude/`) | not loaded | loaded | loaded | not loaded |
+| Persona files and the owner's memory in the prompt | no | no: a frame, the owner's instructions for it, its own notes | yes | the group prompt |
+| Memory it reads | its own folder | everything the owner's conversation reads; another space's comes fenced as data | everything; a space's fenced, on request | shared memory its policy shows, its own folder |
+| Memory it writes | its own folder | its own folder (`memory/private/spaces/<id>/`), in the ledger | everything but the spaces' folders | its own folder under `groups/` |
+| Says something unasked | its feed (notices) | its feed: `post`, a scheduled job, a background agent's report | chat or app | its chat |
+| Attachments, in and out | none | yes, filed under the project; never private memory | yes | by its policy |
+| Runtime | Claude or OpenCode | Claude | Claude or OpenCode | Claude, or OpenCode when enabled for groups |
+
+- **Its prompt** (`buildProjectPrompt`) has three parts, each naming whose words it holds: the harness's frame; the owner's instructions for the project, the only part that is the owner's; and the coordinator's own notes (its `MEMORY.md`), labelled as written by itself, perhaps from pasted text, and never an approval. Every line of the instructions and of the notes is behind the same prefix (`| `), with every kind of line end (CR, CRLF, U+2028, U+2029, U+0085, vertical tab, form feed) made a plain one first, and each block's lead says it runs up to the first line without the prefix. So where a block ends is not a line its text could write or imitate (a fence with a zero-width character in it, look-alike tildes): a forged heading or a forged closing rule is still a line of the notes. The rule on consent is in the frame and again after the notes: only a message the owner sends in the project's conversation is the owner's word. Pasted text and files, tool results, its notes, another project's memory, a task's report and anything passed on from the main conversation are data. A standing rule in the frame names what always needs the owner's own message in the project, for that occasion: spending money, placing an order, sending a message or an email, publishing, deleting what cannot be brought back, changing the owner's accounts or devices. (The owner's standing rules for the main conversation are in the workspace's prompt files, which a project does not load.) No persona files: a project finds its own voice and may keep it in its notes.
+- **`post`** writes to the project's own feed and nowhere else (`ProactiveSendService.postToFeed`): the record in its conversation is the delivery, a registered phone is told after it, and a file it names is the page's copy, judged like any file the web chat sends. A post of files alone tells the phone their names. A file the page refuses is named in the tool's answer, so the coordinator knows the owner cannot open it; a post that held nothing else is not made. A project has no tool that names another session, a chat or a group.
+- **Schedules.** A project schedules into itself only (`schedule_create` in `src/mcp/cron-tools.ts`), and nobody else schedules into a project: a job's message there would read as said to it. Its jobs are its own to list, pause and remove; the owner's conversation can manage them too, as it can a group's.
+- **Memory.** `MemoryAccess.ownSpaceDir`: the owner's paths, reads as the owner's own turn, writes held to its folder by spelled and by real path. Its writes go through the ledgered store under the project's key, so the nightly check judges them as it does a task's (what was kept, and where; not against the owner's words). The nightly outside-edit scan walks a project's folder (no other space's): an edit made around the tools is one `outside` row and one finding in `memory_check_list`, since the row has no text and the notes are what the project's prompt carries. Its notes are not offered to the re-check of old content.
+- **Attachments.** The owner's uploads to a project are filed under `web_space_<id>`, so only that project's page can show them. A file in a reply or a post is copied for the page under the project's key and judged first: never `memory/private/` (any space's memory included), Tomo's state or a credential.
+
+### What a project is trusted with
+
+A project has a shell. Its limits on memory writes, on scheduling and on whom it can message are held by Tomo's own tools; a command it runs can do what a command in the owner's conversation can. Between projects, and between a project and the owner's memory, the separation is a convention the prompt and the tools keep, not a boundary: treat a project as you treat the main conversation. What is narrowed for good is what could not be undone from a slip: it has no messaging tools, and nothing but the owner's own message there counts as a yes.
+
+Groups are where they were: no group, group task or summoned turn has a route into a project, its feed, its memory or its schedules.
 
 ## What a space does not have
 

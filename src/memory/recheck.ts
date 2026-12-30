@@ -10,7 +10,7 @@
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { TomoDb } from "../db/index.js";
-import { isArchiveMemoryPath, isJournalMemoryPath, memoryVersion, readMemoryFile } from "../workspace/memory-index.js";
+import { isArchiveMemoryPath, isJournalMemoryPath, isSpaceMemoryPath, memoryVersion, readMemoryFile } from "../workspace/memory-index.js";
 import { linesOverlap, meaningfulLines, type MemoryCheckFinding, type MemoryCheckVerdict } from "./checks.js";
 import { capLines } from "./ledger.js";
 import { OUTSIDE_SCAN_MAX_FILE_BYTES, type MemoryScan } from "./outside.js";
@@ -62,7 +62,8 @@ export function recheckFileBytes(bytes: number): number {
 
 /** Could this file be re-checked at all? */
 function recheckablePath(path: string): boolean {
-  return !isJournalMemoryPath(path) && !isArchiveMemoryPath(path);
+  // A project's notes are scanned for edits around the tools, not offered here.
+  return !isJournalMemoryPath(path) && !isArchiveMemoryPath(path) && !isSpaceMemoryPath(path);
 }
 
 /** Rotation order: never offered first (by path), then oldest offered. */

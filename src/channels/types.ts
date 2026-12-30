@@ -324,7 +324,7 @@ export interface Channel {
    * `mediaRef`, so the web history shows it. Best effort, never throws; the
    * store asks the private-memory question again.
    */
-  mirrorMedia?(sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): void;
+  mirrorMedia?(sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): boolean | void;
 
   /** Only for a channel with pre-dispatch work worth skipping (see AdmissionPredicate). */
   onAdmission?(predicate: AdmissionPredicate): void;

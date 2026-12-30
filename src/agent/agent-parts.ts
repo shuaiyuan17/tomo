@@ -27,6 +27,7 @@ import { webSessionId } from "../web/owner.js";
 import { dmSessionKeyForIdentity, isDmSessionKey, isGroupSessionKey, isSpaceSessionKey, isTaskSessionKey, parseRawSessionKey, rawSessionKey } from "../sessions/keys.js";
 import { SpaceStore } from "../spaces/store.js";
 import { spaceContextFor } from "../spaces/context.js";
+import { isProjectSessionKey } from "../spaces/project.js";
 import { PauseStore } from "../sessions/pause-store.js";
 import { formatTomoEvent, isMemoryCheckNote, markOwnerAudience, neutralizeTomoEventTags } from "../tomo-event.js";
 import { usageDataDir } from "../usage/dir.js";
@@ -415,8 +416,8 @@ export function buildAgentParts(state: AgentState) {
       : {}),
     // A sub-session gets no external MCP server (sdk-options.ts drops them
     // too): nothing is built for it, so no OAuth prompt is started for it.
-    // Nor for one a group may not use.
-    buildExternalMcpServers: async (key) => isTaskSessionKey(key) || isSpaceSessionKey(key) ? {} : mcpOAuthManager.buildServersWithAuth(
+    // Nor for one a group may not use, nor for a space that is no project.
+    buildExternalMcpServers: async (key) => isTaskSessionKey(key) || (isSpaceSessionKey(key) && !isProjectSessionKey(key, spaces)) ? {} : mcpOAuthManager.buildServersWithAuth(
       mcpServersNamed(sessionAccess.groupMcpServers(key)),
       (serverName, url) => mcpAuthPrompts.forwardMcpAuthorizeUrl(key, serverName, url),
       // Interactive OAuth may wait ten minutes for a browser callback. Never
@@ -686,9 +687,7 @@ export function buildAgentParts(state: AgentState) {
     isAllowedChat: (channelName, chatId) => router.isAllowed(channelName, chatId),
     dmReplyTarget: (sessionKey) => router.dmReplyTarget(sessionKey),
     sessionReplyTarget: (sessionKey) => router.sessionReplyTarget(sessionKey),
-    appendAssistantTranscript: (sessionKey, content, channelName, correlation) => {
-      sessions.append(sessionKey, { role: "assistant", ...correlation, content, channel: channelName, timestamp: Date.now() });
-    },
+    appendAssistantTranscript: (sessionKey, content, channelName, correlation) => { sessions.append(sessionKey, { role: "assistant", ...correlation, content, channel: channelName, timestamp: Date.now() }); },
     mirrorMedia: (sessionKey, ref, path) => mirrorMediaToWeb(getChannel("web"), sessionKey, ref, path),
     routedRecorded: (outlet) => doorbell.recorded(outlet),
     cancelPing: (channel, chatId, outlet) => doorbell.cancel(channel, chatId, outlet),
@@ -696,6 +695,7 @@ export function buildAgentParts(state: AgentState) {
     routeOwnerSend: (sessionKey, callerKey, target, named) =>
       !named && deliveryRouting.sendFollowsDoorbell(callerKey) ? deliveryRouting.routeProactive(sessionKey, target, true) : target,
     setChatTitle: (sessionKey, title) => sessions.setChatTitle(sessionKey, title),
+    feed: deliveryRouting,
     listActiveEntries: () => sessions.listActiveEntries(),
     queuePendingNote: (key, note) => pendingNotesQueue.queueNote(key, note),
     originAudience: (key) => turnScope.turnAudiences.originAudience(key),
@@ -732,6 +732,7 @@ export function buildAgentParts(state: AgentState) {
     parentKeyOf: (taskKey) => subsessionsNow()?.parentKeyOf(taskKey),
     enqueueForSession: (key, task) => sessionQueue.enqueue(key, task),
     resolveDeliveryTargetForSession: (sessionKey, source) => deliveryRouting.resolveDeliveryTargetForSession(sessionKey, source),
+    postToSpace: (spaceKey, text) => spaceFeed.post(spaceKey, text),
     notifyOwner: (text) => ownerNotices.notifyOwner(text),
     queuePendingNote: (key, note) => pendingNotesQueue.queueNote(key, note),
     runRelayTurn: (body, parentKey, turnKind, taskId) => backgroundTurns.processContinuity(body, parentKey, undefined, turnKind, "task-relay", taskId).then(() => {}),
@@ -959,8 +960,8 @@ function makePorts() {
 }
 
 /** An attachment delivered on another channel, filed for the web view (Channel.mirrorMedia); best effort. */
-function mirrorMediaToWeb(web: Channel | undefined, sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): void {
-  try { web?.mirrorMedia?.(sessionKey, ref, path, opts); } catch (err) { log.info({ err }, "A delivered attachment was not filed for the web view"); }
+function mirrorMediaToWeb(web: Channel | undefined, sessionKey: string, ref: string, path: string, opts?: { harnessMade?: boolean }): boolean {
+  try { return web?.mirrorMedia?.(sessionKey, ref, path, opts) === true; } catch (err) { log.info({ err }, "A delivered attachment was not filed for the web view"); return false; }
 }
 
 /** config.json's `mcpServers`, or those of them named in `names`. */

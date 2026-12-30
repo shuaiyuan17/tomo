@@ -30,6 +30,8 @@ export const common = {
     heading: "空间", new: "新建空间", empty: "给常做的一类事建一个空间。",
     nameLabel: "名字", namePlaceholder: "改写", create: "创建", cancel: "取消", close: "关闭", save: "保存",
     newNote: "一个独立的对话，有自己的记忆。之后右键它可以写说明。",
+    project: "设为项目",
+    projectNote: "项目和主对话一样能用工具：读写文件、运行命令、使用你接入的服务。现在定下，之后不能改。",
     actions: "{{title}}：更多", instructions: "编辑说明…", instructionsLabel: "{{title}} 的说明",
     instructionsPlaceholder: "这个空间用来做什么，在这里怎么回答。",
     instructionsNote: "对话会接着进行，从你的下一条消息起按新说明回答。",

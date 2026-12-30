@@ -83,8 +83,8 @@ export const OUTLETS: OutletRow[] = [
   },
   {
     id: "send-direct",
-    what: "send_message in direct mode, to the owner or a group",
-    finalised: "ProactiveSendService.sendToSession: prepareToolText (the scaffold cut, NO_REPLY alone silent), the marker guard, findAttachmentTags with the caller's bar, then the record [proactive] <text>",
+    what: "send_message in direct mode, to the owner or a group; a project's post, to its own feed",
+    finalised: "ProactiveSendService.sendToSession: prepareToolText (the scaffold cut, NO_REPLY alone silent), the marker guard, findAttachmentTags with the caller's bar, then the record [proactive] <text>; postToFeed: the same cut and guard, the record is the delivery, a file is the web view's copy (judged by OutgoingMediaStore.file)",
     cells: {
       P1: "checked",
       P2: "checked",

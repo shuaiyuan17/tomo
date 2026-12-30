@@ -80,9 +80,8 @@ export interface WebSession {
   kind: "dm" | "group" | "space"; icon?: string;
   /** A space made as a project: its conversation is a coordinator with tools. Absent: not one. Fixed when the space is made. */
   project?: true;
-  writable: boolean;
-  /** What a message written here may carry, the config's switches counted in ({@link WebAttachmentKinds}). Absent from an older server. */
-  attachments?: WebAttachmentKinds;
+  /** `attachments`: what a message written here may carry, the config's switches counted in ({@link WebAttachmentKinds}). Absent from an older server. */
+  writable: boolean; attachments?: WebAttachmentKinds;
   /** Links in it get cards (GET …/link-preview). Absent: they stay links. */
   linkPreviews?: boolean;
   stats: Pick<SessionStats, "contextUsed" | "contextMax" | "contextEstimated">;

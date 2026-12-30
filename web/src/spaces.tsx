@@ -323,7 +323,7 @@ function DeleteSpace({ store, space, open, onOpenChange }: { store: WebStore; sp
     <AlertDialogContent>
       <AlertDialogHeader>
         <AlertDialogTitle>{t("spaces.deleteTitle", { title: space.title })}</AlertDialogTitle>
-        <AlertDialogDescription>{t("spaces.deleteBody")}</AlertDialogDescription>
+        <AlertDialogDescription>{t("spaces.deleteBody")}{space.project && <> {t("spaces.deleteProjectFiles")}</>}</AlertDialogDescription>
       </AlertDialogHeader>
       {error !== false && <p role="alert" className="m-0 text-ui text-destructive">{typeof error === "number" ? t("spaces.deleteHasTasks", { count: error, n: formatNumber(error), agent }) : t("spaces.deleteFailed")}</p>}
       <AlertDialogFooter>

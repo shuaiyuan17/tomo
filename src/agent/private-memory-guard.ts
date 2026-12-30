@@ -16,6 +16,7 @@ import { landsInPrivate } from "./private-memory-reach.js";
 import { expandTilde } from "./bash-write-targets.js";
 import { callGroupPathDenial, groupPathDenial, groupPathDenialReason, groupPathPolicy, permanentGrantDenial, reachesTomoHome, type GroupPathPolicy } from "./group-fs-policy.js";
 import { SHELF_DIR } from "../shelf/files.js";
+import { PROJECT_FILES_DIR } from "../spaces/files.js";
 import type { BarredGroupAccess, BarredGroupAccessFor, MemoryView } from "../permissions/group-policy.js";
 import { isMcpCall, mcpDenial, projectMcpServers } from "./mcp-access.js";
 import { groupTempDir } from "./group-temp.js";
@@ -567,11 +568,12 @@ export function webAttachmentRefused(path: string, barred: boolean): boolean {
 function credentialAttachmentPath(path: string, ownersTurn = false): boolean {
   if (reachesTomoHome(path, config.tomoHome, config.workspaceDir)) return true;
   const policy = groupPolicy({ read: [], write: [], checked: true });
-  const shelf = join(config.workspaceDir, SHELF_DIR);
+  // The owner's own places a group is kept from, which hold no credential: a file there may be attached by the owner's sessions.
+  const owners = [join(config.workspaceDir, SHELF_DIR), join(config.workspaceDir, PROJECT_FILES_DIR)];
   // A group whose policy cannot be told ships nothing. The owner's own turn is no
   // group's: only what is asked here, a read, has to be tellable for it.
   const unresolvable = ownersTurn ? policy.unresolvableRead : policy.unresolvable;
-  const open: GroupPathPolicy = { ...policy, readDirs: ["/"], readFiles: [], writeDirs: [], denyDirs: policy.denyDirs.filter((dir) => dir !== shelf), unresolvable };
+  const open: GroupPathPolicy = { ...policy, readDirs: ["/"], readFiles: [], writeDirs: [], denyDirs: policy.denyDirs.filter((dir) => !owners.includes(dir)), unresolvable };
   return groupPathDenial("Read", { file_path: path }, config.workspaceDir, open) !== null;
 }
 

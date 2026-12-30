@@ -416,6 +416,7 @@ What Tomo made for the owner to keep (a document, deck, report, small web app), 
 
 - No manifest, tool or publish step: the owner's DM prompt (`SHELF_NOTE`, `src/workspace/index.ts`) and a sub-session's prompt tell the agent about the folder; it writes with its file tools. The name is the identity (writing it again updates in place); the extension the kind; the title an HTML `<title>` or Markdown's first `# ` heading, else the name.
 - One level of folders: a real directory directly in `shelf/` is a Shelf folder (sorted with `mkdir` / `mv`). Deeper levels, dot files and folders, a linked folder and an unreadable one are not shown. The page can delete a file, several, or a folder's files and then the empty folder (into the trash, below); renaming and making folders are asked of Tomo.
+- A project's folder of files (`project-files/<id>/`, [spaces-design.md](spaces-design.md#projects)) is read by these same handlers from `/api/v1/spaces/<id>/files/…`, read-only.
 - Groups: `shelf/` is a permanent deny of the shared group policy (`src/agent/group-fs-policy.ts`), reads and writes, file tools and shell; an `unsandboxed` group keeps full trust.
 
 ### Routes

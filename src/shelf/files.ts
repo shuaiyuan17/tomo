@@ -106,11 +106,14 @@ export function shelfKind(name: string): ShelfKind {
   return KINDS[ext] ?? "file";
 }
 
-/** Null when absent; throws ShelfUnreadableError when not a real directory exactly there. */
-export function shelfDirectory(workspaceDir: string): string | null {
+/**
+ * Null when absent; throws ShelfUnreadableError when not a real directory exactly there.
+ * `at`: another folder of the workspace read with the Shelf's checks (a project's files), relative to it.
+ */
+export function shelfDirectory(workspaceDir: string, at: string = SHELF_DIR): string | null {
   let workspace: string;
   try { workspace = realpathSync.native(workspaceDir); } catch { throw new ShelfUnreadableError(); }
-  const want = join(workspace, SHELF_DIR);
+  const want = join(workspace, at);
   try {
     const stat = lstatSync(want);
     if (!stat.isDirectory() || realpathSync.native(want) !== want) throw new ShelfUnreadableError();
@@ -127,7 +130,7 @@ export function shelfDirectory(workspaceDir: string): string | null {
  * MAX_SHELF_LISTED titles); any cut sets `truncated`.
  */
 export async function readShelf(workspaceDir: string, options: ShelfReadOptions = {}): Promise<ShelfListing> {
-  const dir = shelfDirectory(workspaceDir);
+  const dir = shelfDirectory(workspaceDir, options.at);
   if (!dir) return { items: [], folders: [] };
   const budget = { scan: options.scanned ?? MAX_SHELF_SCANNED, truncated: false };
   // The folder read must be the one checked: the same inode before and after
@@ -155,7 +158,7 @@ export async function readShelf(workspaceDir: string, options: ShelfReadOptions 
     if (!after || after.path !== folder.path || after.identity !== folder.identity) continue;
     folders.push({ name: entry.name, path: folder.path, files, cut: inner.cut });
   }
-  if (!before || (await directoryIdentity(dir)) !== before || shelfDirectory(workspaceDir) !== dir) throw new ShelfUnreadableError();
+  if (!before || (await directoryIdentity(dir)) !== before || shelfDirectory(workspaceDir, options.at) !== dir) throw new ShelfUnreadableError();
   const newest = (files: Found[]) => files[0]?.mtimeMs ?? -Infinity;
   folders.sort((a, b) => newest(b.files) - newest(a.files) || a.name.localeCompare(b.name));
   if (folders.length > MAX_SHELF_FOLDERS) budget.truncated = true;
@@ -178,8 +181,8 @@ export async function readShelf(workspaceDir: string, options: ShelfReadOptions 
   return { items, folders: shown, ...(budget.truncated ? { truncated: true as const } : {}) };
 }
 
-/** Smaller limits, and a step between reading a folder and checking it again: for tests only. */
-export interface ShelfReadOptions { scanned?: number; listed?: number; afterFolderRead?: (path: string) => void | Promise<void> }
+/** `at`: as shelfDirectory's. The rest, for tests only: smaller limits, and a step between reading a folder and checking it again. */
+export interface ShelfReadOptions { at?: string; scanned?: number; listed?: number; afterFolderRead?: (path: string) => void | Promise<void> }
 
 type Found = { name: string; size: number; mtimeMs: number };
 
@@ -309,11 +312,11 @@ export interface ShelfFile {
 }
 
 /** Undefined for every refusal, so the route answers all with the same 404. */
-export function openShelfFile(workspaceDir: string, path: string): ShelfFile | undefined {
+export function openShelfFile(workspaceDir: string, path: string, at?: string): ShelfFile | undefined {
   const parsed = parseShelfPath(path);
   if (!parsed) return undefined;
   let dir: string | null;
-  try { dir = shelfDirectory(workspaceDir); } catch { return undefined; }
+  try { dir = shelfDirectory(workspaceDir, at); } catch { return undefined; }
   if (!dir) return undefined;
   const parent = parsed.folder === undefined ? dir : folderPath(dir, parsed.folder);
   if (!parent) return undefined;

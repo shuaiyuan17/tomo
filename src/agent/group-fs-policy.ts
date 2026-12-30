@@ -12,6 +12,7 @@ import { CLAUDE_FOLDER, CLI_INSTRUCTION_FILES, CLI_LOADED_FILES, CLI_SCHEDULED_T
 import { signInPaths } from "../permissions/policy-places.js";
 import { groupTempPrefix, sharedCliTempDirs } from "./group-temp.js";
 import { SHELF_DIR } from "../shelf/files.js";
+import { PROJECT_FILES_DIR } from "../spaces/files.js";
 import { ownerInstructionsNow } from "./owner-instructions.js";
 
 /**
@@ -456,6 +457,8 @@ function fixedDenyDirs(input: GroupPathPolicyInput, home: string, linkTargets: r
     join(input.workspaceDir, "secrets"),
     // The Shelf: a group may neither read it nor put a page there for the owner.
     join(input.workspaceDir, SHELF_DIR),
+    // The owner's projects' files: a group reaches no project.
+    join(input.workspaceDir, PROJECT_FILES_DIR),
     // The CLI's durable cron jobs, whose prompts are the owner's words. Its
     // cron tools are off (sdk-options.ts), but a file from before stays.
     join(input.workspaceDir, CLAUDE_FOLDER, CLI_SCHEDULED_TASKS_FILE),
@@ -735,7 +738,7 @@ export function groupPathDenial(
 
 /** Denial text for a file-tool call the group policy refuses. `tempDir`: the policy's, when the group has its own. */
 export function groupPathDenialReason(detail: string, tempDir?: string): string {
-  return `Not available on this turn: ${detail}. A group turn can read the workspace (except memory/private/, secrets/, ${SHELF_DIR}/ and .claude/${CLI_SCHEDULED_TASKS_FILE}) and write it (except memory/, which the memory tools write, secrets/, ${SHELF_DIR}/, home/, .git/, any .claude/ folder, .mcp.json, and the files loaded into every conversation such as CLAUDE.md, AGENTS.md and SOUL.md), read system directories, and use ${tempDir === undefined ? "the temp dirs" : `its own temp dir (${tempDir}, $TMPDIR in the shell) but not /tmp`}; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path.`;
+  return `Not available on this turn: ${detail}. A group turn can read the workspace (except memory/private/, secrets/, ${SHELF_DIR}/, ${PROJECT_FILES_DIR}/ and .claude/${CLI_SCHEDULED_TASKS_FILE}) and write it (except memory/, which the memory tools write, secrets/, ${SHELF_DIR}/, ${PROJECT_FILES_DIR}/, home/, .git/, any .claude/ folder, .mcp.json, and the files loaded into every conversation such as CLAUDE.md, AGENTS.md and SOUL.md), read system directories, and use ${tempDir === undefined ? "the temp dirs" : `its own temp dir (${tempDir}, $TMPDIR in the shell) but not /tmp`}; anything else needs the owner to add it to this group's sandbox config. Do not retry with a different spelling of the path.`;
 }
 
 /**

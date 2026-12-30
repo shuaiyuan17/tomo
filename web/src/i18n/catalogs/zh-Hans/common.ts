@@ -36,6 +36,7 @@ export const common = {
     instructionsPlaceholder: "这个空间用来做什么，在这里怎么回答。",
     instructionsNote: "对话会接着进行，从你的下一条消息起按新说明回答。",
     saved: "已保存，从下一条消息起生效。",
+    deleteProjectFiles: "它的文件也留着，在工作区的 project-files/ 里。",
     model: "模型…", rename: "改名…", changeIcon: "换图标…", delete: "删除…",
     iconLabel: "图标", iconDefault: "默认图标", iconTyped: "或者输入一个 emoji", iconFor: "{{title}} 的图标",
     icons: {

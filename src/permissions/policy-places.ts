@@ -8,6 +8,7 @@ import { isDirectory, isEnoent } from "../fs-utils.js";
 import { isRecord } from "../is-record.js";
 import { log } from "../logger.js";
 import { SHELF_DIR } from "../shelf/files.js";
+import { PROJECT_FILES_DIR } from "../spaces/files.js";
 import { CLAUDE_FOLDER, CLI_LOADED_FILES, pathWithin, PROMPT_FILES, type PolicyPlaces } from "./policy-config.js";
 
 /**
@@ -80,7 +81,7 @@ export function policyPlaces(input: PolicyPlacesInput): PolicyPlaces {
   const readOnly = [join(ws, "memory"), join(ws, "home"), join(ws, CLAUDE_FOLDER), join(ws, ".git"),
     ...[ws, ...above].flatMap((dir) => CLI_LOADED_FILES.map((name) => join(dir, name))), ...PROMPT_FILES.map((name) => join(ws, name))];
   const closed = [
-    join(ws, "memory", "private"), join(ws, "secrets"), join(ws, SHELF_DIR), ...input.dataDirs,
+    join(ws, "memory", "private"), join(ws, "secrets"), join(ws, SHELF_DIR), join(ws, PROJECT_FILES_DIR), ...input.dataDirs,
     ...signInPaths(input.home ?? homedir()).paths,
   ];
   const spelledHome = input.home ?? homedir();

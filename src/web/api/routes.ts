@@ -110,6 +110,11 @@ export const ROUTES: readonly Route[] = [
   { method: "GET", path: "/api/v1/shelf/file", gate: "read", handle: shelf.shelfFile },
   { method: "GET", path: "/api/v1/shelf/pdf", gate: "read", handle: shelf.shelfPdf },
   { method: "GET", path: "/api/v1/shelf/video", gate: "read", handle: shelf.shelfVideo },
+  // A project's files: read-only, by the Shelf's handlers.
+  { method: "GET", path: /^\/api\/v1\/spaces\/([A-Za-z0-9_-]{43})\/files$/, gate: "read", handle: shelf.projectFiles },
+  { method: "GET", path: /^\/api\/v1\/spaces\/([A-Za-z0-9_-]{43})\/files\/file$/, gate: "read", handle: shelf.shelfFile },
+  { method: "GET", path: /^\/api\/v1\/spaces\/([A-Za-z0-9_-]{43})\/files\/pdf$/, gate: "read", handle: shelf.shelfPdf },
+  { method: "GET", path: /^\/api\/v1\/spaces\/([A-Za-z0-9_-]{43})\/files\/video$/, gate: "read", handle: shelf.shelfVideo },
   { method: "DELETE", path: "/api/v1/shelf/file", gate: "owner", handle: shelf.shelfDelete },
   { method: "DELETE", path: "/api/v1/shelf/folder", gate: "owner", handle: shelf.shelfFolderDelete },
   { method: "POST", path: "/api/v1/shelf/folder", gate: "owner", handle: shelf.shelfFolderMake },

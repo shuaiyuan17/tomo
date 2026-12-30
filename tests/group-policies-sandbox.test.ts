@@ -363,6 +363,8 @@ describe("the web view's store", () => {
     writeFileSync(shelf, PNG);
     expect(files(OWNER, shelf)).toBe(true);
     expect(files(OWNER, put(join(fx.ws, "out", "report.md"), "# r\n"))).toBe(true);
+    // A project's files are the owner's to be sent, as the Shelf's are, though both are closed to every group.
+    expect(files(OWNER, put(join(fx.ws, "project-files", "c1", "plan.md"), "# plan\n"))).toBe(true);
   });
 
   it("the owner's turn still may not file private memory, Tomo's state or a credential, as named or through a link", () => {
@@ -405,6 +407,7 @@ describe("the web view's store", () => {
     it("a group's turn is refused everything, as before", () => {
       const shelf = put(join(fx.ws, "shelf", "look.png"));
       expect(files(GROUP, shelf)).toBe(false);
+      expect(files(GROUP, put(join(fx.ws, "project-files", "c1", "plan.md"), "# plan\n"))).toBe(false);
       // A group whose file tools reach every path ships nothing while its policy cannot be told.
       const everywhere = accessOf({ preset: "unsandboxed" });
       expect(attachmentBarredFor(shelf, "group-session", GROUP, () => undefined, () => everywhere)).toBe(true);

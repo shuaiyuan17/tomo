@@ -1,8 +1,9 @@
 import { join } from "node:path";
 import { formatTomoEvent, neutralizeTomoEventTags } from "../../tomo-event.js";
-import { isGroupSessionKey, isSpaceSessionKey } from "../../sessions/keys.js";
+import { isGroupSessionKey, isSpaceSessionKey, spaceIdFromSessionKey } from "../../sessions/keys.js";
 import { defaultRuntimePaths } from "../../runtime-paths.js";
 import { SHELF_DIR } from "../../shelf/files.js";
+import { projectFilesPath } from "../../spaces/files.js";
 import { truncate } from "../../truncate.js";
 import { findAttachmentTags } from "../text-utils.js";
 import { PLAN_STATUS_WORDS, standingPlan, type ManagedRepoState, type SubsessionConversationEntry, type SubsessionRecord } from "./types.js";
@@ -184,6 +185,9 @@ export function formatStartEvent(record: SubsessionRecord, ts?: Date, project?: 
   // The task's prompt speaks of "the main session" throughout: for a project's task, that is its coordinator.
   if (typeof record.parentKey === "string" && isSpaceSessionKey(record.parentKey)) {
     lines.push("", `This task belongs to ${project ? `the project "${project}"` : "one of the owner's projects"}, not to the owner's main conversation: wherever "the main session" is said, here and in your instructions, it is that project's coordinator. Your messages, questions and report go to it.`);
+    const space = spaceIdFromSessionKey(record.parentKey);
+    // Local tasks only: a cloud or agent CLI task does not run in the workspace (a project starts neither).
+    if (space !== undefined && record.backend === undefined) lines.push(`The project's folder of files is ${projectFilesPath(space)}/ in the workspace, your working directory: what the owner should be able to open, and what the project's tasks hand each other, goes there (make the folder if it is missing). The owner opens it from the project's page.`);
   }
   // What a group's members asked reaches the task only through the brief, as theirs.
   if (typeof record.parentKey === "string" && isGroupSessionKey(record.parentKey)) {

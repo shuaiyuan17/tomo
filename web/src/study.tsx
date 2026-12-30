@@ -21,7 +21,8 @@ import { Skills } from "./study-skills.js";
 import { Groups } from "./groups/groups-page.js";
 import { Config } from "./study-config.js";
 import { Machine } from "./study-machine.js";
-import { studyLabel, STUDY_GROUPS, useResource, type StudyPage } from "./study-data.js";
+import { studyLabel, studyPagesShown, STUDY_GROUPS, useResource, type StudyPage } from "./study-data.js";
+import { ProjectFilesPage } from "./project-files.js";
 import { formatNumber } from "./i18n/format.js";
 import { useTranslation } from "./i18n/index.js";
 
@@ -33,14 +34,15 @@ import { useArrival } from "./motion.js";
 
 
 const INTRO = {
-  todos: "intro.todos", memory: "intro.memory", context: "intro.context", model: "intro.model",
+  todos: "intro.todos", memory: "intro.memory", files: "intro.files", context: "intro.context", model: "intro.model",
   cost: "intro.cost", cron: "intro.cron", mcp: "intro.mcp", skills: "intro.skills", machine: "intro.machine", groups: "intro.groups", config: "intro.config",
 } as const satisfies Record<StudyPage, string>;
 
 /** The index's groups; the first is named after the agent itself. */
 const GROUP = { conversation: "group.conversation", running: "group.running", setup: "group.setup" } as const;
 
-export function Study({ page, onPage, session, reload, inert, mutator, focus, cronRevision = 0, onAskTodo }: { page: StudyPage; onPage: (page: StudyPage) => void; session?: WebSession; reload: number; inert?: boolean; mutator: Mutator; onAskTodo?: (ask: TodoAsk) => void;
+export function Study({ page, onPage, session, projects, reload, inert, mutator, focus, cronRevision = 0, onAskTodo }: { page: StudyPage; onPage: (page: StudyPage) => void; session?: WebSession;
+  /** The owner's projects, whose files the Project files page lists. */ projects?: readonly WebSession[]; reload: number; inert?: boolean; mutator: Mutator; onAskTodo?: (ask: TodoAsk) => void;
   /** An item to scroll to and highlight (`#study/cron/<jobId>`). */ focus?: string | null; cronRevision?: number }) {
   const [local, setLocal] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -78,7 +80,7 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
         className={cn("isolate w-[176px] shrink-0 max-h-full gap-[18px] self-start overflow-y-auto pt-[9px] pb-10 [scrollbar-width:none] max-overlay:hidden", indexIntro.className)}>
         {STUDY_GROUPS.map((group) => <div key={group.key} role="presentation" className="flex flex-col gap-px">
           <p className="m-0 mb-[3px] truncate px-2.5 text-meta font-medium text-muted-foreground">{heading(group.key)}</p>
-          {group.pages.map((value) => <Tip key={value} label={t(INTRO[value], { agent })} side="right">
+          {studyPagesShown(group.pages, projects).map((value) => <Tip key={value} label={t(INTRO[value], { agent })} side="right">
             <span className="flex">
               <TabsTrigger value={value} data-press="row" className="pointer-coarse:h-9">
                 {value === page && <SelectionPill layoutId={pill} selected={value} radius={9} className="bg-selected" />}
@@ -104,7 +106,7 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
                 {index > 0 && <DropdownMenuSeparator />}
                 <DropdownMenuLabel className="px-2 py-1.5 text-meta font-medium text-muted-foreground">{heading(group.key)}</DropdownMenuLabel>
                 <DropdownMenuRadioGroup value={page} onValueChange={(value) => onPage(value as StudyPage)}>
-                  {group.pages.map((value) => <DropdownMenuRadioItem key={value} value={value} data-study-page={value} className="rounded-lg py-1.5 text-ui max-phone:py-2 max-phone:text-body">
+                  {studyPagesShown(group.pages, projects).map((value) => <DropdownMenuRadioItem key={value} value={value} data-study-page={value} className="rounded-lg py-1.5 text-ui max-phone:py-2 max-phone:text-body">
                     {studyLabel(value)}{notes[value] && <span className="ml-auto pl-3 text-meta text-muted-foreground tabular-nums">{notes[value]}</span>}</DropdownMenuRadioItem>)}
                 </DropdownMenuRadioGroup>
               </Fragment>)}
@@ -122,6 +124,7 @@ export function Study({ page, onPage, session, reload, inert, mutator, focus, cr
                 onAnimationEnd={(event) => { if (event.animationName === "view-fade" && event.target === event.currentTarget) settlePage(); }}>
                 {page === "todos" && <Todos reload={key} mutator={mutator} onAsk={onAskTodo} />}
                 {page === "memory" && <Memory reload={key} focus={focus ?? null} mutator={mutator} />}
+                {page === "files" && <ProjectFilesPage projects={projects} reload={key} />}
                 {page === "context" && <Context session={session} reload={key} />}
                 {page === "model" && <ModelPage session={session} reload={key} mutator={mutator} />}
                 {page === "cost" && <CostPage reload={key} focus={focus ?? null} />}

@@ -729,6 +729,7 @@ What compaction moves out is appended to `data/sessions/_archive_<sdkSessionId>.
       people/                 # People registry (private records under memory/private/people/)
       private/                # DM-only memory, never visible to groups
     home/                     # Tomo's 3D home scene (drawn by the web UI)
+    project-files/<id>/       # A project's folder of files, shown on its page (web: the Study's Project files page; groups can't read or write it)
     shelf/                    # The Shelf: what Tomo made for you, one file each, in one level of folders at most (web and iOS Shelf tab; groups can't read or write it)
     secrets/                  # Harness-managed credentials (e.g. MCP OAuth tokens, mode 0600)
     .claude/skills/           # Agent skills

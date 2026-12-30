@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { chromium, expect as browserExpect, type Browser, type Locator, type Page } from "@playwright/test";
-import { mkdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 vi.mock("../../src/config.js", async () => (await import("../helpers/agent-mocks.js")).configModuleMock());
 vi.mock("../../src/workspace/index.js", async () => (await import("../helpers/agent-mocks.js")).workspaceModuleMock());
@@ -377,4 +377,88 @@ it("shows a notice about a space in that space's conversation as it comes and af
   await page.locator("#sidebar").getByRole("button", { name: "Conversation", exact: true }).click();
   await browserExpect(field).toHaveAttribute("placeholder", "What's on your mind?");
   await browserExpect(page.locator("main")).not.toContainText("compacted it itself");
+});
+
+it("a project's files: a Study page once there is a project, each file opened over it; no entry in a space's menu; deleting says the files stay", async () => {
+  const folder = join(mockConfig.workspaceDir, "project-files", "c1");
+  mkdirSync(join(folder, "out"), { recursive: true });
+  writeFileSync(join(folder, "plan.md"), "# The plan\n\nBook the mill.");
+  writeFileSync(join(folder, "out", "chart.html"), "<!doctype html><title>Chart</title><p id=chart>Chart body</p>");
+  await open(1440, 900);
+  // No project yet: the Study does not name the page.
+  await page.evaluate(() => { location.hash = "#study/memory"; });
+  await browserExpect(page.getByRole("tab", { name: "Memory" })).toBeVisible();
+  await browserExpect(page.getByRole("tab", { name: "Project files" })).toHaveCount(0);
+  await page.evaluate(() => { location.hash = ""; });
+  await page.getByRole("button", { name: "New space" }).click();
+  await page.getByLabel("Name").fill("Launch");
+  await page.getByRole("switch", { name: "Make it a project" }).click();
+  await page.getByRole("button", { name: "Create" }).click();
+  await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveAttribute("placeholder", "Write in Launch");
+  const row = spaces().getByRole("button", { name: "Launch, project", exact: true });
+  // A second project, with nothing in its folder: not listed.
+  await page.getByRole("button", { name: "New space" }).click();
+  await page.getByLabel("Name").fill("Garden");
+  await page.getByRole("switch", { name: "Make it a project" }).click();
+  await page.getByRole("button", { name: "Create" }).click();
+  await browserExpect(page.getByRole("textbox", { name: "Message Tomo" })).toHaveAttribute("placeholder", "Write in Garden");
+
+  await page.evaluate(() => { location.hash = "#study/memory"; });
+  // Right after Memory in the index.
+  await browserExpect(page.getByRole("tab", { name: "Memory" }).locator("xpath=following::*[@role='tab'][1]")).toHaveText("Project files");
+  await page.getByRole("tab", { name: "Project files" }).click();
+  const panel = page.getByTestId("project-files");
+  await browserExpect(panel.getByRole("heading", { level: 2 })).toHaveText(["Launch"]);
+  await browserExpect(panel.locator("[data-project-file]")).toHaveCount(2);
+  await browserExpect(panel.getByText("project-files/c1/")).toBeVisible();
+  await animationsDone(page);
+  await page.screenshot({ path: `${SHOTS}/project-files-study-wide.png` });
+
+  // A preview opens over the page; Escape closes it.
+  await panel.getByRole("button", { name: "Preview plan.md" }).click();
+  const preview = page.locator('[data-file-preview][data-state="open"]');
+  await browserExpect(preview.getByText("Book the mill.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await browserExpect(preview).toHaveCount(0);
+  await browserExpect(panel).toBeVisible();
+  // A page in a folder runs in the Shelf's sandboxed frame, from the project's own route.
+  await panel.getByRole("button", { name: "Preview chart.html" }).click();
+  const frame = page.locator("[data-file-preview] iframe");
+  await browserExpect(frame).toHaveAttribute("sandbox", "allow-scripts allow-forms allow-modals");
+  expect(await frame.getAttribute("src")).toMatch(/^\/api\/v1\/spaces\/[A-Za-z0-9_-]{43}\/files\/file\?name=out%2Fchart\.html$/);
+  await browserExpect(page.frameLocator("[data-file-preview] iframe").locator("#chart")).toHaveText("Chart body");
+  await page.mouse.click(8, 8);
+  await browserExpect(page.locator('[data-file-preview][data-state="open"]')).toHaveCount(0);
+
+  // A project's menu has no entry for its files.
+  await page.evaluate(() => { location.hash = ""; });
+  await row.click({ button: "right" });
+  await browserExpect(page.getByRole("menuitem", { name: "Edit instructions…" })).toBeVisible();
+  await browserExpect(page.getByRole("menuitem", { name: /Files/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // Deleting a project says where its files stay.
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete…" }).click();
+  await browserExpect(page.getByRole("alertdialog")).toContainText("Its files stay too, in project-files/ in the workspace.");
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  // A space that is no project has no folder of files, and its delete does not speak of one.
+  await newSpace("Rewrite");
+  const plain = spaces().getByRole("button", { name: "Rewrite", exact: true });
+  await plain.click({ button: "right" });
+  await browserExpect(page.getByRole("menuitem", { name: "Edit instructions…" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Delete…" }).click();
+  await browserExpect(page.getByRole("alertdialog")).toContainText("nothing is erased.");
+  await browserExpect(page.getByRole("alertdialog")).not.toContainText("project-files");
+
+  // The same page on a phone, where the page menu names it, and in the dark.
+  for (const [name, width, height, scheme, touch] of [["phone", 390, 844, "light", true], ["dark", 1440, 900, "dark", false]] as const) {
+    await page.context().close();
+    await open(width, height, scheme, touch);
+    await page.evaluate(() => { location.hash = "#study/files"; });
+    await browserExpect(page.getByTestId("project-files").locator("[data-project-file]")).toHaveCount(2);
+    await animationsDone(page);
+    await page.screenshot({ path: `${SHOTS}/project-files-study-${name}.png` });
+  }
 });

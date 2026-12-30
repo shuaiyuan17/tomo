@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, m, useIsPresent } from "motion/react";
-import { BookOpen, Brain, Check, Clock, Coins, Cpu, Gauge, House, Library, ListChecks, ListTodo, MessageCircle, Moon, Pin, Plug, Search, Server, Settings2, ShieldCheck, Sparkles, Sun, SunMoon, X, type LucideIcon } from "lucide-react";
+import { BookOpen, Brain, Check, Clock, Coins, Cpu, FolderOpen, Gauge, House, Library, ListChecks, ListTodo, MessageCircle, Moon, Pin, Plug, Search, Server, Settings2, ShieldCheck, Sparkles, Sun, SunMoon, X, type LucideIcon } from "lucide-react";
 import type { WebSession } from "../../src/web/protocol.js";
 import { Badge } from "@/components/ui/badge";
 import { Kbd } from "@/components/ui/kbd";
@@ -12,12 +12,12 @@ import { focusOrigin } from "./input-modality.js";
 import { trapTab } from "./layers.js";
 import { entrance, FADE, popMotion } from "./motion.js";
 import { pinOwnerFirst } from "./session-order.js";
-import { STUDY_PAGES, studyLabel, type StudyPage } from "./study-data.js";
+import { STUDY_PAGES, studyLabel, studyPagesShown, type StudyPage } from "./study-data.js";
 import type { Theme } from "./theme.js";
 import { useTranslation } from "./i18n/index.js";
 
 /** Each Study page its own mark, so the eight rows are told apart at a glance. */
-const STUDY_ICONS: Record<StudyPage, LucideIcon> = { todos: ListTodo, memory: Brain, context: Gauge, model: Cpu, cost: Coins, cron: Clock, mcp: Plug, skills: Sparkles, machine: Server, groups: ShieldCheck, config: Settings2 };
+const STUDY_ICONS: Record<StudyPage, LucideIcon> = { todos: ListTodo, memory: Brain, files: FolderOpen, context: Gauge, model: Cpu, cost: Coins, cron: Clock, mcp: Plug, skills: Sparkles, machine: Server, groups: ShieldCheck, config: Settings2 };
 
 // i18n-dynamic: common:nav.*
 // i18n-dynamic: common:theme.*
@@ -129,7 +129,7 @@ function CommandPaletteDialog({
       { id: "nav-shelf", group: "navigation", label: t("nav.shelf"), keywords: "artifacts made documents pages 书架", icon: <Library className="size-4" strokeWidth={1.75} />, active: view === "shelf", onSelect: run(() => onNavigate("shelf")) },
       { id: "nav-study", group: "navigation", label: t("nav.study"), keywords: "workspace settings", icon: <BookOpen className="size-4" strokeWidth={1.75} />, active: view === "study", onSelect: run(() => onNavigate("study")) },
     ];
-    const studyItems: CommandItem[] = STUDY_PAGES.map((page) => ({
+    const studyItems: CommandItem[] = studyPagesShown(STUDY_PAGES, sessions.filter((s) => s.kind === "space" && s.project)).map((page) => ({
       id: `study-${page}`,
       group: "study",
       label: studyLabel(page),

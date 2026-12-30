@@ -85,8 +85,9 @@ function ConnectedStudy({ store, page, onPage, session, reload, inert, focus, bo
   const { t } = useTranslation();
   const cronRevision = useWebSelector(store, (s) => s.cronRevision);
   const mutator = useMemo(() => ({ bootstrap, refresh: store.refreshBootstrap, live }), [bootstrap, store.refreshBootstrap, live]);
+  const projects = useMemo(() => (bootstrap?.sessions ?? []).filter((s) => s.kind === "space" && s.project), [bootstrap?.sessions]);
   return <ChunkBoundary what={t("nav.study")} className="min-h-0 min-w-0 flex-1">
-    <Study page={page} onPage={onPage} session={session} reload={reload} inert={inert} focus={focus} cronRevision={cronRevision} mutator={mutator} onAskTodo={onAskTodo} />
+    <Study page={page} onPage={onPage} session={session} projects={projects} reload={reload} inert={inert} focus={focus} cronRevision={cronRevision} mutator={mutator} onAskTodo={onAskTodo} />
   </ChunkBoundary>;
 }
 

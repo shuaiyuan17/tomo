@@ -16,7 +16,7 @@ export const POLL_DEADLINE_MS = 25_000;
  * picked in the sidebar, what runs, and what is set up.
  */
 export const STUDY_GROUPS = [
-  { key: "agent", pages: ["todos", "memory", "skills"] },
+  { key: "agent", pages: ["todos", "memory", "files", "skills"] },
   { key: "conversation", pages: ["context", "model"] },
   { key: "running", pages: ["cron", "cost", "machine"] },
   { key: "setup", pages: ["mcp", "groups", "config"] },
@@ -24,9 +24,13 @@ export const STUDY_GROUPS = [
 export type StudyPage = typeof STUDY_GROUPS[number]["pages"][number];
 export const STUDY_PAGES: readonly StudyPage[] = STUDY_GROUPS.flatMap((group) => [...group.pages]);
 const STUDY_LABELS = {
-  todos: "study:page.todos", memory: "study:page.memory", context: "study:page.context", model: "study:page.model",
+  todos: "study:page.todos", memory: "study:page.memory", files: "study:page.files", context: "study:page.context", model: "study:page.model",
   cost: "study:page.cost", cron: "study:page.cron", mcp: "study:page.mcp", skills: "study:page.skills", machine: "study:page.machine", groups: "study:page.groups", config: "study:page.config",
 } as const satisfies Record<StudyPage, string>;
+/** The pages the index, the page menu and the palette name: Project files only once there is a project to have some. */
+export function studyPagesShown<P extends StudyPage>(pages: readonly P[], projects: readonly unknown[] = []): P[] {
+  return pages.filter((page) => page !== "files" || projects.length > 0);
+}
 /** A Study page's name in the active locale. */
 export function studyLabel(page: StudyPage): string { return i18n.t(STUDY_LABELS[page]); }
 

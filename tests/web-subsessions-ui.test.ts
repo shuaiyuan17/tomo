@@ -106,7 +106,8 @@ describe("sub-sessions in the Tasks rail", () => {
     const split = railSubsessionSplit(tasks, Date.now());
     const ids = (list: WebSubsession[]) => list.map((t) => t.id);
     expect(ids(split.asking)).toEqual(["s3", "s4"]);
-    expect(ids(split.rest)).toEqual(["s1", "s2"]);
+    expect(ids(split.working)).toEqual(["s1", "s2"]);
+    expect(split.done).toEqual([]);
     expect(ids(split.earlier)).toEqual(["s5", "s6"]);
     expect(activeSubsessions(tasks)).toBe(2);
     expect(askingSubsessions(tasks)).toBe(2);

@@ -12,7 +12,12 @@ import { joinedLine, type SubsessionInput, type SubsessionRecord } from "./types
  * conversation are named: the others are a count (a group is never told the
  * ids of the owner's tasks).
  */
-export interface SlotHolders { ids: string[]; others: number }
+export interface SlotHolders {
+  ids: string[];
+  others: number;
+  /** Slots are free: it is the task's own project that runs as many as it may (`ids`). */
+  project?: true;
+}
 
 export type InputWait =
   /** Every slot is taken. */
@@ -79,6 +84,7 @@ function holdersText({ ids, others }: SlotHolders): string {
 /** "every slot is taken (s12, s15)"; no holders: a limit of 0. */
 function slotsTaken(holders: SlotHolders): string {
   const by = holdersText(holders);
+  if (holders.project) return `its project already runs as many tasks at once as it may (${by}; subsessions.maxRunningPerProject, which the owner can change in the web UI: Study, Settings)`;
   return by ? `every slot is taken (${by})` : "there is no slot (subsessions.maxRunning)";
 }
 

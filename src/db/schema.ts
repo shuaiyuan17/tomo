@@ -361,6 +361,42 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 12,
+    up(db) {
+      db.exec(`
+        -- Questions put to the owner with options (src/owner-questions/).
+        -- conversation: the session key that puts it to the owner. task /
+        -- task_asked_at: the task it is asked for and the time of its
+        -- task_ask (NULL: the conversation's own). options: JSON, an array of
+        -- { label, detail? }; recommended and picked index into it, picked as
+        -- a JSON array. shown_*: the chat it was sent to and when that send
+        -- began; message_ids: JSON, set once it went out.
+        -- state: open | picked | typed | withdrawn (withdrawn: why).
+        CREATE TABLE owner_questions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          conversation TEXT NOT NULL,
+          task TEXT,
+          task_asked_at INTEGER,
+          asked_at INTEGER NOT NULL,
+          question TEXT NOT NULL,
+          options TEXT NOT NULL CHECK (json_valid(options)),
+          recommended INTEGER,
+          shown_channel TEXT,
+          shown_chat TEXT,
+          shown_at INTEGER,
+          message_ids TEXT CHECK (message_ids IS NULL OR json_valid(message_ids)),
+          state TEXT NOT NULL,
+          picked TEXT CHECK (picked IS NULL OR json_valid(picked)),
+          withdrawn TEXT,
+          answered_on TEXT,
+          settled_at INTEGER
+        ) STRICT;
+        CREATE UNIQUE INDEX owner_questions_open ON owner_questions (COALESCE(task, conversation)) WHERE state = 'open';
+        CREATE INDEX owner_questions_shown ON owner_questions (conversation, shown_at) WHERE shown_at IS NOT NULL;
+      `);
+    },
+  },
 ];
 
 /** Tables `tomo db dump` may print, with the column order rows are sorted by. */

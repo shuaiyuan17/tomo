@@ -28,6 +28,7 @@ import {
   seedSession,
   waitFor,
 } from "./helpers/agent-harness.js";
+import { sharedTomoDb } from "../src/db/index.js";
 import { log } from "../src/logger.js";
 import { fakePhone, startFakeRelay } from "./helpers/push-relay.js";
 import { webSessionId } from "../src/web/owner.js";
@@ -97,6 +98,35 @@ const UNASKED: Array<[string, (agent: Agent) => Promise<unknown>]> = [
   ["a scheduled job", (agent) => { mockSdk.responseFn = () => "the news"; return agent.handleCronMessage("job", OWNER_KEY); }],
   ["a notice", (agent) => agent.notifyOwner("the news" as never)],
 ];
+
+describe("a question with options that missed the phone", () => {
+  const ask = (agent: Agent, question: string) => agent.toolPorts.questions.ask(OWNER_KEY, { question, choices: { options: [{ label: "The barn" }, { label: "The hall" }] } });
+
+  it("is one the chat shows: a digit there picks", async () => {
+    const { agent, tg } = await setup({ source: "ios" });
+    relay.answer = () => 400;
+    expect(await ask(agent, "Which place?")).toMatchObject({ ok: true });
+    await settle(agent);
+    expect(texts(tg)).toEqual([expect.stringContaining("2. The hall")]);
+    await tg.simulateMessage(makeMsg({ chatId: "12345", text: "2", rawText: "2" }));
+    await drainQueue(agent);
+    expect(mockSdk.promptsBySession.at(-1)!.text).toContain('The owner picked option 2, "The hall"');
+    await agent.stop();
+  });
+
+  it("does not reach the chat once it is over", async () => {
+    const { agent, tg } = await setup({ source: "ios" });
+    relay.answer = () => {
+      sharedTomoDb(mockConfig.dbPath).run("UPDATE owner_questions SET state = 'typed'");
+      return 400;
+    };
+    await ask(agent, "Which place?");
+    await settle(agent);
+    expect(relay.pushes).toHaveLength(1);
+    expect(texts(tg)).toEqual([]);
+    await agent.stop();
+  });
+});
 
 describe.each(UNASKED)("%s, by where the owner last wrote from", (_name, speak) => {
   it.each([

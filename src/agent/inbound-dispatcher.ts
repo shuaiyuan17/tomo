@@ -12,6 +12,7 @@ import { isDmSessionKey, isSpaceSessionKey, rawSessionKey } from "../sessions/ke
 import type { PauseStore } from "../sessions/pause-store.js";
 import type { BlockedInboundLog } from "./blocked-inbound-log.js";
 import type { InboundQueue, InboxCustody } from "./inbound-queue.js";
+import type { OwnerQuestions } from "./owner-questions.js";
 import type { TaskOwnerRouting } from "./subsessions/owner-routing.js";
 
 /**
@@ -36,6 +37,8 @@ export interface InboundDispatcherDeps {
   noteSource(sessionKey: string, source: LastSource): void;
   mcpOAuthManager: Pick<McpOAuthManager, "completeAuthorizationFromChat">;
   taskRouting: Pick<TaskOwnerRouting, "enabled" | "routeOwnerToTask">;
+  /** Questions with options the owner may be answering. */
+  questions: Pick<OwnerQuestions, "receive">;
   custody: InboxCustody;
   queue: Pick<InboundQueue, "dispatchInbound" | "queueGroupSecret">;
   isStopping: () => boolean;
@@ -105,15 +108,21 @@ export class InboundDispatcher {
     }
     if (taskKey) resolution = { ...resolution, sessionKey: taskKey };
 
+    // One the owner addressed to a sub-session answers that one, not the question in the chat.
+    const received = (): IncomingMessage => taskKey ? message : this.deps.questions.receive(channel.name, message, resolution.sessionKey);
     let inboxId: string | undefined;
     const inbox = this.deps.custody.inbox;
     if (inbox && channel.name !== "web" && !(config.groupSecret && message.text.trim() === config.groupSecret)) {
-      const persisted = inbox.accept(channel.name, message, resolution);
+      let kept = message;
+      const persisted = inbox.accept(channel.name, message, resolution, () => (kept = received()));
       if (persisted.status === "duplicate") {
         log.info({ channel: channel.name, messageId: message.id }, "Inbound message already in the durable inbox; not dispatching it twice");
         return true;
       }
-      if (persisted.status === "accepted") inboxId = persisted.id;
+      if (persisted.status === "accepted") {
+        inboxId = persisted.id;
+        message = kept;
+      }
       else if (persisted.reason === "failed") {
         if (channel.redeliversUnacknowledged) {
           throw new InboxPersistError(channel.name, message.id);
@@ -123,6 +132,8 @@ export class InboundDispatcher {
           { channel: channel.name, messageId: message.id },
         );
       }
+    } else {
+      message = received();
     }
 
     const accepted = this.deps.queue.dispatchInbound(channel, message, resolution, inboxId);

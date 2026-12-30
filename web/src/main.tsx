@@ -63,7 +63,6 @@ const TasksRailContent = lazyView(loadTasks, ([{ TasksPanel }, { ScheduledSectio
 const CommandPalette = lazyView(loadCommand, (m) => m.CommandPalette);
 
 const scrim = "fixed inset-0 top-(--app-header) z-20 bg-[#1a1612]/25 backdrop-blur-[2px] dark:bg-black/45";
-const selectRunningTasks = (state: WebState) => runningCount(state.tasks);
 
 /**
  * Connected wrappers keep volatile SSE slices (`home`, `tasks`, `cronRevision`)
@@ -90,11 +89,11 @@ function ConnectedStudy({ store, page, onPage, session, reload, inert, focus, bo
   </ChunkBoundary>;
 }
 
-function ConnectedTasksRail({ store, sessions, onClose, control, subsessions, openedSub, openSubRequest, onOpenSub, onScheduledNavigate, onReady }: {
+function ConnectedTasksRail({ store, sessions, onClose, control, subsessions, openedSub, openSubRequest, onOpenSub, onShowAmbient, onScheduledNavigate, onReady }: {
   store: WebStore; sessions: WebSession[]; onClose: () => void;
   control: { ownerId: string | undefined; act: (task: { sessionId: string; taskId: string }, action: "stop" | "background") => Promise<boolean> };
   subsessions: { tasks: ReturnType<typeof useSubsessions>["tasks"]; revision: number; send?: (id: string, requestId: string, text: string) => Promise<ReturnType<typeof useSubsessions>["tasks"][number]>; done?: (id: string, report: number) => Promise<ReturnType<typeof useSubsessions>["tasks"][number]> };
-  openedSub?: string; openSubRequest: number; onOpenSub: (id: string | undefined) => void; onScheduledNavigate: () => void;
+  openedSub?: string; openSubRequest: number; onOpenSub: (id: string | undefined) => void; onShowAmbient: (shown: boolean) => void; onScheduledNavigate: () => void;
   /** The rail's content is on screen (its chunk may arrive after the rail opened). */ onReady: () => void;
 }) {
   const { t } = useTranslation();
@@ -102,7 +101,7 @@ function ConnectedTasksRail({ store, sessions, onClose, control, subsessions, op
   const cronRevision = useWebSelector(store, (s) => s.cronRevision);
   return <ChunkBoundary what={t("header.tasks")} className="flex min-h-0 flex-1 flex-col">
     <TasksRailContent tasks={tasks} sessions={sessions} onClose={onClose} control={control} subsessions={subsessions}
-      openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={onOpenSub} cronRevision={cronRevision} onScheduledNavigate={onScheduledNavigate} onReady={onReady} />
+      openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={onOpenSub} onShowAmbient={onShowAmbient} cronRevision={cronRevision} onScheduledNavigate={onScheduledNavigate} onReady={onReady} />
   </ChunkBoundary>;
 }
 
@@ -114,7 +113,8 @@ export function App() {
   const revision = useWebSelector(store, (s) => s.revision);
   const catchUp = useWebSelector(store, (s) => s.catchUp);
   const subsessionRevision = useWebSelector(store, (s) => s.subsessionRevision);
-  const runningTasks = useWebSelector(store, selectRunningTasks);
+  const [watchersShown, setWatchersShown] = useState(false);
+  const runningTasks = useWebSelector(store, useCallback((s: WebState) => runningCount(s.tasks, watchersShown), [watchersShown]));
 
   const { t, i18n } = useTranslation();
   // Only an arrived bootstrap changes the configured locale; before that the one served on <html> stands.
@@ -395,7 +395,7 @@ export function App() {
         className="group/rail relative order-2 outline-none flex min-h-0 w-[300px] shrink-0 flex-col overflow-hidden min-overlay:pr-2 min-overlay:pb-2 min-overlay:transition-[margin-right] min-overlay:duration-(--motion-move) min-overlay:ease-(--ease-soft) min-overlay:data-[slide]:starting:-mr-(--rail-w) min-overlay:data-[state=closed]:-mr-(--rail-w) max-overlay:fixed max-overlay:top-(--app-header) max-overlay:right-0 max-overlay:bottom-0 max-overlay:z-30 max-overlay:w-[min(340px,88vw)] max-overlay:bg-background max-overlay:px-3 max-overlay:pt-3 max-overlay:pb-4 max-overlay:shadow-2xl max-overlay:transition-transform max-overlay:duration-(--motion-move) max-overlay:data-[state=closed]:translate-x-full max-phone:pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div data-slot="tasks-panel" className="flex min-h-0 flex-1 flex-col min-overlay:rounded-2xl min-overlay:bg-sidebar-surface min-overlay:px-2.5 min-overlay:pt-3 min-overlay:pb-2"><div className="flex min-h-0 min-w-[246px] flex-1 flex-col">
           <ConnectedTasksRail store={store} sessions={sessions} onClose={closeTasks} control={taskControl} subsessions={railSubsessions}
-            openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={setOpenedSub} onScheduledNavigate={onScheduledNavigate} onReady={onRailReady} />
+            openedSub={openedSub} openSubRequest={openSubRequest} onOpenSub={setOpenedSub} onShowAmbient={setWatchersShown} onScheduledNavigate={onScheduledNavigate} onReady={onRailReady} />
         </div></div>
         {railSize.separator && <div {...railSize.separator}
           className="group/handle absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize touch-none outline-none">

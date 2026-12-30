@@ -123,13 +123,13 @@ describe("task panel view", () => {
   });
 
   it("the topbar counts the rows at work, as the list shows them: not watchers, not what a task started, and a task that ended with something it started still running", () => {
-    expect(runningCount([task("a"), task("b", { ambient: true }), task("c", { state: "completed", endedAt: 1 }), task("d", { sessionId: "g1" })])).toBe(2);
+    expect(runningCount([task("a"), task("b", { ambient: true }), task("c", { state: "completed", endedAt: 1 }), task("d", { sessionId: "g1" })], false)).toBe(2);
     // One row, however many it started.
-    expect(runningCount([task("p"), task("c1", { parentTaskId: "p" }), task("c2", { parentTaskId: "p" }), task("g", { parentTaskId: "c1" })])).toBe(1);
-    expect(runningCount([task("p", { state: "completed", endedAt: 1 }), task("c1", { parentTaskId: "p" })])).toBe(1);
-    expect(runningCount([task("p", { state: "completed", endedAt: 1 }), task("c1", { parentTaskId: "p", state: "failed", endedAt: 2 })])).toBe(0);
+    expect(runningCount([task("p"), task("c1", { parentTaskId: "p" }), task("c2", { parentTaskId: "p" }), task("g", { parentTaskId: "c1" })], false)).toBe(1);
+    expect(runningCount([task("p", { state: "completed", endedAt: 1 }), task("c1", { parentTaskId: "p" })], false)).toBe(1);
+    expect(runningCount([task("p", { state: "completed", endedAt: 1 }), task("c1", { parentTaskId: "p", state: "failed", endedAt: 2 })], false)).toBe(0);
     // A watcher's own work is a row: its parent is not in the list.
-    expect(runningCount([task("w", { ambient: true }), task("c", { parentTaskId: "w" })])).toBe(1);
+    expect(runningCount([task("w", { ambient: true }), task("c", { parentTaskId: "w" })], false)).toBe(1);
   });
 
   it("a sub-session's own tasks are no conversation's: out of the rail's groups and the topbar count, in that sub-session's view", () => {
@@ -139,7 +139,7 @@ describe("task panel view", () => {
     const view = buildTaskView(all, sessions, true);
     expect(view.groups.map((g) => g.sessionId)).toEqual(["dm"]);
     expect(view.hiddenAmbient).toBe(0);
-    expect(runningCount(all)).toBe(1);
+    expect(runningCount(all, false)).toBe(1);
     const work = subsessionWork(all, "s12");
     expect(work.rows.map((r) => r.task.taskId)).toEqual(["done", "p"]);
     expect(work.running).toBe(1);

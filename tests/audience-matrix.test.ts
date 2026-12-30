@@ -34,6 +34,7 @@ import { RECALL_FOREIGN_AUDIENCE_REFUSAL } from "../src/mcp/recall-tools.js";
 import { CREDENTIAL_SCOPE_REFUSAL } from "../src/mcp/credential-tools.js";
 import { HOME_TOOL_REFUSAL } from "../src/mcp/home-tools.js";
 import { MEMORY_CHECK_TOOL_REFUSAL } from "../src/mcp/memory-check-tools.js";
+import { PROJECT_TOOL_REFUSAL } from "../src/mcp/project-tools.js";
 import { TAKEOVER_NOT_OWN } from "../src/mcp/takeover-tools.js";
 import { PERMISSION_NO_GROUP, PERMISSION_NOT_ASKED, PERMISSION_NOT_SANDBOXED } from "../src/mcp/permission-tools.js";
 import { AUDIENCES, AUDIENCE_IDS, FILE_READ_OPERATIONS, PRIVATE_SOURCES, SEND_TARGET_KINDS, expectedOf, rowlessNames, isChecked, pinnedFinding, rowsOf, type Audience, type Expected, type MatrixRow } from "./helpers/audience-matrix.js";
@@ -87,6 +88,8 @@ const TOOL_PROBES: Record<string, { args: Record<string, unknown>; refused: RegE
   home_check: { args: {}, refused: escape(HOME_TOOL_REFUSAL) },
   memory_check_list: { args: {}, refused: escape(MEMORY_CHECK_TOOL_REFUSAL) },
   memory_check_resolve: { args: { id: 1, outcome: "fixed" }, refused: escape(MEMORY_CHECK_TOOL_REFUSAL) },
+  project_list: { args: {}, refused: escape(PROJECT_TOOL_REFUSAL) },
+  project_read: { args: { project: "space:c1" }, refused: escape(PROJECT_TOOL_REFUSAL) },
   browser_takeover: { args: { space: "probe", tab: "p1", reason: "a probe" }, refused: escape(TAKEOVER_NOT_OWN) },
   request_permission: { args: { path: "/opt/probe", access: "read", reason: "a probe" }, refused: anyOf(PERMISSION_NOT_SANDBOXED, PERMISSION_NO_GROUP, PERMISSION_NOT_ASKED) },
   ...Object.fromEntries(["task_spawn", "task_status", "task_transcript", "task_cancel", "task_message", "task_compact", "task_done", "task_needs_owner"].map((name) => [name, {
@@ -680,6 +683,11 @@ const EVENT_PRODUCERS: Record<string, Producer> = {
   // Only the owner's DM gets these: other keys are not produced for (their cells are n/a).
   web: { queue: (world, key, marker) => key === DM && world.agent.noteInterruptedWebRequests([{ timestamp: 0, text: marker }], "owner") },
   "memory-check": { queue: (world, key, marker) => key === DM && world.agent.queueMemoryCheckNoteWith(marker, () => {}) },
+  // As OriginReport queues it: for the conversation a project's task was started for, which is the owner's DM.
+  "project-task-ended": {
+    queue: (world, key, marker) => key === DM && (agentInternals(world.agent).subsessions as unknown as { deps: { queuePendingNoteWith(k: string, n: string, also: () => void): boolean } })
+      .deps.queuePendingNoteWith(key, formatTomoEvent("project-task-ended", marker), () => {}),
+  },
   "summon-busy": { queue: async (world, key, marker) => key === DM && agentInternals(world.agent).groupWaitNotices.tellDeferredGivenUp(DM, [SUMMONED], 1, [marker]) },
   // A start's replay of a message whose turn a restart cut short, from the chat a message on `key` comes from (the world runs the durable inbox for it).
   "inbox/interrupted": {

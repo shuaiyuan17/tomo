@@ -15,6 +15,7 @@ import type { FinishOutcome, MirrorNote, OwnerMessageResult, PlanOutcome, SpawnR
 import { answersOwner, hasNewOwnerInput, hasPendingInput, isOwnerInput, sameQuestion, waitsForOwnerWord } from "./record-helpers.js";
 import { truncate } from "../../truncate.js";
 import { ReportDelivery } from "./report-delivery.js";
+import { OriginReport } from "./origin-report.js";
 import { IdleReminder } from "./idle-reminder.js";
 import { SlotWaitLog, unreadMessages, type InputWait, type SlotHolders, type UnreadMessages } from "./input-wait.js";
 import type { ServiceHost, TaskRef } from "./service-host.js";
@@ -110,6 +111,8 @@ export class SubsessionService {
     outward: (effect) => this.outward(effect),
     safeGet: (id) => this.safeGet(id),
   });
+  /** Telling the conversation a project's task was started for that it ended (origin-report.ts). */
+  private readonly origins = new OriginReport({ deps: () => this.deps, outward: (effect) => this.outward(effect) });
   /** What a task says: task_reply, task_ask, the fallback send (task-speech.ts). */
   private readonly speech = new TaskSpeech({
     ...this.host,
@@ -477,6 +480,11 @@ export class SubsessionService {
   /** task_ask: a question for the owning session, which answers it or asks the owner (TaskSpeech.ask). */
   async ask(key: string, question: string): Promise<SpeakResult> { return this.speech.ask(key, question); }
 
+  /** Does the wake on `parentKey` read only ends its tasks' origin was told of (OriginReport.quietFor)? */
+  wakeIsQuiet(parentKey: string): boolean {
+    try { return this.origins.quietFor(parentKey); } catch { return false; }
+  }
+
   /** Is a note the message wake is for still unread on the session (TaskSpeech.hasWakeNote)? */
   hasWakeNote(parentKey: string): boolean { return this.speech.hasWakeNote(parentKey); }
 
@@ -647,6 +655,7 @@ export class SubsessionService {
     this.deferred = [];
     for (const effect of deferred) this.safely(effect, "deferred notice");
     if (!this.recovered) return;
+    this.safely(() => this.origins.retry(), "tell origins of ends");
     this.open = true;
     const owed = [...this.startsOwed];
     this.startsOwed.clear();
@@ -1433,6 +1442,7 @@ export class SubsessionService {
     });
     const after = (): void => {
       if (outcome.ok && TERMINAL_STATUSES.has(outcome.record.status)) this.slotWaits.forget(id);
+      if (outcome.ok && outcome.changed) this.safely(() => this.origins.ended(outcome.record), "tell a task's origin it ended");
       // Out of its usage pause: the timer that would have let it go on goes too.
       if (outcome.ok && outcome.record.pausedBy?.kind !== "quota") this.gate.clearQuotaResume(id);
       // Ended by anything but the note that answers it, or replaced by a new

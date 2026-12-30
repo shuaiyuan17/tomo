@@ -123,12 +123,20 @@ export class SpawnAdmission {
       create: {
         parentKey, title: input.title, brief: input.brief,
         ...(input.quote ? { quote: input.quote } : {}),
+        ...this.originOf(parentKey),
         ...(input.model ? { model: input.model.trim() } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
         ...(managed ? { managed } : {}),
         ...(acp ? { acp } : {}),
       },
     };
+  }
+
+  /** Who hears of the new task's end beside its project: the conversation whose message this turn of the project's was woken by. Never the task's own parent. */
+  private originOf(parentKey: string): { origin?: string } {
+    if (!isSpaceSessionKey(parentKey)) return {};
+    const origin = this.deps.turnOrigin?.(parentKey);
+    return origin !== undefined && origin !== parentKey ? { origin } : {};
   }
 
   /**

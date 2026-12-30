@@ -339,7 +339,7 @@ Not probed: 44.
 | 99 | `result.result` text | `live-session.ts` `LiveSession.handleResult` | reply lost | errors, parity | S yes |
 | 100 | At init the transcript is written | `live-session.ts` `LiveSessionSettings.onInit` | a new conversation linked with nothing to resume | session, parity: with eager flush, which Tomo sets, the message is in it; without, not (findings 3, 4) | S yes, both ways |
 | 101 | `/compact <instructions>` over stream-json | `turn-plan.ts` `compactTurn` | compaction ignored | frames | S no |
-| 102 | `_meta["claudecode/toolUseId"]` | `internal-server.ts` `callIdOf` | sender proxy loses the call | not probed: not yet (the held tool can read its request meta) | n/a |
+| 102 | `_meta["claudecode/toolUseId"]` | `caller-scope.ts` `callIdOf` | sender proxy loses the call | not probed: not yet (the held tool can read its request meta) | n/a |
 | 103 | MCP name mangling | `mcp-access.ts` `mcpToolServerName` | wrong allow list | loads (`mcp__tomo-internal__list_sessions`); connectors not probed | n/a |
 | 104 | Agent runs in background by default | `spawn-gate.ts` `SUBAGENT_TOOLS` | spawn gate wrong | frames (explicit `run_in_background` both ways); the default not asserted | n/a |
 

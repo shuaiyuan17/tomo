@@ -31,6 +31,8 @@ it("the Config page's Settings: a live key saved at once, a restart key confirme
   writeFileSync(agentEnv.configFilePath, JSON.stringify({ keep: { me: 1 } }));
   const running = mockConfig as unknown as TomoConfig;
   Object.assign(running, { model: "claude-opus-5-6", proactiveDelivery: "chat", showThinking: false, steering: true, city: null, effort: null, locale: null, continuity: false, notifyOwnerOnSuppressedErrors: true });
+  // As the file (which names none) has them: a limit the daemon ran with otherwise would be marked as waiting.
+  Object.assign(running.subsessions, { maxRunning: 2, maxRunningPerProject: 2, maxOpen: 5, maxOpenPerProject: 5 });
   agent = new Agent();
   const channel = new WebChannel(mockConfig.owner, undefined, { stop: (key) => agent.stopTurn(key) });
   const supervisor = new WebSupervisor(channel, { ...mockConfig, owner: mockConfig.owner, port: 0,
@@ -128,25 +130,31 @@ it("the limits on background tasks: a number saved at once, and one that cannot 
   expect(applied).toEqual(["tasksOpen"]);
   await browserExpect(page.getByText("Some settings take effect after a restart.")).toHaveCount(0);
 
-  // More for one project than for all: refused, the saved number back in the field.
+  // More for one project than for all: refused, the number typed left under the reason, nothing changed.
   await perProject.fill("20");
   await settings.locator("[data-setting=tasksOpenPerProject]").getByRole("button", { name: "Save" }).click();
   await browserExpect(settings.locator("[data-setting=tasksOpenPerProject] [role=alert]")).toHaveText("Can't be more than the limit for all tasks.");
-  await browserExpect(perProject).toHaveValue("5");
+  await browserExpect(perProject).toHaveValue("20");
   expect(running.subsessions.maxOpenPerProject).toBe(5);
+  if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: `${SHOTS}/study-task-limits-refused-wide-light.png` }); }
 
-  // Not a number of tasks: nothing to save.
+  // Typed in again, the reason goes. Not a number of tasks: nothing to save.
   await perProject.fill("0");
+  await browserExpect(settings.locator("[data-setting=tasksOpenPerProject] [role=alert]")).toHaveCount(0);
   await browserExpect(settings.locator("[data-setting=tasksOpenPerProject]").getByRole("button", { name: "Save" })).toBeDisabled();
   await perProject.press("Escape");
   await browserExpect(perProject).toHaveValue("5");
 
   if (SHOTS) {
-    mkdirSync(SHOTS, { recursive: true });
     await settings.locator("[data-setting=tasksOpenPerProject]").scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${SHOTS}/study-task-limits-wide-light.png` });
     await page.setViewportSize({ width: 390, height: 844 });
     await settings.locator("[data-setting=city]").scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${SHOTS}/study-task-limits-phone-light.png` });
+    await perProject.fill("20");
+    await perProject.press("Enter");
+    await browserExpect(settings.locator("[data-setting=tasksOpenPerProject] [role=alert]")).toBeVisible();
+    await page.getByText("Saved config.json").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${SHOTS}/study-task-limits-refused-phone-light.png` });
   }
 });

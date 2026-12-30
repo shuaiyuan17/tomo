@@ -39,8 +39,12 @@ interface SettingDef {
   dropAtFallback?: true;
   /** The key's place in config.json when it is inside a section: [section, key]. */
   path?: readonly [string, string];
-  /** Why `value` cannot stand beside what else the file holds, or undefined. */
-  conflict?(value: WebSettingValue, file: Record<string, unknown>): "above_total" | "below_project" | undefined;
+  /** A value in the file, where the start takes more than a save does. Default: `parse`. */
+  read?(value: unknown): WebSettingValue | undefined;
+  /** A live key whose file value the daemon does not run with (edited by hand since the start) is shown as waiting for a restart. */
+  drifts?: true;
+  /** Why `value` cannot stand beside what else the daemon runs with, or undefined. */
+  conflict?(value: WebSettingValue, cfg: TomoConfig): "above_total" | "below_project" | undefined;
 }
 
 /** As config.ts reads a switch: true/false, or yes/no, on/off, 1/0. */
@@ -54,28 +58,32 @@ const section = (file: Record<string, unknown>, name: string): Record<string, un
   return held !== null && typeof held === "object" && !Array.isArray(held) ? held as Record<string, unknown> : {};
 };
 
-/** The most a task limit may be set to here. */
+/** The most a task limit may be set to here (the file may hold more). */
 const TASK_LIMIT_MAX = 99;
 type TaskLimit = "maxRunning" | "maxOpen" | "maxRunningPerProject" | "maxOpenPerProject";
-/** A whole number of tasks, read as config/subsessions.ts reads one (a fraction is cut). */
-const taskCount = (value: unknown): number | undefined => {
+/** A number of tasks in the file, as config/subsessions.ts reads one: positive, a fraction cut. */
+const taskCountInFile = (value: unknown): number | undefined => {
   const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
-  return Number.isFinite(n) && n >= 1 && n <= TASK_LIMIT_MAX ? Math.floor(n) : undefined;
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined;
 };
+/** A number of tasks sent to be saved: a whole number, nothing rounded for the sender. */
+const taskCount = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= TASK_LIMIT_MAX ? value : undefined;
 /**
  * A limit on background tasks (`subsessions.<field>`), live: the scheduler
  * and task_spawn read the running config each time. `total`: the limit for
  * all tasks this one-project limit may not pass; `project`: the reverse.
+ * Judged against what the daemon runs with, since that is what the saved
+ * value takes effect beside; a file edited by hand since shows as waiting.
  */
 function taskLimit(key: WebSettingKey, field: TaskLimit, bound: { total: TaskLimit } | { project: TaskLimit }): SettingDef {
-  const other = "total" in bound ? bound.total : bound.project;
-  const inFile = (file: Record<string, unknown>) => taskCount(section(file, "subsessions")[other]) ?? DEFAULT_SUBSESSIONS[other];
+  const other = (cfg: TomoConfig) => (cfg.subsessions as SubsessionConfig)["total" in bound ? bound.total : bound.project];
   return {
-    key, apply: "live", fallback: DEFAULT_SUBSESSIONS[field], path: ["subsessions", field], parse: taskCount,
+    key, apply: "live", fallback: DEFAULT_SUBSESSIONS[field], path: ["subsessions", field], parse: taskCount, read: taskCountInFile, drifts: true,
     running: (cfg) => (cfg.subsessions as SubsessionConfig)[field],
-    conflict: (value, file) => {
-      if ("total" in bound) return (value as number) > inFile(file) ? "above_total" : undefined;
-      return (value as number) < inFile(file) ? "below_project" : undefined;
+    conflict: (value, cfg) => {
+      if ("total" in bound) return (value as number) > other(cfg) ? "above_total" : undefined;
+      return (value as number) < other(cfg) ? "below_project" : undefined;
     },
   };
 }
@@ -111,7 +119,7 @@ const settingDefs = (): readonly SettingDef[] => defs ??= [
 function fileValue(def: SettingDef, file: Record<string, unknown>): WebSettingValue {
   const [holder, name] = def.path ? [section(file, def.path[0]), def.path[1]] : [file, def.key];
   if (!Object.hasOwn(holder, name)) return def.fallback;
-  const parsed = def.parse(holder[name]);
+  const parsed = (def.read ?? def.parse)(holder[name]);
   // A value the start would refuse: shown as the fallback; saving replaces it.
   return parsed === undefined ? def.fallback : parsed;
 }
@@ -148,7 +156,7 @@ export function createWebSettings(deps: WebSettingsDeps = {}): WebSettingsAccess
       key: def.key, value, running, apply: def.apply,
       ...(overridden(def) ? { env: def.env! } : {}),
       // A restart key whose file value is not what the daemon started with.
-      pending: def.apply === "restart" && !overridden(def) && !same(value, running),
+      pending: (def.apply === "restart" || !!def.drifts) && !overridden(def) && !same(value, running),
       ...(def.options ? { options: def.options() } : {}),
     };
   };
@@ -171,7 +179,7 @@ export function createWebSettings(deps: WebSettingsDeps = {}): WebSettingsAccess
         withConfigLockSync(path, () => {
           const file = readJsonObjectForRewriteSync(path);
           if (!same(fileValue(def, file), from)) { outcome = { ok: false, error: "changed", setting: shown(def, file) }; return; }
-          const conflict = def.conflict?.(value, file);
+          const conflict = def.conflict?.(value, cfg());
           if (conflict) { outcome = { ok: false, error: conflict }; return; }
           const holder = def.path ? (file[def.path[0]] = section(file, def.path[0])) : file;
           const name = def.path?.[1] ?? def.key;

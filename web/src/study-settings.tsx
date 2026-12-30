@@ -89,7 +89,8 @@ export function StudySettings({ reload, mutator }: { reload: number; mutator: Mu
       const hintId = `${labelId}-hint`;
       return <SettingRow key={setting.key} data-setting={setting.key} name={name(setting.key)} nameId={labelId} hint={t(`settings.hint.${setting.key}` as "settings.hint.model")} hintId={hintId}
         mark={setting.pending && !setting.env ? <Chip tone="warn">{t("settings.afterRestart")}</Chip> : undefined}
-        control={<Control setting={setting} value={value} labelId={labelId} hintId={hintId} disabled={locked} onChange={(next) => change(setting, next)} />}>
+        control={<Control setting={setting} value={value} labelId={labelId} hintId={hintId} disabled={locked} onChange={(next) => change(setting, next)}
+          refused={!!error && error !== "changed"} onEdit={() => { if (error) setErrors((e) => ({ ...e, [setting.key]: undefined })); }} />}>
         {setting.env && <p className={cn(meta, "m-0 mt-1 flex items-center gap-1.5")}><Lock className="size-3 shrink-0" aria-hidden="true" />{t("settings.setBy", { env: setting.env })}</p>}
         {error && <p role="alert" className={cn(meta, "m-0 mt-1 text-destructive")}>{t(`settings.error.${ERRORS.has(error) ? error : "other"}` as "settings.error.other")}</p>}
       </SettingRow>;
@@ -109,12 +110,13 @@ export function StudySettings({ reload, mutator }: { reload: number; mutator: Mu
   </section>;
 }
 
-function Control({ setting, value, labelId, hintId, disabled, onChange }: { setting: WebSetting; value: WebSettingValue; labelId: string; hintId: string; disabled: boolean; onChange: (value: WebSettingValue) => void }) {
+function Control({ setting, value, labelId, hintId, disabled, onChange, refused, onEdit }: { setting: WebSetting; value: WebSettingValue; labelId: string; hintId: string; disabled: boolean; onChange: (value: WebSettingValue) => void;
+  /** The last save was refused for what was typed. */ refused: boolean; /** The field was typed in again. */ onEdit: () => void }) {
   if (typeof setting.value === "boolean") {
     return <Switch checked={value === true} disabled={disabled} aria-labelledby={labelId} aria-describedby={hintId} onCheckedChange={(checked) => onChange(checked)} />;
   }
   if (setting.options) return <Picker setting={setting} value={value} labelId={labelId} hintId={hintId} disabled={disabled} onChange={onChange} />;
-  if (typeof setting.value === "number") return <NumberSetting value={value} labelId={labelId} hintId={hintId} disabled={disabled} onChange={onChange} />;
+  if (typeof setting.value === "number") return <NumberSetting value={value} labelId={labelId} hintId={hintId} disabled={disabled} onChange={onChange} refused={refused} onEdit={onEdit} />;
   return <TextSetting value={value} labelId={labelId} hintId={hintId} disabled={disabled} onChange={onChange} />;
 }
 
@@ -172,20 +174,27 @@ function TextSetting({ value, labelId, hintId, disabled, onChange }: { value: We
   </span>;
 }
 
-/** A whole number, saved as a line of text is. Anything else typed is not sent: the field goes back to what is saved. */
-function NumberSetting({ value, labelId, hintId, disabled, onChange }: { value: WebSettingValue; labelId: string; hintId: string; disabled: boolean; onChange: (value: WebSettingValue) => void }) {
+/**
+ * A whole number, saved as a line of text is. Anything else typed is not sent.
+ * A number that was refused stays in the field under the reason, which goes
+ * when the field is typed in again: the reason is never left beside a number it is not about.
+ */
+function NumberSetting({ value, labelId, hintId, disabled, onChange, refused, onEdit }: { value: WebSettingValue; labelId: string; hintId: string; disabled: boolean; onChange: (value: WebSettingValue) => void; refused: boolean; onEdit: () => void }) {
   const { t } = useTranslation("study");
   const saved = String(value);
   const [draft, setDraft] = useState(saved);
-  useEffect(() => { setDraft(saved); }, [saved]);
+  // Read as it is when the saved value comes back, not followed.
+  const refusedNow = useRef(refused);
+  refusedNow.current = refused;
+  useEffect(() => { if (!refusedNow.current) setDraft(saved); }, [saved]);
   const typed = draft.trim();
   const dirty = typed !== saved;
   const whole = /^[1-9]\d?$/.test(typed);
   const save = () => { if (dirty && whole) onChange(Number(typed)); };
   return <span className="flex items-center gap-2">
-    <Input value={draft} inputMode="numeric" maxLength={2} disabled={disabled} aria-labelledby={labelId} aria-describedby={hintId} aria-invalid={dirty && !whole} autoComplete="off"
-      onChange={(event) => setDraft(event.target.value)}
-      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); save(); } else if (event.key === "Escape" && dirty) { event.preventDefault(); setDraft(saved); } }}
+    <Input value={draft} inputMode="numeric" maxLength={2} disabled={disabled} aria-labelledby={labelId} aria-describedby={hintId} aria-invalid={(dirty && !whole) || refused} autoComplete="off"
+      onChange={(event) => { setDraft(event.target.value); onEdit(); }}
+      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); save(); } else if (event.key === "Escape" && dirty) { event.preventDefault(); setDraft(saved); onEdit(); } }}
       className={cn(textField, "w-16 text-right tabular-nums")} />
     {dirty && <Button size="sm" className={smallButton} disabled={disabled || !whole} onClick={save}>{t("settings.save")}</Button>}
   </span>;

@@ -90,8 +90,24 @@ it("a number is sent as a number, and a refusal says which limit it ran into", a
   await act(async () => saveCount()!.click());
   expect(sent).toEqual([{ value: 4, from: 2, confirm: true }]);
   await act(async () => answer({ ok: false, error: "above_total" }));
+  // The refused number stays under the reason: the reason is about it, not about the saved one.
+  const reason = () => host.querySelector("[data-setting=tasksRunningPerProject] [role=alert]");
+  expect(count().value).toBe("4");
+  expect(reason()!.textContent).toBe("Can't be more than the limit for all tasks.");
+  // Typed in again, the reason goes; Escape puts the saved number back.
+  await type("3");
+  expect(reason()).toBeNull();
+  await act(async () => count().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(count().value).toBe("2");
-  expect(host.querySelector("[data-setting=tasksRunningPerProject] [role=alert]")!.textContent).toBe("Can't be more than the limit for all tasks.");
+});
+
+it("a number changed elsewhere meanwhile is shown as it is saved now, not the one typed", async () => {
+  await act(async () => root.render(createElement(StudySettings, { reload: 0, mutator })));
+  await vi.waitFor(() => expect(count()).not.toBeNull());
+  await type("4");
+  await act(async () => saveCount()!.click());
+  await act(async () => answer({ ok: false, error: "changed", setting: { ...perProject, value: 3, running: 3 } }));
+  expect(count().value).toBe("3");
 });
 
 it.each(["0", "-1", "1.5", "two", ""])("does not send %j as a number of tasks", async (typed) => {

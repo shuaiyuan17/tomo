@@ -13,6 +13,7 @@ export interface FakeToolParts {
   compact?: Partial<TomoToolPorts["compact"]>;
   ownerFullPromptTurn?: TomoToolPorts["ownerFullPromptTurn"];
   memoryOriginFor?: TomoToolPorts["memoryOriginFor"];
+  questions?: Partial<TomoToolPorts["questions"]>;
   subsessions?: Partial<SubsessionService>;
   permissionBroker?: Partial<PermissionBroker>;
   credentialBroker?: Partial<CredentialBroker>;
@@ -34,6 +35,7 @@ export function fakeToolPorts(parts: FakeToolParts = {}): TomoToolPorts {
     compact: parts.compact ?? {},
     ownerFullPromptTurn: parts.ownerFullPromptTurn ?? notGiven("ownerFullPromptTurn"),
     memoryOriginFor: parts.memoryOriginFor ?? notGiven("memoryOriginFor"),
+    questions: parts.questions ?? {},
     subsessions: parts.subsessions,
     permissionBroker: parts.permissionBroker ?? {},
     credentialBroker: parts.credentialBroker ?? null,

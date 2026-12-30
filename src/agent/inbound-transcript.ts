@@ -68,6 +68,7 @@ export class InboundTranscript {
       channel: channel.name,
       ...(opts.webRequestId && channel.name === "web" ? { requestId: message.id } : {}),
       ...(opts.inboxId ? { inboxId: opts.inboxId } : {}),
+      ...(message.picked ? { picked: message.picked } : {}),
       senderName: message.senderName,
       timestamp: message.timestamp,
       ...(opts.groupOrigin ? { groupOrigin: opts.groupOrigin } : {}),

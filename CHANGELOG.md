@@ -21,6 +21,7 @@
 - **A reply sent in one piece gets the same checks as one sent block by block**: when Tomo could send none of a reply's blocks on their own (each read like an error line from Claude) and sent the whole reply at the end instead, a line in it shaped like an incoming message now gets the usual warning above it, and internal framing is cut, in the chat and in the phone notification.
 - **A task that never finished held up the ones after it**: when a background task finished and took its work back up (task_reopen) in the same turn, and the record of that turn then failed to save, the task kept showing as working but never ran again until Tomo restarted. It kept its running slot, so with one slot every task started after it waited. It now goes on after the usual retry a minute later, and the tasks behind it start once it is done.
 - **Many pull requests on an opened task** (#1385): more than three take one line in the web UI, two of them and a `+N` that opens the rest, so the page under them keeps its room.
+- **Questions you answer with a number**: when Tomo needs you to choose, it can send the question to your chat with two to four numbered options, the one it recommends marked. Send back the number, or just say what you want. A background task's question comes the same way, under the task's title. A number counts only for the last question sent, and never from a group; a question that no longer needs you is withdrawn, and a number for it is read as an ordinary message.
 
 ## 0.20.0 (2026-12-28)
 

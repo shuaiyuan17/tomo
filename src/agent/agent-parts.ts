@@ -382,7 +382,7 @@ export function buildAgentParts(state: AgentState) {
     ...wakePorts(spaceFeed, pushBell, spaces, (prompt, key, turnKind, onUsageLimit) => ports.harnessTurns.get().runTaskRelay(prompt, key, turnKind, onUsageLimit)),
     contextBlocked: (key) => contextBlock.wouldHold(key),
   });
-  const { turnOrigins, projectMessages } = createProjectParts({ spaces, sessions, pendingNotesQueue, getChannel, ownerKey: () => router.ownerSessionKey(), wake: (key) => wakes.message(key), heldBy: (key) => subsessionsNow()?.heldBy(key) });
+  const { turnOrigins, projectMessages } = createProjectParts({ spaces, sessions, pendingNotesQueue, getChannel, spaceFeed, ownerKey: () => router.ownerSessionKey(), wake: (key) => wakes.message(key), heldBy: (key) => subsessionsNow()?.heldBy(key) });
   /** Restart handshake on a Bash result (see RestartCoordinator). */
   const handleToolResult = (sessionKey: string, toolName: string, content: unknown, isError: boolean, turn?: ReplyContext, call?: ShellCall): void => {
     restarts.handleToolResult(sessionKey, toolName, content, isError, turn);

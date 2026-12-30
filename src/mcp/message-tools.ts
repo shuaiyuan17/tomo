@@ -118,7 +118,8 @@ function sendMessageTool(scope: CallerScope): RuntimeTool {
       ),
     },
     async ({ target, message, mode: asked, reply_to, effect, quote }, extra) => {
-      if (isSpaceSessionKey(target.trim())) return toProject(scope, target.trim(), message, Array.isArray(quote) ? quote.filter((q): q is string => typeof q === "string") : [], extra);
+      // Any other conversation gets what it always got for a key it cannot write to: no word of projects.
+      if (scope.ownerSession && isSpaceSessionKey(target.trim())) return toProject(scope, target.trim(), message, Array.isArray(quote) ? quote.filter((q): q is string => typeof q === "string") : [], extra);
       noteSendAttempt(callerSessionKey);
       const mode = strictOwnChat(target, callerSessionKey) ? "direct" : asked;
       if (reply_to !== undefined && mode !== "direct") {

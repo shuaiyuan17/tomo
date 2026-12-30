@@ -47,10 +47,19 @@ export class SpaceFeed {
     try { return await run(); } finally { this.quiet.delete(spaceKey); }
   }
 
-  /** Say `text` in the space with no turn behind it. Throws, with nothing pushed, when it could not be recorded. */
+  /**
+   * Say `text` in the space with no turn behind it (a harness notice). Throws,
+   * with nothing pushed, when it could not be recorded. It rings during a
+   * quiet turn too: that something went wrong is news nobody else tells.
+   */
   post(spaceKey: string, text: string): void {
+    this.note(spaceKey, text);
+    this.push(spaceKey, text, this.deps.pushBell.waitingTask(spaceKey));
+  }
+
+  /** Put `text` on the space's page and ring no phone: a record of what reached it, for the owner who opens the page. Throws when it could not be recorded. */
+  note(spaceKey: string, text: string): void {
     this.deps.sessions.append(spaceKey, { role: "assistant", content: `[proactive] ${text}`, channel: DOORBELL_CHANNEL_NAME, timestamp: Date.now() });
-    if (!this.quiet.has(spaceKey)) this.push(spaceKey, text, this.deps.pushBell.waitingTask(spaceKey));
   }
 
   said(spaceKey: string, text: string): void {

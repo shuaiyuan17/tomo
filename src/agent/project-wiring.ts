@@ -4,6 +4,7 @@ import { config } from "../config.js";
 import { readHistoryPage } from "../sessions/history-reader.js";
 import type { OwnerText } from "../i18n/index.js";
 import { isSpaceSessionKey, spaceSessionKey } from "../sessions/keys.js";
+import { ownerSaidLately } from "../sessions/owner-said.js";
 import type { SessionStore } from "../sessions/store.js";
 import type { SpaceStore } from "../spaces/store.js";
 import type { PendingNotesQueue } from "./pending-notes-queue.js";
@@ -53,13 +54,15 @@ export function createProjectParts(parts: {
   sessions: Pick<SessionStore, "get">;
   pendingNotesQueue: Pick<PendingNotesQueue, "queueNote">;
   getChannel: (name: string) => Channel | undefined;
+  spaceFeed: Pick<SpaceFeed, "note">;
   wake: (key: string) => void;
   heldBy: (key: string) => { open: number; needsOwner: number } | undefined;
 }): { turnOrigins: TurnOrigins; projectMessages: ProjectMessages } {
   const { spaces, sessions, pendingNotesQueue, getChannel } = parts;
   const projectMessages = new ProjectMessages({
     spaces: () => spaces.list(),
-    ownerSaid: (key) => sessions.get(key).messages.filter((m) => m.role === "user").map((m) => m.content),
+    ownerSaid: (key) => ownerSaidLately(sessions.get(key).messages),
+    record: (key, text) => parts.spaceFeed.note(key, text),
     queueNote: (key, note) => pendingNotesQueue.queueNote(key, note),
     wake: parts.wake,
     heldBy: parts.heldBy,

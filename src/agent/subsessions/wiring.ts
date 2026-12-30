@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { ownerSaidLately } from "../../sessions/owner-said.js";
 import { join } from "node:path";
 import type { AllDeps } from "../../all-deps.js";
 import type { Channel } from "../../channels/types.js";
@@ -309,7 +310,7 @@ export class SubsessionWiring {
       ownerEquivalentScope: (parentKey) => resolveGroupPolicy(parentKey, config).own.ownerEquivalent,
       projectOf: (parentKey) => projectOf(parentKey),
       turnOrigin: (key) => this.deps.turnOrigin(key),
-      ownerSaid: (key) => this.deps.sessions.get(key).messages.filter((m) => m.role === "user").map((m) => m.content),
+      ownerSaid: (key) => ownerSaidLately(this.deps.sessions.get(key).messages).map((m) => m.text),
       acpRemoveScratch: (record) => (this.acpTasks?.backend.holdsWorkdir(record) ? "busy" : removeAcpScratchNow(record)),
       runTaskTurn: (key, prompt, opts) => this.runTaskTurn(key, prompt, opts),
       noticeToScope: async (parentKey, text) => {

@@ -1,5 +1,5 @@
 import type { SubsessionDoneInput, SubsessionMessageInput, WebSubsessionDoneResult, WebSubsessionMessageResult } from "../../src/web/protocol.js";
-import type { EventEnvelope, MessageInput, WebBootstrap, WebCompactResult, WebCredentialResult, WebCredentialSubmit, WebEvent, WebPermissionDecision, WebPermissionResult, WebRequest, TaskAction, WebStreamSnapshot, WebStopResult, WebTaskActionResult } from "../../src/web/protocol.js";
+import type { EventEnvelope, MessageInput, WebBootstrap, WebCompactResult, WebCredentialResult, WebCredentialSubmit, WebDecision, WebDecisionResult, WebEvent, WebPermissionDecision, WebPermissionResult, WebRequest, TaskAction, WebStreamSnapshot, WebStopResult, WebTaskActionResult } from "../../src/web/protocol.js";
 import type { WebSpaceCreated, WebSpaceInstructions } from "../../src/web/space-protocol.js";
 
 /** `detail`: the answer's other string fields (WebError's detail). */
@@ -78,6 +78,11 @@ export function postHomeSnapshot(input: { requestId?: string; revision: string; 
 /** The permission card's answer, on its own route like the credential card's. */
 export function decidePermission(id: string, decision: WebPermissionDecision, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebPermissionResult> {
   return mutate<WebPermissionResult>(`/permissions/${encodeURIComponent(id)}`, "POST", { decision }, bootstrap, refresh);
+}
+
+/** The owner's pick of an option. Answers with the question as it stands: this pick, or what settled it first. */
+export async function answerDecision(id: number, option: number, bootstrap: WebBootstrap, refresh: () => Promise<WebBootstrap>): Promise<WebDecision> {
+  return (await mutate<WebDecisionResult>(`/decisions/${id}/answer`, "POST", { requestId: crypto.randomUUID(), option }, bootstrap, refresh)).decision;
 }
 
 /** The credential card's answer, on its own route (never /messages, so no bubble and no journal). */

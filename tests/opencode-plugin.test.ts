@@ -24,6 +24,7 @@ import {
   type TomoPlugin,
 } from "../src/runtime/opencode/plugin.js";
 import { FAKE_LOCATION, runPluginSetup, type PluginHarness } from "./helpers/fake-opencode-host.js";
+import { cutShort, WHOLE_PICTURES } from "./helpers/small-pictures.js";
 
 const SESSION = "ses_owner";
 // A real folder: the gate looks on disk for the file a `read` names.
@@ -713,6 +714,15 @@ describe("the context hook", () => {
     const event = context({ sessionID: "ses_unknown" });
     await expect(harness.fire("session context", event)).rejects.toThrow("This session is not one Tomo runs");
     expect((event.system as unknown[]).length).toBe(2);
+  });
+
+  it("sends no picture that is cut short, whether the view is Tomo's or the stored messages", async () => {
+    const picture = { type: "media", media: { source: { type: "base64", data: cutShort(WHOLE_PICTURES.webp), mediaType: "image/webp" } } };
+    const stored = [{ role: "user", content: [{ type: "text", text: "look" }, picture] }];
+    const expected = [{ role: "user", content: [{ type: "text", text: "look" }, { type: "text", text: expect.stringContaining("image omitted") as string }] }];
+    expect((await harness.fire("session context", context({ messages: stored }))).messages).toEqual(expected);
+    binding.view = (messages) => [...messages];
+    expect((await harness.fire("session context", context({ messages: stored }))).messages).toEqual(expected);
   });
 
   describe("with Tomo's view of the conversation (context.ts)", () => {

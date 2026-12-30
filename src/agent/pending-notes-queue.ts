@@ -80,6 +80,9 @@ function isPinnedNote(note: string): boolean {
     || note.includes('<tomo-event type="skipped-message"')
     // The days a forced compaction took: nothing else asks for their memory pass.
     || note.includes('<tomo-event type="force-compacted" name="memory-pass"')
+    // A project's note for the main conversation, and that conversation's one answer: the sender was told it is left, and an answer cannot be given twice.
+    || note.includes('<tomo-event type="project-note"')
+    || note.includes('<tomo-event type="project-reply"')
     // The nightly check's urgent findings: nothing else brings them up before the next daily pass.
     || note.includes('<tomo-event type="memory-check"');
 }

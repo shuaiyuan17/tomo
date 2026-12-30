@@ -78,6 +78,8 @@ export interface RecallToolDeps {
   now?: () => number;
   /** Per call: during a summon the transcript is the owner's private history. Undefined: always allowed. */
   canSearch?: () => boolean;
+  /** A session with no other conversation to search (a project): the tool has no `scope` at all, in its description or its input. */
+  ownOnly?: true;
   /** `scope: "all"`: see `RecallScopeAllDeps`. Absent: "all" is refused. */
   scopeAll?: RecallScopeAllDeps;
 }
@@ -423,6 +425,11 @@ function phrasingsOf(queries: string[] | undefined, query: string | undefined): 
   return [...new Set(all)];
 }
 
+/** The scope a call asked for; "this" where the tool has none to ask for (`ownOnly`). */
+function scopeOf(args: object): "this" | "all" {
+  return (args as { scope?: "this" | "all" }).scope ?? "this";
+}
+
 /** The transcript survives SDK compaction, restarts and rotation: history out of the context window. */
 export function buildRecallTools(deps: RecallToolDeps): RuntimeTool[] {
   return [
@@ -433,8 +440,7 @@ export function buildRecallTools(deps: RecallToolDeps): RuntimeTool[] {
         "",
         "Use it when someone refers to something you can't see, to check what was actually said or decided, or to recover details after a compaction.",
         "",
-        'Scope: scope "this" (default) searches only this conversation. In your private conversation with the owner, scope "all" also searches group chats; those results are marked [group "X"] and are what group members said.',
-        "",
+...(deps.ownOnly ? [] : [        'Scope: scope "this" (default) searches only this conversation. In your private conversation with the owner, scope "all" also searches group chats; those results are marked [group "X"] and are what group members said.', ""]),
         `Each message is scored by which of the query's words it contains, rare words counting more (Chinese by two-character pieces), so word order and spacing don't matter and partial matches count. Use 2–4 distinctive words per phrasing, not a whole sentence. Give two or three phrasings in \`queries\`: one close to the owner's wording, the others for related names, projects or decisions. The best matches are kept and shown oldest first, each with its score and an excerpt around the match. Without \`after\`, only the last ${RECALL_DEFAULT_WINDOW_DAYS} days are searched. One search scans a bounded slice of history, newest first, and says where it stopped; use \`before\` / \`after\` to reach further.`,
       ].join("\n"),
       {
@@ -450,14 +456,16 @@ export function buildRecallTools(deps: RecallToolDeps): RuntimeTool[] {
         before: z.string().optional().describe(
           "Only messages at/before this time (ISO 8601). Also the paging knob: set it just below the oldest shown timestamp to reach older messages.",
         ),
+        ...(deps.ownOnly ? {} : {
         scope: z.enum(["this", "all"]).default("this").describe(
           '"this" (default): this conversation. "all": this conversation and every group chat, sharing one search budget; only in your private conversation with the owner, and only with `query` or `queries`.',
-        ),
+        ) }),
         limit: z.number().int().min(1).max(MAX_RESULTS).default(20).describe(
           `Max messages (default 20, max ${MAX_RESULTS}). The highest-scoring matches win; when browsing by time range, the most recent.`,
         ),
       },
-      async ({ queries, query, after, before, scope, limit }) => {
+      async ({ queries, query, after, before, limit, ...rest }) => {
+        const scope = scopeOf(rest);
         // Checked before any argument parsing: for a turn that may not read
         // this transcript, the refusal is the only observable outcome,
         // whatever the arguments.

@@ -36,6 +36,7 @@ import {
 } from "../src/runtime/opencode/index.js";
 import type { UsageLedgerRow } from "../src/usage/ledger.js";
 import { SCRIPTED_MODEL, ScriptedModelServer } from "./helpers/scripted-model-server.js";
+import { cutShort, WHOLE_PICTURES } from "./helpers/small-pictures.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const RUNTIME_DIR = process.env.TOMO_OPENCODE_RUNTIME_DIR || join(REPO_ROOT, "contrib", "opencode-runtime");
@@ -63,7 +64,7 @@ async function until(what: string, check: () => boolean, ms = 20_000): Promise<v
 }
 
 describe.skipIf(!installed)("a Tomo session on the pinned @opencode/sdk", () => {
-  const model = new ScriptedModelServer();
+  const model = new ScriptedModelServer({ vision: true });
   const MODEL = { providerID: "ollama", id: SCRIPTED_MODEL };
   const SECRET = "tomo-contract-secret-5f3a9c1e";
   const prepareBlock: PrepareBlock = (block) => {
@@ -532,6 +533,59 @@ describe.skipIf(!installed)("a Tomo session on the pinned @opencode/sdk", () => 
     fresh.session.close();
     await fresh.session.whenClosed();
   }, 120_000);
+
+  it("a picture the provider refuses does not hold up the conversation: cut short, it is left out of every call, here and on a new host", async () => {
+    // Enough of it that the host decodes and stores it.
+    const cut = cutShort(WHOLE_PICTURES.webp, 0.95);
+    model.refusedPictures.add(cut);
+    try {
+      const o = await open({ key: "dm:pictures" });
+      const sentNow = () => JSON.stringify(model.requests.at(-1)!.messages);
+      model.reply({ text: "WHOLE-REPLY" }, { text: "CUT-REPLY" }, { text: "NEXT-REPLY" });
+      expect(await o.session.send({ text: "a whole one", images: [{ data: WHOLE_PICTURES.webp, mediaType: "image/webp" }] })).toBe("WHOLE-REPLY");
+      expect(await o.session.send({ text: "a cut one", images: [{ data: cut, mediaType: "image/webp" }] })).toBe("CUT-REPLY");
+      expect(sentNow()).toContain("image omitted");
+      expect(sentNow()).toContain(WHOLE_PICTURES.webp);
+      expect(await o.session.send({ text: "and now only words" })).toBe("NEXT-REPLY");
+      o.session.close();
+      await o.session.whenClosed();
+
+      await runtime.shutdown();
+      runtime = newRuntime();
+      const again = await open({ key: "dm:pictures", resumeId: o.id });
+      expect(again.id).toBe(o.id);
+      model.reply({ text: "RESUMED-REPLY" });
+      expect(await again.session.send({ text: "still there?" })).toBe("RESUMED-REPLY");
+      expect(sentNow()).toContain("a cut one");
+      again.session.close();
+      await again.session.whenClosed();
+    } finally {
+      model.refusedPictures.clear();
+      model.clearScript();
+    }
+  }, 120_000);
+
+  it("a picture cut short that the model read from a file is left out too", async () => {
+    const cut = cutShort(WHOLE_PICTURES.webp, 0.95);
+    writeFileSync(join(workspace, "cut.webp"), Buffer.from(cut, "base64"));
+    writeFileSync(join(workspace, "whole.webp"), Buffer.from(WHOLE_PICTURES.webp, "base64"));
+    model.refusedPictures.add(cut);
+    try {
+      const o = await open({ key: "dm:read-pictures" });
+      const sentNow = () => JSON.stringify(model.requests.at(-1)!.messages);
+      model.reply({ calls: [{ name: "read", input: { path: "whole.webp" } }] }, { text: "WHOLE-READ" }, { calls: [{ name: "read", input: { path: "cut.webp" } }] }, { text: "CUT-READ" }, { text: "NEXT-REPLY" });
+      expect(await o.session.send({ text: "read the whole one" })).toBe("WHOLE-READ");
+      expect(sentNow()).toContain(WHOLE_PICTURES.webp);
+      expect(await o.session.send({ text: "read the cut one" })).toBe("CUT-READ");
+      expect(sentNow()).toContain("image omitted");
+      expect(await o.session.send({ text: "and now only words" })).toBe("NEXT-REPLY");
+      o.session.close();
+      await o.session.whenClosed();
+    } finally {
+      model.refusedPictures.clear();
+      model.clearScript();
+    }
+  }, 60_000);
 
   it("a host that dropped Tomo's plugin after its setup: the plugin still says live, the model is asked without Tomo's prompt, and nothing of that turn is delivered", async () => {
     await runtime.shutdown();

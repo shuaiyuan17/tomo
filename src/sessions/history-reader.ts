@@ -8,7 +8,7 @@ import { isDmSessionKey } from "./keys.js";
 import { SessionStore } from "./store.js";
 import { mainConversationLine } from "./main-conversation-line.js";
 import { summonedGroupLine, type SummonedGroupLine } from "./summoned-group-line.js";
-import type { SaidBlock, SessionMessage } from "./types.js";
+import type { PickedAnswer, SaidBlock, SessionMessage } from "./types.js";
 import { readSaid } from "./said-blocks.js";
 
 /** Another `v` reads as `history_changed`, so paging restarts instead of using a mismatched tie-break. */
@@ -32,7 +32,7 @@ export class HistoryReadError extends Error {
  * `groupChat`: that group's session key, for the route to authorize the line's attachments; the route
  * removes it before sending.
  */
-export interface HistoryRecord extends Omit<SessionMessage, "groupOrigin" | "inboxId" | "picked"> { id: string; group?: SummonedGroupLine; groupChat?: string }
+export interface HistoryRecord extends Omit<SessionMessage, "groupOrigin" | "inboxId"> { id: string; group?: SummonedGroupLine; groupChat?: string }
 /** The record before a page's first (protocol.ts, HistoryPage). */
 export interface PreviousRecord { id: string; role: SessionMessage["role"]; at: number; saidAt?: number }
 interface CandidateRecord {
@@ -51,6 +51,8 @@ interface CandidateRecord {
   group?: SummonedGroupLine;
   groupChat?: string;
   fromMain?: true;
+  picked?: PickedAnswer;
+  asks?: number;
 }
 const recordId = ({ fileName, ordinal, line }: Pick<CandidateRecord, "fileName" | "ordinal" | "line">) =>
   createHash("sha256").update(`${fileName}:${ordinal}:${line}`).digest("base64url");
@@ -106,6 +108,8 @@ function candidateRecord(m: SessionMessage, at: { fileName: string; ordinal: num
     ...(typeof m.mediaRef === "string" && m.mediaRef.length <= 64 ? { mediaRef: m.mediaRef } : {}) };
   const said = m.role === "assistant" ? readSaid(m.content, m.timestamp, m.said) : undefined;
   if (said) candidate.said = said;
+  if (m.role === "user" && m.picked) candidate.picked = m.picked;
+  if (m.role === "assistant" && Number.isSafeInteger(m.asks)) candidate.asks = m.asks!;
   // What the main conversation left a project: its text alone, marked, however the record was written.
   const left = mainConversationLine(key, m);
   if (left !== undefined) return { ...candidate, content: left, fromMain: true };

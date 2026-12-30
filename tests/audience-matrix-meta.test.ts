@@ -148,6 +148,7 @@ const OWNER_MARK_SITES: Record<string, { sites: number; rows: string[] }> = {
   "agent/agent-parts.ts": { sites: 1, rows: ["event:errors/delivery"] },
   "agent/subsessions/wiring.ts": { sites: 2, rows: ["event:subsession-report", "event:subsession-unanswered", "event:subsession-message", "event:subsession-activity", "event:subsession-handback"] },
   "owner-actions/note.ts": { sites: 1, rows: ["event:owner-actions"] },
+  "agent/project-wiring.ts": { sites: 1, rows: ["event:project-note"] },
 };
 
 function unmappedMarks(sites: Array<{ file: string }>): string[] {

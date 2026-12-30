@@ -8,7 +8,7 @@ import { ownerBindings, ownerDisplayName, ownerSessionKey, OWNER_CHANNELS, type 
 import { SessionStore } from "../sessions/store.js";
 import type { SessionEntry } from "../sessions/types.js";
 import { claudeSessionId, replyAtOf } from "../sessions/store-support.js";
-import { readHistoryPage, HistoryReadError } from "../sessions/history-reader.js";
+import { readHistoryPage, HistoryReadError, type HistoryRecord } from "../sessions/history-reader.js";
 import { mapSaid } from "../sessions/said-blocks.js";
 import { isGroupSessionKey, legacySessionKeysForBinding, normalizeImessageHandle, parseRawSessionKey, isWellFormedTaskId, spaceIdFromSessionKey, spaceSessionKey, taskIdFromSessionKey, taskSessionKey } from "../sessions/keys.js";
 import { isSpaceIcon } from "../spaces/limits.js";
@@ -54,7 +54,7 @@ import { addDays, daysBetween, isCalendarDate, localParts } from "../usage/local
 import { usageDataDir } from "../usage/dir.js";
 import { readLatestLimitSample } from "../usage/limits-log.js";
 import { ownerTimeZone } from "../usage/owner-zone.js";
-import type { HistoryMessage, WebCost, WebMachineSession, WebSkillsLive, WebSkillsView } from "./protocol.js";
+import type { HistoryMessage, WebCost, WebDecision, WebMachineSession, WebSkillsLive, WebSkillsView } from "./protocol.js";
 import { readSkillsFromDisk, workspaceSkillsDir } from "../workspace/skills-dir.js";
 
 /** `path` with the home folder shown as `~`. */
@@ -247,6 +247,13 @@ function sessionActivity(entry: SessionEntry | undefined): Pick<WebCatalog["sess
 }
 
 /** A checked file (`file.fd`, open) as the video routes read it. */
+/** The questions `messages` put to the owner, by id. Without the daemon's word on one, its message stays the numbered text it is. */
+async function askedOn(messages: readonly HistoryRecord[], decisions?: (ids: number[]) => Promise<WebDecision[]>): Promise<Map<number, WebDecision>> {
+  const ids = [...new Set(messages.flatMap((m) => m.asks ?? []))];
+  if (!decisions || ids.length === 0) return new Map();
+  return new Map((await decisions(ids).catch(() => [])).map((decision) => [decision.id, decision]));
+}
+
 const openVideo = (file: { fd: number; size: number; name: string }, type: string): OpenVideo => ({
   name: file.name, type, size: file.size,
   read: (start, end) => createReadStream("", { fd: file.fd, start, end }), close: () => { closeSync(file.fd); },
@@ -930,7 +937,8 @@ export class WebData {
     return brief;
   }
 
-  async history(id: string, cursor?: string) {
+  /** `decisions`: the daemon's word on the questions the page's messages put to the owner. */
+  async history(id: string, cursor?: string, decisions?: (ids: number[]) => Promise<WebDecision[]>) {
     // One registry read per request: the catalog is the same for every message on the page.
     const catalog = this.catalog();
     const key = catalog.keys.get(id);
@@ -975,7 +983,10 @@ export class WebData {
       this.media.set(id, allowed);
       this.files.set(id, files);
       // Only from here on may this wait: another page of the session, read meanwhile, adds to the same sets.
-      const messages = await Promise.all(page.messages.map(async ({ groupChat: _groupChat, ...shown }): Promise<HistoryMessage> => { // The group's key stays here.
+      const asked = await askedOn(page.messages, decisions);
+      const messages = await Promise.all(page.messages.map(async ({ groupChat: _groupChat, asks, ...record }): Promise<HistoryMessage> => { // The group's key stays here.
+        const decision = asks !== undefined ? asked.get(asks) : undefined;
+        const shown = decision ? { ...record, decision } : record;
         const sizes = await Promise.all((pictured.get(shown.id) ?? []).map(async (path) => [path, await this.pictureSize(path)] as const));
         const known = sizes.filter((entry): entry is readonly [string, [number, number]] => entry[1] !== null);
         return known.length ? { ...shown, pictureSizes: Object.fromEntries(known) } : shown;

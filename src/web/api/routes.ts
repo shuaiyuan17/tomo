@@ -60,6 +60,7 @@ export const ROUTES: readonly Route[] = [
   { method: "POST", path: /^\/api\/v1\/credentials\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/, gate: "owner", handle: chat.answerCredential },
   { method: "POST", path: "/api/v1/permissions/revoke", gate: "owner", handle: chat.revokePermission },
   { method: "POST", path: /^\/api\/v1\/permissions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/, gate: "owner", handle: chat.answerPermission },
+  { method: "POST", path: /^\/api\/v1\/decisions\/([1-9]\d{0,14})\/answer$/, gate: "owner", handle: chat.answerDecision },
   { method: "GET", path: /^\/api\/v1\/sessions\/([A-Za-z0-9_-]{43})\/link-preview$/, gate: "read", handle: chat.linkPreview },
 
   // Spaces

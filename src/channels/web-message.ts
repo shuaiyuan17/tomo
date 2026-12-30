@@ -21,7 +21,7 @@ type ShelfAsk = NonNullable<Awaited<ReturnType<typeof shelfRefAt>>>;
 export interface FiledImages { list: ImageAttachment[]; unconverted: number }
 
 /** A file, a Shelf file or a todo: a space that is no project takes none, having no tool to read one with. */
-export function hasMoreThanPictures(input: MessageInput): boolean {
+export function hasMoreThanPictures(input: Pick<MessageInput, "files" | "refiled" | "shelf" | "todo">): boolean {
   return !!(input.files?.length || input.refiled?.length || input.shelf || input.todo);
 }
 
@@ -45,6 +45,13 @@ export function requestDigest(input: MessageInput, space: string | undefined): s
   const where = space ? `\0to:${space}` : "";
   return createHash("sha256").update((attached.length ? `${input.text}\0${attached.join(",")}` : input.text) + replied + where).digest("hex");
 }
+
+const CLICK = "click:";
+/** The digest of a click on option `option` of question `id`. It says what it is, so a start can tell a click from a message. */
+export function choiceDigest(id: number, option: number): string {
+  return CLICK + createHash("sha256").update(`${id}:${option}`).digest("hex");
+}
+export const isClick = (digest: string): boolean => digest.startsWith(CLICK);
 
 /** The files a request lists: those it attached again, then those it filed now (a notice without a saved copy filed nothing). */
 export function filedFiles(refiled: readonly WebFiledFile[], notices: readonly SavedFileNotice[]): WebFiledFile[] {

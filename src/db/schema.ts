@@ -397,6 +397,15 @@ export const TOMO_DB_MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 13,
+    up(db) {
+      // The browser request whose message settled the question. Browser
+      // messages are not in the durable inbox: a start checks that this one
+      // arrived, and opens the question again when it did not.
+      db.exec("ALTER TABLE owner_questions ADD COLUMN answered_request TEXT");
+    },
+  },
 ];
 
 /** Tables `tomo db dump` may print, with the column order rows are sorted by. */

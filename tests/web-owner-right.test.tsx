@@ -13,7 +13,7 @@ import { formatReactionMarker } from "../src/channels/text-utils.js";
 import { parseHistory, PendingMessage, RecordedMessage, type RowActions } from "../web/src/conversation-rows.js";
 import { REACTIONS } from "../web/src/reactions.js";
 
-const actions: RowActions = { startReply() {}, react() {}, resend() {}, dismiss() {}, confirmDismiss() {}, showMessage() {} };
+const actions: RowActions = { startReply() {}, react() {}, resend() {}, dismiss() {}, confirmDismiss() {}, showMessage() {}, choose: async () => {} };
 const msg = (id: string, role: HistoryMessage["role"], content: string): HistoryMessage => ({ id, role, content, timestamp: Number(id) * 60_000, channel: "web" });
 const history = [
   msg("1", "assistant", "Here is the plan."),
